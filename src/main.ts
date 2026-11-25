@@ -3,7 +3,7 @@ import { seedFromText } from './core/rng';
 import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
 import { Game } from './game/Game';
 import { touchModeWanted } from './game/touch';
-import { tierFor } from './render/quality';
+import { settingTier, tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { goFullscreenLandscape } from './ui/fullscreen';
@@ -32,11 +32,14 @@ const kv = storage();
 const settings = loadSettings(kv);
 /** Touch controls: on a finger-first device or with ?touch=1, and from the first touch on for the rest of the session. */
 let touch = touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search });
-/** The screen's short side in CSS px, whichever way it is held: in touch mode it tells a tablet from a phone. */
-const shortSide = Math.min(screen.width, screen.height);
-// Smoothing is fixed with the WebGL context, so it is the tier at load's; a later Graphics change or touch mode
-// changes only the sharpness cap and the shadows.
-const renderer = createRenderer(app, tierFor({ touch, shortSide }, settings.quality));
+/**
+ * Auto graphics' tier, decided once from the device at load: touch mode then, and the screen's short side in CSS px
+ * whichever way it is held (a tablet or a phone). Touch mode coming on later turns on the touch controls only.
+ */
+const autoTier = tierFor({ touch, shortSide: Math.min(screen.width, screen.height) }, 'auto');
+// Smoothing is fixed with the WebGL context, so it is the load-time tier's; a later Graphics change sets only the
+// sharpness cap and the shadows.
+const renderer = createRenderer(app, settingTier(autoTier, settings.quality));
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 let game: Game | null = null;
@@ -112,7 +115,7 @@ function startRun(seed: number, save: SaveData | null = null): void {
   end.hide();
   settingsPanel.hide();
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch, shortSide,
+    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch, autoTier,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),

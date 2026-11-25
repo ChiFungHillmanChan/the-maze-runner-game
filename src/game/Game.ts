@@ -12,7 +12,7 @@ import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
-import { RenderScale, tierFor, type Tier } from '../render/quality';
+import { RenderScale, settingTier, type Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
@@ -71,8 +71,11 @@ export interface GameOptions {
   hooks: GameHooks;
   /** Touch mode: the touch controls instead of the pointer lock. It can also come on later (setTouch). */
   touch: boolean;
-  /** The screen's short side in CSS px: in touch mode it tells a tablet from a phone for Auto graphics (tierFor). */
-  shortSide: number;
+  /**
+   * Auto graphics' tier: the one this device got at load (tierFor, from touch mode then and the screen's short side).
+   * Touch mode coming on later does not change it.
+   */
+  autoTier: Tier;
 }
 
 /** One run, from its first frame to dispose(). */
@@ -132,7 +135,7 @@ export class Game {
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save?.seen);
     if (save) Object.assign(this.run, { pages: [...save.pages], caught: save.caught, nightsOutside: save.nightsOutside });
-    this.view = createScene(renderer, this.graphicsTier(opts.touch));
+    this.view = createScene(renderer, this.graphicsTier());
 
     const tex = makeTextures();
     const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -292,7 +295,7 @@ export class Game {
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
     const dt = paused ? 0 : clampDt(elapsed);
     this.viewSeconds += dt;
-    this.keepQuality(dt);
+    this.keepQuality(paused ? 0 : elapsed);
     this.update(dt, paused);
     if (this.redraw.due(now, paused !== null)) this.draw(dt, paused !== null);
     const tp = this.clock.timePoint();
@@ -310,18 +313,18 @@ export class Game {
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
 
-  /** The graphics tier the Graphics setting picks now, in touch mode or not (the touch mode at hand by default). */
-  private graphicsTier(touch = this.touch): Tier {
-    return tierFor({ touch, shortSide: this.opts.shortSide }, this.opts.settings.quality);
+  /** The graphics tier the Graphics setting picks now: High, Low, or Auto's (the device's at load). */
+  private graphicsTier(): Tier {
+    return settingTier(this.opts.autoTier, this.opts.settings.quality);
   }
 
   /**
-   * Keeps the view at the tier the Graphics setting and touch mode pick (read every frame, so a change in Settings
-   * applies at once) and at the render scale the frame rate calls for. The scale hears only frames of play: `dt` is 0
-   * while paused, and a hitch counts as at most clampDt's 0.1 s, as a shader compile or a GC pause is not render load.
+   * Keeps the view at the tier the Graphics setting picks (read every frame, so a change in Settings applies at once)
+   * and at the render scale the frame rate calls for. The scale hears only frames of play (`played` is 0 while
+   * paused), at their true length: unclamped, so a step's gain shows even below 10 fps.
    */
-  private keepQuality(dt: number): void {
-    const rescaled = this.renderScale.frame(dt);
+  private keepQuality(played: number): void {
+    const rescaled = this.renderScale.frame(played);
     const tier = this.graphicsTier();
     if (!rescaled && tier === this.view.quality.tier) return;
     if (this.view.setQuality(tier, this.renderScale.scale)) this.compileAll(); // shadows on or off: every lit shader changed

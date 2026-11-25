@@ -130,8 +130,9 @@ export const CONFIG = {
    * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, fixed when the game loads), the
    * sharpness cap (the most device pixels per CSS pixel it draws) and the sun's shadow map size (0: no shadows). The
    * render scale multiplies the cap between minScale and 1, by `step`: after each `window` s of play, an average below
-   * lowFps lowers it, and two windows in a row above highFps raise it. Auto takes a touch screen whose short side is
-   * tabletShortSide CSS px or more for a tablet (medium), and a smaller one for a phone (low).
+   * lowFps lowers it, and two windows in a row above highFps raise it. A step down whose next window is not at least
+   * minGain (a share) faster is undone, and the scale then holds (a frame-rate cap, not the GPU). Auto takes a touch
+   * screen whose short side is tabletShortSide CSS px or more for a tablet (medium), and a smaller one for a phone (low).
    */
   QUALITY: {
     tiers: {
@@ -145,6 +146,7 @@ export const CONFIG = {
     lowFps: 45,
     highFps: 55,
     tabletShortSide: 700,
+    minGain: 0.1,
   },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
