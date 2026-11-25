@@ -1,0 +1,223 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import type { SoundPos } from '../../src/audio/audio';
+import { Soundscape, windLevel, type Mover, type SoundFrame } from '../../src/audio/soundscape';
+import type { TimePoint } from '../../src/core/clock';
+import { N, cellIdx } from '../../src/core/grid';
+import { newHusk, type Husk, type HuskMode } from '../../src/core/husk';
+import type { BoxSource } from '../../src/game/collision';
+import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
+
+const DT = 1 / 60;
+const A = CONFIG.AUDIO;
+const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
+const NO_BOXES: BoxSource = () => [];
+const DAY: TimePoint = { day: 1, phase: 'day', t: 30 };
+const NIGHT: TimePoint = { day: 1, phase: 'night', t: 30 };
+
+/** Records every call the soundscape makes, stamped with the test's clock. */
+class Recorder {
+  now = 0;
+  readonly calls: { t: number; name: string; args: unknown[] }[] = [];
+  footstep(sprint: boolean) { this.log('footstep', sprint); }
+  grindStart(id: number, pos: SoundPos) { this.log('grindStart', id, { x: pos.x, z: pos.z }); }
+  grindStop(id: number) { this.log('grindStop', id); }
+  heartbeat(bpm: number) { this.log('heartbeat', bpm); }
+  huskClick(pos: SoundPos) { this.log('huskClick', { x: pos.x, z: pos.z }); }
+  sniff(pos: SoundPos) { this.log('sniff', { x: pos.x, z: pos.z }); }
+  wind(level: number) { this.log('wind', level); }
+  setListener(x: number, z: number, yaw: number) { this.log('setListener', x, z, yaw); }
+  of(name: string) { return this.calls.filter((c) => c.name === name); }
+  last(name: string) { return this.of(name).at(-1); }
+  private log(name: string, ...args: unknown[]) { this.calls.push({ t: this.now, name, args }); }
+}
+
+function setup() {
+  const rec = new Recorder();
+  const scape = new Soundscape(rec);
+  const player = newPlayer(YARD_CENTRE);
+  const base: SoundFrame = { dt: DT, tp: DAY, player, hidden: false, silentSteps: false, husks: [], movers: [] };
+  /** Runs `seconds` of frames; `each` may change the frame or move things before each update. */
+  const run = (seconds: number, over: Partial<SoundFrame> = {}, each?: (f: SoundFrame) => void) => {
+    const f = { ...base, ...over };
+    for (let i = 0; i < Math.round(seconds / DT); i++) {
+      each?.(f);
+      scape.update(f);
+      rec.now += DT;
+    }
+  };
+  return { rec, scape, player, run };
+}
+
+const walk = (p: PlayerState, sprint = false) => stepPlayer(p, { forward: 1, strafe: 0, sprint, lookDX: 0, lookDY: 0 }, NO_BOXES, DT);
+const gaps = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]);
+
+const husk = (id: number, x: number, z: number, mode: HuskMode = 'patrol'): Husk => Object.assign(newHusk(id, YARD_CENTRE), { x, z, mode });
+const mover = (id: number, x: number, z: number): Mover => ({ id, position: { x, z } });
+
+// ---- footsteps ----
+
+test('footsteps fall every 0.5 s walking and every 0.33 s sprinting', () => {
+  for (const [sprint, every] of [[false, A.stepWalk], [true, A.stepSprint]] as const) {
+    const { rec, player, run } = setup();
+    run(3, {}, () => walk(player, sprint));
+    const steps = rec.of('footstep');
+    expect(steps.length).toBeGreaterThanOrEqual(Math.floor(3 / every));
+    steps.forEach((s) => expect(s.args).toEqual([sprint]));
+    gaps(steps.map((s) => s.t)).forEach((g) => expect(Math.abs(g - every)).toBeLessThanOrEqual(DT + 1e-9));
+  }
+  expect([A.stepWalk, A.stepSprint]).toEqual([0.5, 0.33]);
+});
+
+test('sprint held with no stamina left keeps the walking cadence', () => {
+  const { rec, player, run } = setup();
+  player.stamina = 0;
+  run(0.95, {}, () => walk(player, true)); // stamina only starts to come back after the 1 s regen delay
+  const steps = rec.of('footstep');
+  expect(steps.map((s) => s.args[0])).toEqual([false, false]);
+  expect(gaps(steps.map((s) => s.t))[0]).toBeCloseTo(A.stepWalk, 1);
+});
+
+test('no footsteps while hidden, while steps are silenced (blackout, door opening), standing still or teleported', () => {
+  for (const over of [{ hidden: true }, { silentSteps: true }]) {
+    const { rec, player, run } = setup();
+    run(2, over, () => walk(player));
+    expect(rec.of('footstep')).toHaveLength(0);
+  }
+  const { rec, player, run } = setup();
+  run(2);
+  run(0.1, {}, () => (player.x += 10)); // a wake in the Yard or stepping out of a hide spot moves the player at once
+  expect(rec.of('footstep')).toHaveLength(0);
+});
+
+// ---- the heartbeat ----
+
+test('the heartbeat plays at night while hidden or with a Husk within 20 m, and is silent otherwise', () => {
+  const bpm = (over: Partial<SoundFrame>) => {
+    const { rec, run } = setup();
+    run(DT, over);
+    return rec.last('heartbeat')!.args[0];
+  };
+  expect(bpm({ tp: NIGHT, hidden: true })).toBe(60); // hidden with no Husk near
+  expect(bpm({ tp: NIGHT, husks: [husk(0, 11.5, 0)] })).toBeCloseTo(100);
+  expect(bpm({ tp: NIGHT, hidden: true, husks: [husk(0, 30, 0), husk(1, 0, -3)] })).toBe(140);
+  expect(bpm({ tp: NIGHT, husks: [husk(0, 20, 0)] })).toBe(60);
+  expect(bpm({ tp: NIGHT, husks: [husk(0, 20.5, 0)] })).toBe(0);
+  expect(bpm({ tp: NIGHT })).toBe(0);
+  expect(bpm({ tp: DAY, hidden: true })).toBe(0);
+  expect(bpm({ tp: { day: 1, phase: 'dusk', t: 10 }, hidden: true })).toBe(0);
+});
+
+// ---- the Husks ----
+
+test('each Husk clicks every 1–3 s, from where it stands', () => {
+  const { rec, run } = setup();
+  const husks = [husk(0, 5, 5), husk(1, -8, 2), husk(2, 0, -30)];
+  run(40, { tp: NIGHT, husks });
+  for (const h of husks) {
+    const clicks = rec.of('huskClick').filter((c) => (c.args[0] as SoundPos).x === h.x);
+    expect(clicks.length).toBeGreaterThanOrEqual(40 / A.clickMax - 1);
+    clicks.forEach((c) => expect(c.args[0]).toEqual({ x: h.x, z: h.z }));
+    gaps(clicks.map((c) => c.t)).forEach((g) => {
+      expect(g).toBeGreaterThanOrEqual(A.clickMin - DT);
+      expect(g).toBeLessThanOrEqual(A.clickMax + DT);
+    });
+  }
+  expect([A.clickMin, A.clickMax]).toEqual([1, 3]);
+});
+
+test('a sniff sounds once each time a Husk enters sniff', () => {
+  const { rec, run } = setup();
+  const h = husk(3, 6, -2, 'search');
+  run(0.5, { tp: NIGHT, husks: [h] });
+  expect(rec.of('sniff')).toHaveLength(0);
+  h.mode = 'sniff';
+  run(2, { tp: NIGHT, husks: [h] });
+  expect(rec.of('sniff').map((c) => c.args[0])).toEqual([{ x: 6, z: -2 }]);
+  h.mode = 'search';
+  run(0.5, { tp: NIGHT, husks: [h] });
+  h.mode = 'sniff';
+  run(0.5, { tp: NIGHT, husks: [h] });
+  expect(rec.of('sniff')).toHaveLength(2);
+});
+
+// ---- grinding walls ----
+
+/** The ids grinding after replaying every grindStart and grindStop, checking the cap after each call. */
+function grinding(rec: Recorder): Set<number> {
+  const on = new Set<number>();
+  for (const c of rec.calls) {
+    if (c.name === 'grindStart') on.add(c.args[0] as number);
+    if (c.name === 'grindStop') on.delete(c.args[0] as number);
+    expect(on.size).toBeLessThanOrEqual(A.grindVoices);
+  }
+  return on;
+}
+
+test('at most 6 grind voices, on the nearest moving pieces, starting as the pieces start', () => {
+  const { rec, run } = setup();
+  // Ids 1..10 stand 1..10 m from the player, listed farthest first.
+  const movers = Array.from({ length: 10 }, (_, i) => mover(10 - i, 10 - i, 0));
+  run(DT, { movers });
+  expect([...grinding(rec)].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(rec.of('grindStart').find((c) => c.args[0] === 4)!.args[1]).toEqual({ x: 4, z: 0 });
+  expect(A.grindVoices).toBe(6);
+  // The wave ends part-way through a re-pick wait; the next wave still grinds from its first frame.
+  run(0.1, { movers: [] });
+  expect(grinding(rec).size).toBe(0);
+  const startAt = rec.now;
+  run(DT, { movers: [mover(42, 3, 3)] });
+  expect(rec.last('grindStart')).toMatchObject({ t: startAt, args: [42, { x: 3, z: 3 }] });
+});
+
+test('a piece stops grinding the frame it stops moving; the pick is redone about 4 times a second', () => {
+  const { rec, run } = setup();
+  const movers = Array.from({ length: 10 }, (_, i) => mover(i + 1, i + 1, 0));
+  run(0.1, { movers });
+  // Piece 2 comes to rest: its voice stops at once.
+  const stopAt = rec.now;
+  run(DT, { movers: movers.filter((m) => m.id !== 2) });
+  expect(rec.of('grindStop').map((c) => [c.args[0], c.t])).toEqual([[2, stopAt]]);
+  // Within a re-pick the freed voice goes to the next nearest, piece 7, and a new piece closer than all the rest
+  // takes over the farthest voice.
+  const rest = [mover(99, 0.5, 0), ...movers.filter((m) => m.id !== 2)];
+  run(A.grindRepick + DT, { movers: rest });
+  expect([...grinding(rec)].sort((a, b) => a - b)).toEqual([1, 3, 4, 5, 6, 99]);
+  run(A.grindRepick + DT, { movers: rest.filter((m) => m.id !== 99) });
+  expect([...grinding(rec)].sort((a, b) => a - b)).toEqual([1, 3, 4, 5, 6, 7]);
+  // Everything at rest: every voice stops.
+  run(DT, { movers: [] });
+  expect(grinding(rec).size).toBe(0);
+  expect(A.grindRepick).toBe(0.25);
+});
+
+test('a grinding piece that slides has its voice moved with it at the next re-pick', () => {
+  const { rec, run } = setup();
+  const m = { id: 5, position: { x: 4, z: 0 } };
+  run(0.1, { movers: [m] });
+  m.position.x = 6;
+  run(A.grindRepick + DT, { movers: [m] });
+  expect(rec.last('grindStart')!.args).toEqual([5, { x: 6, z: 0 }]);
+});
+
+// ---- wind and the listener ----
+
+test('wind blows by day, dies away over dusk, is still at night and rises again over dawn', () => {
+  expect(windLevel({ day: 2, phase: 'day', t: 100 })).toBe(1);
+  expect(windLevel({ day: 2, phase: 'dusk', t: CONFIG.DUSK / 2 })).toBeCloseTo(0.5);
+  expect(windLevel({ day: 2, phase: 'night', t: 40 })).toBe(0);
+  expect(windLevel({ day: 2, phase: 'dawn', t: CONFIG.DAWN / 2 })).toBeCloseTo(0.5);
+  const { rec, run } = setup();
+  run(DT, { tp: { day: 1, phase: 'dusk', t: CONFIG.DUSK / 4 } });
+  expect(rec.last('wind')!.args[0]).toBeCloseTo(0.75);
+});
+
+test('the listener follows the player every frame', () => {
+  const { rec, player, run } = setup();
+  run(0.5, {}, () => {
+    walk(player);
+    player.yaw += 0.01;
+  });
+  expect(rec.of('setListener')).toHaveLength(30);
+  expect(rec.last('setListener')!.args).toEqual([player.x, player.z, player.yaw]);
+});

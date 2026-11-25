@@ -1,0 +1,633 @@
+import { CONFIG } from '../config';
+
+// Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
+// when to make them is soundscape.ts's job (ruling R16).
+//
+// - Nothing is built until unlock(), which must run inside a user gesture, and nothing throws without WebAudio.
+// - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
+// - One-shots build their nodes and let them go. Wind, the heartbeat and the grind pool are built once and reused.
+// - The sound field is flat: the listener and every source sit at y = 0, so panning goes by bearing alone.
+
+/** A point on the ground in world metres. */
+export interface SoundPos {
+  readonly x: number;
+  readonly z: number;
+}
+
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
+
+/** Beats per minute: CONFIG.AUDIO.heartbeat.slow at `far` m or more from the nearest Husk, `fast` at `near` or less. */
+export function heartbeatBpm(nearestHuskDist: number): number {
+  const { far, near, slow, fast } = CONFIG.AUDIO.heartbeat;
+  return slow + (fast - slow) * clamp01((far - nearestHuskDist) / (far - near));
+}
+
+/** The DEV debug read: the listener and the grind pool as their AudioParams stand now. */
+export interface AudioProbe {
+  state: AudioContextState | 'locked' | 'unavailable';
+  /** Null before unlock. */
+  listener: { x: number; z: number; forward: [number, number, number]; up: [number, number, number] } | null;
+  /** One entry per pooled voice; `id` is null while the voice is free. */
+  grind: { id: number | null; x: number; z: number; gain: number }[];
+}
+
+// ---- levels and timings (sound design, not spec values) ----
+
+/** Overall loudness at setMaster(1), ahead of the limiter. */
+const MASTER = 0.8;
+/** Time constants (s) for param glides: the listener and master, grind voices fading in or following, fading out. */
+const GLIDE_FAST = 0.02;
+const GLIDE_VOICE = 0.1;
+const GLIDE_RELEASE = 0.15;
+const GLIDE_WIND = 1.5;
+/** A yaw change bigger than this (a snap into a hide spot) turns the listener at once instead of gliding. */
+const LISTENER_SNAP = Math.PI / 2;
+
+const GRIND_LEVEL = 0.55;
+const WIND_PEAK = 0.3;
+/** Wind changes smaller than this are not worth a new glide. */
+const WIND_STEP = 0.01;
+const HEART_LEVEL = 0.35;
+/** Heartbeats are scheduled this far ahead of the audio clock. */
+const HEART_LOOKAHEAD = 0.2;
+/** How long doorOpen() rumbles by default: as long as Game's door takes to sink. */
+const DOOR_SECONDS = 2;
+
+/** Inverse distance falloff: full level within `ref` metres. */
+interface Falloff {
+  ref: number;
+  rolloff: number;
+}
+const GRIND_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
+const HUSK_FALLOFF: Falloff = { ref: 2, rolloff: 1.1 };
+
+/** The dusk horn: [Hz, detune in cents] per sawtooth (D2 twice, A2, D3), and [delay s, level] per far-wall echo. */
+const HORN_VOICES: readonly [number, number][] = [[73.42, -5], [73.42, 6], [110, 3], [146.83, -4]];
+const HORN_ECHOES: readonly [number, number][] = [[0.6, 0.32], [1.35, 0.16]];
+/** Seconds the horn holds before it dies away. */
+const HORN_HOLD = 4.2;
+/** When each sniff of a sniff() starts, in seconds. */
+const SNIFF_TIMES = [0, 0.22, 0.44, 1.0, 1.22];
+
+// ---- the graph ----
+
+interface GrindVoice {
+  /** The piece it grinds for, or null while free. */
+  id: number | null;
+  out: GainNode;
+  panner: PannerNode;
+  /** Audio time it was last let go: the voice free longest is taken first. */
+  freeSince: number;
+}
+
+interface Heart {
+  env: GainNode;
+  pitch: AudioParam;
+  /** Audio time of the last beat scheduled. */
+  last: number;
+}
+
+interface Graph {
+  ctx: AudioContext;
+  master: GainNode;
+  white: AudioBuffer;
+  brown: AudioBuffer;
+  wind: GainNode;
+  heart: Heart;
+  grind: GrindVoice[];
+}
+
+function audioContextClass(): typeof AudioContext | undefined {
+  const g = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+  return g.AudioContext ?? g.webkitAudioContext;
+}
+
+/**
+ * The game's sound. Long-lived voices (wind, heartbeat, grind pool) follow every call once the graph exists;
+ * one-shots also need the context running, so sounds never pile up in a suspended context and burst out on resume.
+ */
+export class AudioEngine {
+  private g: Graph | null = null;
+  private level = 1;
+  /** The wind level last applied, -1 for none yet. */
+  private windAt = -1;
+  /** The listener as last applied. */
+  private readonly lis = { x: NaN, z: NaN, yaw: NaN };
+
+  get state(): AudioProbe['state'] {
+    if (this.g) return this.g.ctx.state;
+    return audioContextClass() ? 'locked' : 'unavailable';
+  }
+
+  /** Call from a user gesture: builds the graph the first time, and resumes a suspended context. */
+  unlock(): void {
+    if (this.g) {
+      if (this.g.ctx.state === 'suspended') this.g.ctx.resume().catch(() => {});
+      return;
+    }
+    const Ctx = audioContextClass();
+    if (!Ctx) return;
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = new Ctx();
+      this.g = build(ctx, this.level);
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    } catch {
+      // No sound rather than a broken game.
+      ctx?.close().catch(() => {});
+      this.g = null;
+    }
+  }
+
+  /** Overall volume, 0..1. Kept for unlock when called before it. */
+  setMaster(v: number): void {
+    this.level = v;
+    const g = this.g;
+    if (g) glide(g.master.gain, v * MASTER, g.ctx.currentTime, GLIDE_FAST);
+  }
+
+  /** Ears at (x, z), facing forward = (sin yaw, 0, −cos yaw) with up = +y. */
+  setListener(x: number, z: number, yaw: number): void {
+    const g = this.g;
+    if (!g) return;
+    const l = this.lis;
+    if (Math.abs(x - l.x) < 1e-3 && Math.abs(z - l.z) < 1e-3 && Math.abs(yaw - l.yaw) < 1e-4) return;
+    const snap = !(Math.abs(Math.atan2(Math.sin(yaw - l.yaw), Math.cos(yaw - l.yaw))) < LISTENER_SNAP);
+    l.x = x;
+    l.z = z;
+    l.yaw = yaw;
+    const L = g.ctx.listener, t = g.ctx.currentTime;
+    const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+    if (!L.positionX) {
+      L.setPosition(x, 0, z);
+      L.setOrientation(fx, 0, fz, 0, 1, 0);
+      return;
+    }
+    glide(L.positionX, x, t, GLIDE_FAST);
+    glide(L.positionZ, z, t, GLIDE_FAST);
+    // Gliding the forward vector through a half turn would pass through zero length, so a big turn jumps.
+    const turn = snap ? jump : glide;
+    turn(L.forwardX, fx, t, GLIDE_FAST);
+    turn(L.forwardZ, fz, t, GLIDE_FAST);
+  }
+
+  // ---- long-lived voices ----
+
+  /** Lowpassed noise with a rumble, from `pos`, for the moving piece `id`; again for the same id follows it. */
+  grindStart(id: number, pos: SoundPos): void {
+    const g = this.g;
+    if (!g) return;
+    const t = g.ctx.currentTime;
+    const held = g.grind.find((v) => v.id === id);
+    if (held) {
+      movePanner(held.panner, pos, t, GLIDE_VOICE);
+      return;
+    }
+    let free: GrindVoice | undefined;
+    for (const v of g.grind) if (v.id === null && (!free || v.freeSince < free.freeSince)) free = v;
+    if (!free) return; // every voice is taken; the soundscape keeps them on the nearest pieces
+    free.id = id;
+    movePanner(free.panner, pos, t, 0);
+    glide(free.out.gain, GRIND_LEVEL, t, GLIDE_VOICE);
+  }
+
+  grindStop(id: number): void {
+    const g = this.g;
+    const v = g?.grind.find((voice) => voice.id === id);
+    if (!g || !v) return;
+    v.id = null;
+    v.freeSince = g.ctx.currentTime;
+    glide(v.out.gain, 0, v.freeSince, GLIDE_RELEASE);
+  }
+
+  /** Beats per minute, or 0 for none. Call every frame while it plays: beats are scheduled a little ahead. */
+  heartbeat(bpm: number): void {
+    const g = this.g;
+    if (!g || !(bpm > 0)) return;
+    const h = g.heart, now = g.ctx.currentTime, period = 60 / bpm;
+    // From silence, or after a stall, the first beat comes at once instead of a burst of missed ones.
+    if (h.last + period < now) h.last = now + 0.02 - period;
+    while (h.last + period < now + HEART_LOOKAHEAD) {
+      h.last += period;
+      beat(h, h.last, period);
+    }
+  }
+
+  /** 0..1, gliding there over a few seconds. */
+  wind(level: number): void {
+    const g = this.g;
+    if (!g) return;
+    const v = clamp01(level);
+    if (v === this.windAt || (Math.abs(v - this.windAt) < WIND_STEP && v !== 0 && v !== 1)) return;
+    this.windAt = v;
+    glide(g.wind.gain, v * WIND_PEAK, g.ctx.currentTime, GLIDE_WIND);
+  }
+
+  // ---- one-shots ----
+
+  footstep(sprint: boolean): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const env = gain(ctx, 0, g.master);
+    const src = noise(ctx, g.white, 0.85 + Math.random() * 0.3);
+    src.connect(filter(ctx, 'highpass', 90)).connect(filter(ctx, 'lowpass', (sprint ? 1500 : 950) + Math.random() * 250, 0.9)).connect(env);
+    pulse(env.gain, t, sprint ? 0.14 : 0.08, 0.004, sprint ? 0.05 : 0.038);
+    src.start(t, Math.random(), 0.3);
+    // The heel: a short low knock under the grit.
+    const knock = osc(ctx, 'sine', 110);
+    knock.frequency.setValueAtTime(110, t);
+    knock.frequency.exponentialRampToValueAtTime(55, t + 0.08);
+    const knockEnv = gain(ctx, 0, g.master);
+    knock.connect(knockEnv);
+    pulse(knockEnv.gain, t, sprint ? 0.16 : 0.1, 0.003, 0.03);
+    knock.start(t);
+    knock.stop(t + 0.25);
+  }
+
+  /** The dusk horn: a low brass chord that swells, holds and dies away, with two echoes off far walls. */
+  horn(): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime, end = t + HORN_HOLD + 3;
+    const env = gain(ctx, 0, g.master);
+    for (const [delay, level] of HORN_ECHOES) {
+      const echo = ctx.createDelay(2);
+      echo.delayTime.value = delay;
+      env.connect(echo).connect(gain(ctx, level, g.master));
+    }
+    const tone = filter(ctx, 'lowpass', 180, 1.2);
+    tone.connect(env);
+    const mix = gain(ctx, 0.25, tone);
+    const vibrato = osc(ctx, 'sine', 4.6);
+    const depth = gain(ctx, 7); // cents
+    vibrato.connect(depth);
+    for (const [f, detune] of HORN_VOICES) {
+      const o = osc(ctx, 'sawtooth', f);
+      o.detune.value = detune;
+      depth.connect(o.detune);
+      o.frequency.setValueAtTime(f * 0.93, t);
+      o.frequency.exponentialRampToValueAtTime(f, t + 0.6);
+      o.connect(mix);
+      o.start(t);
+      o.stop(end);
+    }
+    vibrato.start(t);
+    vibrato.stop(end);
+    tone.frequency.setValueAtTime(180, t);
+    tone.frequency.linearRampToValueAtTime(820, t + 1.4);
+    tone.frequency.linearRampToValueAtTime(520, t + HORN_HOLD);
+    tone.frequency.setTargetAtTime(160, t + HORN_HOLD, 0.5);
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.5, t + 0.9);
+    env.gain.setValueAtTime(0.5, t + HORN_HOLD);
+    env.gain.setTargetAtTime(0, t + HORN_HOLD, 0.45);
+  }
+
+  /** A burst of two to four sharp clicks from `pos`. */
+  huskClick(pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const env = gain(ctx, 0, panner(ctx, HUSK_FALLOFF, pos, g.master));
+    const src = noise(ctx, g.white);
+    src.connect(filter(ctx, 'bandpass', 2200 + Math.random() * 1400, 3)).connect(env);
+    const clicks = 2 + Math.floor(Math.random() * 3);
+    const gap = 0.04 + Math.random() * 0.03;
+    for (let i = 0; i < clicks; i++) pulse(env.gain, t + i * gap, 2.2 - i * 0.3, 0.0015, 0.006);
+    src.start(t, Math.random(), clicks * gap + 0.1);
+  }
+
+  /** Short wet sniffs from `pos`: three, a pause, two more. */
+  sniff(pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const env = gain(ctx, 0, panner(ctx, HUSK_FALLOFF, pos, g.master));
+    const band = filter(ctx, 'bandpass', 1100, 1.4);
+    const src = noise(ctx, g.white);
+    src.connect(band).connect(env);
+    for (const at of SNIFF_TIMES) {
+      env.gain.setValueAtTime(0, t + at);
+      env.gain.linearRampToValueAtTime(0.9, t + at + 0.07);
+      env.gain.setTargetAtTime(0, t + at + 0.07, 0.04);
+      band.frequency.setValueAtTime(1100, t + at);
+      band.frequency.linearRampToValueAtTime(2100, t + at + 0.15);
+    }
+    src.start(t, Math.random(), SNIFF_TIMES[SNIFF_TIMES.length - 1] + 0.4);
+  }
+
+  /** The player's own gasp for air: a rush of breath with a catch in the throat. */
+  gasp(): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const env = gain(ctx, 0, g.master);
+    const band = filter(ctx, 'bandpass', 700, 1.3);
+    const src = noise(ctx, g.white);
+    src.connect(band).connect(env);
+    band.frequency.setValueAtTime(700, t);
+    band.frequency.linearRampToValueAtTime(1800, t + 0.18);
+    band.frequency.setTargetAtTime(1000, t + 0.18, 0.2);
+    const throat = osc(ctx, 'sawtooth', 170);
+    throat.frequency.setValueAtTime(170, t);
+    throat.frequency.linearRampToValueAtTime(240, t + 0.15);
+    throat.connect(filter(ctx, 'bandpass', 950, 5)).connect(gain(ctx, 0.12, env));
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.6, t + 0.05);
+    env.gain.setTargetAtTime(0.25, t + 0.05, 0.08);
+    env.gain.setTargetAtTime(0, t + 0.3, 0.12);
+    src.start(t, Math.random(), 1.2);
+    throat.start(t);
+    throat.stop(t + 1.2);
+  }
+
+  /** Taking a page: a crinkle of paper and a soft two-note chime. */
+  pickup(): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const paper = gain(ctx, 0, g.master);
+    const src = noise(ctx, g.white);
+    src.connect(filter(ctx, 'highpass', 2400)).connect(paper);
+    for (const [at, peak] of [[0, 0.16], [0.07, 0.11], [0.15, 0.08]]) pulse(paper.gain, t + at, peak, 0.004, 0.025);
+    src.start(t, Math.random(), 0.4);
+    for (const [f, at] of [[784, 0.05], [1175, 0.17]]) {
+      const bell = osc(ctx, 'sine', f);
+      const env = gain(ctx, 0, g.master);
+      bell.connect(env);
+      pulse(env.gain, t + at, 0.09, 0.01, 0.3);
+      bell.start(t + at);
+      bell.stop(t + at + 1.8);
+    }
+  }
+
+  /** A wrong code on the exit panel: a short, low, beating buzz. */
+  buzz(): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const env = gain(ctx, 0, g.master);
+    const tone = filter(ctx, 'lowpass', 1300, 0.8);
+    tone.connect(env);
+    for (const f of [98, 103.6]) {
+      const o = osc(ctx, 'square', f);
+      o.connect(tone);
+      o.start(t);
+      o.stop(t + 0.7);
+    }
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.09, t + 0.012);
+    env.gain.setValueAtTime(0.09, t + 0.42);
+    env.gain.setTargetAtTime(0, t + 0.42, 0.03);
+  }
+
+  /** The exit door sinking: a juddering stone rumble for `seconds`, then a thud as it bottoms out. */
+  doorOpen(seconds = DOOR_SECONDS): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime, end = t + seconds + 1;
+    const env = gain(ctx, 0, g.master);
+    const body = gain(ctx, 0.75, env);
+    const grit = noise(ctx, g.brown);
+    grit.connect(filter(ctx, 'lowpass', 260)).connect(body);
+    const rumble = osc(ctx, 'sawtooth', 30);
+    rumble.connect(filter(ctx, 'lowpass', 110)).connect(gain(ctx, 0.4, body));
+    const judder = osc(ctx, 'sine', 7);
+    judder.connect(gain(ctx, 0.25)).connect(body.gain);
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.3, t + 0.25);
+    env.gain.setValueAtTime(0.3, t + seconds - 0.3);
+    env.gain.setTargetAtTime(0, t + seconds - 0.3, 0.12);
+    grit.start(t, Math.random(), seconds + 1);
+    for (const o of [rumble, judder]) {
+      o.start(t);
+      o.stop(end);
+    }
+    const thud = osc(ctx, 'sine', 60);
+    thud.frequency.setValueAtTime(60, t + seconds);
+    thud.frequency.exponentialRampToValueAtTime(32, t + seconds + 0.3);
+    const thudEnv = gain(ctx, 0, g.master);
+    thud.connect(thudEnv);
+    pulse(thudEnv.gain, t + seconds, 0.45, 0.006, 0.11);
+    thud.start(t + seconds);
+    thud.stop(end);
+  }
+
+  /** DEV debug read of the listener and the grind pool. */
+  probe(): AudioProbe {
+    const g = this.g;
+    if (!g) return { state: this.state, listener: null, grind: [] };
+    const L = g.ctx.listener, l = this.lis;
+    const listener: AudioProbe['listener'] = L.positionX
+      ? { x: L.positionX.value, z: L.positionZ.value, forward: [L.forwardX.value, L.forwardY.value, L.forwardZ.value], up: [L.upX.value, L.upY.value, L.upZ.value] }
+      : { x: l.x, z: l.z, forward: [Math.sin(l.yaw), 0, -Math.cos(l.yaw)], up: [0, 1, 0] };
+    const grind = g.grind.map((v) => ({ id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value }));
+    return { state: g.ctx.state, listener, grind };
+  }
+
+  /** The graph, when one-shots can play now. */
+  private get live(): Graph | null {
+    return this.g?.ctx.state === 'running' ? this.g : null;
+  }
+}
+
+// ---- building blocks ----
+
+function glide(p: AudioParam, v: number, t: number, tau: number): void {
+  p.setTargetAtTime(v, t, tau);
+}
+
+/** setValueAtTime under glide's signature, so either can be picked. */
+function jump(p: AudioParam, v: number, t: number, _tau?: number): void {
+  p.setValueAtTime(v, t);
+}
+
+/** A spike on `p`: up to `peak` over `attack` seconds, then a decay with time constant `tau`. */
+function pulse(p: AudioParam, t: number, peak: number, attack: number, tau: number): void {
+  p.setValueAtTime(0, t);
+  p.linearRampToValueAtTime(peak, t + attack);
+  p.setTargetAtTime(0, t + attack, tau);
+}
+
+function gain(ctx: BaseAudioContext, v: number, to?: AudioNode): GainNode {
+  const n = ctx.createGain();
+  n.gain.value = v;
+  if (to) n.connect(to);
+  return n;
+}
+
+function filter(ctx: BaseAudioContext, type: BiquadFilterType, freq: number, q = 0.707): BiquadFilterNode {
+  const f = ctx.createBiquadFilter();
+  f.type = type;
+  f.frequency.value = freq;
+  f.Q.value = q;
+  return f;
+}
+
+function osc(ctx: BaseAudioContext, type: OscillatorType, freq: number): OscillatorNode {
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.value = freq;
+  return o;
+}
+
+/** A looping noise source; one-shots stop it with start()'s duration. */
+function noise(ctx: BaseAudioContext, buffer: AudioBuffer, rate = 1): AudioBufferSourceNode {
+  const s = ctx.createBufferSource();
+  s.buffer = buffer;
+  s.loop = true;
+  s.playbackRate.value = rate;
+  return s;
+}
+
+/** An HRTF panner at `pos` feeding `to`. */
+function panner(ctx: BaseAudioContext, f: Falloff, pos: SoundPos, to: AudioNode): PannerNode {
+  const p = ctx.createPanner();
+  p.panningModel = 'HRTF';
+  p.distanceModel = 'inverse';
+  p.refDistance = f.ref;
+  p.rolloffFactor = f.rolloff;
+  p.maxDistance = 10000;
+  if (p.positionX) {
+    p.positionX.value = pos.x;
+    p.positionY.value = 0;
+    p.positionZ.value = pos.z;
+  } else p.setPosition(pos.x, 0, pos.z);
+  p.connect(to);
+  return p;
+}
+
+/** Glides a long-lived panner to `pos`; a time constant of 0 puts it there at once. */
+function movePanner(p: PannerNode, pos: SoundPos, t: number, tau: number): void {
+  if (!p.positionX) return p.setPosition(pos.x, 0, pos.z);
+  const set = tau > 0 ? glide : jump;
+  set(p.positionX, pos.x, t, tau);
+  set(p.positionZ, pos.z, t, tau);
+}
+
+/**
+ * `seconds` of mono noise. White is flat; brown is integrated white, so mostly low rumble, with its mean removed
+ * and its ends matched so it loops without a click. Cosmetic, so Math.random is allowed.
+ */
+function noiseBuffer(ctx: BaseAudioContext, seconds: number, brown: boolean): AudioBuffer {
+  const buf = ctx.createBuffer(1, Math.round(seconds * ctx.sampleRate), ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  const n = d.length;
+  let b = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Math.random() * 2 - 1;
+    d[i] = brown ? (b = (b + 0.02 * w) / 1.02) : w;
+  }
+  if (brown) {
+    const drift = d[n - 1] - d[0];
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += (d[i] -= (drift * i) / (n - 1));
+    mean /= n;
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs((d[i] -= mean)));
+    for (let i = 0; i < n; i++) d[i] *= 0.9 / (peak || 1);
+  }
+  return buf;
+}
+
+function build(ctx: AudioContext, level: number): Graph {
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -10;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.25;
+  limiter.connect(ctx.destination);
+  const master = gain(ctx, level * MASTER, limiter);
+  const white = noiseBuffer(ctx, 2, false);
+  const brown = noiseBuffer(ctx, 6, true);
+  const L = ctx.listener;
+  if (L.positionX) {
+    L.positionY.value = 0;
+    L.forwardY.value = 0;
+    L.upX.value = 0;
+    L.upY.value = 1;
+    L.upZ.value = 0;
+  } else L.setOrientation(0, 0, -1, 0, 1, 0);
+  return {
+    ctx,
+    master,
+    white,
+    brown,
+    wind: windVoice(ctx, brown, master),
+    heart: heartVoice(ctx, brown, master),
+    grind: Array.from({ length: CONFIG.AUDIO.grindVoices }, () => grindVoice(ctx, white, brown, master)),
+  };
+}
+
+/** Two decorrelated bands of brown noise, one per ear, whose pitch howls and whose level gusts. Starts silent. */
+function windVoice(ctx: AudioContext, brown: AudioBuffer, master: AudioNode): GainNode {
+  const level = gain(ctx, 0, master);
+  const gusts = gain(ctx, 0.8, level);
+  const merge = ctx.createChannelMerger(2);
+  merge.connect(gusts);
+  const gust = osc(ctx, 'sine', 0.11);
+  gust.connect(gain(ctx, 0.25)).connect(gusts.gain);
+  const howl = osc(ctx, 'sine', 0.07);
+  const howlDepth = gain(ctx, 160);
+  howl.connect(howlDepth);
+  for (const ear of [0, 1]) {
+    const band = filter(ctx, 'bandpass', 420 + ear * 80, 0.6);
+    howlDepth.connect(band.frequency);
+    const src = noise(ctx, brown);
+    src.connect(band).connect(merge, 0, ear);
+    src.start(0, Math.random() * brown.duration);
+  }
+  gust.start();
+  howl.start();
+  return level;
+}
+
+/** A soft low thump (a triangle that drops in pitch, plus muffled noise) gated by an envelope the beats drive. */
+function heartVoice(ctx: AudioContext, brown: AudioBuffer, master: AudioNode): Heart {
+  const env = gain(ctx, 0);
+  env.connect(filter(ctx, 'lowpass', 320)).connect(gain(ctx, HEART_LEVEL, master));
+  const body = osc(ctx, 'triangle', 55);
+  body.connect(env);
+  const thump = noise(ctx, brown);
+  thump.connect(filter(ctx, 'lowpass', 160)).connect(gain(ctx, 0.5, env));
+  body.start();
+  thump.start(0, Math.random() * brown.duration);
+  return { env, pitch: body.frequency, last: -Infinity };
+}
+
+/** One lub-dub at audio time `t`; the dub follows closer at a fast rate. */
+function beat(h: Heart, t: number, period: number): void {
+  const dub = t + Math.min(0.18, period * 0.35);
+  pulse(h.env.gain, t, 1, 0.012, 0.03);
+  pulse(h.env.gain, dub, 0.6, 0.012, 0.03);
+  h.pitch.setValueAtTime(68, t);
+  h.pitch.exponentialRampToValueAtTime(42, t + 0.1);
+  h.pitch.setValueAtTime(62, dub);
+  h.pitch.exponentialRampToValueAtTime(40, dub + 0.1);
+}
+
+/**
+ * One pooled grind voice: brown-noise grit and a sawtooth rumble, a little white-noise scrape, all juddering at
+ * a few hertz, through an HRTF panner. Every voice gets its own pitches and noise offsets so a chorus of them does
+ * not phase. Silent until grindStart.
+ */
+function grindVoice(ctx: AudioContext, white: AudioBuffer, brown: AudioBuffer, master: AudioNode): GrindVoice {
+  const p = panner(ctx, GRIND_FALLOFF, { x: 0, z: 0 }, master);
+  const out = gain(ctx, 0, p);
+  const body = gain(ctx, 0.7, out);
+  const grit = noise(ctx, brown, 0.9 + Math.random() * 0.2);
+  grit.connect(filter(ctx, 'lowpass', 380 + Math.random() * 160, 0.9)).connect(body);
+  const scrape = noise(ctx, white);
+  scrape.connect(filter(ctx, 'bandpass', 1400 + Math.random() * 500, 1.2)).connect(gain(ctx, 0.1, body));
+  const rumble = osc(ctx, 'sawtooth', 34 + Math.random() * 10);
+  rumble.connect(filter(ctx, 'lowpass', 130)).connect(gain(ctx, 0.35, body));
+  const judder = osc(ctx, 'sine', 5 + Math.random() * 4);
+  judder.connect(gain(ctx, 0.3)).connect(body.gain);
+  grit.start(0, Math.random() * brown.duration);
+  scrape.start(0, Math.random() * white.duration);
+  rumble.start();
+  judder.start();
+  return { id: null, out, panner: p, freeSince: 0 };
+}

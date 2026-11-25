@@ -56,6 +56,8 @@ export class NightFlow {
   lanternOn = false;
   /** Debug G: a Husk's 'caught' and 'flush' are ignored, and so is being sealed in a vault (Game checks that). */
   god = false;
+  /** True when the player ran out of held breath on the last step. */
+  gasped = false;
   /** What the Husks were told about the player on the last step. */
   readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, holdingBreath: false, lanternOn: false, noisy: false, justHid: false };
   /** The figure for husks[i]. */
@@ -161,6 +163,7 @@ export class NightFlow {
    */
   step(dt: number, holdKey: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
     const { gasped } = stepBreath(this.breath, this.hiddenIn >= 0 && holdKey, dt);
+    this.gasped = gasped;
     const v = this.view;
     this.see(p);
     v.holdingBreath = this.breath.holding;

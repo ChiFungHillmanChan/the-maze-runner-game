@@ -1,0 +1,153 @@
+import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
+import type { Husk, HuskMode } from '../core/husk';
+import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
+
+// When the game makes which sound: footstep cadence, Husk clicks and sniffs, the heartbeat, the wind, and which
+// moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door, gasp)
+// straight on the AudioEngine (ruling R16).
+
+const A = CONFIG.AUDIO;
+/** Moving at least this fast (m/s) counts as walking; faster than STEP_MAX is a teleport (a wake, stepping out). */
+const STEP_MIN = 1.5;
+const STEP_MAX = CONFIG.PLAYER.sprint * 1.5;
+
+/** The AudioEngine calls the soundscape makes; the tests stand a recorder in for it. */
+export type SoundOut = Pick<AudioEngine, 'footstep' | 'grindStart' | 'grindStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener'>;
+
+/** A wall piece that moved on the last pose (a shift wall, gate leaf or vault door). A three.js Mesh fits. */
+export interface Mover {
+  readonly id: number;
+  readonly position: SoundPos;
+}
+
+export interface SoundFrame {
+  /** Real seconds since the last frame, clamped like the logic step. */
+  dt: number;
+  tp: TimePoint;
+  player: { readonly x: number; readonly z: number; readonly yaw: number; readonly noisy: boolean };
+  hidden: boolean;
+  /** The player's steps make no sound: a blackout, the exit door opening, or the run over. */
+  silentSteps: boolean;
+  husks: readonly Husk[];
+  /** The pieces that moved on this frame's pose. */
+  movers: readonly Mover[];
+}
+
+/** Wind by day: full all day, dying away over dusk, still at night, rising again over dawn. */
+export function windLevel(tp: TimePoint): number {
+  switch (tp.phase) {
+    case 'day':
+      return 1;
+    case 'dusk':
+      return 1 - tp.t / CONFIG.DUSK;
+    case 'night':
+      return 0;
+    case 'dawn':
+      return tp.t / CONFIG.DAWN;
+  }
+}
+
+export class Soundscape {
+  /** Seconds until the next footstep may fall. */
+  private stepWait = 0;
+  private lastX = NaN;
+  private lastZ = NaN;
+  /** Per Husk id: seconds to its next click, and its mode on the last frame. */
+  private readonly clickWait = new Map<number, number>();
+  private readonly modes = new Map<number, HuskMode>();
+  /** Ids of the pieces with a grind voice now. */
+  private readonly grinding = new Set<number>();
+  /** Seconds to the next grind re-pick. */
+  private repick = 0;
+
+  /** `random` is cosmetic (click spacing), so Math.random is allowed. */
+  constructor(private readonly out: SoundOut, private readonly random: () => number = Math.random) {}
+
+  update(f: SoundFrame): void {
+    this.out.setListener(f.player.x, f.player.z, f.player.yaw);
+    this.footsteps(f);
+    this.husks(f);
+    this.out.heartbeat(this.bpm(f));
+    this.out.wind(windLevel(f.tp));
+    this.grind(f);
+  }
+
+  /** Every 0.5 s walking and 0.33 s sprinting; the first step of a walk falls at once. */
+  private footsteps(f: SoundFrame): void {
+    const p = f.player;
+    const speed = Math.hypot(p.x - this.lastX, p.z - this.lastZ) / f.dt; // NaN on the first frame
+    this.lastX = p.x;
+    this.lastZ = p.z;
+    const walking = !f.hidden && !f.silentSteps && speed >= STEP_MIN && speed <= STEP_MAX;
+    if (!walking) {
+      this.stepWait = Math.max(0, this.stepWait - f.dt);
+      return;
+    }
+    if (this.stepWait <= 0) {
+      this.out.footstep(p.noisy);
+      this.stepWait += p.noisy ? A.stepSprint : A.stepWalk;
+    }
+    this.stepWait -= f.dt;
+  }
+
+  /** Each Husk clicks every 1–3 s, and sniffs as it starts a sniff. */
+  private husks(f: SoundFrame): void {
+    for (const h of f.husks) {
+      if (h.mode === 'sniff' && this.modes.get(h.id) !== 'sniff') this.out.sniff(h);
+      this.modes.set(h.id, h.mode);
+      let wait = (this.clickWait.get(h.id) ?? this.clickGap()) - f.dt;
+      if (wait <= 0) {
+        this.out.huskClick(h);
+        wait += this.clickGap();
+      }
+      this.clickWait.set(h.id, wait);
+    }
+    if (this.modes.size > f.husks.length) {
+      for (const id of this.modes.keys()) {
+        if (f.husks.some((h) => h.id === id)) continue;
+        this.modes.delete(id);
+        this.clickWait.delete(id);
+      }
+    }
+  }
+
+  private clickGap(): number {
+    return A.clickMin + this.random() * (A.clickMax - A.clickMin);
+  }
+
+  /** At night while hidden, or with a Husk within 20 m; 0 (silent) otherwise. */
+  private bpm(f: SoundFrame): number {
+    if (f.tp.phase !== 'night') return 0;
+    let nearest = Infinity;
+    for (const h of f.husks) nearest = Math.min(nearest, Math.hypot(h.x - f.player.x, h.z - f.player.z));
+    return f.hidden || nearest <= A.heartbeat.far ? heartbeatBpm(nearest) : 0;
+  }
+
+  /**
+   * A piece's voice stops the frame it stops moving. About 4 times a second the voices are re-picked for the
+   * nearest moving pieces, which also moves each voice along with its piece; the first pieces to move get one at once.
+   */
+  private grind(f: SoundFrame): void {
+    for (const id of this.grinding) {
+      if (f.movers.some((m) => m.id === id)) continue;
+      this.out.grindStop(id);
+      this.grinding.delete(id);
+    }
+    if (this.grinding.size === 0 && f.movers.length > 0) this.repick = 0;
+    if ((this.repick -= f.dt) > 0) return;
+    this.repick = A.grindRepick;
+    const { x, z } = f.player;
+    const dist = (m: Mover): number => Math.hypot(m.position.x - x, m.position.z - z);
+    const nearest = [...f.movers].sort((a, b) => dist(a) - dist(b)).slice(0, A.grindVoices);
+    for (const id of this.grinding) {
+      if (nearest.some((m) => m.id === id)) continue;
+      this.out.grindStop(id);
+      this.grinding.delete(id);
+    }
+    for (const m of nearest) {
+      this.out.grindStart(m.id, m.position);
+      this.grinding.add(m.id);
+    }
+  }
+}

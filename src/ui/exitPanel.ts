@@ -50,7 +50,12 @@ export class ExitPanel {
   private winning = false;
   private timer = 0;
 
-  constructor(private readonly uiRoot: HTMLElement, private readonly model: ExitPanelModel, private readonly onWin: () => void) {}
+  constructor(
+    private readonly uiRoot: HTMLElement,
+    private readonly model: ExitPanelModel,
+    private readonly onWin: () => void,
+    private readonly onWrong: () => void,
+  ) {}
 
   open(): void {
     const root = (this.root ??= this.build());
@@ -79,6 +84,7 @@ export class ExitPanel {
     this.busy = true;
     const root = this.root!;
     if (result === 'wrong') {
+      this.onWrong();
       // Restart the shake even when the previous one has only just finished.
       root.classList.remove('buzz');
       void root.offsetWidth;

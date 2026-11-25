@@ -160,6 +160,20 @@ test('Space drives the breath meter while hidden; sprinting and gasps are noisy'
   expect(flow.view.holdingBreath).toBe(false);
 });
 
+test('gasped is set for the step the held breath runs out, and only that step (the gasp sound hangs on it)', () => {
+  const { flow } = make();
+  const tp = night(1);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  flow.hide(SPOT.id, p);
+  const seen: boolean[] = [];
+  for (let i = 0; i < 8; i++) {
+    flow.step(1, true, p, boxes);
+    seen.push(flow.gasped);
+  }
+  expect(seen).toEqual([false, false, false, false, false, true, false, false]);
+});
+
 /** One Husk of night 1 put right beside the player in SPOT's cell, the other left in its burrow. */
 const huskBeside = (flow: NightFlow, mode: 'chase' | 'flush') => {
   const h = flow.husks[0], a = anchorOf(SPOT.cell, SPOT.side), c = cellCenter(SPOT.cell);

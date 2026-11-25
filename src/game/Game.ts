@@ -1,4 +1,6 @@
 import type { Object3D, WebGLInfo } from 'three';
+import { AudioEngine } from '../audio/audio';
+import { Soundscape } from '../audio/soundscape';
 import { CONFIG } from '../config';
 import { GameClock, PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
 import { CELL_COUNT, N, cellIdx, worldToCell } from '../core/grid';
@@ -63,6 +65,8 @@ export class Game {
   timeScale = 1;
   /** Present with ?debug=1. */
   readonly debug: DebugOverlay | null;
+  readonly audio = new AudioEngine();
+  private readonly soundscape = new Soundscape(this.audio);
   private readonly dust = new WallDust();
   private readonly hint: HTMLElement;
   /** Indexed by page - 1. */
@@ -117,7 +121,10 @@ export class Game {
 
     const canvas = this.view.renderer.domElement;
     this.input = new Input(canvas);
-    canvas.addEventListener('click', () => this.input.requestLock());
+    canvas.addEventListener('click', () => {
+      this.audio.unlock(); // the click is a user gesture, which WebAudio needs to start
+      this.input.requestLock();
+    });
 
     this.hint = document.createElement('div');
     this.hint.className = 'hint';
@@ -126,7 +133,7 @@ export class Game {
     this.hud = new Hud(uiRoot);
     this.journal = new Journal(uiRoot);
     this.pageOverlay = new PageOverlay(uiRoot);
-    this.exitPanel = new ExitPanel(uiRoot, new ExitPanelModel(this.world.code), () => this.startEscape());
+    this.exitPanel = new ExitPanel(uiRoot, new ExitPanelModel(this.world.code), () => this.startEscape(), () => this.audio.buzz());
     this.blackout = new Blackout(new Fade(uiRoot));
 
     this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(uiRoot) : null;
@@ -153,6 +160,16 @@ export class Game {
     this.update(dt);
     this.draw(now, dt);
     this.updateHud();
+    // After draw, whose applyPoses lists the pieces moving this frame.
+    this.soundscape.update({
+      dt,
+      tp: this.clock.timePoint(),
+      player: this.player,
+      hidden: this.night.hiddenIn >= 0,
+      silentSteps: this.blackout.active || this.doorOpen >= 0 || this.run.status !== 'playing',
+      husks: this.night.husks,
+      movers: this.maze.moving,
+    });
     this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages, this.night);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
@@ -194,7 +211,9 @@ export class Game {
     }
     if (this.doorOpen >= 0) return;
     night.sync(tp);
-    if (night.step(dt, input.holdBreath, this.player, boxes) === 'caught') this.onCaught();
+    const event = night.step(dt, input.holdBreath, this.player, boxes);
+    if (night.gasped) this.audio.gasp();
+    if (event === 'caught') this.onCaught();
   }
 
   /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
@@ -296,6 +315,7 @@ export class Game {
     this.pageOverlay.open(page, this.world.code[page - 1], this.world.pages[page - 1].hint);
     this.pageMoveLatch = true;
     this.pendingToast = `Page ${this.pagesFound()}/${CONFIG.PAGES}`;
+    this.audio.pickup();
   }
 
   /** Collected pages leave the world, and the exit dials light once every page is held. */
@@ -308,6 +328,7 @@ export class Game {
 
   private startEscape(): void {
     this.doorOpen = 0;
+    this.audio.doorOpen(DOOR_OPEN_SECONDS);
   }
 
   /** Sinks the exit door; once it is down the run is won and the end screen comes up. */
@@ -321,7 +342,8 @@ export class Game {
 
   private onClockEvent(e: ClockEvent): void {
     const tp = this.clock.timePoint();
-    if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
+    if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
+    else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.onDawn();
     else if (e.type === 'timeUp') this.lose();
     else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
@@ -424,6 +446,11 @@ export class Game {
     });
     debug.addKey('G', 'god mode', () => (this.pendingToast = `God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
     debug.addKey('H', 'spawn a Husk', () => (this.pendingToast = this.night.debugSpawn(this.player, this.clock.timePoint())));
+    let muted = false;
+    debug.addKey('Alt+V', 'mute sound', () => {
+      this.audio.setMaster((muted = !muted) ? 0 : 1);
+      this.pendingToast = `Sound ${muted ? 'off' : 'on'}`;
+    });
     return debug;
   }
 

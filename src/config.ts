@@ -80,4 +80,18 @@ export const CONFIG = {
   FOG_NIGHT: 25,
   PAGES: 6,
   GLYPHS: 12,
+
+  AUDIO: {
+    /** Seconds between footsteps. */
+    stepWalk: 0.5,
+    stepSprint: 0.33,
+    /** Each Husk clicks every clickMin..clickMax seconds. */
+    clickMin: 1,
+    clickMax: 3,
+    /** Heartbeat: `slow` bpm at `far` metres or more from the nearest Husk, `fast` at `near` or less. */
+    heartbeat: { far: 20, near: 3, slow: 60, fast: 140 },
+    /** Spatial grind voices at most, on the nearest moving pieces, re-picked every `grindRepick` seconds. */
+    grindVoices: 6,
+    grindRepick: 0.25,
+  },
 } as const;
