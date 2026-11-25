@@ -144,19 +144,34 @@ function rollWave(
   return null;
 }
 
+/** Sectors shifted on `night`: SHIFT_SECTORS per night, then its last value for every overtime night. */
+export function shiftSectorCount(night: number): number {
+  return CONFIG.SHIFT_SECTORS[Math.min(night, CONFIG.SHIFT_SECTORS.length) - 1];
+}
+
 /**
- * The run's wall states. states[0] is the base (all zeros) and states[(night-1)*3 + wave] the state after
- * that wave. Each night shifts SHIFT_SECTORS[night-1] sectors in all three of its waves.
+ * The run's wall states through `throughNight`. states[0] is the base (all zeros) and states[(night-1)*3 + wave]
+ * the state after that wave. Each night shifts shiftSectorCount(night) sectors in all three of its waves.
  */
-export function planNights(seed: number, parts: WallParts): NightPlan {
-  const states: Uint8Array[] = [new Uint8Array(parts.shiftWalls.length)];
-  const shiftedSectors: number[][] = [[]];
-  let fallbacks = 0;
+export function planNights(seed: number, parts: WallParts, throughNight: number = CONFIG.DAYS): NightPlan {
+  const plan: NightPlan = { states: [new Uint8Array(parts.shiftWalls.length)], shiftedSectors: [[]], fallbacks: 0 };
+  extendNights(seed, parts, plan, throughNight);
+  return plan;
+}
+
+/**
+ * Appends to `plan` the nights it lacks, up to `throughNight`; nothing when they are already planned. Every night is
+ * rolled from the seed and the state before it, so planning on demand gives exactly the states planned up front.
+ */
+export function extendNights(seed: number, parts: WallParts, plan: NightPlan, throughNight: number): void {
+  const first = (plan.states.length - 1) / WAVES + 1;
+  if (first > throughNight) return;
+  const { states, shiftedSectors } = plan;
   const vaultCells = new Set(parts.vaults.map((v) => v.cell));
-  for (let night = 1; night <= CONFIG.DAYS; night++) {
+  for (let night = first; night <= throughNight; night++) {
     const sectors = rngFor(seed, 'night', night)
       .shuffle(SECTORS.map((s) => s.id))
-      .slice(0, CONFIG.SHIFT_SECTORS[night - 1])
+      .slice(0, shiftSectorCount(night))
       .sort((a, b) => a - b);
     const movers = parts.shiftWalls.filter((w) => sectors.includes(w.sector));
     for (let wave = 1; wave <= WAVES; wave++) {
@@ -169,9 +184,8 @@ export function planNights(seed: number, parts: WallParts): NightPlan {
       } else {
         states.push(prev.slice());
         shiftedSectors.push([]);
-        fallbacks++;
+        plan.fallbacks++;
       }
     }
   }
-  return { states, shiftedSectors, fallbacks };
 }

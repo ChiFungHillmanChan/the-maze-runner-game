@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from './clock';
 import type { Walls } from './grid';
-import type { Layout } from './layout';
+import { planThrough, type Layout } from './layout';
 import { wallsForState } from './shiftWalls';
 import type { Vault } from './vaults';
 
@@ -32,6 +32,7 @@ export function stateIndexAt(tp: TimePoint): number {
 
 /** Per shift wall, 0..1 from edges[0] to edges[1]. Walls a wave changes ease over SHIFT_DURATION. */
 export function shiftPoseAt(layout: Layout, tp: TimePoint): Float32Array {
+  planThrough(layout, tp.day);
   const k = stateIndexAt(tp);
   const to = layout.states[k];
   const pose = Float32Array.from(to);
@@ -92,6 +93,7 @@ export function openVaultsAt(layout: Layout, tp: TimePoint): number {
  * nothing passes where it still stands.
  */
 export function wallsAt(layout: Layout, tp: TimePoint): Walls {
+  planThrough(layout, tp.day);
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });

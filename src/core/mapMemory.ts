@@ -1,13 +1,13 @@
 import { CONFIG } from '../config';
 import type { Phase } from './clock';
 import { CELL_COUNT, DIRS, N, canPass, cellCenter, cellIdx, cellXY, edgeCells, neighbor, worldToCell, type Dir, type Walls } from './grid';
-import type { Layout } from './layout';
+import { planThrough, type Layout } from './layout';
 import { segmentClear } from './los';
 import { sectorOfCell } from './sectors';
 import { wallsForState } from './shiftWalls';
 
-/** The highest state index a run reaches (states has one entry per wave plus the base). */
-export const LAST_STATE = CONFIG.DAYS * CONFIG.WAVE_TIMES.length;
+/** The night whose waves produce state k: the one planThrough must reach before states[k] is read. */
+const nightOfState = (k: number): number => Math.ceil(k / CONFIG.WAVE_TIMES.length);
 
 /** How far the player takes in cells: far by day and dawn, short at dusk and night unless the lantern is lit. */
 export function viewRange(phase: Phase, lanternOn: boolean): number {
@@ -45,22 +45,21 @@ const staleCache = new WeakMap<Layout, Uint8Array[]>();
 /**
  * Per state index k, 1 for every cell that wave k may have changed (ruling R5): the cells of the sectors that
  * shifted at k, plus the cells of both edges of every shift wall whose state changed at k. The second set
- * matters because a shift wall can straddle a sector boundary.
+ * matters because a shift wall can straddle a sector boundary. The cached masks grow as `L.states` does.
  */
 function staleMasks(L: Layout): Uint8Array[] {
   let masks = staleCache.get(L);
-  if (masks) return masks;
-  masks = L.states.map(() => new Uint8Array(CELL_COUNT));
-  for (let k = 1; k < L.states.length; k++) {
-    const mask = masks[k];
+  if (!masks) staleCache.set(L, (masks = [new Uint8Array(CELL_COUNT)]));
+  for (let k = masks.length; k < L.states.length; k++) {
+    const mask = new Uint8Array(CELL_COUNT);
     const sectors = L.shiftedSectors[k];
     for (let c = 0; c < CELL_COUNT; c++) if (sectors.includes(sectorOfCell(c))) mask[c] = 1;
     for (const sw of L.shiftWalls) {
       if (L.states[k][sw.id] === L.states[k - 1][sw.id]) continue;
       for (const e of sw.edges) for (const c of edgeCells(e)) mask[c] = 1;
     }
+    masks.push(mask);
   }
-  staleCache.set(L, masks);
   return masks;
 }
 
@@ -68,6 +67,7 @@ const wallsCache = new WeakMap<Layout, Walls[]>();
 
 /** The walls of state k as the map knows them: gates drawn open, vault doors drawn shut. */
 function mapWallsAt(L: Layout, k: number): Walls {
+  planThrough(L, nightOfState(k));
   let byState = wallsCache.get(L);
   if (!byState) wallsCache.set(L, (byState = []));
   return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [] }));
@@ -76,13 +76,13 @@ function mapWallsAt(L: Layout, k: number): Walls {
 /** What the player has seen of the maze, and when: the state index each cell was last seen at. */
 export class MapMemory {
   /** Per cell, the state index it was last seen at; -1 = never. */
-  readonly seen = new Int16Array(CELL_COUNT).fill(-1);
+  readonly seen = new Int32Array(CELL_COUNT).fill(-1);
 
-  /** `saved` is a previous toJSON(). Anything that is not a valid state index reads as never seen. */
+  /** `saved` is a previous toJSON(). Anything that is not a whole state index of 0 or more reads as never seen. */
   constructor(saved?: number[]) {
     if (saved?.length !== CELL_COUNT) return;
     saved.forEach((k, c) => {
-      if (Number.isInteger(k) && k >= 0 && k <= LAST_STATE) this.seen[c] = k;
+      if (Number.isInteger(k) && k >= 0) this.seen[c] = k;
     });
   }
 
@@ -94,9 +94,9 @@ export class MapMemory {
   isStale(world: Layout, cell: number, currentIndex: number): boolean {
     const from = this.seen[cell];
     if (from < 0) return false;
+    planThrough(world, nightOfState(currentIndex));
     const masks = staleMasks(world);
-    const to = Math.min(currentIndex, masks.length - 1);
-    for (let k = from + 1; k <= to; k++) if (masks[k][cell]) return true;
+    for (let k = from + 1; k <= currentIndex; k++) if (masks[k][cell]) return true;
     return false;
   }
 
@@ -113,6 +113,7 @@ export class MapMemory {
    * from the one seen more recently, then the fresh one, then the lower index, so newer knowledge wins.
    */
   knownWalls(world: Layout, currentIndex: number): KnownWall[] {
+    planThrough(world, nightOfState(Math.max(currentIndex, ...this.seen)));
     const rank = new Int32Array(CELL_COUNT).fill(-1);
     for (let c = 0; c < CELL_COUNT; c++) {
       if (this.seen[c] >= 0) rank[c] = this.seen[c] * 2 + (this.isStale(world, c, currentIndex) ? 0 : 1);

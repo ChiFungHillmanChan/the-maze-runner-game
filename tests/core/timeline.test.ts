@@ -1,11 +1,13 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
+import { EDGE_COUNT } from '../../src/core/grid';
 import { buildLayout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
   DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
+import { createWorld } from '../../src/core/world';
 
 const L = buildLayout(7);
 
@@ -122,4 +124,11 @@ test('M11: a Husk paths through a vault door only where the player could pass, a
   expect(door(135.25)).toBe(0);
   expect(door(135.35)).toBe(1);
   expect(door(136)).toBe(1); // pose 0.33: it was open to the Husks until 136.5 before
+});
+
+test('wallsAt plans the walls it needs, however late the night', () => {
+  const w = createWorld(7);
+  const walls = wallsAt(w, { day: 30, phase: 'night', t: 80 });
+  expect(walls).toHaveLength(EDGE_COUNT);
+  expect(w.states.length).toBeGreaterThanOrEqual(30 * 3 + 1);
 });

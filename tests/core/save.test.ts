@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { LAST_STATE } from '../../src/core/mapMemory';
 import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadSettings, saveGame, saveSettings, shouldAutosave, type KV, type SaveData } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
@@ -53,9 +52,9 @@ test('the keys are shiftwall.save.v1 and shiftwall.settings.v1', () => {
   expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
 });
 
-test('a cycle outside 1..DAYS - 1, or not a whole day, loads as null (M5: the last dawn would Continue into the loss)', () => {
-  for (const cycle of [0, -1, CONFIG.DAYS, CONFIG.DAYS + 1, 2.5, Number.NaN, '3', null]) expect(loadGame(stored({ cycle }))).toBeNull();
-  for (const cycle of [1, CONFIG.DAYS - 1]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
+test('a cycle below 1, or not a whole day, loads as null; overtime cycles load', () => {
+  for (const cycle of [0, -1, 2.5, Number.NaN, '3', null]) expect(loadGame(stored({ cycle }))).toBeNull();
+  for (const cycle of [1, CONFIG.DAYS - 1, CONFIG.DAYS, CONFIG.DAYS + 1, 50]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
 });
 
 test('pages must be one boolean per page', () => {
@@ -66,12 +65,13 @@ test('pages must be one boolean per page', () => {
   expect(loadGame(stored({ pages: { length: 6 } }))).toBeNull();
 });
 
-test('seen must hold one whole state index (or -1) per cell', () => {
+test('seen must hold one whole state index (or -1) per cell, up to the dawn of its cycle', () => {
   expect(loadGame(stored({ seen: [-1, 0, 2] }))).toBeNull();
   expect(loadGame(stored({ seen: new Array(CELL_COUNT + 1).fill(-1) }))).toBeNull();
   const bad = (v: unknown) => { const seen: unknown[] = new Array(CELL_COUNT).fill(-1); seen[500] = v; return stored({ seen }); };
-  for (const v of [-2, LAST_STATE + 1, 1.5, '3', null, true]) expect(loadGame(bad(v))).toBeNull();
-  expect(loadGame(bad(LAST_STATE))?.seen[500]).toBe(LAST_STATE);
+  const dawn = data.cycle * CONFIG.WAVE_TIMES.length;
+  for (const v of [-2, dawn + 1, 1.5, '3', null, true]) expect(loadGame(bad(v))).toBeNull();
+  expect(loadGame(bad(dawn))?.seen[500]).toBe(dawn);
 });
 
 test('caught and nightsOutside must be whole numbers, zero or more', () => {
@@ -140,4 +140,19 @@ test('a dawn autosaves while the run plays, except the last dawn: it is always t
   expect(shouldAutosave(CONFIG.DAYS, 'playing')).toBe(false); // slept on the last night, or caught into its dawn
   expect(shouldAutosave(3, 'won')).toBe(false);
   expect(shouldAutosave(3, 'lost')).toBe(false);
+});
+
+test('loads a save from day 20 of overtime', () => {
+  const seen = new Array<number>(CELL_COUNT).fill(-1); seen[10] = 60; seen[11] = 59;
+  expect(loadGame(stored({ cycle: 20, seen }))).toEqual({ ...data, cycle: 20, seen });
+});
+
+test('rejects a seen index beyond its own dawn', () => {
+  const seen = new Array<number>(CELL_COUNT).fill(-1); seen[10] = 10;
+  expect(loadGame(stored({ cycle: 3, seen }))).toBeNull();
+});
+
+test('a save written before overtime still loads', () => {
+  const seen = Array.from({ length: CELL_COUNT }, (_, c) => (c % 20) - 1); // -1..18
+  expect(loadGame(stored({ cycle: 6, seen }))).toEqual({ ...data, cycle: 6, seen });
 });

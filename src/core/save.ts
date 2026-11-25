@@ -1,7 +1,6 @@
 import { CONFIG } from '../config';
 import type { RunState } from './rules';
 import { CELL_COUNT, worldToCell } from './grid';
-import { LAST_STATE } from './mapMemory';
 
 // The dawn autosave and the player's settings, kept in a key-value store (localStorage in the browser). Nothing
 // here throws: blocked or throwing storage, bad JSON and saves of the wrong shape all read as "nothing saved".
@@ -13,13 +12,13 @@ export const SETTINGS_KEY = 'shiftwall.settings.v1';
 export interface SaveData {
   v: 1;
   seed: number;
-  /** The cycle whose dawn the run resumes at, 1..DAYS - 1: the last dawn is the loss and is never saved. */
+  /** The cycle whose dawn the run resumes at: any whole number from 1, overtime cycles included. */
   cycle: number;
   /** Indexed by page - 1. */
   pages: boolean[];
   caught: number;
   nightsOutside: number;
-  /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never. */
+  /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never; at most cycle * 3, that dawn's. */
   seen: number[];
   /** Where the player stood and faced at that dawn (world metres, radians). Older saves have none: the Yard centre. */
   pos?: SavedSpot;
@@ -96,10 +95,11 @@ export function loadGame(kv: KV | null): SaveData | null {
   const s = read(kv, SAVE_KEY) as Partial<Record<keyof SaveData, unknown>> | null;
   if (typeof s !== 'object' || s === null || s.v !== 1) return null;
   const { seed, cycle, pages, caught, nightsOutside, seen, pos } = s;
-  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, CONFIG.DAYS - 1)) return null;
+  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1)) return null;
   if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0)) return null;
   if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
-  if (!Array.isArray(seen) || seen.length !== CELL_COUNT || !seen.every((k) => isWhole(k, -1, LAST_STATE))) return null;
+  const dawnState = cycle * CONFIG.WAVE_TIMES.length; // stateIndexAt the dawn of `cycle`
+  if (!Array.isArray(seen) || seen.length !== CELL_COUNT || !seen.every((k) => isWhole(k, -1, dawnState))) return null;
   const out: SaveData = { v: 1, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen] };
   if (pos === undefined) return out;
   const spot = readSpot(pos);

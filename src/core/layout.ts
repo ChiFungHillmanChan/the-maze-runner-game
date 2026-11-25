@@ -1,7 +1,7 @@
 import type { Walls } from './grid';
 import { generateBaseMaze, type BaseMaze } from './mazeGen';
 import { placeLandmarks } from './sectors';
-import { pickShiftWalls, planNights, type ShiftWall } from './shiftWalls';
+import { extendNights, pickShiftWalls, planNights, type ShiftWall } from './shiftWalls';
 import { placeVaults, type Vault } from './vaults';
 
 export interface Layout {
@@ -13,7 +13,10 @@ export interface Layout {
   /** Base walls minus every shift-wall edge. Gates and vault doors are 0 here; wallsForState applies them. */
   fixed: Walls;
   shiftWalls: ShiftWall[];
-  /** Length 22: k = 0 is the base (all zeros), k = (night-1)*3 + wave is the state after that wave. */
+  /**
+   * k = 0 is the base (all zeros), k = (night-1)*3 + wave is the state after that wave. Nights 1..DAYS are planned
+   * up front and later nights on demand: call planThrough before indexing.
+   */
   states: Uint8Array[];
   /** Sectors that shifted at wave k: [] at k = 0 and on a fallback. */
   shiftedSectors: number[][];
@@ -30,4 +33,9 @@ export function buildLayout(seed: number): Layout {
   for (const sw of shiftWalls) for (const e of sw.edges) fixed[e] = 0;
   const plan = planNights(seed, { base, fixed, shiftWalls, vaults });
   return { seed, base, landmarks, vaults, fixed, shiftWalls, ...plan };
+}
+
+/** Plans `layout.states` (and shiftedSectors, fallbacks) through `night`, in place; nothing when already planned. */
+export function planThrough(layout: Layout, night: number): void {
+  extendNights(layout.seed, layout, layout, night);
 }

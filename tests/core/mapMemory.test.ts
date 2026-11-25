@@ -104,9 +104,9 @@ test('knownWalls never comes from an unseen cell, takes a shared wall from the f
 
 test('a saved map survives a round trip; bad saved entries read as never seen', () => {
   const saved = Array(CELL_COUNT).fill(-1);
-  saved[3] = 4; saved[4] = Number.NaN; saved[5] = 999; saved[6] = 2.5;
+  saved[3] = 4; saved[4] = Number.NaN; saved[5] = -2; saved[6] = 2.5; saved[7] = 999; // 999: night 333, still valid
   const m = new MapMemory(saved);
-  expect([m.seen[3], m.seen[4], m.seen[5], m.seen[6]]).toEqual([4, -1, -1, -1]);
+  expect([m.seen[3], m.seen[4], m.seen[5], m.seen[6], m.seen[7]]).toEqual([4, -1, -1, -1, 999]);
   expect(new MapMemory(m.toJSON()).toJSON()).toEqual(m.toJSON());
   expect(new MapMemory([1, 2, 3]).seen.every(v => v === -1)).toBe(true);
 });
@@ -115,4 +115,13 @@ test('viewRange: far by day, short in the dark unless the lantern is lit', () =>
   expect(viewRange('day', false)).toBe(20); expect(viewRange('dawn', false)).toBe(20);
   expect(viewRange('dusk', false)).toBe(6); expect(viewRange('night', false)).toBe(6);
   expect(viewRange('night', true)).toBe(CONFIG.LANTERN_RANGE); expect(viewRange('dusk', true)).toBe(15);
+});
+
+test('a cell seen at state 90 (night 30) is kept and judged against later waves', () => {
+  const w = createWorld(7);
+  const saved = new Array(CELL_COUNT).fill(-1); saved[100] = 90;
+  const m = new MapMemory(saved);
+  expect(m.seen[100]).toBe(90);
+  expect(() => m.isStale(w, 100, 96)).not.toThrow();
+  expect(() => m.knownWalls(w, 96)).not.toThrow();
 });

@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  CELL_COUNT, EDGE_COUNT, N, V_EDGES, cellIdx, edgeBetween, edgeCells, edgeIsVertical,
+  CELL_COUNT, EDGE_COUNT, N, V_EDGES, YARD_CENTRE, cellIdx, edgeBetween, edgeCells, edgeIsVertical,
 } from '../../src/core/grid';
 import { buildLayout } from '../../src/core/layout';
 import { bfsDistances } from '../../src/core/pathfind';
 import { isYard, sectorOfCell } from '../../src/core/sectors';
-import { wallsForState } from '../../src/core/shiftWalls';
+import { extendNights, planNights, shiftSectorCount, wallsForState } from '../../src/core/shiftWalls';
 
 const L = buildLayout(7);
 
@@ -173,4 +173,37 @@ test('buildLayout is deterministic', () => {
   expect(again.states).toEqual(L.states);
   expect(again.shiftedSectors).toEqual(L.shiftedSectors);
   expect(again.fallbacks).toBe(L.fallbacks);
+});
+
+test('planning nights on demand gives exactly the states planned up front', () => {
+  const upFront = planNights(7, L, 12);
+  const lazy = planNights(7, L); // nights 1..7
+  expect(lazy.states).toHaveLength(22);
+  extendNights(7, L, lazy, 9);
+  extendNights(7, L, lazy, 12);
+  extendNights(7, L, lazy, 10); // already planned: no change
+  expect(upFront.states).toHaveLength(12 * 3 + 1);
+  expect(lazy.states).toEqual(upFront.states);
+  expect(lazy.shiftedSectors).toEqual(upFront.shiftedSectors);
+  expect(lazy.fallbacks).toBe(upFront.fallbacks);
+});
+
+test('overtime nights shift the last SHIFT_SECTORS count', () => {
+  expect([1, 4, 7, 8, 30].map(shiftSectorCount)).toEqual([2, 3, 3, 3, 3]);
+});
+
+test('every overtime wall state keeps every non-vault cell reachable from the Yard', () => {
+  const failures: string[] = [];
+  for (const seed of [1, 2]) {
+    const l = buildLayout(seed);
+    const plan = planNights(seed, l, 15);
+    const vaultCells = new Set(l.vaults.map(v => v.cell));
+    for (let k = 7 * 3 + 1; k <= 15 * 3; k++) {
+      const d = bfsDistances(wallsForState(l, plan.states[k], { gatesClosed: false, openVaults: [] }), [YARD_CENTRE]);
+      let unreachable = 0;
+      for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && d[c] < 0) unreachable++;
+      if (unreachable > 0) failures.push(`seed ${seed} k ${k}: ${unreachable} unreachable cells`);
+    }
+  }
+  expect(failures).toEqual([]);
 });
