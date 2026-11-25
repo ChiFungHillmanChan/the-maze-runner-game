@@ -7,8 +7,12 @@ import type { World } from './world';
 
 // ---- the Yard's furniture, and what of each landmark is solid: where render/ builds them and game/ collides ----
 
-/** Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. */
-export const CAMPFIRE = { x: 0, z: 3.7, half: 0.5 } as const;
+/**
+ * Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. Husks
+ * walk the lines between cell centres (every 4 m, so x and z multiples of CELL) and ignore props, so the fire sits in
+ * the middle of a block of four Yard cells, well off those lines; tests/core/placements.test.ts pins the clearance.
+ */
+export const CAMPFIRE = { x: 1.9, z: -1.9, half: 0.5 } as const;
 /**
  * The crates on the Yard floor, `size` m a side and turned `turn` radians; render/props.ts builds them, with one more
  * stacked on the first two. Each is solid in its square unturned. The bedroll is ankle-high and stays walkable.

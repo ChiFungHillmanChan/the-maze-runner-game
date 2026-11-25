@@ -150,10 +150,17 @@ describe('solid props (ruling R7)', () => {
     }
   });
 
-  test('walking south from the bedroll stops short of the campfire', () => {
-    const p = { ...newPlayer(cellIdx(15, 15)), x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, yaw: Math.PI };
-    walk(p, 2, liveBoxSource(W, DAY));
-    expect(p.z).toBeLessThan(CAMPFIRE.z - CAMPFIRE.half - r + 1e-6);
+  test('walking from the bedroll at the campfire stops at its ring, then slides past', () => {
+    const p = { ...newPlayer(cellIdx(15, 15)), x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z };
+    p.yaw = Math.atan2(CAMPFIRE.x - p.x, -(CAMPFIRE.z - p.z));
+    const fire = propBoxes(W)[SECTORS.length], boxes = liveBoxSource(W, DAY);
+    let closest = Infinity;
+    for (let t = 0; t < 3; t += 1 / 60) {
+      stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
+      expect(touches(p, fire)).toBe(false);
+      closest = Math.min(closest, Math.hypot(CAMPFIRE.x - p.x, CAMPFIRE.z - p.z));
+    }
+    expect(closest).toBeLessThan(CAMPFIRE.half + r + 0.3); // it did reach the ring
   });
 
   test('a prop keeps every cell centre and every page, hide spot and exit anchor clear, so E still reaches them', () => {
