@@ -60,6 +60,8 @@ export const CONFIG = {
     sniffTime: 4,
     sniffGrace: 0.6,
     flushStun: 1.0,
+    /** Seconds a Husk takes to rise out of its burrow at nightfall; it hunts only once it is out. */
+    emerge: 2,
     /** Seconds between A* repaths while chasing. */
     repath: 0.5,
     /** Patrol picks random target cells within this many cells (Chebyshev) of where it stands. */

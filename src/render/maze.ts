@@ -8,7 +8,7 @@ import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
 import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import type { World } from '../core/world';
-import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../game/collision';
+import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
 import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
 

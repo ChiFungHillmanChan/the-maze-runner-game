@@ -8,7 +8,7 @@ import type { HideSpot } from '../core/placements';
 import { rngFor } from '../core/rng';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
-import { EMERGE_SECONDS, HuskPool, animateHusk, type HuskMesh } from '../render/husk';
+import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
 import { resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -255,7 +255,7 @@ export class NightFlow {
     m.emerge(h);
     this.husks.push(h);
     this.meshes.push(m);
-    this.rising.push(EMERGE_SECONDS);
+    this.rising.push(CONFIG.HUSK.emerge);
     return true;
   }
 

@@ -3,9 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { SIDE_UNIT, WALL_FACE, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
-import type { ExitPlacement, HideSpot } from '../core/placements';
-import { CAMPFIRE, YARD_CRATES } from '../game/collision';
-import { BEDROLL_ANCHOR } from '../game/interact';
+import { BEDROLL_ANCHOR, CAMPFIRE, YARD_CRATES, type ExitPlacement, type HideSpot } from '../core/placements';
 import type { Textures } from './textures';
 
 /**

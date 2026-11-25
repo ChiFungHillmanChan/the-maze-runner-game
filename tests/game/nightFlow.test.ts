@@ -8,7 +8,6 @@ import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
 import { HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
-import { EMERGE_SECONDS } from '../../src/render/husk';
 
 const W = createWorld(7);
 
@@ -44,7 +43,7 @@ const pointLights = (o: THREE.Object3D) => {
 const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
 /** Lets tonight's Husks finish rising out of their burrows. */
 const risen = (flow: NightFlow, p: ReturnType<typeof newPlayer>, boxes: ReturnType<typeof liveBoxSource>) => {
-  for (let t = 0; t < EMERGE_SECONDS + 0.05; t += 0.1) flow.step(0.1, false, p, boxes);
+  for (let t = 0; t < CONFIG.HUSK.emerge + 0.05; t += 0.1) flow.step(0.1, false, p, boxes);
 };
 
 test('sync spawns a night\'s Husks once, and clears them by day or dusk', () => {

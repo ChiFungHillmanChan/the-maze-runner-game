@@ -20,8 +20,7 @@ const LIGHT_AT = new THREE.Vector3(0, 2.5, -0.7);
 const SHOULDER_Y = 1.97;
 const SHOULDER_X = 0.26;
 
-/** Seconds to rise out of the ground at nightfall, and to sink back at dawn. */
-export const EMERGE_SECONDS = 2;
+/** Seconds to sink back into the ground at dawn. The rise at nightfall takes CONFIG.HUSK.emerge, as the Husk's own does. */
 export const SINK_SECONDS = 2;
 /** How far below the floor the figure starts and ends: a little more than its height. */
 const BURY = 2.7;
@@ -214,7 +213,7 @@ export class HuskMesh extends THREE.Group {
    */
   animate(h: Husk, dt: number, player?: { x: number; z: number }): void {
     if (!this.body.visible) return;
-    this.rise = this.sinking ? Math.max(0, this.rise - dt / SINK_SECONDS) : Math.min(1, this.rise + dt / EMERGE_SECONDS);
+    this.rise = this.sinking ? Math.max(0, this.rise - dt / SINK_SECONDS) : Math.min(1, this.rise + dt / CONFIG.HUSK.emerge);
     if (!this.sinking) this.follow(h, dt, player ? lagLimit(Math.hypot(h.x - player.x, h.z - player.z)) : MAX_LAG);
     this.glowPhase += dt;
     this.pose(this.burst > 0, dt);

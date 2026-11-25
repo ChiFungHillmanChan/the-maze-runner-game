@@ -1,52 +1,16 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import {
-  DIRS, EDGE_COUNT, N, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeBetween, edgeCenter, edgeIsVertical, gridIndex,
-  type Dir, type Walls,
-} from '../core/grid';
+import { DIRS, EDGE_COUNT, N, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeBetween, gridIndex, type Dir, type Walls } from '../core/grid';
 import type { Layout } from '../core/layout';
-import { landmarkSpot, type LandmarkSpot } from '../core/placements';
+import { CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES, landmarkSpot, type LandmarkSpot } from '../core/placements';
 import { SECTORS } from '../core/sectors';
-import type { ShiftWall } from '../core/shiftWalls';
 import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
+import {
+  WALL_LENGTH, boundaryBox, boxAt, edgeBox, gateLeafCenter, lineOf, shiftWallCenter, type WallBox,
+} from '../core/wallBoxes';
 import type { World } from '../core/world';
 
-/** Axis-aligned wall box. `line` is the axis the wall runs along. */
-export interface WallBox {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  line: 'x' | 'z';
-  moving: boolean;
-}
-
-/** Wall thickness plus the overlap that closes the corners between neighbouring walls. */
-const LENGTH = CONFIG.CELL + CONFIG.WALL_T;
-
-function boxAt(cx: number, cz: number, line: 'x' | 'z', len = LENGTH, moving = false): WallBox {
-  const hx = (line === 'z' ? CONFIG.WALL_T : len) / 2;
-  const hz = (line === 'z' ? len : CONFIG.WALL_T) / 2;
-  return { minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, line, moving };
-}
-
-const lineOf = (e: number): 'x' | 'z' => (edgeIsVertical(e) ? 'z' : 'x');
-
-/** Box for the wall on edge `e`: 0.6 thick, 4.6 long. A vertical edge separates x from x+1, so it runs along z. */
-export function edgeBox(e: number): WallBox {
-  const c = edgeCenter(e);
-  return boxAt(c.x, c.z, lineOf(e));
-}
-
-const SIDE_OFFSET: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
-
-/** Box for the outer-boundary wall on side `d` of cell `c`. */
-export function boundaryBox(c: number, d: Dir): WallBox {
-  const ctr = cellCenter(c);
-  const [ox, oz] = SIDE_OFFSET[d];
-  const half = CONFIG.CELL / 2;
-  return boxAt(ctr.x + ox * half, ctr.z + oz * half, d === 'N' || d === 'S' ? 'x' : 'z');
-}
+export type { WallBox };
 
 /**
  * Pushes a circle out of every box it overlaps, three passes.
@@ -121,7 +85,7 @@ export function staticBoxSource(walls: Walls): BoxSource {
           const d = DIRS[di];
           const owned = d === 'E' || d === 'S' || (d === 'W' && xx === x0) || (d === 'N' && y === y0);
           if (!owned) continue;
-          const [ox, oz] = SIDE_OFFSET[d];
+          const [ox, oz] = SIDE_UNIT[d];
           const nx = xx + ox, ny = y + oz;
           if (nx < 0 || nx >= N || ny < 0 || ny >= N) out.push(boundary(c, di));
           else {
@@ -133,19 +97,6 @@ export function staticBoxSource(walls: Walls): BoxSource {
     }
     return out;
   };
-}
-
-/** Centre of gate half-leaf `side` (-1 or 1) on gate edge `edge`: pose 0 is open, inside the next wall along, 1 is closed. */
-export function gateLeafCenter(edge: number, side: -1 | 1, pose: number): { x: number; z: number } {
-  const c = edgeCenter(edge);
-  const offset = side * (LENGTH / 4 + (1 - pose) * (LENGTH / 2));
-  return edgeIsVertical(edge) ? { x: c.x, z: c.z + offset } : { x: c.x + offset, z: c.z };
-}
-
-/** Centre of shift wall `sw` at `pose`: on edges[0] at 0 and edges[1] at 1, sliding along their shared line. */
-export function shiftWallCenter(sw: ShiftWall, pose: number): { x: number; z: number } {
-  const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
-  return { x: a.x + (b.x - a.x) * pose, z: a.z + (b.z - a.z) * pose };
 }
 
 /** The poses at one time point, each worked out on first use. */
@@ -178,7 +129,7 @@ function mover(extent: WallBox[], boxFor: (p: PosesAt) => WallBox | null): Mover
 
 function leafBox(edge: number, side: -1 | 1, pose: number): WallBox {
   const c = gateLeafCenter(edge, side, pose);
-  return boxAt(c.x, c.z, lineOf(edge), LENGTH / 2, true);
+  return boxAt(c.x, c.z, lineOf(edge), WALL_LENGTH / 2, true);
 }
 
 /** Shift walls, gate half-leaves and vault doors. Every box they give is `moving`, at rest too. */
@@ -188,7 +139,7 @@ function buildMovers(world: Layout): Mover[] {
     const line = lineOf(sw.edges[0]);
     out.push(mover(sw.edges.map(edgeBox), (p) => {
       const c = shiftWallCenter(sw, p.shiftPose(sw.id));
-      return boxAt(c.x, c.z, line, LENGTH, true);
+      return boxAt(c.x, c.z, line, WALL_LENGTH, true);
     }));
   }
   for (const d of DIRS) {
@@ -214,41 +165,8 @@ function buildMovers(world: Layout): Mover[] {
  */
 const PROP_REACH = WALL_FACE - 2 * CONFIG.PLAYER.radius - 0.02;
 
-/** A landmark's solid base in its wall frame: from x0 to x1 along the face, and `depth` from the face into the cell. */
-interface Footprint {
-  x0: number;
-  x1: number;
-  depth: number;
-}
-
-/**
- * What the player bumps into of each landmark that render/landmarks.ts builds: its parts below head height, cut to
- * PROP_REACH along the face. Higher parts may overhang it, but the eye stays a player radius from the box.
- */
-const LANDMARK_FOOTPRINT: Readonly<Record<string, Footprint>> = {
-  statue: { x0: -0.88, x1: 0.95, depth: 1.05 },
-  fountain: { x0: -0.95, x1: 0.95, depth: 1.15 },
-  sun: { x0: -0.68, x1: 0.68, depth: 0.8 },
-  arch: { x0: -0.95, x1: 0.95, depth: 1.0 },
-  stones: { x0: -0.95, x1: 0.95, depth: 1.0 },
-  tree: { x0: -0.5, x1: 0.5, depth: 1.0 },
-  bell: { x0: -0.95, x1: 0.95, depth: 0.85 },
-  eye: { x0: -0.5, x1: 0.5, depth: 0.8 },
-};
 /** A landmark shrunk into a corner is solid in a square from this far out from the cell centre to PROP_REACH, on both axes. */
 const CORNER_SOLID_FROM = 0.42;
-
-/** Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. */
-export const CAMPFIRE = { x: 0, z: 3.7, half: 0.5 } as const;
-/**
- * The crates on the Yard floor, `size` m a side and turned `turn` radians; render/props.ts builds them, with one more
- * stacked on the first two. Each is solid in its square unturned. The bedroll is ankle-high and stays walkable.
- */
-export const YARD_CRATES = [
-  { x: -2.7, z: 2.3, size: 0.8, turn: 0.3 },
-  { x: -3.6, z: 2.7, size: 0.8, turn: -0.2 },
-  { x: 3.1, z: 2.0, size: 0.7, turn: 0.15 },
-] as const;
 
 /** The static box spanning the given x and z values. */
 const spanBox = (xs: number[], zs: number[]): WallBox => ({

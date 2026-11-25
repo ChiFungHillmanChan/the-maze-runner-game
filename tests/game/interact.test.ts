@@ -4,7 +4,8 @@ import type { TimePoint } from '../../src/core/clock';
 import { anchorOf, cellCenter, neighbor, type Dir } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
-import { BEDROLL_ANCHOR, canSleep, findInteraction } from '../../src/game/interact';
+import { BEDROLL_ANCHOR } from '../../src/core/placements';
+import { canSleep, findInteraction } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };

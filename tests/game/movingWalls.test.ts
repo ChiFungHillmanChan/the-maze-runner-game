@@ -5,9 +5,8 @@ import type { TimePoint } from '../../src/core/clock';
 import { DIRS, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
 import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
-import {
-  gateLeafCenter, liveBoxSource, propBoxes, resolveCircle, shiftWallCenter, staticBoxSource, type WallBox,
-} from '../../src/game/collision';
+import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
+import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type WallBox } from '../../src/game/collision';
 import { WallDust, applyPoses, buildMazeMeshes } from '../../src/render/maze';
 import { makeTextures } from '../../src/render/textures';
 

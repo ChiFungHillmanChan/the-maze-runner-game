@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
+import { BEDROLL_ANCHOR } from '../core/placements';
 import type { RunState } from '../core/rules';
 import { gatePoseAt } from '../core/timeline';
 import type { World } from '../core/world';
@@ -16,8 +17,6 @@ export type Interaction =
 export const REACH = 1.6;
 /** ...and within this angle either side of where the player faces. */
 export const VIEW_HALF_ANGLE = Math.PI / 3;
-/** Where the Yard bedroll is used: just north of it, beside the Yard centre. */
-export const BEDROLL_ANCHOR = { x: 0, z: 1.5 } as const;
 
 const COS_VIEW = Math.cos(VIEW_HALF_ANGLE);
 

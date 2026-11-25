@@ -5,8 +5,8 @@ import { cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid'
 import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
-import { CAMPFIRE, YARD_CRATES, landmarkBox, type WallBox } from '../../src/game/collision';
-import { BEDROLL_ANCHOR } from '../../src/game/interact';
+import { BEDROLL_ANCHOR, CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES } from '../../src/core/placements';
+import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { buildBurrows, buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
@@ -130,6 +130,22 @@ describe('landmarks', () => {
       for (const spot of ['N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'] as const) {
         within(landmarkBox(s.landmark.kind, cell, spot), buildLandmark(s.landmark.kind, cell, spot), spot);
       }
+    }
+  });
+
+  test('M13: every builder is still the shape LANDMARK_FOOTPRINT was tuned on: a changed one fails here until re-checked', () => {
+    // Each builder's parts below head height, standing on the north wall: along the face from x0 to x1, and depth into
+    // the cell from the face (m). The footprints are cut from these by hand (a tree's roots stay walkable, say).
+    const TUNED_ON: Record<string, [number, number, number]> = {
+      statue: [-0.875, 1.222, 1.18], fountain: [-1.1, 1.1, 1.17], sun: [-0.675, 0.675, 0.8], arch: [-1.2, 1.208, 1.183],
+      stones: [-1.097, 1.047, 1.135], tree: [-1.187, 1.187, 1.151], bell: [-1.14, 1.14, 1.095], eye: [-0.5, 0.5, 0.8],
+    };
+    expect(Object.keys(LANDMARK_FOOTPRINT).sort()).toEqual(SECTORS.map((s) => s.landmark.kind).sort());
+    expect(Object.keys(TUNED_ON).sort()).toEqual(Object.keys(LANDMARK_FOOTPRINT).sort());
+    for (const s of SECTORS) {
+      const low = worldVertices(buildLandmark(s.landmark.kind, cell, 'N')).filter((v) => v.y < 2.2);
+      const got = [Math.min(...low.map((v) => v.x)) - c.x, Math.max(...low.map((v) => v.x)) - c.x, Math.max(...low.map((v) => v.z)) - (c.z - FACE)];
+      got.forEach((g, i) => expect(Math.abs(g - TUNED_ON[s.landmark.kind][i]), `${s.landmark.kind}: re-check LANDMARK_FOOTPRINT`).toBeLessThan(0.01));
     }
   });
 

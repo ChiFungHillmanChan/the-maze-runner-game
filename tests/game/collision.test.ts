@@ -4,11 +4,9 @@ import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { SECTORS } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
-import {
-  CAMPFIRE, YARD_CRATES, boundaryBox, edgeBox, liveBoxSource, propBoxes, resolveCircle, staticBoxSource,
-  type BoxSource, type WallBox,
-} from '../../src/game/collision';
-import { BEDROLL_ANCHOR } from '../../src/game/interact';
+import { BEDROLL_ANCHOR, CAMPFIRE, YARD_CRATES } from '../../src/core/placements';
+import { boundaryBox, edgeBox } from '../../src/core/wallBoxes';
+import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type BoxSource, type WallBox } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 
 const r = CONFIG.PLAYER.radius;

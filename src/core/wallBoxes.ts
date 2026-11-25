@@ -1,0 +1,55 @@
+import { CONFIG } from '../config';
+import { SIDE_UNIT, cellCenter, edgeCenter, edgeIsVertical, type Dir } from './grid';
+import type { ShiftWall } from './shiftWalls';
+
+// Where every wall piece stands as an axis-aligned box: the shared geometry of collision (game/collision.ts), the
+// wall meshes (render/maze.ts) and the debug map. Pure: no three, no DOM.
+
+/** Axis-aligned wall box. `line` is the axis the wall runs along. */
+export interface WallBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  line: 'x' | 'z';
+  moving: boolean;
+}
+
+/** Wall thickness plus the overlap that closes the corners between neighbouring walls. */
+export const WALL_LENGTH = CONFIG.CELL + CONFIG.WALL_T;
+
+export function boxAt(cx: number, cz: number, line: 'x' | 'z', len = WALL_LENGTH, moving = false): WallBox {
+  const hx = (line === 'z' ? CONFIG.WALL_T : len) / 2;
+  const hz = (line === 'z' ? len : CONFIG.WALL_T) / 2;
+  return { minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, line, moving };
+}
+
+/** The axis the wall on edge `e` runs along: a vertical edge separates x from x+1, so it runs along z. */
+export const lineOf = (e: number): 'x' | 'z' => (edgeIsVertical(e) ? 'z' : 'x');
+
+/** Box for the wall on edge `e`: 0.6 thick, 4.6 long. */
+export function edgeBox(e: number): WallBox {
+  const c = edgeCenter(e);
+  return boxAt(c.x, c.z, lineOf(e));
+}
+
+/** Box for the outer-boundary wall on side `d` of cell `c`. */
+export function boundaryBox(c: number, d: Dir): WallBox {
+  const ctr = cellCenter(c);
+  const [ox, oz] = SIDE_UNIT[d];
+  const half = CONFIG.CELL / 2;
+  return boxAt(ctr.x + ox * half, ctr.z + oz * half, d === 'N' || d === 'S' ? 'x' : 'z');
+}
+
+/** Centre of gate half-leaf `side` (-1 or 1) on gate edge `edge`: pose 0 is open, inside the next wall along, 1 is closed. */
+export function gateLeafCenter(edge: number, side: -1 | 1, pose: number): { x: number; z: number } {
+  const c = edgeCenter(edge);
+  const offset = side * (WALL_LENGTH / 4 + (1 - pose) * (WALL_LENGTH / 2));
+  return edgeIsVertical(edge) ? { x: c.x, z: c.z + offset } : { x: c.x + offset, z: c.z };
+}
+
+/** Centre of shift wall `sw` at `pose`: on edges[0] at 0 and edges[1] at 1, sliding along their shared line. */
+export function shiftWallCenter(sw: ShiftWall, pose: number): { x: number; z: number } {
+  const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
+  return { x: a.x + (b.x - a.x) * pose, z: a.z + (b.z - a.z) * pose };
+}

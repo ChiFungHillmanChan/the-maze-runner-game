@@ -4,7 +4,7 @@ import { DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, 
 import type { Husk, HuskMode } from '../core/husk';
 import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
-import { gateLeafCenter, shiftWallCenter } from '../game/collision';
+import { gateLeafCenter, shiftWallCenter } from '../core/wallBoxes';
 import type { PlayerState } from '../game/player';
 import type { WebGLInfo } from 'three';
 

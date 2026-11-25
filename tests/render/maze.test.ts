@@ -4,7 +4,7 @@ import { CONFIG } from '../../src/config';
 import { DIRS, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeIsVertical } from '../../src/core/grid';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
-import { edgeBox, gateLeafCenter, type WallBox } from '../../src/game/collision';
+import { edgeBox, gateLeafCenter, type WallBox } from '../../src/core/wallBoxes';
 import { applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow } from '../../src/render/maze';
 import { vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
