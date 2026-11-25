@@ -10,7 +10,7 @@ import type { RunState } from '../core/rules';
 import { isYard } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
-import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
+import { EMERGE_SECONDS, HuskPool, animateHusk, type HuskMesh } from '../render/husk';
 import { resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -62,6 +62,8 @@ export class NightFlow {
   readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, holdingBreath: false, lanternOn: false, noisy: false, justHid: false };
   /** The figure for husks[i]. */
   private readonly meshes: HuskMesh[] = [];
+  /** Seconds husks[i] still takes to rise out of its burrow; it hunts only once this is 0. */
+  private readonly rising: number[] = [];
   private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
   private readonly pool: HuskPool;
   private readonly env: HuskEnv;
@@ -111,7 +113,8 @@ export class NightFlow {
       this.meshes[i].sink();
       this.sinking.push({ husk, mesh: this.meshes[i] });
     });
-    this.husks.length = this.meshes.length = 0;
+    this.husks.length = this.meshes.length = this.rising.length = 0;
+    this.lanternOn = false; // no lantern by day, and none lit through the fade in after sleeping
   }
 
   /** Being caught tonight means tonight never counts as a night survived outside. */
@@ -132,7 +135,7 @@ export class NightFlow {
   clear(): void {
     for (const m of this.meshes) this.pool.release(m);
     for (const s of this.sinking) this.pool.release(s.mesh);
-    this.husks.length = this.meshes.length = this.sinking.length = 0;
+    this.husks.length = this.meshes.length = this.rising.length = this.sinking.length = 0;
   }
 
   toggleLantern(phase: Phase): void {
@@ -167,8 +170,9 @@ export class NightFlow {
   }
 
   /**
-   * One tick: Space drives the breath (held only while hidden), then every Husk steps with the same clamped dt as
-   * the player. A flush throws the player out at once; 'caught' is returned for Game to act on. God mode ignores both.
+   * One tick: Space drives the breath (held only while hidden), then every Husk out of the ground steps with the same
+   * clamped dt as the player; one still rising only counts down. A flush throws the player out at once; 'caught' is
+   * returned for Game to act on. God mode ignores both.
    */
   step(dt: number, holdKey: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
     const { gasped } = stepBreath(this.breath, this.hiddenIn >= 0 && holdKey, dt);
@@ -180,8 +184,12 @@ export class NightFlow {
     v.justHid = this.justHid;
     this.justHid = false;
     let result: HuskEvent = 'none';
-    for (const h of this.husks) {
-      const e = stepHusk(h, v, this.env, dt);
+    for (let i = 0; i < this.husks.length; i++) {
+      if (this.rising[i] > 0) {
+        this.rising[i] -= dt;
+        continue;
+      }
+      const e = stepHusk(this.husks[i], v, this.env, dt);
       if (e === 'none' || this.god) continue;
       if (e === 'caught') return e;
       if (this.hiddenIn >= 0) this.leave(p, boxes, true);
@@ -191,9 +199,12 @@ export class NightFlow {
     return result;
   }
 
-  /** Moves the figures after their Husks, and lets the sinking ones finish. Cosmetic; once per drawn frame. */
+  /**
+   * Moves the figures after their Husks, keeping them close as they close in on the player, and lets the sinking ones
+   * finish. Cosmetic; once per drawn frame.
+   */
   animate(dt: number): void {
-    this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, dt));
+    this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, dt, this.view));
     for (let i = this.sinking.length - 1; i >= 0; i--) {
       const s = this.sinking[i];
       animateHusk(s.mesh, s.husk, dt);
@@ -242,6 +253,7 @@ export class NightFlow {
     m.emerge(h);
     this.husks.push(h);
     this.meshes.push(m);
+    this.rising.push(EMERGE_SECONDS);
     return true;
   }
 

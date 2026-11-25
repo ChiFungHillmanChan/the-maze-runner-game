@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CONFIG } from '../config';
 import type { Husk } from '../core/husk';
 import { mergeParts, partsMaterial, type Part } from './props';
 
@@ -33,6 +34,14 @@ const BURST_SPREAD = 0.09;
 const BURST_SPEED = 13;
 /** The figure never trails its Husk by more than this: a hold ends early once the gap grows past it. */
 export const MAX_LAG = 0.6;
+/**
+ * Within this many metres of the player the allowed lag shrinks, down to CATCH_LAG at the catch distance, so the
+ * figure stands where its Husk does when it catches the player (it would look 1.6 m off at MAX_LAG).
+ */
+export const CLOSE_RANGE = 4;
+export const CATCH_LAG = 0.1;
+/** Arm swing easing per second: about 0.3 of the way each frame at 60 fps, the same over time at any frame rate. */
+const ARM_RATE = 21;
 /** A gap this big is a jump (a wall snap-back or a respawn), not a walk: the figure goes straight there. */
 const SNAP = 4;
 const TURN_RATE = 18;
@@ -126,6 +135,12 @@ function sharedParts(): Shared {
 
 const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
+/** How far the figure may trail its Husk when the Husk is `toPlayer` metres from the player. */
+export function lagLimit(toPlayer: number): number {
+  const u = (toPlayer - CONFIG.HUSK.catchDist) / (CLOSE_RANGE - CONFIG.HUSK.catchDist);
+  return CATCH_LAG + (MAX_LAG - CATCH_LAG) * Math.min(1, Math.max(0, u));
+}
+
 /**
  * One pooled Husk figure. The group and its light stay in the scene all the time, so the scene's light count never
  * changes (ruling R12); when idle only `body` is hidden and the light is dark.
@@ -177,7 +192,7 @@ export class HuskMesh extends THREE.Group {
     this.sinking = false;
     this.hold = this.burst = 0;
     this.body.visible = true;
-    this.pose(false);
+    this.pose(false, 0);
   }
 
   sink(): void {
@@ -193,17 +208,20 @@ export class HuskMesh extends THREE.Group {
     this.light.intensity = 0;
   }
 
-  /** Advances the figure by dt seconds toward `h`. Cosmetic, so Math.random is allowed. */
-  animate(h: Husk, dt: number): void {
+  /**
+   * Advances the figure by dt seconds toward `h`; given the player's position, it keeps closer as `h` closes in.
+   * Cosmetic, so Math.random is allowed.
+   */
+  animate(h: Husk, dt: number, player?: { x: number; z: number }): void {
     if (!this.body.visible) return;
     this.rise = this.sinking ? Math.max(0, this.rise - dt / SINK_SECONDS) : Math.min(1, this.rise + dt / EMERGE_SECONDS);
-    if (!this.sinking) this.follow(h, dt);
+    if (!this.sinking) this.follow(h, dt, player ? lagLimit(Math.hypot(h.x - player.x, h.z - player.z)) : MAX_LAG);
     this.glowPhase += dt;
-    this.pose(this.burst > 0);
+    this.pose(this.burst > 0, dt);
   }
 
   /** Stop-start catch-up: hold still, then lunge at BURST_SPEED toward the Husk's real position and facing. */
-  private follow(h: Husk, dt: number): void {
+  private follow(h: Husk, dt: number, maxLag: number): void {
     const p = this.position;
     const dx = h.x - p.x, dz = h.z - p.z;
     const gap = Math.hypot(dx, dz);
@@ -214,7 +232,7 @@ export class HuskMesh extends THREE.Group {
     }
     if (this.burst <= 0) {
       this.hold -= dt;
-      if (this.hold > 0 && gap <= MAX_LAG) return;
+      if (this.hold > 0 && gap <= maxLag) return;
       this.burst = BURST_MIN + Math.random() * BURST_SPREAD;
       this.swing[0] = -0.4 + Math.random() * 0.6;
       this.swing[1] = -0.4 + Math.random() * 0.6;
@@ -227,11 +245,12 @@ export class HuskMesh extends THREE.Group {
   }
 
   /** Height out of the ground, the arms swinging (wide in a lunge, settling while it holds), and the core's pulse. */
-  private pose(lunging: boolean): void {
+  private pose(lunging: boolean, dt: number): void {
     this.body.position.y = (this.rise - 1) * BURY;
     this.light.position.y = LIGHT_AT.y + this.body.position.y;
+    const ease = 1 - Math.exp(-ARM_RATE * dt);
     this.arms.forEach((arm, i) => {
-      arm.rotation.x += ((lunging ? this.swing[i] : this.swing[i] * 0.3) - arm.rotation.x) * 0.3;
+      arm.rotation.x += ((lunging ? this.swing[i] : this.swing[i] * 0.3) - arm.rotation.x) * ease;
       arm.rotation.z = (i === 0 ? -1 : 1) * 0.08;
     });
     const pulse = 0.82 + 0.12 * Math.sin(this.glowPhase * 2.3) + 0.06 * Math.sin(this.glowPhase * 7.1);
@@ -244,9 +263,12 @@ export function buildHuskMesh(): HuskMesh {
   return new HuskMesh();
 }
 
-/** Moves `g` after its Husk in jerky bursts; rising out of the ground after emerge(), sinking after sink(). */
-export function animateHusk(g: HuskMesh, h: Husk, dt: number): void {
-  g.animate(h, dt);
+/**
+ * Moves `g` after its Husk in jerky bursts, keeping closer as it nears `player`; rising out of the ground after
+ * emerge(), sinking after sink().
+ */
+export function animateHusk(g: HuskMesh, h: Husk, dt: number, player?: { x: number; z: number }): void {
+  g.animate(h, dt, player);
 }
 
 /** A fixed set of figures, all added to `parent` up front (ruling R12). acquire() is null once every one is out. */

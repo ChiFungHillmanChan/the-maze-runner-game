@@ -9,6 +9,7 @@ import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
 import { HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
+import { EMERGE_SECONDS } from '../../src/render/husk';
 
 const W = createWorld(7);
 
@@ -43,6 +44,10 @@ const pointLights = (o: THREE.Object3D) => {
   return out;
 };
 const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+/** Lets tonight's Husks finish rising out of their burrows. */
+const risen = (flow: NightFlow, p: ReturnType<typeof newPlayer>, boxes: ReturnType<typeof liveBoxSource>) => {
+  for (let t = 0; t < EMERGE_SECONDS + 0.05; t += 0.1) flow.step(0.1, false, p, boxes);
+};
 
 test('sync spawns a night\'s Husks once, and clears them by day or dusk', () => {
   const { flow } = make();
@@ -186,6 +191,7 @@ test('a flush ejects the player at the anchor, facing away from the wall, pushed
   const tp = night(1);
   flow.sync(tp);
   const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  risen(flow, p, boxes);
   flow.hide(SPOT.id, p);
   flow.step(0.016, false, p, boxes);
   p.yaw += 0.5;
@@ -204,6 +210,7 @@ test('caught in the open; god mode ignores caught and flush', () => {
   const tp = night(1);
   flow.sync(tp);
   const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  risen(flow, p, boxes);
   const a = anchorOf(SPOT.cell, SPOT.side);
   p.x = a.x; p.z = a.z;
   huskBeside(flow, 'chase');
@@ -268,5 +275,38 @@ test('reset (a caught wake, a disposed run) leaves no hiding, a full breath, no 
   expect(flow.breathMeter()).toBeUndefined();
   expect(flow.breath).toMatchObject({ breath: CONFIG.BREATH.seconds, holding: false });
   expect(veil.visible).toBe(false);
+  expect(flow.lanternOn).toBe(false);
+});
+
+test('a Husk rising out of its burrow does not hunt until it is fully out', () => {
+  const { flow } = make();
+  const tp = night(1);
+  flow.sync(tp);
+  const h = flow.husks[0];
+  const p = newPlayer(worldToCell(h.x, h.z)); // standing right on its burrow
+  const boxes = liveBoxSource(W, tp);
+  const start = { x: h.x, z: h.z, mode: h.mode };
+  for (let i = 0; i < 19; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
+  expect({ x: h.x, z: h.z, mode: h.mode }).toEqual(start);
+  let out = 'none';
+  for (let i = 0; i < 10 && out === 'none'; i++) out = flow.step(0.1, false, p, boxes);
+  expect(out).toBe('caught');
+});
+
+test('a debug Husk rises before it hunts too', () => {
+  const { flow } = make();
+  flow.sync(night(1));
+  const p = newPlayer(W.burrows[3]);
+  flow.debugSpawn(p, night(1));
+  const boxes = liveBoxSource(W, night(1));
+  for (let i = 0; i < 19; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
+});
+
+test('dawn puts the lantern out, so a wake after sleeping fades in on daylight, not lantern light', () => {
+  const { flow } = make();
+  flow.sync(night(1));
+  flow.toggleLantern('night');
+  expect(flow.lanternOn).toBe(true);
+  flow.dawn(newRun(), YARD_CENTRE);
   expect(flow.lanternOn).toBe(false);
 });
