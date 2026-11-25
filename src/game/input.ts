@@ -9,8 +9,6 @@ export interface InputFrame extends MoveInput {
   journal: boolean;
   /** Esc, once per press. */
   pause: boolean;
-  /** Space, while held. */
-  holdBreath: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'Escape'] as const;
@@ -65,7 +63,6 @@ export class Input {
       lantern: this.pressed.has('KeyF'),
       journal: this.pressed.has('Tab'),
       pause: this.pressed.has('Escape'),
-      holdBreath: k.has('Space'),
     };
     this.dx = this.dy = 0;
     this.pressed.clear();

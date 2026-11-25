@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { SIDE_UNIT, YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
+import { newAir } from '../../src/core/hiding';
 import { ringDist } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
@@ -144,39 +145,6 @@ test('justHid is true for exactly one tick', () => {
   expect(flow.view.hiddenIn).toBe(SPOT.id);
 });
 
-test('Space drives the breath meter while hidden; sprinting and gasps are noisy', () => {
-  const { flow } = make();
-  const tp = night(1);
-  flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
-  p.noisy = true;
-  flow.step(0.1, false, p, boxes);
-  expect(flow.view.noisy).toBe(true);
-  p.noisy = false;
-  flow.hide(SPOT.id, p);
-  flow.step(1, true, p, boxes);
-  expect(flow.view.holdingBreath).toBe(true);
-  expect(flow.breathMeter()).toBeCloseTo((CONFIG.BREATH.seconds - 1) / CONFIG.BREATH.seconds);
-  expect(flow.view.noisy).toBe(false);
-  for (let i = 0; i < 5; i++) flow.step(1, true, p, boxes); // runs dry: a gasp
-  expect(flow.view.noisy).toBe(true);
-  expect(flow.view.holdingBreath).toBe(false);
-});
-
-test('gasped is set for the step the held breath runs out, and only that step (the gasp sound hangs on it)', () => {
-  const { flow } = make();
-  const tp = night(1);
-  flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
-  flow.hide(SPOT.id, p);
-  const seen: boolean[] = [];
-  for (let i = 0; i < 8; i++) {
-    flow.step(1, true, p, boxes);
-    seen.push(flow.gasped);
-  }
-  expect(seen).toEqual([false, false, false, false, false, true, false, false]);
-});
-
 /** One Husk of night 1 put right beside the player in SPOT's cell, the other left in its burrow. */
 const huskBeside = (flow: NightFlow, mode: 'chase' | 'flush') => {
   const h = flow.husks[0], a = anchorOf(SPOT.cell, SPOT.side), c = cellCenter(SPOT.cell);
@@ -195,7 +163,7 @@ test('a flush ejects the player at the anchor, facing away from the wall, pushed
   p.yaw += 0.5;
   huskBeside(flow, 'flush');
   let out = 'none';
-  for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, true, p, boxes);
+  for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
   expect(out).toBe('flush');
   expect(flow.hiddenIn).toBe(-1);
   expect(veil.visible).toBe(false);
@@ -224,6 +192,174 @@ test('caught in the open; god mode ignores caught and flush', () => {
   let out = 'none';
   for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
   expect(out).toBe('caught');
+});
+
+test('sprinting is noisy; hiding and breathing out are silent', () => {
+  const { flow } = make();
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  p.noisy = true;
+  flow.step(0.1, false, p, boxes);
+  expect(flow.view.noisy).toBe(true);
+  p.noisy = false;
+  flow.hide(SPOT.id, p);
+  const heard: boolean[] = [];
+  const events: string[] = [];
+  for (let i = 0; i < 140; i++) { // 12 s held, the step out, the breath and the slip back in
+    flow.step(0.1, false, p, boxes);
+    heard.push(flow.view.noisy);
+    if (flow.airEvent !== 'none') events.push(flow.airEvent);
+  }
+  expect(events).toEqual(['out', 'in']);
+  expect(heard.some(Boolean)).toBe(false);
+  expect(flow.view).not.toHaveProperty('holdingBreath');
+});
+
+/** `n` steps of 0.1 s; the air events they gave, in order. */
+const wait = (flow: NightFlow, p: ReturnType<typeof newPlayer>, boxes: ReturnType<typeof liveBoxSource>, n: number) => {
+  const events: string[] = [];
+  for (let i = 0; i < n; i++) {
+    flow.step(0.1, false, p, boxes);
+    if (flow.airEvent !== 'none') events.push(flow.airEvent);
+  }
+  return events;
+};
+
+test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips back into the same spot', () => {
+  const { veil, flow } = make(); // no Husks out: the cycle alone
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  flow.hide(SPOT.id, p);
+  expect(flow.air).toEqual(newAir());
+  expect(wait(flow, p, boxes, 119)).toEqual([]);
+  expect(flow.hiddenIn).toBe(SPOT.id);
+  expect(flow.breathMeter()).toBeCloseTo(0.1 / CONFIG.HIDE.air);
+
+  flow.step(0.1, false, p, boxes);
+  expect(flow.airEvent).toBe('out');
+  expect(flow.breathingAt).toBe(SPOT.id);
+  expect(flow.hiddenIn).toBe(-1);
+  expect(flow.view.hiddenIn).toBe(-1); // the Husks see them on this very step
+  expect(veil.visible).toBe(false);
+  expect(towardWall(p)).toBeCloseTo((CONFIG.CELL - CONFIG.WALL_T) / 2 - CONFIG.PLAYER.radius); // at the anchor, clear of the wall
+  expect(flow.breathMeter()).toBe(0);
+
+  expect(wait(flow, p, boxes, 14)).toEqual([]);
+  expect(flow.breathingAt).toBe(SPOT.id);
+  expect(flow.hiddenIn).toBe(-1);
+  expect(flow.breathMeter()).toBeCloseTo(1.4 / CONFIG.HIDE.breathe);
+
+  flow.step(0.1, false, p, boxes);
+  expect(flow.airEvent).toBe('in');
+  expect(flow.breathingAt).toBe(-1);
+  expect(flow.hiddenIn).toBe(SPOT.id);
+  expect(flow.view.justHid).toBe(true); // so a Husk that just saw them tears the spot open
+  expect(veil.visible).toBe(true);
+  const a = anchorOf(SPOT.cell, SPOT.side);
+  expect([p.x, p.z]).toEqual([a.x, a.z]);
+  expect(flow.air).toEqual(newAir());
+  expect(flow.breathMeter()).toBe(1);
+  flow.step(0.1, false, p, boxes);
+  expect(flow.airEvent).toBe('none'); // each event lasts the one step it happened on
+});
+
+test('moving while breathing out cancels the way back', () => {
+  const { flow } = make();
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  flow.hide(SPOT.id, p);
+  expect(wait(flow, p, boxes, 120)).toEqual(['out']);
+  flow.step(0.1, true, p, boxes);
+  expect(flow.airEvent).toBe('none');
+  expect(flow.breathingAt).toBe(-1);
+  expect(flow.air).toEqual(newAir());
+  expect(flow.breathMeter()).toBeUndefined();
+  expect(wait(flow, p, boxes, 30)).toEqual([]); // 3 s more, standing still
+  expect(flow.hiddenIn).toBe(-1);
+});
+
+test('E out and E back in restarts the 12 s', () => {
+  const { flow } = make();
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  flow.hide(SPOT.id, p);
+  expect(wait(flow, p, boxes, 100)).toEqual([]);
+  flow.stepOut(p, boxes);
+  expect(flow.air).toEqual(newAir());
+  expect(wait(flow, p, boxes, 30)).toEqual([]); // a step out by hand never slips back in
+  expect(flow.hiddenIn).toBe(-1);
+  flow.hide(SPOT.id, p);
+  expect(wait(flow, p, boxes, 110)).toEqual([]);
+  expect(flow.hiddenIn).toBe(SPOT.id);
+  expect(flow.air.left).toBeCloseTo(1);
+
+  // E back in during the breath restarts it too.
+  expect(wait(flow, p, boxes, 15)).toEqual(['out']);
+  flow.hide(SPOT.id, p);
+  expect(flow.breathingAt).toBe(-1);
+  expect(flow.airEvent).toBe('none');
+  expect(flow.air).toEqual(newAir());
+  expect(wait(flow, p, boxes, 119)).toEqual([]);
+  expect(flow.hiddenIn).toBe(SPOT.id);
+});
+
+test('a reset or a flush during the breath clears it', () => {
+  const { flow } = make();
+  const tp = night(1);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  flow.hide(SPOT.id, p);
+  expect(wait(flow, p, boxes, 120)).toEqual(['out']);
+  flow.reset();
+  expect(flow.breathingAt).toBe(-1);
+  expect(flow.airEvent).toBe('none');
+  expect(flow.air).toEqual(newAir());
+  expect(flow.breathMeter()).toBeUndefined();
+  expect(wait(flow, p, boxes, 30)).toEqual([]);
+  expect(flow.hiddenIn).toBe(-1);
+
+  // A flush half way through the held air.
+  flow.sync(tp);
+  risen(flow, p, boxes);
+  flow.hide(SPOT.id, p);
+  expect(wait(flow, p, boxes, 60)).toEqual([]);
+  expect(flow.air.left).toBeCloseTo(CONFIG.HIDE.air - 6);
+  huskBeside(flow, 'flush');
+  let out = 'none';
+  for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
+  expect(out).toBe('flush');
+  expect(flow.hiddenIn).toBe(-1);
+  expect(flow.breathingAt).toBe(-1);
+  expect(flow.airEvent).toBe('none');
+  expect(flow.air).toEqual(newAir());
+  expect(flow.breathMeter()).toBeUndefined();
+});
+
+test('a Husk that sees the breath tears the spot open when the player slips back in', () => {
+  const { flow } = make();
+  const tp = night(1);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  risen(flow, p, boxes);
+  flow.hide(SPOT.id, p);
+  // One Husk sniffs the spot from 3 m straight out in front of it, facing it; the other is held still out of the way.
+  const a = anchorOf(SPOT.cell, SPOT.side), [nx, nz] = SIDE_UNIT[SPOT.side];
+  const h = flow.husks[0];
+  Object.assign(h, { mode: 'sniff', spot: SPOT.id, timer: 60, path: [], x: a.x - 3 * nx, z: a.z - 3 * nz, heading: Math.atan2(nx, -nz) });
+  Object.assign(flow.husks[1], { mode: 'stunned', timer: 60, path: [] });
+
+  for (let i = 0; i < 119; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
+  expect(flow.hiddenIn).toBe(SPOT.id);
+  expect(h.mode).toBe('sniff'); // it never finds them while they hold their breath
+
+  expect(flow.step(0.1, false, p, boxes)).toBe('none');
+  expect(flow.airEvent).toBe('out');
+  expect(h.mode).toBe('chase'); // it sees the breath
+  // The whole breath in one step: chasing from 3 m in 0.1 s steps it would catch the player in the open first.
+  expect(flow.step(CONFIG.HIDE.breathe, false, p, boxes)).toBe('none');
+  expect(flow.airEvent).toBe('in');
+  expect(flow.hiddenIn).toBe(SPOT.id);
+  expect(h.mode).toBe('flush'); // it saw them slip back in
+
+  let out = 'none';
+  for (let i = 0; i < 30 && out === 'none'; i++) out = flow.step(0.1, false, p, boxes); // within 3 s
+  expect(out).toBe('flush');
+  expect(flow.hiddenIn).toBe(-1);
 });
 
 test('the lantern lights only at dusk and night, and goes out by day', () => {
@@ -256,22 +392,22 @@ test('debug spawn: only at night, from the nearest burrow, refused once the pool
   expect(flow.husks).toHaveLength(HUSK_POOL);
 });
 
-test('reset (a caught wake, a disposed run) leaves no hiding, a full breath, no veil and the lantern out', () => {
+test('reset (a caught wake, a disposed run) leaves no hiding, fresh air, no veil and the lantern out', () => {
   const { flow, veil } = make();
   const p = newPlayer(YARD_CENTRE);
   flow.sync(night(2));
   flow.toggleLantern('night');
   expect(flow.lanternOn).toBe(true);
   flow.hide(SPOT.id, p);
-  flow.step(3, true, p, liveBoxSource(W, night(2))); // holding breath, hidden
+  flow.step(3, false, p, liveBoxSource(W, night(2))); // 3 s of held air, hidden
   expect(flow.hiddenIn).toBe(SPOT.id);
-  expect(flow.breath.breath).toBeLessThan(CONFIG.BREATH.seconds);
+  expect(flow.air.left).toBeCloseTo(CONFIG.HIDE.air - 3);
   expect(veil.visible).toBe(true);
   flow.toggleLantern('night'); // no lantern while hidden, so light it again after a reset
   flow.reset();
   expect(flow.hiddenIn).toBe(-1);
   expect(flow.breathMeter()).toBeUndefined();
-  expect(flow.breath).toMatchObject({ breath: CONFIG.BREATH.seconds, holding: false });
+  expect(flow.air).toEqual(newAir());
   expect(veil.visible).toBe(false);
   expect(flow.lanternOn).toBe(false);
 });

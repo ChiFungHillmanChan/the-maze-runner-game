@@ -40,9 +40,8 @@ export interface PlayerView {
   x: number;
   z: number;
   hiddenIn: number;
-  holdingBreath: boolean;
   lanternOn: boolean;
-  /** Making noise (sprinting, gasping): patrolling Husks within CONFIG.PLAYER.noiseRadius come to look. */
+  /** Making noise (sprinting): patrolling Husks within CONFIG.PLAYER.noiseRadius come to look. */
   noisy: boolean;
   /** The player slipped into `hiddenIn` this step. */
   justHid: boolean;
@@ -413,11 +412,10 @@ function search(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number):
   return 'none';
 }
 
+/** Stands at the spot for the sniff. It never finds a player hidden there, only one out of it in sight. */
 function sniff(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
   if (canSee(h, p, env.walls)) return spotted(h, p);
   h.timer -= dt;
-  const s = spotById(env, h.spot);
-  if (s && p.hiddenIn === s.id && !p.holdingBreath && H.sniffTime - h.timer >= H.sniffGrace) return flushOut(h, s);
   if (h.timer <= 0) resumeSearch(h);
   return 'none';
 }

@@ -1,34 +1,29 @@
 import { CONFIG } from '../config';
 
-/** The breath-hold meter used while hidden. `breath` is seconds of held breath left. */
-export interface BreathState {
-  breath: number;
-  holding: boolean;
-  /** Set by a gasp: the hold key is ignored until it has been let go once. */
-  mustRelease: boolean;
+/**
+ * The air cycle while hiding: hidden, the player holds their breath for CONFIG.HIDE.air seconds, then steps out to
+ * breathe for CONFIG.HIDE.breathe seconds, then slips back in and holds it again.
+ */
+export interface AirState {
+  /** True while out of the spot breathing, false while holding the breath inside it. */
+  breathing: boolean;
+  /** Seconds left of the current part of the cycle. */
+  left: number;
 }
 
-export const newBreath = (): BreathState => ({ breath: CONFIG.BREATH.seconds, holding: false, mustRelease: false });
+/** What a step of the cycle did: nothing, ran out of air (step out), or finished the breath (slip back in). */
+export type AirEvent = 'none' | 'out' | 'in';
 
-/**
- * Holds while the key is down and breath is left, spending one second of breath per second; otherwise refills at
- * CONFIG.BREATH.refill per second up to the cap. Running dry while holding ends the hold with a gasp, and the key
- * must then be released before it holds again, so keeping it down gasps only once.
- */
-export function stepBreath(s: BreathState, holdKey: boolean, dt: number): { gasped: boolean } {
-  if (!holdKey) s.mustRelease = false;
-  if (holdKey && !s.mustRelease && s.breath > 0) {
-    s.breath -= dt;
-    if (s.breath <= 0) {
-      s.breath = 0;
-      s.holding = false;
-      s.mustRelease = true;
-      return { gasped: true };
-    }
-    s.holding = true;
-    return { gasped: false };
-  }
-  s.holding = false;
-  s.breath = Math.min(CONFIG.BREATH.seconds, s.breath + CONFIG.BREATH.refill * dt);
-  return { gasped: false };
+/** Within this many seconds of 0 counts as run out, so float drift in summed steps never costs a frame. */
+const DONE = 1e-9;
+
+export const newAir = (): AirState => ({ breathing: false, left: CONFIG.HIDE.air });
+
+/** Counts `left` down by dt. Reaching 0 switches to the other part of the cycle, full; any dt left over is dropped. */
+export function stepAir(s: AirState, dt: number): AirEvent {
+  s.left -= dt;
+  if (s.left > DONE) return 'none';
+  s.breathing = !s.breathing;
+  s.left = s.breathing ? CONFIG.HIDE.breathe : CONFIG.HIDE.air;
+  return s.breathing ? 'out' : 'in';
 }

@@ -298,8 +298,8 @@ export class Game {
     }
     if (this.doorOpen >= 0) return;
     night.sync(tp);
-    const event = night.step(dt, input.holdBreath, this.player, boxes);
-    if (night.gasped) this.audio.gasp();
+    const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
+    if (night.airEvent === 'out') this.audio.gasp(); // the player's own breath: the Husks never hear it
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });
   }
@@ -380,7 +380,7 @@ export class Game {
         return this.night.clear();
       case 'wake':
         if (a.toYard) {
-          this.night.reset(); // out of any hide spot, breath full, lantern out (T12 carry)
+          this.night.reset(); // out of any hide spot and any breath, lantern out (T12 carry)
           Object.assign(this.player, newPlayer(YARD_CENTRE));
         }
         return this.clock.wakeAtDawn(a.cycle);

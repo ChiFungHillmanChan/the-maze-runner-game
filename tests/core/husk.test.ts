@@ -11,7 +11,7 @@ import { rngFor } from '../../src/core/rng';
 
 const open = new Uint8Array(EDGE_COUNT);
 const env = (spots: HideSpot[] = []) => ({ walls: open, hideSpots: spots, rng: rngFor(1, 'h') });
-const pv = (o: Partial<PlayerView>): PlayerView => ({ x: 0, z: 0, hiddenIn: -1, holdingBreath: false, lanternOn: false, noisy: false, justHid: false, ...o });
+const pv = (o: Partial<PlayerView>): PlayerView => ({ x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false, ...o });
 
 test('sight ranges', () => {
   const h = newHusk(0, cellIdx(15, 15)); h.heading = 0; // facing north (-z)
@@ -36,15 +36,26 @@ test('hiding while seen → flush → stunned 1 s → chase', () => {
   expect(out).toBe('flush'); expect(h.mode).toBe('stunned');
   for (let i = 0; i < 11; i++) stepHusk(h, pv({ z: -8 }), env([spot]), 0.1); expect(h.mode).toBe('chase');
 });
-test('sniff: held breath survives, no breath flushes', () => {
+/** A husk sniffing hide spot 0 from its anchor, with the whole sniff still to go. */
+const sniffing = (spot: HideSpot) => {
+  const a = anchorOf(spot.cell, spot.side), h = newHusk(0, spot.cell);
+  Object.assign(h, { mode: 'sniff', spot: spot.id, timer: CONFIG.HUSK.sniffTime, x: a.x, z: a.z });
+  return h;
+};
+test('a sniff never finds a player hidden in that spot', () => {
   const spot: HideSpot = { id: 0, cell: cellIdx(15, 15), side: 'W' };
-  const mk = () => { const h = newHusk(0, cellIdx(15, 15)); h.mode = 'sniff'; h.spot = 0; h.timer = 4; return h; };
-  const a = mk(); let out = 'none';
-  for (let i = 0; i < 45; i++) out = out === 'none' ? stepHusk(a, pv({ hiddenIn: 0, holdingBreath: true }), env([spot]), 0.1) : out;
-  expect(out).toBe('none'); expect(a.mode).toBe('search');
-  const b = mk(); out = 'none';
-  for (let i = 0; i < 10 && out === 'none'; i++) out = stepHusk(b, pv({ hiddenIn: 0 }), env([spot]), 0.1);
-  expect(out).toBe('flush');
+  const a = anchorOf(spot.cell, spot.side), h = sniffing(spot);
+  const hidden = pv({ x: a.x, z: a.z, hiddenIn: 0 });
+  for (let i = 0; i < 39; i++) { expect(stepHusk(h, hidden, env([spot]), 0.1)).toBe('none'); expect(h.mode).toBe('sniff'); }
+  for (let i = 0; i < 6; i++) expect(stepHusk(h, hidden, env([spot]), 0.1)).toBe('none'); // past the 4 s, give or take float
+  expect(h.mode).toBe('search');
+});
+test('a player breathing out beside a sniffing Husk is spotted', () => {
+  const spot: HideSpot = { id: 0, cell: cellIdx(15, 15), side: 'W' };
+  const a = anchorOf(spot.cell, spot.side), h = sniffing(spot);
+  expect(stepHusk(h, pv({ x: a.x, z: a.z, hiddenIn: -1 }), env([spot]), 0.1)).toBe('none');
+  expect(h.mode).toBe('chase');
+  expect(h.lastSeen).toEqual({ x: a.x, z: a.z });
 });
 test('noise → investigate', () => { const h = newHusk(0, cellIdx(15, 15)); h.heading = Math.PI; stepHusk(h, pv({ z: -12, noisy: true }), env(), 0.1); expect(h.mode).toBe('investigate'); });
 test('speeds', () => { const h = newHusk(0, cellIdx(10, 15)); h.mode = 'chase'; h.heading = Math.PI / 2;
@@ -223,7 +234,7 @@ test('every mode, any dt: no step ends inside a closed edge or off the grid, and
       if (inClosed(px, pz, w)) { const ctr = cellCenter(worldToCell(px, pz)); px = ctr.x; pz = ctr.z; }
       const justHid = rng.next() < 0.05;
       if (justHid) hidden = rng.int(spots.length); else if (rng.next() < 0.1) hidden = -1;
-      const p = pv({ x: px, z: pz, hiddenIn: hidden, justHid, noisy: rng.next() < 0.1, lanternOn: rng.next() < 0.5, holdingBreath: rng.next() < 0.5 });
+      const p = pv({ x: px, z: pz, hiddenIn: hidden, justHid, noisy: rng.next() < 0.1, lanternOn: rng.next() < 0.5 });
       const dt = rng.next() < 0.2 ? 1 : 0.02 + rng.next() * 0.1;
       const before = worldToCell(h.x, h.z);
       stepHusk(h, p, e, dt);

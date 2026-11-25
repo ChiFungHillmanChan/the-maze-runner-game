@@ -2,7 +2,7 @@ import type { Object3D } from 'three';
 import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
 import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/grid';
-import { newBreath, stepBreath } from '../core/hiding';
+import { newAir, stepAir, type AirEvent } from '../core/hiding';
 import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
 import type { HideSpot } from '../core/placements';
 import { husksOnNight } from '../core/rules';
@@ -43,7 +43,7 @@ function yawAwayFrom(side: Dir): number {
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /**
- * Owns the Husks (their logic and their pooled figures), the player's hiding state and breath, and the lantern.
+ * Owns the Husks (their logic and their pooled figures), the player's hiding state and air cycle, and the lantern.
  * Game calls sync() and step() once per update, animate() once per drawn frame, and dawn() at every dawn (runFlow).
  */
 export class NightFlow {
@@ -51,14 +51,17 @@ export class NightFlow {
   readonly husks: Husk[] = [];
   /** The hide spot the player is in, -1 when not hidden. */
   hiddenIn = -1;
-  readonly breath = newBreath();
+  /** The air cycle: held while hidden, then a breath out of the spot. */
+  readonly air = newAir();
+  /** The hide spot being breathed out of, -1 when none: the player slips back into it when the breath ends. */
+  breathingAt = -1;
+  /** What the air cycle did on the last step: 'out', stepped out to breathe; 'in', slipped back into the spot. */
+  airEvent: AirEvent = 'none';
   lanternOn = false;
   /** Debug G: a Husk's 'caught' and 'flush' are ignored, and so is being sealed in a vault (Game checks that). */
   god = false;
-  /** True when the player ran out of held breath on the last step. */
-  gasped = false;
   /** What the Husks were told about the player on the last step. */
-  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, holdingBreath: false, lanternOn: false, noisy: false, justHid: false };
+  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false };
   /** The figure for husks[i]. */
   private readonly meshes: HuskMesh[] = [];
   /** Seconds husks[i] still takes to rise out of its burrow; it hunts only once this is 0. */
@@ -83,9 +86,11 @@ export class NightFlow {
     return sightRange(this.lanternOn);
   }
 
-  /** The breath meter, 0..1, while hidden; undefined (meter hidden) otherwise. */
+  /** The meter, 0..1: air left while hidden, breath taken while out breathing; undefined (meter hidden) otherwise. */
   breathMeter(): number | undefined {
-    return this.hiddenIn >= 0 ? this.breath.breath / CONFIG.BREATH.seconds : undefined;
+    if (this.hiddenIn >= 0) return this.air.left / CONFIG.HIDE.air;
+    if (this.breathingAt >= 0) return 1 - this.air.left / CONFIG.HIDE.breathe;
+    return undefined;
   }
 
   /**
@@ -125,11 +130,14 @@ export class NightFlow {
     this.caught = true;
   }
 
-  /** Out of hiding with a full breath, no veil and the lantern out: a caught wake in the Yard, or a run put away. */
+  /**
+   * Out of hiding with the air cycle back at its start, no veil and the lantern out: a caught wake in the Yard, or a
+   * run put away.
+   */
   reset(): void {
     this.hiddenIn = -1;
     this.justHid = false;
-    Object.assign(this.breath, newBreath());
+    this.restartAir();
     this.veil.visible = false;
     this.lanternOn = false;
   }
@@ -145,7 +153,10 @@ export class NightFlow {
     if (this.hiddenIn < 0 && lanternAllowed(phase)) this.lanternOn = !this.lanternOn;
   }
 
-  /** Slips into hide spot `id`: the player is locked at its anchor facing out, and the lantern goes out. */
+  /**
+   * Slips into hide spot `id`: the player is locked at its anchor facing out, the lantern goes out, and the held air
+   * starts again in full.
+   */
   hide(id: number, p: PlayerState): void {
     const s = this.spot(id);
     const a = anchorOf(s.cell, s.side);
@@ -157,11 +168,13 @@ export class NightFlow {
     this.justHid = true;
     this.lanternOn = false;
     this.veil.visible = true;
+    this.restartAir();
   }
 
-  /** Steps out of the hide spot to its anchor, pushed clear of the wall. */
+  /** Steps out of the hide spot to its anchor, pushed clear of the wall. A step out by hand never slips back in. */
   stepOut(p: PlayerState, boxes: BoxSource): void {
     this.leave(p, boxes, false);
+    this.restartAir();
   }
 
   /** While hidden, keeps the view on the gap in the vines. Call after the player's look has been applied. */
@@ -173,17 +186,16 @@ export class NightFlow {
   }
 
   /**
-   * One tick: Space drives the breath (held only while hidden), then every Husk out of the ground steps with the same
-   * clamped dt as the player; one still rising only counts down. A flush throws the player out at once; 'caught' is
-   * returned for Game to act on. God mode ignores both.
+   * One tick: the air cycle first (`moving` is the player trying to walk), then every Husk out of the ground steps with
+   * the same clamped dt as the player; one still rising only counts down. A flush throws the player out at once and
+   * ends the air cycle; 'caught' is returned for Game to act on. God mode ignores both.
    */
-  step(dt: number, holdKey: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
-    const { gasped } = stepBreath(this.breath, this.hiddenIn >= 0 && holdKey, dt);
-    this.gasped = gasped;
+  step(dt: number, moving: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
+    this.airEvent = 'none';
+    this.breathe(dt, moving, p, boxes);
     const v = this.view;
     this.see(p);
-    v.holdingBreath = this.breath.holding;
-    v.noisy = p.noisy || gasped;
+    v.noisy = p.noisy; // breathing is silent
     v.justHid = this.justHid;
     this.justHid = false;
     let result: HuskEvent = 'none';
@@ -196,6 +208,7 @@ export class NightFlow {
       if (e === 'none' || this.god) continue;
       if (e === 'caught') return e;
       if (this.hiddenIn >= 0) this.leave(p, boxes, true);
+      this.restartAir();
       this.see(p); // the Husks still to step see the player out in the open
       result = e;
     }
@@ -264,6 +277,33 @@ export class NightFlow {
     return this.world.hideSpots.find((s) => s.id === id)!;
   }
 
+  /**
+   * Hidden, the held air runs down; when it runs out the player steps out of the spot to breathe, facing as they were.
+   * Out breathing, moving gives the spot up; otherwise the breath runs down and the player slips back in, so a Husk
+   * that saw them breathe sees them hide (justHid) and tears the spot open.
+   */
+  private breathe(dt: number, moving: boolean, p: PlayerState, boxes: BoxSource): void {
+    if (this.hiddenIn >= 0) {
+      if (stepAir(this.air, dt) !== 'out') return;
+      this.breathingAt = this.hiddenIn;
+      this.leave(p, boxes, false);
+      this.airEvent = 'out';
+    } else if (this.breathingAt >= 0) {
+      if (moving) this.restartAir();
+      else if (stepAir(this.air, dt) === 'in') {
+        this.hide(this.breathingAt, p); // also ends the breath: breathingAt is -1 again
+        this.airEvent = 'in'; // after hide(), which clears it as it would for a hide by hand
+      }
+    }
+  }
+
+  /** The air cycle back at its start, with no breath being taken: a hide or step out by hand, a flush, or a reset. */
+  private restartAir(): void {
+    Object.assign(this.air, newAir());
+    this.breathingAt = -1;
+    this.airEvent = 'none';
+  }
+
   /** Where the Husks see the player, and whether they are hidden. */
   private see(p: PlayerState): void {
     this.view.x = p.x;
@@ -272,7 +312,10 @@ export class NightFlow {
     this.view.lanternOn = this.lanternOn;
   }
 
-  /** Out of the hide spot to its anchor, then pushed clear of the wall once; facing straight out when flushed. */
+  /**
+   * Out of the hide spot to its anchor, then pushed clear of the wall once; facing straight out when flushed. Leaves
+   * the air cycle (and breathingAt) alone.
+   */
   private leave(p: PlayerState, boxes: BoxSource, faceOut: boolean): void {
     const s = this.spot(this.hiddenIn);
     const a = anchorOf(s.cell, s.side);

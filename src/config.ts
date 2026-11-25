@@ -59,7 +59,6 @@ export const CONFIG = {
     loseSight: 1.5,
     searchTime: 12,
     sniffTime: 4,
-    sniffGrace: 0.6,
     flushStun: 1.0,
     /** Seconds a Husk takes to rise out of its burrow at nightfall; it hunts only once it is out. */
     emerge: 2,
@@ -75,7 +74,8 @@ export const CONFIG = {
     targetTries: 4,
   },
 
-  BREATH: { seconds: 6, refill: 1.5 },
+  /** Seconds hidden on one held breath (`air`), then out of the spot to breathe (`breathe`) before slipping back in. */
+  HIDE: { air: 12, breathe: 1.5 },
 
   LANTERN_RANGE: 15,
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
