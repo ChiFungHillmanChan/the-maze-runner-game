@@ -16,6 +16,8 @@ export interface SceneKit {
   resize(): void;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
   followShadow(x: number, z: number): void;
+  /** Lights or darkens the hand lantern on the camera. */
+  setLantern(on: boolean): void;
 }
 
 const SKY = 0xb4cbdc;
@@ -27,6 +29,11 @@ const SUN_DISTANCE = 80;
 /** Midday: high in the south-east, so every corridor gets a lit side and a shaded side. */
 const SUN_ELEVATION = THREE.MathUtils.degToRad(68);
 const SUN_AZIMUTH = THREE.MathUtils.degToRad(150); // clockwise from north
+/** The hand lantern: warm, reaching CONFIG.LANTERN_RANGE, held low and to the right of the eye. */
+const LANTERN_COLOR = 0xffc27a;
+const LANTERN_INTENSITY = 7;
+const LANTERN_DECAY = 1.3;
+const LANTERN_AT = [0.25, -0.35, -0.15] as const;
 
 export function createScene(container: HTMLElement): SceneKit {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -57,6 +64,18 @@ export function createScene(container: HTMLElement): SceneKit {
   sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 2;
   scene.add(hemi, sun, sun.target);
+
+  // The lantern is always in the scene, dark until lit: three.js recompiles every material when the number of lights
+  // changes (ruling R12). The camera joins the scene so its child light is rendered.
+  const lantern = new THREE.PointLight(LANTERN_COLOR, 0, CONFIG.LANTERN_RANGE, LANTERN_DECAY);
+  lantern.name = 'lantern';
+  lantern.castShadow = false;
+  lantern.position.set(...LANTERN_AT);
+  camera.add(lantern);
+  scene.add(camera);
+  const setLantern = (on: boolean): void => {
+    lantern.intensity = on ? LANTERN_INTENSITY : 0;
+  };
 
   const sunDir = new THREE.Vector3(
     Math.cos(SUN_ELEVATION) * Math.sin(SUN_AZIMUTH),
@@ -93,5 +112,5 @@ export function createScene(container: HTMLElement): SceneKit {
   resize();
   window.addEventListener('resize', resize);
 
-  return { renderer, scene, camera, lights: { hemi, sun }, sunDir, resize, followShadow };
+  return { renderer, scene, camera, lights: { hemi, sun }, sunDir, resize, followShadow, setLantern };
 }

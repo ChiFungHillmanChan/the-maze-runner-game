@@ -1,0 +1,263 @@
+import type { Object3D } from 'three';
+import { CONFIG } from '../config';
+import type { Phase, TimePoint } from '../core/clock';
+import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/grid';
+import { newBreath, stepBreath } from '../core/hiding';
+import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
+import type { HideSpot } from '../core/placements';
+import { rngFor } from '../core/rng';
+import type { RunState } from '../core/rules';
+import { isYard } from '../core/sectors';
+import { wallsAt } from '../core/timeline';
+import type { World } from '../core/world';
+import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
+import { resolveCircle, type BoxSource } from './collision';
+import type { PlayerState } from './player';
+
+// The night: the Husks out in the maze, the player hiding from them, and the lantern. Game wires this in (R11).
+
+/** Husk figures, and so Husk lights, in the scene at all times: tonight's most plus two for debug H (ruling R12). */
+export const HUSK_POOL = Math.max(...CONFIG.HUSKS_PER_NIGHT) + 2;
+/** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
+const HIDE_YAW = 0.7;
+const HIDE_PITCH = 0.4;
+
+/** Night `night`'s Husks, CONFIG.HUSKS_PER_NIGHT[night - 1] of them, one per burrow in a seeded order. */
+export function spawnHusks(world: World, night: number): Husk[] {
+  const order = rngFor(world.seed, 'husks', night).shuffle([...world.burrows]);
+  return Array.from({ length: CONFIG.HUSKS_PER_NIGHT[night - 1] }, (_, i) => newHusk(i, order[i % order.length]));
+}
+
+/** How far a Husk sees the player: much farther when the lantern is lit. */
+export function sightRange(lanternOn: boolean): number {
+  return lanternOn ? CONFIG.HUSK.sightLantern : CONFIG.HUSK.sightDark;
+}
+
+const lanternAllowed = (phase: Phase): boolean => phase === 'dusk' || phase === 'night';
+
+/** The yaw that faces straight out from the wall on `side`: forward = −SIDE_UNIT[side]. */
+function yawAwayFrom(side: Dir): number {
+  const [nx, nz] = SIDE_UNIT[side];
+  return Math.atan2(-nx, nz);
+}
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/**
+ * Owns the Husks (their logic and their pooled figures), the player's hiding state and breath, and the lantern.
+ * Game calls sync() and step() once per update, animate() once per drawn frame, and dawn() from its one dawn hook.
+ */
+export class NightFlow {
+  /** The Husks hunting now. Ones sinking at dawn are no longer here. */
+  readonly husks: Husk[] = [];
+  /** The hide spot the player is in, -1 when not hidden. */
+  hiddenIn = -1;
+  readonly breath = newBreath();
+  lanternOn = false;
+  /** Debug G: a Husk's 'caught' and 'flush' are ignored, and so is being sealed in a vault (Game checks that). */
+  god = false;
+  /** What the Husks were told about the player on the last step. */
+  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, holdingBreath: false, lanternOn: false, noisy: false, justHid: false };
+  /** The figure for husks[i]. */
+  private readonly meshes: HuskMesh[] = [];
+  private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
+  private readonly pool: HuskPool;
+  private readonly env: HuskEnv;
+  /** The clock day whose night's Husks have been spawned; 0 before the first. */
+  private spawnedFor = 0;
+  private nextId = 0;
+  private justHid = false;
+  private caughtTonight = false;
+
+  constructor(private readonly world: World, parent: Object3D, private readonly veil: Object3D) {
+    this.pool = new HuskPool(parent, HUSK_POOL);
+    this.env = { walls: wallsAt(world, { day: 1, phase: 'night', t: 0 }), hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0) };
+    veil.visible = false;
+  }
+
+  /** How far the Husks see the player right now. */
+  get sight(): number {
+    return sightRange(this.lanternOn);
+  }
+
+  /** The breath meter, 0..1, while hidden; undefined (meter hidden) otherwise. */
+  breathMeter(): number | undefined {
+    return this.hiddenIn >= 0 ? this.breath.breath / CONFIG.BREATH.seconds : undefined;
+  }
+
+  /**
+   * Matches the Husks to the clock, which debug jumps move without events: a night whose Husks are not out yet
+   * spawns them, and day or dusk clears any left. Also puts the lantern out by day.
+   */
+  sync(tp: TimePoint): void {
+    if (tp.phase === 'night') {
+      if (this.spawnedFor !== tp.day) this.spawnNight(tp);
+    } else if (tp.phase !== 'dawn' && (this.husks.length > 0 || this.sinking.length > 0)) this.clear();
+    if (!lanternAllowed(tp.phase)) this.lanternOn = false;
+  }
+
+  /** The walls the Husks path through, as wallsAt gives them. */
+  setWalls(walls: Walls): void {
+    this.env.walls = walls;
+  }
+
+  /** At every dawn: a night spent outside the Yard and not caught counts, and the Husks sink away. */
+  dawn(run: RunState, playerCell: number): void {
+    if (playerCell >= 0 && !isYard(playerCell) && !this.caughtTonight) run.nightsOutside++;
+    this.caughtTonight = false;
+    this.husks.forEach((husk, i) => {
+      this.meshes[i].sink();
+      this.sinking.push({ husk, mesh: this.meshes[i] });
+    });
+    this.husks.length = this.meshes.length = 0;
+  }
+
+  /** Being caught tonight means tonight never counts as a night survived outside. */
+  noteCaught(): void {
+    this.caughtTonight = true;
+  }
+
+  /** Every Husk gone at once, sinking ones too. */
+  clear(): void {
+    for (const m of this.meshes) this.pool.release(m);
+    for (const s of this.sinking) this.pool.release(s.mesh);
+    this.husks.length = this.meshes.length = this.sinking.length = 0;
+  }
+
+  toggleLantern(phase: Phase): void {
+    if (this.hiddenIn < 0 && lanternAllowed(phase)) this.lanternOn = !this.lanternOn;
+  }
+
+  /** Slips into hide spot `id`: the player is locked at its anchor facing out, and the lantern goes out. */
+  hide(id: number, p: PlayerState): void {
+    const s = this.spot(id);
+    const a = anchorOf(s.cell, s.side);
+    p.x = a.x;
+    p.z = a.z;
+    p.yaw = yawAwayFrom(s.side);
+    p.pitch = 0;
+    this.hiddenIn = id;
+    this.justHid = true;
+    this.lanternOn = false;
+    this.veil.visible = true;
+  }
+
+  /** Steps out of the hide spot to its anchor, pushed clear of the wall. */
+  stepOut(p: PlayerState, boxes: BoxSource): void {
+    this.leave(p, boxes, false);
+  }
+
+  /** While hidden, keeps the view on the gap in the vines. Call after the player's look has been applied. */
+  holdView(p: PlayerState): void {
+    if (this.hiddenIn < 0) return;
+    const out = yawAwayFrom(this.spot(this.hiddenIn).side);
+    p.yaw = out + clamp(Math.atan2(Math.sin(p.yaw - out), Math.cos(p.yaw - out)), -HIDE_YAW, HIDE_YAW);
+    p.pitch = clamp(p.pitch, -HIDE_PITCH, HIDE_PITCH);
+  }
+
+  /**
+   * One tick: Space drives the breath (held only while hidden), then every Husk steps with the same clamped dt as
+   * the player. A flush throws the player out at once; 'caught' is returned for Game to act on. God mode ignores both.
+   */
+  step(dt: number, holdKey: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
+    const { gasped } = stepBreath(this.breath, this.hiddenIn >= 0 && holdKey, dt);
+    const v = this.view;
+    this.see(p);
+    v.holdingBreath = this.breath.holding;
+    v.noisy = p.noisy || gasped;
+    v.justHid = this.justHid;
+    this.justHid = false;
+    let result: HuskEvent = 'none';
+    for (const h of this.husks) {
+      const e = stepHusk(h, v, this.env, dt);
+      if (e === 'none' || this.god) continue;
+      if (e === 'caught') return e;
+      if (this.hiddenIn >= 0) this.leave(p, boxes, true);
+      this.see(p); // the Husks still to step see the player out in the open
+      result = e;
+    }
+    return result;
+  }
+
+  /** Moves the figures after their Husks, and lets the sinking ones finish. Cosmetic; once per drawn frame. */
+  animate(dt: number): void {
+    this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, dt));
+    for (let i = this.sinking.length - 1; i >= 0; i--) {
+      const s = this.sinking[i];
+      animateHusk(s.mesh, s.husk, dt);
+      if (!s.mesh.sunk) continue;
+      this.pool.release(s.mesh);
+      this.sinking.splice(i, 1);
+    }
+  }
+
+  /** Debug H: one more Husk out of the burrow nearest the player. Returns the toast to show. */
+  debugSpawn(p: PlayerState, tp: TimePoint): string {
+    if (tp.phase !== 'night') return 'Husks only come out at night';
+    const dist = (c: number): number => {
+      const ctr = cellCenter(c);
+      return Math.hypot(ctr.x - p.x, ctr.z - p.z);
+    };
+    const burrow = this.world.burrows.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+    if (!this.add(newHusk(this.nextId, burrow))) return `The Husk pool is full (${HUSK_POOL})`;
+    return `Husk ${this.nextId++} out of the nearest burrow`;
+  }
+
+  /** Every figure's body shown for the length of `compile`, so the Husk and veil materials compile up front. */
+  warmUp(compile: () => void): void {
+    this.pool.revealAll(true);
+    const veil = this.veil.visible;
+    this.veil.visible = true;
+    compile();
+    this.veil.visible = veil;
+    this.pool.revealAll(false);
+  }
+
+  private spawnNight(tp: TimePoint): void {
+    this.clear();
+    this.spawnedFor = tp.day;
+    this.caughtTonight = false;
+    this.env.rng = rngFor(this.world.seed, 'husk-ai', tp.day);
+    this.env.walls = wallsAt(this.world, tp);
+    const husks = spawnHusks(this.world, tp.day);
+    for (const h of husks) this.add(h);
+    this.nextId = husks.length;
+  }
+
+  private add(h: Husk): boolean {
+    const m = this.pool.acquire();
+    if (!m) return false;
+    m.emerge(h);
+    this.husks.push(h);
+    this.meshes.push(m);
+    return true;
+  }
+
+  private spot(id: number): HideSpot {
+    return this.world.hideSpots.find((s) => s.id === id)!;
+  }
+
+  /** Where the Husks see the player, and whether they are hidden. */
+  private see(p: PlayerState): void {
+    this.view.x = p.x;
+    this.view.z = p.z;
+    this.view.hiddenIn = this.hiddenIn;
+    this.view.lanternOn = this.lanternOn;
+  }
+
+  /** Out of the hide spot to its anchor, then pushed clear of the wall once; facing straight out when flushed. */
+  private leave(p: PlayerState, boxes: BoxSource, faceOut: boolean): void {
+    const s = this.spot(this.hiddenIn);
+    const a = anchorOf(s.cell, s.side);
+    const r = resolveCircle(a.x, a.z, CONFIG.PLAYER.radius, boxes(a.x, a.z));
+    p.x = r.x;
+    p.z = r.z;
+    if (faceOut) {
+      p.yaw = yawAwayFrom(s.side);
+      p.pitch = 0;
+    }
+    this.hiddenIn = -1;
+    this.justHid = false;
+    this.veil.visible = false;
+  }
+}

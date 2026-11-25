@@ -196,6 +196,35 @@ export function buildHideSpots(spots: readonly HideSpot[], tex: Textures): THREE
   return g;
 }
 
+/** How far in front of the camera the hiding veil hangs: just past the near plane. */
+const VEIL_DISTANCE = 0.16;
+
+/**
+ * Strands of vine hung just in front of the camera while the player hides, leaving a gap in the middle to look out
+ * through. Add it to the camera; it is hidden until a hide. Unlit and fog-free, so it reads as the dark inside of the
+ * curtain whatever the light.
+ */
+export function buildHideVeil(tex: Textures): THREE.Mesh {
+  // (x, width, tilt) per strand, in metres at VEIL_DISTANCE; the view there is about ±0.2 wide and ±0.11 high.
+  const strands: readonly (readonly [number, number, number])[] = [
+    [-0.215, 0.17, 0.04], [-0.13, 0.08, -0.1], [-0.085, 0.05, 0.16], [0.205, 0.17, -0.05], [0.125, 0.08, 0.12], [0.08, 0.05, -0.18],
+  ];
+  const geo = mergeGeometries(strands.map(([x, w, tilt], i) => {
+    const g = new THREE.PlaneGeometry(w, 0.32).rotateZ(tilt).translate(x, 0.02 * (i % 2), -VEIL_DISTANCE - i * 0.002);
+    if (i % 2) {
+      const uv = g.getAttribute('uv');
+      for (let k = 0; k < uv.count; k++) uv.setX(k, 1 - uv.getX(k));
+    }
+    return g;
+  }))!;
+  const veil = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex.vine, color: 0x3a5230, alphaTest: 0.5, side: THREE.DoubleSide, fog: false }));
+  veil.name = 'hideVeil';
+  veil.frustumCulled = false;
+  veil.renderOrder = 10;
+  veil.visible = false;
+  return veil;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Exit
 

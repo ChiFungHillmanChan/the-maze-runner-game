@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { DIRS, EDGE_COUNT, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
+import type { Husk, HuskMode } from '../core/husk';
 import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../game/collision';
@@ -49,6 +50,17 @@ const MAP_SIZE = N * CONFIG.CELL * MAP_PX_PER_M;
 const MAP_HZ = 15;
 const toPx = (m: number): number => (m + HALF) * MAP_PX_PER_M;
 
+/** What the overlay shows of the night: the Husks out now, how far they see the player, and god mode. */
+export interface DebugNight {
+  husks: readonly Husk[];
+  sight: number;
+  god: boolean;
+}
+
+const MODE_COLOR: Record<HuskMode, string> = {
+  patrol: '#9be89b', investigate: '#ffd84a', chase: '#ff4a4a', search: '#ff9a3c', sniff: '#d68cff', flush: '#ff5cc8', stunned: '#7cc4ff',
+};
+
 /**
  * The ?debug=1 overlay: a top-down map of the walls and the player, clock readouts and FPS, and a key registry.
  * Game registers the clock keys; later tasks add theirs with addKey. With `reveal` set, the map also shows the
@@ -91,7 +103,7 @@ export class DebugOverlay {
   }
 
   /** Call once per frame. `now` is the rAF timestamp in ms; `pagesTaken` is indexed by page - 1. */
-  update(now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[]): void {
+  update(now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night?: DebugNight): void {
     this.frames++;
     if (this.since < 0) this.since = now;
     if (now - this.since >= 500) {
@@ -104,8 +116,10 @@ export class DebugOverlay {
     this.readout.textContent =
       `day ${tp.day}  ${tp.phase}  t ${tp.t.toFixed(1)}\n` +
       `state ${stateIndexAt(tp)}  time x${timeScale}\n` +
+      (night ? `husks ${night.husks.length}  sight ${night.sight} m${night.god ? '  GOD' : ''}\n` : '') +
       `${this.fps.toFixed(0)} fps`;
     this.drawMap(tp, player, pagesTaken);
+    if (night) this.drawHusks(night.husks);
   }
 
   dispose(): void {
@@ -187,6 +201,27 @@ export class DebugOverlay {
     g.moveTo(x, z);
     g.lineTo(x + Math.sin(p.yaw) * 9, z - Math.cos(p.yaw) * 9);
     g.stroke();
+  }
+
+  /** Each Husk as a dot coloured by its mode, with a facing tick and the mode written beside it. */
+  private drawHusks(husks: readonly Husk[]): void {
+    const g = this.ctx;
+    g.lineWidth = 1.5;
+    g.font = '9px ui-monospace, Menlo, monospace';
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    for (const h of husks) {
+      const x = toPx(h.x), z = toPx(h.z);
+      g.fillStyle = g.strokeStyle = MODE_COLOR[h.mode];
+      g.beginPath();
+      g.arc(x, z, 3.5, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.moveTo(x, z);
+      g.lineTo(x + Math.sin(h.heading) * 8, z - Math.cos(h.heading) * 8);
+      g.stroke();
+      g.fillText(h.mode, x + 6, z - 6);
+    }
   }
 
   /** Vault cells boxed in orange, the exit as a green bar on its wall, the pages still to find as numbered dots. */

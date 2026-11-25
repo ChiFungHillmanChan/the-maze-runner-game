@@ -611,12 +611,21 @@ html, body {
   35%, 75% { transform: translateX(9px); }
 }
 
-/* The sleep fade, over everything but the debug panel. */
+/* The fade to black (sleeping, being caught), over everything but the debug panel. */
 .fade {
   position: absolute;
   inset: 0;
   z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: #000;
+}
+
+.fade-caption {
+  font: italic 32px Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.08em;
+  color: #c8c0b0;
 }
 
 .fade[hidden] {

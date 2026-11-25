@@ -30,7 +30,7 @@ export class ExitPanelModel {
 
 /** How long a wrong code shows red and shakes before the slots clear. */
 const BUZZ_MS = 550;
-/** How long a right code glows before the panel hands control back. */
+/** How long a right code glows before the panel closes. The escape has already begun under it. */
 const WIN_MS = 450;
 const SLOT_PX = 96;
 const KEY_PX = 72;
@@ -46,7 +46,7 @@ export class ExitPanel {
   private root: HTMLElement | null = null;
   private slots: HTMLElement[] = [];
   private busy = false;
-  /** Set once the right code is in: nothing may close the panel before it hands over to onWin. */
+  /** Set once the right code is in: nothing may close the panel during the win glow. */
   private winning = false;
   private timer = 0;
 
@@ -91,10 +91,11 @@ export class ExitPanel {
     } else {
       root.classList.add('won');
       this.winning = true;
+      // onWin at once, not after the glow: the escape stops the clock, so nothing can end the run under the glow.
+      this.onWin();
       this.timer = window.setTimeout(() => {
         this.winning = false;
         this.close();
-        this.onWin();
       }, WIN_MS);
     }
   }

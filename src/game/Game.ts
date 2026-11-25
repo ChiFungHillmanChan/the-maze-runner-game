@@ -1,14 +1,14 @@
 import type { Object3D, WebGLInfo } from 'three';
 import { CONFIG } from '../config';
 import { GameClock, PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
-import { CELL_COUNT, N, cellIdx } from '../core/grid';
+import { CELL_COUNT, N, cellIdx, worldToCell } from '../core/grid';
 import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
-import { exitUnlocked, newRun, type RunState } from '../core/rules';
+import { caughtEndsRun, exitUnlocked, newRun, wakeCycleAfterCaught, type RunState } from '../core/rules';
 import { stateIndexAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, buildMazeMeshes, type MazeMeshes } from '../render/maze';
-import { buildExit, buildHideSpots, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
+import { buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
 import { createScene, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
@@ -16,10 +16,11 @@ import { DebugOverlay, nextDawnCycle, nextWaveJump } from '../ui/debug';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud } from '../ui/hud';
 import { Journal } from '../ui/journal';
-import { Fade, PageOverlay, showEndStub } from '../ui/overlays';
-import { liveBoxSource } from './collision';
+import { Blackout, Fade, PageOverlay, showEndStub } from '../ui/overlays';
+import { liveBoxSource, type BoxSource } from './collision';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
+import { NightFlow } from './nightFlow';
 import { newPlayer, stepPlayer, type PlayerState } from './player';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
@@ -34,10 +35,13 @@ const SHAKE_AMP = 0.035;
 
 /** Real seconds the exit door takes to sink once the code is right. */
 const DOOR_OPEN_SECONDS = 2;
-/** Sleeping, in real seconds: fade to black, wake at dawn under the black, hold, fade back in. */
+/** Real seconds to fade to black when falling asleep, and when caught; then wake under the black and fade back in. */
 const SLEEP_FADE_OUT = 1.2;
-const SLEEP_HOLD = 0.6;
-const SLEEP_FADE_IN = 1.2;
+const CAUGHT_FADE_OUT = 1.5;
+/** The end-screen line when the run is lost (ruling R14; Task 14 replaces the stub). */
+const LOST_TEXT = 'Day 7 is over. The maze kept you.';
+/** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
+const NO_BOXES: BoxSource = () => [];
 
 /** Real seconds between map updates: what the player sees is taken in, and an open journal redrawn, this often. */
 const MAP_TICK = 0.25;
@@ -53,8 +57,8 @@ export class Game {
   readonly clock: GameClock;
   readonly run: RunState = newRun();
   readonly memory = new MapMemory();
-  /** The lantern (Task 12). While it is lit the player takes in more of the map at dusk and night. */
-  lanternOn = false;
+  /** The Husks, hiding, breath and the lantern. */
+  readonly night: NightFlow;
   /** Game seconds per real second. The debug keys 1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -76,11 +80,10 @@ export class Game {
   private mapReveal = false;
   private readonly pageOverlay: PageOverlay;
   private readonly exitPanel: ExitPanel;
-  private readonly fade: Fade;
+  /** Sleeping and being caught: time stands still under it. */
+  private readonly blackout: Blackout;
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
   private pageMoveLatch = false;
-  /** Real seconds into the sleep fade; -1 when not sleeping. */
-  private sleepT = -1;
   /** 0..1 while the exit door sinks; -1 until the right code is entered. */
   private doorOpen = -1;
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
@@ -104,6 +107,11 @@ export class Game {
     this.yard = buildYardProps();
     this.view.scene.add(buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), this.exitProp, this.yard, ...this.pageProps);
     this.syncPages();
+    const veil = buildHideVeil(tex);
+    this.view.camera.add(veil);
+    this.night = new NightFlow(this.world, this.view.scene, veil);
+    // Compile the Husk and veil materials now, so nightfall and the first hide never stall on a shader compile.
+    this.night.warmUp(() => this.view.renderer.compile(this.view.scene, this.view.camera));
     this.clock = new GameClock(this.world.vaults.map((v) => v.nights));
     this.player = newPlayer(YARD_CENTRE);
 
@@ -119,7 +127,7 @@ export class Game {
     this.journal = new Journal(uiRoot);
     this.pageOverlay = new PageOverlay(uiRoot);
     this.exitPanel = new ExitPanel(uiRoot, new ExitPanelModel(this.world.code), () => this.startEscape());
-    this.fade = new Fade(uiRoot);
+    this.blackout = new Blackout(new Fade(uiRoot));
 
     this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(uiRoot) : null;
   }
@@ -145,7 +153,7 @@ export class Game {
     this.update(dt);
     this.draw(now, dt);
     this.updateHud();
-    this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages);
+    this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages, this.night);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
@@ -156,23 +164,37 @@ export class Game {
     if (this.hint.hidden !== hideHint) this.hint.hidden = hideHint;
     this.prompt = null;
     if (this.run.status !== 'playing') return; // the end screen is up; the scene keeps rendering
-    if (this.sleepT >= 0) {
-      this.stepSleep(dt); // time stands still under the fade
+    if (this.blackout.active) {
+      this.blackout.step(dt); // time stands still under the fade
       return;
     }
     // The clock also stands still while the door opens, so nothing can end the run under the escape.
     if (this.doorOpen >= 0) this.stepDoor(dt);
     else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
+    if (this.run.status !== 'playing' || this.blackout.active) return; // time ran out, or sealed in a vault
     const tp = this.clock.timePoint();
+    const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
-    const free = this.overlayKeys(input);
-    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, liveBoxSource(this.world, tp), dt);
+    const boxes = liveBoxSource(this.world, tp);
+    const hidden = night.hiddenIn >= 0;
+    const free = this.overlayKeys(input) && !hidden;
+    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, hidden ? NO_BOXES : boxes, dt);
+    night.holdView(this.player);
     const busy = this.pageOverlay.isOpen || this.exitPanel.isOpen || this.doorOpen >= 0;
     if (input.journal && !busy) this.toggleJournal();
     this.stepMap(dt, tp);
-    const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
-    this.prompt = target && this.promptFor(target);
-    if (target && input.interact) this.interact(target);
+    if (input.lantern) night.toggleLantern(tp.phase);
+    if (hidden) {
+      this.prompt = 'E  Step out';
+      if (input.interact) night.stepOut(this.player, boxes);
+    } else {
+      const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
+      this.prompt = target && this.promptFor(target);
+      if (target && input.interact) this.interact(target);
+    }
+    if (this.doorOpen >= 0) return;
+    night.sync(tp);
+    if (night.step(dt, input.holdBreath, this.player, boxes) === 'caught') this.onCaught();
   }
 
   /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
@@ -190,8 +212,10 @@ export class Game {
     if ((this.mapTick -= dt) > 0) return;
     this.mapTick = MAP_TICK;
     const k = stateIndexAt(tp);
-    const range = viewRange(tp.phase, this.lanternOn);
-    this.memory.markSeen(visibleCells(wallsAt(this.world, tp), this.player.x, this.player.z, range), k);
+    const walls = wallsAt(this.world, tp);
+    this.night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
+    const range = viewRange(tp.phase, this.night.lanternOn);
+    this.memory.markSeen(visibleCells(walls, this.player.x, this.player.z, range), k);
     if (!this.journal.isOpen) return;
     const memory = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : this.memory;
     this.journal.render(this.world, memory, this.run, this.player, k);
@@ -208,6 +232,7 @@ export class Game {
       pages: this.pagesFound(),
       prompt: this.prompt,
       toast: this.pendingToast,
+      breath: this.night.breathMeter(),
     });
     this.pendingToast = null;
   }
@@ -242,7 +267,7 @@ export class Game {
       case 'bedroll':
         return 'E  Sleep until dawn';
       case 'hide':
-        return null; // hiding comes with the Husks (Task 12)
+        return 'E  Hide';
     }
   }
 
@@ -250,8 +275,13 @@ export class Game {
     this.journal.close();
     if (t.kind === 'page') this.takePage(t.page);
     else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.exitPanel.open();
+    else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
     else if (t.kind === 'bedroll') {
-      this.sleepT = 0;
+      // Wake at this cycle's dawn while the screen is black (ruling R4).
+      this.blackout.start(SLEEP_FADE_OUT, () => {
+        this.clock.wakeAtDawn(this.clock.day);
+        this.onDawn();
+      });
       this.prompt = null;
     }
   }
@@ -276,19 +306,6 @@ export class Game {
     this.exitProp.setLit(exitUnlocked(this.run.pages));
   }
 
-  /** Fade out, wake at this cycle's dawn while the screen is black (ruling R4), then fade back in. */
-  private stepSleep(dt: number): void {
-    const before = this.sleepT;
-    const t = (this.sleepT += dt);
-    if (before < SLEEP_FADE_OUT && t >= SLEEP_FADE_OUT) {
-      this.clock.wakeAtDawn(this.clock.day);
-      this.onDawn();
-    }
-    const fadeIn = t - SLEEP_FADE_OUT - SLEEP_HOLD;
-    this.fade.set(t < SLEEP_FADE_OUT ? t / SLEEP_FADE_OUT : 1 - Math.max(0, fadeIn) / SLEEP_FADE_IN);
-    if (fadeIn >= SLEEP_FADE_IN) this.sleepT = -1;
-  }
-
   private startEscape(): void {
     this.doorOpen = 0;
   }
@@ -303,11 +320,55 @@ export class Game {
   }
 
   private onClockEvent(e: ClockEvent): void {
-    if (e.type === 'phase' && e.phase === 'dawn') this.onDawn();
+    const tp = this.clock.timePoint();
+    if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
+    else if (e.type === 'phase' && e.phase === 'dawn') this.onDawn();
+    else if (e.type === 'timeUp') this.lose();
+    else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
+      this.night.setWalls(wallsAt(this.world, tp)); // the Husks path round the new walls at once (ruling R13)
+      if (e.type === 'vaultWarn') this.pendingToast = 'The vault door is grinding shut.';
+      const sealed = e.type === 'vaultClosed' && worldToCell(this.player.x, this.player.z) === this.world.vaults[e.vault].cell;
+      if (sealed && !this.night.god) this.onCaught();
+    }
   }
 
-  /** Every dawn comes through here: the clock's own and every wakeAtDawn (ruling R4). Later tasks fill it in. */
-  private onDawn(): void {}
+  /**
+   * Every dawn comes through here: the clock's own, every wakeAtDawn and the debug jumps (ruling R4). A night spent
+   * outside the Yard and not caught counts, and the Husks sink away.
+   */
+  private onDawn(): void {
+    this.night.dawn(this.run, worldToCell(this.player.x, this.player.z));
+  }
+
+  /**
+   * Caught in the open, or sealed in a vault: every overlay closes and the screen fades to black on "Taken in the
+   * night.". Under the black a day is lost (or the run, past the last day) and the player wakes in the Yard.
+   */
+  private onCaught(): void {
+    if (this.blackout.active) return;
+    this.closeOverlays();
+    this.night.noteCaught();
+    this.blackout.start(CAUGHT_FADE_OUT, () => {
+      this.run.caught++;
+      this.night.clear();
+      if (caughtEndsRun(this.clock.day)) return this.lose();
+      this.clock.wakeAtDawn(wakeCycleAfterCaught(this.clock.day));
+      Object.assign(this.player, newPlayer(YARD_CENTRE));
+      this.onDawn();
+    }, 'Taken in the night.');
+  }
+
+  private lose(): void {
+    this.closeOverlays();
+    this.run.status = 'lost';
+    showEndStub(this.uiRoot, LOST_TEXT);
+  }
+
+  private closeOverlays(): void {
+    this.pageOverlay.close();
+    this.exitPanel.close();
+    this.journal.close();
+  }
 
   private draw(now: number, dt: number): void {
     const { camera, renderer, scene } = this.view;
@@ -318,6 +379,8 @@ export class Game {
     this.view.sunDir.copy(sky.sunDir);
     this.dust.update(dt, this.maze.moving, sky.fogColor);
     this.yard.update(now / 1000);
+    this.night.animate(dt);
+    this.view.setLantern(this.night.lanternOn);
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
@@ -359,6 +422,8 @@ export class Game {
       this.mapReveal = !this.mapReveal;
       this.mapTick = 0;
     });
+    debug.addKey('G', 'god mode', () => (this.pendingToast = `God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
+    debug.addKey('H', 'spawn a Husk', () => (this.pendingToast = this.night.debugSpawn(this.player, this.clock.timePoint())));
     return debug;
   }
 
