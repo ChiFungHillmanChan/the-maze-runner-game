@@ -10,6 +10,9 @@ const WAVES = CONFIG.WAVE_TIMES.length;
 const VAULT_OPEN_AT = CONFIG.WAVE_TIMES[1];
 const VAULT_CLOSE_AT = CONFIG.WAVE_TIMES[2];
 
+/** A vault door blocks the way once it has risen past this pose: for the player's collision and the Husks' paths alike. */
+export const DOOR_BLOCKS_ABOVE = 0.1;
+
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 
@@ -75,11 +78,12 @@ export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
 }
 
 /**
- * Logical walls at `tp`: gates count as closed from pose 0.5 and a vault as open below door pose 0.5.
- * A shift wall that is mid-slide blocks both of its edges, so nothing passes where it still stands.
+ * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
+ * DOOR_BLOCKS_ABOVE, as the player finds it (M11). A shift wall that is mid-slide blocks both of its edges, so
+ * nothing passes where it still stands.
  */
 export function wallsAt(layout: Layout, tp: TimePoint): Walls {
-  const openVaults = layout.vaults.flatMap((v, i) => (vaultDoorPoseAt(v, tp) < 0.5 ? [i] : []));
+  const openVaults = layout.vaults.flatMap((v, i) => (vaultDoorPoseAt(v, tp) <= DOOR_BLOCKS_ABOVE ? [i] : []));
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {

@@ -4,7 +4,7 @@ import type { TimePoint } from '../../src/core/clock';
 import { buildLayout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
+  DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 
 const L = buildLayout(7);
@@ -108,5 +108,18 @@ test('wallsAt uses the logical state, gate pose and door pose at that moment', (
   expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [] }));
   expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [] }));
   expect(wallsAt(L, { day: 2, phase: 'night', t: 76 })[L.vaults[0].door]).toBe(1);
-  expect(wallsAt(L, { day: 2, phase: 'night', t: 77 })[L.vaults[0].door]).toBe(0);
+  expect(wallsAt(L, { day: 2, phase: 'night', t: 77.8 })[L.vaults[0].door]).toBe(0);
+});
+
+test('M11: a Husk paths through a vault door only where the player could pass, at door pose 0.1 or less', () => {
+  expect(DOOR_BLOCKS_ABOVE).toBe(0.1);
+  const door = (t: number) => wallsAt(L, { day: 2, phase: 'night', t })[L.vaults[0].door];
+  // Opening from wave 2 (t = 75): pose 1 - (t - 75) / 3 drops to 0.1 at t = 77.7.
+  expect(door(76.5)).toBe(1); // pose 0.5: 5 m of door still up
+  expect(door(77.6)).toBe(1);
+  expect(door(77.75)).toBe(0);
+  // Closing from wave 3 (t = 135): pose (t - 135) / 3 passes 0.1 at t = 135.3.
+  expect(door(135.25)).toBe(0);
+  expect(door(135.35)).toBe(1);
+  expect(door(136)).toBe(1); // pose 0.33: it was open to the Husks until 136.5 before
 });

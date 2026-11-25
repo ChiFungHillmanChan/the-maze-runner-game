@@ -8,7 +8,7 @@ import type { Layout } from '../core/layout';
 import { landmarkSpot, type LandmarkSpot } from '../core/placements';
 import { SECTORS } from '../core/sectors';
 import type { ShiftWall } from '../core/shiftWalls';
-import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 
 /** Axis-aligned wall box. `line` is the axis the wall runs along. */
@@ -148,9 +148,6 @@ export function shiftWallCenter(sw: ShiftWall, pose: number): { x: number; z: nu
   const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
   return { x: a.x + (b.x - a.x) * pose, z: a.z + (b.z - a.z) * pose };
 }
-
-/** A vault door only blocks once it has risen past this pose. */
-const DOOR_BLOCKS_ABOVE = 0.1;
 
 /** The poses at one time point, each worked out on first use. */
 class PosesAt {
