@@ -24,6 +24,7 @@ import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
+import { GATES_FAILED, overtimeEntered, overtimeToast } from './overtime';
 import { HeldRedraw, LockWait, PauseWatch, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
@@ -96,6 +97,8 @@ export class Game {
   private readonly doc: Document;
   /** 0..1 while the exit door sinks; -1 until the right code is entered. */
   private doorOpen = -1;
+  /** The HUD day last seen, 0 before the first frame, so a Continue into overtime warns once. */
+  private lastHudDay = 0;
   /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
   private readonly pause = new PauseWatch();
   /** A pointer lock asked for and not yet answered: the run waits for it without the pause menu (M3). */
@@ -267,8 +270,12 @@ export class Game {
     // The clock also stands still while the door opens, so nothing can end the run under the escape.
     if (this.doorOpen >= 0) this.stepDoor(dt);
     else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
-    if (this.run.status !== 'playing' || this.ui.blackout.active) return; // time ran out, or sealed in a vault
+    if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
     const tp = this.clock.timePoint();
+    // After the clock and any wake or flow this frame: a sleep or catch can wake straight into overtime.
+    const day = hudDay(tp);
+    if (overtimeEntered(this.lastHudDay, day)) this.ui.notify(GATES_FAILED);
+    this.lastHudDay = day;
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const boxes = liveBoxSource(this.world, tp);
@@ -343,6 +350,8 @@ export class Game {
 
   private onClockEvent(e: ClockEvent): void {
     const tp = this.clock.timePoint();
+    const warning = overtimeToast(e);
+    if (warning !== null) this.ui.notify(warning);
     if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.flow({ kind: 'dawn', cycle: e.day });

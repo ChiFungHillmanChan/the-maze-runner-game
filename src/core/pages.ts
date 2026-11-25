@@ -65,11 +65,11 @@ function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacem
       return `Almost the whole way round and still no door. One more page is in ${spot(cells[3])}. Mind your breath. I heard something walking the corridors behind me.`;
     case 4: {
       const v = layout.vaults[0];
-      return `There is a sealed dead end in ${spot(v.cell)}. The door only opens on ${formatNights(v.nights)}, between the second and third waves of the dark, and it closes again before dawn. A page is waiting inside. I never dared.`;
+      return `There is a sealed dead end in ${spot(v.cell)}. The door only opens on ${formatNights(v.nights)}, between the second and third waves of the dark, and it closes again before dawn. After the seventh night, when the gates fail, it opens every night. A page is waiting inside. I never dared.`;
     }
     case 5: {
       const v = layout.vaults[1];
-      return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens on ${formatNights(v.nights)} and not a night more. The last page is in there. Run when the wall starts to grind.`;
+      return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens on ${formatNights(v.nights)}, then every night once the gates have failed. The last page is in there. Run when the wall starts to grind.`;
     }
     default: {
       const s = SECTORS[exit.sector];

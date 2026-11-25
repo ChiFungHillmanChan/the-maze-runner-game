@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cycleFraction, headingDeg, hudDay } from '../../src/ui/hud';
+import { cycleFraction, dayLabel, headingDeg, hudDay } from '../../src/ui/hud';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -23,9 +23,15 @@ test('cycleFraction runs day, dusk, night, dawn around one dial', () => {
   expect(cycleFraction('dawn', 1)).toBeCloseTo(1);
 });
 
-test('R15: dawn reads as the coming day, never past the last', () => {
+test('R15: dawn reads as the coming day, and past the last day it is overtime', () => {
   expect(hudDay({ day: 2, phase: 'day', t: 0 })).toBe(2);
   expect(hudDay({ day: 2, phase: 'night', t: 149 })).toBe(2);
   expect(hudDay({ day: 2, phase: 'dawn', t: 0 })).toBe(3);
-  expect(hudDay({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS);
+  expect(hudDay({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS + 1);
+  expect(hudDay({ day: 7, phase: 'dawn', t: 0 })).toBe(8);
+  expect(hudDay({ day: 30, phase: 'night', t: 0 })).toBe(30);
+});
+
+test('dayLabel: "Day n / 7" up to the last day, then plain "Day n"', () => {
+  expect([3, 7, 8, 12].map(dayLabel)).toEqual(['Day 3 / 7', 'Day 7 / 7', 'Day 8', 'Day 12']);
 });

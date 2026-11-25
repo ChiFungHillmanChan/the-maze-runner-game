@@ -28,10 +28,16 @@ const CYCLE = PHASES.reduce((s, p) => s + PHASE_LENGTH[p], 0);
 
 /**
  * The day the HUD shows (ruling R15): the clock's cycle, except that dawn already reads as the coming day, as the
- * player wakes into it. Display only; the clock's dawn still belongs to the night that just ended.
+ * player wakes into it. Display only; the clock's dawn still belongs to the night that just ended. Past the last
+ * day it keeps counting: that is overtime.
  */
 export function hudDay(tp: TimePoint): number {
-  return tp.phase === 'dawn' ? Math.min(CONFIG.DAYS, tp.day + 1) : tp.day;
+  return tp.phase === 'dawn' ? tp.day + 1 : tp.day;
+}
+
+/** "Day 3 / 7" up to the last day, then plain "Day 8": overtime has no end to count towards. */
+export function dayLabel(day: number): string {
+  return day > CONFIG.DAYS ? `Day ${day}` : `Day ${day} / ${CONFIG.DAYS}`;
 }
 
 /** The compass bearing faced, in degrees clockwise from north, in [0, 360). */
@@ -79,6 +85,7 @@ function ringPoint(f: number): string {
  */
 export class Hud {
   private readonly strip: HTMLElement;
+  private readonly dayChip: HTMLElement;
   private readonly dayText: HTMLElement;
   private readonly hand: SVGGElement;
   private readonly orb: SVGCircleElement;
@@ -134,6 +141,7 @@ export class Hud {
     this.orb.setAttribute('class', 'hud-dial-orb');
     this.hand.append(line, this.orb);
     svg.append(this.hand);
+    this.dayChip = day;
     this.dayText = div(doc, 'hud-day-text');
     day.append(svg, this.dayText);
 
@@ -159,7 +167,10 @@ export class Hud {
     const strip = (STRIP_W / 2 - (headingDeg(s.yaw) + STRIP_SPAN / 2) * PX_PER_DEG).toFixed(1);
     if (strip !== shown.strip) this.strip.style.transform = `translateX(${(shown.strip = strip)}px)`;
 
-    if (s.day !== shown.day) this.dayText.textContent = `Day ${(shown.day = s.day)} / ${CONFIG.DAYS}`;
+    if (s.day !== shown.day) {
+      this.dayText.textContent = dayLabel((shown.day = s.day));
+      this.dayChip.classList.toggle('overtime', s.day > CONFIG.DAYS);
+    }
     const hand = (cycleFraction(s.phase, Math.min(1, Math.max(0, s.phaseProgress))) - NOON) * 360;
     const handText = hand.toFixed(1);
     if (handText !== shown.hand) this.hand.setAttribute('transform', `rotate(${(shown.hand = handText)} ${DIAL / 2} ${DIAL / 2})`);
