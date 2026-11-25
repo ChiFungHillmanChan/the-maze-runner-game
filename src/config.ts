@@ -95,6 +95,10 @@ export const CONFIG = {
     /** Spatial grind voices at most, on the nearest moving pieces, re-picked every `grindRepick` seconds. */
     grindVoices: 6,
     grindRepick: 0.25,
+    /** Pooled breath voices: the nearest Husks within `breathRange` metres rasp, re-picked every `breathRepick` seconds. */
+    breathVoices: 3,
+    breathRange: 15,
+    breathRepick: 0.25,
   },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */

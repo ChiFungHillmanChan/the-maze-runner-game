@@ -101,6 +101,8 @@ function playEverything(a: AudioEngine): void {
   a.buzz();
   a.doorOpen();
   a.setListener(2, 3, 1);
+  a.breathStart(4, { x: 1, z: 2 });
+  a.breathStop(4);
 }
 
 test('without an AudioContext, unlock and every sound do nothing and never throw', () => {
@@ -190,6 +192,44 @@ test('R17: a grind voice started as a ratchet says so, and a plain piece reusing
   a.grindStop(1);
   for (let id = 2; id < 2 + CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: id, z: 0 });
   expect(a.probe().grind.every((v) => v.ratchet === false)).toBe(true);
+});
+
+test('M10: the Husk breath pool holds CONFIG.AUDIO.breathVoices voices, built once; following a Husk makes no nodes', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  const max = CONFIG.AUDIO.breathVoices;
+  expect(max).toBe(3);
+  expect(a.probe().breath).toHaveLength(max);
+  const graph = nodes;
+  for (let id = 1; id <= max + 2; id++) a.breathStart(id, { x: id, z: 1 });
+  for (let frame = 0; frame < 100; frame++) a.breathStart(2, { x: 2 + frame / 10, z: 1 }); // a Husk walking
+  expect(nodes).toBe(graph);
+  const active = () => a.probe().breath.filter((v) => v.id !== null);
+  expect(active().map((v) => v.id).sort()).toEqual([1, 2, 3]);
+  expect(active().find((v) => v.id === 2)).toMatchObject({ x: 11.9, z: 1 });
+  a.breathStop(1);
+  a.breathStart(5, { x: -4, z: 0 });
+  expect(active().map((v) => v.id).sort()).toEqual([2, 3, 5]);
+  a.silence();
+  expect(active()).toEqual([]);
+});
+
+test('M10: a breath voice handed straight to another Husk dips to silence before it moves', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  for (let id = 1; id <= CONFIG.AUDIO.breathVoices; id++) a.breathStart(id, { x: 30, z: id });
+  const v = (a as unknown as { g: { breath: PooledVoice[] } }).g.breath.find((voice) => voice.id === 2)!;
+  lastCtx.currentTime = 2;
+  a.breathStop(2);
+  v.out.gain.events.length = v.panner.positionX.events.length = 0;
+  a.breathStart(9, { x: -5, z: 0 });
+  const fall = v.out.gain.events.find(([, value]) => value === 0)!;
+  const rise = v.out.gain.events.find(([, value]) => value > 0)!;
+  expect(fall[2]).toBe(2);
+  expect(v.panner.positionX.events).toEqual([['setValueAtTime', -5, rise[2]]]);
+  expect(rise[2]).toBeGreaterThan(fall[2]);
 });
 
 /** The engine's private grind pool, for tests that read the automation its params received. */

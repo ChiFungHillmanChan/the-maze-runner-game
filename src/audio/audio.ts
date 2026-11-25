@@ -5,7 +5,8 @@ import { CONFIG } from '../config';
 //
 // - Nothing is built until unlock(), which must run inside a user gesture, and nothing throws without WebAudio.
 // - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
-// - One-shots build their nodes and let them go. Wind, the heartbeat and the grind pool are built once and reused.
+// - One-shots build their nodes and let them go. Wind, the heartbeat and the grind and breath pools are built once
+//   and reused.
 // - The sound field is flat: the listener and every source sit at y = 0, so panning goes by bearing alone.
 
 /** A point on the ground in world metres. */
@@ -22,13 +23,15 @@ export function heartbeatBpm(nearestHuskDist: number): number {
   return slow + (fast - slow) * clamp01((far - nearestHuskDist) / (far - near));
 }
 
-/** The DEV debug read: the listener and the grind pool as their AudioParams stand now. */
+/** The DEV debug read: the listener and the grind and breath pools as their AudioParams stand now. */
 export interface AudioProbe {
   state: AudioContextState | 'locked' | 'unavailable';
   /** Null before unlock. */
   listener: { x: number; z: number; forward: [number, number, number]; up: [number, number, number] } | null;
   /** One entry per pooled voice; `id` is null while the voice is free. */
   grind: { id: number | null; x: number; z: number; gain: number; ratchet: boolean }[];
+  /** Likewise for the Husk breath voices; `id` is the Husk's. */
+  breath: { id: number | null; x: number; z: number; gain: number }[];
 }
 
 // ---- levels and timings (sound design, not spec values) ----
@@ -48,6 +51,7 @@ const WIND_PEAK = 0.3;
 /** Wind changes smaller than this are not worth a new glide. */
 const WIND_STEP = 0.01;
 const HEART_LEVEL = 0.35;
+const BREATH_LEVEL = 0.45;
 /** Heartbeats are scheduled this far ahead of the audio clock. */
 const HEART_LOOKAHEAD = 0.2;
 /** How long doorOpen() rumbles by default: as long as Game's door takes to sink. */
@@ -81,13 +85,17 @@ const SNIFF_TIMES = [0, 0.22, 0.44, 1.0, 1.22];
 
 // ---- the graph ----
 
-interface GrindVoice {
-  /** The piece it grinds for, or null while free. */
+/** A long-lived spatial voice in a pool: a grind voice or a breath voice. */
+interface PoolVoice {
+  /** The piece or Husk it sounds for, or null while free. */
   id: number | null;
   out: GainNode;
   panner: PannerNode;
   /** Audio time it was last let go: the voice free longest is taken first. */
   freeSince: number;
+}
+
+interface GrindVoice extends PoolVoice {
   /** Sounding as a ratchet (a warning vault door) rather than a sliding wall. */
   ratchet: boolean;
   /** The params a ratchet changes, and their plain values. */
@@ -113,6 +121,7 @@ interface Graph {
   wind: GainNode;
   heart: Heart;
   grind: GrindVoice[];
+  breath: PoolVoice[];
 }
 
 function audioContextClass(): typeof AudioContext | undefined {
@@ -166,11 +175,12 @@ export class AudioEngine {
     this.g?.ctx.resume().catch(() => {});
   }
 
-  /** Every long-lived voice falls silent: the grind pool, the wind and the heartbeat. Each starts on its next call. */
+  /** Every long-lived voice falls silent: the grind and breath pools, the wind and the heartbeat. Each starts on its next call. */
   silence(): void {
     const g = this.g;
     if (!g) return;
     for (const v of g.grind) if (v.id !== null) this.grindStop(v.id);
+    for (const v of g.breath) if (v.id !== null) this.breathStop(v.id);
     const t = g.ctx.currentTime, h = g.heart;
     // Not wind(0): its slow weather glide would blow on under the end screen for seconds.
     g.wind.gain.cancelScheduledValues(t);
@@ -229,31 +239,33 @@ export class AudioEngine {
       if (held.ratchet !== ratchet) voiceCharacter(held, ratchet, t, glide);
       return;
     }
-    let free: GrindVoice | undefined;
-    for (const v of g.grind) if (v.id === null && (!free || v.freeSince < free.freeSince)) free = v;
-    if (!free) return; // every voice is taken; the soundscape decides which pieces get them
-    free.id = id;
-    free.out.gain.cancelScheduledValues(t); // a rise still pending from an earlier hand-over
-    let at = t;
-    if (t - free.freeSince < HANDOVER) {
-      glide(free.out.gain, 0, t, HANDOVER_DIP); // still sounding for its last piece: silence it first
-      at = t + HANDOVER_GAP;
-    }
-    // Silent by `at`, so the voice can jump to its new place and character there.
-    movePanner(free.panner, pos, at, 0);
-    if (free.ratchet !== ratchet) voiceCharacter(free, ratchet, at, jump);
-    glide(free.out.gain, GRIND_LEVEL, at, GLIDE_VOICE);
+    const claimed = claim(g.grind, id, t);
+    if (!claimed) return; // every voice is taken; the soundscape decides which pieces get them
+    const { voice, at } = claimed;
+    movePanner(voice.panner, pos, at, 0);
+    if (voice.ratchet !== ratchet) voiceCharacter(voice, ratchet, at, jump);
+    glide(voice.out.gain, GRIND_LEVEL, at, GLIDE_VOICE);
   }
 
   grindStop(id: number): void {
+    if (this.g) release(this.g.grind, id, this.g.ctx.currentTime);
+  }
+
+  /** A slow, rasping breath from Husk `id` at `pos` (M10); again for the same id follows it. */
+  breathStart(id: number, pos: SoundPos): void {
     const g = this.g;
-    const v = g?.grind.find((voice) => voice.id === id);
-    if (!g || !v) return;
-    v.id = null;
-    v.freeSince = g.ctx.currentTime;
-    // A hand-over's rise may still be scheduled up to HANDOVER_GAP ahead; dropping it makes the stop final.
-    v.out.gain.cancelScheduledValues(v.freeSince);
-    glide(v.out.gain, 0, v.freeSince, GLIDE_RELEASE);
+    if (!g) return;
+    const t = g.ctx.currentTime;
+    const held = g.breath.find((v) => v.id === id);
+    if (held) return movePanner(held.panner, pos, t, GLIDE_VOICE);
+    const claimed = claim(g.breath, id, t);
+    if (!claimed) return;
+    movePanner(claimed.voice.panner, pos, claimed.at, 0);
+    glide(claimed.voice.out.gain, BREATH_LEVEL, claimed.at, GLIDE_VOICE);
+  }
+
+  breathStop(id: number): void {
+    if (this.g) release(this.g.breath, id, this.g.ctx.currentTime);
   }
 
   /** Beats per minute, or 0 for none. Call every frame while it plays: beats are scheduled a little ahead. */
@@ -473,15 +485,14 @@ export class AudioEngine {
   /** DEV debug read of the listener and the grind pool. */
   probe(): AudioProbe {
     const g = this.g;
-    if (!g) return { state: this.state, listener: null, grind: [] };
+    if (!g) return { state: this.state, listener: null, grind: [], breath: [] };
     const L = g.ctx.listener, l = this.lis;
     const listener: AudioProbe['listener'] = L.positionX
       ? { x: L.positionX.value, z: L.positionZ.value, forward: [L.forwardX.value, L.forwardY.value, L.forwardZ.value], up: [L.upX.value, L.upY.value, L.upZ.value] }
       : { x: l.x, z: l.z, forward: [Math.sin(l.yaw), 0, -Math.cos(l.yaw)], up: [0, 1, 0] };
-    const grind = g.grind.map((v) => ({
-      id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value, ratchet: v.ratchet,
-    }));
-    return { state: g.ctx.state, listener, grind };
+    const read = (v: PoolVoice) => ({ id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value });
+    const grind = g.grind.map((v) => ({ ...read(v), ratchet: v.ratchet }));
+    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read) };
   }
 
   /** The graph, when one-shots can play now. */
@@ -491,6 +502,33 @@ export class AudioEngine {
 }
 
 // ---- building blocks ----
+
+/**
+ * Takes the pool's voice free longest for `id`, or null when every one is taken. A voice let go less than HANDOVER
+ * s ago is still fading for its last owner, so it dips to silence first: `at` is when it is silent, and only then may
+ * it move, change character and come back up.
+ */
+function claim<V extends PoolVoice>(pool: V[], id: number, t: number): { voice: V; at: number } | null {
+  let free: V | undefined;
+  for (const v of pool) if (v.id === null && (!free || v.freeSince < free.freeSince)) free = v;
+  if (!free) return null;
+  free.id = id;
+  free.out.gain.cancelScheduledValues(t); // a rise still pending from an earlier hand-over
+  if (t - free.freeSince >= HANDOVER) return { voice: free, at: t };
+  glide(free.out.gain, 0, t, HANDOVER_DIP);
+  return { voice: free, at: t + HANDOVER_GAP };
+}
+
+/** Lets go of the voice `id` holds, fading it out. */
+function release(pool: PoolVoice[], id: number, t: number): void {
+  const v = pool.find((voice) => voice.id === id);
+  if (!v) return;
+  v.id = null;
+  v.freeSince = t;
+  // A hand-over's rise may still be scheduled up to HANDOVER_GAP ahead; dropping it makes the stop final.
+  v.out.gain.cancelScheduledValues(t);
+  glide(v.out.gain, 0, t, GLIDE_RELEASE);
+}
 
 function glide(p: AudioParam, v: number, t: number, tau: number): void {
   p.setTargetAtTime(v, t, tau);
@@ -616,6 +654,7 @@ function build(ctx: AudioContext, level: number): Graph {
     wind: windVoice(ctx, brown, master),
     heart: heartVoice(ctx, brown, master),
     grind: Array.from({ length: CONFIG.AUDIO.grindVoices }, () => grindVoice(ctx, white, brown, master)),
+    breath: Array.from({ length: CONFIG.AUDIO.breathVoices }, () => breathVoice(ctx, white, master)),
   };
 }
 
@@ -694,6 +733,30 @@ function grindVoice(ctx: AudioContext, white: AudioBuffer, brown: AudioBuffer, m
     id: null, out, panner: p, freeSince: -Infinity, ratchet: false,
     judderRate: judder.frequency, judderDepth: depth.gain, rumblePitch: rumble.frequency, gritTone: gritTone.frequency, plain,
   };
+}
+
+/**
+ * One pooled Husk breath: white noise through a throaty band, rattled at a low buzz for the rasp, swelling and
+ * fading on a slow breath cycle whose pitch lifts on the draw in. Each voice breathes at its own rate. Silent until
+ * breathStart.
+ */
+function breathVoice(ctx: AudioContext, white: AudioBuffer, master: AudioNode): PoolVoice {
+  const p = panner(ctx, HUSK_FALLOFF, { x: 0, z: 0 }, master);
+  const out = gain(ctx, 0, p);
+  const cycle = gain(ctx, 0.5, out);
+  const rasp = gain(ctx, 0.55, cycle);
+  const band = filter(ctx, 'bandpass', 520 + Math.random() * 160, 2.2);
+  const src = noise(ctx, white, 0.8 + Math.random() * 0.2);
+  src.connect(band).connect(rasp);
+  const rattle = osc(ctx, 'sawtooth', 24 + Math.random() * 8);
+  rattle.connect(gain(ctx, 0.45)).connect(rasp.gain);
+  const lung = osc(ctx, 'sine', 0.22 + Math.random() * 0.08);
+  lung.connect(gain(ctx, 0.5)).connect(cycle.gain);
+  lung.connect(gain(ctx, 220)).connect(band.frequency);
+  src.start(0, Math.random() * white.duration);
+  rattle.start();
+  lung.start();
+  return { id: null, out, panner: p, freeSince: -Infinity };
 }
 
 /** Moves a grind voice to the ratchet's character or back to its own plain one. */

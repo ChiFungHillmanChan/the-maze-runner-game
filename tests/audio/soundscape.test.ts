@@ -26,6 +26,8 @@ class Recorder {
   heartbeat(bpm: number) { this.log('heartbeat', bpm); }
   huskClick(pos: SoundPos) { this.log('huskClick', { x: pos.x, z: pos.z }); }
   sniff(pos: SoundPos) { this.log('sniff', { x: pos.x, z: pos.z }); }
+  breathStart(id: number, pos: SoundPos) { this.log('breathStart', id, { x: pos.x, z: pos.z }); }
+  breathStop(id: number) { this.log('breathStop', id); }
   wind(level: number) { this.log('wind', level); }
   setListener(x: number, z: number, yaw: number) { this.log('setListener', x, z, yaw); }
   silence() { this.log('silence'); }
@@ -94,6 +96,50 @@ test('no footsteps while hidden, while steps are silenced (blackout, door openin
   run(2);
   run(0.1, {}, () => (player.x += 10)); // a wake in the Yard or stepping out of a hide spot moves the player at once
   expect(rec.of('footstep')).toHaveLength(0);
+});
+
+// ---- Husk breathing (M10) ----
+
+/** The ids holding a breath voice after the calls so far. */
+const breathing = (rec: Recorder): number[] => {
+  const on = new Set<number>();
+  for (const c of rec.calls) {
+    if (c.name === 'breathStart') on.add(c.args[0] as number);
+    if (c.name === 'breathStop') on.delete(c.args[0] as number);
+  }
+  return [...on].sort((a, b) => a - b);
+};
+
+test('the 3 nearest Husks within 15 m breathe, from where they stand; one farther never does', () => {
+  expect([A.breathVoices, A.breathRange]).toEqual([3, 15]);
+  const { rec, run } = setup();
+  const husks = [husk(0, 4, 0), husk(1, 0, -9), husk(2, 14, 0), husk(3, 0, 6), husk(4, 16, 0), husk(5, -30, 0)];
+  run(1, { tp: NIGHT, husks });
+  expect(breathing(rec)).toEqual([0, 1, 3]);
+  expect(rec.of('breathStart').find((c) => c.args[0] === 3)!.args[1]).toEqual({ x: 0, z: 6 });
+  expect(rec.of('breathStart').some((c) => c.args[0] === 4 || c.args[0] === 5)).toBe(false);
+});
+
+test('a Husk walking off past 15 m loses its voice at the next re-pick, and the voice follows one still near', () => {
+  const { rec, run } = setup();
+  const near = husk(0, 5, 0), leaving = husk(1, 10, 0);
+  run(0.5, { tp: NIGHT, husks: [near, leaving] });
+  expect(breathing(rec)).toEqual([0, 1]);
+  leaving.x = 20;
+  near.x = 7;
+  run(A.breathRepick + 2 * DT, { tp: NIGHT, husks: [near, leaving] });
+  expect(breathing(rec)).toEqual([0]);
+  expect(rec.last('breathStart')!.args).toEqual([0, { x: 7, z: 0 }]);
+  run(0.5, { tp: NIGHT, husks: [] }); // dawn: the Husks are gone
+  expect(breathing(rec)).toEqual([]);
+});
+
+test('breath voices are re-picked about 4 times a second, not every frame', () => {
+  const { rec, run } = setup();
+  run(1, { tp: NIGHT, husks: [husk(0, 3, 3)] });
+  const starts = rec.of('breathStart').length;
+  expect(starts).toBeGreaterThanOrEqual(3);
+  expect(starts).toBeLessThanOrEqual(5);
 });
 
 // ---- the heartbeat ----

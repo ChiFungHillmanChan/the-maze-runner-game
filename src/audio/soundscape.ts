@@ -5,8 +5,8 @@ import { vaultWarningAt } from '../core/timeline';
 import type { Vault } from '../core/vaults';
 import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
 
-// When the game makes which sound: footstep cadence, Husk clicks and sniffs, the heartbeat, the wind, and which
-// moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door, gasp)
+// When the game makes which sound: footstep cadence, Husk clicks, sniffs and breathing, the heartbeat, the wind, and
+// which moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door, gasp)
 // straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17).
 
 const A = CONFIG.AUDIO;
@@ -15,7 +15,10 @@ const STEP_MIN = 1.5;
 const STEP_MAX = CONFIG.PLAYER.sprint * 1.5;
 
 /** The AudioEngine calls the soundscape makes; the tests stand a recorder in for it. */
-export type SoundOut = Pick<AudioEngine, 'footstep' | 'grindStart' | 'grindStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'>;
+export type SoundOut = Pick<
+  AudioEngine,
+  'footstep' | 'grindStart' | 'grindStop' | 'breathStart' | 'breathStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'
+>;
 
 /** A wall piece that moved on the last pose (a shift wall, gate leaf or vault door). A three.js Mesh fits. */
 export interface Mover {
@@ -68,6 +71,9 @@ export class Soundscape {
   private readonly grinding = new Set<number>();
   /** Seconds to the next grind re-pick. */
   private repick = 0;
+  /** Ids of the Husks with a breath voice now, and seconds to the next breath re-pick. */
+  private readonly breathing = new Set<number>();
+  private breathRepick = 0;
   /** The doors warning on this frame. */
   private readonly warning: Mover[] = [];
   /** Set by stop(): the run is over, and no later frame may sound again. */
@@ -85,6 +91,7 @@ export class Soundscape {
     this.out.setListener(f.player.x, f.player.z, f.player.yaw);
     this.footsteps(f);
     this.husks(f);
+    this.breathe(f);
     this.out.heartbeat(this.bpm(f));
     this.out.wind(windLevel(f.tp));
     this.grind(f);
@@ -94,6 +101,7 @@ export class Soundscape {
   stop(): void {
     this.stopped = true;
     this.grinding.clear();
+    this.breathing.clear();
     this.out.silence();
   }
 
@@ -133,6 +141,27 @@ export class Soundscape {
         this.modes.delete(id);
         this.clickWait.delete(id);
       }
+    }
+  }
+
+  /**
+   * About 4 times a second the nearest Husks within breathRange, up to breathVoices of them, are given the pooled
+   * breath voices, which also moves each voice along with its Husk. The rest, and Husks gone at dawn, fall silent.
+   */
+  private breathe(f: SoundFrame): void {
+    if ((this.breathRepick -= f.dt) > 0) return;
+    this.breathRepick = A.breathRepick;
+    const { x, z } = f.player;
+    const dist = (h: Husk): number => Math.hypot(h.x - x, h.z - z);
+    const near = f.husks.filter((h) => dist(h) <= A.breathRange).sort((a, b) => dist(a) - dist(b)).slice(0, A.breathVoices);
+    for (const id of this.breathing) {
+      if (near.some((h) => h.id === id)) continue;
+      this.out.breathStop(id);
+      this.breathing.delete(id);
+    }
+    for (const h of near) {
+      this.out.breathStart(h.id, h);
+      this.breathing.add(h.id);
     }
   }
 
