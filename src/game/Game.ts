@@ -1,15 +1,21 @@
-import type { WebGLInfo } from 'three';
+import type { Object3D, WebGLInfo } from 'three';
 import { CONFIG } from '../config';
 import { GameClock, type ClockEvent } from '../core/clock';
 import { N, cellIdx } from '../core/grid';
+import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import { createWorld, type World } from '../core/world';
+import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, buildMazeMeshes, type MazeMeshes } from '../render/maze';
+import { buildExit, buildHideSpots, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
 import { createScene, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
 import { DebugOverlay, nextDawnCycle, nextWaveJump } from '../ui/debug';
+import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
+import { Fade, Notices, PageOverlay, showEndStub } from '../ui/overlays';
 import { liveBoxSource } from './collision';
-import { Input } from './input';
+import { Input, type InputFrame } from './input';
+import { findInteraction, type Interaction } from './interact';
 import { newPlayer, stepPlayer, type PlayerState } from './player';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
@@ -22,6 +28,15 @@ const SHAKE_RADIUS = 12;
 /** Peak camera offset in metres, right beside a moving wall; it fades to nothing at SHAKE_RADIUS. */
 const SHAKE_AMP = 0.035;
 
+/** Real seconds the exit door takes to sink once the code is right. */
+const DOOR_OPEN_SECONDS = 2;
+/** Sleeping, in real seconds: fade to black, wake at dawn under the black, hold, fade back in. */
+const SLEEP_FADE_OUT = 1.2;
+const SLEEP_HOLD = 0.6;
+const SLEEP_FADE_IN = 1.2;
+
+const smoothstep = (u: number): number => u * u * (3 - 2 * u);
+
 export class Game {
   readonly world: World;
   readonly player: PlayerState;
@@ -29,17 +44,32 @@ export class Game {
   readonly input: Input;
   readonly maze: MazeMeshes;
   readonly clock: GameClock;
+  readonly run: RunState = newRun();
   /** Game seconds per real second. The debug keys 1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
   readonly debug: DebugOverlay | null;
   private readonly dust = new WallDust();
   private readonly hint: HTMLElement;
+  /** Indexed by page - 1. */
+  private readonly pageProps: Object3D[];
+  private readonly exitProp: ExitProp;
+  private readonly yard: YardProps;
+  private readonly notices: Notices;
+  private readonly pageOverlay: PageOverlay;
+  private readonly exitPanel: ExitPanel;
+  private readonly fade: Fade;
+  /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
+  private pageMoveLatch = false;
+  /** Real seconds into the sleep fade; -1 when not sleeping. */
+  private sleepT = -1;
+  /** 0..1 while the exit door sinks; -1 until the right code is entered. */
+  private doorOpen = -1;
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
   private last = -1;
 
-  constructor(container: HTMLElement, uiRoot: HTMLElement, seed: number) {
+  constructor(container: HTMLElement, private readonly uiRoot: HTMLElement, seed: number) {
     this.world = createWorld(seed);
     this.view = createScene(container);
 
@@ -50,6 +80,12 @@ export class Game {
     this.view.scene.add(this.maze.group);
 
     this.view.scene.add(this.dust.points);
+
+    this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
+    this.exitProp = buildExit(this.world.exit);
+    this.yard = buildYardProps();
+    this.view.scene.add(buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), this.exitProp, this.yard, ...this.pageProps);
+    this.syncPages();
     this.clock = new GameClock(this.world.vaults.map((v) => v.nights));
     this.player = newPlayer(YARD_CENTRE);
 
@@ -61,6 +97,10 @@ export class Game {
     this.hint.className = 'hint';
     this.hint.textContent = 'Click to look around · WASD to move · Shift to sprint';
     uiRoot.append(this.hint, Object.assign(document.createElement('div'), { className: 'crosshair' }));
+    this.notices = new Notices(uiRoot);
+    this.pageOverlay = new PageOverlay(uiRoot);
+    this.exitPanel = new ExitPanel(uiRoot, new ExitPanelModel(this.world.code), () => this.startEscape());
+    this.fade = new Fade(uiRoot);
 
     this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(uiRoot) : null;
   }
@@ -85,17 +125,122 @@ export class Game {
     const dt = clampDt(elapsed);
     this.update(dt);
     this.draw(now, dt);
-    this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale);
+    this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
 
   private update(dt: number): void {
-    for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
-    // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const input = this.input.poll();
-    stepPlayer(this.player, input, liveBoxSource(this.world, this.clock.timePoint()), dt);
-    this.hint.hidden = this.input.locked;
+    const hideHint = this.input.locked || this.exitPanel.isOpen || this.run.status !== 'playing';
+    if (this.hint.hidden !== hideHint) this.hint.hidden = hideHint;
+    if (this.run.status !== 'playing') return; // the end screen is up; the scene keeps rendering
+    if (this.sleepT >= 0) {
+      this.stepSleep(dt); // time stands still under the fade
+      return;
+    }
+    // The clock also stands still while the door opens, so nothing can end the run under the escape.
+    if (this.doorOpen >= 0) this.stepDoor(dt);
+    else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
+    const tp = this.clock.timePoint();
+    // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
+    const free = this.overlayKeys(input);
+    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, liveBoxSource(this.world, tp), dt);
+    const busy = this.pageOverlay.isOpen || this.exitPanel.isOpen || this.doorOpen >= 0;
+    const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
+    this.notices.prompt(target && this.promptFor(target));
+    if (target && input.interact) this.interact(target);
+  }
+
+  /**
+   * An open page closes on E or a fresh movement key; the exit panel closes on E or Esc. Both swallow the E.
+   * Returns false while an overlay holds the player still.
+   */
+  private overlayKeys(input: InputFrame): boolean {
+    if (this.pageOverlay.isOpen) {
+      const moving = input.forward !== 0 || input.strafe !== 0;
+      if (!moving) this.pageMoveLatch = false;
+      if (!input.interact && (!moving || this.pageMoveLatch)) return false;
+      this.pageOverlay.close();
+      input.interact = false;
+      return true;
+    }
+    if (this.exitPanel.isOpen) {
+      if (input.interact || input.pause) this.exitPanel.close();
+      input.interact = false;
+      return false;
+    }
+    return true;
+  }
+
+  private promptFor(t: Interaction): string | null {
+    switch (t.kind) {
+      case 'page':
+        return 'E  Take the page';
+      case 'exit':
+        return exitUnlocked(this.run.pages) ? 'E  Use the panel' : `The panel is dark (${this.pagesFound()}/${CONFIG.PAGES} pages)`;
+      case 'bedroll':
+        return 'E  Sleep until dawn';
+      case 'hide':
+        return null; // hiding comes with the Husks (Task 12)
+    }
+  }
+
+  private interact(t: Interaction): void {
+    if (t.kind === 'page') this.takePage(t.page);
+    else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.exitPanel.open();
+    else if (t.kind === 'bedroll') {
+      this.sleepT = 0;
+      this.notices.prompt(null);
+    }
+  }
+
+  private pagesFound(): number {
+    return this.run.pages.filter(Boolean).length;
+  }
+
+  private takePage(page: number): void {
+    this.run.pages[page - 1] = true;
+    this.syncPages();
+    this.pageOverlay.open(page, this.world.code[page - 1], this.world.pages[page - 1].hint);
+    this.pageMoveLatch = true;
+    this.notices.toast(`Page ${this.pagesFound()}/${CONFIG.PAGES}`);
+  }
+
+  /** Collected pages leave the world, and the exit dials light once every page is held. */
+  private syncPages(): void {
+    this.pageProps.forEach((o, i) => {
+      if (this.run.pages[i]) o.removeFromParent();
+    });
+    this.exitProp.setLit(exitUnlocked(this.run.pages));
+  }
+
+  /** Fade out, wake at this cycle's dawn while the screen is black (ruling R4), then fade back in. */
+  private stepSleep(dt: number): void {
+    const before = this.sleepT;
+    const t = (this.sleepT += dt);
+    if (before < SLEEP_FADE_OUT && t >= SLEEP_FADE_OUT) {
+      this.clock.wakeAtDawn(this.clock.day);
+      this.onDawn();
+    }
+    const fadeIn = t - SLEEP_FADE_OUT - SLEEP_HOLD;
+    this.fade.set(t < SLEEP_FADE_OUT ? t / SLEEP_FADE_OUT : 1 - Math.max(0, fadeIn) / SLEEP_FADE_IN);
+    if (fadeIn >= SLEEP_FADE_IN) this.sleepT = -1;
+  }
+
+  private startEscape(): void {
+    this.doorOpen = 0;
+    this.notices.prompt(null);
+  }
+
+  /** Sinks the exit door; once it is down the run is won and the end screen comes up. */
+  private stepDoor(dt: number): void {
+    this.doorOpen = Math.min(1, this.doorOpen + dt / DOOR_OPEN_SECONDS);
+    this.exitProp.setOpen(smoothstep(this.doorOpen));
+    if (this.doorOpen < 1) return;
+    this.run.status = 'won';
+    this.notices.prompt(null);
+    showEndStub(this.uiRoot, `Escaped on day ${this.clock.day}`);
   }
 
   private onClockEvent(e: ClockEvent): void {
@@ -113,6 +258,7 @@ export class Game {
     applySky(sky, this.view.lights, scene);
     this.view.sunDir.copy(sky.sunDir);
     this.dust.update(dt, this.maze.moving, sky.fogColor);
+    this.yard.update(now / 1000);
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
@@ -144,6 +290,12 @@ export class Game {
     debug.addKey('N', 'next wall wave', () => this.jumpToNextWave());
     // D alone strafes right, so the dawn jump needs Alt (Option).
     debug.addKey('Alt+D', 'next dawn', () => this.jumpToNextDawn());
+    debug.addKey('P', 'grant all pages', () => {
+      this.run.pages.fill(true);
+      this.syncPages();
+      this.notices.toast(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
+    });
+    debug.addKey('R', 'reveal pages, exit, vaults', () => (debug.reveal = !debug.reveal));
     return debug;
   }
 

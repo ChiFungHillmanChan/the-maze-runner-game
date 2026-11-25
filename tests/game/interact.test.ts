@@ -1,0 +1,97 @@
+import { expect, test } from 'vitest';
+import type { TimePoint } from '../../src/core/clock';
+import { cellCenter, cellIdx, neighbor, type Dir } from '../../src/core/grid';
+import { newRun } from '../../src/core/rules';
+import { createWorld, type World } from '../../src/core/world';
+import { BEDROLL_ANCHOR, anchorOf, canSleep, findInteraction } from '../../src/game/interact';
+import { newPlayer, type PlayerState } from '../../src/game/player';
+
+const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
+const facing = (cell: number, side: Dir) => { const a = anchorOf(cell, side); const c = cellCenter(cell); const p = newPlayer(cell);
+  p.yaw = Math.atan2(a.x - c.x, -(a.z - c.z)); return p; };
+
+test('page in reach and in view', () => {
+  const pp = W.pages[0]; expect(findInteraction(facing(pp.cell, pp.side), W, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+});
+test('collected page is ignored; facing away finds nothing', () => {
+  const pp = W.pages[0]; const run = newRun(); run.pages[0] = true;
+  expect(findInteraction(facing(pp.cell, pp.side), W, run, day)?.kind).not.toBe('page');
+  const p = facing(pp.cell, pp.side); p.yaw += Math.PI; expect(findInteraction(p, W, newRun(), day)?.kind).not.toBe('page');
+});
+test('bedroll only when sleep allowed', () => {
+  expect(canSleep({ day: 1, phase: 'day', t: 10 })).toBe(false); expect(canSleep({ day: 1, phase: 'dusk', t: 50 })).toBe(false);
+  expect(canSleep({ day: 1, phase: 'dusk', t: 60 })).toBe(true); expect(canSleep({ day: 1, phase: 'night', t: 1 })).toBe(true);
+});
+
+/** W with only the given targets, so nothing else in the cell can answer. */
+const only = (t: Partial<Pick<World, 'pages' | 'hideSpots'>>): World => ({ ...W, pages: [], hideSpots: [], ...t });
+const UNIT: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+const at = (x: number, z: number, yaw: number): PlayerState => ({ ...newPlayer(0), x, z, yaw });
+const yawTo = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.x - from.x, -(to.z - from.z));
+
+test('anchorOf is the cell centre moved 1.5 m toward the side', () => {
+  const c = cellIdx(15, 15);
+  expect(anchorOf(c, 'N')).toEqual({ x: 0, z: -1.5 });
+  expect(anchorOf(c, 'E')).toEqual({ x: 1.5, z: 0 });
+  expect(anchorOf(c, 'S')).toEqual({ x: 0, z: 1.5 });
+  expect(anchorOf(c, 'W')).toEqual({ x: -1.5, z: 0 });
+  expect(BEDROLL_ANCHOR).toEqual({ x: 0, z: 1.5 });
+});
+
+test('reach is 1.6 m and the view cone is ±60°', () => {
+  const pp = W.pages[0];
+  const world = only({ pages: [pp] });
+  const c = cellCenter(pp.cell);
+  const [nx, nz] = UNIT[pp.side];
+  const back = (m: number) => at(c.x - nx * m, c.z - nz * m, yawTo(c, anchorOf(pp.cell, pp.side)));
+  expect(findInteraction(back(0.05), world, newRun(), day)).toEqual({ kind: 'page', page: 1 }); // 1.55 m away
+  expect(findInteraction(back(0.15), world, newRun(), day)).toBeNull(); // 1.65 m away
+
+  const turned = (deg: number) => { const p = facing(pp.cell, pp.side); p.yaw += (deg * Math.PI) / 180; return p; };
+  expect(findInteraction(turned(55), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(turned(-55), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(turned(65), world, newRun(), day)).toBeNull();
+  expect(findInteraction(turned(-65), world, newRun(), day)).toBeNull();
+});
+
+test('hide spots answer from their own side of the wall only', () => {
+  const h = W.hideSpots.find((s) => neighbor(s.cell, s.side) >= 0)!;
+  const world = only({ hideSpots: [h] });
+  expect(findInteraction(facing(h.cell, h.side), world, newRun(), day)).toEqual({ kind: 'hide', spot: h.id });
+
+  // Pressed against the far face of the same wall: the anchor is only 1.15 m away, but behind stone.
+  const behind = neighbor(h.cell, h.side);
+  const c = cellCenter(behind);
+  const [nx, nz] = UNIT[h.side];
+  const gap = 0.3 + 0.35; // half the wall plus the player's radius
+  const pos = { x: c.x - nx * (2 - gap), z: c.z - nz * (2 - gap) };
+  const a = anchorOf(h.cell, h.side);
+  expect(Math.hypot(a.x - pos.x, a.z - pos.z)).toBeLessThan(1.6);
+  expect(findInteraction(at(pos.x, pos.z, yawTo(pos, a)), world, newRun(), day)).toBeNull();
+});
+
+test('the exit answers in its cell; the bedroll only when sleep is allowed', () => {
+  expect(findInteraction(facing(W.exit.cell, W.exit.side), only({}), newRun(), day)).toEqual({ kind: 'exit' });
+
+  const yard = at(0, 0, Math.PI); // Yard centre, facing south toward the bedroll
+  expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
+  expect(findInteraction(yard, W, newRun(), day)).toBeNull();
+  expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'dawn', t: 3 })).toBeNull();
+});
+
+test('the nearest target wins', () => {
+  const pp = W.pages[0];
+  const sides: Dir[] = pp.side === 'N' || pp.side === 'S' ? ['E', 'W'] : ['N', 'S'];
+  const world = only({ pages: [pp], hideSpots: [{ id: 0, cell: pp.cell, side: sides[0] }] });
+  const c = cellCenter(pp.cell);
+  const page = anchorOf(pp.cell, pp.side), hide = anchorOf(pp.cell, sides[0]);
+  // A step toward one anchor, facing halfway between the two: both are in reach and inside the view cone.
+  const toward = (a: { x: number; z: number }) => {
+    const p = { x: c.x + (a.x - c.x) * 0.2, z: c.z + (a.z - c.z) * 0.2 };
+    const unit = (b: { x: number; z: number }) => { const d = Math.hypot(b.x - p.x, b.z - p.z); return { x: (b.x - p.x) / d, z: (b.z - p.z) / d }; };
+    const u = unit(page), v = unit(hide);
+    return at(p.x, p.z, yawTo(p, { x: p.x + u.x + v.x, z: p.z + u.z + v.z }));
+  };
+  expect(findInteraction(toward(page), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(toward(hide), world, newRun(), day)).toEqual({ kind: 'hide', spot: 0 });
+});

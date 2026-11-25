@@ -1,0 +1,149 @@
+import { CONFIG } from '../config';
+import { codeMatches } from '../core/rules';
+import { glyphCanvas } from './glyphs';
+
+export type SubmitResult = 'win' | 'wrong' | 'incomplete';
+
+/** The glyphs entered on the exit panel. Pure, so it runs in Node. */
+export class ExitPanelModel {
+  entered: number[] = [];
+
+  constructor(private readonly code: number[]) {}
+
+  /** Adds a glyph; presses past a full entry are ignored. */
+  press(glyph: number): void {
+    if (this.entered.length < this.code.length) this.entered.push(glyph);
+  }
+
+  clear(): void {
+    this.entered = [];
+  }
+
+  /** 'incomplete' keeps the entry; 'wrong' clears it for a retry with no penalty. */
+  submit(): SubmitResult {
+    if (this.entered.length < this.code.length) return 'incomplete';
+    if (codeMatches(this.code, this.entered)) return 'win';
+    this.clear();
+    return 'wrong';
+  }
+}
+
+/** How long a wrong code shows red and shakes before the slots clear. */
+const BUZZ_MS = 550;
+/** How long a right code glows before the panel hands control back. */
+const WIN_MS = 450;
+const SLOT_PX = 96;
+const KEY_PX = 72;
+const INK = '#f0e2b8';
+
+/**
+ * The exit panel overlay: 6 slots, 12 glyph buttons, Clear and Close. It needs the mouse, so opening it releases
+ * pointer lock; the next canvas click takes it again. The DOM is built on first open. The entry is submitted as
+ * soon as it is full.
+ */
+export class ExitPanel {
+  isOpen = false;
+  private root: HTMLElement | null = null;
+  private slots: HTMLElement[] = [];
+  private busy = false;
+  /** Set once the right code is in: nothing may close the panel before it hands over to onWin. */
+  private winning = false;
+  private timer = 0;
+
+  constructor(private readonly uiRoot: HTMLElement, private readonly model: ExitPanelModel, private readonly onWin: () => void) {}
+
+  open(): void {
+    const root = (this.root ??= this.build());
+    this.model.clear();
+    this.busy = false;
+    root.classList.remove('buzz', 'won');
+    this.renderSlots();
+    root.hidden = false;
+    this.isOpen = true;
+    this.uiRoot.ownerDocument.exitPointerLock?.();
+  }
+
+  close(): void {
+    if (!this.root || !this.isOpen || this.winning) return;
+    clearTimeout(this.timer);
+    this.root.hidden = true;
+    this.isOpen = false;
+  }
+
+  private press(glyph: number): void {
+    if (this.busy) return;
+    this.model.press(glyph);
+    this.renderSlots();
+    const result = this.model.submit();
+    if (result === 'incomplete') return;
+    this.busy = true;
+    const root = this.root!;
+    if (result === 'wrong') {
+      // Restart the shake even when the previous one has only just finished.
+      root.classList.remove('buzz');
+      void root.offsetWidth;
+      root.classList.add('buzz');
+      this.timer = window.setTimeout(() => {
+        root.classList.remove('buzz');
+        this.busy = false;
+        this.renderSlots(); // the model has already cleared
+      }, BUZZ_MS);
+    } else {
+      root.classList.add('won');
+      this.winning = true;
+      this.timer = window.setTimeout(() => {
+        this.winning = false;
+        this.close();
+        this.onWin();
+      }, WIN_MS);
+    }
+  }
+
+  private renderSlots(): void {
+    this.slots.forEach((slot, i) => {
+      const g = this.model.entered[i];
+      slot.replaceChildren(...(g === undefined ? [] : [glyphCanvas(g, SLOT_PX, INK)!]));
+    });
+  }
+
+  private build(): HTMLElement {
+    const doc = this.uiRoot.ownerDocument;
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] =>
+      Object.assign(doc.createElement(tag), { className, textContent: text });
+
+    const root = el('div', 'exit-panel');
+    root.hidden = true;
+    const box = el('div', 'exit-panel-box');
+    const slots = el('div', 'exit-slots');
+    this.slots = Array.from({ length: CONFIG.PAGES }, () => slots.appendChild(el('div', 'exit-slot')));
+
+    const keys = el('div', 'exit-keys');
+    for (let g = 0; g < CONFIG.GLYPHS; g++) {
+      const key = el('button', 'exit-key');
+      key.type = 'button';
+      key.dataset.glyph = String(g);
+      key.setAttribute('aria-label', `Glyph ${g + 1}`);
+      key.append(glyphCanvas(g, KEY_PX, INK)!);
+      key.addEventListener('click', () => this.press(g));
+      keys.append(key);
+    }
+
+    const actions = el('div', 'exit-actions');
+    const clear = el('button', 'exit-action', 'Clear');
+    clear.type = 'button';
+    clear.addEventListener('click', () => {
+      if (this.busy) return;
+      this.model.clear();
+      this.renderSlots();
+    });
+    const close = el('button', 'exit-action', 'Close');
+    close.type = 'button';
+    close.addEventListener('click', () => this.close());
+    actions.append(clear, close);
+
+    box.append(el('div', 'exit-title', 'Six glyphs, in the order of the pages'), slots, keys, actions);
+    root.append(box);
+    this.uiRoot.append(root);
+    return root;
+  }
+}

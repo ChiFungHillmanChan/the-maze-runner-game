@@ -52,6 +52,7 @@ html, body {
 
 .debug {
   position: absolute;
+  z-index: 40;
   top: 8px;
   left: 8px;
   padding: 6px;
@@ -74,4 +75,244 @@ html, body {
 
 .debug-keys {
   color: #b8ae98;
+}
+
+/* Interaction prompt and toast: minimal until Task 10's HUD takes them over. */
+.prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 22%;
+  transform: translateX(-50%);
+  padding: 0.35em 0.9em;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.5);
+  font-size: 16px;
+  letter-spacing: 0.03em;
+  white-space: pre;
+}
+
+.prompt[hidden] {
+  display: none;
+}
+
+/* Above the overlays and clear of the page sheet, so a pickup toast shows over the page being read. */
+.toast {
+  position: absolute;
+  z-index: 15;
+  left: 50%;
+  top: 16%;
+  transform: translate(-50%, -50%);
+  padding: 0.4em 1.1em;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.6);
+  font-size: 22px;
+  letter-spacing: 0.06em;
+  opacity: 0;
+  transition: opacity 0.5s ease-out;
+}
+
+.toast.show {
+  opacity: 1;
+  transition: none;
+}
+
+/* A page, read in full. */
+.page-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.page-overlay[hidden] {
+  display: none;
+}
+
+.page-sheet {
+  width: min(440px, 80vw);
+  padding: 26px 32px 18px;
+  background: #e6d6b2;
+  color: #2a1d12;
+  border-radius: 3px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
+  font: italic 17px/1.5 Georgia, 'Times New Roman', serif;
+  transform: rotate(-1deg);
+}
+
+.page-title {
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-style: normal;
+  opacity: 0.7;
+}
+
+.page-glyph {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 2px;
+}
+
+.page-glyph canvas {
+  width: 96px;
+  height: 96px;
+}
+
+.page-code {
+  text-align: center;
+  font-size: 13px;
+  font-style: normal;
+  opacity: 0.65;
+  margin-bottom: 12px;
+}
+
+.page-close {
+  margin-top: 14px;
+  text-align: right;
+  font: 12px system-ui, sans-serif;
+  opacity: 0.55;
+}
+
+/* The exit panel takes the mouse, so it is the one overlay that receives pointer events. */
+.exit-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+
+.exit-panel[hidden] {
+  display: none;
+}
+
+.exit-panel-box {
+  padding: 20px 24px;
+  border-radius: 6px;
+  background: #2a2622;
+  box-shadow: 0 10px 50px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #4a4238;
+  text-align: center;
+}
+
+.exit-title {
+  margin-bottom: 14px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: #b8ae98;
+}
+
+.exit-slots {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.exit-slot {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #15130f;
+  box-shadow: inset 0 0 0 2px #5a5044, 0 0 12px rgba(138, 232, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-slot canvas,
+.exit-key canvas {
+  width: 36px;
+  height: 36px;
+}
+
+.exit-keys {
+  display: grid;
+  grid-template-columns: repeat(6, 52px);
+  gap: 8px;
+  justify-content: center;
+}
+
+.exit-key,
+.exit-action {
+  border: 0;
+  border-radius: 4px;
+  background: #3e3830;
+  color: #f0e2b8;
+  cursor: pointer;
+  font: 14px system-ui, sans-serif;
+}
+
+.exit-key {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-key:hover,
+.exit-action:hover {
+  background: #544c40;
+}
+
+.exit-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.exit-action {
+  padding: 8px 22px;
+}
+
+.exit-panel.buzz .exit-panel-box {
+  animation: buzz 0.45s linear;
+}
+
+.exit-panel.buzz .exit-slot {
+  box-shadow: inset 0 0 0 2px #e0483a, 0 0 16px rgba(224, 72, 58, 0.7);
+}
+
+.exit-panel.won .exit-slot {
+  box-shadow: inset 0 0 0 2px #ffe08a, 0 0 22px rgba(255, 224, 138, 0.9);
+}
+
+@keyframes buzz {
+  0%, 100% { transform: translateX(0); }
+  15%, 55% { transform: translateX(-9px); }
+  35%, 75% { transform: translateX(9px); }
+}
+
+/* The sleep fade, over everything but the debug panel. */
+.fade {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: #000;
+}
+
+.fade[hidden] {
+  display: none;
+}
+
+/* Stub end screen until Task 14. */
+.end-stub {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(rgba(255, 246, 220, 0.35), rgba(0, 0, 0, 0.75));
+}
+
+.end-title {
+  font: 44px Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.06em;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
 }

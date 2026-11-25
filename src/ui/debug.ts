@@ -1,9 +1,10 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { DIRS, EDGE_COUNT, N, edgeCenter, edgeIsVertical } from '../core/grid';
-import type { Layout } from '../core/layout';
+import { DIRS, EDGE_COUNT, N, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
 import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
+import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../game/collision';
+import { SIDE_UNIT, anchorOf } from '../game/interact';
 import type { PlayerState } from '../game/player';
 
 /** N lands this long before a wave, so the clock's own advance fires the wave and its events a moment later. */
@@ -51,9 +52,11 @@ const toPx = (m: number): number => (m + HALF) * MAP_PX_PER_M;
 
 /**
  * The ?debug=1 overlay: a top-down map of the walls and the player, clock readouts and FPS, and a key registry.
- * Game registers the clock keys; later tasks add theirs with addKey.
+ * Game registers the clock keys; later tasks add theirs with addKey. With `reveal` set, the map also shows the
+ * pages still to find, the exit and the vaults.
  */
 export class DebugOverlay {
+  reveal = false;
   private readonly root: HTMLElement;
   private readonly ctx: CanvasRenderingContext2D;
   /** Fixed walls and the boundary, drawn once. */
@@ -66,7 +69,7 @@ export class DebugOverlay {
   private since = -1;
   private lastDraw = -Infinity;
 
-  constructor(uiRoot: HTMLElement, private readonly world: Layout, private readonly doc: Document = uiRoot.ownerDocument) {
+  constructor(uiRoot: HTMLElement, private readonly world: World, private readonly doc: Document = uiRoot.ownerDocument) {
     this.root = doc.createElement('div');
     this.root.className = 'debug';
     const map = doc.createElement('canvas');
@@ -88,8 +91,8 @@ export class DebugOverlay {
     this.legend.textContent = this.keys.map((k) => `${k.alt ? 'Alt+' : ''}${k.code.replace(/^(Key|Digit)/, '')}  ${k.label}`).join('\n');
   }
 
-  /** Call once per frame. `now` is the rAF timestamp in ms. */
-  update(now: number, tp: TimePoint, player: PlayerState, timeScale: number): void {
+  /** Call once per frame. `now` is the rAF timestamp in ms; `pagesTaken` is indexed by page - 1. */
+  update(now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[]): void {
     this.frames++;
     if (this.since < 0) this.since = now;
     if (now - this.since >= 500) {
@@ -103,7 +106,7 @@ export class DebugOverlay {
       `day ${tp.day}  ${tp.phase}  t ${tp.t.toFixed(1)}\n` +
       `state ${stateIndexAt(tp)}  time x${timeScale}\n` +
       `${this.fps.toFixed(0)} fps`;
-    this.drawMap(tp, player);
+    this.drawMap(tp, player, pagesTaken);
   }
 
   dispose(): void {
@@ -139,7 +142,7 @@ export class DebugOverlay {
     return c;
   }
 
-  private drawMap(tp: TimePoint, p: PlayerState): void {
+  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[]): void {
     const g = this.ctx;
     g.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
     g.drawImage(this.base, 0, 0);
@@ -174,6 +177,8 @@ export class DebugOverlay {
       g.stroke();
     });
 
+    if (this.reveal) this.drawReveal(pagesTaken);
+
     const x = toPx(p.x), z = toPx(p.z);
     g.strokeStyle = g.fillStyle = '#ff4040';
     g.beginPath();
@@ -183,6 +188,41 @@ export class DebugOverlay {
     g.moveTo(x, z);
     g.lineTo(x + Math.sin(p.yaw) * 9, z - Math.cos(p.yaw) * 9);
     g.stroke();
+  }
+
+  /** Vault cells boxed in orange, the exit as a green bar on its wall, the pages still to find as numbered dots. */
+  private drawReveal(pagesTaken: readonly boolean[]): void {
+    const g = this.ctx;
+    const cell = CONFIG.CELL * MAP_PX_PER_M;
+    g.lineWidth = 1.5;
+    g.strokeStyle = '#ff9a3c';
+    for (const v of this.world.vaults) {
+      const c = cellCenter(v.cell);
+      g.strokeRect(toPx(c.x) - cell / 2 + 1, toPx(c.z) - cell / 2 + 1, cell - 2, cell - 2);
+    }
+
+    const e = this.world.exit;
+    const c = cellCenter(e.cell);
+    const [nx, nz] = SIDE_UNIT[e.side];
+    g.lineWidth = 4;
+    g.strokeStyle = '#5cff8a';
+    g.beginPath();
+    segment(g, { x: c.x + (nx * CONFIG.CELL) / 2, z: c.z + (nz * CONFIG.CELL) / 2 }, e.side === 'E' || e.side === 'W', CONFIG.CELL);
+    g.stroke();
+
+    g.font = 'bold 8px ui-monospace, Menlo, monospace';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (const pp of this.world.pages) {
+      if (pagesTaken[pp.page - 1]) continue;
+      const a = anchorOf(pp.cell, pp.side);
+      g.fillStyle = '#ffd84a';
+      g.beginPath();
+      g.arc(toPx(a.x), toPx(a.z), 4.5, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#1a1408';
+      g.fillText(String(pp.page), toPx(a.x), toPx(a.z) + 0.5);
+    }
   }
 }
 
