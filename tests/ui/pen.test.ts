@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { N } from '../../src/core/grid';
-import { CLEAR_WINDOW_MS, PAD, PenState, canvasToGrid, gridToCanvas } from '../../src/ui/pen';
+import { PAD, PenState, canvasToGrid, gridToCanvas } from '../../src/ui/pen';
 
 test('canvas and grid map both ways', () => {
   const size = 600;
@@ -69,7 +70,7 @@ test('undo', () => {
 });
 
 test('clear needs a second tap within 3 s', () => {
-  expect(CLEAR_WINDOW_MS).toBe(3000);
+  expect(CONFIG.MARKS.clearWindowMs).toBe(3000);
   const pen = new PenState();
   pen.strokes = [[1, 1], [2, 2]];
   expect(pen.clear(0)).toBe(false);

@@ -1,3 +1,4 @@
+import { CONFIG } from '../config';
 import { N } from '../core/grid';
 import { eraseAt, extendStroke, startStroke, type Stroke } from '../core/mapMarks';
 
@@ -6,8 +7,6 @@ import { eraseAt, extendStroke, startStroke, type Stroke } from '../core/mapMark
 
 /** Map margin around the grid, in CSS px. */
 export const PAD = 16;
-/** Clear wipes the marks only on a second tap this soon (ms) after the first. */
-export const CLEAR_WINDOW_MS = 3000;
 
 /** Map canvas CSS px to grid units (0..N across the grid), for a map `size` px square. */
 export function canvasToGrid(px: number, py: number, size: number): { x: number; y: number } {
@@ -67,7 +66,7 @@ export class PenState {
     return this.strokes.pop() !== undefined;
   }
 
-  /** The first tap arms Clear; a second within CLEAR_WINDOW_MS wipes every stroke and returns true. */
+  /** The first tap arms Clear; a second within CONFIG.MARKS.clearWindowMs wipes every stroke and returns true. */
   clear(now: number): boolean {
     if (!this.clearArmed(now)) {
       this.clearArmedAt = now;
@@ -81,7 +80,7 @@ export class PenState {
 
   /** Whether a tap of Clear at `now` would wipe the marks. */
   clearArmed(now: number): boolean {
-    return now - this.clearArmedAt < CLEAR_WINDOW_MS;
+    return now - this.clearArmedAt < CONFIG.MARKS.clearWindowMs;
   }
 
   private rubOut(x: number, y: number): void {

@@ -113,9 +113,10 @@ export const CONFIG = {
   /**
    * Map marks: the strokes the player pens on the journal map. Units are grid cells, the map's own toGrid space (0..GRID).
    * maxStrokes/maxPoints bound memory and the save; minStep thins the points a stroke keeps; eraseRadius is how close
-   * the eraser must pass to a stroke to take it.
+   * the eraser must pass to a stroke to take it. clearWindowMs: the pen's Clear wipes the marks only on a second tap
+   * this soon (ms) after the first.
    */
-  MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6 },
+  MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6, clearWindowMs: 3000 },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {

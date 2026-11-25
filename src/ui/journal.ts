@@ -7,7 +7,7 @@ import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import { glyphCanvas } from './glyphs';
-import { CLEAR_WINDOW_MS, PAD, PenState, canvasToGrid, gridToCanvas, type PenTool } from './pen';
+import { PAD, PenState, canvasToGrid, gridToCanvas, type PenTool } from './pen';
 
 export type JournalTab = 'map' | 'pages' | 'code';
 const TABS: readonly JournalTab[] = ['map', 'pages', 'code'];
@@ -218,13 +218,13 @@ export class Journal {
     this.syncPen();
   }
 
-  /** The first tap arms Clear and the button asks; a second within CLEAR_WINDOW_MS wipes the marks. */
+  /** The first tap arms Clear and the button asks; a second within CONFIG.MARKS.clearWindowMs wipes the marks. */
   private tapClear(): void {
     const win = this.doc.defaultView;
     const now = performance.now();
     if (this.pen.clear(now)) this.marksChanged();
     win?.clearTimeout(this.clearTimer);
-    if (this.pen.clearArmed(now)) this.clearTimer = win?.setTimeout(() => this.syncPen(), CLEAR_WINDOW_MS) ?? 0;
+    if (this.pen.clearArmed(now)) this.clearTimer = win?.setTimeout(() => this.syncPen(), CONFIG.MARKS.clearWindowMs) ?? 0;
     this.syncPen();
   }
 
