@@ -7,7 +7,7 @@ import { sectorOfCell } from './sectors';
 import { wallsForState } from './shiftWalls';
 
 /** The highest state index a run reaches (states has one entry per wave plus the base). */
-const LAST_STATE = CONFIG.DAYS * CONFIG.WAVE_TIMES.length;
+export const LAST_STATE = CONFIG.DAYS * CONFIG.WAVE_TIMES.length;
 
 /** How far the player takes in cells: far by day and dawn, short at dusk and night unless the lantern is lit. */
 export function viewRange(phase: Phase, lanternOn: boolean): number {

@@ -21,6 +21,12 @@ html, body {
   pointer-events: none;
 }
 
+/* One run's HUD, journal and overlays; it forms no stacking context, so the menus stack above all of it. */
+.game-ui {
+  position: absolute;
+  inset: 0;
+}
+
 .crosshair {
   position: absolute;
   left: 50%;
@@ -31,23 +37,6 @@ html, body {
   border-radius: 50%;
   background: rgba(255, 248, 230, 0.8);
   box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
-}
-
-.hint {
-  position: absolute;
-  left: 50%;
-  bottom: 12%;
-  transform: translateX(-50%);
-  padding: 0.5em 1em;
-  border-radius: 4px;
-  background: rgba(10, 8, 6, 0.55);
-  font-size: 15px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.hint[hidden] {
-  display: none;
 }
 
 .debug {
@@ -632,19 +621,229 @@ html, body {
   display: none;
 }
 
-/* Stub end screen until Task 14. */
-.end-stub {
+/* Menus: the title, pause, settings and end screens. They take the mouse and stack over everything in a run. */
+.menu {
   position: absolute;
   inset: 0;
-  z-index: 30;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(rgba(255, 246, 220, 0.35), rgba(0, 0, 0, 0.75));
+  padding: 16px;
+  box-sizing: border-box;
+  background: rgba(6, 5, 4, 0.62);
+  pointer-events: auto;
+  font: 16px/1.4 Georgia, 'Times New Roman', serif;
+  color: #e8e0cc;
 }
 
-.end-title {
-  font: 44px Georgia, 'Times New Roman', serif;
+.menu[hidden] {
+  display: none;
+}
+
+.menu-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: min(560px, 100%);
+  padding: 28px 34px 22px;
+  border-radius: 6px;
+  background: #24201b;
+  box-shadow: 0 14px 60px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #463e34;
+  text-align: center;
+}
+
+.menu-title {
+  z-index: 55;
+  background: radial-gradient(ellipse at 50% 35%, #2c3226 0%, #141611 55%, #070806 100%);
+}
+
+.menu-title .menu-box {
+  background: none;
+  box-shadow: none;
+}
+
+.menu-logo {
+  margin: 0;
+  font: 400 clamp(44px, 9vw, 88px)/1 Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.24em;
+  margin-right: -0.24em;
+  color: #efe4c6;
+  text-shadow: 0 3px 0 #3d3528, 0 0 40px rgba(220, 200, 150, 0.18);
+}
+
+.menu-tag {
+  margin: 0 0 10px;
+  font-style: italic;
+  color: #b9ae94;
+}
+
+.menu-heading {
+  margin: 0;
+  font: 400 30px Georgia, 'Times New Roman', serif;
   letter-spacing: 0.06em;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+  color: #f2e8cc;
+}
+
+.menu-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
+.menu-button {
+  min-width: 130px;
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 4px;
+  background: #3e3830;
+  color: #f0e2b8;
+  cursor: pointer;
+  font: 15px system-ui, sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.menu-button:hover:not(:disabled),
+.menu-button:focus-visible {
+  background: #544c40;
+  outline: none;
+}
+
+.menu-button.menu-primary {
+  background: #6b5a34;
+  color: #fff3d0;
+}
+
+.menu-button.menu-primary:hover {
+  background: #80693a;
+}
+
+.menu-button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.menu-seed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 14px system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #b9ae94;
+}
+
+.menu-seed {
+  width: 220px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: #15130f;
+  box-shadow: inset 0 0 0 1px #5a5044;
+  color: #f2ead6;
+  font: 16px ui-monospace, Menlo, monospace;
+  text-align: center;
+}
+
+.menu-seed:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px #a8925a;
+}
+
+.menu-seed::placeholder {
+  color: #7a705e;
+  font-style: italic;
+}
+
+.menu-seed-text {
+  margin: 0;
+  font: 14px ui-monospace, Menlo, monospace;
+  color: #b9ae94;
+  user-select: all;
+  cursor: text;
+}
+
+.menu-controls {
+  margin: 6px 0 0;
+  max-width: 34em;
+  font: 12px/1.6 system-ui, sans-serif;
+  color: #8f8570;
+}
+
+/* The pause menu fades in after a moment, so the frame or two before a granted lock never flashes it. */
+.menu-pause {
+  cursor: pointer;
+  animation: menu-in 0.18s ease-out 0.12s both;
+}
+
+.menu-pause .menu-box {
+  cursor: default;
+}
+
+@keyframes menu-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.menu-settings {
+  z-index: 60;
+}
+
+.menu-setting {
+  display: grid;
+  grid-template-columns: 11em 200px 4em;
+  align-items: center;
+  gap: 12px;
+  font: 15px system-ui, sans-serif;
+  text-align: left;
+}
+
+.menu-slider {
+  width: 200px;
+  accent-color: #a8925a;
+}
+
+.menu-check {
+  justify-self: start;
+  width: 18px;
+  height: 18px;
+  accent-color: #a8925a;
+}
+
+.menu-value {
+  font: 14px ui-monospace, Menlo, monospace;
+  color: #b9ae94;
+}
+
+.menu-end {
+  background: radial-gradient(rgba(20, 16, 12, 0.7), rgba(0, 0, 0, 0.92));
+}
+
+.menu-end.won {
+  background: radial-gradient(rgba(255, 246, 220, 0.3), rgba(0, 0, 0, 0.85));
+}
+
+.menu-end-title {
+  font-size: 40px;
+}
+
+.menu-stats {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 24px;
+  margin: 4px 0;
+  font: 16px system-ui, sans-serif;
+}
+
+.menu-stats dt {
+  text-align: right;
+  color: #b9ae94;
+}
+
+.menu-stats dd {
+  margin: 0;
+  text-align: left;
+  font-family: ui-monospace, Menlo, monospace;
 }

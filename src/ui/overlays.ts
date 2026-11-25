@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import { glyphCanvas } from './glyphs';
 
-// The page overlay, the fade to black (sleeping, being caught) and a stub end screen (Task 14's menus replace it).
+// The page overlay and the fade to black (sleeping, being caught).
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
@@ -73,14 +73,17 @@ const BLACK_HOLD = 0.6;
 const FADE_BACK = 1.2;
 
 /**
- * Fade to black over a given time with an optional caption, run some work once under the black (the caption goes
- * with it), hold, then fade back in. Time is real seconds passed to step(). Only one runs at a time.
+ * Fade to black over a given time with an optional caption, run some work once under the black, hold, then fade
+ * back in; the caption stays through the hold and goes as the fade back in starts. Time is real seconds passed to
+ * step(). Only one runs at a time.
  */
 export class Blackout {
   /** Seconds since start; -1 when idle. */
   private t = -1;
   private fadeOut = 0;
   private work: (() => void) | null = null;
+  /** The caption is still up; it holds through the black and goes when the fade back in starts. */
+  private captioned = false;
 
   constructor(private readonly veil: Veil, private readonly hold = BLACK_HOLD, private readonly fadeIn = FADE_BACK) {}
 
@@ -94,6 +97,7 @@ export class Blackout {
     this.t = 0;
     this.fadeOut = fadeOut;
     this.work = work;
+    this.captioned = caption !== null;
     this.veil.caption(caption);
     this.veil.set(0);
     return true;
@@ -105,19 +109,14 @@ export class Blackout {
     if (this.work && t >= this.fadeOut) {
       const work = this.work;
       this.work = null;
-      this.veil.caption(null);
       work();
     }
     const back = t - this.fadeOut - this.hold;
+    if (back > 0 && this.captioned) {
+      this.captioned = false;
+      this.veil.caption(null);
+    }
     this.veil.set(t < this.fadeOut ? t / this.fadeOut : 1 - Math.min(1, Math.max(0, back) / this.fadeIn));
     if (back >= this.fadeIn) this.t = -1;
   }
-}
-
-/** Stub end screen until Task 14: a title and nothing else. */
-export function showEndStub(uiRoot: HTMLElement, title: string): HTMLElement {
-  const doc = uiRoot.ownerDocument;
-  const root = div(doc, 'end-stub');
-  root.append(div(doc, 'end-title', title));
-  return uiRoot.appendChild(root);
 }

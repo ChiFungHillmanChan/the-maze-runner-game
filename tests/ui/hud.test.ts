@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cycleFraction, headingDeg } from '../../src/ui/hud';
+import { cycleFraction, headingDeg, hudDay } from '../../src/ui/hud';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -21,4 +21,11 @@ test('cycleFraction runs day, dusk, night, dawn around one dial', () => {
   expect(cycleFraction('dusk', 0)).toBeCloseTo(CONFIG.DAY / CYCLE);
   expect(cycleFraction('night', 0)).toBeCloseTo((CONFIG.DAY + CONFIG.DUSK) / CYCLE);
   expect(cycleFraction('dawn', 1)).toBeCloseTo(1);
+});
+
+test('R15: dawn reads as the coming day, never past the last', () => {
+  expect(hudDay({ day: 2, phase: 'day', t: 0 })).toBe(2);
+  expect(hudDay({ day: 2, phase: 'night', t: 149 })).toBe(2);
+  expect(hudDay({ day: 2, phase: 'dawn', t: 0 })).toBe(3);
+  expect(hudDay({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS);
 });

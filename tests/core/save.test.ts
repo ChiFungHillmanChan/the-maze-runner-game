@@ -1,0 +1,110 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { CELL_COUNT } from '../../src/core/grid';
+import { LAST_STATE } from '../../src/core/mapMemory';
+import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadSettings, saveGame, saveSettings, type KV, type SaveData } from '../../src/core/save';
+
+const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
+// The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
+const data: SaveData = { v: 1, seed: 7, cycle: 3, pages: [true, false, false, false, false, false], caught: 1, nightsOutside: 1, seen: [-1, 0, 2, ...new Array<number>(CELL_COUNT - 3).fill(-1)] };
+test('round trip', () => { const kv = mem(); expect(saveGame(kv, data)).toBe(true); expect(loadGame(kv)).toEqual(data); });
+test('bad saves load as null (Review Focus 3)', () => {
+  const kv = mem(); kv.setItem('shiftwall.save.v1', '{not json'); expect(loadGame(kv)).toBeNull();
+  kv.setItem('shiftwall.save.v1', JSON.stringify({ ...data, v: 0 })); expect(loadGame(kv)).toBeNull();
+  kv.setItem('shiftwall.save.v1', JSON.stringify({ v: 1, seed: 'x' })); expect(loadGame(kv)).toBeNull();
+  const boom: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
+  expect(loadGame(boom)).toBeNull(); expect(saveGame(boom, data)).toBe(false); expect(loadGame(null)).toBeNull();
+});
+
+const stored = (patch: Record<string, unknown>): KV => {
+  const kv = mem();
+  kv.setItem(SAVE_KEY, JSON.stringify({ ...data, ...patch }));
+  return kv;
+};
+
+test('the keys are shiftwall.save.v1 and shiftwall.settings.v1', () => {
+  expect(SAVE_KEY).toBe('shiftwall.save.v1');
+  expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
+});
+
+test('a cycle outside 1..DAYS, or not a whole day, loads as null', () => {
+  for (const cycle of [0, -1, CONFIG.DAYS + 1, 2.5, Number.NaN, '3', null]) expect(loadGame(stored({ cycle }))).toBeNull();
+  for (const cycle of [1, CONFIG.DAYS]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
+});
+
+test('pages must be one boolean per page', () => {
+  expect(loadGame(stored({ pages: [true, false, false, false, false] }))).toBeNull();
+  expect(loadGame(stored({ pages: [true, false, false, false, false, false, false] }))).toBeNull();
+  expect(loadGame(stored({ pages: [1, 0, 0, 0, 0, 0] }))).toBeNull();
+  expect(loadGame(stored({ pages: 'TFFFFF' }))).toBeNull();
+  expect(loadGame(stored({ pages: { length: 6 } }))).toBeNull();
+});
+
+test('seen must hold one whole state index (or -1) per cell', () => {
+  expect(loadGame(stored({ seen: [-1, 0, 2] }))).toBeNull();
+  expect(loadGame(stored({ seen: new Array(CELL_COUNT + 1).fill(-1) }))).toBeNull();
+  const bad = (v: unknown) => { const seen: unknown[] = new Array(CELL_COUNT).fill(-1); seen[500] = v; return stored({ seen }); };
+  for (const v of [-2, LAST_STATE + 1, 1.5, '3', null, true]) expect(loadGame(bad(v))).toBeNull();
+  expect(loadGame(bad(LAST_STATE))?.seen[500]).toBe(LAST_STATE);
+});
+
+test('caught and nightsOutside must be whole numbers, zero or more', () => {
+  for (const n of [-1, 0.5, Number.NaN, '1', null]) {
+    expect(loadGame(stored({ caught: n }))).toBeNull();
+    expect(loadGame(stored({ nightsOutside: n }))).toBeNull();
+  }
+  expect(loadGame(stored({ caught: 0, nightsOutside: 0 }))).toMatchObject({ caught: 0, nightsOutside: 0 });
+});
+
+test('the seed must be a 32-bit unsigned whole number', () => {
+  for (const seed of [-1, 2 ** 32, 1.5, '7', null]) expect(loadGame(stored({ seed }))).toBeNull();
+  expect(loadGame(stored({ seed: 2 ** 32 - 1 }))?.seed).toBe(2 ** 32 - 1);
+});
+
+test('JSON that is not an object loads as null, and stray fields are dropped', () => {
+  const kv = mem();
+  for (const raw of ['null', '7', '"save"', '[]', '']) {
+    kv.setItem(SAVE_KEY, raw);
+    expect(loadGame(kv)).toBeNull();
+  }
+  expect(loadGame(stored({ extra: 'x' }))).toEqual(data);
+});
+
+test('clearSave removes the save and never throws', () => {
+  const kv = mem();
+  saveGame(kv, data);
+  clearSave(kv);
+  expect(loadGame(kv)).toBeNull();
+  expect(() => clearSave(null)).not.toThrow();
+  expect(() => clearSave({ getItem: () => null, setItem: () => {}, removeItem: () => { throw new Error('blocked'); } })).not.toThrow();
+  expect(saveGame(null, data)).toBe(false);
+});
+
+const DEFAULTS = { sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume };
+
+test('settings round trip under their own key', () => {
+  const kv = mem();
+  const s = { sensitivity: 1.75, invertY: true, volume: 0.3 };
+  expect(saveSettings(kv, s)).toBe(true);
+  expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
+  expect(loadSettings(kv)).toEqual(s);
+  expect(kv.getItem(SAVE_KEY)).toBeNull();
+});
+
+test('missing, bad or blocked settings fall back to the CONFIG defaults, field by field', () => {
+  expect(loadSettings(null)).toEqual(DEFAULTS);
+  const kv = mem();
+  expect(loadSettings(kv)).toEqual(DEFAULTS);
+  kv.setItem(SETTINGS_KEY, '{oops');
+  expect(loadSettings(kv)).toEqual(DEFAULTS);
+  kv.setItem(SETTINGS_KEY, 'null');
+  expect(loadSettings(kv)).toEqual(DEFAULTS);
+  const [lo, hi] = CONFIG.SETTINGS.sensitivityRange;
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: hi + 1, invertY: 'yes', volume: 0.5 }));
+  expect(loadSettings(kv)).toEqual({ ...DEFAULTS, volume: 0.5 });
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: lo, invertY: true, volume: 2 }));
+  expect(loadSettings(kv)).toEqual({ ...DEFAULTS, sensitivity: lo, invertY: true });
+  const boom: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
+  expect(loadSettings(boom)).toEqual(DEFAULTS);
+  expect(saveSettings(boom, DEFAULTS)).toBe(false);
+});

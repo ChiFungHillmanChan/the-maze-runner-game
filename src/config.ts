@@ -94,4 +94,14 @@ export const CONFIG = {
     grindVoices: 6,
     grindRepick: 0.25,
   },
+
+  /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
+  SETTINGS: {
+    /** Mouse look speed, as a multiple of the base turn rate. */
+    sensitivity: 1,
+    sensitivityRange: [0.25, 3],
+    invertY: false,
+    /** Master volume, 0..1. */
+    volume: 1,
+  },
 } as const;

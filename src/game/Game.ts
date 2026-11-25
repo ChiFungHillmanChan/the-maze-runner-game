@@ -1,56 +1,74 @@
-import type { Object3D, WebGLInfo } from 'three';
-import { AudioEngine } from '../audio/audio';
+import type { Object3D, WebGLRenderer } from 'three';
+import type { AudioEngine } from '../audio/audio';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
-import { GameClock, PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
-import { CELL_COUNT, N, cellIdx, worldToCell } from '../core/grid';
-import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
+import { GameClock, type ClockEvent } from '../core/clock';
+import { N, cellIdx, worldToCell } from '../core/grid';
+import { MapMemory } from '../core/mapMemory';
 import { caughtEndsRun, exitUnlocked, newRun, wakeCycleAfterCaught, type RunState } from '../core/rules';
-import { stateIndexAt, wallsAt } from '../core/timeline';
+import { clearSave, saveGame, type KV, type SaveData, type Settings } from '../core/save';
+import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
-import { createScene, type SceneKit } from '../render/scene';
+import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
-import { DebugOverlay, nextDawnCycle, nextWaveJump } from '../ui/debug';
-import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
-import { Hud } from '../ui/hud';
-import { Journal } from '../ui/journal';
-import { Blackout, Fade, PageOverlay, showEndStub } from '../ui/overlays';
+import { DebugOverlay, FrameStats, nextDawnCycle, nextWaveJump } from '../ui/debug';
+import { hudDay } from '../ui/hud';
+import type { RunSummary } from '../ui/menus';
 import { liveBoxSource, type BoxSource } from './collision';
-import { Input, type InputFrame } from './input';
+import { GameUi } from './gameUi';
+import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { newPlayer, stepPlayer, type PlayerState } from './player';
+import { PauseWatch, type PauseReason } from './pause';
+import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
 
 const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 
-/** Moving walls shake the camera within this many metres. */
-const SHAKE_RADIUS = 12;
-/** Peak camera offset in metres, right beside a moving wall; it fades to nothing at SHAKE_RADIUS. */
-const SHAKE_AMP = 0.035;
-
 /** Real seconds the exit door takes to sink once the code is right. */
 const DOOR_OPEN_SECONDS = 2;
 /** Real seconds to fade to black when falling asleep, and when caught; then wake under the black and fade back in. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
-/** The end-screen line when the run is lost (ruling R14; Task 14 replaces the stub). */
-const LOST_TEXT = 'Day 7 is over. The maze kept you.';
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
 
-/** Real seconds between map updates: what the player sees is taken in, and an open journal redrawn, this often. */
-const MAP_TICK = 0.25;
-
 const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 
+/** What the session (main.ts) hears from a run, and the one thing a run asks of it. */
+export interface GameHooks {
+  /** True while a menu of the session's is over the run (settings). */
+  menuOpen(): boolean;
+  /** The pause reason changed; null means running again. */
+  onPause(reason: PauseReason | null): void;
+  /** The run was won or lost. Called once. */
+  onEnd(summary: RunSummary): void;
+}
+
+export interface GameOptions {
+  uiRoot: HTMLElement;
+  /** Shared by every run of the session. */
+  renderer: WebGLRenderer;
+  audio: AudioEngine;
+  seed: number;
+  /** Continue: start at the dawn of its cycle with its pages, map and counts. Its seed wins over `seed`. */
+  save?: SaveData | null;
+  /** Where the dawn autosave goes; null when storage is blocked. */
+  kv: KV | null;
+  /** Read every frame, so a change applies at once. */
+  settings: Settings;
+  hooks: GameHooks;
+}
+
+/** One run, from its first frame to dispose(). */
 export class Game {
+  readonly seed: number;
   readonly world: World;
   readonly player: PlayerState;
   readonly view: SceneKit;
@@ -58,56 +76,46 @@ export class Game {
   readonly maze: MazeMeshes;
   readonly clock: GameClock;
   readonly run: RunState = newRun();
-  readonly memory = new MapMemory();
+  readonly memory: MapMemory;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
+  readonly ui: GameUi;
   /** Game seconds per real second. The debug keys 1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
   readonly debug: DebugOverlay | null;
-  readonly audio = new AudioEngine();
+  readonly audio: AudioEngine;
   private readonly soundscape: Soundscape;
   /** The soundscape's frame: the live player, Husks and moving pieces, with the rest refreshed in place each frame. */
   private readonly sound: SoundFrame;
   private readonly dust = new WallDust();
-  private readonly hint: HTMLElement;
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
   private readonly exitProp: ExitProp;
   private readonly yard: YardProps;
-  private readonly hud: Hud;
-  private readonly journal: Journal;
-  /** This frame's interaction prompt, and a toast waiting for the next HUD update. */
-  private prompt: string | null = null;
-  private pendingToast: string | null = null;
-  /** Real seconds to the next map update. */
-  private mapTick = 0;
-  /** Debug Alt+M: the journal draws every cell as seen. */
-  private mapReveal = false;
-  private readonly pageOverlay: PageOverlay;
-  private readonly exitPanel: ExitPanel;
-  /** Sleeping and being caught: time stands still under it. */
-  private readonly blackout: Blackout;
-  /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
-  private pageMoveLatch = false;
+  private readonly doc: Document;
   /** 0..1 while the exit door sinks; -1 until the right code is entered. */
   private doorOpen = -1;
+  /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
+  private readonly pause = new PauseWatch();
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
   private last = -1;
 
-  constructor(container: HTMLElement, private readonly uiRoot: HTMLElement, seed: number) {
-    this.world = createWorld(seed);
-    this.view = createScene(container);
+  constructor(private readonly opts: GameOptions) {
+    const { renderer, save } = opts;
+    this.seed = save ? save.seed : opts.seed;
+    this.audio = opts.audio;
+    this.world = createWorld(this.seed);
+    this.memory = new MapMemory(save?.seen);
+    if (save) Object.assign(this.run, { pages: [...save.pages], caught: save.caught, nightsOutside: save.nightsOutside });
+    this.view = createScene(renderer);
 
     const tex = makeTextures();
-    const anisotropy = Math.min(8, this.view.renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     for (const t of Object.values(tex)) t.anisotropy = anisotropy;
     this.maze = buildMazeMeshes(this.world, tex);
-    this.view.scene.add(this.maze.group);
-
-    this.view.scene.add(this.dust.points);
-
+    this.view.scene.add(this.maze.group, this.dust.points);
     this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
     this.exitProp = buildExit(this.world.exit);
     this.yard = buildYardProps();
@@ -117,36 +125,31 @@ export class Game {
     this.view.camera.add(veil);
     this.night = new NightFlow(this.world, this.view.scene, veil);
     // Compile the Husk and veil materials now, so nightfall and the first hide never stall on a shader compile.
-    this.night.warmUp(() => this.view.renderer.compile(this.view.scene, this.view.camera));
-    this.clock = new GameClock(this.world.vaults.map((v) => v.nights));
+    this.night.warmUp(() => renderer.compile(this.view.scene, this.view.camera));
+    // Continue wakes at the dawn of the saved cycle; a new run starts at day 1.
+    this.clock = new GameClock(this.world.vaults.map((v) => v.nights), save ? { day: save.cycle, phase: 'dawn', t: 0 } : undefined);
     this.player = newPlayer(YARD_CENTRE);
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
     this.sound = {
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.husks, movers: this.maze.moving,
     };
 
-    const canvas = this.view.renderer.domElement;
+    const canvas = renderer.domElement;
+    this.doc = canvas.ownerDocument;
     this.input = new Input(canvas);
-    canvas.addEventListener('click', () => {
-      this.audio.unlock(); // the click is a user gesture, which WebAudio needs to start
-      this.input.requestLock();
-    });
+    canvas.addEventListener('click', this.onCanvasClick);
+    // A hidden tab stops requestAnimationFrame, so the pause (and the sound going off) cannot wait for a frame.
+    this.doc.addEventListener('visibilitychange', this.onFocusChange);
+    this.doc.addEventListener('pointerlockchange', this.onFocusChange);
 
-    this.hint = document.createElement('div');
-    this.hint.className = 'hint';
-    this.hint.textContent = 'Click to look around · WASD to move · Shift to sprint';
-    uiRoot.append(this.hint, Object.assign(document.createElement('div'), { className: 'crosshair' }));
-    this.hud = new Hud(uiRoot);
-    this.journal = new Journal(uiRoot);
-    this.pageOverlay = new PageOverlay(uiRoot);
-    this.exitPanel = new ExitPanel(uiRoot, new ExitPanelModel(this.world.code), () => this.startEscape(), () => this.audio.buzz());
-    this.blackout = new Blackout(new Fade(uiRoot));
-
-    this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(uiRoot) : null;
+    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
+    this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
+    this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(this.ui.root) : null;
   }
 
   start(): void {
     if (this.raf) return;
+    this.input.flush(); // nothing pressed before the start fires after it
     this.last = -1;
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -156,154 +159,137 @@ export class Game {
     this.raf = 0;
   }
 
+  /** Asks for the pointer lock; call from a click. A refusal leaves the run paused on "Click to resume". */
+  requestLock(): void {
+    this.input.requestLock();
+  }
+
+  /** Stops the run and frees all it made: listeners, its UI layer, the scene's GPU resources and its sounds. */
+  dispose(): void {
+    this.stop();
+    const canvas = this.view.renderer.domElement;
+    canvas.removeEventListener('click', this.onCanvasClick);
+    this.doc.removeEventListener('visibilitychange', this.onFocusChange);
+    this.doc.removeEventListener('pointerlockchange', this.onFocusChange);
+    this.input.dispose();
+    if (this.doc.pointerLockElement === canvas) this.doc.exitPointerLock();
+    this.night.reset();
+    this.audio.silence();
+    this.debug?.dispose();
+    this.ui.dispose();
+    this.view.dispose();
+    disposeObjects(...this.pageProps); // taken pages are no longer in the scene
+  }
+
+  private readonly onCanvasClick = (): void => this.input.requestLock();
+  private readonly onFocusChange = (): void => void this.checkPause();
+
   private readonly frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame);
     const elapsed = this.last < 0 ? 0 : (now - this.last) / 1000;
     this.last = now;
     const workStart = performance.now();
 
-    const dt = clampDt(elapsed);
-    this.update(dt);
+    const paused = this.checkPause();
+    // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
+    const dt = paused ? 0 : clampDt(elapsed);
+    this.update(dt, paused);
     this.draw(now, dt);
-    this.updateHud();
-    const sound = this.sound; // after draw, whose applyPoses lists the pieces moving this frame
-    sound.dt = dt;
-    sound.tp = this.clock.timePoint();
-    sound.hidden = this.night.hiddenIn >= 0;
-    sound.silentSteps = this.blackout.active || this.doorOpen >= 0 || this.run.status !== 'playing';
-    this.soundscape.update(sound);
-    this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages, this.night);
+    const tp = this.clock.timePoint();
+    this.ui.updateHud(tp);
+    if (paused !== 'ended') {
+      const sound = this.sound; // after draw, whose applyPoses lists the pieces moving this frame
+      sound.dt = dt;
+      sound.tp = tp;
+      sound.hidden = this.night.hiddenIn >= 0;
+      sound.silentSteps = this.ui.blackout.active || this.doorOpen >= 0;
+      this.soundscape.update(sound);
+    }
+    this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
 
-  private update(dt: number): void {
-    const input = this.input.poll();
-    const hideHint = this.input.locked || this.exitPanel.isOpen || this.run.status !== 'playing';
-    if (this.hint.hidden !== hideHint) this.hint.hidden = hideHint;
-    this.prompt = null;
-    if (this.run.status !== 'playing') return; // the end screen is up; the scene keeps rendering
-    if (this.blackout.active) {
-      this.blackout.step(dt); // time stands still under the fade
+  /** Works out the pause reason, tells the session when it changes, and suspends or resumes the sound to match. */
+  private checkPause(): PauseReason | null {
+    const exitPanelOpen = this.ui.exitPanel.isOpen;
+    const changed = this.pause.update({
+      // The escape needs no input, so the door sinks on to the end screen with the pointer free.
+      locked: this.input.locked || this.doorOpen >= 0,
+      tabHidden: this.doc.hidden,
+      menuOpen: exitPanelOpen || this.opts.hooks.menuOpen(),
+      status: this.run.status,
+      exitPanelOpen,
+    });
+    const { reason, soundOff } = this.pause;
+    if (changed.reason) {
+      if (reason === null) this.input.flush(); // keys pressed in a menu never reach the run (T7)
+      this.opts.hooks.onPause(reason);
+    }
+    if (changed.sound) {
+      if (soundOff) this.audio.suspend();
+      else this.audio.resume();
+    }
+    return reason;
+  }
+
+  private update(dt: number, paused: PauseReason | null): void {
+    const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
+    if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
+    this.ui.prompt = null;
+    if (paused) {
+      if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
+      return;
+    }
+    if (this.ui.blackout.active) {
+      this.ui.blackout.step(dt); // time stands still under the fade
       return;
     }
     // The clock also stands still while the door opens, so nothing can end the run under the escape.
     if (this.doorOpen >= 0) this.stepDoor(dt);
     else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
-    if (this.run.status !== 'playing' || this.blackout.active) return; // time ran out, or sealed in a vault
+    if (this.run.status !== 'playing' || this.ui.blackout.active) return; // time ran out, or sealed in a vault
     const tp = this.clock.timePoint();
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const boxes = liveBoxSource(this.world, tp);
     const hidden = night.hiddenIn >= 0;
-    const free = this.overlayKeys(input) && !hidden;
-    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, hidden ? NO_BOXES : boxes, dt);
+    const free = this.ui.overlayKeys(input) && !hidden;
+    const look = LOOK_RATE * this.opts.settings.sensitivity;
+    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, hidden ? NO_BOXES : boxes, dt, look);
     night.holdView(this.player);
-    const busy = this.pageOverlay.isOpen || this.exitPanel.isOpen || this.doorOpen >= 0;
-    if (input.journal && !busy) this.toggleJournal();
-    this.stepMap(dt, tp);
+    const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doorOpen >= 0;
+    if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
+    this.ui.stepMap(dt, tp);
     if (input.lantern) night.toggleLantern(tp.phase);
     if (hidden) {
-      this.prompt = 'E  Step out';
+      this.ui.prompt = 'E  Step out';
       if (input.interact) night.stepOut(this.player, boxes);
     } else {
       const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
-      this.prompt = target && this.promptFor(target);
+      this.ui.prompt = target && this.ui.promptFor(target);
       if (target && input.interact) this.interact(target);
     }
     if (this.doorOpen >= 0) return;
     night.sync(tp);
     const event = night.step(dt, input.holdBreath, this.player, boxes);
     if (night.gasped) this.audio.gasp();
-    if (event === 'caught') this.onCaught();
-  }
-
-  /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
-  private toggleJournal(): void {
-    if (this.journal.isOpen) {
-      this.journal.close();
-      return;
-    }
-    this.journal.open(this.journal.tab);
-    this.mapTick = 0; // draw it this frame
-  }
-
-  /** Four times a second: mark the cells in view as seen at the current walls, and redraw an open journal. */
-  private stepMap(dt: number, tp: TimePoint): void {
-    if ((this.mapTick -= dt) > 0) return;
-    this.mapTick = MAP_TICK;
-    const k = stateIndexAt(tp);
-    const walls = wallsAt(this.world, tp);
-    this.night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
-    const range = viewRange(tp.phase, this.night.lanternOn);
-    this.memory.markSeen(visibleCells(walls, this.player.x, this.player.z, range), k);
-    if (!this.journal.isOpen) return;
-    const memory = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : this.memory;
-    this.journal.render(this.world, memory, this.run, this.player, k);
-  }
-
-  private updateHud(): void {
-    const tp = this.clock.timePoint();
-    this.hud.update({
-      yaw: this.player.yaw,
-      stamina: this.player.stamina,
-      day: tp.day,
-      phase: tp.phase,
-      phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
-      pages: this.pagesFound(),
-      prompt: this.prompt,
-      toast: this.pendingToast,
-      breath: this.night.breathMeter(),
-    });
-    this.pendingToast = null;
-  }
-
-  /**
-   * An open page closes on E or a fresh movement key; the exit panel closes on E or Esc. Both swallow the E.
-   * Returns false while an overlay holds the player still.
-   */
-  private overlayKeys(input: InputFrame): boolean {
-    if (this.pageOverlay.isOpen) {
-      const moving = input.forward !== 0 || input.strafe !== 0;
-      if (!moving) this.pageMoveLatch = false;
-      if (!input.interact && (!moving || this.pageMoveLatch)) return false;
-      this.pageOverlay.close();
-      input.interact = false;
-      return true;
-    }
-    if (this.exitPanel.isOpen) {
-      if (input.interact || input.pause) this.exitPanel.close();
-      input.interact = false;
-      return false;
-    }
-    return true;
-  }
-
-  private promptFor(t: Interaction): string | null {
-    switch (t.kind) {
-      case 'page':
-        return 'E  Take the page';
-      case 'exit':
-        return exitUnlocked(this.run.pages) ? 'E  Use the panel' : `The panel is dark (${this.pagesFound()}/${CONFIG.PAGES} pages)`;
-      case 'bedroll':
-        return 'E  Sleep until dawn';
-      case 'hide':
-        return 'E  Hide';
-    }
+    if (event === 'flush') this.ui.journal.close();
+    else if (event === 'caught') this.onCaught();
   }
 
   private interact(t: Interaction): void {
-    this.journal.close();
+    this.ui.journal.close();
     if (t.kind === 'page') this.takePage(t.page);
-    else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.exitPanel.open();
+    else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.ui.exitPanel.open();
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4).
-      this.blackout.start(SLEEP_FADE_OUT, () => {
+      this.ui.blackout.start(SLEEP_FADE_OUT, () => {
         this.clock.wakeAtDawn(this.clock.day);
         this.onDawn();
       });
-      this.prompt = null;
+      this.ui.prompt = null;
     }
   }
 
@@ -314,9 +300,8 @@ export class Game {
   private takePage(page: number): void {
     this.run.pages[page - 1] = true;
     this.syncPages();
-    this.pageOverlay.open(page, this.world.code[page - 1], this.world.pages[page - 1].hint);
-    this.pageMoveLatch = true;
-    this.pendingToast = `Page ${this.pagesFound()}/${CONFIG.PAGES}`;
+    this.ui.openPage(page);
+    this.ui.notify(`Page ${this.pagesFound()}/${CONFIG.PAGES}`);
     this.audio.pickup();
   }
 
@@ -337,9 +322,7 @@ export class Game {
   private stepDoor(dt: number): void {
     this.doorOpen = Math.min(1, this.doorOpen + dt / DOOR_OPEN_SECONDS);
     this.exitProp.setOpen(smoothstep(this.doorOpen));
-    if (this.doorOpen < 1) return;
-    this.run.status = 'won';
-    showEndStub(this.uiRoot, `Escaped on day ${this.clock.day}`);
+    if (this.doorOpen >= 1) this.end(true);
   }
 
   private onClockEvent(e: ClockEvent): void {
@@ -347,10 +330,10 @@ export class Game {
     if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.onDawn();
-    else if (e.type === 'timeUp') this.lose();
+    else if (e.type === 'timeUp') this.end(false);
     else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
       this.night.setWalls(wallsAt(this.world, tp)); // the Husks path round the new walls at once (ruling R13)
-      if (e.type === 'vaultWarn') this.pendingToast = 'The vault door is grinding shut.';
+      if (e.type === 'vaultWarn') this.ui.notify('The vault door is grinding shut.');
       const sealed = e.type === 'vaultClosed' && worldToCell(this.player.x, this.player.z) === this.world.vaults[e.vault].cell;
       if (sealed && !this.night.god) this.onCaught();
     }
@@ -358,10 +341,13 @@ export class Game {
 
   /**
    * Every dawn comes through here: the clock's own, every wakeAtDawn and the debug jumps (ruling R4). A night spent
-   * outside the Yard and not caught counts, and the Husks sink away.
+   * outside the Yard and not caught counts, the Husks sink away, and the run autosaves (ruling R20).
    */
   private onDawn(): void {
     this.night.dawn(this.run, worldToCell(this.player.x, this.player.z));
+    if (this.run.status !== 'playing') return;
+    const { pages, caught, nightsOutside } = this.run;
+    saveGame(this.opts.kv, { v: 1, seed: this.seed, cycle: this.clock.day, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON() });
   }
 
   /**
@@ -369,29 +355,29 @@ export class Game {
    * night.". Under the black a day is lost (or the run, past the last day) and the player wakes in the Yard.
    */
   private onCaught(): void {
-    if (this.blackout.active) return;
-    this.closeOverlays();
+    if (this.ui.blackout.active) return;
+    this.ui.closeOverlays();
     this.night.noteCaught();
-    this.blackout.start(CAUGHT_FADE_OUT, () => {
+    this.ui.blackout.start(CAUGHT_FADE_OUT, () => {
       this.run.caught++;
       this.night.clear();
-      if (caughtEndsRun(this.clock.day)) return this.lose();
+      if (caughtEndsRun(this.clock.day)) return this.end(false);
+      this.night.reset(); // out of any hide spot, breath full, lantern out (T12 carry)
       this.clock.wakeAtDawn(wakeCycleAfterCaught(this.clock.day));
       Object.assign(this.player, newPlayer(YARD_CENTRE));
       this.onDawn();
     }, 'Taken in the night.');
   }
 
-  private lose(): void {
-    this.closeOverlays();
-    this.run.status = 'lost';
-    showEndStub(this.uiRoot, LOST_TEXT);
-  }
-
-  private closeOverlays(): void {
-    this.pageOverlay.close();
-    this.exitPanel.close();
-    this.journal.close();
+  /** Won or lost: the save goes, every sound stops, the pointer is freed for the end screen's buttons. */
+  private end(won: boolean): void {
+    this.ui.endRun();
+    this.run.status = won ? 'won' : 'lost';
+    clearSave(this.opts.kv);
+    this.audio.silence();
+    if (this.doc.pointerLockElement) this.doc.exitPointerLock();
+    const { caught, nightsOutside } = this.run;
+    this.opts.hooks.onEnd({ won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed });
   }
 
   private draw(now: number, dt: number): void {
@@ -409,24 +395,9 @@ export class Game {
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
-    const amp = this.shakeAmplitude();
-    const s = now / 1000;
-    camera.position.set(
-      p.x + amp * Math.sin(s * 71),
-      CONFIG.PLAYER.eye + amp * Math.sin(s * 89 + 1.3),
-      p.z + amp * Math.sin(s * 79 + 2.6),
-    );
-    // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.
-    camera.rotation.set(p.pitch, -p.yaw, 0);
+    this.view.placeEye(p, shakeAmplitude(this.maze.moving, p.x, p.z), now / 1000);
     this.view.followShadow(p.x, p.z);
     renderer.render(scene, camera);
-  }
-
-  /** SHAKE_AMP beside a wall that is moving right now, fading to 0 at SHAKE_RADIUS. */
-  private shakeAmplitude(): number {
-    let nearest = SHAKE_RADIUS;
-    for (const m of this.maze.moving) nearest = Math.min(nearest, Math.hypot(m.position.x - this.player.x, m.position.z - this.player.z));
-    return SHAKE_AMP * (1 - nearest / SHAKE_RADIUS);
   }
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
@@ -434,65 +405,33 @@ export class Game {
     debug.addKey('1', 'time x1', () => (this.timeScale = 1));
     debug.addKey('2', 'time x10', () => (this.timeScale = 10));
     debug.addKey('3', 'time x60', () => (this.timeScale = 60));
-    debug.addKey('N', 'next wall wave', () => this.jumpToNextWave());
+    debug.addKey('N', 'next wall wave', () => {
+      const from = this.clock.timePoint(), to = nextWaveJump(from);
+      if (!to) return;
+      this.clock.jumpTo(to);
+      if (from.phase === 'night' && to.day > from.day) this.onDawn(); // jumped over a dawn
+    });
     // D alone strafes right, so the dawn jump needs Alt (Option).
-    debug.addKey('Alt+D', 'next dawn', () => this.jumpToNextDawn());
+    debug.addKey('Alt+D', 'next dawn', () => {
+      const cycle = nextDawnCycle(this.clock.timePoint());
+      if (cycle === null) return;
+      this.clock.wakeAtDawn(cycle);
+      this.onDawn();
+    });
     debug.addKey('P', 'grant all pages', () => {
       this.run.pages.fill(true);
       this.syncPages();
-      this.pendingToast = `Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`;
+      this.ui.notify(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
     });
     debug.addKey('R', 'reveal pages, exit, vaults', () => (debug.reveal = !debug.reveal));
-    debug.addKey('Alt+M', 'reveal the journal map', () => {
-      this.mapReveal = !this.mapReveal;
-      this.mapTick = 0;
-    });
-    debug.addKey('G', 'god mode', () => (this.pendingToast = `God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
-    debug.addKey('H', 'spawn a Husk', () => (this.pendingToast = this.night.debugSpawn(this.player, this.clock.timePoint())));
+    debug.addKey('Alt+M', 'reveal the journal map', () => this.ui.toggleMapReveal());
+    debug.addKey('G', 'god mode', () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
+    debug.addKey('H', 'spawn a Husk', () => this.ui.notify(this.night.debugSpawn(this.player, this.clock.timePoint())));
     let muted = false;
     debug.addKey('Alt+V', 'mute sound', () => {
-      this.audio.setMaster((muted = !muted) ? 0 : 1);
-      this.pendingToast = `Sound ${muted ? 'off' : 'on'}`;
+      this.audio.setMaster((muted = !muted) ? 0 : this.opts.settings.volume);
+      this.ui.notify(`Sound ${muted ? 'off' : 'on'}`);
     });
     return debug;
-  }
-
-  private jumpToNextWave(): void {
-    const from = this.clock.timePoint();
-    const to = nextWaveJump(from);
-    if (!to) return;
-    this.clock.jumpTo(to);
-    if (from.phase === 'night' && to.day > from.day) this.onDawn(); // jumped over a dawn
-  }
-
-  private jumpToNextDawn(): void {
-    const cycle = nextDawnCycle(this.clock.timePoint());
-    if (cycle === null) return;
-    this.clock.wakeAtDawn(cycle);
-    this.onDawn();
-  }
-}
-
-/** Dev-only: logs the average frame rate, frame time and render cost once a second. */
-class FrameStats {
-  private since = -1;
-  private frames = 0;
-  private frameSum = 0;
-  private workSum = 0;
-
-  record(now: number, frameSeconds: number, workMs: number, info: WebGLInfo): void {
-    if (frameSeconds <= 0) return; // the first frame has no interval yet
-    if (this.since < 0) this.since = now - frameSeconds * 1000;
-    this.frames++;
-    this.frameSum += frameSeconds * 1000;
-    this.workSum += workMs;
-    if (now - this.since < 1000) return;
-    const fps = (this.frames * 1000) / (now - this.since);
-    console.log(
-      `[shiftwall] ${fps.toFixed(1)} fps | frame ${(this.frameSum / this.frames).toFixed(2)} ms | ` +
-      `cpu ${(this.workSum / this.frames).toFixed(2)} ms | ${info.render.calls} draws, ${info.render.triangles} tris`,
-    );
-    this.since = now;
-    this.frames = this.frameSum = this.workSum = 0;
   }
 }

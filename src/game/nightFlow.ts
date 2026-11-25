@@ -119,6 +119,15 @@ export class NightFlow {
     this.caughtTonight = true;
   }
 
+  /** Out of hiding with a full breath, no veil and the lantern out: a caught wake in the Yard, or a run put away. */
+  reset(): void {
+    this.hiddenIn = -1;
+    this.justHid = false;
+    Object.assign(this.breath, newBreath());
+    this.veil.visible = false;
+    this.lanternOn = false;
+  }
+
   /** Every Husk gone at once, sinking ones too. */
   clear(): void {
     for (const m of this.meshes) this.pool.release(m);

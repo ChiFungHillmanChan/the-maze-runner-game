@@ -27,6 +27,17 @@ export function hashKey(...parts: (string | number)[]): number {
   return h >>> 0;
 }
 
+/**
+ * The seed a typed seed stands for: null (pick a random one) for blank text; all ASCII digits read as a number
+ * modulo 2^32, so "007" and "7" agree; anything else hashes. Spaces at either end never change the maze.
+ */
+export function seedFromText(text: string): number | null {
+  const t = text.trim();
+  if (t === '') return null;
+  if (/^[0-9]+$/.test(t)) return Number(BigInt(t) % 2n ** 32n);
+  return hashKey('seed', t);
+}
+
 export function rngFor(seed: number, ...keys: (string | number)[]): Rng {
   const next = mulberry32(hashKey(seed, ...keys));
   const int = (n: number) => Math.floor(next() * n);

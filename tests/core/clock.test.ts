@@ -132,3 +132,24 @@ test('jumpTo into dawn of cycle 7 ends the run on the next advance, like the con
   c.jumpTo({ day: 6, phase: 'night', t: 149 });
   expect(c.advance(2).map(label)).toEqual(['phase:dawn:6', 'gatesOpening']);
 });
+
+test('a time point outside the run throws: day outside 1..DAYS or not whole, t not finite or outside its phase', () => {
+  const bad = [
+    { day: 0, phase: 'day', t: 0 }, { day: 8, phase: 'day', t: 0 }, { day: 2.5, phase: 'day', t: 0 }, { day: Number.NaN, phase: 'day', t: 0 },
+    { day: 1, phase: 'day', t: -0.1 }, { day: 1, phase: 'dawn', t: 15.1 }, { day: 1, phase: 'night', t: Number.NaN },
+    { day: 1, phase: 'day', t: Infinity }, { day: 1, phase: 'noon', t: 0 },
+  ] as const;
+  for (const tp of bad) {
+    expect(() => new GameClock(VN, tp as never)).toThrow(RangeError);
+    expect(() => new GameClock(VN).jumpTo(tp as never)).toThrow(RangeError);
+  }
+  for (const cycle of [0, 8, 1.5]) expect(() => new GameClock(VN).wakeAtDawn(cycle)).toThrow(RangeError);
+  // The ends of the ranges are fine.
+  expect(() => new GameClock(VN, { day: 7, phase: 'night', t: 150 })).not.toThrow();
+  expect(() => new GameClock(VN, { day: 1, phase: 'dawn', t: 15 })).not.toThrow();
+  expect(() => new GameClock(VN).wakeAtDawn(7)).not.toThrow();
+  // A failed jump leaves the clock where it was.
+  const c = new GameClock(VN, { day: 3, phase: 'dusk', t: 10 });
+  expect(() => c.jumpTo({ day: 9, phase: 'day', t: 0 })).toThrow(RangeError);
+  expect(c.timePoint()).toEqual({ day: 3, phase: 'dusk', t: 10 });
+});

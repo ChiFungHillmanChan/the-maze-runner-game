@@ -139,10 +139,7 @@ export class AudioEngine {
 
   /** Call from a user gesture: builds the graph the first time, and resumes a suspended context. */
   unlock(): void {
-    if (this.g) {
-      if (this.g.ctx.state === 'suspended') this.g.ctx.resume().catch(() => {});
-      return;
-    }
+    if (this.g) return this.resume();
     const Ctx = audioContextClass();
     if (!Ctx) return;
     let ctx: AudioContext | null = null;
@@ -155,6 +152,33 @@ export class AudioEngine {
       ctx?.close().catch(() => {});
       this.g = null;
     }
+  }
+
+  /**
+   * Pause: the audio clock stops, so everything scheduled waits with it. Neither call checks the state first, so a
+   * suspend still settling can never swallow the resume that follows it; the context runs them in order.
+   */
+  suspend(): void {
+    this.g?.ctx.suspend().catch(() => {});
+  }
+
+  resume(): void {
+    this.g?.ctx.resume().catch(() => {});
+  }
+
+  /** Every long-lived voice falls silent: the grind pool, the wind and the heartbeat. Each starts on its next call. */
+  silence(): void {
+    const g = this.g;
+    if (!g) return;
+    for (const v of g.grind) if (v.id !== null) this.grindStop(v.id);
+    const t = g.ctx.currentTime, h = g.heart;
+    // Not wind(0): its slow weather glide would blow on under the end screen for seconds.
+    g.wind.gain.cancelScheduledValues(t);
+    glide(g.wind.gain, 0, t, GLIDE_RELEASE);
+    this.windAt = 0;
+    h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
+    glide(h.env.gain, 0, t, GLIDE_FAST);
+    h.last = -Infinity;
   }
 
   /** Overall volume, 0..1. Kept for unlock when called before it. */
@@ -209,6 +233,7 @@ export class AudioEngine {
     for (const v of g.grind) if (v.id === null && (!free || v.freeSince < free.freeSince)) free = v;
     if (!free) return; // every voice is taken; the soundscape decides which pieces get them
     free.id = id;
+    free.out.gain.cancelScheduledValues(t); // a rise still pending from an earlier hand-over
     let at = t;
     if (t - free.freeSince < HANDOVER) {
       glide(free.out.gain, 0, t, HANDOVER_DIP); // still sounding for its last piece: silence it first
@@ -226,6 +251,8 @@ export class AudioEngine {
     if (!g || !v) return;
     v.id = null;
     v.freeSince = g.ctx.currentTime;
+    // A hand-over's rise may still be scheduled up to HANDOVER_GAP ahead; dropping it makes the stop final.
+    v.out.gain.cancelScheduledValues(v.freeSince);
     glide(v.out.gain, 0, v.freeSince, GLIDE_RELEASE);
   }
 

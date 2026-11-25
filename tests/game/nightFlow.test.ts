@@ -250,3 +250,23 @@ test('debug spawn: only at night, from the nearest burrow, refused once the pool
   expect(flow.debugSpawn(p, night(7))).toMatch(/full/);
   expect(flow.husks).toHaveLength(HUSK_POOL);
 });
+
+test('reset (a caught wake, a disposed run) leaves no hiding, a full breath, no veil and the lantern out', () => {
+  const { flow, veil } = make();
+  const p = newPlayer(YARD_CENTRE);
+  flow.sync(night(2));
+  flow.toggleLantern('night');
+  expect(flow.lanternOn).toBe(true);
+  flow.hide(SPOT.id, p);
+  flow.step(3, true, p, liveBoxSource(W, night(2))); // holding breath, hidden
+  expect(flow.hiddenIn).toBe(SPOT.id);
+  expect(flow.breath.breath).toBeLessThan(CONFIG.BREATH.seconds);
+  expect(veil.visible).toBe(true);
+  flow.toggleLantern('night'); // no lantern while hidden, so light it again after a reset
+  flow.reset();
+  expect(flow.hiddenIn).toBe(-1);
+  expect(flow.breathMeter()).toBeUndefined();
+  expect(flow.breath).toMatchObject({ breath: CONFIG.BREATH.seconds, holding: false });
+  expect(veil.visible).toBe(false);
+  expect(flow.lanternOn).toBe(false);
+});

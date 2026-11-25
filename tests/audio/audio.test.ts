@@ -16,15 +16,26 @@ test('the heartbeat is 60 bpm from 20 m out, 140 from 3 m in, and quickens stead
 /** An AudioParam whose value is its last target, and which logs every automation call as [method, value, time]. */
 class FakeParam {
   value = 0;
-  readonly events: [string, number, number][] = [];
+  /** [method, value, time], plus the time constant for setTargetAtTime. */
+  readonly events: [string, number, number, number?][] = [];
   setValueAtTime(v: number, t: number) { return this.log('setValueAtTime', v, t); }
-  setTargetAtTime(v: number, t: number) { return this.log('setTargetAtTime', v, t); }
+  setTargetAtTime(v: number, t: number, tau: number) { return this.log('setTargetAtTime', v, t, tau); }
   linearRampToValueAtTime(v: number, t: number) { return this.log('linearRampToValueAtTime', v, t); }
   exponentialRampToValueAtTime(v: number, t: number) { return this.log('exponentialRampToValueAtTime', v, t); }
-  cancelScheduledValues() { return this; }
-  private log(method: string, v: number, t: number) {
+  /** Like the real one: every event at or after `t` is dropped. */
+  cancelScheduledValues(t: number) {
+    for (let i = this.events.length - 1; i >= 0; i--) if (this.events[i][2] >= t) this.events.splice(i, 1);
+    return this;
+  }
+  /** The value the automation ends on: the target of the latest event still scheduled. */
+  settles(): number {
+    let last: [string, number, number, number?] | undefined;
+    for (const e of this.events) if (!last || e[2] >= last[2]) last = e;
+    return last ? last[1] : this.value;
+  }
+  private log(method: string, v: number, t: number, tau?: number) {
     this.value = v;
-    this.events.push([method, v, t]);
+    this.events.push(tau === undefined ? [method, v, t] : [method, v, t, tau]);
     return this;
   }
 }
@@ -52,8 +63,10 @@ class FakeAudioContext {
   sampleRate = 8000;
   destination = fakeNode();
   listener = fakeNode() as Record<string, FakeParam>;
+  readonly calls: string[] = [];
   constructor() { built++; lastCtx = this; }
-  resume() { return Promise.resolve(); }
+  resume() { this.calls.push('resume'); return Promise.resolve(); }
+  suspend() { this.calls.push('suspend'); this.state = 'suspended'; return Promise.resolve(); }
   close() { return Promise.resolve(); }
   createBuffer(_channels: number, length: number) {
     const data = new Float32Array(length);
@@ -222,4 +235,73 @@ test('a voice that has been free a while is placed at once, as it is already sil
   expect(v.panner.positionX.events).toEqual([['setValueAtTime', 3, 3]]);
   expect(v.out.gain.events.filter(([, value]) => value === 0)).toEqual([]);
   expect(v.out.gain.events.find(([, value]) => value > 0)![2]).toBe(3);
+});
+
+test('suspend and resume pass straight to the context, in order, and do nothing before unlock', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  expect(() => { a.suspend(); a.resume(); }).not.toThrow();
+  expect(built).toBe(0);
+  a.unlock();
+  const calls = lastCtx.calls;
+  calls.length = 0;
+  a.suspend();
+  expect(a.state).toBe('suspended');
+  a.resume();
+  a.suspend();
+  a.resume();
+  // No guard on the state: a suspend still settling must not swallow the resume that follows it.
+  expect(calls).toEqual(['suspend', 'resume', 'suspend', 'resume']);
+  a.unlock(); // a later gesture resumes too
+  expect(calls.at(-1)).toBe('resume');
+});
+
+test('T13 carry: stopping a grind voice is final, even inside the 40 ms before a handed-over voice comes back up', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  for (let id = 1; id <= CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: 40, z: id }); // the pool is full
+  const v = poolOf(a).find((voice) => voice.id === 3)!;
+  lastCtx.currentTime = 2;
+  a.grindStop(3);
+  a.grindStart(99, { x: 3, z: -1 }); // handed over still fading: the rise waits until 2.04
+  expect(v.id).toBe(99);
+  expect(v.out.gain.settles()).toBeGreaterThan(0);
+  lastCtx.currentTime = 2.01;
+  a.grindStop(99); // stopped before the rise
+  expect(v.id).toBeNull();
+  expect(v.out.gain.settles()).toBe(0);
+  expect(v.out.gain.events.filter(([, value, t]) => value > 0 && t >= 2.01)).toEqual([]);
+  lastCtx.currentTime = 2.02;
+  a.grindStart(100, { x: 5, z: 5 }); // re-assigned inside the window, then stopped again
+  expect(v.id).toBe(100);
+  lastCtx.currentTime = 2.03;
+  a.grindStop(100);
+  expect(v.out.gain.settles()).toBe(0);
+});
+
+test('silence stops every grind voice, the wind and the heartbeat; each starts again on its next call', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  const g = (a as unknown as { g: { wind: { gain: FakeParam }; heart: { env: { gain: FakeParam } } } }).g;
+  for (let id = 1; id <= 3; id++) a.grindStart(id, { x: id, z: 0 });
+  a.wind(1);
+  a.heartbeat(120); // beats are scheduled a little ahead of the audio clock
+  expect(g.heart.env.gain.events.some(([, value, t]) => value > 0 && t > lastCtx.currentTime)).toBe(true);
+  a.silence();
+  expect(a.probe().grind.every((v) => v.id === null)).toBe(true);
+  for (const v of poolOf(a)) expect(v.out.gain.settles()).toBe(0);
+  expect(g.wind.gain.settles()).toBe(0);
+  const windOut = g.wind.gain.events.at(-1)!;
+  expect(windOut[0]).toBe('setTargetAtTime');
+  expect(windOut[3]).toBeLessThanOrEqual(0.2); // gone in a moment, not over the 1.5 s weather glide
+  expect(g.heart.env.gain.settles()).toBe(0);
+  expect(g.heart.env.gain.events.some(([, value, t]) => value > 0 && t > lastCtx.currentTime)).toBe(false);
+  a.wind(1);
+  expect(g.wind.gain.settles()).toBeGreaterThan(0);
+  lastCtx.currentTime = 5;
+  a.heartbeat(120);
+  expect(g.heart.env.gain.events.some(([, value, t]) => value > 0 && t >= 5)).toBe(true);
+  expect(() => new AudioEngine().silence()).not.toThrow(); // before unlock
 });

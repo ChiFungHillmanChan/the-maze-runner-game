@@ -26,6 +26,8 @@ export interface MoveInput {
   lookDY: number;
 }
 
+/** Radians of turn per pixel of mouse travel at sensitivity 1. */
+export const LOOK_RATE = 0.0022;
 const MAX_PITCH = 1.4;
 /** Longest single move between collision checks; well under a wall's 0.6 m thickness plus the radius. */
 const MAX_SUBSTEP = 0.25;
@@ -35,7 +37,7 @@ export function newPlayer(c: number): PlayerState {
   return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false };
 }
 
-export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = 0.0022): void {
+export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = LOOK_RATE): void {
   const P = CONFIG.PLAYER;
   p.yaw += input.lookDX * sensitivity;
   p.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, p.pitch - input.lookDY * sensitivity));

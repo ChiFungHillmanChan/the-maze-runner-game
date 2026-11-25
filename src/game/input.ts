@@ -36,10 +36,20 @@ export class Input {
     doc.defaultView?.addEventListener('blur', this.onBlur);
   }
 
+  /** Chrome rejects a request made too soon after Esc released the lock; the next click simply tries again. */
   requestLock(): void {
-    // Chrome rejects a request made too soon after Esc released the lock; the next click simply tries again.
-    const req = this.element.requestPointerLock() as Promise<void> | undefined;
-    req?.catch(() => {});
+    try {
+      const req = this.element.requestPointerLock() as Promise<void> | undefined;
+      req?.catch(() => {});
+    } catch {
+      // Some browsers throw instead of rejecting.
+    }
+  }
+
+  /** Forgets presses and mouse travel not yet polled, so nothing from before a pause or a start fires after it. */
+  flush(): void {
+    this.pressed.clear();
+    this.dx = this.dy = 0;
   }
 
   /** This frame's input. Mouse deltas and edge-triggered keys are consumed. */

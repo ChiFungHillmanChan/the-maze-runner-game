@@ -1,0 +1,107 @@
+import { CONFIG } from '../config';
+import { CELL_COUNT } from './grid';
+import { LAST_STATE } from './mapMemory';
+
+// The dawn autosave and the player's settings, kept in a key-value store (localStorage in the browser). Nothing
+// here throws: blocked or throwing storage, bad JSON and saves of the wrong shape all read as "nothing saved".
+
+export const SAVE_KEY = 'shiftwall.save.v1';
+export const SETTINGS_KEY = 'shiftwall.settings.v1';
+
+/** A run as it stood at a dawn. The maze itself comes back from the seed and the cycle. */
+export interface SaveData {
+  v: 1;
+  seed: number;
+  /** The cycle whose dawn the run resumes at, 1..DAYS. */
+  cycle: number;
+  /** Indexed by page - 1. */
+  pages: boolean[];
+  caught: number;
+  nightsOutside: number;
+  /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never. */
+  seen: number[];
+}
+
+/** The part of Storage the game uses. */
+export interface KV {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+
+export interface Settings {
+  /** Mouse look speed, a multiple of the base turn rate, within CONFIG.SETTINGS.sensitivityRange. */
+  sensitivity: number;
+  invertY: boolean;
+  /** Master volume, 0..1. */
+  volume: number;
+}
+
+const isWhole = (x: unknown, min: number, max = Infinity): x is number =>
+  typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
+
+function read(kv: KV | null, key: string): unknown {
+  try {
+    const raw = kv?.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function write(kv: KV | null, key: string, value: unknown): boolean {
+  if (!kv) return false;
+  try {
+    kv.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** False when there is no storage or it refused the write. */
+export function saveGame(kv: KV | null, data: SaveData): boolean {
+  return write(kv, SAVE_KEY, data);
+}
+
+/** The saved run, or null when there is none or it is not a save this version can resume (Review Focus 3). */
+export function loadGame(kv: KV | null): SaveData | null {
+  const s = read(kv, SAVE_KEY) as Partial<Record<keyof SaveData, unknown>> | null;
+  if (typeof s !== 'object' || s === null || s.v !== 1) return null;
+  const { seed, cycle, pages, caught, nightsOutside, seen } = s;
+  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, CONFIG.DAYS)) return null;
+  if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0)) return null;
+  if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
+  if (!Array.isArray(seen) || seen.length !== CELL_COUNT || !seen.every((k) => isWhole(k, -1, LAST_STATE))) return null;
+  return { v: 1, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen] };
+}
+
+export function clearSave(kv: KV | null): void {
+  try {
+    kv?.removeItem(SAVE_KEY);
+  } catch {
+    // Storage is blocked: there is nothing to clear.
+  }
+}
+
+export function defaultSettings(): Settings {
+  const d = CONFIG.SETTINGS;
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume };
+}
+
+/** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
+export function loadSettings(kv: KV | null): Settings {
+  const s = read(kv, SETTINGS_KEY) as Partial<Record<keyof Settings, unknown>> | null;
+  const out = defaultSettings();
+  if (typeof s !== 'object' || s === null) return out;
+  const [lo, hi] = CONFIG.SETTINGS.sensitivityRange;
+  const inRange = (x: unknown, min: number, max: number): x is number => typeof x === 'number' && x >= min && x <= max;
+  if (inRange(s.sensitivity, lo, hi)) out.sensitivity = s.sensitivity;
+  if (typeof s.invertY === 'boolean') out.invertY = s.invertY;
+  if (inRange(s.volume, 0, 1)) out.volume = s.volume;
+  return out;
+}
+
+export function saveSettings(kv: KV | null, s: Settings): boolean {
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume });
+}

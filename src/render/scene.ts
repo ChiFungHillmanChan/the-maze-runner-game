@@ -18,6 +18,10 @@ export interface SceneKit {
   followShadow(x: number, z: number): void;
   /** Lights or darkens the hand lantern on the camera. */
   setLantern(on: boolean): void;
+  /** Puts the camera at the player's eye, shaken by up to `shake` metres at real time `seconds`. */
+  placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number): void;
+  /** Stops following the window size and frees every geometry, material, texture and shadow map in the scene. */
+  dispose(): void;
 }
 
 const SKY = 0xb4cbdc;
@@ -34,15 +38,35 @@ const LANTERN_COLOR = 0xffc27a;
 const LANTERN_INTENSITY = 7;
 const LANTERN_DECAY = 1.3;
 const LANTERN_AT = [0.25, -0.35, -0.15] as const;
+/** Moving walls shake the camera within this many metres. */
+const SHAKE_RADIUS = 12;
+/** Peak camera offset in metres, right beside a moving wall; it fades to nothing at SHAKE_RADIUS. */
+const SHAKE_AMP = 0.035;
 
-export function createScene(container: HTMLElement): SceneKit {
+/** SHAKE_AMP beside a wall piece that is moving right now, fading to 0 at SHAKE_RADIUS. */
+export function shakeAmplitude(moving: readonly { position: { x: number; z: number } }[], x: number, z: number): number {
+  let nearest = SHAKE_RADIUS;
+  for (const m of moving) nearest = Math.min(nearest, Math.hypot(m.position.x - x, m.position.z - z));
+  return SHAKE_AMP * (1 - nearest / SHAKE_RADIUS);
+}
+
+/**
+ * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
+ * Its canvas goes into `container`, which createScene sizes it to.
+ */
+export function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   // r187 removed PCFSoftShadowMap (it warns and falls back); its PCFShadowMap is the soft, filtered one.
   renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
+  return renderer;
+}
 
+/** One run's scene, camera and lights on the shared renderer, sized to the renderer's container. */
+export function createScene(renderer: THREE.WebGLRenderer): SceneKit {
+  const container = renderer.domElement.parentElement;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
   scene.fog = new THREE.Fog(SKY, FOG_NEAR, CONFIG.FOG_DAY);
@@ -83,6 +107,16 @@ export function createScene(container: HTMLElement): SceneKit {
     -Math.cos(SUN_ELEVATION) * Math.cos(SUN_AZIMUTH),
   );
 
+  const placeEye = (p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number): void => {
+    camera.position.set(
+      p.x + shake * Math.sin(seconds * 71),
+      CONFIG.PLAYER.eye + shake * Math.sin(seconds * 89 + 1.3),
+      p.z + shake * Math.sin(seconds * 79 + 2.6),
+    );
+    // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.
+    camera.rotation.set(p.pitch, -p.yaw, 0);
+  };
+
   const texel = (2 * SHADOW_EXTENT) / SHADOW_MAP;
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();
   const followShadow = (x: number, z: number): void => {
@@ -102,8 +136,8 @@ export function createScene(container: HTMLElement): SceneKit {
   };
 
   const resize = (): void => {
-    const w = container.clientWidth || window.innerWidth;
-    const h = container.clientHeight || window.innerHeight;
+    const w = container?.clientWidth || window.innerWidth;
+    const h = container?.clientHeight || window.innerHeight;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(w, h);
     camera.aspect = w / h;
@@ -111,6 +145,35 @@ export function createScene(container: HTMLElement): SceneKit {
   };
   resize();
   window.addEventListener('resize', resize);
+  const dispose = (): void => {
+    window.removeEventListener('resize', resize);
+    disposeObjects(scene);
+  };
 
-  return { renderer, scene, camera, lights: { hemi, sun }, sunDir, resize, followShadow, setLantern };
+  return { renderer, scene, camera, lights: { hemi, sun }, sunDir, resize, followShadow, setLantern, placeEye, dispose };
+}
+
+/**
+ * Frees the GPU side of everything under the roots: each geometry, material and texture once, plus whatever the
+ * objects own themselves (a light's shadow map, an InstancedMesh's instance buffers). A disposed resource that is
+ * used again is simply uploaded again, so module-level shared materials and textures are safe to pass through.
+ */
+export function disposeObjects(...roots: THREE.Object3D[]): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const owners = new Set<{ dispose(): void }>();
+  for (const root of roots) {
+    root.traverse((o) => {
+      const mesh = o as Partial<THREE.Mesh>;
+      if (mesh.geometry) geometries.add(mesh.geometry);
+      for (const m of [mesh.material ?? []].flat()) materials.add(m);
+      const own = o as unknown as Partial<{ dispose(): void }>;
+      if (typeof own.dispose === 'function') owners.add(own as { dispose(): void });
+    });
+  }
+  const textures = new Set<THREE.Texture>();
+  for (const m of materials) {
+    for (const v of Object.values(m)) if (v instanceof THREE.Texture) textures.add(v);
+  }
+  for (const r of [...geometries, ...materials, ...textures, ...owners]) r.dispose();
 }

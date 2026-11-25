@@ -20,6 +20,18 @@ export const PHASE_LENGTH: Readonly<Record<Phase, number>> = {
 
 interface Scheduled { at: number; event: ClockEvent }
 
+function checkDay(day: number): void {
+  if (!Number.isInteger(day) || day < 1 || day > CONFIG.DAYS) throw new RangeError(`day ${day} is outside 1..${CONFIG.DAYS}`);
+}
+
+/** Throws unless `tp` lies inside the run: a whole day 1..DAYS, a phase, and a finite t within that phase. */
+function checkTimePoint(tp: TimePoint): void {
+  checkDay(tp.day);
+  if (!PHASE_ORDER.includes(tp.phase)) throw new RangeError(`unknown phase ${String(tp.phase)}`);
+  const len = PHASE_LENGTH[tp.phase];
+  if (!Number.isFinite(tp.t) || tp.t < 0 || tp.t > len) throw new RangeError(`t ${tp.t} is outside 0..${len} for ${tp.phase}`);
+}
+
 /**
  * Events inside a phase, as (time within the phase, event), in time order. Ties keep
  * schedule order (waves, then vault events by vault index). Events at t = 0 are fired
@@ -54,7 +66,9 @@ export class GameClock {
   /** Set when the clock sits in dawn of the last cycle without having emitted `timeUp`. */
   private timeUpPending: boolean;
 
+  /** Throws a RangeError for a start outside the run (see jumpTo). */
   constructor(private readonly vaultNights: number[][], start: TimePoint = { day: 1, phase: 'day', t: 0 }) {
+    checkTimePoint(start);
     this._day = start.day;
     this._phase = start.phase;
     this._t = start.t;
@@ -67,8 +81,12 @@ export class GameClock {
 
   timePoint(): TimePoint { return { day: this._day, phase: this._phase, t: this._t }; }
 
-  /** Puts the clock at `tp` as if it had been constructed there. Emits nothing; events between are skipped. */
+  /**
+   * Puts the clock at `tp` as if it had been constructed there. Emits nothing; events between are skipped. Throws a
+   * RangeError, leaving the clock as it was, for a day outside 1..DAYS or a t that is not finite or outside its phase.
+   */
   jumpTo(tp: TimePoint): void {
+    checkTimePoint(tp);
     this._day = tp.day;
     this._phase = tp.phase;
     this._t = tp.t;
@@ -76,7 +94,9 @@ export class GameClock {
     this.timeUpPending = tp.phase === 'dawn' && tp.day >= CONFIG.DAYS;
   }
 
+  /** Dawn of `cycle`, which must be a whole day 1..DAYS. Also restarts a clock that has ended the run. */
   wakeAtDawn(cycle: number): void {
+    checkDay(cycle);
     this._day = cycle;
     this._phase = 'dawn';
     this._t = 0;

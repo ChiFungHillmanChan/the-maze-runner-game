@@ -90,6 +90,27 @@ describe('Input', () => {
     expect(el.requestPointerLock).toHaveBeenCalledOnce();
   });
 
+  test('flush drops presses and mouse travel not yet polled, and keeps keys still held', () => {
+    setLock(true);
+    key('keydown', 'KeyE');
+    key('keydown', 'Tab');
+    key('keydown', 'KeyW');
+    move(30, -12);
+    input.flush();
+    expect(input.poll()).toMatchObject({ interact: false, journal: false, lookDX: 0, lookDY: 0, forward: 1 });
+  });
+
+  test('a lock request that throws or rejects is swallowed: the next click tries again', async () => {
+    el.requestPointerLock.mockImplementationOnce(() => { throw new Error('not allowed'); });
+    expect(() => input.requestLock()).not.toThrow();
+    const rejected = Promise.reject(new Error('too soon after exit'));
+    el.requestPointerLock.mockImplementationOnce(() => rejected);
+    expect(() => input.requestLock()).not.toThrow();
+    await expect(rejected).rejects.toThrow(); // handled, so nothing reaches the console as unhandled
+    el.requestPointerLock.mockImplementationOnce(() => undefined); // older browsers return nothing
+    expect(() => input.requestLock()).not.toThrow();
+  });
+
   test('dispose stops listening', () => {
     input.dispose();
     key('keydown', 'KeyW');

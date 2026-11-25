@@ -73,10 +73,18 @@ export class ExitPanel {
     clearTimeout(this.timer);
     this.root.hidden = true;
     this.isOpen = false;
+    // The last button clicked keeps focus, so a later Space or Enter would press it again.
+    const active = this.uiRoot.ownerDocument.activeElement as HTMLElement | null;
+    if (active && this.root.contains(active)) active.blur();
+  }
+
+  /** Stops a pending buzz or win timer; the panel goes with the layer it was built into. */
+  dispose(): void {
+    clearTimeout(this.timer);
   }
 
   private press(glyph: number): void {
-    if (this.busy) return;
+    if (this.busy || !this.isOpen) return;
     this.model.press(glyph);
     this.renderSlots();
     const result = this.model.submit();

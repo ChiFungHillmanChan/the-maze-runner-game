@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { PHASE_LENGTH, type Phase } from '../core/clock';
+import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 
 /** A toast fades this long after it appears. */
 export const TOAST_MS = 2500;
@@ -25,6 +25,14 @@ export interface HudState {
 const TAU = Math.PI * 2;
 const PHASES: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
 const CYCLE = PHASES.reduce((s, p) => s + PHASE_LENGTH[p], 0);
+
+/**
+ * The day the HUD shows (ruling R15): the clock's cycle, except that dawn already reads as the coming day, as the
+ * player wakes into it. Display only; the clock's dawn still belongs to the night that just ended.
+ */
+export function hudDay(tp: TimePoint): number {
+  return tp.phase === 'dawn' ? Math.min(CONFIG.DAYS, tp.day + 1) : tp.day;
+}
 
 /** The compass bearing faced, in degrees clockwise from north, in [0, 360). */
 export function headingDeg(yaw: number): number {
