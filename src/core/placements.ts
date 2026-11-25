@@ -10,7 +10,7 @@ import type { World } from './world';
 /**
  * Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. Husks
  * walk the lines between cell centres (every 4 m, so x and z multiples of CELL) and ignore props, so the fire sits in
- * the middle of a block of four Yard cells, well off those lines; tests/core/placements.test.ts pins the clearance.
+ * the middle of a block of four Yard cells, well off those lines; tests/core/yardFurniture.test.ts pins the clearance.
  */
 export const CAMPFIRE = { x: 1.9, z: -1.9, half: 0.5 } as const;
 /**
