@@ -6,8 +6,6 @@ import { newBreath, stepBreath } from '../core/hiding';
 import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
 import type { HideSpot } from '../core/placements';
 import { rngFor } from '../core/rng';
-import type { RunState } from '../core/rules';
-import { isYard } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { EMERGE_SECONDS, HuskPool, animateHusk, type HuskMesh } from '../render/husk';
@@ -45,7 +43,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /**
  * Owns the Husks (their logic and their pooled figures), the player's hiding state and breath, and the lantern.
- * Game calls sync() and step() once per update, animate() once per drawn frame, and dawn() from its one dawn hook.
+ * Game calls sync() and step() once per update, animate() once per drawn frame, and dawn() at every dawn (runFlow).
  */
 export class NightFlow {
   /** The Husks hunting now. Ones sinking at dawn are no longer here. */
@@ -71,7 +69,7 @@ export class NightFlow {
   private spawnedFor = 0;
   private nextId = 0;
   private justHid = false;
-  private caughtTonight = false;
+  private caught = false;
 
   constructor(private readonly world: World, parent: Object3D, private readonly veil: Object3D) {
     this.pool = new HuskPool(parent, HUSK_POOL);
@@ -105,10 +103,14 @@ export class NightFlow {
     this.env.walls = walls;
   }
 
-  /** At every dawn: a night spent outside the Yard and not caught counts, and the Husks sink away. */
-  dawn(run: RunState, playerCell: number): void {
-    if (playerCell >= 0 && !isYard(playerCell) && !this.caughtTonight) run.nightsOutside++;
-    this.caughtTonight = false;
+  /** Caught since the last dawn: runFlow never counts such a night as one survived outside. */
+  get caughtTonight(): boolean {
+    return this.caught;
+  }
+
+  /** At every dawn: the Husks sink away and the lantern goes out. */
+  dawn(): void {
+    this.caught = false;
     this.husks.forEach((husk, i) => {
       this.meshes[i].sink();
       this.sinking.push({ husk, mesh: this.meshes[i] });
@@ -119,7 +121,7 @@ export class NightFlow {
 
   /** Being caught tonight means tonight never counts as a night survived outside. */
   noteCaught(): void {
-    this.caughtTonight = true;
+    this.caught = true;
   }
 
   /** Out of hiding with a full breath, no veil and the lantern out: a caught wake in the Yard, or a run put away. */
@@ -239,7 +241,7 @@ export class NightFlow {
   private spawnNight(tp: TimePoint): void {
     this.clear();
     this.spawnedFor = tp.day;
-    this.caughtTonight = false;
+    this.caught = false;
     this.env.rng = rngFor(this.world.seed, 'husk-ai', tp.day);
     this.env.walls = wallsAt(this.world, tp);
     const husks = spawnHusks(this.world, tp.day);

@@ -5,8 +5,8 @@ import { CONFIG } from '../config';
 import { GameClock, type ClockEvent } from '../core/clock';
 import { N, cellIdx, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
-import { caughtEndsRun, exitUnlocked, newRun, wakeCycleAfterCaught, type RunState } from '../core/rules';
-import { clearSave, saveGame, shouldAutosave, type KV, type SaveData, type Settings } from '../core/save';
+import { exitUnlocked, newRun, type RunState } from '../core/rules';
+import { clearSave, saveGame, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
@@ -25,6 +25,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { PauseWatch, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
+import { dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
@@ -278,7 +279,7 @@ export class Game {
     const event = night.step(dt, input.holdBreath, this.player, boxes);
     if (night.gasped) this.audio.gasp();
     if (event === 'flush') this.ui.journal.close();
-    else if (event === 'caught') this.onCaught();
+    else if (event === 'caught') this.act({ kind: 'catch' });
   }
 
   private interact(t: Interaction): void {
@@ -288,10 +289,7 @@ export class Game {
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4).
-      this.ui.blackout.start(SLEEP_FADE_OUT, () => {
-        this.clock.wakeAtDawn(this.clock.day);
-        this.onDawn();
-      });
+      this.ui.blackout.start(SLEEP_FADE_OUT, () => this.flow({ kind: 'sleep', night: this.clock.day }));
       this.ui.prompt = null;
     }
   }
@@ -325,32 +323,58 @@ export class Game {
   private stepDoor(dt: number): void {
     this.doorOpen = Math.min(1, this.doorOpen + dt / DOOR_OPEN_SECONDS);
     this.exitProp.setOpen(smoothstep(this.doorOpen));
-    if (this.doorOpen >= 1) this.end(true);
+    if (this.doorOpen >= 1) this.flow({ kind: 'win' });
   }
 
   private onClockEvent(e: ClockEvent): void {
     const tp = this.clock.timePoint();
     if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
-    else if (e.type === 'phase' && e.phase === 'dawn') this.onDawn();
-    else if (e.type === 'timeUp') this.end(false);
+    else if (e.type === 'phase' && e.phase === 'dawn') this.flow({ kind: 'dawn', cycle: e.day });
+    else if (e.type === 'timeUp') this.flow({ kind: 'timeUp' });
     else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
       this.night.setWalls(wallsAt(this.world, tp)); // the Husks path round the new walls at once (ruling R13)
       if (e.type === 'vaultWarn') this.ui.notify('The vault door is grinding shut.');
-      const sealed = e.type === 'vaultClosed' && worldToCell(this.player.x, this.player.z) === this.world.vaults[e.vault].cell;
-      if (sealed && !this.night.god) this.onCaught();
+      if (e.type === 'vaultClosed') this.flow({ kind: 'vaultClosed', vaultCell: this.world.vaults[e.vault].cell, god: this.night.god });
     }
   }
 
   /**
-   * Every dawn comes through here: the clock's own, every wakeAtDawn and the debug jumps (ruling R4). A night spent
-   * outside the Yard and not caught counts, the Husks sink away, and the run autosaves (ruling R20).
+   * Every turning point of the run comes through here: every dawn (the clock's own, every wake and the debug jumps,
+   * ruling R4), a vault shutting, the end of a catch or sleep fade, time up and the win. runFlow decides; this does.
    */
-  private onDawn(): void {
-    this.night.dawn(this.run, worldToCell(this.player.x, this.player.z));
-    if (!shouldAutosave(this.clock.day, this.run.status)) return clearSave(this.opts.kv); // the last dawn is the loss
-    const { pages, caught, nightsOutside } = this.run;
-    saveGame(this.opts.kv, { v: 1, seed: this.seed, cycle: this.clock.day, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON() });
+  private flow(e: FlowEvent): void {
+    const s = { status: this.run.status, playerCell: worldToCell(this.player.x, this.player.z), caughtTonight: this.night.caughtTonight };
+    for (const a of runFlow(e, s)) this.act(a);
+  }
+
+  private act(a: FlowAction): void {
+    switch (a.kind) {
+      case 'catch':
+        return this.onCaught();
+      case 'countCaught':
+        this.run.caught++;
+        return this.night.clear();
+      case 'wake':
+        if (a.toYard) {
+          this.night.reset(); // out of any hide spot, breath full, lantern out (T12 carry)
+          Object.assign(this.player, newPlayer(YARD_CENTRE));
+        }
+        return this.clock.wakeAtDawn(a.cycle);
+      case 'dawn':
+        this.night.dawn();
+        if (a.nightOutside) this.run.nightsOutside++;
+        return;
+      case 'save': {
+        const { pages, caught, nightsOutside } = this.run;
+        saveGame(this.opts.kv, { v: 1, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON() });
+        return;
+      }
+      case 'clearSave':
+        return clearSave(this.opts.kv);
+      case 'end':
+        return this.end(a.won);
+    }
   }
 
   /**
@@ -361,22 +385,13 @@ export class Game {
     if (this.ui.blackout.active) return;
     this.ui.closeOverlays();
     this.night.noteCaught();
-    this.ui.blackout.start(CAUGHT_FADE_OUT, () => {
-      this.run.caught++;
-      this.night.clear();
-      if (caughtEndsRun(this.clock.day)) return this.end(false);
-      this.night.reset(); // out of any hide spot, breath full, lantern out (T12 carry)
-      this.clock.wakeAtDawn(wakeCycleAfterCaught(this.clock.day));
-      Object.assign(this.player, newPlayer(YARD_CENTRE));
-      this.onDawn();
-    }, 'Taken in the night.');
+    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), 'Taken in the night.');
   }
 
-  /** Won or lost: the save goes, every sound stops, the pointer is freed for the end screen's buttons. */
+  /** Won or lost (runFlow has cleared the save): every sound stops, the pointer is freed for the end screen's buttons. */
   private end(won: boolean): void {
     this.ui.endRun();
     this.run.status = won ? 'won' : 'lost';
-    clearSave(this.opts.kv);
     this.soundscape.stop();
     if (this.doc.pointerLockElement) this.doc.exitPointerLock();
     const { caught, nightsOutside } = this.run;
@@ -413,14 +428,15 @@ export class Game {
       const from = this.clock.timePoint(), to = nextWaveJump(from);
       if (!to) return;
       this.clock.jumpTo(to);
-      if (from.phase === 'night' && to.day > from.day) this.onDawn(); // jumped over a dawn
+      const crossed = dawnCrossed(from, to); // that dawn's own cycle is the one saved (M4)
+      if (crossed !== null) this.flow({ kind: 'dawn', cycle: crossed });
     });
     // D alone strafes right, so the dawn jump needs Alt (Option).
     debug.addKey('Alt+D', 'next dawn', () => {
       const cycle = nextDawnCycle(this.clock.timePoint());
       if (cycle === null) return;
       this.clock.wakeAtDawn(cycle);
-      this.onDawn();
+      this.flow({ kind: 'dawn', cycle });
     });
     debug.addKey('P', 'grant all pages', () => {
       this.run.pages.fill(true);

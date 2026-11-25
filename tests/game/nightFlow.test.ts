@@ -3,7 +3,6 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { N, SIDE_UNIT, anchorOf, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
-import { newRun } from '../../src/core/rules';
 import { ringDist } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
@@ -80,26 +79,26 @@ test('R12: the Husk lights are pooled, always in the scene, and dark when idle',
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
 });
 
-test('dawn sinks the Husks over 2 s and counts a night survived outside the Yard', () => {
+test('dawn sinks the Husks over 2 s, and ends a night caught', () => {
   const { scene, flow } = make();
-  const run = newRun();
   flow.sync(night(1));
   flow.animate(3);
-  flow.dawn(run, SPOT.cell);
-  expect(run.nightsOutside).toBe(1);
+  flow.dawn();
   expect(flow.husks).toHaveLength(0); // they no longer hunt while they sink
   flow.animate(1);
   expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS_PER_NIGHT[0]);
   flow.animate(1.05);
   expect(pointLights(scene).every((l) => l.intensity === 0)).toBe(true);
 
-  flow.sync(night(2));
-  flow.dawn(run, YARD_CENTRE); // slept, or woke in the Yard
-  expect(run.nightsOutside).toBe(1);
   flow.sync(night(3));
+  expect(flow.caughtTonight).toBe(false);
   flow.noteCaught();
-  flow.dawn(run, SPOT.cell); // a caught night never counts
-  expect(run.nightsOutside).toBe(1);
+  expect(flow.caughtTonight).toBe(true); // runFlow never counts this night as one survived outside
+  flow.dawn();
+  expect(flow.caughtTonight).toBe(false);
+  flow.noteCaught();
+  flow.sync(night(4)); // a debug jump into the next night starts it clean too
+  expect(flow.caughtTonight).toBe(false);
 });
 
 test('hiding locks the player at the spot facing out; stepping out pushes them clear of the wall', () => {
@@ -307,6 +306,6 @@ test('dawn puts the lantern out, so a wake after sleeping fades in on daylight, 
   flow.sync(night(1));
   flow.toggleLantern('night');
   expect(flow.lanternOn).toBe(true);
-  flow.dawn(newRun(), YARD_CENTRE);
+  flow.dawn();
   expect(flow.lanternOn).toBe(false);
 });
