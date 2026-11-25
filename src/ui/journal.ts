@@ -549,8 +549,11 @@ export class Journal {
   }
 }
 
-/** The player's marks in ink: round-ended lines, and a dot for a one-point stroke. */
-function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[], size: number): void {
+/**
+ * The player's marks in ink: round-ended lines, and a dot for a one-point stroke. The context is the map's own, which
+ * the next sketch draws on: its ink, widths and round joins are put back after (or the Yard's dashed box rounds off).
+ */
+export function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[], size: number): void {
   if (strokes.length === 0) return;
   const w = Math.max(2, ((size - 2 * PAD) / N) * 0.14);
   const lines = new Path2D();
@@ -568,12 +571,14 @@ function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[], size:
       lines.lineTo(p.x, p.y);
     }
   }
+  g.save();
   g.strokeStyle = g.fillStyle = INK;
   g.lineWidth = w;
   g.lineCap = 'round';
   g.lineJoin = 'round';
   g.stroke(lines);
   g.fill(dots);
+  g.restore();
 }
 
 /** Diagonal lines across a cell, spaced so that neighbouring hatched cells join up. */

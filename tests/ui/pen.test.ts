@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { N } from '../../src/core/grid';
+import { inkMarks } from '../../src/ui/journal';
 import { PAD, PenState, canvasToGrid, gridToCanvas, penExit } from '../../src/ui/pen';
 
 test('canvas and grid map both ways', () => {
@@ -104,4 +105,33 @@ test('leaving the pen: Done and M close the journal and take the run back; Esc d
   expect(penExit('button')).toEqual({ closeJournal: true, relock: true });
   expect(penExit('key')).toEqual({ closeJournal: true, relock: true });
   expect(penExit('esc')).toEqual({ closeJournal: false, relock: false });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+/** The drawing state a 2D context keeps, with save() and restore() as a stack, and what each stroke and fill drew with. */
+function fakeContext() {
+  type State = { strokeStyle: string; fillStyle: string; lineWidth: number; lineCap: string; lineJoin: string };
+  const stack: State[] = [];
+  const drawn: string[] = [];
+  const g = {
+    strokeStyle: '#000000', fillStyle: '#000000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+    save() { stack.push({ strokeStyle: g.strokeStyle, fillStyle: g.fillStyle, lineWidth: g.lineWidth, lineCap: g.lineCap, lineJoin: g.lineJoin }); },
+    restore() { const s = stack.pop(); if (s) Object.assign(g, s); },
+    stroke() { drawn.push(`stroke ${g.strokeStyle} ${g.lineJoin} ${g.lineCap}`); },
+    fill() { drawn.push(`fill ${g.fillStyle}`); },
+  };
+  return { g, drawn, depth: () => stack.length };
+}
+
+test('the marks ink leaves the shared map context as it found it (the Yard\'s dashed corners stay square)', () => {
+  vi.stubGlobal('Path2D', class { moveTo() {} lineTo() {} arc() {} });
+  const { g, drawn, depth } = fakeContext();
+  g.strokeStyle = g.fillStyle = 'rgba(38, 33, 28, 0.55)';
+  g.lineWidth = 0.8;
+  const before = { ...g };
+  inkMarks(g as unknown as CanvasRenderingContext2D, [[1, 1, 2, 2, 3, 1], [4, 4]], 600);
+  expect(drawn).toEqual(['stroke #2a4d9c round round', 'fill #2a4d9c']); // in blue ink, round-ended
+  for (const k of ['strokeStyle', 'fillStyle', 'lineWidth', 'lineCap', 'lineJoin'] as const) expect(g[k]).toBe(before[k]);
+  expect(depth()).toBe(0);
 });

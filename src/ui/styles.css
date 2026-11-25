@@ -322,8 +322,10 @@ input {
    the mouse, so a click anywhere else still reaches the canvas and locks the pointer. In draw mode the map takes the
    pen too, and a click outside it does nothing. */
 .journal {
-  /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. */
-  --map: min(600px, calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom)), var(--book));
+  /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. The map
+     always leaves the pane room for the pen's toolbar (--bar, and a gap) beside it. */
+  --bar: 100px;
+  --map: min(600px, calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom)), calc(var(--book) - var(--bar) - 16px));
   --book: min(900px, calc(100vw - 80px - var(--safe-left) - var(--safe-right)));
   position: absolute;
   inset: 0;
@@ -401,21 +403,24 @@ input {
   overflow: hidden;
 }
 
+/* The map centred in the pane, with the toolbar's column at the pane's right edge. Where the pane is too narrow to
+   centre the map with that column beside it, the map moves left; --map keeps it narrow enough to leave the column. */
 .journal-map-pane {
   position: relative;
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(var(--bar), 1fr);
+  column-gap: 8px;
 }
 
-/* Draw, or the pen's tools while drawing: a column in the pane's top-right corner, beside the square map. */
+/* Draw, or the pen's tools while drawing: a column in the pane's top-right corner, beside the square map. A label
+   wider than the column (another font) wraps rather than reach over the map. */
 .journal-pen-bar {
-  position: absolute;
-  top: 0;
-  right: 0;
+  grid-column: 3;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+  min-width: 0;
 }
 
 .journal-tool.armed {
@@ -427,6 +432,7 @@ input {
 }
 
 .journal-map {
+  grid-column: 2;
   display: block;
   width: var(--map);
   height: var(--map);
