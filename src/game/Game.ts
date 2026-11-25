@@ -300,6 +300,7 @@ export class Game {
     night.sync(tp);
     const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
     if (night.airEvent === 'out') this.audio.gasp(); // the player's own breath: the Husks never hear it
+    else if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });
   }

@@ -299,7 +299,7 @@ test('E out and E back in restarts the 12 s', () => {
   expect(flow.hiddenIn).toBe(SPOT.id);
 });
 
-test('a reset or a flush during the breath clears it', () => {
+test('a reset during the breath, or a flush while hidden, clears it', () => {
   const { flow } = make();
   const tp = night(1);
   const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
@@ -337,28 +337,34 @@ test('a Husk that sees the breath tears the spot open when the player slips back
   const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
   risen(flow, p, boxes);
   flow.hide(SPOT.id, p);
-  // One Husk sniffs the spot from 3 m straight out in front of it, facing it; the other is held still out of the way.
-  const a = anchorOf(SPOT.cell, SPOT.side), [nx, nz] = SIDE_UNIT[SPOT.side];
-  const h = flow.husks[0];
-  Object.assign(h, { mode: 'sniff', spot: SPOT.id, timer: 60, path: [], x: a.x - 3 * nx, z: a.z - 3 * nz, heading: Math.atan2(nx, -nz) });
-  Object.assign(flow.husks[1], { mode: 'stunned', timer: 60, path: [] });
-
   for (let i = 0; i < 119; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
-  expect(flow.hiddenIn).toBe(SPOT.id);
-  expect(h.mode).toBe('sniff'); // it never finds them while they hold their breath
-
   expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(flow.airEvent).toBe('out');
-  expect(h.mode).toBe('chase'); // it sees the breath
-  // The whole breath in one step: chasing from 3 m in 0.1 s steps it would catch the player in the open first.
-  expect(flow.step(CONFIG.HIDE.breathe, false, p, boxes)).toBe('none');
+
+  // A Husk stands 3 m straight out from the spot with its back to it, just beyond the 2.5 m close sense, so it cannot
+  // see the breath. The sniff stands in for a Husk pausing on its round: it only holds it still until it turns. The
+  // other Husk patrols on, out of sight of the spot.
+  const a = anchorOf(SPOT.cell, SPOT.side), [nx, nz] = SIDE_UNIT[SPOT.side];
+  const toSpot = Math.atan2(nx, -nz);
+  const h = flow.husks[0];
+  Object.assign(h, { mode: 'sniff', timer: CONFIG.HUSK.sniffTime, x: a.x - 3 * nx, z: a.z - 3 * nz, heading: toSpot + Math.PI });
+  for (let i = 0; i < 12; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
+  expect(h.mode).toBe('sniff'); // 1.2 s into the breath and still unseen
+
+  h.heading = toSpot; // it turns round
+  expect(flow.step(0.1, false, p, boxes)).toBe('none');
+  expect(h.mode).toBe('chase'); // it sees the breath, 0.2 s before the end
+  expect(flow.breathingAt).toBe(SPOT.id);
+  expect(flow.step(0.1, false, p, boxes)).toBe('none'); // closing in, but not within reach yet
+  expect(flow.airEvent).toBe('none');
+  expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(flow.airEvent).toBe('in');
   expect(flow.hiddenIn).toBe(SPOT.id);
   expect(h.mode).toBe('flush'); // it saw them slip back in
 
   let out = 'none';
   for (let i = 0; i < 30 && out === 'none'; i++) out = flow.step(0.1, false, p, boxes); // within 3 s
-  expect(out).toBe('flush');
+  expect(out).toBe('flush'); // never 'caught' on the way
   expect(flow.hiddenIn).toBe(-1);
 });
 
