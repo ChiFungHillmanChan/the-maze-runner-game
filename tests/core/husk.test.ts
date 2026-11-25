@@ -1,0 +1,285 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import {
+  DIRS, EDGE_COUNT, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeBetween, edgeOfSide, worldToCell, type Walls,
+} from '../../src/core/grid';
+import { canSee, newHusk, stepHusk, type Husk, type HuskEnv, type PlayerView } from '../../src/core/husk';
+import { segmentClear } from '../../src/core/los';
+import { generateBaseMaze } from '../../src/core/mazeGen';
+import type { HideSpot } from '../../src/core/placements';
+import { rngFor } from '../../src/core/rng';
+
+const open = new Uint8Array(EDGE_COUNT);
+const env = (spots: HideSpot[] = []) => ({ walls: open, hideSpots: spots, rng: rngFor(1, 'h') });
+const pv = (o: Partial<PlayerView>): PlayerView => ({ x: 0, z: 0, hiddenIn: -1, holdingBreath: false, lanternOn: false, noisy: false, justHid: false, ...o });
+
+test('sight ranges', () => {
+  const h = newHusk(0, cellIdx(15, 15)); h.heading = 0; // facing north (-z)
+  expect(canSee(h, pv({ z: -25, lanternOn: true }), open)).toBe(true);
+  expect(canSee(h, pv({ z: -25 }), open)).toBe(false);
+  expect(canSee(h, pv({ z: -6 }), open)).toBe(true);
+  expect(canSee(h, pv({ z: 6 }), open)).toBe(false);
+  expect(canSee(h, pv({ z: 2 }), open)).toBe(true);
+  expect(canSee(h, pv({ z: -6, hiddenIn: 3 }), open)).toBe(false);
+});
+test('patrol → chase → caught', () => {
+  const h = newHusk(0, cellIdx(15, 15)); h.heading = 0; const p = pv({ z: -6 });
+  stepHusk(h, p, env(), 0.1); expect(h.mode).toBe('chase');
+  let out = 'none'; for (let i = 0; i < 40 && out === 'none'; i++) out = stepHusk(h, p, env(), 0.1);
+  expect(out).toBe('caught');
+});
+test('hiding while seen → flush → stunned 1 s → chase', () => {
+  const spot: HideSpot = { id: 0, cell: cellIdx(15, 13), side: 'W' }; const h = newHusk(0, cellIdx(15, 15)); h.heading = 0;
+  stepHusk(h, pv({ z: -7 }), env([spot]), 0.1); expect(h.mode).toBe('chase');
+  stepHusk(h, pv({ z: -7, hiddenIn: 0, justHid: true }), env([spot]), 0.1); expect(h.mode).toBe('flush');
+  let out = 'none'; for (let i = 0; i < 80 && out === 'none'; i++) out = stepHusk(h, pv({ z: -7, hiddenIn: 0 }), env([spot]), 0.1);
+  expect(out).toBe('flush'); expect(h.mode).toBe('stunned');
+  for (let i = 0; i < 11; i++) stepHusk(h, pv({ z: -8 }), env([spot]), 0.1); expect(h.mode).toBe('chase');
+});
+test('sniff: held breath survives, no breath flushes', () => {
+  const spot: HideSpot = { id: 0, cell: cellIdx(15, 15), side: 'W' };
+  const mk = () => { const h = newHusk(0, cellIdx(15, 15)); h.mode = 'sniff'; h.spot = 0; h.timer = 4; return h; };
+  const a = mk(); let out = 'none';
+  for (let i = 0; i < 45; i++) out = out === 'none' ? stepHusk(a, pv({ hiddenIn: 0, holdingBreath: true }), env([spot]), 0.1) : out;
+  expect(out).toBe('none'); expect(a.mode).toBe('search');
+  const b = mk(); out = 'none';
+  for (let i = 0; i < 10 && out === 'none'; i++) out = stepHusk(b, pv({ hiddenIn: 0 }), env([spot]), 0.1);
+  expect(out).toBe('flush');
+});
+test('noise → investigate', () => { const h = newHusk(0, cellIdx(15, 15)); h.heading = Math.PI; stepHusk(h, pv({ z: -12, noisy: true }), env(), 0.1); expect(h.mode).toBe('investigate'); });
+test('speeds', () => { const h = newHusk(0, cellIdx(10, 15)); h.mode = 'chase'; h.heading = Math.PI / 2;
+  const x0 = h.x; stepHusk(h, pv({ x: 0, lanternOn: true }), env(), 1); expect(h.x - x0).toBeCloseTo(5.5, 0); });
+
+// ---- beyond the brief ----
+
+/** A player far off in the south-west, unseen and unheard, for husks that should go about their business. */
+const away = pv({ x: -50, z: 50 });
+const envOn = (walls: Walls, spots: HideSpot[] = [], seed = 1): HuskEnv => ({ walls, hideSpots: spots, rng: rngFor(seed, 'h') });
+const walled = (...pairs: [number, number][]): Walls => {
+  const w = new Uint8Array(EDGE_COUNT);
+  for (const [a, b] of pairs) w[edgeBetween(a, b)] = 1;
+  return w;
+};
+const steps = (h: Husk, p: PlayerView, e: HuskEnv, n: number, dt = 0.1) => { for (let i = 0; i < n; i++) stepHusk(h, p, e, dt); };
+/** The path leads out of the husk's cell and on through open edges only. */
+const expectWalkable = (h: Husk, walls: Walls) => {
+  let c = worldToCell(h.x, h.z);
+  for (const n of h.path) { expect(walls[edgeBetween(c, n)]).toBe(0); c = n; }
+};
+
+test('patrol heads for a random cell within 8 cells', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const h = newHusk(0, cellIdx(15, 15));
+    stepHusk(h, away, envOn(open, [], seed), 0.1);
+    expect(h.mode).toBe('patrol');
+    const [gx, gy] = cellXY(h.path[h.path.length - 1]);
+    expect(Math.max(Math.abs(gx - 15), Math.abs(gy - 15))).toBeLessThanOrEqual(CONFIG.HUSK.patrolRadius);
+    expectWalkable(h, open);
+  }
+});
+
+test('husks are deterministic: the same rng gives the same walk', () => {
+  const walls = generateBaseMaze(5).walls;
+  const a = newHusk(0, cellIdx(3, 3)), b = newHusk(0, cellIdx(3, 3));
+  const ea = envOn(walls, [], 9), eb = envOn(walls, [], 9);
+  for (let i = 0; i < 300; i++) { stepHusk(a, away, ea, 0.1); stepHusk(b, away, eb, 0.1); }
+  expect(b).toEqual(a);
+  expect([a.x, a.z]).not.toEqual([cellCenter(cellIdx(3, 3)).x, cellCenter(cellIdx(3, 3)).z]);
+});
+
+test('canSee: no sight through a wall between adjacent cells, near or far', () => {
+  const w = walled([cellIdx(15, 15), cellIdx(15, 14)]);
+  const h = newHusk(0, cellIdx(15, 15)); h.heading = 0;
+  expect(canSee(h, pv({ z: -4, lanternOn: true }), open)).toBe(true);
+  expect(canSee(h, pv({ z: -4, lanternOn: true }), w)).toBe(false);
+  h.z = -1; // 1 m short of the wall: the player 2 m away on its far side is inside close-sense range
+  expect(canSee(h, pv({ z: -3 }), open)).toBe(true);
+  expect(canSee(h, pv({ z: -3 }), w)).toBe(false);
+  h.heading = Math.PI; // close sense ignores facing, but not walls
+  expect(canSee(h, pv({ z: -3 }), w)).toBe(false);
+});
+
+test('canSee along a grid line: a wall on either side of the line, or on it, blocks sight', () => {
+  // Standing on the column line x = 2 between columns 15 and 16, looking north along it.
+  const h = newHusk(0, cellIdx(15, 15)); h.x = 2; h.heading = 0;
+  const p = pv({ x: 2, z: -5 });
+  expect(canSee(h, p, open)).toBe(true);
+  const west = walled([cellIdx(15, 15), cellIdx(15, 14)]);
+  expect(segmentClear(west, 2, 0, 2, -5)).toBe(true); // zero-thickness DDA files the line under column 16
+  expect(canSee(h, p, west)).toBe(false);
+  expect(canSee(h, p, walled([cellIdx(16, 15), cellIdx(16, 14)]))).toBe(false);
+  expect(canSee(h, p, walled([cellIdx(15, 14), cellIdx(16, 14)]))).toBe(false); // the wall lies on the line itself
+
+  // Standing on the row line z = 2 between rows 15 and 16, looking east along it.
+  const g = newHusk(0, cellIdx(15, 15)); g.z = 2; g.heading = Math.PI / 2;
+  const q = pv({ x: 5, z: 2 });
+  expect(canSee(g, q, open)).toBe(true);
+  const north = walled([cellIdx(15, 15), cellIdx(16, 15)]);
+  expect(segmentClear(north, 0, 2, 5, 2)).toBe(true);
+  expect(canSee(g, q, north)).toBe(false);
+  expect(canSee(g, q, walled([cellIdx(15, 16), cellIdx(16, 16)]))).toBe(false);
+});
+
+test('an edge closing mid-crossing sends the husk back to its cell centre and repaths', () => {
+  const a = cellIdx(15, 15), b = cellIdx(16, 15), goal = cellIdx(17, 15);
+  const crossing = (x: number) => { const h = newHusk(0, a); h.x = x; h.heading = Math.PI / 2; h.path = [b, goal]; return h; };
+
+  // Still in a, about to cross into b: back to a's centre, then around the closed edge.
+  const shut = walled([a, b]);
+  const out = crossing(1.9);
+  stepHusk(out, away, envOn(shut), 0.1);
+  expect([out.x, out.z]).toEqual([0, 0]);
+  expect(out.path[out.path.length - 1]).toBe(goal);
+  expectWalkable(out, shut);
+
+  // Halfway to the edge, so nowhere near the wall yet: still back to a's centre rather than on through it.
+  const half = crossing(1.0);
+  stepHusk(half, away, envOn(shut), 0.1);
+  expect([half.x, half.z]).toEqual([0, 0]);
+  expectWalkable(half, shut);
+
+  // Just over the line into b: on to b's centre, which is the cell it is in.
+  const inb = crossing(2.1); inb.path = [b, goal];
+  stepHusk(inb, away, envOn(shut), 0.1);
+  expect([inb.x, inb.z]).toEqual([4, 0]);
+  expect(inb.path).toEqual([goal]);
+
+  // No way round: back to a's centre with an empty path.
+  const sealed = shut.slice();
+  for (const d of DIRS) sealed[edgeOfSide(goal, d)] = 1;
+  const lost = crossing(1.9);
+  stepHusk(lost, away, envOn(sealed), 0.1);
+  expect([lost.x, lost.z]).toEqual([0, 0]);
+  expect(lost.path).toEqual([]);
+});
+
+test('walls shifting under a patrolling husk never leave it in a closed edge, off the grid, or through a wall', () => {
+  const base = generateBaseMaze(3).walls;
+  const w = base.slice();
+  const rng = rngFor(3, 'fuzz');
+  const h = newHusk(0, cellIdx(6, 6));
+  const e = envOn(w, [], 3);
+  const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+  let prev = worldToCell(h.x, h.z), crossings = 0;
+  for (let i = 0; i < 3000; i++) {
+    // Flip a wall around the husk's own cell now and then, plus some anywhere.
+    if (rng.next() < 0.3) { const s = edgeOfSide(prev, rng.pick(DIRS)); if (s >= 0) w[s] = 1 - w[s]; }
+    for (let k = 0; k < 5; k++) { const s = rng.int(EDGE_COUNT); w[s] = base[s]; }
+    stepHusk(h, away, e, 0.02 + rng.next() * 0.4);
+    const c = worldToCell(h.x, h.z);
+    expect(c).toBeGreaterThanOrEqual(0);
+    const ctr = cellCenter(c);
+    for (const d of DIRS) {
+      const [ux, uz] = SIDE_UNIT[d];
+      if ((h.x - ctr.x) * ux + (h.z - ctr.z) * uz > slab) expect(canPass(w, c, d)).toBe(true);
+    }
+    if (c !== prev) { expect(w[edgeBetween(prev, c)]).toBe(0); crossings++; }
+    prev = c;
+  }
+  expect(crossings).toBeGreaterThan(20);
+});
+
+test('patrol with nowhere to go stays put and tries again later', () => {
+  const c = cellIdx(5, 5);
+  const w = new Uint8Array(EDGE_COUNT);
+  for (const d of DIRS) w[edgeOfSide(c, d)] = 1;
+  const h = newHusk(0, c);
+  for (let i = 0; i < 5; i++) expect(stepHusk(h, away, envOn(w), 0.1)).toBe('none');
+  expect(h.mode).toBe('patrol'); expect(h.path).toEqual([]);
+  expect([h.x, h.z]).toEqual([cellCenter(c).x, cellCenter(c).z]);
+  w[edgeOfSide(c, 'E')] = 0;
+  const e = envOn(w);
+  steps(h, away, e, 10);
+  expect(h.x).toBeGreaterThan(cellCenter(c).x);
+});
+
+test('chase that loses sight for 1.5 s searches at lastSeen, checking the nearest hide spots first', () => {
+  // lastSeen will be the centre of (15,13). Spots 1 and 0 are within 2 cells, 3 is at exactly 2, 2 is too far.
+  const spots: HideSpot[] = [
+    { id: 0, cell: cellIdx(15, 12), side: 'N' },
+    { id: 1, cell: cellIdx(15, 13), side: 'E' },
+    { id: 2, cell: cellIdx(15, 16), side: 'S' },
+    { id: 3, cell: cellIdx(17, 13), side: 'S' },
+  ];
+  const e = envOn(open, spots);
+  const h = newHusk(0, cellIdx(15, 15)); h.heading = 0;
+  stepHusk(h, pv({ z: -8 }), e, 0.1);
+  expect(h.mode).toBe('chase'); expect(h.lastSeen).toEqual({ x: 0, z: -8 });
+  const hidden = pv({ z: -8, hiddenIn: 2 });
+  let n = 0;
+  while (h.mode === 'chase' && n < 30) { stepHusk(h, hidden, e, 0.1); n++; }
+  expect(h.mode).toBe('search');
+  expect(n).toBeGreaterThanOrEqual(Math.round(CONFIG.HUSK.loseSight / 0.1)); // 1.5 s of 0.1 s steps, give or take float
+  expect(h.lastSeen).toEqual({ x: 0, z: -8 });
+  expect(h.checkSpots).toEqual([1, 0, 3]);
+
+  for (const want of [1, 0, 3]) {
+    n = 0;
+    while (h.mode !== 'sniff' && n < 100) { expect(stepHusk(h, hidden, e, 0.1)).toBe('none'); n++; }
+    expect(h.spot).toBe(want);
+    const a = anchorOf(spots[want].cell, spots[want].side);
+    expect(Math.hypot(h.x - a.x, h.z - a.z)).toBeLessThanOrEqual(CONFIG.HUSK.arrive);
+    expect(h.checkSpots).not.toContain(want);
+    steps(h, hidden, e, 41);
+    expect(h.mode).toBe('search');
+  }
+  expect(h.checkSpots).toEqual([]);
+  // With the list empty it wanders near lastSeen until the search runs out, then patrols.
+  for (let i = 0; i < 125 && h.mode === 'search'; i++) {
+    stepHusk(h, hidden, e, 0.1);
+    const [cx, cy] = cellXY(worldToCell(h.x, h.z));
+    expect(Math.max(Math.abs(cx - 15), Math.abs(cy - 13))).toBeLessThanOrEqual(CONFIG.HUSK.searchRadius);
+  }
+  expect(h.mode).toBe('patrol');
+});
+
+test('investigate walks to the noise cell, then searches there', () => {
+  const h = newHusk(0, cellIdx(15, 15)); h.heading = Math.PI;
+  stepHusk(h, pv({ z: -12, noisy: true }), env(), 0.1);
+  expect(h.mode).toBe('investigate');
+  const hidden = pv({ z: -12, hiddenIn: 5 });
+  let n = 0;
+  while (h.mode === 'investigate' && n < 100) { stepHusk(h, hidden, env(), 0.1); n++; }
+  expect(h.mode).toBe('search');
+  expect([h.x, h.z]).toEqual([0, -12]);
+  expect(h.lastSeen).toEqual({ x: 0, z: -12 });
+});
+
+test('only patrol hears noise', () => {
+  const h = newHusk(0, cellIdx(15, 15)); h.heading = Math.PI; h.mode = 'search'; h.timer = 12;
+  stepHusk(h, pv({ z: -12, noisy: true }), env(), 0.1);
+  expect(h.mode).toBe('search');
+  const far = newHusk(0, cellIdx(15, 15)); far.heading = Math.PI;
+  stepHusk(far, pv({ z: -15, noisy: true }), env(), 0.1);
+  expect(far.mode).toBe('patrol');
+});
+
+test('a flush that finds the spot empty searches instead; a player who steps out in sight is chased', () => {
+  const spot: HideSpot = { id: 0, cell: cellIdx(15, 13), side: 'W' };
+  const empty = newHusk(0, cellIdx(15, 15)); empty.mode = 'flush'; empty.spot = 0;
+  let out = 'none';
+  for (let i = 0; i < 80 && empty.mode === 'flush'; i++) out = stepHusk(empty, away, env([spot]), 0.1);
+  expect(out).toBe('none'); expect(empty.mode).toBe('search');
+  expect(empty.lastSeen).toEqual(anchorOf(spot.cell, spot.side));
+
+  const seen = newHusk(0, cellIdx(15, 15)); seen.heading = 0; seen.mode = 'flush'; seen.spot = 0;
+  stepHusk(seen, pv({ z: -6 }), env([spot]), 0.1);
+  expect(seen.mode).toBe('chase');
+});
+
+test('a sniffing husk chases a player it sees in the open', () => {
+  const spot: HideSpot = { id: 0, cell: cellIdx(15, 15), side: 'W' };
+  const h = newHusk(0, cellIdx(15, 15)); h.mode = 'sniff'; h.spot = 0; h.timer = 4;
+  stepHusk(h, pv({ x: 2 }), env([spot]), 0.1);
+  expect(h.mode).toBe('chase');
+});
+
+test('a stunned husk does not catch, then chases', () => {
+  const h = newHusk(0, cellIdx(15, 15)); h.mode = 'stunned'; h.timer = CONFIG.HUSK.flushStun;
+  const next = pv({ x: 0.5 });
+  for (let i = 0; i < 9; i++) expect(stepHusk(h, next, env(), 0.1)).toBe('none');
+  expect(h.mode).toBe('stunned');
+  steps(h, next, env(), 2);
+  expect(h.mode).toBe('chase');
+  expect(stepHusk(h, next, env(), 0.1)).toBe('caught');
+});

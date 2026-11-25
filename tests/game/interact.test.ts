@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
-import { cellCenter, cellIdx, neighbor, type Dir } from '../../src/core/grid';
+import { anchorOf, cellCenter, neighbor, type Dir } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
-import { BEDROLL_ANCHOR, anchorOf, canSleep, findInteraction } from '../../src/game/interact';
+import { BEDROLL_ANCHOR, canSleep, findInteraction } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
@@ -29,12 +29,7 @@ const UNIT: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], 
 const at = (x: number, z: number, yaw: number): PlayerState => ({ ...newPlayer(0), x, z, yaw });
 const yawTo = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.x - from.x, -(to.z - from.z));
 
-test('anchorOf is the cell centre moved 1.5 m toward the side', () => {
-  const c = cellIdx(15, 15);
-  expect(anchorOf(c, 'N')).toEqual({ x: 0, z: -1.5 });
-  expect(anchorOf(c, 'E')).toEqual({ x: 1.5, z: 0 });
-  expect(anchorOf(c, 'S')).toEqual({ x: 0, z: 1.5 });
-  expect(anchorOf(c, 'W')).toEqual({ x: -1.5, z: 0 });
+test('the bedroll anchor is just north of the Yard centre', () => {
   expect(BEDROLL_ANCHOR).toEqual({ x: 0, z: 1.5 });
 });
 

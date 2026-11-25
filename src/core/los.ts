@@ -12,7 +12,9 @@ const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
  * Grid line of sight from (ax, az) to (bx, bz) in world metres. Walks the cells the segment passes through
  * (Amanatides–Woo DDA) and is false if any edge it crosses is a wall, or if either end lies outside the grid.
  * A segment through a grid corner is blocked by a wall on any of the four edges meeting there, since walls
- * have thickness and overlap at their ends.
+ * have thickness and overlap at their ends. Otherwise walls are zero-thickness lines: a segment lying exactly on a
+ * grid line is filed under the cells on its +x / +z side by `floor`, so a wall touching the line from the other side,
+ * or lying along it, is missed. Callers that can produce such segments must check both sides (see canSee in husk.ts).
  */
 export function segmentClear(walls: Walls, ax: number, az: number, bx: number, bz: number): boolean {
   const gax = toGrid(ax), gaz = toGrid(az), gbx = toGrid(bx), gbz = toGrid(bz);

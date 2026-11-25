@@ -1,10 +1,9 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { DIRS, EDGE_COUNT, N, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
+import { DIRS, EDGE_COUNT, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
 import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../game/collision';
-import { SIDE_UNIT, anchorOf } from '../game/interact';
 import type { PlayerState } from '../game/player';
 
 /** N lands this long before a wave, so the clock's own advance fires the wave and its events a moment later. */

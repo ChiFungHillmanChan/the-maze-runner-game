@@ -14,6 +14,8 @@ export type Walls = Uint8Array;
 
 const DX: Record<Dir, number> = { N: 0, E: 1, S: 0, W: -1 };
 const DY: Record<Dir, number> = { N: -1, E: 0, S: 1, W: 0 };
+/** Unit step toward each side in world metres (x, z): north is −z. */
+export const SIDE_UNIT: Record<Dir, readonly [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
 
 export const cellIdx = (x: number, y: number): number => y * N + x;
 export const cellXY = (c: number): [number, number] => [c % N, Math.floor(c / N)];
@@ -67,6 +69,16 @@ export function worldToCell(x: number, z: number): number {
   const cx = Math.floor(x / CONFIG.CELL + 0.5) + MID;
   const cy = Math.floor(z / CONFIG.CELL + 0.5) + MID;
   return inBounds(cx, cy) ? cellIdx(cx, cy) : -1;
+}
+
+/** A wall-mounted target's anchor sits this far from its cell centre: the wall face minus a margin. */
+export const ANCHOR_OFFSET = 1.5;
+
+/** The cell centre moved ANCHOR_OFFSET toward `side`: where a page, hide spot or exit on that wall is used from. */
+export function anchorOf(cell: number, side: Dir): { x: number; z: number } {
+  const c = cellCenter(cell);
+  const [nx, nz] = SIDE_UNIT[side];
+  return { x: c.x + nx * ANCHOR_OFFSET, z: c.z + nz * ANCHOR_OFFSET };
 }
 
 export const edgeIsVertical = (e: number): boolean => e < V_EDGES;

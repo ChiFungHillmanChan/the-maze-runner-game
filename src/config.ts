@@ -58,6 +58,16 @@ export const CONFIG = {
     sniffTime: 4,
     sniffGrace: 0.6,
     flushStun: 1.0,
+    /** Seconds between A* repaths while chasing. */
+    repath: 0.5,
+    /** Patrol picks random target cells within this many cells (Chebyshev) of where it stands. */
+    patrolRadius: 8,
+    /** A search checks hide spots, then wanders, within this many cells (Chebyshev) of its centre. */
+    searchRadius: 2,
+    /** Metres from a target point that count as arriving. */
+    arrive: 0.5,
+    /** Random targets tried per step before giving up until the next step. */
+    targetTries: 4,
   },
 
   BREATH: { seconds: 6, refill: 1.5 },

@@ -1,0 +1,454 @@
+import { CONFIG } from '../config';
+import { ANCHOR_OFFSET, N, SIDE_UNIT, V_EDGES, canPass, cellCenter, cellIdx, worldToCell, type Walls } from './grid';
+import { segmentClear } from './los';
+import { astar } from './pathfind';
+import type { HideSpot } from './placements';
+import type { Rng } from './rng';
+
+const H = CONFIG.HUSK;
+
+export type HuskMode = 'patrol' | 'investigate' | 'chase' | 'search' | 'sniff' | 'flush' | 'stunned';
+/** What a step tells the game: the player was caught in the open, or flushed out of a hide spot. */
+export type HuskEvent = 'none' | 'caught' | 'flush';
+
+export interface Husk {
+  id: number;
+  /** World position in metres. */
+  x: number;
+  z: number;
+  /** Facing, measured like player yaw: 0 is north and forward = (sin, −cos). */
+  heading: number;
+  mode: HuskMode;
+  /** Cells still to walk to, in order, ending at the current goal cell. [] once h stands in that cell. */
+  path: number[];
+  /** Seconds left in the current search, sniff or stun. */
+  timer: number;
+  /** Seconds until a chase next repaths. */
+  repath: number;
+  /** Where the player was last seen (or heard, after an investigate). A search runs around it. */
+  lastSeen: { x: number; z: number } | null;
+  /** Seconds a chase has gone without seeing the player. 0 means it saw them on its last step. */
+  unseen: number;
+  /** Hide spot ids this search has still to sniff, nearest first. */
+  checkSpots: number[];
+  /** Hide spot id being sniffed or flushed, -1 for none. */
+  spot: number;
+}
+
+/** What a Husk can know about the player this step. `hiddenIn` is a hide spot id, -1 when not hidden. */
+export interface PlayerView {
+  x: number;
+  z: number;
+  hiddenIn: number;
+  holdingBreath: boolean;
+  lanternOn: boolean;
+  /** Making noise (sprinting, gasping): patrolling Husks within CONFIG.PLAYER.noiseRadius come to look. */
+  noisy: boolean;
+  /** The player slipped into `hiddenIn` this step. */
+  justHid: boolean;
+}
+
+export interface HuskEnv {
+  /** Walls as they block movement now: an edge mid-slide counts as closed. */
+  walls: Walls;
+  hideSpots: HideSpot[];
+  rng: Rng;
+}
+
+export function newHusk(id: number, cell: number): Husk {
+  const c = cellCenter(cell);
+  return { id, x: c.x, z: c.z, heading: 0, mode: 'patrol', path: [], timer: 0, repath: 0, lastSeen: null, unseen: 0, checkSpots: [], spot: -1 };
+}
+
+// ---- senses ----
+
+const COS_HALF_FOV = Math.cos(((H.fovDeg / 2) * Math.PI) / 180);
+const MID = (N - 1) / 2;
+/** World metres to grid units, as in los.ts: cell i spans [i, i + 1). */
+const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
+/** Within this many metres of a grid line counts as on it. */
+const LINE_TOL = 1e-6;
+/** How far to either side of a grid line the two side checks look. */
+const LINE_NUDGE = 1e-3;
+
+/** The world coordinate of the grid line through m, or NaN when m is not on one. */
+function gridLineAt(m: number): number {
+  const line = (Math.round(toGrid(m)) - MID - 0.5) * CONFIG.CELL;
+  return Math.abs(m - line) < LINE_TOL ? line : NaN;
+}
+
+/**
+ * Line of sight along the grid line x = `line` (vertical) or z = `line`, from a to b along it. segmentClear would file
+ * such a segment under the cells on one side only, so here the cells on both sides must be clear, and no wall may
+ * lie on the line itself.
+ */
+function lineClear(walls: Walls, vertical: boolean, line: number, a: number, b: number): boolean {
+  for (const off of [-LINE_NUDGE, LINE_NUDGE]) {
+    const clear = vertical
+      ? segmentClear(walls, line + off, a, line + off, b)
+      : segmentClear(walls, a, line + off, b, line + off);
+    if (!clear) return false;
+  }
+  // Both side checks passed, so both ends are on the grid and the line is not its outer boundary.
+  const k = Math.round(toGrid(line)) - 1; // the line runs between cells k and k + 1 across it
+  const lo = Math.floor(toGrid(Math.min(a, b))), hi = Math.floor(toGrid(Math.max(a, b)));
+  for (let i = lo; i <= hi; i++) if (walls[vertical ? i * (N - 1) + k : V_EDGES + k * N + i]) return false;
+  return true;
+}
+
+/** segmentClear, made conservative for a segment lying on a grid line (see lineClear). */
+function sightClear(walls: Walls, ax: number, az: number, bx: number, bz: number): boolean {
+  const lx = gridLineAt(ax);
+  if (lx === gridLineAt(bx)) return lineClear(walls, true, lx, az, bz); // NaN never equals NaN
+  const lz = gridLineAt(az);
+  if (lz === gridLineAt(bz)) return lineClear(walls, false, lz, ax, bx);
+  return segmentClear(walls, ax, az, bx, bz);
+}
+
+/**
+ * Never while hidden. Within CONFIG.HUSK.proximity in any direction; otherwise within sight range (longer when the
+ * lantern is on) and inside the field of view around `heading`. Always needs a clear line through the walls.
+ */
+export function canSee(h: Husk, p: PlayerView, walls: Walls): boolean {
+  if (p.hiddenIn >= 0) return false;
+  const dx = p.x - h.x, dz = p.z - h.z;
+  const d = Math.hypot(dx, dz);
+  if (d > H.proximity) {
+    if (d > (p.lanternOn ? H.sightLantern : H.sightDark)) return false;
+    if ((dx * Math.sin(h.heading) - dz * Math.cos(h.heading)) / d < COS_HALF_FOV) return false;
+  }
+  return sightClear(walls, h.x, h.z, p.x, p.z);
+}
+
+// ---- movement ----
+
+const centreX = (c: number): number => ((c % N) - MID) * CONFIG.CELL;
+const centreZ = (c: number): number => (Math.floor(c / N) - MID) * CONFIG.CELL;
+/** A hide spot's anchor (as anchorOf in grid.ts), without allocating. */
+const spotX = (s: HideSpot): number => centreX(s.cell) + SIDE_UNIT[s.side][0] * ANCHOR_OFFSET;
+const spotZ = (s: HideSpot): number => centreZ(s.cell) + SIDE_UNIT[s.side][1] * ANCHOR_OFFSET;
+/** Farther than this from its cell centre toward a side, a husk stands inside the wall on that side. */
+const IN_WALL = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+
+/** True when a and b are orthogonal neighbours with an open edge between them. */
+function openBetween(walls: Walls, a: number, b: number): boolean {
+  const ax = a % N, ay = (a - ax) / N, bx = b % N, by = (b - bx) / N;
+  if (ay === by && Math.abs(ax - bx) === 1) return walls[ay * (N - 1) + Math.min(ax, bx)] === 0;
+  if (ax === bx && Math.abs(ay - by) === 1) return walls[V_EDGES + Math.min(ay, by) * N + ax] === 0;
+  return false;
+}
+
+/** The cells to walk from `here` to `goal`, without `here`, or null when there is no way. */
+function route(walls: Walls, here: number, goal: number): number[] | null {
+  const r = astar(walls, here, goal);
+  r?.shift();
+  return r;
+}
+
+/** Puts h on its cell centre and repaths to the same goal cell: path [] when that can no longer be reached. */
+function backToCentre(h: Husk, walls: Walls, here: number): void {
+  h.x = centreX(here);
+  h.z = centreZ(here);
+  if (h.path.length === 0) return;
+  const r = route(walls, here, h.path[h.path.length - 1]);
+  if (r) h.path = r;
+  else h.path.length = 0;
+}
+
+/** If a wall closed over h since its last step, sends it back to its cell centre. True when it did. */
+function leaveClosedWall(h: Husk, walls: Walls): boolean {
+  const c = worldToCell(h.x, h.z);
+  const ox = h.x - centreX(c), oz = h.z - centreZ(c);
+  const inWall = (ox > IN_WALL && !canPass(walls, c, 'E')) || (ox < -IN_WALL && !canPass(walls, c, 'W'))
+    || (oz > IN_WALL && !canPass(walls, c, 'S')) || (oz < -IN_WALL && !canPass(walls, c, 'N'));
+  if (inWall) backToCentre(h, walls, c);
+  return inWall;
+}
+
+/** Moves h up to `budget` metres straight toward (tx, tz), facing the way it goes. Returns the metres left over. */
+function stepToward(h: Husk, tx: number, tz: number, budget: number): number {
+  const dx = tx - h.x, dz = tz - h.z;
+  const d = Math.hypot(dx, dz);
+  if (d === 0) return budget;
+  h.heading = Math.atan2(dx, -dz);
+  if (d <= budget) {
+    h.x = tx;
+    h.z = tz;
+    return budget - d;
+  }
+  h.x += (dx / d) * budget;
+  h.z += (dz / d) * budget;
+  return 0;
+}
+
+/**
+ * Walks h up to `budget` metres: through the cell centres on h.path, then straight toward (tx, tz) once in that
+ * point's cell. Before each crossing it checks the edge is still open; if not, h goes back to its cell centre and
+ * repaths instead. True once h is within CONFIG.HUSK.arrive of the point.
+ */
+function travel(h: Husk, walls: Walls, budget: number, tx: number, tz: number): boolean {
+  while (h.path.length > 0 && budget > 0) {
+    const here = worldToCell(h.x, h.z), next = h.path[0];
+    if (next !== here && !openBetween(walls, here, next)) {
+      backToCentre(h, walls, here);
+      return false;
+    }
+    const wx = centreX(next), wz = centreZ(next);
+    budget = stepToward(h, wx, wz, budget);
+    if (h.x === wx && h.z === wz) h.path.shift();
+  }
+  if (h.path.length > 0 || worldToCell(h.x, h.z) !== worldToCell(tx, tz)) return false;
+  if (budget > 0) stepToward(h, tx, tz, budget);
+  return Math.hypot(tx - h.x, tz - h.z) <= H.arrive;
+}
+
+/** Walks along h.path to its last cell's centre. True on arrival; also once there is no path. */
+function travelPath(h: Husk, walls: Walls, budget: number): boolean {
+  if (h.path.length === 0) return true;
+  const goal = h.path[h.path.length - 1];
+  return travel(h, walls, budget, centreX(goal), centreZ(goal));
+}
+
+/** Heads for the point (tx, tz), repathing only when h.path does not already lead to its cell, and walks toward it. */
+function goTo(h: Husk, walls: Walls, budget: number, tx: number, tz: number): 'moving' | 'arrived' | 'unreachable' {
+  const goal = worldToCell(tx, tz), here = worldToCell(h.x, h.z);
+  if ((h.path.length > 0 ? h.path[h.path.length - 1] : here) !== goal) {
+    const r = route(walls, here, goal);
+    if (!r) {
+      h.path.length = 0;
+      return 'unreachable';
+    }
+    h.path = r;
+  }
+  return travel(h, walls, budget, tx, tz) ? 'arrived' : 'moving';
+}
+
+/** Sets h.path to a reachable random cell within `radius` cells of `around`, trying a few cells at most. */
+function pickTarget(h: Husk, env: HuskEnv, around: number, radius: number): void {
+  const here = worldToCell(h.x, h.z);
+  const ax = around % N, ay = (around - ax) / N;
+  const x0 = Math.max(0, ax - radius), x1 = Math.min(N - 1, ax + radius);
+  const y0 = Math.max(0, ay - radius), y1 = Math.min(N - 1, ay + radius);
+  for (let i = 0; i < H.targetTries; i++) {
+    const goal = cellIdx(x0 + env.rng.int(x1 - x0 + 1), y0 + env.rng.int(y1 - y0 + 1));
+    if (goal === here) continue;
+    const r = route(env.walls, here, goal);
+    if (r) {
+      h.path = r;
+      return;
+    }
+  }
+}
+
+function spotById(env: HuskEnv, id: number): HideSpot | undefined {
+  for (const s of env.hideSpots) if (s.id === id) return s;
+  return undefined;
+}
+
+// ---- mode changes ----
+
+function setLastSeen(h: Husk, x: number, z: number): void {
+  if (h.lastSeen) {
+    h.lastSeen.x = x;
+    h.lastSeen.z = z;
+  } else h.lastSeen = { x, z };
+}
+
+function startPatrol(h: Husk): void {
+  h.mode = 'patrol';
+  h.path.length = 0;
+  h.checkSpots.length = 0;
+  h.spot = -1;
+}
+
+/** Starts a chase that repaths at once. lastSeen is left for the caller. */
+function startChase(h: Husk): void {
+  h.mode = 'chase';
+  h.unseen = 0;
+  h.repath = 0;
+  h.path.length = 0;
+}
+
+function spotted(h: Husk, p: PlayerView): HuskEvent {
+  setLastSeen(h, p.x, p.z);
+  startChase(h);
+  return 'none';
+}
+
+/** A 12 s search around (x, z), with the hide spots within CONFIG.HUSK.searchRadius cells queued nearest first. */
+function startSearch(h: Husk, env: HuskEnv, x: number, z: number): void {
+  h.mode = 'search';
+  h.timer = H.searchTime;
+  h.path.length = 0;
+  setLastSeen(h, x, z);
+  const c = worldToCell(x, z);
+  const cx = c % N, cy = (c - cx) / N;
+  h.checkSpots = env.hideSpots
+    .filter((s) => Math.max(Math.abs((s.cell % N) - cx), Math.abs(Math.floor(s.cell / N) - cy)) <= H.searchRadius)
+    .map((s) => ({ id: s.id, d: Math.hypot(spotX(s) - x, spotZ(s) - z) }))
+    .sort((a, b) => a.d - b.d || a.id - b.id)
+    .map((s) => s.id);
+}
+
+/** Back to the search after a sniff found nothing: the queue carries on and the 12 s start again. */
+function resumeSearch(h: Husk): void {
+  h.mode = 'search';
+  h.timer = H.searchTime;
+  h.path.length = 0;
+  h.spot = -1;
+}
+
+function startFlush(h: Husk, spot: number): void {
+  h.mode = 'flush';
+  h.spot = spot;
+  h.path.length = 0;
+}
+
+/** The player is forced out at the spot: h stands stunned there, then chases from it. */
+function flushOut(h: Husk, s: HideSpot): HuskEvent {
+  h.mode = 'stunned';
+  h.timer = H.flushStun;
+  h.path.length = 0;
+  setLastSeen(h, spotX(s), spotZ(s));
+  return 'flush';
+}
+
+// ---- modes ----
+
+function patrol(h: Husk, p: PlayerView, env: HuskEnv, move: number): HuskEvent {
+  if (canSee(h, p, env.walls)) return spotted(h, p);
+  if (p.noisy && Math.hypot(p.x - h.x, p.z - h.z) <= CONFIG.PLAYER.noiseRadius) {
+    const r = route(env.walls, worldToCell(h.x, h.z), worldToCell(p.x, p.z));
+    if (r) {
+      h.mode = 'investigate';
+      h.path = r;
+      return 'none';
+    }
+  }
+  // A husk sent back to its cell centre this step stands still, so it picks its next target on a later step.
+  if (h.path.length === 0 && move > 0) pickTarget(h, env, worldToCell(h.x, h.z), H.patrolRadius);
+  travelPath(h, env.walls, H.patrol * move);
+  return 'none';
+}
+
+/** Walks to the noise cell (the end of h.path), then searches there. A path lost to the walls searches where it is. */
+function investigate(h: Husk, p: PlayerView, env: HuskEnv, move: number): HuskEvent {
+  if (canSee(h, p, env.walls)) return spotted(h, p);
+  if (travelPath(h, env.walls, H.patrol * move)) startSearch(h, env, h.x, h.z);
+  return 'none';
+}
+
+function chase(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number): HuskEvent {
+  // unseen === 0 here means it saw the player on its previous step, so it saw them slip in.
+  if (p.justHid && p.hiddenIn >= 0 && h.unseen === 0) {
+    startFlush(h, p.hiddenIn);
+    return 'none';
+  }
+  if (canSee(h, p, env.walls)) {
+    setLastSeen(h, p.x, p.z);
+    h.unseen = 0;
+  } else h.unseen += dt;
+  const last = h.lastSeen;
+  if (!last || h.unseen > H.loseSight) {
+    const at = last ?? h;
+    startSearch(h, env, at.x, at.z);
+    return 'none';
+  }
+  const tx = last.x, tz = last.z;
+  const target = worldToCell(tx, tz);
+  h.repath -= dt;
+  if (worldToCell(h.x, h.z) === target) {
+    // Steer straight at it, and repath the moment it leaves this cell.
+    h.path.length = 0;
+    h.repath = 0;
+  } else if (h.repath <= 0) {
+    h.repath = H.repath;
+    const r = route(env.walls, worldToCell(h.x, h.z), target);
+    if (r) h.path = r;
+    else h.path.length = 0;
+  }
+  const walking = h.path.length > 0;
+  travel(h, env.walls, H.chase * move, tx, tz);
+  // A path planned toward an older sighting ran out short of the target: plan again next step.
+  if (walking && h.path.length === 0 && worldToCell(h.x, h.z) !== target) h.repath = 0;
+  if (p.hiddenIn < 0 && Math.hypot(p.x - h.x, p.z - h.z) <= H.catchDist) return 'caught';
+  return 'none';
+}
+
+function search(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number): HuskEvent {
+  if (canSee(h, p, env.walls)) return spotted(h, p);
+  h.timer -= dt;
+  if (h.timer <= 0) {
+    startPatrol(h);
+    return 'none';
+  }
+  while (h.checkSpots.length > 0) {
+    const s = spotById(env, h.checkSpots[0]);
+    const res = s ? goTo(h, env.walls, H.patrol * move, spotX(s), spotZ(s)) : 'unreachable';
+    if (!s || res === 'unreachable') {
+      h.checkSpots.shift();
+      continue;
+    }
+    if (res === 'arrived') {
+      h.checkSpots.shift();
+      h.mode = 'sniff';
+      h.spot = s.id;
+      h.timer = H.sniffTime;
+      h.path.length = 0;
+    }
+    return 'none';
+  }
+  // Every spot sniffed: wander the cells around the search centre.
+  if (h.path.length === 0 && move > 0) {
+    const at = h.lastSeen ?? h;
+    pickTarget(h, env, worldToCell(at.x, at.z), H.searchRadius);
+  }
+  travelPath(h, env.walls, H.patrol * move);
+  return 'none';
+}
+
+function sniff(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
+  if (canSee(h, p, env.walls)) return spotted(h, p);
+  h.timer -= dt;
+  const s = spotById(env, h.spot);
+  if (s && p.hiddenIn === s.id && !p.holdingBreath && H.sniffTime - h.timer >= H.sniffGrace) return flushOut(h, s);
+  if (h.timer <= 0) resumeSearch(h);
+  return 'none';
+}
+
+/** Saw the player hide: goes straight to the spot at chase speed and tears it open. */
+function flush(h: Husk, p: PlayerView, env: HuskEnv, move: number): HuskEvent {
+  if (canSee(h, p, env.walls)) return spotted(h, p); // they slipped back out in sight
+  const s = spotById(env, h.spot);
+  if (!s) {
+    startSearch(h, env, h.x, h.z);
+    return 'none';
+  }
+  const res = goTo(h, env.walls, H.chase * move, spotX(s), spotZ(s));
+  if (res === 'arrived' && p.hiddenIn === s.id) return flushOut(h, s);
+  if (res !== 'moving') startSearch(h, env, spotX(s), spotZ(s)); // empty, or walled off: search around it
+  return 'none';
+}
+
+function stunned(h: Husk, dt: number): HuskEvent {
+  h.timer -= dt;
+  if (h.timer <= 0) startChase(h);
+  return 'none';
+}
+
+/**
+ * Advances one Husk by dt seconds and mutates it. Movement follows A* paths through `env.walls`, never through a
+ * closed edge: a wall that closes over a husk sends it to its cell centre, where it stands for the rest of the step.
+ */
+export function stepHusk(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
+  const move = leaveClosedWall(h, env.walls) ? 0 : dt;
+  switch (h.mode) {
+    case 'patrol': return patrol(h, p, env, move);
+    case 'investigate': return investigate(h, p, env, move);
+    case 'chase': return chase(h, p, env, dt, move);
+    case 'search': return search(h, p, env, dt, move);
+    case 'sniff': return sniff(h, p, env, dt);
+    case 'flush': return flush(h, p, env, move);
+    case 'stunned': return stunned(h, dt);
+  }
+}
