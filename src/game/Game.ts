@@ -19,16 +19,18 @@ import { DEBUG_CONTROLS, debugRequested } from '../ui/controls';
 import { DebugOverlay, FrameStats, nextDawnCycle, nextWaveJump } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
+import { penExit } from '../ui/pen';
 import { liveBoxSource, type BoxSource } from './collision';
 import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { GATES_FAILED, overtimeEntered, overtimeToast } from './overtime';
-import { HeldRedraw, LockWait, PauseWatch, type PauseReason } from './pause';
+import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
 import { debugScream, screamPlan } from './scream';
+import { controlsShown, engagedAfter } from './touch';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
@@ -66,6 +68,8 @@ export interface GameOptions {
   /** Read every frame, so a change applies at once. */
   settings: Settings;
   hooks: GameHooks;
+  /** Touch mode: the touch controls instead of the pointer lock. It can also come on later (setTouch). */
+  touch: boolean;
 }
 
 /** One run, from its first frame to dispose(). */
@@ -111,6 +115,8 @@ export class Game {
   private last = -1;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
   private viewSeconds = 0;
+  /** Touch mode: see the getter. */
+  private touchMode = false;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, save } = opts;
@@ -148,26 +154,28 @@ export class Game {
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.husks, movers: this.maze.moving,
     };
 
+    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
+    this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
     const canvas = renderer.domElement;
     this.doc = canvas.ownerDocument;
-    this.input = new Input(canvas);
+    this.input = new Input(canvas, this.doc, this.ui.touchSource);
+    this.setTouch(opts.touch);
     canvas.addEventListener('click', this.onCanvasClick);
     // A hidden tab stops requestAnimationFrame, so the pause (and the sound going off) cannot wait for a frame.
     this.doc.addEventListener('visibilitychange', this.onFocusChange);
     this.doc.addEventListener('pointerlockchange', this.onLockAnswer);
     this.doc.addEventListener('pointerlockerror', this.onLockAnswer);
 
-    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
-    this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
     // The map pen: a Continue brings back the run's marks, each finished stroke is saved, and Done or M takes the
-    // mouse back. Esc leaves it free, so the run lands on "Click to resume".
+    // mouse back (in touch mode, engages). Esc leaves it free (disengaged), so the run lands on its pause menu.
     const journal = this.ui.journal;
     if (save) journal.setMarks(loadMarks(opts.kv, this.seed));
     journal.onMarksChanged = (strokes) => {
       saveMarks(this.opts.kv, this.seed, strokes);
     };
     journal.onPenDone = (how) => {
-      if (how !== 'esc') this.requestLock();
+      if (penExit(how).relock) this.requestLock();
+      else if (this.touch) this.disengage('pause');
     };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
   }
@@ -184,8 +192,35 @@ export class Game {
     this.raf = 0;
   }
 
-  /** Asks for the pointer lock; call from a click. A refusal leaves the run paused on "Click to resume". */
+  /** Touch mode: the touch controls are up, prompts drop their key hints, and engagement stands in for the pointer lock. */
+  get touch(): boolean {
+    return this.touchMode;
+  }
+
+  /**
+   * Turns touch mode on or off; the session turns it on at the first touch, mid-run too. A run playing under the
+   * pointer lock then plays on engaged, with the mouse freed, so the Pause button (not the lock) is what pauses it.
+   */
+  setTouch(on: boolean): void {
+    if (on === this.touchMode) return;
+    this.touchMode = on;
+    this.ui.setTouch(on);
+    if (on && this.input.locked) {
+      this.requestLock();
+      this.doc.exitPointerLock();
+    }
+  }
+
+  /**
+   * Takes the run's input back; call from a click or tap. In touch mode it engages at once. Otherwise it asks for the
+   * pointer lock, and a refusal leaves the run paused on "Click to resume".
+   */
   requestLock(): void {
+    const touch = this.ui.touchSource;
+    if (this.touch) {
+      touch.engaged = engagedAfter(touch.engaged, 'resume');
+      return;
+    }
     this.lockWait.asked(performance.now());
     this.input.requestLock();
   }
@@ -212,11 +247,21 @@ export class Game {
     if (this.ui.journal.drawing) return; // the cursor is the pen: a lock now would leave it nothing to press Done with
     this.requestLock();
   };
-  private readonly onFocusChange = (): void => void this.checkPause();
+  private readonly onFocusChange = (): void => {
+    if (this.doc.hidden) this.disengage('hidden'); // fingers on the glass when the tab went are not on it now
+    this.checkPause();
+  };
   private readonly onLockAnswer = (): void => {
     this.lockWait.answered();
     this.checkPause();
   };
+
+  /** Touch mode's lost lock: the Pause button, Esc or a hidden tab. Every finger is let go, so nothing walks on. */
+  private disengage(e: 'pause' | 'hidden'): void {
+    const touch = this.ui.touchSource;
+    touch.engaged = engagedAfter(touch.engaged, e);
+    touch.release();
+  }
 
   private readonly frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame);
@@ -245,12 +290,15 @@ export class Game {
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
 
-  /** Works out the pause reason, tells the session when it changes, and suspends or resumes the sound to match. */
+  /**
+   * Works out the pause reason, tells the session when it changes, suspends or resumes the sound to match, and puts the
+   * touch controls up or away.
+   */
   private checkPause(): PauseReason | null {
     const exitPanelOpen = this.ui.exitPanel.isOpen;
     const changed = this.pause.update({
       // The escape needs no input, so the door sinks on to the end screen with the pointer free.
-      locked: this.input.locked || this.doorOpen >= 0,
+      locked: runLocked(this.input.locked, this.touch, this.ui.touchSource.engaged, this.doorOpen >= 0),
       tabHidden: this.doc.hidden,
       menuOpen: exitPanelOpen || this.opts.hooks.menuOpen() || this.ui.journal.drawing, // drawing stops time
       status: this.run.status,
@@ -266,13 +314,16 @@ export class Game {
       if (soundOff) this.audio.suspend();
       else this.audio.resume();
     }
+    this.ui.touchSource.show(controlsShown(this.touch, reason, this.ui.journal.drawing));
     return reason;
   }
 
   private update(dt: number, paused: PauseReason | null): void {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
-    this.ui.prompt = null;
+    // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses.
+    if (this.touch && input.pause) this.disengage('pause');
+    this.ui.use = null;
     if (paused) {
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
       return;
@@ -304,11 +355,11 @@ export class Game {
     this.ui.stepMap(dt, tp);
     if (input.lantern) night.toggleLantern(tp.phase);
     if (hidden) {
-      this.ui.prompt = 'E  Step out';
+      this.ui.use = { kind: 'stepOut' };
       if (input.interact) night.stepOut(this.player, boxes);
     } else {
       const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
-      this.ui.prompt = target && this.ui.promptFor(target);
+      this.ui.use = target;
       if (target && input.interact) this.interact(target);
     }
     if (this.doorOpen >= 0) return;
@@ -335,7 +386,7 @@ export class Game {
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4).
       this.ui.blackout.start(SLEEP_FADE_OUT, () => this.flow({ kind: 'sleep', night: this.clock.day }));
-      this.ui.prompt = null;
+      this.ui.use = null;
     }
   }
 

@@ -6,16 +6,19 @@ import { glyphCanvas } from './glyphs';
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
 
-/** A collected page, read in full: its glyph, its place in the code and its hint. */
+/** The line under a page on how to put it away. In touch mode the sheet takes taps (see .touch-mode .page-overlay). */
+export const pageCloseHint = (touch: boolean): string => `${touch ? 'Tap' : 'E'} or move to put it away`;
+
+/** A collected page, read in full: its glyph, its place in the code and its hint. In touch mode a tap closes it. */
 export class PageOverlay {
   isOpen = false;
   private root: HTMLElement | null = null;
 
   constructor(private readonly uiRoot: HTMLElement) {}
 
-  open(page: number, glyph: number, hint: string): void {
+  open(page: number, glyph: number, hint: string, closeHint: string): void {
     const doc = this.uiRoot.ownerDocument;
-    const root = (this.root ??= this.uiRoot.appendChild(div(doc, 'page-overlay')));
+    const root = (this.root ??= this.build(doc));
     const sheet = div(doc, 'page-sheet');
     const mark = div(doc, 'page-glyph');
     mark.append(glyphCanvas(glyph, 192)!);
@@ -24,7 +27,7 @@ export class PageOverlay {
       mark,
       div(doc, 'page-code', `Glyph ${page} of ${CONFIG.PAGES} for the way out`),
       div(doc, 'page-hint', hint),
-      div(doc, 'page-close', 'E or move to put it away'),
+      div(doc, 'page-close', closeHint),
     );
     root.replaceChildren(sheet);
     root.hidden = false;
@@ -34,6 +37,16 @@ export class PageOverlay {
   close(): void {
     if (this.root) this.root.hidden = true;
     this.isOpen = false;
+  }
+
+  /** Only touch mode lets the overlay take the pointer, so off it this never hears a press. */
+  private build(doc: Document): HTMLElement {
+    const root = this.uiRoot.appendChild(div(doc, 'page-overlay'));
+    root.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.close();
+    });
+    return root;
   }
 }
 

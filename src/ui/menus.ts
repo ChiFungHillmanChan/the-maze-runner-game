@@ -32,6 +32,9 @@ export function endStats(s: RunSummary): [string, string][] {
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
 export const NEW_GAME_CONFIRM = 'Start over? Your saved run will be replaced.';
 
+/** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
+export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
+
 /**
  * An in-page "are you sure" (M8), never a browser dialog: ask() holds an action until yes() runs it or no() drops
  * it. `onChange` hears when the question goes up or down. Pure, so it runs in Node.
@@ -200,10 +203,12 @@ export interface PauseActions {
 }
 
 /**
- * "Click to resume": a click anywhere but the other buttons or the seed asks for the pointer lock again. Quit to
- * title asks first, as everything since the dawn autosave goes with it (M8).
+ * "Click to resume": a click anywhere but the other buttons or the seed resumes, asking for the pointer lock again. In
+ * touch mode it reads "Tap to resume", and a tap needs no lock: Game.requestLock engages the run. Quit to title asks
+ * first, as everything since the dawn autosave goes with it (M8).
  */
 export class PauseMenu extends Layer {
+  private readonly heading: HTMLElement;
   private readonly seedText: HTMLElement;
   private readonly confirm: ConfirmGate;
 
@@ -222,13 +227,19 @@ export class PauseMenu extends Layer {
     );
     this.seedText = el(doc, 'p', 'menu-seed-text');
     this.seedText.addEventListener('click', (e) => e.stopPropagation()); // so it can be selected and shared
-    box.append(el(doc, 'h2', 'menu-heading', 'Click to resume'), row, ask.box, this.seedText, el(doc, 'p', 'menu-controls', CONTROLS));
+    this.heading = el(doc, 'h2', 'menu-heading', resumeHeading(false));
+    box.append(this.heading, row, ask.box, this.seedText, el(doc, 'p', 'menu-controls', CONTROLS));
     this.root.append(box);
   }
 
   show(seed: number): void {
     this.seedText.textContent = `Seed ${seed}`;
     this.reveal();
+  }
+
+  /** Touch mode: the heading asks for a tap. */
+  setTouch(on: boolean): void {
+    this.heading.textContent = resumeHeading(on);
   }
 
   override hide(): void {

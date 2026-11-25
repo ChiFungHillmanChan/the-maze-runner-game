@@ -1,0 +1,154 @@
+import { CONFIG } from '../config';
+import type { PauseReason } from './pause';
+import type { MoveInput } from './player';
+
+// Touch mode's rules, apart from the DOM (ui/touchControls.ts): when it is on, the stick, look and finger tracking,
+// engagement (touch mode's pointer lock) and when the controls are up.
+
+/** A frame of the touch controls, with InputFrame's meanings. The map pen has no button: it is Draw on the Map tab. */
+export interface TouchFrame extends MoveInput {
+  /** Use, once per tap. */
+  interact: boolean;
+  /** Lantern, once per tap. */
+  lantern: boolean;
+  /** Journal, once per tap. */
+  journal: boolean;
+  /** Pause, once per tap. */
+  pause: boolean;
+}
+
+/** The touch controls as Input reads them. */
+export interface TouchInput {
+  /** The run has the player (Start or Resume) and has not let go since (Pause, a hidden tab). */
+  readonly engaged: boolean;
+  /** This frame's controls. Look travel and taps are consumed. */
+  poll(): TouchFrame;
+}
+
+/** Where a finger landed: the stick walks, look turns the view. Buttons take their own fingers. */
+export type Zone = 'stick' | 'look';
+
+/** What changes whether the run has the player in touch mode. */
+export type EngageEvent = 'resume' | 'pause' | 'hidden';
+
+/** Touch controls when the main pointer is a finger, or with ?touch=1 for testing on a desktop. */
+export function touchModeWanted(env: { coarse: boolean; search: string }): boolean {
+  return env.coarse || /[?&]touch=1\b/.test(env.search);
+}
+
+/** The zone a finger landing at screen x takes, on a screen `width` px wide. */
+export function zoneAt(x: number, width: number): Zone {
+  return x < CONFIG.TOUCH.stickZone * width ? 'stick' : 'look';
+}
+
+/**
+ * The walk a stick pushed (dx, dy) screen px from where the thumb landed gives: up the screen is forward. Analog up to
+ * the ring, then held at full tilt; still inside the dead zone. Full tilt leaning forward sprints.
+ */
+export function stickVector(dx: number, dy: number): { forward: number; strafe: number; sprint: boolean } {
+  const T = CONFIG.TOUCH;
+  const tilt = Math.hypot(dx, dy) / T.stickRadius;
+  if (tilt < T.deadZone) return { forward: 0, strafe: 0, sprint: false };
+  const k = 1 / (T.stickRadius * Math.max(1, tilt));
+  const forward = -dy * k + 0; // + 0: no -0 when dy is 0
+  const strafe = dx * k + 0;
+  return { forward, strafe, sprint: Math.min(1, tilt) >= T.sprintAt && forward > 0.5 };
+}
+
+/** Whether the run has the player after `e`: Start and Resume engage; Pause and a hidden tab let go. */
+export function engagedAfter(engaged: boolean, e: EngageEvent): boolean {
+  switch (e) {
+    case 'resume':
+      return true;
+    case 'pause':
+    case 'hidden':
+      return false;
+  }
+}
+
+/**
+ * Whether the touch controls are up: in touch mode, while the run plays, and under the journal while the pen draws.
+ * Any other pause has a menu, the exit panel or the end screen up, and they hide.
+ */
+export function controlsShown(touch: boolean, reason: PauseReason | null, drawing: boolean): boolean {
+  return touch && (reason === null || (reason === 'menu' && drawing));
+}
+
+interface Finger {
+  zone: Zone;
+  /** Where it landed: the stick's centre. */
+  x0: number;
+  y0: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Every finger on the controls, each by its pointerId: one on the stick and one looking at most, so two thumbs walk
+ * and look at once. A finger lifted or cancelled lets go of whatever it held, so the player never walks on alone.
+ */
+export class FingerTracker {
+  private readonly fingers = new Map<number, Finger>();
+  /** Look travel in px since the last take(). */
+  private lookX = 0;
+  private lookY = 0;
+
+  /** A finger lands at (x, y) in `zone`. False, and it is ignored, when that zone is held already. */
+  down(id: number, x: number, y: number, zone: Zone): boolean {
+    if (this.fingers.has(id) || this.held(zone)) return false;
+    this.fingers.set(id, { zone, x0: x, y0: y, x, y });
+    return true;
+  }
+
+  move(id: number, x: number, y: number): void {
+    const f = this.fingers.get(id);
+    if (!f) return;
+    if (f.zone === 'look') {
+      this.lookX += x - f.x;
+      this.lookY += y - f.y;
+    }
+    f.x = x;
+    f.y = y;
+  }
+
+  /** The finger lifted. */
+  up(id: number): void {
+    this.fingers.delete(id);
+  }
+
+  /** The browser took the finger (a notification, a system gesture): it lets go, as if lifted. */
+  cancel(id: number): void {
+    this.fingers.delete(id);
+  }
+
+  /** Drops every finger and any look travel not yet taken. A finger still down must land again to count. */
+  release(): void {
+    this.fingers.clear();
+    this.lookX = this.lookY = 0;
+  }
+
+  /** The stick while a finger holds it: its centre, and the knob's offset from it, held to the ring. */
+  stick(): { x: number; y: number; dx: number; dy: number } | null {
+    const f = this.held('stick');
+    if (!f) return null;
+    const r = CONFIG.TOUCH.stickRadius;
+    const dx = f.x - f.x0, dy = f.y - f.y0;
+    const k = Math.min(1, r / (Math.hypot(dx, dy) || 1));
+    return { x: f.x0, y: f.y0, dx: dx * k + 0, dy: dy * k + 0 };
+  }
+
+  /** This frame's walk and look. The look travel is consumed; the stick holds as long as its finger does. */
+  take(): MoveInput {
+    const s = this.held('stick');
+    const walk = s ? stickVector(s.x - s.x0, s.y - s.y0) : { forward: 0, strafe: 0, sprint: false };
+    const k = CONFIG.TOUCH.lookScale;
+    const frame = { ...walk, lookDX: this.lookX * k, lookDY: this.lookY * k };
+    this.lookX = this.lookY = 0;
+    return frame;
+  }
+
+  private held(zone: Zone): Finger | null {
+    for (const f of this.fingers.values()) if (f.zone === zone) return f;
+    return null;
+  }
+}

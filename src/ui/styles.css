@@ -302,12 +302,29 @@ html, body {
 }
 
 .journal-book {
+  position: relative;
   padding: 10px 18px 10px;
   border-radius: 4px;
   background: #e9dcbc;
   color: #2a1d12;
   box-shadow: 0 10px 50px rgba(0, 0, 0, 0.65), inset 0 0 60px rgba(120, 90, 45, 0.3);
   font: 15px/1.45 Georgia, 'Times New Roman', serif;
+}
+
+/* Closes the journal (while drawing, as Done does). It takes the pointer, as the tabs do. */
+.journal-close {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(42, 29, 18, 0.6);
+  cursor: pointer;
+  pointer-events: auto;
+  font: 18px Georgia, 'Times New Roman', serif;
 }
 
 .journal-tabs {
@@ -381,7 +398,8 @@ html, body {
   touch-action: none;
 }
 
-/* No scrolling: under pointer lock nothing can scroll it. Journal.fitPages shrinks the hint text until all fits. */
+/* No scrolling: under pointer lock nothing can scroll it. Journal.fitPages shrinks the hint text until all fits.
+   Touch mode has no lock, so there the pane scrolls by finger instead (see the touch mode section). */
 .journal-pages {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -988,4 +1006,131 @@ html, body {
   margin: 0;
   text-align: left;
   font-family: ui-monospace, Menlo, monospace;
+}
+
+/* Touch mode: the controls over the view, under the journal (z 5) and the HUD (z 6). The layer takes every finger:
+   the left 45% walks with a floating stick, the rest looks, and the buttons take their own. */
+.touch {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch[hidden] {
+  display: none;
+}
+
+/* The stick's ring, centred where the thumb landed (its transform), and the knob at the push. Ring radius is
+   CONFIG.TOUCH.stickRadius. */
+.touch-stick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid rgba(242, 234, 214, 0.4);
+  background: rgba(10, 8, 6, 0.22);
+  pointer-events: none;
+}
+
+.touch-stick[hidden] {
+  display: none;
+}
+
+.touch-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: rgba(242, 234, 214, 0.55);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.touch-button {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(10, 8, 6, 0.5);
+  box-shadow: inset 0 0 0 2px rgba(242, 234, 214, 0.35);
+  color: #f2ead6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  font: 600 11px system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-button.down {
+  background: rgba(242, 234, 214, 0.28);
+}
+
+/* Use: large, bottom right, inside the safe area, labelled with what it does. Dimmed, it does nothing. */
+.touch-use {
+  right: calc(20px + env(safe-area-inset-right, 0px));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  width: 84px;
+  height: 84px;
+  font-size: 15px;
+}
+
+.touch-use.dim {
+  opacity: 0.35;
+}
+
+/* Lantern, beside Use on its left. */
+.touch-lantern {
+  right: calc(20px + 84px + 16px + env(safe-area-inset-right, 0px));
+  bottom: calc(20px + 12px + env(safe-area-inset-bottom, 0px));
+  width: 60px;
+  height: 60px;
+}
+
+/* Journal and Pause: top right, under the pages count. */
+.touch-journal,
+.touch-pause {
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  width: 48px;
+  height: 48px;
+  font-size: 10px;
+}
+
+.touch-pause {
+  right: calc(10px + env(safe-area-inset-right, 0px));
+}
+
+.touch-journal {
+  right: calc(10px + 48px + 10px + env(safe-area-inset-right, 0px));
+}
+
+/* A page closes on a tap anywhere. */
+.touch-mode .page-overlay {
+  pointer-events: auto;
+}
+
+/* The pen's journal takes every finger, so the controls under it rest until Done. */
+.touch-mode .journal.drawing {
+  pointer-events: auto;
+}
+
+/* The pages scroll by finger, so the hint text keeps its normal size. */
+.touch-mode .journal-pages {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  touch-action: pan-y;
 }

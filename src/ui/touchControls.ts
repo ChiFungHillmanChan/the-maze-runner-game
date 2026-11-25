@@ -1,0 +1,127 @@
+import { FingerTracker, zoneAt, type TouchFrame, type TouchInput } from '../game/touch';
+
+// Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
+// Use, Lantern, Journal and Pause buttons. The rules live in game/touch.ts; this is their DOM.
+
+type Tap = 'interact' | 'lantern' | 'journal' | 'pause';
+
+const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
+  Object.assign(doc.createElement('div'), { className, textContent: text });
+
+/**
+ * The touch controls, one layer of a run's UI. Every finger is tracked by its pointerId, so the stick, a look drag and
+ * a button can all be held at once. Buttons take their own fingers and never start a look. Hidden (show(false)) when
+ * not in touch mode and while a menu, the exit panel or the end screen is up; hiding lets go of every finger.
+ */
+export class TouchSource implements TouchInput {
+  /** The run has the player: Start and Resume engage; Pause and a hidden tab let go. Touch mode's pointer lock. */
+  engaged = false;
+  private readonly root: HTMLElement;
+  private readonly ring: HTMLElement;
+  private readonly knob: HTMLElement;
+  private readonly use: HTMLButtonElement;
+  private readonly fingers = new FingerTracker();
+  private readonly taps: Record<Tap, boolean> = { interact: false, lantern: false, journal: false, pause: false };
+  /** The Use button's verb; null dims it, and a tap on it does nothing. */
+  private useLabel: string | null = null;
+
+  constructor(uiRoot: HTMLElement) {
+    const doc = uiRoot.ownerDocument;
+    this.root = div(doc, 'touch');
+    this.root.hidden = true;
+    this.ring = this.root.appendChild(div(doc, 'touch-stick'));
+    this.knob = this.ring.appendChild(div(doc, 'touch-knob'));
+    this.ring.hidden = true;
+    const button = (className: string, text: string, tap: Tap): HTMLButtonElement => {
+      const b = Object.assign(doc.createElement('button'), { className: `touch-button ${className}`, textContent: text, type: 'button' });
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); // no focus, no emulated mouse events
+        e.stopPropagation(); // a button never starts a look
+        if (tap === 'interact' && this.useLabel === null) return; // dimmed: nothing in reach
+        this.taps[tap] = true;
+        b.classList.add('down');
+      });
+      const up = (): void => b.classList.remove('down');
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(type, up);
+      this.root.append(b);
+      return b;
+    };
+    this.use = button('touch-use dim', 'Use', 'interact');
+    button('touch-lantern', 'Lantern', 'lantern');
+    button('touch-journal', 'Journal', 'journal');
+    button('touch-pause', 'Pause', 'pause');
+    // A tap's click comes after the finger lifts, at the same spot, and by then the pause menu, the journal or the exit
+    // panel can be up there: Pause would resume at once. The controls act on the press, so their fingers make no click.
+    const noClick = (e: TouchEvent): void => {
+      if (e.cancelable) e.preventDefault();
+    };
+    this.root.addEventListener('touchstart', noClick, { passive: false });
+    this.root.addEventListener('touchend', noClick, { passive: false });
+    this.root.addEventListener('pointerdown', this.onDown);
+    this.root.addEventListener('pointermove', this.onMove);
+    this.root.addEventListener('pointerup', this.onLift);
+    this.root.addEventListener('pointercancel', this.onLift);
+    this.root.addEventListener('lostpointercapture', this.onLift);
+    uiRoot.append(this.root);
+  }
+
+  poll(): TouchFrame {
+    const frame = { ...this.fingers.take(), ...this.taps };
+    this.taps.interact = this.taps.lantern = this.taps.journal = this.taps.pause = false;
+    return frame;
+  }
+
+  /** Drops every finger: the stick lets go and a look drag stops. A finger still down must land again. */
+  release(): void {
+    this.fingers.release();
+    for (const b of this.root.querySelectorAll('.touch-button.down')) b.classList.remove('down');
+    this.drawStick();
+  }
+
+  /** The Use button's verb (Take, Hide, Step out, Sleep, Panel), or null to dim it while nothing is in reach. */
+  setUse(label: string | null): void {
+    if (label === this.useLabel) return;
+    this.useLabel = label;
+    if (label !== null) this.use.textContent = label; // dimmed, it keeps its last verb rather than flicker
+    this.use.classList.toggle('dim', label === null);
+  }
+
+  show(on: boolean): void {
+    if (on === !this.root.hidden) return;
+    this.root.hidden = !on;
+    if (!on) this.release();
+  }
+
+  private readonly onDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    if (e.button !== 0) return;
+    if (!this.fingers.down(e.pointerId, e.clientX, e.clientY, zoneAt(e.clientX, this.root.clientWidth))) return;
+    try {
+      this.root.setPointerCapture(e.pointerId); // its moves and lift come here wherever the finger goes
+    } catch {
+      // The pointer is already gone.
+    }
+    this.drawStick();
+  };
+
+  private readonly onMove = (e: PointerEvent): void => {
+    this.fingers.move(e.pointerId, e.clientX, e.clientY);
+    this.drawStick();
+  };
+
+  /** Lifted, cancelled by the browser, or its capture lost: the finger lets go of whatever it held. */
+  private readonly onLift = (e: PointerEvent): void => {
+    if (e.type === 'pointerup') this.fingers.up(e.pointerId);
+    else this.fingers.cancel(e.pointerId);
+    this.drawStick();
+  };
+
+  /** The ring where the stick's thumb landed and the knob at its push, shown only while the stick is held. */
+  private drawStick(): void {
+    const s = this.fingers.stick();
+    this.ring.hidden = s === null;
+    if (!s) return;
+    this.ring.style.transform = `translate(${s.x}px, ${s.y}px)`;
+    this.knob.style.transform = `translate(${s.dx}px, ${s.dy}px)`;
+  }
+}

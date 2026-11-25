@@ -22,6 +22,18 @@ export function gridToCanvas(x: number, y: number, size: number): { x: number; y
 
 export type PenTool = 'pen' | 'eraser';
 
+/** How a pen session ended: the Done button, M, or Esc (which leaves the pointer free, so the run pauses). */
+export type PenDone = 'button' | 'key' | 'esc';
+
+/**
+ * What ending a pen session does: Done and M close the journal and take the run back (the pointer lock, or in touch
+ * mode engagement), straight back to the maze; Esc only leaves draw mode, and the run lands on its pause menu.
+ */
+export function penExit(how: PenDone): { closeJournal: boolean; relock: boolean } {
+  const back = how !== 'esc';
+  return { closeJournal: back, relock: back };
+}
+
 /** The marks and the tool in hand. Points are in grid units; times are ms on one clock. */
 export class PenState {
   tool: PenTool = 'pen';

@@ -1,4 +1,5 @@
 import type { MoveInput } from './player';
+import type { TouchFrame, TouchInput } from './touch';
 
 export interface InputFrame extends MoveInput {
   /** E, once per press. */
@@ -17,9 +18,27 @@ const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'Escape', 'KeyM'] as const;
 type EdgeKey = (typeof EDGE_KEYS)[number];
 const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly string[]).includes(code);
 
+const clamp1 = (v: number): number => Math.max(-1, Math.min(1, v));
+
+/** The keys' frame with the touch controls' added: walking summed and held to ±1, look travel summed, presses ORed. */
+export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
+  return {
+    forward: clamp1(keys.forward + t.forward),
+    strafe: clamp1(keys.strafe + t.strafe),
+    sprint: keys.sprint || t.sprint,
+    lookDX: keys.lookDX + t.lookDX,
+    lookDY: keys.lookDY + t.lookDY,
+    interact: keys.interact || t.interact,
+    lantern: keys.lantern || t.lantern,
+    journal: keys.journal || t.journal,
+    pause: keys.pause || t.pause,
+    pen: keys.pen,
+  };
+}
+
 /**
- * Keyboard, mouse and pointer lock, read once per frame with poll(). Movement keys work with or without
- * pointer lock; mouse look only counts while the element holds the lock.
+ * Keyboard, mouse and pointer lock, read once per frame with poll(), plus the touch controls when given them. Movement
+ * keys work with or without pointer lock; mouse look only counts while the element holds the lock.
  */
 export class Input {
   locked = false;
@@ -28,7 +47,11 @@ export class Input {
   private dx = 0;
   private dy = 0;
 
-  constructor(private readonly element: HTMLElement, private readonly doc: Document = element.ownerDocument) {
+  constructor(
+    private readonly element: HTMLElement,
+    private readonly doc: Document = element.ownerDocument,
+    private readonly touch: TouchInput | null = null,
+  ) {
     doc.addEventListener('keydown', this.onKeyDown);
     doc.addEventListener('keyup', this.onKeyUp);
     doc.addEventListener('mousemove', this.onMouseMove);
@@ -50,6 +73,7 @@ export class Input {
   flush(): void {
     this.pressed.clear();
     this.dx = this.dy = 0;
+    this.touch?.poll(); // its taps and look travel go the same way; a held stick holds on
   }
 
   /** This frame's input. Mouse deltas and edge-triggered keys are consumed. */
@@ -69,7 +93,7 @@ export class Input {
     };
     this.dx = this.dy = 0;
     this.pressed.clear();
-    return frame;
+    return this.touch ? withTouch(frame, this.touch.poll()) : frame;
   }
 
   dispose(): void {
@@ -81,7 +105,8 @@ export class Input {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (e.code === 'Tab' && this.locked) e.preventDefault(); // unlocked, a menu is up and Tab moves its focus
+    // Unlocked (or disengaged in touch mode), a menu is up and Tab moves its focus.
+    if (e.code === 'Tab' && (this.locked || this.touch?.engaged)) e.preventDefault();
     if (isEdgeKey(e.code) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
     this.held.add(e.code);
   };

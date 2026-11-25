@@ -118,6 +118,14 @@ export const CONFIG = {
    */
   MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6, clearWindowMs: 3000 },
 
+  /**
+   * Touch mode's controls. stickRadius: px from where the thumb landed to the stick's ring, which is full tilt; a push
+   * inside deadZone of it (a share of the radius) is still, and one at sprintAt or more that leans forward sprints.
+   * lookScale: view turn per px of drag, as a multiple of the mouse's. stickZone: the share of the screen's width, from
+   * the left, where a finger takes the stick; the rest looks.
+   */
+  TOUCH: { stickRadius: 56, sprintAt: 0.95, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */

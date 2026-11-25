@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, pauseReason, soundHeld } from '../../src/game/pause';
+import { HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, pauseReason, runLocked, soundHeld } from '../../src/game/pause';
 
 test('pauseReason (Review Focus 5)', () => {
   const base = { locked: true, tabHidden: false, menuOpen: false, status: 'playing' as const };
@@ -106,4 +106,17 @@ test('M16: a held run (paused or ended) draws its first frame, then only every H
   held.slice(1).forEach((t, i) => expect(t - held[i]).toBeGreaterThanOrEqual(HELD_REDRAW_MS));
   expect(frames(1160, 1200, false)).toEqual([1160, 1176, 1192]); // running again: every frame at once
   expect(frames(1200, 1210, true)).toEqual([1200]); // a new hold draws its first frame again
+});
+
+test('touch engagement counts as the lock', () => {
+  // Game passes locked: runLocked(input.locked, touch, touchSource.engaged, doorOpen >= 0).
+  expect(runLocked(true, false, false, false)).toBe(true); // desktop, pointer locked
+  expect(runLocked(false, false, false, false)).toBe(false); // desktop, Esc freed it
+  expect(runLocked(false, false, true, false)).toBe(false); // engagement means nothing off touch mode
+  expect(runLocked(false, true, true, false)).toBe(true); // touch: engaged is the lock
+  expect(runLocked(false, true, false, false)).toBe(false); // touch: Pause, a hidden tab
+  expect(runLocked(false, true, false, true)).toBe(true); // the sinking door plays on to the end screen
+  expect(runLocked(false, false, false, true)).toBe(true);
+  expect(pauseReason({ locked: runLocked(false, true, true, false), tabHidden: false, menuOpen: false, status: 'playing' })).toBeNull();
+  expect(pauseReason({ locked: runLocked(false, true, false, false), tabHidden: false, menuOpen: false, status: 'playing' })).toBe('focus');
 });

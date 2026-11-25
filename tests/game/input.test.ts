@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { Input } from '../../src/game/input';
+import type { TouchFrame } from '../../src/game/touch';
+
+const still: TouchFrame = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, interact: false, lantern: false, journal: false, pause: false };
 
 // Node has EventTarget but no DOM: a fake document and element are enough to drive Input.
 type FakeDoc = EventTarget & { pointerLockElement: unknown };
@@ -126,6 +129,36 @@ describe('Input', () => {
     await expect(rejected).rejects.toThrow(); // handled, so nothing reaches the console as unhandled
     el.requestPointerLock.mockImplementationOnce(() => undefined); // older browsers return nothing
     expect(() => input.requestLock()).not.toThrow();
+  });
+
+  test('a touch source adds to the keys: walking summed and held to ±1, look travel summed, presses ORed', () => {
+    const t = { engaged: false, frames: [] as TouchFrame[], poll: () => t.frames.shift() ?? still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    key('keydown', 'KeyW');
+    key('keydown', 'KeyD');
+    t.frames.push({ ...still, forward: 0.5, strafe: -0.25, lookDX: 16, lookDY: -8, lantern: true, pause: true });
+    expect(touched.poll()).toEqual({
+      forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, interact: false, lantern: true, journal: false, pause: true, pen: false,
+    });
+    key('keyup', 'KeyW');
+    key('keyup', 'KeyD');
+    t.frames.push({ ...still, forward: 0.4, sprint: true, interact: true, journal: true });
+    expect(touched.poll()).toMatchObject({ forward: 0.4, strafe: 0, sprint: true, interact: true, journal: true, lantern: false });
+    t.frames.push({ ...still, lookDX: 30, interact: true });
+    touched.flush(); // a pause or a start forgets touch presses and look travel too
+    expect(t.frames).toHaveLength(0);
+    touched.dispose();
+  });
+
+  test('engaged in touch mode, Tab is the journal and never moves browser focus', () => {
+    const t = { engaged: true, poll: () => still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    input.dispose();
+    expect(key('keydown', 'Tab').defaultPrevented).toBe(true);
+    key('keyup', 'Tab');
+    t.engaged = false; // the pause menu is up
+    expect(key('keydown', 'Tab').defaultPrevented).toBe(false);
+    touched.dispose();
   });
 
   test('dispose stops listening', () => {

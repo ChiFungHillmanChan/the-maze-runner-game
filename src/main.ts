@@ -2,6 +2,7 @@ import { AudioEngine } from './audio/audio';
 import { seedFromText } from './core/rng';
 import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
 import { Game } from './game/Game';
+import { touchModeWanted } from './game/touch';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { EndScreen, PauseMenu, SettingsPanel, TitleScreen } from './ui/menus';
@@ -30,6 +31,8 @@ const renderer = createRenderer(app);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 let game: Game | null = null;
+/** Touch controls: on a finger-first device or with ?touch=1, and from the first touch on for the rest of the session. */
+let touch = touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search });
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -50,7 +53,7 @@ const title = new TitleScreen(ui, {
   settings: () => settingsPanel.open(),
 });
 const pause = new PauseMenu(ui, {
-  resume: () => game?.requestLock(), // a refusal (Chrome's re-lock cooldown) simply leaves the menu up
+  resume: () => game?.requestLock(), // engages in touch mode; a lock refusal (Chrome's re-lock cooldown) leaves the menu up
   settings: () => {
     pause.hide();
     settingsPanel.open();
@@ -62,7 +65,17 @@ const end = new EndScreen(ui, {
   title: () => toTitle(),
 });
 
-/** Call from a click: sound and the pointer lock both need the user gesture. */
+pause.setTouch(touch);
+/** The first touch turns touch mode on for the session: an iPad with a keyboard still gets the touch controls. */
+function onFirstTouch(): void {
+  document.removeEventListener('touchstart', onFirstTouch, true);
+  touch = true;
+  pause.setTouch(true);
+  game?.setTouch(true);
+}
+if (!touch) document.addEventListener('touchstart', onFirstTouch, { capture: true, passive: true });
+
+/** Call from a click or tap: sound and the pointer lock both need the user gesture. In touch mode the run engages. */
 function startRun(seed: number, save: SaveData | null = null): void {
   audio.unlock();
   closeRun();
@@ -70,7 +83,7 @@ function startRun(seed: number, save: SaveData | null = null): void {
   end.hide();
   settingsPanel.hide();
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, kv, settings,
+    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),

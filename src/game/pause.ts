@@ -4,7 +4,9 @@ import type { RunState } from '../core/rules';
  * Why the game is not running this frame:
  * - 'ended': the run is won or lost and the end screen is up.
  * - 'menu': something the player opened on purpose is up (the exit panel, settings, the map pen).
- * - 'focus': the pointer lock was lost (Esc, alt-tab) or the tab is hidden; a click resumes.
+ * - 'focus': the pointer lock was lost (Esc, alt-tab) or the tab is hidden; a click resumes. In touch mode there is no
+ *   pointer lock: being engaged stands in for it (see runLocked), so the Pause button or a hidden tab gives 'focus' and
+ *   a tap on Resume ends it.
  * - 'locking': the run asked for the pointer lock and has no answer yet (a run's first frames). It waits, with no
  *   pause menu and the sound left on, so the start never flashes "Click to resume".
  */
@@ -15,6 +17,15 @@ export interface PauseState {
   tabHidden: boolean;
   menuOpen: boolean;
   status: RunState['status'];
+}
+
+/**
+ * PauseState.locked: whether the run has the player's input. On a desktop that is the pointer lock; in touch mode it is
+ * engagement (Start and Resume engage; Pause and a hidden tab let go: touch.ts engagedAfter). The sinking exit door
+ * needs neither, so the escape plays on to the end screen.
+ */
+export function runLocked(pointerLocked: boolean, touch: boolean, engaged: boolean, doorOpening: boolean): boolean {
+  return pointerLocked || (touch && engaged) || doorOpening;
 }
 
 /** Null while the game runs. Logic freezes for every other answer (Review Focus 5). */

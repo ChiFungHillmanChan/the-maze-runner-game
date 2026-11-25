@@ -8,7 +8,8 @@ import type { World } from '../core/world';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
-import { Blackout, Fade, PageOverlay } from '../ui/overlays';
+import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
+import { TouchSource } from '../ui/touchControls';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
 import type { NightFlow } from './nightFlow';
@@ -17,6 +18,33 @@ import { WallTick } from './wallTick';
 
 /** Real seconds between map updates: what the player sees is taken in, and an open journal redrawn, this often. */
 const MAP_TICK = 0.25;
+
+/** What E or the Use button would do this frame: an Interaction in reach, or stepping out of the vines. */
+export type UseTarget = Interaction | { kind: 'stepOut' };
+
+/** Each use's prompt, without its key hint, and its verb on the touch Use button. */
+const USE: Record<UseTarget['kind'], { prompt: string; verb: string }> = {
+  page: { prompt: 'Take the page', verb: 'Take' },
+  hide: { prompt: 'Hide', verb: 'Hide' },
+  stepOut: { prompt: 'Step out', verb: 'Step out' },
+  bedroll: { prompt: 'Sleep until dawn', verb: 'Sleep' },
+  exit: { prompt: 'Use the panel', verb: 'Panel' },
+};
+
+/** The exit panel stays dark, and does nothing, until every page is held. */
+const panelDark = (t: UseTarget, pages: boolean[]): boolean => t.kind === 'exit' && !exitUnlocked(pages);
+
+/** The HUD prompt for `t`: 'E  Take the page' and so on. In touch mode the Use button carries the verb, so no key hint. */
+export function promptText(t: UseTarget, pages: boolean[], touch: boolean): string {
+  if (panelDark(t, pages)) return `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
+  const text = USE[t.kind].prompt;
+  return touch ? text : `E  ${text}`;
+}
+
+/** The touch Use button's label for `t`, or null (dimmed) while nothing is in reach or the panel is dark. */
+export function useLabel(t: UseTarget | null, pages: boolean[]): string | null {
+  return t === null || panelDark(t, pages) ? null : USE[t.kind].verb;
+}
 
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
 export interface UiRun {
@@ -28,8 +56,8 @@ export interface UiRun {
 }
 
 /**
- * One run's in-game UI: the HUD, journal, page overlay, exit panel and fade, all built into one layer of #ui that
- * dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the HUD each frame, and toasts.
+ * One run's in-game UI: the HUD, journal, page overlay, exit panel, fade and touch controls, all built into one layer
+ * of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the HUD each frame, and toasts.
  */
 export class GameUi {
   readonly root: HTMLElement;
@@ -38,8 +66,12 @@ export class GameUi {
   readonly exitPanel: ExitPanel;
   /** Sleeping and being caught: time stands still under it. */
   readonly blackout: Blackout;
-  /** This frame's interaction prompt. */
-  prompt: string | null = null;
+  /** The touch controls; hidden unless touch mode is on. */
+  readonly touchSource: TouchSource;
+  /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
+  use: UseTarget | null = null;
+  /** Touch mode (setTouch). */
+  private touch = false;
   private readonly hud: Hud;
   private readonly fade: Fade;
   /** A toast waiting for the next HUD update. */
@@ -55,12 +87,20 @@ export class GameUi {
     const doc = uiRoot.ownerDocument;
     this.root = uiRoot.appendChild(Object.assign(doc.createElement('div'), { className: 'game-ui' }));
     this.root.append(Object.assign(doc.createElement('div'), { className: 'crosshair' }));
+    this.touchSource = new TouchSource(this.root);
     this.hud = new Hud(this.root);
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
     this.exitPanel = new ExitPanel(this.root, new ExitPanelModel(r.world.code), onEscape, onWrongCode);
     this.fade = new Fade(this.root);
     this.blackout = new Blackout(this.fade);
+  }
+
+  /** Touch mode on or off: prompts drop their key hints, a tap closes a page, and the journal's pages scroll. */
+  setTouch(on: boolean): void {
+    this.touch = on;
+    this.root.classList.toggle('touch-mode', on);
+    this.journal.setTouch(on);
   }
 
   /** A toast on the next HUD update. */
@@ -114,38 +154,29 @@ export class GameUi {
       phase: tp.phase,
       phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
       pages: run.pages.filter(Boolean).length,
-      prompt: this.prompt,
+      prompt: this.use && this.promptFor(this.use),
       toast: this.toast,
       hide: night.hideMeter(),
     });
     this.toast = null;
+    this.touchSource.setUse(useLabel(this.use, run.pages));
   }
 
   /** The prompt for what the player could interact with. */
-  promptFor(t: Interaction): string {
-    switch (t.kind) {
-      case 'page':
-        return 'E  Take the page';
-      case 'exit': {
-        const pages = this.r.run.pages;
-        return exitUnlocked(pages) ? 'E  Use the panel' : `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
-      }
-      case 'bedroll':
-        return 'E  Sleep until dawn';
-      case 'hide':
-        return 'E  Hide';
-    }
+  promptFor(t: UseTarget): string {
+    return promptText(t, this.r.run.pages, this.touch);
   }
 
   /** Shows a page just taken, with its glyph and hint. */
   openPage(page: number): void {
     const { world } = this.r;
-    this.pageOverlay.open(page, world.code[page - 1], world.pages[page - 1].hint);
+    this.pageOverlay.open(page, world.code[page - 1], world.pages[page - 1].hint, pageCloseHint(this.touch));
     this.pageMoveLatch = true;
   }
 
   /**
-   * An open page closes on E or a fresh movement key; the exit panel closes on E or Esc. Both swallow the E.
+   * An open page closes on E (or Use) or a fresh move, and in touch mode on a tap on it (PageOverlay's own); the exit
+   * panel closes on E or Esc. Both swallow the E.
    * Returns false while an overlay holds the player still.
    */
   overlayKeys(input: InputFrame): boolean {

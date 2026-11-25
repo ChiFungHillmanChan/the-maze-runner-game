@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { N } from '../../src/core/grid';
-import { PAD, PenState, canvasToGrid, gridToCanvas } from '../../src/ui/pen';
+import { PAD, PenState, canvasToGrid, gridToCanvas, penExit } from '../../src/ui/pen';
 
 test('canvas and grid map both ways', () => {
   const size = 600;
@@ -98,4 +98,10 @@ test('drawing between the two Clear taps disarms it', () => {
   expect(pen.clearArmed(600)).toBe(false);
   expect(pen.clear(700)).toBe(false);
   expect(pen.strokes).toHaveLength(2);
+});
+
+test('leaving the pen: Done and M close the journal and take the run back; Esc does neither, so the run pauses', () => {
+  expect(penExit('button')).toEqual({ closeJournal: true, relock: true });
+  expect(penExit('key')).toEqual({ closeJournal: true, relock: true });
+  expect(penExit('esc')).toEqual({ closeJournal: false, relock: false });
 });

@@ -7,16 +7,20 @@ import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import { glyphCanvas } from './glyphs';
-import { PAD, PenState, canvasToGrid, gridToCanvas, type PenTool } from './pen';
+import { PAD, PenState, canvasToGrid, gridToCanvas, penExit, type PenDone, type PenTool } from './pen';
 
 export type JournalTab = 'map' | 'pages' | 'code';
 const TABS: readonly JournalTab[] = ['map', 'pages', 'code'];
 const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code: 'Code' };
 
 /** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
-const HINT_MAX = 13.5;
-const HINT_MIN = 8;
+export const HINT_MAX = 13.5;
+export const HINT_MIN = 8;
 const HINT_STEP = 0.5;
+
+/** The smallest the hint text shrinks to. In touch mode the pages pane scrolls by finger, so it keeps its normal size. */
+export const hintFloor = (touch: boolean): number => (touch ? HINT_MAX : HINT_MIN);
+
 /** Stale cells: their walls and wash are drawn at this opacity, under diagonal hatching. */
 const STALE_ALPHA = 0.4;
 const GRAPHITE = '38, 33, 28';
@@ -24,11 +28,11 @@ const RED_PENCIL = '#a33a2c';
 /** The player's own marks: blue ink, apart from the map's graphite and red pencil. */
 const INK = '#2a4d9c';
 
-const FOOT_READING = 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
-const FOOT_DRAWING = 'Drawing: time stands still  ·  M or Done  back to the maze';
-
-/** How a pen session ended: the Done button, M, or Esc (which leaves the pointer free, so the run pauses). */
-export type PenDone = 'button' | 'key' | 'esc';
+/** The journal's footer: its keys while reading or drawing, or in touch mode its buttons (no M, no Tab, no Q). */
+export function journalFoot(drawing: boolean, touch: boolean): string {
+  if (drawing) return `Drawing: time stands still  ·  ${touch ? 'Done' : 'M or Done'}  back to the maze`;
+  return touch ? 'Journal button  close  ·  tap a tab to turn' : 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
+}
 
 interface RenderArgs {
   world: World;
@@ -56,6 +60,8 @@ function wobble(n: number, salt: number): number {
  *
  * Draw mode (M, or Draw on the Map tab) puts a pen on the map; Game counts it as a menu, so time stands still until
  * Done, M or Esc. The marks are kept in grid units, so they stay put when the walls move.
+ *
+ * The ✕ in the corner closes it (while drawing, as Done does). In touch mode the pages pane scrolls by finger.
  */
 export class Journal {
   isOpen = false;
@@ -89,11 +95,21 @@ export class Journal {
   private pagesKey = '';
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
+  /** Touch mode (setTouch). */
+  private touch = false;
 
   constructor(uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
     this.root = div(doc, 'journal');
     this.root.hidden = true;
     const book = this.root.appendChild(div(doc, 'journal-book'));
+    const close = Object.assign(doc.createElement('button'), { className: 'journal-close', textContent: '✕', type: 'button' });
+    close.setAttribute('aria-label', 'Close the journal');
+    close.addEventListener('click', () => {
+      close.blur();
+      if (this.drawing) this.finishPen('button');
+      else this.close();
+    });
+    book.append(close);
     const tabs = book.appendChild(div(doc, 'journal-tabs'));
     this.tabButtons = {} as Record<JournalTab, HTMLButtonElement>;
     for (const t of TABS) {
@@ -133,11 +149,13 @@ export class Journal {
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.addEventListener('lostpointercapture', this.onPointerCancel);
     this.foot = div(doc, 'journal-foot');
     book.append(...TABS.map((t) => this.panes[t]), this.foot);
     this.syncPen();
     uiRoot.append(this.root);
     doc.addEventListener('keydown', this.onKeyDown);
+    doc.defaultView?.addEventListener('resize', this.onResize);
   }
 
   open(tab: JournalTab): void {
@@ -175,6 +193,15 @@ export class Journal {
     this.draw();
   }
 
+  /** Touch mode: the footer names buttons, and the pages pane scrolls (the hint text keeps its normal size). */
+  setTouch(on: boolean): void {
+    if (on === this.touch) return;
+    this.touch = on;
+    this.fitKey = ''; // re-fit the hint text to the new floor
+    this.syncPen();
+    this.draw();
+  }
+
   /** The run's marks, as saved; a new run has none. */
   setMarks(strokes: Stroke[]): void {
     this.pen.strokes = strokes;
@@ -190,6 +217,7 @@ export class Journal {
 
   dispose(): void {
     this.doc.removeEventListener('keydown', this.onKeyDown);
+    this.doc.defaultView?.removeEventListener('resize', this.onResize);
     this.doc.defaultView?.cancelAnimationFrame(this.paintRaf);
     this.doc.defaultView?.clearTimeout(this.clearTimer);
     this.root.remove();
@@ -206,10 +234,20 @@ export class Journal {
     if (e.code === 'KeyQ') this.show(TABS[(TABS.indexOf(this.tab) + 1) % TABS.length]);
   };
 
-  /** Done and M go back to the maze, closing the journal; Esc only leaves draw mode, and the run pauses. */
+  /**
+   * While drawing the run is paused, so no map tick redraws the journal: a phone turned or a window resized would
+   * leave the map stretched. The sketch is redrawn at the new size.
+   */
+  private readonly onResize = (): void => {
+    if (!this.drawing) return;
+    this.sketchStale = true;
+    this.queuePaint();
+  };
+
+  /** Done and M go back to the maze, closing the journal; Esc only leaves draw mode, and the run pauses (penExit). */
   private finishPen(how: PenDone): void {
     this.closePen();
-    if (how !== 'esc') this.close();
+    if (penExit(how).closeJournal) this.close();
     this.onPenDone(how);
   }
 
@@ -245,7 +283,7 @@ export class Journal {
     b.clear.textContent = armed ? 'Clear all?' : 'Clear';
     b.clear.classList.toggle('armed', armed);
     for (const t of TABS) this.tabButtons[t].disabled = this.drawing && t !== 'map';
-    this.foot.textContent = this.drawing ? FOOT_DRAWING : FOOT_READING;
+    this.foot.textContent = journalFoot(this.drawing, this.touch);
   }
 
   /** The pointer's spot on the map, in grid units. */
@@ -277,7 +315,7 @@ export class Journal {
     this.endPress();
   };
 
-  /** A finger the browser takes keeps the stroke it drew so far. */
+  /** A finger the browser takes, or a lost capture, keeps the stroke drawn so far and frees the pen for the next press. */
   private readonly onPointerCancel = (e: PointerEvent): void => {
     if (e.pointerId === this.pointerId) this.endPress();
   };
@@ -318,16 +356,18 @@ export class Journal {
 
   /**
    * Every held page must be readable in full, and nothing can scroll under pointer lock, so the hint text shrinks
-   * until the pages fit the pane. Re-fitted only when the pages or the pane size change.
+   * until the pages fit the pane. Re-fitted only when the pages or the pane size change. In touch mode the pane
+   * scrolls instead, so the text stays at its normal size (hintFloor).
    */
   private fitPages(): void {
     const pane = this.panes.pages;
     const key = `${this.pagesKey}|${pane.clientWidth}x${pane.clientHeight}`;
     if (key === this.fitKey) return;
     this.fitKey = key;
+    const floor = hintFloor(this.touch);
     let size = HINT_MAX;
     pane.style.setProperty('--hint-size', `${size}px`);
-    while (pane.scrollHeight > pane.clientHeight && size > HINT_MIN) {
+    while (pane.scrollHeight > pane.clientHeight && size > floor) {
       size -= HINT_STEP;
       pane.style.setProperty('--hint-size', `${size}px`);
     }
