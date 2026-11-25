@@ -142,7 +142,7 @@ export class Soundscape {
    * A vault door warning now takes a voice ahead of every wall piece, from the frame vaultWarningAt turns true (the
    * vaultWarn event, or a debug jump into the window) until it turns false (vaultClosed, or a jump out). Other
    * voices stop the frame their piece stops moving. About 4 times a second the rest are re-picked for the nearest
-   * moving pieces, which also moves each voice along with its piece; the first pieces to move get one at once.
+   * moving pieces, which also moves each voice along with its piece; the first wall pieces to move get one at once.
    */
   private grind(f: SoundFrame): void {
     const warning = this.warning;
@@ -154,8 +154,11 @@ export class Soundscape {
       this.out.grindStop(id);
       this.grinding.delete(id);
     }
+    // A warning door without a voice, or wall pieces moving with none voiced (a wave starting), are picked at once.
     const unvoiced = warning.some((d) => !this.grinding.has(d.id));
-    if (unvoiced || (this.grinding.size === 0 && f.movers.length > 0)) this.repick = 0;
+    let wallVoiced = false;
+    for (const id of this.grinding) if (!has(warning, id)) wallVoiced = true;
+    if (unvoiced || (!wallVoiced && f.movers.some((m) => !has(warning, m.id)))) this.repick = 0;
     if ((this.repick -= f.dt) > 0) return;
     this.repick = A.grindRepick;
     const { x, z } = f.player;

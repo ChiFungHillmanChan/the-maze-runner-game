@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { CELL_COUNT, DIRS, cellCenter, cellIdx, edgeCells, edgeCenter, edgeIsVertical, edgeOfSide, type Dir } from '../core/grid';
@@ -32,14 +33,16 @@ export interface MazeMeshes {
 }
 
 /**
- * A stone plaque across the top of a vault doorway, on its outer face, with a warning mark on it. The world gives
- * a vault no glyph of its own (its page's glyph is part of the code), so every vault shows the same fixed mark:
- * a ring around a downward triangle.
+ * A stone plaque across the top of a vault doorway with a warning mark on it, on the outer face and mirrored on the
+ * inner face for the player inside (R18). The world gives a vault no glyph of its own (its page's glyph is part of
+ * the code), so every vault shows the same fixed mark: a ring around a downward triangle.
  */
 export interface VaultGlyph {
-  /** At the centre of the mark; local +z points out of the vault, local +x along the wall. */
+  /** The outer face, at the centre of the mark; local +z points out of the vault, local +x along the wall. */
   group: THREE.Group;
-  /** The mark's parts, all drawn with `material`. */
+  /** The inner face, likewise, with local +z pointing into the vault. */
+  inner: THREE.Group;
+  /** The outer and inner marks, both drawn with `material`. */
   marks: THREE.Mesh[];
   /** This vault's own; its emissiveIntensity is the glow. */
   material: THREE.MeshStandardMaterial;
@@ -158,35 +161,40 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   });
 
   const plaqueGeo = wallGeometry(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
-  const markGeos = [new THREE.RingGeometry(0.34, 0.46, 40), new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)];
-  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, doorMat, markGeos, i));
+  const markGeo = mergeGeometries([new THREE.RingGeometry(0.34, 0.46, 40), new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)]);
+  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, doorMat, markGeo, i));
 
   const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
 
-  group.add(fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors, ...vaultGlyphs.map((g) => g.group));
+  group.add(fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors, ...vaultGlyphs.flatMap((g) => [g.group, g.inner]));
   return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, ivy, moving: [], vaultGlyphs };
 }
 
 function buildVaultGlyph(
-  cell: number, door: number, plaqueGeo: THREE.BufferGeometry, plaqueMat: THREE.Material, markGeos: THREE.BufferGeometry[], i: number,
+  cell: number, door: number, plaqueGeo: THREE.BufferGeometry, plaqueMat: THREE.Material, markGeo: THREE.BufferGeometry, i: number,
 ): VaultGlyph {
   const at = edgeCenter(door), inside = cellCenter(cell);
   const ox = Math.sign(at.x - inside.x), oz = Math.sign(at.z - inside.z); // out of the vault, a unit grid step
-  const group = new THREE.Group();
-  group.name = `vaultGlyph${i}`;
-  const off = T / 2 + PLAQUE_D + GLYPH_GAP;
-  group.position.set(at.x + ox * off, GLYPH_Y, at.z + oz * off);
-  group.rotation.y = Math.atan2(ox, oz);
-  const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
-  plaque.position.set(0, -PLAQUE_H / 2, -(PLAQUE_D / 2 + GLYPH_GAP));
-  plaque.castShadow = plaque.receiveShadow = true;
   const material = new THREE.MeshStandardMaterial({
     color: 0x2a1a10, emissive: GLYPH_COLOR, emissiveIntensity: GLYPH_CALM, roughness: 0.6,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  const marks = markGeos.map((geo) => new THREE.Mesh(geo, material));
-  group.add(plaque, ...marks);
-  return { group, marks, material, pulsing: false };
+  /** A plaque and mark on one face of the doorway: `s` = 1 outside the vault, -1 inside. */
+  const face = (s: number, name: string): { group: THREE.Group; mark: THREE.Mesh } => {
+    const group = new THREE.Group();
+    group.name = name;
+    const off = s * (T / 2 + PLAQUE_D + GLYPH_GAP);
+    group.position.set(at.x + ox * off, GLYPH_Y, at.z + oz * off);
+    group.rotation.y = Math.atan2(s * ox, s * oz);
+    const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
+    plaque.position.set(0, -PLAQUE_H / 2, -(PLAQUE_D / 2 + GLYPH_GAP));
+    plaque.castShadow = plaque.receiveShadow = true;
+    const mark = new THREE.Mesh(markGeo, material);
+    group.add(plaque, mark);
+    return { group, mark };
+  };
+  const outer = face(1, `vaultGlyph${i}`), inner = face(-1, `vaultGlyph${i}Inner`);
+  return { group: outer.group, inner: inner.group, marks: [outer.mark, inner.mark], material, pulsing: false };
 }
 
 /** The glyph's emissive intensity: steady when calm, pulsing at GLYPH_PULSE_HZ (real seconds) while warning. */

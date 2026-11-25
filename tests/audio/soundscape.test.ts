@@ -263,6 +263,15 @@ test('R17: a clock jump into the warning window starts the door grind at once; a
   expect(nightRun(scape, rec, 4, 136, 136 + DT, [door])[0].on).toEqual([500]);
 });
 
+test('R17: a wave that starts while a door is warning is voiced on its first frame', () => {
+  const rec = new Recorder();
+  const door: Mover = { id: 500, position: { x: 12, z: 0 } };
+  const scape = new Soundscape(rec, [{ vault: vault([2]), door }]);
+  nightRun(scape, rec, 2, 121, 121.1, []); // the door holds a voice; the next re-pick is still 0.15 s off
+  const [first] = nightRun(scape, rec, 2, 121.1, 121.1 + DT, [mover(1, 2, 0), mover(2, 3, 0)]);
+  expect(first.on).toEqual([1, 2, 500]);
+});
+
 // ---- wind and the listener ----
 
 test('wind blows by day, dies away over dusk, is still at night and rises again over dawn', () => {

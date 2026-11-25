@@ -159,6 +159,15 @@ describe('R17: vault glyphs', () => {
       expect(beyond).toBeGreaterThan(CONFIG.WALL_T / 2);
       expect(beyond).toBeLessThan(CONFIG.WALL_T);
       expect(Math.hypot(at.x - door.x, at.z - door.z) - beyond).toBeCloseTo(0, 6);
+      // R18: mirrored on the inner face, facing into the vault, for the player inside.
+      const inner = g.inner.getWorldPosition(new THREE.Vector3());
+      const within = ((inner.x - door.x) * out.x + (inner.z - door.z) * out.z) / Math.hypot(out.x, out.z);
+      expect(within).toBeLessThan(-CONFIG.WALL_T / 2);
+      expect(within).toBeGreaterThan(-CONFIG.WALL_T);
+      expect(inner.y).toBeCloseTo(at.y);
+      const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(g.inner.getWorldQuaternion(new THREE.Quaternion()));
+      expect(facing.x * (inside.x - door.x) + facing.z * (inside.z - door.z)).toBeGreaterThan(0);
+      expect(g.marks).toHaveLength(2);
       g.marks.forEach((mesh) => expect(mesh.material).toBe(g.material));
       expect(g.material.emissive.getHex()).not.toBe(0);
     });

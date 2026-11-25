@@ -53,6 +53,13 @@ const HEART_LOOKAHEAD = 0.2;
 /** How long doorOpen() rumbles by default: as long as Game's door takes to sink. */
 const DOOR_SECONDS = 2;
 
+/**
+ * A voice let go less than HANDOVER s ago is still fading. Handed to a new piece, it first dips to silence with time
+ * constant HANDOVER_DIP, and only HANDOVER_GAP s later moves, takes its new character and comes back up.
+ */
+const HANDOVER = 0.3;
+const HANDOVER_DIP = 0.008;
+const HANDOVER_GAP = 0.04;
 /** R17: a vault door grinding through its warning is a slow, deep ratchet: judder rate and depth, and pitch scales. */
 const RATCHET = { judder: 2.2, depth: 0.55, rumble: 0.7, grit: 0.65 };
 
@@ -202,9 +209,15 @@ export class AudioEngine {
     for (const v of g.grind) if (v.id === null && (!free || v.freeSince < free.freeSince)) free = v;
     if (!free) return; // every voice is taken; the soundscape decides which pieces get them
     free.id = id;
-    movePanner(free.panner, pos, t, 0);
-    if (free.ratchet !== ratchet) voiceCharacter(free, ratchet, t, jump); // silent until now, so it can jump
-    glide(free.out.gain, GRIND_LEVEL, t, GLIDE_VOICE);
+    let at = t;
+    if (t - free.freeSince < HANDOVER) {
+      glide(free.out.gain, 0, t, HANDOVER_DIP); // still sounding for its last piece: silence it first
+      at = t + HANDOVER_GAP;
+    }
+    // Silent by `at`, so the voice can jump to its new place and character there.
+    movePanner(free.panner, pos, at, 0);
+    if (free.ratchet !== ratchet) voiceCharacter(free, ratchet, at, jump);
+    glide(free.out.gain, GRIND_LEVEL, at, GLIDE_VOICE);
   }
 
   grindStop(id: number): void {
@@ -651,7 +664,7 @@ function grindVoice(ctx: AudioContext, white: AudioBuffer, brown: AudioBuffer, m
   rumble.start();
   judder.start();
   return {
-    id: null, out, panner: p, freeSince: 0, ratchet: false,
+    id: null, out, panner: p, freeSince: -Infinity, ratchet: false,
     judderRate: judder.frequency, judderDepth: depth.gain, rumblePitch: rumble.frequency, gritTone: gritTone.frequency, plain,
   };
 }

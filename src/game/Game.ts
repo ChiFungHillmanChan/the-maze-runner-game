@@ -1,6 +1,6 @@
 import type { Object3D, WebGLInfo } from 'three';
 import { AudioEngine } from '../audio/audio';
-import { Soundscape } from '../audio/soundscape';
+import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
 import { GameClock, PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
 import { CELL_COUNT, N, cellIdx, worldToCell } from '../core/grid';
@@ -67,6 +67,8 @@ export class Game {
   readonly debug: DebugOverlay | null;
   readonly audio = new AudioEngine();
   private readonly soundscape: Soundscape;
+  /** The soundscape's frame: the live player, Husks and moving pieces, with the rest refreshed in place each frame. */
+  private readonly sound: SoundFrame;
   private readonly dust = new WallDust();
   private readonly hint: HTMLElement;
   /** Indexed by page - 1. */
@@ -103,7 +105,6 @@ export class Game {
     for (const t of Object.values(tex)) t.anisotropy = anisotropy;
     this.maze = buildMazeMeshes(this.world, tex);
     this.view.scene.add(this.maze.group);
-    this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
 
     this.view.scene.add(this.dust.points);
 
@@ -119,6 +120,10 @@ export class Game {
     this.night.warmUp(() => this.view.renderer.compile(this.view.scene, this.view.camera));
     this.clock = new GameClock(this.world.vaults.map((v) => v.nights));
     this.player = newPlayer(YARD_CENTRE);
+    this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
+    this.sound = {
+      dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.husks, movers: this.maze.moving,
+    };
 
     const canvas = this.view.renderer.domElement;
     this.input = new Input(canvas);
@@ -161,16 +166,12 @@ export class Game {
     this.update(dt);
     this.draw(now, dt);
     this.updateHud();
-    // After draw, whose applyPoses lists the pieces moving this frame.
-    this.soundscape.update({
-      dt,
-      tp: this.clock.timePoint(),
-      player: this.player,
-      hidden: this.night.hiddenIn >= 0,
-      silentSteps: this.blackout.active || this.doorOpen >= 0 || this.run.status !== 'playing',
-      husks: this.night.husks,
-      movers: this.maze.moving,
-    });
+    const sound = this.sound; // after draw, whose applyPoses lists the pieces moving this frame
+    sound.dt = dt;
+    sound.tp = this.clock.timePoint();
+    sound.hidden = this.night.hiddenIn >= 0;
+    sound.silentSteps = this.blackout.active || this.doorOpen >= 0 || this.run.status !== 'playing';
+    this.soundscape.update(sound);
     this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages, this.night);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);

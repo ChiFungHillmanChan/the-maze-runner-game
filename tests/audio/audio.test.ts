@@ -13,13 +13,20 @@ test('the heartbeat is 60 bpm from 20 m out, 140 from 3 m in, and quickens stead
 
 // ---- a stand-in AudioContext: every node is a proxy whose params remember their last target ----
 
+/** An AudioParam whose value is its last target, and which logs every automation call as [method, value, time]. */
 class FakeParam {
   value = 0;
-  setValueAtTime(v: number) { this.value = v; return this; }
-  setTargetAtTime(v: number) { this.value = v; return this; }
-  linearRampToValueAtTime(v: number) { this.value = v; return this; }
-  exponentialRampToValueAtTime(v: number) { this.value = v; return this; }
+  readonly events: [string, number, number][] = [];
+  setValueAtTime(v: number, t: number) { return this.log('setValueAtTime', v, t); }
+  setTargetAtTime(v: number, t: number) { return this.log('setTargetAtTime', v, t); }
+  linearRampToValueAtTime(v: number, t: number) { return this.log('linearRampToValueAtTime', v, t); }
+  exponentialRampToValueAtTime(v: number, t: number) { return this.log('exponentialRampToValueAtTime', v, t); }
   cancelScheduledValues() { return this; }
+  private log(method: string, v: number, t: number) {
+    this.value = v;
+    this.events.push([method, v, t]);
+    return this;
+  }
 }
 
 const NODE_METHODS = ['connect', 'disconnect', 'start', 'stop', 'setPosition', 'setOrientation'];
@@ -37,6 +44,7 @@ function fakeNode(): object {
 
 let built = 0;
 let nodes = 0;
+let lastCtx: FakeAudioContext;
 
 class FakeAudioContext {
   state = 'running';
@@ -44,7 +52,7 @@ class FakeAudioContext {
   sampleRate = 8000;
   destination = fakeNode();
   listener = fakeNode() as Record<string, FakeParam>;
-  constructor() { built++; }
+  constructor() { built++; lastCtx = this; }
   resume() { return Promise.resolve(); }
   close() { return Promise.resolve(); }
   createBuffer(_channels: number, length: number) {
@@ -169,4 +177,49 @@ test('R17: a grind voice started as a ratchet says so, and a plain piece reusing
   a.grindStop(1);
   for (let id = 2; id < 2 + CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: id, z: 0 });
   expect(a.probe().grind.every((v) => v.ratchet === false)).toBe(true);
+});
+
+/** The engine's private grind pool, for tests that read the automation its params received. */
+interface PooledVoice { id: number | null; out: { gain: FakeParam }; panner: { positionX: FakeParam; positionZ: FakeParam }; judderRate: FakeParam }
+const poolOf = (a: AudioEngine): PooledVoice[] => (a as unknown as { g: { grind: PooledVoice[] } }).g.grind;
+
+test('a voice handed straight from one piece to another fades out before it moves or changes character', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  for (let id = 1; id <= CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: 40, z: id }); // the pool is full
+  const v = poolOf(a).find((voice) => voice.id === 3)!;
+  lastCtx.currentTime = 2;
+  a.grindStop(3); // a re-pick drops piece 3 ...
+  const params = [v.out.gain, v.panner.positionX, v.panner.positionZ, v.judderRate];
+  for (const p of params) p.events.length = 0;
+  a.grindStart(99, { x: 3, z: -1 }, true); // ... and hands its voice, still fading, to a near piece as a ratchet
+  expect(v.id).toBe(99);
+  const [gain, px, pz, judder] = params.map((p) => p.events);
+  const fall = gain.find(([, value]) => value === 0)!;
+  const rise = gain.find(([, value]) => value > 0)!;
+  expect(fall[2]).toBe(2); // the gain dips at once
+  for (const ev of [...px, ...pz, ...judder]) {
+    expect(ev[0]).toBe('setValueAtTime'); // the move and the new character land as one step, while silent
+    expect(ev[2]).toBeGreaterThan(fall[2]);
+  }
+  expect(px.at(-1)![1]).toBe(3);
+  expect(pz.at(-1)![1]).toBe(-1);
+  expect(rise[2]).toBeGreaterThanOrEqual(Math.max(px[0][2], judder[0][2])); // and only then comes back up
+});
+
+test('a voice that has been free a while is placed at once, as it is already silent', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  for (let id = 1; id <= CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: 40, z: id });
+  const v = poolOf(a).find((voice) => voice.id === 3)!;
+  lastCtx.currentTime = 2;
+  a.grindStop(3);
+  lastCtx.currentTime = 3;
+  v.out.gain.events.length = v.panner.positionX.events.length = 0;
+  a.grindStart(99, { x: 3, z: -1 });
+  expect(v.panner.positionX.events).toEqual([['setValueAtTime', 3, 3]]);
+  expect(v.out.gain.events.filter(([, value]) => value === 0)).toEqual([]);
+  expect(v.out.gain.events.find(([, value]) => value > 0)![2]).toBe(3);
 });
