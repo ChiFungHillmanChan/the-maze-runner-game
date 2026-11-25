@@ -1,4 +1,4 @@
-# Shiftwall: endless overtime after night 7 (short design)
+# Shiftwall: endless overtime after night 7, and hiding on a 12-second breath (short design)
 
 ## Intent
 
@@ -88,3 +88,75 @@ player can still find every page and still win. (User request, 25 Nov 2026.)
   - the debug "next dawn" and "next wave" limits
 - **The builder decides:** the exact red of the chip, where the overtime test fixtures live, and how
   `planNights` is split up to generate nights one at a time.
+
+The user approved part 1 ("good", 25 Nov 2026), reading "always die" as applying from day 8 on.
+
+---
+
+# Part 2: hiding on a 12-second breath
+
+## Intent
+
+Today a hidden player is safe for as long as they like. The only threat is a Husk that sniffs their spot, and
+holding Space beats that. With overtime there is no bedroll after night 7, so a player could hide all night. The
+user wants hiding to have a rhythm and a risk:
+
+- A visible timer runs while hidden.
+- Every 12 seconds the player steps out on their own, breathes for 1.5 seconds, and steps back in.
+- During those 1.5 seconds a Husk may see or smell them.
+- Getting back in before a Husk notices is fine, and the 12 seconds start again.
+
+(User request, 25 Nov 2026.)
+
+## What the player gets
+
+- **In the vines, you hold your breath.** A **12 s air timer** shows at the bottom centre, as a draining bar with
+  the seconds left. It replaces today's breath meter. While the timer runs, no Husk can see, sense or smell you,
+  including one sniffing your spot. *(My call: this follows from "if we hide back before the Husk sees us, it's
+  OK".)*
+- **At 0 s you step out on your own.** You are put just outside the vines, exactly as when you press E "Step out".
+  The bar reads "Breathing", refilling over **1.5 s**.
+- **Breathing is exposure.** For those 1.5 s you are an ordinary player standing in the open:
+  - a Husk that has you in its sight cone sees you
+  - one within 2.5 m senses you ("smells" you)
+  - a Husk sniffing that very spot is within 2.5 m, so it finds you
+  
+  Breathing makes no noise, so Husks further off do not hear it. *(My call: a noisy breath would call in every Husk
+  within 14 m every 12 s.)*
+- **Then you step back in on your own** and the 12 s start again.
+  - If a Husk saw you during the breath, it saw you slip back in. The existing rule then applies: it walks over and
+    drags you out (stunned 1 s, then the chase).
+  - In overtime that chase can end the run.
+- **You can still choose.** These are my calls; without them the auto-cycle could trap you:
+  - **Take your breath early.** Press E to step out and E to hide again. The timer restarts, so you can breathe at a
+    moment you pick, when the corridor is clear.
+  - **Leave instead of going back.** Pressing any movement key while breathing cancels the step back in. You stay
+    out and can run.
+- **Space no longer does anything.** Holding your breath is now automatic. The controls list, the menus' one-line
+  reminder and the hint text are updated to match, and the gasp is removed.
+- **Day and dusk:** the timer runs the same way, which is harmless with no Husks out. It keeps the rule simple.
+
+## Hearing Husks (unchanged, for reference)
+
+Each Husk clicks every 1 to 3 s and makes a sniffing sound as it starts a sniff. The nearest three within 15 m rasp
+as they breathe. Every Husk sound is placed in 3D, so you can tell its direction. Your heartbeat speeds from 60 to
+140 bpm as the nearest Husk closes from 20 m to 3 m.
+
+## Approaches
+
+1. **Replace the held-breath meter with the automatic 12 s cycle (chosen).** There is one breath system, and it is
+   the one the user described. The sniff loses its own breath check: it only matters when it catches your breathing
+   window.
+2. **Keep Space as well, to stretch the 12 s.** This gives more control, but it means two breath systems to learn,
+   and it undoes the auto rhythm the user asked for. Rejected.
+3. **A cooldown instead of stepping out.** For example, being allowed to hide at most 12 s per spot. It does not
+   match the step-out-and-breathe picture. Rejected.
+
+## Constraints and what is left to the builder
+
+- **Numbers live in CONFIG:** air 12 s and breath 1.5 s. The core rule stays pure and deterministic; the
+  hide/breath cycle is unit-tested in `src/core/hiding.ts`'s style.
+- **Stepping out uses the same exit position and checks** as the manual "Step out". Stepping back in does not
+  re-check reach or facing; you go back into the same spot.
+- **The builder decides:** the bar's exact look, and whether the "Breathing" state reuses the breath voice already
+  in the audio engine.
