@@ -3,7 +3,7 @@ import { PHASE_LENGTH, type TimePoint } from '../core/clock';
 import { CELL_COUNT } from '../core/grid';
 import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
 import { exitUnlocked, type RunState } from '../core/rules';
-import { stateIndexAt, wallsAt } from '../core/timeline';
+import { openVaultsAt, stateIndexAt, wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
@@ -13,6 +13,7 @@ import type { InputFrame } from './input';
 import type { Interaction } from './interact';
 import type { NightFlow } from './nightFlow';
 import type { PlayerState } from './player';
+import { WallTick } from './wallTick';
 
 /** Real seconds between map updates: what the player sees is taken in, and an open journal redrawn, this often. */
 const MAP_TICK = 0.25;
@@ -44,7 +45,7 @@ export class GameUi {
   /** A toast waiting for the next HUD update. */
   private toast: string | null = null;
   /** Real seconds to the next map update. */
-  private mapTick = 0;
+  private readonly mapTick = new WallTick(MAP_TICK);
   /** Debug Alt+M: the journal draws every cell as seen. */
   private mapReveal = false;
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
@@ -74,20 +75,22 @@ export class GameUi {
       return;
     }
     this.journal.open(this.journal.tab);
-    this.mapTick = 0; // draw it this frame
+    this.mapTick.reset(); // draw it this frame
   }
 
   /** Debug Alt+M. */
   toggleMapReveal(): void {
     this.mapReveal = !this.mapReveal;
-    this.mapTick = 0;
+    this.mapTick.reset();
   }
 
-  /** Four times a second: mark the cells in view as seen at the current walls, and redraw an open journal. */
+  /**
+   * Four times a second, and on the frame a vault door starts or stops blocking: mark the cells in view as seen at
+   * the current walls, give the Husks those walls, and redraw an open journal.
+   */
   stepMap(dt: number, tp: TimePoint): void {
-    if ((this.mapTick -= dt) > 0) return;
-    this.mapTick = MAP_TICK;
     const { world, memory, run, player, night } = this.r;
+    if (!this.mapTick.due(dt, openVaultsAt(world, tp))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)

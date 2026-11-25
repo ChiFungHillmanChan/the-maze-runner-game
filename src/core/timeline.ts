@@ -77,13 +77,23 @@ export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
   return isVaultNight(vault, tp) && tp.t >= VAULT_CLOSE_AT - CONFIG.VAULT_WARN && tp.t < VAULT_CLOSE_AT + CONFIG.VAULT_DOOR_TIME;
 }
 
+/** Bit i is set while vault i's door is down to DOOR_BLOCKS_ABOVE: open to the player and to the Husks' paths. */
+export function openVaultsAt(layout: Layout, tp: TimePoint): number {
+  let bits = 0;
+  layout.vaults.forEach((v, i) => {
+    if (vaultDoorPoseAt(v, tp) <= DOOR_BLOCKS_ABOVE) bits |= 1 << i;
+  });
+  return bits;
+}
+
 /**
  * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
  * DOOR_BLOCKS_ABOVE, as the player finds it (M11). A shift wall that is mid-slide blocks both of its edges, so
  * nothing passes where it still stands.
  */
 export function wallsAt(layout: Layout, tp: TimePoint): Walls {
-  const openVaults = layout.vaults.flatMap((v, i) => (vaultDoorPoseAt(v, tp) <= DOOR_BLOCKS_ABOVE ? [i] : []));
+  const open = openVaultsAt(layout, tp);
+  const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {
