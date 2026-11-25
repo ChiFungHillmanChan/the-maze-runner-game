@@ -3,7 +3,7 @@ import type { RunState } from '../core/rules';
 /**
  * Why the game is not running this frame:
  * - 'ended': the run is won or lost and the end screen is up.
- * - 'menu': something the player opened on purpose is up (the exit panel, settings).
+ * - 'menu': something the player opened on purpose is up (the exit panel, settings, the map pen).
  * - 'focus': the pointer lock was lost (Esc, alt-tab) or the tab is hidden; a click resumes.
  * - 'locking': the run asked for the pointer lock and has no answer yet (a run's first frames). It waits, with no
  *   pause menu and the sound left on, so the start never flashes "Click to resume".

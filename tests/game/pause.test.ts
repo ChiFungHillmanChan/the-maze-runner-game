@@ -25,6 +25,12 @@ test('sound holds while paused, except at the exit panel in a visible tab; a fin
   expect(soundHeld('ended', { exitPanelOpen: false, tabHidden: false })).toBe(false);
 });
 
+test('drawing is a menu pause: time frozen, sound held, no pause menu (Review Focus 2)', () => {
+  // Game passes menuOpen: exitPanelOpen || hooks.menuOpen() || ui.journal.drawing, and the pen frees the pointer.
+  expect(pauseReason({ locked: false, tabHidden: false, menuOpen: true, status: 'playing' })).toBe('menu');
+  expect(soundHeld('menu', { exitPanelOpen: false, tabHidden: false })).toBe(true);
+});
+
 test('PauseWatch reports each change once: Esc mid-night, Settings from the pause menu, back, then a click', () => {
   const w = new PauseWatch();
   const playing = { locked: true, tabHidden: false, menuOpen: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };

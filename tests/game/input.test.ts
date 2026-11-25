@@ -45,7 +45,7 @@ describe('Input', () => {
     const frame = input.poll();
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
-      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, interact: false, lantern: false, journal: false, pause: false,
+      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, interact: false, lantern: false, journal: false, pause: false, pen: false,
     });
   });
 
@@ -64,6 +64,18 @@ describe('Input', () => {
     key('keydown', 'Escape');
     expect(input.poll()).toMatchObject({ lantern: true, journal: true, pause: true });
     expect(input.poll()).toMatchObject({ lantern: false, journal: false, pause: false });
+  });
+
+  test('M is a once-per-press pen key', () => {
+    key('keydown', 'KeyM');
+    key('keydown', 'KeyM', true); // auto-repeat while held
+    expect(input.poll()).toMatchObject({ pen: true, journal: false, interact: false });
+    key('keydown', 'KeyM', true);
+    expect(input.poll().pen).toBe(false);
+    key('keyup', 'KeyM');
+    key('keydown', 'KeyM');
+    expect(input.poll().pen).toBe(true);
+    expect(input.poll().pen).toBe(false);
   });
 
   test('Tab never moves browser focus while the pointer is locked; unlocked, it moves focus through a menu as usual', () => {

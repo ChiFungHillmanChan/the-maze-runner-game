@@ -1,11 +1,13 @@
 import { CONFIG } from '../config';
 import { CELL_COUNT, N, cellXY, edgeCells, toGrid, type Dir } from '../core/grid';
+import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import { glyphCanvas } from './glyphs';
+import { CLEAR_WINDOW_MS, PAD, PenState, canvasToGrid, gridToCanvas, type PenTool } from './pen';
 
 export type JournalTab = 'map' | 'pages' | 'code';
 const TABS: readonly JournalTab[] = ['map', 'pages', 'code'];
@@ -15,12 +17,18 @@ const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code
 const HINT_MAX = 13.5;
 const HINT_MIN = 8;
 const HINT_STEP = 0.5;
-/** Map margin around the grid, in CSS px. */
-const PAD = 16;
 /** Stale cells: their walls and wash are drawn at this opacity, under diagonal hatching. */
 const STALE_ALPHA = 0.4;
 const GRAPHITE = '38, 33, 28';
 const RED_PENCIL = '#a33a2c';
+/** The player's own marks: blue ink, apart from the map's graphite and red pencil. */
+const INK = '#2a4d9c';
+
+const FOOT_READING = 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
+const FOOT_DRAWING = 'Drawing: time stands still  ·  M or Done  back to the maze';
+
+/** How a pen session ended: the Done button, M, or Esc (which leaves the pointer free, so the run pauses). */
+export type PenDone = 'button' | 'key' | 'esc';
 
 interface RenderArgs {
   world: World;
@@ -44,16 +52,38 @@ function wobble(n: number, salt: number): number {
 
 /**
  * The Tab journal: a pencil sketch of the maze as the player has seen it, the collected pages in full, and the
- * code slots. It never pauses the game. Q (or a click while the pointer is free) turns to the next tab.
+ * code slots. Reading it never pauses the game. Q (or a click while the pointer is free) turns to the next tab.
+ *
+ * Draw mode (M, or Draw on the Map tab) puts a pen on the map; Game counts it as a menu, so time stands still until
+ * Done, M or Esc. The marks are kept in grid units, so they stay put when the walls move.
  */
 export class Journal {
   isOpen = false;
   tab: JournalTab = 'map';
+  /** In draw mode: the map takes the pen and the run is paused. */
+  drawing = false;
+  /** A stroke was finished or rubbed out, or the marks were undone or cleared. */
+  onMarksChanged: (strokes: Stroke[]) => void = () => {};
+  /** Draw mode ended from the journal itself. The journal closes on Done and M, and stays open on Esc. */
+  onPenDone: (how: PenDone) => void = () => {};
   private readonly root: HTMLElement;
   private readonly tabButtons: Record<JournalTab, HTMLButtonElement>;
   private readonly panes: Record<JournalTab, HTMLElement>;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly foot: HTMLElement;
+  private readonly penButtons: Record<'draw' | PenTool | 'undo' | 'clear' | 'done', HTMLButtonElement>;
+  private readonly pen = new PenState();
+  /** While drawing: the map sketch, drawn once, that each repaint copies before inking the marks over it. */
+  private sketch: HTMLCanvasElement | null = null;
+  /** The sketch needs drawing again: new render args, or a fresh cache. */
+  private sketchStale = true;
+  /** The pointer drawing on the map, one at a time. */
+  private pointerId: number | null = null;
+  /** A repaint queued for the next animation frame. */
+  private paintRaf = 0;
+  /** Puts the Clear button back once its second-tap window has passed. */
+  private clearTimer = 0;
   private args: RenderArgs | null = null;
   /** run.pages as last drawn into the pages and code tabs. */
   private pagesKey = '';
@@ -79,7 +109,33 @@ export class Journal {
     this.ctx = this.canvas.getContext('2d')!;
     this.panes = { map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code') };
     this.panes.map.append(this.canvas);
-    book.append(...TABS.map((t) => this.panes[t]), div(doc, 'journal-foot', 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read'));
+    const bar = this.panes.map.appendChild(div(doc, 'journal-pen-bar'));
+    const tool = (text: string, fn: () => void): HTMLButtonElement => {
+      const b = Object.assign(doc.createElement('button'), { className: 'journal-tab journal-tool', textContent: text, type: 'button' });
+      b.addEventListener('click', () => {
+        fn();
+        b.blur();
+      });
+      bar.append(b);
+      return b;
+    };
+    this.penButtons = {
+      draw: tool('Draw', () => this.openPen()),
+      pen: tool('Pen', () => this.setTool('pen')),
+      eraser: tool('Eraser', () => this.setTool('eraser')),
+      undo: tool('Undo', () => {
+        if (this.pen.undo()) this.marksChanged();
+      }),
+      clear: tool('Clear', () => this.tapClear()),
+      done: tool('Done', () => this.finishPen('button')),
+    };
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.foot = div(doc, 'journal-foot');
+    book.append(...TABS.map((t) => this.panes[t]), this.foot);
+    this.syncPen();
     uiRoot.append(this.root);
     doc.addEventListener('keydown', this.onKeyDown);
   }
@@ -91,27 +147,160 @@ export class Journal {
   }
 
   close(): void {
+    this.closePen();
     this.isOpen = false;
     this.root.hidden = true;
+  }
+
+  /** Opens the journal on the map in draw mode. */
+  openPen(): void {
+    if (this.drawing) return;
+    this.drawing = true;
+    this.sketch = this.doc.createElement('canvas');
+    this.sketchStale = true;
+    this.syncPen();
+    if (this.isOpen) this.show('map');
+    else this.open('map');
+  }
+
+  /** Leaves draw mode; the journal stays open. A stroke in progress is kept. */
+  closePen(): void {
+    if (!this.drawing) return;
+    this.endPress();
+    this.drawing = false;
+    this.sketch = null;
+    this.pen.clearArmedAt = -Infinity; // an armed Clear does not outlast the session
+    this.doc.defaultView?.clearTimeout(this.clearTimer);
+    this.syncPen();
+    this.draw();
+  }
+
+  /** The run's marks, as saved; a new run has none. */
+  setMarks(strokes: Stroke[]): void {
+    this.pen.strokes = strokes;
+    this.draw();
   }
 
   /** Redraws the open tab. Call when the journal opens and a few times a second while it stays open. */
   render(world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number): void {
     this.args = { world, memory, run, player, stateIndex };
+    this.sketchStale = true;
     this.draw();
   }
 
   dispose(): void {
     this.doc.removeEventListener('keydown', this.onKeyDown);
+    this.doc.defaultView?.cancelAnimationFrame(this.paintRaf);
+    this.doc.defaultView?.clearTimeout(this.clearTimer);
     this.root.remove();
   }
 
+  /** The game loop is paused while drawing, so M and Esc are heard here. Q turns no tab: the pen needs the map. */
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.isOpen || e.code !== 'KeyQ' || e.repeat) return;
-    this.show(TABS[(TABS.indexOf(this.tab) + 1) % TABS.length]);
+    if (!this.isOpen || e.repeat) return;
+    if (this.drawing) {
+      if (e.code === 'KeyM') this.finishPen('key');
+      else if (e.code === 'Escape') this.finishPen('esc');
+      return;
+    }
+    if (e.code === 'KeyQ') this.show(TABS[(TABS.indexOf(this.tab) + 1) % TABS.length]);
   };
 
+  /** Done and M go back to the maze, closing the journal; Esc only leaves draw mode, and the run pauses. */
+  private finishPen(how: PenDone): void {
+    this.closePen();
+    if (how !== 'esc') this.close();
+    this.onPenDone(how);
+  }
+
+  private setTool(tool: PenTool): void {
+    this.pen.tool = tool;
+    this.syncPen();
+  }
+
+  /** The first tap arms Clear and the button asks; a second within CLEAR_WINDOW_MS wipes the marks. */
+  private tapClear(): void {
+    const win = this.doc.defaultView;
+    const now = performance.now();
+    if (this.pen.clear(now)) this.marksChanged();
+    win?.clearTimeout(this.clearTimer);
+    if (this.pen.clearArmed(now)) this.clearTimer = win?.setTimeout(() => this.syncPen(), CLEAR_WINDOW_MS) ?? 0;
+    this.syncPen();
+  }
+
+  private marksChanged(): void {
+    this.onMarksChanged(this.pen.strokes);
+    this.queuePaint();
+  }
+
+  /** The toolbar, the canvas's pointer handling and the footer follow draw mode. */
+  private syncPen(): void {
+    const b = this.penButtons;
+    this.root.classList.toggle('drawing', this.drawing);
+    b.draw.hidden = this.drawing;
+    for (const k of ['pen', 'eraser', 'undo', 'clear', 'done'] as const) b[k].hidden = !this.drawing;
+    b.pen.classList.toggle('active', this.pen.tool === 'pen');
+    b.eraser.classList.toggle('active', this.pen.tool === 'eraser');
+    const armed = this.pen.clearArmed(performance.now());
+    b.clear.textContent = armed ? 'Clear all?' : 'Clear';
+    b.clear.classList.toggle('armed', armed);
+    for (const t of TABS) this.tabButtons[t].disabled = this.drawing && t !== 'map';
+    this.foot.textContent = this.drawing ? FOOT_DRAWING : FOOT_READING;
+  }
+
+  /** The pointer's spot on the map, in grid units. */
+  private gridPoint(e: PointerEvent): { x: number; y: number } {
+    return canvasToGrid(e.offsetX, e.offsetY, this.canvas.clientWidth);
+  }
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (!this.drawing || this.pointerId !== null || e.button !== 0) return;
+    e.preventDefault();
+    this.pointerId = e.pointerId;
+    this.canvas.setPointerCapture(e.pointerId);
+    const p = this.gridPoint(e);
+    this.pen.down(p.x, p.y, performance.now());
+    this.syncPen(); // a press cancels an armed Clear
+    this.queuePaint();
+  };
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerId !== this.pointerId) return;
+    const p = this.gridPoint(e);
+    this.pen.move(p.x, p.y);
+    this.queuePaint();
+  };
+
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.pointerId) return;
+    this.onPointerMove(e);
+    this.endPress();
+  };
+
+  /** A finger the browser takes keeps the stroke it drew so far. */
+  private readonly onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerId === this.pointerId) this.endPress();
+  };
+
+  /** Ends the press in progress, if any, keeping its stroke. */
+  private endPress(): void {
+    if (this.pointerId !== null && this.canvas.hasPointerCapture(this.pointerId)) this.canvas.releasePointerCapture(this.pointerId);
+    this.pointerId = null;
+    if (this.pen.up()) this.marksChanged();
+  }
+
+  /** Repaints the map at most once per animation frame. */
+  private queuePaint(): void {
+    const win = this.doc.defaultView;
+    if (this.paintRaf || !win) return;
+    this.paintRaf = win.requestAnimationFrame(() => {
+      this.paintRaf = 0;
+      this.draw();
+    });
+  }
+
   private show(tab: JournalTab): void {
+    if (this.drawing && tab !== 'map') return;
     this.tab = tab;
     for (const t of TABS) {
       this.tabButtons[t].classList.toggle('active', t === tab);
@@ -179,13 +368,32 @@ export class Journal {
     );
   }
 
-  private drawMap({ world, memory, player, stateIndex }: RenderArgs): void {
+  /** The sketch, then the marks over it. While drawing, time stands still, so the sketch comes from its cache. */
+  private drawMap(args: RenderArgs): void {
     const size = this.canvas.clientWidth;
     if (size === 0) return;
     const dpr = this.doc.defaultView?.devicePixelRatio ?? 1;
     const backing = Math.round(size * dpr);
     if (this.canvas.width !== backing) this.canvas.width = this.canvas.height = backing;
     const g = this.ctx;
+    const sketch = this.sketch;
+    if (sketch) {
+      if (this.sketchStale || sketch.width !== backing) {
+        sketch.width = sketch.height = backing;
+        this.sketchMap(sketch.getContext('2d')!, args, size, dpr);
+        this.sketchStale = false;
+      }
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, backing, backing);
+      g.drawImage(sketch, 0, 0);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    } else this.sketchMap(g, args, size, dpr);
+    inkMarks(g, this.pen.strokes, size);
+  }
+
+  /** The pencil sketch of the maze as the player has seen it, onto a map canvas `size` CSS px square. */
+  private sketchMap(g: CanvasRenderingContext2D, { world, memory, player, stateIndex }: RenderArgs, size: number, dpr: number): void {
+    const backing = g.canvas.width;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, backing, backing);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -294,6 +502,33 @@ export class Journal {
 
     label(g, 'N', size - PAD, PAD / 2, 12, `rgba(${GRAPHITE}, 0.7)`);
   }
+}
+
+/** The player's marks in ink: round-ended lines, and a dot for a one-point stroke. */
+function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[], size: number): void {
+  if (strokes.length === 0) return;
+  const w = Math.max(2, ((size - 2 * PAD) / N) * 0.14);
+  const lines = new Path2D();
+  const dots = new Path2D();
+  for (const s of strokes) {
+    const a = gridToCanvas(s[0], s[1], size);
+    if (s.length === 2) {
+      dots.moveTo(a.x + w / 2, a.y);
+      dots.arc(a.x, a.y, w / 2, 0, Math.PI * 2);
+      continue;
+    }
+    lines.moveTo(a.x, a.y);
+    for (let i = 2; i < s.length; i += 2) {
+      const p = gridToCanvas(s[i], s[i + 1], size);
+      lines.lineTo(p.x, p.y);
+    }
+  }
+  g.strokeStyle = g.fillStyle = INK;
+  g.lineWidth = w;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.stroke(lines);
+  g.fill(dots);
 }
 
 /** Diagonal lines across a cell, spaced so that neighbouring hatched cells join up. */

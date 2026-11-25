@@ -22,6 +22,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },
+  { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel', short: 'pause' },
 ];
@@ -31,6 +32,15 @@ export const PANEL_CONTROLS: readonly Control[] = [
   { keys: 'Click a glyph', action: 'Enter it in the next slot. Enter all six in the order of the pages' },
   { keys: 'Clear', action: 'Empty the slots and start again' },
   { keys: 'Close, E or Esc', action: 'Leave the panel' },
+];
+
+/** On the journal map, in draw mode (M, or Draw on the Map tab). */
+export const PEN_CONTROLS: readonly Control[] = [
+  { keys: 'Pen', action: 'Draw in blue ink: route notes, dead ends, arrows. Marks stay put when the walls move' },
+  { keys: 'Eraser', action: 'Rub out each whole mark it touches' },
+  { keys: 'Undo', action: 'Take back the last mark' },
+  { keys: 'Clear (tap twice)', action: 'Wipe every mark: tap once, then again within 3 s' },
+  { keys: 'Done / M / Esc', action: 'Stop drawing. Done or M goes straight back to the maze; Esc pauses' },
 ];
 
 /** The ?debug=1 keys, as the debug overlay registers them. */
@@ -45,7 +55,7 @@ export const DEBUG_CONTROLS = {
   'Alt+M': 'reveal the journal map',
   G: 'god mode',
   H: 'spawn a Husk',
-  K: 'Play a Husk scream 6 m ahead',
+  K: 'play a Husk scream 6 m ahead',
   'Alt+V': 'mute sound',
 } as const;
 

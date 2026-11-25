@@ -9,9 +9,11 @@ export interface InputFrame extends MoveInput {
   journal: boolean;
   /** Esc, once per press. */
   pause: boolean;
+  /** M, once per press: the map pen. */
+  pen: boolean;
 }
 
-const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'Escape'] as const;
+const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'Escape', 'KeyM'] as const;
 type EdgeKey = (typeof EDGE_KEYS)[number];
 const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly string[]).includes(code);
 
@@ -63,6 +65,7 @@ export class Input {
       lantern: this.pressed.has('KeyF'),
       journal: this.pressed.has('Tab'),
       pause: this.pressed.has('Escape'),
+      pen: this.pressed.has('KeyM'),
     };
     this.dx = this.dy = 0;
     this.pressed.clear();

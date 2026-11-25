@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { Settings } from '../core/save';
-import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, type Control } from './controls';
+import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, type Control } from './controls';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -241,6 +241,7 @@ export class PauseMenu extends Layer {
 export function controlSections(debug: boolean): [string, readonly Control[]][] {
   const sections: [string, readonly Control[]][] = [
     ['Controls', GAME_CONTROLS],
+    ['Map pen', PEN_CONTROLS],
     ['At the exit panel', PANEL_CONTROLS],
   ];
   if (debug) {

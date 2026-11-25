@@ -78,6 +78,12 @@ export class GameUi {
     this.mapTick.reset(); // draw it this frame
   }
 
+  /** M: the journal opens on the map in draw mode, sketched this frame. Game pauses the run while it draws. */
+  openPen(): void {
+    this.journal.openPen();
+    this.mapTick.reset(); // draw it this frame
+  }
+
   /** Debug Alt+M. */
   toggleMapReveal(): void {
     this.mapReveal = !this.mapReveal;

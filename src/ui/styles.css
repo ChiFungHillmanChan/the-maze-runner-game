@@ -278,8 +278,9 @@ html, body {
   transition: none;
 }
 
-/* The Tab journal: a notebook over the view that never pauses the game. Only its tabs take the mouse,
-   so a click anywhere else still reaches the canvas and locks the pointer. */
+/* The Tab journal: a notebook over the view; reading it never pauses the game. Only its tabs and tool buttons take
+   the mouse, so a click anywhere else still reaches the canvas and locks the pointer. In draw mode the map takes the
+   pen too, and a click outside it does nothing. */
 .journal {
   /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. */
   --map: min(600px, calc(100vh - 150px), calc(100vw - 80px));
@@ -331,6 +332,12 @@ html, body {
   border-bottom-color: #a33a2c;
 }
 
+/* The other tabs while the pen is on the map. */
+.journal-tab:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
 .journal-pane {
   width: var(--book);
   height: var(--map);
@@ -338,8 +345,24 @@ html, body {
 }
 
 .journal-map-pane {
+  position: relative;
   display: flex;
   justify-content: center;
+}
+
+/* Draw, or the pen's tools while drawing: a column in the pane's top-right corner, beside the square map. */
+.journal-pen-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.journal-tool.armed {
+  color: #a33a2c;
 }
 
 .journal-pane[hidden] {
@@ -350,6 +373,12 @@ html, body {
   display: block;
   width: var(--map);
   height: var(--map);
+}
+
+.journal.drawing .journal-map {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
 }
 
 /* No scrolling: under pointer lock nothing can scroll it. Journal.fitPages shrinks the hint text until all fits. */
@@ -836,6 +865,7 @@ html, body {
 .menu-controls {
   margin: 6px 0 0;
   max-width: 34em;
+  text-wrap: balance; /* when the reminder wraps, two even lines rather than one word alone */
   font: 12px/1.6 system-ui, sans-serif;
   color: #8f8570;
 }

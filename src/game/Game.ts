@@ -6,7 +6,7 @@ import { GameClock, type ClockEvent } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { caughtEndsRun, exitUnlocked, newRun, type RunState } from '../core/rules';
-import { clearSave, saveGame, type KV, type SaveData, type Settings } from '../core/save';
+import { clearSave, loadMarks, saveGame, saveMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
@@ -159,6 +159,16 @@ export class Game {
 
     const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
     this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
+    // The map pen: a Continue brings back the run's marks, each finished stroke is saved, and Done or M takes the
+    // mouse back. Esc leaves it free, so the run lands on "Click to resume".
+    const journal = this.ui.journal;
+    if (save) journal.setMarks(loadMarks(opts.kv, this.seed));
+    journal.onMarksChanged = (strokes) => {
+      saveMarks(this.opts.kv, this.seed, strokes);
+    };
+    journal.onPenDone = (how) => {
+      if (how !== 'esc') this.requestLock();
+    };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
   }
 
@@ -198,7 +208,10 @@ export class Game {
     disposeObjects(...this.pageProps); // taken pages are no longer in the scene
   }
 
-  private readonly onCanvasClick = (): void => this.requestLock();
+  private readonly onCanvasClick = (): void => {
+    if (this.ui.journal.drawing) return; // the cursor is the pen: a lock now would leave it nothing to press Done with
+    this.requestLock();
+  };
   private readonly onFocusChange = (): void => void this.checkPause();
   private readonly onLockAnswer = (): void => {
     this.lockWait.answered();
@@ -239,7 +252,7 @@ export class Game {
       // The escape needs no input, so the door sinks on to the end screen with the pointer free.
       locked: this.input.locked || this.doorOpen >= 0,
       tabHidden: this.doc.hidden,
-      menuOpen: exitPanelOpen || this.opts.hooks.menuOpen(),
+      menuOpen: exitPanelOpen || this.opts.hooks.menuOpen() || this.ui.journal.drawing, // drawing stops time
       status: this.run.status,
       exitPanelOpen,
       lockPending: this.lockWait.pending(performance.now()),
@@ -287,6 +300,7 @@ export class Game {
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doorOpen >= 0;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
+    if (input.pen && !busy && !hidden) this.openPen();
     this.ui.stepMap(dt, tp);
     if (input.lantern) night.toggleLantern(tp.phase);
     if (hidden) {
@@ -305,6 +319,12 @@ export class Game {
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });
+  }
+
+  /** M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. */
+  private openPen(): void {
+    this.ui.openPen();
+    if (this.doc.pointerLockElement) this.doc.exitPointerLock();
   }
 
   private interact(t: Interaction): void {

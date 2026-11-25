@@ -1,0 +1,100 @@
+import { expect, test } from 'vitest';
+import { N } from '../../src/core/grid';
+import { CLEAR_WINDOW_MS, PAD, PenState, canvasToGrid, gridToCanvas } from '../../src/ui/pen';
+
+test('canvas and grid map both ways', () => {
+  const size = 600;
+  expect(PAD).toBe(16);
+  expect(canvasToGrid(16, 16, size)).toEqual({ x: 0, y: 0 });
+  const far = canvasToGrid(size - PAD, size - PAD, size);
+  expect(far.x).toBeCloseTo(N);
+  expect(far.y).toBeCloseTo(N);
+  for (const [px, py] of [[16, 16], [123.4, 377.9], [300, 300], [584, 20.5]]) {
+    const g = canvasToGrid(px, py, size);
+    const back = gridToCanvas(g.x, g.y, size);
+    expect(back.x).toBeCloseTo(px);
+    expect(back.y).toBeCloseTo(py);
+  }
+  const mid = gridToCanvas(N / 2, N / 2, 432);
+  expect(mid).toEqual({ x: 216, y: 216 });
+});
+
+test('pen strokes and eraser', () => {
+  const pen = new PenState();
+  expect(pen.tool).toBe('pen');
+  pen.down(2, 2, 0);
+  pen.move(3, 2);
+  pen.move(4, 2.5);
+  expect(pen.up()).toBe(true);
+  expect(pen.strokes).toEqual([[2, 2, 3, 2, 4, 2.5]]);
+  expect(pen.up()).toBe(false); // nothing was down
+
+  pen.down(9, 9, 10); // a tap is a one-point stroke: a dot
+  expect(pen.up()).toBe(true);
+  expect(pen.strokes).toHaveLength(2);
+
+  pen.tool = 'eraser';
+  pen.down(10, 10, 20); // touches neither
+  expect(pen.up()).toBe(false);
+  pen.down(3, 2.1, 30); // on the first stroke: the whole stroke goes
+  expect(pen.strokes).toEqual([[9, 9]]);
+  pen.move(9.2, 9); // a drag rubs out what it passes over too
+  expect(pen.strokes).toEqual([]);
+  expect(pen.up()).toBe(true);
+});
+
+test('a move with nothing down draws nothing, and a full map takes no new stroke', () => {
+  const pen = new PenState();
+  pen.move(1, 1);
+  expect(pen.strokes).toEqual([]);
+  pen.strokes = Array.from({ length: 300 }, () => [1, 1]);
+  pen.down(5, 5, 0);
+  pen.move(6, 6);
+  expect(pen.up()).toBe(false);
+  expect(pen.strokes).toHaveLength(300);
+});
+
+test('undo', () => {
+  const pen = new PenState();
+  pen.down(1, 1, 0);
+  pen.up();
+  pen.down(5, 5, 0);
+  pen.move(6, 5);
+  pen.up();
+  expect(pen.undo()).toBe(true);
+  expect(pen.strokes).toEqual([[1, 1]]);
+  expect(pen.undo()).toBe(true);
+  expect(pen.undo()).toBe(false);
+  expect(pen.strokes).toEqual([]);
+});
+
+test('clear needs a second tap within 3 s', () => {
+  expect(CLEAR_WINDOW_MS).toBe(3000);
+  const pen = new PenState();
+  pen.strokes = [[1, 1], [2, 2]];
+  expect(pen.clear(0)).toBe(false);
+  expect(pen.clearArmed(1000)).toBe(true);
+  expect(pen.strokes).toHaveLength(2);
+  expect(pen.clear(2999)).toBe(true);
+  expect(pen.strokes).toEqual([]);
+  expect(pen.clearArmed(3000)).toBe(false); // used up
+
+  const late = new PenState();
+  late.strokes = [[1, 1]];
+  expect(late.clear(0)).toBe(false);
+  expect(late.clearArmed(3001)).toBe(false);
+  expect(late.clear(3001)).toBe(false); // too late: that tap arms it again
+  expect(late.strokes).toHaveLength(1);
+  expect(late.clear(4000)).toBe(true);
+});
+
+test('drawing between the two Clear taps disarms it', () => {
+  const pen = new PenState();
+  pen.strokes = [[1, 1]];
+  pen.clear(0);
+  pen.down(4, 4, 500);
+  pen.up();
+  expect(pen.clearArmed(600)).toBe(false);
+  expect(pen.clear(700)).toBe(false);
+  expect(pen.strokes).toHaveLength(2);
+});
