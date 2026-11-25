@@ -66,6 +66,9 @@ export const CONTROLS_LINE = GAME_CONTROLS.filter((c) => c.short)
   .map((c) => `${c.keys.replace(' (hold)', '').replace('W A S D', 'WASD')} ${c.short}`)
   .join(' · ');
 
+/** The same reminder in touch mode, where the keys mean nothing: the thumbs and the buttons on the glass. */
+export const TOUCH_LINE = 'Left thumb move · right thumb look · Use · Lantern · Journal · Pause';
+
 /** Whether the page was opened with ?debug=1. */
 export function debugRequested(search: string): boolean {
   return new URLSearchParams(search).get('debug') === '1';

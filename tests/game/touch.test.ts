@@ -1,9 +1,11 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { promptText, useLabel } from '../../src/game/gameUi';
-import { FingerTracker, controlsShown, engagedAfter, stickVector, touchModeWanted, zoneAt } from '../../src/game/touch';
+import { FingerTracker, controlsShown, engagedAfter, shouldGate, stickVector, touchModeWanted, zoneAt } from '../../src/game/touch';
+import { CONTROLS_LINE } from '../../src/ui/controls';
+import { goFullscreenLandscape } from '../../src/ui/fullscreen';
 import { HINT_MAX, HINT_MIN, hintFloor, journalFoot } from '../../src/ui/journal';
-import { resumeHeading } from '../../src/ui/menus';
+import { menuHint, resumeHeading } from '../../src/ui/menus';
 import { pageCloseHint } from '../../src/ui/overlays';
 
 const R = CONFIG.TOUCH.stickRadius;
@@ -64,6 +66,24 @@ test('look scales with the drag, and each frame takes only the travel since the 
   expect(f.take().lookDX).toBe(0);
 });
 
+test('a pointerId that lands again replaces its stale finger: one whose lift never came walks on no more', () => {
+  const f = new FingerTracker();
+  f.down(1, 100, 300, 'stick');
+  f.move(1, 100, 300 - R);
+  expect(f.take().forward).toBe(1);
+  expect(f.down(1, 120, 280, 'stick')).toBe(true); // the same id again: the stale stick goes, the new one centres here
+  expect(f.stick()).toEqual({ x: 120, y: 280, dx: 0, dy: 0 });
+  expect(f.take()).toMatchObject({ forward: 0, strafe: 0, sprint: false });
+  f.move(1, 120, 280 - R);
+  expect(f.take().forward).toBe(1);
+  expect(f.down(1, 600, 200, 'look')).toBe(true); // landing again in the look zone lets go of the stick
+  expect(f.stick()).toBeNull();
+  expect(f.take()).toMatchObject({ forward: 0, strafe: 0 });
+  f.move(1, 610, 200);
+  expect(f.take().lookDX).toBe(10 * CONFIG.TOUCH.lookScale);
+  expect(f.down(2, 100, 300, 'stick')).toBe(true); // the stick is free for another finger
+});
+
 test('one finger per zone: a second thumb on a held stick is ignored; release drops every finger', () => {
   const f = new FingerTracker();
   expect(f.down(1, 100, 300, 'stick')).toBe(true);
@@ -115,6 +135,83 @@ test('Start and Resume engage; Pause and a hidden tab let go', () => {
   }
 });
 
+test('the rotate card shows only in touch mode held upright', () => {
+  expect(shouldGate({ touch: true, portrait: true })).toBe(true);
+  expect(shouldGate({ touch: true, portrait: false })).toBe(false);
+  expect(shouldGate({ touch: false, portrait: true })).toBe(false); // a tall desktop window plays on
+  expect(shouldGate({ touch: false, portrait: false })).toBe(false);
+});
+
+test('portrait disengages (Review Focus 3): every finger lets go, and back in landscape it waits for Resume', () => {
+  const f = new FingerTracker();
+  f.down(1, 100, 300, 'stick');
+  f.down(2, 600, 200, 'look');
+  f.move(1, 100, 300 - R);
+  let engaged = true;
+  // Turned upright: the card goes up, and Game lets go as for a hidden tab.
+  expect(shouldGate({ touch: true, portrait: true })).toBe(true);
+  engaged = engagedAfter(engaged, 'portrait');
+  f.release();
+  expect(engaged).toBe(false);
+  expect(f.stick()).toBeNull();
+  expect(f.take()).toEqual({ forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 });
+  f.move(1, 100, 0); // a finger still on the glass from before counts for nothing
+  expect(f.take().forward).toBe(0);
+  // Sideways again: the card goes, and the run stays let go until the Resume tap.
+  expect(shouldGate({ touch: true, portrait: false })).toBe(false);
+  engaged = engagedAfter(engaged, 'landscape');
+  expect(engaged).toBe(false);
+  expect(engagedAfter(engaged, 'resume')).toBe(true);
+  expect(engagedAfter(true, 'landscape')).toBe(true); // turning sideways never lets go by itself
+});
+
+test('fullscreen helper is safe: no requestFullscreen and a throwing orientation lock resolve quietly', async () => {
+  let locks = 0;
+  const doc = {
+    documentElement: {},
+    fullscreenElement: null,
+    defaultView: { screen: { orientation: { lock: () => { locks++; throw new Error('NotSupportedError'); } } } },
+  } as unknown as Document;
+  await expect(goFullscreenLandscape(doc)).resolves.toBeUndefined();
+  expect(locks).toBe(1);
+});
+
+test('fullscreen helper: asks for full screen then a landscape lock; refusals and missing APIs are skipped quietly', async () => {
+  const calls: string[] = [];
+  const fake = (o: { request?: () => unknown; lock?: (k: string) => unknown; already?: boolean; orientation?: boolean }) =>
+    ({
+      documentElement: o.request ? { requestFullscreen: o.request } : {},
+      fullscreenElement: o.already ? {} : null,
+      defaultView: { screen: o.orientation === false ? {} : { orientation: o.lock ? { lock: o.lock } : {} } },
+    }) as unknown as Document;
+  const request = () => (calls.push('full'), Promise.resolve());
+  const lock = (k: string) => (calls.push(`lock ${k}`), Promise.resolve());
+  await goFullscreenLandscape(fake({ request, lock }));
+  expect(calls).toEqual(['full', 'lock landscape']);
+
+  calls.length = 0; // already full screen: only the lock
+  await goFullscreenLandscape(fake({ request, lock, already: true }));
+  expect(calls).toEqual(['lock landscape']);
+
+  calls.length = 0; // both refused (rejected promises): still resolves, and the lock is still tried
+  const refuse = (what: string) => () => (calls.push(what), Promise.reject(new Error('NotAllowedError')));
+  await expect(goFullscreenLandscape(fake({ request: refuse('full'), lock: refuse('lock') }))).resolves.toBeUndefined();
+  expect(calls).toEqual(['full', 'lock']);
+
+  calls.length = 0; // a request that throws at once
+  const thrower = () => {
+    calls.push('full');
+    throw new TypeError('not a gesture');
+  };
+  await expect(goFullscreenLandscape(fake({ request: thrower, lock }))).resolves.toBeUndefined();
+  expect(calls).toEqual(['full', 'lock landscape']);
+
+  // iPhone Safari: no element full screen and no lock; an old browser has no screen.orientation; no window at all
+  await expect(goFullscreenLandscape(fake({}))).resolves.toBeUndefined();
+  await expect(goFullscreenLandscape(fake({ orientation: false }))).resolves.toBeUndefined();
+  await expect(goFullscreenLandscape({ documentElement: {}, defaultView: null } as unknown as Document)).resolves.toBeUndefined();
+});
+
 test('the controls are up while the run plays, and under the journal while drawing; never under a menu', () => {
   expect(controlsShown(true, null, false)).toBe(true);
   expect(controlsShown(true, 'menu', true)).toBe(true); // the pen: up, but under the journal
@@ -161,6 +258,12 @@ test("touch mode's words: the journal footer, the page's close hint and the paus
   expect(pageCloseHint(true)).toBe('Tap or move to put it away');
   expect(resumeHeading(false)).toBe('Click to resume');
   expect(resumeHeading(true)).toBe('Tap to resume');
+});
+
+test("the title and pause menus' reminder line: keys on a desktop, the touch controls in touch mode", () => {
+  expect(menuHint(false)).toBe(CONTROLS_LINE);
+  expect(menuHint(true)).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
+  expect(menuHint(true)).not.toMatch(/WASD|Shift|Esc|Tab/);
 });
 
 test('in touch mode the pages pane scrolls, so the hint text keeps its normal size', () => {

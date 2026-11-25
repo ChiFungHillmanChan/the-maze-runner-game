@@ -1,3 +1,4 @@
+import { CONFIG } from '../config';
 import { FingerTracker, zoneAt, type TouchFrame, type TouchInput } from '../game/touch';
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
@@ -29,6 +30,7 @@ export class TouchSource implements TouchInput {
     const doc = uiRoot.ownerDocument;
     this.root = div(doc, 'touch');
     this.root.hidden = true;
+    this.root.style.setProperty('--stick-r', `${CONFIG.TOUCH.stickRadius}px`); // the ring is full tilt: CSS draws it from this
     this.ring = this.root.appendChild(div(doc, 'touch-stick'));
     this.knob = this.ring.appendChild(div(doc, 'touch-knob'));
     this.ring.hidden = true;
@@ -95,11 +97,14 @@ export class TouchSource implements TouchInput {
   private readonly onDown = (e: PointerEvent): void => {
     e.preventDefault();
     if (e.button !== 0) return;
-    if (!this.fingers.down(e.pointerId, e.clientX, e.clientY, zoneAt(e.clientX, this.root.clientWidth))) return;
-    try {
-      this.root.setPointerCapture(e.pointerId); // its moves and lift come here wherever the finger goes
-    } catch {
-      // The pointer is already gone.
+    // Drawn either way: landing again under a stale pointerId lets go of what that finger held, even when refused.
+    if (this.fingers.down(e.pointerId, e.clientX, e.clientY, zoneAt(e.clientX, this.root.clientWidth))) {
+      try {
+        this.root.setPointerCapture(e.pointerId); // its moves and lift come here wherever the finger goes
+      } catch {
+        // The pointer is already gone, so its lift may never reach us: it lets go now rather than walk on alone.
+        this.fingers.cancel(e.pointerId);
+      }
     }
     this.drawStick();
   };

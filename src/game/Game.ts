@@ -117,6 +117,8 @@ export class Game {
   private viewSeconds = 0;
   /** Touch mode: see the getter. */
   private touchMode = false;
+  /** Touch mode held upright: the rotate card is up, and nothing engages the run until it is sideways again. */
+  private upright = false;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, save } = opts;
@@ -212,13 +214,23 @@ export class Game {
   }
 
   /**
-   * Takes the run's input back; call from a click or tap. In touch mode it engages at once. Otherwise it asks for the
-   * pointer lock, and a refusal leaves the run paused on "Click to resume".
+   * The rotate card went up (true) or down. Up, the run lets go of the player and every finger is released, so it
+   * pauses. Down, nothing changes (engagedAfter's 'landscape'): the run waits on its pause menu for the Resume tap.
+   */
+  setUpright(on: boolean): void {
+    this.upright = on;
+    if (on) this.disengage('portrait');
+  }
+
+  /**
+   * Takes the run's input back; call from a click or tap. In touch mode it engages at once, unless the rotate card is
+   * up (a keyboard can still press Enter or M under it). Otherwise it asks for the pointer lock, and a refusal leaves
+   * the run paused on "Click to resume".
    */
   requestLock(): void {
     const touch = this.ui.touchSource;
     if (this.touch) {
-      touch.engaged = engagedAfter(touch.engaged, 'resume');
+      if (!this.upright) touch.engaged = engagedAfter(touch.engaged, 'resume');
       return;
     }
     this.lockWait.asked(performance.now());
@@ -256,8 +268,11 @@ export class Game {
     this.checkPause();
   };
 
-  /** Touch mode's lost lock: the Pause button, Esc or a hidden tab. Every finger is let go, so nothing walks on. */
-  private disengage(e: 'pause' | 'hidden'): void {
+  /**
+   * Touch mode's lost lock: the Pause button, Esc, a hidden tab or turning upright. Every finger is let go, so nothing
+   * walks on.
+   */
+  private disengage(e: 'pause' | 'hidden' | 'portrait'): void {
     const touch = this.ui.touchSource;
     touch.engaged = engagedAfter(touch.engaged, e);
     touch.release();

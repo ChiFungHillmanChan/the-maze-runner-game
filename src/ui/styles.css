@@ -1,15 +1,49 @@
+/* The safe areas (the notch and the home bar) as tokens, so every edge reads one name. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* 1% of the viewport's height: on phones, of the height the browser's own bars leave (dvh), where supported. */
+  --vh: 1vh;
+}
+
+@supports (height: 1dvh) {
+  :root {
+    --vh: 1dvh;
+  }
+}
+
+/* No pull-to-refresh, text selection, long-press callout or double-tap zoom. */
 html, body {
   margin: 0;
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;
   background: #000;
   color: #e8e0cc;
   font-family: system-ui, sans-serif;
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+/* The seed field still takes text. */
+input {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 #app, #ui {
   position: fixed;
   inset: 0;
+}
+
+/* The game surface: a finger on the view never scrolls, zooms or selects. */
+#app {
+  touch-action: none;
 }
 
 #app canvas {
@@ -42,8 +76,8 @@ html, body {
 .debug {
   position: absolute;
   z-index: 40;
-  top: 8px;
-  left: 8px;
+  top: calc(8px + var(--safe-top));
+  left: calc(8px + var(--safe-left));
   padding: 6px;
   border-radius: 4px;
   background: rgba(10, 8, 6, 0.6);
@@ -81,7 +115,7 @@ html, body {
 }
 
 .hud-compass {
-  top: 10px;
+  top: calc(10px + var(--safe-top));
   left: 50%;
   height: 30px;
   transform: translateX(-50%);
@@ -135,8 +169,8 @@ html, body {
 }
 
 .hud-day {
-  top: 10px;
-  left: 10px;
+  top: calc(10px + var(--safe-top));
+  left: calc(10px + var(--safe-left));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -184,8 +218,8 @@ html, body {
 }
 
 .hud-pages {
-  top: 10px;
-  right: 10px;
+  top: calc(10px + var(--safe-top));
+  right: calc(10px + var(--safe-right));
   padding: 0.45em 0.9em;
   font: 600 16px Georgia, 'Times New Roman', serif;
   letter-spacing: 0.04em;
@@ -205,7 +239,7 @@ html, body {
 }
 
 .hud-stamina {
-  bottom: 28px;
+  bottom: calc(28px + var(--safe-bottom));
 }
 
 .hud-stamina.full {
@@ -214,7 +248,7 @@ html, body {
 
 /* The air timer, above the stamina bar. */
 .hud-hide {
-  bottom: 52px;
+  bottom: calc(52px + var(--safe-bottom));
 }
 
 .hud-meter-fill {
@@ -248,7 +282,7 @@ html, body {
 /* Interaction prompt (bottom) and toast. */
 .prompt {
   left: 50%;
-  bottom: 22%;
+  bottom: calc(22% + var(--safe-bottom));
   transform: translateX(-50%);
   padding: 0.35em 0.9em;
   font-size: 16px;
@@ -283,8 +317,8 @@ html, body {
    pen too, and a click outside it does nothing. */
 .journal {
   /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. */
-  --map: min(600px, calc(100vh - 150px), calc(100vw - 80px));
-  --book: min(900px, calc(100vw - 80px));
+  --map: min(600px, calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom)), var(--book));
+  --book: min(900px, calc(100vw - 80px - var(--safe-left) - var(--safe-right)));
   position: absolute;
   inset: 0;
   z-index: 5;
@@ -292,7 +326,7 @@ html, body {
   align-items: center;
   justify-content: center;
   /* Clear of the HUD's top row (day, compass, pages), which stacks above the journal. */
-  padding: 64px 0 12px;
+  padding: calc(64px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
   box-sizing: border-box;
   background: rgba(0, 0, 0, 0.25);
 }
@@ -498,6 +532,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  box-sizing: border-box;
 }
 
 .page-overlay[hidden] {
@@ -557,6 +593,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  box-sizing: border-box;
   background: rgba(0, 0, 0, 0.45);
   pointer-events: auto;
 }
@@ -726,7 +764,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
   box-sizing: border-box;
   background: rgba(6, 5, 4, 0.62);
   pointer-events: auto;
@@ -907,10 +945,13 @@ html, body {
   z-index: 60;
 }
 
-/* Settings carries the whole key list, so it scrolls on short windows (the mouse is free in every menu). */
+/* Settings carries the whole key list, so it scrolls on short windows (the mouse is free in every menu), and by
+   finger in touch mode. With its own padding (.menu-box: 28px + 22px) it is never taller than the menu layer inside
+   that layer's padding, and so the safe areas. */
 .menu-settings-box {
-  max-height: calc(100vh - 40px);
+  max-height: calc(100% - 50px);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .menu-controls-section {
@@ -1025,15 +1066,15 @@ html, body {
   display: none;
 }
 
-/* The stick's ring, centred where the thumb landed (its transform), and the knob at the push. Ring radius is
-   CONFIG.TOUCH.stickRadius. */
+/* The stick's ring, centred where the thumb landed (its transform), and the knob at the push. Its radius, --stick-r,
+   is CONFIG.TOUCH.stickRadius, set by TouchSource: the ring is full tilt, so the knob's travel ends on it. */
 .touch-stick {
   position: absolute;
   left: 0;
   top: 0;
-  width: 112px;
-  height: 112px;
-  margin: -56px 0 0 -56px;
+  width: calc(2 * var(--stick-r));
+  height: calc(2 * var(--stick-r));
+  margin: calc(-1 * var(--stick-r)) 0 0 calc(-1 * var(--stick-r));
   border-radius: 50%;
   box-sizing: border-box;
   border: 2px solid rgba(242, 234, 214, 0.4);
@@ -1081,8 +1122,8 @@ html, body {
 
 /* Use: large, bottom right, inside the safe area, labelled with what it does. Dimmed, it does nothing. */
 .touch-use {
-  right: calc(20px + env(safe-area-inset-right, 0px));
-  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  right: calc(20px + var(--safe-right));
+  bottom: calc(20px + var(--safe-bottom));
   width: 84px;
   height: 84px;
   font-size: 15px;
@@ -1094,8 +1135,8 @@ html, body {
 
 /* Lantern, beside Use on its left. */
 .touch-lantern {
-  right: calc(20px + 84px + 16px + env(safe-area-inset-right, 0px));
-  bottom: calc(20px + 12px + env(safe-area-inset-bottom, 0px));
+  right: calc(20px + 84px + 16px + var(--safe-right));
+  bottom: calc(20px + 12px + var(--safe-bottom));
   width: 60px;
   height: 60px;
 }
@@ -1103,23 +1144,31 @@ html, body {
 /* Journal and Pause: top right, under the pages count. */
 .touch-journal,
 .touch-pause {
-  top: calc(52px + env(safe-area-inset-top, 0px));
+  top: calc(52px + var(--safe-top));
   width: 48px;
   height: 48px;
   font-size: 10px;
 }
 
 .touch-pause {
-  right: calc(10px + env(safe-area-inset-right, 0px));
+  right: calc(10px + var(--safe-right));
 }
 
 .touch-journal {
-  right: calc(10px + 48px + 10px + env(safe-area-inset-right, 0px));
+  right: calc(10px + 48px + 10px + var(--safe-right));
 }
 
 /* A page closes on a tap anywhere. */
 .touch-mode .page-overlay {
   pointer-events: auto;
+}
+
+/* The book clears the buttons on the right (Use and Lantern beside it, Journal and Pause above), so while it is open
+   none of them hides under it. */
+.touch-mode .journal {
+  --gutter: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
+  --book: min(900px, calc(100vw - var(--gutter) - 22px - var(--safe-left) - 36px));
+  padding-right: var(--gutter);
 }
 
 /* The pen's journal takes every finger, so the controls under it rest until Done. */
@@ -1133,4 +1182,391 @@ html, body {
   overscroll-behavior: contain;
   pointer-events: auto;
   touch-action: pan-y;
+}
+
+/* Touch mode held upright: the card is over everything, the menus too, and takes every finger. */
+.rotate-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  padding: calc(24px + var(--safe-top)) calc(24px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left));
+  box-sizing: border-box;
+  background: radial-gradient(ellipse at 50% 40%, #2c3226 0%, #141611 55%, #070806 100%);
+  color: #efe4c6;
+  text-align: center;
+  font: italic 22px/1.4 Georgia, 'Times New Roman', serif;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.rotate-gate[hidden] {
+  display: none;
+}
+
+/* A phone, drawn in CSS, that turns on its side and back. */
+.rotate-phone {
+  position: relative;
+  width: 44px;
+  height: 78px;
+  border: 3px solid currentColor;
+  border-radius: 10px;
+  animation: rotate-phone 2.6s ease-in-out infinite;
+}
+
+/* Its home bar, so it reads as a phone and not a box. */
+.rotate-phone::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 14px;
+  height: 3px;
+  margin-left: -7px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+@keyframes rotate-phone {
+  0%, 25% { transform: rotate(0deg); }
+  55%, 85% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* Compact: screens up to 500 px tall (phones held sideways, short windows). Everything fits from 640x360 up, inside
+   the safe areas. */
+@media (max-height: 500px) {
+  /* The HUD's chips, smaller and closer to the edges. */
+  .hud-day {
+    top: calc(6px + var(--safe-top));
+    left: calc(8px + var(--safe-left));
+    gap: 6px;
+    padding: 3px 10px 3px 4px;
+  }
+
+  .hud-dial {
+    width: 30px;
+    height: 30px;
+  }
+
+  .hud-day-text {
+    font-size: 15px;
+  }
+
+  .hud-compass {
+    top: calc(6px + var(--safe-top));
+    height: 26px;
+  }
+
+  .hud-mark {
+    top: 5px;
+  }
+
+  .hud-mark.hud-cardinal {
+    top: 3px;
+  }
+
+  .hud-tick {
+    top: 9px;
+  }
+
+  .hud-pages {
+    top: calc(6px + var(--safe-top));
+    right: calc(8px + var(--safe-right));
+    font-size: 14px;
+  }
+
+  .hud-stamina {
+    bottom: calc(16px + var(--safe-bottom));
+  }
+
+  .hud-hide {
+    bottom: calc(38px + var(--safe-bottom));
+  }
+
+  .prompt {
+    font-size: 15px;
+  }
+
+  .toast {
+    font-size: 18px;
+  }
+
+  /* Touch: Journal and Pause sit under the smaller pages chip. */
+  .touch-journal,
+  .touch-pause {
+    top: calc(42px + var(--safe-top));
+    width: 44px;
+    height: 44px;
+  }
+
+  .touch-pause {
+    right: calc(8px + var(--safe-right));
+  }
+
+  .touch-journal {
+    right: calc(8px + 44px + 8px + var(--safe-right));
+  }
+
+  /* The journal fills the height under the HUD row. The tabs, the ✕, the pen's tools and the footer stand in a column
+     beside the pane, so the square map takes all the height there is. */
+  .journal {
+    --top: 46px;
+    --side: 84px;
+    /* The width the book may take, and the map's height: all that is left under the HUD row. */
+    --room: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+    --map-h: calc(100 * var(--vh) - var(--top) - 6px - 12px - var(--safe-top) - var(--safe-bottom));
+    --map: min(600px, var(--map-h), calc(var(--room) - var(--side) - 24px));
+    --pane: min(900px, calc(var(--room) - var(--side) - 24px));
+    padding: calc(var(--top) + var(--safe-top)) calc(8px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  }
+
+  .journal-book {
+    display: grid;
+    grid-template-columns: var(--pane) var(--side);
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: 10px;
+    padding: 6px 8px 6px 6px;
+  }
+
+  .journal-close {
+    position: static;
+    grid-area: 1 / 2;
+    justify-self: end;
+    width: 32px;
+    height: 30px;
+  }
+
+  .journal-tabs {
+    grid-area: 2 / 2;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    margin: 0;
+  }
+
+  .journal-tab {
+    font-size: 15px;
+    padding: 2px 6px;
+  }
+
+  .journal-pane {
+    grid-area: 1 / 1 / -1 / 2;
+    width: var(--pane);
+    height: var(--map);
+  }
+
+  /* The map pane's canvas and tools become the book's own grid items: the map in the pane's place, the tools in the
+     side column under the tabs, beside the map rather than over it. */
+  .journal-map-pane {
+    display: contents;
+  }
+
+  .journal-map {
+    grid-area: 1 / 1 / -1 / 2;
+    justify-self: center;
+  }
+
+  .journal-pen-bar {
+    position: static;
+    grid-area: 3 / 2;
+    align-items: flex-start;
+    gap: 2px;
+    margin-top: 10px;
+  }
+
+  .journal-foot {
+    grid-area: 4 / 2;
+    align-self: end;
+    width: 0;
+    min-width: 100%;
+    margin: 6px 0 0;
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: normal;
+  }
+
+  .journal-code {
+    gap: 18px;
+  }
+
+  .journal-slots {
+    gap: 6px;
+  }
+
+  .journal-slot {
+    width: 40px;
+    height: 40px;
+  }
+
+  .journal-slot canvas {
+    width: 28px;
+    height: 28px;
+  }
+
+  .journal-slot-n {
+    bottom: -18px;
+  }
+
+  /* Touch: the book stands against the buttons' gutter, off the stick's side as far as it goes, and is no wider than
+     the map (the pages scroll). */
+  .touch-mode .journal {
+    --room: calc(100vw - 8px - var(--safe-left) - var(--gutter));
+    --map: min(600px, var(--map-h), calc(var(--room) - var(--side) - 24px));
+    --pane: var(--map);
+    justify-content: flex-end;
+  }
+
+  /* A page: its glyph beside the text, so a long hint fits the height. */
+  .page-sheet {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 18px;
+    align-items: start;
+    width: min(620px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
+    box-sizing: border-box;
+    padding: 14px 22px 10px;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .page-glyph {
+    grid-area: 1 / 1 / span 5 / 2;
+    align-self: center;
+    margin: 0;
+  }
+
+  .page-glyph canvas {
+    width: 84px;
+    height: 84px;
+  }
+
+  .page-title,
+  .page-code,
+  .page-hint,
+  .page-close {
+    grid-column: 2;
+  }
+
+  .page-title {
+    font-size: 13px;
+  }
+
+  .page-code {
+    margin-bottom: 6px;
+    text-align: left;
+  }
+
+  .page-close {
+    margin-top: 8px;
+  }
+
+  /* The exit panel, a size smaller all through. */
+  .exit-panel-box {
+    padding: 10px 16px 12px;
+  }
+
+  .exit-title {
+    margin-bottom: 8px;
+    font-size: 13px;
+  }
+
+  .exit-strip {
+    margin-bottom: 8px;
+    padding: 4px 10px 12px;
+  }
+
+  .exit-strip-cell {
+    width: 32px;
+    height: 32px;
+  }
+
+  .exit-strip-cell canvas {
+    width: 24px;
+    height: 24px;
+  }
+
+  .exit-strip-n {
+    bottom: -11px;
+  }
+
+  .exit-slots {
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .exit-slot {
+    width: 42px;
+    height: 42px;
+  }
+
+  .exit-slot canvas,
+  .exit-key canvas {
+    width: 30px;
+    height: 30px;
+  }
+
+  .exit-keys {
+    grid-template-columns: repeat(6, 44px);
+    gap: 6px;
+  }
+
+  .exit-key {
+    height: 44px;
+  }
+
+  .exit-actions {
+    margin-top: 10px;
+  }
+
+  .exit-action {
+    padding: 7px 20px;
+  }
+
+  /* Menus. */
+  .menu {
+    padding: calc(8px + var(--safe-top)) calc(8px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  }
+
+  .menu-box {
+    gap: 8px;
+    padding: 14px 24px 12px;
+  }
+
+  .menu-settings-box {
+    max-height: calc(100% - 26px);
+  }
+
+  .menu-logo {
+    font-size: clamp(32px, 7vw, 60px);
+  }
+
+  .menu-tag {
+    margin: 0 0 4px;
+  }
+
+  .menu-heading {
+    font-size: 24px;
+  }
+
+  .menu-end-title {
+    font-size: 30px;
+  }
+
+  .menu-button {
+    padding: 8px 20px;
+  }
+
+  .menu-controls {
+    margin: 2px 0 0;
+  }
+
+  .menu-stats {
+    gap: 4px 24px;
+    font-size: 15px;
+  }
 }

@@ -28,8 +28,8 @@ export interface TouchInput {
 /** Where a finger landed: the stick walks, look turns the view. Buttons take their own fingers. */
 export type Zone = 'stick' | 'look';
 
-/** What changes whether the run has the player in touch mode. */
-export type EngageEvent = 'resume' | 'pause' | 'hidden';
+/** What changes whether the run has the player in touch mode. Portrait and landscape: the device turned. */
+export type EngageEvent = 'resume' | 'pause' | 'hidden' | 'portrait' | 'landscape';
 
 /** Touch controls when the main pointer is a finger, or with ?touch=1 for testing on a desktop. */
 export function touchModeWanted(env: { coarse: boolean; search: string }): boolean {
@@ -55,15 +55,26 @@ export function stickVector(dx: number, dy: number): { forward: number; strafe: 
   return { forward, strafe, sprint: Math.min(1, tilt) >= T.sprintAt && forward > 0.5 };
 }
 
-/** Whether the run has the player after `e`: Start and Resume engage; Pause and a hidden tab let go. */
+/**
+ * Whether the run has the player after `e`: Start and Resume engage; Pause, a hidden tab and turning upright let go.
+ * Turning sideways again changes nothing: the run waits for the Resume tap.
+ */
 export function engagedAfter(engaged: boolean, e: EngageEvent): boolean {
   switch (e) {
     case 'resume':
       return true;
     case 'pause':
     case 'hidden':
+    case 'portrait':
       return false;
+    case 'landscape':
+      return engaged;
   }
+}
+
+/** Whether the "turn your device sideways" card is up: touch mode is landscape only. A tall desktop window plays on. */
+export function shouldGate(env: { touch: boolean; portrait: boolean }): boolean {
+  return env.touch && env.portrait;
 }
 
 /**
@@ -93,9 +104,13 @@ export class FingerTracker {
   private lookX = 0;
   private lookY = 0;
 
-  /** A finger lands at (x, y) in `zone`. False, and it is ignored, when that zone is held already. */
+  /**
+   * A finger lands at (x, y) in `zone`. False, and it is ignored, when another finger holds that zone. A pointerId
+   * already down is a finger whose lift never came: it lets go first, so it can never walk on by itself.
+   */
   down(id: number, x: number, y: number, zone: Zone): boolean {
-    if (this.fingers.has(id) || this.held(zone)) return false;
+    this.fingers.delete(id);
+    if (this.held(zone)) return false;
     this.fingers.set(id, { zone, x0: x, y0: y, x, y });
     return true;
   }

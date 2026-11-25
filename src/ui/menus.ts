@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { Settings } from '../core/save';
-import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, type Control } from './controls';
+import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_LINE, type Control } from './controls';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -34,6 +34,9 @@ export const NEW_GAME_CONFIRM = 'Start over? Your saved run will be replaced.';
 
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
 export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
+
+/** The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. */
+export const menuHint = (touch: boolean): string => (touch ? TOUCH_LINE : CONTROLS_LINE);
 
 /**
  * An in-page "are you sure" (M8), never a browser dialog: ask() holds an action until yes() runs it or no() drops
@@ -69,8 +72,6 @@ export class ConfirmGate {
     this.onChange(false);
   }
 }
-
-const CONTROLS = CONTROLS_LINE;
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
   return Object.assign(doc.createElement(tag), { className, textContent: text });
@@ -149,6 +150,7 @@ export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
   private readonly resume: HTMLButtonElement;
   private readonly confirm: ConfirmGate;
+  private readonly hint: HTMLElement;
 
   constructor(uiRoot: HTMLElement, a: TitleActions) {
     super(uiRoot, 'menu-title');
@@ -168,6 +170,7 @@ export class TitleScreen extends Layer {
     row.append(start, this.resume);
     const ask = confirmBox(doc, NEW_GAME_CONFIRM, 'Start over', row);
     this.confirm = ask.gate;
+    this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
     form.append(
       el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
@@ -175,13 +178,18 @@ export class TitleScreen extends Layer {
       row,
       ask.box,
       button(doc, 'Settings', () => a.settings()),
-      el(doc, 'p', 'menu-controls', CONTROLS),
+      this.hint,
     );
     this.root.append(form);
   }
 
   get seedText(): string {
     return this.seed.value;
+  }
+
+  /** Touch mode: the reminder line names the thumbs and buttons, not the keys. */
+  setTouch(on: boolean): void {
+    this.hint.textContent = menuHint(on);
   }
 
   show(canContinue: boolean): void {
@@ -209,6 +217,7 @@ export interface PauseActions {
  */
 export class PauseMenu extends Layer {
   private readonly heading: HTMLElement;
+  private readonly hint: HTMLElement;
   private readonly seedText: HTMLElement;
   private readonly confirm: ConfirmGate;
 
@@ -228,7 +237,8 @@ export class PauseMenu extends Layer {
     this.seedText = el(doc, 'p', 'menu-seed-text');
     this.seedText.addEventListener('click', (e) => e.stopPropagation()); // so it can be selected and shared
     this.heading = el(doc, 'h2', 'menu-heading', resumeHeading(false));
-    box.append(this.heading, row, ask.box, this.seedText, el(doc, 'p', 'menu-controls', CONTROLS));
+    this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
+    box.append(this.heading, row, ask.box, this.seedText, this.hint);
     this.root.append(box);
   }
 
@@ -237,9 +247,10 @@ export class PauseMenu extends Layer {
     this.reveal();
   }
 
-  /** Touch mode: the heading asks for a tap. */
+  /** Touch mode: the heading asks for a tap, and the reminder line names the thumbs and buttons, not the keys. */
   setTouch(on: boolean): void {
     this.heading.textContent = resumeHeading(on);
+    this.hint.textContent = menuHint(on);
   }
 
   override hide(): void {

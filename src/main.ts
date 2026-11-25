@@ -5,7 +5,9 @@ import { Game } from './game/Game';
 import { touchModeWanted } from './game/touch';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
+import { goFullscreenLandscape } from './ui/fullscreen';
 import { EndScreen, PauseMenu, SettingsPanel, TitleScreen } from './ui/menus';
+import { RotateGate } from './ui/rotateGate';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each ending on the end screen or quitting to the title. One renderer and
@@ -53,7 +55,10 @@ const title = new TitleScreen(ui, {
   settings: () => settingsPanel.open(),
 });
 const pause = new PauseMenu(ui, {
-  resume: () => game?.requestLock(), // engages in touch mode; a lock refusal (Chrome's re-lock cooldown) leaves the menu up
+  resume: () => {
+    fullscreenOnTouch();
+    game?.requestLock(); // engages in touch mode; a lock refusal (Chrome's re-lock cooldown) leaves the menu up
+  },
   settings: () => {
     pause.hide();
     settingsPanel.open();
@@ -65,18 +70,35 @@ const end = new EndScreen(ui, {
   title: () => toTitle(),
 });
 
+/** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */
+const gate = new RotateGate(ui, () => touch, (up) => game?.setUpright(up));
+
 pause.setTouch(touch);
+title.setTouch(touch);
 /** The first touch turns touch mode on for the session: an iPad with a keyboard still gets the touch controls. */
 function onFirstTouch(): void {
   document.removeEventListener('touchstart', onFirstTouch, true);
   touch = true;
   pause.setTouch(true);
+  title.setTouch(true);
   game?.setTouch(true);
+  gate.check(); // touch mode held upright
 }
 if (!touch) document.addEventListener('touchstart', onFirstTouch, { capture: true, passive: true });
+// iOS Safari pinch-zooms past the viewport's user-scalable=no; its own gesture events can be refused.
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 
-/** Call from a click or tap: sound and the pointer lock both need the user gesture. In touch mode the run engages. */
+/** Start and Resume in touch mode: full screen and a landscape lock where the browser allows, in the tap's gesture. */
+function fullscreenOnTouch(): void {
+  if (touch) void goFullscreenLandscape(document);
+}
+
+/**
+ * Call from a click or tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run
+ * engages, unless the rotate card is up.
+ */
 function startRun(seed: number, save: SaveData | null = null): void {
+  fullscreenOnTouch();
   audio.unlock();
   closeRun();
   title.hide();
@@ -90,6 +112,7 @@ function startRun(seed: number, save: SaveData | null = null): void {
       onEnd: (summary) => end.show(summary),
     },
   });
+  game.setUpright(gate.isOpen);
   game.start();
   game.requestLock();
   if (import.meta.env.DEV) {
