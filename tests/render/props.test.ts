@@ -8,7 +8,7 @@ import { createWorld, type World } from '../../src/core/world';
 import { CAMPFIRE, YARD_CRATES, landmarkBox, type WallBox } from '../../src/game/collision';
 import { BEDROLL_ANCHOR } from '../../src/game/interact';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
-import { buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
+import { buildBurrows, buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
 const W = createWorld(7);
@@ -218,5 +218,35 @@ describe('props', () => {
       seen.add(y.fire.intensity);
     }
     expect(seen.size).toBeGreaterThan(1);
+  });
+});
+
+describe('burrows (M10)', () => {
+  test('one shared, flat, unlit-free mark per burrow cell: a single instanced draw lying on the floor at the cell centre', () => {
+    const marks = buildBurrows(W.burrows, tex);
+    expect(marks).toBeInstanceOf(THREE.InstancedMesh);
+    expect(marks.count).toBe(W.burrows.length);
+    expect(W.burrows).toHaveLength(SECTORS.length);
+    const lights: THREE.Light[] = [];
+    marks.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
+    expect(lights).toEqual([]); // R12: no light is added
+    const m = new THREE.Matrix4(), at = new THREE.Vector3();
+    W.burrows.forEach((cell, i) => {
+      marks.getMatrixAt(i, m);
+      at.setFromMatrixPosition(m);
+      const c = cellCenter(cell);
+      expect([at.x, at.z]).toEqual([c.x, c.z]);
+      expect(at.y).toBeGreaterThan(0);
+      expect(at.y).toBeLessThan(0.02);
+    });
+    const geo = marks.geometry;
+    geo.computeBoundingBox();
+    const size = geo.boundingBox!.getSize(new THREE.Vector3());
+    expect(size.y).toBeCloseTo(0); // flat on the floor
+    expect(Math.max(size.x, size.z)).toBeLessThan(CONFIG.CELL - CONFIG.WALL_T); // inside the cell's walls
+    const mat = marks.material as THREE.MeshStandardMaterial;
+    expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial); // lit by the sky: readable by day, faint by moonlight
+    expect(mat.map).toBe(tex.burrow);
+    expect(marks.castShadow).toBe(false);
   });
 });

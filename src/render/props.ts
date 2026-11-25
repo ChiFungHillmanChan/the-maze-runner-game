@@ -197,6 +197,35 @@ export function buildHideSpots(spots: readonly HideSpot[], tex: Textures): THREE
   return g;
 }
 
+/** A burrow mark's side, in metres: well inside the walls of its cell. */
+const BURROW_SIZE = 2.6;
+/** Just above the floor and the grooves, so the mark never z-fights them. */
+const BURROW_Y = 0.006;
+
+/**
+ * Where the Husks rise (M10): a cracked, root-split patch of earth at the centre of each burrow cell, one instanced
+ * draw with one material and no light. Lit like the floor, so it reads by day and is faint by moonlight.
+ */
+export function buildBurrows(burrows: readonly number[], tex: Textures): THREE.InstancedMesh {
+  const geo = new THREE.PlaneGeometry(BURROW_SIZE, BURROW_SIZE).rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex.burrow, alphaTest: 0.4, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  });
+  const marks = new THREE.InstancedMesh(geo, mat, burrows.length);
+  marks.name = 'burrows';
+  marks.receiveShadow = true;
+  const at = new THREE.Object3D();
+  burrows.forEach((cell, i) => {
+    const c = cellCenter(cell);
+    at.position.set(c.x, BURROW_Y, c.z);
+    at.rotation.set(0, (cell * 2.39996) % (Math.PI * 2), 0); // each one turned its own way; cosmetic
+    at.updateMatrix();
+    marks.setMatrixAt(i, at.matrix);
+  });
+  marks.computeBoundingSphere();
+  return marks;
+}
+
 /** How far in front of the camera the hiding veil hangs: just past the near plane. */
 const VEIL_DISTANCE = 0.16;
 

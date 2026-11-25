@@ -11,7 +11,7 @@ import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
-import { buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
+import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
 import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
@@ -122,7 +122,9 @@ export class Game {
     this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
     this.exitProp = buildExit(this.world.exit);
     this.yard = buildYardProps();
-    this.view.scene.add(buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), this.exitProp, this.yard, ...this.pageProps);
+    this.view.scene.add(
+      buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.yard, ...this.pageProps,
+    );
     this.syncPages();
     const veil = buildHideVeil(tex);
     this.view.camera.add(veil);

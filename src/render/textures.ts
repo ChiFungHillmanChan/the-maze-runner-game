@@ -5,6 +5,8 @@ export interface Textures {
   floor: THREE.Texture;
   grass: THREE.Texture;
   groove: THREE.Texture;
+  /** A Husk burrow's mark on the floor, on a transparent ground (M10). */
+  burrow: THREE.Texture;
   vine: THREE.Texture;
   paper: THREE.Texture;
 }
@@ -22,6 +24,7 @@ export function makeTextures(): Textures {
     floor: toTexture(paint(512, 512, floor), 512, 512, true),
     grass: toTexture(paint(256, 256, grass), 256, 256, true),
     groove: toTexture(paint(128, 128, groove), 128, 128, true),
+    burrow: toTexture(paint(256, 256, burrow), 256, 256, false),
     vine: toTexture(paintVine(256, 512), 256, 512, false),
     paper: toTexture(paint(256, 256, paper), 256, 256, false),
   };
@@ -167,6 +170,44 @@ const groove: Painter = (u, v, x, y, out) => {
   out[0] = val * 0.94;
   out[1] = val * 0.96;
   out[2] = val;
+};
+
+const TAU = Math.PI * 2;
+/** How far angle a is from b, in -π..π. */
+const angleOff = (a: number, b: number): number => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const BURROW_CRACKS = 7;
+const BURROW_ROOTS = 3;
+
+/**
+ * A burrow's mark: a ragged patch of churned earth on a clear ground, a light rim of thrown-up soil so it reads
+ * against the flagstones by day, a dark hollow in the middle, cracks running out from it and pale roots split across.
+ */
+const burrow: Painter = (u, v, x, y, out) => {
+  const dx = u - 0.5, dy = v - 0.5;
+  const r = Math.hypot(dx, dy), theta = Math.atan2(dy, dx);
+  const edge = 0.4 + 0.07 * (noise((theta + Math.PI) / TAU, 0.5, 9, 1, 81) - 0.5) * 2;
+  out[3] = 1 - smooth(edge - 0.03, edge, r); // the clear ground still gets the soil colour, so mips never fringe dark
+  const grain = fbm(u, v, 10, 10, 3, 83) - 0.5;
+  let val = 0.3 + grain * 0.16 + (hash(x, y, 85) - 0.5) * 0.06;
+  val += 0.2 * smooth(edge - 0.12, edge - 0.04, r); // the rim of thrown-up soil
+  val *= 0.15 + 0.85 * smooth(0.06, 0.18, r); // the hollow
+  for (let k = 0; k < BURROW_CRACKS; k++) {
+    // A jagged line out from the hollow, thinning as it goes, and stopping short of the rim on some.
+    const a = (k + hash(k, 0, 87) * 0.7) * (TAU / BURROW_CRACKS) + 0.05 * Math.sin(r * 70 + k * 3);
+    const reach = edge * (0.6 + 0.4 * hash(k, 3, 87));
+    if (r < reach && Math.abs(angleOff(theta, a)) * r < 0.002 + 0.009 * (1 - r / reach)) val *= 0.25;
+  }
+  let root = 0;
+  for (let k = 0; k < BURROW_ROOTS; k++) {
+    const a = hash(k, 1, 89) * Math.PI;
+    const along = dx * Math.cos(a) + dy * Math.sin(a), across = -dx * Math.sin(a) + dy * Math.cos(a);
+    const off = (hash(k, 2, 89) - 0.5) * 0.35 + 0.012 * Math.sin(along * 16 + k * 2);
+    if (Math.abs(across - off) < 0.0045 + 0.002 * Math.sin(along * 40) && r > 0.12) root = 1;
+  }
+  const rgb = root ? [0.62, 0.53, 0.38] : [val * 1.0, val * 0.76, val * 0.55];
+  out[0] = rgb[0];
+  out[1] = rgb[1];
+  out[2] = rgb[2];
 };
 
 /** Parchment with blotches, a darkened border and faint ruling. */
