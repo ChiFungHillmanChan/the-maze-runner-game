@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
+import type { HideMeter } from '../core/hiding';
 
 /** A toast fades this long after it appears. */
 export const TOAST_MS = 2500;
@@ -18,9 +19,12 @@ export interface HudState {
   prompt: string | null;
   /** A toast to start this frame, or null. */
   toast: string | null;
-  /** 0..1 while the player is hidden; leave it out and the meter hides. */
-  breath?: number;
+  /** The air timer while the player is hidden or out breathing; leave it out and the meter hides. */
+  hide?: HideMeter;
 }
+
+/** The air timer's label: the seconds of air left, or 'breathing' while out of the spot. */
+export const hideMeterText = (m: HideMeter): string => (m.breathing ? 'breathing' : `air ${m.seconds}s`);
 
 const TAU = Math.PI * 2;
 const PHASES: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
@@ -80,7 +84,7 @@ function ringPoint(f: number): string {
 
 /**
  * The in-game HUD: compass strip (top centre), day counter and sun dial (top left), pages held (top right),
- * stamina bar and breath meter (bottom centre), the interaction prompt and a toast. update() is cheap to call
+ * stamina bar and air timer (bottom centre), the interaction prompt and a toast. update() is cheap to call
  * every frame; it only touches the DOM when something it shows has changed.
  */
 export class Hud {
@@ -92,13 +96,14 @@ export class Hud {
   private readonly pagesText: HTMLElement;
   private readonly stamina: HTMLElement;
   private readonly staminaFill: HTMLElement;
-  private readonly breath: HTMLElement;
-  private readonly breathFill: HTMLElement;
+  private readonly hideEl: HTMLElement;
+  private readonly hideLabel: HTMLElement;
+  private readonly hideFill: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
-  private shown = { strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', breath: '', prompt: null as string | null };
+  private shown = { strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', hide: '', prompt: null as string | null };
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
@@ -149,16 +154,16 @@ export class Hud {
 
     this.stamina = div(doc, 'hud-meter hud-stamina');
     this.staminaFill = this.stamina.appendChild(div(doc, 'hud-meter-fill'));
-    this.breath = div(doc, 'hud-meter hud-breath');
-    this.breath.append(div(doc, 'hud-meter-label', 'breath'));
-    this.breathFill = this.breath.appendChild(div(doc, 'hud-meter-fill'));
-    this.breath.hidden = true;
+    this.hideEl = div(doc, 'hud-meter hud-hide');
+    this.hideLabel = this.hideEl.appendChild(div(doc, 'hud-meter-label', ''));
+    this.hideFill = this.hideEl.appendChild(div(doc, 'hud-meter-fill'));
+    this.hideEl.hidden = true;
 
     this.promptEl = div(doc, 'prompt');
     this.promptEl.hidden = true;
     this.toastEl = div(doc, 'toast');
 
-    uiRoot.append(compass, day, this.pagesText, this.breath, this.stamina, this.promptEl, this.toastEl);
+    uiRoot.append(compass, day, this.pagesText, this.hideEl, this.stamina, this.promptEl, this.toastEl);
   }
 
   update(s: HudState): void {
@@ -187,11 +192,17 @@ export class Hud {
       if (s.stamina < 1) this.staminaFill.style.transform = `scaleX(${stamina})`;
     }
 
-    const breath = s.breath === undefined ? '' : Math.min(1, Math.max(0, s.breath)).toFixed(3);
-    if (breath !== shown.breath) {
-      shown.breath = breath;
-      this.breath.hidden = breath === '';
-      if (breath !== '') this.breathFill.style.transform = `scaleX(${breath})`;
+    const text = s.hide ? hideMeterText(s.hide) : '';
+    const fill = s.hide ? Math.min(1, Math.max(0, s.hide.fill)).toFixed(3) : '';
+    const hide = `${text}|${fill}`;
+    if (hide !== shown.hide) {
+      shown.hide = hide;
+      this.hideEl.hidden = !s.hide;
+      if (s.hide) {
+        this.hideLabel.textContent = text;
+        this.hideFill.style.transform = `scaleX(${fill})`;
+        this.hideEl.classList.toggle('breathing', s.hide.breathing);
+      }
     }
 
     if (s.prompt !== shown.prompt) {

@@ -110,7 +110,7 @@ export class GameUi {
       pages: run.pages.filter(Boolean).length,
       prompt: this.prompt,
       toast: this.toast,
-      breath: night.breathMeter(),
+      hide: night.hideMeter(),
     });
     this.toast = null;
   }

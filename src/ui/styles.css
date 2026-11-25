@@ -212,7 +212,8 @@ html, body {
   opacity: 0;
 }
 
-.hud-breath {
+/* The air timer, above the stamina bar. */
+.hud-hide {
   bottom: 52px;
 }
 
@@ -227,8 +228,13 @@ html, body {
   background: #e07a4a;
 }
 
-.hud-breath .hud-meter-fill {
+.hud-hide .hud-meter-fill {
   background: #8ec8e8;
+}
+
+/* Out of the spot, breathing: a pale green, so the fill reads differently from the held air. */
+.hud-hide.breathing .hud-meter-fill {
+  background: #a8e0b0;
 }
 
 .hud-meter-label {

@@ -115,7 +115,7 @@ test('hiding locks the player at the spot facing out; stepping out pushes them c
   expect(flow.hiddenIn).toBe(SPOT.id);
   expect(flow.lanternOn).toBe(false);
   expect(veil.visible).toBe(true);
-  expect(flow.breathMeter()).toBe(1);
+  expect(flow.hideMeter()).toEqual({ breathing: false, fill: 1, seconds: 12 });
   flow.toggleLantern('night'); // no lantern while hidden
   expect(flow.lanternOn).toBe(false);
 
@@ -128,7 +128,7 @@ test('hiding locks the player at the spot facing out; stepping out pushes them c
   expect(towardWall(p)).toBeCloseTo((CONFIG.CELL - CONFIG.WALL_T) / 2 - CONFIG.PLAYER.radius);
   expect(flow.hiddenIn).toBe(-1);
   expect(veil.visible).toBe(false);
-  expect(flow.breathMeter()).toBeUndefined();
+  expect(flow.hideMeter()).toBeUndefined();
 });
 
 test('justHid is true for exactly one tick', () => {
@@ -231,7 +231,8 @@ test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips b
   expect(flow.air).toEqual(newAir());
   expect(wait(flow, p, boxes, 119)).toEqual([]);
   expect(flow.hiddenIn).toBe(SPOT.id);
-  expect(flow.breathMeter()).toBeCloseTo(0.1 / CONFIG.HIDE.air);
+  expect(flow.hideMeter()?.fill).toBeCloseTo(0.1 / CONFIG.HIDE.air);
+  expect(flow.hideMeter()?.seconds).toBe(1);
 
   flow.step(0.1, false, p, boxes);
   expect(flow.airEvent).toBe('out');
@@ -240,12 +241,13 @@ test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips b
   expect(flow.view.hiddenIn).toBe(-1); // the Husks see them on this very step
   expect(veil.visible).toBe(false);
   expect(towardWall(p)).toBeCloseTo((CONFIG.CELL - CONFIG.WALL_T) / 2 - CONFIG.PLAYER.radius); // at the anchor, clear of the wall
-  expect(flow.breathMeter()).toBe(0);
+  expect(flow.hideMeter()).toEqual({ breathing: true, fill: 0, seconds: 2 });
 
   expect(wait(flow, p, boxes, 14)).toEqual([]);
   expect(flow.breathingAt).toBe(SPOT.id);
   expect(flow.hiddenIn).toBe(-1);
-  expect(flow.breathMeter()).toBeCloseTo(1.4 / CONFIG.HIDE.breathe);
+  expect(flow.hideMeter()?.breathing).toBe(true);
+  expect(flow.hideMeter()?.fill).toBeCloseTo(1.4 / CONFIG.HIDE.breathe);
 
   flow.step(0.1, false, p, boxes);
   expect(flow.airEvent).toBe('in');
@@ -256,7 +258,7 @@ test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips b
   const a = anchorOf(SPOT.cell, SPOT.side);
   expect([p.x, p.z]).toEqual([a.x, a.z]);
   expect(flow.air).toEqual(newAir());
-  expect(flow.breathMeter()).toBe(1);
+  expect(flow.hideMeter()).toEqual({ breathing: false, fill: 1, seconds: 12 });
   flow.step(0.1, false, p, boxes);
   expect(flow.airEvent).toBe('none'); // each event lasts the one step it happened on
 });
@@ -270,7 +272,7 @@ test('moving while breathing out cancels the way back', () => {
   expect(flow.airEvent).toBe('none');
   expect(flow.breathingAt).toBe(-1);
   expect(flow.air).toEqual(newAir());
-  expect(flow.breathMeter()).toBeUndefined();
+  expect(flow.hideMeter()).toBeUndefined();
   expect(wait(flow, p, boxes, 30)).toEqual([]); // 3 s more, standing still
   expect(flow.hiddenIn).toBe(-1);
 });
@@ -309,7 +311,7 @@ test('a reset during the breath, or a flush while hidden, clears it', () => {
   expect(flow.breathingAt).toBe(-1);
   expect(flow.airEvent).toBe('none');
   expect(flow.air).toEqual(newAir());
-  expect(flow.breathMeter()).toBeUndefined();
+  expect(flow.hideMeter()).toBeUndefined();
   expect(wait(flow, p, boxes, 30)).toEqual([]);
   expect(flow.hiddenIn).toBe(-1);
 
@@ -327,7 +329,7 @@ test('a reset during the breath, or a flush while hidden, clears it', () => {
   expect(flow.breathingAt).toBe(-1);
   expect(flow.airEvent).toBe('none');
   expect(flow.air).toEqual(newAir());
-  expect(flow.breathMeter()).toBeUndefined();
+  expect(flow.hideMeter()).toBeUndefined();
 });
 
 test('a Husk that sees the breath tears the spot open when the player slips back in', () => {
@@ -412,7 +414,7 @@ test('reset (a caught wake, a disposed run) leaves no hiding, fresh air, no veil
   flow.toggleLantern('night'); // no lantern while hidden, so light it again after a reset
   flow.reset();
   expect(flow.hiddenIn).toBe(-1);
-  expect(flow.breathMeter()).toBeUndefined();
+  expect(flow.hideMeter()).toBeUndefined();
   expect(flow.air).toEqual(newAir());
   expect(veil.visible).toBe(false);
   expect(flow.lanternOn).toBe(false);

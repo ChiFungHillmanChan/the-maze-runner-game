@@ -20,7 +20,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },
-  { keys: 'Space (hold)', action: 'Hold your breath while hidden, so a sniffing Husk passes. Run out and you gasp', short: 'hold breath' },
+  { keys: 'E (hidden)', action: 'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out' },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel', short: 'pause' },
 ];
 

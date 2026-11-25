@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cycleFraction, dayLabel, headingDeg, hudDay } from '../../src/ui/hud';
+import { cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay } from '../../src/ui/hud';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -34,4 +34,10 @@ test('R15: dawn reads as the coming day, and past the last day it is overtime', 
 
 test('dayLabel: "Day n / 7" up to the last day, then plain "Day n"', () => {
   expect([3, 7, 8, 12].map(dayLabel)).toEqual(['Day 3 / 7', 'Day 7 / 7', 'Day 8', 'Day 12']);
+});
+
+test('hideMeterText: the air left in whole seconds while holding, "breathing" while out', () => {
+  expect(hideMeterText({ breathing: false, fill: 1, seconds: 12 })).toBe('air 12s');
+  expect(hideMeterText({ breathing: false, fill: 0.5, seconds: 6 })).toBe('air 6s');
+  expect(hideMeterText({ breathing: true, fill: 0.3, seconds: 2 })).toBe('breathing');
 });

@@ -27,3 +27,17 @@ export function stepAir(s: AirState, dt: number): AirEvent {
   s.left = s.breathing ? CONFIG.HIDE.breathe : CONFIG.HIDE.air;
   return s.breathing ? 'out' : 'in';
 }
+
+/** What the on-screen air timer shows. */
+export interface HideMeter {
+  breathing: boolean;
+  /** 0..1: air left while holding the breath, breath taken while breathing out. */
+  fill: number;
+  /** Whole seconds left of the current part of the cycle, rounded up. */
+  seconds: number;
+}
+
+export function hideMeter(s: AirState): HideMeter {
+  const fill = s.breathing ? 1 - s.left / CONFIG.HIDE.breathe : s.left / CONFIG.HIDE.air;
+  return { breathing: s.breathing, fill, seconds: Math.ceil(s.left) };
+}

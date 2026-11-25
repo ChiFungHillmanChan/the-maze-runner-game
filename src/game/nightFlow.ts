@@ -2,7 +2,7 @@ import type { Object3D } from 'three';
 import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
 import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/grid';
-import { newAir, stepAir, type AirEvent } from '../core/hiding';
+import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
 import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
 import type { HideSpot } from '../core/placements';
 import { husksOnNight } from '../core/rules';
@@ -86,11 +86,9 @@ export class NightFlow {
     return sightRange(this.lanternOn);
   }
 
-  /** The meter, 0..1: air left while hidden, breath taken while out breathing; undefined (meter hidden) otherwise. */
-  breathMeter(): number | undefined {
-    if (this.hiddenIn >= 0) return this.air.left / CONFIG.HIDE.air;
-    if (this.breathingAt >= 0) return 1 - this.air.left / CONFIG.HIDE.breathe;
-    return undefined;
+  /** The air timer: set while hidden or out breathing, undefined (timer hidden) otherwise. */
+  hideMeter(): HideMeter | undefined {
+    return this.hiddenIn >= 0 || this.breathingAt >= 0 ? hideMeter(this.air) : undefined;
   }
 
   /**

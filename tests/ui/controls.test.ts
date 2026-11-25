@@ -4,12 +4,13 @@ import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, debugRequ
 import { controlSections } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
-  expect(CONTROLS_LINE).toBe('WASD move · Shift sprint · E use · F lantern · Tab journal · Space hold breath · Esc pause');
+  expect(CONTROLS_LINE).toBe('WASD move · Shift sprint · E use · F lantern · Tab journal · Esc pause');
 });
 
 test('the full list covers every key a player can press, each with a plain description', () => {
   const keys = GAME_CONTROLS.map((c) => c.keys);
-  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', 'F', 'Tab', 'Q', 'Space (hold)', 'Esc']) expect(keys).toContain(k);
+  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', 'F', 'Tab', 'Q', 'E (hidden)', 'Esc']) expect(keys).toContain(k);
+  expect(keys).not.toContain('Space (hold)');
   for (const c of [...GAME_CONTROLS, ...PANEL_CONTROLS]) expect(c.action.length).toBeGreaterThan(8);
   expect(new Set(keys).size).toBe(keys.length);
 });
