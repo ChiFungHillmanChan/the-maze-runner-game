@@ -23,7 +23,7 @@ import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { LockWait, PauseWatch, type PauseReason } from './pause';
+import { HeldRedraw, LockWait, PauseWatch, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
 
@@ -99,6 +99,8 @@ export class Game {
   private readonly pause = new PauseWatch();
   /** A pointer lock asked for and not yet answered: the run waits for it without the pause menu (M3). */
   private readonly lockWait = new LockWait();
+  /** The scene costs a full render; held still under a menu it is redrawn only now and then (M16). */
+  private readonly redraw = new HeldRedraw();
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
   private last = -1;
@@ -209,7 +211,7 @@ export class Game {
     const dt = paused ? 0 : clampDt(elapsed);
     this.viewSeconds += dt;
     this.update(dt, paused);
-    this.draw(dt, paused !== null);
+    if (this.redraw.due(now, paused !== null)) this.draw(dt, paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run

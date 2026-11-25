@@ -56,6 +56,23 @@ export class LockWait {
   }
 }
 
+/** Under a pause or the end screen the view holds still, so it is redrawn only this often (ms), for a resize say. */
+export const HELD_REDRAW_MS = 250;
+
+/** Whether this frame draws: every frame while the run plays; while it is held, its first frame and then every HELD_REDRAW_MS. */
+export class HeldRedraw {
+  private last = -Infinity;
+  private held = false;
+
+  due(now: number, held: boolean): boolean {
+    const first = held && !this.held;
+    this.held = held;
+    if (held && !first && now - this.last < HELD_REDRAW_MS) return false;
+    this.last = now;
+    return true;
+  }
+}
+
 /** Follows the pause from frame to frame: what it is now, and whether it or the sound hold changed with an update. */
 export class PauseWatch {
   reason: PauseReason | null = null;

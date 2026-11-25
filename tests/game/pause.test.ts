@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { LOCK_WAIT_MS, LockWait, PauseWatch, pauseReason, soundHeld } from '../../src/game/pause';
+import { HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, pauseReason, soundHeld } from '../../src/game/pause';
 
 test('pauseReason (Review Focus 5)', () => {
   const base = { locked: true, tabHidden: false, menuOpen: false, status: 'playing' as const };
@@ -82,4 +82,22 @@ test('LockWait: pending from the request for LOCK_WAIT_MS, or until it is answer
   l.asked(2000);
   l.answered();
   expect(l.pending(2001)).toBe(false);
+});
+
+test('M16: a held run (paused or ended) draws its first frame, then only every HELD_REDRAW_MS; a running one every frame', () => {
+  expect(HELD_REDRAW_MS).toBe(250);
+  const r = new HeldRedraw();
+  const frames = (from: number, to: number, held: boolean) => {
+    const drawn: number[] = [];
+    for (let t = from; t < to; t += 16) if (r.due(t, held)) drawn.push(t);
+    return drawn;
+  };
+  expect(frames(0, 160, false)).toHaveLength(10);
+  const held = frames(160, 1160, true);
+  expect(held[0]).toBe(160); // the frame the pause came on
+  expect(held.length).toBeGreaterThanOrEqual(4);
+  expect(held.length).toBeLessThanOrEqual(5);
+  held.slice(1).forEach((t, i) => expect(t - held[i]).toBeGreaterThanOrEqual(HELD_REDRAW_MS));
+  expect(frames(1160, 1200, false)).toEqual([1160, 1176, 1192]); // running again: every frame at once
+  expect(frames(1200, 1210, true)).toEqual([1200]); // a new hold draws its first frame again
 });
