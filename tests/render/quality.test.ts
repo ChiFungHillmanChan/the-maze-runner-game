@@ -43,6 +43,7 @@ test('the tiers and the adaptive scale use the spec numbers', () => {
     highFps: 55,
     tabletShortSide: 700,
     minGain: 0.1,
+    maxFrame: 0.25,
   });
 });
 
@@ -139,4 +140,94 @@ test('a step down that gains under 10% is undone and the scale holds; one that g
   expect(windows(flat, 6, () => 60)).toEqual(new Array(6).fill(0.9)); // not even fast windows
   const small = new RenderScale(); // the first step gains 8%
   expect(windows(small, 3, rates({ 1: 30, 0.9: 32.4 }))).toEqual([0.9, 1, 1]);
+});
+
+/** Feeds the frames in order; returns the scale after each frame that changed it. */
+const feed = (s: RenderScale, frames: readonly number[]): number[] => {
+  const changes: number[] = [];
+  for (const dt of frames) if (s.frame(dt)) changes.push(s.scale);
+  return changes;
+};
+
+/** `seconds` of steady 60 fps frames, with one 0.6 s frame (a hitch: a GC pause, a shader compile) at each time in `hitchesAt`. */
+const sixtyWithHitches = (seconds: number, hitchesAt: readonly number[]): number[] => {
+  const frames: number[] = [];
+  const due = [...hitchesAt].sort((a, b) => a - b);
+  for (let t = 0; t < seconds; ) {
+    const hitch = due.length > 0 && t >= due[0];
+    if (hitch) due.shift();
+    const dt = hitch ? 0.6 : 1 / 60;
+    frames.push(dt);
+    t += dt;
+  }
+  return frames;
+};
+
+/** Plays at a steady `fps` until the scale changes, for `seconds` at most; returns the new scale, or null for none. */
+const untilChange = (s: RenderScale, fps: number, seconds: number): number | null => {
+  for (let i = 0; i < seconds * fps; i++) if (s.frame(1 / fps)) return s.scale;
+  return null;
+};
+
+/**
+ * After a run that left the scale at 1 and set no ceiling there: steady 30 fps lowers it, and then steady 60 fps
+ * raises it back to 1 (a ceiling at 1 would stop that raise).
+ */
+const noCeilingAtOne = (s: RenderScale): void => {
+  expect(s.scale).toBe(1);
+  expect(untilChange(s, 30, 6)).toBe(0.9);
+  expect(untilChange(s, 60, 6)).toBe(1);
+};
+
+test('each frame counts for at most CONFIG.QUALITY.maxFrame, so a hitch is not a slow window', () => {
+  // One hitch in a minute of steady 60 fps.
+  const one = new RenderScale();
+  expect(feed(one, sixtyWithHitches(60, [20]))).toEqual([]);
+  noCeilingAtOne(one);
+  // Two hitches 30 s apart: uncapped, 1 → 0.9 → 1 → 0.9, and the raise that ran slow left a ceiling at 1 for the run.
+  const two = new RenderScale();
+  expect(feed(two, sixtyWithHitches(60, [10, 40]))).toEqual([]);
+  noCeilingAtOne(two);
+  // Two hitches in the same 2 s: 0.6 + 0.6 + 0.8 s of 60 fps frames, then steady 60 fps.
+  const both = new RenderScale();
+  const sameWindow = [0.6, 0.6, ...new Array(48).fill(1 / 60)];
+  expect(feed(both, [...sixtyWithHitches(10, []), ...sameWindow, ...sixtyWithHitches(20, [])])).toEqual([]);
+  noCeilingAtOne(both);
+});
+
+test('a steady slow GPU still lowers the scale, and the 10% check still sees each step\'s gain', () => {
+  // 30 fps at full scale that improves as 1/scale²: 37 fps at 0.9, 47 at 0.8, where it holds.
+  expect(windows(new RenderScale(), 6, fillBound(30))).toEqual([0.9, 0.8, 0.8, 0.8, 0.8, 0.8]);
+  // 5 fps at full scale: 0.2 s frames, under the cap, so every step's gain shows and it lowers to the floor.
+  expect(windows(new RenderScale(), 4, fillBound(5))).toEqual([0.9, 0.8, 0.7, 0.7]);
+});
+
+test('a change of tier mid-run starts the scale afresh: no hold, ceiling or step check carries over', () => {
+  // A hold learnt at one tier: a 30 fps cap probes once, the step gains nothing, and the scale holds at 1.
+  const held = new RenderScale();
+  expect(held.setTier('high')).toBe(false); // the first tier named is no change
+  expect(windows(held, 3, () => 30)).toEqual([0.9, 1, 1]);
+  expect(held.setTier('high')).toBe(false);
+  expect(windows(held, 2, fillBound(20))).toEqual([1, 1]); // held: even a GPU that would gain is not tried
+  expect(held.setTier('low')).toBe(true);
+  expect(windows(held, 3, fillBound(20))).toEqual([0.9, 0.8, 0.7]);
+
+  // A ceiling learnt at one tier: 0.8 ran slow after a raise, so it is never raised to again.
+  const capped = new RenderScale();
+  capped.setTier('medium');
+  const cliff = rates({ 1: 30, 0.9: 36, 0.8: 40, 0.7: 60 });
+  expect(windows(capped, 8, cliff).slice(-2)).toEqual([0.7, 0.7]);
+  expect(capped.setTier('high')).toBe(true);
+  expect(capped.scale).toBe(1);
+  // The old ceiling is gone: lowered to 0.7 by slow windows at the new tier, fast windows raise it to 0.8 and past.
+  expect(windows(capped, 3, rates({ 1: 30, 0.9: 36, 0.8: 40 }))).toEqual([0.9, 0.8, 0.7]);
+  expect(windows(capped, 4, () => 60)).toEqual([0.7, 0.8, 0.8, 0.9]);
+
+  // A step down awaiting its check: at the new tier the next window is judged on its own, not against the old one.
+  const step = new RenderScale();
+  step.setTier('high');
+  expect(windows(step, 1, () => 30)).toEqual([0.9]);
+  expect(step.setTier('low')).toBe(true);
+  expect(step.scale).toBe(1);
+  expect(windows(step, 1, () => 31)).toEqual([0.9]); // carried over, 31 fps would fail the old step's check: undone and held
 });

@@ -42,6 +42,8 @@ const hundredths = (x: number): number => Math.round(x * 100) / 100;
  *   then ran slow: that one is the ceiling for the rest of the run, so a vsync cliff costs one try, not a loop;
  * - a step down is checked on the next window: if that is not at least 10% faster than the slow one, lowering does
  *   not help (a frame-rate cap such as iOS Low Power's 30 fps), so the step is undone and the scale holds from then on.
+ * A frame counts for at most CONFIG.QUALITY.maxFrame, so a hitch is one slow frame, not a slow window. What it learns
+ * (the ceiling, the hold, a step awaiting its check) is about one tier: a change of tier starts it afresh (setTier).
  */
 export class RenderScale {
   scale = 1;
@@ -57,11 +59,33 @@ export class RenderScale {
   private stepFrom: number | null = null;
   /** A step down that did not help was undone: the scale holds for the rest of the run. */
   private held = false;
+  /** The tier the scale trims, as setTier last named it; null before the first. */
+  private tier: Tier | null = null;
 
-  /** Counts one frame `dt` seconds long; a frame of no time (a paused run) is not counted. True when the scale changed. */
+  /**
+   * Names the tier the run draws at; call it every frame. A change of tier mid-run (the Graphics setting) starts the
+   * scale afresh, at 1 with nothing learnt, since a ceiling or a hold found at one tier says nothing about another.
+   * True when it did; the first tier named is no change.
+   */
+  setTier(tier: Tier): boolean {
+    const changed = this.tier !== null && tier !== this.tier;
+    this.tier = tier;
+    if (!changed) return false;
+    this.scale = 1;
+    this.seconds = this.frames = this.fast = 0;
+    this.ceiling = Infinity;
+    this.raised = this.held = false;
+    this.stepFrom = null;
+    return true;
+  }
+
+  /**
+   * Counts one frame `dt` seconds long, but for no more than maxFrame; a frame of no time (a paused run) is not
+   * counted. True when the scale changed.
+   */
   frame(dt: number): boolean {
     if (this.held || !(dt > 0)) return false;
-    this.seconds += dt;
+    this.seconds += Math.min(dt, CONFIG.QUALITY.maxFrame);
     this.frames++;
     if (this.seconds < CONFIG.QUALITY.window - WINDOW_SLACK) return false;
     const fps = this.frames / this.seconds;

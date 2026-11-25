@@ -320,12 +320,14 @@ export class Game {
 
   /**
    * Keeps the view at the tier the Graphics setting picks (read every frame, so a change in Settings applies at once)
-   * and at the render scale the frame rate calls for. The scale hears only frames of play (`played` is 0 while
-   * paused), at their true length: unclamped, so a step's gain shows even below 10 fps.
+   * and at the render scale the frame rate calls for. A new tier starts the scale afresh. The scale hears only frames
+   * of play (`played` is 0 while paused), at their true length but for CONFIG.QUALITY.maxFrame at most (RenderScale
+   * caps them, not clampDt's 0.1 s, so a step's gain shows even below 10 fps while a hitch stays one slow frame).
    */
   private keepQuality(played: number): void {
-    const rescaled = this.renderScale.frame(played);
     const tier = this.graphicsTier();
+    this.renderScale.setTier(tier);
+    const rescaled = this.renderScale.frame(played);
     if (!rescaled && tier === this.view.quality.tier) return;
     if (this.view.setQuality(tier, this.renderScale.scale)) this.compileAll(); // shadows on or off: every lit shader changed
   }
