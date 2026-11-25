@@ -18,6 +18,16 @@ const FAR_PAGE_MIN_RING = 10;
 
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'] as const;
 
+/**
+ * Where each sector lies, by its SECTORS `dir`. Nothing else in the game ties a sector's name to a place, so a hint
+ * says it: the player reads it off the HUD compass.
+ */
+const SECTOR_PLACE: Record<string, string> = {
+  N: 'the north side of the maze', NE: 'the north-east corner of the maze', E: 'the east side of the maze',
+  SE: 'the south-east corner of the maze', S: 'the south side of the maze', SW: 'the south-west corner of the maze',
+  W: 'the west side of the maze', NW: 'the north-west corner of the maze',
+};
+
 /** Where `to` lies as seen from `from`: one of 8 directions (north is y decreasing), or "right by" within 1 cell. */
 export function compassWord(from: number, to: number): string {
   const [fx, fy] = cellXY(from);
@@ -44,7 +54,7 @@ function formatNights(nights: readonly number[]): string {
 function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacement): string {
   const spot = (c: number) => {
     const s = SECTORS[sectorOfCell(c)];
-    return `${s.name}, ${relation(layout.landmarks[s.id], c)} the ${s.landmark.name}`;
+    return `${s.name}, ${SECTOR_PLACE[s.dir]}, ${relation(layout.landmarks[s.id], c)} the ${s.landmark.name}`;
   };
   switch (page) {
     case 1:
@@ -63,7 +73,7 @@ function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacem
     }
     default: {
       const s = SECTORS[exit.sector];
-      return `The way out is set into the outer wall of ${s.name}, ${relation(layout.landmarks[s.id], exit.cell)} the ${s.landmark.name}. A great carved door with a dial of six glyphs. All six pages, in order. Please get out.`;
+      return `The way out is set into the outer wall of ${s.name}, ${SECTOR_PLACE[s.dir]}, ${relation(layout.landmarks[s.id], exit.cell)} the ${s.landmark.name}. A great carved door with a dial of six glyphs. All six pages, in order. Please get out.`;
     }
   }
 }

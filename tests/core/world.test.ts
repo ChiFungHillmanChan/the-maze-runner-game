@@ -99,3 +99,20 @@ describe('every seed places everything', () => {
     expect(w.pages[0].vault).toBe(-1);
   });
 });
+
+test('a hint sets its sector on the compass, so a player who has never been there knows which way to head', () => {
+  const place: Record<string, string> = {
+    N: 'the north side of the maze', NE: 'the north-east corner of the maze', E: 'the east side of the maze',
+    SE: 'the south-east corner of the maze', S: 'the south side of the maze', SW: 'the south-west corner of the maze',
+    W: 'the west side of the maze', NW: 'the north-west corner of the maze',
+  };
+  for (let seed = 1; seed <= 30; seed++) {
+    const w = createWorld(seed);
+    const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.exit.cell];
+    w.pages.forEach((p, i) => {
+      const s = SECTORS[sectorOfCell(named[i])];
+      expect(p.hint).toContain(`${s.name}, ${place[s.dir]}, `);
+    });
+  }
+  expect(W.pages[0].hint).toContain('Rustvein, the south-east corner of the maze, south of the collapsed arch');
+});
