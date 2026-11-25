@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { ANCHOR_OFFSET, N, SIDE_UNIT, V_EDGES, canPass, cellCenter, cellIdx, worldToCell, type Walls } from './grid';
+import { ANCHOR_OFFSET, MID, N, SIDE_UNIT, V_EDGES, WALL_FACE, canPass, cellCenter, cellIdx, toGrid, worldToCell, type Walls } from './grid';
 import { segmentClear } from './los';
 import { astar } from './pathfind';
 import type { HideSpot } from './placements';
@@ -63,9 +63,6 @@ export function newHusk(id: number, cell: number): Husk {
 // ---- senses ----
 
 const COS_HALF_FOV = Math.cos(((H.fovDeg / 2) * Math.PI) / 180);
-const MID = (N - 1) / 2;
-/** World metres to grid units, as in los.ts: cell i spans [i, i + 1). */
-const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
 /** Within this many metres of a grid line counts as on it. */
 const LINE_TOL = 1e-6;
 /** How far to either side of a grid line the two side checks look. */
@@ -128,7 +125,7 @@ const centreZ = (c: number): number => (Math.floor(c / N) - MID) * CONFIG.CELL;
 const spotX = (s: HideSpot): number => centreX(s.cell) + SIDE_UNIT[s.side][0] * ANCHOR_OFFSET;
 const spotZ = (s: HideSpot): number => centreZ(s.cell) + SIDE_UNIT[s.side][1] * ANCHOR_OFFSET;
 /** Farther than this from its cell centre toward a side, a husk stands inside the wall on that side. */
-const IN_WALL = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+const IN_WALL = WALL_FACE;
 /** How far toward a closed side a husk may steer: just short of IN_WALL, so float error never puts it inside. */
 const STEER_MAX = IN_WALL - 1e-6;
 

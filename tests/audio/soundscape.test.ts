@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import type { SoundPos } from '../../src/audio/audio';
 import { Soundscape, windLevel, type Mover, type SoundFrame } from '../../src/audio/soundscape';
 import type { TimePoint } from '../../src/core/clock';
-import { N, cellIdx } from '../../src/core/grid';
+import { YARD_CENTRE } from '../../src/core/grid';
 import { newHusk, type Husk, type HuskMode } from '../../src/core/husk';
 import type { Vault } from '../../src/core/vaults';
 import type { BoxSource } from '../../src/game/collision';
@@ -11,7 +11,6 @@ import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 
 const DT = 1 / 60;
 const A = CONFIG.AUDIO;
-const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 const NO_BOXES: BoxSource = () => [];
 const DAY: TimePoint = { day: 1, phase: 'day', t: 30 };
 const NIGHT: TimePoint = { day: 1, phase: 'night', t: 30 };

@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, EDGE_COUNT, N, cellIdx, edgeBetween, edgeCells, type Walls } from './grid';
+import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, cellIdx, edgeBetween, edgeCells, type Walls } from './grid';
 import type { Layout } from './layout';
 import type { BaseMaze } from './mazeGen';
 import { bfsDistances } from './pathfind';
@@ -31,7 +31,6 @@ export interface NightPlan {
 }
 
 const WAVES = CONFIG.WAVE_TIMES.length;
-const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 
 interface Candidate {
   edges: [number, number];

@@ -1,12 +1,7 @@
-import { CONFIG } from '../config';
-import { N, cellIdx, edgeBetween, inBounds, type Walls } from './grid';
+import { cellIdx, edgeBetween, inBounds, toGrid, type Walls } from './grid';
 
-const MID = (N - 1) / 2;
 /** Two boundary crossings closer than this (in segment parameter) count as one crossing through a grid corner. */
 const CORNER_EPS = 1e-9;
-
-/** World metres to grid units, where cell i spans [i, i + 1). */
-const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
 
 /**
  * Grid line of sight from (ax, az) to (bx, bz) in world metres. Walks the cells the segment passes through

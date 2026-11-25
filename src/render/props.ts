@@ -1,15 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
-import { SIDE_UNIT, cellCenter, type Dir } from '../core/grid';
+import { SIDE_UNIT, WALL_FACE, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
 import type { ExitPlacement, HideSpot } from '../core/placements';
 import { CAMPFIRE, YARD_CRATES } from '../game/collision';
 import { BEDROLL_ANCHOR } from '../game/interact';
 import type { Textures } from './textures';
-
-/** Distance from a cell centre to the face of the wall on one of its sides. */
-export const WALL_FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
 
 /**
  * Stands `o` on the floor against the face of the wall on `side` of `cell`. In `o`'s own frame the wall face is

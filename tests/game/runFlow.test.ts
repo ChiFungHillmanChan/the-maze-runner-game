@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { EDGE_COUNT, N, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { EDGE_COUNT, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowState } from '../../src/game/runFlow';
 
-const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 const OUTSIDE = cellIdx(2, 2);
 const state = (o: Partial<FlowState> = {}): FlowState => ({ status: 'playing', playerCell: OUTSIDE, caughtTonight: false, ...o });
 const night = (day: number, t = 140): TimePoint => ({ day, phase: 'night', t });

@@ -60,6 +60,13 @@ export function canPass(walls: Walls, c: number, d: Dir): boolean {
 export const MID = (N - 1) / 2;
 /** The centre cell of the Yard: where a run starts and a caught player wakes. */
 export const YARD_CENTRE = MID * N + MID;
+/** Distance from a cell centre to the face of the wall on any of its sides. */
+export const WALL_FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+
+/** World metres to grid units along one axis, where cell i spans [i, i + 1). */
+export const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
+/** The grid column (from x) or row (from z) a world coordinate lies in; outside 0..N-1 off the grid. */
+export const gridIndex = (m: number): number => Math.floor(m / CONFIG.CELL + 0.5) + MID;
 
 /** World centre of a cell in metres: cell (15,15) is the origin, north is -z. */
 export function cellCenter(c: number): { x: number; z: number } {
@@ -69,8 +76,8 @@ export function cellCenter(c: number): { x: number; z: number } {
 
 /** Cell containing a world point, or -1 outside the grid. */
 export function worldToCell(x: number, z: number): number {
-  const cx = Math.floor(x / CONFIG.CELL + 0.5) + MID;
-  const cy = Math.floor(z / CONFIG.CELL + 0.5) + MID;
+  const cx = gridIndex(x);
+  const cy = gridIndex(z);
   return inBounds(cx, cy) ? cellIdx(cx, cy) : -1;
 }
 

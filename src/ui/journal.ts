@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, N, cellXY, edgeCells, type Dir } from '../core/grid';
+import { CELL_COUNT, N, cellXY, edgeCells, toGrid, type Dir } from '../core/grid';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import { SECTORS } from '../core/sectors';
@@ -21,7 +21,6 @@ const PAD = 16;
 const STALE_ALPHA = 0.4;
 const GRAPHITE = '38, 33, 28';
 const RED_PENCIL = '#a33a2c';
-const MID = (N - 1) / 2;
 
 interface RenderArgs {
   world: World;
@@ -195,8 +194,8 @@ export class Journal {
     const cellX = (c: number): number => PAD + cellXY(c)[0] * cell;
     const cellY = (c: number): number => PAD + cellXY(c)[1] * cell;
     /** World metres to map px. North (-z) is up. */
-    const mx = (x: number): number => PAD + (x / CONFIG.CELL + MID + 0.5) * cell;
-    const mz = (z: number): number => PAD + (z / CONFIG.CELL + MID + 0.5) * cell;
+    const mx = (x: number): number => PAD + toGrid(x) * cell;
+    const mz = (z: number): number => PAD + toGrid(z) * cell;
 
     // Seen floor: a faint wash, fresh cells full strength, stale ones faded and hatched.
     const hatch = new Path2D();

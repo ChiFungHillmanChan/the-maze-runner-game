@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import {
-  DIRS, EDGE_COUNT, N, SIDE_UNIT, cellCenter, cellIdx, edgeBetween, edgeCenter, edgeIsVertical,
+  DIRS, EDGE_COUNT, N, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeBetween, edgeCenter, edgeIsVertical, gridIndex,
   type Dir, type Walls,
 } from '../core/grid';
 import type { Layout } from '../core/layout';
@@ -108,9 +108,8 @@ export function staticBoxSource(walls: Walls): BoxSource {
   };
 
   return (x, z) => {
-    const half = (N - 1) / 2;
-    const cx = clampCell(Math.floor(x / CONFIG.CELL + 0.5) + half);
-    const cy = clampCell(Math.floor(z / CONFIG.CELL + 0.5) + half);
+    const cx = clampCell(gridIndex(x));
+    const cy = clampCell(gridIndex(z));
     const x0 = clampCell(cx - 1), x1 = clampCell(cx + 1);
     const y0 = clampCell(cy - 1), y1 = clampCell(cy + 1);
     const out: WallBox[] = [];
@@ -208,8 +207,6 @@ function buildMovers(world: Layout): Mover[] {
 // ---------------------------------------------------------------------------------------------------------------
 // Solid props (ruling R7)
 
-/** Distance from a cell centre to the face of the wall on one of its sides. */
-const WALL_FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
 /**
  * How far a prop's box may reach from its cell centre toward any side but the wall it backs onto. A wall closing on
  * that side pushes the player flat against it, and this leaves them a player's width plus a little beside the prop,

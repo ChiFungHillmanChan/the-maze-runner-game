@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { DIRS, EDGE_COUNT, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
+import { DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
 import type { Husk, HuskMode } from '../core/husk';
 import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
@@ -143,8 +143,8 @@ export class DebugOverlay {
     const g = c.getContext('2d')!;
     g.fillStyle = 'rgba(20, 18, 14, 0.85)';
     g.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
-    const yard0 = toPx((CONFIG.YARD_MIN - (N - 1) / 2) * CONFIG.CELL - CONFIG.CELL / 2);
-    const yard1 = toPx((CONFIG.YARD_MAX - (N - 1) / 2) * CONFIG.CELL + CONFIG.CELL / 2);
+    const yard0 = toPx((CONFIG.YARD_MIN - MID) * CONFIG.CELL - CONFIG.CELL / 2);
+    const yard1 = toPx((CONFIG.YARD_MAX - MID) * CONFIG.CELL + CONFIG.CELL / 2);
     g.fillStyle = 'rgba(70, 100, 50, 0.6)';
     g.fillRect(yard0, yard0, yard1 - yard0, yard1 - yard0);
     g.strokeStyle = '#a49c8c';

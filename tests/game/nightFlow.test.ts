@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { N, SIDE_UNIT, anchorOf, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
+import { SIDE_UNIT, YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
 import { ringDist } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
@@ -18,7 +18,6 @@ test('spawn counts per night', () => {
 });
 test('sight range follows lantern', () => { expect(sightRange(true)).toBe(30); expect(sightRange(false)).toBe(8); });
 
-const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 const night = (day: number, t = 10): TimePoint => ({ day, phase: 'night', t });
 const dayTime = (day: number): TimePoint => ({ day, phase: 'day', t: 10 });
 /** The hide spot nearest the Yard: far from every burrow, so no Husk reaches it within a few steps. */

@@ -1,6 +1,6 @@
 import type { Scene } from 'three';
 import { CONFIG } from '../config';
-import type { Phase, TimePoint } from '../core/clock';
+import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { SceneLights } from './scene';
 
 // skyAt is a pure function of time; three appears only in applySky, through objects passed in, so this module
@@ -42,8 +42,6 @@ const TRACKS: Record<Phase, readonly (readonly [number, Look])[]> = {
   dusk: [[0, EVENING], [1 / 3, DUSK], [(CONFIG.DUSK - CONFIG.GATE_CLOSE) / CONFIG.DUSK, EMBER], [0.92, GLOAM], [1, MOONSET]],
   night: [[0, MOONSET], [0.04, NIGHT], [0.96, NIGHT], [1, MOONSET]],
 };
-
-const PHASE_LENGTH: Record<Phase, number> = { day: CONFIG.DAY, dusk: CONFIG.DUSK, night: CONFIG.NIGHT, dawn: CONFIG.DAWN };
 
 const DEG = Math.PI / 180;
 /**
