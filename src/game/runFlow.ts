@@ -18,8 +18,6 @@ export type FlowEvent =
   | { kind: 'caught'; night: number }
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
-  /** The clock ran out at the last dawn. */
-  | { kind: 'timeUp' }
   /** The exit door has sunk. */
   | { kind: 'win' };
 
@@ -59,14 +57,12 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     }
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night, toYard: false }, ...dawn(e.night, s.status, false)];
-    case 'timeUp':
-      return end(false);
     case 'win':
       return end(true);
   }
 }
 
-/** Every dawn the same way: a night outside counts, then the autosave, except at the last dawn (ruling R20). */
+/** Every dawn the same way: a night outside counts, then the autosave (overtime dawns too: the run has no last one). */
 function dawn(cycle: number, status: RunState['status'], nightOutside: boolean): FlowAction[] {
   return [{ kind: 'dawn', nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
 }

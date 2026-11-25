@@ -61,18 +61,35 @@ test('read-only accessors follow the state', () => {
   expect([c.day, c.phase, c.t]).toEqual([1, 'dusk', expect.closeTo(10, 5)]);
 });
 
-test('timeUp at dawn of cycle 7, then frozen', () => {
-  const c = new GameClock(VN, { day: 7, phase: 'night', t: 149 });
-  expect(c.advance(2).map(label)).toContain('timeUp');
-  expect(c.advance(10)).toEqual([]);
+const CYCLE = 240 + 60 + 150 + 15;
+
+/** Advances in 1 s steps, recording each event with the clock's day after the step (gate and vault events carry none). */
+function run(c: GameClock, seconds: number): Array<[ClockEvent, number]> {
+  const out: Array<[ClockEvent, number]> = [];
+  for (let i = 0; i < seconds; i++) for (const e of c.advance(1)) out.push([e, c.day]);
+  return out;
+}
+
+test('the clock runs on past day 7 and never ends the run', () => {
+  const c = new GameClock(VN, { day: 7, phase: 'dusk', t: 0 });
+  const ev = run(c, 3 * CYCLE);
+  expect(c.day).toBe(10);
+  expect(ev.some(([e]) => (e.type as string) === 'timeUp')).toBe(false);
+  // Gates: dusk of day 7 still closes, the dawn ending night 7 still reopens, and nothing after that.
+  const gates = ev.filter(([e]) => e.type === 'gatesClosing' || e.type === 'gatesOpening').map(([e, d]) => [e.type, d]);
+  expect(gates).toEqual([['gatesClosing', 7], ['gatesOpening', 7]]);
+  // Both vaults open, warn and close on night 8, though neither has night 8 among its nights; night 7 has none.
+  const vaults = (day: number) => ev.filter(([e, d]) => 'vault' in e && d === day).map(([e]) => [e.type, 'vault' in e ? e.vault : -1]);
+  expect(vaults(8)).toEqual([['vaultOpen', 0], ['vaultOpen', 1], ['vaultWarn', 0], ['vaultWarn', 1], ['vaultClosed', 0], ['vaultClosed', 1]]);
+  expect(vaults(7)).toEqual([]);
 });
 
-test('timeUp comes once, right after the cycle-7 dawn events', () => {
+test('a clock in dawn of cycle 7 rolls into day 8 with no end', () => {
   const c = new GameClock(VN, { day: 7, phase: 'night', t: 149 });
-  expect(c.advance(2).map(label)).toEqual(['phase:dawn:7', 'gatesOpening', 'timeUp']);
-  expect(c.advance(1000)).toEqual([]);
-  expect(c.phase).toBe('dawn');
-  expect(c.day).toBe(7);
+  expect(c.advance(2).map(label)).toEqual(['phase:dawn:7', 'gatesOpening']);
+  expect(c.advance(15).map(label)).toEqual(['phase:day:8']);
+  c.wakeAtDawn(7);
+  expect(c.advance(15).map(label)).toEqual(['phase:day:8']);
 });
 
 test('dawn of cycle 6 is not the end', () => {
@@ -86,17 +103,11 @@ test('wakeAtDawn', () => {
   expect(c.timePoint()).toEqual({ day: 3, phase: 'dawn', t: 0 });
 });
 
-test('wakeAtDawn(7) makes the next advance emit timeUp, once', () => {
+test('wakeAtDawn into overtime plays on like any dawn', () => {
   const c = new GameClock(VN);
-  c.wakeAtDawn(7);
-  expect(c.advance(0.1).map(label)).toEqual(['timeUp']);
-  expect(c.advance(0.1)).toEqual([]);
-});
-
-test('a clock constructed into dawn of cycle 7 emits timeUp on its first advance', () => {
-  const c = new GameClock(VN, { day: 7, phase: 'dawn', t: 0 });
-  expect(c.advance(1).map(label)).toEqual(['timeUp']);
-  expect(c.advance(1)).toEqual([]);
+  c.wakeAtDawn(9);
+  expect(c.timePoint()).toEqual({ day: 9, phase: 'dawn', t: 0 });
+  expect(c.advance(15).map(label)).toEqual(['phase:day:10']);
 });
 
 test('wakeAtDawn before cycle 7 plays out normally into the next day', () => {
@@ -123,19 +134,18 @@ test('jumpTo sets the time without emitting, and later events still fire from th
   expect(c.advance(46).map(label)).toEqual(['gatesClosing']);
 });
 
-test('jumpTo into dawn of cycle 7 ends the run on the next advance, like the constructor', () => {
+test('jumpTo into overtime moves the clock and emits nothing; its dusk has no gate event', () => {
   const c = new GameClock(VN);
-  c.jumpTo({ day: 7, phase: 'dawn', t: 0 });
-  expect(c.advance(1).map(label)).toEqual(['timeUp']);
-  expect(c.advance(1)).toEqual([]);
-  // A finished clock moves again after a jump back into the run.
-  c.jumpTo({ day: 6, phase: 'night', t: 149 });
-  expect(c.advance(2).map(label)).toEqual(['phase:dawn:6', 'gatesOpening']);
+  c.jumpTo({ day: 9, phase: 'dusk', t: 0 });
+  expect(c.advance(60).map(label)).toEqual(['phase:night:9']);
+  expect(c.advance(150).map(label)).toEqual([
+    'wave:1', 'wave:2', 'vaultOpen:0', 'vaultOpen:1', 'vaultWarn:0', 'vaultWarn:1', 'wave:3',
+    'vaultClosed:0', 'vaultClosed:1', 'phase:dawn:9']);
 });
 
-test('a time point outside the run throws: day outside 1..DAYS or not whole, t not finite or outside its phase', () => {
+test('a time point outside the run throws: day below 1 or not whole, t not finite or outside its phase', () => {
   const bad = [
-    { day: 0, phase: 'day', t: 0 }, { day: 8, phase: 'day', t: 0 }, { day: 2.5, phase: 'day', t: 0 }, { day: Number.NaN, phase: 'day', t: 0 },
+    { day: 0, phase: 'day', t: 0 }, { day: -3, phase: 'day', t: 0 }, { day: 2.5, phase: 'day', t: 0 }, { day: Number.NaN, phase: 'day', t: 0 },
     { day: 1, phase: 'day', t: -0.1 }, { day: 1, phase: 'dawn', t: 15.1 }, { day: 1, phase: 'night', t: Number.NaN },
     { day: 1, phase: 'day', t: Infinity }, { day: 1, phase: 'noon', t: 0 },
   ] as const;
@@ -143,13 +153,15 @@ test('a time point outside the run throws: day outside 1..DAYS or not whole, t n
     expect(() => new GameClock(VN, tp as never)).toThrow(RangeError);
     expect(() => new GameClock(VN).jumpTo(tp as never)).toThrow(RangeError);
   }
-  for (const cycle of [0, 8, 1.5]) expect(() => new GameClock(VN).wakeAtDawn(cycle)).toThrow(RangeError);
+  for (const cycle of [0, -1, 1.5]) expect(() => new GameClock(VN).wakeAtDawn(cycle)).toThrow(RangeError);
   // The ends of the ranges are fine.
   expect(() => new GameClock(VN, { day: 7, phase: 'night', t: 150 })).not.toThrow();
   expect(() => new GameClock(VN, { day: 1, phase: 'dawn', t: 15 })).not.toThrow();
   expect(() => new GameClock(VN).wakeAtDawn(7)).not.toThrow();
+  expect(() => new GameClock(VN, { day: 8, phase: 'day', t: 0 })).not.toThrow();
+  expect(() => new GameClock(VN).wakeAtDawn(40)).not.toThrow();
   // A failed jump leaves the clock where it was.
   const c = new GameClock(VN, { day: 3, phase: 'dusk', t: 10 });
-  expect(() => c.jumpTo({ day: 9, phase: 'day', t: 0 })).toThrow(RangeError);
+  expect(() => c.jumpTo({ day: 0, phase: 'day', t: 0 })).toThrow(RangeError);
   expect(c.timePoint()).toEqual({ day: 3, phase: 'dusk', t: 10 });
 });

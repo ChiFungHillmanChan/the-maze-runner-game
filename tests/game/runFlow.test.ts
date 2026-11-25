@@ -21,8 +21,10 @@ describe('dawn', () => {
     }
   });
 
-  test('the last dawn clears the save instead: it always ends in the loss', () => {
-    expect(runFlow({ kind: 'dawn', cycle: CONFIG.DAYS }, state())).toEqual([{ kind: 'dawn', nightOutside: true }, { kind: 'clearSave' }]);
+  test('the dawns of day 7 and of overtime save too: the run has no last dawn', () => {
+    for (const cycle of [CONFIG.DAYS, CONFIG.DAYS + 1, 40]) {
+      expect(runFlow({ kind: 'dawn', cycle }, state())).toEqual([{ kind: 'dawn', nightOutside: true }, { kind: 'save', cycle }]);
+    }
   });
 
   test('a dawn after the run is over never saves', () => {
@@ -40,9 +42,25 @@ describe('caught', () => {
     ]);
   });
 
-  test('on night 6: losing the day runs past the last one, so the run ends lost and the save goes', () => {
-    expect(runFlow({ kind: 'caught', night: 6 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'clearSave' }, { kind: 'end', won: false }]);
-    expect(runFlow({ kind: 'caught', night: 7 }, state()).at(-1)).toEqual({ kind: 'end', won: false });
+  test('on nights 6 and 7: a day lost as usual, waking at the dawn of the next cycle, saved there', () => {
+    expect(runFlow({ kind: 'caught', night: 6 }, state())).toEqual([
+      { kind: 'countCaught' }, { kind: 'wake', cycle: 7, toYard: true }, { kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: 7 },
+    ]);
+    expect(runFlow({ kind: 'caught', night: 7 }, state())).toEqual([
+      { kind: 'countCaught' }, { kind: 'wake', cycle: 8, toYard: true }, { kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: 8 },
+    ]);
+  });
+
+  test('on night 8 or later (overtime): the run ends lost and the save goes', () => {
+    for (const night of [8, 9, 40]) {
+      expect(runFlow({ kind: 'caught', night }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'clearSave' }, { kind: 'end', won: false }]);
+    }
+  });
+
+  test('sealed in a vault on night 8: the shut door starts a catch, and that catch ends the run', () => {
+    const vaultCell = cellIdx(1, 1);
+    expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
+    expect(runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell })).at(-1)).toEqual({ kind: 'end', won: false });
   });
 });
 
@@ -64,13 +82,16 @@ describe('sleep', () => {
     ]);
   });
 
-  test('on night 7: the last dawn, so no save (the clock ends the run next)', () => {
-    expect(runFlow({ kind: 'sleep', night: 7 }, state({ playerCell: YARD_CENTRE })).at(-1)).toEqual({ kind: 'clearSave' });
+  test('on night 7: wake at dawn 7 and save it, as on any night; the run goes on into overtime', () => {
+    expect(runFlow({ kind: 'sleep', night: 7 }, state({ playerCell: YARD_CENTRE }))).toEqual([
+      { kind: 'wake', cycle: 7, toYard: false },
+      { kind: 'dawn', nightOutside: false },
+      { kind: 'save', cycle: 7 },
+    ]);
   });
 });
 
-test('time up and a win both clear the save and end the run', () => {
-  expect(runFlow({ kind: 'timeUp' }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: false }]);
+test('a win clears the save and ends the run', () => {
   expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true }]);
 });
 
@@ -87,7 +108,7 @@ describe('debug N across a dawn (M4)', () => {
     expect(dawnCrossed({ day: 3, phase: 'dawn', t: 5 }, night(4, 2))).toBeNull(); // that dawn already came through
   });
 
-  test('the crossed dawn saves its own cycle: night 6 to night 7 saves cycle 6, not 7 (which would clear the save)', () => {
+  test('the crossed dawn saves its own cycle: night 6 to night 7 saves cycle 6', () => {
     const cycle = dawnCrossed(night(6), night(7, 2))!;
     expect(runFlow({ kind: 'dawn', cycle }, state()).at(-1)).toEqual({ kind: 'save', cycle: 6 });
   });

@@ -346,7 +346,6 @@ export class Game {
     if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.flow({ kind: 'dawn', cycle: e.day });
-    else if (e.type === 'timeUp') this.flow({ kind: 'timeUp' });
     else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
       this.night.setWalls(wallsAt(this.world, tp)); // the Husks path round the new walls at once (ruling R13)
       if (e.type === 'vaultWarn') this.ui.notify('The vault door is grinding shut.');
@@ -356,7 +355,7 @@ export class Game {
 
   /**
    * Every turning point of the run comes through here: every dawn (the clock's own, every wake and the debug jumps,
-   * ruling R4), a vault shutting, the end of a catch or sleep fade, time up and the win. runFlow decides; this does.
+   * ruling R4), a vault shutting, the end of a catch or sleep fade and the win. runFlow decides; this does.
    */
   private flow(e: FlowEvent): void {
     const s = { status: this.run.status, playerCell: worldToCell(this.player.x, this.player.z), caughtTonight: this.night.caughtTonight };
@@ -397,7 +396,7 @@ export class Game {
 
   /**
    * Caught in the open, or sealed in a vault: every overlay closes and the screen fades to black on "Taken in the
-   * night.". Under the black a day is lost (or the run, past the last day) and the player wakes in the Yard.
+   * night.". Under the black a day is lost (or the run, in overtime) and the player wakes in the Yard.
    */
   private onCaught(): void {
     if (this.ui.blackout.active) return;

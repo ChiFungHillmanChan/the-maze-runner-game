@@ -57,6 +57,11 @@ test('a cycle below 1, or not a whole day, loads as null; overtime cycles load',
   for (const cycle of [1, CONFIG.DAYS - 1, CONFIG.DAYS, CONFIG.DAYS + 1, 50]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
 });
 
+test('a cycle above 9999 loads as null: a huge one would spend minutes planning walls on resume', () => {
+  expect(loadGame(stored({ cycle: 9999 }))?.cycle).toBe(9999);
+  expect(loadGame(stored({ cycle: 10000 }))).toBeNull();
+});
+
 test('pages must be one boolean per page', () => {
   expect(loadGame(stored({ pages: [true, false, false, false, false] }))).toBeNull();
   expect(loadGame(stored({ pages: [true, false, false, false, false, false, false] }))).toBeNull();
@@ -135,9 +140,8 @@ test('missing, bad or blocked settings fall back to the CONFIG defaults, field b
   expect(saveSettings(boom, DEFAULTS)).toBe(false);
 });
 
-test('a dawn autosaves while the run plays, except the last dawn: it is always the loss, so Continue must not land in it', () => {
-  for (let day = 1; day < CONFIG.DAYS; day++) expect(shouldAutosave(day, 'playing')).toBe(true);
-  expect(shouldAutosave(CONFIG.DAYS, 'playing')).toBe(false); // slept on the last night, or caught into its dawn
+test('a dawn autosaves while the run plays, in overtime too: the run has no last dawn', () => {
+  for (const day of [1, CONFIG.DAYS - 1, CONFIG.DAYS, CONFIG.DAYS + 1, 40]) expect(shouldAutosave(day, 'playing')).toBe(true);
   expect(shouldAutosave(3, 'won')).toBe(false);
   expect(shouldAutosave(3, 'lost')).toBe(false);
 });

@@ -13,6 +13,7 @@ const W = createWorld(7);
 
 test('spawn counts per night', () => {
   [1, 4, 7].forEach(n => expect(spawnHusks(W, n)).toHaveLength(CONFIG.HUSKS_PER_NIGHT[n - 1]));
+  expect(spawnHusks(W, 9)).toHaveLength(6); // overtime nights keep the last count
   spawnHusks(W, 7).forEach(h => expect(W.burrows).toContain(worldToCell(h.x, h.z)));
 });
 test('sight range follows lantern', () => { expect(sightRange(true)).toBe(30); expect(sightRange(false)).toBe(8); });

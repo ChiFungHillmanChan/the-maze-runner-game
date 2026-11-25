@@ -8,6 +8,9 @@ import { CELL_COUNT, worldToCell } from './grid';
 export const SAVE_KEY = 'shiftwall.save.v1';
 export const SETTINGS_KEY = 'shiftwall.settings.v1';
 
+/** The latest cycle a save may name: a hand-edited huge one would spend minutes planning walls on resume. */
+const MAX_CYCLE = 9999;
+
 /** A run as it stood at a dawn. The maze itself comes back from the seed and the cycle. */
 export interface SaveData {
   v: 1;
@@ -77,12 +80,9 @@ function write(kv: KV | null, key: string, value: unknown): boolean {
   }
 }
 
-/**
- * Whether a dawn autosaves: only while the run plays, and never at the last cycle's dawn, which always ends in the
- * loss a frame or a fade later. A save there would Continue straight into it.
- */
-export function shouldAutosave(day: number, status: RunState['status']): boolean {
-  return status === 'playing' && day < CONFIG.DAYS;
+/** Whether a dawn autosaves: while the run plays. Overtime dawns save too; the run has no last one. */
+export function shouldAutosave(_day: number, status: RunState['status']): boolean {
+  return status === 'playing';
 }
 
 /** False when there is no storage or it refused the write. */
@@ -95,7 +95,7 @@ export function loadGame(kv: KV | null): SaveData | null {
   const s = read(kv, SAVE_KEY) as Partial<Record<keyof SaveData, unknown>> | null;
   if (typeof s !== 'object' || s === null || s.v !== 1) return null;
   const { seed, cycle, pages, caught, nightsOutside, seen, pos } = s;
-  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1)) return null;
+  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, MAX_CYCLE)) return null;
   if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0)) return null;
   if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
   const dawnState = cycle * CONFIG.WAVE_TIMES.length; // stateIndexAt the dawn of `cycle`

@@ -22,7 +22,7 @@ test('stateIndexAt spans 0..21 over the run', () => {
   expect(stateIndexAt({ day: 1, phase: 'night', t: 75 })).toBe(2);
   expect(stateIndexAt({ day: 7, phase: 'night', t: 149 })).toBe(21);
   expect(stateIndexAt({ day: 7, phase: 'dawn', t: 14 })).toBe(21);
-  expect(stateIndexAt({ day: 7, phase: 'dawn', t: 0 })).toBe(L.states.length - 1);
+  expect(stateIndexAt({ day: 7, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS * CONFIG.WAVE_TIMES.length);
 });
 
 test('poses', () => {
@@ -45,6 +45,30 @@ test('gate pose edges', () => {
   expect(gatePoseAt({ day: 4, phase: 'dusk', t: 60 })).toBe(1);
   expect(gatePoseAt({ day: 4, phase: 'dawn', t: 0 })).toBe(1);
   expect(gatePoseAt({ day: 4, phase: 'dawn', t: 15 })).toBe(0);
+});
+
+test('gates close on days 1..7 only: from day 8 they stay open', () => {
+  expect(gatePoseAt({ day: 7, phase: 'night', t: 10 })).toBe(1);
+  expect(gatePoseAt({ day: 7, phase: 'dawn', t: 15 })).toBe(0);
+  expect(gatePoseAt({ day: 8, phase: 'dusk', t: 60 })).toBe(0);
+  expect(gatePoseAt({ day: 8, phase: 'night', t: 10 })).toBe(0);
+  expect(gatePoseAt({ day: 8, phase: 'dawn', t: 0 })).toBe(0);
+});
+
+test('overtime: wallsAt leaves every gate edge open at night, so the Yard is reachable from outside', () => {
+  const night8 = wallsAt(L, { day: 8, phase: 'night', t: 10 });
+  for (const e of Object.values(L.base.gateEdges)) expect(night8[e]).toBe(0);
+  expect(wallsAt(L, { day: 7, phase: 'night', t: 10 })[L.base.gateEdges.N]).toBe(1);
+});
+
+test('overtime: every vault opens on every night; a vault with nights [2, 4, 6] is shut at night 7, t 90, open at night 8', () => {
+  const v0 = L.vaults[0];
+  expect(v0.nights).toEqual([2, 4, 6]);
+  expect(vaultDoorPoseAt(v0, { day: 7, phase: 'night', t: 90 })).toBe(1);
+  expect(vaultDoorPoseAt(v0, { day: 8, phase: 'night', t: 90 })).toBe(0);
+  expect(vaultDoorPoseAt(L.vaults[1], { day: 8, phase: 'night', t: 90 })).toBe(0);
+  expect(vaultWarningAt(v0, { day: 9, phase: 'night', t: 125 })).toBe(true);
+  expect(wallsAt(L, { day: 8, phase: 'night', t: 90 })[v0.door]).toBe(0);
 });
 
 test('vault door ramps, nights and warning window', () => {

@@ -13,7 +13,8 @@ const WAVE_LEAD = 0.1;
 
 /**
  * Where the debug N key puts the clock: just before the next wave. Day and dusk lead into this cycle's night;
- * dawn and a night past its last wave lead into the next cycle's. Null when no wave is left in the run.
+ * dawn and a night past its last wave lead into the next cycle's. The run has no last wave; the null return stays for
+ * callers written when it had.
  */
 export function nextWaveJump(tp: TimePoint): TimePoint | null {
   if (tp.phase === 'night') {
@@ -21,13 +22,12 @@ export function nextWaveJump(tp: TimePoint): TimePoint | null {
     if (wave !== undefined) return { day: tp.day, phase: 'night', t: Math.max(tp.t, wave - WAVE_LEAD) };
   }
   const day = tp.phase === 'day' || tp.phase === 'dusk' ? tp.day : tp.day + 1;
-  return day <= CONFIG.DAYS ? { day, phase: 'night', t: CONFIG.WAVE_TIMES[0] - WAVE_LEAD } : null;
+  return { day, phase: 'night', t: CONFIG.WAVE_TIMES[0] - WAVE_LEAD };
 }
 
 /** The cycle whose dawn the debug D key wakes into: this one's, or the next one's when already in dawn. */
 export function nextDawnCycle(tp: TimePoint): number | null {
-  const cycle = tp.phase === 'dawn' ? tp.day + 1 : tp.day;
-  return cycle <= CONFIG.DAYS ? cycle : null;
+  return tp.phase === 'dawn' ? tp.day + 1 : tp.day;
 }
 
 interface DebugKey {

@@ -1,10 +1,20 @@
 import { expect, test } from 'vitest';
-import { caughtEndsRun, codeMatches, exitUnlocked, newRun, wakeCycleAfterCaught } from '../../src/core/rules';
+import { caughtEndsRun, codeMatches, exitUnlocked, husksOnNight, isOvertime, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
 
 test('caught loses a day', () => {
   expect(wakeCycleAfterCaught(3)).toBe(4);
-  expect(caughtEndsRun(5)).toBe(false);
-  expect(caughtEndsRun(6)).toBe(true);
+  expect([6, 7, 8, 40].map(caughtEndsRun)).toEqual([false, false, true, true]);
+});
+
+test('overtime starts after the last day', () => {
+  expect([1, 7, 8, 40].map(isOvertime)).toEqual([false, false, true, true]);
+});
+
+test('in overtime every night has the most Husks, and every vault opens', () => {
+  expect([1, 7, 8, 50].map(husksOnNight)).toEqual([2, 6, 6, 6]);
+  expect(vaultOpensOn([2, 4, 6], 6)).toBe(true);
+  expect(vaultOpensOn([2, 4, 6], 7)).toBe(false);
+  expect(vaultOpensOn([2, 4, 6], 8)).toBe(true);
 });
 
 test('exit needs all six pages', () => {

@@ -16,16 +16,18 @@ test('N: at night it jumps to just before the next wave of the same night', () =
   expect(nextWaveJump({ day: 2, phase: 'night', t: 74.95 })).toEqual({ day: 2, phase: 'night', t: 74.95 });
 });
 
-test('N: after the last wave, or at dawn, it goes on to the next night; past the last night it does nothing', () => {
+test('N: after the last wave, or at dawn, it goes on to the next night, with no last night', () => {
   expect(nextWaveJump({ day: 2, phase: 'night', t: 140 })).toEqual({ day: 3, phase: 'night', t: 4.9 });
   expect(nextWaveJump({ day: 2, phase: 'dawn', t: 3 })).toEqual({ day: 3, phase: 'night', t: 4.9 });
-  expect(nextWaveJump({ day: CONFIG.DAYS, phase: 'night', t: 140 })).toBeNull();
-  expect(nextWaveJump({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBeNull();
+  expect(nextWaveJump({ day: CONFIG.DAYS, phase: 'night', t: 140 })).toEqual({ day: 8, phase: 'night', t: CONFIG.WAVE_TIMES[0] - 0.1 });
+  expect(nextWaveJump({ day: 7, phase: 'dawn', t: 1 })).toEqual({ day: 8, phase: 'night', t: CONFIG.WAVE_TIMES[0] - 0.1 });
+  expect(nextWaveJump({ day: 12, phase: 'day', t: 0 })).toEqual({ day: 12, phase: 'night', t: CONFIG.WAVE_TIMES[0] - 0.1 });
 });
 
 test('D: the next dawn is this cycle\'s, or the next cycle\'s when already in dawn', () => {
   expect(nextDawnCycle({ day: 1, phase: 'day', t: 0 })).toBe(1);
   expect(nextDawnCycle({ day: 4, phase: 'night', t: 100 })).toBe(4);
   expect(nextDawnCycle({ day: 4, phase: 'dawn', t: 2 })).toBe(5);
-  expect(nextDawnCycle({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBeNull();
+  expect(nextDawnCycle({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBe(8);
+  expect(nextDawnCycle({ day: 9, phase: 'day', t: 0 })).toBe(9);
 });

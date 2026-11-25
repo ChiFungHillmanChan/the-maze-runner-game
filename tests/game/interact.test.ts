@@ -76,12 +76,12 @@ test('the exit answers in its cell; the bedroll only when sleep is allowed', () 
   expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'dawn', t: 3 })).toBeNull();
 });
 
-test('no sleep on the last night or its dusk: its dawn is always the loss, so the bedroll is not offered (M6)', () => {
+test('no sleep in overtime, night or dusk: there is no dawn to skip to, so the bedroll is not offered', () => {
   const last = CONFIG.DAYS;
-  expect(canSleep({ day: last - 1, phase: 'night', t: 20 })).toBe(true);
-  expect(canSleep({ day: last, phase: 'night', t: 20 })).toBe(false);
-  expect(canSleep({ day: last, phase: 'dusk', t: 60 })).toBe(false);
-  expect(findInteraction(at(0, 0, Math.PI), W, newRun(), { day: last, phase: 'night', t: 20 })).toBeNull();
+  expect(canSleep({ day: last, phase: 'night', t: 1 })).toBe(true);
+  expect(canSleep({ day: last + 1, phase: 'night', t: 1 })).toBe(false);
+  expect(canSleep({ day: last + 1, phase: 'dusk', t: 60 })).toBe(false);
+  expect(findInteraction(at(0, 0, Math.PI), W, newRun(), { day: last + 1, phase: 'night', t: 20 })).toBeNull();
 });
 
 test('the nearest target wins', () => {

@@ -5,6 +5,7 @@ import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/g
 import { newBreath, stepBreath } from '../core/hiding';
 import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
 import type { HideSpot } from '../core/placements';
+import { husksOnNight } from '../core/rules';
 import { rngFor } from '../core/rng';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
@@ -20,10 +21,10 @@ export const HUSK_POOL = Math.max(...CONFIG.HUSKS_PER_NIGHT) + 2;
 const HIDE_YAW = 0.7;
 const HIDE_PITCH = 0.4;
 
-/** Night `night`'s Husks, CONFIG.HUSKS_PER_NIGHT[night - 1] of them, one per burrow in a seeded order. */
+/** Night `night`'s Husks, husksOnNight(night) of them, one per burrow in a seeded order. */
 export function spawnHusks(world: World, night: number): Husk[] {
   const order = rngFor(world.seed, 'husks', night).shuffle([...world.burrows]);
-  return Array.from({ length: CONFIG.HUSKS_PER_NIGHT[night - 1] }, (_, i) => newHusk(i, order[i % order.length]));
+  return Array.from({ length: husksOnNight(night) }, (_, i) => newHusk(i, order[i % order.length]));
 }
 
 /** How far a Husk sees the player: much farther when the lantern is lit. */
