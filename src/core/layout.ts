@@ -14,7 +14,7 @@ export interface Layout {
   fixed: Walls;
   shiftWalls: ShiftWall[];
   /**
-   * k = 0 is the base (all zeros), k = (night-1)*3 + wave is the state after that wave. Nights 1..DAYS are planned
+   * k = 0 is the base (all zeros), k = (night-1)*WAVE_TIMES.length (3) + wave is the state after that wave. Nights 1..DAYS are planned
    * up front and later nights on demand: call planThrough before indexing.
    */
   states: Uint8Array[];

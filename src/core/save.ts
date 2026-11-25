@@ -21,7 +21,7 @@ export interface SaveData {
   pages: boolean[];
   caught: number;
   nightsOutside: number;
-  /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never; at most cycle * 3, that dawn's. */
+  /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never; at most cycle * WAVE_TIMES.length (3), that dawn's. */
   seen: number[];
   /** Where the player stood and faced at that dawn (world metres, radians). Older saves have none: the Yard centre. */
   pos?: SavedSpot;

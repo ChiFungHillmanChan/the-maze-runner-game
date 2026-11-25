@@ -150,8 +150,8 @@ export function shiftSectorCount(night: number): number {
 }
 
 /**
- * The run's wall states through `throughNight`. states[0] is the base (all zeros) and states[(night-1)*3 + wave]
- * the state after that wave. Each night shifts shiftSectorCount(night) sectors in all three of its waves.
+ * The run's wall states through `throughNight`. states[0] is the base (all zeros) and states[(night-1)*WAVE_TIMES.length (3) + wave]
+ * the state after that wave. Each night shifts shiftSectorCount(night) sectors in every one of its WAVE_TIMES.length (3) waves.
  */
 export function planNights(seed: number, parts: WallParts, throughNight: number = CONFIG.DAYS): NightPlan {
   const plan: NightPlan = { states: [new Uint8Array(parts.shiftWalls.length)], shiftedSectors: [[]], fallbacks: 0 };

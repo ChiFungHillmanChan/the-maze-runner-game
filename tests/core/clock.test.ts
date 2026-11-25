@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { GameClock, type ClockEvent } from '../../src/core/clock';
 
 const VN = [[2, 4, 6], [3, 5, 6]];
@@ -61,7 +62,7 @@ test('read-only accessors follow the state', () => {
   expect([c.day, c.phase, c.t]).toEqual([1, 'dusk', expect.closeTo(10, 5)]);
 });
 
-const CYCLE = 240 + 60 + 150 + 15;
+const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
 /** Advances in 1 s steps, recording each event with the clock's day after the step (gate and vault events carry none). */
 function run(c: GameClock, seconds: number): Array<[ClockEvent, number]> {
@@ -92,7 +93,7 @@ test('a clock in dawn of cycle 7 rolls into day 8 with no end', () => {
   expect(c.advance(15).map(label)).toEqual(['phase:day:8']);
 });
 
-test('dawn of cycle 6 is not the end', () => {
+test('the dawn after night 6 rolls into day 7 like any dawn', () => {
   const c = new GameClock(VN, { day: 6, phase: 'night', t: 149 });
   expect(c.advance(20).map(label)).toEqual(['phase:dawn:6', 'gatesOpening', 'phase:day:7']);
 });
@@ -110,7 +111,7 @@ test('wakeAtDawn into overtime plays on like any dawn', () => {
   expect(c.advance(15).map(label)).toEqual(['phase:day:10']);
 });
 
-test('wakeAtDawn before cycle 7 plays out normally into the next day', () => {
+test('wakeAtDawn(3) plays the dawn out into day 4', () => {
   const c = new GameClock(VN);
   c.wakeAtDawn(3);
   expect(c.advance(15).map(label)).toEqual(['phase:day:4']);

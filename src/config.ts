@@ -22,7 +22,7 @@ export const CONFIG = {
   NIGHT: 150,
   DAWN: 15,
   GATE_CLOSE: 15,
-  /** The nights whose gates close at dusk, 1..DAYS. Overtime follows: from day DAYS + 1 the gates stay open, sleep is refused, a catch ends the run, every vault opens and every night has the most Husks. The clock never ends the run. */
+  /** The nights whose gates close at dusk, 1..DAYS. Overtime follows: from day DAYS + 1 the gates stay open, sleep is refused, a catch ends the run, every vault opens and every night has the last HUSKS_PER_NIGHT entry's Husks. The clock never ends the run. */
   DAYS: 7,
   WAVE_TIMES: [5, 75, 135],
   SHIFT_DURATION: 9,
