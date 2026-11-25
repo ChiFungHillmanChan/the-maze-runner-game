@@ -914,6 +914,7 @@ input {
   margin: 0;
   font: 14px ui-monospace, Menlo, monospace;
   color: #b9ae94;
+  -webkit-user-select: all; /* Safari reads only the prefixed one, and html/body set it to none */
   user-select: all;
   cursor: text;
 }
