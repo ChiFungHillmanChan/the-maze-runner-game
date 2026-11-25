@@ -277,13 +277,18 @@ html, body {
 /* The Tab journal: a notebook over the view that never pauses the game. Only its tabs take the mouse,
    so a click anywhere else still reaches the canvas and locks the pointer. */
 .journal {
+  /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. */
   --map: min(600px, calc(100vh - 150px), calc(100vw - 80px));
+  --book: min(900px, calc(100vw - 80px));
   position: absolute;
   inset: 0;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
+  /* Clear of the HUD's top row (day, compass, pages), which stacks above the journal. */
+  padding: 64px 0 12px;
+  box-sizing: border-box;
   background: rgba(0, 0, 0, 0.25);
 }
 
@@ -323,9 +328,14 @@ html, body {
 }
 
 .journal-pane {
-  width: var(--map);
+  width: var(--book);
   height: var(--map);
   overflow: hidden;
+}
+
+.journal-map-pane {
+  display: flex;
+  justify-content: center;
 }
 
 .journal-pane[hidden] {
@@ -338,10 +348,10 @@ html, body {
   height: var(--map);
 }
 
+/* No scrolling: under pointer lock nothing can scroll it. Journal.fitPages shrinks the hint text until all fits. */
 .journal-pages {
-  overflow-y: auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   grid-auto-rows: min-content;
   gap: 10px 14px;
   align-content: start;
@@ -368,7 +378,7 @@ html, body {
 
 .journal-page-hint {
   font-style: italic;
-  font-size: 12.5px;
+  font-size: var(--hint-size, 13px);
   line-height: 1.38;
 }
 

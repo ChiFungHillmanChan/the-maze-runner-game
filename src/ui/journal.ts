@@ -11,6 +11,10 @@ export type JournalTab = 'map' | 'pages' | 'code';
 const TABS: readonly JournalTab[] = ['map', 'pages', 'code'];
 const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code: 'Code' };
 
+/** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
+const HINT_MAX = 13.5;
+const HINT_MIN = 8;
+const HINT_STEP = 0.5;
 /** Map margin around the grid, in CSS px. */
 const PAD = 16;
 /** Stale cells: their walls and wash are drawn at this opacity, under diagonal hatching. */
@@ -54,6 +58,8 @@ export class Journal {
   private args: RenderArgs | null = null;
   /** run.pages as last drawn into the pages and code tabs. */
   private pagesKey = '';
+  /** Pages and pane size the hint text was last fitted to. */
+  private fitKey = '';
 
   constructor(uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
     this.root = div(doc, 'journal');
@@ -72,7 +78,7 @@ export class Journal {
     this.canvas = doc.createElement('canvas');
     this.canvas.className = 'journal-map';
     this.ctx = this.canvas.getContext('2d')!;
-    this.panes = { map: div(doc, 'journal-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code') };
+    this.panes = { map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code') };
     this.panes.map.append(this.canvas);
     book.append(...TABS.map((t) => this.panes[t]), div(doc, 'journal-foot', 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read'));
     uiRoot.append(this.root);
@@ -119,6 +125,24 @@ export class Journal {
     if (!this.isOpen || !this.args) return;
     if (this.tab === 'map') this.drawMap(this.args);
     else this.drawPages(this.args);
+    if (this.tab === 'pages') this.fitPages();
+  }
+
+  /**
+   * Every held page must be readable in full, and nothing can scroll under pointer lock, so the hint text shrinks
+   * until the pages fit the pane. Re-fitted only when the pages or the pane size change.
+   */
+  private fitPages(): void {
+    const pane = this.panes.pages;
+    const key = `${this.pagesKey}|${pane.clientWidth}x${pane.clientHeight}`;
+    if (key === this.fitKey) return;
+    this.fitKey = key;
+    let size = HINT_MAX;
+    pane.style.setProperty('--hint-size', `${size}px`);
+    while (pane.scrollHeight > pane.clientHeight && size > HINT_MIN) {
+      size -= HINT_STEP;
+      pane.style.setProperty('--hint-size', `${size}px`);
+    }
   }
 
   /** Pages and code change only when a page is taken, so they are rebuilt only then. */
