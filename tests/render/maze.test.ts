@@ -5,7 +5,9 @@ import { DIRS, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeIsVertic
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, type WallBox } from '../../src/game/collision';
-import { buildMazeMeshes } from '../../src/render/maze';
+import { applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow } from '../../src/render/maze';
+import { vaultWarningAt } from '../../src/core/timeline';
+import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
 
 const w = createWorld(7);
@@ -139,5 +141,47 @@ describe('maze meshes', () => {
       pairs++;
     }
     expect(pairs).toBeGreaterThan(100);
+  });
+});
+
+describe('R17: vault glyphs', () => {
+  test('one glyph per vault, high over the door on its outer face, with its own shared material', () => {
+    expect(m.vaultGlyphs).toHaveLength(w.vaults.length);
+    w.vaults.forEach((v, i) => {
+      const g = m.vaultGlyphs[i];
+      const at = g.group.getWorldPosition(new THREE.Vector3());
+      const door = edgeCenter(v.door), inside = cellCenter(v.cell);
+      expect(at.y).toBeGreaterThan(CONFIG.WALL_H - 2);
+      expect(at.y).toBeLessThan(CONFIG.WALL_H);
+      // Outside the wall line, on the far side from the vault, centred on the doorway.
+      const out = { x: door.x - inside.x, z: door.z - inside.z };
+      const beyond = ((at.x - door.x) * out.x + (at.z - door.z) * out.z) / Math.hypot(out.x, out.z);
+      expect(beyond).toBeGreaterThan(CONFIG.WALL_T / 2);
+      expect(beyond).toBeLessThan(CONFIG.WALL_T);
+      expect(Math.hypot(at.x - door.x, at.z - door.z) - beyond).toBeCloseTo(0, 6);
+      g.marks.forEach((mesh) => expect(mesh.material).toBe(g.material));
+      expect(g.material.emissive.getHex()).not.toBe(0);
+    });
+    expect(m.vaultGlyphs[0].material).not.toBe(m.vaultGlyphs[1].material);
+  });
+
+  test('the glyph pulses at about 2 Hz while vaultWarningAt, and holds a steady glow otherwise', () => {
+    const v = w.vaults[0];
+    const night = v.nights[0];
+    const glowAt = (t: number, s: number) => {
+      applyVaultGlyphs(m, w, { day: night, phase: 'night', t }, s);
+      return m.vaultGlyphs[0].material.emissiveIntensity;
+    };
+    for (const t of [100, 119.9, 120, 128, 137.9, 138, 145]) {
+      const tp = { day: night, phase: 'night', t } as const;
+      const glows = [0, 0.125, 0.25, 0.375].map((s) => glowAt(t, s));
+      expect(m.vaultGlyphs[0].pulsing).toBe(vaultWarningAt(v, tp));
+      if (vaultWarningAt(v, tp)) expect(Math.max(...glows) - Math.min(...glows)).toBeGreaterThan(1);
+      else expect(new Set(glows).size).toBe(1);
+    }
+    // Period 0.5 s: the same phase half a second on.
+    expect(vaultGlyphGlow(true, 0.1)).toBeCloseTo(vaultGlyphGlow(true, 0.6));
+    expect(vaultGlyphGlow(true, 0.1)).not.toBeCloseTo(vaultGlyphGlow(true, 0.35));
+    expect(glowAt(10, 0)).toBe(vaultGlyphGlow(false, 0)); // by day too
   });
 });

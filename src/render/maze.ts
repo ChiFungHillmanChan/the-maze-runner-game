@@ -5,7 +5,7 @@ import { CELL_COUNT, DIRS, cellCenter, cellIdx, edgeCells, edgeCenter, edgeIsVer
 import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
-import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
+import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../game/collision';
 import { mixHex } from './sky';
@@ -27,6 +27,24 @@ export interface MazeMeshes {
   ivy: THREE.InstancedMesh;
   /** Shift walls, gate leaves and vault doors that moved in the last applyPoses. */
   moving: THREE.Mesh[];
+  /** Indexed like `world.vaults`: the warning glyph over each door (ruling R17). */
+  vaultGlyphs: VaultGlyph[];
+}
+
+/**
+ * A stone plaque across the top of a vault doorway, on its outer face, with a warning mark on it. The world gives
+ * a vault no glyph of its own (its page's glyph is part of the code), so every vault shows the same fixed mark:
+ * a ring around a downward triangle.
+ */
+export interface VaultGlyph {
+  /** At the centre of the mark; local +z points out of the vault, local +x along the wall. */
+  group: THREE.Group;
+  /** The mark's parts, all drawn with `material`. */
+  marks: THREE.Mesh[];
+  /** This vault's own; its emissiveIntensity is the glow. */
+  material: THREE.MeshStandardMaterial;
+  /** Set by applyVaultGlyphs: true while the vault is warning (vaultWarningAt). */
+  pulsing: boolean;
 }
 
 const H = CONFIG.WALL_H;
@@ -49,6 +67,20 @@ const LEAF_H = H - 0.05;
 
 const GROOVE_LEN = 2 * CELL + T;
 const GROOVE_W = T + 0.1;
+
+/** The vault glyph's plaque and mark. The plaque spans the doorway corner post to corner post, just short of their ends. */
+const PLAQUE_LEN = LEN - 0.02;
+const PLAQUE_H = 1.4;
+const PLAQUE_D = 0.12;
+/** Mark centre height, and how far it stands off the plaque face. */
+const GLYPH_Y = H - 1;
+const GLYPH_GAP = 0.006;
+const GLYPH_COLOR = 0xff7a3d;
+/** Emissive intensity: steady when calm; while warning, MID ± AMP at PULSE_HZ. */
+const GLYPH_CALM = 0.8;
+const GLYPH_PULSE_MID = 2.2;
+const GLYPH_PULSE_AMP = 1.6;
+const GLYPH_PULSE_HZ = 2;
 
 const YARD_WALL = 0x9c968c;
 const YARD_MOSS = 0x4f6340;
@@ -125,10 +157,50 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     return mesh;
   });
 
+  const plaqueGeo = wallGeometry(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
+  const markGeos = [new THREE.RingGeometry(0.34, 0.46, 40), new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)];
+  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, doorMat, markGeos, i));
+
   const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
 
-  group.add(fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors);
-  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, ivy, moving: [] };
+  group.add(fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors, ...vaultGlyphs.map((g) => g.group));
+  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, ivy, moving: [], vaultGlyphs };
+}
+
+function buildVaultGlyph(
+  cell: number, door: number, plaqueGeo: THREE.BufferGeometry, plaqueMat: THREE.Material, markGeos: THREE.BufferGeometry[], i: number,
+): VaultGlyph {
+  const at = edgeCenter(door), inside = cellCenter(cell);
+  const ox = Math.sign(at.x - inside.x), oz = Math.sign(at.z - inside.z); // out of the vault, a unit grid step
+  const group = new THREE.Group();
+  group.name = `vaultGlyph${i}`;
+  const off = T / 2 + PLAQUE_D + GLYPH_GAP;
+  group.position.set(at.x + ox * off, GLYPH_Y, at.z + oz * off);
+  group.rotation.y = Math.atan2(ox, oz);
+  const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
+  plaque.position.set(0, -PLAQUE_H / 2, -(PLAQUE_D / 2 + GLYPH_GAP));
+  plaque.castShadow = plaque.receiveShadow = true;
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x2a1a10, emissive: GLYPH_COLOR, emissiveIntensity: GLYPH_CALM, roughness: 0.6,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const marks = markGeos.map((geo) => new THREE.Mesh(geo, material));
+  group.add(plaque, ...marks);
+  return { group, marks, material, pulsing: false };
+}
+
+/** The glyph's emissive intensity: steady when calm, pulsing at GLYPH_PULSE_HZ (real seconds) while warning. */
+export function vaultGlyphGlow(pulsing: boolean, seconds: number): number {
+  return pulsing ? GLYPH_PULSE_MID + GLYPH_PULSE_AMP * Math.sin(2 * Math.PI * GLYPH_PULSE_HZ * seconds) : GLYPH_CALM;
+}
+
+/** Once a drawn frame: each vault's glyph pulses while vaultWarningAt, and glows steady otherwise. */
+export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, seconds: number): void {
+  world.vaults.forEach((v, i) => {
+    const g = m.vaultGlyphs[i];
+    g.pulsing = vaultWarningAt(v, tp);
+    g.material.emissiveIntensity = vaultGlyphGlow(g.pulsing, seconds);
+  });
 }
 
 /**

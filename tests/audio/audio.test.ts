@@ -159,3 +159,14 @@ test('in a suspended context one-shots wait (no pile-up on resume), while the gr
   a.grindStop(8);
   expect(a.probe().grind.some((v) => v.id === 8)).toBe(false);
 });
+
+test('R17: a grind voice started as a ratchet says so, and a plain piece reusing it is plain again', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  a.grindStart(1, { x: 0, z: 5 }, true);
+  expect(a.probe().grind.find((v) => v.id === 1)!.ratchet).toBe(true);
+  a.grindStop(1);
+  for (let id = 2; id < 2 + CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: id, z: 0 });
+  expect(a.probe().grind.every((v) => v.ratchet === false)).toBe(true);
+});

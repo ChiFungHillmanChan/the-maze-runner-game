@@ -28,7 +28,7 @@ export interface AudioProbe {
   /** Null before unlock. */
   listener: { x: number; z: number; forward: [number, number, number]; up: [number, number, number] } | null;
   /** One entry per pooled voice; `id` is null while the voice is free. */
-  grind: { id: number | null; x: number; z: number; gain: number }[];
+  grind: { id: number | null; x: number; z: number; gain: number; ratchet: boolean }[];
 }
 
 // ---- levels and timings (sound design, not spec values) ----
@@ -52,6 +52,9 @@ const HEART_LEVEL = 0.35;
 const HEART_LOOKAHEAD = 0.2;
 /** How long doorOpen() rumbles by default: as long as Game's door takes to sink. */
 const DOOR_SECONDS = 2;
+
+/** R17: a vault door grinding through its warning is a slow, deep ratchet: judder rate and depth, and pitch scales. */
+const RATCHET = { judder: 2.2, depth: 0.55, rumble: 0.7, grit: 0.65 };
 
 /** Inverse distance falloff: full level within `ref` metres. */
 interface Falloff {
@@ -78,6 +81,14 @@ interface GrindVoice {
   panner: PannerNode;
   /** Audio time it was last let go: the voice free longest is taken first. */
   freeSince: number;
+  /** Sounding as a ratchet (a warning vault door) rather than a sliding wall. */
+  ratchet: boolean;
+  /** The params a ratchet changes, and their plain values. */
+  judderRate: AudioParam;
+  judderDepth: AudioParam;
+  rumblePitch: AudioParam;
+  gritTone: AudioParam;
+  plain: { judder: number; depth: number; rumble: number; grit: number };
 }
 
 interface Heart {
@@ -173,21 +184,26 @@ export class AudioEngine {
 
   // ---- long-lived voices ----
 
-  /** Lowpassed noise with a rumble, from `pos`, for the moving piece `id`; again for the same id follows it. */
-  grindStart(id: number, pos: SoundPos): void {
+  /**
+   * Lowpassed noise with a rumble, from `pos`, for the moving piece `id`; again for the same id follows it.
+   * `ratchet` makes it the slower, deeper judder of a vault door grinding through its warning (R17).
+   */
+  grindStart(id: number, pos: SoundPos, ratchet = false): void {
     const g = this.g;
     if (!g) return;
     const t = g.ctx.currentTime;
     const held = g.grind.find((v) => v.id === id);
     if (held) {
       movePanner(held.panner, pos, t, GLIDE_VOICE);
+      if (held.ratchet !== ratchet) voiceCharacter(held, ratchet, t, glide);
       return;
     }
     let free: GrindVoice | undefined;
     for (const v of g.grind) if (v.id === null && (!free || v.freeSince < free.freeSince)) free = v;
-    if (!free) return; // every voice is taken; the soundscape keeps them on the nearest pieces
+    if (!free) return; // every voice is taken; the soundscape decides which pieces get them
     free.id = id;
     movePanner(free.panner, pos, t, 0);
+    if (free.ratchet !== ratchet) voiceCharacter(free, ratchet, t, jump); // silent until now, so it can jump
     glide(free.out.gain, GRIND_LEVEL, t, GLIDE_VOICE);
   }
 
@@ -422,7 +438,9 @@ export class AudioEngine {
     const listener: AudioProbe['listener'] = L.positionX
       ? { x: L.positionX.value, z: L.positionZ.value, forward: [L.forwardX.value, L.forwardY.value, L.forwardZ.value], up: [L.upX.value, L.upY.value, L.upZ.value] }
       : { x: l.x, z: l.z, forward: [Math.sin(l.yaw), 0, -Math.cos(l.yaw)], up: [0, 1, 0] };
-    const grind = g.grind.map((v) => ({ id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value }));
+    const grind = g.grind.map((v) => ({
+      id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value, ratchet: v.ratchet,
+    }));
     return { state: g.ctx.state, listener, grind };
   }
 
@@ -614,20 +632,36 @@ function beat(h: Heart, t: number, period: number): void {
  * not phase. Silent until grindStart.
  */
 function grindVoice(ctx: AudioContext, white: AudioBuffer, brown: AudioBuffer, master: AudioNode): GrindVoice {
+  const plain = { judder: 5 + Math.random() * 4, depth: 0.3, rumble: 34 + Math.random() * 10, grit: 380 + Math.random() * 160 };
   const p = panner(ctx, GRIND_FALLOFF, { x: 0, z: 0 }, master);
   const out = gain(ctx, 0, p);
   const body = gain(ctx, 0.7, out);
   const grit = noise(ctx, brown, 0.9 + Math.random() * 0.2);
-  grit.connect(filter(ctx, 'lowpass', 380 + Math.random() * 160, 0.9)).connect(body);
+  const gritTone = filter(ctx, 'lowpass', plain.grit, 0.9);
+  grit.connect(gritTone).connect(body);
   const scrape = noise(ctx, white);
   scrape.connect(filter(ctx, 'bandpass', 1400 + Math.random() * 500, 1.2)).connect(gain(ctx, 0.1, body));
-  const rumble = osc(ctx, 'sawtooth', 34 + Math.random() * 10);
+  const rumble = osc(ctx, 'sawtooth', plain.rumble);
   rumble.connect(filter(ctx, 'lowpass', 130)).connect(gain(ctx, 0.35, body));
-  const judder = osc(ctx, 'sine', 5 + Math.random() * 4);
-  judder.connect(gain(ctx, 0.3)).connect(body.gain);
+  const judder = osc(ctx, 'sine', plain.judder);
+  const depth = gain(ctx, plain.depth);
+  judder.connect(depth).connect(body.gain);
   grit.start(0, Math.random() * brown.duration);
   scrape.start(0, Math.random() * white.duration);
   rumble.start();
   judder.start();
-  return { id: null, out, panner: p, freeSince: 0 };
+  return {
+    id: null, out, panner: p, freeSince: 0, ratchet: false,
+    judderRate: judder.frequency, judderDepth: depth.gain, rumblePitch: rumble.frequency, gritTone: gritTone.frequency, plain,
+  };
+}
+
+/** Moves a grind voice to the ratchet's character or back to its own plain one. */
+function voiceCharacter(v: GrindVoice, ratchet: boolean, t: number, set: typeof glide): void {
+  v.ratchet = ratchet;
+  const p = v.plain;
+  set(v.judderRate, ratchet ? RATCHET.judder : p.judder, t, GLIDE_VOICE);
+  set(v.judderDepth, ratchet ? RATCHET.depth : p.depth, t, GLIDE_VOICE);
+  set(v.rumblePitch, p.rumble * (ratchet ? RATCHET.rumble : 1), t, GLIDE_VOICE);
+  set(v.gritTone, p.grit * (ratchet ? RATCHET.grit : 1), t, GLIDE_VOICE);
 }

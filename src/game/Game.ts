@@ -9,7 +9,7 @@ import { caughtEndsRun, exitUnlocked, newRun, wakeCycleAfterCaught, type RunStat
 import { stateIndexAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
-import { WallDust, applyPoses, buildMazeMeshes, type MazeMeshes } from '../render/maze';
+import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
 import { createScene, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
@@ -66,7 +66,7 @@ export class Game {
   /** Present with ?debug=1. */
   readonly debug: DebugOverlay | null;
   readonly audio = new AudioEngine();
-  private readonly soundscape = new Soundscape(this.audio);
+  private readonly soundscape: Soundscape;
   private readonly dust = new WallDust();
   private readonly hint: HTMLElement;
   /** Indexed by page - 1. */
@@ -103,6 +103,7 @@ export class Game {
     for (const t of Object.values(tex)) t.anisotropy = anisotropy;
     this.maze = buildMazeMeshes(this.world, tex);
     this.view.scene.add(this.maze.group);
+    this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
 
     this.view.scene.add(this.dust.points);
 
@@ -396,6 +397,7 @@ export class Game {
     const { camera, renderer, scene } = this.view;
     const tp = this.clock.timePoint();
     applyPoses(this.maze, this.world, tp);
+    applyVaultGlyphs(this.maze, this.world, tp, now / 1000);
     const sky = skyAt(tp);
     applySky(sky, this.view.lights, scene);
     this.view.sunDir.copy(sky.sunDir);

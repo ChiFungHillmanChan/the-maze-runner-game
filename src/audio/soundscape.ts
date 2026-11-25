@@ -1,11 +1,13 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import type { Husk, HuskMode } from '../core/husk';
+import { vaultWarningAt } from '../core/timeline';
+import type { Vault } from '../core/vaults';
 import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
 
 // When the game makes which sound: footstep cadence, Husk clicks and sniffs, the heartbeat, the wind, and which
 // moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door, gasp)
-// straight on the AudioEngine (ruling R16).
+// straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17).
 
 const A = CONFIG.AUDIO;
 /** Moving at least this fast (m/s) counts as walking; faster than STEP_MAX is a teleport (a wake, stepping out). */
@@ -19,6 +21,12 @@ export type SoundOut = Pick<AudioEngine, 'footstep' | 'grindStart' | 'grindStop'
 export interface Mover {
   readonly id: number;
   readonly position: SoundPos;
+}
+
+/** A vault and its door piece, which grinds from its vaultWarn until it has shut (vaultWarningAt). */
+export interface WarnDoor {
+  readonly vault: Vault;
+  readonly door: Mover;
 }
 
 export interface SoundFrame {
@@ -60,9 +68,15 @@ export class Soundscape {
   private readonly grinding = new Set<number>();
   /** Seconds to the next grind re-pick. */
   private repick = 0;
+  /** The doors warning on this frame. */
+  private readonly warning: Mover[] = [];
 
   /** `random` is cosmetic (click spacing), so Math.random is allowed. */
-  constructor(private readonly out: SoundOut, private readonly random: () => number = Math.random) {}
+  constructor(
+    private readonly out: SoundOut,
+    private readonly doors: readonly WarnDoor[] = [],
+    private readonly random: () => number = Math.random,
+  ) {}
 
   update(f: SoundFrame): void {
     this.out.setListener(f.player.x, f.player.z, f.player.yaw);
@@ -125,28 +139,37 @@ export class Soundscape {
   }
 
   /**
-   * A piece's voice stops the frame it stops moving. About 4 times a second the voices are re-picked for the
-   * nearest moving pieces, which also moves each voice along with its piece; the first pieces to move get one at once.
+   * A vault door warning now takes a voice ahead of every wall piece, from the frame vaultWarningAt turns true (the
+   * vaultWarn event, or a debug jump into the window) until it turns false (vaultClosed, or a jump out). Other
+   * voices stop the frame their piece stops moving. About 4 times a second the rest are re-picked for the nearest
+   * moving pieces, which also moves each voice along with its piece; the first pieces to move get one at once.
    */
   private grind(f: SoundFrame): void {
+    const warning = this.warning;
+    warning.length = 0;
+    for (const d of this.doors) if (vaultWarningAt(d.vault, f.tp)) warning.push(d.door);
+    const has = (list: readonly Mover[], id: number): boolean => list.some((m) => m.id === id);
     for (const id of this.grinding) {
-      if (f.movers.some((m) => m.id === id)) continue;
+      if (has(warning, id) || has(f.movers, id)) continue;
       this.out.grindStop(id);
       this.grinding.delete(id);
     }
-    if (this.grinding.size === 0 && f.movers.length > 0) this.repick = 0;
+    const unvoiced = warning.some((d) => !this.grinding.has(d.id));
+    if (unvoiced || (this.grinding.size === 0 && f.movers.length > 0)) this.repick = 0;
     if ((this.repick -= f.dt) > 0) return;
     this.repick = A.grindRepick;
     const { x, z } = f.player;
     const dist = (m: Mover): number => Math.hypot(m.position.x - x, m.position.z - z);
-    const nearest = [...f.movers].sort((a, b) => dist(a) - dist(b)).slice(0, A.grindVoices);
+    const byDistance = (a: Mover, b: Mover): number => dist(a) - dist(b);
+    const wall = f.movers.filter((m) => !has(warning, m.id)).sort(byDistance);
+    const chosen = [...[...warning].sort(byDistance), ...wall].slice(0, A.grindVoices);
     for (const id of this.grinding) {
-      if (nearest.some((m) => m.id === id)) continue;
+      if (has(chosen, id)) continue;
       this.out.grindStop(id);
       this.grinding.delete(id);
     }
-    for (const m of nearest) {
-      this.out.grindStart(m.id, m.position);
+    for (const m of chosen) {
+      this.out.grindStart(m.id, m.position, has(warning, m.id));
       this.grinding.add(m.id);
     }
   }

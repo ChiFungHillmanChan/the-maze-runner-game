@@ -5,6 +5,7 @@ import { Soundscape, windLevel, type Mover, type SoundFrame } from '../../src/au
 import type { TimePoint } from '../../src/core/clock';
 import { N, cellIdx } from '../../src/core/grid';
 import { newHusk, type Husk, type HuskMode } from '../../src/core/husk';
+import type { Vault } from '../../src/core/vaults';
 import type { BoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 
@@ -20,7 +21,7 @@ class Recorder {
   now = 0;
   readonly calls: { t: number; name: string; args: unknown[] }[] = [];
   footstep(sprint: boolean) { this.log('footstep', sprint); }
-  grindStart(id: number, pos: SoundPos) { this.log('grindStart', id, { x: pos.x, z: pos.z }); }
+  grindStart(id: number, pos: SoundPos, ratchet?: boolean) { this.log('grindStart', id, { x: pos.x, z: pos.z }, ratchet); }
   grindStop(id: number) { this.log('grindStop', id); }
   heartbeat(bpm: number) { this.log('heartbeat', bpm); }
   huskClick(pos: SoundPos) { this.log('huskClick', { x: pos.x, z: pos.z }); }
@@ -54,6 +55,8 @@ const gaps = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]);
 
 const husk = (id: number, x: number, z: number, mode: HuskMode = 'patrol'): Husk => Object.assign(newHusk(id, YARD_CENTRE), { x, z, mode });
 const mover = (id: number, x: number, z: number): Mover => ({ id, position: { x, z } });
+/** A vault that opens on `nights`; only its nights matter to the soundscape. */
+const vault = (nights: number[]): Vault => ({ cell: 0, door: 0, sector: 0, nights });
 
 // ---- footsteps ----
 
@@ -167,7 +170,7 @@ test('at most 6 grind voices, on the nearest moving pieces, starting as the piec
   expect(grinding(rec).size).toBe(0);
   const startAt = rec.now;
   run(DT, { movers: [mover(42, 3, 3)] });
-  expect(rec.last('grindStart')).toMatchObject({ t: startAt, args: [42, { x: 3, z: 3 }] });
+  expect(rec.last('grindStart')).toMatchObject({ t: startAt, args: [42, { x: 3, z: 3 }, false] });
 });
 
 test('a piece stops grinding the frame it stops moving; the pick is redone about 4 times a second', () => {
@@ -197,7 +200,67 @@ test('a grinding piece that slides has its voice moved with it at the next re-pi
   run(0.1, { movers: [m] });
   m.position.x = 6;
   run(A.grindRepick + DT, { movers: [m] });
-  expect(rec.last('grindStart')!.args).toEqual([5, { x: 6, z: 0 }]);
+  expect(rec.last('grindStart')!.args).toEqual([5, { x: 6, z: 0 }, false]);
+});
+
+// ---- R17: a vault door grinding through its warning ----
+
+const VAULT_WARN_FROM = CONFIG.WAVE_TIMES[2] - CONFIG.VAULT_WARN; // 120: the vaultWarn event
+const VAULT_SHUT_AT = CONFIG.WAVE_TIMES[2] + CONFIG.VAULT_DOOR_TIME; // 138: the vaultClosed event
+
+/** Runs night `day` from t0 to t1 frame by frame, tracking which ids hold a voice after each frame. */
+function nightRun(scape: Soundscape, rec: Recorder, day: number, t0: number, t1: number, movers: readonly Mover[]) {
+  const player = newPlayer(YARD_CENTRE);
+  const on = new Set<number>();
+  const frames: { t: number; on: number[] }[] = [];
+  let seen = 0;
+  for (let t = t0; t < t1; t += DT) {
+    rec.now = t;
+    scape.update({ dt: DT, tp: { day, phase: 'night', t }, player, hidden: false, silentSteps: false, husks: [], movers });
+    for (; seen < rec.calls.length; seen++) {
+      const c = rec.calls[seen];
+      if (c.name === 'grindStart') on.add(c.args[0] as number);
+      if (c.name === 'grindStop') on.delete(c.args[0] as number);
+      expect(on.size).toBeLessThanOrEqual(A.grindVoices);
+    }
+    frames.push({ t, on: [...on].sort((a, b) => a - b) });
+  }
+  return frames;
+}
+
+test('R17: a warning vault door grinds from vaultWarn to vaultClosed, never dropped for nearer wave pieces', () => {
+  const rec = new Recorder();
+  const door: Mover = { id: 500, position: { x: 40, z: 0 } }; // farther than every wave piece
+  const scape = new Soundscape(rec, [{ vault: vault([2]), door }]);
+  const wave = Array.from({ length: 8 }, (_, i) => mover(i + 1, i + 1, 0)); // 8 nearer pieces moving all along
+  const frames = nightRun(scape, rec, 2, 110, 141, wave);
+  const withDoor = frames.filter((f) => f.on.includes(500));
+  expect(withDoor[0].t).toBeGreaterThanOrEqual(VAULT_WARN_FROM);
+  expect(withDoor[0].t).toBeLessThan(VAULT_WARN_FROM + DT);
+  expect(withDoor.at(-1)!.t).toBeLessThan(VAULT_SHUT_AT);
+  expect(withDoor.at(-1)!.t).toBeGreaterThanOrEqual(VAULT_SHUT_AT - DT);
+  expect(withDoor).toHaveLength(frames.filter((f) => f.t >= VAULT_WARN_FROM && f.t < VAULT_SHUT_AT).length);
+  // Through the window the door holds a voice and the five nearest wave pieces the rest; outside it, the six nearest
+  // (the voice the door frees goes back to the wave at the next re-pick).
+  withDoor.forEach((f) => expect(f.on).toEqual([1, 2, 3, 4, 5, 500]));
+  frames.filter((f) => f.t < VAULT_WARN_FROM || f.t >= VAULT_SHUT_AT + A.grindRepick).forEach((f) => expect(f.on).toEqual([1, 2, 3, 4, 5, 6]));
+  // One voice for the whole window: stopped once, at the end, never churned frame to frame.
+  expect(rec.of('grindStop').filter((c) => c.args[0] === 500).map((c) => c.t)).toEqual([withDoor.at(-1)!.t + DT]);
+  // The door sounds as a slow ratchet, unlike the wave.
+  const starts = rec.of('grindStart');
+  expect(starts.filter((c) => c.args[0] === 500).every((c) => c.args[2] === true)).toBe(true);
+  expect(starts.filter((c) => c.args[0] !== 500).every((c) => c.args[2] === false)).toBe(true);
+});
+
+test('R17: a clock jump into the warning window starts the door grind at once; a jump out stops it', () => {
+  const rec = new Recorder();
+  const door: Mover = { id: 500, position: { x: 12, z: 0 } };
+  const scape = new Soundscape(rec, [{ vault: vault([2, 4]), door }]);
+  expect(nightRun(scape, rec, 4, 130, 130 + DT, [])[0].on).toEqual([500]); // a debug jump: no vaultWarn event
+  expect(nightRun(scape, rec, 4, 140, 140 + DT, [])[0].on).toEqual([]);
+  expect(nightRun(scape, rec, 3, 125, 125 + DT, [])[0].on).toEqual([]); // not this vault's night
+  // The door closing is also a moving piece: it keeps its one voice.
+  expect(nightRun(scape, rec, 4, 136, 136 + DT, [door])[0].on).toEqual([500]);
 });
 
 // ---- wind and the listener ----
