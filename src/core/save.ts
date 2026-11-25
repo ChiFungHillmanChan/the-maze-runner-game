@@ -13,7 +13,7 @@ export const SETTINGS_KEY = 'shiftwall.settings.v1';
 export interface SaveData {
   v: 1;
   seed: number;
-  /** The cycle whose dawn the run resumes at, 1..DAYS. */
+  /** The cycle whose dawn the run resumes at, 1..DAYS - 1: the last dawn is the loss and is never saved. */
   cycle: number;
   /** Indexed by page - 1. */
   pages: boolean[];
@@ -78,7 +78,7 @@ export function loadGame(kv: KV | null): SaveData | null {
   const s = read(kv, SAVE_KEY) as Partial<Record<keyof SaveData, unknown>> | null;
   if (typeof s !== 'object' || s === null || s.v !== 1) return null;
   const { seed, cycle, pages, caught, nightsOutside, seen } = s;
-  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, CONFIG.DAYS)) return null;
+  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, CONFIG.DAYS - 1)) return null;
   if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0)) return null;
   if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
   if (!Array.isArray(seen) || seen.length !== CELL_COUNT || !seen.every((k) => isWhole(k, -1, LAST_STATE))) return null;

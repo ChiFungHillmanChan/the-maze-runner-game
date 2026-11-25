@@ -27,9 +27,9 @@ test('the keys are shiftwall.save.v1 and shiftwall.settings.v1', () => {
   expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
 });
 
-test('a cycle outside 1..DAYS, or not a whole day, loads as null', () => {
-  for (const cycle of [0, -1, CONFIG.DAYS + 1, 2.5, Number.NaN, '3', null]) expect(loadGame(stored({ cycle }))).toBeNull();
-  for (const cycle of [1, CONFIG.DAYS]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
+test('a cycle outside 1..DAYS - 1, or not a whole day, loads as null (M5: the last dawn would Continue into the loss)', () => {
+  for (const cycle of [0, -1, CONFIG.DAYS, CONFIG.DAYS + 1, 2.5, Number.NaN, '3', null]) expect(loadGame(stored({ cycle }))).toBeNull();
+  for (const cycle of [1, CONFIG.DAYS - 1]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
 });
 
 test('pages must be one boolean per page', () => {
