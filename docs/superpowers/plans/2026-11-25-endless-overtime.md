@@ -54,8 +54,9 @@
 ## Review Focus
 
 1. **Continue into overtime.** A save from the dawn of cycle 7 or later must rebuild the same walls as an unbroken
-   run, keep the map's stale marks right, and show the "gates have failed" warning once.
-   - Tests: Task 1, "lazy equals up-front" and "loads a day-20 save"; Task 3, `startToast`.
+   run, keep the map's stale marks right, and show the "gates have failed" warning once. The same goes for a sleep
+   or a catch that wakes the player past the dawn of day 7 without the clock's own dawn event.
+   - Tests: Task 1, "lazy equals up-front" and "loads a day-20 save"; Task 3, `overtimeEntered`.
 2. **A save written before this change** (cycle ≤ 6, seen ≤ 18) still loads. Test: Task 1, save test.
 3. **Very long runs (day 30 and later):** no state index out of range, no 16-bit overflow, and the per-night tables
    are defined.
@@ -292,11 +293,15 @@ expect(spawnHusks(world, 9)).toHaveLength(6);
   - `GATES_LAST`, `GATES_FAILED`, `GATES_OPEN`: the three exact strings from the Global Constraints.
   - `overtimeToast(e: ClockEvent): string | null`. It returns:
     - `GATES_LAST` for the dusk `phase` event of day 7
-    - `GATES_FAILED` for the dawn `phase` event of day 7, the dawn that starts day 8
     - `GATES_OPEN` for every dusk `phase` event of day 8 and later
     - null otherwise
-  - `startToast(tp: TimePoint): string | null`. It returns `GATES_FAILED` when `hudDay(tp) > CONFIG.DAYS`, which is
-    a Continue into overtime, and null otherwise.
+  - `overtimeEntered(prevDay: number, day: number): boolean`. It is true when `prevDay <= CONFIG.DAYS` and
+    `day > CONFIG.DAYS`. Both are HUD days (`hudDay`). The crossing is the only trigger for `GATES_FAILED`. It
+    catches every route into overtime:
+    - the clock's own dawn of day 7
+    - a sleep or a catch that wakes past it (`wakeAtDawn` emits no phase event)
+    - a debug jump
+    - a Continue, since `Game` starts with `prevDay = 0`
   - `dayLabel(day: number): string`. It returns `` `Day ${day} / ${CONFIG.DAYS}` `` up to `CONFIG.DAYS`, then
     `` `Day ${day}` ``.
   - `hudDay(tp)` loses its `Math.min` cap.
@@ -306,14 +311,18 @@ expect(spawnHusks(world, 9)).toHaveLength(6);
 ```ts
 expect(overtimeToast({ type: 'phase', phase: 'dusk', day: 6 })).toBeNull();
 expect(overtimeToast({ type: 'phase', phase: 'dusk', day: 7 })).toBe('The gates will close one last time.');
-expect(overtimeToast({ type: 'phase', phase: 'dawn', day: 7 })).toBe('The gates have failed. The Yard is no longer safe.');
+expect(overtimeToast({ type: 'phase', phase: 'dawn', day: 7 })).toBeNull();   // the crossing check shows that one
 expect(overtimeToast({ type: 'phase', phase: 'dusk', day: 8 })).toBe('The gates stay open.');
 expect(overtimeToast({ type: 'phase', phase: 'dusk', day: 23 })).toBe('The gates stay open.');
 expect(overtimeToast({ type: 'phase', phase: 'night', day: 8 })).toBeNull();
 expect(overtimeToast({ type: 'wave', day: 8, wave: 1 })).toBeNull();
-expect(startToast({ day: 6, phase: 'dawn', t: 0 })).toBeNull();
-expect(startToast({ day: 7, phase: 'dawn', t: 0 })).toBe('The gates have failed. The Yard is no longer safe.');
-expect(startToast({ day: 12, phase: 'dawn', t: 0 })).toBe('The gates have failed. The Yard is no longer safe.');
+expect(GATES_FAILED).toBe('The gates have failed. The Yard is no longer safe.');
+expect(overtimeEntered(7, 8)).toBe(true);     // the dawn after night 7
+expect(overtimeEntered(6, 8)).toBe(true);     // caught on night 6: woken straight into day 8
+expect(overtimeEntered(0, 12)).toBe(true);    // Continue into day 12
+expect(overtimeEntered(0, 5)).toBe(false);    // Continue into day 5
+expect(overtimeEntered(8, 9)).toBe(false);    // already in overtime: once only
+expect(overtimeEntered(7, 7)).toBe(false);
 
 expect(hudDay({ day: 7, phase: 'dawn', t: 0 })).toBe(8);
 expect(hudDay({ day: 30, phase: 'night', t: 0 })).toBe(30);
@@ -327,8 +336,9 @@ expect([3, 7, 8, 12].map(dayLabel)).toEqual(['Day 3 / 7', 'Day 7 / 7', 'Day 8', 
   Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
-  - `Game.onClockEvent` shows `overtimeToast(e)` through `this.ui.notify` when it is not null. `Game.start` shows
-    `startToast(this.clock.timePoint())` the same way.
+  - `Game.onClockEvent` shows `overtimeToast(e)` through `this.ui.notify` when it is not null.
+  - `Game` keeps the HUD day it last saw (starting at 0). Every update, after the clock and any wake, it calls
+    `overtimeEntered(last, hudDay(tp))`. On true it notifies `GATES_FAILED`. It then stores the new day.
   - The HUD writes `dayLabel(day)`. The day chip toggles the `overtime` class when `day > CONFIG.DAYS`.
   - **The page texts, exactly:**
     - Page 4: `` `There is a sealed dead end in ${spot(v.cell)}. The door only opens on ${formatNights(v.nights)}, between the second and third waves of the dark, and it closes again before dawn. After the seventh night, when the gates fail, it opens every night. A page is waiting inside. I never dared.` ``
