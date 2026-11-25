@@ -15,6 +15,13 @@ test('the full list covers every key a player can press, each with a plain descr
   expect(new Set(keys).size).toBe(keys.length);
 });
 
+test('the E rows say sleeping is for nights 1-7 and give the air and breathing seconds', () => {
+  const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
+  expect(action('E')).toBe('Use what you face: take a page, hide in vines or step out, sleep on the bedroll at night (nights 1–7 only), open the exit panel');
+  expect(action('E (hidden)')).toBe(
+    'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
+});
+
 test('settings shows the debug keys only with ?debug=1', () => {
   expect(controlSections(false).map(([h]) => h)).toEqual(['Controls', 'At the exit panel']);
   expect(controlSections(true).map(([h]) => h)).toEqual(['Controls', 'At the exit panel', 'Debug keys (?debug=1)']);

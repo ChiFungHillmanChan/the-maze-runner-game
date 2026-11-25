@@ -1,6 +1,8 @@
 // Every key the game answers to, in one place: the Settings panel lists them all, the menus' one-line reminder is
 // built from the same list, and the debug overlay takes its labels from here.
 
+import { CONFIG } from '../config';
+
 export interface Control {
   /** The key or keys, as the player presses them. */
   keys: string;
@@ -16,11 +18,11 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Mouse', action: 'Look around' },
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
-  { keys: 'E', action: 'Use what you face: take a page, hide in vines or step out, sleep on the bedroll at night, open the exit panel', short: 'use' },
+  { keys: 'E', action: `Use what you face: take a page, hide in vines or step out, sleep on the bedroll at night (nights 1–${CONFIG.DAYS} only), open the exit panel`, short: 'use' },
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },
-  { keys: 'E (hidden)', action: 'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out' },
+  { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel', short: 'pause' },
 ];
 
