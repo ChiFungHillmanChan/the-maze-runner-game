@@ -110,6 +110,13 @@ export const CONFIG = {
    */
   SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2 },
 
+  /**
+   * Map marks: the strokes the player pens on the journal map. Units are grid cells, the map's own toGrid space (0..GRID).
+   * maxStrokes/maxPoints bound memory and the save; minStep thins the points a stroke keeps; eraseRadius is how close
+   * the eraser must pass to a stroke to take it.
+   */
+  MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6 },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */

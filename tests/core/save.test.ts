@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadSettings, saveGame, saveSettings, shouldAutosave, type KV, type SaveData } from '../../src/core/save';
+import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadMarks, loadSettings, saveGame, saveMarks, saveSettings, shouldAutosave, type KV, type SaveData } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 // The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
@@ -159,4 +159,14 @@ test('rejects a seen index beyond its own dawn', () => {
 test('a save written before overtime still loads', () => {
   const seen = Array.from({ length: CELL_COUNT }, (_, c) => (c % 20) - 1); // -1..18
   expect(loadGame(stored({ cycle: 6, seen }))).toEqual({ ...data, cycle: 6, seen });
+});
+
+test('clearSave clears the marks too', () => {
+  const kv = mem();
+  saveGame(kv, data);
+  saveMarks(kv, data.seed, [[1, 2, 3, 4]]);
+  expect(loadMarks(kv, data.seed)).toHaveLength(1);
+  clearSave(kv);
+  expect(loadMarks(kv, data.seed)).toEqual([]);
+  expect(loadGame(kv)).toBeNull();
 });

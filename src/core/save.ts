@@ -1,12 +1,14 @@
 import { CONFIG } from '../config';
 import type { RunState } from './rules';
-import { CELL_COUNT, worldToCell } from './grid';
+import { CELL_COUNT, N, worldToCell } from './grid';
+import type { Stroke } from './mapMarks';
 
 // The dawn autosave and the player's settings, kept in a key-value store (localStorage in the browser). Nothing
 // here throws: blocked or throwing storage, bad JSON and saves of the wrong shape all read as "nothing saved".
 
 export const SAVE_KEY = 'shiftwall.save.v1';
 export const SETTINGS_KEY = 'shiftwall.settings.v1';
+export const MARKS_KEY = 'shiftwall.marks.v1';
 
 /** The latest cycle a save may name: a hand-edited huge one would spend minutes planning walls on resume. */
 const MAX_CYCLE = 9999;
@@ -112,6 +114,7 @@ export function clearSave(kv: KV | null): void {
   } catch {
     // Storage is blocked: there is nothing to clear.
   }
+  clearMarks(kv); // the marks belong to the run's maze; a new run starts with a clean map
 }
 
 export function defaultSettings(): Settings {
@@ -134,4 +137,37 @@ export function loadSettings(kv: KV | null): Settings {
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
   return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume });
+}
+
+/** Whether `s` is a stroke this version drew: an even count of 2..2*maxPoints numbers, all finite and on the map. */
+function isStroke(s: unknown): s is Stroke {
+  return (
+    Array.isArray(s) &&
+    s.length >= 2 &&
+    s.length <= CONFIG.MARKS.maxPoints * 2 &&
+    s.length % 2 === 0 &&
+    s.every((v) => isNum(v) && v >= 0 && v <= N)
+  );
+}
+
+/** False when there is no storage or it refused the write. The marks are only good for this seed's maze. */
+export function saveMarks(kv: KV | null, seed: number, strokes: Stroke[]): boolean {
+  return write(kv, MARKS_KEY, { seed, strokes });
+}
+
+/** The stored strokes for this seed; none when absent, for another seed, or malformed. */
+export function loadMarks(kv: KV | null, seed: number): Stroke[] {
+  const m = read(kv, MARKS_KEY) as { seed?: unknown; strokes?: unknown } | null;
+  if (typeof m !== 'object' || m === null || m.seed !== seed) return [];
+  const { strokes } = m;
+  if (!Array.isArray(strokes) || strokes.length > CONFIG.MARKS.maxStrokes || !strokes.every(isStroke)) return [];
+  return strokes.map((s) => [...s]);
+}
+
+export function clearMarks(kv: KV | null): void {
+  try {
+    kv?.removeItem(MARKS_KEY);
+  } catch {
+    // Storage is blocked: there is nothing to clear.
+  }
 }
