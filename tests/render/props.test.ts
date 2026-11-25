@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
-import { isPermanentWall, permanentSides } from '../../src/core/placements';
+import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
+import { CAMPFIRE, YARD_CRATES, landmarkBox, type WallBox } from '../../src/game/collision';
 import { BEDROLL_ANCHOR } from '../../src/game/interact';
-import { buildLandmark, buildLandmarks, landmarkSpot, type Corner } from '../../src/render/landmarks';
+import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
@@ -104,6 +105,34 @@ describe('landmarks', () => {
     }
   });
 
+  test('each landmark is solid only where it stands below head height (ruling R7)', () => {
+    /** The x/z bounds of `o`'s vertices below 2.2 m, grown by 2 cm. */
+    const lowBounds = (o: THREE.Object3D) => {
+      const low = worldVertices(o).filter((v) => v.y < 2.2);
+      return {
+        minX: Math.min(...low.map((v) => v.x)) - 0.02, maxX: Math.max(...low.map((v) => v.x)) + 0.02,
+        minZ: Math.min(...low.map((v) => v.z)) - 0.02, maxZ: Math.max(...low.map((v) => v.z)) + 0.02,
+      };
+    };
+    // Against a wall, the box may run back to the wall face: no player fits behind a figure anyway.
+    const within = (b: WallBox, o: THREE.Object3D, spot: string) => {
+      const l = lowBounds(o);
+      if (spot === 'N') l.minZ = Math.min(l.minZ, c.z - FACE);
+      if (spot === 'S') l.maxZ = Math.max(l.maxZ, c.z + FACE);
+      if (spot === 'W') l.minX = Math.min(l.minX, c.x - FACE);
+      if (spot === 'E') l.maxX = Math.max(l.maxX, c.x + FACE);
+      expect(b.minX).toBeGreaterThanOrEqual(l.minX);
+      expect(b.maxX).toBeLessThanOrEqual(l.maxX);
+      expect(b.minZ).toBeGreaterThanOrEqual(l.minZ);
+      expect(b.maxZ).toBeLessThanOrEqual(l.maxZ);
+    };
+    for (const s of SECTORS) {
+      for (const spot of ['N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'] as const) {
+        within(landmarkBox(s.landmark.kind, cell, spot), buildLandmark(s.landmark.kind, cell, spot), spot);
+      }
+    }
+  });
+
   test('buildLandmarks puts the sector landmark in each landmark cell', () => {
     const g = buildLandmarks(W);
     expect(g.children).toHaveLength(SECTORS.length);
@@ -158,6 +187,23 @@ describe('props', () => {
     expect(box(e.door).max.y).toBeLessThanOrEqual(0.01);
     e.setOpen(0);
     expect(box(e.door).max.y).toBeGreaterThan(6);
+  });
+
+  test('yard: the campfire and crates are solid where they stand (ruling R7)', () => {
+    const y = buildYardProps();
+    const fire = box(y.getObjectByName('campfire')!);
+    expect(fire.getCenter(new THREE.Vector3()).x).toBeCloseTo(CAMPFIRE.x, 1);
+    expect(fire.getCenter(new THREE.Vector3()).z).toBeCloseTo(CAMPFIRE.z, 1);
+    expect(fire.max.x - fire.min.x).toBeGreaterThanOrEqual(2 * CAMPFIRE.half);
+    const crates = y.getObjectByName('crates')!;
+    const verts = worldVertices(crates);
+    for (const k of YARD_CRATES) {
+      // The crate's own unturned square: every corner of it is inside the turned crate's footprint, give or take.
+      const near = verts.filter((v) => Math.hypot(v.x - k.x, v.z - k.z) < k.size && v.y < k.size + 0.01);
+      expect(near.length).toBeGreaterThan(0);
+      expect(Math.max(...near.map((v) => Math.abs(v.x - k.x)))).toBeGreaterThanOrEqual(k.size / 2);
+      expect(Math.max(...near.map((v) => Math.abs(v.z - k.z)))).toBeGreaterThanOrEqual(k.size / 2);
+    }
   });
 
   test('yard: the bedroll lies by its anchor; the campfire light flickers and casts no shadow', () => {

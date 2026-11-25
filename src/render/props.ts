@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import { SIDE_UNIT, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
 import type { ExitPlacement, HideSpot } from '../core/placements';
+import { CAMPFIRE, YARD_CRATES } from '../game/collision';
 import { BEDROLL_ANCHOR } from '../game/interact';
 import type { Textures } from './textures';
 
@@ -316,8 +317,6 @@ export function buildExit(exit: ExitPlacement): ExitProp {
 // ---------------------------------------------------------------------------------------------------------------
 // Yard
 
-/** The campfire, a little south of the bedroll. */
-const FIRE = { x: 0, z: 3.7 };
 const FIRE_INTENSITY = 9;
 const FIRE_RANGE = 11;
 
@@ -342,13 +341,13 @@ export class YardProps extends THREE.Group {
 
     const ring = Array.from({ length: 9 }, (_, i) => {
       const a = (i / 9) * Math.PI * 2;
-      return part(new THREE.DodecahedronGeometry(0.14), 0x6b655c, [FIRE.x + Math.cos(a) * 0.5, 0.09, FIRE.z + Math.sin(a) * 0.5], [a, a * 2, 0]);
+      return part(new THREE.DodecahedronGeometry(0.14), 0x6b655c, [CAMPFIRE.x + Math.cos(a) * 0.5, 0.09, CAMPFIRE.z + Math.sin(a) * 0.5], [a, a * 2, 0]);
     });
     // Three logs, each tipped over and then turned about the vertical, crossing over the embers.
     const logs = [0, 2.1, 4.2].map((a) => part(new THREE.CylinderGeometry(0.06, 0.08, 0.85, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a),
-      0x4a3423, [FIRE.x, 0.14, FIRE.z]));
+      0x4a3423, [CAMPFIRE.x, 0.14, CAMPFIRE.z]));
     const campfire = partsMesh('campfire', [
-      ...ring, ...logs, part(new THREE.CylinderGeometry(0.36, 0.42, 0.03, 12), 0x1a1410, [FIRE.x, 0.015, FIRE.z]),
+      ...ring, ...logs, part(new THREE.CylinderGeometry(0.36, 0.42, 0.03, 12), 0x1a1410, [CAMPFIRE.x, 0.015, CAMPFIRE.z]),
     ], mat);
 
     this.flames = new THREE.Mesh(
@@ -360,18 +359,16 @@ export class YardProps extends THREE.Group {
       new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.flames.name = 'flames';
-    this.flames.position.set(FIRE.x, 0.08, FIRE.z);
+    this.flames.position.set(CAMPFIRE.x, 0.08, CAMPFIRE.z);
 
     this.fire = new THREE.PointLight(0xff9a4a, FIRE_INTENSITY, FIRE_RANGE, 2);
     this.fire.name = 'campfireLight';
     this.fire.castShadow = false;
-    this.fire.position.set(FIRE.x, 0.8, FIRE.z);
+    this.fire.position.set(CAMPFIRE.x, 0.8, CAMPFIRE.z);
 
     const crates = partsMesh('crates', [
-      part(box(0.8, 0.8, 0.8), 0x8a6a44, [-2.7, 0.4, 2.3], [0, 0.3, 0]),
-      part(box(0.8, 0.8, 0.8), 0x7a5c3a, [-3.6, 0.4, 2.7], [0, -0.2, 0]),
-      part(box(0.6, 0.6, 0.6), 0x8a6a44, [-2.95, 1.1, 2.45], [0, 0.65, 0]),
-      part(box(0.7, 0.7, 0.7), 0x7a5c3a, [3.1, 0.35, 2.0], [0, 0.15, 0]),
+      ...YARD_CRATES.map((k, i) => part(box(k.size, k.size, k.size), i === 0 ? 0x8a6a44 : 0x7a5c3a, [k.x, k.size / 2, k.z], [0, k.turn, 0])),
+      part(box(0.6, 0.6, 0.6), 0x8a6a44, [-2.95, 1.1, 2.45], [0, 0.65, 0]), // stacked on the first two
     ], mat);
 
     this.add(bedroll, campfire, this.flames, this.fire, crates);

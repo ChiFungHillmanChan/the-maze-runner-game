@@ -1,12 +1,15 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import {
-  DIRS, EDGE_COUNT, N, cellCenter, cellIdx, edgeBetween, edgeCenter, edgeIsVertical,
+  DIRS, EDGE_COUNT, N, SIDE_UNIT, cellCenter, cellIdx, edgeBetween, edgeCenter, edgeIsVertical,
   type Dir, type Walls,
 } from '../core/grid';
 import type { Layout } from '../core/layout';
+import { landmarkSpot, type LandmarkSpot } from '../core/placements';
+import { SECTORS } from '../core/sectors';
 import type { ShiftWall } from '../core/shiftWalls';
 import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
+import type { World } from '../core/world';
 
 /** Axis-aligned wall box. `line` is the axis the wall runs along. */
 export interface WallBox {
@@ -200,19 +203,101 @@ function buildMovers(world: Layout): Mover[] {
   return out;
 }
 
-const liveParts = new WeakMap<Layout, { fixed: BoxSource; movers: Mover[] }>();
+// ---------------------------------------------------------------------------------------------------------------
+// Solid props (ruling R7)
+
+/** Distance from a cell centre to the face of the wall on one of its sides. */
+const WALL_FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+/**
+ * How far a prop's box may reach from its cell centre toward any side but the wall it backs onto. A wall closing on
+ * that side pushes the player flat against it, and this leaves them a player's width plus a little beside the prop,
+ * so a closing wall never pins them against a prop (ruling R23).
+ */
+const PROP_REACH = WALL_FACE - 2 * CONFIG.PLAYER.radius - 0.02;
+
+/** A landmark's solid base in its wall frame: from x0 to x1 along the face, and `depth` from the face into the cell. */
+interface Footprint {
+  x0: number;
+  x1: number;
+  depth: number;
+}
 
 /**
- * The walls at `tp`: fixed walls and the boundary (cached per world), plus the moving pieces at their poses.
- * Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source.
+ * What the player bumps into of each landmark that render/landmarks.ts builds: its parts below head height, cut to
+ * PROP_REACH along the face. Higher parts may overhang it, but the eye stays a player radius from the box.
  */
-export function liveBoxSource(world: Layout, tp: TimePoint): BoxSource {
+const LANDMARK_FOOTPRINT: Readonly<Record<string, Footprint>> = {
+  statue: { x0: -0.88, x1: 0.95, depth: 1.05 },
+  fountain: { x0: -0.95, x1: 0.95, depth: 1.15 },
+  sun: { x0: -0.68, x1: 0.68, depth: 0.8 },
+  arch: { x0: -0.95, x1: 0.95, depth: 1.0 },
+  stones: { x0: -0.95, x1: 0.95, depth: 1.0 },
+  tree: { x0: -0.5, x1: 0.5, depth: 1.0 },
+  bell: { x0: -0.95, x1: 0.95, depth: 0.85 },
+  eye: { x0: -0.5, x1: 0.5, depth: 0.8 },
+};
+/** A landmark shrunk into a corner is solid in a square from this far out from the cell centre to PROP_REACH, on both axes. */
+const CORNER_SOLID_FROM = 0.42;
+
+/** Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. */
+export const CAMPFIRE = { x: 0, z: 3.7, half: 0.5 } as const;
+/**
+ * The crates on the Yard floor, `size` m a side and turned `turn` radians; render/props.ts builds them, with one more
+ * stacked on the first two. Each is solid in its square unturned. The bedroll is ankle-high and stays walkable.
+ */
+export const YARD_CRATES = [
+  { x: -2.7, z: 2.3, size: 0.8, turn: 0.3 },
+  { x: -3.6, z: 2.7, size: 0.8, turn: -0.2 },
+  { x: 3.1, z: 2.0, size: 0.7, turn: 0.15 },
+] as const;
+
+/** The static box spanning the given x and z values. */
+const spanBox = (xs: number[], zs: number[]): WallBox => ({
+  minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), line: 'x', moving: false,
+});
+
+/** The solid box of landmark `kind` standing at `spot` in `cell`, placed as render/landmarks.ts places it. */
+export function landmarkBox(kind: string, cell: number, spot: LandmarkSpot): WallBox {
+  const c = cellCenter(cell);
+  if (spot.length === 2) {
+    const sx = spot.includes('E') ? 1 : -1, sz = spot.includes('S') ? 1 : -1;
+    return spanBox([c.x + sx * CORNER_SOLID_FROM, c.x + sx * PROP_REACH], [c.z + sz * CORNER_SOLID_FROM, c.z + sz * PROP_REACH]);
+  }
+  // The wall frame as placeOnWall turns it: the face lies WALL_FACE toward the side, +x runs along it, +z faces in.
+  const [nx, nz] = SIDE_UNIT[spot as Dir];
+  const f = LANDMARK_FOOTPRINT[kind];
+  const xs: number[] = [], zs: number[] = [];
+  for (const u of [f.x0, f.x1]) for (const v of [0, f.depth]) {
+    xs.push(c.x + nx * WALL_FACE - nz * u - nx * v);
+    zs.push(c.z + nz * WALL_FACE + nx * u - nz * v);
+  }
+  return spanBox(xs, zs);
+}
+
+/** Every solid prop as a static box: each sector's landmark (in sector order), then the campfire and the crates. */
+export function propBoxes(world: World): WallBox[] {
+  return [
+    ...SECTORS.map((s) => landmarkBox(s.landmark.kind, world.landmarks[s.id], landmarkSpot(world, world.landmarks[s.id]))),
+    spanBox([CAMPFIRE.x - CAMPFIRE.half, CAMPFIRE.x + CAMPFIRE.half], [CAMPFIRE.z - CAMPFIRE.half, CAMPFIRE.z + CAMPFIRE.half]),
+    ...YARD_CRATES.map((k) => spanBox([k.x - k.size / 2, k.x + k.size / 2], [k.z - k.size / 2, k.z + k.size / 2])),
+  ];
+}
+
+const liveParts = new WeakMap<World, { fixed: BoxSource; props: WallBox[]; movers: Mover[] }>();
+
+/**
+ * The walls at `tp`: fixed walls, the boundary and the solid props (cached per world), plus the moving pieces at their
+ * poses. Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source.
+ */
+export function liveBoxSource(world: World, tp: TimePoint): BoxSource {
   let parts = liveParts.get(world);
-  if (!parts) liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), movers: buildMovers(world) }));
-  const { fixed, movers } = parts;
+  if (!parts) liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props: propBoxes(world), movers: buildMovers(world) }));
+  const { fixed, props, movers } = parts;
   const poses = new PosesAt(world, tp);
+  const g = CONFIG.CELL;
   return (x, z) => {
     const out = fixed(x, z);
+    for (const b of props) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
     for (const m of movers) {
       if (x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
       const b = m.boxFor(poses);

@@ -1,33 +1,13 @@
 import * as THREE from 'three';
-import { canPass, cellCenter, type Dir } from '../core/grid';
-import { permanentSides } from '../core/placements';
+import { cellCenter, type Dir } from '../core/grid';
+import { landmarkSpot, type LandmarkSpot } from '../core/placements';
 import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import { mergeParts, part, partsMaterial, placeOnWall, type Part } from './props';
 
-export type Corner = 'NE' | 'SE' | 'SW' | 'NW';
-/** A wall side the landmark backs onto, or the corner it stands in when no wall is free. */
-export type LandmarkSpot = Dir | Corner;
-
-const OPPOSITE: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
-const CORNERS: readonly Corner[] = ['NE', 'SE', 'SW', 'NW'];
 /** A corner landmark is shrunk to this and set this far along each axis from the centre, so it stays in the cell. */
 const CORNER_SCALE = 0.8;
 const CORNER_INSET = 0.98;
-
-/**
- * Where the landmark of `cell` stands: a permanent wall that holds no page, hide spot or exit, preferring one seen
- * head-on through an opening across the cell, so it shows from down that corridor. With no such wall, the corner
- * whose two sides are most often walled.
- */
-export function landmarkSpot(world: World, cell: number): LandmarkSpot {
-  const taken = new Set([...world.pages, ...world.hideSpots, world.exit].filter((f) => f.cell === cell).map((f) => f.side));
-  const free = permanentSides(world, cell).filter((d) => !taken.has(d));
-  const wall = free.find((d) => canPass(world.base.walls, cell, OPPOSITE[d])) ?? free[0];
-  if (wall) return wall;
-  const walled = (c: Corner) => [c[0], c[1]].filter((d) => !canPass(world.base.walls, cell, d as Dir)).length;
-  return CORNERS.reduce((best, c) => (walled(c) > walled(best) ? c : best));
-}
 
 const HALF_PI = Math.PI / 2;
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);

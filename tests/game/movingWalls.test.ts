@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { DIRS, edgeCells, edgeCenter, edgeIsVertical, worldToCell } from '../../src/core/grid';
+import { DIRS, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
 import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import {
-  gateLeafCenter, liveBoxSource, resolveCircle, shiftWallCenter, staticBoxSource, type WallBox,
+  gateLeafCenter, liveBoxSource, propBoxes, resolveCircle, shiftWallCenter, staticBoxSource, type WallBox,
 } from '../../src/game/collision';
 import { WallDust, applyPoses, buildMazeMeshes } from '../../src/render/maze';
 import { makeTextures } from '../../src/render/textures';
@@ -59,13 +59,16 @@ function standInPath(start: { x: number; z: number }, tps: TimePoint[]): { x: nu
 }
 
 describe('liveBoxSource', () => {
-  test('keeps the fixed walls and the boundary as static boxes', () => {
+  test('keeps the fixed walls, the boundary and the nearby props as static boxes', () => {
     const fixed = staticBoxSource(W.fixed);
+    const props = propBoxes(W);
+    const key = (b: WallBox) => `${b.line},${b.minX.toFixed(3)},${b.minZ.toFixed(3)}`;
     for (const [x, z] of [[0, 0], [-60, -60], [30, -22], [-18, 41]]) {
       const live = liveBoxSource(W, { day: 3, phase: 'day', t: 10 })(x, z);
-      const key = (b: WallBox) => `${b.line},${b.minX.toFixed(3)},${b.minZ.toFixed(3)}`;
-      expect(live.filter((b) => !b.moving).map(key).sort()).toEqual(fixed(x, z).map(key).sort());
+      const near = props.filter((b) => x >= b.minX - 4 && x <= b.maxX + 4 && z >= b.minZ - 4 && z <= b.maxZ + 4);
+      expect(live.filter((b) => !b.moving).map(key).sort()).toEqual([...fixed(x, z), ...near].map(key).sort());
     }
+    expect(liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(0, 0).filter((b) => props.some((p) => key(p) === key(b)))).not.toEqual([]);
   });
 
   test('a parked shift wall is a moving box on its current edge', () => {
@@ -138,6 +141,78 @@ describe('liveBoxSource', () => {
     const end = standInPath({ x: dc.x + off.x, z: dc.z + off.z }, tps);
     expect(edgeCells(v.door)).toContain(worldToCell(end.x, end.z));
   });
+});
+
+describe('closing walls next to props (ruling R23)', () => {
+  /** How deep a player circle at p sinks into b. */
+  const depth = (p: { x: number; z: number }, b: WallBox) => {
+    const dx = p.x - Math.min(Math.max(p.x, b.minX), b.maxX), dz = p.z - Math.min(Math.max(p.z, b.minZ), b.maxZ);
+    return Math.max(0, R - Math.hypot(dx, dz));
+  };
+  const props = propBoxes(W);
+  /**
+   * Every way a wall piece moves in the run: each shift wall sliding each way (its first wave doing so), each gate
+   * sweep, each vault door opening and closing. With the cells beside the piece.
+   */
+  function motions(): { label: string; tps: TimePoint[]; cells: number[] }[] {
+    const span = (day: number, phase: TimePoint['phase'], t0: number, t1: number): TimePoint[] => {
+      const out: TimePoint[] = [];
+      for (let t = t0; t <= t1 + 1e-9; t += 0.1) out.push({ day, phase, t });
+      return out;
+    };
+    const out: { label: string; tps: TimePoint[]; cells: number[] }[] = [];
+    const seen = new Set<string>();
+    for (let k = 1; k < W.states.length; k++) {
+      const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
+      for (const sw of W.shiftWalls) {
+        const to = W.states[k][sw.id];
+        if (to === W.states[k - 1][sw.id] || seen.has(`${sw.id}:${to}`)) continue;
+        seen.add(`${sw.id}:${to}`);
+        out.push({ label: `wave ${k} wall ${sw.id}`, tps: span(night, 'night', t0 - 0.1, t0 + CONFIG.SHIFT_DURATION + 0.1), cells: sw.edges.flatMap(edgeCells) });
+      }
+    }
+    const gates = Object.values(W.base.gateEdges).flatMap(edgeCells);
+    out.push({ label: 'gates close', tps: span(1, 'dusk', 44.9, 60), cells: gates });
+    out.push({ label: 'gates open', tps: span(1, 'dawn', 0, 15), cells: gates });
+    W.vaults.forEach((v, i) => {
+      const night = v.nights[0];
+      out.push({ label: `vault ${i} opens`, tps: span(night, 'night', 74.9, 78.2), cells: edgeCells(v.door) });
+      out.push({ label: `vault ${i} closes`, tps: span(night, 'night', 134.9, 138.2), cells: edgeCells(v.door) });
+    });
+    return out;
+  }
+
+  test('a wall closing beside a prop never pins the player against it or leaves them in a wall (seed 7 fuzz)', () => {
+    const propCells = props.map((b) => worldToCell((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2));
+    /** A cell and its four neighbours. */
+    const around = (c: number) => [c, ...DIRS.map((d) => neighbor(c, d)).filter((n) => n >= 0)];
+    let runs = 0;
+    for (const m of motions()) {
+      // Start points every 0.2 m within 1.6 m of each prop whose cell the piece borders or comes next to.
+      const starts: { x: number; z: number }[] = [];
+      props.forEach((b, i) => {
+        if (!around(propCells[i]).some((c) => m.cells.includes(c))) return;
+        for (let x = b.minX - 1.6; x <= b.maxX + 1.6; x += 0.2) for (let z = b.minZ - 1.6; z <= b.maxZ + 1.6; z += 0.2) starts.push({ x, z });
+      });
+      if (starts.length === 0) continue;
+      // Standing still, the player is resolved against the live boxes every step, as the game does.
+      let pos = starts.map((p) => resolveCircle(p.x, p.z, R, liveBoxSource(W, m.tps[0])(p.x, p.z)));
+      for (const tp of m.tps) {
+        const src = liveBoxSource(W, tp);
+        pos = pos.map((p, i) => {
+          const q = resolveCircle(p.x, p.z, R, src(p.x, p.z));
+          // Without props the player always ends flush against what pushed them; a prop must not change that.
+          for (const b of src(q.x, q.z)) {
+            const d = depth(q, b);
+            if (d > 1e-6) throw new Error(`${m.label} t ${tp.t.toFixed(2)}: start ${JSON.stringify(starts[i])} pinned ${d.toFixed(3)} m into a ${props.includes(b) ? 'prop' : 'wall'}`);
+          }
+          return q;
+        });
+      }
+      runs++;
+    }
+    expect(runs).toBeGreaterThan(0);
+  }, 30_000);
 });
 
 describe('applyPoses', () => {

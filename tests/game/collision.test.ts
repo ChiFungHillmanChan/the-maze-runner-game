@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { EDGE_COUNT, cellIdx, edgeBetween, edgeCenter } from '../../src/core/grid';
-import { boundaryBox, edgeBox, resolveCircle, staticBoxSource } from '../../src/game/collision';
+import type { TimePoint } from '../../src/core/clock';
+import { EDGE_COUNT, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { SECTORS } from '../../src/core/sectors';
+import { createWorld } from '../../src/core/world';
+import {
+  CAMPFIRE, YARD_CRATES, boundaryBox, edgeBox, liveBoxSource, propBoxes, resolveCircle, staticBoxSource,
+  type BoxSource, type WallBox,
+} from '../../src/game/collision';
+import { BEDROLL_ANCHOR } from '../../src/game/interact';
+import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 
 const r = CONFIG.PLAYER.radius;
 
@@ -105,5 +113,82 @@ describe('collision', () => {
     const walls = new Uint8Array(EDGE_COUNT);
     walls[edgeBetween(cellIdx(14, 14), cellIdx(13, 14))] = 1;
     expect(staticBoxSource(walls)(0, 0)).toHaveLength(1);
+  });
+});
+
+describe('solid props (ruling R7)', () => {
+  const W = createWorld(7);
+  const DAY: TimePoint = { day: 1, phase: 'day', t: 10 };
+  const walk = (p: PlayerState, seconds: number, boxes: BoxSource) => {
+    for (let t = 0; t < seconds; t += 1 / 60) stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
+  };
+  const touches = (p: { x: number; z: number }, b: WallBox) => {
+    const dx = p.x - Math.min(Math.max(p.x, b.minX), b.maxX), dz = p.z - Math.min(Math.max(p.z, b.minZ), b.maxZ);
+    return Math.hypot(dx, dz) < r - 1e-9;
+  };
+
+  test('every landmark, the campfire and each crate is a static box', () => {
+    const props = propBoxes(W);
+    expect(props).toHaveLength(SECTORS.length + 1 + YARD_CRATES.length);
+    for (const b of props) expect(b.moving).toBe(false);
+    SECTORS.forEach((s, i) => {
+      const b = props[i];
+      expect(worldToCell((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2)).toBe(W.landmarks[s.id]);
+    });
+  });
+
+  test('walking at a landmark stops at its footprint, from the cell centre', () => {
+    for (const seed of [7, 1]) { // seed 1 has a landmark standing in a corner
+      const w = createWorld(seed);
+      const props = propBoxes(w);
+      w.landmarks.forEach((cell, i) => {
+        const p = newPlayer(cell);
+        const b = props[i];
+        p.yaw = Math.atan2((b.minX + b.maxX) / 2 - p.x, -((b.minZ + b.maxZ) / 2 - p.z));
+        walk(p, 2, liveBoxSource(w, DAY));
+        expect(touches(p, b)).toBe(false);
+        expect(Math.hypot((b.minX + b.maxX) / 2 - p.x, (b.minZ + b.maxZ) / 2 - p.z)).toBeGreaterThan(r);
+      });
+    }
+  });
+
+  test('walking south from the bedroll stops short of the campfire', () => {
+    const p = { ...newPlayer(cellIdx(15, 15)), x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, yaw: Math.PI };
+    walk(p, 2, liveBoxSource(W, DAY));
+    expect(p.z).toBeLessThan(CAMPFIRE.z - CAMPFIRE.half - r + 1e-6);
+  });
+
+  test('a prop keeps every cell centre and every page, hide spot and exit anchor clear, so E still reaches them', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const w = createWorld(seed);
+      const spots = [
+        ...w.landmarks.map((c) => cellCenter(c)),
+        ...[...w.pages, ...w.hideSpots, w.exit].map((f) => anchorOf(f.cell, f.side)),
+        BEDROLL_ANCHOR,
+      ];
+      for (const b of propBoxes(w)) for (const s of spots) expect(touches(s, b)).toBe(false);
+    }
+  });
+
+  test('a prop is never closer than a player width to anything that moves (ruling R23)', () => {
+    const gap = (a: WallBox, b: WallBox) => Math.hypot(
+      Math.max(0, a.minX - b.maxX, b.minX - a.maxX), Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ));
+    const sweep = (bs: WallBox[]): WallBox => ({
+      minX: Math.min(...bs.map((b) => b.minX)), maxX: Math.max(...bs.map((b) => b.maxX)),
+      minZ: Math.min(...bs.map((b) => b.minZ)), maxZ: Math.max(...bs.map((b) => b.maxZ)), line: bs[0].line, moving: true,
+    });
+    for (let seed = 1; seed <= 80; seed++) {
+      const w = createWorld(seed);
+      const movers = [
+        ...w.shiftWalls.map((sw) => sweep(sw.edges.map(edgeBox))),
+        // A gate leaf slides in from inside the next wall along: grow the gate edge by a whole wall length each way.
+        ...Object.values(w.base.gateEdges).map((e) => {
+          const b = edgeBox(e), along = CONFIG.CELL + CONFIG.WALL_T;
+          return b.line === 'x' ? { ...b, minX: b.minX - along, maxX: b.maxX + along } : { ...b, minZ: b.minZ - along, maxZ: b.maxZ + along };
+        }),
+        ...w.vaults.map((v) => edgeBox(v.door)),
+      ];
+      for (const b of propBoxes(w)) for (const m of movers) expect(gap(b, m)).toBeGreaterThanOrEqual(2 * r);
+    }
   });
 });

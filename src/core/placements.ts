@@ -1,8 +1,9 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, DIRS, edgeOfSide, type Dir } from './grid';
+import { CELL_COUNT, DIRS, canPass, edgeOfSide, type Dir } from './grid';
 import type { Layout } from './layout';
 import { rngFor } from './rng';
 import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
+import type { World } from './world';
 
 export interface HideSpot { id: number; cell: number; side: Dir }
 export interface ExitPlacement { cell: number; side: Dir; sector: number }
@@ -25,6 +26,27 @@ export function isPermanentWall(layout: Layout, c: number, d: Dir): boolean {
 }
 
 export const permanentSides = (layout: Layout, c: number): Dir[] => DIRS.filter((d) => isPermanentWall(layout, c, d));
+
+export type Corner = 'NE' | 'SE' | 'SW' | 'NW';
+/** A wall side the landmark backs onto, or the corner it stands in when no wall is free. */
+export type LandmarkSpot = Dir | Corner;
+
+const OPPOSITE: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
+const CORNERS: readonly Corner[] = ['NE', 'SE', 'SW', 'NW'];
+
+/**
+ * Where the landmark of `cell` stands: a permanent wall that holds no page, hide spot or exit, preferring one seen
+ * head-on through an opening across the cell, so it shows from down that corridor. With no such wall, the corner
+ * whose two sides are most often walled.
+ */
+export function landmarkSpot(world: World, cell: number): LandmarkSpot {
+  const taken = new Set([...world.pages, ...world.hideSpots, world.exit].filter((f) => f.cell === cell).map((f) => f.side));
+  const free = permanentSides(world, cell).filter((d) => !taken.has(d));
+  const wall = free.find((d) => canPass(world.base.walls, cell, OPPOSITE[d])) ?? free[0];
+  if (wall) return wall;
+  const walled = (c: Corner) => [c[0], c[1]].filter((d) => !canPass(world.base.walls, cell, d as Dir)).length;
+  return CORNERS.reduce((best, c) => (walled(c) > walled(best) ? c : best));
+}
 
 /** Exit door on the outer boundary at ring 15, in a sector that holds neither vault. */
 export function placeExit(layout: Layout): ExitPlacement {
