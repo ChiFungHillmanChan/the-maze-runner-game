@@ -12,6 +12,7 @@ import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
+import { RenderScale, tierFor, type Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
@@ -70,6 +71,8 @@ export interface GameOptions {
   hooks: GameHooks;
   /** Touch mode: the touch controls instead of the pointer lock. It can also come on later (setTouch). */
   touch: boolean;
+  /** The screen's short side in CSS px: in touch mode it tells a tablet from a phone for Auto graphics (tierFor). */
+  shortSide: number;
 }
 
 /** One run, from its first frame to dispose(). */
@@ -111,6 +114,8 @@ export class Game {
   /** The scene costs a full render; held still under a menu it is redrawn only now and then (M16). */
   private readonly redraw = new HeldRedraw();
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
+  /** Trims the resolution to hold the frame rate; fed only frames of play. */
+  private readonly renderScale = new RenderScale();
   private raf = 0;
   private last = -1;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
@@ -127,7 +132,7 @@ export class Game {
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save?.seen);
     if (save) Object.assign(this.run, { pages: [...save.pages], caught: save.caught, nightsOutside: save.nightsOutside });
-    this.view = createScene(renderer);
+    this.view = createScene(renderer, this.graphicsTier(opts.touch));
 
     const tex = makeTextures();
     const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -144,8 +149,7 @@ export class Game {
     const veil = buildHideVeil(tex);
     this.view.camera.add(veil);
     this.night = new NightFlow(this.world, this.view.scene, veil);
-    // Compile the Husk and veil materials now, so nightfall and the first hide never stall on a shader compile.
-    this.night.warmUp(() => renderer.compile(this.view.scene, this.view.camera));
+    this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run starts at day 1 in the Yard.
     const start = save ? continueTime(save.cycle) : undefined;
     this.clock = new GameClock(this.world.vaults.map((v) => v.nights), start);
@@ -288,6 +292,7 @@ export class Game {
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
     const dt = paused ? 0 : clampDt(elapsed);
     this.viewSeconds += dt;
+    this.keepQuality(dt);
     this.update(dt, paused);
     if (this.redraw.due(now, paused !== null)) this.draw(dt, paused !== null);
     const tp = this.clock.timePoint();
@@ -304,6 +309,32 @@ export class Game {
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
+
+  /** The graphics tier the Graphics setting picks now, in touch mode or not (the touch mode at hand by default). */
+  private graphicsTier(touch = this.touch): Tier {
+    return tierFor({ touch, shortSide: this.opts.shortSide }, this.opts.settings.quality);
+  }
+
+  /**
+   * Keeps the view at the tier the Graphics setting and touch mode pick (read every frame, so a change in Settings
+   * applies at once) and at the render scale the frame rate calls for. The scale hears only frames of play: `dt` is 0
+   * while paused, and a hitch counts as at most clampDt's 0.1 s, as a shader compile or a GC pause is not render load.
+   */
+  private keepQuality(dt: number): void {
+    const rescaled = this.renderScale.frame(dt);
+    const tier = this.graphicsTier();
+    if (!rescaled && tier === this.view.quality.tier) return;
+    if (this.view.setQuality(tier, this.renderScale.scale)) this.compileAll(); // shadows on or off: every lit shader changed
+  }
+
+  /**
+   * Compiles every material in the scene, the Husks' and the veil's too, so nightfall and the first hide never stall
+   * on a shader compile.
+   */
+  private compileAll(): void {
+    const { renderer, scene, camera } = this.view;
+    this.night.warmUp(() => renderer.compile(scene, camera));
+  }
 
   /**
    * Works out the pause reason, tells the session when it changes, suspends or resumes the sound to match, and puts the

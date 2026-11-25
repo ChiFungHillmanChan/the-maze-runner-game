@@ -42,12 +42,17 @@ export interface KV {
   removeItem(k: string): void;
 }
 
+/** The Graphics setting: Auto picks the tier by device; High and Low force one. */
+export type QualitySetting = 'auto' | 'high' | 'low';
+const isQuality = (x: unknown): x is QualitySetting => x === 'auto' || x === 'high' || x === 'low';
+
 export interface Settings {
-  /** Mouse look speed, a multiple of the base turn rate, within CONFIG.SETTINGS.sensitivityRange. */
+  /** Look speed (mouse or finger), a multiple of the base turn rate, within CONFIG.SETTINGS.sensitivityRange. */
   sensitivity: number;
   invertY: boolean;
   /** Master volume, 0..1. */
   volume: number;
+  quality: QualitySetting;
 }
 
 const isWhole = (x: unknown, min: number, max = Infinity): x is number =>
@@ -119,7 +124,7 @@ export function clearSave(kv: KV | null): void {
 
 export function defaultSettings(): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume };
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality };
 }
 
 /** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
@@ -132,11 +137,12 @@ export function loadSettings(kv: KV | null): Settings {
   if (inRange(s.sensitivity, lo, hi)) out.sensitivity = s.sensitivity;
   if (typeof s.invertY === 'boolean') out.invertY = s.invertY;
   if (inRange(s.volume, 0, 1)) out.volume = s.volume;
+  if (isQuality(s.quality)) out.quality = s.quality;
   return out;
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume });
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality });
 }
 
 /** Whether `s` is a stroke this version drew: an even count of 2..2*maxPoints numbers, all finite and on the map. */

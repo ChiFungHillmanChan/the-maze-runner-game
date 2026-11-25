@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadMarks, loadSettings, saveGame, saveMarks, saveSettings, shouldAutosave, type KV, type SaveData } from '../../src/core/save';
+import { SAVE_KEY, SETTINGS_KEY, clearSave, defaultSettings, loadGame, loadMarks, loadSettings, saveGame, saveMarks, saveSettings, shouldAutosave, type KV, type SaveData, type Settings } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 // The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
@@ -111,11 +111,11 @@ test('clearSave removes the save and never throws', () => {
   expect(saveGame(null, data)).toBe(false);
 });
 
-const DEFAULTS = { sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume };
+const DEFAULTS = { sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s = { sensitivity: 1.75, invertY: true, volume: 0.3 };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low' };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -138,6 +138,24 @@ test('missing, bad or blocked settings fall back to the CONFIG defaults, field b
   const boom: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
   expect(loadSettings(boom)).toEqual(DEFAULTS);
   expect(saveSettings(boom, DEFAULTS)).toBe(false);
+});
+
+test('graphics setting defaults to auto and round-trips', () => {
+  expect(CONFIG.SETTINGS.quality).toBe('auto');
+  expect(defaultSettings().quality).toBe('auto');
+  const kv = mem();
+  expect(loadSettings(kv).quality).toBe('auto');
+  for (const quality of ['high', 'low', 'auto'] as const) {
+    expect(saveSettings(kv, { ...DEFAULTS, quality })).toBe(true);
+    expect(JSON.parse(kv.getItem(SETTINGS_KEY)!).quality).toBe(quality);
+    expect(loadSettings(kv).quality).toBe(quality);
+  }
+  for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' }); // only that field defaults
+  }
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' });
 });
 
 test('a dawn autosaves while the run plays, in overtime too: the run has no last dawn', () => {

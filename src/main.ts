@@ -3,6 +3,7 @@ import { seedFromText } from './core/rng';
 import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
 import { Game } from './game/Game';
 import { touchModeWanted } from './game/touch';
+import { tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { goFullscreenLandscape } from './ui/fullscreen';
@@ -29,12 +30,16 @@ const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
 const kv = storage();
 const settings = loadSettings(kv);
-const renderer = createRenderer(app);
+/** Touch controls: on a finger-first device or with ?touch=1, and from the first touch on for the rest of the session. */
+let touch = touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search });
+/** The screen's short side in CSS px, whichever way it is held: in touch mode it tells a tablet from a phone. */
+const shortSide = Math.min(screen.width, screen.height);
+// Smoothing is fixed with the WebGL context, so it is the tier at load's; a later Graphics change or touch mode
+// changes only the sharpness cap and the shadows.
+const renderer = createRenderer(app, tierFor({ touch, shortSide }, settings.quality));
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 let game: Game | null = null;
-/** Touch controls: on a finger-first device or with ?touch=1, and from the first touch on for the rest of the session. */
-let touch = touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search });
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -75,12 +80,14 @@ const gate = new RotateGate(ui, () => touch, (up) => game?.setUpright(up));
 
 pause.setTouch(touch);
 title.setTouch(touch);
+settingsPanel.setTouch(touch);
 /** The first touch turns touch mode on for the session: an iPad with a keyboard still gets the touch controls. */
 function onFirstTouch(): void {
   document.removeEventListener('touchstart', onFirstTouch, true);
   touch = true;
   pause.setTouch(true);
   title.setTouch(true);
+  settingsPanel.setTouch(true);
   game?.setTouch(true);
   gate.check(); // touch mode held upright
 }
@@ -105,7 +112,7 @@ function startRun(seed: number, save: SaveData | null = null): void {
   end.hide();
   settingsPanel.hide();
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch,
+    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch, shortSide,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),

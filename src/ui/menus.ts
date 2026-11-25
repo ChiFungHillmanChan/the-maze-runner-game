@@ -1,6 +1,9 @@
 import { CONFIG } from '../config';
-import type { Settings } from '../core/save';
-import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_LINE, type Control } from './controls';
+import type { QualitySetting, Settings } from '../core/save';
+import {
+  CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
+  type Control,
+} from './controls';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -259,13 +262,30 @@ export class PauseMenu extends Layer {
   }
 }
 
-/** The key lists the Settings panel shows, as [heading, controls]: the debug keys only with ?debug=1. */
-export function controlSections(debug: boolean): [string, readonly Control[]][] {
-  const sections: [string, readonly Control[]][] = [
-    ['Controls', GAME_CONTROLS],
-    ['Map pen', PEN_CONTROLS],
-    ['At the exit panel', PANEL_CONTROLS],
-  ];
+/** The Graphics row's buttons, as [setting, label]. */
+export const GRAPHICS_CHOICES: readonly [QualitySetting, string][] = [['auto', 'Auto'], ['high', 'High'], ['low', 'Low']];
+/** The line under the Graphics row: smoothing (MSAA) belongs to the WebGL context, made once at load. */
+export const GRAPHICS_NOTE = 'Auto picks by device. Smoothing changes on reload.';
+
+/** The look slider's name: a finger looks in touch mode. */
+export const sensitivityLabel = (touch: boolean): string => (touch ? 'Look sensitivity' : 'Mouse sensitivity');
+
+/**
+ * The control lists the Settings panel shows, as [heading, controls]: the keys, or in touch mode the thumbs and the
+ * buttons on the glass. The debug keys only with ?debug=1, on either.
+ */
+export function controlSections(debug: boolean, touch = false): [string, readonly Control[]][] {
+  const sections: [string, readonly Control[]][] = touch
+    ? [
+        ['Touch controls', TOUCH_CONTROLS],
+        ['Map pen', TOUCH_PEN_CONTROLS],
+        ['At the exit panel', TOUCH_PANEL_CONTROLS],
+      ]
+    : [
+        ['Controls', GAME_CONTROLS],
+        ['Map pen', PEN_CONTROLS],
+        ['At the exit panel', PANEL_CONTROLS],
+      ];
   if (debug) {
     const keys = Object.entries(DEBUG_CONTROLS).map(([keys, action]) => ({ keys, action }));
     sections.push(['Debug keys (?debug=1)', keys]);
@@ -283,11 +303,19 @@ function controlsTable(doc: Document, heading: string, list: readonly Control[])
   return section;
 }
 
-/** Mouse sensitivity, invert Y and master volume, then every key the game answers to. Changes apply at once. */
+/**
+ * Look sensitivity, invert Y, master volume and Graphics, then every control the game answers to: the keys, or in
+ * touch mode the thumbs and buttons. Changes apply at once (smoothing only on reload).
+ */
 export class SettingsPanel extends Layer {
   private readonly sync: (() => void)[] = [];
+  private readonly sensitivityName: HTMLElement;
+  private readonly back: HTMLButtonElement;
+  /** The control lists now shown, just above Back. */
+  private sections: HTMLElement[] = [];
+  private touch = false;
 
-  constructor(uiRoot: HTMLElement, settings: Settings, onChange: (s: Settings) => void, debug = false) {
+  constructor(uiRoot: HTMLElement, settings: Settings, onChange: (s: Settings) => void, private readonly debug = false) {
     super(uiRoot, 'menu-settings');
     const doc = this.doc;
     const box = el(doc, 'div', 'menu-box menu-settings-box');
@@ -305,11 +333,13 @@ export class SettingsPanel extends Layer {
         value.textContent = show(get());
         onChange(settings);
       });
-      const row = el(doc, 'label', 'menu-setting', label);
-      row.append(input, value);
+      const name = el(doc, 'span', '', label);
+      const row = el(doc, 'label', 'menu-setting');
+      row.append(name, input, value);
       box.append(row);
+      return name;
     };
-    slider('Mouse sensitivity', lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
+    this.sensitivityName = slider(sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
     const invert = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
     this.sync.push(() => (invert.checked = settings.invertY));
     invert.addEventListener('change', () => {
@@ -320,9 +350,41 @@ export class SettingsPanel extends Layer {
     invertRow.append(invert);
     box.append(invertRow);
     slider('Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
-    for (const [heading, list] of controlSections(debug)) box.append(controlsTable(doc, heading, list));
-    box.append(button(doc, 'Back', () => this.hide(), 'menu-button menu-primary'));
+    // Graphics: three buttons, the one in use lit. Not a <label>, which would hand a click on its name to Auto.
+    const choices = GRAPHICS_CHOICES.map(([q, text]) => {
+      const b = button(doc, text, () => {
+        settings.quality = q;
+        lit();
+        onChange(settings);
+      }, 'menu-button menu-choice');
+      return { q, b };
+    });
+    const lit = (): void => {
+      for (const { q, b } of choices) b.setAttribute('aria-pressed', String(settings.quality === q));
+    };
+    this.sync.push(lit);
+    const group = el(doc, 'div', 'menu-choices');
+    group.append(...choices.map(({ b }) => b));
+    const graphics = el(doc, 'div', 'menu-setting');
+    graphics.append(el(doc, 'span', '', 'Graphics'), group);
+    box.append(graphics, el(doc, 'p', 'menu-note', GRAPHICS_NOTE));
+    this.back = button(doc, 'Back', () => this.hide(), 'menu-button menu-primary');
+    box.append(this.back);
     this.root.append(box);
+    this.showControls();
+  }
+
+  /** Touch mode: the slider is "Look sensitivity", and the lists name the thumbs and buttons, not the keys. */
+  setTouch(on: boolean): void {
+    this.touch = on;
+    this.sensitivityName.textContent = sensitivityLabel(on);
+    this.showControls();
+  }
+
+  private showControls(): void {
+    for (const section of this.sections) section.remove();
+    this.sections = controlSections(this.debug, this.touch).map(([heading, list]) => controlsTable(this.doc, heading, list));
+    this.back.before(...this.sections);
   }
 
   open(): void {

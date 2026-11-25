@@ -43,6 +43,37 @@ export const PEN_CONTROLS: readonly Control[] = [
   { keys: 'Done / M / Esc', action: 'Stop drawing. Done or M goes straight back to the maze; Esc pauses' },
 ];
 
+/** A row's action as a key list words it, for a touch row that does the same. */
+const actionOf = (list: readonly Control[], keys: string): string => list.find((c) => c.keys === keys)!.action;
+
+/** Touch mode's controls, in GAME_CONTROLS's order: the thumbs and the buttons on the glass. */
+export const TOUCH_CONTROLS: readonly Control[] = [
+  {
+    keys: 'Left thumb',
+    action: 'Move: put a thumb down on the left of the screen and push the way to go. Push to the edge of the ring to sprint while the stamina bar lasts. Once it runs dry, ease off to get your breath back',
+  },
+  { keys: 'Right thumb', action: 'Look around: drag anywhere on the right of the screen' },
+  { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
+  { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },
+  { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
+  { keys: 'Journal', action: 'Open or close the journal, and tap a tab to turn to it. The game keeps running while it is open' },
+  { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
+];
+
+/** The map pen in touch mode: Draw on the Map tab starts it, Done ends it. */
+export const TOUCH_PEN_CONTROLS: readonly Control[] = [
+  { keys: 'Draw', action: "On the journal's Map tab: draw on the map. Time stands still while you draw" },
+  ...PEN_CONTROLS.filter((c) => c.keys !== 'Done / M / Esc'),
+  { keys: 'Done', action: 'Stop drawing and go straight back to the maze' },
+];
+
+/** The exit panel in touch mode. */
+export const TOUCH_PANEL_CONTROLS: readonly Control[] = [
+  { keys: 'Tap a glyph', action: actionOf(PANEL_CONTROLS, 'Click a glyph') },
+  ...PANEL_CONTROLS.filter((c) => c.keys === 'Clear'),
+  { keys: 'Close', action: actionOf(PANEL_CONTROLS, 'Close, E or Esc') },
+];
+
 /** The ?debug=1 keys, as the debug overlay registers them. */
 export const DEBUG_CONTROLS = {
   '1': 'time x1',

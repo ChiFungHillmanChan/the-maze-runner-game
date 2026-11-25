@@ -1019,6 +1019,31 @@ input {
   color: #b9ae94;
 }
 
+/* Graphics: Auto, High and Low side by side across the slider and value columns, the one in use lit. */
+.menu-choices {
+  grid-column: span 2;
+  display: flex;
+  gap: 6px;
+}
+
+.menu-button.menu-choice {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+
+.menu-button.menu-choice[aria-pressed='true'] {
+  background: #6b5a34;
+  color: #fff3d0;
+}
+
+.menu-note {
+  margin: -6px 0 0;
+  font: 12px/1.5 system-ui, sans-serif;
+  color: #8f8570;
+}
+
 .menu-end {
   background: radial-gradient(rgba(20, 16, 12, 0.7), rgba(0, 0, 0, 0.92));
 }

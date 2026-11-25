@@ -126,6 +126,27 @@ export const CONFIG = {
    */
   TOUCH: { stickRadius: 56, sprintAt: 0.95, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 },
 
+  /**
+   * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, fixed when the game loads), the
+   * sharpness cap (the most device pixels per CSS pixel it draws) and the sun's shadow map size (0: no shadows). The
+   * render scale multiplies the cap between minScale and 1, by `step`: after each `window` s of play, an average below
+   * lowFps lowers it, and two windows in a row above highFps raise it. Auto takes a touch screen whose short side is
+   * tabletShortSide CSS px or more for a tablet (medium), and a smaller one for a phone (low).
+   */
+  QUALITY: {
+    tiers: {
+      high: { msaa: true, cap: 2, shadow: 2048 },
+      medium: { msaa: false, cap: 1.5, shadow: 1024 },
+      low: { msaa: false, cap: 1.25, shadow: 0 },
+    },
+    minScale: 0.7,
+    step: 0.1,
+    window: 2,
+    lowFps: 45,
+    highFps: 55,
+    tabletShortSide: 700,
+  },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */
@@ -134,5 +155,7 @@ export const CONFIG = {
     invertY: false,
     /** Master volume, 0..1. */
     volume: 1,
+    /** Graphics: 'auto' picks the tier by device; 'high' and 'low' force one. */
+    quality: 'auto',
   },
 } as const;

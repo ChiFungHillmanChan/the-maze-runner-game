@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { pixelRatioFor, type Tier } from './quality';
 
 export interface SceneLights {
   hemi: THREE.HemisphereLight;
@@ -13,6 +14,10 @@ export interface SceneKit {
   lights: SceneLights;
   /** Unit vector toward the sun (or moon). followShadow keeps the light on this bearing. */
   sunDir: THREE.Vector3;
+  /** The graphics tier and render scale the scene draws at; setQuality changes them. */
+  readonly quality: { readonly tier: Tier; readonly scale: number };
+  /** Draws at `tier` and render `scale` from now on (applyQuality); true when the shadows turned on or off. */
+  setQuality(tier: Tier, scale: number): boolean;
   resize(): void;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
   followShadow(x: number, z: number): void;
@@ -26,7 +31,6 @@ export interface SceneKit {
 
 const SKY = 0xb4cbdc;
 const FOG_NEAR = 12;
-const SHADOW_MAP = 2048;
 /** Half-size of the square the sun's shadow camera covers around the player. */
 const SHADOW_EXTENT = 40;
 const SUN_DISTANCE = 80;
@@ -52,20 +56,45 @@ export function shakeAmplitude(moving: readonly { position: { x: number; z: numb
 
 /**
  * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
- * Its canvas goes into `container`, which createScene sizes it to.
+ * Its canvas goes into `container`, which createScene sizes it to. Smoothing (MSAA) is the load-time tier's and is
+ * fixed for the session: it belongs to the WebGL context.
  */
-export function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+export function createRenderer(container: HTMLElement, tier: Tier): THREE.WebGLRenderer {
+  const { msaa, shadow } = CONFIG.QUALITY.tiers[tier];
+  const renderer = new THREE.WebGLRenderer({ antialias: msaa, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = shadow > 0;
   // r187 removed PCFSoftShadowMap (it warns and falls back); its PCFShadowMap is the soft, filtered one.
   renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
   return renderer;
 }
 
-/** One run's scene, camera and lights on the shared renderer, sized to the renderer's container. */
-export function createScene(renderer: THREE.WebGLRenderer): SceneKit {
+/**
+ * Sets what a graphics tier and render scale ask of the renderer: the pixel ratio (the screen's, up to the tier's cap,
+ * times the scale) and the sun's shadows, on with the tier's map size or off. A map of another size, or one no longer
+ * used, is freed; three.js makes the new one on the next render, and recompiles the lit materials when the shadows turn
+ * on or off. True when they did, so the caller can compile anything not on screen now.
+ */
+export function applyQuality(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight, tier: Tier, scale: number): boolean {
+  const ratio = pixelRatioFor(window.devicePixelRatio, tier, scale);
+  if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio); // even an equal one clears the canvas
+  const size = CONFIG.QUALITY.tiers[tier].shadow;
+  const on = size > 0;
+  const toggled = sun.castShadow !== on;
+  renderer.shadowMap.enabled = on;
+  sun.castShadow = on;
+  const map = sun.shadow.map;
+  if (map && (!on || map.width !== size)) {
+    map.dispose();
+    sun.shadow.map = null;
+  }
+  if (on) sun.shadow.mapSize.set(size, size);
+  return toggled;
+}
+
+/** One run's scene, camera and lights on the shared renderer at graphics `tier`, sized to the renderer's container. */
+export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit {
   const container = renderer.domElement.parentElement;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
@@ -75,9 +104,7 @@ export function createScene(renderer: THREE.WebGLRenderer): SceneKit {
   camera.rotation.order = 'YXZ';
 
   const hemi = new THREE.HemisphereLight(0xdfeaf5, 0x6e6250, 1.3);
-  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6); // its shadows and their map size are the tier's: setQuality
   const cam = sun.shadow.camera;
   cam.left = cam.bottom = -SHADOW_EXTENT;
   cam.right = cam.top = SHADOW_EXTENT;
@@ -117,9 +144,9 @@ export function createScene(renderer: THREE.WebGLRenderer): SceneKit {
     camera.rotation.set(p.pitch, -p.yaw, 0);
   };
 
-  const texel = (2 * SHADOW_EXTENT) / SHADOW_MAP;
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();
   const followShadow = (x: number, z: number): void => {
+    const texel = (2 * SHADOW_EXTENT) / sun.shadow.mapSize.x;
     // The shadow camera looks down -sunDir with world up; snap the target in that camera's own x/y.
     fwd.copy(sunDir).negate();
     right.crossVectors(fwd, THREE.Object3D.DEFAULT_UP);
@@ -135,10 +162,17 @@ export function createScene(renderer: THREE.WebGLRenderer): SceneKit {
     sun.position.copy(target).addScaledVector(sunDir, SUN_DISTANCE);
   };
 
+  let quality = { tier, scale: 1 };
+  const setQuality = (tier: Tier, scale: number): boolean => {
+    quality = { tier, scale };
+    return applyQuality(renderer, sun, tier, scale);
+  };
+  setQuality(tier, 1);
+
   const resize = (): void => {
     const w = container?.clientWidth || window.innerWidth;
     const h = container?.clientHeight || window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(pixelRatioFor(window.devicePixelRatio, quality.tier, quality.scale)); // the screen may have changed
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -150,7 +184,9 @@ export function createScene(renderer: THREE.WebGLRenderer): SceneKit {
     disposeObjects(scene);
   };
 
-  return { renderer, scene, camera, lights: { hemi, sun }, sunDir, resize, followShadow, setLantern, placeEye, dispose };
+  return {
+    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, setQuality, resize, followShadow, setLantern, placeEye, dispose,
+  };
 }
 
 /**
