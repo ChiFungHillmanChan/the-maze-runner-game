@@ -5,7 +5,7 @@ import { CONFIG } from '../config';
 import { GameClock, type ClockEvent } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
-import { exitUnlocked, newRun, type RunState } from '../core/rules';
+import { caughtEndsRun, exitUnlocked, newRun, type RunState } from '../core/rules';
 import { clearSave, saveGame, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
@@ -411,6 +411,9 @@ export class Game {
     if (this.ui.blackout.active) return;
     this.ui.closeOverlays();
     this.night.noteCaught();
+    // In overtime the run is over from this moment: Esc in the fade pauses before its work runs, and Quit then
+    // keeps the dawn save for Continue to revive. (The fade clears it again under the black: harmless.)
+    if (caughtEndsRun(this.clock.day)) clearSave(this.opts.kv);
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), 'Taken in the night.');
   }
 
