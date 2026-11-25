@@ -1,44 +1,10 @@
 import { CONFIG } from '../config';
 import { glyphCanvas } from './glyphs';
 
-// Minimal stand-ins for later tasks: Task 10's HUD takes over the prompt and toast, Task 14's menus the end screen.
-
-/** A toast fades this long after it appears. */
-export const TOAST_MS = 2500;
+// The page overlay, the sleep fade and a stub end screen (Task 14's menus replace it).
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
-
-/** The interaction prompt (bottom centre) and a toast (centre) that fades after TOAST_MS. */
-export class Notices {
-  private readonly promptEl: HTMLElement;
-  private readonly toastEl: HTMLElement;
-  private shown: string | null = null;
-  private timer = 0;
-
-  constructor(uiRoot: HTMLElement) {
-    const doc = uiRoot.ownerDocument;
-    this.promptEl = div(doc, 'prompt');
-    this.promptEl.hidden = true;
-    this.toastEl = div(doc, 'toast');
-    uiRoot.append(this.promptEl, this.toastEl);
-  }
-
-  /** Shows `text` as the prompt, or hides it for null. Cheap to call every frame. */
-  prompt(text: string | null): void {
-    if (text === this.shown) return;
-    this.shown = text;
-    this.promptEl.textContent = text ?? '';
-    this.promptEl.hidden = text === null;
-  }
-
-  toast(text: string): void {
-    this.toastEl.textContent = text;
-    this.toastEl.classList.add('show');
-    clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.toastEl.classList.remove('show'), TOAST_MS);
-  }
-}
 
 /** A collected page, read in full: its glyph, its place in the code and its hint. */
 export class PageOverlay {

@@ -14,7 +14,7 @@ export type ClockEvent =
   | { type: 'timeUp' };
 
 const PHASE_ORDER: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
-const PHASE_LENGTH: Record<Phase, number> = {
+export const PHASE_LENGTH: Readonly<Record<Phase, number>> = {
   day: CONFIG.DAY, dusk: CONFIG.DUSK, night: CONFIG.NIGHT, dawn: CONFIG.DAWN,
 };
 

@@ -63,6 +63,9 @@ export const CONFIG = {
   BREATH: { seconds: 6, refill: 1.5 },
 
   LANTERN_RANGE: 15,
+  /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
+  SIGHT_DAY: 20,
+  SIGHT_DARK: 6,
   FOG_DAY: 60,
   FOG_NIGHT: 25,
   PAGES: 6,

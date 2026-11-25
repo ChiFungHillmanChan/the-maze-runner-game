@@ -1,8 +1,10 @@
 import type { Object3D, WebGLInfo } from 'three';
 import { CONFIG } from '../config';
-import { GameClock, type ClockEvent } from '../core/clock';
-import { N, cellIdx } from '../core/grid';
+import { GameClock, PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
+import { CELL_COUNT, N, cellIdx } from '../core/grid';
+import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
+import { stateIndexAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, buildMazeMeshes, type MazeMeshes } from '../render/maze';
@@ -12,7 +14,9 @@ import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
 import { DebugOverlay, nextDawnCycle, nextWaveJump } from '../ui/debug';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
-import { Fade, Notices, PageOverlay, showEndStub } from '../ui/overlays';
+import { Hud } from '../ui/hud';
+import { Journal } from '../ui/journal';
+import { Fade, PageOverlay, showEndStub } from '../ui/overlays';
 import { liveBoxSource } from './collision';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
@@ -35,6 +39,9 @@ const SLEEP_FADE_OUT = 1.2;
 const SLEEP_HOLD = 0.6;
 const SLEEP_FADE_IN = 1.2;
 
+/** Real seconds between map updates: what the player sees is taken in, and an open journal redrawn, this often. */
+const MAP_TICK = 0.25;
+
 const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 
 export class Game {
@@ -45,6 +52,9 @@ export class Game {
   readonly maze: MazeMeshes;
   readonly clock: GameClock;
   readonly run: RunState = newRun();
+  readonly memory = new MapMemory();
+  /** The lantern (Task 12). While it is lit the player takes in more of the map at dusk and night. */
+  lanternOn = false;
   /** Game seconds per real second. The debug keys 1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -55,7 +65,15 @@ export class Game {
   private readonly pageProps: Object3D[];
   private readonly exitProp: ExitProp;
   private readonly yard: YardProps;
-  private readonly notices: Notices;
+  private readonly hud: Hud;
+  private readonly journal: Journal;
+  /** This frame's interaction prompt, and a toast waiting for the next HUD update. */
+  private prompt: string | null = null;
+  private pendingToast: string | null = null;
+  /** Real seconds to the next map update. */
+  private mapTick = 0;
+  /** Debug Alt+M: the journal draws every cell as seen. */
+  private mapReveal = false;
   private readonly pageOverlay: PageOverlay;
   private readonly exitPanel: ExitPanel;
   private readonly fade: Fade;
@@ -97,7 +115,8 @@ export class Game {
     this.hint.className = 'hint';
     this.hint.textContent = 'Click to look around · WASD to move · Shift to sprint';
     uiRoot.append(this.hint, Object.assign(document.createElement('div'), { className: 'crosshair' }));
-    this.notices = new Notices(uiRoot);
+    this.hud = new Hud(uiRoot);
+    this.journal = new Journal(uiRoot);
     this.pageOverlay = new PageOverlay(uiRoot);
     this.exitPanel = new ExitPanel(uiRoot, new ExitPanelModel(this.world.code), () => this.startEscape());
     this.fade = new Fade(uiRoot);
@@ -125,6 +144,7 @@ export class Game {
     const dt = clampDt(elapsed);
     this.update(dt);
     this.draw(now, dt);
+    this.updateHud();
     this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale, this.run.pages);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
@@ -134,6 +154,7 @@ export class Game {
     const input = this.input.poll();
     const hideHint = this.input.locked || this.exitPanel.isOpen || this.run.status !== 'playing';
     if (this.hint.hidden !== hideHint) this.hint.hidden = hideHint;
+    this.prompt = null;
     if (this.run.status !== 'playing') return; // the end screen is up; the scene keeps rendering
     if (this.sleepT >= 0) {
       this.stepSleep(dt); // time stands still under the fade
@@ -147,9 +168,48 @@ export class Game {
     const free = this.overlayKeys(input);
     stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, liveBoxSource(this.world, tp), dt);
     const busy = this.pageOverlay.isOpen || this.exitPanel.isOpen || this.doorOpen >= 0;
+    if (input.journal && !busy) this.toggleJournal();
+    this.stepMap(dt, tp);
     const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
-    this.notices.prompt(target && this.promptFor(target));
+    this.prompt = target && this.promptFor(target);
     if (target && input.interact) this.interact(target);
+  }
+
+  /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
+  private toggleJournal(): void {
+    if (this.journal.isOpen) {
+      this.journal.close();
+      return;
+    }
+    this.journal.open(this.journal.tab);
+    this.mapTick = 0; // draw it this frame
+  }
+
+  /** Four times a second: mark the cells in view as seen at the current walls, and redraw an open journal. */
+  private stepMap(dt: number, tp: TimePoint): void {
+    if ((this.mapTick -= dt) > 0) return;
+    this.mapTick = MAP_TICK;
+    const k = stateIndexAt(tp);
+    const range = viewRange(tp.phase, this.lanternOn);
+    this.memory.markSeen(visibleCells(wallsAt(this.world, tp), this.player.x, this.player.z, range), k);
+    if (!this.journal.isOpen) return;
+    const memory = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : this.memory;
+    this.journal.render(this.world, memory, this.run, this.player, k);
+  }
+
+  private updateHud(): void {
+    const tp = this.clock.timePoint();
+    this.hud.update({
+      yaw: this.player.yaw,
+      stamina: this.player.stamina,
+      day: tp.day,
+      phase: tp.phase,
+      phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
+      pages: this.pagesFound(),
+      prompt: this.prompt,
+      toast: this.pendingToast,
+    });
+    this.pendingToast = null;
   }
 
   /**
@@ -187,11 +247,12 @@ export class Game {
   }
 
   private interact(t: Interaction): void {
+    this.journal.close();
     if (t.kind === 'page') this.takePage(t.page);
     else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.exitPanel.open();
     else if (t.kind === 'bedroll') {
       this.sleepT = 0;
-      this.notices.prompt(null);
+      this.prompt = null;
     }
   }
 
@@ -204,7 +265,7 @@ export class Game {
     this.syncPages();
     this.pageOverlay.open(page, this.world.code[page - 1], this.world.pages[page - 1].hint);
     this.pageMoveLatch = true;
-    this.notices.toast(`Page ${this.pagesFound()}/${CONFIG.PAGES}`);
+    this.pendingToast = `Page ${this.pagesFound()}/${CONFIG.PAGES}`;
   }
 
   /** Collected pages leave the world, and the exit dials light once every page is held. */
@@ -230,7 +291,6 @@ export class Game {
 
   private startEscape(): void {
     this.doorOpen = 0;
-    this.notices.prompt(null);
   }
 
   /** Sinks the exit door; once it is down the run is won and the end screen comes up. */
@@ -239,7 +299,6 @@ export class Game {
     this.exitProp.setOpen(smoothstep(this.doorOpen));
     if (this.doorOpen < 1) return;
     this.run.status = 'won';
-    this.notices.prompt(null);
     showEndStub(this.uiRoot, `Escaped on day ${this.clock.day}`);
   }
 
@@ -293,9 +352,13 @@ export class Game {
     debug.addKey('P', 'grant all pages', () => {
       this.run.pages.fill(true);
       this.syncPages();
-      this.notices.toast(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
+      this.pendingToast = `Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`;
     });
     debug.addKey('R', 'reveal pages, exit, vaults', () => (debug.reveal = !debug.reveal));
+    debug.addKey('Alt+M', 'reveal the journal map', () => {
+      this.mapReveal = !this.mapReveal;
+      this.mapTick = 0;
+    });
     return debug;
   }
 

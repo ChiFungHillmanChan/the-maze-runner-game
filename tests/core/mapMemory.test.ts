@@ -1,0 +1,118 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { CELL_COUNT, EDGE_COUNT, cellIdx, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
+import type { Layout } from '../../src/core/layout';
+import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
+import { sectorOfCell } from '../../src/core/sectors';
+import { createWorld } from '../../src/core/world';
+
+const W = createWorld(7);
+const ALL = [...Array(CELL_COUNT).keys()];
+
+/** Cells of both edges of every shift wall whose state changed at wave k (ruling R5's "touched" cells). */
+function touchedAt(L: Layout, k: number): Set<number> {
+  const out = new Set<number>();
+  for (const sw of L.shiftWalls) {
+    if (L.states[k][sw.id] !== L.states[k - 1][sw.id]) for (const e of sw.edges) for (const c of edgeCells(e)) out.add(c);
+  }
+  return out;
+}
+
+test('visibleCells respects walls and range', () => {
+  const w = new Uint8Array(EDGE_COUNT); w[edgeBetween(cellIdx(15, 15), cellIdx(16, 15))] = 1;
+  const v = visibleCells(w, 0, 0, 9); expect(v).toContain(cellIdx(15, 13)); expect(v).not.toContain(cellIdx(16, 15)); expect(v).not.toContain(cellIdx(15, 12));
+});
+
+test('visibleCells measures from the viewer, not from the centre of their cell', () => {
+  const v = visibleCells(new Uint8Array(EDGE_COUNT), 1.9, 0, 3);
+  expect(v).toContain(cellIdx(16, 15)); expect(v).not.toContain(cellIdx(14, 15));
+});
+
+test('stale after own sector shifts, fresh after re-seen', () => {
+  const m = new MapMemory();
+  const k = W.shiftedSectors.findIndex(s => s.length > 0); const s = W.shiftedSectors[k][0];
+  const cell = ALL.find(c => sectorOfCell(c) === s)!;
+  // Ruling R5: `other` must also be untouched by a changed wall straddling into its sector.
+  const touched = new Set(Array.from({ length: k }, (_, i) => [...touchedAt(W, i + 1)]).flat());
+  const other = ALL.find(c => sectorOfCell(c) >= 0 && !W.shiftedSectors.slice(1, k + 1).flat().includes(sectorOfCell(c)) && !touched.has(c))!;
+  expect(other).toBeDefined();
+  m.markSeen([cell, other], 0);
+  expect(m.isStale(W, cell, k)).toBe(true); expect(m.isStale(W, other, k)).toBe(false);
+  m.markSeen([cell], k); expect(m.isStale(W, cell, k)).toBe(false);
+  expect(new MapMemory(m.toJSON()).seen).toEqual(m.seen);
+});
+
+test('only waves after the sighting count, and a never-seen cell is not stale', () => {
+  const k = W.shiftedSectors.findIndex(s => s.length > 0); const s = W.shiftedSectors[k][0];
+  const cell = ALL.find(c => sectorOfCell(c) === s)!;
+  const m = new MapMemory();
+  expect(m.isStale(W, cell, k)).toBe(false);
+  m.markSeen([cell], k - 1);
+  expect(m.isStale(W, cell, k - 1)).toBe(false);
+  expect(m.isStale(W, cell, k)).toBe(true);
+});
+
+test('R5: a changed wall straddling a sector boundary makes the cells it touches stale', () => {
+  // A cell outside every sector shifted at wave k, touched by a wall that changed at k. Seed 7 has one at wave 4.
+  let hit: { k: number; c: number } | undefined;
+  for (let k = 1; k < W.states.length && !hit; k++) {
+    const c = [...touchedAt(W, k)].find(c => !W.shiftedSectors[k].includes(sectorOfCell(c)));
+    if (c !== undefined) hit = { k, c };
+  }
+  expect(hit).toBeDefined();
+  const { k, c } = hit!;
+  const m = new MapMemory();
+  m.markSeen([c], k - 1);
+  expect(m.isStale(W, c, k)).toBe(true);
+  m.markSeen([c], k);
+  expect(m.isStale(W, c, k)).toBe(false);
+});
+
+test('wallsAsSeen shows the walls as they stood when the cell was last seen', () => {
+  const k = W.shiftedSectors.findIndex(s => s.length > 0);
+  const sw = W.shiftWalls.find(w => W.states[k][w.id] !== W.states[k - 1][w.id])!;
+  const [a, b] = edgeCells(sw.edges[0]);
+  const side = (['N', 'E', 'S', 'W'] as const).find(d => neighbor(a, d) === b)!;
+  const m = new MapMemory();
+  m.markSeen([a], k - 1);
+  expect(m.wallsAsSeen(W, a)[side]).toBe(W.states[k - 1][sw.id] === 0);
+  m.markSeen([a], k);
+  expect(m.wallsAsSeen(W, a)[side]).toBe(W.states[k][sw.id] === 0);
+});
+
+test('knownWalls never comes from an unseen cell, takes a shared wall from the fresher side, and keeps the boundary', () => {
+  const m = new MapMemory();
+  expect(m.knownWalls(W, 0)).toEqual([]);
+  const corner = cellIdx(0, 0);
+  m.markSeen([corner], 0);
+  const walls = m.knownWalls(W, 0);
+  expect(walls.every(w => w.cell === corner)).toBe(true);
+  expect(walls.map(w => w.side)).toEqual(expect.arrayContaining(['N', 'W']));
+
+  // A stale cell next to a fresh one: their shared wall is drawn once, fresh.
+  const k = W.shiftedSectors.findIndex(s => s.length > 0);
+  const sw = W.shiftWalls.find(w => W.states[k][w.id] !== W.states[k - 1][w.id])!;
+  const [a, b] = edgeCells(sw.edges[W.states[k][sw.id]]);
+  const fresh = new MapMemory();
+  fresh.markSeen([a], 0);
+  fresh.markSeen([b], k);
+  const shared = fresh.knownWalls(W, k).filter(w => (w.cell === a && neighbor(a, w.side) === b) || (w.cell === b && neighbor(b, w.side) === a));
+  expect(shared).toEqual([{ cell: b, side: (['N', 'E', 'S', 'W'] as const).find(d => neighbor(b, d) === a), stale: false }]);
+  expect(fresh.isStale(W, a, k)).toBe(true);
+  expect(fresh.knownWalls(W, k).filter(w => w.cell === a).every(w => w.stale)).toBe(true);
+});
+
+test('a saved map survives a round trip; bad saved entries read as never seen', () => {
+  const saved = Array(CELL_COUNT).fill(-1);
+  saved[3] = 4; saved[4] = Number.NaN; saved[5] = 999; saved[6] = 2.5;
+  const m = new MapMemory(saved);
+  expect([m.seen[3], m.seen[4], m.seen[5], m.seen[6]]).toEqual([4, -1, -1, -1]);
+  expect(new MapMemory(m.toJSON()).toJSON()).toEqual(m.toJSON());
+  expect(new MapMemory([1, 2, 3]).seen.every(v => v === -1)).toBe(true);
+});
+
+test('viewRange: far by day, short in the dark unless the lantern is lit', () => {
+  expect(viewRange('day', false)).toBe(20); expect(viewRange('dawn', false)).toBe(20);
+  expect(viewRange('dusk', false)).toBe(6); expect(viewRange('night', false)).toBe(6);
+  expect(viewRange('night', true)).toBe(CONFIG.LANTERN_RANGE); expect(viewRange('dusk', true)).toBe(15);
+});

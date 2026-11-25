@@ -1,0 +1,24 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { cycleFraction, headingDeg } from '../../src/ui/hud';
+
+const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
+
+test('headingDeg: the compass bearing faced, clockwise from north, wrapped to [0, 360)', () => {
+  expect(headingDeg(0)).toBeCloseTo(0);
+  // Yaw π/2 faces +x, which is east: the strip centres on E.
+  expect(headingDeg(Math.PI / 2)).toBeCloseTo(90);
+  expect(headingDeg(Math.PI)).toBeCloseTo(180);
+  // Yaw is never wrapped by the player code; the strip must cope with any number of turns either way.
+  expect(headingDeg(4 * Math.PI + Math.PI / 4)).toBeCloseTo(45);
+  expect(headingDeg(-Math.PI / 2)).toBeCloseTo(270);
+  expect(headingDeg(-2 * Math.PI)).toBeCloseTo(0);
+});
+
+test('cycleFraction runs day, dusk, night, dawn around one dial', () => {
+  expect(cycleFraction('day', 0)).toBe(0);
+  expect(cycleFraction('day', 0.5)).toBeCloseTo(CONFIG.DAY / 2 / CYCLE);
+  expect(cycleFraction('dusk', 0)).toBeCloseTo(CONFIG.DAY / CYCLE);
+  expect(cycleFraction('night', 0)).toBeCloseTo((CONFIG.DAY + CONFIG.DUSK) / CYCLE);
+  expect(cycleFraction('dawn', 1)).toBeCloseTo(1);
+});
