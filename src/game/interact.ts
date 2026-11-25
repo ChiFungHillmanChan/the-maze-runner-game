@@ -1,3 +1,4 @@
+import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
 import type { RunState } from '../core/rules';
@@ -20,8 +21,12 @@ export const BEDROLL_ANCHOR = { x: 0, z: 1.5 } as const;
 
 const COS_VIEW = Math.cos(VIEW_HALF_ANGLE);
 
-/** Sleep is allowed at night, or at dusk once the gates are fully shut. */
+/**
+ * Sleep is allowed at night, or at dusk once the gates are fully shut; never on the last day, whose dawn is always the
+ * loss: sleeping would only skip to it (M6).
+ */
 export function canSleep(tp: TimePoint): boolean {
+  if (tp.day >= CONFIG.DAYS) return false;
   return tp.phase === 'night' || (tp.phase === 'dusk' && gatePoseAt(tp) >= 1);
 }
 

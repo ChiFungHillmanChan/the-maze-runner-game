@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { anchorOf, cellCenter, neighbor, type Dir } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
@@ -72,6 +73,14 @@ test('the exit answers in its cell; the bedroll only when sleep is allowed', () 
   expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
   expect(findInteraction(yard, W, newRun(), day)).toBeNull();
   expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'dawn', t: 3 })).toBeNull();
+});
+
+test('no sleep on the last night or its dusk: its dawn is always the loss, so the bedroll is not offered (M6)', () => {
+  const last = CONFIG.DAYS;
+  expect(canSleep({ day: last - 1, phase: 'night', t: 20 })).toBe(true);
+  expect(canSleep({ day: last, phase: 'night', t: 20 })).toBe(false);
+  expect(canSleep({ day: last, phase: 'dusk', t: 60 })).toBe(false);
+  expect(findInteraction(at(0, 0, Math.PI), W, newRun(), { day: last, phase: 'night', t: 20 })).toBeNull();
 });
 
 test('the nearest target wins', () => {
