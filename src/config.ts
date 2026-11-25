@@ -42,6 +42,8 @@ export const CONFIG = {
     sprintSeconds: 6,
     regenSeconds: 8,
     regenDelay: 1,
+    /** Stamina (0..1) a new sprint needs. One that runs the bar out leaves the player winded until Shift is let go. */
+    sprintResume: 0.15,
     noiseRadius: 14,
   },
 

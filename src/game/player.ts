@@ -14,6 +14,8 @@ export interface PlayerState {
   sinceSprint: number;
   /** True on a step where the player sprinted: Husks within the noise radius hear it. */
   noisy: boolean;
+  /** Shift held with the bar empty: no sprint, however far the bar refills, until Shift is let go (like the R10 breath latch). */
+  winded: boolean;
 }
 
 export interface MoveInput {
@@ -34,7 +36,7 @@ const MAX_SUBSTEP = 0.25;
 
 export function newPlayer(c: number): PlayerState {
   const ctr = cellCenter(c);
-  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false };
+  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false };
 }
 
 export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = LOOK_RATE): void {
@@ -51,7 +53,11 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
   const dirX = f * sin + s * cos;
   const dirZ = -f * cos + s * sin;
 
-  const sprinting = input.sprint && p.stamina > 0 && moving;
+  if (!input.sprint) p.winded = false;
+  else if (p.stamina <= 0) p.winded = true;
+  // A sprint under way runs on to an empty bar; a new one needs sprintResume, so a tap on a near-empty bar is quiet.
+  const enough = p.noisy ? p.stamina > 0 : p.stamina >= P.sprintResume;
+  const sprinting = input.sprint && !p.winded && enough && moving;
   const speed = sprinting ? P.sprint : P.walk;
   const dx = dirX * speed * dt, dz = dirZ * speed * dt;
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));

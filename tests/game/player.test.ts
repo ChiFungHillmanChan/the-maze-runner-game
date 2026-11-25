@@ -14,7 +14,7 @@ describe('player', () => {
   test('newPlayer stands at the cell centre', () => {
     const c = cellIdx(3, 20);
     const p = newPlayer(c);
-    expect(p).toMatchObject({ yaw: 0, stamina: 1, noisy: false });
+    expect(p).toMatchObject({ yaw: 0, stamina: 1, noisy: false, winded: false });
     expect(p.x).toBeCloseTo(cellCenter(c).x);
     expect(p.z).toBeCloseTo(cellCenter(c).z);
   });
@@ -39,6 +39,54 @@ describe('player', () => {
     stepPlayer(p, input({ sprint: true }), open, 0.5);
     expect(p.noisy).toBe(false);
     expect(p.stamina).toBeCloseTo(1 - 0.5 / 6); // no drain, no regen yet
+  });
+
+  test('Shift held from a full bar: one 6 s sprint, then quiet walking while the bar refills (I1)', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    const dt = 1 / 60;
+    const noisyAt: number[] = [];
+    for (let i = 0; i < 20 * 60; i++) {
+      stepPlayer(p, input({ forward: 1, sprint: true }), open, dt);
+      if (p.noisy) noisyAt.push((i + 1) * dt);
+    }
+    expect(noisyAt.length).toBeGreaterThan(0);
+    expect(Math.max(...noisyAt)).toBeLessThanOrEqual(CONFIG.PLAYER.sprintSeconds + 2 * dt);
+    expect(p.stamina).toBeCloseTo(1, 5); // 13 s of regen after the 1 s delay refills it
+    expect(p.winded).toBe(true); // Shift never let go
+  });
+
+  test('winded: letting go of Shift ends it, and a new sprint needs sprintResume stamina (I1)', () => {
+    const P = CONFIG.PLAYER;
+    expect(P.sprintResume).toBe(0.15);
+    const p = newPlayer(cellIdx(15, 15));
+    p.stamina = 0;
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.1);
+    expect(p.winded).toBe(true);
+    expect(p.noisy).toBe(false);
+    for (let i = 0; i < 40; i++) stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.1); // 4 s: stamina 3/8
+    expect(p.stamina).toBeGreaterThan(P.sprintResume);
+    expect(p.noisy).toBe(false); // still winded: Shift was never let go
+    stepPlayer(p, input({ forward: 1 }), open, 0.1);
+    expect(p.winded).toBe(false);
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.1);
+    expect(p.noisy).toBe(true);
+    expect(p.sinceSprint).toBe(0);
+
+    // A tap of Shift on a near-empty bar makes no sprint, no noise and no regen reset.
+    const q = newPlayer(cellIdx(15, 15));
+    q.stamina = P.sprintResume - 0.01;
+    q.sinceSprint = 5;
+    stepPlayer(q, input({ forward: 1, sprint: true }), open, 0.1);
+    expect(q.noisy).toBe(false);
+    expect(q.sinceSprint).toBeCloseTo(5.1);
+    expect(q.stamina).toBeGreaterThan(P.sprintResume - 0.01);
+    // A sprint already going runs on below sprintResume, down to empty.
+    const r2 = newPlayer(cellIdx(15, 15));
+    r2.stamina = 0.2;
+    stepPlayer(r2, input({ forward: 1, sprint: true }), open, 0.1);
+    expect(r2.noisy).toBe(true);
+    for (let i = 0; i < 12; i++) stepPlayer(r2, input({ forward: 1, sprint: true }), open, 0.1);
+    expect(r2.stamina).toBe(0);
   });
 
   test('regen waits for the 1 s delay after sprinting', () => {

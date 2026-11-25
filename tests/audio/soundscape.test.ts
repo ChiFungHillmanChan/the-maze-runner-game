@@ -73,13 +73,15 @@ test('footsteps fall every 0.5 s walking and every 0.33 s sprinting', () => {
   expect([A.stepWalk, A.stepSprint]).toEqual([0.5, 0.33]);
 });
 
-test('sprint held with no stamina left keeps the walking cadence', () => {
+test('sprint held with no stamina left keeps the walking cadence, also once the bar refills (I1)', () => {
   const { rec, player, run } = setup();
   player.stamina = 0;
-  run(0.95, {}, () => walk(player, true)); // stamina only starts to come back after the 1 s regen delay
+  run(12, {}, () => walk(player, true)); // stamina comes back after the 1 s regen delay; Shift is never let go
   const steps = rec.of('footstep');
-  expect(steps.map((s) => s.args[0])).toEqual([false, false]);
-  expect(gaps(steps.map((s) => s.t))[0]).toBeCloseTo(A.stepWalk, 1);
+  expect(steps.length).toBeGreaterThanOrEqual(Math.floor(12 / A.stepWalk));
+  steps.forEach((s) => expect(s.args[0]).toBe(false));
+  gaps(steps.map((s) => s.t)).forEach((g) => expect(g).toBeCloseTo(A.stepWalk, 1));
+  expect(player.stamina).toBeGreaterThan(0.9);
 });
 
 test('no footsteps while hidden, while steps are silenced (blackout, door opening), standing still or teleported', () => {
