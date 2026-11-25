@@ -173,9 +173,16 @@ export class AudioEngine {
     return audioContextClass() ? 'locked' : 'unavailable';
   }
 
-  /** Call from a user gesture: builds the graph the first time, and resumes a suspended context. */
+  /**
+   * Call from a user gesture: builds the graph the first time, and later resumes a context that is not running
+   * (suspended, or iOS's 'interrupted' after an app switch, which only a gesture's resume brings back). A running one is
+   * left alone.
+   */
   unlock(): void {
-    if (this.g) return this.resume();
+    if (this.g) {
+      if (this.g.ctx.state !== 'running') this.resume();
+      return;
+    }
     const Ctx = audioContextClass();
     if (!Ctx) return;
     let ctx: AudioContext | null = null;

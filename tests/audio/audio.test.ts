@@ -306,6 +306,23 @@ test('suspend and resume pass straight to the context, in order, and do nothing 
   expect(calls.at(-1)).toBe('resume');
 });
 
+test('unlock in a later tap resumes a context that is not running (suspended, or iOS interrupted) and leaves a running one alone', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  const ctx = lastCtx;
+  ctx.calls.length = 0;
+  a.unlock();
+  expect(ctx.calls).toEqual([]); // running: nothing to do
+  ctx.state = 'suspended';
+  a.unlock();
+  expect(ctx.calls).toEqual(['resume']);
+  ctx.state = 'interrupted'; // iOS, after an app switch or a call
+  a.unlock();
+  expect(ctx.calls).toEqual(['resume', 'resume']);
+  expect(built).toBe(1);
+});
+
 test('T13 carry: stopping a grind voice is final, even inside the 40 ms before a handed-over voice comes back up', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();

@@ -207,17 +207,29 @@ export class Game {
   }
 
   /**
-   * Turns touch mode on or off; the session turns it on at the first touch, mid-run too. A run playing under the
-   * pointer lock then plays on engaged, with the mouse freed, so the Pause button (not the lock) is what pauses it.
+   * Turns touch mode on or off, mid-run too; the pointer lock and engagement never hold together after either.
+   * - On (the session's first touch): a run playing under the pointer lock plays on engaged, with the mouse freed, so
+   *   the Pause button (not the lock) is what pauses it.
+   * - Off (a mouse press after a late first touch): engagement lets go, as it no longer stands in for the lock. A run
+   *   that was playing asks for the lock in that press (a user gesture); a refusal lands on "Click to resume".
    */
   setTouch(on: boolean): void {
     if (on === this.touchMode) return;
+    const playing = this.pause.reason === null;
     this.touchMode = on;
     this.ui.setTouch(on);
-    if (on && this.input.locked) {
-      this.requestLock();
-      this.doc.exitPointerLock();
+    if (on) {
+      if (this.input.locked) this.handBackLock();
+      return;
     }
+    this.disengage('pause');
+    if (playing) this.requestLock();
+  }
+
+  /** Touch mode with the pointer lock held: the run plays on engaged instead, and the lock goes. */
+  private handBackLock(): void {
+    this.requestLock();
+    this.doc.exitPointerLock();
   }
 
   /**
@@ -272,6 +284,8 @@ export class Game {
   };
   private readonly onLockAnswer = (): void => {
     this.lockWait.answered();
+    // A lock asked for before touch mode came on and granted after it: engagement takes over, as in setTouch.
+    if (this.touch && this.input.locked) this.handBackLock();
     this.checkPause();
   };
 

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { promptText, useLabel } from '../../src/game/gameUi';
-import { FingerTracker, controlsShown, engagedAfter, shouldGate, stickVector, touchModeWanted, zoneAt } from '../../src/game/touch';
+import { FingerTracker, controlsShown, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchModeAtLoad, touchModeWanted, zoneAt } from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
 import { HINT_MAX, HINT_MIN, hintFloor, journalFoot } from '../../src/ui/journal';
@@ -125,6 +125,22 @@ test('touch mode is wanted on coarse pointers or ?touch=1', () => {
   expect(touchModeWanted({ coarse: false, search: '?touch=0' })).toBe(false);
   expect(touchModeWanted({ coarse: false, search: '?touch=10' })).toBe(false);
   expect(touchModeWanted({ coarse: false, search: '?retouch=1' })).toBe(false);
+});
+
+test('a mouse press turns a late touch mode off again: the last pointer wins, but only after a first touch', () => {
+  // How touch mode came on: with the page (a finger-first device, or ?touch=1), or off at load.
+  expect(touchModeAtLoad(true)).toBe('load');
+  expect(touchModeAtLoad(false)).toBe('off');
+  // On from a first touch (a fine pointer at load, no ?touch=1): a mouse press goes back to desktop play.
+  expect(pressEndsTouch('late', 'mouse')).toBe(true);
+  // A pen or a finger never switches back, nor a pointer the browser does not name.
+  expect(pressEndsTouch('late', 'pen')).toBe(false);
+  expect(pressEndsTouch('late', 'touch')).toBe(false);
+  expect(pressEndsTouch('late', '')).toBe(false);
+  // On from load, touch mode stays on: ?touch=1 with a mouse keeps working for desktop testing; an iPad stays touch.
+  for (const type of ['mouse', 'pen', 'touch']) expect(pressEndsTouch('load', type)).toBe(false);
+  // Off, there is nothing to switch back from.
+  for (const type of ['mouse', 'pen', 'touch']) expect(pressEndsTouch('off', type)).toBe(false);
 });
 
 test('Start and Resume engage; Pause and a hidden tab let go', () => {

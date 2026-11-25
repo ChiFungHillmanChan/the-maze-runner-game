@@ -36,6 +36,25 @@ export function touchModeWanted(env: { coarse: boolean; search: string }): boole
   return env.coarse || /[?&]touch=1\b/.test(env.search);
 }
 
+/**
+ * How touch mode stands in the session: 'off' (desktop play), 'load' (on from the page's load, a finger-first device
+ * or ?touch=1, for the whole session) or 'late' (on since a first touch, on a device with a fine pointer at load).
+ */
+export type TouchMode = 'off' | 'load' | 'late';
+
+/** Touch mode as the page loads, from touchModeWanted. */
+export const touchModeAtLoad = (wanted: boolean): TouchMode => (wanted ? 'load' : 'off');
+
+/**
+ * Whether a press of a pointer of `pointerType` (PointerEvent.pointerType) turns touch mode off again. Only a mouse,
+ * and only a touch mode that came on late: a touchscreen laptop tapped once goes back to the mouse and its pointer
+ * lock, and a touch after that turns touch mode on again, so the last pointer wins. A pen or a finger never switches
+ * back. Touch mode from load stays on, so ?touch=1 with a mouse keeps working, and an iPad stays touch-first.
+ */
+export function pressEndsTouch(mode: TouchMode, pointerType: string): boolean {
+  return mode === 'late' && pointerType === 'mouse';
+}
+
 /** The zone a finger landing at screen x takes, on a screen `width` px wide. */
 export function zoneAt(x: number, width: number): Zone {
   return x < CONFIG.TOUCH.stickZone * width ? 'stick' : 'look';

@@ -2,7 +2,7 @@ import { AudioEngine } from './audio/audio';
 import { seedFromText } from './core/rng';
 import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
 import { Game } from './game/Game';
-import { touchModeWanted } from './game/touch';
+import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { settingTier, tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
@@ -30,13 +30,17 @@ const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
 const kv = storage();
 const settings = loadSettings(kv);
-/** Touch controls: on a finger-first device or with ?touch=1, and from the first touch on for the rest of the session. */
-let touch = touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search });
+/**
+ * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
+ * mouse press turns them off again (touch.ts pressEndsTouch).
+ */
+let touchMode = touchModeAtLoad(touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search }));
+const touchOn = (): boolean => touchMode !== 'off';
 /**
  * Auto graphics' tier, decided once from the device at load: touch mode then, and the screen's short side in CSS px
- * whichever way it is held (a tablet or a phone). Touch mode coming on later turns on the touch controls only.
+ * whichever way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
-const autoTier = tierFor({ touch, shortSide: Math.min(screen.width, screen.height) }, 'auto');
+const autoTier = tierFor({ touch: touchOn(), shortSide: Math.min(screen.width, screen.height) }, 'auto');
 // Smoothing is fixed with the WebGL context, so it is the load-time tier's; a later Graphics change sets only the
 // sharpness cap and the shadows.
 const renderer = createRenderer(app, settingTier(autoTier, settings.quality));
@@ -64,6 +68,7 @@ const title = new TitleScreen(ui, {
 });
 const pause = new PauseMenu(ui, {
   resume: () => {
+    audio.unlock(); // first: iOS can leave the sound 'interrupted' after an app switch, and full screen may use the tap up
     fullscreenOnTouch();
     game?.requestLock(); // engages in touch mode; a lock refusal (Chrome's re-lock cooldown) leaves the menu up
   },
@@ -79,28 +84,50 @@ const end = new EndScreen(ui, {
 });
 
 /** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */
-const gate = new RotateGate(ui, () => touch, (up) => game?.setUpright(up));
+const gate = new RotateGate(ui, touchOn, (up) => game?.setUpright(up));
 
-pause.setTouch(touch);
-title.setTouch(touch);
-settingsPanel.setTouch(touch);
-/** The first touch turns touch mode on for the session: an iPad with a keyboard still gets the touch controls. */
+/**
+ * Everything follows touch mode: the menus, the run and <html>'s touch-input class (text selection and the long-press
+ * callout are off only then, so desktop text selects as before), and the rotate card.
+ */
+function showTouch(on: boolean): void {
+  document.documentElement.classList.toggle('touch-input', on);
+  pause.setTouch(on);
+  title.setTouch(on);
+  settingsPanel.setTouch(on);
+  game?.setTouch(on);
+  gate.check(); // touch mode held upright puts the card up; desktop play takes it down
+}
+showTouch(touchOn());
+
+/**
+ * A first touch turns touch mode on, until a mouse press: an iPad with a keyboard still gets the touch controls, and a
+ * touchscreen laptop tapped once gets its mouse back.
+ */
 function onFirstTouch(): void {
   document.removeEventListener('touchstart', onFirstTouch, true);
-  touch = true;
-  pause.setTouch(true);
-  title.setTouch(true);
-  settingsPanel.setTouch(true);
-  game?.setTouch(true);
-  gate.check(); // touch mode held upright
+  touchMode = 'late';
+  showTouch(true);
+  document.addEventListener('pointerdown', onPress, true);
 }
-if (!touch) document.addEventListener('touchstart', onFirstTouch, { capture: true, passive: true });
+/** In a late touch mode, a mouse press goes back to desktop play, and the next touch turns touch mode on again. */
+function onPress(e: PointerEvent): void {
+  if (!pressEndsTouch(touchMode, e.pointerType)) return;
+  document.removeEventListener('pointerdown', onPress, true);
+  touchMode = 'off';
+  showTouch(false);
+  armFirstTouch();
+}
+function armFirstTouch(): void {
+  document.addEventListener('touchstart', onFirstTouch, { capture: true, passive: true });
+}
+if (touchMode === 'off') armFirstTouch();
 // iOS Safari pinch-zooms past the viewport's user-scalable=no; its own gesture events can be refused.
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 /** Start and Resume in touch mode: full screen and a landscape lock where the browser allows, in the tap's gesture. */
 function fullscreenOnTouch(): void {
-  if (touch) void goFullscreenLandscape(document);
+  if (touchOn()) void goFullscreenLandscape(document);
 }
 
 /**
@@ -108,14 +135,14 @@ function fullscreenOnTouch(): void {
  * engages, unless the rotate card is up.
  */
 function startRun(seed: number, save: SaveData | null = null): void {
+  audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
-  audio.unlock();
   closeRun();
   title.hide();
   end.hide();
   settingsPanel.hide();
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch, autoTier,
+    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch: touchOn(), autoTier,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
