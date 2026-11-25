@@ -295,7 +295,7 @@ export class Game {
   private interact(t: Interaction): void {
     this.ui.journal.close();
     if (t.kind === 'page') this.takePage(t.page);
-    else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.ui.exitPanel.open();
+    else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.ui.exitPanel.open(this.run.pages);
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4).

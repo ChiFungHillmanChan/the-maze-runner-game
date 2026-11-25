@@ -8,7 +8,7 @@ export type SubmitResult = 'win' | 'wrong' | 'incomplete';
 export class ExitPanelModel {
   entered: number[] = [];
 
-  constructor(private readonly code: number[]) {}
+  constructor(readonly code: readonly number[]) {}
 
   /** Adds a glyph; presses past a full entry are ignored. */
   press(glyph: number): void {
@@ -28,23 +28,35 @@ export class ExitPanelModel {
   }
 }
 
+/**
+ * The code as the player holds it, for the strip on the panel: page n's glyph in place n, null for a page not held.
+ * The panel only lights with every page held, so it shows nothing the journal does not (M7).
+ */
+export function codeStrip(code: readonly number[], pages: readonly boolean[]): (number | null)[] {
+  return code.map((g, i) => (pages[i] ? g : null));
+}
+
 /** How long a wrong code shows red and shakes before the slots clear. */
 const BUZZ_MS = 550;
 /** How long a right code glows before the panel closes. The escape has already begun under it. */
 const WIN_MS = 450;
 const SLOT_PX = 96;
 const KEY_PX = 72;
+const STRIP_PX = 64;
 const INK = '#f0e2b8';
+const PAPER_INK = '#2a1d12';
 
 /**
- * The exit panel overlay: 6 slots, 12 glyph buttons, Clear and Close. It needs the mouse, so opening it releases
- * pointer lock; the next canvas click takes it again. The DOM is built on first open. The entry is submitted as
- * soon as it is full.
+ * The exit panel overlay: the code strip from the player's pages, 6 slots, 12 glyph buttons, Clear and Close. It
+ * needs the mouse, so opening it releases pointer lock; the next canvas click takes it again. The DOM is built on
+ * first open. The entry is submitted as soon as it is full.
  */
 export class ExitPanel {
   isOpen = false;
   private root: HTMLElement | null = null;
   private slots: HTMLElement[] = [];
+  /** The code strip: one cell per page, showing its glyph when held. */
+  private strip: HTMLElement[] = [];
   private busy = false;
   /** Set once the right code is in: nothing may close the panel during the win glow. */
   private winning = false;
@@ -57,11 +69,17 @@ export class ExitPanel {
     private readonly onWrong: () => void,
   ) {}
 
-  open(): void {
+  /** Opens on a fresh entry, with the strip showing the glyphs of the `pages` held. */
+  open(pages: readonly boolean[]): void {
     const root = (this.root ??= this.build());
     this.model.clear();
     this.busy = false;
     root.classList.remove('buzz', 'won');
+    codeStrip(this.model.code, pages).forEach((g, i) => {
+      const cell = this.strip[i];
+      cell.querySelector('canvas')?.remove();
+      if (g !== null) cell.prepend(glyphCanvas(g, STRIP_PX, PAPER_INK)!);
+    });
     this.renderSlots();
     root.hidden = false;
     this.isOpen = true;
@@ -129,6 +147,13 @@ export class ExitPanel {
     const root = el('div', 'exit-panel');
     root.hidden = true;
     const box = el('div', 'exit-panel-box');
+    const strip = el('div', 'exit-strip');
+    strip.setAttribute('aria-label', 'Your pages, in order');
+    this.strip = Array.from({ length: CONFIG.PAGES }, (_, i) => {
+      const cell = strip.appendChild(el('div', 'exit-strip-cell'));
+      cell.append(el('div', 'exit-strip-n', String(i + 1)));
+      return cell;
+    });
     const slots = el('div', 'exit-slots');
     this.slots = Array.from({ length: CONFIG.PAGES }, () => slots.appendChild(el('div', 'exit-slot')));
 
@@ -156,7 +181,7 @@ export class ExitPanel {
     close.addEventListener('click', () => this.close());
     actions.append(clear, close);
 
-    box.append(el('div', 'exit-title', 'Six glyphs, in the order of the pages'), slots, keys, actions);
+    box.append(el('div', 'exit-title', 'Six glyphs, in the order of the pages'), strip, slots, keys, actions);
     root.append(box);
     this.uiRoot.append(root);
     return root;

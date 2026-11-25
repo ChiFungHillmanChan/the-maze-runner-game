@@ -518,6 +518,41 @@ html, body {
   color: #b8ae98;
 }
 
+/* The code from the player's own pages, on a strip of paper above the dials (M7). */
+.exit-strip {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin: 0 auto 14px;
+  padding: 6px 12px 16px;
+  width: max-content;
+  border-radius: 3px;
+  background: #d9c9a3;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.exit-strip-cell {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-strip-cell canvas {
+  width: 30px;
+  height: 30px;
+}
+
+.exit-strip-n {
+  position: absolute;
+  bottom: -13px;
+  font-size: 10px;
+  color: #2a1d12;
+  opacity: 0.6;
+}
+
 .exit-slots {
   display: flex;
   gap: 8px;

@@ -24,6 +24,6 @@ export function exitUnlocked(pages: boolean[]): boolean {
   return pages.length >= CONFIG.PAGES && pages.every(Boolean);
 }
 
-export function codeMatches(code: number[], entered: number[]): boolean {
+export function codeMatches(code: readonly number[], entered: readonly number[]): boolean {
   return code.length === entered.length && code.every((g, i) => g === entered[i]);
 }

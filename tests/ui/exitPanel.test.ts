@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ExitPanelModel } from '../../src/ui/exitPanel';
+import { ExitPanelModel, codeStrip } from '../../src/ui/exitPanel';
 
 test('exit panel', () => {
   const m = new ExitPanelModel([1, 2, 3, 4, 5, 6]);
@@ -23,4 +23,11 @@ test('incomplete keeps the entry; clear empties it', () => {
 test('the model runs in Node without touching the DOM', () => {
   expect(typeof document).toBe('undefined');
   expect(() => new ExitPanelModel([1, 2, 3, 4, 5, 6]).press(1)).not.toThrow();
+});
+
+test('the code strip on the panel: each held page\'s glyph in page order, a gap for any not held (M7)', () => {
+  const code = [3, 0, 11, 7, 5, 9];
+  expect(codeStrip(code, [true, true, true, true, true, true])).toEqual(code);
+  expect(codeStrip(code, [true, false, true, false, false, true])).toEqual([3, null, 11, null, null, 9]);
+  expect(codeStrip(code, [false, false, false, false, false, false])).toEqual([null, null, null, null, null, null]);
 });
