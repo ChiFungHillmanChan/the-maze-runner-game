@@ -91,6 +91,17 @@ test('wallsAt applies gates and vault doors', () => {
   expect(wallsAt(L, { day: 2, phase: 'night', t: 100 })[L.vaults[0].door]).toBe(0); expect(wallsAt(L, { day: 2, phase: 'day', t: 0 })[L.vaults[0].door]).toBe(1);
 });
 
+test('wallsAt blocks both edges of a shift wall while it is mid-slide (R6)', () => {
+  const k = L.shiftedSectors.findIndex(s => s.length > 0);
+  const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
+  const w = L.shiftWalls.find(sw => L.states[k][sw.id] !== L.states[k - 1][sw.id])!;
+  const mid = wallsAt(L, { day: night, phase: 'night', t: t0 + 4.5 });
+  expect(mid[w.edges[0]]).toBe(1); expect(mid[w.edges[1]]).toBe(1);
+  const after = wallsAt(L, { day: night, phase: 'night', t: t0 + 9.5 });
+  const s = L.states[k][w.id];
+  expect(after[w.edges[s]]).toBe(1); expect(after[w.edges[1 - s]]).toBe(0);
+});
+
 test('wallsAt uses the logical state, gate pose and door pose at that moment', () => {
   const tp: TimePoint = { day: 3, phase: 'night', t: 100 };
   expect(wallsAt(L, tp)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1] }));

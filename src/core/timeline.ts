@@ -74,8 +74,16 @@ export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
   return isVaultNight(vault, tp) && tp.t >= VAULT_CLOSE_AT - CONFIG.VAULT_WARN && tp.t < VAULT_CLOSE_AT + CONFIG.VAULT_DOOR_TIME;
 }
 
-/** Logical walls at `tp`: gates count as closed from pose 0.5 and a vault as open below door pose 0.5. */
+/**
+ * Logical walls at `tp`: gates count as closed from pose 0.5 and a vault as open below door pose 0.5.
+ * A shift wall that is mid-slide blocks both of its edges, so nothing passes where it still stands.
+ */
 export function wallsAt(layout: Layout, tp: TimePoint): Walls {
   const openVaults = layout.vaults.flatMap((v, i) => (vaultDoorPoseAt(v, tp) < 0.5 ? [i] : []));
-  return wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });
+  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });
+  const pose = shiftPoseAt(layout, tp);
+  for (const sw of layout.shiftWalls) {
+    if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;
+  }
+  return walls;
 }
