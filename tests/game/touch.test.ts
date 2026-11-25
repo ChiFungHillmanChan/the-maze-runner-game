@@ -7,6 +7,7 @@ import { goFullscreenLandscape } from '../../src/ui/fullscreen';
 import { HINT_MAX, HINT_MIN, hintFloor, journalFoot } from '../../src/ui/journal';
 import { menuHint, resumeHeading } from '../../src/ui/menus';
 import { pageCloseHint } from '../../src/ui/overlays';
+import { ROTATE_NOTE, ROTATE_TEXT } from '../../src/ui/rotateGate';
 
 const R = CONFIG.TOUCH.stickRadius;
 
@@ -149,6 +150,11 @@ test('Start and Resume engage; Pause and a hidden tab let go', () => {
     expect(engagedAfter(was, 'pause')).toBe(false);
     expect(engagedAfter(was, 'hidden')).toBe(false);
   }
+});
+
+test('the rotate card asks for the turn, then says what to do when rotation lock keeps the device upright', () => {
+  expect(ROTATE_TEXT).toBe('Turn your device sideways to play');
+  expect(ROTATE_NOTE).toBe('If it does not turn, switch off rotation lock.');
 });
 
 test('the rotate card shows only in touch mode held upright', () => {

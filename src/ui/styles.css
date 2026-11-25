@@ -1216,7 +1216,8 @@ input {
   touch-action: pan-y;
 }
 
-/* Touch mode held upright: the card is over everything, the menus too, and takes every finger. */
+/* Touch mode held upright: the card is over everything, the menus too, and takes every finger. A tap on it asks for
+   full screen and the landscape lock (rotateGate.ts). */
 .rotate-gate {
   position: absolute;
   inset: 0;
@@ -1238,6 +1239,13 @@ input {
 
 .rotate-gate[hidden] {
   display: none;
+}
+
+/* The smaller line under the ask, for a device whose rotation lock keeps it upright. */
+.rotate-note {
+  margin-top: 12px;
+  font: 15px/1.4 system-ui, sans-serif;
+  opacity: 0.7;
 }
 
 /* A phone, drawn in CSS, that turns on its side and back. */
