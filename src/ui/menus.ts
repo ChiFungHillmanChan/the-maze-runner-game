@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import type { Settings } from '../core/save';
+import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, type Control } from './controls';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -66,7 +67,7 @@ export class ConfirmGate {
   }
 }
 
-const CONTROLS = 'WASD move · Shift sprint · E use · F lantern · Tab journal · Space hold breath · Esc pause';
+const CONTROLS = CONTROLS_LINE;
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
   return Object.assign(doc.createElement(tag), { className, textContent: text });
@@ -236,14 +237,37 @@ export class PauseMenu extends Layer {
   }
 }
 
-/** Mouse sensitivity, invert Y and master volume. Every change applies at once and goes to `onChange`. */
+/** The key lists the Settings panel shows, as [heading, controls]: the debug keys only with ?debug=1. */
+export function controlSections(debug: boolean): [string, readonly Control[]][] {
+  const sections: [string, readonly Control[]][] = [
+    ['Controls', GAME_CONTROLS],
+    ['At the exit panel', PANEL_CONTROLS],
+  ];
+  if (debug) {
+    const keys = Object.entries(DEBUG_CONTROLS).map(([keys, action]) => ({ keys, action }));
+    sections.push(['Debug keys (?debug=1)', keys]);
+  }
+  return sections;
+}
+
+/** A heading and a two-column list: the key on the left, what it does on the right. */
+function controlsTable(doc: Document, heading: string, list: readonly Control[]): HTMLElement {
+  const section = el(doc, 'section', 'menu-controls-section');
+  section.append(el(doc, 'h3', 'menu-subheading', heading));
+  const table = el(doc, 'dl', 'menu-keys');
+  for (const c of list) table.append(el(doc, 'dt', 'menu-key', c.keys), el(doc, 'dd', 'menu-key-action', c.action));
+  section.append(table);
+  return section;
+}
+
+/** Mouse sensitivity, invert Y and master volume, then every key the game answers to. Changes apply at once. */
 export class SettingsPanel extends Layer {
   private readonly sync: (() => void)[] = [];
 
-  constructor(uiRoot: HTMLElement, settings: Settings, onChange: (s: Settings) => void) {
+  constructor(uiRoot: HTMLElement, settings: Settings, onChange: (s: Settings) => void, debug = false) {
     super(uiRoot, 'menu-settings');
     const doc = this.doc;
-    const box = el(doc, 'div', 'menu-box');
+    const box = el(doc, 'div', 'menu-box menu-settings-box');
     box.append(el(doc, 'h2', 'menu-heading', 'Settings'));
     const [lo, hi] = CONFIG.SETTINGS.sensitivityRange;
     const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show: (v: number) => string) => {
@@ -273,6 +297,7 @@ export class SettingsPanel extends Layer {
     invertRow.append(invert);
     box.append(invertRow);
     slider('Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
+    for (const [heading, list] of controlSections(debug)) box.append(controlsTable(doc, heading, list));
     box.append(button(doc, 'Back', () => this.hide(), 'menu-button menu-primary'));
     this.root.append(box);
   }

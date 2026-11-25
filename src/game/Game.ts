@@ -15,6 +15,7 @@ import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, buil
 import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
+import { DEBUG_CONTROLS, debugRequested } from '../ui/controls';
 import { DebugOverlay, FrameStats, nextDawnCycle, nextWaveJump } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
@@ -154,7 +155,7 @@ export class Game {
 
     const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
     this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
-    this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(this.ui.root) : null;
+    this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
   }
 
   start(): void {
@@ -438,10 +439,10 @@ export class Game {
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);
-    debug.addKey('1', 'time x1', () => (this.timeScale = 1));
-    debug.addKey('2', 'time x10', () => (this.timeScale = 10));
-    debug.addKey('3', 'time x60', () => (this.timeScale = 60));
-    debug.addKey('N', 'next wall wave', () => {
+    debug.addKey('1', DEBUG_CONTROLS['1'], () => (this.timeScale = 1));
+    debug.addKey('2', DEBUG_CONTROLS['2'], () => (this.timeScale = 10));
+    debug.addKey('3', DEBUG_CONTROLS['3'], () => (this.timeScale = 60));
+    debug.addKey('N', DEBUG_CONTROLS['N'], () => {
       const from = this.clock.timePoint(), to = nextWaveJump(from);
       if (!to) return;
       this.clock.jumpTo(to);
@@ -449,23 +450,23 @@ export class Game {
       if (crossed !== null) this.flow({ kind: 'dawn', cycle: crossed });
     });
     // D alone strafes right, so the dawn jump needs Alt (Option).
-    debug.addKey('Alt+D', 'next dawn', () => {
+    debug.addKey('Alt+D', DEBUG_CONTROLS['Alt+D'], () => {
       const cycle = nextDawnCycle(this.clock.timePoint());
       if (cycle === null) return;
       this.clock.wakeAtDawn(cycle);
       this.flow({ kind: 'dawn', cycle });
     });
-    debug.addKey('P', 'grant all pages', () => {
+    debug.addKey('P', DEBUG_CONTROLS['P'], () => {
       this.run.pages.fill(true);
       this.syncPages();
       this.ui.notify(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
     });
-    debug.addKey('R', 'reveal pages, exit, vaults', () => (debug.reveal = !debug.reveal));
-    debug.addKey('Alt+M', 'reveal the journal map', () => this.ui.toggleMapReveal());
-    debug.addKey('G', 'god mode', () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
-    debug.addKey('H', 'spawn a Husk', () => this.ui.notify(this.night.debugSpawn(this.player, this.clock.timePoint())));
+    debug.addKey('R', DEBUG_CONTROLS['R'], () => (debug.reveal = !debug.reveal));
+    debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => this.ui.toggleMapReveal());
+    debug.addKey('G', DEBUG_CONTROLS['G'], () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
+    debug.addKey('H', DEBUG_CONTROLS['H'], () => this.ui.notify(this.night.debugSpawn(this.player, this.clock.timePoint())));
     let muted = false;
-    debug.addKey('Alt+V', 'mute sound', () => {
+    debug.addKey('Alt+V', DEBUG_CONTROLS['Alt+V'], () => {
       this.audio.setMaster((muted = !muted) ? 0 : this.opts.settings.volume);
       this.ui.notify(`Sound ${muted ? 'off' : 'on'}`);
     });

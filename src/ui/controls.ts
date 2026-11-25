@@ -1,0 +1,59 @@
+// Every key the game answers to, in one place: the Settings panel lists them all, the menus' one-line reminder is
+// built from the same list, and the debug overlay takes its labels from here.
+
+export interface Control {
+  /** The key or keys, as the player presses them. */
+  keys: string;
+  /** What it does, in a sentence. */
+  action: string;
+  /** Its word in the one-line reminder under the menus, for the keys that make it there. */
+  short?: string;
+}
+
+/** The game's own controls, in the order a new player needs them. */
+export const GAME_CONTROLS: readonly Control[] = [
+  { keys: 'Click', action: 'Take the mouse into the game (and resume after a pause)' },
+  { keys: 'Mouse', action: 'Look around' },
+  { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
+  { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
+  { keys: 'E', action: 'Use what you face: take a page, hide in vines or step out, sleep on the bedroll at night, open the exit panel', short: 'use' },
+  { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
+  { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
+  { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },
+  { keys: 'Space (hold)', action: 'Hold your breath while hidden, so a sniffing Husk passes. Run out and you gasp', short: 'hold breath' },
+  { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel', short: 'pause' },
+];
+
+/** Inside the exit panel, once all six pages are held. */
+export const PANEL_CONTROLS: readonly Control[] = [
+  { keys: 'Click a glyph', action: 'Enter it in the next slot. Enter all six in the order of the pages' },
+  { keys: 'Clear', action: 'Empty the slots and start again' },
+  { keys: 'Close, E or Esc', action: 'Leave the panel' },
+];
+
+/** The ?debug=1 keys, as the debug overlay registers them. */
+export const DEBUG_CONTROLS = {
+  '1': 'time x1',
+  '2': 'time x10',
+  '3': 'time x60',
+  N: 'next wall wave',
+  'Alt+D': 'next dawn',
+  P: 'grant all pages',
+  R: 'reveal pages, exit, vaults',
+  'Alt+M': 'reveal the journal map',
+  G: 'god mode',
+  H: 'spawn a Husk',
+  'Alt+V': 'mute sound',
+} as const;
+
+export type DebugKey = keyof typeof DEBUG_CONTROLS;
+
+/** The one-line reminder under the title and pause menus. */
+export const CONTROLS_LINE = GAME_CONTROLS.filter((c) => c.short)
+  .map((c) => `${c.keys.replace(' (hold)', '').replace('W A S D', 'WASD')} ${c.short}`)
+  .join(' · ');
+
+/** Whether the page was opened with ?debug=1. */
+export function debugRequested(search: string): boolean {
+  return new URLSearchParams(search).get('debug') === '1';
+}

@@ -3,6 +3,7 @@ import { seedFromText } from './core/rng';
 import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
 import { Game } from './game/Game';
 import { createRenderer } from './render/scene';
+import { debugRequested } from './ui/controls';
 import { EndScreen, PauseMenu, SettingsPanel, TitleScreen } from './ui/menus';
 import './ui/styles.css';
 
@@ -30,10 +31,15 @@ const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 let game: Game | null = null;
 
-const settingsPanel = new SettingsPanel(ui, settings, (s) => {
-  saveSettings(kv, s);
-  audio.setMaster(s.volume);
-});
+const settingsPanel = new SettingsPanel(
+  ui,
+  settings,
+  (s) => {
+    saveSettings(kv, s);
+    audio.setMaster(s.volume);
+  },
+  debugRequested(location.search),
+);
 const title = new TitleScreen(ui, {
   newGame: (text) => startRun(seedFromText(text) ?? randomSeed()),
   continueGame: () => {

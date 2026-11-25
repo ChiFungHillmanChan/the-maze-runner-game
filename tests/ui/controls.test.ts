@@ -1,0 +1,33 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, debugRequested } from '../../src/ui/controls';
+import { controlSections } from '../../src/ui/menus';
+
+test('the one-line reminder under the menus is built from the full list and reads as before', () => {
+  expect(CONTROLS_LINE).toBe('WASD move · Shift sprint · E use · F lantern · Tab journal · Space hold breath · Esc pause');
+});
+
+test('the full list covers every key a player can press, each with a plain description', () => {
+  const keys = GAME_CONTROLS.map((c) => c.keys);
+  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', 'F', 'Tab', 'Q', 'Space (hold)', 'Esc']) expect(keys).toContain(k);
+  for (const c of [...GAME_CONTROLS, ...PANEL_CONTROLS]) expect(c.action.length).toBeGreaterThan(8);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
+test('settings shows the debug keys only with ?debug=1', () => {
+  expect(controlSections(false).map(([h]) => h)).toEqual(['Controls', 'At the exit panel']);
+  expect(controlSections(true).map(([h]) => h)).toEqual(['Controls', 'At the exit panel', 'Debug keys (?debug=1)']);
+  expect(controlSections(true)[2][1]).toHaveLength(Object.keys(DEBUG_CONTROLS).length);
+  expect(debugRequested('?debug=1')).toBe(true);
+  expect(debugRequested('?debug=0')).toBe(false);
+  expect(debugRequested('')).toBe(false);
+});
+
+test('every debug key the game registers is in the list the settings show, and nothing else is', () => {
+  const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
+  const registered = [...game.matchAll(/debug\.addKey\('([^']+)', DEBUG_CONTROLS\['([^']+)'\]/g)];
+  expect(registered.length).toBeGreaterThan(0);
+  for (const [, key, label] of registered) expect(key).toBe(label);
+  expect(registered.map((m) => m[1]).sort()).toEqual(Object.keys(DEBUG_CONTROLS).sort());
+  expect(game).not.toMatch(/debug\.addKey\('[^']+', '/); // no label written outside the list
+});
