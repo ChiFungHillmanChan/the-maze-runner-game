@@ -68,7 +68,11 @@ function shiftCandidates(base: BaseMaze, vaults: Vault[]): Candidate[] {
   return out;
 }
 
-/** Aims for SHIFT_WALL_FRACTION of the non-Yard interior walls; a seeded shuffle spreads them over the sectors. */
+/**
+ * Aims for SHIFT_WALL_FRACTION of the non-Yard interior walls. Each sector's candidates are shuffled on
+ * their own and the sectors take turns accepting one, so every sector gets its share; a sector that runs
+ * out of usable candidates stops contributing.
+ */
 export function pickShiftWalls(seed: number, base: BaseMaze, vaults: Vault[]): ShiftWall[] {
   let interiorWalls = 0;
   for (let e = 0; e < EDGE_COUNT; e++) {
@@ -77,13 +81,27 @@ export function pickShiftWalls(seed: number, base: BaseMaze, vaults: Vault[]): S
   }
   const target = Math.round(CONFIG.SHIFT_WALL_FRACTION * interiorWalls);
 
+  const bySector: Candidate[][] = SECTORS.map(() => []);
+  for (const cand of shiftCandidates(base, vaults)) bySector[sectorOfCell(edgeCells(cand.edges[0])[0])].push(cand);
+  bySector.forEach((cands, s) => rngFor(seed, 'shift', s).shuffle(cands));
+
   const claimed = new Uint8Array(EDGE_COUNT);
+  const next = bySector.map(() => 0); // per-sector read position
   const out: ShiftWall[] = [];
-  for (const cand of rngFor(seed, 'shift').shuffle(shiftCandidates(base, vaults))) {
-    if (out.length === target) break;
-    if (cand.atCorner.some((e) => claimed[e])) continue;
-    for (const e of cand.atCorner) claimed[e] = 1;
-    out.push({ id: out.length, sector: sectorOfCell(edgeCells(cand.edges[0])[0]), edges: cand.edges });
+  let progressed = true;
+  while (out.length < target && progressed) {
+    progressed = false;
+    for (let s = 0; s < bySector.length && out.length < target; s++) {
+      const cands = bySector[s];
+      while (next[s] < cands.length) {
+        const cand = cands[next[s]++];
+        if (cand.atCorner.some((e) => claimed[e])) continue;
+        for (const e of cand.atCorner) claimed[e] = 1;
+        out.push({ id: out.length, sector: s, edges: cand.edges });
+        progressed = true;
+        break;
+      }
+    }
   }
   return out;
 }

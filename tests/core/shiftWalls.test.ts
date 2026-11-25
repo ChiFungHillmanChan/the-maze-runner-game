@@ -32,6 +32,19 @@ test('shift walls are well-formed', () => {
   for (let s = 0; s < 8; s++) expect(L.shiftWalls.filter(w => w.sector === s).length).toBeGreaterThanOrEqual(6);
 });
 
+test('every sector gets at least 9 shift walls, seeds 1..200', () => {
+  // 9 is the measured minimum over these seeds with round-robin selection across sectors.
+  const failures: string[] = [];
+  for (let seed = 1; seed <= 200; seed++) {
+    const l = buildLayout(seed);
+    for (let s = 0; s < 8; s++) {
+      const n = l.shiftWalls.filter(w => w.sector === s).length;
+      if (n < 9) failures.push(`seed ${seed} sector ${s}: ${n}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
 test('ids match indices and the sector comes from the first cell of edges[0]', () => {
   L.shiftWalls.forEach((sw, i) => {
     expect(sw.id).toBe(i);
