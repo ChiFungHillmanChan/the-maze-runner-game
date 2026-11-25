@@ -125,3 +125,21 @@ test('a cell seen at state 90 (night 30) is kept and judged against later waves'
   expect(() => m.isStale(w, 100, 96)).not.toThrow();
   expect(() => m.knownWalls(w, 96)).not.toThrow();
 });
+
+test('in overtime (night 8 on) a wave that shifts a sector the player saw makes its cells stale', () => {
+  const w = createWorld(7);
+  const first = CONFIG.DAYS * CONFIG.WAVE_TIMES.length + 1; // the first state of night 8
+  const m = new MapMemory();
+  m.markSeen([0], 0);
+  m.isStale(w, 0, first + 8); // grows the plan through the nights this test looks at
+  const k = Array.from({ length: 9 }, (_, i) => first + i).find(i => w.shiftedSectors[i].length > 0);
+  expect(k).toBeDefined(); // an overtime wave does shift something
+  expect(k).toBeGreaterThan(CONFIG.DAYS * CONFIG.WAVE_TIMES.length);
+  const cell = ALL.find(c => sectorOfCell(c) === w.shiftedSectors[k!][0])!;
+  m.markSeen([cell], k! - 1);
+  expect(m.isStale(w, cell, k! - 1)).toBe(false);
+  expect(m.isStale(w, cell, k!)).toBe(true);
+  expect(m.knownWalls(w, k!).filter(x => x.cell === cell).every(x => x.stale)).toBe(true);
+  m.markSeen([cell], k!);
+  expect(m.isStale(w, cell, k!)).toBe(false);
+});
