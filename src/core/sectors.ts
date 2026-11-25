@@ -14,14 +14,14 @@ export interface SectorDef {
 }
 
 export const SECTORS: readonly SectorDef[] = [
-  { id: 0, dir: 'N', name: 'Ashen Reach', wallColor: 0x8a8a8c, mossColor: 0x5d6b52, landmark: { kind: 'statue', name: 'fallen statue' } },
-  { id: 1, dir: 'NE', name: 'Mossdeep', wallColor: 0x5f7a5a, mossColor: 0x2f5a2a, landmark: { kind: 'fountain', name: 'dry fountain' } },
+  { id: 0, dir: 'N', name: 'Ashen Reach', wallColor: 0x6a6866, mossColor: 0x55604a, landmark: { kind: 'statue', name: 'fallen statue' } },
+  { id: 1, dir: 'NE', name: 'Mossdeep', wallColor: 0x557f45, mossColor: 0x24461f, landmark: { kind: 'fountain', name: 'dry fountain' } },
   { id: 2, dir: 'E', name: 'Sunscar', wallColor: 0xc9a25a, mossColor: 0x8a7a2f, landmark: { kind: 'sun', name: 'carved sun' } },
   { id: 3, dir: 'SE', name: 'Rustvein', wallColor: 0x9a5a3c, mossColor: 0x5a4a2a, landmark: { kind: 'arch', name: 'collapsed arch' } },
   { id: 4, dir: 'S', name: 'Chalkfield', wallColor: 0xd8d4c4, mossColor: 0x8a9a7a, landmark: { kind: 'stones', name: 'standing stones' } },
   { id: 5, dir: 'SW', name: 'Thornwall', wallColor: 0x5a3f4a, mossColor: 0x3a4a2a, landmark: { kind: 'tree', name: 'dead tree' } },
   { id: 6, dir: 'W', name: 'Duskmere', wallColor: 0x4a5a8a, mossColor: 0x2a4a5a, landmark: { kind: 'bell', name: 'broken bell' } },
-  { id: 7, dir: 'NW', name: 'Coldstone', wallColor: 0x6a8a9a, mossColor: 0x3a6a6a, landmark: { kind: 'eye', name: 'stone eye' } },
+  { id: 7, dir: 'NW', name: 'Coldstone', wallColor: 0x9dbfcc, mossColor: 0x3a6a6a, landmark: { kind: 'eye', name: 'stone eye' } },
 ];
 
 export const isYard = (c: number): boolean => {
