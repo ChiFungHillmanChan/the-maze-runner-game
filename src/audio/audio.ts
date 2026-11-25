@@ -385,31 +385,6 @@ export class AudioEngine {
     src.start(t, Math.random(), SNIFF_TIMES[SNIFF_TIMES.length - 1] + 0.4);
   }
 
-  /** The player's own gasp for air: a rush of breath with a catch in the throat. */
-  gasp(): void {
-    const g = this.live;
-    if (!g) return;
-    const { ctx } = g, t = ctx.currentTime;
-    const env = gain(ctx, 0, g.master);
-    const band = filter(ctx, 'bandpass', 700, 1.3);
-    const src = noise(ctx, g.white);
-    src.connect(band).connect(env);
-    band.frequency.setValueAtTime(700, t);
-    band.frequency.linearRampToValueAtTime(1800, t + 0.18);
-    band.frequency.setTargetAtTime(1000, t + 0.18, 0.2);
-    const throat = osc(ctx, 'sawtooth', 170);
-    throat.frequency.setValueAtTime(170, t);
-    throat.frequency.linearRampToValueAtTime(240, t + 0.15);
-    throat.connect(filter(ctx, 'bandpass', 950, 5)).connect(gain(ctx, 0.12, env));
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(0.6, t + 0.05);
-    env.gain.setTargetAtTime(0.25, t + 0.05, 0.08);
-    env.gain.setTargetAtTime(0, t + 0.3, 0.12);
-    src.start(t, Math.random(), 1.2);
-    throat.start(t);
-    throat.stop(t + 1.2);
-  }
-
   /** Taking a page: a crinkle of paper and a soft two-note chime. */
   pickup(): void {
     const g = this.live;

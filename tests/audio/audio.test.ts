@@ -95,7 +95,6 @@ function playEverything(a: AudioEngine): void {
   a.heartbeat(0);
   a.huskClick({ x: -5, z: 2 });
   a.sniff({ x: 1, z: 1 });
-  a.gasp();
   a.wind(0.7);
   a.pickup();
   a.buzz();

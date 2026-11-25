@@ -6,7 +6,7 @@ import type { Vault } from '../core/vaults';
 import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
 
 // When the game makes which sound: footstep cadence, Husk clicks, sniffs and breathing, the heartbeat, the wind, and
-// which moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door, gasp)
+// which moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door)
 // straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17).
 
 const A = CONFIG.AUDIO;
