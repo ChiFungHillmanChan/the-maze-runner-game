@@ -9,6 +9,8 @@ export const CONFIG = {
   YARD_MAX: 18,
   BRAID: 0.35,
   SHIFT_WALL_FRACTION: 0.1,
+  /** Inclusive ring-distance band (from the Yard centre) where sector landmarks may stand. */
+  LANDMARK_RING: [6, 11],
 
   // Clock (seconds)
   DAY: 240,

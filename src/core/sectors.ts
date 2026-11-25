@@ -44,8 +44,7 @@ export function sectorOfCell(c: number): number {
   return Math.floor(a / (Math.PI / 4));
 }
 
-const LANDMARK_MIN_RING = 6;
-const LANDMARK_MAX_RING = 11;
+const [LANDMARK_MIN_RING, LANDMARK_MAX_RING] = CONFIG.LANDMARK_RING;
 
 /** Cells eligible for each sector's landmark, built once (depends on geometry only). */
 const landmarkCandidates: number[][] = (() => {
@@ -62,4 +61,3 @@ const landmarkCandidates: number[][] = (() => {
 export function placeLandmarks(seed: number): number[] {
   return SECTORS.map((s) => rngFor(seed, 'landmark', s.id).pick(landmarkCandidates[s.id]));
 }
-
