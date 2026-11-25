@@ -23,7 +23,7 @@ import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { PauseWatch, type PauseReason } from './pause';
+import { LockWait, PauseWatch, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
 
@@ -99,6 +99,8 @@ export class Game {
   private doorOpen = -1;
   /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
   private readonly pause = new PauseWatch();
+  /** A pointer lock asked for and not yet answered: the run waits for it without the pause menu (M3). */
+  private readonly lockWait = new LockWait();
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
   private last = -1;
@@ -143,7 +145,8 @@ export class Game {
     canvas.addEventListener('click', this.onCanvasClick);
     // A hidden tab stops requestAnimationFrame, so the pause (and the sound going off) cannot wait for a frame.
     this.doc.addEventListener('visibilitychange', this.onFocusChange);
-    this.doc.addEventListener('pointerlockchange', this.onFocusChange);
+    this.doc.addEventListener('pointerlockchange', this.onLockAnswer);
+    this.doc.addEventListener('pointerlockerror', this.onLockAnswer);
 
     const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
     this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
@@ -164,6 +167,7 @@ export class Game {
 
   /** Asks for the pointer lock; call from a click. A refusal leaves the run paused on "Click to resume". */
   requestLock(): void {
+    this.lockWait.asked(performance.now());
     this.input.requestLock();
   }
 
@@ -173,7 +177,8 @@ export class Game {
     const canvas = this.view.renderer.domElement;
     canvas.removeEventListener('click', this.onCanvasClick);
     this.doc.removeEventListener('visibilitychange', this.onFocusChange);
-    this.doc.removeEventListener('pointerlockchange', this.onFocusChange);
+    this.doc.removeEventListener('pointerlockchange', this.onLockAnswer);
+    this.doc.removeEventListener('pointerlockerror', this.onLockAnswer);
     this.input.dispose();
     if (this.doc.pointerLockElement === canvas) this.doc.exitPointerLock();
     this.night.reset();
@@ -184,8 +189,12 @@ export class Game {
     disposeObjects(...this.pageProps); // taken pages are no longer in the scene
   }
 
-  private readonly onCanvasClick = (): void => this.input.requestLock();
+  private readonly onCanvasClick = (): void => this.requestLock();
   private readonly onFocusChange = (): void => void this.checkPause();
+  private readonly onLockAnswer = (): void => {
+    this.lockWait.answered();
+    this.checkPause();
+  };
 
   private readonly frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame);
@@ -224,6 +233,7 @@ export class Game {
       menuOpen: exitPanelOpen || this.opts.hooks.menuOpen(),
       status: this.run.status,
       exitPanelOpen,
+      lockPending: this.lockWait.pending(performance.now()),
     });
     const { reason, soundOff } = this.pause;
     if (changed.reason) {

@@ -5,8 +5,10 @@ import type { RunState } from '../core/rules';
  * - 'ended': the run is won or lost and the end screen is up.
  * - 'menu': something the player opened on purpose is up (the exit panel, settings).
  * - 'focus': the pointer lock was lost (Esc, alt-tab) or the tab is hidden; a click resumes.
+ * - 'locking': the run asked for the pointer lock and has no answer yet (a run's first frames). It waits, with no
+ *   pause menu and the sound left on, so the start never flashes "Click to resume".
  */
-export type PauseReason = 'menu' | 'focus' | 'ended';
+export type PauseReason = 'menu' | 'focus' | 'locking' | 'ended';
 
 export interface PauseState {
   locked: boolean;
@@ -28,8 +30,30 @@ export function pauseReason(s: PauseState): PauseReason | null {
  * buzz and door rumble are its feedback. A finished run is silenced instead, so the end screen can still sound.
  */
 export function soundHeld(reason: PauseReason | null, s: { exitPanelOpen: boolean; tabHidden: boolean }): boolean {
-  if (reason === null || reason === 'ended') return false;
+  if (reason === null || reason === 'ended' || reason === 'locking') return false;
   return reason === 'focus' || s.tabHidden || !s.exitPanelOpen;
+}
+
+/** How long a pointer lock request may go unanswered before the run counts as unfocused. */
+export const LOCK_WAIT_MS = 300;
+
+/** Whether a pointer lock request is still waiting for its answer: pointerlockchange, pointerlockerror or LOCK_WAIT_MS. */
+export class LockWait {
+  private since = -Infinity;
+
+  /** A lock was asked for at `now` (ms). */
+  asked(now: number): void {
+    this.since = now;
+  }
+
+  /** The lock came, or was refused. */
+  answered(): void {
+    this.since = -Infinity;
+  }
+
+  pending(now: number): boolean {
+    return now - this.since < LOCK_WAIT_MS;
+  }
 }
 
 /** Follows the pause from frame to frame: what it is now, and whether it or the sound hold changed with an update. */
@@ -37,8 +61,10 @@ export class PauseWatch {
   reason: PauseReason | null = null;
   soundOff = false;
 
-  update(s: PauseState & { exitPanelOpen: boolean }): { reason: boolean; sound: boolean } {
-    const reason = pauseReason(s);
+  update(s: PauseState & { exitPanelOpen: boolean; lockPending: boolean }): { reason: boolean; sound: boolean } {
+    let reason = pauseReason(s);
+    // Waiting on a lock is not lost focus, unless the pause menu is up already (its resume click): it stays up.
+    if (reason === 'focus' && s.lockPending && !s.tabHidden && this.reason !== 'focus') reason = 'locking';
     const soundOff = soundHeld(reason, s);
     const changed = { reason: reason !== this.reason, sound: soundOff !== this.soundOff };
     this.reason = reason;

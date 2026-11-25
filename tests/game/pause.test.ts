@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { PauseWatch, pauseReason, soundHeld } from '../../src/game/pause';
+import { LOCK_WAIT_MS, LockWait, PauseWatch, pauseReason, soundHeld } from '../../src/game/pause';
 
 test('pauseReason (Review Focus 5)', () => {
   const base = { locked: true, tabHidden: false, menuOpen: false, status: 'playing' as const };
@@ -27,7 +27,7 @@ test('sound holds while paused, except at the exit panel in a visible tab; a fin
 
 test('PauseWatch reports each change once: Esc mid-night, Settings from the pause menu, back, then a click', () => {
   const w = new PauseWatch();
-  const playing = { locked: true, tabHidden: false, menuOpen: false, status: 'playing' as const, exitPanelOpen: false };
+  const playing = { locked: true, tabHidden: false, menuOpen: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
   expect(w.update(playing)).toEqual({ reason: false, sound: false });
   expect(w.update({ ...playing, locked: false })).toEqual({ reason: true, sound: true }); // Esc: "Click to resume"
   expect([w.reason, w.soundOff]).toEqual(['focus', true]);
@@ -41,4 +41,45 @@ test('PauseWatch reports each change once: Esc mid-night, Settings from the paus
   expect(w.update({ ...playing, locked: false, menuOpen: true, exitPanelOpen: true })).toEqual({ reason: true, sound: false });
   expect(w.update({ ...playing, status: 'won' })).toEqual({ reason: true, sound: false });
   expect(w.reason).toBe('ended');
+});
+
+test('a run starting with its lock request unanswered waits, with no pause menu and no sound cut (M3)', () => {
+  const w = new PauseWatch();
+  const starting = { locked: false, tabHidden: false, menuOpen: false, status: 'playing' as const, exitPanelOpen: false, lockPending: true };
+  expect(w.update(starting)).toEqual({ reason: true, sound: false });
+  expect([w.reason, w.soundOff]).toEqual(['locking', false]); // logic frozen, but main.ts shows no menu for it
+  expect(w.update(starting)).toEqual({ reason: false, sound: false });
+  expect(w.update({ ...starting, locked: true })).toEqual({ reason: true, sound: false }); // the lock came
+  expect(w.reason).toBeNull();
+
+  const refused = new PauseWatch();
+  refused.update(starting);
+  expect(refused.update({ ...starting, lockPending: false })).toEqual({ reason: true, sound: true }); // timed out, or pointerlockerror
+  expect([refused.reason, refused.soundOff]).toEqual(['focus', true]);
+
+  const hidden = new PauseWatch();
+  hidden.update({ ...starting, tabHidden: true });
+  expect(hidden.reason).toBe('focus');
+});
+
+test('a resume click from the pause menu keeps the menu up while its lock request is pending (M3)', () => {
+  const w = new PauseWatch();
+  const unlocked = { locked: false, tabHidden: false, menuOpen: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
+  w.update(unlocked);
+  expect(w.reason).toBe('focus');
+  expect(w.update({ ...unlocked, lockPending: true })).toEqual({ reason: false, sound: false }); // no hide-show flicker on a refusal
+  expect(w.reason).toBe('focus');
+});
+
+test('LockWait: pending from the request for LOCK_WAIT_MS, or until it is answered (M3)', () => {
+  expect(LOCK_WAIT_MS).toBe(300);
+  const l = new LockWait();
+  expect(l.pending(0)).toBe(false);
+  l.asked(1000);
+  expect(l.pending(1000)).toBe(true);
+  expect(l.pending(1299)).toBe(true);
+  expect(l.pending(1300)).toBe(false);
+  l.asked(2000);
+  l.answered();
+  expect(l.pending(2001)).toBe(false);
 });
