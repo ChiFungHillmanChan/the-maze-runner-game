@@ -28,6 +28,44 @@ export function endStats(s: RunSummary): [string, string][] {
   ];
 }
 
+export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
+export const NEW_GAME_CONFIRM = 'Start over? Your saved run will be replaced.';
+
+/**
+ * An in-page "are you sure" (M8), never a browser dialog: ask() holds an action until yes() runs it or no() drops
+ * it. `onChange` hears when the question goes up or down. Pure, so it runs in Node.
+ */
+export class ConfirmGate {
+  private pending: (() => void) | null = null;
+
+  constructor(private readonly onChange: (asking: boolean) => void) {}
+
+  get asking(): boolean {
+    return this.pending !== null;
+  }
+
+  /** Holds `act` for an answer; with `needed` false (nothing would be lost) it runs at once. */
+  ask(act: () => void, needed = true): void {
+    if (!needed) return act();
+    this.pending = act;
+    this.onChange(true);
+  }
+
+  yes(): void {
+    const act = this.pending;
+    if (!act) return;
+    this.pending = null;
+    this.onChange(false);
+    act();
+  }
+
+  no(): void {
+    if (!this.pending) return;
+    this.pending = null;
+    this.onChange(false);
+  }
+}
+
 const CONTROLS = 'WASD move · Shift sprint · E use · F lantern · Tab journal · Space hold breath · Esc pause';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
@@ -43,6 +81,26 @@ function button(doc: Document, text: string, onClick: () => void, className = 'm
     onClick();
   });
   return b;
+}
+
+/**
+ * The question box of a ConfirmGate, standing in for `replaces` while it asks: the text, then Yes and Cancel. Cancel
+ * takes the focus, so a stray Enter backs out. Clicks inside it go no further (the pause layer resumes on a click).
+ */
+function confirmBox(doc: Document, text: string, yes: string, replaces: HTMLElement): { box: HTMLElement; gate: ConfirmGate } {
+  const box = el(doc, 'div', 'menu-confirm');
+  box.hidden = true;
+  box.addEventListener('click', (e) => e.stopPropagation());
+  const cancel = button(doc, 'Cancel', () => gate.no());
+  const gate = new ConfirmGate((asking) => {
+    box.hidden = !asking;
+    replaces.hidden = asking;
+    if (asking) cancel.focus();
+  });
+  const row = el(doc, 'div', 'menu-row');
+  row.append(button(doc, yes, () => gate.yes(), 'menu-button menu-primary'), cancel);
+  box.append(el(doc, 'p', 'menu-confirm-text', text), row);
+  return { box, gate };
 }
 
 /** A full-screen menu layer. Hiding it drops keyboard focus from inside it, so Space or Enter never presses a hidden button. */
@@ -79,10 +137,14 @@ export interface TitleActions {
   settings(): void;
 }
 
-/** SHIFTWALL, a seed field, New Game, Continue (only with a save to resume) and Settings. Enter in the field starts. */
+/**
+ * SHIFTWALL, a seed field, New Game, Continue (only with a save to resume) and Settings. Enter in the field starts.
+ * With a save to resume, New Game first asks whether to replace it (M8).
+ */
 export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
   private readonly resume: HTMLButtonElement;
+  private readonly confirm: ConfirmGate;
 
   constructor(uiRoot: HTMLElement, a: TitleActions) {
     super(uiRoot, 'menu-title');
@@ -90,7 +152,7 @@ export class TitleScreen extends Layer {
     const form = el(doc, 'form', 'menu-box');
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      a.newGame(this.seed.value);
+      this.confirm.ask(() => a.newGame(this.seed.value), !this.resume.disabled);
     });
     this.seed = Object.assign(el(doc, 'input', 'menu-seed'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
     const seedRow = el(doc, 'label', 'menu-seed-row', 'Seed');
@@ -100,11 +162,14 @@ export class TitleScreen extends Layer {
     this.resume = button(doc, 'Continue', () => a.continueGame());
     const row = el(doc, 'div', 'menu-row');
     row.append(start, this.resume);
+    const ask = confirmBox(doc, NEW_GAME_CONFIRM, 'Start over', row);
+    this.confirm = ask.gate;
     form.append(
       el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       seedRow,
       row,
+      ask.box,
       button(doc, 'Settings', () => a.settings()),
       el(doc, 'p', 'menu-controls', CONTROLS),
     );
@@ -117,7 +182,13 @@ export class TitleScreen extends Layer {
 
   show(canContinue: boolean): void {
     this.resume.disabled = !canContinue;
+    this.confirm.no();
     this.reveal();
+  }
+
+  override hide(): void {
+    this.confirm.no();
+    super.hide();
   }
 }
 
@@ -127,9 +198,13 @@ export interface PauseActions {
   quit(): void;
 }
 
-/** "Click to resume": a click anywhere but the other buttons or the seed asks for the pointer lock again. */
+/**
+ * "Click to resume": a click anywhere but the other buttons or the seed asks for the pointer lock again. Quit to
+ * title asks first, as everything since the dawn autosave goes with it (M8).
+ */
 export class PauseMenu extends Layer {
   private readonly seedText: HTMLElement;
+  private readonly confirm: ConfirmGate;
 
   constructor(uiRoot: HTMLElement, a: PauseActions) {
     super(uiRoot, 'menu-pause');
@@ -137,16 +212,27 @@ export class PauseMenu extends Layer {
     this.root.addEventListener('click', () => a.resume());
     const box = el(doc, 'div', 'menu-box');
     const row = el(doc, 'div', 'menu-row');
-    row.append(button(doc, 'Resume', () => a.resume(), 'menu-button menu-primary'), button(doc, 'Settings', () => a.settings()), button(doc, 'Quit to title', () => a.quit()));
+    const ask = confirmBox(doc, QUIT_CONFIRM, 'Quit', row);
+    this.confirm = ask.gate;
+    row.append(
+      button(doc, 'Resume', () => a.resume(), 'menu-button menu-primary'),
+      button(doc, 'Settings', () => a.settings()),
+      button(doc, 'Quit to title', () => this.confirm.ask(() => a.quit())),
+    );
     this.seedText = el(doc, 'p', 'menu-seed-text');
     this.seedText.addEventListener('click', (e) => e.stopPropagation()); // so it can be selected and shared
-    box.append(el(doc, 'h2', 'menu-heading', 'Click to resume'), row, this.seedText, el(doc, 'p', 'menu-controls', CONTROLS));
+    box.append(el(doc, 'h2', 'menu-heading', 'Click to resume'), row, ask.box, this.seedText, el(doc, 'p', 'menu-controls', CONTROLS));
     this.root.append(box);
   }
 
   show(seed: number): void {
     this.seedText.textContent = `Seed ${seed}`;
     this.reveal();
+  }
+
+  override hide(): void {
+    this.confirm.no();
+    super.hide();
   }
 }
 

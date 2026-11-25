@@ -728,6 +728,24 @@ html, body {
   justify-content: center;
 }
 
+/* An in-page "are you sure" in place of a menu's buttons (M8). */
+.menu-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-confirm[hidden],
+.menu-row[hidden] {
+  display: none;
+}
+
+.menu-confirm-text {
+  margin: 0;
+  color: #f2e8cc;
+}
+
 .menu-button {
   min-width: 130px;
   padding: 10px 22px;
