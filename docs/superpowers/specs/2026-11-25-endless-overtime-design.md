@@ -1,0 +1,90 @@
+# Shiftwall: endless overtime after night 7 (short design)
+
+## Intent
+
+Today the run ends at the dawn after night 7 ("The maze kept you."), and a catch on night 6 or 7 also ends it.
+The player wants the game to go on: after night 7 there is no time limit, but the Yard is no longer safe, and the
+player can still find every page and still win. (User request, 25 Nov 2026.)
+
+## What the player gets
+
+**Nights 1 to 7: the same as now, except that the run no longer ends at the end of day 7.**
+
+- A catch on any night from 1 to 7 costs a day: the player wakes at the next dawn in the Yard. This now applies to
+  nights 6 and 7 as well, since there are always more days.
+- Sleeping on the bedroll works on nights 1 to 7. Night 7 is the last safe night.
+
+**The warning.** At dusk on day 7, a toast reads: "The gates will close one last time."
+
+**From day 8 on ("overtime"):**
+
+- **The gates never close again.** The dusk horn still sounds, so the player knows night is coming, but the gates
+  stay up.
+  - At the first dawn of overtime (the dawn that starts day 8), a toast warns: "The gates have failed. The Yard is
+    no longer safe."
+  - At each overtime dusk, a toast reads: "The gates stay open."
+- **The Yard is no longer a refuge.** Husks are free to walk in through the open gateways. Nothing is added to
+  draw them there; they simply are not walled out any more.
+- **No sleeping.** The bedroll gives no prompt from day 8 on. *(My call: otherwise the player could sleep through
+  every night, and the danger would be pointless.)*
+- **A catch is death.** Caught by a Husk on night 8 or later, the run ends with "The maze kept you." This was the
+  user's choice: option A, "always die if the husk catches". The same goes for a vault door sealing with the player
+  inside, since today that counts as a catch.
+- **The vaults keep opening.** Both vaults open every night from night 8, on the usual timing: they open at wave 2,
+  warn at night t 120 and seal at t 138. Without this, a player missing page 5 or page 6 after night 7 could never
+  win. *(My call.)*
+- **The walls keep shifting.** There are three waves every night, forever.
+  - Each overtime night shifts `SHIFT_SECTORS`' last value (3) of its sectors.
+  - New wall states come from the seed, one night at a time, so the same seed always gives the same maze on the
+    same night, including after Continue.
+- **Husks.** Every overtime night has 6, the night-7 number. *(My call: it stays hard without becoming hopeless.)*
+- **HUD.** The day chip reads "Day 8", "Day 9" and so on, with no "/ 7".
+  - From day 8 the chip turns a warning red, so overtime is visible at a glance.
+  - The dial, compass and every other part of the HUD are unchanged.
+- **Saving.** The autosave runs at every dawn, without limit, and Continue works on any day. A save made before
+  this change still loads.
+- **Winning.** This is unchanged: all 6 pages, then the code at the exit. The end screen reads "Escaped on day 12"
+  or whatever the day is.
+
+**The page texts:**
+
+- Page 4 adds: "After the seventh night, when the gates fail, it opens every night."
+- Page 5 drops "and not a night more" and says the door opens on its nights, "then every night once the gates
+  have failed".
+
+## Goals and non-goals
+
+- **Goal:** no time-out loss. A run ends only by escaping, by a catch in overtime, or by quitting.
+- **Goal:** overtime feels more dangerous than the first week, and that danger is clearly announced.
+- **Non-goal:** new monsters, new Husk behaviour, or extra difficulty ramps beyond the night-7 numbers.
+- **Anti-goal:** a run that can no longer be won (vaults shut for good, or the walls cutting a page off). Every
+  overtime wall state must keep the same reachability guarantee the first 7 nights have.
+
+## Approaches
+
+1. **An explicit overtime phase from day 8, with days unbounded (chosen).** The rules ask "is this day 8 or
+   later?" and the night data is generated on demand. It is endless for real, and the first week is untouched.
+2. **Raise `DAYS` to a big number, such as 99.** This is the least code, but it is not endless: day 99 still times
+   out. It would also pre-plan 99 nights of walls at every start and still need every overtime rule anyway.
+   Rejected.
+3. **Loop the 7-night week.** This reuses nights 1 to 7. The walls would jump at each loop, because night 8 would
+   start from night 1's plan rather than from where night 7 left them, and the vault nights would repeat a pattern
+   the pages never mention. Rejected.
+
+## Constraints and what is left to the builder
+
+- **The core stays pure and deterministic.** That means `src/core/**` with no `three` and no DOM, randomness only
+  through `rngFor`, and every existing test still meaningful.
+- **Wall states generated on demand.** Generating overtime nights' wall states on demand must not stall a frame
+  noticeably. Generate the next night's states at dawn, or earlier. A Continue on a late day may rebuild nights 8
+  to N at load; measure that.
+- **The 7-day assumptions must all be updated.** They are:
+  - `CONFIG.DAYS` as a hard ceiling
+  - the clock's `timeUp`
+  - `canSleep`'s last-day check
+  - save validation (`cycle` and `LAST_STATE`)
+  - `HUSKS_PER_NIGHT` and `SHIFT_SECTORS` indexing
+  - `hudDay`'s cap
+  - the debug "next dawn" and "next wave" limits
+- **The builder decides:** the exact red of the chip, where the overtime test fixtures live, and how
+  `planNights` is split up to generate nights one at a time.
