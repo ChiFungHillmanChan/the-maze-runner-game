@@ -4,8 +4,8 @@ import { CONFIG } from '../../src/config';
 import { DIRS, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeIsVertical } from '../../src/core/grid';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
-import { edgeBox, type WallBox } from '../../src/game/collision';
-import { buildMazeMeshes, gateLeafCenter } from '../../src/render/maze';
+import { edgeBox, gateLeafCenter, type WallBox } from '../../src/game/collision';
+import { buildMazeMeshes } from '../../src/render/maze';
 import { makeTextures } from '../../src/render/textures';
 
 const w = createWorld(7);

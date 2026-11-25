@@ -1,8 +1,12 @@
 import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
 import {
-  DIRS, EDGE_COUNT, N, cellCenter, cellIdx, cellXY, edgeBetween, edgeCenter, edgeIsVertical,
+  DIRS, EDGE_COUNT, N, cellCenter, cellIdx, edgeBetween, edgeCenter, edgeIsVertical,
   type Dir, type Walls,
 } from '../core/grid';
+import type { Layout } from '../core/layout';
+import type { ShiftWall } from '../core/shiftWalls';
+import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
 
 /** Axis-aligned wall box. `line` is the axis the wall runs along. */
 export interface WallBox {
@@ -17,16 +21,18 @@ export interface WallBox {
 /** Wall thickness plus the overlap that closes the corners between neighbouring walls. */
 const LENGTH = CONFIG.CELL + CONFIG.WALL_T;
 
-function boxAt(cx: number, cz: number, line: 'x' | 'z'): WallBox {
-  const hx = (line === 'z' ? CONFIG.WALL_T : LENGTH) / 2;
-  const hz = (line === 'z' ? LENGTH : CONFIG.WALL_T) / 2;
-  return { minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, line, moving: false };
+function boxAt(cx: number, cz: number, line: 'x' | 'z', len = LENGTH, moving = false): WallBox {
+  const hx = (line === 'z' ? CONFIG.WALL_T : len) / 2;
+  const hz = (line === 'z' ? len : CONFIG.WALL_T) / 2;
+  return { minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, line, moving };
 }
+
+const lineOf = (e: number): 'x' | 'z' => (edgeIsVertical(e) ? 'z' : 'x');
 
 /** Box for the wall on edge `e`: 0.6 thick, 4.6 long. A vertical edge separates x from x+1, so it runs along z. */
 export function edgeBox(e: number): WallBox {
   const c = edgeCenter(e);
-  return boxAt(c.x, c.z, edgeIsVertical(e) ? 'z' : 'x');
+  return boxAt(c.x, c.z, lineOf(e));
 }
 
 const SIDE_OFFSET: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
@@ -117,6 +123,100 @@ export function staticBoxSource(walls: Walls): BoxSource {
           }
         }
       }
+    }
+    return out;
+  };
+}
+
+/** Centre of gate half-leaf `side` (-1 or 1) on gate edge `edge`: pose 0 is open, inside the next wall along, 1 is closed. */
+export function gateLeafCenter(edge: number, side: -1 | 1, pose: number): { x: number; z: number } {
+  const c = edgeCenter(edge);
+  const offset = side * (LENGTH / 4 + (1 - pose) * (LENGTH / 2));
+  return edgeIsVertical(edge) ? { x: c.x, z: c.z + offset } : { x: c.x + offset, z: c.z };
+}
+
+/** Centre of shift wall `sw` at `pose`: on edges[0] at 0 and edges[1] at 1, sliding along their shared line. */
+export function shiftWallCenter(sw: ShiftWall, pose: number): { x: number; z: number } {
+  const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
+  return { x: a.x + (b.x - a.x) * pose, z: a.z + (b.z - a.z) * pose };
+}
+
+/** A vault door only blocks once it has risen past this pose. */
+const DOOR_BLOCKS_ABOVE = 0.1;
+
+/** The poses at one time point, each worked out on first use. */
+class PosesAt {
+  private shift?: Float32Array;
+  private gate?: number;
+  constructor(private readonly layout: Layout, private readonly tp: TimePoint) {}
+  shiftPose(id: number): number { return (this.shift ??= shiftPoseAt(this.layout, this.tp))[id]; }
+  gatePose(): number { return (this.gate ??= gatePoseAt(this.tp)); }
+  doorPose(vault: number): number { return vaultDoorPoseAt(this.layout.vaults[vault], this.tp); }
+}
+
+/** A wall piece that moves: its reach (every box it can ever fill, grown by a cell) and its box, if any, at given poses. */
+interface Mover {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  boxFor(p: PosesAt): WallBox | null;
+}
+
+function mover(extent: WallBox[], boxFor: (p: PosesAt) => WallBox | null): Mover {
+  const g = CONFIG.CELL;
+  return {
+    minX: Math.min(...extent.map((b) => b.minX)) - g, maxX: Math.max(...extent.map((b) => b.maxX)) + g,
+    minZ: Math.min(...extent.map((b) => b.minZ)) - g, maxZ: Math.max(...extent.map((b) => b.maxZ)) + g,
+    boxFor,
+  };
+}
+
+function leafBox(edge: number, side: -1 | 1, pose: number): WallBox {
+  const c = gateLeafCenter(edge, side, pose);
+  return boxAt(c.x, c.z, lineOf(edge), LENGTH / 2, true);
+}
+
+/** Shift walls, gate half-leaves and vault doors. Every box they give is `moving`, at rest too. */
+function buildMovers(world: Layout): Mover[] {
+  const out: Mover[] = [];
+  for (const sw of world.shiftWalls) {
+    const line = lineOf(sw.edges[0]);
+    out.push(mover(sw.edges.map(edgeBox), (p) => {
+      const c = shiftWallCenter(sw, p.shiftPose(sw.id));
+      return boxAt(c.x, c.z, line, LENGTH, true);
+    }));
+  }
+  for (const d of DIRS) {
+    const e = world.base.gateEdges[d];
+    for (const side of [-1, 1] as const) {
+      out.push(mover([leafBox(e, side, 0), leafBox(e, side, 1)], (p) => leafBox(e, side, p.gatePose())));
+    }
+  }
+  world.vaults.forEach((v, i) => {
+    const door: WallBox = { ...edgeBox(v.door), moving: true };
+    out.push(mover([door], (p) => (p.doorPose(i) > DOOR_BLOCKS_ABOVE ? door : null)));
+  });
+  return out;
+}
+
+const liveParts = new WeakMap<Layout, { fixed: BoxSource; movers: Mover[] }>();
+
+/**
+ * The walls at `tp`: fixed walls and the boundary (cached per world), plus the moving pieces at their poses.
+ * Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source.
+ */
+export function liveBoxSource(world: Layout, tp: TimePoint): BoxSource {
+  let parts = liveParts.get(world);
+  if (!parts) liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), movers: buildMovers(world) }));
+  const { fixed, movers } = parts;
+  const poses = new PosesAt(world, tp);
+  return (x, z) => {
+    const out = fixed(x, z);
+    for (const m of movers) {
+      if (x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
+      const b = m.boxFor(poses);
+      if (b) out.push(b);
     }
     return out;
   };

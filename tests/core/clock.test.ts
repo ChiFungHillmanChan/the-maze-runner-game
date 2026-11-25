@@ -112,3 +112,23 @@ test('non-positive or NaN dt does nothing', () => {
   expect(c.advance(Number.NaN)).toEqual([]);
   expect(c.timePoint()).toEqual({ day: 1, phase: 'day', t: 0 });
 });
+
+test('jumpTo sets the time without emitting, and later events still fire from there', () => {
+  const c = new GameClock(VN);
+  c.jumpTo({ day: 2, phase: 'night', t: 4.9 });
+  expect(c.timePoint()).toEqual({ day: 2, phase: 'night', t: 4.9 });
+  // Everything between day 1 t = 0 and the jump target is skipped, wave 1 of night 2 is not.
+  expect(c.advance(0.2).map(label)).toEqual(['wave:1']);
+  c.jumpTo({ day: 1, phase: 'dusk', t: 0 });
+  expect(c.advance(46).map(label)).toEqual(['gatesClosing']);
+});
+
+test('jumpTo into dawn of cycle 7 ends the run on the next advance, like the constructor', () => {
+  const c = new GameClock(VN);
+  c.jumpTo({ day: 7, phase: 'dawn', t: 0 });
+  expect(c.advance(1).map(label)).toEqual(['timeUp']);
+  expect(c.advance(1)).toEqual([]);
+  // A finished clock moves again after a jump back into the run.
+  c.jumpTo({ day: 6, phase: 'night', t: 149 });
+  expect(c.advance(2).map(label)).toEqual(['phase:dawn:6', 'gatesOpening']);
+});

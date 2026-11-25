@@ -1,0 +1,135 @@
+import type { Scene } from 'three';
+import { CONFIG } from '../config';
+import type { Phase, TimePoint } from '../core/clock';
+import type { SceneLights } from './scene';
+
+// skyAt is a pure function of time; three appears only in applySky, through objects passed in, so this module
+// imports three for types alone.
+
+export interface Sky {
+  /** Unit vector toward the light: the sun by day, dusk and dawn, the moon at night. */
+  sunDir: { x: number; y: number; z: number };
+  sunColor: number;
+  sunIntensity: number;
+  /** Hemisphere (sky and ground bounce) light intensity. */
+  ambient: number;
+  fogColor: number;
+  fogFar: number;
+  background: number;
+  isMoon: boolean;
+}
+
+/** The blendable part of a sky. */
+type Look = Omit<Sky, 'sunDir' | 'isMoon'>;
+
+const MORNING: Look = { sunColor: 0xffd4a6, sunIntensity: 2.1, ambient: 1.15, fogColor: 0xc6d0d8, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY };
+const NOON: Look = { sunColor: 0xfff0dc, sunIntensity: 2.6, ambient: 1.3, fogColor: 0xb4cbdc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY };
+const EVENING: Look = { sunColor: 0xffc690, sunIntensity: 2.3, ambient: 1.15, fogColor: 0xd0c6b0, background: 0xb4c2cc, fogFar: CONFIG.FOG_DAY };
+const DUSK: Look = { sunColor: 0xff6a2c, sunIntensity: 1.8, ambient: 0.8, fogColor: 0xcc7048, background: 0xb85e46, fogFar: 48 };
+/** The last red light, as the gates start to close. */
+const EMBER: Look = { sunColor: 0xe8482a, sunIntensity: 1.0, ambient: 0.6, fogColor: 0x7a3434, background: 0x5a2838, fogFar: 36 };
+/** Violet afterglow while the gates finish closing. */
+const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.45, ambient: 0.45, fogColor: 0x2c2238, background: 0x201a32, fogFar: 28 };
+const NIGHT: Look = { sunColor: 0x9ab6f2, sunIntensity: 0.62, ambient: 0.36, fogColor: 0x0e1a30, background: 0x0a1428, fogFar: CONFIG.FOG_NIGHT };
+/** Night's colours with almost no light: the sun hands over to the moon (and back) here, so the shadow flip goes unseen. */
+const MOONSET: Look = { ...NIGHT, sunIntensity: 0.08 };
+const DAWN: Look = { sunColor: 0xffa47e, sunIntensity: 1.0, ambient: 0.7, fogColor: 0x8c7c92, background: 0x7c7496, fogFar: 40 };
+
+/** Keyframes per phase as (share of the phase, look). */
+const TRACKS: Record<Phase, readonly (readonly [number, Look])[]> = {
+  dawn: [[0, MOONSET], [0.5, DAWN], [1, MORNING]],
+  day: [[0, MORNING], [0.5, NOON], [1, EVENING]],
+  dusk: [[0, EVENING], [1 / 3, DUSK], [(CONFIG.DUSK - CONFIG.GATE_CLOSE) / CONFIG.DUSK, EMBER], [0.92, GLOAM], [1, MOONSET]],
+  night: [[0, MOONSET], [0.04, NIGHT], [0.96, NIGHT], [1, MOONSET]],
+};
+
+const PHASE_LENGTH: Record<Phase, number> = { day: CONFIG.DAY, dusk: CONFIG.DUSK, night: CONFIG.NIGHT, dawn: CONFIG.DAWN };
+
+const DEG = Math.PI / 180;
+/**
+ * Degrees along the light's arc over each phase: 0 rises due east (+x), 180 sets due west (-x). The sun rises over
+ * dawn, crosses the sky by day and sinks through dusk, always a few degrees up so shadows stay a sane length.
+ */
+const ARC: Record<Phase, readonly [number, number]> = { dawn: [6, 20], day: [20, 160], dusk: [160, 174], night: [12, 168] };
+/** How far each arc leans toward the south (+z): the sun stands 68° up at noon, the moon 50°. */
+const SUN_TILT = 22 * DEG;
+const MOON_TILT = 40 * DEG;
+
+const clamp01 = (u: number): number => Math.min(1, Math.max(0, u));
+const mix = (a: number, b: number, u: number): number => (a === b ? a : a * (1 - u) + b * u);
+
+const CHANNELS = [16, 8, 0] as const;
+
+/** Blends two 0xRRGGBB colours channel by channel; u = 0 gives a, 1 gives b. */
+export function mixHex(a: number, b: number, u: number): number {
+  let out = 0;
+  for (const s of CHANNELS) {
+    const ca = (a >> s) & 255, cb = (b >> s) & 255;
+    out |= Math.round(ca + (cb - ca) * u) << s;
+  }
+  return out;
+}
+
+function mixLook(a: Look, b: Look, u: number): Look {
+  return {
+    sunColor: mixHex(a.sunColor, b.sunColor, u),
+    sunIntensity: mix(a.sunIntensity, b.sunIntensity, u),
+    ambient: mix(a.ambient, b.ambient, u),
+    fogColor: mixHex(a.fogColor, b.fogColor, u),
+    fogFar: mix(a.fogFar, b.fogFar, u),
+    background: mixHex(a.background, b.background, u),
+  };
+}
+
+function lookAt(track: readonly (readonly [number, Look])[], u: number): Look {
+  let i = 1;
+  while (i < track.length - 1 && u > track[i][0]) i++;
+  const [u0, a] = track[i - 1], [u1, b] = track[i];
+  return mixLook(a, b, clamp01((u - u0) / (u1 - u0)));
+}
+
+/** The sky at `tp`: light direction, colours, fog. */
+export function skyAt(tp: TimePoint): Sky {
+  const u = clamp01(tp.t / PHASE_LENGTH[tp.phase]);
+  const isMoon = tp.phase === 'night';
+  const [from, to] = ARC[tp.phase];
+  const angle = mix(from, to, u) * DEG;
+  const tilt = isMoon ? MOON_TILT : SUN_TILT;
+  const up = Math.sin(angle);
+  const sunDir = { x: Math.cos(angle), y: up * Math.cos(tilt), z: up * Math.sin(tilt) };
+  return { ...lookAt(TRACKS[tp.phase], u), sunDir, isMoon };
+}
+
+/** Fog starts this share of the way to fogFar (12 m of 60 by day). */
+const FOG_NEAR_SHARE = 0.2;
+const GROUND = 0x6e6250;
+
+/** `hex` scaled up until its brightest channel is full: the hue of a sky colour without its darkness. */
+function hueOf(hex: number): number {
+  const max = Math.max((hex >> 16) & 255, (hex >> 8) & 255, hex & 255);
+  if (max === 0) return 0xffffff;
+  let out = 0;
+  for (const s of CHANNELS) out |= Math.round((((hex >> s) & 255) * 255) / max) << s;
+  return out;
+}
+
+/**
+ * Applies `sky` to the lights, fog and background. The light's direction is the caller's: copy sky.sunDir into
+ * the SceneKit's sunDir, which followShadow uses.
+ */
+export function applySky(sky: Sky, lights: SceneLights, scene: Scene): void {
+  lights.sun.color.setHex(sky.sunColor);
+  lights.sun.intensity = sky.sunIntensity;
+  // Skylight takes the sky's hue; the ground bounce is earth tinted by the haze.
+  lights.hemi.color.setHex(mixHex(hueOf(sky.background), 0xffffff, 0.45));
+  lights.hemi.groundColor.setHex(mixHex(GROUND, sky.fogColor, 0.3));
+  lights.hemi.intensity = sky.ambient;
+  const fog = scene.fog;
+  if (fog && 'far' in fog) {
+    fog.color.setHex(sky.fogColor);
+    fog.far = sky.fogFar;
+    fog.near = sky.fogFar * FOG_NEAR_SHARE;
+  }
+  const bg = scene.background;
+  if (bg && 'isColor' in bg) bg.setHex(sky.background);
+}

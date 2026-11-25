@@ -1,12 +1,14 @@
 import type { WebGLInfo } from 'three';
 import { CONFIG } from '../config';
+import { GameClock, type ClockEvent } from '../core/clock';
 import { N, cellIdx } from '../core/grid';
-import { wallsForState } from '../core/shiftWalls';
 import { createWorld, type World } from '../core/world';
-import { buildMazeMeshes, type MazeMeshes } from '../render/maze';
+import { WallDust, applyPoses, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { createScene, type SceneKit } from '../render/scene';
+import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
-import { staticBoxSource, type BoxSource } from './collision';
+import { DebugOverlay, nextDawnCycle, nextWaveJump } from '../ui/debug';
+import { liveBoxSource } from './collision';
 import { Input } from './input';
 import { newPlayer, stepPlayer, type PlayerState } from './player';
 
@@ -15,13 +17,23 @@ export const clampDt = (dt: number): number => Math.min(dt, 0.1);
 
 const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 
+/** Moving walls shake the camera within this many metres. */
+const SHAKE_RADIUS = 12;
+/** Peak camera offset in metres, right beside a moving wall; it fades to nothing at SHAKE_RADIUS. */
+const SHAKE_AMP = 0.035;
+
 export class Game {
   readonly world: World;
   readonly player: PlayerState;
   readonly view: SceneKit;
   readonly input: Input;
   readonly maze: MazeMeshes;
-  private readonly boxes: BoxSource;
+  readonly clock: GameClock;
+  /** Game seconds per real second. The debug keys 1/2/3 set it. */
+  timeScale = 1;
+  /** Present with ?debug=1. */
+  readonly debug: DebugOverlay | null;
+  private readonly dust = new WallDust();
   private readonly hint: HTMLElement;
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
@@ -37,7 +49,8 @@ export class Game {
     this.maze = buildMazeMeshes(this.world, tex);
     this.view.scene.add(this.maze.group);
 
-    this.boxes = staticBoxSource(wallsForState(this.world, this.world.states[0], { gatesClosed: false, openVaults: [] }));
+    this.view.scene.add(this.dust.points);
+    this.clock = new GameClock(this.world.vaults.map((v) => v.nights));
     this.player = newPlayer(YARD_CENTRE);
 
     const canvas = this.view.renderer.domElement;
@@ -48,6 +61,8 @@ export class Game {
     this.hint.className = 'hint';
     this.hint.textContent = 'Click to look around · WASD to move · Shift to sprint';
     uiRoot.append(this.hint, Object.assign(document.createElement('div'), { className: 'crosshair' }));
+
+    this.debug = new URLSearchParams(location.search).get('debug') === '1' ? this.createDebug(uiRoot) : null;
   }
 
   start(): void {
@@ -67,26 +82,84 @@ export class Game {
     this.last = now;
     const workStart = performance.now();
 
-    this.update(clampDt(elapsed));
-    this.draw();
+    const dt = clampDt(elapsed);
+    this.update(dt);
+    this.draw(now, dt);
+    this.debug?.update(now, this.clock.timePoint(), this.player, this.timeScale);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
 
   private update(dt: number): void {
+    for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
+    // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const input = this.input.poll();
-    stepPlayer(this.player, input, this.boxes, dt);
+    stepPlayer(this.player, input, liveBoxSource(this.world, this.clock.timePoint()), dt);
     this.hint.hidden = this.input.locked;
   }
 
-  private draw(): void {
+  private onClockEvent(e: ClockEvent): void {
+    if (e.type === 'phase' && e.phase === 'dawn') this.onDawn();
+  }
+
+  /** Every dawn comes through here: the clock's own and every wakeAtDawn (ruling R4). Later tasks fill it in. */
+  private onDawn(): void {}
+
+  private draw(now: number, dt: number): void {
     const { camera, renderer, scene } = this.view;
+    const tp = this.clock.timePoint();
+    applyPoses(this.maze, this.world, tp);
+    const sky = skyAt(tp);
+    applySky(sky, this.view.lights, scene);
+    this.view.sunDir.copy(sky.sunDir);
+    this.dust.update(dt, this.maze.moving, sky.fogColor);
+
     const p = this.player;
-    camera.position.set(p.x, CONFIG.PLAYER.eye, p.z);
+    // The grind shakes only the rendered camera; the player's own position never sees it.
+    const amp = this.shakeAmplitude();
+    const s = now / 1000;
+    camera.position.set(
+      p.x + amp * Math.sin(s * 71),
+      CONFIG.PLAYER.eye + amp * Math.sin(s * 89 + 1.3),
+      p.z + amp * Math.sin(s * 79 + 2.6),
+    );
     // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.
     camera.rotation.set(p.pitch, -p.yaw, 0);
     this.view.followShadow(p.x, p.z);
     renderer.render(scene, camera);
+  }
+
+  /** SHAKE_AMP beside a wall that is moving right now, fading to 0 at SHAKE_RADIUS. */
+  private shakeAmplitude(): number {
+    let nearest = SHAKE_RADIUS;
+    for (const m of this.maze.moving) nearest = Math.min(nearest, Math.hypot(m.position.x - this.player.x, m.position.z - this.player.z));
+    return SHAKE_AMP * (1 - nearest / SHAKE_RADIUS);
+  }
+
+  private createDebug(uiRoot: HTMLElement): DebugOverlay {
+    const debug = new DebugOverlay(uiRoot, this.world);
+    debug.addKey('1', 'time x1', () => (this.timeScale = 1));
+    debug.addKey('2', 'time x10', () => (this.timeScale = 10));
+    debug.addKey('3', 'time x60', () => (this.timeScale = 60));
+    debug.addKey('N', 'next wall wave', () => this.jumpToNextWave());
+    // D alone strafes right, so the dawn jump needs Alt (Option).
+    debug.addKey('Alt+D', 'next dawn', () => this.jumpToNextDawn());
+    return debug;
+  }
+
+  private jumpToNextWave(): void {
+    const from = this.clock.timePoint();
+    const to = nextWaveJump(from);
+    if (!to) return;
+    this.clock.jumpTo(to);
+    if (from.phase === 'night' && to.day > from.day) this.onDawn(); // jumped over a dawn
+  }
+
+  private jumpToNextDawn(): void {
+    const cycle = nextDawnCycle(this.clock.timePoint());
+    if (cycle === null) return;
+    this.clock.wakeAtDawn(cycle);
+    this.onDawn();
   }
 }
 

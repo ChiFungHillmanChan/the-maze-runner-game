@@ -49,3 +49,29 @@ html, body {
 .hint[hidden] {
   display: none;
 }
+
+.debug {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 6px;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.6);
+  font: 12px/1.35 ui-monospace, Menlo, monospace;
+  color: #e8e0cc;
+}
+
+.debug canvas {
+  display: block;
+  width: 248px;
+  height: 248px;
+}
+
+.debug pre {
+  margin: 6px 0 0;
+  font: inherit;
+}
+
+.debug-keys {
+  color: #b8ae98;
+}

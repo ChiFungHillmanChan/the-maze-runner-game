@@ -67,6 +67,15 @@ export class GameClock {
 
   timePoint(): TimePoint { return { day: this._day, phase: this._phase, t: this._t }; }
 
+  /** Puts the clock at `tp` as if it had been constructed there. Emits nothing; events between are skipped. */
+  jumpTo(tp: TimePoint): void {
+    this._day = tp.day;
+    this._phase = tp.phase;
+    this._t = tp.t;
+    this.frozen = false;
+    this.timeUpPending = tp.phase === 'dawn' && tp.day >= CONFIG.DAYS;
+  }
+
   wakeAtDawn(cycle: number): void {
     this._day = cycle;
     this._phase = 'dawn';

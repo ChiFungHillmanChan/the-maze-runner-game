@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
 import { CELL_COUNT, DIRS, cellCenter, cellIdx, edgeCells, edgeCenter, edgeIsVertical, edgeOfSide, type Dir } from '../core/grid';
+import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
+import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
-import { boundaryBox, edgeBox, type WallBox } from '../game/collision';
+import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../game/collision';
+import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
 
 export interface MazeMeshes {
@@ -21,6 +25,8 @@ export interface MazeMeshes {
   vaultDoors: THREE.Mesh[];
   /** Hanging ivy on fixed and boundary walls, tinted with the sector's moss colour. */
   ivy: THREE.InstancedMesh;
+  /** Shift walls, gate leaves and vault doors that moved in the last applyPoses. */
+  moving: THREE.Mesh[];
 }
 
 const H = CONFIG.WALL_H;
@@ -55,13 +61,6 @@ const IVY_W = 2.6;
 const IVY_H = 5.2;
 /** Ivy stays clear of the corner squares, where other walls meet this one. */
 const IVY_REACH = (CELL - T) / 2;
-
-/** Centre of gate half-leaf `side` (-1 or 1) on gate edge `edge`: pose 0 is open, inside the next wall along, 1 is closed. */
-export function gateLeafCenter(edge: number, side: -1 | 1, pose: number): { x: number; z: number } {
-  const c = edgeCenter(edge);
-  const offset = side * (LEN / 4 + (1 - pose) * (LEN / 2));
-  return edgeIsVertical(edge) ? { x: c.x, z: c.z + offset } : { x: c.x + offset, z: c.z };
-}
 
 export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const group = new THREE.Group();
@@ -129,7 +128,154 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
 
   group.add(fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors);
-  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, ivy };
+  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, ivy, moving: [] };
+}
+
+/**
+ * Moves every shift wall, gate half-leaf and vault door to its pose at `tp` and lists in `m.moving` the pieces
+ * that moved since the last call while between their two rests. Vault doors rise out of the floor: the part
+ * above it is pose * WALL_H tall.
+ */
+export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint): void {
+  m.moving.length = 0;
+  const shift = shiftPoseAt(world, tp);
+  for (const sw of world.shiftWalls) {
+    const c = shiftWallCenter(sw, shift[sw.id]);
+    place(m, m.shift[sw.id], c.x, 0, c.z, shift[sw.id]);
+  }
+  const gate = gatePoseAt(tp);
+  DIRS.forEach((d, i) => {
+    const e = world.base.gateEdges[d];
+    const a = gateLeafCenter(e, -1, gate), b = gateLeafCenter(e, 1, gate);
+    place(m, m.gateLeaves[2 * i], a.x, 0, a.z, gate);
+    place(m, m.gateLeaves[2 * i + 1], b.x, 0, b.z, gate);
+  });
+  world.vaults.forEach((v, i) => {
+    const pose = vaultDoorPoseAt(v, tp);
+    const door = m.vaultDoors[i];
+    place(m, door, door.position.x, (pose - 1) * H, door.position.z, pose);
+    door.visible = pose > 0;
+  });
+}
+
+/** Sets a piece's position. It is moving when the position changed and its pose is strictly between 0 and 1. */
+function place(m: MazeMeshes, mesh: THREE.Mesh, x: number, y: number, z: number, pose: number): void {
+  const p = mesh.position;
+  if (pose > 0 && pose < 1 && (p.x !== x || p.y !== y || p.z !== z)) m.moving.push(mesh);
+  p.set(x, y, z);
+}
+
+const DUST_POOL = 512;
+/** Puffs per second at each moving piece. When the pool runs out, the oldest puffs are reused first. */
+const DUST_RATE = 24;
+const DUST_LIFE_MIN = 1.2;
+const DUST_LIFE_SPAN = 1.0;
+const DUST_COLOR = 0xb4a68e;
+/** Share of the fog colour mixed into the (unlit) dust, so it darkens and cools with the light. */
+const DUST_HAZE = 0.45;
+const DUST_ALPHA = 0.5;
+
+/**
+ * Grit kicked up at the base of moving walls: one Points object over a fixed pool, recycled in spawn order.
+ * Nothing is allocated per frame.
+ */
+export class WallDust {
+  readonly points: THREE.Points;
+  private readonly material: THREE.PointsMaterial;
+  private readonly pos = new Float32Array(DUST_POOL * 3);
+  /** RGBA; alpha 0 is a free slot. */
+  private readonly rgba = new Float32Array(DUST_POOL * 4).fill(1);
+  private readonly vel = new Float32Array(DUST_POOL * 3);
+  /** Seconds left, 0 when free. */
+  private readonly life = new Float32Array(DUST_POOL);
+  private readonly lifeTotal = new Float32Array(DUST_POOL).fill(1);
+  private readonly posAttr: THREE.BufferAttribute;
+  private readonly rgbaAttr: THREE.BufferAttribute;
+  private next = 0;
+  private owed = 0;
+
+  constructor() {
+    for (let i = 0; i < DUST_POOL; i++) this.rgba[i * 4 + 3] = 0;
+    const geo = new THREE.BufferGeometry();
+    this.posAttr = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.rgbaAttr = new THREE.BufferAttribute(this.rgba, 4).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', this.posAttr);
+    geo.setAttribute('color', this.rgbaAttr);
+    this.material = new THREE.PointsMaterial({
+      size: 0.6, map: puffTexture(), color: DUST_COLOR, vertexColors: true, transparent: true, depthWrite: false,
+    });
+    this.points = new THREE.Points(geo, this.material);
+    this.points.frustumCulled = false; // the puffs move every frame; their bounds are never computed
+    this.points.name = 'wallDust';
+  }
+
+  /** Spawns puffs along the base of each moving piece and ages the rest. Real seconds, not clock time. */
+  update(dt: number, moving: readonly THREE.Mesh[], fogColor: number): void {
+    this.material.color.setHex(mixHex(DUST_COLOR, fogColor, DUST_HAZE));
+    if (moving.length === 0) this.owed = 0;
+    else this.owed += moving.length * DUST_RATE * dt;
+    // Cosmetic randomness, so Math.random is allowed here.
+    for (; this.owed >= 1; this.owed--) this.spawn(moving[Math.floor(Math.random() * moving.length)]);
+
+    const drag = Math.exp(-1.6 * dt);
+    for (let i = 0; i < DUST_POOL; i++) {
+      if (this.life[i] <= 0) continue;
+      this.life[i] = Math.max(0, this.life[i] - dt);
+      const k = i * 3;
+      this.vel[k] *= drag;
+      this.vel[k + 1] = this.vel[k + 1] * drag - 0.05 * dt;
+      this.vel[k + 2] *= drag;
+      this.pos[k] += this.vel[k] * dt;
+      this.pos[k + 1] = Math.max(0.05, this.pos[k + 1] + this.vel[k + 1] * dt);
+      this.pos[k + 2] += this.vel[k + 2] * dt;
+      // Swell in over the first fifth of the life, thin out over the rest.
+      const age = 1 - this.life[i] / this.lifeTotal[i];
+      this.rgba[i * 4 + 3] = this.life[i] > 0 ? DUST_ALPHA * Math.min(age / 0.2, (1 - age) / 0.8) : 0;
+    }
+    this.posAttr.needsUpdate = true;
+    this.rgbaAttr.needsUpdate = true;
+  }
+
+  private spawn(mesh: THREE.Mesh): void {
+    const g = mesh.geometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    const half = g.boundingBox!.max;
+    const along = (Math.random() * 2 - 1) * half.x;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const out = side * (half.z + 0.05);
+    const outSpeed = side * (0.3 + Math.random() * 0.6);
+    const drift = (Math.random() * 2 - 1) * 0.2;
+    const alongX = mesh.rotation.y === 0; // wallMesh turns pieces on vertical edges by 90°
+    const i = this.next;
+    this.next = (this.next + 1) % DUST_POOL;
+    const k = i * 3;
+    this.pos[k] = mesh.position.x + (alongX ? along : out);
+    this.pos[k + 1] = 0.15 + Math.random() * 0.3;
+    this.pos[k + 2] = mesh.position.z + (alongX ? out : along);
+    this.vel[k] = alongX ? drift : outSpeed;
+    this.vel[k + 1] = 0.15 + Math.random() * 0.45;
+    this.vel[k + 2] = alongX ? outSpeed : drift;
+    this.lifeTotal[i] = this.life[i] = DUST_LIFE_MIN + Math.random() * DUST_LIFE_SPAN;
+    this.rgba[i * 4 + 3] = 0;
+  }
+}
+
+/** A soft round sprite for the dust, built in plain JS so it works in Node too. */
+function puffTexture(): THREE.DataTexture {
+  const n = 32;
+  const data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) / (n / 2);
+      const i = (y * n + x) * 4;
+      data.fill(255, i, i + 3);
+      data[i + 3] = Math.round(255 * Math.max(0, 1 - d) ** 2);
+    }
+  }
+  const tex = new THREE.DataTexture(data, n, n);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /** -1 for a wall touching the Yard, else the sector of its first cell (the rule shift walls use too). */
