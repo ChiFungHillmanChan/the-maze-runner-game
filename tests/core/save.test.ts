@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { LAST_STATE } from '../../src/core/mapMemory';
-import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadSettings, saveGame, saveSettings, type KV, type SaveData } from '../../src/core/save';
+import { SAVE_KEY, SETTINGS_KEY, clearSave, loadGame, loadSettings, saveGame, saveSettings, shouldAutosave, type KV, type SaveData } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 // The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
@@ -107,4 +107,11 @@ test('missing, bad or blocked settings fall back to the CONFIG defaults, field b
   const boom: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
   expect(loadSettings(boom)).toEqual(DEFAULTS);
   expect(saveSettings(boom, DEFAULTS)).toBe(false);
+});
+
+test('a dawn autosaves while the run plays, except the last dawn: it is always the loss, so Continue must not land in it', () => {
+  for (let day = 1; day < CONFIG.DAYS; day++) expect(shouldAutosave(day, 'playing')).toBe(true);
+  expect(shouldAutosave(CONFIG.DAYS, 'playing')).toBe(false); // slept on the last night, or caught into its dawn
+  expect(shouldAutosave(3, 'won')).toBe(false);
+  expect(shouldAutosave(3, 'lost')).toBe(false);
 });

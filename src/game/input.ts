@@ -81,7 +81,7 @@ export class Input {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (e.code === 'Tab') e.preventDefault();
+    if (e.code === 'Tab' && this.locked) e.preventDefault(); // unlocked, a menu is up and Tab moves its focus
     if (isEdgeKey(e.code) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
     this.held.add(e.code);
   };

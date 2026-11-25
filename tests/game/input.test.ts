@@ -65,9 +65,13 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ lantern: false, journal: false, pause: false });
   });
 
-  test('Tab never moves browser focus', () => {
+  test('Tab never moves browser focus while the pointer is locked; unlocked, it moves focus through a menu as usual', () => {
+    setLock(true);
     expect(key('keydown', 'Tab').defaultPrevented).toBe(true);
     expect(key('keydown', 'KeyW').defaultPrevented).toBe(false);
+    key('keyup', 'Tab');
+    setLock(false); // the pause menu, settings or the exit panel is up
+    expect(key('keydown', 'Tab').defaultPrevented).toBe(false);
   });
 
   test('mouse look needs pointer lock and is consumed by poll', () => {

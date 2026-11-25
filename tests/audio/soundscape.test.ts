@@ -28,6 +28,7 @@ class Recorder {
   sniff(pos: SoundPos) { this.log('sniff', { x: pos.x, z: pos.z }); }
   wind(level: number) { this.log('wind', level); }
   setListener(x: number, z: number, yaw: number) { this.log('setListener', x, z, yaw); }
+  silence() { this.log('silence'); }
   of(name: string) { return this.calls.filter((c) => c.name === name); }
   last(name: string) { return this.of(name).at(-1); }
   private log(name: string, ...args: unknown[]) { this.calls.push({ t: this.now, name, args }); }
@@ -292,4 +293,17 @@ test('the listener follows the player every frame', () => {
   });
   expect(rec.of('setListener')).toHaveLength(30);
   expect(rec.last('setListener')!.args).toEqual([player.x, player.z, player.yaw]);
+});
+
+test('stop() silences the run, and frames that still come after it sound nothing: no wind back under the end screen', () => {
+  const { rec, scape, player, run } = setup();
+  run(0.5, { movers: [mover(1, player.x + 2, player.z)] }); // by day: wind up, a wall grinding
+  expect(rec.of('grindStart').length).toBeGreaterThan(0);
+  scape.stop(); // the run is won or lost
+  expect(rec.of('silence')).toHaveLength(1);
+  const after = rec.calls.length;
+  // The frame that ended the run, and any after it: daylight, a moving wall, a Husk close by at night, walking.
+  run(0.5, { movers: [mover(2, player.x + 2, player.z)] }, () => walk(player));
+  run(0.5, { tp: NIGHT, hidden: true, husks: [husk(1, player.x + 3, player.z)] });
+  expect(rec.calls.slice(after)).toEqual([]);
 });

@@ -15,7 +15,7 @@ const STEP_MIN = 1.5;
 const STEP_MAX = CONFIG.PLAYER.sprint * 1.5;
 
 /** The AudioEngine calls the soundscape makes; the tests stand a recorder in for it. */
-export type SoundOut = Pick<AudioEngine, 'footstep' | 'grindStart' | 'grindStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener'>;
+export type SoundOut = Pick<AudioEngine, 'footstep' | 'grindStart' | 'grindStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'>;
 
 /** A wall piece that moved on the last pose (a shift wall, gate leaf or vault door). A three.js Mesh fits. */
 export interface Mover {
@@ -70,6 +70,8 @@ export class Soundscape {
   private repick = 0;
   /** The doors warning on this frame. */
   private readonly warning: Mover[] = [];
+  /** Set by stop(): the run is over, and no later frame may sound again. */
+  private stopped = false;
 
   /** `random` is cosmetic (click spacing), so Math.random is allowed. */
   constructor(
@@ -79,12 +81,20 @@ export class Soundscape {
   ) {}
 
   update(f: SoundFrame): void {
+    if (this.stopped) return; // the frame that ended the run still calls; its wind would rise under the end screen
     this.out.setListener(f.player.x, f.player.z, f.player.yaw);
     this.footsteps(f);
     this.husks(f);
     this.out.heartbeat(this.bpm(f));
     this.out.wind(windLevel(f.tp));
     this.grind(f);
+  }
+
+  /** The run is won, lost or put away: every long-lived voice goes silent, for good. */
+  stop(): void {
+    this.stopped = true;
+    this.grinding.clear();
+    this.out.silence();
   }
 
   /** Every 0.5 s walking and 0.33 s sprinting; the first step of a walk falls at once. */

@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import type { RunState } from './rules';
 import { CELL_COUNT } from './grid';
 import { LAST_STATE } from './mapMemory';
 
@@ -57,6 +58,14 @@ function write(kv: KV | null, key: string, value: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a dawn autosaves: only while the run plays, and never at the last cycle's dawn, which always ends in the
+ * loss a frame or a fade later. A save there would Continue straight into it.
+ */
+export function shouldAutosave(day: number, status: RunState['status']): boolean {
+  return status === 'playing' && day < CONFIG.DAYS;
 }
 
 /** False when there is no storage or it refused the write. */

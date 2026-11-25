@@ -6,7 +6,7 @@ import { GameClock, type ClockEvent } from '../core/clock';
 import { N, cellIdx, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { caughtEndsRun, exitUnlocked, newRun, wakeCycleAfterCaught, type RunState } from '../core/rules';
-import { clearSave, saveGame, type KV, type SaveData, type Settings } from '../core/save';
+import { clearSave, saveGame, shouldAutosave, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
@@ -101,6 +101,8 @@ export class Game {
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
   private last = -1;
+  /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
+  private viewSeconds = 0;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, save } = opts;
@@ -174,7 +176,7 @@ export class Game {
     this.input.dispose();
     if (this.doc.pointerLockElement === canvas) this.doc.exitPointerLock();
     this.night.reset();
-    this.audio.silence();
+    this.soundscape.stop();
     this.debug?.dispose();
     this.ui.dispose();
     this.view.dispose();
@@ -193,11 +195,12 @@ export class Game {
     const paused = this.checkPause();
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
     const dt = paused ? 0 : clampDt(elapsed);
+    this.viewSeconds += dt;
     this.update(dt, paused);
-    this.draw(now, dt);
+    this.draw(dt, paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
-    if (paused !== 'ended') {
+    if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
       const sound = this.sound; // after draw, whose applyPoses lists the pieces moving this frame
       sound.dt = dt;
       sound.tp = tp;
@@ -345,7 +348,7 @@ export class Game {
    */
   private onDawn(): void {
     this.night.dawn(this.run, worldToCell(this.player.x, this.player.z));
-    if (this.run.status !== 'playing') return;
+    if (!shouldAutosave(this.clock.day, this.run.status)) return clearSave(this.opts.kv); // the last dawn is the loss
     const { pages, caught, nightsOutside } = this.run;
     saveGame(this.opts.kv, { v: 1, seed: this.seed, cycle: this.clock.day, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON() });
   }
@@ -374,28 +377,29 @@ export class Game {
     this.ui.endRun();
     this.run.status = won ? 'won' : 'lost';
     clearSave(this.opts.kv);
-    this.audio.silence();
+    this.soundscape.stop();
     if (this.doc.pointerLockElement) this.doc.exitPointerLock();
     const { caught, nightsOutside } = this.run;
     this.opts.hooks.onEnd({ won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed });
   }
 
-  private draw(now: number, dt: number): void {
+  /** Paused, the view still draws but holds still: no glyph pulse, fire flicker or shake. */
+  private draw(dt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;
     const tp = this.clock.timePoint();
     applyPoses(this.maze, this.world, tp);
-    applyVaultGlyphs(this.maze, this.world, tp, now / 1000);
+    applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
     const sky = skyAt(tp);
     applySky(sky, this.view.lights, scene);
     this.view.sunDir.copy(sky.sunDir);
     this.dust.update(dt, this.maze.moving, sky.fogColor);
-    this.yard.update(now / 1000);
+    if (!paused) this.yard.update(this.viewSeconds); // its flicker has a random part, so frozen time is not enough
     this.night.animate(dt);
     this.view.setLantern(this.night.lanternOn);
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
-    this.view.placeEye(p, shakeAmplitude(this.maze.moving, p.x, p.z), now / 1000);
+    this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds);
     this.view.followShadow(p.x, p.z);
     renderer.render(scene, camera);
   }
