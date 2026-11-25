@@ -315,4 +315,25 @@ describe('WallDust', () => {
     for (let i = 0; i < 300; i++) dust.update(1 / 60, [], 0x808080);
     expect(alive(dust)).toBe(0);
   });
+
+  test('a big wave thins the puffs instead of recycling live ones, so none pops out mid-air', () => {
+    const m = buildMazeMeshes(W, makeTextures());
+    const dust = new WallDust();
+    const color = dust.points.geometry.getAttribute('color');
+    const movers = m.shift.slice(0, 30);
+    expect(movers).toHaveLength(30);
+    let prev = new Float32Array(color.count);
+    let pops = 0;
+    for (let i = 0; i < 300; i++) {
+      dust.update(1 / 60, movers, 0x808080);
+      const now = new Float32Array(color.count);
+      for (let k = 0; k < color.count; k++) {
+        now[k] = color.getW(k);
+        if (prev[k] - now[k] > 0.05) pops++; // a fade loses under 0.01 a frame; a reused puff drops at once
+      }
+      prev = now;
+    }
+    expect(alive(dust)).toBeGreaterThan(300);
+    expect(pops).toBe(0);
+  });
 });

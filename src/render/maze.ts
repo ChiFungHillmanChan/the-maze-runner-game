@@ -246,10 +246,15 @@ function place(m: MazeMeshes, mesh: THREE.Mesh, x: number, y: number, z: number,
 }
 
 const DUST_POOL = 512;
-/** Puffs per second at each moving piece. When the pool runs out, the oldest puffs are reused first. */
+/** Puffs per second at each moving piece, while the pool can hold them all. */
 const DUST_RATE = 24;
 const DUST_LIFE_MIN = 1.2;
 const DUST_LIFE_SPAN = 1.0;
+/**
+ * The most puffs per second in all: a slot comes round again only after DUST_POOL more spawns, so at this rate the
+ * puff in it has always died first. Past about 10 moving pieces each one puffs less instead.
+ */
+const DUST_MAX_RATE = DUST_POOL / (DUST_LIFE_MIN + DUST_LIFE_SPAN);
 const DUST_COLOR = 0xb4a68e;
 /** Share of the fog colour mixed into the (unlit) dust, so it darkens and cools with the light. */
 const DUST_HAZE = 0.45;
@@ -293,7 +298,7 @@ export class WallDust {
   update(dt: number, moving: readonly THREE.Mesh[], fogColor: number): void {
     this.material.color.setHex(mixHex(DUST_COLOR, fogColor, DUST_HAZE));
     if (moving.length === 0) this.owed = 0;
-    else this.owed += moving.length * DUST_RATE * dt;
+    else this.owed += Math.min(moving.length * DUST_RATE, DUST_MAX_RATE) * dt;
     // Cosmetic randomness, so Math.random is allowed here.
     for (; this.owed >= 1; this.owed--) this.spawn(moving[Math.floor(Math.random() * moving.length)]);
 
