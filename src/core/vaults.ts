@@ -1,0 +1,44 @@
+import { CONFIG } from '../config';
+import { CELL_COUNT, DIRS, canPass, edgeOfSide } from './grid';
+import type { BaseMaze } from './mazeGen';
+import { rngFor } from './rng';
+import { isYard, ringDist, sectorOfCell } from './sectors';
+
+export interface Vault {
+  cell: number;
+  /** The dead end's single open edge. Open in the base maze; the timeline owns its state. */
+  door: number;
+  sector: number;
+  /** Nights (1-based) on which the door opens between waves 2 and 3. */
+  nights: number[];
+}
+
+/** Edge of the only open side of `c`, or -1 when `c` is not a dead end. */
+function soleOpenEdge(base: BaseMaze, c: number): number {
+  const open = DIRS.filter((d) => canPass(base.walls, c, d));
+  return open.length === 1 ? edgeOfSide(c, open[0]) : -1;
+}
+
+/** One vault per entry of CONFIG.VAULT_NIGHTS, in outer dead ends of distinct sectors, never on a landmark. */
+export function placeVaults(seed: number, base: BaseMaze, landmarks: number[]): Vault[] {
+  const landmarkCells = new Set(landmarks);
+  const candidates: number[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) {
+    if (isYard(c) || ringDist(c) < CONFIG.VAULT_MIN_RING || landmarkCells.has(c)) continue;
+    if (soleOpenEdge(base, c) >= 0) candidates.push(c);
+  }
+
+  const vaults: Vault[] = [];
+  const usedSectors = new Set<number>();
+  for (const cell of rngFor(seed, 'vault').shuffle(candidates)) {
+    if (vaults.length === CONFIG.VAULT_NIGHTS.length) break;
+    const sector = sectorOfCell(cell);
+    if (usedSectors.has(sector)) continue;
+    usedSectors.add(sector);
+    vaults.push({ cell, door: soleOpenEdge(base, cell), sector, nights: [...CONFIG.VAULT_NIGHTS[vaults.length]] });
+  }
+  if (vaults.length < CONFIG.VAULT_NIGHTS.length) {
+    throw new Error(`seed ${seed}: only ${vaults.length} vault candidates in distinct sectors, need ${CONFIG.VAULT_NIGHTS.length}`);
+  }
+  return vaults;
+}

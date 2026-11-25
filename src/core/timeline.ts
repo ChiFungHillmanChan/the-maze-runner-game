@@ -1,0 +1,81 @@
+import { CONFIG } from '../config';
+import type { TimePoint } from './clock';
+import type { Walls } from './grid';
+import type { Layout } from './layout';
+import { wallsForState } from './shiftWalls';
+import type { Vault } from './vaults';
+
+const WAVES = CONFIG.WAVE_TIMES.length;
+/** Vault doors open with wave 2 and close with wave 3. */
+const VAULT_OPEN_AT = CONFIG.WAVE_TIMES[1];
+const VAULT_CLOSE_AT = CONFIG.WAVE_TIMES[2];
+
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
+const smoothstep = (u: number): number => u * u * (3 - 2 * u);
+
+/** Index into `layout.states` in force at `tp`. Walls step at a wave's start; the slide is cosmetic. */
+export function stateIndexAt(tp: TimePoint): number {
+  const before = (tp.day - 1) * WAVES;
+  switch (tp.phase) {
+    case 'day':
+    case 'dusk':
+      return before;
+    case 'night':
+      return before + CONFIG.WAVE_TIMES.filter((at) => at <= tp.t).length;
+    case 'dawn':
+      return tp.day * WAVES;
+  }
+}
+
+/** Per shift wall, 0..1 from edges[0] to edges[1]. Walls a wave changes ease over SHIFT_DURATION. */
+export function shiftPoseAt(layout: Layout, tp: TimePoint): Float32Array {
+  const k = stateIndexAt(tp);
+  const to = layout.states[k];
+  const pose = Float32Array.from(to);
+  const wave = tp.phase === 'night' ? k - (tp.day - 1) * WAVES : 0;
+  if (wave === 0) return pose;
+  const u = (tp.t - CONFIG.WAVE_TIMES[wave - 1]) / CONFIG.SHIFT_DURATION;
+  if (u >= 1) return pose;
+  const from = layout.states[k - 1];
+  const eased = smoothstep(clamp01(u));
+  // Only walls in shiftedSectors[k] can differ between k-1 and k, so every other wall holds its state.
+  for (const sw of layout.shiftWalls) {
+    const a = from[sw.id], b = to[sw.id];
+    if (a !== b) pose[sw.id] = a + (b - a) * eased;
+  }
+  return pose;
+}
+
+/** 0 = open. Gates close over the last GATE_CLOSE s of dusk, stay shut all night and reopen over the start of dawn. */
+export function gatePoseAt(tp: TimePoint): number {
+  switch (tp.phase) {
+    case 'day':
+      return 0;
+    case 'dusk':
+      return clamp01((tp.t - (CONFIG.DUSK - CONFIG.GATE_CLOSE)) / CONFIG.GATE_CLOSE);
+    case 'night':
+      return 1;
+    case 'dawn':
+      return 1 - clamp01(tp.t / CONFIG.GATE_CLOSE);
+  }
+}
+
+const isVaultNight = (vault: Vault, tp: TimePoint): boolean => tp.phase === 'night' && vault.nights.includes(tp.day);
+
+/** 1 = closed. On a vault night the door opens over VAULT_DOOR_TIME from wave 2 and closes likewise from wave 3. */
+export function vaultDoorPoseAt(vault: Vault, tp: TimePoint): number {
+  if (!isVaultNight(vault, tp)) return 1;
+  if (tp.t < VAULT_CLOSE_AT) return 1 - clamp01((tp.t - VAULT_OPEN_AT) / CONFIG.VAULT_DOOR_TIME);
+  return clamp01((tp.t - VAULT_CLOSE_AT) / CONFIG.VAULT_DOOR_TIME);
+}
+
+/** True from VAULT_WARN s before the door starts closing until it has shut. */
+export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
+  return isVaultNight(vault, tp) && tp.t >= VAULT_CLOSE_AT - CONFIG.VAULT_WARN && tp.t < VAULT_CLOSE_AT + CONFIG.VAULT_DOOR_TIME;
+}
+
+/** Logical walls at `tp`: gates count as closed from pose 0.5 and a vault as open below door pose 0.5. */
+export function wallsAt(layout: Layout, tp: TimePoint): Walls {
+  const openVaults = layout.vaults.flatMap((v, i) => (vaultDoorPoseAt(v, tp) < 0.5 ? [i] : []));
+  return wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });
+}

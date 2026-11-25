@@ -1,0 +1,163 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import {
+  CELL_COUNT, EDGE_COUNT, N, V_EDGES, cellIdx, edgeBetween, edgeCells, edgeIsVertical,
+} from '../../src/core/grid';
+import { buildLayout } from '../../src/core/layout';
+import { bfsDistances } from '../../src/core/pathfind';
+import { isYard, sectorOfCell } from '../../src/core/sectors';
+import { wallsForState } from '../../src/core/shiftWalls';
+
+const L = buildLayout(7);
+
+/** Grid corner (px, py), px and py in 0..N, is the north-west corner of cell (px, py). */
+const corner = (px: number, py: number) => py * (N + 1) + px;
+
+function edgeEnds(e: number): [number, number] {
+  if (e < V_EDGES) {
+    const x = e % (N - 1), y = Math.floor(e / (N - 1));
+    return [corner(x + 1, y), corner(x + 1, y + 1)];
+  }
+  const k = e - V_EDGES, x = k % N, y = Math.floor(k / N);
+  return [corner(x, y + 1), corner(x + 1, y + 1)];
+}
+
+test('shift walls are well-formed', () => {
+  const used = new Set<number>();
+  for (const sw of L.shiftWalls) {
+    expect(L.base.walls[sw.edges[0]]).toBe(1); expect(L.base.walls[sw.edges[1]]).toBe(0);
+    expect(L.fixed[sw.edges[0]]).toBe(0);
+    sw.edges.forEach(e => { expect(used.has(e)).toBe(false); used.add(e); });
+  }
+  for (let s = 0; s < 8; s++) expect(L.shiftWalls.filter(w => w.sector === s).length).toBeGreaterThanOrEqual(6);
+});
+
+test('ids match indices and the sector comes from the first cell of edges[0]', () => {
+  L.shiftWalls.forEach((sw, i) => {
+    expect(sw.id).toBe(i);
+    expect(sw.sector).toBe(sectorOfCell(edgeCells(sw.edges[0])[0]));
+  });
+});
+
+test('about SHIFT_WALL_FRACTION of the non-Yard interior walls shift', () => {
+  let walls = 0;
+  for (let e = 0; e < EDGE_COUNT; e++) {
+    const [a, b] = edgeCells(e);
+    if (L.base.walls[e] === 1 && !isYard(a) && !isYard(b)) walls++;
+  }
+  expect(L.shiftWalls.length).toBe(Math.round(CONFIG.SHIFT_WALL_FRACTION * walls));
+});
+
+test('each shift wall slides through a clear interior corner it owns alone', () => {
+  const shiftEdges = new Set(L.shiftWalls.flatMap(w => w.edges));
+  const gates = new Set(Object.values(L.base.gateEdges));
+  const vaultCells = new Set(L.vaults.map(v => v.cell));
+  const doors = new Set(L.vaults.map(v => v.door));
+  const pivots = new Set<number>();
+  for (const sw of L.shiftWalls) {
+    const [e0, e1] = sw.edges;
+    expect(edgeIsVertical(e0)).toBe(edgeIsVertical(e1)); // collinear
+    const shared = edgeEnds(e0).filter(p => edgeEnds(e1).includes(p));
+    expect(shared).toHaveLength(1); // adjacent, meeting at P
+    const p = shared[0], px = p % (N + 1), py = Math.floor(p / (N + 1));
+    expect(px > 0 && px < N && py > 0 && py < N).toBe(true); // P is not on the outer boundary
+    expect(pivots.has(p)).toBe(false); pivots.add(p);
+
+    const cNW = cellIdx(px - 1, py - 1), cNE = cellIdx(px, py - 1), cSW = cellIdx(px - 1, py), cSE = cellIdx(px, py);
+    for (const c of [cNW, cNE, cSW, cSE]) { expect(isYard(c)).toBe(false); expect(vaultCells.has(c)).toBe(false); }
+    const atP = [edgeBetween(cNW, cNE), edgeBetween(cSW, cSE), edgeBetween(cNW, cSW), edgeBetween(cNE, cSE)];
+    expect(atP).toContain(e0); expect(atP).toContain(e1);
+    for (const e of atP.filter(e => e !== e0 && e !== e1)) {
+      expect(L.base.walls[e]).toBe(0); expect(L.fixed[e]).toBe(0);
+      expect(shiftEdges.has(e)).toBe(false); expect(gates.has(e)).toBe(false); expect(doors.has(e)).toBe(false);
+    }
+  }
+});
+
+test('fixed is the base maze minus every shift-wall edge', () => {
+  const shiftEdges = new Set(L.shiftWalls.flatMap(w => w.edges));
+  const expected = L.base.walls.map((w, e) => (shiftEdges.has(e) ? 0 : w));
+  expect(L.fixed).toEqual(expected);
+});
+
+test('wallsForState composes fixed walls, shift states, gates and vault doors', () => {
+  const allOnes = new Uint8Array(L.shiftWalls.length).fill(1);
+  const before = L.fixed.slice();
+  const w = wallsForState(L, allOnes, { gatesClosed: true, openVaults: [1] });
+  const expected = L.fixed.slice();
+  for (const sw of L.shiftWalls) expected[sw.edges[1]] = 1;
+  for (const g of Object.values(L.base.gateEdges)) expected[g] = 1;
+  expected[L.vaults[0].door] = 1;
+  expect(w).toEqual(expected);
+  expect(L.fixed).toEqual(before);
+});
+
+test('the base state with gates and vaults open is exactly the base maze', () => {
+  expect(wallsForState(L, L.states[0], { gatesClosed: false, openVaults: [0, 1] })).toEqual(L.base.walls);
+});
+
+test('night plan shape', () => {
+  expect(L.states).toHaveLength(22); expect(L.shiftedSectors).toHaveLength(22);
+  expect([...L.states[0]].every(s => s === 0)).toBe(true); expect(L.shiftedSectors[0]).toEqual([]);
+  for (const st of L.states) {
+    expect(st).toHaveLength(L.shiftWalls.length);
+    expect([...st].every(s => s === 0 || s === 1)).toBe(true);
+  }
+  expect(L.shiftedSectors.filter((s, k) => k > 0 && s.length === 0)).toHaveLength(L.fallbacks);
+});
+
+test('each wave moves only its sectors, changes at least 30% of their walls, and keeps a night\'s sectors (seeds 1..20)', () => {
+  const failures: string[] = [];
+  for (let seed = 1; seed <= 20; seed++) {
+    const l = buildLayout(seed);
+    for (let k = 1; k < l.states.length; k++) {
+      const night = Math.floor((k - 1) / 3) + 1, sectors = l.shiftedSectors[k];
+      const moved = (id: number) => l.states[k][id] !== l.states[k - 1][id];
+      if (sectors.length === 0) {
+        if (l.shiftWalls.some(w => moved(w.id))) failures.push(`seed ${seed} k ${k}: fallback changed walls`);
+        continue;
+      }
+      if (sectors.length !== CONFIG.SHIFT_SECTORS[night - 1] || new Set(sectors).size !== sectors.length) {
+        failures.push(`seed ${seed} k ${k}: sectors ${sectors}`);
+      }
+      const nightFirst = (night - 1) * 3 + 1;
+      for (let j = nightFirst; j < k; j++) {
+        if (l.shiftedSectors[j].length > 0 && l.shiftedSectors[j].join() !== sectors.join()) {
+          failures.push(`seed ${seed} k ${k}: sectors differ from wave k ${j}`);
+        }
+      }
+      const movers = l.shiftWalls.filter(w => sectors.includes(w.sector));
+      const changed = movers.filter(w => moved(w.id)).length;
+      if (changed < 0.3 * movers.length) failures.push(`seed ${seed} k ${k}: ${changed}/${movers.length} changed`);
+      if (l.shiftWalls.some(w => !sectors.includes(w.sector) && moved(w.id))) {
+        failures.push(`seed ${seed} k ${k}: a wall outside the shifting sectors moved`);
+      }
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+test('connectivity holds after every wave, seeds 1..200', () => {
+  let waves = 0, fallbacks = 0;
+  const failures: string[] = [];
+  for (let seed = 1; seed <= 200; seed++) {
+    const l = buildLayout(seed); fallbacks += l.fallbacks; waves += 21;
+    const vaultCells = new Set(l.vaults.map(v => v.cell));
+    l.states.forEach((st, k) => {
+      const d = bfsDistances(wallsForState(l, st, { gatesClosed: false, openVaults: [] }), [cellIdx(15, 15)]);
+      let unreachable = 0;
+      for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && d[c] < 0) unreachable++;
+      if (unreachable > 0) failures.push(`seed ${seed} k ${k}: ${unreachable} unreachable cells`);
+    });
+  }
+  expect(failures).toEqual([]);
+  expect(fallbacks / waves).toBeLessThan(0.05);
+});
+
+test('buildLayout is deterministic', () => {
+  const again = buildLayout(7);
+  expect(again.shiftWalls).toEqual(L.shiftWalls);
+  expect(again.states).toEqual(L.states);
+  expect(again.shiftedSectors).toEqual(L.shiftedSectors);
+  expect(again.fallbacks).toBe(L.fallbacks);
+});

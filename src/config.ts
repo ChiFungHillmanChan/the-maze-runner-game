@@ -9,6 +9,10 @@ export const CONFIG = {
   YARD_MAX: 18,
   BRAID: 0.35,
   SHIFT_WALL_FRACTION: 0.1,
+  /** A night wave re-rolls its sectors' shift walls up to this many times to find a valid arrangement. */
+  WAVE_ATTEMPTS: 50,
+  /** Share of the shifting sectors' shift walls that must change for a wave candidate to count. */
+  WAVE_MIN_CHANGE: 0.3,
   /** Inclusive ring-distance band (from the Yard centre) where sector landmarks may stand. */
   LANDMARK_RING: [6, 11],
 
@@ -25,6 +29,8 @@ export const CONFIG = {
   SHIFT_SECTORS: [2, 2, 2, 3, 3, 3, 3],
   VAULT_NIGHTS: [[2, 4, 6], [3, 5, 6]],
   VAULT_WARN: 15,
+  /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
+  VAULT_MIN_RING: 11,
 
   HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
 

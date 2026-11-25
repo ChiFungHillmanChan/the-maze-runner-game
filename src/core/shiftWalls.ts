@@ -1,0 +1,160 @@
+import { CONFIG } from '../config';
+import { CELL_COUNT, EDGE_COUNT, N, cellIdx, edgeBetween, edgeCells, type Walls } from './grid';
+import type { Layout } from './layout';
+import type { BaseMaze } from './mazeGen';
+import { bfsDistances } from './pathfind';
+import { rngFor } from './rng';
+import { SECTORS, isYard, sectorOfCell } from './sectors';
+import type { Vault } from './vaults';
+
+export interface ShiftWall {
+  /** Index in `shiftWalls` and in every state array. */
+  id: number;
+  sector: number;
+  /** Collinear edges meeting at grid corner P. State s blocks edges[s]; the base maze walls edges[0]. */
+  edges: [number, number];
+}
+
+/** The parts of a Layout that decide which edges are walls. */
+export type WallParts = Pick<Layout, 'base' | 'fixed' | 'shiftWalls' | 'vaults'>;
+
+export interface WallOptions {
+  gatesClosed: boolean;
+  /** Indices into `vaults` whose doors are open. */
+  openVaults: number[];
+}
+
+export interface NightPlan {
+  states: Uint8Array[];
+  shiftedSectors: number[][];
+  fallbacks: number;
+}
+
+const WAVES = CONFIG.WAVE_TIMES.length;
+const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
+
+interface Candidate {
+  edges: [number, number];
+  /** All four edges meeting at P, claimed as a whole so no two shift walls share an edge or a pivot P. */
+  atCorner: number[];
+}
+
+/**
+ * Interior corners where exactly one of the four meeting edges is a wall. The four edges are the inner
+ * edges of the 2×2 cell block around the corner, so that wall can slide through the corner onto the
+ * collinear edge opposite it without clipping anything (both perpendicular edges are open), and the
+ * block's four cells stay connected in either position. The block must avoid the Yard and the vaults,
+ * which also keeps gates (Yard boundary) and vault doors (vault cell edges) out of it.
+ */
+function shiftCandidates(base: BaseMaze, vaults: Vault[]): Candidate[] {
+  const vaultCells = new Set(vaults.map((v) => v.cell));
+  const out: Candidate[] = [];
+  for (let py = 1; py < N; py++) {
+    for (let px = 1; px < N; px++) {
+      // Corner (px, py) is the north-west corner of cell (px, py).
+      const cNW = cellIdx(px - 1, py - 1), cNE = cellIdx(px, py - 1), cSW = cellIdx(px - 1, py), cSE = cellIdx(px, py);
+      if ([cNW, cNE, cSW, cSE].some((c) => isYard(c) || vaultCells.has(c))) continue;
+      const lines: [number, number][] = [
+        [edgeBetween(cNW, cNE), edgeBetween(cSW, cSE)], // vertical line through the corner
+        [edgeBetween(cNW, cSW), edgeBetween(cNE, cSE)], // horizontal line through the corner
+      ];
+      const atCorner = lines.flat();
+      const walled = atCorner.filter((e) => base.walls[e] === 1);
+      if (walled.length !== 1) continue;
+      const [a, b] = lines.find((line) => line.includes(walled[0]))!;
+      out.push({ edges: a === walled[0] ? [a, b] : [b, a], atCorner });
+    }
+  }
+  return out;
+}
+
+/** Aims for SHIFT_WALL_FRACTION of the non-Yard interior walls; a seeded shuffle spreads them over the sectors. */
+export function pickShiftWalls(seed: number, base: BaseMaze, vaults: Vault[]): ShiftWall[] {
+  let interiorWalls = 0;
+  for (let e = 0; e < EDGE_COUNT; e++) {
+    const [a, b] = edgeCells(e);
+    if (base.walls[e] === 1 && !isYard(a) && !isYard(b)) interiorWalls++;
+  }
+  const target = Math.round(CONFIG.SHIFT_WALL_FRACTION * interiorWalls);
+
+  const claimed = new Uint8Array(EDGE_COUNT);
+  const out: ShiftWall[] = [];
+  for (const cand of rngFor(seed, 'shift').shuffle(shiftCandidates(base, vaults))) {
+    if (out.length === target) break;
+    if (cand.atCorner.some((e) => claimed[e])) continue;
+    for (const e of cand.atCorner) claimed[e] = 1;
+    out.push({ id: out.length, sector: sectorOfCell(edgeCells(cand.edges[0])[0]), edges: cand.edges });
+  }
+  return out;
+}
+
+/** Logical walls: fixed walls, each shift wall on its state's edge, closed gates, and every door not opened. */
+export function wallsForState(layout: WallParts, state: Uint8Array, opts: WallOptions): Walls {
+  const walls = layout.fixed.slice();
+  for (const sw of layout.shiftWalls) walls[sw.edges[state[sw.id]]] = 1;
+  if (opts.gatesClosed) for (const e of Object.values(layout.base.gateEdges)) walls[e] = 1;
+  layout.vaults.forEach((v, i) => {
+    if (!opts.openVaults.includes(i)) walls[v.door] = 1;
+  });
+  return walls;
+}
+
+function allReachable(walls: Walls, vaultCells: Set<number>): boolean {
+  const dist = bfsDistances(walls, [YARD_CENTRE]);
+  for (let c = 0; c < CELL_COUNT; c++) if (dist[c] < 0 && !vaultCells.has(c)) return false;
+  return true;
+}
+
+/**
+ * First re-roll of the movers that changes enough of them and keeps every non-vault cell reachable, or
+ * null. Reachability already follows from how shift walls are chosen (see shiftCandidates); the BFS
+ * check guards that invariant.
+ */
+function rollWave(
+  seed: number, k: number, prev: Uint8Array, movers: ShiftWall[], parts: WallParts, vaultCells: Set<number>,
+): Uint8Array | null {
+  for (let attempt = 0; attempt < CONFIG.WAVE_ATTEMPTS; attempt++) {
+    const rng = rngFor(seed, 'wave', k, attempt);
+    const next = prev.slice();
+    let changed = 0;
+    for (const w of movers) {
+      next[w.id] = rng.int(2);
+      if (next[w.id] !== prev[w.id]) changed++;
+    }
+    if (changed < CONFIG.WAVE_MIN_CHANGE * movers.length) continue;
+    if (allReachable(wallsForState(parts, next, { gatesClosed: false, openVaults: [] }), vaultCells)) return next;
+  }
+  return null;
+}
+
+/**
+ * The run's wall states. states[0] is the base (all zeros) and states[(night-1)*3 + wave] the state after
+ * that wave. Each night shifts SHIFT_SECTORS[night-1] sectors in all three of its waves.
+ */
+export function planNights(seed: number, parts: WallParts): NightPlan {
+  const states: Uint8Array[] = [new Uint8Array(parts.shiftWalls.length)];
+  const shiftedSectors: number[][] = [[]];
+  let fallbacks = 0;
+  const vaultCells = new Set(parts.vaults.map((v) => v.cell));
+  for (let night = 1; night <= CONFIG.DAYS; night++) {
+    const sectors = rngFor(seed, 'night', night)
+      .shuffle(SECTORS.map((s) => s.id))
+      .slice(0, CONFIG.SHIFT_SECTORS[night - 1])
+      .sort((a, b) => a - b);
+    const movers = parts.shiftWalls.filter((w) => sectors.includes(w.sector));
+    for (let wave = 1; wave <= WAVES; wave++) {
+      const k = (night - 1) * WAVES + wave;
+      const prev = states[k - 1];
+      const next = rollWave(seed, k, prev, movers, parts, vaultCells);
+      if (next) {
+        states.push(next);
+        shiftedSectors.push([...sectors]);
+      } else {
+        states.push(prev.slice());
+        shiftedSectors.push([]);
+        fallbacks++;
+      }
+    }
+  }
+  return { states, shiftedSectors, fallbacks };
+}
