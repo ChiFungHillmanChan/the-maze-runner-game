@@ -16,6 +16,32 @@ test('bad saves load as null (Review Focus 3)', () => {
   expect(loadGame(boom)).toBeNull(); expect(saveGame(boom, data)).toBe(false); expect(loadGame(null)).toBeNull();
 });
 
+test('the player\'s spot round-trips; a save without one (older) still loads, without it (M9)', () => {
+  const kv = mem();
+  const withPos: SaveData = { ...data, pos: { x: 12.5, z: -40.25, yaw: 2.1 } };
+  saveGame(kv, withPos);
+  expect(loadGame(kv)).toEqual(withPos);
+  saveGame(kv, data);
+  const old = loadGame(kv)!;
+  expect(old).toEqual(data);
+  expect('pos' in old).toBe(false);
+});
+
+test('a bad spot makes the whole save invalid: not finite numbers, or off the grid (M9)', () => {
+  const kv = mem();
+  const edge = (CONFIG.GRID * CONFIG.CELL) / 2;
+  const bad: unknown[] = [
+    null, 'here', [1, 2, 3], { x: 1, z: 2 }, { x: 1, z: 2, yaw: 'n' }, { x: Number.NaN, z: 0, yaw: 0 },
+    { x: 0, z: Infinity, yaw: 0 }, { x: 0, z: 0, yaw: -Infinity }, { x: edge + 0.1, z: 0, yaw: 0 }, { x: 0, z: -edge - 0.1, yaw: 0 },
+  ];
+  for (const pos of bad) {
+    kv.setItem(SAVE_KEY, JSON.stringify({ ...data, pos }));
+    expect(loadGame(kv)).toBeNull();
+  }
+  kv.setItem(SAVE_KEY, JSON.stringify({ ...data, pos: { x: edge - 0.1, z: 1 - edge, yaw: -3, extra: 1 } }));
+  expect(loadGame(kv)?.pos).toEqual({ x: edge - 0.1, z: 1 - edge, yaw: -3 });
+});
+
 const stored = (patch: Record<string, unknown>): KV => {
   const kv = mem();
   kv.setItem(SAVE_KEY, JSON.stringify({ ...data, ...patch }));

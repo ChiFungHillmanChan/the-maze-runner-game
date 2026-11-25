@@ -75,6 +75,11 @@ export function resolveCircle(x: number, z: number, r: number, boxes: readonly W
   return { x, z };
 }
 
+/** True when a circle at (x, z) of radius r overlaps any of `boxes`. */
+export function overlapsAny(x: number, z: number, r: number, boxes: readonly WallBox[]): boolean {
+  return boxes.some((b) => overlaps(x, z, r, b));
+}
+
 function overlaps(x: number, z: number, r: number, b: WallBox): boolean {
   const dx = x - Math.min(Math.max(x, b.minX), b.maxX);
   const dz = z - Math.min(Math.max(z, b.minZ), b.maxZ);

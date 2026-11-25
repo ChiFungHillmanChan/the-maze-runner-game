@@ -1,7 +1,10 @@
+import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
+import { YARD_CENTRE, cellCenter, worldToCell } from '../core/grid';
 import { caughtEndsRun, wakeCycleAfterCaught, type RunState } from '../core/rules';
-import { shouldAutosave } from '../core/save';
+import { shouldAutosave, type SavedSpot } from '../core/save';
 import { isYard } from '../core/sectors';
+import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
 // actions out in order (rulings R4, R20). Nothing here touches the clock, the scene, the DOM or storage.
@@ -78,4 +81,27 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
   const first = from.phase === 'dawn' ? from.day + 1 : from.day;
   const last = to.phase === 'dawn' ? to.day : to.day - 1;
   return last >= first ? last : null;
+}
+
+/** Metres of overlap that still count as only touching. */
+const TOUCH = 1e-6;
+
+/** Continue resumes at the dawn of the saved cycle. */
+export function continueTime(cycle: number): TimePoint {
+  return { day: cycle, phase: 'dawn', t: 0 };
+}
+
+/**
+ * Where Continue puts the player (M9): wherever they were at that dawn, pushed clear of its walls (`boxes`) once,
+ * facing as they were. A save with no spot, or a spot still inside something after the push, starts at the Yard
+ * centre as a new run does.
+ */
+export function continueSpot(pos: SavedSpot | undefined, boxes: BoxSource): SavedSpot {
+  const yard: SavedSpot = { ...cellCenter(YARD_CENTRE), yaw: 0 };
+  if (!pos) return yard;
+  const r = CONFIG.PLAYER.radius;
+  const out = resolveCircle(pos.x, pos.z, r, boxes(pos.x, pos.z));
+  // The push leaves the player touching what it pushed them off, so the check allows a rounding error's overlap.
+  if (worldToCell(out.x, out.z) < 0 || overlapsAny(out.x, out.z, r - TOUCH, boxes(out.x, out.z))) return yard;
+  return { x: out.x, z: out.z, yaw: pos.yaw };
 }

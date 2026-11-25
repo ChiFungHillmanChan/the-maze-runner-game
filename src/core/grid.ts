@@ -56,7 +56,10 @@ export function canPass(walls: Walls, c: number, d: Dir): boolean {
   return e >= 0 && walls[e] === 0;
 }
 
-const MID = (N - 1) / 2;
+/** The middle row and column of the grid. */
+export const MID = (N - 1) / 2;
+/** The centre cell of the Yard: where a run starts and a caught player wakes. */
+export const YARD_CENTRE = MID * N + MID;
 
 /** World centre of a cell in metres: cell (15,15) is the origin, north is -z. */
 export function cellCenter(c: number): { x: number; z: number } {

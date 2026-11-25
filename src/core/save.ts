@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { RunState } from './rules';
-import { CELL_COUNT } from './grid';
+import { CELL_COUNT, worldToCell } from './grid';
 import { LAST_STATE } from './mapMemory';
 
 // The dawn autosave and the player's settings, kept in a key-value store (localStorage in the browser). Nothing
@@ -21,6 +21,14 @@ export interface SaveData {
   nightsOutside: number;
   /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never. */
   seen: number[];
+  /** Where the player stood and faced at that dawn (world metres, radians). Older saves have none: the Yard centre. */
+  pos?: SavedSpot;
+}
+
+export interface SavedSpot {
+  x: number;
+  z: number;
+  yaw: number;
 }
 
 /** The part of Storage the game uses. */
@@ -40,6 +48,16 @@ export interface Settings {
 
 const isWhole = (x: unknown, min: number, max = Infinity): x is number =>
   typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
+
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+/** The spot as saved, or null unless it is three finite numbers standing on the grid. */
+function readSpot(p: unknown): SavedSpot | null {
+  if (typeof p !== 'object' || p === null) return null;
+  const { x, z, yaw } = p as Partial<Record<keyof SavedSpot, unknown>>;
+  if (!isNum(x) || !isNum(z) || !isNum(yaw) || worldToCell(x, z) < 0) return null;
+  return { x, z, yaw };
+}
 
 function read(kv: KV | null, key: string): unknown {
   try {
@@ -77,12 +95,15 @@ export function saveGame(kv: KV | null, data: SaveData): boolean {
 export function loadGame(kv: KV | null): SaveData | null {
   const s = read(kv, SAVE_KEY) as Partial<Record<keyof SaveData, unknown>> | null;
   if (typeof s !== 'object' || s === null || s.v !== 1) return null;
-  const { seed, cycle, pages, caught, nightsOutside, seen } = s;
+  const { seed, cycle, pages, caught, nightsOutside, seen, pos } = s;
   if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, CONFIG.DAYS - 1)) return null;
   if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0)) return null;
   if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
   if (!Array.isArray(seen) || seen.length !== CELL_COUNT || !seen.every((k) => isWhole(k, -1, LAST_STATE))) return null;
-  return { v: 1, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen] };
+  const out: SaveData = { v: 1, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen] };
+  if (pos === undefined) return out;
+  const spot = readSpot(pos);
+  return spot && { ...out, pos: spot };
 }
 
 export function clearSave(kv: KV | null): void {

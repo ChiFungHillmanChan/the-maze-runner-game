@@ -3,7 +3,7 @@ import type { AudioEngine } from '../audio/audio';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
 import { GameClock, type ClockEvent } from '../core/clock';
-import { N, cellIdx, worldToCell } from '../core/grid';
+import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import { clearSave, saveGame, type KV, type SaveData, type Settings } from '../core/save';
@@ -25,12 +25,10 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { LockWait, PauseWatch, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
-import { dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
+import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
-
-const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 
 /** Real seconds the exit door takes to sink once the code is right. */
 const DOOR_OPEN_SECONDS = 2;
@@ -131,9 +129,11 @@ export class Game {
     this.night = new NightFlow(this.world, this.view.scene, veil);
     // Compile the Husk and veil materials now, so nightfall and the first hide never stall on a shader compile.
     this.night.warmUp(() => renderer.compile(this.view.scene, this.view.camera));
-    // Continue wakes at the dawn of the saved cycle; a new run starts at day 1.
-    this.clock = new GameClock(this.world.vaults.map((v) => v.nights), save ? { day: save.cycle, phase: 'dawn', t: 0 } : undefined);
+    // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run starts at day 1 in the Yard.
+    const start = save ? continueTime(save.cycle) : undefined;
+    this.clock = new GameClock(this.world.vaults.map((v) => v.nights), start);
     this.player = newPlayer(YARD_CENTRE);
+    if (save && start) Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start)));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
     this.sound = {
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.husks, movers: this.maze.moving,
@@ -377,7 +377,10 @@ export class Game {
         return;
       case 'save': {
         const { pages, caught, nightsOutside } = this.run;
-        saveGame(this.opts.kv, { v: 1, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON() });
+        const { x, z, yaw } = this.player;
+        saveGame(this.opts.kv, {
+          v: 1, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw },
+        });
         return;
       }
       case 'clearSave':

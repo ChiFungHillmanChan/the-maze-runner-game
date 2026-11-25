@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { N, cellIdx } from '../../src/core/grid';
-import { dawnCrossed, runFlow, type FlowState } from '../../src/game/runFlow';
+import { EDGE_COUNT, N, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { createWorld } from '../../src/core/world';
+import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
+import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowState } from '../../src/game/runFlow';
 
 const YARD_CENTRE = cellIdx((N - 1) / 2, (N - 1) / 2);
 const OUTSIDE = cellIdx(2, 2);
@@ -89,5 +91,50 @@ describe('debug N across a dawn (M4)', () => {
   test('the crossed dawn saves its own cycle: night 6 to night 7 saves cycle 6, not 7 (which would clear the save)', () => {
     const cycle = dawnCrossed(night(6), night(7, 2))!;
     expect(runFlow({ kind: 'dawn', cycle }, state()).at(-1)).toEqual({ kind: 'save', cycle: 6 });
+  });
+});
+
+describe('Continue (M9)', () => {
+  const yard = { ...cellCenter(YARD_CENTRE), yaw: 0 };
+
+  test('resumes at the dawn of the saved cycle', () => {
+    expect(continueTime(4)).toEqual({ day: 4, phase: 'dawn', t: 0 });
+  });
+
+  test('a save without a spot (an older one) starts at the Yard centre, as before', () => {
+    expect(continueSpot(undefined, () => [])).toEqual(yard);
+  });
+
+  test('a spot in the open is kept, facing as saved', () => {
+    const at = cellCenter(OUTSIDE);
+    expect(continueSpot({ x: at.x + 0.3, z: at.z - 0.7, yaw: 1.2 }, () => [])).toEqual({ x: at.x + 0.3, z: at.z - 0.7, yaw: 1.2 });
+  });
+
+  test('a spot against a wall (a hide spot anchor) is pushed clear of it once', () => {
+    const walls = new Uint8Array(EDGE_COUNT);
+    const e = edgeBetween(OUTSIDE, OUTSIDE + 1); // its east wall
+    walls[e] = 1;
+    const face = edgeCenter(e).x - CONFIG.WALL_T / 2;
+    const c = cellCenter(OUTSIDE);
+    const out = continueSpot({ x: c.x + 1.5, z: c.z, yaw: 0.5 }, staticBoxSource(walls));
+    expect(out.x).toBeCloseTo(face - CONFIG.PLAYER.radius);
+    expect(out).toMatchObject({ z: c.z, yaw: 0.5 });
+  });
+
+  test('a spot still inside something after the push-out falls back to the Yard centre', () => {
+    const slab: BoxSource = () => [{ minX: -100, maxX: 100, minZ: -100, maxZ: 100, line: 'x', moving: false }];
+    expect(continueSpot({ x: 30, z: 30, yaw: 1 }, slab)).toEqual(yard);
+  });
+
+  test('every hide spot anchor of a real seed comes back out in the open at its cell', () => {
+    const W = createWorld(7);
+    const boxes = liveBoxSource(W, continueTime(3));
+    for (const h of W.hideSpots) {
+      const a = anchorOf(h.cell, h.side); // where a player hidden at dawn was saved
+      const out = continueSpot({ x: a.x, z: a.z, yaw: 2 }, boxes);
+      expect(worldToCell(out.x, out.z)).toBe(h.cell);
+      expect(out.yaw).toBe(2);
+      expect(Math.hypot(out.x - a.x, out.z - a.z)).toBeLessThan(0.2);
+    }
   });
 });
