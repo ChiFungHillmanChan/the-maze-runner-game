@@ -1,0 +1,79 @@
+import { CONFIG } from '../config';
+
+export const N = CONFIG.GRID;
+export const CELL_COUNT = N * N;
+/** Vertical walls between (x,y) and (x+1,y), index y*(N-1) + x. */
+export const V_EDGES = (N - 1) * N;
+/** Horizontal walls between (x,y) and (x,y+1) live at V_EDGES + y*N + x. */
+export const EDGE_COUNT = V_EDGES + N * (N - 1);
+
+export type Dir = 'N' | 'E' | 'S' | 'W';
+export const DIRS: Dir[] = ['N', 'E', 'S', 'W'];
+/** One byte per edge, 1 = wall. */
+export type Walls = Uint8Array;
+
+const DX: Record<Dir, number> = { N: 0, E: 1, S: 0, W: -1 };
+const DY: Record<Dir, number> = { N: -1, E: 0, S: 1, W: 0 };
+
+export const cellIdx = (x: number, y: number): number => y * N + x;
+export const cellXY = (c: number): [number, number] => [c % N, Math.floor(c / N)];
+export const inBounds = (x: number, y: number): boolean => x >= 0 && x < N && y >= 0 && y < N;
+
+export function neighbor(c: number, d: Dir): number {
+  const [x, y] = cellXY(c);
+  const nx = x + DX[d], ny = y + DY[d];
+  return inBounds(nx, ny) ? cellIdx(nx, ny) : -1;
+}
+
+export function edgeBetween(a: number, b: number): number {
+  const [ax, ay] = cellXY(a);
+  const [bx, by] = cellXY(b);
+  if (ay === by && Math.abs(ax - bx) === 1) return ay * (N - 1) + Math.min(ax, bx);
+  if (ax === bx && Math.abs(ay - by) === 1) return V_EDGES + Math.min(ay, by) * N + ax;
+  throw new Error(`cells ${a} and ${b} are not adjacent`);
+}
+
+export function edgeCells(e: number): [number, number] {
+  if (e < V_EDGES) {
+    const x = e % (N - 1), y = Math.floor(e / (N - 1));
+    return [cellIdx(x, y), cellIdx(x + 1, y)];
+  }
+  const k = e - V_EDGES;
+  const x = k % N, y = Math.floor(k / N);
+  return [cellIdx(x, y), cellIdx(x, y + 1)];
+}
+
+/** Edge on side `d` of cell `c`, or -1 on the outer boundary. */
+export function edgeOfSide(c: number, d: Dir): number {
+  const n = neighbor(c, d);
+  return n < 0 ? -1 : edgeBetween(c, n);
+}
+
+export function canPass(walls: Walls, c: number, d: Dir): boolean {
+  const e = edgeOfSide(c, d);
+  return e >= 0 && walls[e] === 0;
+}
+
+const MID = (N - 1) / 2;
+
+/** World centre of a cell in metres: cell (15,15) is the origin, north is -z. */
+export function cellCenter(c: number): { x: number; z: number } {
+  const [cx, cy] = cellXY(c);
+  return { x: (cx - MID) * CONFIG.CELL, z: (cy - MID) * CONFIG.CELL };
+}
+
+/** Cell containing a world point, or -1 outside the grid. */
+export function worldToCell(x: number, z: number): number {
+  const cx = Math.floor(x / CONFIG.CELL + 0.5) + MID;
+  const cy = Math.floor(z / CONFIG.CELL + 0.5) + MID;
+  return inBounds(cx, cy) ? cellIdx(cx, cy) : -1;
+}
+
+export const edgeIsVertical = (e: number): boolean => e < V_EDGES;
+
+/** World midpoint of an edge (where the wall segment is centred). */
+export function edgeCenter(e: number): { x: number; z: number } {
+  const [a, b] = edgeCells(e);
+  const ca = cellCenter(a), cb = cellCenter(b);
+  return { x: (ca.x + cb.x) / 2, z: (ca.z + cb.z) / 2 };
+}

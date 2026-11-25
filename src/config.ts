@@ -1,0 +1,62 @@
+// Every tuning constant from the spec lives here. Per-night arrays are indexed by night - 1.
+export const CONFIG = {
+  // Grid and walls
+  GRID: 31,
+  CELL: 4,
+  WALL_H: 10,
+  WALL_T: 0.6,
+  YARD_MIN: 12,
+  YARD_MAX: 18,
+  BRAID: 0.35,
+  SHIFT_WALL_FRACTION: 0.1,
+
+  // Clock (seconds)
+  DAY: 240,
+  DUSK: 60,
+  NIGHT: 150,
+  DAWN: 15,
+  GATE_CLOSE: 15,
+  DAYS: 7,
+  WAVE_TIMES: [5, 75, 135],
+  SHIFT_DURATION: 9,
+  VAULT_DOOR_TIME: 3,
+  SHIFT_SECTORS: [2, 2, 2, 3, 3, 3, 3],
+  VAULT_NIGHTS: [[2, 4, 6], [3, 5, 6]],
+  VAULT_WARN: 15,
+
+  HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
+
+  PLAYER: {
+    radius: 0.35,
+    eye: 1.7,
+    walk: 4,
+    sprint: 7,
+    sprintSeconds: 6,
+    regenSeconds: 8,
+    regenDelay: 1,
+    noiseRadius: 14,
+  },
+
+  HUSK: {
+    patrol: 2.5,
+    chase: 5.5,
+    fovDeg: 100,
+    sightLantern: 30,
+    sightDark: 8,
+    proximity: 2.5,
+    catchDist: 1.0,
+    loseSight: 1.5,
+    searchTime: 12,
+    sniffTime: 4,
+    sniffGrace: 0.6,
+    flushStun: 1.0,
+  },
+
+  BREATH: { seconds: 6, refill: 1.5 },
+
+  LANTERN_RANGE: 15,
+  FOG_DAY: 60,
+  FOG_NIGHT: 25,
+  PAGES: 6,
+  GLYPHS: 12,
+} as const;
