@@ -129,6 +129,8 @@ const spotX = (s: HideSpot): number => centreX(s.cell) + SIDE_UNIT[s.side][0] * 
 const spotZ = (s: HideSpot): number => centreZ(s.cell) + SIDE_UNIT[s.side][1] * ANCHOR_OFFSET;
 /** Farther than this from its cell centre toward a side, a husk stands inside the wall on that side. */
 const IN_WALL = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+/** How far toward a closed side a husk may steer: just short of IN_WALL, so float error never puts it inside. */
+const STEER_MAX = IN_WALL - 1e-6;
 
 /** True when a and b are orthogonal neighbours with an open edge between them. */
 function openBetween(walls: Walls, a: number, b: number): boolean {
@@ -184,7 +186,8 @@ function stepToward(h: Husk, tx: number, tz: number, budget: number): number {
 /**
  * Walks h up to `budget` metres: through the cell centres on h.path, then straight toward (tx, tz) once in that
  * point's cell. Before each crossing it checks the edge is still open; if not, h goes back to its cell centre and
- * repaths instead. True once h is within CONFIG.HUSK.arrive of the point.
+ * repaths instead. The point is first pulled back out of any closed wall of its cell (a stale lastSeen can sit in a
+ * doorway that has since shut). True once h is within CONFIG.HUSK.arrive of that reachable point.
  */
 function travel(h: Husk, walls: Walls, budget: number, tx: number, tz: number): boolean {
   while (h.path.length > 0 && budget > 0) {
@@ -197,7 +200,13 @@ function travel(h: Husk, walls: Walls, budget: number, tx: number, tz: number): 
     budget = stepToward(h, wx, wz, budget);
     if (h.x === wx && h.z === wz) h.path.shift();
   }
-  if (h.path.length > 0 || worldToCell(h.x, h.z) !== worldToCell(tx, tz)) return false;
+  const c = worldToCell(tx, tz);
+  if (h.path.length > 0 || worldToCell(h.x, h.z) !== c) return false;
+  const cx = centreX(c), cz = centreZ(c), x = c % N, y = (c - x) / N;
+  if (x === N - 1 || !openBetween(walls, c, c + 1)) tx = Math.min(tx, cx + STEER_MAX);
+  if (x === 0 || !openBetween(walls, c, c - 1)) tx = Math.max(tx, cx - STEER_MAX);
+  if (y === N - 1 || !openBetween(walls, c, c + N)) tz = Math.min(tz, cz + STEER_MAX);
+  if (y === 0 || !openBetween(walls, c, c - N)) tz = Math.max(tz, cz - STEER_MAX);
   if (budget > 0) stepToward(h, tx, tz, budget);
   return Math.hypot(tx - h.x, tz - h.z) <= H.arrive;
 }
@@ -430,9 +439,14 @@ function flush(h: Husk, p: PlayerView, env: HuskEnv, move: number): HuskEvent {
   return 'none';
 }
 
-function stunned(h: Husk, dt: number): HuskEvent {
+function stunned(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
   h.timer -= dt;
-  if (h.timer <= 0) startChase(h);
+  if (h.timer > 0) return 'none';
+  startChase(h);
+  // Unless it sees the player right now, it has not seen them: a justHid on the next step must not count as seen
+  // slipping in, so unseen starts above 0.
+  if (canSee(h, p, env.walls)) setLastSeen(h, p.x, p.z);
+  else h.unseen = Math.max(dt, 1e-9);
   return 'none';
 }
 
@@ -449,6 +463,6 @@ export function stepHusk(h: Husk, p: PlayerView, env: HuskEnv, dt: number): Husk
     case 'search': return search(h, p, env, dt, move);
     case 'sniff': return sniff(h, p, env, dt);
     case 'flush': return flush(h, p, env, move);
-    case 'stunned': return stunned(h, dt);
+    case 'stunned': return stunned(h, p, env, dt);
   }
 }

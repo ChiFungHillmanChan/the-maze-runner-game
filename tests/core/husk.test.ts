@@ -179,6 +179,65 @@ test('walls shifting under a patrolling husk never leave it in a closed edge, of
   expect(crossings).toBeGreaterThan(20);
 });
 
+test('a stale lastSeen in a doorway that shuts never pulls a chasing husk into the wall', () => {
+  const a = cellIdx(15, 15), b = cellIdx(16, 15);
+  const shut = walled([a, b]);
+  const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+  for (const dt of [0.1, 1]) {
+    const h = newHusk(0, a); h.mode = 'chase'; h.lastSeen = { x: 1.9, z: 0 }; h.unseen = 0.05;
+    let lastX = h.x;
+    for (let i = 0; i < 30 && h.mode === 'chase'; i++) {
+      stepHusk(h, away, envOn(shut), dt);
+      expect(h.x).toBeLessThanOrEqual(slab); // stops short of the shut wall's face...
+      expect(h.x).toBeGreaterThanOrEqual(lastX); // ...and never snaps back to walk in again
+      lastX = h.x;
+    }
+    expect(h.x).toBeCloseTo(slab, 5);
+    expect(h.mode).toBe('search');
+  }
+});
+
+test('every mode, any dt: no step ends inside a closed edge or off the grid, and no step crosses a closed edge', () => {
+  const base = generateBaseMaze(4).walls;
+  const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+  /** The side of its cell whose closed wall the point stands inside, or null. */
+  const inClosed = (x: number, z: number, w: Walls) => {
+    const c = worldToCell(x, z), ctr = cellCenter(c);
+    return DIRS.find((d) => (x - ctr.x) * SIDE_UNIT[d][0] + (z - ctr.z) * SIDE_UNIT[d][1] > slab && !canPass(w, c, d)) ?? null;
+  };
+  const modes = new Set<string>();
+  for (let seed = 1; seed <= 20; seed++) {
+    const w = base.slice();
+    const rng = rngFor(seed, 'fuzz-all');
+    const spots: HideSpot[] = [];
+    for (let i = 0; i < 40; i++) spots.push({ id: i, cell: rng.int(961), side: rng.pick(DIRS) });
+    const e = envOn(w, spots, seed);
+    const h = newHusk(0, cellIdx(15, 15));
+    let hidden = -1;
+    for (let i = 0; i < 1500; i++) {
+      if (rng.next() < 0.3) { const s = edgeOfSide(worldToCell(h.x, h.z), rng.pick(DIRS)); if (s >= 0) w[s] = 1 - w[s]; }
+      for (let k = 0; k < 5; k++) { const s = rng.int(EDGE_COUNT); w[s] = base[s]; }
+      // The player roams near the husk, never inside a closed wall (the game pushes them out of those).
+      let px = Math.max(-61, Math.min(61, h.x + (rng.next() - 0.5) * 16));
+      let pz = Math.max(-61, Math.min(61, h.z + (rng.next() - 0.5) * 16));
+      if (inClosed(px, pz, w)) { const ctr = cellCenter(worldToCell(px, pz)); px = ctr.x; pz = ctr.z; }
+      const justHid = rng.next() < 0.05;
+      if (justHid) hidden = rng.int(spots.length); else if (rng.next() < 0.1) hidden = -1;
+      const p = pv({ x: px, z: pz, hiddenIn: hidden, justHid, noisy: rng.next() < 0.1, lanternOn: rng.next() < 0.5, holdingBreath: rng.next() < 0.5 });
+      const dt = rng.next() < 0.2 ? 1 : 0.02 + rng.next() * 0.1;
+      const before = worldToCell(h.x, h.z);
+      stepHusk(h, p, e, dt);
+      modes.add(h.mode);
+      const after = worldToCell(h.x, h.z);
+      expect(after).toBeGreaterThanOrEqual(0);
+      expect(inClosed(h.x, h.z, w)).toBeNull();
+      // A short step crosses at most one edge, so a cell change must have gone through an open one.
+      if (dt < 0.2 && after !== before) expect(w[edgeBetween(before, after)]).toBe(0);
+    }
+  }
+  expect([...modes].sort()).toEqual(['chase', 'flush', 'investigate', 'patrol', 'search', 'sniff', 'stunned']);
+});
+
 test('patrol with nowhere to go stays put and tries again later', () => {
   const c = cellIdx(5, 5);
   const w = new Uint8Array(EDGE_COUNT);
@@ -272,6 +331,22 @@ test('a sniffing husk chases a player it sees in the open', () => {
   const h = newHusk(0, cellIdx(15, 15)); h.mode = 'sniff'; h.spot = 0; h.timer = 4;
   stepHusk(h, pv({ x: 2 }), env([spot]), 0.1);
   expect(h.mode).toBe('chase');
+});
+
+test('a husk that ends its stun without seeing the player does not flush a far hide', () => {
+  const spot: HideSpot = { id: 0, cell: cellIdx(20, 20), side: 'W' };
+  const h = newHusk(0, cellIdx(15, 15)); h.mode = 'stunned'; h.timer = 0.05; h.lastSeen = { x: 0, z: 0 };
+  stepHusk(h, pv({ x: 20, z: 20, hiddenIn: 0 }), env([spot]), 0.1);
+  expect(h.mode).toBe('chase');
+  expect(h.unseen).toBeGreaterThan(0);
+  stepHusk(h, pv({ x: 20, z: 20, hiddenIn: 0, justHid: true }), env([spot]), 0.1);
+  expect(h.mode).toBe('chase');
+  // One that sees the player as the stun ends does count as watching them.
+  const g = newHusk(0, cellIdx(15, 15)); g.mode = 'stunned'; g.timer = 0.05;
+  stepHusk(g, pv({ x: 1 }), env([{ id: 0, cell: cellIdx(15, 15), side: 'E' }]), 0.1);
+  expect(g.unseen).toBe(0);
+  stepHusk(g, pv({ x: 1, hiddenIn: 0, justHid: true }), env([{ id: 0, cell: cellIdx(15, 15), side: 'E' }]), 0.1);
+  expect(g.mode).toBe('flush');
 });
 
 test('a stunned husk does not catch, then chases', () => {
