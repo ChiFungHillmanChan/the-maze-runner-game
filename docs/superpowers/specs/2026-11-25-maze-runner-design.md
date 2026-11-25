@@ -27,6 +27,7 @@ The game must feel tense and readable.
 - Hiding at night is a real option (user decision), not just "get back or die".
 - Night creatures that hunt the player.
 - Win: enter the full code at the exit. Lose: day 7 ends and you are still inside.
+  *Superseded by 2026-11-25-endless-overtime-design.md: there is no time limit and no day-7 loss; the run ends only by escaping, by a catch from night 8 on, or by quitting.*
 
 **Non-goals (v1)**
 - Multiplayer, story cutscenes, voice acting.
@@ -80,6 +81,7 @@ One cycle is a day plus a night. Durations are tunable constants:
 | Dawn | 0:15 | Light returns. Creatures retreat. The gates open. |
 
 - **7 days** in total. The day counter and a small sun dial are on the HUD.
+  *Superseded by 2026-11-25-endless-overtime-design.md: 7 days is only the safe week; from day 8 the run goes on without end, the gates stay open and the day chip drops the "/ 7".*
 - Inside the Yard at night, you can **sleep**: interact with your bedroll to fade to dawn.
 - At dawn, wherever you are, you carry on. Surviving outside is rewarded with progress, not punished.
 
@@ -133,6 +135,7 @@ One cycle is a day plus a night. Durations are tunable constants:
 - **Speed:** patrol is slower than walking. Chase is faster than walking but slower than sprinting, so stamina decides whether you can break away.
 - **Pathfinding:** A* on the grid, recomputed after each wall wave.
 - **Caught:** the screen goes black and you wake in the Yard. You **lose a full day**: being caught on night 3 means waking at dawn of day 5, not day 4. You keep your notes. If losing the day takes you past day 7, the game is over.
+  *Superseded by 2026-11-25-endless-overtime-design.md: a catch on nights 1 to 7 still costs a day, with no "past day 7" game over; a catch on night 8 or later ends the run.*
 
 ### 5.7 Hiding (user decision: hiding allowed)
 
@@ -141,6 +144,7 @@ One cycle is a day plus a night. Durations are tunable constants:
 - A hidden player cannot be seen, with two exceptions:
   - A Husk **saw you enter** (you were in its vision cone at that moment). It comes straight to your spot.
   - A Husk in *search* sniffs at your spot. A sniffing sound warns you. Hold **Space** to hold your breath during the sniff, about 3–5 s. The breath meter holds about 6 s and refills when you let go. If you aren't holding your breath, or the meter runs out while it is next to you, you gasp and are found.
+    *Superseded by 2026-11-25-endless-overtime-design.md: Space does nothing now; hiding is a 12 s air timer, then an automatic 1.5 s step out to breathe, and a Husk can see or smell you only during that breath.*
 - **Being found means being flushed out, not caught** (user decision). The Husk tears the vines open and you are forced out with about a 1 s head start, then a normal chase begins. You can still sprint away and lose it. Only a Husk reaching you in the open counts as caught (§5.6).
   - A Husk that **saw you enter** goes straight to your spot and flushes you out. Holding your breath doesn't save you here.
   - In a **sniff**, holding your breath correctly means it moves on. A gasp means you're flushed out.
@@ -158,6 +162,7 @@ One cycle is a day plus a night. Durations are tunable constants:
 - **Shift** to sprint (stamina bar).
 - **E** to interact, pick up a note, hide or leave a hiding spot, or use the exit panel.
 - **Space** to hold your breath while hidden.
+  *Superseded by 2026-11-25-endless-overtime-design.md: Space is removed and the breath meter becomes the 12 s air timer; holding your breath is automatic.*
 - **F** for the lantern. **Tab** for the journal. **Esc** to pause.
 - The HUD is minimal: compass strip, stamina bar, day counter and sun dial, pages found (n/6). The breath meter shows only while you are hidden.
 - Settings: mouse sensitivity, invert Y, master volume.
