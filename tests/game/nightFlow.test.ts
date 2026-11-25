@@ -4,6 +4,7 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { SIDE_UNIT, YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
 import { newAir } from '../../src/core/hiding';
+import { husksOnNight } from '../../src/core/rules';
 import { ringDist } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
@@ -62,6 +63,31 @@ test('sync spawns a night\'s Husks once, and clears them by day or dusk', () => 
   flow.sync(night(4));
   flow.sync(dayTime(5));
   expect(flow.husks).toHaveLength(0);
+});
+
+test('the Husks that rise at nightfall are taken once', () => {
+  const { flow } = make();
+  expect(flow.takeRisen()).toEqual([]); // nothing has risen by day
+  flow.sync(night(1));
+  const spots = flow.takeRisen();
+  expect(spots).toHaveLength(husksOnNight(1));
+  expect(spots).toEqual(spawnHusks(W, 1).map(({ x, z }) => ({ x, z })));
+  for (const s of spots) expect(W.burrows).toContain(worldToCell(s.x, s.z));
+  expect(flow.takeRisen()).toEqual([]);
+  flow.sync(night(1, 10.016)); // the next frame, the same night
+  expect(flow.takeRisen()).toEqual([]);
+  flow.sync(night(2)); // a debug jump into the next night: its Husks rise, and scream, too
+  expect(flow.takeRisen()).toHaveLength(husksOnNight(2));
+});
+
+test('Husks gone before they are taken never scream', () => {
+  const { flow } = make();
+  flow.sync(night(3));
+  flow.sync(dayTime(4)); // cleared in the same frame, before anyone read them
+  expect(flow.takeRisen()).toEqual([]);
+  flow.sync(night(4));
+  flow.dawn();
+  expect(flow.takeRisen()).toEqual([]);
 });
 
 test('R12: the Husk lights are pooled, always in the scene, and dark when idle', () => {

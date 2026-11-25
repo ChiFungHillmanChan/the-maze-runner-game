@@ -45,6 +45,7 @@ export const DEBUG_CONTROLS = {
   'Alt+M': 'reveal the journal map',
   G: 'god mode',
   H: 'spawn a Husk',
+  K: 'Play a Husk scream 6 m ahead',
   'Alt+V': 'mute sound',
 } as const;
 

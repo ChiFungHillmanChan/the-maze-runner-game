@@ -104,6 +104,12 @@ export const CONFIG = {
     breathRepick: 0.25,
   },
 
+  /**
+   * At nightfall every Husk screams once from its burrow: each starts 0..stagger s late, at a pitch varied by
+   * ±pitchSpread, and lasts minLength..maxLength s, so together they are a ragged chorus.
+   */
+  SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2 },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */

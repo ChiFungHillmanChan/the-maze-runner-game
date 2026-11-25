@@ -42,19 +42,27 @@ class FakeParam {
 
 const NODE_METHODS = ['connect', 'disconnect', 'start', 'stop', 'setPosition', 'setOrientation'];
 
-/** Any property not set on it reads as an AudioParam, except the node methods, which do nothing. */
+/** A fake node as a test reads it: any property not set on it is a FakeParam, and `calls` logs its node methods. */
+type FakeNode = Record<string, unknown> & { calls: [string, unknown[]][] };
+
+/** Any property not set on it reads as an AudioParam, except the node methods, which only log their calls. */
 function fakeNode(): object {
   nodes++;
-  const own: Record<string | symbol, unknown> = {};
-  for (const m of NODE_METHODS) own[m] = (to?: unknown) => to;
-  return new Proxy(own, {
+  const calls: [string, unknown[]][] = [];
+  const own: Record<string | symbol, unknown> = { calls };
+  for (const m of NODE_METHODS) own[m] = (...args: unknown[]) => (calls.push([m, args]), args[0]);
+  const node = new Proxy(own, {
     get: (t, k) => (k in t ? t[k] : (t[k] = new FakeParam())),
     set: (t, k, v) => ((t[k] = v), true),
   });
+  made.push(node as FakeNode);
+  return node;
 }
 
 let built = 0;
 let nodes = 0;
+/** Every node made since the last test, in order. */
+let made: FakeNode[] = [];
 let lastCtx: FakeAudioContext;
 
 class FakeAudioContext {
@@ -73,7 +81,7 @@ class FakeAudioContext {
     return { length, duration: length / this.sampleRate, getChannelData: () => data };
   }
 }
-for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'createBufferSource', 'createPanner', 'createDelay', 'createDynamicsCompressor', 'createChannelMerger']) {
+for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'createBufferSource', 'createPanner', 'createDelay', 'createDynamicsCompressor', 'createChannelMerger', 'createWaveShaper']) {
   (FakeAudioContext.prototype as unknown as Record<string, () => object>)[f] = fakeNode;
 }
 
@@ -81,6 +89,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   built = 0;
   nodes = 0;
+  made = [];
 });
 
 /** Every sound the engine makes, once each. */
@@ -102,6 +111,7 @@ function playEverything(a: AudioEngine): void {
   a.setListener(2, 3, 1);
   a.breathStart(4, { x: 1, z: 2 });
   a.breathStop(4);
+  a.scream({ x: 20, z: -8 }, { delay: 0.4, pitch: 1.1, length: 1.5 });
 }
 
 test('without an AudioContext, unlock and every sound do nothing and never throw', () => {
@@ -175,6 +185,7 @@ test('in a suspended context one-shots wait (no pile-up on resume), while the gr
   a.footstep(false);
   a.huskClick({ x: 1, z: 1 });
   a.horn();
+  a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1.6 });
   expect(nodes).toBe(graph);
   a.grindStart(8, { x: 2, z: 2 });
   expect(a.probe().grind.filter((v) => v.id === 8)).toHaveLength(1);
@@ -343,4 +354,69 @@ test('silence stops every grind voice, the wind and the heartbeat; each starts a
   a.heartbeat(120);
   expect(g.heart.env.gain.events.some(([, value, t]) => value > 0 && t >= 5)).toBe(true);
   expect(() => new AudioEngine().silence()).not.toThrow(); // before unlock
+});
+
+test('a scream is placed at its spot and fades out within its length', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  lastCtx.currentTime = 4;
+  const from = made.length;
+  const cue = { delay: 0.7, pitch: 1.15, length: 1.8 };
+  a.scream({ x: 12, z: -30 }, cue);
+  const mine = made.slice(from);
+  const start = 4 + cue.delay, end = start + cue.length;
+  const param = (n: FakeNode, k: string) => n[k] as FakeParam;
+  const calls = (n: FakeNode, method: string) => n.calls.filter(([m]) => m === method).map(([, args]) => args);
+
+  // It builds one panner, at its spot, that carries much further than a Husk's clicks.
+  const pans = mine.filter((n) => n.panningModel === 'HRTF');
+  expect(pans).toHaveLength(1);
+  const pan = pans[0];
+  expect([param(pan, 'positionX').value, param(pan, 'positionZ').value]).toEqual([12, -30]);
+  a.huskClick({ x: 0, z: 0 });
+  const click = made.filter((n) => n.panningModel === 'HRTF').at(-1)!;
+  expect(pan.refDistance).toBeGreaterThan(click.refDistance as number);
+  expect(pan.rolloffFactor).toBeLessThan(click.rolloffFactor as number);
+
+  // Its output gain rises above silence, then settles to 0 by delay + length + 0.5.
+  const outs = mine.filter((n) => calls(n, 'connect').some(([to]) => to === pan));
+  expect(outs).toHaveLength(1);
+  const out = param(outs[0], 'gain');
+  expect(Math.max(...out.events.map(([, v]) => v))).toBeGreaterThan(0);
+  expect(out.settles()).toBe(0);
+  expect(Math.max(...out.events.map(([, , t]) => t))).toBeLessThanOrEqual(end + 0.5);
+
+  // It schedules nothing before delay, and every source it starts is stopped by then too.
+  let scheduled = 0;
+  for (const n of mine) {
+    for (const k of Object.keys(n)) {
+      const p = n[k];
+      if (!(p instanceof FakeParam)) continue;
+      for (const [, , t] of p.events) expect(t).toBeGreaterThanOrEqual(start);
+      scheduled += p.events.length;
+    }
+    const starts = calls(n, 'start');
+    for (const [t, , duration] of starts) {
+      expect(t).toBeGreaterThanOrEqual(start);
+      const stop = duration !== undefined ? (t as number) + (duration as number) : (calls(n, 'stop')[0]?.[0] as number);
+      expect(stop).toBeLessThanOrEqual(end + 0.5);
+    }
+  }
+  expect(scheduled).toBeGreaterThan(0);
+
+  // A shriek: two detuned sawtooth voices through a distortion, rising to about 950 Hz × pitch, then falling.
+  const saws = mine.filter((n) => n.type === 'sawtooth');
+  expect(saws).toHaveLength(2);
+  expect(saws[0].detune).not.toEqual(saws[1].detune);
+  expect(mine.filter((n) => n.curve instanceof Float32Array)).toHaveLength(1);
+  for (const saw of saws) {
+    const f = param(saw, 'frequency').events;
+    const peak = f.reduce((a, b) => (b[1] > a[1] ? b : a));
+    expect(peak[1]).toBeCloseTo(950 * cue.pitch, -1);
+    expect(peak[2]).toBeCloseTo(start + 0.25);
+    expect(f[0][1]).toBeLessThan(peak[1]);
+    expect(f.at(-1)![1]).toBeCloseTo(300 * cue.pitch, -1);
+    expect(f.at(-1)![2]).toBeCloseTo(end);
+  }
 });

@@ -44,7 +44,8 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /**
  * Owns the Husks (their logic and their pooled figures), the player's hiding state and air cycle, and the lantern.
- * Game calls sync() and step() once per update, animate() once per drawn frame, and dawn() at every dawn (runFlow).
+ * Game calls sync(), step() and takeRisen() once per update, animate() once per drawn frame, and dawn() at every dawn
+ * (runFlow).
  */
 export class NightFlow {
   /** The Husks hunting now. Ones sinking at dawn are no longer here. */
@@ -67,6 +68,8 @@ export class NightFlow {
   /** Seconds husks[i] still takes to rise out of its burrow; it hunts only once this is 0. */
   private readonly rising: number[] = [];
   private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
+  /** The burrow spots of the Husks risen since takeRisen() last read them: tonight's scream. */
+  private risen: { x: number; z: number }[] = [];
   private readonly pool: HuskPool;
   private readonly env: HuskEnv;
   /** The clock day whose night's Husks have been spawned; 0 before the first. */
@@ -102,6 +105,16 @@ export class NightFlow {
     if (!lanternAllowed(tp.phase)) this.lanternOn = false;
   }
 
+  /**
+   * The burrow spots of the Husks that rose at nightfall since the last call, once each: Game has them scream. Ones
+   * gone (cleared or sunk) before being read are dropped. Debug H's extra Husks are not counted.
+   */
+  takeRisen(): readonly { x: number; z: number }[] {
+    const spots = this.risen;
+    if (spots.length > 0) this.risen = []; // most frames nothing rose: no new list each frame
+    return spots;
+  }
+
   /** The walls the Husks path through, as wallsAt gives them. */
   setWalls(walls: Walls): void {
     this.env.walls = walls;
@@ -120,6 +133,7 @@ export class NightFlow {
       this.sinking.push({ husk, mesh: this.meshes[i] });
     });
     this.husks.length = this.meshes.length = this.rising.length = 0;
+    this.risen = [];
     this.lanternOn = false; // no lantern by day, and none lit through the fade in after sleeping
   }
 
@@ -145,6 +159,7 @@ export class NightFlow {
     for (const m of this.meshes) this.pool.release(m);
     for (const s of this.sinking) this.pool.release(s.mesh);
     this.husks.length = this.meshes.length = this.rising.length = this.sinking.length = 0;
+    this.risen = [];
   }
 
   toggleLantern(phase: Phase): void {
@@ -257,7 +272,7 @@ export class NightFlow {
     this.env.rng = rngFor(this.world.seed, 'husk-ai', tp.day);
     this.env.walls = wallsAt(this.world, tp);
     const husks = spawnHusks(this.world, tp.day);
-    for (const h of husks) this.add(h);
+    for (const h of husks) if (this.add(h)) this.risen.push({ x: h.x, z: h.z });
     this.nextId = husks.length;
   }
 

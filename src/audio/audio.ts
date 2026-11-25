@@ -74,6 +74,8 @@ interface Falloff {
 }
 const GRIND_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
 const HUSK_FALLOFF: Falloff = { ref: 2, rolloff: 1.1 };
+/** A Husk's scream carries across the maze: full level within 8 m, and a slow fall beyond. */
+const SCREAM_FALLOFF: Falloff = { ref: 8, rolloff: 0.6 };
 
 /** The dusk horn: [Hz, detune in cents] per sawtooth (D2 twice, A2, D3), and [delay s, level] per far-wall echo. */
 const HORN_VOICES: readonly [number, number][] = [[73.42, -5], [73.42, 6], [110, 3], [146.83, -4]];
@@ -82,6 +84,31 @@ const HORN_ECHOES: readonly [number, number][] = [[0.6, 0.32], [1.35, 0.16]];
 const HORN_HOLD = 4.2;
 /** When each sniff of a sniff() starts, in seconds. */
 const SNIFF_TIMES = [0, 0.22, 0.44, 1.0, 1.22];
+
+/**
+ * A Husk's scream at pitch 1. The voice: Hz `from`, up to `peak` by `rise` s, sagging to `sag` by `sagAt` of its
+ * length, falling to `to` at the end, wavering by up to `waver` cents (about ±6%) at 8-11 Hz; the two saws sit
+ * `detune` cents apart. The throat: two formants [Hz, Q, level]. The breath: noise in a band at `raspBand` Hz,
+ * swelling from `rasp` to `raspTail` as the scream dies, and rattled by the voice by ±`rattle`.
+ *
+ * Levels: the formants pass at most 4/π of the squared-off voice, so formants and rasp together peak near 0.8;
+ * `flutter` only takes level away, and the envelope peaks at `level`, so under 0.6 reaches the panner.
+ */
+const SHRIEK = {
+  from: 420, peak: 950, rise: 0.25, sag: 820, sagAt: 0.6, to: 300,
+  waver: 100, detune: [-13, 11],
+  formants: [[900, 5, 0.3], [2600, 7, 0.22]] as const,
+  raspBand: 1800, rasp: 0.1, raspTail: 0.18, rattle: 0.07,
+  /** The waver also shakes the level by this share, so the throat flutters as the pitch does. */
+  flutter: 0.12,
+  attack: 0.04, level: 0.7,
+};
+/** The scream's distortion: a hard tanh soft clip that squares the saws off and fills in their harmonics. */
+const SHRIEK_CURVE = (() => {
+  const n = 1024, drive = 4, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) c[i] = Math.tanh(drive * ((2 * i) / (n - 1) - 1)) / Math.tanh(drive);
+  return c;
+})();
 
 // ---- the graph ----
 
@@ -383,6 +410,68 @@ export class AudioEngine {
       band.frequency.linearRampToValueAtTime(2100, t + at + 0.15);
     }
     src.start(t, Math.random(), SNIFF_TIMES[SNIFF_TIMES.length - 1] + 0.4);
+  }
+
+  /**
+   * A Husk's scream from `pos`, starting `delay` s from now and silent again `length` s later: two detuned saws,
+   * distorted, through two throat formants, over a rasp of breath. It shoots up, wails and falls away with a fast
+   * waver; `pitch` scales the voice and the throat together.
+   */
+  scream(pos: SoundPos, opts: { delay: number; pitch: number; length: number }): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, S = SHRIEK, k = opts.pitch, len = opts.length;
+    const t = ctx.currentTime + Math.max(0, opts.delay), end = t + len, stop = end + 0.05;
+    const env = gain(ctx, 0, panner(ctx, SCREAM_FALLOFF, pos, g.master));
+    const flutter = gain(ctx, 1 - S.flutter, env);
+    // The voice: two saws a few cents apart, wavering together, squared off by the shaper.
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = SHRIEK_CURVE;
+    shaper.oversample = '4x'; // the clipped saws are bright: keep their top end from folding back down
+    const voices = gain(ctx, 0.5, shaper);
+    const waver = osc(ctx, 'sine', 8 + Math.random() * 3);
+    const waverDepth = gain(ctx, 0); // cents
+    waver.connect(waverDepth);
+    waver.connect(gain(ctx, S.flutter)).connect(flutter.gain);
+    waverDepth.gain.setValueAtTime(S.waver * 0.4, t);
+    waverDepth.gain.linearRampToValueAtTime(S.waver, t + S.rise + 0.15); // full waver once at the top
+    for (const cents of S.detune) {
+      const o = osc(ctx, 'sawtooth', S.from * k);
+      o.detune.value = cents;
+      waverDepth.connect(o.detune);
+      const f = o.frequency;
+      f.setValueAtTime(S.from * k, t);
+      f.exponentialRampToValueAtTime(S.peak * k, t + S.rise);
+      f.exponentialRampToValueAtTime(S.sag * k, t + len * S.sagAt);
+      f.exponentialRampToValueAtTime(S.to * k, end);
+      o.connect(voices);
+      o.start(t);
+      o.stop(stop);
+    }
+    // The throat: the voice's harmonics sweep through two formants, the lower opening as the scream climbs.
+    const [[f1, q1, l1], [f2, q2, l2]] = S.formants;
+    const mouth = filter(ctx, 'bandpass', f1 * k, q1);
+    shaper.connect(mouth).connect(gain(ctx, l1, flutter));
+    shaper.connect(filter(ctx, 'bandpass', f2 * k, q2)).connect(gain(ctx, l2, flutter));
+    mouth.frequency.setValueAtTime(f1 * k * 0.75, t);
+    mouth.frequency.linearRampToValueAtTime(f1 * k, t + S.rise);
+    mouth.frequency.linearRampToValueAtTime(f1 * k * 0.85, end);
+    // The breath: hissing noise, rattled by the voice itself, louder as the scream gives out.
+    const rasp = gain(ctx, S.rasp, flutter);
+    const src = noise(ctx, g.white, 0.9 + Math.random() * 0.2);
+    src.connect(filter(ctx, 'bandpass', S.raspBand * k, 1.1)).connect(rasp);
+    shaper.connect(gain(ctx, S.rattle)).connect(rasp.gain);
+    rasp.gain.setValueAtTime(S.rasp, t);
+    rasp.gain.linearRampToValueAtTime(S.raspTail, end);
+    // A fast attack, a hold, and a release over the last 40%: two ramps, so it falls fast and then trails off.
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(S.level, t + S.attack);
+    env.gain.setValueAtTime(S.level, t + len * 0.6);
+    env.gain.linearRampToValueAtTime(S.level * 0.3, t + len * 0.85);
+    env.gain.linearRampToValueAtTime(0, end);
+    src.start(t, Math.random(), len + 0.05);
+    waver.start(t);
+    waver.stop(stop);
   }
 
   /** Taking a page: a crinkle of paper and a soft two-note chime. */

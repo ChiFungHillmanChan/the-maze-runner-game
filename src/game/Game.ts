@@ -28,6 +28,7 @@ import { GATES_FAILED, overtimeEntered, overtimeToast } from './overtime';
 import { HeldRedraw, LockWait, PauseWatch, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
+import { debugScream, screamPlan } from './scream';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
@@ -299,6 +300,8 @@ export class Game {
     if (this.doorOpen >= 0) return;
     night.sync(tp);
     const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
+    // Every Husk that rose this frame (at nightfall, or a debug jump into a night) screams once from its burrow.
+    for (const c of screamPlan(night.takeRisen(), Math.random)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });
@@ -476,6 +479,10 @@ export class Game {
     debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => this.ui.toggleMapReveal());
     debug.addKey('G', DEBUG_CONTROLS['G'], () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
     debug.addKey('H', DEBUG_CONTROLS['H'], () => this.ui.notify(this.night.debugSpawn(this.player, this.clock.timePoint())));
+    debug.addKey('K', DEBUG_CONTROLS['K'], () => {
+      const c = debugScream(this.player);
+      this.audio.scream(c.pos, c);
+    });
     let muted = false;
     debug.addKey('Alt+V', DEBUG_CONTROLS['Alt+V'], () => {
       this.audio.setMaster((muted = !muted) ? 0 : this.opts.settings.volume);
