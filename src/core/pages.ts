@@ -58,7 +58,7 @@ function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacem
   };
   switch (page) {
     case 1:
-      return `If you are reading this, you have seen it already: the walls move at night. Whole stretches of them slide while you are lost inside, and the way you came is gone by morning. Do not trust a map you drew yesterday. Another page of mine lies in ${spot(cells[1])}. Go by day. I could not.`;
+      return `Read this before dark. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. Another page of mine lies in ${spot(cells[1])}. Go by day. I could not.`;
     case 2:
       return `I kept to the walls I could touch. The next page I tore out is in ${spot(cells[2])}. The stone there is cold and I swear it listens. Do not stay.`;
     case 3:

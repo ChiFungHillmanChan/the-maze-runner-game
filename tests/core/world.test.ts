@@ -100,6 +100,15 @@ describe('every seed places everything', () => {
   });
 });
 
+test('M15: page 1 is read on day 1, before any night: it warns of the moving walls and points at the grooves that tell them', () => {
+  const hint = W.pages[0].hint;
+  expect(hint).not.toMatch(/seen it already/i);
+  expect(hint).toMatch(/groove/i);
+  expect(hint).toMatch(/at night the walls move/i);
+  const before = 'If you are reading this, you have seen it already: the walls move at night. Whole stretches of them slide while you are lost inside, and the way you came is gone by morning. Do not trust a map you drew yesterday. ';
+  expect(hint.length).toBeLessThanOrEqual(before.length + hint.length - hint.indexOf('Another page')); // no longer than it was: the journal fits every page
+});
+
 test('a hint sets its sector on the compass, so a player who has never been there knows which way to head', () => {
   const place: Record<string, string> = {
     N: 'the north side of the maze', NE: 'the north-east corner of the maze', E: 'the east side of the maze',
