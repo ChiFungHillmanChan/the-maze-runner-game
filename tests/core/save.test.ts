@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { SAVE_KEY, SETTINGS_KEY, clearSave, defaultSettings, loadGame, loadMarks, loadSettings, saveGame, saveMarks, saveSettings, shouldAutosave, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { MARKS_KEY, SAVE_KEY, SETTINGS_KEY, clearSave, defaultSettings, loadGame, loadMarks, loadSettings, saveGame, saveMarks, saveRun, saveSettings, shouldAutosave, type KV, type SaveData, type Settings } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 // The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
@@ -187,4 +187,48 @@ test('clearSave clears the marks too', () => {
   clearSave(kv);
   expect(loadMarks(kv, data.seed)).toEqual([]);
   expect(loadGame(kv)).toBeNull();
+});
+
+test('the dawn save writes the marks after the run: a same-seed New Game that drew nothing brings back no old marks', () => {
+  const kv = mem();
+  // The old run on this seed, saved at a dawn with its marks.
+  expect(saveRun(kv, data, [[1, 2, 3, 4], [5, 5]])).toBe(true);
+  expect(loadMarks(kv, data.seed)).toEqual([[1, 2, 3, 4], [5, 5]]);
+  // A New Game typed the same seed, drew nothing and reached its first dawn: its save carries its own (empty) marks.
+  const fresh: SaveData = { ...data, cycle: 1, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0 };
+  expect(saveRun(kv, fresh, [])).toBe(true);
+  expect(loadGame(kv)).toEqual(fresh);
+  expect(loadMarks(kv, data.seed)).toEqual([]); // Continue starts blank, as the New Game did
+  // A run on another seed: the marks follow its save, and the old seed's marks are gone with the old save.
+  expect(saveRun(kv, { ...data, seed: 8 }, [[2, 2]])).toBe(true);
+  expect(loadMarks(kv, 8)).toEqual([[2, 2]]);
+  expect(loadMarks(kv, data.seed)).toEqual([]);
+});
+
+test('marks over quota never throw and never stop the game save', () => {
+  // Storage that takes the run but refuses the marks (over quota).
+  const m = new Map<string, string>();
+  const quota: KV = {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => {
+      if (k === MARKS_KEY) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      m.set(k, v);
+    },
+    removeItem: (k) => void m.delete(k),
+  };
+  expect(() => saveMarks(quota, data.seed, [[1, 2]])).not.toThrow();
+  expect(saveMarks(quota, data.seed, [[1, 2]])).toBe(false);
+  expect(saveRun(quota, data, [[1, 2]])).toBe(true);
+  expect(loadGame(quota)).toEqual(data);
+  // Storage that refuses everything: nothing throws, the save reports the refusal, and the marks are not written
+  // after a game save that did not land (they follow the save, which is still the old one).
+  const full: KV = { getItem: () => null, setItem: () => { throw new DOMException('full', 'QuotaExceededError'); }, removeItem: () => {} };
+  expect(() => saveRun(full, data, [[1, 2]])).not.toThrow();
+  expect(saveRun(full, data, [[1, 2]])).toBe(false);
+  expect(saveRun(null, data, [])).toBe(false);
+  const kept = mem();
+  saveRun(kept, { ...data, seed: 9 }, [[3, 3]]);
+  const refusesSave: KV = { ...kept, setItem: (k, v) => { if (k === SAVE_KEY) throw new DOMException('full', 'QuotaExceededError'); kept.setItem(k, v); } };
+  expect(saveRun(refusesSave, data, [])).toBe(false);
+  expect(loadMarks(kept, 9)).toEqual([[3, 3]]); // the seed-9 save is still the one Continue loads, with its marks
 });

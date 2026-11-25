@@ -156,7 +156,19 @@ function isStroke(s: unknown): s is Stroke {
   );
 }
 
-/** False when there is no storage or it refused the write. The marks are only good for this seed's maze. */
+/**
+ * The dawn autosave: the run, then its marks, so the marks store always follows the save. A New Game on a used seed
+ * that drew nothing saves its own empty marks, and Continue brings back none of the old run's. The marks go second
+ * and never throw, so a refused marks write (over quota) never stops the game save; after a game save that was
+ * refused they are not written, as the save Continue loads is still the old one. False when the game save was refused.
+ */
+export function saveRun(kv: KV | null, data: SaveData, strokes: Stroke[]): boolean {
+  if (!saveGame(kv, data)) return false;
+  saveMarks(kv, data.seed, strokes);
+  return true;
+}
+
+/** False when there is no storage or it refused the write; never throws. The marks are only good for this seed's maze. */
 export function saveMarks(kv: KV | null, seed: number, strokes: Stroke[]): boolean {
   return write(kv, MARKS_KEY, { seed, strokes });
 }

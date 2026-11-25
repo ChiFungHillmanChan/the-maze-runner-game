@@ -202,6 +202,11 @@ export class Journal {
     this.draw();
   }
 
+  /** The marks on the map now, as the dawn save writes them. */
+  get marks(): Stroke[] {
+    return this.pen.strokes;
+  }
+
   /** The run's marks, as saved; a new run has none. */
   setMarks(strokes: Stroke[]): void {
     this.pen.strokes = strokes;

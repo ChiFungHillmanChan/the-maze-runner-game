@@ -6,7 +6,7 @@ import { GameClock, type ClockEvent } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { caughtEndsRun, exitUnlocked, newRun, type RunState } from '../core/rules';
-import { clearSave, loadMarks, saveGame, saveMarks, type KV, type SaveData, type Settings } from '../core/save';
+import { clearSave, loadMarks, saveMarks, saveRun, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
@@ -516,9 +516,11 @@ export class Game {
       case 'save': {
         const { pages, caught, nightsOutside } = this.run;
         const { x, z, yaw } = this.player;
-        saveGame(this.opts.kv, {
+        // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
+        const data: SaveData = {
           v: 1, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw },
-        });
+        };
+        saveRun(this.opts.kv, data, this.ui.journal.marks);
         return;
       }
       case 'clearSave':
