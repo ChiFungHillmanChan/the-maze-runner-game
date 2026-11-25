@@ -1,0 +1,107 @@
+import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { EDGE_COUNT, cellCenter, cellIdx, edgeBetween } from '../../src/core/grid';
+import { staticBoxSource, type BoxSource } from '../../src/game/collision';
+import { newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
+
+const r = CONFIG.PLAYER.radius;
+const open: BoxSource = () => [];
+const input = (o: Partial<MoveInput> = {}): MoveInput => ({
+  forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, ...o,
+});
+
+describe('player', () => {
+  test('newPlayer stands at the cell centre', () => {
+    const c = cellIdx(3, 20);
+    const p = newPlayer(c);
+    expect(p).toMatchObject({ yaw: 0, stamina: 1, noisy: false });
+    expect(p.x).toBeCloseTo(cellCenter(c).x);
+    expect(p.z).toBeCloseTo(cellCenter(c).z);
+  });
+
+  test('walk and sprint speeds, stamina', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    stepPlayer(p, input({ forward: 1 }), open, 1);
+    expect(p.z).toBeCloseTo(-4);
+    for (let i = 0; i < 65; i++) stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.1);
+    expect(p.stamina).toBeCloseTo(0, 1);
+    expect(p.noisy).toBe(false); // out of stamina -> walking, quiet
+    for (let i = 0; i < 90; i++) stepPlayer(p, input(), open, 0.1);
+    expect(p.stamina).toBeCloseTo(1, 1);
+  });
+
+  test('sprinting moves at 7 m/s and is noisy; standing still with sprint held is not', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.5);
+    expect(p.z).toBeCloseTo(-3.5);
+    expect(p.noisy).toBe(true);
+    expect(p.stamina).toBeCloseTo(1 - 0.5 / 6);
+    stepPlayer(p, input({ sprint: true }), open, 0.5);
+    expect(p.noisy).toBe(false);
+    expect(p.stamina).toBeCloseTo(1 - 0.5 / 6); // no drain, no regen yet
+  });
+
+  test('regen waits for the 1 s delay after sprinting', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 1);
+    const s = p.stamina;
+    stepPlayer(p, input(), open, 0.5);
+    expect(p.stamina).toBeCloseTo(s);
+    stepPlayer(p, input(), open, 0.5); // sinceSprint reaches 1
+    stepPlayer(p, input(), open, 1);
+    expect(p.stamina).toBeGreaterThan(s + 0.1);
+  });
+
+  test('diagonal input is not faster than walking', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    stepPlayer(p, input({ forward: 1, strafe: 1 }), open, 1);
+    expect(Math.hypot(p.x, p.z)).toBeCloseTo(4);
+    expect(p.x).toBeGreaterThan(0);
+    expect(p.z).toBeLessThan(0);
+  });
+
+  test('yaw turns movement; strafe goes right', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    p.yaw = Math.PI / 2; // facing east
+    stepPlayer(p, input({ forward: 1 }), open, 1);
+    expect(p.x).toBeCloseTo(4);
+    expect(p.z).toBeCloseTo(0);
+    const q = newPlayer(cellIdx(15, 15));
+    stepPlayer(q, input({ strafe: 1 }), open, 1);
+    expect(q.x).toBeCloseTo(4);
+    expect(q.z).toBeCloseTo(0);
+  });
+
+  test('look updates yaw and clamps pitch', () => {
+    const p = newPlayer(cellIdx(15, 15));
+    stepPlayer(p, input({ lookDX: 100, lookDY: -100 }), open, 0.016);
+    expect(p.yaw).toBeCloseTo(0.22);
+    expect(p.pitch).toBeCloseTo(0.22);
+    stepPlayer(p, input({ lookDY: -10000 }), open, 0.016);
+    expect(p.pitch).toBe(1.4);
+    stepPlayer(p, input({ lookDY: 100000 }), open, 0.016);
+    expect(p.pitch).toBe(-1.4);
+    stepPlayer(p, input({ lookDX: 100 }), open, 0.016, 0.01);
+    expect(p.yaw).toBeCloseTo(0.22 + 1);
+  });
+
+  test('no tunnelling at max dt (Review Focus 1)', () => {
+    const walls = new Uint8Array(EDGE_COUNT);
+    walls[edgeBetween(cellIdx(15, 15), cellIdx(15, 14))] = 1;
+    const p = newPlayer(cellIdx(15, 15));
+    p.z = -1.2;
+    for (let i = 0; i < 10; i++) stepPlayer(p, input({ forward: 1, sprint: true }), staticBoxSource(walls), 0.1);
+    expect(p.z).toBeGreaterThan(-2 + 0.3 + r - 1e-6);
+  });
+
+  test('walls stop a long frame; sliding along a wall keeps moving', () => {
+    const walls = new Uint8Array(EDGE_COUNT);
+    walls[edgeBetween(cellIdx(15, 15), cellIdx(15, 14))] = 1;
+    const p = newPlayer(cellIdx(15, 15));
+    p.yaw = Math.PI / 4; // north-east into the wall
+    p.z = -1.3;
+    stepPlayer(p, input({ forward: 1 }), staticBoxSource(walls), 0.5);
+    expect(p.z).toBeGreaterThan(-1.7 - 1e-6 + r - 1e-6);
+    expect(p.x).toBeGreaterThan(1);
+  });
+});
