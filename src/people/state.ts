@@ -268,7 +268,10 @@ export function sprintScaleOn(s: PeopleSave, day: number): number {
   return s.fedFor === day || s.sprintOn === day ? CONFIG.MEALS.sprintBonus : 1;
 }
 
-/** A dawn after `cycle`, the day that is ending: the fields grow (people/crops). Game calls it on the `dawn` action. */
+/**
+ * A dawn after `cycle`, the day that is ending: the fields grow (people/crops). PeopleSystem.onDawn calls it, in Game's
+ * dawn flow, before the dawn's save.
+ */
 export function peopleAtDawn(s: PeopleState, cycle: number): void {
   growAtDawn(s.beds, cycle);
 }
