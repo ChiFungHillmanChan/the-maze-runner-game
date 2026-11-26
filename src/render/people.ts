@@ -30,12 +30,14 @@ const WORK_MOTION: Partial<Record<PlaceId, Motion>> = {
   fields: 'dig', forestEdge: 'chop', workshop: 'chop', cookhouse: 'chop', healer: 'pickUp', pen: 'pickUp',
 };
 
-/** What a person's figure plays: their gait on the way, otherwise what they do where they are. */
+/**
+ * What a person's figure plays: their gait on the way, otherwise what they do where they are. Only the fire sits, on
+ * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15).
+ */
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
   if (pose.gait === 'jog') return 'jog';
   switch (pose.activity) {
-    case 'eat':
     case 'fire':
       return 'sit';
     case 'work':

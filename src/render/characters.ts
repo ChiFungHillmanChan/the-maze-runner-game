@@ -159,6 +159,12 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
 export const FIGURE_BOUNDS = { y: 0.9, radius: 2.2 } as const;
 
 /**
+ * Where a sitter rests, in metres from their feet: `height` up and `behind` back. Measured on the SitDown clip's held
+ * last frame, the seat of every body's trousers (tests/render/characterFiles); the fire's log seats are built to it.
+ */
+export const SEAT = { height: 0.22, behind: 0.22 } as const;
+
+/**
  * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,
  * except a new per-vertex `color` that paints each part the colour of its role (PART_ROLE). It culls by
  * FIGURE_BOUNDS. Free it with disposePerson, never by disposing its geometry, which would free the shared buffers.

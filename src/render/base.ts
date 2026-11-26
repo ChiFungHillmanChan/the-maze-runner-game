@@ -4,6 +4,8 @@ import {
   BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, BED_OFFSET, SHELTER, SHELTER_WALL, TREES, frontOf, type BaseProp,
 } from '../core/baseLayout';
 import type { Dir } from '../core/grid';
+import { PLACE_SLOTS, placeSpot } from '../people/places';
+import { SEAT } from './characters';
 import { part, partsMaterial, partsMesh, type Part } from './props';
 import { TEXTURE_METRES, type Textures } from './textures';
 
@@ -454,6 +456,37 @@ function trees(): THREE.InstancedMesh[] {
   return [trunks, canopies];
 }
 
+/** A fire seat's log: LOG_RADIUS round, LOG_LENGTH long, its flat top SEAT.height up. */
+const LOG_RADIUS = 0.13;
+const LOG_LENGTH = 0.85;
+
+/**
+ * The fire ring's seats (ruling P2-R15): a log under every campfire slot's sitter, SEAT.behind back from their feet and
+ * across their back, so the held sit pose rests on it. One instanced draw; it casts no shadow and is not solid (not in
+ * BASE_SOLIDS), so it never touches collision or the walk graph.
+ */
+function fireSeats(): THREE.InstancedMesh {
+  // Eight sides turned half a side, so a face lies flat on top; the log's length along x, its top at SEAT.height.
+  const geo = new THREE.CylinderGeometry(LOG_RADIUS, LOG_RADIUS, LOG_LENGTH, 8, 1, false, Math.PI / 8).rotateZ(Math.PI / 2);
+  geo.computeBoundingBox();
+  geo.translate(0, SEAT.height - geo.boundingBox!.max.y, 0);
+  const n = PLACE_SLOTS.campfire;
+  const seats = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: TIMBER, roughness: 0.95, flatShading: true }), n);
+  seats.name = 'fireSeats';
+  const o = new THREE.Object3D();
+  for (let i = 0; i < n; i++) {
+    const s = placeSpot('campfire', i);
+    // Their facing is (sin yaw, -cos yaw); the log lies across it, turned a little either way so the ring looks laid by hand.
+    o.position.set(s.x - Math.sin(s.yaw) * SEAT.behind, 0, s.z + Math.cos(s.yaw) * SEAT.behind);
+    o.rotation.set(0, -s.yaw + (jitter(i, 17) - 0.5) * 0.12, 0);
+    o.updateMatrix();
+    seats.setMatrixAt(i, o.matrix);
+  }
+  seats.receiveShadow = true;
+  seats.computeBoundingSphere();
+  return seats;
+}
+
 /** The worn paths (BASE_PATHS) as one flat mesh just above the grass. */
 function paths(): THREE.Mesh {
   const geo = mergeGeometries(BASE_PATHS.map((b) => new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ)
@@ -503,7 +536,7 @@ export class BaseProps extends THREE.Group {
     this.fire.position.set(fire.x, 0.9, fire.z);
 
     this.bell = bell();
-    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...trees(), this.flames, this.fire);
+    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...trees(), fireSeats(), this.flames, this.fire);
   }
 
   /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */

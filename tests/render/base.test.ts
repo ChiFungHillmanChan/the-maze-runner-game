@@ -3,7 +3,9 @@ import { describe, expect, test } from 'vitest';
 import {
   BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, SHELTER, TREES, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
 } from '../../src/core/baseLayout';
+import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { buildBase, propParts, propYaw } from '../../src/render/base';
+import { SEAT } from '../../src/render/characters';
 import type { Part } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
@@ -162,6 +164,37 @@ describe('the base, built (spec §5.3)', () => {
     trunks.geometry.computeBoundingBox();
     expect(trunks.geometry.boundingBox!.max.x).toBeCloseTo(1, 5);
     expect(trunks.geometry.boundingBox!.min.y).toBeCloseTo(0, 5);
+  });
+
+  test('every campfire slot has a seat under its sitter: one instanced log each, across their back, its top at SEAT.height', () => {
+    const g = buildBase(tex);
+    const seats = g.getObjectByName('fireSeats') as THREE.InstancedMesh;
+    expect(seats).toBeInstanceOf(THREE.InstancedMesh);
+    expect(seats.count).toBe(PLACE_SLOTS.campfire);
+    seats.geometry.computeBoundingBox();
+    const local = seats.geometry.boundingBox!;
+    const m = new THREE.Matrix4(), inv = new THREE.Matrix4(), p = new THREE.Vector3();
+    for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
+      const s = placeSpot('campfire', i);
+      // Where the sitter's seat is: SEAT.behind back from their feet, against their facing (yaw 0 faces -z).
+      const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+      const under = (side: number) => new THREE.Vector3(s.x - fx * SEAT.behind + fz * side, SEAT.height - 0.01, s.z - fz * SEAT.behind - fx * side);
+      // Some log's top is under that point and 0.2 m either side of it, across their back, and no log but one.
+      const holding = [];
+      for (let k = 0; k < seats.count; k++) {
+        seats.getMatrixAt(k, m);
+        inv.copy(m).invert();
+        if ([-0.2, 0, 0.2].every((side) => local.containsPoint(p.copy(under(side)).applyMatrix4(inv)))) holding.push(k);
+      }
+      expect(holding, `slot ${i}`).toHaveLength(1);
+      // Its top is at SEAT.height there, not above it.
+      seats.getMatrixAt(holding[0], m);
+      inv.copy(m).invert();
+      expect(local.containsPoint(p.copy(under(0)).setY(SEAT.height + 0.01).applyMatrix4(inv)), `slot ${i}`).toBe(false);
+    }
+    // One draw: knee-low logs cast no shadow worth a second one. They are not solid either (BASE_SOLIDS never hears of them).
+    expect(seats.castShadow).toBe(false);
+    expect(seats.receiveShadow).toBe(true);
   });
 
   test('the paths lie flat just above the grass, gate to gate', () => {

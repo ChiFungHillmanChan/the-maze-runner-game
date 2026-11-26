@@ -60,6 +60,20 @@ test('animTier', () => {
   expect(animTier(30, true, 'high')).toBe('full');
 });
 
+test('eating at the cookhouse plays idle, not sit; the sit is for the fire only (ruling P2-R15)', () => {
+  // The eating arc has no seats, so eaters stand; the fire ring has a log under every sitter (render/base).
+  const bram = npcDef('bram'), seed = 3, day = 2;
+  const stops = stopsFor(bram, day, seed);
+  const restAt = (activity: 'eat' | 'fire'): NpcPose => {
+    const k = stops.findIndex((s) => s.activity === activity);
+    const p = poseAt(bram, at(day, stops[k + 1].from - 1), seed);
+    expect(p).toMatchObject({ activity, gait: 'still', place: activity === 'eat' ? 'cookhouse' : 'campfire' });
+    return p;
+  };
+  expect(motionFor(restAt('eat'))).toBe('idle');
+  expect(motionFor(restAt('fire'))).toBe('sit');
+});
+
 test('motionFor', () => {
   const rook = npcDef('rook'), seed = 3, day = 2;
   const stops = stopsFor(rook, day, seed);
@@ -75,7 +89,6 @@ test('motionFor', () => {
   expect(motionFor(there('chartHouse'))).toBe('idle');
   expect(motionFor(standing('juno', 0, 0, { activity: 'hurt' }))).toBe('lie');
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire' }))).toBe('sit');
-  expect(motionFor(standing('rook', 0, 0, { activity: 'eat', place: 'cookhouse' }))).toBe('sit');
   expect(motionFor(standing('kit', 0, 0, { activity: 'ring', place: 'bellTower' }))).toBe('chop');
   expect(motionFor(standing('juno', 0, 0, { activity: 'work', place: 'healer' }))).toBe('pickUp');
   expect(motionFor(standing('fen', 0, 0, { activity: 'work', place: 'pen' }))).toBe('pickUp');

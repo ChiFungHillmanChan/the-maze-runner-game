@@ -5,7 +5,7 @@ import type { AnimationClip, Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, makePerson, motionClips, prepareBody } from '../../src/render/characters';
+import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, SEAT, makePerson, motionClips, prepareBody } from '../../src/render/characters';
 
 const DIR = 'public/characters';
 /** The pack's 17 clips (P2-R1), spelt as the pack spells them. */
@@ -156,4 +156,36 @@ test('every body, in every pose of every clip, stays inside its culling sphere',
   expect(worst).toBeLessThan(1);
   expect(worst).toBeGreaterThan(0.8); // and it is not needlessly loose
   expect(FIGURE_BOUNDS.y).toBeGreaterThan(0);
+});
+
+test('the held SitDown frame rests every body on SEAT: the seat of its trousers that high, that far behind its feet', async () => {
+  // Measured, not guessed (ruling P2-R15): the fire's log seats (render/base) are built to SEAT.
+  const sit = motionClips((await parseGlb('anims.glb')).animations).get('sit')!;
+  const TROUSERS = 0xff0000;
+  const v = new THREE.Vector3(), c = new THREE.Color();
+  for (const id of BODY_IDS) {
+    const person = makePerson(prepareBody((await parseGlb(`${id}.glb`)).scene), { skin: 0x102030, hair: 0x203040, shirt: 0x304050, trousers: TROUSERS, accent: 0x405060 });
+    let mesh!: THREE.SkinnedMesh;
+    person.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
+    const mixer = new THREE.AnimationMixer(person);
+    mixer.clipAction(sit).setLoop(THREE.LoopOnce, 1).play().clampWhenFinished = true;
+    mixer.update(sit.duration + 1);
+    person.updateMatrixWorld(true);
+    mesh.skeleton.update();
+    // The figure stands at the origin facing +z (yaw π): behind its feet is -z.
+    const color = mesh.geometry.getAttribute('color');
+    let low = Infinity, back = Infinity, front = -Infinity;
+    for (let i = 0; i < color.count; i++) {
+      if (c.fromBufferAttribute(color, i).getHex() !== TROUSERS) continue;
+      mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
+      if (v.z > -0.1) continue; // the thighs and knees ahead
+      low = Math.min(low, v.y);
+      if (v.y < SEAT.height + 0.05) { back = Math.min(back, v.z); front = Math.max(front, v.z); }
+    }
+    expect(low, id).toBeGreaterThan(SEAT.height - 0.03);
+    expect(low, id).toBeLessThan(SEAT.height + 0.015);
+    // What sits on the seat spans the point SEAT.behind back from the feet.
+    expect(back, id).toBeLessThan(-SEAT.behind);
+    expect(front, id).toBeGreaterThan(-SEAT.behind);
+  }
 });
