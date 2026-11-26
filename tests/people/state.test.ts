@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { TREES } from '../../src/core/baseLayout';
+import { FELL_ORDER } from '../../src/people/duties';
 import { rngFor } from '../../src/core/rng';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import {
@@ -111,7 +112,7 @@ describe('trust (spec §6.5)', () => {
     const live = IDS.filter((id) => SPECIALS[id]?.live);
     expect(live).toEqual(['tamsin', 'ewan']);
     expect(SPECIALS.ewan).toEqual({ level: 2, id: 'sharpTools', label: 'Ewan sharpens your tools: fewer strokes for every job.', live: true });
-    expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true });
+    expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true, on: 'duty' });
     const hooks: [NpcId, number, string][] = [
       ['juno', 1, 'remedy'], ['kit', 1, 'lateList'], ['pell', 2, 'schedule'], ['mara', 2, 'route'], ['bram', 2, 'resin'],
       ['fen', 2, 'wool'], ['rook', 2, 'ear'], ['ivo', 2, 'cache'], ['cass', 2, 'rhythm'], ['oren', 3, 'rival'],
@@ -175,10 +176,11 @@ describe('the state and its save (spec §10)', () => {
     expect(readPeople(JSON.parse(JSON.stringify(snap)))).toEqual(snap);
   });
 
-  test('readPeople keeps felled within the trees and fedFor within the days a save can know', () => {
+  test('readPeople keeps felled within the trees there are to fell (FELL_ORDER) and fedFor within the days a save can know', () => {
     const at = (patch: Record<string, unknown>) => readPeople({ ...newPeople(), ...patch });
-    expect(at({ felled: TREES.length, fedFor: LAST_DAY })).toMatchObject({ felled: TREES.length, fedFor: LAST_DAY });
-    for (const felled of [TREES.length + 1, -1, 1.5, '2', null]) expect(at({ felled }).felled).toBe(0);
+    expect(FELL_ORDER.length).toBeLessThan(TREES.length); // the resin trees and the meeting's cover are never felled
+    expect(at({ felled: FELL_ORDER.length, fedFor: LAST_DAY })).toMatchObject({ felled: FELL_ORDER.length, fedFor: LAST_DAY });
+    for (const felled of [FELL_ORDER.length + 1, TREES.length, -1, 1.5, '2', null]) expect(at({ felled }).felled).toBe(0);
     for (const fedFor of [LAST_DAY + 1, -1, 4.5, '5', null]) expect(at({ fedFor }).fedFor).toBe(0);
     expect(at({ hands: 'meal' }).hands).toBe('meal');
     for (const hands of ['axe', 'Meal', 1, {}]) expect(at({ hands }).hands).toBeNull();
@@ -223,5 +225,18 @@ describe('the state and its save (spec §10)', () => {
     // A bad flag takes no place in the count.
     const mixed = { 'Bad name': 1, ...Object.fromEntries(Object.entries(many).slice(0, MAX_FLAGS)) };
     expect(Object.keys(readPeople({ ...newPeople(), story: { act: 1, flags: mixed } }).story.flags)).toHaveLength(MAX_FLAGS);
+  });
+
+  test('the cap never drops a death (dead.<id>) or the cage, wherever they come: they keep their places first', () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_FLAGS + 500 }, (_, i) => [`seen.${i}`, 3]));
+    const late = { ...many, 'dead.ivo': 9, cage: 7, 'dead.bram': 12 };
+    const flags = readPeople({ ...newPeople(), story: { act: 1, flags: late } }).story.flags;
+    expect(Object.keys(flags)).toHaveLength(MAX_FLAGS);
+    expect(flags).toMatchObject({ 'dead.ivo': 9, cage: 7, 'dead.bram': 12 });
+    // The rest are the first the save gives, as before.
+    expect(Object.keys(flags).filter((n) => n.startsWith('seen.'))).toEqual(Object.keys(many).slice(0, MAX_FLAGS - 3));
+    // Under the cap nothing is dropped.
+    const few = { 'met.kit': 2, 'dead.ivo': 9 };
+    expect(readPeople({ ...newPeople(), story: { act: 1, flags: few } }).story.flags).toEqual(few);
   });
 });

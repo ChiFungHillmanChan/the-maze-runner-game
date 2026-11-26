@@ -3,7 +3,10 @@ import { CONFIG } from '../../src/config';
 import type { ClockEvent } from '../../src/core/clock';
 import { DUTY_WITH, FELL_ORDER, type StationId } from '../../src/people/duties';
 import { DutyRunner, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
-import { hasFlag, livePeople, newPeople, setFlag, type PeopleState, type Stores } from '../../src/people/state';
+import {
+  SPECIALS, applyTrust, hasFlag, livePeople, newPeople, setFlag, trustLevel, type PeopleState, type Stores,
+} from '../../src/people/state';
+import { applyEffects } from '../../src/people/talk';
 import type { NpcId } from '../../src/people/cast';
 
 // Mini-tasks: hold, tap, rhythm and carry, counted against a station (spec §6.5; ruling C13). Pure: a frame is data.
@@ -375,6 +378,57 @@ describe('the duty runner', () => {
     // Twice in a day, still once.
     expect(near(a, () => ['bram'])).toBe(true);
     expect(a.trust.bram).toBe(was + CONFIG.TRUST.duty);
+  });
+});
+
+describe('a special that needs a duty (ruling P2-R43)', () => {
+  /** A talk with `npc` every day from 1 to 20, and a bowl handed over each day: all a chat and a meal can give. */
+  const chatsAndBowls = (npc: NpcId): PeopleState => {
+    const st = fresh();
+    applyTrust(st, npc, 'intro', 1);
+    for (let day = 1; day <= 20; day++) {
+      applyTrust(st, npc, 'talk', day);
+      st.hands = 'meal';
+      applyEffects(st, npc, [{ giveMeal: true }], day);
+    }
+    return st;
+  };
+
+  test.each([['tamsin', 'cook.meal'], ['juno', 'heal.herbs']] as const)(
+    "%s's: talks and bowls to day 20 unlock nothing, a %s duty away from her neither; one beside her does",
+    (npc, task) => {
+      const sp = SPECIALS[npc]!;
+      expect(sp.on).toBe('duty');
+      expect(DUTY_WITH[TASKS[task].duty]).toBe(npc);
+      const st = chatsAndBowls(npc);
+      expect(trustLevel(st.trust[npc])).toBeGreaterThanOrEqual(sp.level); // at its level long since
+      expect(hasFlag(st, `special.${npc}`)).toBe(false);
+      const r = new DutyRunner();
+      expect(r.start(TASKS[task], st, START, 1, null)).toBeNull();
+      expect(play(r, st, 21, [], START)).toBe('done'); // done, but she was never near: no duty with her
+      expect(hasFlag(st, `special.${npc}`)).toBe(false);
+      expect(r.start(TASKS[task], st, START + 900, 1, null)).toBeNull();
+      expect(play(r, st, 22, [npc], START + 900)).toBe('done');
+      expect(st.story.flags[`special.${npc}`]).toBe(22);
+    },
+  );
+
+  test('a duty below her level unlocks nothing, and the duty that brings her to it does', () => {
+    const st = fresh();
+    st.trust.tamsin = CONFIG.TRUST.levels[0] - CONFIG.TRUST.duty - 1;
+    expect(applyTrust(st, 'tamsin', 'duty', 3)?.special).toBeNull();
+    expect(applyTrust(st, 'tamsin', 'duty', 4)).toMatchObject({ levelUp: 1, special: 'gossip' });
+  });
+
+  test('a special with no event named unlocks on any event that finds trust at its level, as before', () => {
+    expect(SPECIALS.ewan!.on).toBeUndefined();
+    const st = fresh();
+    st.trust.ewan = CONFIG.TRUST.levels[1] - CONFIG.TRUST.talk;
+    expect(applyTrust(st, 'ewan', 'talk', 2)).toMatchObject({ levelUp: 2, special: 'sharpTools' });
+    st.trust.rook = CONFIG.TRUST.levels[1] + 10;
+    st.hands = 'meal';
+    expect(applyEffects(st, 'rook', [{ giveMeal: true }], 2).changes[0]).toMatchObject({ npc: 'rook', special: 'ear' });
+    for (const def of Object.entries(SPECIALS)) if (def[0] !== 'tamsin' && def[0] !== 'juno') expect(def[1]?.on, def[0]).toBeUndefined();
   });
 });
 

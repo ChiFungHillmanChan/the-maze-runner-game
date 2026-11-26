@@ -6,7 +6,7 @@ import { mulberry32 } from '../../src/core/rng';
 import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
 import { presentAt } from '../../src/people/routine';
-import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
+import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn } from '../../src/people/state';
 import {
   LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
   importSave, loadSettings, loadSlot, loadSlotMarks, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
@@ -390,6 +390,17 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
     expect(back).toEqual(save);
     expect('today' in back.people).toBe(false);
     expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [] });
+  });
+
+  test('a v3 save from before the kept sprint bonus loads, its bonus read from fedFor as before', () => {
+    const kv = mem();
+    expect(saveSlot(kv, 1, { ...data, people: { ...newPeople(), fedFor: 4 } }, [])).toBe(true);
+    const stored = JSON.parse(kv.getItem(slotKey(1))!);
+    delete stored.people.sprintOn; // as a build before it wrote the block
+    kv.setItem(slotKey(1), JSON.stringify(stored));
+    const back = loadSlot(kv, 1)!;
+    expect(back.people).toMatchObject({ fedFor: 4, sprintOn: 0 });
+    expect([3, 4, 5].map((d) => sprintScaleOn(back.people, d))).toEqual([1, CONFIG.MEALS.sprintBonus, 1]);
   });
 
   test('a day-40 v2 save migrates: default people, the slot reads Day 40', () => {

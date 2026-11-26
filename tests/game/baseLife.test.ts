@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { SoundPos } from '../../src/audio/audio';
 import { cookhouseLevel } from '../../src/audio/soundscape';
 import { CONFIG } from '../../src/config';
-import { PHASE_LENGTH, type TimePoint } from '../../src/core/clock';
+import { PHASE_LENGTH, clockJumped, type TimePoint } from '../../src/core/clock';
 import { BASE_PROPS } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
 import { BaseLife, bellSwing, cageAt, toolAt, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
@@ -17,7 +17,7 @@ import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, stationSpot } from '../../src/people/duties';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
-import { MEAL_TIMES, hasFlag, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
+import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
 import { GOAT_COUNT } from '../../src/render/animals';
 
 // Base life (game/baseLife): meals at the cookhouse, the cage every seventh day, the dusk bell, the goats and the
@@ -60,6 +60,7 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
    * before the step); or, given `to`, it jumps there, which brings none (a sleep, a reload, a debug key).
    */
   const frame = (to?: TimePoint, input: Partial<InputFrame> = {}, aim: Interaction | null = null): StepFrame => {
+    const from = tp;
     if (to) tp = to;
     else {
       let { day, phase, t } = tp;
@@ -74,7 +75,7 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
       tp = { day, phase, t };
       for (const e of events) sys.onClock({ type: 'phase', phase: e.phase, day: e.day });
     }
-    const f: StepFrame = { dt: DT, tp, input: keys(input), player, target: aim };
+    const f: StepFrame = { dt: DT, tp, jumped: clockJumped(from, tp, DT), input: keys(input), player, target: aim };
     if (aim && f.input.interact) sys.use(aim, f);
     sys.step(f);
     sys.draw();
@@ -104,7 +105,7 @@ describe('the cage (spec §6.6; ruling C9)', () => {
     for (let i = 0; i < 20; i++) r.frame();
     expect(r.toasts).toEqual(['The cage came up: seeds, cloth and herbs.']);
     expect(r.people.stores).toEqual({ ...before, seeds: before.seeds + supplies.seeds, cloth: before.cloth + supplies.cloth, herbs: before.herbs + supplies.herbs });
-    expect(hasFlag(r.people, 'cage.7')).toBe(true);
+    expect(r.people.story.flags.cage).toBe(7);
     expect(r.sounds.lift).toHaveLength(1); // the lift is heard from the hatch, as long as it takes
     expect(r.sounds.lift[0][1]).toBeCloseTo(hatch + liftSeconds, 0);
     r.frame(at(7, 'day', 300));
@@ -142,13 +143,30 @@ describe('the cage (spec §6.6; ruling C9)', () => {
     expect(cageArrive(again, 0)).toBeNull();
   });
 
+  test('the cage keeps one flag, the last day it came up, however many days it comes up', () => {
+    const st = livePeople(newPeople());
+    const days = Array.from({ length: 70 }, (_, i) => i + 1).filter((d) => cageArrive(st, d) !== null);
+    expect(days).toEqual([7, 14, 18, 21, 28, 34, 35, 42, 49, 56, 63, 70]); // supplies every CAGE.every days; Tove, Arlo
+    const cageFlags = Object.keys(st.story.flags).filter((n) => n.startsWith('cage'));
+    expect(cageFlags).toEqual(['cage']);
+    expect(st.story.flags.cage).toBe(70);
+    // A day it came up before, or one before the last, brings nothing again.
+    for (const d of [7, 18, 63, 70]) expect(cageArrive(st, d)).toBeNull();
+    // A save from before kept a flag a day (cage.<day>): it reads as the one flag, the latest of them.
+    const old = { ...newPeople(), story: { act: 1, flags: { 'cage.7': 7, 'met.kit': 2, 'cage.14': 14 } } };
+    const back = livePeople(readPeople(JSON.parse(JSON.stringify(old))));
+    expect(back.story.flags).toEqual({ cage: 14, 'met.kit': 2 });
+    expect(cageArrive(back, 14)).toBeNull();
+    expect(cageArrive(back, 18)).toEqual({ kind: 'arrival', npc: 'tove' });
+  });
+
   test("an arrival's day: someone new comes up, and the stores stay as they were", () => {
     const r = rig(at(18, 'day', riseAt - 0.5));
     const before = { ...r.people.stores };
     for (let i = 0; i < 10; i++) r.frame();
     expect(r.toasts).toEqual(['Someone new came up in the cage.']);
     expect(r.people.stores).toEqual(before);
-    expect(hasFlag(r.people, 'cage.18')).toBe(true);
+    expect(r.people.story.flags.cage).toBe(18);
   });
 
   test('the cage is drawn from the clock: up from riseAt, crates by it until dusk, then back down', () => {

@@ -22,7 +22,7 @@ describe('crops grow by dawns (spec §6.5)', () => {
   test('sown on day 3 and watered on 3, 4 and 5, the bed is ripe after the dawn of cycle 5; a reload gives the same field', () => {
     const b = sown();
     finishFarmTask(b, 'farm.plant', 3);
-    expect(b).toEqual({ stage: 'sown', growth: 0, wateredOn: 0 });
+    expect(b).toEqual({ stage: 'sown', growth: 0, wateredOn: 3 }); // planting waters it
     live(b, 3, 4, [3, 4]);
     expect(b).toMatchObject({ stage: 'sown', growth: 2 });
     live(b, 5, 5, [5]);
@@ -58,6 +58,36 @@ describe('crops grow by dawns (spec §6.5)', () => {
     const dry = sown();
     live(dry, 3, 12, []);
     expect(dry).toEqual({ stage: 'sown', growth: 0, wateredOn: 0 });
+  });
+
+  test('a dawn grows a bed once: the same dawn again (twice in the dawn flow, say) grows nothing more', () => {
+    const b = sown();
+    finishFarmTask(b, 'farm.water', 4);
+    growAtDawn([b], 4);
+    growAtDawn([b], 4);
+    expect(b).toMatchObject({ stage: 'sown', growth: 1 });
+    // So for the people's dawn work, which grows the fields.
+    const s = livePeople(newPeople());
+    s.beds[1] = { stage: 'sown', growth: GROW - 1, wateredOn: 6 };
+    s.beds[2] = { stage: 'sown', growth: 0, wateredOn: 6 };
+    peopleAtDawn(s, 6);
+    peopleAtDawn(s, 6);
+    expect(s.beds[1]).toMatchObject({ stage: 'ripe', growth: GROW });
+    expect(s.beds[2]).toMatchObject({ stage: 'sown', growth: 1 });
+    // The next day's water, and its dawn, grow it on as ever.
+    finishFarmTask(s.beds[2], 'farm.water', 7);
+    peopleAtDawn(s, 7);
+    expect(s.beds[2].growth).toBe(2);
+  });
+
+  test('planting waters the bed (its last step is the water): it counts that day, and asks no more water then', () => {
+    const b: Bed = { stage: 'tilled', growth: 0, wateredOn: 0 };
+    finishFarmTask(b, 'farm.plant', 5);
+    expect(b).toEqual({ stage: 'sown', growth: 0, wateredOn: 5 });
+    expect(farmTaskFor(b, 5)).toBeNull(); // watered today
+    growAtDawn([b], 5);
+    expect(b).toMatchObject({ stage: 'sown', growth: 1 });
+    expect(farmTaskFor(b, 6)).toBe('farm.water');
   });
 
   test('only a sown bed grows: a bare, tilled or ripe one does not, and a dawn waters nothing', () => {

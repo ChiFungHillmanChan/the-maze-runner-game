@@ -254,14 +254,14 @@ describe('extra use anchors (run systems)', () => {
       seed: 1, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), characters: new Promise<CharacterKit>(() => {}),
       compile: () => {}, timePoint: () => day, timeScale: () => 1, tier: () => 'high', player: p, people: livePeople(newPeople()),
       dialogue: { isOpen: false, open: () => void opened++, close: () => {}, onChoose: () => {}, onClose: () => {} },
-      audio: { murmur: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {}, letGo: () => {},
+      audio: { murmur: () => {}, hush: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {},
       journalOpen: () => false,
     });
     const input: InputFrame = {
       forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact, useHeld: false, lantern: false, journal: false,
       pause: false, pen: false,
     };
-    expect(people.use(target!, { dt, tp: day, input, player: p, target })).toBe(false);
+    expect(people.use(target!, { dt, tp: day, jumped: false, input, player: p, target })).toBe(false);
     expect(opened).toBe(0);
     people.dispose();
   });

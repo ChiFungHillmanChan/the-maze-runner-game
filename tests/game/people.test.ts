@@ -11,7 +11,7 @@ import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
 import { placeSpot } from '../../src/people/places';
 import { hurtToday, meetingPlace, poseAt, presentAt } from '../../src/people/routine';
-import { hasFlag, livePeople, newPeople } from '../../src/people/state';
+import { SPECIALS, hasFlag, livePeople, newPeople } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
 import { prepareBody, type CharacterKit } from '../../src/render/characters';
 import { synthBody } from '../render/synthBody';
@@ -45,13 +45,13 @@ function host(characters: Promise<CharacterKit>) {
   const h = {
     tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn(),
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130),
-    people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
-    letGo: vi.fn(), touch: false, journal: false,
+    people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), hush: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
+    touch: false, journal: false,
   };
   const ph: PeopleHost = {
     seed: 4, scene: h.scene, camera: h.camera, characters, compile: h.compile, timePoint: () => h.tp, timeScale: () => h.timeScale,
-    tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur },
-    notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, letGo: h.letGo, journalOpen: () => h.journal,
+    tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur, hush: h.hush },
+    notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, journalOpen: () => h.journal,
   };
   return { h, ph };
 }
@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 const frame = (tp: TimePoint, dt: number, player = { x: 1e6, z: 1e6, crouched: false }): StepFrame =>
-  ({ dt, tp, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
+  ({ dt, tp, jumped: false, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const WHISPERERS = CAST.filter((d) => d.whisperer);
@@ -173,19 +173,18 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   h.panel.onChoose(0); // the talk is over: a stray pick does nothing
   expect(h.requestLock).toHaveBeenCalledTimes(1);
 
-  // Again the same day: the talk counts once a day. Esc walks away with nothing applied and asks for no lock.
+  // Again the same day: the talk counts once a day. × Leave (touch mode) walks away with nothing applied, and the same
+  // tap takes the run back to play (ruling P2-R42).
   const trust = h.people.trust.rook, flags = { ...h.people.story.flags };
   h.touch = true;
   people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
   expect(h.panel.shown).toMatchObject({ touch: true });
   expect(h.people.trust.rook).toBe(trust);
   now += 1;
-  expect(h.letGo).not.toHaveBeenCalled();
   h.panel.onClose();
   expect(people.holding()).toBe(false);
   expect(h.people.story.flags).toEqual(flags);
-  expect(h.requestLock).toHaveBeenCalledTimes(1);
-  expect(h.letGo).toHaveBeenCalledTimes(1); // in touch mode the run lets go, as Esc does in play
+  expect(h.requestLock).toHaveBeenCalledTimes(2);
   // The figures are told who is talking only while the talk is open.
   const update = vi.spyOn(people.view, 'update');
   people.draw(0, 1 / 60);
@@ -197,6 +196,123 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   people.dispose();
   expect(h.panel.isOpen).toBe(false);
   expect(people.holding()).toBe(false);
+});
+
+test('leaving a talk (P2-R42): × on touch goes straight back to play in the same tap; Esc on a desktop lands on the pause menu', () => {
+  for (const touch of [true, false]) {
+    const { h, ph } = host(Promise.resolve(kit()));
+    h.touch = touch;
+    const people = new PeopleSystem(ph);
+    people.step(frame(h.tp, 0));
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(people.holding()).toBe(true);
+    const trust = { ...h.people.trust }, flags = { ...h.people.story.flags };
+    now += 1;
+    h.panel.onClose(); // the panel's close: × in touch mode, Esc on either
+    expect(people.holding(), `touch ${touch}`).toBe(false);
+    expect(h.panel.isOpen).toBe(false);
+    expect(h.people.trust).toEqual(trust); // nothing applied
+    expect(h.people.story.flags).toEqual(flags);
+    // Touch: the run takes the player back at once. Desktop: the browser dropped the lock for Esc, so the run lands
+    // on its pause menu and asks for nothing.
+    expect(h.requestLock, `touch ${touch}`).toHaveBeenCalledTimes(touch ? 1 : 0);
+    h.panel.onClose(); // a second close, with no talk open, does nothing more
+    expect(h.requestLock).toHaveBeenCalledTimes(touch ? 1 : 0);
+    vi.restoreAllMocks();
+  }
+});
+
+test("every way a talk ends hushes the partner's murmur, once: ×/Esc, the last reply, a catch, the run's end", () => {
+  const ends: Record<string, (people: PeopleSystem, h: ReturnType<typeof host>['h']) => void> = {
+    'the panel closed (× or Esc)': (_, h) => h.panel.onClose(),
+    'the last reply': (_, h) => {
+      h.panel.onChoose(1); // Rook's intro: "Who are all of you?", then the rules
+      h.panel.onChoose(0); // "I'll keep them.": the last reply, which ends it
+    },
+    'a catch (endTalk)': (people) => people.endTalk(),
+    "the run's end (dispose)": (people) => people.dispose(),
+  };
+  for (const [how, end] of Object.entries(ends)) {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    people.step(frame(h.tp, 0));
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(people.holding(), how).toBe(true);
+    now += 1;
+    expect(h.hush, how).not.toHaveBeenCalled(); // a talk open murmurs on (the next node's murmur cuts the last itself)
+    end(people, h);
+    expect(people.holding(), how).toBe(false);
+    expect(h.hush, how).toHaveBeenCalledTimes(1);
+    // Nothing open, nothing more to hush.
+    h.panel.onClose();
+    people.endTalk();
+    expect(h.hush, how).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  }
+});
+
+test("a live special's unlock is a toast, once; a hook special's unlocks without a word", () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  let now = 100;
+  vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  // Ewan's sharp tools are live: the talk that brings him to their level says so.
+  const ewan = SPECIALS.ewan!;
+  h.people.trust.ewan = CONFIG.TRUST.levels[ewan.level - 1] - CONFIG.TRUST.talk;
+  people.use({ kind: 'talk', npc: 'ewan' }, frame(h.tp, 1 / 60));
+  expect(hasFlag(h.people, 'special.ewan')).toBe(true);
+  expect(h.notify.mock.calls).toEqual([[ewan.label]]);
+  now += 1;
+  h.panel.onClose();
+  // Rook's is a hook: it unlocks, and nothing is said.
+  const rook = SPECIALS.rook!;
+  expect(rook.live).toBe(false);
+  h.people.trust.rook = CONFIG.TRUST.levels[rook.level - 1] - CONFIG.TRUST.talk;
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(hasFlag(h.people, 'special.rook')).toBe(true);
+  now += 1;
+  h.panel.onClose();
+  // The next day Ewan's talk counts again, but his special is long since unlocked: no second toast.
+  h.tp = { ...h.tp, day: h.tp.day + 1 };
+  people.step(frame(h.tp, 0));
+  people.use({ kind: 'talk', npc: 'ewan' }, frame(h.tp, 1 / 60));
+  expect(h.notify.mock.calls).toEqual([[ewan.label]]);
+});
+
+test("a talk opens on the trust its own talk event leaves: the first node sees the level, and the special, just reached", () => {
+  // Stand-in scripts, gated on what opening the talk brings: Rook's level 1, and Ewan's special (at his level 2).
+  const written = { rook: SCRIPTS.rook, ewan: SCRIPTS.ewan };
+  const two = [{ text: 'Right.', next: 'end' }, { text: 'Sure.', next: 'end' }];
+  SCRIPTS.rook = {
+    npc: 'rook', openers: [{ when: { trust: [1, 3] }, node: 'known' }, { when: {}, node: 'wary' }],
+    nodes: { known: { lines: ['You again.'], replies: two }, wary: { lines: ['Who are you?'], replies: two } }, everyday: [], storyTopics: [],
+  };
+  SCRIPTS.ewan = {
+    npc: 'ewan', openers: [{ when: { flag: 'special.ewan' }, node: 'sharp' }, { when: {}, node: 'blunt' }],
+    nodes: { sharp: { lines: ['Give me your tools.'], replies: two }, blunt: { lines: ['Hm.'], replies: two } }, everyday: [], storyTopics: [],
+  };
+  try {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    people.step(frame(h.tp, 0));
+    vi.spyOn(performance, 'now').mockImplementation(() => 100_000);
+    h.people.trust.rook = CONFIG.TRUST.levels[0] - CONFIG.TRUST.talk;
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(h.people.trust.rook).toBe(CONFIG.TRUST.levels[0]);
+    expect(h.panel.shown!.view.node).toBe('known');
+    h.panel.onClose();
+    h.people.trust.ewan = CONFIG.TRUST.levels[1] - CONFIG.TRUST.talk;
+    people.use({ kind: 'talk', npc: 'ewan' }, frame(h.tp, 1 / 60));
+    expect(hasFlag(h.people, 'special.ewan')).toBe(true);
+    expect(h.panel.shown!.view.node).toBe('sharp');
+  } finally {
+    Object.assign(SCRIPTS, written);
+  }
 });
 
 test('Sol says nothing: a toast that marks him met and opens nothing', () => {
