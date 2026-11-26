@@ -33,12 +33,13 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const tools: [string, { x: number; z: number }][] = [];
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
+  let journal = false;
   const host: DutyHost = {
     seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: {
       footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
-    journalOpen: () => false,
+    journalOpen: () => journal,
   };
   const sys = new DutySystem(host);
   const player = newPlayer(0);
@@ -95,10 +96,39 @@ function rig(day = 1, poses: NpcPose[] = []) {
       }
     }
   };
-  return { sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, line: () => line, tp: () => tp };
+  /** Opens (true) or closes the journal, as the player's J would. */
+  const setJournal = (open: boolean) => void (journal = open);
+  return { sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
+  test('the journal opened mid-task: the task waits, kept, with nothing offered or counted, and goes on once it closes', () => {
+    const r = rig(1);
+    r.stand('bed4');
+    r.frame({ interact: true }, 'duty', 'bed4'); // field 4 is bare: till it
+    const run = r.sys.runner.run!;
+    expect(run.def.id).toBe('farm.till');
+    r.beat();
+    expect(run.progress).toBe(1);
+    const toasts = r.toasts.length;
+    r.setJournal(true);
+    // Open, it offers nothing to aim at, the task's own target and the board too, so no press reaches the task.
+    expect(r.sys.anchors(r.tp())).toEqual([]);
+    for (let i = 0; i < 4; i++) r.beat();
+    expect(r.sys.runner.run).toBe(run); // kept: not dropped, not told
+    expect(run.progress).toBe(1); // and nothing counted
+    expect(r.toasts).toHaveLength(toasts);
+    expect(r.panels.at(-1)).not.toBeNull(); // its panel stays up
+    // Closed, the next beats count again, and the task is done.
+    r.setJournal(false);
+    expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'task')).toBe(true);
+    r.beat();
+    expect(run.progress).toBe(2);
+    r.work();
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.people.beds[3].stage).toBe('tilled');
+  });
+
   test("the board says today's duty; the HUD reads Duty: …, then Duty done; Bram near earns his trust", () => {
     const bram = (x: number, z: number): NpcPose => ({ id: 'bram', x, z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true });
     const bed4 = spot('bed4');
