@@ -231,9 +231,7 @@ export class Game {
       seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
       timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.view.quality.tier, player: this.player,
       people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
-      freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), letGo: () => {
-        if (this.control.touch) this.control.disengage('pause');
-      }, journalOpen: () => this.ui.journal.isOpen,
+      freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
     });
     const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
     this.duties = new DutySystem({

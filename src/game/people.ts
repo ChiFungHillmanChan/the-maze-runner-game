@@ -43,14 +43,15 @@ export interface PeopleHost {
   readonly audio: Pick<AudioEngine, 'murmur'>;
   /** A toast on the next HUD update. */
   notify(text: string): void;
-  /** Touch mode now: the replies carry no digit. */
+  /** Touch mode now: the replies carry no digit, and leaving a talk goes straight back to play (walkAway). */
   touch(): boolean;
   /** Frees the pointer lock, if the page holds it (desktop), so the replies can be clicked. */
   freeLock(): void;
-  /** Takes the run's input back (Game.requestLock). Called inside the click or keydown that picked the last reply. */
+  /**
+   * Takes the run's input back (Game.requestLock). Called inside the click or keydown that picked the last reply, and
+   * in touch mode inside the tap that left the talk.
+   */
   requestLock(): void;
-  /** Esc walked away: in touch mode the run lets go, as Esc does in play; on a desktop the lock is free already. */
-  letGo(): void;
   /** The journal is open: nobody can be talked to until it closes. */
   journalOpen(): boolean;
 }
@@ -206,11 +207,14 @@ export class PeopleSystem implements RunSystem {
     this.host.requestLock();
   }
 
-  /** Esc: the talk ends with nothing applied (Review Focus 4), and the run lands on its pause menu. */
+  /**
+   * Leaving the talk, × or Esc: it ends with nothing applied (Review Focus 4). In touch mode the same tap takes the run
+   * back to play (ruling P2-R42); on a desktop Esc dropped the pointer lock, so the run lands on its pause menu.
+   */
   private walkAway(): void {
     if (!this.talk) return;
     this.end();
-    this.host.letGo();
+    if (this.host.touch()) this.host.requestLock();
   }
 
   /** A node of the talk on screen, and the partner's murmur under it: a phrase for each line. */
