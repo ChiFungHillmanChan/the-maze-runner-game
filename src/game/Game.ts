@@ -647,6 +647,7 @@ export class Game {
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
     const sky = skyAt(tp);
     applySky(sky, this.view.lights, scene);
+    this.view.fitFarToFog(sky.fogFar); // at night the 25 m fog hides all past 35 m, so none of it is drawn
     this.view.sunDir.copy(sky.sunDir);
     this.dust.update(dt, this.maze.moving, sky.fogColor);
     if (!paused) this.base.update(this.viewSeconds); // the fire's flicker has a random part, so frozen time is not enough

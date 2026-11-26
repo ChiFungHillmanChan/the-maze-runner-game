@@ -24,6 +24,8 @@ export interface SceneKit {
   followShadow(x: number, z: number): void;
   /** Lights or darkens the hand lantern on the camera. */
   setLantern(on: boolean): void;
+  /** Draws only as far as fog ending `fogFar` m out lets anything be seen: the camera's far plane goes to viewFar(fogFar). */
+  fitFarToFog(fogFar: number): void;
   /** Puts the camera at the player's eye, shaken by up to `shake` metres at real time `seconds`. */
   placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number): void;
   /** Stops following the window size and frees every geometry, material, texture and shadow map in the scene. */
@@ -33,8 +35,16 @@ export interface SceneKit {
 const SKY = 0xb4cbdc;
 /** The camera's vertical field of view, in degrees. */
 export const VIEW_FOV = 70;
-/** The camera's far plane: a little past the day fog's far end, where everything is fog already. */
-const VIEW_FAR = CONFIG.FOG_DAY + 20;
+/** The camera's far plane by day: a little past the day fog's far end, where everything is fog already. */
+const VIEW_FAR = CONFIG.FOG_DAY + CONFIG.FAR_PLANE.dayMargin;
+
+/**
+ * The camera's far plane under fog that hides everything `fogFar` m out (CONFIG.FAR_PLANE): the day's proportion past
+ * it, or the least margin if that is more. VIEW_FAR by day; fog + 10 m at night.
+ */
+export function viewFar(fogFar: number): number {
+  return Math.max(fogFar * (VIEW_FAR / CONFIG.FOG_DAY), fogFar + CONFIG.FAR_PLANE.minMargin);
+}
 /** Half-size of the square the sun's shadow camera covers around the player. */
 const SHADOW_EXTENT = 60;
 /** The lowest light the shadow camera's depth is fitted to; below it, the farthest walls' shadows may fall short. */
@@ -143,6 +153,13 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
     lantern.intensity = on ? LANTERN_INTENSITY : 0;
   };
 
+  const fitFarToFog = (fogFar: number): void => {
+    const far = viewFar(fogFar);
+    if (camera.far === far) return;
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  };
+
   const sunDir = new THREE.Vector3(
     Math.cos(SUN_ELEVATION) * Math.sin(SUN_AZIMUTH),
     Math.sin(SUN_ELEVATION),
@@ -200,7 +217,8 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   };
 
   return {
-    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, setQuality, resize, followShadow, setLantern, placeEye, dispose,
+    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, setQuality, resize, followShadow, setLantern,
+    fitFarToFog, placeEye, dispose,
   };
 }
 

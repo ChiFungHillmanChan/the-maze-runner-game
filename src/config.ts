@@ -116,9 +116,15 @@ export const CONFIG = {
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
   SIGHT_DAY: 20,
   SIGHT_DARK: 6,
-  /** Metres to where the fog hides everything: by day (the camera draws FOG_DAY + 20 m out), and at night. */
+  /** Metres to where the fog hides everything: by day, and at night. The camera's far plane follows it (FAR_PLANE). */
   FOG_DAY: 110,
   FOG_NIGHT: 25,
+  /**
+   * The camera's far plane, past which nothing is drawn, follows the fog's end: as far past it, in proportion, as
+   * `dayMargin` m is past the day fog, but always at least `minMargin` m past it. 130 m by day; 35 m under the 25 m
+   * night fog, so the night spends no draw calls on what the fog hides.
+   */
+  FAR_PLANE: { dayMargin: 20, minMargin: 10 },
   PAGES: 6,
   GLYPHS: 12,
 
