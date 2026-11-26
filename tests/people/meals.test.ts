@@ -4,6 +4,9 @@ import {
   MEAL_TIMES, canEat, canTakeBowl, eat, livePeople, newPeople, sprintScaleOn, takeBowl, type PeopleState,
 } from '../../src/people/state';
 import { applyEffects } from '../../src/people/talk';
+import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from '../../src/people/mealTimes';
+import { CAST } from '../../src/people/cast';
+import { plannedStops } from '../../src/people/routine';
 
 // Meals (ruling C10): one eaten at breakfast or supper on day d gives MEALS.sprintBonus × sprintSeconds on day d + 1,
 // once a day; a bowl taken from the cookhouse is a meal in the player's hands to give someone. Pure.
@@ -74,5 +77,27 @@ describe('meals (ruling C10)', () => {
     expect(canTakeBowl(empty)).toBe(false);
     takeBowl(empty);
     expect([empty.hands, empty.stores.meals]).toEqual([null, 0]);
+  });
+});
+
+describe('the meal windows are the routine\'s', () => {
+  test('MEAL_TIMES is the shared constants, and everyone in the base eats and moves on at them (within the jitter)', () => {
+    expect(MEAL_TIMES).toEqual([[BREAKFAST_FROM, BREAKFAST_TO], [SUPPER_FROM, SUPPER_TO]]);
+    const jitter = CONFIG.PEOPLE.jitter;
+    // Not the runners, who eat out of sight, nor the lookout, whose supper is early, nor an arrival on the day.
+    const eaters = CAST.filter((d) => d.gate === undefined && d.duty !== 'lookout' && d.arrivesOn === undefined);
+    expect(eaters.length).toBeGreaterThan(5);
+    for (const def of eaters) {
+      for (const day of [1, 2, 3]) {
+        const stops = plannedStops(def, day, 4);
+        const meals = stops.map((s, i) => ({ s, next: stops[i + 1] })).filter((x) => x.s.activity === 'eat');
+        expect(meals.length, `${def.name} day ${day}`).toBe(2);
+        meals.forEach(({ s, next }, k) => {
+          expect(s.place).toBe('cookhouse');
+          expect(Math.abs(s.from - MEAL_TIMES[k][0]), `${def.name} meal ${k} start`).toBeLessThanOrEqual(jitter);
+          expect(Math.abs(next.from - MEAL_TIMES[k][1]), `${def.name} meal ${k} end`).toBeLessThanOrEqual(jitter);
+        });
+      }
+    }
   });
 });

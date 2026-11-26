@@ -3,6 +3,7 @@ import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import { rngFor } from '../core/rng';
 import { arriveAt, cageEvent } from './cage';
 import { CAST, castIndex, type NpcDef, type NpcId } from './cast';
+import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from './mealTimes';
 import { MEETING_PLACES, placeSpot, type PlaceId } from './places';
 import { routeBetween } from './walkGraph';
 
@@ -51,8 +52,8 @@ export interface NpcPose {
 
 /** The times of the day's stops, in cycle seconds. */
 const AT = {
-  breakfast: 0,
-  work: 100,
+  breakfast: BREAKFAST_FROM,
+  work: BREAKFAST_TO,
   /** On a supplies day the cage hands go to their own work from here. */
   afterCage: 180,
   /** Rook's second and third places. */
@@ -63,8 +64,8 @@ const AT = {
   backToWork: 420,
   /** Runners are back through their gate. */
   home: 450,
-  supper: 520,
-  fire: 610,
+  supper: SUPPER_FROM,
+  fire: SUPPER_TO,
   bed: 690,
   wake: 810,
   /** An arrival goes to work. */

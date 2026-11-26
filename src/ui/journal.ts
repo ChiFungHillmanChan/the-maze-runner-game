@@ -18,10 +18,32 @@ const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code
 /** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
 export const HINT_MAX = 13.5;
 export const HINT_MIN = 8;
-const HINT_STEP = 0.5;
+export const HINT_STEP = 0.5;
 
 /** The smallest the hint text shrinks to. In touch mode the pages pane scrolls by finger, so it keeps its normal size. */
 export const hintFloor = (touch: boolean): number => (touch ? HINT_MAX : HINT_MIN);
+
+/**
+ * The People tab's cards, as a scale on their text, gaps and column width (CSS --people-fit): they start whole and
+ * shrink in steps until everyone met fits the pane.
+ */
+export const PEOPLE_FIT_MAX = 1;
+export const PEOPLE_FIT_MIN = 0.6;
+export const PEOPLE_FIT_STEP = 0.05;
+
+/** The smallest the cards shrink to. In touch mode the people pane scrolls by finger, so they keep their full size. */
+export const peopleFitFloor = (touch: boolean): number => (touch ? PEOPLE_FIT_MAX : PEOPLE_FIT_MIN);
+
+/**
+ * Nothing in the journal can scroll under pointer lock, so a pane is fitted instead: from `max`, a size shrinks by
+ * `step` until `fits` holds, and never below `floor`. `fits` sets the pane to the size it is asked about and measures
+ * it, so the size returned, the one that fits or else the floor, is the last one set and stays in place.
+ */
+export function fitDown(fits: (size: number) => boolean, max: number, floor: number, step: number): number {
+  let size = max;
+  for (let i = 1; !fits(size) && size > floor; i++) size = Math.max(floor, Math.round((max - i * step) * 1e6) / 1e6);
+  return size;
+}
 
 /** Stale cells: their walls and wash are drawn at this opacity, under diagonal hatching. */
 const STALE_ALPHA = 0.4;
@@ -70,7 +92,8 @@ function wobble(n: number, salt: number): number {
  * pinch or the + and − buttons zoom it a step; R or Centre re-centres it on the player; a drag moves it when the pen
  * is off (with the pen on, two fingers or the right button do); MapGestures holds the rules.
  *
- * The ✕ in the corner closes it (while drawing, as Done does). In touch mode the pages pane scrolls by finger.
+ * The ✕ in the corner closes it (while drawing, as Done does). Nothing scrolls under pointer lock, so the pages' hint
+ * text and the people's cards shrink until they fit (fitDown); in touch mode those two panes scroll by finger instead.
  */
 export class Journal {
   isOpen = false;
@@ -114,6 +137,8 @@ export class Journal {
   private peopleKey = '';
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
+  /** People and pane size the People tab's cards were last fitted to. */
+  private peopleFitKey = '';
   /** Touch mode (setTouch). */
   private touch = false;
 
@@ -237,11 +262,11 @@ export class Journal {
     this.draw();
   }
 
-  /** Touch mode: the footer names buttons, and the pages pane scrolls (the hint text keeps its normal size). */
+  /** Touch mode: the footer names buttons, and the pages and people panes scroll (their text keeps its normal size). */
   setTouch(on: boolean): void {
     if (on === this.touch) return;
     this.touch = on;
-    this.fitKey = ''; // re-fit the hint text to the new floor
+    this.fitKey = this.peopleFitKey = ''; // re-fit the hint text and the cards to the new floor
     this.syncPen();
     this.draw();
   }
@@ -442,6 +467,7 @@ export class Journal {
     else if (this.tab === 'people') this.drawPeople(this.args.people);
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
+    if (this.tab === 'people') this.fitPeople();
   }
 
   /** The People tab, rebuilt only when a row changes: someone met, trust moved, a special reached. */
@@ -462,13 +488,27 @@ export class Journal {
     const key = `${this.pagesKey}|${pane.clientWidth}x${pane.clientHeight}`;
     if (key === this.fitKey) return;
     this.fitKey = key;
-    const floor = hintFloor(this.touch);
-    let size = HINT_MAX;
-    pane.style.setProperty('--hint-size', `${size}px`);
-    while (pane.scrollHeight > pane.clientHeight && size > floor) {
-      size -= HINT_STEP;
+    fitDown((size) => {
       pane.style.setProperty('--hint-size', `${size}px`);
-    }
+      return pane.scrollHeight <= pane.clientHeight;
+    }, HINT_MAX, hintFloor(this.touch), HINT_STEP);
+  }
+
+  /**
+   * Everyone met must be on show, and nothing scrolls under pointer lock, so the cards shrink (--people-fit) until
+   * they fit the pane, as the pages' hint text does. Re-fitted only when the rows or the pane's size change; the size
+   * is the pane's box, scrollbar and all, so a scrollbar coming or going is no change. In touch mode the pane scrolls
+   * instead, so the cards stay whole (peopleFitFloor).
+   */
+  private fitPeople(): void {
+    const pane = this.panes.people;
+    const key = `${this.peopleKey}|${pane.offsetWidth}x${pane.offsetHeight}`;
+    if (key === this.peopleFitKey) return;
+    this.peopleFitKey = key;
+    fitDown((scale) => {
+      pane.style.setProperty('--people-fit', String(scale));
+      return pane.scrollHeight <= pane.clientHeight;
+    }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
   /** Pages and code change only when a page is taken, so they are rebuilt only then. */

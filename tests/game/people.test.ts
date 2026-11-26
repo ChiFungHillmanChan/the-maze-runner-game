@@ -3,13 +3,14 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { talkAnchors } from '../../src/game/interact';
 import type { StepFrame } from '../../src/game/system';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CAST } from '../../src/people/cast';
+import { CAST, npcDef } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
 import { placeSpot } from '../../src/people/places';
-import { meetingPlace, poseAt, presentAt } from '../../src/people/routine';
+import { hurtToday, meetingPlace, poseAt, presentAt } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
 import { prepareBody, type CharacterKit } from '../../src/render/characters';
@@ -209,6 +210,37 @@ test('Sol says nothing: a toast that marks him met and opens nothing', () => {
   expect(people.holding()).toBe(false);
   expect(h.panel.opened).toBe(0);
   expect(h.freeLock).not.toHaveBeenCalled();
+});
+
+test('someone lying hurt opens no talk: a toast says Juno is seeing to them, and the prompt still reads Talk to', () => {
+  const hurt = hurtToday(4, 2)!;
+  expect(hurt).toBeTruthy();
+  const def = npcDef(hurt);
+  const noon: TimePoint = { day: 2, phase: 'day', t: 300 };
+  expect(poseAt(def, noon, 4)).toMatchObject({ activity: 'hurt', gait: 'still', onStage: true });
+  const { h, ph } = host(Promise.resolve(kit()));
+  h.tp = noon;
+  const people = new PeopleSystem(ph);
+  people.step(frame(noon, 0));
+  const trust = h.people.trust[hurt];
+  expect(people.use({ kind: 'talk', npc: hurt }, frame(noon, 1 / 60))).toBe(true);
+  expect(h.notify).toHaveBeenCalledTimes(1);
+  expect(h.notify).toHaveBeenCalledWith(`${def.name} is hurt. Juno is seeing to them.`);
+  expect(people.holding()).toBe(false);
+  expect(h.panel.opened).toBe(0);
+  expect(h.freeLock).not.toHaveBeenCalled();
+  expect(h.people.trust[hurt]).toBe(trust); // no talk, no trust
+  expect(h.people.story.flags[`met.${hurt}`]).toBeUndefined();
+  // Their anchor stays, so the prompt appears.
+  expect(talkAnchors(people.sim.poses).some((a) => a.target.kind === 'talk' && a.target.npc === hurt)).toBe(true);
+  // Before the injury (at breakfast), the same person talks as ever.
+  const morning: TimePoint = { day: 2, phase: 'day', t: 30 };
+  h.tp = morning;
+  people.step(frame(morning, 0));
+  expect(people.sim.poses.find((p) => p.id === hurt)!.activity).not.toBe('hurt');
+  h.notify.mockClear();
+  people.use({ kind: 'talk', npc: hurt }, frame(morning, 1 / 60));
+  expect(h.notify).not.toHaveBeenCalledWith(`${def.name} is hurt. Juno is seeing to them.`);
 });
 
 test('nobody is a use target until the figures are in, nor ever after a failed load (C8)', async () => {

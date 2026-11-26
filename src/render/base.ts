@@ -613,7 +613,12 @@ function carParts(): Part[] {
   return out;
 }
 
-/** Three crates by the hatch, in its frame, on the side away from where an arrival steps out. */
+/**
+ * Three crates in the yard's corner by the hatch, in its frame, on the side away from where an arrival steps out. They
+ * are drawn, not solid (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn
+ * paths and everything people walk on, by a person's radius or more: in the quarter between the two cross paths, never
+ * on them. (tests/render/base.test.ts pins that.)
+ */
 function crateParts(): Part[] {
   const out: Part[] = [];
   const crate = (w: number, h: number, d: number, at: readonly [number, number, number], turn: number) => {
@@ -621,9 +626,9 @@ function crateParts(): Part[] {
     // A slat round its middle and its lid's edge, proud of the boards.
     for (const y of [0, h / 2 - 0.04]) out.push(part(box(w + 0.02, 0.06, d + 0.02), TIMBER, [at[0], at[1] + y, at[2]], [0, turn, 0]));
   };
-  crate(0.7, 0.6, 0.6, [-0.55, 0.3, 2.05], 0.05);
-  crate(0.6, 0.55, 0.55, [0.3, 0.275, 2.02], -0.18);
-  crate(0.5, 0.4, 0.5, [-0.5, 0.8, 2.04], 0.32);
+  crate(0.7, 0.6, 0.6, [-5.75, 0.3, 5.45], 0.05);
+  crate(0.6, 0.55, 0.55, [-4.9, 0.275, 5.42], -0.18);
+  crate(0.5, 0.4, 0.5, [-5.7, 0.8, 5.44], 0.32);
   return out;
 }
 

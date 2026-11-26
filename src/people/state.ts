@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import { TREES } from '../core/baseLayout';
 import { CAST, npcDef, type NpcId } from './cast';
 import { growAtDawn } from './crops';
+import { MEAL_TIMES } from './mealTimes';
 
 // What the newcomer has done to the base and its people (spec §6.5, §10): trust with each person, the story's act and
 // flags, the stores, the four fields, the trees felled, the meal bonus and what the player carries. All of it goes
@@ -202,9 +203,9 @@ function readBeds(raw: unknown): Bed[] | null {
 
 /**
  * The cookhouse's meals, in cycle seconds (people/routine cycleSeconds): breakfast and supper, as people/routine has
- * everyone there for them. Both ends count.
+ * everyone there for them (both read people/mealTimes). Both ends count.
  */
-export const MEAL_TIMES: readonly (readonly [from: number, to: number])[] = Object.freeze([[0, 100], [520, 610]]);
+export { MEAL_TIMES };
 
 /**
  * Whether the newcomer can eat at the cookhouse on `day` at cycle second `ct` (ruling C10): at breakfast or supper
