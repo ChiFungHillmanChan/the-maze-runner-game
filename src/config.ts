@@ -201,8 +201,12 @@ export const CONFIG = {
     maxFrame: 0.25,
   },
 
-  /** The people. height: metres a figure stands in its bind pose (render/characters prepareBody). */
-  PEOPLE: { height: 1.75 },
+  /**
+   * The people. height: metres a figure stands in its bind pose (render/characters prepareBody). radius: metres a
+   * person keeps from anything solid, where they stand and along every walk (people/walkGraph segmentClear). walk and
+   * jog: their speeds in m/s; runners jog every walk.
+   */
+  PEOPLE: { height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2 },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
