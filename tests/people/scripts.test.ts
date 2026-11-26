@@ -462,6 +462,8 @@ describe('the eight of the duties and the watch', () => {
     const yesterday = view(tamsin, { trust: 25, day: 5, dutyToday: false, flags: met('tamsin', 1, { 'special.tamsin': 1, 'duty.tamsin': 4 }) });
     expect(gossip).not.toContain(yesterday.lines[0]);
     expect(tamsinLead(17, true)).toBe(group(tamsin, { dutyToday: true })[0]); // the duty line, at level 0
+    // Nothing in her gossip goes stale if Ivo dies (a group cannot be gated line by line): he is not named in it.
+    for (const l of gossip) expect(l, l).not.toMatch(/\bIvo\b/);
     // Who eats with whom: three always eat apart, and she never says why.
     expect(gossip.some((l) => /Dace/.test(l) && /Lio/.test(l) && /Wren/.test(l))).toBe(true);
     for (const l of gossip) expect(l, l).not.toMatch(/\bbecause\b/i);
