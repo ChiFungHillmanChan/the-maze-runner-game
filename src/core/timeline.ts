@@ -90,6 +90,55 @@ export function coreDoorPoseAt(openedAt: number | null, now: number): number {
   return 1 - clamp01((now - openedAt) / CONFIG.SEALED.doorTime);
 }
 
+/** Night `night`'s lock edges, ascending, planned through that night if need be; [] before night 1. */
+export function locksOfNight(layout: Layout, night: number): readonly number[] {
+  if (night < 1) return [];
+  planThrough(layout, night);
+  return layout.locks[night];
+}
+
+/**
+ * How night `night`'s locks change at its nightfall, each list ascending: `rising` locks it alone, `sinking` the night
+ * before's that it lets go, and `held` both nights', which stay up.
+ */
+export function lockChanges(layout: Layout, night: number): { rising: number[]; sinking: number[]; held: number[] } {
+  const tonight = locksOfNight(layout, night), before = locksOfNight(layout, night - 1);
+  return {
+    rising: tonight.filter((e) => !before.includes(e)),
+    sinking: before.filter((e) => !tonight.includes(e)),
+    held: tonight.filter((e) => before.includes(e)),
+  };
+}
+
+/**
+ * 0 = down in the floor, 1 = up across its passage. A lock rises with wave 1 of its night, over SHIFT_DURATION with the
+ * shift walls' easing, and holds until the next nightfall, when it sinks the same way unless that night locks it again.
+ * By day and at dusk of day d the locks of night d − 1 stand; at dawn, those of night d.
+ */
+export function lockPoseAt(layout: Layout, edge: number, tp: TimePoint): number {
+  switch (tp.phase) {
+    case 'day':
+    case 'dusk':
+      return locksOfNight(layout, tp.day - 1).includes(edge) ? 1 : 0;
+    case 'dawn':
+      return locksOfNight(layout, tp.day).includes(edge) ? 1 : 0;
+    case 'night': {
+      const { rising, sinking, held } = lockChanges(layout, tp.day);
+      const u = smoothstep(clamp01(tp.t / CONFIG.SHIFT_DURATION));
+      if (held.includes(edge)) return 1;
+      if (rising.includes(edge)) return u;
+      if (sinking.includes(edge)) return 1 - u;
+      return 0;
+    }
+  }
+}
+
+/** Every lock edge with a pose above 0 at `tp`, in edge order: last night's and tonight's are the only ones that can be. */
+export function locksAt(layout: Layout, tp: TimePoint): { edge: number; pose: number }[] {
+  const edges = [...new Set([...locksOfNight(layout, tp.day - 1), ...locksOfNight(layout, tp.day)])].sort((a, b) => a - b);
+  return edges.map((edge) => ({ edge, pose: lockPoseAt(layout, edge, tp) })).filter(({ pose }) => pose > 0);
+}
+
 /** True from VAULT_WARN s before the door starts closing until it has shut. */
 export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
   return isVaultNight(vault, tp) && tp.t >= VAULT_CLOSE_AT - CONFIG.VAULT_WARN && tp.t < VAULT_CLOSE_AT + CONFIG.VAULT_DOOR_TIME;
@@ -106,14 +155,17 @@ export function openVaultsAt(layout: Layout, tp: TimePoint): number {
 
 /**
  * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
- * DOOR_BLOCKS_ABOVE, as the player finds it (M11). A shift wall that is mid-slide blocks both of its edges, so
- * nothing passes where it still stands. `run` is the run's own (RunState): the core door is open once it has opened it.
+ * DOOR_BLOCKS_ABOVE, as the player finds it (M11); a lock blocks while it stands above DOOR_BLOCKS_ABOVE, as the doors
+ * do. A shift wall that is mid-slide blocks both of its edges, so nothing passes where it still stands. `run` is the
+ * run's own (RunState): the core door is open once it has opened it.
  */
 export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>): Walls {
   planThrough(layout, tp.day);
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
-  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen });
+  const locks = locksAt(layout, tp).flatMap(({ edge, pose }) => (pose > DOOR_BLOCKS_ABOVE ? [edge] : []));
+  const opts = { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks };
+  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], opts);
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {
     if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;

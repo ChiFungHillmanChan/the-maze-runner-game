@@ -5,10 +5,11 @@ const queue = new Int32Array(CELL_COUNT);
 
 /**
  * Multi-source BFS over open edges. Returns steps from the nearest start per cell,
- * or -1 where unreachable. Hot path (called thousands of times in tests), so it uses
- * typed arrays and a shared flat queue instead of allocating per call.
+ * or -1 where unreachable or, when `maxDist` is given, more than `maxDist` steps away: the search stops there.
+ * Hot path (called thousands of times in tests), so it uses typed arrays and a shared
+ * flat queue instead of allocating per call.
  */
-export function bfsDistances(walls: Walls, starts: number[]): Int32Array {
+export function bfsDistances(walls: Walls, starts: number[], maxDist = Infinity): Int32Array {
   const dist = new Int32Array(CELL_COUNT).fill(-1);
   let head = 0, tail = 0;
   for (const s of starts) {
@@ -19,6 +20,7 @@ export function bfsDistances(walls: Walls, starts: number[]): Int32Array {
   }
   while (head < tail) {
     const c = queue[head++];
+    if (dist[c] >= maxDist) break; // cells leave the queue nearest first, so every cell still in it is as far
     const x = c % N, y = (c - x) / N;
     const d = dist[c] + 1;
     // N, E, S, W; edge indices follow grid.ts (vertical edges first, then horizontal).
