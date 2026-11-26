@@ -1,9 +1,11 @@
 import { CONFIG } from '../config';
-import { MAX_IMPORT_CHARS, type QualitySetting, type Settings, type SlotState, type SlotSummary } from '../core/save';
+import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
+import type { GraphicsController } from '../render/gfx/controller';
 import {
   CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
   type Control,
 } from './controls';
+import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -154,12 +156,13 @@ export class ConfirmGate {
   }
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
+/** A `tag` element with a class and its text. */
+export function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
   return Object.assign(doc.createElement(tag), { className, textContent: text });
 }
 
 /** A button that does `onClick` and nothing else: the click stops here, so a layer's own click never sees it. */
-function button(doc: Document, text: string, onClick: () => void, className = 'menu-button'): HTMLButtonElement {
+export function button(doc: Document, text: string, onClick: () => void, className = 'menu-button'): HTMLButtonElement {
   const b = el(doc, 'button', className, text);
   b.type = 'button';
   b.addEventListener('click', (e) => {
@@ -190,7 +193,7 @@ function confirmBox(doc: Document, text: string, yes: string, replaces: HTMLElem
 }
 
 /** A full-screen menu layer. Hiding it drops keyboard focus from inside it, so Space or Enter never presses a hidden button. */
-class Layer {
+export class Layer {
   readonly root: HTMLElement;
   protected readonly doc: Document;
 
@@ -458,11 +461,6 @@ export class PauseMenu extends Layer {
   }
 }
 
-/** The Graphics row's buttons, as [setting, label]. */
-export const GRAPHICS_CHOICES: readonly [QualitySetting, string][] = [['auto', 'Auto'], ['high', 'High'], ['low', 'Low']];
-/** The line under the Graphics row: smoothing (MSAA) belongs to the WebGL context, made once at load. */
-export const GRAPHICS_NOTE = 'Auto picks by device. Smoothing changes on reload.';
-
 /** The look slider's name: a finger looks in touch mode. */
 export const sensitivityLabel = (touch: boolean): string => (touch ? 'Look sensitivity' : 'Mouse sensitivity');
 
@@ -499,25 +497,49 @@ function controlsTable(doc: Document, heading: string, list: readonly Control[])
   return section;
 }
 
+export type SettingsTab = 'game' | 'controls' | 'graphics' | 'sound';
+/** Settings' tabs, as [tab, label], in order. */
+export const SETTINGS_TABS: readonly [SettingsTab, string][] = [['game', 'Game'], ['controls', 'Controls'], ['graphics', 'Graphics'], ['sound', 'Sound']];
+
 /**
- * Look sensitivity, invert Y, master volume and Graphics, then every control the game answers to: the keys, or in
- * touch mode the thumbs and buttons. Changes apply at once (smoothing only on reload).
+ * Settings, in tabs: Game (look sensitivity and invert Y), Controls (every control the game answers to: the keys, or in
+ * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once
+ * (Smoothing only on restart). The tabs stay in sight while a long tab scrolls.
  */
 export class SettingsPanel extends Layer {
   private readonly sync: (() => void)[] = [];
+  private readonly box: HTMLElement;
   private readonly sensitivityName: HTMLElement;
-  private readonly back: HTMLButtonElement;
-  /** The control lists now shown, just above Back. */
-  private sections: HTMLElement[] = [];
+  private readonly controls: HTMLElement;
+  private readonly graphicsTab: GraphicsTab;
+  private readonly tabs: { tab: SettingsTab; button: HTMLButtonElement; pane: HTMLElement }[];
   private touch = false;
 
-  constructor(uiRoot: HTMLElement, settings: Settings, onChange: (s: Settings) => void, private readonly debug = false) {
+  /**
+   * `graphics` drives the Graphics tab; `chipInfo` fills its "This computer" box, read afresh each time it is drawn;
+   * `onTest` runs Test again (null hides the button).
+   */
+  constructor(
+    uiRoot: HTMLElement,
+    settings: Settings,
+    onChange: (s: Settings) => void,
+    graphics: GraphicsController,
+    chipInfo: () => ChipInfo,
+    onTest: (() => void) | null,
+    private readonly debug = false,
+  ) {
     super(uiRoot, 'menu-settings');
     const doc = this.doc;
-    const box = el(doc, 'div', 'menu-box menu-settings-box');
-    box.append(el(doc, 'h2', 'menu-heading', 'Settings'));
+    this.box = el(doc, 'div', 'menu-box menu-settings-box');
+    const tabPanel = (tab: SettingsTab): HTMLElement => {
+      const p = el(doc, 'div', '');
+      p.id = `settings-${tab}`;
+      p.setAttribute('role', 'tabpanel');
+      return p;
+    };
+    const panes: Record<SettingsTab, HTMLElement> = { game: tabPanel('game'), controls: tabPanel('controls'), graphics: tabPanel('graphics'), sound: tabPanel('sound') };
     const [lo, hi] = CONFIG.SETTINGS.sensitivityRange;
-    const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show: (v: number) => string) => {
+    const slider = (pane: HTMLElement, label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show: (v: number) => string) => {
       const input = Object.assign(el(doc, 'input', 'menu-slider'), { type: 'range', min: String(min), max: String(max), step: String(step) });
       const value = el(doc, 'span', 'menu-value');
       this.sync.push(() => {
@@ -532,10 +554,10 @@ export class SettingsPanel extends Layer {
       const name = el(doc, 'span', '', label);
       const row = el(doc, 'label', 'menu-setting');
       row.append(name, input, value);
-      box.append(row);
+      pane.append(row);
       return name;
     };
-    this.sensitivityName = slider(sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
+    this.sensitivityName = slider(panes.game, sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
     const invert = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
     this.sync.push(() => (invert.checked = settings.invertY));
     invert.addEventListener('change', () => {
@@ -544,30 +566,38 @@ export class SettingsPanel extends Layer {
     });
     const invertRow = el(doc, 'label', 'menu-setting', 'Invert Y');
     invertRow.append(invert);
-    box.append(invertRow);
-    slider('Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
-    // Graphics: three buttons, the one in use lit. Not a <label>, which would hand a click on its name to Auto.
-    const choices = GRAPHICS_CHOICES.map(([q, text]) => {
-      const b = button(doc, text, () => {
-        settings.quality = q;
-        lit();
-        onChange(settings);
-      }, 'menu-button menu-choice');
-      return { q, b };
+    panes.game.append(invertRow);
+    slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
+    this.controls = panes.controls;
+    this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);
+    panes.graphics.append(this.graphicsTab.root);
+
+    const bar = el(doc, 'div', 'menu-tabs');
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', 'Settings');
+    this.tabs = SETTINGS_TABS.map(([tab, text]) => {
+      const b = button(doc, text, () => this.select(tab), '');
+      b.id = `settings-tab-${tab}`;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', panes[tab].id);
+      panes[tab].setAttribute('aria-labelledby', b.id);
+      bar.append(b);
+      return { tab, button: b, pane: panes[tab] };
     });
-    const lit = (): void => {
-      for (const { q, b } of choices) b.setAttribute('aria-pressed', String(settings.quality === q));
-    };
-    this.sync.push(lit);
-    const group = el(doc, 'div', 'menu-choices');
-    group.append(...choices.map(({ b }) => b));
-    const graphics = el(doc, 'div', 'menu-setting');
-    graphics.append(el(doc, 'span', '', 'Graphics'), group);
-    box.append(graphics, el(doc, 'p', 'menu-note', GRAPHICS_NOTE));
-    this.back = button(doc, 'Back', () => this.hide(), 'menu-button menu-primary');
-    box.append(this.back);
-    this.root.append(box);
+    // The arrow keys move between the tabs; Tab goes from the one shown into its settings.
+    bar.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const at = this.tabs.findIndex((t) => t.button === doc.activeElement);
+      if (step === 0 || at < 0) return;
+      e.preventDefault();
+      const next = this.tabs[(at + step + this.tabs.length) % this.tabs.length];
+      this.select(next.tab);
+      next.button.focus();
+    });
+    this.box.append(el(doc, 'h2', 'menu-heading', 'Settings'), bar, ...this.tabs.map((t) => t.pane), button(doc, 'Back', () => this.hide(), 'menu-button menu-primary'));
+    this.root.append(this.box);
     this.showControls();
+    this.select('game');
   }
 
   /** Touch mode: the slider is "Look sensitivity", and the lists name the thumbs and buttons, not the keys. */
@@ -578,13 +608,24 @@ export class SettingsPanel extends Layer {
   }
 
   private showControls(): void {
-    for (const section of this.sections) section.remove();
-    this.sections = controlSections(this.debug, this.touch).map(([heading, list]) => controlsTable(this.doc, heading, list));
-    this.back.before(...this.sections);
+    this.controls.replaceChildren(...controlSections(this.debug, this.touch).map(([heading, list]) => controlsTable(this.doc, heading, list)));
   }
 
-  open(): void {
+  /** Shows `tab` from its top, the others hidden. */
+  private select(tab: SettingsTab): void {
+    for (const t of this.tabs) {
+      const on = t.tab === tab;
+      t.button.setAttribute('aria-selected', String(on));
+      t.button.tabIndex = on ? 0 : -1;
+      t.pane.hidden = !on;
+    }
+    this.box.scrollTop = 0;
+  }
+
+  open(tab: SettingsTab = 'game'): void {
     for (const f of this.sync) f();
+    this.graphicsTab.render();
+    this.select(tab);
     this.reveal();
   }
 }

@@ -1,0 +1,307 @@
+import { FRAME_FIT_MS } from '../render/gfx/auto';
+import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/controller';
+import { PRESET_LABEL, SETTING_LABEL } from '../render/gfx/copy';
+import { AVAILABLE, presetOf, type Choice, type GraphicsValues, type Preset, type SettingKey } from '../render/gfx/settings';
+import { button, el } from './menus';
+
+// Settings → Graphics (design §6.2): this computer and what the test measured, the presets, how hard the choice works
+// the graphics card, and a row of buttons for each setting. Changes apply at once through the GraphicsController. The
+// words and the choices are pure and tested in Node; buildGraphicsTab needs a Document.
+
+/** The "This computer" box: the chip's name and the screen's size, then what the test measured. */
+export interface ChipInfo {
+  name: string;
+  /** e.g. "Tested at first start: 41 fps on High, 63 fps on Medium. Auto chose Medium." (testedLine) */
+  line: string;
+}
+
+export type Cost = 'light' | 'medium' | 'heavy' | 'memory' | 'saves power';
+
+/** One setting's row: its name, cost tag and one-line hint, and its buttons as [value, label] ('scale': Render resolution's own). */
+export interface RowSpec {
+  key: SettingKey;
+  label: string;
+  cost: Cost | null;
+  hint: string;
+  options: readonly [GraphicsValues[SettingKey], string][] | 'scale';
+}
+
+const OFF_ON: readonly [boolean, string][] = [[false, 'Off'], [true, 'On']];
+
+/** Every setting of design §6.2, in its order, with the mockup's hints. */
+export const ROWS: readonly RowSpec[] = [
+  { key: 'resScale', label: 'Render resolution', cost: 'heavy', hint: 'Dynamic lowers it a little when the game slows, and raises it again when it can.', options: 'scale' },
+  { key: 'fpsLimit', label: 'Frame rate limit', cost: 'saves power', hint: '30 is smoother on weak laptops and saves battery.', options: [[30, '30'], [60, '60'], [0, 'No limit']] },
+  {
+    key: 'shadows', label: 'Shadows', cost: 'heavy', hint: 'Sun and moon shadows from walls, houses, trees and people.',
+    options: [['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']],
+  },
+  { key: 'ao', label: 'Soft corner shadows', cost: 'heavy', hint: 'The darkening where walls meet the ground and under eaves (ambient occlusion).', options: OFF_ON },
+  { key: 'grass', label: 'Grass', cost: 'heavy', hint: 'How many blades, and how far out they reach.', options: [['short', 'Short'], ['normal', 'Normal'], ['dense', 'Dense']] },
+  { key: 'detail', label: 'Detail distance', cost: 'medium', hint: 'How far ivy, stones, flowers and fine wall detail are drawn.', options: [['near', 'Near'], ['medium', 'Medium'], ['far', 'Far']] },
+  { key: 'glow', label: 'Glow & colour', cost: 'light', hint: 'The glow round lamps, fire and windows, and the film-like colour.', options: OFF_ON },
+  { key: 'textures', label: 'Texture quality', cost: 'memory', hint: 'Sharpness of stone, wood, cloth and skin up close.', options: [['low', 'Low'], ['high', 'High']] },
+  { key: 'smoothing', label: 'Smoothing', cost: 'medium', hint: 'Removes jagged edges (anti-aliasing). Takes effect on restart.', options: OFF_ON },
+  { key: 'fx', label: 'Fog, smoke & fireflies', cost: 'light', hint: 'Mist in the maze, chimney smoke, pollen, sparks and fireflies.', options: [['low', 'Low'], ['high', 'High']] },
+  { key: 'autoSmooth', label: 'Keep it smooth automatically', cost: null, hint: 'If the game slows for a while, turns the heaviest setting down one step and tells you.', options: OFF_ON },
+  { key: 'showFps', label: 'Show frame rate', cost: null, hint: 'A small counter in the corner.', options: OFF_ON },
+];
+
+/** The rows of the settings that do something yet; the rest wait for their stages. */
+export function visibleRows(available: ReadonlySet<SettingKey>): RowSpec[] {
+  return ROWS.filter((r) => available.has(r.key));
+}
+
+const CHOICES: readonly Choice[] = ['auto', 'low', 'medium', 'high', 'ultra', 'custom'];
+
+/** A preset button's label: Auto names the preset it stands on; the one in use says when this session lowered it. */
+export function presetButtonLabel(choice: Choice, autoPreset: Preset, lowered: boolean): string {
+  if (choice === 'auto') return lowered ? `Auto (${PRESET_LABEL[autoPreset]}, lowered this session)` : `Auto (${PRESET_LABEL[autoPreset]})`;
+  const name = choice === 'custom' ? 'Custom' : PRESET_LABEL[choice];
+  return lowered ? `${name} (lowered this session)` : name;
+}
+
+/** The line under the presets: what the one in use is. `tested`: Auto has measured this computer. */
+export function presetLine(choice: Choice, autoPreset: Preset, tested: boolean): string {
+  const auto = PRESET_LABEL[autoPreset];
+  switch (choice) {
+    case 'auto':
+      return tested
+        ? `Auto: tested on this computer and picked ${auto}. It tests again if the graphics chip changes.`
+        : `Auto: picked ${auto} for this kind of device. It picks again once it has tested this computer.`;
+    case 'low':
+      return 'Low: the expensive extras off. Built to stay playable on weak laptops and phones.';
+    case 'medium':
+      return 'Medium: a good middle for most laptops.';
+    case 'high':
+      return 'High: the full look, for strong laptops and desktops.';
+    case 'ultra':
+      return 'Ultra: High with the sharpest shadows, full resolution all the time and no frame limit. For gaming PCs.';
+    case 'custom':
+      return 'Custom: your own mix.';
+  }
+}
+
+const fps = (ms: number): number => Math.round(1000 / ms);
+
+/** What the test measured, for the "This computer" box. */
+export function testedLine(r: ReadonlyAutoRecord | null): string {
+  if (r === null) return 'Not tested on this computer yet.';
+  const chose = PRESET_LABEL[r.preset];
+  if (r.measured.length === 0) return `Auto chose ${chose} without measuring.`;
+  const runs = r.measured.map((m) => `${fps(m.ms)} fps on ${PRESET_LABEL[m.preset]}`).join(', ');
+  return `Tested at first start: ${runs}. Auto chose ${chose}.`;
+}
+
+/**
+ * The load bar's numbers for preset `p`, from what the test measured at it: the frame rate, and the share of a frame
+ * that still holds 55 fps (1 at the line where it starts to stutter, and never past it). Null when `p` was not measured.
+ */
+export function estimate(r: ReadonlyAutoRecord | null, p: Preset): { fps: number; load: number } | null {
+  const m = r?.measured.find((x) => x.preset === p);
+  if (!m || !Number.isFinite(m.ms) || m.ms <= 0) return null;
+  return { fps: fps(m.ms), load: Math.min(1, m.ms / FRAME_FIT_MS) };
+}
+
+/**
+ * What a tap on a setting's button for `picked` does, given the level `saved` and the level drawn now (`now`, lower
+ * than saved when this session stepped it down): nothing on the level in use, so a tap never turns a preset into
+ * Custom for nothing; Undo on the saved level of a lowered setting, which puts it back as the Undo button does; else a
+ * save of the new level.
+ */
+export function optionAction<T>(saved: T, now: T, picked: T): 'none' | 'undo' | 'set' {
+  if (picked === now) return 'none';
+  return picked === saved ? 'undo' : 'set';
+}
+
+/** The Graphics tab, built once; `render` shows the settings and `info` as they are now. */
+export interface GraphicsTab {
+  readonly root: HTMLElement;
+  render(): void;
+}
+
+const COST_CLASS: Record<Cost, string> = { light: 'light', medium: 'medium', heavy: 'heavy', memory: 'memory', 'saves power': 'power' };
+
+/**
+ * The Graphics tab for `g`. It subscribes to the controller once and redraws on every change; the caller also calls
+ * `render` when it shows the tab, so `info` (the screen may have changed) is read afresh. `onTest` null hides Test again.
+ */
+export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () => ChipInfo, onTest: (() => void) | null): GraphicsTab {
+  const root = el(doc, 'div', 'gfx');
+  /** Each part's redraw, run in order by render. */
+  const draws: (() => void)[] = [];
+
+  // This computer.
+  const chip = el(doc, 'b', '');
+  const name = el(doc, 'p', 'gfx-device-name', 'This computer: ');
+  name.append(chip);
+  const tested = el(doc, 'p', 'gfx-device-line');
+  const text = el(doc, 'div', 'gfx-device-text');
+  text.append(name, tested);
+  const device = el(doc, 'div', 'gfx-device');
+  device.append(text);
+  if (onTest) device.append(button(doc, 'Test again', onTest, 'menu-button'));
+  draws.push(() => {
+    const i = info();
+    chip.textContent = i.name;
+    tested.textContent = i.line;
+  });
+
+  // The presets, and the line saying what the one in use is.
+  const presets = el(doc, 'div', 'gfx-presets');
+  presets.setAttribute('role', 'group');
+  presets.setAttribute('aria-label', 'Preset');
+  const presetButtons = CHOICES.map((c) => {
+    const b = button(doc, '', () => g.choose(c));
+    presets.append(b);
+    return { c, b };
+  });
+  const line = el(doc, 'p', 'gfx-preset-line');
+  draws.push(() => {
+    const s = g.settings;
+    const auto = g.autoPreset();
+    const lowered = g.lowered().length > 0;
+    for (const { c, b } of presetButtons) {
+      b.textContent = presetButtonLabel(c, auto, lowered && c === s.choice);
+      b.setAttribute('aria-pressed', String(c === s.choice));
+    }
+    line.textContent = presetLine(s.choice, auto, (s.auto?.measured.length ?? 0) > 0);
+  });
+
+  root.append(device, presets, line, loweredLine(doc, g, draws), loadBar(doc, g, draws));
+  const rows = el(doc, 'div', 'gfx-rows');
+  for (const spec of visibleRows(AVAILABLE)) rows.append(settingRow(doc, g, spec, draws));
+  root.append(rows);
+
+  const render = (): void => {
+    for (const draw of draws) draw();
+  };
+  g.subscribe(render);
+  render();
+  return { root, render };
+}
+
+/** "Lowered this session to keep the game smooth:" and each setting stepped down, with an Undo; hidden when none is. */
+function loweredLine(doc: Document, g: GraphicsController, draws: (() => void)[]): HTMLElement {
+  const box = el(doc, 'div', 'gfx-lowered');
+  draws.push(() => {
+    const keys = g.lowered();
+    box.hidden = keys.length === 0;
+    if (box.hidden) {
+      box.replaceChildren();
+      return;
+    }
+    box.replaceChildren(
+      el(doc, 'span', '', 'Lowered this session to keep the game smooth:'),
+      ...keys.map((k) => {
+        const item = el(doc, 'span', 'gfx-lowered-item', SETTING_LABEL[k]);
+        const undo = button(doc, 'Undo', () => g.undo(k), 'gfx-undo');
+        undo.setAttribute('aria-label', `Undo ${SETTING_LABEL[k]}`);
+        item.append(undo);
+        return item;
+      }),
+    );
+  });
+  return box;
+}
+
+/** How hard the preset in use works this computer, from the test, marked as an estimate; hidden with nothing measured. */
+function loadBar(doc: Document, g: GraphicsController, draws: (() => void)[]): HTMLElement {
+  const box = el(doc, 'div', 'gfx-load');
+  const title = el(doc, 'span', '', 'How hard this works the graphics card on this computer ');
+  title.append(el(doc, 'span', 'gfx-estimate', 'estimate'));
+  const expected = el(doc, 'b', '');
+  const right = el(doc, 'span', '', 'Expected: ');
+  right.append(expected);
+  const top = el(doc, 'div', 'gfx-load-row');
+  top.append(title, right);
+  const fill = el(doc, 'div', 'gfx-load-fill');
+  const bar = el(doc, 'div', 'gfx-load-bar');
+  bar.append(fill);
+  const ends = el(doc, 'div', 'gfx-load-row');
+  ends.append(el(doc, 'span', '', 'Light'), el(doc, 'span', '', 'The line is where it starts to stutter'));
+  box.append(top, bar, ends);
+  draws.push(() => {
+    const s = g.settings;
+    const est = estimate(s.auto, presetOf(s, g.autoPreset()));
+    box.hidden = est === null;
+    if (est === null) return;
+    const v = g.effective();
+    const shown = v.fpsLimit === 0 ? est.fps : Math.min(est.fps, v.fpsLimit);
+    expected.textContent = `~${shown} fps${est.load >= 1 && v.dynamicRes ? ' (resolution drops to keep up)' : ''}`;
+    fill.style.width = `${est.load * 100}%`;
+    fill.dataset.level = est.load >= 1 ? 'over' : est.load >= 0.95 ? 'tight' : 'ok';
+  });
+  return box;
+}
+
+/** One setting: its name and cost tag, its buttons (or Render resolution's switch and slider), and its hint. */
+function settingRow(doc: Document, g: GraphicsController, spec: RowSpec, draws: (() => void)[]): HTMLElement {
+  const row = el(doc, 'div', 'gfx-row');
+  const name = el(doc, 'span', 'gfx-name', spec.label);
+  if (spec.cost) name.append(el(doc, 'span', `gfx-cost gfx-cost-${COST_CLASS[spec.cost]}`, spec.cost));
+  const control = spec.options === 'scale' ? resolution(doc, g, draws) : segmented(doc, g, spec.key, spec.label, spec.options, draws);
+  row.append(name, control, el(doc, 'p', 'gfx-hint', spec.hint));
+  return row;
+}
+
+/** A row of buttons, the level drawn now lit. */
+function segmented(
+  doc: Document, g: GraphicsController, k: SettingKey, label: string, options: readonly [GraphicsValues[SettingKey], string][], draws: (() => void)[],
+): HTMLElement {
+  const group = el(doc, 'div', 'gfx-seg');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', label);
+  const buttons = options.map(([v, text]) => {
+    const b = button(doc, text, () => {
+      const act = optionAction(g.settings.values[k], g.effective()[k], v);
+      if (act === 'set') g.set(k, v);
+      else if (act === 'undo') g.undo(k);
+    }, '');
+    group.append(b);
+    return { v, b };
+  });
+  draws.push(() => {
+    const now = g.effective()[k];
+    for (const { v, b } of buttons) b.setAttribute('aria-pressed', String(v === now));
+  });
+  return group;
+}
+
+/**
+ * Render resolution: Dynamic on or off, and the scale from 50 to 100 % in 5 % steps. The slider's label follows the
+ * drag, and the scale is saved when it is let go, so the drawing buffer is not resized (nor storage written) on every
+ * step of a drag.
+ */
+function resolution(doc: Document, g: GraphicsController, draws: (() => void)[]): HTMLElement {
+  const box = el(doc, 'div', 'gfx-res');
+  const dynamic = Object.assign(el(doc, 'input', ''), { type: 'checkbox' });
+  dynamic.addEventListener('change', () => {
+    if (dynamic.checked !== g.settings.values.dynamicRes) g.set('dynamicRes', dynamic.checked);
+  });
+  const dynamicLabel = el(doc, 'label', '');
+  dynamicLabel.append(dynamic, 'Dynamic');
+  const slider = Object.assign(el(doc, 'input', ''), { type: 'range', min: '50', max: '100', step: '5' });
+  slider.setAttribute('aria-label', 'Render resolution');
+  const pct = el(doc, 'span', 'gfx-pct');
+  /** Whether a drag is under way: a redraw meanwhile leaves the slider where the finger is. */
+  let dragging = false;
+  slider.addEventListener('input', () => {
+    dragging = true;
+    pct.textContent = `${slider.value}%`;
+  });
+  slider.addEventListener('change', () => {
+    dragging = false;
+    const scale = Number(slider.value) / 100;
+    if (scale !== g.settings.values.resScale) g.set('resScale', scale);
+  });
+  box.append(dynamicLabel, slider, pct);
+  draws.push(() => {
+    const v = g.settings.values;
+    dynamic.checked = v.dynamicRes;
+    if (dragging) return;
+    slider.value = String(Math.round(v.resScale * 100));
+    pct.textContent = `${slider.value}%`;
+  });
+  return box;
+}

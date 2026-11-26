@@ -223,7 +223,7 @@ export function legacyTier(v: GraphicsValues): Tier {
 }
 
 /** The preset the settings stand on: Auto's, the choice itself, or for Custom the nearest by its old tier. */
-export function presetOf(s: GraphicsSettings, autoPreset: Preset): Preset {
+export function presetOf(s: Pick<GraphicsSettings, 'choice' | 'values'>, autoPreset: Preset): Preset {
   if (s.choice === 'auto') return autoPreset;
   return s.choice === 'custom' ? legacyTier(s.values) : s.choice;
 }
