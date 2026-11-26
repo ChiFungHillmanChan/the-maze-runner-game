@@ -2,6 +2,7 @@ import { FRAME_FIT_MS } from '../render/gfx/auto';
 import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL } from '../render/gfx/copy';
 import { AVAILABLE, presetOf, type Choice, type GraphicsValues, type Preset, type SettingKey } from '../render/gfx/settings';
+import { scaleFloor } from '../render/gfx/smooth';
 import { button, el } from './menus';
 
 // Settings → Graphics (design §6.2): this computer and what the test measured, the presets, how hard the choice works
@@ -114,6 +115,15 @@ export function optionAction<T>(saved: T, now: T, picked: T): 'none' | 'undo' | 
   return picked === saved ? 'undo' : 'set';
 }
 
+/**
+ * What a tap on preset button `picked` does, `chosen` being the choice now (R17c): on the preset already chosen it does
+ * nothing, so it keeps this session's Undo blocks (design §6.5.6), unless this session `lowered` something, which it
+ * then restores; any other preset is chosen.
+ */
+export function presetAction(picked: Choice, chosen: Choice, lowered: boolean): 'none' | 'choose' {
+  return picked === chosen && !lowered ? 'none' : 'choose';
+}
+
 /** The Graphics tab, built once; `render` shows the settings and `info` as they are now. */
 export interface GraphicsTab {
   readonly root: HTMLElement;
@@ -152,7 +162,9 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   presets.setAttribute('role', 'group');
   presets.setAttribute('aria-label', 'Preset');
   const presetButtons = CHOICES.map((c) => {
-    const b = button(doc, '', () => g.choose(c));
+    const b = button(doc, '', () => {
+      if (presetAction(c, g.settings.choice, g.lowered().length > 0) === 'choose') g.choose(c);
+    });
     presets.append(b);
     return { c, b };
   });
@@ -228,7 +240,8 @@ function loadBar(doc: Document, g: GraphicsController, draws: (() => void)[]): H
     if (est === null) return;
     const v = g.effective();
     const shown = v.fpsLimit === 0 ? est.fps : Math.min(est.fps, v.fpsLimit);
-    expected.textContent = `~${shown} fps${est.load >= 1 && v.dynamicRes ? ' (resolution drops to keep up)' : ''}`;
+    const drops = est.load >= 1 && scaleFloor(v) < v.resScale; // dynamic resolution on, with room under the slider
+    expected.textContent = `~${shown} fps${drops ? ' (resolution drops to keep up)' : ''}`;
     fill.style.width = `${est.load * 100}%`;
     fill.dataset.level = est.load >= 1 ? 'over' : est.load >= 0.95 ? 'tight' : 'ok';
   });

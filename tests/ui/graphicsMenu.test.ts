@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { FRAME_FIT_MS } from '../../src/render/gfx/auto';
 import { AVAILABLE, type SettingKey } from '../../src/render/gfx/settings';
-import { ROWS, estimate, optionAction, presetButtonLabel, presetLine, testedLine, visibleRows } from '../../src/ui/graphicsMenu';
+import { ROWS, estimate, optionAction, presetAction, presetButtonLabel, presetLine, testedLine, visibleRows } from '../../src/ui/graphicsMenu';
 
 test('rows follow the design, and stage 0 shows only what exists', () => {
   expect(ROWS.map((r) => r.label)).toEqual(['Render resolution', 'Frame rate limit', 'Shadows', 'Soft corner shadows', 'Grass', 'Detail distance', 'Glow & colour', 'Texture quality', 'Smoothing', 'Fog, smoke & fireflies', 'Keep it smooth automatically', 'Show frame rate']);
@@ -65,4 +65,12 @@ test("a setting's button: nothing on the level in use, Undo on the saved level o
   expect(optionAction('high', 'medium', 'medium')).toBe('none');
   expect(optionAction('high', 'medium', 'low')).toBe('set');
   expect(optionAction(60, 60, 30)).toBe('set');
+});
+
+test('R17c: a tap on the preset already chosen does nothing, unless this session lowered something: then it restores it', () => {
+  expect(presetAction('high', 'high', false)).toBe('none'); // keeps this session's Undo blocks
+  expect(presetAction('auto', 'auto', false)).toBe('none');
+  expect(presetAction('high', 'high', true)).toBe('choose');
+  expect(presetAction('medium', 'high', false)).toBe('choose');
+  expect(presetAction('custom', 'auto', false)).toBe('choose');
 });

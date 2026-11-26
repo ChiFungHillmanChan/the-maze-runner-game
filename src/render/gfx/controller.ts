@@ -308,7 +308,7 @@ export class GraphicsController {
     saveGraphics(this.kv, this.s);
   }
 
-  /** A fresh KeepSmooth (scale 1), with nothing pending. */
+  /** A fresh KeepSmooth, at the top of its scale (the slider's), with nothing pending. */
   private rebuildSmooth(): void {
     this.smooth = new KeepSmooth(this.eff);
     this.watching = null;
