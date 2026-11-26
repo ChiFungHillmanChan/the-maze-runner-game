@@ -107,6 +107,11 @@ export class KeepSmooth {
     this.skipped = false;
   }
 
+  /** The key of the step still settling or being checked, or null: it is null again once the step is judged (kept or undone) or forgotten. */
+  get pending(): SettingKey | null {
+    return this.stepKey;
+  }
+
   /** The render scale to draw at now. */
   get scale(): number {
     return this.rs.scale;

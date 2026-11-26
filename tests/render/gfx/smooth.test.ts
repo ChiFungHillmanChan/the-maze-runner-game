@@ -343,3 +343,31 @@ test('forget of another key leaves the pending step to be judged, and a stopped 
   k.forget('ao'); // nothing pending any more
   for (let i = 0; i < 10; i++) expect(win(k, v, 30)).toEqual([]);
 });
+
+test('pending names the step still settling or being checked, and is null once it is judged, undone or forgotten', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  expect(k.pending).toBeNull();
+  win(k, v, 30);
+  expect(k.pending).toBeNull(); // a slow window is not a step
+  expect(win(k, v, 30)).toEqual(['step']);
+  expect(k.pending).toBe('ao');
+  expect(win(k, v, 34)).toEqual([]); // settles
+  expect(k.pending).toBe('ao'); // still to be checked
+  expect(win(k, v, 34)).toEqual([]); // gained: kept
+  expect(k.pending).toBeNull();
+  expect(win(k, v, 34)).toEqual(['step']);
+  expect(k.pending).toBe('ao');
+  win(k, v, 20);
+  expect(win(k, v, 36)).toEqual(['undo']); // not enough: undone
+  expect(k.pending).toBeNull();
+
+  const f = new KeepSmooth(v);
+  win(f, v, 30);
+  win(f, v, 30);
+  expect(f.pending).toBe('ao');
+  f.forget('grass');
+  expect(f.pending).toBe('ao');
+  f.forget('ao');
+  expect(f.pending).toBeNull();
+});

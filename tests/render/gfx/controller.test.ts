@@ -501,7 +501,7 @@ describe('the session streak', () => {
   /** One session: a controller on the shared kv; plays to a first step if `step`. */
   function session(kv: FakeKV, step: boolean): Rig {
     const r = rig({ kv });
-    if (step) play(r.c, 16, () => r.c.lowered().length > 0);
+    if (step) play(r.c, 16, () => r.c.settings.steppedLastSession); // until its step has been kept
     return r;
   }
 
@@ -516,8 +516,13 @@ describe('the session streak', () => {
     expect(s2.notices).toEqual([stepNotice('shadows')]);
     expect(kv.saved().smoothStreak).toBe(2);
 
-    const s3 = session(kv, true);
-    expect(s3.notices).toEqual([stepNotice('shadows'), streakNotice('medium')]); // High's one below
+    const s3 = rig({ kv });
+    play(s3.c, 16, () => s3.c.lowered().length > 0);
+    expect(s3.notices).toEqual([stepNotice('shadows')]); // not yet: the step has to help first
+    expect(s3.c.settings.steppedLastSession).toBe(false);
+    expect(kv.saved().smoothStreak).toBe(2);
+    play(s3.c, 16, () => s3.c.settings.steppedLastSession);
+    expect(s3.notices).toEqual([stepNotice('shadows'), streakNotice('medium')]); // High's one below, once the check passed
     expect(kv.saved().smoothStreak).toBe(0);
     expect(kv.saved().steppedLastSession).toBe(true);
     // More steps in the same session do not count again or repeat it.
@@ -545,7 +550,7 @@ describe('the session streak', () => {
     }
   });
 
-  test('a cap restores the streak as it was at load; real slowness before it still counts', () => {
+  test('a cap after a real step leaves the streak as it was', () => {
     const kv = new FakeKV();
     session(kv, true); // streak 1
     expect(kv.saved().smoothStreak).toBe(1);
@@ -558,7 +563,20 @@ describe('the session streak', () => {
     expect(notices).toEqual([stepNotice('shadows')]);
   });
 
-  test('a step the player undid is not revoked from the streak by a later cap', () => {
+  test('a streak of two plus a capped step sends no streak notice at all', () => {
+    const kv = new FakeKV();
+    session(kv, true);
+    session(kv, true);
+    expect(kv.saved().smoothStreak).toBe(2);
+    const { c, notices } = rig({ kv });
+    c.set('dynamicRes', false);
+    playFlat(c, 30, 40);
+    expect(notices).toEqual([stepNotice('shadows')]); // the step, and no word of a streak
+    expect(kv.saved().smoothStreak).toBe(2);
+    expect(kv.saved().steppedLastSession).toBe(false);
+  });
+
+  test('a step the player undid before it was judged does not count; nor does a capped one after it', () => {
     const kv = new FakeKV();
     const { c } = rig({ kv, available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
     c.set('dynamicRes', false);
@@ -567,8 +585,8 @@ describe('the session streak', () => {
     c.undo('shadows');
     playFlat(c, 30, 40); // grass steps, then is undone as useless
     expect(c.lowered()).toEqual([]);
-    expect(kv.saved().smoothStreak).toBe(1);
-    expect(kv.saved().steppedLastSession).toBe(true);
+    expect(kv.saved().smoothStreak).toBe(0);
+    expect(kv.saved().steppedLastSession).toBe(false);
   });
 
   test('a session with no step restarts the count', () => {
@@ -598,7 +616,7 @@ describe('the session streak', () => {
     const run = (): Rig => {
       const r = rig({ kv, legacy: 'auto', fallback: 'high' });
       r.c.setAuto({ renderer: 'GPU', preset: 'medium', measured: [] }); // Auto stands on Medium, not the fallback
-      play(r.c, 16, () => r.c.lowered().length > 0);
+      play(r.c, 16, () => r.c.settings.steppedLastSession);
       return r;
     };
     run();

@@ -59,14 +59,10 @@ export class GraphicsController {
   private last = -Infinity;
   /** Whether the session before this one took a step, as saved at load. */
   private readonly steppedLastSession: boolean;
-  /** The streak as loaded: what a step that turns out to be a cap is taken back to. */
-  private readonly streakAtLoad: number;
-  /** Whether this session has taken its first step. */
-  private stepped = false;
-  /** Whether the streak notice has been sent this session: it is not sent twice. */
-  private streakSent = false;
-  /** Whether a step was taken away by the player or a new choice, so the streak it started stays whatever KeepSmooth finds later. */
-  private earned = false;
+  /** Whether this session has had a step kept: the first one counts toward the streak, and only the first. */
+  private counted = false;
+  /** The step KeepSmooth was judging when frame() last looked, so that a judgement is seen without allocating. */
+  private watching: SettingKey | null = null;
 
   constructor(
     private readonly kv: KV | null,
@@ -77,7 +73,6 @@ export class GraphicsController {
     private readonly available: ReadonlySet<SettingKey> = AVAILABLE,
   ) {
     this.steppedLastSession = s.steppedLastSession;
-    this.streakAtLoad = s.smoothStreak;
     this.s = { ...s, steppedLastSession: false };
     // Auto's values follow the preset Auto stands on today, whatever was saved.
     if (this.s.choice === 'auto') this.s = choose(this.s, 'auto', d, this.autoPreset());
@@ -124,7 +119,7 @@ export class GraphicsController {
     this.dropStep(k);
     this.refresh();
     if (RESTARTS.has(k)) {
-      this.smooth = new KeepSmooth(this.eff);
+      this.rebuildSmooth();
       this.lastStep = null;
     }
     if (k === 'fpsLimit') this.last = -Infinity;
@@ -154,7 +149,7 @@ export class GraphicsController {
     if (this.s.choice === 'auto') {
       this.s = choose(this.s, 'auto', this.d, this.autoPreset());
       this.refresh();
-      this.smooth = new KeepSmooth(this.eff);
+      this.rebuildSmooth();
       this.lastStep = null;
       this.last = -Infinity;
       this.saveApplyNotify();
@@ -182,11 +177,14 @@ export class GraphicsController {
    */
   frame(played: number): boolean {
     const r = this.smooth.frame(played, this.eff, this.blocked, this.available);
+    const watched = this.watching;
+    if (watched !== null && this.smooth.pending !== watched) this.judged(watched, r);
     if (r !== null) {
       if (r.kind === 'scale') this.apply();
       else if (r.kind === 'step') this.step(r.key, r.to);
       else this.drop(r.key);
     }
+    this.watching = this.smooth.pending;
     if (!this.pending) return false;
     this.pending = false;
     return true;
@@ -215,7 +213,6 @@ export class GraphicsController {
     this.refresh();
     this.apply();
     this.notify(stepNotice(key));
-    if (!this.stepped) this.firstStep();
     this.emit();
   }
 
@@ -228,22 +225,26 @@ export class GraphicsController {
     else this.steps.delete(key); // the level before the step was the saved one (or the saved one has since come down to it)
     this.refresh();
     this.apply();
-    // A cap is not slowness: with no step left that the session earned, the streak goes back as if it had not stepped.
-    if (this.steps.size === 0 && this.stepped && !this.earned) {
-      this.stepped = false;
-      this.s = { ...this.s, smoothStreak: this.streakAtLoad, steppedLastSession: false };
-      this.save();
-    }
     this.emit();
   }
 
-  /** This session's first step: it counts toward the streak of sessions in a row that needed one. */
-  private firstStep(): void {
-    this.stepped = true;
+  /** KeepSmooth has finished with the step on `key` (the frame's result `r` says how): one that was kept counts toward the streak. */
+  private judged(key: SettingKey, r: ReturnType<KeepSmooth['frame']>): void {
+    if (r !== null && r.kind === 'undo') return; // it did not help: a cap, not slowness
+    if (!this.steps.has(key)) return; // taken away meanwhile
+    this.keep();
+  }
+
+  /**
+   * This session's first kept step counts toward the streak of sessions in a row that needed one, and at three the
+   * player is offered the preset below. Only a step that helped counts: a frame cap is not slowness.
+   */
+  private keep(): void {
+    if (this.counted) return;
+    this.counted = true;
     const streak = this.steppedLastSession ? this.s.smoothStreak + 1 : 1;
     this.s = { ...this.s, smoothStreak: streak, steppedLastSession: true };
-    if (streak >= STREAK && !this.streakSent) {
-      this.streakSent = true;
+    if (streak >= STREAK) {
       this.notify(streakNotice(presetBelow(presetOf(this.s, this.autoPreset()))));
       this.s = { ...this.s, smoothStreak: 0 };
     }
@@ -252,13 +253,12 @@ export class GraphicsController {
 
   /** A new choice: nothing the session learnt carries over. */
   private restart(): void {
-    if (this.steps.size > 0) this.earned = true;
     this.steps.clear();
     this.blocked.clear();
     this.lastStep = null;
     this.last = -Infinity;
     this.refresh();
-    this.smooth = new KeepSmooth(this.eff);
+    this.rebuildSmooth();
   }
 
   private saveApplyNotify(): void {
@@ -284,7 +284,7 @@ export class GraphicsController {
 
   /** Takes `k`'s step away (not by KeepSmooth's own undo): if KeepSmooth has yet to judge it, it is told to let go. */
   private dropStep(k: SettingKey): void {
-    if (this.steps.delete(k)) this.earned = true;
+    this.steps.delete(k);
     if (this.lastStep?.key === k) this.lastStep = null;
     this.smooth.forget(k);
   }
@@ -295,6 +295,12 @@ export class GraphicsController {
 
   private save(): void {
     saveGraphics(this.kv, this.s);
+  }
+
+  /** A fresh KeepSmooth (scale 1), with nothing pending. */
+  private rebuildSmooth(): void {
+    this.smooth = new KeepSmooth(this.eff);
+    this.watching = null;
   }
 
   private emit(): void {
