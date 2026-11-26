@@ -4,7 +4,7 @@ import { TREES } from '../../src/core/baseLayout';
 import { rngFor } from '../../src/core/rng';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import {
-  LAST_DAY, SPECIALS, TRUST_WORDS, applyTrust, hasFlag, livePeople, newPeople, readPeople, setFlag, snapshotPeople, trustLevel,
+  LAST_DAY, MAX_FLAGS, SPECIALS, TRUST_WORDS, applyTrust, hasFlag, livePeople, newPeople, readPeople, setFlag, snapshotPeople, trustLevel,
   type PeopleState, type TrustEvent,
 } from '../../src/people/state';
 
@@ -100,10 +100,6 @@ describe('trust (spec §6.5)', () => {
     expect(hasFlag(s, 'special.ewan')).toBe(true); // falling below keeps it
     expect(applyTrust(s, 'ewan', 'duty', 7)).toMatchObject({ from: 43, to: 51, levelUp: 2, special: null });
     expect(s.story.flags['special.ewan']).toBe(6); // the day it was first reached
-    // Tamsin starts at her special's level: her first gain unlocks it.
-    const t = fresh();
-    expect(trustLevel(t.trust.tamsin)).toBe(SPECIALS.tamsin!.level);
-    expect(applyTrust(t, 'tamsin', 'talk', 1)).toMatchObject({ special: 'gossip' });
     // No special, no flag.
     const sol = fresh();
     sol.trust.sol = 70;
@@ -125,11 +121,26 @@ describe('trust (spec §6.5)', () => {
       expect(SPECIALS[id]!.label.length).toBeGreaterThan(10);
     }
     for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) expect(SPECIALS[id]).toBeNull();
-    // Every special is above where its NPC starts, but Tamsin's, which is reached at her first gain.
+    // Every special is above where its NPC starts: each is earned.
     for (const def of CAST) {
       const sp = SPECIALS[def.id];
-      if (sp && def.id !== 'tamsin') expect(trustLevel(def.trustStart), def.id).toBeLessThan(sp.level);
+      if (sp) expect(trustLevel(def.trustStart), def.id).toBeLessThan(sp.level);
     }
+  });
+
+  test('meeting Tamsin does not unlock gossip; one cook duty beside her does', () => {
+    // Ruling P2-R10 (spec §6.2: she trades gossip for help in the kitchen).
+    const s = fresh();
+    expect(applyTrust(s, 'tamsin', 'intro', 1)).toMatchObject({ special: null, levelUp: null });
+    expect(applyTrust(s, 'tamsin', 'talk', 1)).toMatchObject({ special: null, levelUp: null }); // and a word that day
+    expect(trustLevel(s.trust.tamsin)).toBeLessThan(SPECIALS.tamsin!.level);
+    expect(hasFlag(s, 'special.tamsin')).toBe(false);
+    expect(applyTrust(s, 'tamsin', 'duty', 1)).toMatchObject({ npc: 'tamsin', special: 'gossip' });
+    expect(hasFlag(s, 'special.tamsin')).toBe(true);
+    // The same the next day: meeting her, then a duty beside her.
+    const t = fresh();
+    expect(applyTrust(t, 'tamsin', 'intro', 1)?.special).toBeNull();
+    expect(applyTrust(t, 'tamsin', 'duty', 2)).toMatchObject({ special: 'gossip' });
   });
 });
 
@@ -185,5 +196,31 @@ describe('the state and its save (spec §10)', () => {
     for (const bad of ['', 'Met.bram', 'met bram', '__proto__', 'a'.repeat(41)]) expect(() => setFlag(s, bad, 1)).toThrow(RangeError);
     setFlag(s, 'late.day', LAST_DAY + 50); // past the last day a save can hold: kept, at that day
     expect(s.story.flags['late.day']).toBe(LAST_DAY);
+  });
+
+  test('a flag is set on a whole day; anything else is a mistake in the code', () => {
+    const s = fresh();
+    for (const day of [1.5, NaN, Infinity, -Infinity, 0.999]) expect(() => setFlag(s, 'met.bram', day), String(day)).toThrow(RangeError);
+    expect(s.story.flags).toEqual({});
+    setFlag(s, 'met.bram', 0); // a whole day before the first: kept, at day 1
+    expect(s.story.flags['met.bram']).toBe(1);
+  });
+
+  test('readPeople reads an array flags block as no flags', () => {
+    // An array's entries are named '0', '1', …, which pass for flag names.
+    for (const flags of [[3, 4], ['met.bram'], [[1, 2]]]) {
+      expect(readPeople({ ...newPeople(), story: { act: 2, flags } }).story).toEqual({ act: 2, flags: {} });
+    }
+  });
+
+  test('readPeople keeps at most MAX_FLAGS flags, the first it finds', () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_FLAGS + 500 }, (_, i) => [`seen.${i}`, 3]));
+    const flags = readPeople({ ...newPeople(), story: { act: 1, flags: many } }).story.flags;
+    expect(Object.keys(flags)).toHaveLength(MAX_FLAGS);
+    expect(Object.keys(flags)).toEqual(Object.keys(many).slice(0, MAX_FLAGS));
+    expect(MAX_FLAGS).toBe(2000);
+    // A bad flag takes no place in the count.
+    const mixed = { 'Bad name': 1, ...Object.fromEntries(Object.entries(many).slice(0, MAX_FLAGS)) };
+    expect(Object.keys(readPeople({ ...newPeople(), story: { act: 1, flags: mixed } }).story.flags)).toHaveLength(MAX_FLAGS);
   });
 });

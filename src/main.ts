@@ -1,10 +1,10 @@
 import { AudioEngine } from './audio/audio';
 import { seedFromText } from './core/rng';
-import type { Stroke } from './core/mapMarks';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
 } from './core/save';
 import { Game } from './game/Game';
+import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { settingTier, tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
@@ -155,10 +155,7 @@ function fullscreenOnTouch(): void {
  * tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run engages, unless the
  * rotate card is up.
  */
-function startRun(
-  runSlot: number, seed: number, save: SaveData | null = null,
-  reload: { marks: Stroke[]; saveWarned: boolean; deathRefused: boolean } | null = null,
-): void {
+function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
@@ -167,9 +164,7 @@ function startRun(
   settingsPanel.hide();
   slot = runSlot;
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reloaded: reload !== null, marks: reload?.marks, saveWarned: reload?.saveWarned,
-    deathRefused: reload?.deathRefused,
-    kv, settings, touch: touchOn(), autoTier,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), autoTier,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -179,7 +174,7 @@ function startRun(
       // a refused write of the death's own save warns as a dawn's would (R18).
       onDeath: (last, marks) => {
         const { save: next, stored } = deathSave(kv, runSlot, last, marks);
-        startRun(runSlot, next.seed, next, { marks, saveWarned: game?.saveWarned ?? false, deathRefused: !stored });
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false));
       },
     },
   });

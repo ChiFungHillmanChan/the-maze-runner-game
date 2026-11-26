@@ -10,7 +10,7 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
-import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
+import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -34,7 +34,8 @@ import type { PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, trappedAt, type FlowAction, type FlowEvent,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
+  type FlowEvent,
 } from './runFlow';
 import { screamPlan } from './scream';
 import type { RunSystem, StepFrame } from './system';
@@ -78,19 +79,12 @@ export interface GameOptions {
   /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
   slot: number;
   /**
-   * A reload after a death (R10): the run starts under the death fade's black, its caption still up, and fades in at
-   * the reloaded dawn with a wake's hold and fade back in. Time stands still until it has.
+   * A reload after a death (R10), with its `save`: the run starts under the death fade's black, its caption still up,
+   * and fades in at the reloaded dawn with a wake's hold and fade back in. Time stands still until it has. It brings the
+   * map's marks as drawn, whether the run has warned of a refused save (M5), and whether storage refused the death's
+   * own save (R18), which the run then says as it would for a refused dawn save, once a run (startStored).
    */
-  reloaded?: boolean;
-  /** The map's marks, when the session holds them (a reload): they come through even if storage refused them. */
-  marks?: Stroke[];
-  /** A reload after a death whose run has already said storage refused a save (M5): it says so once a run. */
-  saveWarned?: boolean;
-  /**
-   * A reload after a death whose own save storage refused (deathSave's `stored` false, R18): the run says so as it
-   * would for a refused dawn save, once a run.
-   */
-  deathRefused?: boolean;
+  reload?: DeathReload | null;
   /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
   /** Read every frame, so a change applies at once. */
@@ -162,8 +156,8 @@ export class Game {
     // marks go with it, empty, so none of the slot's old run's come back.
     const save = opts.save ?? startSave(opts.seed);
     // A Continue read its save from storage; a death's reload wrote its own (deathSave), which storage may have refused.
-    const stored = opts.save ? !opts.deathRefused : saveSlot(kv, slot, save, []);
-    this.saveWarning = new SaveWarning(opts.saveWarned);
+    const stored = startStored(opts.save, opts.reload, () => saveSlot(kv, slot, save, []));
+    this.saveWarning = new SaveWarning(opts.reload?.saveWarned);
     this.latest = save;
     this.seed = save.seed;
     this.audio = opts.audio;
@@ -219,12 +213,12 @@ export class Game {
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
     const journal = this.ui.journal;
-    journal.setMarks(opts.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
+    journal.setMarks(opts.reload?.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
     journal.onMarksChanged = (strokes) => {
       saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
     };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
-    if (opts.reloaded) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
+    if (opts.reload) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
     this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
   }
 
@@ -236,7 +230,7 @@ export class Game {
     return this.latest;
   }
 
-  /** Whether this run has said storage refused a save (M5); a death's reload carries it (GameOptions.saveWarned). */
+  /** Whether this run has said storage refused a save (M5); a death's reload carries it (DeathReload.saveWarned). */
   get saveWarned(): boolean {
     return this.saveWarning.given;
   }
@@ -474,7 +468,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), snapshotPeople(this.people));
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people);
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;

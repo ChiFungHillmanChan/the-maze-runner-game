@@ -3,12 +3,13 @@ import type { TimePoint } from '../core/clock';
 import { SPAWN } from '../core/baseLayout';
 import { CELL_COUNT, worldToCell } from '../core/grid';
 import type { Layout } from '../core/layout';
+import type { Stroke } from '../core/mapMarks';
 import { newRun, type RunState } from '../core/rules';
 import { shouldAutosave, type SaveData, type SavedSpot } from '../core/save';
 import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
-import { newPeople, type PeopleSave } from '../people/state';
+import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -23,8 +24,8 @@ export const SAVE_REFUSED = "Couldn't save to this browser. Use Export save in t
 
 /**
  * Says so once a run when storage refuses a save (M5): a New Game's start save, a dawn's, or a death's (R18: the
- * reloaded run hears it as GameOptions.deathRefused). Quit would otherwise lose the run without a word. A death's
- * reload is the same run, so it carries `given` over.
+ * reloaded run hears it through its DeathReload and startStored). Quit would otherwise lose the run without a word. A
+ * death's reload is the same run, so it carries `given` over.
  */
 export class SaveWarning {
   constructor(private warned = false) {}
@@ -40,6 +41,31 @@ export class SaveWarning {
     this.warned = true;
     return SAVE_REFUSED;
   }
+}
+
+/** What a death hands the run it reloads (spec §9; R10, M5, R18). */
+export interface DeathReload {
+  /** The map's marks as drawn: they come through even if storage refused them. */
+  marks: Stroke[];
+  /** Whether the run has already said storage refused a save (M5): it says so once a run. */
+  saveWarned: boolean;
+  /** Whether storage refused the death's own save (deathSave's `stored` false, R18). */
+  deathRefused: boolean;
+}
+
+/** The reload a death hands on (main's onDeath), from whether storage took the death's save (deathSave's `stored`). */
+export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolean): DeathReload {
+  return { marks, saveWarned, deathRefused: !stored };
+}
+
+/**
+ * Whether storage holds the save a run starts from, for its once-a-run toast from the first frame (M5, R18). A New
+ * Game (no `save`) writes its start save now (`writeStart`, saveSlot); a Continue read its own from storage; a death's
+ * reload (`reload`) wrote its own, which storage may have refused.
+ */
+export function startStored(save: SaveData | null | undefined, reload: DeathReload | null | undefined, writeStart: () => boolean): boolean {
+  if (!save) return writeStart();
+  return !reload?.deathRefused;
 }
 
 export type FlowEvent =
@@ -134,15 +160,17 @@ export function startSave(seed: number): SaveData {
 
 /**
  * The dawn autosave (FlowAction 'save'): the run's pages (copied), counts and core door, the map as seen (`seen`,
- * MapMemory.toJSON()), where the player stands and faces, and the people (`people`, the caller's own snapshotPeople
- * copy, held as given), resuming at the dawn of `cycle`.
+ * MapMemory.toJSON()), where the player stands and faces, and a snapshot of the run's people (snapshotPeople, so the
+ * live state is never held by a save), resuming at the dawn of `cycle`.
  */
 export function dawnSave(
-  seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[], people: PeopleSave,
+  seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[], people: PeopleState,
 ): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = run;
   const { x, z, yaw } = player;
-  return { v: 3, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen, people };
+  return {
+    v: 3, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen, people: snapshotPeople(people),
+  };
 }
 
 /**

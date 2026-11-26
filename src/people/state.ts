@@ -68,6 +68,8 @@ export interface PeopleState extends PeopleSave {
 export const LAST_DAY = 1001;
 /** The most of anything the stores hold. */
 export const MAX_STORE = 9999;
+/** The most story flags a saved block is read with: far more than a run sets, so only a damaged save meets it. */
+export const MAX_FLAGS = 2000;
 
 /** A flag's name: lower-case letters, digits and dots, 1 to 40 of them. */
 const FLAG_NAME = /^[a-z0-9.]{1,40}$/;
@@ -119,9 +121,13 @@ export function snapshotPeople(s: PeopleState): PeopleSave {
   return copyPeople(s);
 }
 
-/** Sets `flag` to `day` (the latest day it was set), within 1..LAST_DAY. A name that is not FLAG_NAME's is a bug: it throws. */
+/**
+ * Sets `flag` to `day` (the latest day it was set), within 1..LAST_DAY. A name that is not FLAG_NAME's, or a day that
+ * is not a whole number, is a bug: it throws.
+ */
 export function setFlag(s: PeopleSave, flag: string, day: number): void {
   if (!FLAG_NAME.test(flag)) throw new RangeError(`not a flag name: ${JSON.stringify(flag)}`);
+  if (!Number.isInteger(day)) throw new RangeError(`not a whole day: ${day}`);
   s.story.flags[flag] = clamp(day, 1, LAST_DAY);
 }
 
@@ -133,7 +139,8 @@ export function hasFlag(s: PeopleSave, flag: string): boolean {
  * A saved people block, never null: anything that is not an object reads as newPeople(), and each field that is
  * damaged takes its default on its own. Trust is rounded and clamped to 0..max, ids not in the cast are dropped and
  * missing ones start at their trustStart; a store must be a whole number 0..MAX_STORE; the beds must be four sound
- * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY; an act outside 1..4 is 1;
+ * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY, the flags must be an object
+ * (not an array) and only the first MAX_FLAGS good ones are kept; an act outside 1..4 is 1;
  * `felled` must be a whole number of TREES at most and `fedFor` a whole day 0..LAST_DAY, else 0; hands hold a meal or
  * nothing. Only named fields are read, so no stray key (`__proto__` either) reaches the state.
  */
@@ -150,8 +157,15 @@ export function readPeople(raw: unknown): PeopleSave {
   if (isObject(story)) {
     const { act, flags } = story;
     if (act === 1 || act === 2 || act === 3 || act === 4) out.story.act = act;
-    if (isObject(flags)) {
-      for (const [name, day] of Object.entries(flags)) if (FLAG_NAME.test(name) && isWhole(day, 1, LAST_DAY)) out.story.flags[name] = day;
+    if (isObject(flags) && !Array.isArray(flags)) {
+      let kept = 0;
+      for (const [name, day] of Object.entries(flags)) {
+        if (kept === MAX_FLAGS) break;
+        if (FLAG_NAME.test(name) && isWhole(day, 1, LAST_DAY)) {
+          out.story.flags[name] = day;
+          kept++;
+        }
+      }
     }
   }
   if (isObject(stores)) {

@@ -9,10 +9,11 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, runFlow, startSave, trappedAt, type FlowState,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, runFlow, startSave, startStored, trappedAt,
+  type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer } from '../../src/game/player';
-import { livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
+import { applyTrust, livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -225,18 +226,37 @@ describe('M5: a refused save says so, once a run', () => {
     expect(w.after(saveSlot(null, 1, startSave(5), []))).toBe(SAVE_REFUSED);
   });
 
-  test('R18: a refused death save warns on the reload as a refused dawn save does, once a run', () => {
+  test('R18: a refused death save warns on the reload\'s first frame, as a refused dawn save does, once a run', () => {
     const refusing: KV = { getItem: () => null, setItem: () => { throw new DOMException('full', 'QuotaExceededError'); }, removeItem: () => {} };
-    const { save, stored } = deathSave(refusing, 1, startSave(5), []);
-    expect(stored).toBe(false);
-    expect(save.caught).toBe(1);
-    // The reloaded run hears the refusal (GameOptions.deathRefused) through the same once-a-run toast.
-    expect(new SaveWarning(false).after(stored)).toBe(SAVE_REFUSED);
-    expect(new SaveWarning(true).after(stored)).toBeNull(); // the run warned already, at a dawn or an earlier death
-    // A death save storage took says nothing.
     const m = new Map<string, string>();
-    const kv: KV = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
-    expect(new SaveWarning(false).after(deathSave(kv, 1, startSave(5), []).stored)).toBeNull();
+    const taking: KV = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+    const noStartSave = () => { throw new Error('a reload writes no start save'); };
+    // The chain main and Game run: deathSave, deathReload (main's onDeath), startStored (Game's first frame), the toast.
+    const firstFrame = (kv: KV, saveWarned: boolean): { reload: DeathReload; toast: string | null } => {
+      const { save, stored } = deathSave(kv, 1, startSave(5), [[1, 2, 3, 4]]);
+      expect(save.caught).toBe(1);
+      const reload = deathReload(stored, [[1, 2, 3, 4]], saveWarned);
+      return { reload, toast: new SaveWarning(reload.saveWarned).after(startStored(save, reload, noStartSave)) };
+    };
+    const refused = firstFrame(refusing, false);
+    expect(refused.reload).toEqual({ marks: [[1, 2, 3, 4]], saveWarned: false, deathRefused: true });
+    expect(refused.toast).toBe(SAVE_REFUSED);
+    expect(firstFrame(refusing, true).toast).toBeNull(); // the run warned already, at a dawn or an earlier death
+    const taken = firstFrame(taking, false);
+    expect(taken.reload.deathRefused).toBe(false);
+    expect(taken.toast).toBeNull();
+  });
+
+  test('startStored: a New Game writes its start save; a Continue read its own from storage', () => {
+    let writes = 0;
+    const write = (ok: boolean) => () => (writes++, ok);
+    expect(startStored(null, null, write(true))).toBe(true);
+    expect(startStored(undefined, null, write(false))).toBe(false);
+    expect(writes).toBe(2);
+    expect(startStored(startSave(5), null, write(false))).toBe(true); // a Continue: storage gave it
+    expect(startStored(startSave(5), deathReload(true, [], false), write(false))).toBe(true);
+    expect(startStored(startSave(5), deathReload(false, [], false), write(true))).toBe(false);
+    expect(writes).toBe(2); // neither a Continue nor a reload writes a start save
   });
 });
 
@@ -283,12 +303,21 @@ test('dawnSave copies the run and the player\'s spot', () => {
   const people = livePeople(newPeople());
   setFlag(people, 'met.rook', 2);
   people.trust.rook = 44;
-  const data = dawnSave(77, 4, run, player, seen, snapshotPeople(people));
+  applyTrust(people, 'bram', 'talk', 4); // the day log, which no save holds
+  const data = dawnSave(77, 4, run, player, seen, people);
   expect(data).toEqual({
     v: 3, seed: 77, cycle: 4, pages: [false, false, true, false, false, false], caught: 3, nightsOutside: 2, seen, pos: { x: 1.5, z: -2.25, yaw: 0.7 },
     coreDoorOpen: true, people: snapshotPeople(people),
   });
   expect(data.people.trust.rook).toBe(44);
+  expect('today' in data.people).toBe(false);
+  // The people are a snapshot, never the live state: the day going on never changes a save already made.
+  people.trust.rook = 10;
+  setFlag(people, 'met.kit', 4);
+  people.beds[0].stage = 'bare';
+  expect(data.people.trust.rook).toBe(44);
+  expect(data.people.story.flags).toEqual({ 'met.rook': 2 });
+  expect(data.people.beds[0].stage).toBe('ripe');
   // The pages are copied, not aliased: the run taking another page later never changes a save already made.
   expect(data.pages).not.toBe(run.pages);
   run.pages[0] = true;

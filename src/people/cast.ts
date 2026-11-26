@@ -45,7 +45,7 @@ const ROWS: readonly Row[] = [
   { name: 'Pell', body: 'Suit_Female', duty: 'chartmaker', dutyLabel: 'Chartmaker', work: 'chartHouse', hut: 'hut1', trustStart: 20 },
   { name: 'Juno', body: 'Doctor_Female', duty: 'healer', dutyLabel: 'Healer', work: 'healer', hut: 'hut2', trustStart: 15 },
   { name: 'Bram', body: 'Worker_Male', duty: 'farmer', dutyLabel: 'Farmer and woodcutter', work: 'fields', hut: 'hut4', trustStart: 30 },
-  { name: 'Tamsin', body: 'Chef_Female', duty: 'cook', dutyLabel: 'Cook', work: 'cookhouse', hut: 'hut4', trustStart: 25 },
+  { name: 'Tamsin', body: 'Chef_Female', duty: 'cook', dutyLabel: 'Cook', work: 'cookhouse', hut: 'hut4', trustStart: 14 },
   { name: 'Ewan', body: 'Casual3_Male', duty: 'builder', dutyLabel: 'Builder', work: 'workshop', hut: 'hut3', trustStart: 20 },
   { name: 'Fen', body: 'Worker_Female', duty: 'herder', dutyLabel: 'Herder', work: 'pen', hut: 'hut4', trustStart: 0 },
   { name: 'Kit', body: 'Casual_Female', duty: 'lookout', dutyLabel: 'Lookout', work: 'bellTower', hut: 'hut1', trustStart: 20 },
