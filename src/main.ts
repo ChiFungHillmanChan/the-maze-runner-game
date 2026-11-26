@@ -1,4 +1,5 @@
 import { AudioEngine } from './audio/audio';
+import { CONFIG } from './config';
 import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
@@ -49,7 +50,7 @@ const touchOn = (): boolean => touchMode !== 'off';
 const autoTier = tierFor({ touch: touchOn(), shortSide: Math.min(screen.width, screen.height) }, 'auto');
 // Smoothing is fixed with the WebGL context, so it is the load-time tier's; a later Graphics change sets only the
 // sharpness cap and the shadows.
-const renderer = createRenderer(app, settingTier(autoTier, settings.quality));
+const renderer = createRenderer(app, CONFIG.QUALITY.tiers[settingTier(autoTier, settings.quality)].msaa);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
