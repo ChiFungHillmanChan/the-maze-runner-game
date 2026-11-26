@@ -195,12 +195,13 @@ function travel(h: Husk, walls: Walls, budget: number, tx: number, tz: number): 
     const wx = centreX(next), wz = centreZ(next);
     if (next !== here) {
       // Standing past a wall face (in the gap of an open side), it first comes back in line with the way to `next`:
-      // the straight walk to that centre would otherwise enter `next` inside a closed wall on that side.
+      // the straight walk to that centre would otherwise enter `next` inside a closed wall on that side. It compares
+      // against the limit coordinate itself, which stepToward lands on exactly, so this never fires twice in a row.
       const sameRow = wz === centreZ(here);
-      const off = sameRow ? h.z - wz : h.x - wx;
-      if (Math.abs(off) > STEER_MAX) {
-        const lim = Math.sign(off) * STEER_MAX;
-        budget = sameRow ? stepToward(h, h.x, wz + lim, budget) : stepToward(h, wx + lim, h.z, budget);
+      const across = sameRow ? h.z : h.x, centre = sameRow ? wz : wx;
+      const side = Math.sign(across - centre), limit = centre + side * STEER_MAX;
+      if (side * (across - limit) > 0) {
+        budget = sameRow ? stepToward(h, h.x, limit, budget) : stepToward(h, limit, h.z, budget);
         continue;
       }
     }

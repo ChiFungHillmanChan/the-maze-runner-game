@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
   DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeBetween, edgeOfSide, worldToCell,
@@ -200,18 +200,35 @@ test('walls shifting under a patrolling husk never leave it in a closed edge, of
   expect(nearest).toBe(0); // it walked a boundary cell
 });
 
-test('a husk leaving a doorway sideways never cuts into a closed wall of the next cell', () => {
-  // a's south side is open and the husk stands in that gap, near a's west edge; b (west of a) is walled to the south.
-  const a = at(0, 0), b = at(-1, 0);
-  const w = walled([b, at(-1, 1)]);
-  const h = newHusk(0, a); h.x = -1.95; h.z = 1.9; h.path = [b];
-  const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
-  for (let i = 0; i < 30 && h.path.length > 0; i++) {
-    stepHusk(h, away, envOn(w), 0.1);
-    if (worldToCell(h.x, h.z) === b) expect(h.z - cellCenter(b).z).toBeLessThanOrEqual(slab);
+test('a husk leaving a doorway sideways never cuts into a closed wall of the next cell, near the middle or far out', () => {
+  // A step that makes no progress would spin travel() forever, and a synchronous loop never lets the timeout fire, so
+  // a watchdog on Math.hypot (stepToward calls it once a move) turns a hang into a failure.
+  const hypot = Math.hypot;
+  let calls = 0;
+  const watchdog = vi.spyOn(Math, 'hypot').mockImplementation((...v: number[]) => {
+    if (++calls > 100_000) throw new Error('a husk step made no progress');
+    return hypot(...v);
+  });
+  try {
+    // k = 20 puts the cells 80 m out, where (centre + STEER_MAX) - centre is not exactly STEER_MAX in floating point.
+    for (const k of [0, 20]) {
+      // a's south side is open and the husk stands in that gap, near a's west edge; b (west of a) is walled to the south.
+      const a = at(k, k), b = at(k - 1, k);
+      const w = walled([b, at(k - 1, k + 1)]);
+      const ca = cellCenter(a), cb = cellCenter(b);
+      const h = newHusk(0, a); h.x = ca.x - 1.95; h.z = ca.z + 1.9; h.path = [b];
+      const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+      for (let i = 0; i < 30 && h.path.length > 0; i++) {
+        calls = 0;
+        stepHusk(h, away, envOn(w), 0.1);
+        if (worldToCell(h.x, h.z) === b) expect(h.z - cb.z).toBeLessThanOrEqual(slab);
+      }
+      expect([h.x, h.z]).toEqual([cb.x, cb.z]);
+    }
+  } finally {
+    watchdog.mockRestore();
   }
-  expect([h.x, h.z]).toEqual([cellCenter(b).x, cellCenter(b).z]);
-});
+}, 5_000);
 
 test('a stale lastSeen in a doorway that shuts never pulls a chasing husk into the wall', () => {
   const a = at(0, 0), b = at(1, 0);
