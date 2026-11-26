@@ -2,8 +2,10 @@ import type { Effect, Reply, Script } from '../talk';
 
 // Tove, the cook's hand, who comes up in the cage on day 18 (spec §6.6, ruling C9): curious and shaken, and brave
 // about it. The newcomer is the one who greets her now. Her day lines start the day she comes up, four in place of the
-// six. Her story starts with the screams at nightfall, which she sleeps straight through and is frightened that she
-// can (ruling P2-R33: nothing brought up in the cage, no message, no "last one").
+// six. Her story starts with the night the walls grind again in the small hours (waves 2 and 3, night t 75 and 135, long
+// after bed), which wakes everyone but her, and she is frightened that she can sleep through it. At the nightfall
+// grinding and the scream she is awake at the fire, as everyone is (ruling P2-R46; ruling P2-R33: nothing brought up in
+// the cage, no message, no "last one").
 
 const met: Effect[] = [{ flag: 'met.tove' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.tove.1' }, { trust: 'storyStep' }];
@@ -117,10 +119,10 @@ export const TOVE: Script = {
     },
     sleep: {
       lines: [
-        'Everyone told me the first night would be the worst. The grinding, and then the screaming out in the maze.',
-        "I slept through it. All of it. In the morning everyone looked at me like I'd done something wrong.",
-        "It's the same every night since. They scream, and I sleep like a stone.",
-        "It ought to be a good thing. It frightens me more than the noise would. What sort of person isn't scared of that?",
+        'Everyone told me the first night would be the worst. The grinding at nightfall, and then the screaming out in the maze.',
+        "I sat by the fire for all of it. The others went white. I just listened, and I wasn't afraid. I felt I ought to be.",
+        "Then the walls grind again in the small hours. They say it's far off and small, and it still wakes them. Every night, I sleep like a stone.",
+        "It ought to be a good thing. It frightens me more than the noise would. What sort of person sleeps through that?",
       ],
       replies: [
         { text: 'Maybe someone who feels safe here.', next: 'end', effects: step1 },
@@ -138,7 +140,7 @@ export const TOVE: Script = {
   ],
   storyTopics: [
     { step: 2, topic: 'what frightens her instead' },
-    { step: 3, topic: 'the night the screaming wakes her' },
+    { step: 3, topic: 'the night the walls in the small hours wake her' },
     { step: 4, topic: 'settling in: afraid like everyone, and all right' },
   ],
 };

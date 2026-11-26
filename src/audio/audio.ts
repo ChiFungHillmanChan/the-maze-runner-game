@@ -112,11 +112,12 @@ const COOK_CLINK_GAP = [0.4, 2.2] as const;
  * is `syllables` [fewest, most] of `length` [shortest, longest] s, `gap` s apart. A voice's pitch lies in `pitch` Hz
  * and its vowel band in `vowel` Hz, both from its number; each syllable moves them by up to ±`wander` of themselves,
  * and each phrase falls by `fall`. All of it goes through a lowpass at `muffle` Hz, so it is a voice and never a word.
- * Peak level `level`.
+ * Peak level `level`. A murmur cut off (the next node's, or the talk's end) fades with time constant `cut` s and stops
+ * `cutStop` s on.
  */
 const MURMUR = {
   phrases: 4, pause: 0.22, syllables: [3, 5], length: [0.09, 0.17], gap: 0.05, pitch: [95, 240], vowel: [450, 1100], wander: 0.06,
-  fall: 0.08, muffle: 1400, level: 0.14,
+  fall: 0.08, muffle: 1400, level: 0.14, cut: 0.03, cutStop: 0.2,
 } as const;
 
 /** The dusk horn: [Hz, detune in cents] per sawtooth (D2 twice, A2, D3), and [delay s, level] per far-wall echo. */
@@ -212,6 +213,8 @@ export class AudioEngine {
   /** The cookhouse level last applied, and the audio time its next clink may fall. */
   private cookAt = -1;
   private nextClink = 0;
+  /** The murmur now playing, if any: the next one, or hush(), cuts it off. */
+  private talk: { env: GainNode; throat: OscillatorNode } | null = null;
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
 
@@ -257,7 +260,7 @@ export class AudioEngine {
   }
 
   /**
-   * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur and the heartbeat.
+   * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur, a talk's murmur and the heartbeat.
    * Each starts on its next call.
    */
   silence(): void {
@@ -272,6 +275,7 @@ export class AudioEngine {
       glide(v.gain, 0, t, GLIDE_RELEASE);
     }
     this.windAt = this.cookAt = 0;
+    this.hush();
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
     glide(h.env.gain, 0, t, GLIDE_FAST);
     h.last = -Infinity;
@@ -724,6 +728,7 @@ export class AudioEngine {
   murmur(pos: SoundPos, voice: number, lines = 1): void {
     const g = this.live;
     if (!g) return;
+    this.hush(); // one voice at a time: the last node's murmur ends where this one starts
     const { ctx } = g, M = MURMUR, t0 = ctx.currentTime;
     const phrases = Math.min(Math.max(1, Math.floor(lines)), M.phrases);
     const v = voice >>> 0;
@@ -753,6 +758,18 @@ export class AudioEngine {
     }
     throat.start(t0);
     throat.stop(t + 0.3);
+    this.talk = { env, throat };
+  }
+
+  /** Cuts off the murmur playing, with a short fade: the talk is over, or the next node's murmur is to start. */
+  hush(): void {
+    const g = this.g, voice = this.talk;
+    this.talk = null;
+    if (!g || !voice) return;
+    const t = g.ctx.currentTime;
+    voice.env.gain.cancelScheduledValues(t); // the syllables still to come
+    glide(voice.env.gain, 0, t, MURMUR.cut);
+    voice.throat.stop(t + MURMUR.cutStop);
   }
 
   /** Taking a page: a crinkle of paper and a soft two-note chime. */

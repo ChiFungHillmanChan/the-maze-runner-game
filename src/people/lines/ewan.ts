@@ -61,9 +61,9 @@ export const EWAN: Script = {
       ],
     },
     when: {
-      lines: ["While you slept. I don't, much."],
+      lines: ['Between jobs. You were out.'],
       replies: [
-        { text: 'You should try it some time.', next: 'end' },
+        { text: 'I never noticed.', next: 'end' },
         { text: "I'm glad you did.", next: 'end' },
       ],
     },
@@ -84,7 +84,7 @@ export const EWAN: Script = {
       ],
     },
     known: {
-      lines: ['You again. Something broken?'],
+      lines: ['Back already. Something broken?'],
       replies: [
         { text: 'Just saying hello.', next: 'end' },
         { text: 'What are you making?', next: 'making' },
@@ -149,7 +149,7 @@ export const EWAN: Script = {
       lines: [
         'Nothing. Leave it.',
         "It's not finished. That's all.",
-        'I work on it at night. A bit at a time.',
+        'I work on it between jobs. A bit at a time.',
         'When it is done, you can see it. Not before.',
       ],
       replies: [

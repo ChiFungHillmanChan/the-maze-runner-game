@@ -148,10 +148,10 @@ export const CASS: Script = {
     // window ruling P2-R11 gave Rook's word), since a plain level-1 line would hold from the intro on and leave the
     // bands nothing.
     {
-      text: 'Stand by the gate just before dusk. The stone gives a little tick, like ice on a pond, before the walls move. Then the grinding.',
+      text: 'Stand by the gate as dusk ends. The stone gives a little tick, like ice on a pond, as the gates shut. Then the walls start to grind.',
       when: { trust: [1, 3], since: { flag: 'met.cass', days: 2 }, within: { flag: 'met.cass', days: 3 } },
     },
-    { text: 'Sit in the shade when you can. The first days make your head ache. It passes.', when: { days: [1, 3] } },
+    { text: "Sit in the shade when you can. Nobody's legs work properly, the first few days.", when: { days: [1, 3] } },
     { text: "You're still finding your bearings. That's all right. We all had to, once.", when: { days: [1, 3] } },
     { text: 'You walk quieter now. I noticed.', when: { days: [4, 8] } },
     { text: 'The east wall was loud last night. Did you hear it? No? You will.', when: { days: [4, 8] } },

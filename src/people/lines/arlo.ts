@@ -1,17 +1,19 @@
 import type { Effect, Reply, Script } from '../talk';
 
 // Arlo, the herder's hand, who comes up in the cage on day 34 (spec §6.6, ruling C9): anxious, apologetic and
-// careful, holding on to what he can count. The newcomer greets him, as with Tove. His day lines start the day he
-// comes up, four in place of the six. His story starts with the day he writes on his arm every morning.
+// careful, afraid of losing what he has only just learned. The newcomer greets him, as with Tove. His day lines start
+// the day he comes up, four in place of the six. His story starts with the pebbles he moves from one pocket to the
+// other each night, one for every name and face he is afraid to lose (ruling P2-R45: a keepsake, nothing written on his
+// skin, and no tally of days, which is Rook's).
 
 const met: Effect[] = [{ flag: 'met.arlo' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.arlo.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
-// Two days after you meet him, so there have been mornings to write the day on (ruling P2-R34).
+// Two days after you meet him, so there have been nights to move the pebbles over (ruling P2-R34).
 const story: Reply = {
-  text: 'Why do you write on your arm?',
+  text: 'Why do you keep pebbles in your pockets?',
   when: { notFlag: 'story.arlo.1', since: { flag: 'met.arlo', days: 2 } },
-  next: 'arm',
+  next: 'pebbles',
 };
 
 export const ARLO: Script = {
@@ -37,7 +39,7 @@ export const ARLO: Script = {
       ],
     },
     today: {
-      lines: ["Right. Yes. Good. I'll write that down."],
+      lines: ["Right. Yes. Good. I'll hang on to that."],
       replies: [
         { text: 'Good idea.', next: 'end' },
         { text: "You're welcome.", next: 'end' },
@@ -85,7 +87,7 @@ export const ARLO: Script = {
       ],
     },
     close: {
-      lines: ["There's a mark on my arm for you now, under the days. So I don't lose you. I hope that's all right."],
+      lines: ["There's a pebble in my left pocket for you now. So I don't lose you. I hope that's all right."],
       replies: [
         { text: 'Of course it is.', next: 'end' },
         { text: "I'm not going anywhere.", next: 'end' },
@@ -128,12 +130,12 @@ export const ARLO: Script = {
         { text: "Eat it and you'll know.", next: 'end' },
       ],
     },
-    arm: {
+    pebbles: {
       lines: [
-        "The day. Every morning, in charcoal from the fire. Look, there's today.",
-        "The day I came up, someone told me what day it was, and it was gone before they'd finished. So I begged some charcoal and wrote it here.",
-        "If I lose count, I think I'll lose the rest of me with it. Whatever's left.",
-        "It washes off, so I write it again every morning. That's the whole plan. It isn't much of a plan.",
+        'These? Please don\'t laugh. One for every name and face I\'m afraid of losing. They start in my left pocket.',
+        "The day I came up, someone told me their name, and it was gone before they'd finished. So I picked a stone up off the path and said the name over it, and it stayed.",
+        "Every night I take them out one at a time, say what each one is for, and move it to the other pocket. If I can't say, it's only a stone, and I've lost whatever it was.",
+        "If I lose the names, I think I'll lose the rest of me with them. Whatever's left. It isn't much of a plan. It's the only one I've got.",
       ],
       replies: [
         { text: "It's a good plan.", next: 'end', effects: step1 },
@@ -142,15 +144,15 @@ export const ARLO: Script = {
     },
   },
   // From the day he comes up: four, in place of the six. In turn by day, day 34 takes the second of the first pair: the
-  // day he has just written on his arm for the first time (ruling P2-R34).
+  // one that needs no night here behind it (ruling P2-R34).
   everyday: [
     { text: 'The goats know me now. One does, anyway. It bit me, but I think kindly.', when: { days: [34, 40] } },
-    { text: "What day is it? Don't tell me. I wrote it down. Somewhere. Here. Good.", when: { days: [34, 40] } },
+    { text: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.", when: { days: [34, 40] } },
     { text: 'Fen let me feed the goats on my own today. She watched the whole time, but still.', when: { days: [41, Infinity] } },
     { text: "I've stopped asking the day quite so often. Every other hour now. That's progress.", when: { days: [41, Infinity] } },
   ],
   storyTopics: [
-    { step: 2, topic: 'why days matter' },
+    { step: 2, topic: 'the first name he lost' },
     { step: 3, topic: 'what he forgot' },
     { step: 4, topic: 'staying' },
   ],

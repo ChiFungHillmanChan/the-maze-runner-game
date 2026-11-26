@@ -61,7 +61,7 @@ export const PELL: Script = {
       ],
     },
     wary: {
-      lines: ["Sorry, I'm in the middle of something. Can it wait? It's probably fine. It can wait."],
+      lines: ["Sorry, I'm halfway along a line of the chart. Can it wait? It's probably fine. It can wait."],
       replies: [
         { text: 'It can wait.', next: 'end' },
         { text: 'Are you all right?', next: 'fine' },
@@ -96,7 +96,7 @@ export const PELL: Script = {
       ],
     },
     fine: {
-      lines: ["I'm fine. I'm always fine. Ask anyone. They'll say Pell's fine, she just counts things."],
+      lines: ["Me? I'm well. Ask anyone. They'll say Pell's well, she just counts things."],
       replies: [
         { text: "I'm asking you, not them.", next: 'end' },
         { text: 'All right. If you say so.', next: 'end' },
@@ -139,7 +139,7 @@ export const PELL: Script = {
     },
     cleanSheet: {
       lines: [
-        'Every evening I draw the whole chart again from a clean sheet. Every wall, every turn, every dead end. Even when nothing moved.',
+        'Every day I draw the whole chart again from a clean sheet. Every wall, every turn, every dead end. Even when nothing moved.',
         "It takes me until supper, most days. Rook says it's a waste of good paper. He's probably right.",
         "Once, I didn't. Everyone came back and said nothing had changed, so I left the chart as it was and went to bed early.",
         "I don't want to tell you the rest. Not yet. But I don't go to bed early any more.",
@@ -163,7 +163,7 @@ export const PELL: Script = {
     { text: 'I counted the bowls at supper. Everyone ate. I count that too.', when: { days: [4, 8] } },
     { text: "You've been here long enough that I've stopped saying sorry every time. Nearly.", when: { days: [4, 8] } },
     { text: 'Some nights the chart and the walls agree perfectly. Those are good nights.', when: { days: [9, Infinity] } },
-    { text: "I've started keeping a page for you in my head. Don't worry. It's a good page.", when: { days: [9, Infinity] } },
+    { text: "I keep a corner of the chart in my head for you now. Don't worry. It's a good corner.", when: { days: [9, Infinity] } },
   ],
   storyTopics: [
     { step: 2, topic: 'the mistake that cost someone' },
