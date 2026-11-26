@@ -301,6 +301,67 @@ describe('keeping it smooth', () => {
     expect(heard).toBe(2); // the step and the undo
   });
 
+  test('an Undo while the step settles stops that setting only: the next one still steps', () => {
+    const { c, notices } = rig({ available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.lowered()).toEqual(['shadows']);
+    c.undo('shadows'); // right after the step, in its settle window
+    play(c, 16, () => c.lowered().includes('grass'), 120);
+    expect(c.lowered()).toEqual(['grass']);
+    expect(c.effective().grass).toBe('short');
+    expect(c.effective().shadows).toBe('high');
+    expect(notices).toEqual([stepNotice('shadows'), stepNotice('grass')]);
+  });
+
+  test('a set() of the stepped setting while it settles does not stop the others either', () => {
+    const { c } = rig({ available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
+    play(c, 16, () => c.lowered().length > 0);
+    c.set('shadows', 'high');
+    play(c, 16, () => c.lowered().includes('shadows') || c.lowered().includes('grass'), 120);
+    expect(c.lowered().length).toBe(1); // it went on stepping
+  });
+
+  test('a KeepSmooth undo of a second step leaves the first step\'s level', () => {
+    const { c, notices } = rig();
+    // 12% faster for the first level of shadows given up, nothing for the second.
+    const fps = (): number => (16 / (c.scale * c.scale)) * (c.effective().shadows === 'high' ? 1 : 1.12);
+    let t = 0;
+    let lowest = 'high';
+    while (t < 300) {
+      const dt = 1 / fps();
+      t += dt;
+      c.frame(dt);
+      if (c.effective().shadows === 'low') lowest = 'low';
+    }
+    expect(lowest).toBe('low'); // it did take the second step
+    expect(c.effective().shadows).toBe('medium'); // and its undo went back to the first step's level, not the saved one
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.settings.values.shadows).toBe('high');
+    expect(notices).toEqual([stepNotice('shadows'), stepNotice('shadows')]); // both announced; the undo is silent
+  });
+
+  test('steps never outrank the saved values: setAuto to a lower preset drops a step that is no longer below', () => {
+    const { c, view, kv } = rig({ legacy: 'auto', fallback: 'high' });
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.effective().shadows).toBe('medium');
+    c.setAuto({ renderer: 'GPU', preset: 'low', measured: [] });
+    expect(c.settings.values.shadows).toBe('low');
+    expect(c.effective()).toEqual(c.settings.values);
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    expect(c.lowered()).toEqual([]);
+    expect(view.calls.at(-1)?.[0]).toEqual(presetValues('low', desk));
+    expect((kv.saved().values as GraphicsValues).shadows).toBe('low');
+  });
+
+  test('a step that is still below the new saved value stays', () => {
+    const { c } = rig({ legacy: 'auto', fallback: 'high' });
+    play(c, 16, () => c.lowered().length > 0);
+    c.setAuto({ renderer: 'GPU', preset: 'ultra', measured: [] });
+    expect(c.settings.values.shadows).toBe('ultra');
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.effective().shadows).toBe('medium');
+  });
+
   test('a frame cap never steps when dynamic resolution is on', () => {
     const { c, notices } = rig();
     playFlat(c, 30, 120);
@@ -460,7 +521,7 @@ describe('the session streak', () => {
     expect(kv.saved().smoothStreak).toBe(0);
     expect(kv.saved().steppedLastSession).toBe(true);
     // More steps in the same session do not count again or repeat it.
-    play(s3.c, 5, () => false, 400);
+    play(s3.c, 16, () => false, 400); // the same device, so the second step gains too and is kept
     expect(s3.notices.filter((n) => n === streakNotice('medium'))).toHaveLength(1); // the streak notice is not repeated
     expect(kv.saved().smoothStreak).toBe(0);
 
@@ -468,6 +529,46 @@ describe('the session streak', () => {
     const s4 = session(kv, true);
     expect(s4.notices).toEqual([stepNotice('shadows')]);
     expect(kv.saved().smoothStreak).toBe(1);
+  });
+
+  test('a step that gained nothing (a cap) does not count toward the streak', () => {
+    const kv = new FakeKV();
+    // Three sessions pinned at 30 fps with nothing to probe: each takes one step and has it undone as useless.
+    for (let i = 0; i < 3; i++) {
+      const { c, notices } = rig({ kv });
+      if (i === 0) c.set('dynamicRes', false);
+      playFlat(c, 30, 40);
+      expect(c.lowered()).toEqual([]);
+      expect(notices).toEqual([stepNotice('shadows')]); // no streak notice
+      expect(kv.saved().smoothStreak).toBe(0);
+      expect(kv.saved().steppedLastSession).toBe(false);
+    }
+  });
+
+  test('a cap restores the streak as it was at load; real slowness before it still counts', () => {
+    const kv = new FakeKV();
+    session(kv, true); // streak 1
+    expect(kv.saved().smoothStreak).toBe(1);
+    const { c, notices } = rig({ kv });
+    c.set('dynamicRes', false);
+    playFlat(c, 30, 40);
+    expect(c.lowered()).toEqual([]);
+    expect(kv.saved().smoothStreak).toBe(1);
+    expect(kv.saved().steppedLastSession).toBe(false);
+    expect(notices).toEqual([stepNotice('shadows')]);
+  });
+
+  test('a step the player undid is not revoked from the streak by a later cap', () => {
+    const kv = new FakeKV();
+    const { c } = rig({ kv, available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
+    c.set('dynamicRes', false);
+    playFlat(c, 30, 5); // the step comes at 4 s; its judgement not before 8 s
+    expect(c.lowered()).toEqual(['shadows']);
+    c.undo('shadows');
+    playFlat(c, 30, 40); // grass steps, then is undone as useless
+    expect(c.lowered()).toEqual([]);
+    expect(kv.saved().smoothStreak).toBe(1);
+    expect(kv.saved().steppedLastSession).toBe(true);
   });
 
   test('a session with no step restarts the count', () => {

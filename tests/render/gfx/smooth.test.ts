@@ -321,3 +321,25 @@ test('frame never writes to the values it is given', () => {
   expect(out.map((o) => o.e.kind)).toEqual(['step', 'undo']);
   expect(v).toEqual({ ...presetValues('high', desk), dynamicRes: false });
 });
+
+test('forget clears a pending step for its key without stopping: stepping goes on', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  expect(win(k, v, 30)).toEqual([]);
+  expect(win(k, v, 30)).toEqual(['step']); // ao, the first in order
+  k.forget('ao'); // the player undid it while it settled
+  expect(win(k, v, 30)).toEqual([]); // nothing settles or is judged now: this is the first slow window
+  expect(win(k, v, 30)).toEqual(['step']); // not an undo, and not stopped: the second slow window steps again
+});
+
+test('forget of another key leaves the pending step to be judged, and a stopped KeepSmooth stays stopped', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  win(k, v, 30);
+  expect(win(k, v, 30)).toEqual(['step']);
+  k.forget('grass'); // not the pending key
+  expect(win(k, v, 30)).toEqual([]); // settles
+  expect(win(k, v, 30)).toEqual(['undo']); // judged: no gain
+  k.forget('ao'); // nothing pending any more
+  for (let i = 0; i < 10; i++) expect(win(k, v, 30)).toEqual([]);
+});

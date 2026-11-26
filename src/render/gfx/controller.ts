@@ -10,7 +10,7 @@ import type { AutoRecord, Choice, Device, GraphicsSettings, GraphicsValues, Pres
 
 export interface GraphicsView {
   /** Applies the values at `scale`. True when shadows turned on or off, so the shaders must be recompiled. */
-  applyGraphics(v: GraphicsValues, scale: number): boolean;
+  applyGraphics(v: Readonly<GraphicsValues>, scale: number): boolean;
 }
 
 /** Changing one of these starts keeping-it-smooth afresh: it sets the scale's floor, top or the frame rate it aims for. */
@@ -18,6 +18,25 @@ const RESTARTS: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 're
 
 /** A streak of this many sessions in a row that needed a step suggests the preset below. */
 const STREAK = 3;
+
+/** What a caller may read: the saved settings, deep and read-only, so it cannot corrupt what is saved. */
+export type ReadonlySettings = Readonly<GraphicsSettings> & { readonly values: Readonly<GraphicsValues> };
+
+/** The levels of each setting a step can lower, lowest first: a step must be strictly below the saved level. */
+const LEVELS: Partial<Record<SettingKey, readonly unknown[]>> = {
+  shadows: ['off', 'low', 'medium', 'high', 'ultra'],
+  grass: ['short', 'normal', 'dense'],
+  detail: ['near', 'medium', 'far'],
+  fx: ['low', 'high'],
+  ao: [false, true],
+  glow: [false, true],
+};
+
+/** Whether `level` is strictly below `saved` for `key`. A setting with no levels never is. */
+function below(key: SettingKey, level: unknown, saved: unknown): boolean {
+  const order = LEVELS[key];
+  return order !== undefined && order.indexOf(level) < order.indexOf(saved) && order.indexOf(level) >= 0;
+}
 
 type Step = { key: SettingKey; prior: GraphicsValues[SettingKey] };
 
@@ -40,8 +59,14 @@ export class GraphicsController {
   private last = -Infinity;
   /** Whether the session before this one took a step, as saved at load. */
   private readonly steppedLastSession: boolean;
+  /** The streak as loaded: what a step that turns out to be a cap is taken back to. */
+  private readonly streakAtLoad: number;
   /** Whether this session has taken its first step. */
   private stepped = false;
+  /** Whether the streak notice has been sent this session: it is not sent twice. */
+  private streakSent = false;
+  /** Whether a step was taken away by the player or a new choice, so the streak it started stays whatever KeepSmooth finds later. */
+  private earned = false;
 
   constructor(
     private readonly kv: KV | null,
@@ -52,6 +77,7 @@ export class GraphicsController {
     private readonly available: ReadonlySet<SettingKey> = AVAILABLE,
   ) {
     this.steppedLastSession = s.steppedLastSession;
+    this.streakAtLoad = s.smoothStreak;
     this.s = { ...s, steppedLastSession: false };
     // Auto's values follow the preset Auto stands on today, whatever was saved.
     if (this.s.choice === 'auto') this.s = choose(this.s, 'auto', d, this.autoPreset());
@@ -61,12 +87,12 @@ export class GraphicsController {
   }
 
   /** As saved. */
-  get settings(): GraphicsSettings {
+  get settings(): ReadonlySettings {
     return this.s;
   }
 
   /** The saved values with this session's automatic steps on top. The same object until something changes. */
-  effective(): GraphicsValues {
+  effective(): Readonly<GraphicsValues> {
     return this.eff;
   }
 
@@ -95,8 +121,7 @@ export class GraphicsController {
   /** Saves one value (the choice becomes Custom) and drops that setting's step. */
   set<K extends SettingKey>(k: K, v: GraphicsValues[K]): void {
     this.s = setValue(this.s, k, v);
-    this.steps.delete(k);
-    if (this.lastStep?.key === k) this.lastStep = null;
+    this.dropStep(k);
     this.refresh();
     if (RESTARTS.has(k)) {
       this.smooth = new KeepSmooth(this.eff);
@@ -108,8 +133,7 @@ export class GraphicsController {
 
   /** Drops the setting's step and blocks it for the rest of the session. */
   undo(k: SettingKey): void {
-    this.steps.delete(k);
-    if (this.lastStep?.key === k) this.lastStep = null;
+    this.dropStep(k);
     this.blocked.add(k);
     this.refresh();
     this.apply();
@@ -200,10 +224,16 @@ export class GraphicsController {
     const step = this.lastStep;
     this.lastStep = null;
     if (step === null || step.key !== key || !this.steps.has(key)) return;
-    if (step.prior === this.s.values[key]) this.steps.delete(key);
-    else this.steps.set(key, step.prior);
+    if (below(key, step.prior, this.s.values[key])) this.steps.set(key, step.prior);
+    else this.steps.delete(key); // the level before the step was the saved one (or the saved one has since come down to it)
     this.refresh();
     this.apply();
+    // A cap is not slowness: with no step left that the session earned, the streak goes back as if it had not stepped.
+    if (this.steps.size === 0 && this.stepped && !this.earned) {
+      this.stepped = false;
+      this.s = { ...this.s, smoothStreak: this.streakAtLoad, steppedLastSession: false };
+      this.save();
+    }
     this.emit();
   }
 
@@ -212,7 +242,8 @@ export class GraphicsController {
     this.stepped = true;
     const streak = this.steppedLastSession ? this.s.smoothStreak + 1 : 1;
     this.s = { ...this.s, smoothStreak: streak, steppedLastSession: true };
-    if (streak >= STREAK) {
+    if (streak >= STREAK && !this.streakSent) {
+      this.streakSent = true;
       this.notify(streakNotice(presetBelow(presetOf(this.s, this.autoPreset()))));
       this.s = { ...this.s, smoothStreak: 0 };
     }
@@ -221,6 +252,7 @@ export class GraphicsController {
 
   /** A new choice: nothing the session learnt carries over. */
   private restart(): void {
+    if (this.steps.size > 0) this.earned = true;
     this.steps.clear();
     this.blocked.clear();
     this.lastStep = null;
@@ -235,8 +267,12 @@ export class GraphicsController {
     this.emit();
   }
 
-  /** Rebuilds the effective values: the saved ones with the steps on top. */
+  /**
+   * Rebuilds the effective values: the saved ones with the steps on top. A step is only ever below the saved level, so
+   * one that no longer is (the saved value came down to it or past it) is dropped here: nothing is raised automatically.
+   */
   private refresh(): void {
+    for (const [k, level] of this.steps) if (!below(k, level, this.s.values[k])) this.dropStep(k);
     if (this.steps.size === 0) {
       this.eff = this.s.values;
       return;
@@ -244,6 +280,13 @@ export class GraphicsController {
     const e: GraphicsValues = { ...this.s.values };
     for (const [k, v] of this.steps) (e as unknown as Record<string, unknown>)[k] = v;
     this.eff = e;
+  }
+
+  /** Takes `k`'s step away (not by KeepSmooth's own undo): if KeepSmooth has yet to judge it, it is told to let go. */
+  private dropStep(k: SettingKey): void {
+    if (this.steps.delete(k)) this.earned = true;
+    if (this.lastStep?.key === k) this.lastStep = null;
+    this.smooth.forget(k);
   }
 
   private apply(): void {

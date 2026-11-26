@@ -96,6 +96,17 @@ export class KeepSmooth {
     });
   }
 
+  /**
+   * The player took `key`'s last step back (Undo, or a change by hand): if it is still unjudged, forget it, so no window
+   * judges a step that is no longer there and nothing is stopped. Other keys' pending steps are left alone.
+   */
+  forget(key: SettingKey): void {
+    if (this.stepKey !== key) return;
+    this.stepKey = null;
+    this.settling = false;
+    this.skipped = false;
+  }
+
   /** The render scale to draw at now. */
   get scale(): number {
     return this.rs.scale;
