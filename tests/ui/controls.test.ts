@@ -54,6 +54,18 @@ test('the cookhouse has its own row after the holds: eat at a meal for a longer 
   expect(row(TOUCH_CONTROLS, 'Use (cookhouse)')!.action).toBe(action);
 });
 
+test('a duty step to the beat has its own row after the cookhouse: press as the task panel\'s dot lights, a miss counts nothing', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  const keys = GAME_CONTROLS.map((c) => c.keys), touch = TOUCH_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('E (to the beat)')).toBe(keys.indexOf('E (cookhouse)') + 1);
+  expect(touch.indexOf('Use (to the beat)')).toBe(touch.indexOf('Use (cookhouse)') + 1);
+  const action = row(GAME_CONTROLS, 'E (to the beat)')!.action;
+  expect(action).toMatch(/duty step/);
+  expect(action).toMatch(/dot/);
+  expect(action).toMatch(/counts nothing/);
+  expect(row(TOUCH_CONTROLS, 'Use (to the beat)')!.action).toBe(action);
+});
+
 test('settings shows the debug keys only with ?debug=1', () => {
   expect(controlSections(false).map(([h]) => h)).toEqual(['Controls', 'Map pen', 'At the exit panel']);
   expect(controlSections(true).map(([h]) => h)).toEqual(['Controls', 'Map pen', 'At the exit panel', 'Debug keys (?debug=1)']);

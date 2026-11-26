@@ -1,6 +1,7 @@
 # Credits
 
-Third-party assets used in Shiftwall, with their authors and licences.
+Third-party work used in Shiftwall, with its authors and licences. Everything not listed here (the maze, the Husks,
+the base's buildings and props, the textures, every sound, and all the writing) is made for the game, in code.
 
 ## People
 
@@ -9,6 +10,15 @@ Third-party assets used in Shiftwall, with their authors and licences.
 Source: https://quaternius.com/packs/ultimatedanimatedcharacter.html
 
 Sixteen bodies: Casual, Casual2, Casual3, Worker, Doctor (the young pair), Chef, Suit and OldClassy, each Male and
-Female, with the pack's 17 animations. Repacked to GLB by `scripts/pack-characters.mjs` into `public/characters/`;
-clips stored once, in `anims.glb`; OldClassy's top hats left out. The game tints each figure per person and paints the
-eyes and brows dark; crouch-walk and other missing motions are built in code from the pack's clips.
+Female, with the pack's 17 animations. Repacked to GLB by `scripts/pack-characters.mjs` into `public/characters/`
+(one file per body, about 7 MB in all); clips stored once, in `anims.glb`; OldClassy's top hats left out. The game
+tints each figure per person and paints the eyes and brows dark; crouch-walk and other missing motions are built in
+code from the pack's clips. CC0 asks for no credit; it is given here anyway, with thanks.
+
+## Code
+
+**three.js** by the three.js authors, released under the [MIT License](https://github.com/mrdoob/three.js/blob/dev/LICENSE).
+Source: https://threejs.org/
+
+The game's 3D rendering, and the glTF loader, skeleton cloning and animation system that bring in the people. It is
+the one library the game ships with; the build tools (Vite, TypeScript, Vitest) are used only to build and test it.
