@@ -163,6 +163,23 @@ describe('solid props (ruling R7)', () => {
     expect(met).toBeGreaterThan(points.length / 4); // the sweep did meet props, at a good share of its points
   });
 
+  test('walking at a landmark stops at its footprint, from the cell centre', () => {
+    // Seed 7, and the first world with a landmark standing in a corner.
+    const corner = WORLDS.find((w) => w.landmarks.some((l) => landmarkSpot(w, l.cell).length === 2));
+    expect(corner).toBeDefined();
+    for (const w of [W, corner!]) {
+      const props = propBoxes(w);
+      w.landmarks.forEach(({ cell }, i) => {
+        const p = newPlayer(cell);
+        const b = props[i];
+        p.yaw = Math.atan2((b.minX + b.maxX) / 2 - p.x, -((b.minZ + b.maxZ) / 2 - p.z));
+        walk(p, 2, liveBoxSource(w, DAY));
+        expect(touches(p, b)).toBe(false);
+        expect(Math.hypot((b.minX + b.maxX) / 2 - p.x, (b.minZ + b.maxZ) / 2 - p.z)).toBeGreaterThan(r);
+      });
+    }
+  });
+
   test('a trunk stops the player at its square; aimed off its edge, they slide past', () => {
     // A tree with nothing else within 3 m of the 4 m run south of it.
     const t = TREES.find((a) => TREES.every((o) => o === a || Math.hypot(o.x - a.x, o.z - (a.z + 1.5)) > 3.5))!;
