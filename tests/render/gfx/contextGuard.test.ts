@@ -69,3 +69,27 @@ test('a second loss while already lost does not start a second timer', () => {
   vi.advanceTimersByTime(5000);
   expect(calls.gaveUp).toBe(1);
 });
+
+test('a restore after giving up still calls restored()', () => {
+  const { calls, lose, restore } = setup(1000);
+  lose();
+  vi.advanceTimersByTime(1000);
+  expect(calls).toEqual({ lost: 1, restored: 0, gaveUp: 1 });
+  restore();
+  expect(calls).toEqual({ lost: 1, restored: 1, gaveUp: 1 });
+});
+
+test('lose, restore, lose again starts a fresh timer', () => {
+  const { calls, lose, restore } = setup(1000);
+  lose();
+  vi.advanceTimersByTime(900);
+  restore();
+  vi.advanceTimersByTime(5000); // the first timer is gone
+  expect(calls).toEqual({ lost: 1, restored: 1, gaveUp: 0 });
+  lose();
+  expect(calls.lost).toBe(2);
+  vi.advanceTimersByTime(999);
+  expect(calls.gaveUp).toBe(0);
+  vi.advanceTimersByTime(1);
+  expect(calls).toEqual({ lost: 2, restored: 1, gaveUp: 1 });
+});

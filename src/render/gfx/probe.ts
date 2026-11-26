@@ -11,9 +11,11 @@ export function rendererString(r: THREE.WebGLRenderer): string {
   try {
     const gl = r.getContext();
     const info = gl.getExtension('WEBGL_debug_renderer_info');
-    const v: unknown = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    const unmasked: unknown = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+    const v: unknown = unmasked || gl.getParameter(gl.RENDERER);
     return typeof v === 'string' ? v : '';
-  } catch {
+  } catch (e) {
+    console.warn('[shiftwall] graphics test: the renderer name could not be read', e);
     return '';
   }
 }
@@ -49,6 +51,16 @@ function noiseTexture(): THREE.DataTexture {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.needsUpdate = true;
   return t;
+}
+
+/**
+ * The time a preset is judged by: the trimmed mean of `samples` (frameMs). A preset that stopped early did so because the
+ * plain mean passed twice its limit, so it never gets a time the trim could pull under the limit: the larger of the two.
+ */
+export function presetVerdict(samples: readonly number[], stoppedEarly: boolean): number {
+  const ms = frameMs(samples);
+  if (!stoppedEarly || samples.length === 0) return ms;
+  return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
 }
 
 interface ProbeScene {
@@ -159,7 +171,11 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
       let disjoint: boolean | null = null;
       for (let i = 0; i < SLOTS; i++) {
         if (!busy[i] || !gl.getQueryParameter(queries[i], gl.QUERY_RESULT_AVAILABLE)) continue;
-        if (disjoint === null) disjoint = !!gl.getParameter(ext.GPU_DISJOINT_EXT);
+        if (disjoint === null) {
+          disjoint = !!gl.getParameter(ext.GPU_DISJOINT_EXT);
+          // A disjoint event spoils every query still outstanding: their results will be read and thrown away.
+          if (disjoint) tags.fill(-1);
+        }
         busy[i] = false;
         if (!disjoint && tags[i] >= 0) onSample(tags[i], (gl.getQueryParameter(queries[i], gl.QUERY_RESULT) as number) / 1e6);
       }
@@ -214,17 +230,21 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       signal.removeEventListener('abort', onStop);
       document.removeEventListener('visibilitychange', onStop);
       try {
-        timer?.dispose();
-        kit?.dispose();
-        r.renderLists.dispose();
         r.setRenderTarget(saved.target);
         r.shadowMap.enabled = saved.shadowOn;
         r.shadowMap.type = saved.shadowType;
         r.setPixelRatio(saved.ratio);
         r.setSize(saved.w, saved.h, false);
         r.setClearColor(saved.color, saved.alpha);
-      } catch {
-        // a lost context fails these; there is nothing left to restore
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the renderer could not be put back as it was', e);
+      }
+      try {
+        timer?.dispose();
+        kit?.dispose();
+        r.renderLists.dispose();
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the test scene could not be freed', e);
       } finally {
         resolve(out);
       }
@@ -237,16 +257,21 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     document.addEventListener('visibilitychange', onStop);
 
     const begin = (): void => {
-      applyGraphics(r, kit!.sun, presetValues(presets[idx], d), 1, window.innerWidth, window.innerHeight);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      applyGraphics(r, kit!.sun, presetValues(presets[idx], d), 1, w, h);
+      r.setSize(w, h, false); // nothing has sized the renderer at first start (300 x 150): draw at the window's real size
+      kit!.camera.aspect = w / h;
+      kit!.camera.updateProjectionMatrix();
       frameSamples.length = gpuSamples.length = 0;
       frameSum = gpuSum = 0;
       warm = 0;
       measuring = false;
     };
     /** Ends the preset's measuring: records it, and goes on to the next unless it fitted or none is left. */
-    const endPreset = (): void => {
+    const endPreset = (stoppedEarly: boolean): void => {
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-      const m: Measured = { preset: presets[idx], ms: frameMs(gpu ? gpuSamples : frameSamples), gpu };
+      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly), gpu };
       results.push(m);
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
       else begin();
@@ -257,8 +282,11 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       try {
         timer?.poll();
         const timed = measuring && timer !== null && timer.begin(idx);
-        r.render(kit!.scene, kit!.camera);
-        if (timed) timer!.end();
+        try {
+          r.render(kit!.scene, kit!.camera);
+        } finally {
+          if (timed) timer!.end();
+        }
         if (!measuring) {
           if (++warm >= WARMUP) measuring = true;
         } else {
@@ -270,12 +298,13 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           const mean = (gpu ? gpuSum : frameSum) / n;
           const slow = n >= MIN_EARLY && mean > 2 * limit(gpu);
           const full = frameSamples.length >= MEASURE && (!timer || gpuSamples.length >= MEASURE || frameSamples.length >= MEASURE + 30);
-          if (slow || full) endPreset();
+          if (slow || full) endPreset(slow);
         }
         last = now;
         if (!done) raf = requestAnimationFrame(tick);
-      } catch {
-        finish([]); // a lost context or a failed render: no measurement is better than a wrong one
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: a frame failed; no measurement is used', e);
+        finish([]); // no measurement is better than a wrong one
       }
     };
     try {
@@ -283,7 +312,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       r.setRenderTarget(null);
       begin();
       raf = requestAnimationFrame(tick);
-    } catch {
+    } catch (e) {
+      console.warn('[shiftwall] graphics test: the test scene could not be set up', e);
       finish([]);
     }
   });
