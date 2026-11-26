@@ -2,10 +2,11 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT } from '../../src/core/grid';
-import { buildLayout } from '../../src/core/layout';
+import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  DOOR_BLOCKS_ABOVE, coreDoorPoseAt, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
+  DOOR_BLOCKS_ABOVE, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, shiftPoseAt, stateIndexAt,
+  vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
@@ -140,9 +141,11 @@ test('wallsAt blocks both edges of a shift wall while it is mid-slide (R6)', () 
 
 test('wallsAt uses the logical state, gate pose and door pose at that moment', () => {
   const tp: TimePoint = { day: 3, phase: 'night', t: 100 };
-  expect(wallsAt(L, tp, SHUT)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1], coreDoorOpen: false }));
-  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 }, SHUT)).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [], coreDoorOpen: false }));
-  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 }, SHUT)).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [], coreDoorOpen: false }));
+  // Night 3's locks have risen by t 100; at dusk of day 3, night 2's still stand.
+  const tonight = locksOfNight(L, 3), lastNight = locksOfNight(L, 2);
+  expect(wallsAt(L, tp, SHUT)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1], coreDoorOpen: false, locks: tonight }));
+  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 }, SHUT)).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [], coreDoorOpen: false, locks: lastNight }));
+  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 }, SHUT)).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [], coreDoorOpen: false, locks: lastNight }));
   expect(wallsAt(L, { day: 2, phase: 'night', t: 76 }, SHUT)[L.vaults[0].door]).toBe(1);
   expect(wallsAt(L, { day: 2, phase: 'night', t: 77.95 }, SHUT)[L.vaults[0].door]).toBe(0); // half a metre of door up
 });
@@ -183,4 +186,95 @@ test('the core door stands closed until opened, sinks over SEALED.doorTime real 
   expect(coreDoorPoseAt(10, 10 + T)).toBe(0);
   expect(coreDoorPoseAt(10, 10 + 1e6)).toBe(0);
   expect(coreDoorPoseAt(-Infinity, 0)).toBe(0); // opened before this run's clock started: open from the first frame
+});
+
+/**
+ * A layout planned through night `n + 1` whose night `n` locks two or more passages, the first of them new that night,
+ * with night n + 1 set by hand to lock again only the second: the first sinks and the second holds.
+ */
+function lockedTwice(): { l: Layout; n: number; sinks: number; holds: number } {
+  const l = buildLayout(7);
+  for (let n = 2; n <= 20; n++) {
+    planThrough(l, n + 1);
+    const [sinks, holds] = l.locks[n];
+    if (holds === undefined || l.locks[n - 1].includes(sinks)) continue;
+    l.locks[n + 1] = [holds];
+    return { l, n, sinks, holds };
+  }
+  throw new Error('no night from 2 to 20 locks two passages with the first new');
+}
+
+test('locksOfNight plans through the night it reads, and gives [] before night 1', () => {
+  const l = buildLayout(7);
+  expect(locksOfNight(l, 0)).toEqual([]);
+  expect(locksOfNight(l, -3)).toEqual([]);
+  const night = 9;
+  const locks = locksOfNight(l, night);
+  expect(l.states).toHaveLength(night * CONFIG.WAVE_TIMES.length + 1);
+  expect(l.locks).toHaveLength(night + 1);
+  expect(locks).toEqual(l.locks[night]);
+});
+
+test('lockChanges splits a night\'s locks into rising, sinking and held against the night before', () => {
+  const { l, n, sinks, holds } = lockedTwice();
+  expect(lockChanges(l, n).rising).toContain(sinks);
+  expect(lockChanges(l, n + 1)).toEqual({ rising: [], sinking: l.locks[n].filter((e) => e !== holds), held: [holds] });
+  expect(lockChanges(l, 1)).toEqual({ rising: l.locks[1], sinking: [], held: [] });
+});
+
+test('a lock rises over wave 1, holds through the next day, and sinks at the next nightfall unless locked again', () => {
+  const { l, n, sinks, holds } = lockedTwice();
+  const D = CONFIG.SHIFT_DURATION;
+  const pose = (edge: number, day: number, phase: TimePoint['phase'], t: number) => lockPoseAt(l, edge, { day, phase, t });
+  // Night n: it rises with wave 1.
+  expect(pose(sinks, n, 'dusk', CONFIG.DUSK)).toBe(0);
+  expect(pose(sinks, n, 'night', 0)).toBe(0);
+  const rising = pose(sinks, n, 'night', D / 2);
+  expect(rising).toBeGreaterThan(0); expect(rising).toBeLessThan(1);
+  expect(pose(sinks, n, 'night', D)).toBe(1);
+  expect(pose(sinks, n, 'dawn', 0)).toBe(1);
+  // It holds through the next day and its dusk.
+  expect(pose(sinks, n + 1, 'day', 300)).toBe(1);
+  expect(pose(sinks, n + 1, 'dusk', CONFIG.DUSK)).toBe(1);
+  // Night n + 1: not locked again, it sinks; the one locked both nights stays up.
+  expect(pose(sinks, n + 1, 'night', 0)).toBe(1);
+  const sinking = pose(sinks, n + 1, 'night', D / 2);
+  expect(sinking).toBeGreaterThan(0); expect(sinking).toBeLessThan(1);
+  expect(pose(sinks, n + 1, 'night', D)).toBe(0);
+  for (const t of [0, D / 2, D, 100]) expect(pose(holds, n + 1, 'night', t)).toBe(1);
+  expect(pose(holds, n + 2, 'day', 300)).toBe(1);
+  expect(pose(sinks, n + 2, 'day', 300)).toBe(0);
+  // locksAt lists every edge with a pose above 0, in edge order.
+  const tp: TimePoint = { day: n + 1, phase: 'night', t: D / 2 };
+  const all = [...new Set([...l.locks[n], ...l.locks[n + 1]])].sort((a, b) => a - b);
+  const want = all.map((edge) => ({ edge, pose: lockPoseAt(l, edge, tp) })).filter((lk) => lk.pose > 0);
+  expect(locksAt(l, tp)).toEqual(want);
+  expect(want.map((lk) => lk.edge)).toContain(sinks);
+  expect(locksAt(l, { day: n + 1, phase: 'night', t: D }).map((lk) => lk.edge)).toEqual([holds]);
+});
+
+test('wallsAt shuts a lock edge only while its pose is above DOOR_BLOCKS_ABOVE', () => {
+  const { l, n, sinks } = lockedTwice();
+  const D = CONFIG.SHIFT_DURATION;
+  const seen = new Set<string>();
+  for (const day of [n, n + 1]) { // rising, then sinking
+    for (let i = 0; i <= 200; i++) {
+      const tp: TimePoint = { day, phase: 'night', t: (D * i) / 200 };
+      const above = lockPoseAt(l, sinks, tp) > DOOR_BLOCKS_ABOVE;
+      expect(wallsAt(l, tp, SHUT)[sinks]).toBe(above ? 1 : 0);
+      seen.add(`${day} ${above}`);
+    }
+  }
+  expect(seen.size).toBe(4); // both nights pass through the threshold
+});
+
+test('day 1 has no locks', () => {
+  const day1: TimePoint[] = [
+    { day: 1, phase: 'day', t: 0 }, { day: 1, phase: 'day', t: 300 }, { day: 1, phase: 'dusk', t: 30 }, { day: 1, phase: 'dusk', t: CONFIG.DUSK },
+  ];
+  for (const tp of day1) {
+    expect(locksAt(L, tp)).toEqual([]);
+    const gatesClosed = gatePoseAt(tp) >= 0.5;
+    expect(wallsAt(L, tp, SHUT)).toEqual(wallsForState(L, L.states[0], { gatesClosed, openVaults: [], coreDoorOpen: false, locks: [] }));
+  }
 });

@@ -91,7 +91,7 @@ function mapWallsAt(L: Layout, k: number, { coreDoorOpen }: Readonly<RunWalls>):
   let cache = wallsCache.get(L);
   if (!cache) wallsCache.set(L, (cache = { shut: [], open: [] }));
   const byState = coreDoorOpen ? cache.open : cache.shut;
-  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen }));
+  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen, locks: [] }));
 }
 
 /** What the player has seen of the maze, and when: the state index each cell was last seen at. */

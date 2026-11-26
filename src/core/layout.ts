@@ -1,4 +1,5 @@
 import type { Walls } from './grid';
+import { borderPassages, type Passage } from './locks';
 import { generateBaseMaze, type BaseMaze } from './mazeGen';
 import { placeLandmarks, type Landmark } from './sectors';
 import { extendNights, pickShiftWalls, planNights, type ShiftWall } from './shiftWalls';
@@ -22,6 +23,15 @@ export interface Layout {
   shiftedSectors: number[][];
   /** Waves where no candidate passed, so the previous state was kept. */
   fallbacks: number;
+  /** The border passages (C1), in edge order: every edge a night may lock. */
+  passages: readonly Passage[];
+  /**
+   * locks[n] is the edges night n locks, ascending: they rise with its wave 1 and hold until the next nightfall.
+   * locks[0] is []. Planned with the states (planThrough).
+   */
+  locks: number[][];
+  /** Nights that locked fewer passages than they drew (planLocks' fallback). */
+  lockFallbacks: number;
 }
 
 export function buildLayout(seed: number): Layout {
@@ -31,11 +41,12 @@ export function buildLayout(seed: number): Layout {
   const shiftWalls = pickShiftWalls(seed, base, vaults);
   const fixed = base.walls.slice();
   for (const sw of shiftWalls) for (const e of sw.edges) fixed[e] = 0;
-  const plan = planNights(seed, { base, fixed, shiftWalls, vaults });
-  return { seed, base, landmarks, vaults, fixed, shiftWalls, ...plan };
+  const passages = borderPassages({ base, shiftWalls, vaults });
+  const plan = planNights(seed, { base, fixed, shiftWalls, vaults, passages });
+  return { seed, base, landmarks, vaults, fixed, shiftWalls, passages, ...plan };
 }
 
-/** Plans `layout.states` (and shiftedSectors, fallbacks) through `night`, in place; nothing when already planned. */
+/** Plans `layout.states` (and shiftedSectors, fallbacks, locks) through `night`, in place; nothing when already planned. */
 export function planThrough(layout: Layout, night: number): void {
   extendNights(layout.seed, layout, layout, night);
 }
