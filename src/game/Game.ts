@@ -351,7 +351,9 @@ export class Game {
     this.keepQuality(paused ? 0 : elapsed);
     this.update(dt, paused);
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
-    if (this.control.drawDue(now, viewHeld(paused))) this.draw(dt, clampDt(elapsed), paused !== null);
+    // The frame's real seconds, which a talk's partner animates by, unless the view holds still (the pause menu).
+    const held = viewHeld(paused), realDt = held ? 0 : clampDt(elapsed);
+    if (this.control.drawDue(now, held)) this.draw(dt, realDt, paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
@@ -568,7 +570,8 @@ export class Game {
 
   /**
    * Paused, the view still draws but holds still: no glyph pulse, fire flicker or shake. `realDt` is the frame's real
-   * seconds (clamped as dt is), which the run systems may animate by even while time stands still.
+   * seconds (clamped as dt is), which the run systems may animate by even while time stands still (a talk), and 0
+   * while the view is held (pause viewHeld: every pause but a talk).
    */
   private draw(dt: number, realDt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;

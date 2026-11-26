@@ -178,10 +178,11 @@ export class PeopleSystem implements RunSystem {
   }
 
   /**
-   * Draws with the frame's real seconds, so the figures move even while time stands still (C1). A clock that jumped
-   * with no step since (clockJumped by no seconds: a wake under the black, a debug jump while paused, the frames before
-   * the first step) is a jump for the sim too, so the figures always stand where the clock says. The talk partner
-   * turns to the player and talks.
+   * Draws with the frame's real seconds, so the figures move even while time stands still in a talk (C1); under the
+   * pause menu the view holds still and Game gives them none (RunSystem.draw). A clock that jumped with no step since
+   * (clockJumped by no seconds: a wake under the black, a debug jump while paused, the frames before the first step) is
+   * a jump for the sim too, so the figures always stand where the clock says. The talk partner turns to the player and
+   * talks.
    */
   draw(_dt: number, realDt: number): void {
     const tp = this.host.timePoint();

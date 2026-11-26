@@ -318,3 +318,21 @@ describe('a catch', () => {
     expect(g.people.trust[pose!.id]).toBe(Math.min(CONFIG.TRUST.max, trust + CONFIG.TRUST.talk)); // the opening counted, as ever
   });
 });
+
+describe('the figures under a pause', () => {
+  test("they get the frame's real seconds in play and in a talk, and none while the view is held (the pause menu)", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const draw = vi.spyOn(g.peopleSystem, 'draw');
+    const seen = (pause: string | null) => {
+      r.control.pause = pause;
+      r.tick(50);
+      return draw.mock.calls.at(-1)!.map((s) => Math.round(s * 1000) / 1000); // (dt, realDt), to the millisecond
+    };
+    expect(seen(null)).toEqual([0.05, 0.05]); // in play
+    expect(seen('talk')).toEqual([0, 0.05]); // time stands still, but the partner talks
+    for (const held of ['focus', 'menu', 'locking']) expect(seen(held), held).toEqual([0, 0]); // the view holds still
+    expect(seen(null)).toEqual([0.05, 0.05]);
+  });
+});
