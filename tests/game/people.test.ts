@@ -45,12 +45,12 @@ function host(characters: Promise<CharacterKit>) {
   const h = {
     tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn(),
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130),
-    people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
+    people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), hush: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
     touch: false, journal: false,
   };
   const ph: PeopleHost = {
     seed: 4, scene: h.scene, camera: h.camera, characters, compile: h.compile, timePoint: () => h.tp, timeScale: () => h.timeScale,
-    tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur },
+    tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur, hush: h.hush },
     notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, journalOpen: () => h.journal,
   };
   return { h, ph };
@@ -220,6 +220,37 @@ test('leaving a talk (P2-R42): × on touch goes straight back to play in the sam
     expect(h.requestLock, `touch ${touch}`).toHaveBeenCalledTimes(touch ? 1 : 0);
     h.panel.onClose(); // a second close, with no talk open, does nothing more
     expect(h.requestLock).toHaveBeenCalledTimes(touch ? 1 : 0);
+    vi.restoreAllMocks();
+  }
+});
+
+test("every way a talk ends hushes the partner's murmur, once: ×/Esc, the last reply, a catch, the run's end", () => {
+  const ends: Record<string, (people: PeopleSystem, h: ReturnType<typeof host>['h']) => void> = {
+    'the panel closed (× or Esc)': (_, h) => h.panel.onClose(),
+    'the last reply': (_, h) => {
+      h.panel.onChoose(1); // Rook's intro: "Who are all of you?", then the rules
+      h.panel.onChoose(0); // "I'll keep them.": the last reply, which ends it
+    },
+    'a catch (endTalk)': (people) => people.endTalk(),
+    "the run's end (dispose)": (people) => people.dispose(),
+  };
+  for (const [how, end] of Object.entries(ends)) {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    people.step(frame(h.tp, 0));
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(people.holding(), how).toBe(true);
+    now += 1;
+    expect(h.hush, how).not.toHaveBeenCalled(); // a talk open murmurs on (the next node's murmur cuts the last itself)
+    end(people, h);
+    expect(people.holding(), how).toBe(false);
+    expect(h.hush, how).toHaveBeenCalledTimes(1);
+    // Nothing open, nothing more to hush.
+    h.panel.onClose();
+    people.endTalk();
+    expect(h.hush, how).toHaveBeenCalledTimes(1);
     vi.restoreAllMocks();
   }
 });

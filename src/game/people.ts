@@ -39,8 +39,8 @@ export interface PeopleHost {
   readonly people: PeopleState;
   /** The talk panel (GameUi.dialogue). */
   readonly dialogue: TalkPanel;
-  /** The partner murmurs under each node's lines, a phrase a line. */
-  readonly audio: Pick<AudioEngine, 'murmur'>;
+  /** The partner murmurs under each node's lines, a phrase a line; a talk's end hushes the murmur still playing. */
+  readonly audio: Pick<AudioEngine, 'murmur' | 'hush'>;
   /** A toast on the next HUD update. */
   notify(text: string): void;
   /** Touch mode now: the replies carry no digit, and leaving a talk goes straight back to play (walkAway). */
@@ -244,12 +244,16 @@ export class PeopleSystem implements RunSystem {
     this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
   }
 
-  /** Closes the talk, if one is open: the session applies nothing more and the panel goes. */
+  /**
+   * Closes the talk, if one is open: the session applies nothing more, the panel goes and the partner's murmur is
+   * hushed. Every way a talk ends comes here: × or Esc, the last reply, a catch (endTalk) and the run's end.
+   */
   private end(): void {
     const t = this.talk;
     if (!t) return;
     this.talk = null;
     t.session.close();
     this.host.dialogue.close();
+    this.host.audio.hush();
   }
 }

@@ -254,7 +254,7 @@ describe('extra use anchors (run systems)', () => {
       seed: 1, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), characters: new Promise<CharacterKit>(() => {}),
       compile: () => {}, timePoint: () => day, timeScale: () => 1, tier: () => 'high', player: p, people: livePeople(newPeople()),
       dialogue: { isOpen: false, open: () => void opened++, close: () => {}, onChoose: () => {}, onClose: () => {} },
-      audio: { murmur: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {},
+      audio: { murmur: () => {}, hush: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {},
       journalOpen: () => false,
     });
     const input: InputFrame = {
