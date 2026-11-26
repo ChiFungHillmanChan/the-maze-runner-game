@@ -2,9 +2,12 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { SPAWN } from '../core/baseLayout';
 import { CELL_COUNT, worldToCell } from '../core/grid';
+import type { Layout } from '../core/layout';
 import { newRun, type RunState } from '../core/rules';
 import { shouldAutosave, type SaveData, type SavedSpot } from '../core/save';
+import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
+import type { RunWalls } from '../core/shiftWalls';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
@@ -126,16 +129,28 @@ export function startSave(seed: number): SaveData {
 }
 
 /**
- * Where Continue puts the player (M9): wherever they were at that dawn, pushed clear of its walls (`boxes`) once,
- * facing as they were. A save with no spot, or a spot still inside something after the push, starts at SPAWN (south
- * of the hatch, facing it) as a new run does.
+ * Whether a player resumed at a dawn in `cell` would be trapped there (M6): inside a vault, whose door is shut at every
+ * dawn until its own night, or inside the sealed block while the run (`run`) has its core door shut, as that door
+ * answers only from outside. Off the grid is not trapped: continueSpot sends that to SPAWN on its own.
  */
-export function continueSpot(pos: SavedSpot | undefined, boxes: BoxSource): SavedSpot {
+export function trappedAt(world: Pick<Layout, 'vaults' | 'base'>, run: Readonly<RunWalls>, cell: number): boolean {
+  if (cell < 0) return false;
+  return world.vaults.some((v) => v.cell === cell) || (!run.coreDoorOpen && inSealed(world.base.sealed, cell));
+}
+
+/**
+ * Where Continue puts the player (M9): wherever they were at that dawn, pushed clear of its walls (`boxes`) once,
+ * facing as they were. A save with no spot, a spot still inside something after the push, or one in a cell where they
+ * would be trapped (`trapped`, trappedAt: a hand-edited import can name one) starts at SPAWN (south of the hatch,
+ * facing it) as a new run does.
+ */
+export function continueSpot(pos: SavedSpot | undefined, boxes: BoxSource, trapped: (cell: number) => boolean): SavedSpot {
   const spawn: SavedSpot = { ...SPAWN };
   if (!pos) return spawn;
   const r = CONFIG.PLAYER.radius;
   const out = resolveCircle(pos.x, pos.z, r, boxes(pos.x, pos.z));
+  const cell = worldToCell(out.x, out.z);
   // The push leaves the player touching what it pushed them off, so the check allows a rounding error's overlap.
-  if (worldToCell(out.x, out.z) < 0 || overlapsAny(out.x, out.z, r - TOUCH, boxes(out.x, out.z))) return spawn;
+  if (cell < 0 || trapped(cell) || overlapsAny(out.x, out.z, r - TOUCH, boxes(out.x, out.z))) return spawn;
   return { x: out.x, z: out.z, yaw: pos.yaw };
 }

@@ -3,10 +3,13 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { SPAWN } from '../../src/core/baseLayout';
+import { inSealed } from '../../src/core/sealed';
 import { loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
-import { DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowState } from '../../src/game/runFlow';
+import {
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, trappedAt, type FlowState,
+} from '../../src/game/runFlow';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -81,7 +84,7 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
   test('cycle 0 resumes at the morning of day 1, at SPAWN, as a New Game starts', () => {
     expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: 0 });
     expect(hudDay(continueTime(0))).toBe(1);
-    expect(continueSpot(startSave(5).pos, () => [])).toEqual({ ...SPAWN });
+    expect(continueSpot(startSave(5).pos, () => [], () => false)).toEqual({ ...SPAWN });
   });
 
   test('the New Game writes it to its slot, and caught on night 1 the reload finds it there on the same seed', () => {
@@ -155,14 +158,14 @@ describe('Continue (M9)', () => {
   });
 
   test('a save without a spot (an older one) starts at SPAWN, south of the hatch, as a New Game does', () => {
-    expect(continueSpot(undefined, () => [])).toEqual(spawn);
+    expect(continueSpot(undefined, () => [], () => false)).toEqual(spawn);
     // Not the base centre any more: the hatch rim stands there.
     expect(spawn).not.toEqual({ ...cellCenter(YARD_CENTRE), yaw: 0 });
   });
 
   test('a spot in the open is kept, facing as saved', () => {
     const at = cellCenter(OUTSIDE);
-    expect(continueSpot({ x: at.x + 0.3, z: at.z - 0.7, yaw: 1.2 }, () => [])).toEqual({ x: at.x + 0.3, z: at.z - 0.7, yaw: 1.2 });
+    expect(continueSpot({ x: at.x + 0.3, z: at.z - 0.7, yaw: 1.2 }, () => [], () => false)).toEqual({ x: at.x + 0.3, z: at.z - 0.7, yaw: 1.2 });
   });
 
   test('a spot against a wall (a hide spot anchor) is pushed clear of it once', () => {
@@ -171,7 +174,7 @@ describe('Continue (M9)', () => {
     walls[e] = 1;
     const face = edgeCenter(e).x - CONFIG.WALL_T / 2;
     const c = cellCenter(OUTSIDE);
-    const out = continueSpot({ x: c.x + 1.5, z: c.z, yaw: 0.5 }, staticBoxSource(walls));
+    const out = continueSpot({ x: c.x + 1.5, z: c.z, yaw: 0.5 }, staticBoxSource(walls), () => false);
     expect(out.x).toBeCloseTo(face - CONFIG.PLAYER.radius);
     expect(out).toMatchObject({ z: c.z, yaw: 0.5 });
   });
@@ -180,7 +183,7 @@ describe('Continue (M9)', () => {
     // A slab over the whole grid: the push-out leaves the grid, so nothing is clear.
     const big = N * CONFIG.CELL;
     const slab: BoxSource = () => [{ minX: -big, maxX: big, minZ: -big, maxZ: big, line: 'x', moving: false }];
-    expect(continueSpot({ x: 30, z: 30, yaw: 1 }, slab)).toEqual(spawn);
+    expect(continueSpot({ x: 30, z: 30, yaw: 1 }, slab, () => false)).toEqual(spawn);
   });
 
   test('every hide spot anchor of a real seed comes back out in the open at its cell', () => {
@@ -188,7 +191,7 @@ describe('Continue (M9)', () => {
     const boxes = liveBoxSource(W, continueTime(3), SHUT_POSE);
     for (const h of W.hideSpots) {
       const a = anchorOf(h.cell, h.side); // where a player hidden at dawn was saved
-      const out = continueSpot({ x: a.x, z: a.z, yaw: 2 }, boxes);
+      const out = continueSpot({ x: a.x, z: a.z, yaw: 2 }, boxes, () => false);
       expect(worldToCell(out.x, out.z)).toBe(h.cell);
       expect(out.yaw).toBe(2);
       expect(Math.hypot(out.x - a.x, out.z - a.z)).toBeLessThan(0.2);
@@ -217,5 +220,38 @@ describe('M5: a refused save says so, once a run', () => {
   test('with storage blocked, a New Game\'s own start save is refused, so the run warns from its first frame', () => {
     const w = new SaveWarning();
     expect(w.after(saveSlot(null, 1, startSave(5), []))).toBe(SAVE_REFUSED);
+  });
+});
+
+describe('M6: Continue never puts the player where they would be trapped', () => {
+  const W = createWorld(7);
+  const shut = { coreDoorOpen: false }, open = { coreDoorOpen: true };
+  const nobody = () => false;
+  const spawn = { ...SPAWN };
+
+  test('trapped: inside any vault (shut at every dawn), and inside the sealed block while its door is shut', () => {
+    for (const v of W.vaults) for (const run of [shut, open]) expect(trappedAt(W, run, v.cell)).toBe(true);
+    const s = W.base.sealed;
+    for (const c of [s.inside, cellIdx(s.x0, s.y0), cellIdx(s.x1, s.y1)]) {
+      expect(inSealed(s, c)).toBe(true);
+      expect(trappedAt(W, shut, c)).toBe(true);
+      expect(trappedAt(W, open, c)).toBe(false);
+    }
+    for (const c of [s.outside, OUTSIDE, YARD_CENTRE]) for (const run of [shut, open]) expect(trappedAt(W, run, c)).toBe(false);
+    expect(trappedAt(W, shut, -1)).toBe(false); // off the grid: continueSpot's own check sends that to SPAWN
+  });
+
+  test('a saved spot inside a vault, or in the shut sealed block, starts at SPAWN; in the opened block it is kept', () => {
+    const boxes = (corePose: number) => liveBoxSource(W, continueTime(3), corePose);
+    const at = (c: number, yaw = 0.7) => ({ ...cellCenter(c), yaw });
+    for (const v of W.vaults) {
+      expect(continueSpot(at(v.cell), boxes(1), (c) => trappedAt(W, shut, c))).toEqual(spawn);
+      expect(continueSpot(at(v.cell), boxes(0), (c) => trappedAt(W, open, c))).toEqual(spawn);
+    }
+    const inside = W.base.sealed.inside;
+    expect(continueSpot(at(inside), boxes(1), (c) => trappedAt(W, shut, c))).toEqual(spawn);
+    expect(continueSpot(at(inside), boxes(0), (c) => trappedAt(W, open, c))).toEqual(at(inside));
+    // Anywhere else, the trap check changes nothing.
+    expect(continueSpot(at(OUTSIDE), boxes(1), (c) => trappedAt(W, shut, c))).toEqual(continueSpot(at(OUTSIDE), boxes(1), nobody));
   });
 });

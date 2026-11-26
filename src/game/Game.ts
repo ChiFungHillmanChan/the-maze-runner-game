@@ -30,7 +30,9 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
-import { DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowAction, type FlowEvent } from './runFlow';
+import {
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, trappedAt, type FlowAction, type FlowEvent,
+} from './runFlow';
 import { debugScream, screamPlan } from './scream';
 import { controlsShown, engagedAfter } from './touch';
 
@@ -188,10 +190,12 @@ export class Game {
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
     // morning of day 1 at SPAWN, by the hatch. A core door opened before this session stands open from the first frame.
+    // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
     const start = continueTime(save.cycle);
     this.clock = new GameClock(this.world.vaults, start);
     this.player = newPlayer(YARD_CENTRE);
-    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose())));
+    const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
+    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose()), trapped));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.pieces.vaultDoors[i] })));
     this.sound = {
       // Only the Husks in range of the player: the frozen ones far off make no sound.
