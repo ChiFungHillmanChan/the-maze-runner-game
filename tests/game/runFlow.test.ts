@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { SPAWN } from '../../src/core/baseLayout';
 import { loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
@@ -74,10 +75,10 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     expect('pos' in s).toBe(false);
   });
 
-  test('cycle 0 resumes at the morning of day 1, in the Yard, as a New Game starts', () => {
+  test('cycle 0 resumes at the morning of day 1, at SPAWN, as a New Game starts', () => {
     expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: 0 });
     expect(hudDay(continueTime(0))).toBe(1);
-    expect(continueSpot(startSave(5).pos, () => [])).toEqual({ ...cellCenter(YARD_CENTRE), yaw: 0 });
+    expect(continueSpot(startSave(5).pos, () => [])).toEqual({ ...SPAWN });
   });
 
   test('the New Game writes it to its slot, and caught on night 1 the reload finds it there on the same seed', () => {
@@ -143,15 +144,17 @@ describe('debug N across a dawn (M4)', () => {
 });
 
 describe('Continue (M9)', () => {
-  const yard = { ...cellCenter(YARD_CENTRE), yaw: 0 };
+  const spawn = { ...SPAWN };
 
   test('resumes at the dawn of the saved cycle, which the HUD and the slot call the next day', () => {
     expect(continueTime(4)).toEqual({ day: 4, phase: 'dawn', t: 0 });
     for (const cycle of [1, 4, 59]) expect(hudDay(continueTime(cycle))).toBe(cycle + 1);
   });
 
-  test('a save without a spot (an older one) starts at the Yard centre, as before', () => {
-    expect(continueSpot(undefined, () => [])).toEqual(yard);
+  test('a save without a spot (an older one) starts at SPAWN, south of the hatch, as a New Game does', () => {
+    expect(continueSpot(undefined, () => [])).toEqual(spawn);
+    // Not the base centre any more: the hatch rim stands there.
+    expect(spawn).not.toEqual({ ...cellCenter(YARD_CENTRE), yaw: 0 });
   });
 
   test('a spot in the open is kept, facing as saved', () => {
@@ -170,11 +173,11 @@ describe('Continue (M9)', () => {
     expect(out).toMatchObject({ z: c.z, yaw: 0.5 });
   });
 
-  test('a spot still inside something after the push-out falls back to the Yard centre', () => {
+  test('a spot still inside something after the push-out falls back to SPAWN', () => {
     // A slab over the whole grid: the push-out leaves the grid, so nothing is clear.
     const big = N * CONFIG.CELL;
     const slab: BoxSource = () => [{ minX: -big, maxX: big, minZ: -big, maxZ: big, line: 'x', moving: false }];
-    expect(continueSpot({ x: 30, z: 30, yaw: 1 }, slab)).toEqual(yard);
+    expect(continueSpot({ x: 30, z: 30, yaw: 1 }, slab)).toEqual(spawn);
   });
 
   test('every hide spot anchor of a real seed comes back out in the open at its cell', () => {

@@ -1,0 +1,211 @@
+import { CONFIG } from '../config';
+import type { Dir } from './grid';
+import { rngFor } from './rng';
+
+// The base (spec §5.3): what stands in it and where, in world metres from its centre, where the cage hatch is. North is
+// -z. render/base.ts builds it; game/collision.ts collides with BASE_SOLIDS. The layout is the same in every world.
+
+export type BaseKind =
+  | 'cage' | 'cookhouse' | 'healer' | 'workshop' | 'chartHouse' | 'bellTower' | 'hut' | 'shelter' | 'field' | 'pen' | 'campfire';
+
+/**
+ * One thing in the base, centred at (x, z): `w` m wide along its front and `d` m deep, unturned along x and z; `turn` 1
+ * swaps them (w along z). A solid prop is solid in its whole footprint; the fields are walkable and the shelter is
+ * walked into (its walls are solid instead, BASE_SOLIDS).
+ */
+export interface BaseProp {
+  id: string;
+  kind: BaseKind;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  turn: 0 | 1;
+  solid: boolean;
+}
+
+/** An axis-aligned box on the ground, world metres. */
+export interface BaseBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface Tree {
+  x: number;
+  z: number;
+  /** The trunk's radius at the foot. */
+  r: number;
+}
+
+/** Metres from the base centre to the middle of its walls. */
+const BASE_HALF = ((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) * CONFIG.CELL) / 2;
+/** Metres from the base centre to the inner face of its walls. */
+const WALL_FACE = BASE_HALF - CONFIG.WALL_T / 2;
+/** Everything stands this far in from the walls. */
+const MARGIN = 6;
+/** The outer limit of anything in the base, on either axis. */
+const INNER = WALL_FACE - MARGIN;
+/** Half the width of the two cross paths, gate to gate along x = 0 and z = 0. */
+const PATH_HALF = 4;
+/** Nothing solid (nor a field) comes nearer the base's centre lines than this on either axis (ruling R2). */
+const CLEAR = PATH_HALF + 4;
+/** Half the width of the path from a door to the cross path. */
+const SPUR_HALF = 1;
+/** Metres out from the middle of a building's front to where someone stands at its door. */
+const DOOR_STEP = 1.2;
+/** The shelter's walls are this thick. */
+export const SHELTER_WALL = 0.25;
+/** The bedroll lies this far from the shelter's back wall, and is used from `BED_REACH` m nearer its front. */
+const BED_GAP = 0.1;
+const BED_HALF_WIDTH = 0.4;
+const BED_REACH = 0.45;
+
+const prop = (id: string, kind: BaseKind, x: number, z: number, w: number, d: number, turn: 0 | 1 = 0, solid = true): BaseProp =>
+  ({ id, kind, x, z, w, d, turn, solid });
+
+/**
+ * The layout. NW is the forest (TREES); NE the Chart House by the hatch, the pen, four fields and the bell tower by the
+ * east gate; SE the campfire by the hatch, the shelter and six huts in two rows; SW the cookhouse, the healer's house
+ * and the workshop. Every building faces the cross path its turn points at (frontOf), with a clear path to it.
+ */
+export const BASE_PROPS: readonly BaseProp[] = [
+  prop('cage', 'cage', 0, 0, 3, 3),
+  // NE
+  prop('chartHouse', 'chartHouse', 15, -14, 10, 7),
+  prop('pen', 'pen', 38, -17, 16, 9),
+  prop('bellTower', 'bellTower', 59, -12, 4.5, 4.5),
+  prop('field1', 'field', 26, -34, 16, 11, 0, false),
+  prop('field2', 'field', 45, -34, 16, 11, 0, false),
+  prop('field3', 'field', 26, -49, 16, 11, 0, false),
+  prop('field4', 'field', 45, -49, 16, 11, 0, false),
+  // SE
+  prop('campfire', 'campfire', 12, 12, 2, 2),
+  prop('shelter', 'shelter', 20, 12.5, 4.5, 4, 0, false),
+  prop('hut1', 'hut', 20, 24, 5, 4.5, 1),
+  prop('hut2', 'hut', 20, 36, 5, 4.5, 1),
+  prop('hut3', 'hut', 20, 48, 5, 4.5, 1),
+  prop('hut4', 'hut', 40, 30, 5, 4.5, 1),
+  prop('hut5', 'hut', 40, 42, 5, 4.5, 1),
+  prop('hut6', 'hut', 40, 54, 5, 4.5, 1),
+  // SW
+  prop('cookhouse', 'cookhouse', -20, 16, 12, 8),
+  prop('healer', 'healer', -42, 16, 10, 7),
+  prop('workshop', 'workshop', -18, 38, 12, 9, 1),
+];
+
+/** The ground a prop covers. */
+export function footprint(p: BaseProp): BaseBox {
+  const hx = (p.turn ? p.d : p.w) / 2, hz = (p.turn ? p.w : p.d) / 2;
+  return { minX: p.x - hx, maxX: p.x + hx, minZ: p.z - hz, maxZ: p.z + hz };
+}
+
+const FRONT_KINDS: ReadonlySet<BaseKind> = new Set(['cookhouse', 'healer', 'workshop', 'chartHouse', 'bellTower', 'hut', 'shelter', 'pen']);
+
+/** The kinds with a door (the pen's is its gate): the buildings people will stand at. */
+export const hasFront = (kind: BaseKind): boolean => FRONT_KINDS.has(kind);
+
+/** The side a prop's front faces: toward the cross path its turn points at, so turn 0 faces z = 0 and turn 1 faces x = 0. */
+export function frontOf(p: BaseProp): Dir {
+  if (p.turn === 0) return p.z < 0 ? 'S' : 'N';
+  return p.x < 0 ? 'E' : 'W';
+}
+
+/**
+ * A point in a prop's own frame to the world: `along` its front (to the right, seen from outside facing it) and `out`
+ * of it (0 at the centre, d / 2 at the front face).
+ */
+export function toWorld(p: BaseProp, along: number, out: number): { x: number; z: number } {
+  switch (frontOf(p)) {
+    // A turn about the vertical: a front facing S is unturned, so `along` runs east there.
+    case 'S': return { x: p.x + along, z: p.z + out };
+    case 'N': return { x: p.x - along, z: p.z - out };
+    case 'E': return { x: p.x + out, z: p.z - along };
+    case 'W': return { x: p.x - out, z: p.z + along };
+  }
+}
+
+/** The box spanning `along` a0..a1 and `out` o0..o1 in the prop's frame. */
+function boxIn(p: BaseProp, a0: number, a1: number, o0: number, o1: number): BaseBox {
+  const a = toWorld(p, a0, o0), b = toWorld(p, a1, o1);
+  return { minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), minZ: Math.min(a.z, b.z), maxZ: Math.max(a.z, b.z) };
+}
+
+/** Where someone stands at a building's door: DOOR_STEP out from the middle of its front. */
+export function doorStep(p: BaseProp): { x: number; z: number } {
+  return toWorld(p, 0, p.d / 2 + DOOR_STEP);
+}
+
+/** The player's shelter, where the bedroll is. */
+export const SHELTER: BaseProp = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+
+/** The shelter's three walls: the back and both sides, the front left open. */
+function shelterWalls(p: BaseProp): BaseBox[] {
+  const hw = p.w / 2, hd = p.d / 2, t = SHELTER_WALL;
+  return [boxIn(p, -hw, hw, -hd, -hd + t), boxIn(p, -hw, -hw + t, -hd + t, hd), boxIn(p, hw - t, hw, -hd + t, hd)];
+}
+
+/**
+ * Where the bedroll is used: inside the shelter, just in front of the bedroll, which lies across the shelter by its
+ * back wall. game/interact.ts answers it only from inside the shelter.
+ */
+export const BEDROLL_ANCHOR: { readonly x: number; readonly z: number } =
+  toWorld(SHELTER, 0, -SHELTER.d / 2 + SHELTER_WALL + BED_GAP + BED_HALF_WIDTH + BED_REACH);
+/** Metres from the bedroll anchor back to the middle of the bedroll. */
+export const BED_OFFSET = BED_REACH;
+
+/** Where a New Game, and a save with no spot, starts: south of the hatch on the cross path, facing it (ruling R11). */
+export const SPAWN = { x: 0, z: 6, yaw: 0 } as const;
+
+/** About this many trees in the forest. */
+const TREE_COUNT = 180;
+/** Metres at least between two trunks' centres. */
+const TREE_SPACING = 2.5;
+const TREE_TRIES = 20000;
+
+/**
+ * The forest in the NW quadrant: TREE_COUNT trunks, each TREE_SPACING m or more from the next, kept INNER of the walls
+ * and CLEAR of the cross paths. Seeded once (seed 1), so it is the same base in every world.
+ */
+export function placeTrees(): Tree[] {
+  const rng = rngFor(1, 'trees');
+  const out: Tree[] = [];
+  for (let i = 0; i < TREE_TRIES && out.length < TREE_COUNT; i++) {
+    const r = 0.25 + 0.15 * rng.next();
+    const span = INNER - CLEAR - 2 * r;
+    const x = -CLEAR - r - span * rng.next();
+    const z = -CLEAR - r - span * rng.next();
+    if (out.every((t) => Math.hypot(t.x - x, t.z - z) >= TREE_SPACING)) out.push({ x, z, r });
+  }
+  return out;
+}
+
+export const TREES: readonly Tree[] = placeTrees();
+
+/**
+ * Everything solid in the base, in BASE_PROPS order: each solid prop's footprint and the shelter's walls, then each
+ * trunk as the square around its circle (the collision is all boxes; the square keeps the bark outside the player).
+ */
+export const BASE_SOLIDS: readonly BaseBox[] = [
+  ...BASE_PROPS.flatMap((p) => (p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [])),
+  ...TREES.map((t) => ({ minX: t.x - t.r, maxX: t.x + t.r, minZ: t.z - t.r, maxZ: t.z + t.r })),
+];
+
+/** The path from a building's front straight to the cross path it faces, SPUR_HALF either side of its middle. */
+function spur(p: BaseProp): BaseBox {
+  const b = footprint(p);
+  switch (frontOf(p)) {
+    case 'S': return { minX: p.x - SPUR_HALF, maxX: p.x + SPUR_HALF, minZ: b.maxZ, maxZ: -PATH_HALF };
+    case 'N': return { minX: p.x - SPUR_HALF, maxX: p.x + SPUR_HALF, minZ: PATH_HALF, maxZ: b.minZ };
+    case 'E': return { minX: b.maxX, maxX: -PATH_HALF, minZ: p.z - SPUR_HALF, maxZ: p.z + SPUR_HALF };
+    case 'W': return { minX: PATH_HALF, maxX: b.minX, minZ: p.z - SPUR_HALF, maxZ: p.z + SPUR_HALF };
+  }
+}
+
+/** The worn paths: the two cross paths, gate to gate (north-south first), then one from each building's door. */
+export const BASE_PATHS: readonly BaseBox[] = [
+  { minX: -PATH_HALF, maxX: PATH_HALF, minZ: -WALL_FACE, maxZ: WALL_FACE },
+  { minX: -WALL_FACE, maxX: WALL_FACE, minZ: -PATH_HALF, maxZ: PATH_HALF },
+  ...BASE_PROPS.filter((p) => hasFront(p.kind)).map(spur),
+];

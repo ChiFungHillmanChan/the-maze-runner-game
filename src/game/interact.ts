@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
-import { BEDROLL_ANCHOR } from '../core/placements';
+import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
 import { exitUnlocked, type RunState } from '../core/rules';
 import { coreDoorSide } from '../core/sealed';
 import type { World } from '../core/world';
@@ -20,6 +20,7 @@ export const REACH = 1.6;
 export const VIEW_HALF_ANGLE = Math.PI / 3;
 
 const COS_VIEW = Math.cos(VIEW_HALF_ANGLE);
+const SHELTER_BOX = footprint(SHELTER);
 
 /**
  * Sleep is allowed only once the night has begun properly: the gates shut, the big shift done and the Husks' scream
@@ -31,8 +32,8 @@ export function canSleep(tp: TimePoint): boolean {
 
 /**
  * The target the player would use with E: the nearest anchor within REACH and inside the view cone. A wall-mounted
- * target answers only from inside its own cell, so nothing is ever used through the wall behind it. (From any other
- * cell its anchor is out of reach anyway, or behind that wall.)
+ * target answers only from inside its own cell, and the bedroll only from inside the shelter, so nothing is ever used
+ * through the wall behind it. (From anywhere else its anchor is out of reach anyway, or behind that wall.)
  */
 export function findInteraction(p: PlayerState, world: World, run: RunState, tp: TimePoint): Interaction | null {
   const here = worldToCell(p.x, p.z);
@@ -62,6 +63,7 @@ export function findInteraction(p: PlayerState, world: World, run: RunState, tp:
   // Phase 1 placeholder: holding all six pages opens the core door. Phase 4 replaces this with the Husk core.
   const sealed = world.base.sealed;
   if (exitUnlocked(run.pages) && !run.coreDoorOpen && onWall(sealed.outside, coreDoorSide(sealed))) best = { kind: 'coreDoor' };
-  if (canSleep(tp) && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
+  const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
+  if (canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
   return best;
 }

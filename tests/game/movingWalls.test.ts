@@ -77,7 +77,7 @@ describe('liveBoxSource', () => {
     const fixed = staticBoxSource(W.fixed);
     const props = propBoxes(W);
     const key = (b: WallBox) => `${b.line},${b.minX.toFixed(3)},${b.minZ.toFixed(3)}`;
-    // The Yard centre (the campfire and crates), the grid's north-west corner (the boundary), a landmark and a hide spot.
+    // The base centre (the hatch rim), the grid's north-west corner (the boundary), a landmark and a hide spot.
     const corner = -(N * CONFIG.CELL) / 2 + 2;
     const lm = cellCenter(W.landmarks[0].cell), hide = cellCenter(W.hideSpots[0].cell);
     for (const [x, z] of [[0, 0], [corner, corner], [lm.x + 1, lm.z - 0.5], [hide.x - 0.7, hide.z + 1.2]]) {

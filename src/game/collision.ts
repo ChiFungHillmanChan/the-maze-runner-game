@@ -4,7 +4,8 @@ import {
   CELL_COUNT, DIRS, EDGE_COUNT, N, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeBetween, gridIndex, type Dir, type Walls,
 } from '../core/grid';
 import type { Layout } from '../core/layout';
-import { CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES, landmarkSpot, type LandmarkSpot } from '../core/placements';
+import { BASE_SOLIDS } from '../core/baseLayout';
+import { LANDMARK_FOOTPRINT, landmarkSpot, type LandmarkSpot } from '../core/placements';
 import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
 import {
   WALL_LENGTH, boundaryBox, boxAt, edgeBox, gateLeafCenter, lineOf, shiftWallCenter, type WallBox,
@@ -194,48 +195,61 @@ export function landmarkBox(kind: string, cell: number, spot: LandmarkSpot): Wal
   return spanBox(xs, zs);
 }
 
-/** Every solid prop as a static box: each landmark (in world.landmarks order), then the campfire and the crates. */
+/**
+ * Every solid prop as a static box: each landmark (in world.landmarks order), then everything solid in the base
+ * (BASE_SOLIDS: its buildings, the shelter's walls and each trunk's square).
+ */
 export function propBoxes(world: World): WallBox[] {
   return [
     ...world.landmarks.map((l) => landmarkBox(l.kind, l.cell, landmarkSpot(world, l.cell))),
-    spanBox([CAMPFIRE.x - CAMPFIRE.half, CAMPFIRE.x + CAMPFIRE.half], [CAMPFIRE.z - CAMPFIRE.half, CAMPFIRE.z + CAMPFIRE.half]),
-    ...YARD_CRATES.map((k) => spanBox([k.x - k.size / 2, k.x + k.size / 2], [k.z - k.size / 2, k.z + k.size / 2])),
+    ...BASE_SOLIDS.map((b): WallBox => ({ ...b, line: 'x', moving: false })),
   ];
 }
 
+interface Extent { minX: number; maxX: number; minZ: number; maxZ: number }
+/** Cells holding nothing share this list. */
+const NONE: readonly never[] = [];
+
 /**
- * The movers whose reach overlaps each cell, in buildMovers order, so a lookup scans the few near a point rather than
- * every one in the maze. A point off the grid looks in the nearest cell, whose list holds every mover reaching past it.
+ * The items whose extent, grown by `grow` m, overlaps each cell, in the order given, so a lookup scans the few near a
+ * point rather than every one in the maze. A point off the grid looks in the nearest cell, whose list holds every item
+ * reaching past it. Cells with none are left empty (read them `?? NONE`).
  */
-function moversByCell(movers: Mover[]): Mover[][] {
-  const out: Mover[][] = Array.from({ length: CELL_COUNT }, () => []);
-  for (const m of movers) {
-    const x0 = clampCell(gridIndex(m.minX)), x1 = clampCell(gridIndex(m.maxX));
-    const y0 = clampCell(gridIndex(m.minZ)), y1 = clampCell(gridIndex(m.maxZ));
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out[cellIdx(x, y)].push(m);
+function byCell<T extends Extent>(items: readonly T[], grow: number): (T[] | undefined)[] {
+  const out: (T[] | undefined)[] = new Array(CELL_COUNT);
+  for (const m of items) {
+    const x0 = clampCell(gridIndex(m.minX - grow)), x1 = clampCell(gridIndex(m.maxX + grow));
+    const y0 = clampCell(gridIndex(m.minZ - grow)), y1 = clampCell(gridIndex(m.maxZ + grow));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) (out[cellIdx(x, y)] ??= []).push(m);
   }
   return out;
 }
 
-const liveParts = new WeakMap<World, { fixed: BoxSource; props: WallBox[]; movers: Mover[][] }>();
+const liveParts = new WeakMap<World, { fixed: BoxSource; props: (WallBox[] | undefined)[]; movers: (Mover[] | undefined)[] }>();
+
+/** A prop counts for a point within this many metres of its box (the 3x3 cells the fixed walls are taken from). */
+const PROP_NEAR = CONFIG.CELL;
 
 /**
- * The walls at `tp`: fixed walls, the boundary and the solid props (cached per world), plus the moving pieces at their
- * poses. Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source. `corePose` is
- * the core door's (coreDoorPoseAt): shut unless given.
+ * The walls at `tp`: fixed walls, the boundary and the solid props within PROP_NEAR (cached per world, the props
+ * bucketed by cell), plus the moving pieces at their poses. Only props and movers listed in the cell of (x, z) are
+ * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): shut unless
+ * given.
  */
 export function liveBoxSource(world: World, tp: TimePoint, corePose = 1): BoxSource {
   let parts = liveParts.get(world);
   if (!parts) {
-    liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props: propBoxes(world), movers: moversByCell(buildMovers(world)) }));
+    const props = byCell(propBoxes(world), PROP_NEAR);
+    liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props, movers: byCell(buildMovers(world), 0) }));
   }
   const { fixed, props, movers } = parts;
   const poses = new PosesAt(world, tp, corePose);
-  const g = CONFIG.CELL;
+  const g = PROP_NEAR;
   return (x, z) => {
     const out = fixed(x, z);
-    for (const b of props) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
-    for (const m of movers[cellIdx(clampCell(gridIndex(x)), clampCell(gridIndex(z)))]) {
+    const cell = cellIdx(clampCell(gridIndex(x)), clampCell(gridIndex(z)));
+    for (const b of props[cell] ?? NONE) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
+    for (const m of movers[cell] ?? NONE) {
       if (x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
       const b = m.boxFor(poses);
       if (b) out.push(b);

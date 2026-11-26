@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { CELL_COUNT, YARD_CENTRE, cellCenter, worldToCell } from '../core/grid';
+import { SPAWN } from '../core/baseLayout';
+import { CELL_COUNT, worldToCell } from '../core/grid';
 import { newRun, type RunState } from '../core/rules';
 import { shouldAutosave, type SaveData, type SavedSpot } from '../core/save';
 import { isYard } from '../core/sectors';
@@ -94,7 +95,7 @@ export function continueTime(cycle: number): TimePoint {
 
 /**
  * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
- * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at the Yard centre.
+ * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN.
  */
 export function startSave(seed: number): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
@@ -103,15 +104,15 @@ export function startSave(seed: number): SaveData {
 
 /**
  * Where Continue puts the player (M9): wherever they were at that dawn, pushed clear of its walls (`boxes`) once,
- * facing as they were. A save with no spot, or a spot still inside something after the push, starts at the Yard
- * centre as a new run does.
+ * facing as they were. A save with no spot, or a spot still inside something after the push, starts at SPAWN (south
+ * of the hatch, facing it) as a new run does.
  */
 export function continueSpot(pos: SavedSpot | undefined, boxes: BoxSource): SavedSpot {
-  const yard: SavedSpot = { ...cellCenter(YARD_CENTRE), yaw: 0 };
-  if (!pos) return yard;
+  const spawn: SavedSpot = { ...SPAWN };
+  if (!pos) return spawn;
   const r = CONFIG.PLAYER.radius;
   const out = resolveCircle(pos.x, pos.z, r, boxes(pos.x, pos.z));
   // The push leaves the player touching what it pushed them off, so the check allows a rounding error's overlap.
-  if (worldToCell(out.x, out.z) < 0 || overlapsAny(out.x, out.z, r - TOUCH, boxes(out.x, out.z))) return yard;
+  if (worldToCell(out.x, out.z) < 0 || overlapsAny(out.x, out.z, r - TOUCH, boxes(out.x, out.z))) return spawn;
   return { x: out.x, z: out.z, yaw: pos.yaw };
 }

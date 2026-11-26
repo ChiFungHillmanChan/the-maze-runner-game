@@ -3,7 +3,8 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, MID, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
-import { BEDROLL_ANCHOR, CAMPFIRE, YARD_CRATES, landmarkSpot } from '../../src/core/placements';
+import { BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SPAWN, TREES, footprint } from '../../src/core/baseLayout';
+import { landmarkSpot } from '../../src/core/placements';
 import { boundaryBox, edgeBox } from '../../src/core/wallBoxes';
 import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type BoxSource, type WallBox } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
@@ -130,45 +131,69 @@ describe('solid props (ruling R7)', () => {
     return Math.hypot(dx, dz) < r - 1e-9;
   };
 
-  test('every landmark, the campfire and each crate is a static box', () => {
+  test('every landmark, then everything solid in the base (its props, the shelter walls, each trunk), is a static box', () => {
     const props = propBoxes(W);
     expect(W.landmarks).toHaveLength(18);
-    expect(props).toHaveLength(W.landmarks.length + 1 + YARD_CRATES.length);
+    expect(props).toHaveLength(W.landmarks.length + BASE_SOLIDS.length);
     for (const b of props) expect(b.moving).toBe(false);
     W.landmarks.forEach((l, i) => {
       const b = props[i];
       expect(worldToCell((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2)).toBe(l.cell);
     });
+    BASE_SOLIDS.forEach((s, i) => expect(props[W.landmarks.length + i]).toEqual({ ...s, line: 'x', moving: false }));
   });
 
-  test('walking at a landmark stops at its footprint, from the cell centre', () => {
-    // Seed 7, and the first world with a landmark standing in a corner.
-    const corner = WORLDS.find((w) => w.landmarks.some((l) => landmarkSpot(w, l.cell).length === 2));
-    expect(corner).toBeDefined();
-    for (const w of [W, corner!]) {
-      const props = propBoxes(w);
-      w.landmarks.forEach(({ cell }, i) => {
-        const p = newPlayer(cell);
-        const b = props[i];
-        p.yaw = Math.atan2((b.minX + b.maxX) / 2 - p.x, -((b.minZ + b.maxZ) / 2 - p.z));
-        walk(p, 2, liveBoxSource(w, DAY));
-        expect(touches(p, b)).toBe(false);
-        expect(Math.hypot((b.minX + b.maxX) / 2 - p.x, (b.minZ + b.maxZ) / 2 - p.z)).toBeGreaterThan(r);
-      });
+  test('props are looked up by cell: a query anywhere in the base gets exactly the props within a cell of it', () => {
+    const props = propBoxes(W);
+    const g = CONFIG.CELL;
+    const key = (b: WallBox) => [b.minX, b.maxX, b.minZ, b.maxZ].map((v) => v.toFixed(4)).join();
+    const src = liveBoxSource(W, DAY);
+    const lm = cellCenter(W.landmarks[0].cell);
+    const points: [number, number][] = [[lm.x + 0.3, lm.z - 1.7]];
+    for (let x = -71; x <= 71; x += 1.7) for (let z = -71; z <= 71; z += 1.9) points.push([x, z]);
+    let met = 0;
+    const fixedSrc = staticBoxSource(W.fixed);
+    for (const [x, z] of points) {
+      const near = props.filter((b) => x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g);
+      const fixed = new Set(fixedSrc(x, z).map(key));
+      const live = src(x, z).filter((b) => !b.moving).map(key).filter((k) => !fixed.has(k));
+      expect(live.sort()).toEqual(near.map(key).filter((k) => !fixed.has(k)).sort());
+      if (near.length > 0) met++;
     }
+    expect(met).toBeGreaterThan(points.length / 4); // the sweep did meet props, at a good share of its points
   });
 
-  test('walking from the bedroll at the campfire stops at its ring, then slides past', () => {
-    const p = { ...newPlayer(YARD_CENTRE), x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z };
-    p.yaw = Math.atan2(CAMPFIRE.x - p.x, -(CAMPFIRE.z - p.z));
-    const fire = propBoxes(W)[W.landmarks.length], boxes = liveBoxSource(W, DAY);
+  test('a trunk stops the player at its square; aimed off its edge, they slide past', () => {
+    // A tree with nothing else within 3 m of the 4 m run south of it.
+    const t = TREES.find((a) => TREES.every((o) => o === a || Math.hypot(o.x - a.x, o.z - (a.z + 1.5)) > 3.5))!;
+    expect(t).toBeDefined();
+    const trunk = { minX: t.x - t.r, maxX: t.x + t.r, minZ: t.z - t.r, maxZ: t.z + t.r, line: 'x' as const, moving: false };
+    const boxes = liveBoxSource(W, DAY);
+    const run = (x: number) => {
+      const p = { ...newPlayer(YARD_CENTRE), x, z: t.z + 2, yaw: 0 }; // facing north, at the trunk
+      for (let s = 0; s < 1.5; s += 1 / 60) {
+        stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
+        expect(touches(p, trunk)).toBe(false);
+      }
+      return p;
+    };
+    expect(run(t.x).z).toBeCloseTo(trunk.maxZ + r, 2); // held at the trunk's face
+    expect(run(trunk.minX - 0.3).z).toBeLessThan(trunk.minZ); // brushed by and walked on
+  });
+
+  test('walking from SPAWN at the campfire stops at its ring', () => {
+    const c = BASE_PROPS.find((b) => b.kind === 'campfire')!, ring = footprint(c);
+    const p = { ...newPlayer(YARD_CENTRE), x: SPAWN.x, z: SPAWN.z };
+    p.yaw = Math.atan2(c.x - p.x, -(c.z - p.z));
+    const fire = propBoxes(W).find((b) => b.minX === ring.minX && b.minZ === ring.minZ && b.maxX === ring.maxX)!;
+    const boxes = liveBoxSource(W, DAY);
     let closest = Infinity;
-    for (let t = 0; t < 3; t += 1 / 60) {
+    for (let t = 0; t < 6; t += 1 / 60) {
       stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
       expect(touches(p, fire)).toBe(false);
-      closest = Math.min(closest, Math.hypot(CAMPFIRE.x - p.x, CAMPFIRE.z - p.z));
+      closest = Math.min(closest, Math.hypot(c.x - p.x, c.z - p.z));
     }
-    expect(closest).toBeLessThan(CAMPFIRE.half + r + 0.3); // it did reach the ring
+    expect(closest).toBeLessThan(c.w / 2 * Math.SQRT2 + r + 0.3); // it did reach the ring
   });
 
   test('a prop keeps every cell centre and every page, hide spot and exit anchor clear, so E still reaches them', () => {
@@ -177,8 +202,12 @@ describe('solid props (ruling R7)', () => {
         ...w.landmarks.map((l) => cellCenter(l.cell)),
         ...[...w.pages, ...w.hideSpots, w.exit].map((f) => anchorOf(f.cell, f.side)),
         BEDROLL_ANCHOR,
+        SPAWN,
       ];
-      for (const b of propBoxes(w)) for (const s of spots) expect(touches(s, b)).toBe(false);
+      // One expect per world: the props are many (the base's trunks among them), the spots are thousands.
+      const bad: string[] = [];
+      for (const b of propBoxes(w)) for (const s of spots) if (touches(s, b)) bad.push(`seed ${w.seed} (${s.x}, ${s.z})`);
+      expect(bad).toEqual([]);
     }
   });
 
@@ -199,7 +228,9 @@ describe('solid props (ruling R7)', () => {
         }),
         ...w.vaults.map((v) => edgeBox(v.door)),
       ];
-      for (const b of propBoxes(w)) for (const m of movers) expect(gap(b, m)).toBeGreaterThanOrEqual(2 * r);
+      const bad: string[] = [];
+      for (const b of propBoxes(w)) for (const m of movers) if (gap(b, m) < 2 * r) bad.push(`seed ${w.seed} prop (${b.minX}, ${b.minZ})`);
+      expect(bad).toEqual([]);
     }
   });
 });

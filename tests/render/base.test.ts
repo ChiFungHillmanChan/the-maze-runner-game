@@ -1,0 +1,171 @@
+import * as THREE from 'three';
+import { describe, expect, test } from 'vitest';
+import {
+  BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, SHELTER, TREES, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
+} from '../../src/core/baseLayout';
+import { buildBase, propParts, propYaw } from '../../src/render/base';
+import type { Part } from '../../src/render/props';
+import { makeTextures } from '../../src/render/textures';
+
+const tex = makeTextures();
+const one = (kind: BaseKind): BaseProp => BASE_PROPS.find((p) => p.kind === kind)!;
+/** Head height: below it, what is drawn must be what the player bumps into. */
+const HEAD = 2;
+
+function vertices(parts: Part[]): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  for (const { geo } of parts) {
+    const pos = geo.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) out.push(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
+  }
+  return out;
+}
+const allParts = (p: BaseProp) => {
+  const { stone, plain } = propParts(p);
+  return [...stone, ...plain];
+};
+const box = (o: THREE.Object3D) => {
+  o.updateMatrixWorld(true);
+  return new THREE.Box3().setFromObject(o);
+};
+
+describe('the base, built (spec §5.3)', () => {
+  test("each prop is drawn turned to its front: its frame's (along, out) lands where core's toWorld puts it", () => {
+    const o = new THREE.Object3D();
+    for (const p of BASE_PROPS) {
+      o.position.set(p.x, 0, p.z);
+      o.rotation.set(0, propYaw(p), 0);
+      o.updateMatrixWorld(true);
+      for (const [a, b] of [[1.5, 0.5], [-2, 1], [0.3, -1.7]]) {
+        const w = new THREE.Vector3(a, 0, b).applyMatrix4(o.matrixWorld);
+        const t = toWorld(p, a, b);
+        expect(w.x).toBeCloseTo(t.x, 6);
+        expect(w.z).toBeCloseTo(t.z, 6);
+      }
+    }
+  });
+
+  test('below head height every solid prop is drawn on its footprint: nothing pokes out unsolid, and the box is filled', () => {
+    for (const p of BASE_PROPS.filter((q) => q.solid || q.kind === 'shelter')) {
+      const b = footprint(p);
+      const low = vertices(allParts(p)).filter((v) => v.y < HEAD);
+      expect(low.length, p.id).toBeGreaterThan(0);
+      const xs = low.map((v) => v.x), zs = low.map((v) => v.z);
+      // Within a door's or a sill's depth of the box, which is less than the player's radius.
+      expect(Math.min(...xs), p.id).toBeGreaterThanOrEqual(b.minX - 0.12);
+      expect(Math.max(...xs), p.id).toBeLessThanOrEqual(b.maxX + 0.12);
+      expect(Math.min(...zs), p.id).toBeGreaterThanOrEqual(b.minZ - 0.12);
+      expect(Math.max(...zs), p.id).toBeLessThanOrEqual(b.maxZ + 0.12);
+      // And no invisible wall: the drawn part reaches each side of the box.
+      expect(Math.min(...xs), p.id).toBeLessThanOrEqual(b.minX + 0.3);
+      expect(Math.max(...xs), p.id).toBeGreaterThanOrEqual(b.maxX - 0.3);
+      expect(Math.min(...zs), p.id).toBeLessThanOrEqual(b.minZ + 0.3);
+      expect(Math.max(...zs), p.id).toBeGreaterThanOrEqual(b.maxZ - 0.3);
+    }
+  });
+
+  test('the fields are walkable: their crop rows stay below the knee, inside the plot', () => {
+    for (const p of BASE_PROPS.filter((q) => q.kind === 'field')) {
+      const b = footprint(p);
+      const vs = vertices(allParts(p));
+      expect(vs.length).toBeGreaterThan(1000); // rows of crops, not a bare plot
+      for (const v of vs) {
+        expect(v.y).toBeLessThanOrEqual(1);
+        expect(v.x >= b.minX - 0.01 && v.x <= b.maxX + 0.01 && v.z >= b.minZ - 0.01 && v.z <= b.maxZ + 0.01).toBe(true);
+      }
+    }
+  });
+
+  test('every building stays under 10 m, a third of the walls; the bell tower stands 14 m with its bell hung inside it', () => {
+    for (const p of BASE_PROPS) {
+      const top = Math.max(...vertices(allParts(p)).map((v) => v.y));
+      if (p.kind === 'bellTower') expect(top).toBeCloseTo(14, 2);
+      else expect(top).toBeLessThan(10);
+    }
+    const g = buildBase(tex);
+    const bell = box(g.bell);
+    const t = footprint(one('bellTower'));
+    const c = bell.getCenter(new THREE.Vector3());
+    expect(c.x > t.minX && c.x < t.maxX && c.z > t.minZ && c.z < t.maxZ).toBe(true);
+    expect(bell.min.y).toBeGreaterThan(10);
+    expect(bell.max.y).toBeLessThan(13);
+  });
+
+  test('every building has a door on its front: drawn parts stand proud of the front face at its middle', () => {
+    for (const p of BASE_PROPS.filter((q) => hasFront(q.kind) && q.kind !== 'shelter' && q.kind !== 'pen')) {
+      const face = toWorld(p, 0, p.d / 2);
+      const proud = vertices(allParts(p)).filter((v) => {
+        const along = toWorld(p, 0, p.d / 2 + 0.03);
+        const out = (v.x - face.x) * (along.x - face.x) / 0.03 + (v.z - face.z) * (along.z - face.z) / 0.03;
+        // A door stands proud of the face by more than a beam or a sill does, from the ground up.
+        return out > 0.04 && v.y < 1 && Math.hypot(v.x - face.x, v.z - face.z) < 1.5;
+      });
+      expect(proud.length, p.id).toBeGreaterThan(0);
+    }
+  });
+
+  test('the bedroll lies by its anchor inside the shelter; the campfire burns where it stands, its light flickering and casting no shadow', () => {
+    const g = buildBase(tex);
+    const bed = box(g.getObjectByName('bedroll')!);
+    expect(bed.distanceToPoint(new THREE.Vector3(BEDROLL_ANCHOR.x, bed.min.y, BEDROLL_ANCHOR.z))).toBeLessThan(0.3);
+    const s = footprint(SHELTER);
+    expect(bed.min.x).toBeGreaterThan(s.minX);
+    expect(bed.max.x).toBeLessThan(s.maxX);
+    expect(bed.min.z).toBeGreaterThan(s.minZ);
+    expect(bed.max.z).toBeLessThan(s.maxZ);
+    expect(bed.max.y).toBeLessThan(0.4); // ankle-high: walked over
+
+    const fire = one('campfire');
+    expect(g.fire.position.x).toBeCloseTo(fire.x);
+    expect(g.fire.position.z).toBeCloseTo(fire.z);
+    expect(g.fire.castShadow).toBe(false);
+    const seen = new Set<number>();
+    for (const t of [0, 0.3, 0.7, 1.1]) {
+      g.update(t);
+      seen.add(g.fire.intensity);
+    }
+    expect(seen.size).toBeGreaterThan(1);
+  });
+
+  test('the trees: one trunk mesh and one canopy mesh, an instance per tree standing on its trunk circle', () => {
+    const g = buildBase(tex);
+    const trunks = g.getObjectByName('treeTrunks') as THREE.InstancedMesh;
+    const canopies = g.getObjectByName('treeCanopies') as THREE.InstancedMesh;
+    expect(trunks).toBeInstanceOf(THREE.InstancedMesh);
+    expect(canopies).toBeInstanceOf(THREE.InstancedMesh);
+    expect(trunks.count).toBe(TREES.length);
+    expect(canopies.count).toBe(TREES.length);
+    const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    TREES.forEach((t, i) => {
+      trunks.getMatrixAt(i, m);
+      m.decompose(at, q, sc);
+      expect(at.x).toBeCloseTo(t.x, 5);
+      expect(at.z).toBeCloseTo(t.z, 5);
+      expect(at.y).toBeCloseTo(0, 5);
+      expect(sc.x).toBeCloseTo(t.r, 5); // the trunk's foot is its collision circle
+    });
+    // The trunk geometry's foot is a unit circle, so the scale is the radius.
+    trunks.geometry.computeBoundingBox();
+    expect(trunks.geometry.boundingBox!.max.x).toBeCloseTo(1, 5);
+    expect(trunks.geometry.boundingBox!.min.y).toBeCloseTo(0, 5);
+  });
+
+  test('the paths lie flat just above the grass, gate to gate', () => {
+    const g = buildBase(tex);
+    const paths = box(g.getObjectByName('basePaths')!);
+    expect(paths.min.y).toBeGreaterThan(0.002);
+    expect(paths.max.y).toBeLessThan(0.02);
+    expect(paths.min.x).toBeCloseTo(BASE_PATHS[1].minX, 5);
+    expect(paths.max.z).toBeCloseTo(BASE_PATHS[0].maxZ, 5);
+  });
+
+  test('the whole base is a handful of draws: one mesh per material, the trees instanced', () => {
+    const g = buildBase(tex);
+    const meshes: THREE.Mesh[] = [];
+    g.traverse((o) => { if (o instanceof THREE.Mesh) meshes.push(o); });
+    expect(meshes.length).toBeLessThanOrEqual(9);
+    const lights: THREE.Light[] = [];
+    g.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
+    expect(lights).toEqual([g.fire]); // one light, as the Yard had
+  });
+});

@@ -5,11 +5,11 @@ import { MID, cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/
 import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
-import { BEDROLL_ANCHOR, CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES } from '../../src/core/placements';
+import { LANDMARK_FOOTPRINT } from '../../src/core/placements';
 import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
-import { buildBurrows, buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
+import { buildBurrows, buildExit, buildHideSpots, buildPage } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
 const W = createWorld(7);
@@ -224,37 +224,6 @@ describe('props', () => {
     expect(box(e.door).max.y).toBeLessThanOrEqual(0.01);
     e.setOpen(0);
     expect(box(e.door).max.y).toBeGreaterThan(6);
-  });
-
-  test('yard: the campfire and crates are solid where they stand (ruling R7)', () => {
-    const y = buildYardProps();
-    const fire = box(y.getObjectByName('campfire')!);
-    expect(fire.getCenter(new THREE.Vector3()).x).toBeCloseTo(CAMPFIRE.x, 1);
-    expect(fire.getCenter(new THREE.Vector3()).z).toBeCloseTo(CAMPFIRE.z, 1);
-    expect(fire.max.x - fire.min.x).toBeGreaterThanOrEqual(2 * CAMPFIRE.half);
-    const crates = y.getObjectByName('crates')!;
-    const verts = worldVertices(crates);
-    for (const k of YARD_CRATES) {
-      // The crate's own unturned square: every corner of it is inside the turned crate's footprint, give or take.
-      const near = verts.filter((v) => Math.hypot(v.x - k.x, v.z - k.z) < k.size && v.y < k.size + 0.01);
-      expect(near.length).toBeGreaterThan(0);
-      expect(Math.max(...near.map((v) => Math.abs(v.x - k.x)))).toBeGreaterThanOrEqual(k.size / 2);
-      expect(Math.max(...near.map((v) => Math.abs(v.z - k.z)))).toBeGreaterThanOrEqual(k.size / 2);
-    }
-  });
-
-  test('yard: the bedroll lies by its anchor; the campfire light flickers and casts no shadow', () => {
-    const y = buildYardProps();
-    const bed = box(y.getObjectByName('bedroll')!);
-    const anchor = new THREE.Vector3(BEDROLL_ANCHOR.x, bed.min.y, BEDROLL_ANCHOR.z);
-    expect(bed.distanceToPoint(anchor)).toBeLessThan(0.3);
-    expect(y.fire.castShadow).toBe(false);
-    const seen = new Set<number>();
-    for (const t of [0, 0.3, 0.7, 1.1]) {
-      y.update(t);
-      seen.add(y.fire.intensity);
-    }
-    expect(seen.size).toBeGreaterThan(1);
   });
 });
 

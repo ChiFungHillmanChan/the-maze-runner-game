@@ -1,0 +1,517 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, BED_OFFSET, SHELTER, SHELTER_WALL, TREES, frontOf, type BaseProp,
+} from '../core/baseLayout';
+import type { Dir } from '../core/grid';
+import { part, partsMaterial, partsMesh, type Part } from './props';
+import { TEXTURE_METRES, type Textures } from './textures';
+
+// The base (spec §5.3), built in code from core/baseLayout: stone and timber buildings with pitched roofs, the hatch
+// and its headframe, the pen, the fields, the bell tower, the campfire, the worn paths and the forest. Every building
+// is drawn in its own frame (x along its front, +z out of it, y up) and turned into place; all of them merge into one
+// stone mesh and one flat-coloured mesh, so the whole base is a handful of draws.
+
+const TIMBER = 0x7a5a3a;
+const TIMBER_DARK = 0x4e3826;
+const TIMBER_LIGHT = 0x9c7d57;
+const DOOR = 0x5a3c24;
+const WINDOW = 0x1c1915;
+const THATCH = 0xb39457;
+const SHINGLE = 0x6b4a36;
+const TILE = 0x8a4c34;
+const SLATE = 0x4d535c;
+const PLASTER = 0xd9d0b9;
+const IRON = 0x3a3c3e;
+const ROPE = 0xa08a62;
+const SOIL = 0x4e3a28;
+const SOIL_RIDGE = 0x644a32;
+const DIRT = 0x7d6a4e;
+const ASH = 0x1a1410;
+const RING_STONE = 0x6b655c;
+
+/** The turn about the vertical that faces a prop's frame (+z out of its front) its way; three.js turns counter-clockwise. */
+const YAW: Record<Dir, number> = { S: 0, E: Math.PI / 2, N: Math.PI, W: -Math.PI / 2 };
+
+/** The turn render/base.ts gives prop `p`: its frame's (x, z) is core's toWorld(p, along = x, out = z). */
+export const propYaw = (p: BaseProp): number => YAW[frontOf(p)];
+
+/** A prop's parts in the world, split by material: `stone` is textured with the maze stone, `plain` is flat colour. */
+export interface PropParts {
+  stone: Part[];
+  plain: Part[];
+}
+
+const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
+
+/** A box with stone UVs in metres on every face, TEXTURE_METRES.stone to a repeat. */
+function stoneBox(w: number, h: number, d: number): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const uv = g.getAttribute('uv');
+  // BoxGeometry's faces, four vertices each: ±x (u along z, v up), ±y (u along x, v along z), ±z (u along x, v up).
+  const span: readonly (readonly [number, number])[] = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  const m = TEXTURE_METRES.stone;
+  for (let i = 0; i < uv.count; i++) {
+    const [su, sv] = span[Math.floor(i / 4)];
+    uv.setXY(i, (uv.getX(i) * su) / m, (uv.getY(i) * sv) / m);
+  }
+  return g;
+}
+
+/** A cheap hash in 0..1 for cosmetic jitter (crop spacing, tree sizes): the same every build. */
+const jitter = (a: number, b: number): number => {
+  const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+/** The parts of one prop in its own frame, `w` along its front and `d` deep. */
+class Kit {
+  readonly stone: Part[] = [];
+  readonly plain: Part[] = [];
+  constructor(readonly w: number, readonly d: number) {}
+
+  add(geo: THREE.BufferGeometry, color: number, at: readonly [number, number, number], rot?: readonly [number, number, number]): void {
+    this.plain.push(part(geo, color, at, rot));
+  }
+
+  addStone(w: number, h: number, d: number, tint: number, at: readonly [number, number, number]): void {
+    this.stone.push(part(stoneBox(w, h, d), tint, at));
+  }
+
+  /** A slab `fw` × `fh` on the front face, centred `u` along it at height `y`, standing `proud` m out of it. */
+  front(u: number, y: number, fw: number, fh: number, color: number, proud = 0.06): void {
+    this.add(box(fw, fh, proud), color, [u, y, this.d / 2 + proud / 2]);
+  }
+
+  /** The same on a side face: `side` -1 is the left end (x = -w/2), 1 the right; `u` runs toward the front. */
+  side(side: -1 | 1, u: number, y: number, fw: number, fh: number, color: number, proud = 0.06): void {
+    this.add(box(proud, fh, fw), color, [side * (this.w / 2 + proud / 2), y, u]);
+  }
+
+  /** A window on the front: dark glass with a sill under it and a shutter each side. */
+  frontWindow(u: number, y: number, ww: number, wh: number, shutter = TIMBER): void {
+    this.front(u, y, ww, wh, WINDOW, 0.05);
+    this.front(u, y - wh / 2 - 0.05, ww + 0.2, 0.1, TIMBER_LIGHT, 0.1);
+    for (const s of [-1, 1]) this.front(u + s * (ww / 2 + 0.24), y, 0.42, wh + 0.05, shutter, 0.07);
+  }
+
+  /** A door at the middle of the front, `dw` × `dh`, with a lintel over it. */
+  door(dw: number, dh: number, color = DOOR, u = 0): void {
+    this.front(u, dh / 2, dw, dh, color, 0.08);
+    this.front(u, dh + 0.08, dw + 0.3, 0.16, TIMBER_DARK, 0.1);
+  }
+
+  /**
+   * A pitched roof over walls `h` high: the ridge `rise` above them runs along the front, the gables (in `gable`) fill
+   * the ends, and the two slabs (in `color`) overhang the eaves by `over` and the gable ends by 0.3.
+   */
+  roof(h: number, rise: number, over: number, color: number, gable: number): void {
+    const { w, d } = this;
+    const s = d / 2, hyp = Math.hypot(s, rise), a = Math.atan2(rise, s), t = 0.16;
+    const tri = new THREE.Shape([new THREE.Vector2(-s, 0), new THREE.Vector2(s, 0), new THREE.Vector2(0, rise)]);
+    // Extruded along +z, then turned so the extrusion runs along x: the triangle stands in the (z, y) plane.
+    const prism = new THREE.ExtrudeGeometry(tri, { depth: w, bevelEnabled: false }).rotateY(Math.PI / 2).translate(-w / 2, 0, 0);
+    this.add(prism, gable, [0, h, 0]);
+    const len = hyp + over;
+    for (const sz of [1, -1]) {
+      // Down the slope from the ridge by half the slab, then out by half its thickness so it rests on the slope.
+      const cz = sz * ((len / 2) * (s / hyp) + (t / 2) * (rise / hyp));
+      const cy = h + rise - (len / 2) * (rise / hyp) + (t / 2) * (s / hyp);
+      this.add(box(w + 0.6, t, len), color, [0, cy, cz], [sz * a, 0, 0]);
+    }
+    this.add(box(w + 0.7, 0.2, 0.26), TIMBER_DARK, [0, h + rise + 0.08, 0]);
+  }
+
+  /** Corner posts standing a hair proud of plain walls `h` high, and a sill beam round the foot. */
+  frame(h: number, color = TIMBER_DARK): void {
+    const { w, d } = this;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.add(box(0.26, h, 0.26), color, [sx * (w / 2 - 0.11), h / 2, sz * (d / 2 - 0.11)]);
+    this.add(box(w + 0.04, 0.22, d + 0.04), color, [0, 0.11, 0]);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The buildings, each in its own frame
+
+function hut(k: Kit): void {
+  const H = 2.6;
+  k.add(box(k.w, H, k.d), TIMBER, [0, H / 2, 0]);
+  k.frame(H + 0.04);
+  k.door(0.95, 1.95);
+  k.side(1, 0, 1.5, 0.7, 0.6, WINDOW);
+  k.roof(H, 1.6, 0.35, THATCH, TIMBER_LIGHT);
+}
+
+function cookhouse(k: Kit): void {
+  const H = 3.4, tint = 0xeadfcc;
+  k.addStone(k.w, H, k.d, tint, [0, H / 2, 0]);
+  k.door(1.3, 2.3);
+  for (const u of [-3.2, 3.2]) k.frontWindow(u, 1.75, 1.0, 0.9);
+  k.side(-1, 0, 1.75, 1.0, 0.9, WINDOW);
+  k.roof(H, 2.4, 0.4, TILE, TIMBER_LIGHT);
+  // The chimney rises out of the back slope at the right end, smoke-blackened at the top.
+  const cx = k.w / 2 - 1.4, cz = -k.d / 4;
+  k.addStone(1.2, 2.6, 1.2, tint, [cx, H - 0.2 + 1.3, cz]);
+  k.add(box(1.4, 0.16, 1.4), 0x3a3430, [cx, H + 2.48, cz]);
+}
+
+function healer(k: Kit): void {
+  const H = 3.0;
+  k.add(box(k.w, H, k.d), PLASTER, [0, H / 2, 0]);
+  k.frame(H + 0.04);
+  // The timber frame over the white: a beam round the middle and two studs on the front.
+  k.add(box(k.w + 0.06, 0.15, k.d + 0.06), TIMBER_DARK, [0, 1.5, 0]);
+  for (const u of [-2.4, 2.4]) k.front(u, H / 2, 0.15, H, TIMBER_DARK, 0.03);
+  k.door(1.1, 2.2, 0x4f6b3a);
+  for (const u of [-3.4, 3.4]) {
+    k.frontWindow(u, 1.95, 0.9, 0.8, 0x4f6b3a);
+    // A shallow box of herbs under each window.
+    k.front(u, 1.3, 1.0, 0.2, TIMBER, 0.12);
+    for (let i = 0; i < 5; i++) k.add(new THREE.IcosahedronGeometry(0.06, 0), 0x6f9a4a, [u - 0.4 + i * 0.2, 1.44, k.d / 2 + 0.055]);
+  }
+  // A green sign on a bracket by the door, above head height.
+  k.add(box(0.06, 0.06, 0.62), TIMBER_DARK, [1.0, 2.62, k.d / 2 + 0.31]);
+  k.add(box(0.62, 0.42, 0.05), 0x5f8a4a, [1.0, 2.33, k.d / 2 + 0.52]);
+  k.add(box(0.26, 0.12, 0.06), 0xd9d0b9, [1.0, 2.33, k.d / 2 + 0.53], [0, 0, 0.6]);
+  k.roof(H, 2.0, 0.4, THATCH, PLASTER);
+}
+
+function workshop(k: Kit): void {
+  const H = 3.6;
+  k.add(box(k.w, H, k.d), TIMBER, [0, H / 2, 0]);
+  k.frame(H + 0.04);
+  // Battens down the front planking, then the big double door, braced.
+  for (const u of [-5, -3.6, 3.6, 5]) k.front(u, H / 2, 0.08, H - 0.2, TIMBER_DARK, 0.04);
+  for (const s of [-1, 1]) {
+    k.front(s * 0.72, 1.4, 1.38, 2.8, DOOR, 0.06);
+    k.add(box(0.12, 2.9, 0.04), TIMBER_LIGHT, [s * 0.72, 1.4, k.d / 2 + 0.08], [0, 0, s * 0.42]);
+  }
+  k.front(0, 2.95, 3.2, 0.18, TIMBER_DARK, 0.1);
+  k.front(0, 3.25, 2.2, 0.42, TIMBER_LIGHT, 0.08); // the board over the door
+  k.side(1, 0, 1.8, 1.2, 0.9, WINDOW);
+  k.side(-1, 0, 1.8, 1.2, 0.9, WINDOW);
+  k.roof(H, 2.4, 0.45, SHINGLE, TIMBER_LIGHT);
+}
+
+/** The runners' map board on the Chart House front: a maze of lines on parchment, in a dark frame. */
+const MAP_LINES: readonly (readonly [number, number, number, number])[] = [
+  // x0, y0, x1, y1 on a board 1.8 × 1.2, from its centre
+  [-0.8, 0.5, 0.2, 0.5], [0.4, 0.5, 0.8, 0.5], [-0.8, -0.5, 0.8, -0.5], [-0.8, -0.5, -0.8, 0.5], [0.8, -0.5, 0.8, 0.5],
+  [-0.5, 0.2, 0.5, 0.2], [-0.5, -0.2, -0.5, 0.2], [0.2, -0.2, 0.2, 0.2], [-0.2, -0.5, -0.2, -0.05], [0.5, -0.2, 0.5, 0.5],
+];
+
+function chartHouse(k: Kit): void {
+  const H = 3.6, tint = 0xcfd3d6;
+  k.addStone(k.w, H, k.d, tint, [0, H / 2, 0]);
+  // An arched door: the leaf and a half-round head over it.
+  k.front(0, 1.05, 1.2, 2.1, DOOR, 0.08);
+  k.add(new THREE.CylinderGeometry(0.6, 0.6, 0.08, 14, 1, false, -Math.PI / 2, Math.PI), DOOR, [0, 2.1, k.d / 2 + 0.04], [Math.PI / 2, 0, 0]);
+  k.front(0, 2.75, 1.6, 0.2, TIMBER_DARK, 0.1);
+  // The map board, right of the door.
+  k.front(2.6, 1.75, 2.1, 1.5, TIMBER_DARK, 0.06);
+  k.front(2.6, 1.75, 1.9, 1.3, 0xd8c9a0, 0.09);
+  for (const [x0, y0, x1, y1] of MAP_LINES) {
+    const horizontal = y0 === y1;
+    k.add(box(horizontal ? x1 - x0 + 0.04 : 0.04, horizontal ? 0.04 : y1 - y0 + 0.04, 0.02), 0x3a3026,
+      [2.6 + (x0 + x1) / 2, 1.75 + (y0 + y1) / 2, k.d / 2 + 0.1]);
+  }
+  k.frontWindow(-2.8, 1.85, 1.0, 0.9);
+  for (const s of [-1, 1] as const) k.side(s, 0, 1.85, 1.0, 0.9, WINDOW);
+  k.roof(H, 2.2, 0.4, SLATE, 0xbfc3c6);
+}
+
+/** Height of the bell's hanging point. */
+const BELL_PIVOT = 12.08;
+
+function bellTower(k: Kit): void {
+  const { w, d } = k;
+  const tint = 0xd9d1c2, SHAFT = 9.6;
+  k.addStone(w, SHAFT, d, tint, [0, SHAFT / 2, 0]);
+  k.addStone(w + 0.4, 0.3, d + 0.4, tint, [0, SHAFT + 0.15, 0]);
+  const floor = SHAFT + 0.3;
+  // The open bell chamber: four posts, a low rail between them, and the beam the bell hangs from.
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.add(box(0.45, 2.5, 0.45), TIMBER_DARK, [sx * (w / 2 - 0.25), floor + 1.25, sz * (d / 2 - 0.25)]);
+  for (const s of [-1, 1]) {
+    k.add(box(w - 0.5, 0.12, 0.12), TIMBER, [0, floor + 0.9, s * (d / 2 - 0.25)]);
+    k.add(box(0.12, 0.12, d - 0.5), TIMBER, [s * (w / 2 - 0.25), floor + 0.9, 0]);
+  }
+  k.add(box(w - 0.5, 0.25, 0.25), TIMBER_DARK, [0, BELL_PIVOT + 0.125, 0]);
+  // The roof: a plate on the posts and a four-sided spire whose point is 14 m up.
+  const plate = floor + 2.5;
+  k.add(box(w + 0.6, 0.2, d + 0.6), SLATE, [0, plate + 0.1, 0]);
+  const top = 14, rise = top - (plate + 0.2);
+  k.add(new THREE.ConeGeometry(((w + 0.6) / 2) * Math.SQRT2, rise, 4).rotateY(Math.PI / 4), SLATE, [0, plate + 0.2 + rise / 2, 0]);
+  k.door(1.1, 2.2);
+  for (const y of [4.6, 7.4]) k.front(0, y, 0.26, 0.9, WINDOW, 0.05);
+  k.side(1, 0, 6, 0.26, 0.9, WINDOW, 0.05);
+}
+
+function pen(k: Kit): void {
+  const { w, d } = k;
+  const hx = w / 2 - 0.07, hz = d / 2 - 0.07, GATE = 2.4;
+  // Posts every 2 m or less round the edge, two rails between, a gate in the middle of the front.
+  const along = (len: number) => Math.ceil(len / 2);
+  for (let i = 0; i <= along(2 * hx); i++) for (const sz of [-1, 1]) k.add(box(0.14, 1.2, 0.14), TIMBER_DARK, [-hx + (i * 2 * hx) / along(2 * hx), 0.6, sz * hz]);
+  for (let i = 1; i < along(2 * hz); i++) for (const sx of [-1, 1]) k.add(box(0.14, 1.2, 0.14), TIMBER_DARK, [sx * hx, 0.6, -hz + (i * 2 * hz) / along(2 * hz)]);
+  for (const y of [0.5, 1.0]) {
+    k.add(box(2 * hx, 0.09, 0.06), TIMBER, [0, y, -hz]);
+    for (const sx of [-1, 1]) {
+      k.add(box(0.06, 0.09, 2 * hz), TIMBER, [sx * hx, y, 0]);
+      k.add(box(hx - GATE / 2, 0.09, 0.06), TIMBER, [sx * (GATE / 2 + (hx - GATE / 2) / 2), y, hz]);
+    }
+  }
+  for (const y of [0.35, 0.7, 1.05]) k.add(box(GATE, 0.09, 0.06), TIMBER_LIGHT, [0, y, hz]);
+  k.add(box(0.08, 1.2, 0.06), TIMBER_LIGHT, [0, 0.7, hz + 0.01], [0, 0, Math.atan2(GATE, 0.7) - Math.PI / 2]);
+  // A shed at the back left, a trough, two bales, three sheep.
+  k.add(box(4, 1.9, 2.4), TIMBER, [-hx + 2.2, 0.95, -hz + 1.4]);
+  k.add(box(4.4, 0.14, 2.9), SHINGLE, [-hx + 2.2, 2.0, -hz + 1.45], [0.12, 0, 0]);
+  k.add(box(2.0, 0.45, 0.6), TIMBER, [2.5, 0.225, -hz + 1.0]);
+  k.add(box(1.8, 0.02, 0.45), 0x5a6a72, [2.5, 0.44, -hz + 1.0]);
+  for (const [x, z, turn] of [[4.8, -0.6, 0.3], [5.4, 0.7, -0.2]] as const) k.add(box(1.1, 0.6, 0.7), THATCH, [x, 0.3, z], [0, turn, 0]);
+  for (const [x, z, turn] of [[-1.5, 0.8, 0.6], [0.6, -0.4, -1.2], [-3.4, 2.4, 2.4]] as const) {
+    const fx = Math.sin(turn), fz = Math.cos(turn);
+    k.add(box(0.55, 0.55, 0.95), 0xe6e0d2, [x, 0.65, z], [0, turn, 0]);
+    k.add(box(0.3, 0.3, 0.32), 0x2e2a26, [x + fx * 0.6, 0.82, z + fz * 0.6], [0, turn, 0]);
+    for (const [lx, lz] of [[-0.17, -0.32], [0.17, -0.32], [-0.17, 0.32], [0.17, 0.32]]) {
+      k.add(box(0.1, 0.4, 0.1), 0x2e2a26, [x + lx * Math.cos(turn) + lz * fx, 0.2, z - lx * Math.sin(turn) + lz * fz]);
+    }
+  }
+}
+
+function cage(k: Kit): void {
+  const c = 0.35, h = 0.45, half = k.w / 2;
+  // The stone curb round the shaft.
+  for (const s of [-1, 1]) {
+    k.addStone(k.w, h, c, 0xbdb6aa, [0, h / 2, s * (half - c / 2)]);
+    k.addStone(c, h, k.d - 2 * c, 0xbdb6aa, [s * (half - c / 2), h / 2, 0]);
+  }
+  // Two iron leaves shut over it, a seam between, a ring on each.
+  for (const s of [-1, 1]) {
+    k.add(box(k.w / 2 - c - 0.02, 0.06, k.d - 2 * c), IRON, [s * ((k.w / 2 - c) / 2), 0.3, 0]);
+    k.add(new THREE.TorusGeometry(0.1, 0.02, 4, 10), 0x55585a, [s * 0.22, 0.34, 0], [Math.PI / 2, 0, 0]);
+  }
+  k.add(box(0.03, 0.065, k.d - 2 * c), 0x1a1a1a, [0, 0.3, 0]);
+  // The headframe: two posts on the curb, a beam, the pulley wheel and the rope down to the cage below.
+  for (const s of [-1, 1]) k.add(box(0.25, 4.4, 0.25), TIMBER_DARK, [s * (half - 0.18), 2.2, 0]);
+  k.add(box(k.w + 0.1, 0.3, 0.3), TIMBER_DARK, [0, 4.5, 0]);
+  k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 14), IRON, [0, 4.05, 0], [Math.PI / 2, 0, 0]);
+  k.add(new THREE.CylinderGeometry(0.025, 0.025, 3.65, 5), ROPE, [0.3, 2.2, 0]);
+}
+
+function campfire(k: Kit): void {
+  const ringR = 0.8;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    k.add(new THREE.DodecahedronGeometry(0.18), RING_STONE, [Math.cos(a) * ringR, 0.12, Math.sin(a) * ringR], [a, a * 2, 0]);
+  }
+  k.add(new THREE.CylinderGeometry(0.62, 0.7, 0.04, 14), ASH, [0, 0.02, 0]);
+  // Three logs, each tipped over and then turned about the vertical, crossing over the embers.
+  for (const a of [0, 2.1, 4.2]) k.add(new THREE.CylinderGeometry(0.07, 0.1, 1.1, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a), 0x4a3423, [0, 0.16, 0]);
+}
+
+/** Each field grows its own crop in rows across it: wheat, cabbages, beans on poles, squash. */
+function field(k: Kit, crop: number): void {
+  const { w, d } = k;
+  k.add(box(w, 0.08, d), SOIL, [0, 0.04, 0]);
+  const rows = Math.floor(d - 0.5);
+  for (let r = 0; r < rows; r++) {
+    const z = -((rows - 1) / 2) + r;
+    k.add(box(w - 0.6, 0.12, 0.5), SOIL_RIDGE, [0, 0.1, z]);
+    const step = [0.3, 0.55, 0.6, 1.0][crop];
+    const n = Math.floor((w - 1.6) / step);
+    for (let i = 0; i <= n; i++) {
+      const x = -(n * step) / 2 + i * step + (jitter(r, i) - 0.5) * step * 0.3;
+      const zz = z + (jitter(i, r + 7) - 0.5) * 0.12;
+      if (crop === 0) k.add(new THREE.ConeGeometry(0.06, 0.72, 4), 0xc9a84e, [x, 0.52, zz]);
+      else if (crop === 1) k.add(new THREE.IcosahedronGeometry(0.22, 0).scale(1, 0.8, 1), 0x6c9a48, [x, 0.32, zz]);
+      else if (crop === 2) {
+        k.add(new THREE.CylinderGeometry(0.02, 0.02, 0.8, 3), TIMBER_LIGHT, [x, 0.56, zz]);
+        k.add(new THREE.ConeGeometry(0.16, 0.62, 5), 0x4f7a3a, [x, 0.5, zz]);
+      } else {
+        k.add(box(0.55, 0.05, 0.42), 0x5a8a3e, [x + 0.15, 0.2, zz], [0, jitter(r, i) * 3, 0]);
+        k.add(new THREE.DodecahedronGeometry(0.2).scale(1, 0.75, 1), 0xd07a2a, [x - 0.15, 0.3, zz]);
+      }
+    }
+  }
+}
+
+/** The shelter: three walls open at the front, a roof sloping up toward the front on two posts, a plank floor. */
+function shelter(k: Kit): void {
+  const { w, d } = k;
+  const t = SHELTER_WALL, back = 2.3, front = 2.75;
+  k.add(box(w, back, t), TIMBER, [0, back / 2, -d / 2 + t / 2]);
+  for (const s of [-1, 1]) {
+    k.add(box(t, back, d - t), TIMBER, [s * (w / 2 - t / 2), back / 2, t / 2]);
+    // The wall's top rises with the roof toward the front: a wedge on it, tallest at the front.
+    const wedge = new THREE.Shape([new THREE.Vector2(-d / 2, 0), new THREE.Vector2(d / 2, 0), new THREE.Vector2(-d / 2, front - back)]);
+    const g = new THREE.ExtrudeGeometry(wedge, { depth: t, bevelEnabled: false }).rotateY(Math.PI / 2);
+    k.add(g, TIMBER, [s === -1 ? -w / 2 : w / 2 - t, back, 0]);
+    k.add(box(0.2, front, 0.2), TIMBER_DARK, [s * (w / 2 - t / 2), front / 2, d / 2 - 0.09]);
+  }
+  const a = Math.atan2(front - back, d), len = Math.hypot(d, front - back) + 0.5;
+  // Along the slope from the back eave (0.15 out) to the front one (0.35 out); resting on the walls.
+  const mz = 0.1 * Math.cos(a) - 0.08 * Math.sin(a), my = (back + front) / 2 + 0.1 * Math.sin(a) + 0.08 * Math.cos(a);
+  k.add(box(w + 0.4, 0.16, len), SHINGLE, [0, my, mz], [-a, 0, 0]);
+  k.add(box(w - 2 * t, 0.04, d - t), TIMBER_LIGHT, [0, 0.02, t / 2]);
+}
+
+const BUILDERS: Record<BaseProp['kind'], (k: Kit, p: BaseProp) => void> = {
+  cage, cookhouse, healer, workshop, chartHouse, bellTower, hut, shelter, pen, campfire,
+  field: (k, p) => field(k, BASE_PROPS.filter((q) => q.kind === 'field').indexOf(p)),
+};
+
+const frameMatrix = (p: BaseProp): THREE.Matrix4 =>
+  new THREE.Matrix4().compose(new THREE.Vector3(p.x, 0, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), propYaw(p)), new THREE.Vector3(1, 1, 1));
+
+/** The parts of prop `p`, built in its frame and turned into place in the world. */
+export function propParts(p: BaseProp): PropParts {
+  const k = new Kit(p.w, p.d);
+  BUILDERS[p.kind](k, p);
+  const m = frameMatrix(p);
+  for (const q of [...k.stone, ...k.plain]) q.geo.applyMatrix4(m);
+  return { stone: k.stone, plain: k.plain };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The base
+
+const FIRE_INTENSITY = 9;
+const FIRE_RANGE = 11;
+
+/** The bedroll, laid across the shelter by its back wall, BED_OFFSET behind where it is used (BEDROLL_ANCHOR). */
+function bedroll(): THREE.Mesh {
+  const anchor = new THREE.Vector3(BEDROLL_ANCHOR.x, 0, BEDROLL_ANCHOR.z).applyMatrix4(frameMatrix(SHELTER).invert());
+  const bz = anchor.z - BED_OFFSET;
+  const parts = [
+    part(box(1.9, 0.06, 0.8), 0x5d5242, [0, 0.03, bz]),
+    part(box(1.25, 0.1, 0.82), 0x7a3b2e, [0.2, 0.09, bz]),
+    part(box(0.42, 0.14, 0.58), 0xcfc3a5, [-0.68, 0.13, bz]),
+    part(new THREE.CylinderGeometry(0.13, 0.13, 0.78, 10), 0x6a3226, [0.86, 0.15, bz], [Math.PI / 2, 0, 0]),
+  ];
+  const m = frameMatrix(SHELTER);
+  for (const q of parts) q.geo.applyMatrix4(m);
+  return partsMesh('bedroll', parts, partsMaterial());
+}
+
+/** The bronze bell and its clapper, hung from its pivot in the bell tower; turn `rotation.x` to swing it. */
+function bell(): THREE.Group {
+  const profile = [[0, 0], [0.5, 0], [0.47, 0.1], [0.38, 0.34], [0.3, 0.6], [0.28, 0.74], [0.16, 0.82], [0, 0.84]]
+    .map(([r, y]) => new THREE.Vector2(r, y - 0.84));
+  const geo = mergeGeometries([
+    new THREE.LatheGeometry(profile, 16),
+    new THREE.SphereGeometry(0.09, 8, 6).translate(0, -0.7, 0),
+  ].map((g) => g.toNonIndexed()))!;
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8c6a2c, metalness: 0.6, roughness: 0.45, side: THREE.DoubleSide }));
+  mesh.name = 'bellBody';
+  mesh.castShadow = true;
+  const tower = BASE_PROPS.find((p) => p.kind === 'bellTower')!;
+  const g = new THREE.Group();
+  g.name = 'bell';
+  g.position.set(tower.x, BELL_PIVOT, tower.z);
+  g.rotation.y = propYaw(tower);
+  g.add(mesh);
+  return g;
+}
+
+/** The forest: one instanced trunk and one instanced canopy for every tree, its foot the trunk's collision circle. */
+function trees(): THREE.InstancedMesh[] {
+  // Eight sides: the foot reaches its radius along x and z, so it fills the trunk's square box at the middle of each side.
+  const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 8).translate(0, 0.5, 0);
+  // A pine of three cones, in units of the tree's height (y) and its canopy's radius (x, z); the lowest boughs at 0.3.
+  const canopyGeo = mergeGeometries([
+    new THREE.ConeGeometry(1, 0.4, 7).translate(0, 0.5, 0),
+    new THREE.ConeGeometry(0.76, 0.36, 7).translate(0, 0.68, 0),
+    new THREE.ConeGeometry(0.5, 0.32, 7).translate(0, 0.84, 0),
+  ].map((g) => g.toNonIndexed()))!;
+  const n = TREES.length;
+  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), n);
+  const canopies = new THREE.InstancedMesh(canopyGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), n);
+  trunks.name = 'treeTrunks';
+  canopies.name = 'treeCanopies';
+  const o = new THREE.Object3D(), c = new THREE.Color();
+  const greens = [0x3d5e34, 0x4a6b3a, 0x36552f, 0x557544];
+  TREES.forEach((t, i) => {
+    const h = 9 + 5 * jitter(i, 3) + (t.r - 0.25) * 12;
+    o.position.set(t.x, 0, t.z);
+    o.rotation.set(0, jitter(i, 5) * Math.PI * 2, 0);
+    o.scale.set(t.r, h * 0.5, t.r);
+    o.updateMatrix();
+    trunks.setMatrixAt(i, o.matrix);
+    trunks.setColorAt(i, c.setHex(0x5a4330).offsetHSL(0, 0, (jitter(i, 9) - 0.5) * 0.06));
+    const cr = 2.2 + 1.3 * jitter(i, 11);
+    o.scale.set(cr, h, cr);
+    o.updateMatrix();
+    canopies.setMatrixAt(i, o.matrix);
+    canopies.setColorAt(i, c.setHex(greens[Math.floor(jitter(i, 13) * greens.length)]));
+  });
+  for (const m of [trunks, canopies]) {
+    m.receiveShadow = true;
+    m.computeBoundingSphere();
+  }
+  canopies.castShadow = true;
+  return [trunks, canopies];
+}
+
+/** The worn paths (BASE_PATHS) as one flat mesh just above the grass. */
+function paths(): THREE.Mesh {
+  const geo = mergeGeometries(BASE_PATHS.map((b) => new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ)
+    .rotateX(-Math.PI / 2).translate((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2)))!;
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: DIRT, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }));
+  mesh.name = 'basePaths';
+  mesh.position.y = 0.006;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Everything in the base. update() makes the campfire flicker. */
+export class BaseProps extends THREE.Group {
+  readonly fire: THREE.PointLight;
+  /** The bell, hung from its pivot (Phase 2 rings it at dusk). */
+  readonly bell: THREE.Group;
+  private readonly flames: THREE.Mesh;
+
+  constructor(tex: Textures) {
+    super();
+    this.name = 'base';
+    const stone: Part[] = [], plain: Part[] = [];
+    for (const p of BASE_PROPS) {
+      const parts = propParts(p);
+      stone.push(...parts.stone);
+      plain.push(...parts.plain);
+    }
+    const stoneMesh = partsMesh('baseStone', stone, new THREE.MeshStandardMaterial({ map: tex.stone, vertexColors: true, roughness: 0.92 }), true);
+    const plainMesh = partsMesh('baseTimber', plain, partsMaterial());
+
+    const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!;
+    this.flames = new THREE.Mesh(
+      mergeGeometries([
+        new THREE.ConeGeometry(0.3, 0.95, 7).translate(0, 0.47, 0),
+        new THREE.ConeGeometry(0.2, 0.65, 7).translate(0.16, 0.32, 0.1),
+        new THREE.ConeGeometry(0.18, 0.6, 7).translate(-0.14, 0.3, -0.1),
+      ])!,
+      new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.flames.name = 'flames';
+    this.flames.position.set(fire.x, 0.1, fire.z);
+    this.fire = new THREE.PointLight(0xff9a4a, FIRE_INTENSITY, FIRE_RANGE, 2);
+    this.fire.name = 'campfireLight';
+    this.fire.castShadow = false;
+    this.fire.position.set(fire.x, 0.9, fire.z);
+
+    this.bell = bell();
+    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...trees(), this.flames, this.fire);
+  }
+
+  /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */
+  update(seconds: number): void {
+    const f = 0.5 + 0.22 * Math.sin(seconds * 11.3) + 0.14 * Math.sin(seconds * 23.7 + 1.1) + 0.14 * Math.random();
+    this.fire.intensity = FIRE_INTENSITY * (0.75 + 0.4 * f);
+    this.flames.scale.set(1, 0.75 + 0.5 * f, 1);
+  }
+}
+
+export function buildBase(tex: Textures): BaseProps {
+  return new BaseProps(tex);
+}

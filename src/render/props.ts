@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { SIDE_UNIT, WALL_FACE, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
-import { BEDROLL_ANCHOR, CAMPFIRE, YARD_CRATES, type ExitPlacement, type HideSpot } from '../core/placements';
+import type { ExitPlacement, HideSpot } from '../core/placements';
 import { chunkedInstances } from './chunks';
 import type { Textures } from './textures';
 
@@ -37,12 +37,17 @@ export function part(geo: THREE.BufferGeometry, color: number, at: V3, rot: V3 =
   return { geo: geo.applyMatrix4(matrix), color };
 }
 
-/** One vertex-coloured, non-indexed geometry from many parts, so a whole prop is a single draw. */
-export function mergeParts(parts: Part[]): THREE.BufferGeometry {
+/**
+ * One vertex-coloured, non-indexed geometry from many parts, so a whole prop is a single draw. `withUv` keeps each
+ * part's texture coordinates (every part must have them), for a textured material.
+ */
+export function mergeParts(parts: Part[], withUv = false): THREE.BufferGeometry {
   const color = new THREE.Color();
   const geos = parts.map((p) => {
     const g = p.geo.index ? p.geo.toNonIndexed() : p.geo;
-    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && !(withUv && name === 'uv')) g.deleteAttribute(name);
+    }
     color.setHex(p.color);
     const n = g.getAttribute('position').count;
     const rgb = new Float32Array(n * 3);
@@ -64,8 +69,8 @@ export function partsMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, side: THREE.DoubleSide });
 }
 
-function partsMesh(name: string, parts: Part[], material: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(mergeParts(parts), material);
+export function partsMesh(name: string, parts: Part[], material: THREE.Material, withUv = false): THREE.Mesh {
+  const mesh = new THREE.Mesh(mergeParts(parts, withUv), material);
   mesh.name = name;
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
@@ -326,76 +331,4 @@ export class ExitProp extends THREE.Group {
 
 export function buildExit(exit: ExitPlacement): ExitProp {
   return new ExitProp(exit);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Yard
-
-const FIRE_INTENSITY = 9;
-const FIRE_RANGE = 11;
-
-/** The bedroll, campfire and crates in the Yard. update() makes the fire flicker. */
-export class YardProps extends THREE.Group {
-  readonly fire: THREE.PointLight;
-  private readonly flames: THREE.Mesh;
-
-  constructor() {
-    super();
-    this.name = 'yardProps';
-    const mat = partsMaterial();
-    const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-    // The bedroll lies east-west with its long edge on the anchor's line.
-    const bz = BEDROLL_ANCHOR.z + 0.45;
-    const bedroll = partsMesh('bedroll', [
-      part(box(1.9, 0.06, 0.8), 0x5d5242, [0, 0.03, bz]),
-      part(box(1.25, 0.1, 0.82), 0x7a3b2e, [0.2, 0.09, bz]),
-      part(box(0.42, 0.14, 0.58), 0xcfc3a5, [-0.68, 0.13, bz]),
-      part(new THREE.CylinderGeometry(0.13, 0.13, 0.78, 10), 0x6a3226, [0.86, 0.15, bz], [Math.PI / 2, 0, 0]),
-    ], mat);
-
-    const ring = Array.from({ length: 9 }, (_, i) => {
-      const a = (i / 9) * Math.PI * 2;
-      return part(new THREE.DodecahedronGeometry(0.14), 0x6b655c, [CAMPFIRE.x + Math.cos(a) * 0.5, 0.09, CAMPFIRE.z + Math.sin(a) * 0.5], [a, a * 2, 0]);
-    });
-    // Three logs, each tipped over and then turned about the vertical, crossing over the embers.
-    const logs = [0, 2.1, 4.2].map((a) => part(new THREE.CylinderGeometry(0.06, 0.08, 0.85, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a),
-      0x4a3423, [CAMPFIRE.x, 0.14, CAMPFIRE.z]));
-    const campfire = partsMesh('campfire', [
-      ...ring, ...logs, part(new THREE.CylinderGeometry(0.36, 0.42, 0.03, 12), 0x1a1410, [CAMPFIRE.x, 0.015, CAMPFIRE.z]),
-    ], mat);
-
-    this.flames = new THREE.Mesh(
-      mergeGeometries([
-        new THREE.ConeGeometry(0.22, 0.7, 7).translate(0, 0.35, 0),
-        new THREE.ConeGeometry(0.15, 0.5, 7).translate(0.12, 0.25, 0.08),
-        new THREE.ConeGeometry(0.13, 0.45, 7).translate(-0.1, 0.22, -0.07),
-      ])!,
-      new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.flames.name = 'flames';
-    this.flames.position.set(CAMPFIRE.x, 0.08, CAMPFIRE.z);
-
-    this.fire = new THREE.PointLight(0xff9a4a, FIRE_INTENSITY, FIRE_RANGE, 2);
-    this.fire.name = 'campfireLight';
-    this.fire.castShadow = false;
-    this.fire.position.set(CAMPFIRE.x, 0.8, CAMPFIRE.z);
-
-    const crates = partsMesh('crates', [
-      ...YARD_CRATES.map((k, i) => part(box(k.size, k.size, k.size), i === 0 ? 0x8a6a44 : 0x7a5c3a, [k.x, k.size / 2, k.z], [0, k.turn, 0])),
-      part(box(0.6, 0.6, 0.6), 0x8a6a44, [-2.95, 1.1, 2.45], [0, 0.65, 0]), // stacked on the first two
-    ], mat);
-
-    this.add(bedroll, campfire, this.flames, this.fire, crates);
-  }
-
-  /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */
-  update(seconds: number): void {
-    const f = 0.5 + 0.22 * Math.sin(seconds * 11.3) + 0.14 * Math.sin(seconds * 23.7 + 1.1) + 0.14 * Math.random();
-    this.fire.intensity = FIRE_INTENSITY * (0.75 + 0.4 * f);
-    this.flames.scale.set(1, 0.75 + 0.5 * f, 1);
-  }
-}
-
-export function buildYardProps(): YardProps {
-  return new YardProps();
 }

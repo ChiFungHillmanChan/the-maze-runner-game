@@ -12,7 +12,8 @@ import { coreDoorPoseAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
-import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, buildYardProps, type ExitProp, type YardProps } from '../render/props';
+import { buildBase, type BaseProps } from '../render/base';
+import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import { RenderScale, settingTier, type Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
@@ -122,7 +123,8 @@ export class Game {
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
   private readonly exitProp: ExitProp;
-  private readonly yard: YardProps;
+  /** The base's buildings, fields, forest and campfire. */
+  private readonly base: BaseProps;
   private readonly doc: Document;
   /** 0..1 while the exit door sinks; -1 until the right code is entered. */
   private doorOpen = -1;
@@ -170,9 +172,9 @@ export class Game {
     this.view.scene.add(this.maze.group, this.dust.points);
     this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
     this.exitProp = buildExit(this.world.exit);
-    this.yard = buildYardProps();
+    this.base = buildBase(tex);
     this.view.scene.add(
-      buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.yard, ...this.pageProps,
+      buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.base, ...this.pageProps,
     );
     this.syncPages();
     const veil = buildHideVeil(tex);
@@ -180,7 +182,7 @@ export class Game {
     this.night = new NightFlow(this.world, this.view.scene, veil, () => this.run.coreDoorOpen);
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
-    // morning of day 1 in the Yard. A core door opened before this session stands open from the first frame.
+    // morning of day 1 at SPAWN, by the hatch. A core door opened before this session stands open from the first frame.
     const start = continueTime(save.cycle);
     this.clock = new GameClock(this.world.vaults, start);
     this.player = newPlayer(YARD_CENTRE);
@@ -626,7 +628,7 @@ export class Game {
     applySky(sky, this.view.lights, scene);
     this.view.sunDir.copy(sky.sunDir);
     this.dust.update(dt, this.maze.moving, sky.fogColor);
-    if (!paused) this.yard.update(this.viewSeconds); // its flicker has a random part, so frozen time is not enough
+    if (!paused) this.base.update(this.viewSeconds); // the fire's flicker has a random part, so frozen time is not enough
     this.night.animate(dt);
     this.view.setLantern(this.night.lanternOn);
 

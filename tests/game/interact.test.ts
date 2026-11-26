@@ -4,9 +4,9 @@ import type { TimePoint } from '../../src/core/clock';
 import { anchorOf, cellCenter, neighbor, type Dir } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
-import { BEDROLL_ANCHOR } from '../../src/core/placements';
+import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/baseLayout';
 import { coreDoorSide } from '../../src/core/sealed';
-import { canSleep, findInteraction } from '../../src/game/interact';
+import { REACH, canSleep, findInteraction } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
@@ -32,8 +32,23 @@ const UNIT: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], 
 const at = (x: number, z: number, yaw: number): PlayerState => ({ ...newPlayer(0), x, z, yaw });
 const yawTo = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.x - from.x, -(to.z - from.z));
 
-test('the bedroll anchor is just north of the Yard centre', () => {
-  expect(BEDROLL_ANCHOR).toEqual({ x: 0, z: 1.5 });
+const SHELTER = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+/** In the middle of the shelter, facing the bedroll. */
+const inShelter = (): PlayerState => {
+  const c = toWorld(SHELTER, 0, 0);
+  return at(c.x, c.z, yawTo(c, BEDROLL_ANCHOR));
+};
+
+test('the bedroll answers only from inside the shelter, never through its walls', () => {
+  const night: TimePoint = { day: 2, phase: 'night', t: 20 };
+  expect(findInteraction(inShelter(), W, newRun(), night)).toEqual({ kind: 'bedroll' });
+  // Pressed against the back wall from outside, facing the bedroll: in reach, but behind the wall.
+  const back = toWorld(SHELTER, 0, -SHELTER.d / 2 - CONFIG.PLAYER.radius - 0.01);
+  const behind = at(back.x, back.z, yawTo(back, BEDROLL_ANCHOR));
+  expect(Math.hypot(BEDROLL_ANCHOR.x - back.x, BEDROLL_ANCHOR.z - back.z)).toBeLessThan(REACH);
+  const s = footprint(SHELTER);
+  expect(back.x >= s.minX && back.x <= s.maxX && back.z >= s.minZ && back.z <= s.maxZ).toBe(false);
+  expect(findInteraction(behind, W, newRun(), night)).toBeNull();
 });
 
 test('reach is 1.6 m and the view cone is ±60°', () => {
@@ -71,10 +86,10 @@ test('hide spots answer from their own side of the wall only', () => {
 test('the exit answers in its cell; the bedroll only when sleep is allowed', () => {
   expect(findInteraction(facing(W.exit.cell, W.exit.side), only({}), newRun(), day)).toEqual({ kind: 'exit' });
 
-  const yard = at(0, 0, Math.PI); // Yard centre, facing south toward the bedroll
-  expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
-  expect(findInteraction(yard, W, newRun(), day)).toBeNull();
-  expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'dawn', t: 3 })).toBeNull();
+  const bed = inShelter();
+  expect(findInteraction(bed, W, newRun(), { day: 2, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
+  expect(findInteraction(bed, W, newRun(), day)).toBeNull();
+  expect(findInteraction(bed, W, newRun(), { day: 2, phase: 'dawn', t: 3 })).toBeNull();
 });
 
 test('sleep only after the scream', () => {
@@ -84,9 +99,9 @@ test('sleep only after the scream', () => {
   expect(canSleep({ day: 1, phase: 'night', t: 13.9 })).toBe(false); // the Husks are still screaming
   expect(canSleep({ day: 1, phase: 'night', t: 14 })).toBe(true);
   expect(canSleep({ day: 60, phase: 'night', t: 14 })).toBe(true); // no week: every night, however late
-  const yard = at(0, 0, Math.PI);
-  expect(findInteraction(yard, W, newRun(), { day: 3, phase: 'night', t: 13.9 })).toBeNull();
-  expect(findInteraction(yard, W, newRun(), { day: 60, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
+  const bed = inShelter();
+  expect(findInteraction(bed, W, newRun(), { day: 3, phase: 'night', t: 13.9 })).toBeNull();
+  expect(findInteraction(bed, W, newRun(), { day: 60, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
 });
 
 test('the nearest target wins', () => {

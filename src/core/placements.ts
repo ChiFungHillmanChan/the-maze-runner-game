@@ -6,25 +6,7 @@ import { inSealed } from './sealed';
 import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
 import type { World } from './world';
 
-// ---- the Yard's furniture, and what of each landmark is solid: where render/ builds them and game/ collides ----
-
-/**
- * Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. Husks
- * walk the lines between cell centres (every 4 m, so x and z multiples of CELL) and ignore props, so the fire sits in
- * the middle of a block of four Yard cells, well off those lines; tests/core/yardFurniture.test.ts pins the clearance.
- */
-export const CAMPFIRE = { x: 1.9, z: -1.9, half: 0.5 } as const;
-/**
- * The crates on the Yard floor, `size` m a side and turned `turn` radians; render/props.ts builds them, with one more
- * stacked on the first two. Each is solid in its square unturned. The bedroll is ankle-high and stays walkable.
- */
-export const YARD_CRATES = [
-  { x: -2.7, z: 2.3, size: 0.8, turn: 0.3 },
-  { x: -3.6, z: 2.7, size: 0.8, turn: -0.2 },
-  { x: 3.1, z: 2.0, size: 0.7, turn: 0.15 },
-] as const;
-/** Where the Yard bedroll is used: just north of it, beside the Yard centre. */
-export const BEDROLL_ANCHOR = { x: 0, z: 1.5 } as const;
+// ---- what of each landmark is solid: where render/ builds them and game/ collides (the base's own props: baseLayout) ----
 
 /** A landmark's solid base in its wall frame: from x0 to x1 along the face, and `depth` from the face into the cell. */
 export interface Footprint {
