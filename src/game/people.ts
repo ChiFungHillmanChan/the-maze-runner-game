@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import type { AudioEngine } from '../audio/audio';
 import type { TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
+import { coverOf } from '../people/cover';
 import { scriptFor } from '../people/lines';
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, setFlag, type PeopleState } from '../people/state';
@@ -50,6 +51,8 @@ export interface PeopleHost {
   requestLock(): void;
   /** Esc walked away: in touch mode the run lets go, as Esc does in play; on a desktop the lock is free already. */
   letGo(): void;
+  /** The journal is open: nobody can be talked to until it closes. */
+  journalOpen(): boolean;
 }
 
 /** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
@@ -64,13 +67,17 @@ export function voiceOf(id: NpcId): number {
 
 /**
  * The people as a run system: the pure sim (people/sim) steps with the run, and the figures (render/people) draw what
- * it says. It adds no collision (ruling C2: people are not solid). Everyone on stage is a use target (talkAnchors); E
- * or Use on one opens a talk (people/talk) in the panel, which holds time still (ruling C1) until a last reply or Esc.
+ * it says. It adds no collision (ruling C2: people are not solid). Once the figures are in, everyone on stage is a use
+ * target (talkAnchors) while the journal is shut; E or Use on one opens a talk (people/talk) in the panel, which holds
+ * time still (ruling C1) until a last reply or Esc. The whisperers watch for the player from their meeting (ruling
+ * C4), and a reply can break it up.
  */
 export class PeopleSystem implements RunSystem {
   readonly sim: PeopleSim;
   readonly view = new PeopleView();
   private ended = false;
+  /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
+  private figuresIn = false;
   /** The talk open now: who with, its session, and where they stand. */
   private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
 
@@ -81,19 +88,22 @@ export class PeopleSystem implements RunSystem {
     host.characters.then((kit) => {
       if (this.ended) return;
       this.view.setKit(kit);
+      this.figuresIn = true;
       host.compile();
     }, () => {});
     host.dialogue.onChoose = (shown) => this.choose(shown);
     host.dialogue.onClose = () => this.walkAway();
   }
 
+  /** Everyone on stage, once the figures are in and while the journal is shut: nobody answers who cannot be seen. */
   anchors(): readonly UseAnchor[] {
-    return talkAnchors(this.sim.poses);
+    return this.figuresIn && !this.host.journalOpen() ? talkAnchors(this.sim.poses) : [];
   }
 
   /**
-   * E or Use on someone. A silent line (Sol) is a toast that marks them met and opens nothing. Otherwise their script
-   * opens in the panel: the pointer is freed (desktop), and opening counts as a talk with them, once a day.
+   * E or Use on someone. Their script opens in the panel: the pointer is freed (desktop), and opening counts as a talk
+   * with them, once a day. A whisperer standing at their meeting opens as in a meeting. A silent line (Sol) is a toast
+   * that marks them met and opens nothing.
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
@@ -102,20 +112,23 @@ export class PeopleSystem implements RunSystem {
     const st = this.host.people, script = scriptFor(t.npc), day = f.tp.day;
     const ctx: TalkCtx = {
       npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
-      meeting: pose.activity === 'meet', dutyToday: false, // Task 10b tells who today's duty is with
+      meeting: this.sim.atMeeting(t.npc), dutyToday: false, // Task 10b tells who today's duty is with
     };
-    const opened = openTalk(script, ctx);
-    if (!opened) return true; // nothing to say: never so for a sound script (checkScript)
-    if (opened.kind === 'silent') {
-      this.host.notify(opened.line);
-      if (!hasFlag(st, `met.${t.npc}`)) setFlag(st, `met.${t.npc}`, day);
+    const session = new TalkSession(script, ctx, realNow());
+    const view = session.view;
+    if (!view) {
+      // A silent line, or nothing to say (never so for a sound script: checkScript).
+      const opened = openTalk(script, ctx);
+      if (opened?.kind === 'silent') {
+        this.host.notify(opened.line);
+        if (!hasFlag(st, `met.${t.npc}`)) setFlag(st, `met.${t.npc}`, day);
+      }
       return true;
     }
-    const session = new TalkSession(script, ctx, realNow());
     this.talk = { npc: t.npc, session, x: pose.x, z: pose.z };
     applyTrust(st, t.npc, 'talk', day);
     this.host.freeLock();
-    this.show(opened.view);
+    this.show(view);
     return true;
   }
 
@@ -123,8 +136,16 @@ export class PeopleSystem implements RunSystem {
     return this.talk !== null;
   }
 
+  /**
+   * The sim steps on game seconds; then, unless a talk has just opened (a talk is its own way to break up a meeting),
+   * the whisperers look up (PeopleSim.watch) from behind the base's cover. What they say is one toast.
+   */
   step(f: StepFrame): void {
     this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player);
+    if (!this.figuresIn || this.talk) return;
+    const st = this.host.people;
+    const { toasts } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day);
+    if (toasts.length > 0) this.host.notify(toasts.join(' ')); // one toast shows at a time: the curt line, then why
   }
 
   /**
@@ -157,7 +178,8 @@ export class PeopleSystem implements RunSystem {
     if (!t) return;
     const effects = t.session.press(shown, realNow());
     if (!effects) return;
-    applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day); // breakMeeting: Task 9 sends the whisperers off
+    const { breakMeeting } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
+    if (breakMeeting) this.sim.breakMeeting(); // they head off once the talk lets time run again
     const next = t.session.view;
     if (next) {
       this.show(next);

@@ -14,7 +14,7 @@ import { isYard } from '../../src/core/sectors';
 
 const open = new Uint8Array(EDGE_COUNT);
 const env = (spots: HideSpot[] = []) => ({ walls: open, hideSpots: spots, rng: rngFor(1, 'h') });
-const pv = (o: Partial<PlayerView>): PlayerView => ({ x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false, ...o });
+const pv = (o: Partial<PlayerView>): PlayerView => ({ x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false, crouched: false, ...o });
 /** The cell `dx` east and `dy` south of the grid's middle cell, whose centre is the world origin. */
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
 /** A maze cell `k` cells diagonally out from the Yard's north-west corner. */
@@ -30,6 +30,16 @@ test('sight ranges', () => {
   expect(canSee(h, pv({ z: 6 }), open)).toBe(false);
   expect(canSee(h, pv({ z: 2 }), open)).toBe(true);
   expect(canSee(h, pv({ z: -6, hiddenIn: 3 }), open)).toBe(false);
+});
+test('a crouched player is sensed only within 1.2 m behind a Husk', () => {
+  expect([CONFIG.HUSK.proximity, CONFIG.CROUCH.huskProximity]).toEqual([2.5, 1.2]);
+  const h = newHusk(0, at(0, 0)); h.heading = 0; // facing north (-z): +z is behind it
+  expect(canSee(h, pv({ z: 2 }), open)).toBe(true);
+  expect(canSee(h, pv({ z: 2, crouched: true }), open)).toBe(false);
+  expect(canSee(h, pv({ z: 1 }), open)).toBe(true);
+  expect(canSee(h, pv({ z: 1, crouched: true }), open)).toBe(true);
+  // In front, in sight range, crouching hides nothing.
+  expect(canSee(h, pv({ z: -6, crouched: true }), open)).toBe(true);
 });
 test('patrol → chase → caught', () => {
   const h = newHusk(0, at(0, 0)); h.heading = 0; const p = pv({ z: -6 });

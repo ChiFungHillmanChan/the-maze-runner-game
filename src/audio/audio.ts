@@ -341,14 +341,15 @@ export class AudioEngine {
 
   // ---- one-shots ----
 
-  footstep(sprint: boolean): void {
+  /** One step: grit and a heel knock, brighter and louder sprinting. `volume` (0..1) scales it: crouched steps are soft. */
+  footstep(sprint: boolean, volume = 1): void {
     const g = this.live;
     if (!g) return;
-    const { ctx } = g, t = ctx.currentTime;
+    const { ctx } = g, t = ctx.currentTime, v = clamp01(volume);
     const env = gain(ctx, 0, g.master);
     const src = noise(ctx, g.white, 0.85 + Math.random() * 0.3);
     src.connect(filter(ctx, 'highpass', 90)).connect(filter(ctx, 'lowpass', (sprint ? 1500 : 950) + Math.random() * 250, 0.9)).connect(env);
-    pulse(env.gain, t, sprint ? 0.14 : 0.08, 0.004, sprint ? 0.05 : 0.038);
+    pulse(env.gain, t, (sprint ? 0.14 : 0.08) * v, 0.004, sprint ? 0.05 : 0.038);
     src.start(t, Math.random(), 0.3);
     // The heel: a short low knock under the grit.
     const knock = osc(ctx, 'sine', 110);
@@ -356,7 +357,7 @@ export class AudioEngine {
     knock.frequency.exponentialRampToValueAtTime(55, t + 0.08);
     const knockEnv = gain(ctx, 0, g.master);
     knock.connect(knockEnv);
-    pulse(knockEnv.gain, t, sprint ? 0.16 : 0.1, 0.003, 0.03);
+    pulse(knockEnv.gain, t, (sprint ? 0.16 : 0.1) * v, 0.003, 0.03);
     knock.start(t);
     knock.stop(t + 0.25);
   }

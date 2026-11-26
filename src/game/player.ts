@@ -16,6 +16,8 @@ export interface PlayerState {
   noisy: boolean;
   /** Shift held with the bar empty: no sprint, however far the bar refills, until Shift is let go (like the R10 breath latch). */
   winded: boolean;
+  /** Crouching (ruling C3): slower and quieter, and low cover hides them from the whisperers (people/cover). */
+  crouched: boolean;
 }
 
 export interface MoveInput {
@@ -26,6 +28,8 @@ export interface MoveInput {
   sprint: boolean;
   lookDX: number;
   lookDY: number;
+  /** C or the Crouch button, once per press: crouch, or stand up again. */
+  crouch: boolean;
 }
 
 /** Radians of turn per pixel of mouse travel at sensitivity 1. */
@@ -37,11 +41,18 @@ const MAX_SUBSTEP = 0.25;
 
 export function newPlayer(c: number): PlayerState {
   const ctr = cellCenter(c);
-  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false };
+  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false, crouched: false };
 }
 
+/**
+ * One step of the player: look, then the walk. A crouch press toggles the crouch first; a sprint press (Shift, or the
+ * stick at full tilt) then stands them up, so a crouched player walks at CROUCH.walk and never sprints, and one who
+ * presses Shift stands and sprints in the same step.
+ */
 export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = LOOK_RATE): void {
   const P = CONFIG.PLAYER;
+  if (input.crouch) p.crouched = !p.crouched;
+  if (input.sprint) p.crouched = false;
   p.yaw += input.lookDX * sensitivity;
   p.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, p.pitch - input.lookDY * sensitivity));
 
@@ -59,7 +70,7 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
   // A sprint under way runs on to an empty bar; a new one needs sprintResume, so a tap on a near-empty bar is quiet.
   const enough = p.noisy ? p.stamina > 0 : p.stamina >= P.sprintResume;
   const sprinting = input.sprint && !p.winded && enough && moving;
-  const speed = sprinting ? P.sprint : P.walk;
+  const speed = sprinting ? P.sprint : p.crouched ? CONFIG.CROUCH.walk : P.walk;
   const dx = dirX * speed * dt, dz = dirZ * speed * dt;
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
   for (let i = 0; i < n; i++) {
@@ -76,4 +87,14 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
     if (p.sinceSprint >= P.regenDelay) p.stamina = Math.min(1, p.stamina + dt / P.regenSeconds);
   }
   p.noisy = sprinting;
+}
+
+/**
+ * The eye's height `dt` s on from `current`: easing at a steady rate to CROUCH.eye while crouched, or back up to
+ * PLAYER.eye, taking CROUCH.ease s for the whole way and stopping there.
+ */
+export function eyeHeight(current: number, crouched: boolean, dt: number): number {
+  const stand = CONFIG.PLAYER.eye, low = CONFIG.CROUCH.eye;
+  const step = ((stand - low) / CONFIG.CROUCH.ease) * dt;
+  return crouched ? Math.max(low, current - step) : Math.min(stand, current + step);
 }

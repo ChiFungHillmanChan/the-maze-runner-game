@@ -127,7 +127,7 @@ describe('solid props (ruling R7)', () => {
   const WORLDS = Array.from({ length: 30 }, (_, i) => createWorld(i + 1));
   const DAY: TimePoint = { day: 1, phase: 'day', t: 10 };
   const walk = (p: PlayerState, seconds: number, boxes: BoxSource) => {
-    for (let t = 0; t < seconds; t += 1 / 60) stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
+    for (let t = 0; t < seconds; t += 1 / 60) stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false }, boxes, 1 / 60);
   };
   const touches = (p: { x: number; z: number }, b: WallBox) => {
     const dx = p.x - Math.min(Math.max(p.x, b.minX), b.maxX), dz = p.z - Math.min(Math.max(p.z, b.minZ), b.maxZ);
@@ -192,7 +192,7 @@ describe('solid props (ruling R7)', () => {
     const run = (x: number) => {
       const p = { ...newPlayer(YARD_CENTRE), x, z: t.z + 2, yaw: 0 }; // facing north, at the trunk
       for (let s = 0; s < 1.5; s += 1 / 60) {
-        stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
+        stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false }, boxes, 1 / 60);
         expect(touches(p, trunk)).toBe(false);
       }
       return p;
@@ -209,7 +209,7 @@ describe('solid props (ruling R7)', () => {
     const boxes = liveBoxSource(W, DAY, SHUT_POSE);
     let closest = Infinity;
     for (let t = 0; t < 6; t += 1 / 60) {
-      stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);
+      stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false }, boxes, 1 / 60);
       expect(touches(p, fire)).toBe(false);
       closest = Math.min(closest, Math.hypot(c.x - p.x, c.z - p.z));
     }

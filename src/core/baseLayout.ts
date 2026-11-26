@@ -141,7 +141,7 @@ export function doorStep(p: BaseProp): { x: number; z: number } {
 export const SHELTER: BaseProp = BASE_PROPS.find((p) => p.kind === 'shelter')!;
 
 /** The shelter's three walls: the back and both sides, the front left open. */
-function shelterWalls(p: BaseProp): BaseBox[] {
+export function shelterWalls(p: BaseProp): BaseBox[] {
   const hw = p.w / 2, hd = p.d / 2, t = SHELTER_WALL;
   return [boxIn(p, -hw, hw, -hd, -hd + t), boxIn(p, -hw, -hw + t, -hd + t, hd), boxIn(p, hw - t, hw, -hd + t, hd)];
 }

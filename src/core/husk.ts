@@ -49,6 +49,8 @@ export interface PlayerView {
   noisy: boolean;
   /** The player slipped into `hiddenIn` this step. */
   justHid: boolean;
+  /** Crouching (ruling C3): the close sense reaches only CONFIG.CROUCH.huskProximity. */
+  crouched: boolean;
 }
 
 export interface HuskEnv {
@@ -134,14 +136,15 @@ function sightClear(walls: Walls, ax: number, az: number, bx: number, bz: number
 }
 
 /**
- * Never while hidden. Within CONFIG.HUSK.proximity in any direction; otherwise within sight range (longer when the
- * lantern is on) and inside the field of view around `heading`. Always needs a clear line through the walls.
+ * Never while hidden. Within CONFIG.HUSK.proximity in any direction (CONFIG.CROUCH.huskProximity for a crouched player,
+ * its "hearing"); otherwise within sight range (longer when the lantern is on) and inside the field of view around
+ * `heading`. Always needs a clear line through the walls.
  */
 export function canSee(h: Husk, p: PlayerView, walls: Walls): boolean {
   if (p.hiddenIn >= 0) return false;
   const dx = p.x - h.x, dz = p.z - h.z;
   const d = Math.hypot(dx, dz);
-  if (d > H.proximity) {
+  if (d > (p.crouched ? CONFIG.CROUCH.huskProximity : H.proximity)) {
     if (d > (p.lanternOn ? H.sightLantern : H.sightDark)) return false;
     if ((dx * Math.sin(h.heading) - dz * Math.cos(h.heading)) / d < COS_HALF_FOV) return false;
   }

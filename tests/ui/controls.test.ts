@@ -9,7 +9,7 @@ test('the one-line reminder under the menus is built from the full list and read
 
 test('the full list covers every key a player can press, each with a plain description', () => {
   const keys = GAME_CONTROLS.map((c) => c.keys);
-  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', '1–4 or click', 'F', 'Tab', 'J', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) {
+  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'C', 'E', '1–4 or click', 'F', 'Tab', 'J', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) {
     expect(keys).toContain(k);
   }
   expect(keys).not.toContain('Space (hold)');
@@ -74,4 +74,18 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('Q')!.action).toBe('Next journal tab: Map, then Pages, then Code, then People');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
+});
+
+test('C crouches, and the touch list has its Crouch button and the talk panel\'s × (Leave)', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
+  expect(row(GAME_CONTROLS, 'C')).toMatch(/^Crouch or stand up\./);
+  expect(row(GAME_CONTROLS, 'C')).toMatch(/Shift stands you up/);
+  expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/^Crouch or stand up\./);
+  expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/Stand/);
+  expect(row(TOUCH_CONTROLS, '× (Leave)')).toMatch(/walk away/i);
+  // C is no debug key, and the one-line reminder stays as it was.
+  expect(Object.keys(DEBUG_CONTROLS)).not.toContain('C');
+  expect(CONTROLS_LINE).not.toMatch(/crouch/i);
+  const keys = TOUCH_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('× (Leave)')).toBe(keys.indexOf('Tap a reply') + 1);
 });

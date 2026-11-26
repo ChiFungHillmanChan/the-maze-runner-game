@@ -276,6 +276,21 @@ input {
   letter-spacing: 0.08em;
 }
 
+/* Crouching: a small mark under the stamina bar, there even while the bar is full and hidden. */
+.hud-crouch {
+  left: 50%;
+  bottom: calc(6px + var(--safe-bottom));
+  transform: translateX(-50%);
+  padding: 0.1em 0.7em;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
+.hud-crouch[hidden] {
+  display: none;
+}
+
 /* Interaction prompt (bottom) and toast. */
 .prompt {
   left: 50%;
@@ -1503,6 +1518,14 @@ input {
   opacity: 0.35;
 }
 
+/* Crouch, over Use: Crouch or Stand, as a tap would do. */
+.touch-crouch {
+  right: calc(20px + 12px + var(--safe-right));
+  bottom: calc(20px + 84px + 14px + var(--safe-bottom));
+  width: 60px;
+  height: 60px;
+}
+
 /* Lantern, beside Use on its left. */
 .touch-lantern {
   right: calc(20px + 84px + 16px + var(--safe-right));
@@ -1665,6 +1688,12 @@ input {
 
   .hud-hide {
     bottom: calc(38px + var(--safe-bottom));
+  }
+
+  .hud-crouch {
+    bottom: calc(1px + var(--safe-bottom));
+    padding: 0 0.6em;
+    font-size: 11px;
   }
 
   .prompt {

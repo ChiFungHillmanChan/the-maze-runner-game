@@ -2,21 +2,21 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, edgeBetween } from '../../src/core/grid';
 import { staticBoxSource, type BoxSource } from '../../src/game/collision';
-import { newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
+import { eyeHeight, newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
 
 const r = CONFIG.PLAYER.radius;
 /** The cell `dx` east and `dy` south of the grid's middle cell, whose centre is the world origin. */
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
 const open: BoxSource = () => [];
 const input = (o: Partial<MoveInput> = {}): MoveInput => ({
-  forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, ...o,
+  forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, ...o,
 });
 
 describe('player', () => {
   test('newPlayer stands at the cell centre', () => {
     const c = at(-12, 5);
     const p = newPlayer(c);
-    expect(p).toMatchObject({ yaw: 0, stamina: 1, noisy: false, winded: false });
+    expect(p).toMatchObject({ yaw: 0, stamina: 1, noisy: false, winded: false, crouched: false });
     expect(p.x).toBeCloseTo(cellCenter(c).x);
     expect(p.z).toBeCloseTo(cellCenter(c).z);
   });
@@ -89,6 +89,52 @@ describe('player', () => {
     expect(r2.noisy).toBe(true);
     for (let i = 0; i < 12; i++) stepPlayer(r2, input({ forward: 1, sprint: true }), open, 0.1);
     expect(r2.stamina).toBe(0);
+  });
+
+  test('crouched walks slow and never sprints; Shift stands you up', () => {
+    expect(CONFIG.CROUCH).toEqual({ walk: 1.8, eye: 1.0, ease: 0.2, huskProximity: 1.2, stepVolume: 0.35, stepInterval: 1.4 });
+    const p = newPlayer(at(0, 0));
+    stepPlayer(p, input({ crouch: true }), open, 1 / 60); // C, once: down
+    expect(p.crouched).toBe(true);
+    let z = p.z;
+    stepPlayer(p, input({ forward: 1 }), open, 1);
+    expect(z - p.z).toBeCloseTo(CONFIG.CROUCH.walk);
+    expect(p).toMatchObject({ crouched: true, noisy: false });
+    // Shift stands them up and sprints in the same step.
+    z = p.z;
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.5);
+    expect(p.crouched).toBe(false);
+    expect(z - p.z).toBeCloseTo(CONFIG.PLAYER.sprint * 0.5);
+    expect(p.noisy).toBe(true);
+    // A press with Shift held stands at once: crouched, you never sprint.
+    stepPlayer(p, input({ forward: 1, sprint: true, crouch: true }), open, 0.1);
+    expect(p).toMatchObject({ crouched: false, noisy: true });
+    // Each press toggles; holding still crouched is quiet and keeps the crouch.
+    stepPlayer(p, input({ crouch: true }), open, 1 / 60);
+    expect(p.crouched).toBe(true);
+    for (let i = 0; i < 30; i++) stepPlayer(p, input({ forward: 1 }), open, 1 / 60);
+    expect(p).toMatchObject({ crouched: true, noisy: false });
+    stepPlayer(p, input({ crouch: true }), open, 1 / 60);
+    expect(p.crouched).toBe(false);
+    z = p.z;
+    stepPlayer(p, input({ forward: 1 }), open, 1);
+    expect(z - p.z).toBeCloseTo(CONFIG.PLAYER.walk);
+  });
+
+  test('the eye eases down and back', () => {
+    const stand = CONFIG.PLAYER.eye, { eye: low, ease } = CONFIG.CROUCH;
+    let e = eyeHeight(stand, true, ease / 2);
+    expect(e).toBeCloseTo((stand + low) / 2);
+    e = eyeHeight(e, true, ease / 2);
+    expect(e).toBeCloseTo(low);
+    e = eyeHeight(e, true, 1);
+    expect(e).toBe(low); // held there, never past it
+    e = eyeHeight(e, false, ease / 4);
+    expect(e).toBeCloseTo(low + (stand - low) / 4);
+    e = eyeHeight(e, false, ease);
+    expect(e).toBe(stand);
+    expect(eyeHeight(stand, false, 0.5)).toBe(stand);
+    expect(eyeHeight(1.3, true, 0)).toBe(1.3); // a paused frame holds it
   });
 
   test('regen waits for the 1 s delay after sprinting', () => {

@@ -88,7 +88,7 @@ const EVEN_DAY_WORK: Partial<Record<NpcId, PlaceId>> = { bram: 'forestEdge' };
 /** On a supplies day these two take the supplies off the cage, at these slots of its rim. */
 const CAGE_HANDS: Partial<Record<NpcId, number>> = { rook: 1, ewan: 2 };
 /** The whisperers, in CAST order: each one's slot at the meeting place is their place here. */
-const WHISPERERS: readonly NpcId[] = CAST.filter((d) => d.whisperer).map((d) => d.id);
+export const WHISPERERS: readonly NpcId[] = Object.freeze(CAST.filter((d) => d.whisperer).map((d) => d.id));
 
 /** A stop before its time is jittered; a fixed one keeps its time. */
 interface Draft extends Stop {

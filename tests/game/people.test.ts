@@ -6,8 +6,10 @@ import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/pe
 import type { StepFrame } from '../../src/game/system';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CAST } from '../../src/people/cast';
+import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
-import { poseAt, presentAt } from '../../src/people/routine';
+import { placeSpot } from '../../src/people/places';
+import { meetingPlace, poseAt, presentAt } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople } from '../../src/people/state';
 import type { TalkView } from '../../src/people/talk';
 import { prepareBody, type CharacterKit } from '../../src/render/characters';
@@ -43,12 +45,12 @@ function host(characters: Promise<CharacterKit>) {
     tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn(),
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130),
     people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
-    letGo: vi.fn(), touch: false,
+    letGo: vi.fn(), touch: false, journal: false,
   };
   const ph: PeopleHost = {
     seed: 4, scene: h.scene, camera: h.camera, characters, compile: h.compile, timePoint: () => h.tp, timeScale: () => h.timeScale,
     tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur },
-    notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, letGo: h.letGo,
+    notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, letGo: h.letGo, journalOpen: () => h.journal,
   };
   return { h, ph };
 }
@@ -57,8 +59,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const frame = (tp: TimePoint, dt: number): StepFrame =>
-  ({ dt, tp, input: {} as StepFrame['input'], player: { x: 1e6, z: 1e6 } as StepFrame['player'], target: null });
+const frame = (tp: TimePoint, dt: number, player = { x: 1e6, z: 1e6, crouched: false }): StepFrame =>
+  ({ dt, tp, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const WHISPERERS = CAST.filter((d) => d.whisperer);
+/** A time of day 2 when the whisperers all stand at their meeting (seed 4, as the host's). */
+function meeting(): TimePoint {
+  for (let t = 300; t < 450; t++) {
+    const tp: TimePoint = { day: 2, phase: 'day', t };
+    if (WHISPERERS.every((d) => { const p = poseAt(d, tp, 4); return p.activity === 'meet' && p.gait === 'still'; })) return tp;
+  }
+  throw new Error('no meeting');
+}
 
 test('the figures join once the characters are in, and the scene is compiled once for them', async () => {
   const { h, ph } = host(Promise.resolve(kit()));
@@ -196,4 +209,82 @@ test('Sol says nothing: a toast that marks him met and opens nothing', () => {
   expect(people.holding()).toBe(false);
   expect(h.panel.opened).toBe(0);
   expect(h.freeLock).not.toHaveBeenCalled();
+});
+
+test('nobody is a use target until the figures are in, nor ever after a failed load (C8)', async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  expect(people.sim.poses.some((p) => p.onStage)).toBe(true);
+  expect(people.anchors()).toEqual([]);
+  await settle();
+  expect(people.anchors().length).toBe(people.sim.poses.filter((p) => p.onStage).length);
+
+  const failed = host(Promise.reject(new Error('offline')));
+  const none = new PeopleSystem(failed.ph);
+  none.step(frame(failed.h.tp, 0));
+  await settle();
+  expect(none.anchors()).toEqual([]);
+});
+
+test('no talk opens while the journal is open: nobody answers E or Use', async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  await settle();
+  people.step(frame(h.tp, 0));
+  h.journal = true;
+  expect(people.anchors()).toEqual([]);
+  h.journal = false;
+  expect(people.anchors().length).toBeGreaterThan(0);
+});
+
+test('seen by the whisperers: one toast, the nearest one\'s curt line, and they walk off; nobody sees before the figures are in', async () => {
+  const tp = meeting(), place = meetingPlace(4, tp.day);
+  const mid = [0, 1, 2].map((k) => placeSpot(place, k)).reduce((m, s) => ({ x: m.x + s.x / 3, z: m.z + s.z / 3 }), { x: 0, z: 0 });
+  const player = { ...mid, crouched: true }; // in their midst: no cover hides that
+  const { h, ph } = host(Promise.resolve(kit()));
+  h.tp = tp;
+  const people = new PeopleSystem(ph);
+  people.step(frame(tp, 0, player)); // the figures are not in yet: nobody to see the player
+  expect(h.notify).not.toHaveBeenCalled();
+  await settle();
+  people.step(frame(tp, 0, player));
+  expect(h.notify).toHaveBeenCalledTimes(1);
+  const [text] = h.notify.mock.calls[0];
+  expect(text).toMatch(/^(Dace|Lio|Wren): Not now\. They saw you creeping up\.$/);
+  for (const d of WHISPERERS) {
+    expect(people.sim.atMeeting(d.id)).toBe(false);
+    expect(h.people.story.flags[`spied.${d.id}`]).toBe(tp.day);
+  }
+});
+
+test('a reply that breaks up the meeting sends the whisperers off', async () => {
+  const tp = meeting();
+  SCRIPTS.dace = {
+    npc: 'dace',
+    openers: [{ when: { meeting: true }, node: 'caught' }, { when: {}, node: 'later' }],
+    nodes: {
+      caught: { lines: ['We were just talking.'], replies: [{ text: 'Sorry.', next: 'end', effects: [{ breakMeeting: true }] }, { text: 'About what?', next: 'end', effects: [{ breakMeeting: true }] }] },
+      later: { lines: ['Later.'], replies: [{ text: 'Fine.', next: 'end' }, { text: 'Sure.', next: 'end' }] },
+    },
+    everyday: [],
+    storyTopics: [],
+  };
+  try {
+    const { h, ph } = host(Promise.resolve(kit()));
+    h.tp = tp;
+    const people = new PeopleSystem(ph);
+    people.step(frame(tp, 0)); // the player far off: unseen
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+    const brk = vi.spyOn(people.sim, 'breakMeeting');
+    people.use({ kind: 'talk', npc: 'dace' }, frame(tp, 1 / 60));
+    expect(h.panel.shown).toMatchObject({ name: 'Dace', view: { node: 'caught' } });
+    now += 1;
+    h.panel.onChoose(0);
+    expect(brk).toHaveBeenCalledTimes(1);
+    for (const d of WHISPERERS) expect(people.sim.atMeeting(d.id)).toBe(false);
+  } finally {
+    delete SCRIPTS.dace;
+  }
 });

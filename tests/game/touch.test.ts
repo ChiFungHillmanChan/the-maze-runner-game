@@ -1,7 +1,12 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { promptText, useLabel, useText } from '../../src/game/gameUi';
-import { FingerTracker, controlsShown, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchModeAtLoad, touchModeWanted, zoneAt } from '../../src/game/touch';
+import { withTouch, type InputFrame } from '../../src/game/input';
+import { newPlayer, stepPlayer } from '../../src/game/player';
+import {
+  FingerTracker, controlsShown, crouchLabel, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchModeAtLoad, touchModeWanted, zoneAt,
+  type TouchFrame,
+} from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
 import { HINT_MAX, HINT_MIN, hintFloor, journalFoot } from '../../src/ui/journal';
@@ -30,6 +35,29 @@ test('the stick reads analog and sprints at full tilt', () => {
   const diagonal = stickVector(40, -40); // full tilt, forward ~0.71: a sprint
   expect(Math.hypot(diagonal.forward, diagonal.strafe)).toBeCloseTo(1);
   expect(diagonal.sprint).toBe(true);
+});
+
+test('the Crouch button toggles, and its label follows', () => {
+  expect(crouchLabel(false)).toBe('Crouch');
+  expect(crouchLabel(true)).toBe('Stand');
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false, pen: false,
+  };
+  const none: TouchFrame = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false };
+  const tap: TouchFrame = { ...none, crouch: true };
+  const p = newPlayer(0);
+  const frame = (t: TouchFrame) => stepPlayer(p, withTouch(keys, t), () => [], 1 / 60);
+  frame(tap);
+  expect(crouchLabel(p.crouched)).toBe('Stand');
+  frame(none); // a tap is one press: the next frame leaves it be
+  expect(crouchLabel(p.crouched)).toBe('Stand');
+  frame(tap);
+  expect(crouchLabel(p.crouched)).toBe('Crouch');
+  // The stick at full tilt forward sprints, and a sprint stands a crouched player up: the label goes back with it.
+  frame(tap);
+  frame({ ...none, ...stickVector(0, -R) });
+  expect(p.crouched).toBe(false);
+  expect(crouchLabel(p.crouched)).toBe('Crouch');
 });
 
 test('cancel releases the stick (Review Focus 1)', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { applyEffects, checkScript, chooseReply, openTalk, TalkSession, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
+import { applyEffects, caughtLine, checkScript, chooseReply, openTalk, TalkSession, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 
 // The talk engine (spec §6.4): written lines gated on trust, act, day and flags, replies that lead on and carry
@@ -148,6 +148,15 @@ describe('openTalk', () => {
       { kind: 'silent', line: 'One.' }, { kind: 'silent', line: 'Two.' }, { kind: 'silent', line: 'Three.' }, { kind: 'silent', line: 'One.' },
     ]);
     expect(openTalk(s, ctx({ flags: { rescue: 1 } }))).toMatchObject({ kind: 'talk', view: { node: 'who', lines: ['Bram.'] } });
+  });
+});
+
+describe('caught mid-meeting', () => {
+  test("a whisperer's caught lines go in turn by day; with none written, Not now.", () => {
+    const s: Script = { ...copy(FIX), caught: ['Move along.', 'Not your business.'] };
+    expect([1, 2, 3, 4].map((d) => caughtLine(s, d))).toEqual(['Move along.', 'Not your business.', 'Move along.', 'Not your business.']);
+    expect(caughtLine(copy(FIX), 5)).toBe('Not now.');
+    expect(caughtLine({ ...copy(FIX), caught: [] }, 5)).toBe('Not now.');
   });
 });
 

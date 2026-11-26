@@ -14,7 +14,7 @@ export interface InputFrame extends MoveInput {
   pen: boolean;
 }
 
-const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM'] as const;
+const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
 type EdgeKey = (typeof EDGE_KEYS)[number];
 const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly string[]).includes(code);
 
@@ -28,6 +28,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     sprint: keys.sprint || t.sprint,
     lookDX: keys.lookDX + t.lookDX,
     lookDY: keys.lookDY + t.lookDY,
+    crouch: keys.crouch || t.crouch,
     interact: keys.interact || t.interact,
     lantern: keys.lantern || t.lantern,
     journal: keys.journal || t.journal,
@@ -85,6 +86,7 @@ export class Input {
       sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
       lookDX: this.dx,
       lookDY: this.dy,
+      crouch: this.pressed.has('KeyC'),
       interact: this.pressed.has('KeyE'),
       lantern: this.pressed.has('KeyF'),
       journal: this.pressed.has('Tab') || this.pressed.has('KeyJ'),

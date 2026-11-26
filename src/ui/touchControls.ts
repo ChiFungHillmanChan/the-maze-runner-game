@@ -1,10 +1,10 @@
 import { CONFIG } from '../config';
-import { FingerTracker, zoneAt, type TouchFrame, type TouchInput } from '../game/touch';
+import { FingerTracker, crouchLabel, zoneAt, type TouchFrame, type TouchInput } from '../game/touch';
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
-// Use, Lantern, Journal and Pause buttons. The rules live in game/touch.ts; this is their DOM.
+// Use, Crouch, Lantern, Journal and Pause buttons. The rules live in game/touch.ts; this is their DOM.
 
-type Tap = 'interact' | 'lantern' | 'journal' | 'pause';
+type Tap = 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause';
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
@@ -21,10 +21,13 @@ export class TouchSource implements TouchInput {
   private readonly ring: HTMLElement;
   private readonly knob: HTMLElement;
   private readonly use: HTMLButtonElement;
+  private readonly crouch: HTMLButtonElement;
   private readonly fingers = new FingerTracker();
-  private readonly taps: Record<Tap, boolean> = { interact: false, lantern: false, journal: false, pause: false };
+  private readonly taps: Record<Tap, boolean> = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
   /** The Use button's verb; null dims it, and a tap on it does nothing. */
   private useLabel: string | null = null;
+  /** Whether the Crouch button says Stand (setCrouched). */
+  private crouched = false;
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
@@ -49,6 +52,7 @@ export class TouchSource implements TouchInput {
       return b;
     };
     this.use = button('touch-use dim', 'Use', 'interact');
+    this.crouch = button('touch-crouch', crouchLabel(false), 'crouch');
     button('touch-lantern', 'Lantern', 'lantern');
     button('touch-journal', 'Journal', 'journal');
     button('touch-pause', 'Pause', 'pause');
@@ -69,7 +73,7 @@ export class TouchSource implements TouchInput {
 
   poll(): TouchFrame {
     const frame = { ...this.fingers.take(), ...this.taps };
-    this.taps.interact = this.taps.lantern = this.taps.journal = this.taps.pause = false;
+    this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = false;
     return frame;
   }
 
@@ -86,6 +90,13 @@ export class TouchSource implements TouchInput {
     this.useLabel = label;
     if (label !== null) this.use.textContent = label; // dimmed, it keeps its last verb rather than flicker
     this.use.classList.toggle('dim', label === null);
+  }
+
+  /** The Crouch button's label follows the player: Stand while crouched, Crouch while not (crouchLabel). */
+  setCrouched(on: boolean): void {
+    if (on === this.crouched) return;
+    this.crouched = on;
+    this.crouch.textContent = crouchLabel(on);
   }
 
   show(on: boolean): void {

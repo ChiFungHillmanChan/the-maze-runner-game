@@ -19,7 +19,7 @@ const NIGHT: TimePoint = { day: 1, phase: 'night', t: 30 };
 class Recorder {
   now = 0;
   readonly calls: { t: number; name: string; args: unknown[] }[] = [];
-  footstep(sprint: boolean) { this.log('footstep', sprint); }
+  footstep(sprint: boolean, volume?: number) { if (volume === undefined) this.log('footstep', sprint); else this.log('footstep', sprint, volume); }
   grindStart(id: number, pos: SoundPos, ratchet?: boolean) { this.log('grindStart', id, { x: pos.x, z: pos.z }, ratchet); }
   grindStop(id: number) { this.log('grindStop', id); }
   heartbeat(bpm: number) { this.log('heartbeat', bpm); }
@@ -52,7 +52,7 @@ function setup() {
   return { rec, scape, player, run };
 }
 
-const walk = (p: PlayerState, sprint = false) => stepPlayer(p, { forward: 1, strafe: 0, sprint, lookDX: 0, lookDY: 0 }, NO_BOXES, DT);
+const walk = (p: PlayerState, sprint = false) => stepPlayer(p, { forward: 1, strafe: 0, sprint, lookDX: 0, lookDY: 0, crouch: false }, NO_BOXES, DT);
 const gaps = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]);
 
 const husk = (id: number, x: number, z: number, mode: HuskMode = 'patrol'): Husk => Object.assign(newHusk(id, YARD_CENTRE), { x, z, mode });
@@ -72,6 +72,22 @@ test('footsteps fall every 0.5 s walking and every 0.33 s sprinting', () => {
     gaps(steps.map((s) => s.t)).forEach((g) => expect(Math.abs(g - every)).toBeLessThanOrEqual(DT + 1e-9));
   }
   expect([A.stepWalk, A.stepSprint]).toEqual([0.5, 0.33]);
+});
+
+test('crouched steps fall stepInterval times further apart, at stepVolume', () => {
+  const C = CONFIG.CROUCH;
+  const { rec, player, run } = setup();
+  player.crouched = true;
+  run(4, {}, () => walk(player));
+  const steps = rec.of('footstep');
+  const every = A.stepWalk * C.stepInterval;
+  expect(steps.length).toBeGreaterThanOrEqual(Math.floor(4 / every));
+  steps.forEach((s) => expect(s.args).toEqual([false, C.stepVolume]));
+  gaps(steps.map((s) => s.t)).forEach((g) => expect(Math.abs(g - every)).toBeLessThanOrEqual(DT + 1e-9));
+  // Shift stands them up: full-volume sprint steps again.
+  run(1, {}, () => walk(player, true));
+  expect(player.crouched).toBe(false);
+  expect(rec.last('footstep')!.args).toEqual([true]);
 });
 
 test('sprint held with no stamina left keeps the walking cadence, also once the bar refills (I1)', () => {

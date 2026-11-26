@@ -21,6 +21,8 @@ export interface HudState {
   toast: string | null;
   /** The air timer while the player is hidden or out breathing; leave it out and the meter hides. */
   hide?: HideMeter;
+  /** Crouching: `Crouching` shows under the stamina bar. */
+  crouched: boolean;
 }
 
 /** The air timer's label: the seconds of air left, or 'breathing' while out of the spot. */
@@ -83,8 +85,8 @@ function ringPoint(f: number): string {
 
 /**
  * The in-game HUD: compass strip (top centre), day counter and sun dial (top left), pages held (top right),
- * stamina bar and air timer (bottom centre), the interaction prompt and a toast. update() is cheap to call
- * every frame; it only touches the DOM when something it shows has changed.
+ * stamina bar, air timer and the crouch mark (bottom centre), the interaction prompt and a toast. update() is cheap to
+ * call every frame; it only touches the DOM when something it shows has changed.
  */
 export class Hud {
   private readonly strip: HTMLElement;
@@ -97,11 +99,12 @@ export class Hud {
   private readonly hideEl: HTMLElement;
   private readonly hideLabel: HTMLElement;
   private readonly hideFill: HTMLElement;
+  private readonly crouchEl: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
-  private shown = { strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', hide: '', prompt: null as string | null };
+  private shown = { strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', hide: '', crouched: false, prompt: null as string | null };
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
@@ -155,12 +158,14 @@ export class Hud {
     this.hideLabel = this.hideEl.appendChild(div(doc, 'hud-meter-label', ''));
     this.hideFill = this.hideEl.appendChild(div(doc, 'hud-meter-fill'));
     this.hideEl.hidden = true;
+    this.crouchEl = div(doc, 'hud-crouch hud-chip', 'Crouching');
+    this.crouchEl.hidden = true;
 
     this.promptEl = div(doc, 'prompt');
     this.promptEl.hidden = true;
     this.toastEl = div(doc, 'toast');
 
-    uiRoot.append(compass, day, this.pagesText, this.hideEl, this.stamina, this.promptEl, this.toastEl);
+    uiRoot.append(compass, day, this.pagesText, this.hideEl, this.stamina, this.crouchEl, this.promptEl, this.toastEl);
   }
 
   update(s: HudState): void {
@@ -198,6 +203,8 @@ export class Hud {
         this.hideEl.classList.toggle('breathing', s.hide.breathing);
       }
     }
+
+    if (s.crouched !== shown.crouched) this.crouchEl.hidden = !(shown.crouched = s.crouched);
 
     if (s.prompt !== shown.prompt) {
       this.promptEl.textContent = (shown.prompt = s.prompt) ?? '';

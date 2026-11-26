@@ -4,9 +4,13 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { CAST, npcDef, type NpcDef, type NpcId } from '../../src/people/cast';
-import { placeSpot, type PlaceId } from '../../src/people/places';
-import { CYCLE, cycleSeconds, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
+import { coverOf } from '../../src/people/cover';
+import { scriptFor } from '../../src/people/lines';
+import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
+import { CYCLE, cycleSeconds, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
 import { PeopleSim } from '../../src/people/sim';
+import { livePeople, newPeople } from '../../src/people/state';
+import { caughtLine } from '../../src/people/talk';
 import { routeBetween, type Route } from '../../src/people/walkGraph';
 
 // The people as the run sees them (ruling C2): the routine, plus what the player does to it. Nothing here names a
@@ -282,5 +286,110 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     sim.step(noon, 0, AWAY);
     expect(sim.poses).toEqual(posesAt(noon, SEED));
     expect(cycleSeconds(sim.time!)).toBe(300);
+  });
+});
+
+describe('the whisperers meet and scatter (ruling C4)', () => {
+  const COVER = coverOf(newPeople().beds);
+  const standingAtMeet = (p: NpcPose) => p.activity === 'meet' && p.gait === 'still';
+  /** The first cycle second of `day` when all three stand at the meeting, with 5 s of it left at least. */
+  function meetingTime(day: number): number {
+    const all = (cs: number) => WHISPERERS.every((d) => standingAtMeet(poseAt(d, at(day, cs), SEED)));
+    for (let cs = 300; cs < 450; cs++) if (all(cs) && all(cs + 5)) return cs;
+    throw new Error(`no meeting on day ${day}`);
+  }
+  /** A day of SEED meeting at each meeting place. */
+  const DAYS = MEETING_PLACES.map((place) => {
+    for (let day = 1; day < 60; day++) if (meetingPlace(SEED, day) === place) return day;
+    throw new Error(`no day meets at ${place}`);
+  });
+  /** The meeting's three slots and their middle; `toward(k)` is a point `k` m from slot 0 on the line through the middle. */
+  function huddle(day: number) {
+    const slots = [0, 1, 2].map((k) => placeSpot(meetingPlace(SEED, day), k));
+    const mid = { x: (slots[0].x + slots[1].x + slots[2].x) / 3, z: (slots[0].z + slots[1].z + slots[2].z) / 3 };
+    const ux = (mid.x - slots[0].x) / dist(mid, slots[0]), uz = (mid.z - slots[0].z) / dist(mid, slots[0]);
+    return { slots, mid, toward: (k: number): Pt => ({ x: slots[0].x + ux * k, z: slots[0].z + uz * k }) };
+  }
+  const nearestName = (sim: PeopleSim, p: Pt) =>
+    [...WHISPERERS].sort((a, b) => dist(poseOf(sim, a.id), p) - dist(poseOf(sim, b.id), p))[0];
+
+  test('a meeting the player walks up to breaks without trust loss; creeping up and being seen costs each whisperer once', () => {
+    for (const day of DAYS) {
+      const cs = meetingTime(day), { toward } = huddle(day);
+      const st = livePeople(newPeople());
+      const trust = { ...st.trust };
+      // Walking up in the open, 3 m from the huddle: one curt line from the nearest, and no trust lost.
+      const sim = new PeopleSim(SEED);
+      sim.step(at(day, cs), 0, AWAY);
+      for (const d of WHISPERERS) expect(sim.atMeeting(d.id)).toBe(true);
+      const walker = { ...toward(3 + dist(toward(0), huddle(day).mid)), crouched: false };
+      const near = nearestName(sim, walker);
+      const seen = sim.watch(walker, COVER, st, day);
+      expect(seen).toEqual({ toasts: [`${near.name}: ${caughtLine(scriptFor(near.id), day)}`], changes: [] });
+      expect(caughtLine(scriptFor(near.id), day)).toBe('Not now.'); // no caught lines are written yet (Task 13b)
+      expect(st.trust).toEqual(trust);
+      expect(Object.keys(st.story.flags)).toEqual([]);
+      for (const d of WHISPERERS) {
+        expect(sim.atMeeting(d.id)).toBe(false);
+        expect(poseOf(sim, d.id).activity).toBe('work');
+      }
+      sim.step(at(day, cs + 1), 1, AWAY);
+      for (const d of WHISPERERS) expect(poseOf(sim, d.id)).toMatchObject({ activity: 'work', gait: 'walk' });
+      expect(sim.watch(walker, COVER, st, day)).toEqual({ toasts: [], changes: [] }); // broken up for the day
+
+      // Creeping up and seen (crouched, 1 m from slot 0: inside watcherClear): each whisperer's trust, once.
+      const sim2 = new PeopleSim(SEED);
+      sim2.step(at(day, cs), 0, AWAY);
+      const creeper = { ...toward(1), crouched: true };
+      const caught = sim2.watch(creeper, COVER, st, day);
+      const who = nearestName(sim2, creeper);
+      expect(caught.toasts).toEqual([`${who.name}: ${caughtLine(scriptFor(who.id), day)}`, 'They saw you creeping up.']);
+      expect(caught.changes.map((c) => c.npc)).toEqual(WHISPERERS.map((d) => d.id));
+      for (const c of caught.changes) {
+        expect(c).toMatchObject({ from: trust[c.npc], to: Math.max(0, trust[c.npc] + CONFIG.TRUST.spied) });
+        expect(st.story.flags[`spied.${c.npc}`]).toBe(day);
+      }
+      // A second sighting the same day costs nothing more: the meeting has broken up, and even one seen afresh (a new
+      // sim, the same day) counts `spied` once a day.
+      expect(sim2.watch(creeper, COVER, st, day)).toEqual({ toasts: [], changes: [] });
+      const after = { ...st.trust };
+      const sim3 = new PeopleSim(SEED);
+      sim3.step(at(day, cs), 0, AWAY);
+      const again = sim3.watch(creeper, COVER, st, day);
+      expect(again.toasts).toHaveLength(2);
+      expect(again.changes).toEqual([]);
+      expect(st.trust).toEqual(after);
+    }
+    expect(new Set(DAYS.map((d) => meetingPlace(SEED, d))).size).toBe(3);
+  });
+
+  test('unseen, nothing happens; on the way to the meeting nobody looks', () => {
+    const day = DAYS[0], cs = meetingTime(day);
+    const st = livePeople(newPeople());
+    const sim = new PeopleSim(SEED);
+    sim.step(at(day, cs), 0, AWAY);
+    expect(sim.watch({ ...AWAY, crouched: false }, COVER, st, day)).toEqual({ toasts: [], changes: [] });
+    for (const d of WHISPERERS) expect(sim.atMeeting(d.id)).toBe(true);
+    // Before anyone stands there, a player at the meeting place is seen by no one.
+    const early = new PeopleSim(SEED);
+    early.step(at(day, 300), 0, AWAY);
+    expect(WHISPERERS.some((d) => standingAtMeet(poseOf(early, d.id)))).toBe(false);
+    expect(early.watch({ ...huddle(day).mid, crouched: false }, COVER, st, day)).toEqual({ toasts: [], changes: [] });
+  });
+
+  test('a breakMeeting reply sends all three off', () => {
+    for (const day of DAYS) {
+      const cs = meetingTime(day);
+      const sim = new PeopleSim(SEED);
+      sim.step(at(day, cs), 0, AWAY);
+      sim.breakMeeting();
+      for (const d of WHISPERERS) expect(sim.atMeeting(d.id)).toBe(false);
+      sim.step(at(day, cs + 3), 3, AWAY);
+      WHISPERERS.forEach((d, k) => {
+        const p = poseOf(sim, d.id);
+        expect(p.gait).toBe('walk');
+        expect(dist(p, placeSpot(meetingPlace(SEED, day), k))).toBeGreaterThan(1);
+      });
+    }
   });
 });

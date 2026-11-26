@@ -182,6 +182,11 @@ function opening(s: Script, ctx: TalkCtx): { silent: string } | { opener: Script
   return opener ? { opener } : null;
 }
 
+/** The words a whisperer caught mid-meeting says as they break up: their `caught` lines in turn by day, or none written. */
+export function caughtLine(s: Script, day: number): string {
+  return s.caught && s.caught.length > 0 ? inTurn(s.caught, day) : 'Not now.';
+}
+
 /**
  * Walking up to someone: their silent line while `silent` holds (it opens nothing), else a talk at the first opener
  * that holds, else null (nothing to say).

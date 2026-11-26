@@ -175,9 +175,11 @@ export class GameUi {
       prompt: this.use && this.promptFor(this.use),
       toast: this.toast,
       hide: night.hideMeter(),
+      crouched: player.crouched,
     });
     this.toast = null;
     this.touchSource.setUse(useLabel(this.use, run.pages));
+    this.touchSource.setCrouched(player.crouched);
   }
 
   /** The prompt for what the player could interact with. */

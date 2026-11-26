@@ -38,7 +38,7 @@ export interface SoundFrame {
   /** Real seconds since the last frame, clamped like the logic step. */
   dt: number;
   tp: TimePoint;
-  player: { readonly x: number; readonly z: number; readonly yaw: number; readonly noisy: boolean };
+  player: { readonly x: number; readonly z: number; readonly yaw: number; readonly noisy: boolean; readonly crouched: boolean };
   hidden: boolean;
   /** The player's steps make no sound: a blackout, the exit door opening, or the run over. */
   silentSteps: boolean;
@@ -107,7 +107,10 @@ export class Soundscape {
     this.out.silence();
   }
 
-  /** Every 0.5 s walking and 0.33 s sprinting; the first step of a walk falls at once. */
+  /**
+   * Every 0.5 s walking and 0.33 s sprinting; crouched, CROUCH.stepInterval times as far apart as walking, at
+   * CROUCH.stepVolume. The first step of a walk falls at once.
+   */
   private footsteps(f: SoundFrame): void {
     const p = f.player;
     const speed = Math.hypot(p.x - this.lastX, p.z - this.lastZ) / f.dt; // NaN on the first frame
@@ -119,8 +122,13 @@ export class Soundscape {
       return;
     }
     if (this.stepWait <= 0) {
-      this.out.footstep(p.noisy);
-      this.stepWait += p.noisy ? A.stepSprint : A.stepWalk;
+      if (p.crouched) {
+        this.out.footstep(false, CONFIG.CROUCH.stepVolume);
+        this.stepWait += A.stepWalk * CONFIG.CROUCH.stepInterval;
+      } else {
+        this.out.footstep(p.noisy);
+        this.stepWait += p.noisy ? A.stepSprint : A.stepWalk;
+      }
     }
     this.stepWait -= f.dt;
   }

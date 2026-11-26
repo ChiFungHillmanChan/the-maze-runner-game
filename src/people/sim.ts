@@ -1,13 +1,18 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import { CAST, npcDef, type NpcDef, type NpcId } from './cast';
-import { cycleSeconds, poseAt, presentAt, type NpcPose } from './routine';
+import { seenBy, type Cover } from './cover';
+import { scriptFor } from './lines';
+import { WHISPERERS, cycleSeconds, poseAt, presentAt, type NpcPose } from './routine';
+import { applyTrust, setFlag, type PeopleState, type TrustChange } from './state';
+import { caughtLine } from './talk';
 
 // The people as the run sees them: where the routine puts everyone (routine.ts poseAt), and the little the player does
 // to it. A walker waits for a player in their way, then walks through them (ruling C2: people are not solid); a meeting
-// or a sickbed can be cut short. Nothing here is saved. A wait is gone at the walker's next arrival, a new day or any
-// jump of the clock, and a cut lasts for its day, so after sleep, Continue, a debug jump or a reload everyone stands
-// where poseAt says (Review Focus 2).
+// or a sickbed can be cut short, and the whisperers break up their meeting when they see the player (ruling C4).
+// Nothing here is saved. A wait is gone at the walker's next arrival, a new day or any jump of the clock, and a cut
+// lasts for its day, so after sleep, Continue, a debug jump or a reload everyone stands where poseAt says (Review
+// Focus 2).
 
 /** Metres of route just ahead of a walker that must be clear of the player. */
 const AHEAD = 0.3;
@@ -120,6 +125,63 @@ export class PeopleSim {
       else this.walks.delete(def.id);
     }
     this.current = poses;
+  }
+
+  /**
+   * Whether `id` stands at today's meeting now: at their meet slot and still. On the way there they are not yet (a
+   * walk's pose carries its stop's activity, and a walker waiting for the player shows 'idle'); standing, nobody
+   * waits, so this pose is the routine's own.
+   */
+  atMeeting(id: NpcId): boolean {
+    const p = this.current.find((q) => q.id === id);
+    return p !== undefined && p.activity === 'meet' && p.gait === 'still';
+  }
+
+  /**
+   * The whisperers look up from their meeting (ruling C4). While any of them stands at it (atMeeting), if one sees the
+   * `player` (cover seenBy), all three break up now (cut), and the nearest says a curt line, `${name}: ${line}` (their
+   * script's caughtLine for `day`). Walking up openly costs no trust; a player seen crouched was creeping up on them,
+   * which applies `spied` to each (once a day: applyTrust), sets `spied.<id>` and adds `They saw you creeping up.`
+   * The toasts to show and the trust changes made; none when nobody saw them.
+   */
+  watch(
+    player: { x: number; z: number; crouched: boolean }, cover: readonly Cover[], st: PeopleState, day: number,
+  ): { toasts: string[]; changes: TrustChange[] } {
+    const toasts: string[] = [], changes: TrustChange[] = [];
+    const meeting = WHISPERERS.filter((id) => this.atMeeting(id));
+    if (!meeting.some((id) => seenBy(this.current.find((p) => p.id === id)!, player, cover))) return { toasts, changes };
+    const away = (p: NpcPose): number => Math.hypot(p.x - player.x, p.z - player.z);
+    const near = this.current.filter((p) => WHISPERERS.includes(p.id)).reduce((a, b) => (away(b) < away(a) ? b : a));
+    this.breakMeeting();
+    toasts.push(`${npcDef(near.id).name}: ${caughtLine(scriptFor(near.id), day)}`);
+    if (player.crouched) {
+      for (const id of WHISPERERS) {
+        const c = applyTrust(st, id, 'spied', day);
+        if (c) changes.push(c);
+        setFlag(st, `spied.${id}`, day);
+      }
+      toasts.push('They saw you creeping up.');
+    }
+    return { toasts, changes };
+  }
+
+  /**
+   * The whisperers' meeting breaks up now (a reply's breakMeeting, or watch): all three are cut at the last step's
+   * time, so they head back to work from where they stand. Their poses follow at once. Nothing happens outside a
+   * meeting, and a cut lasts for its day.
+   */
+  breakMeeting(): void {
+    const tp = this.last;
+    if (!tp) return;
+    const at = cycleSeconds(tp), cut = new Set<NpcId>();
+    for (const id of WHISPERERS) {
+      const before = this.cuts.get(id);
+      this.cut(id, tp.day, at);
+      if (this.cuts.get(id) !== before) cut.add(id);
+    }
+    if (cut.size === 0) return;
+    const delayOf = (id: NpcId): number => this.walks.get(id)?.delay ?? 0;
+    this.current = this.current.map((p) => (cut.has(p.id) ? this.routine(npcDef(p.id), tp, delayOf(p.id)) : p));
   }
 
   private cutOf(id: NpcId, day: number): number | null {

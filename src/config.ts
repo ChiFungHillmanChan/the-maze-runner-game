@@ -235,6 +235,20 @@ export const CONFIG = {
   TALK: { openGrace: 0.25 },
 
   /**
+   * The whisperers' meetings (ruling C4; people/cover seenBy): standing at their meeting, they see the player within
+   * `notice` m unless cover is between, and break up. Low cover right by a watcher hides nothing: the last
+   * `watcherClear` m of the line to them is theirs to see over.
+   */
+  WHISPER: { notice: 10, watcherClear: 1.5 },
+
+  /**
+   * Crouch (ruling C3; C or the Crouch button toggles it, Shift stands you up and sprints): a slower `walk` in m/s,
+   * the eye lowered to `eye` m, easing there and back over `ease` s. A Husk's close sense (HUSK.proximity) shrinks to
+   * `huskProximity` m, and steps play at `stepVolume`, `stepInterval` times as far apart as walking ones.
+   */
+  CROUCH: { walk: 1.8, eye: 1.0, ease: 0.2, huskProximity: 1.2, stepVolume: 0.35, stepInterval: 1.4 },
+
+  /**
    * The cage (spec §6.6): it comes up every `every` days with supplies, and on an arrival's day with them. It starts
    * up at `riseAt` s of the day, its hatch opens over `hatch` s and the lift takes `liftSeconds` s, so an arrival
    * stands on the rim from riseAt + hatch + liftSeconds (people/cage arriveAt).

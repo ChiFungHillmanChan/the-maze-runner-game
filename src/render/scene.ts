@@ -28,8 +28,11 @@ export interface SceneKit {
   fitFarToFog(fogFar: number): void;
   /** The camera's far plane to `far` m: a run sets skyView(sky).far, which comes in only once the background is fog. */
   setFar(far: number): void;
-  /** Puts the camera at the player's eye, shaken by up to `shake` metres at real time `seconds`. */
-  placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number): void;
+  /**
+   * Puts the camera at the player's eye, `eye` m up (game/player eyeHeight: lower while crouched), shaken by up to
+   * `shake` metres at real time `seconds`.
+   */
+  placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number): void;
   /** Stops following the window size and frees every geometry, material, texture and shadow map in the scene. */
   dispose(): void;
 }
@@ -180,10 +183,10 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
     -Math.cos(SUN_ELEVATION) * Math.cos(SUN_AZIMUTH),
   );
 
-  const placeEye = (p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number): void => {
+  const placeEye = (p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number): void => {
     camera.position.set(
       p.x + shake * Math.sin(seconds * 71),
-      CONFIG.PLAYER.eye + shake * Math.sin(seconds * 89 + 1.3),
+      eye + shake * Math.sin(seconds * 89 + 1.3),
       p.z + shake * Math.sin(seconds * 79 + 2.6),
     );
     // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.

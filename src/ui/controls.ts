@@ -12,12 +12,17 @@ export interface Control {
   short?: string;
 }
 
+/** What crouching does, for the C key and the Crouch button alike (ruling C3). */
+const CROUCHING =
+  'Crouch or stand up. Crouched, you walk slowly and quietly, a Husk behind you senses you only up close, and crops, fences and the trees hide you';
+
 /** The game's own controls, in the order a new player needs them. */
 export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Click', action: 'Take the mouse into the game (and resume after a pause)' },
   { keys: 'Mouse', action: 'Look around' },
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
+  { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
   { keys: 'E', action: 'Use what you face: talk to someone, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
   { keys: '1–4 or click', action: 'Pick a reply when someone talks with you. Time stands still while you talk; Esc walks away with nothing said' },
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
@@ -58,8 +63,10 @@ export const TOUCH_CONTROLS: readonly Control[] = [
     action: 'Move: put a thumb down on the left of the screen and push the way to go. Push to the edge of the ring to sprint while the stamina bar lasts. Once it runs dry, ease off to get your breath back',
   },
   { keys: 'Right thumb', action: 'Look around: drag anywhere on the right of the screen' },
+  { keys: 'Crouch', action: `${CROUCHING}. A push to the edge of the ring stands you up and sprints. The button says Stand while you crouch` },
   { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
   { keys: 'Tap a reply', action: 'Pick a reply when someone talks with you. Time stands still while you talk' },
+  { keys: '× (Leave)', action: 'Walk away from a talk with nothing said' },
   { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },
   { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
   { keys: 'Journal', action: 'Open or close the journal, and tap a tab to turn to it. The game keeps running while it is open' },

@@ -75,7 +75,7 @@ export class NightFlow {
   /** Debug G: a Husk's 'caught' and 'flush' are ignored, and so is being sealed in a vault (Game checks that). */
   god = false;
   /** What the Husks were told about the player on the last step. */
-  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false };
+  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false, crouched: false };
   /** The figure for husks[i]. */
   private readonly meshes: HuskMesh[] = [];
   /** Seconds husks[i] still takes to rise out of its burrow; it hunts only once this is 0. */
@@ -372,10 +372,11 @@ export class NightFlow {
     this.airEvent = 'none';
   }
 
-  /** Where the Husks see the player, and whether they are hidden. */
+  /** Where the Husks see the player, whether they are hidden, and whether they crouch. */
   private see(p: PlayerState): void {
     this.view.x = p.x;
     this.view.z = p.z;
+    this.view.crouched = p.crouched;
     this.view.hiddenIn = this.hiddenIn;
     this.view.lanternOn = this.lanternOn;
   }

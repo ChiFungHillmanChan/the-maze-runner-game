@@ -5,7 +5,10 @@ import type { MoveInput } from './player';
 // Touch mode's rules, apart from the DOM (ui/touchControls.ts): when it is on, the stick, look and finger tracking,
 // engagement (touch mode's pointer lock) and when the controls are up.
 
-/** A frame of the touch controls, with InputFrame's meanings. The map pen has no button: it is Draw on the Map tab. */
+/**
+ * A frame of the touch controls, with InputFrame's meanings: `crouch` is a tap of the Crouch button. The map pen has no
+ * button: it is Draw on the Map tab.
+ */
 export interface TouchFrame extends MoveInput {
   /** Use, once per tap. */
   interact: boolean;
@@ -91,6 +94,11 @@ export function engagedAfter(engaged: boolean, e: EngageEvent): boolean {
   }
 }
 
+/** The Crouch button's label: what a tap on it will do. */
+export function crouchLabel(crouched: boolean): 'Crouch' | 'Stand' {
+  return crouched ? 'Stand' : 'Crouch';
+}
+
 /** Whether the "turn your device sideways" card is up: touch mode is landscape only. A tall desktop window plays on. */
 export function shouldGate(env: { touch: boolean; portrait: boolean }): boolean {
   return env.touch && env.portrait;
@@ -172,7 +180,7 @@ export class FingerTracker {
   }
 
   /** This frame's walk and look. The look travel is consumed; the stick holds as long as its finger does. */
-  take(): MoveInput {
+  take(): Omit<MoveInput, 'crouch'> {
     const s = this.held('stick');
     const walk = s ? stickVector(s.x - s.x0, s.y - s.y0) : { forward: 0, strafe: 0, sprint: false };
     const k = CONFIG.TOUCH.lookScale;

@@ -113,11 +113,12 @@ function fieldEdge(n: number): Spot[] {
   return frontAlong(n).map((k) => ({ ...step(edge, right, k), yaw }));
 }
 
-/** The forest as one block: the box round every trunk, and its corner nearest the hatch with the unit steps into it. */
-const TREE_BLOCK: BaseBox = {
+/** The forest as one block: the box round every trunk (people/cover hides a crouched player in it). */
+export const TREE_BLOCK: BaseBox = Object.freeze({
   minX: Math.min(...TREES.map((t) => t.x - t.r)), maxX: Math.max(...TREES.map((t) => t.x + t.r)),
   minZ: Math.min(...TREES.map((t) => t.z - t.r)), maxZ: Math.max(...TREES.map((t) => t.z + t.r)),
-};
+});
+// The tree block's corner nearest the hatch, and the unit steps into it.
 const HATCH = prop('cage');
 const cornerOf = (lo: number, hi: number, c: number) => (Math.abs(lo - c) < Math.abs(hi - c) ? { at: lo, inward: 1 } : { at: hi, inward: -1 });
 const CORNER_X = cornerOf(TREE_BLOCK.minX, TREE_BLOCK.maxX, HATCH.x);

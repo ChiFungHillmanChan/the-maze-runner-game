@@ -33,7 +33,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
-import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
+import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import {
   DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
@@ -154,6 +154,8 @@ export class Game {
   private last = -1;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
   private viewSeconds = 0;
+  /** The camera's height: down while crouched, easing (eyeHeight). */
+  private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
   private latest: SaveData;
   /** The run's one toast for a save storage refused (M5). */
@@ -225,7 +227,7 @@ export class Game {
       people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
       freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), letGo: () => {
         if (this.control.touch) this.control.disengage('pause');
-      },
+      }, journalOpen: () => this.ui.journal.isOpen,
     });
     this.systems.push(this.peopleSystem);
 
@@ -383,7 +385,7 @@ export class Game {
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
-    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, hidden ? NO_BOXES : boxes, dt, look);
+    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
@@ -542,7 +544,8 @@ export class Game {
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
-    this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds);
+    this.eye = eyeHeight(this.eye, p.crouched, dt);
+    this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
     this.view.followShadow(p.x, p.z);
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     renderer.render(scene, camera);
