@@ -6,12 +6,13 @@ import { rngFor } from './rng';
 // -z. render/base.ts builds it; game/collision.ts collides with BASE_SOLIDS. The layout is the same in every world.
 
 export type BaseKind =
-  | 'cage' | 'cookhouse' | 'healer' | 'workshop' | 'chartHouse' | 'bellTower' | 'hut' | 'shelter' | 'field' | 'pen' | 'campfire';
+  | 'cage' | 'cookhouse' | 'healer' | 'workshop' | 'chartHouse' | 'bellTower' | 'hut' | 'shelter' | 'field' | 'pen' | 'campfire'
+  | 'board' | 'woodpile' | 'herbBed';
 
 /**
  * One thing in the base, centred at (x, z): `w` m wide along its front and `d` m deep, unturned along x and z; `turn` 1
- * swaps them (w along z). A solid prop is solid in its whole footprint; the fields are walkable and the shelter is
- * walked into (its walls are solid instead, BASE_SOLIDS).
+ * swaps them (w along z). A solid prop is solid in its whole footprint; the fields and the herb bed are walkable and the
+ * shelter is walked into (its walls are solid instead, BASE_SOLIDS).
  */
 export interface BaseProp {
   id: string;
@@ -68,7 +69,8 @@ const prop = (id: string, kind: BaseKind, x: number, z: number, w: number, d: nu
 /**
  * The layout. NW is the forest (TREES); NE the Chart House by the hatch, the pen, four fields and the bell tower by the
  * east gate; SE the campfire by the hatch, the shelter and six huts in two rows; SW the cookhouse, the healer's house
- * and the workshop. Every building faces the cross path its turn points at (frontOf), with a clear path to it.
+ * and the workshop, with the duty board on the way to them, the woodpile south of the workshop and the herb bed south of the
+ * healer's. Every building faces the cross path its turn points at (frontOf), with a clear path to it.
  */
 export const BASE_PROPS: readonly BaseProp[] = [
   prop('cage', 'cage', 0, 0, 3, 3),
@@ -93,6 +95,10 @@ export const BASE_PROPS: readonly BaseProp[] = [
   prop('cookhouse', 'cookhouse', -20, 16, 12, 8),
   prop('healer', 'healer', -42, 16, 10, 7),
   prop('workshop', 'workshop', -18, 38, 12, 9, 1),
+  // The duties' stations (ruling C12)
+  prop('dutyBoard', 'board', -10, 10, 2.4, 0.3),
+  prop('woodpile', 'woodpile', -12, 50, 3, 1.5, 1),
+  prop('herbBed', 'herbBed', -42, 28, 8, 4, 0, false),
 ];
 
 /** The ground a prop covers. */

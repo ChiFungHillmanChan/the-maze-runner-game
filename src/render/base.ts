@@ -359,8 +359,62 @@ function shelter(k: Kit): void {
   k.add(box(w - 2 * t, 0.04, d - t), TIMBER_LIGHT, [0, 0.02, t / 2]);
 }
 
+/** The duty board: two posts, a plank board with a cap and a few notices pinned to its front. */
+function board(k: Kit): void {
+  const { w } = k, post = 0.14;
+  for (const s of [-1, 1]) k.add(box(post, 2.2, post), TIMBER_DARK, [s * (w / 2 - 0.1), 1.1, 0]);
+  k.add(box(w, 1.1, 0.1), TIMBER_LIGHT, [0, 1.5, 0]);
+  k.add(box(w + 0.2, 0.08, 0.3), TIMBER_DARK, [0, 2.12, 0]);
+  k.add(box(w - 0.1, 0.06, 0.12), TIMBER_DARK, [0, 0.98, 0]);
+  // Notices of different sizes, and the nails that hold them.
+  const notes: readonly (readonly [number, number, number, number])[] = [[-0.8, 1.6, 0.5, 0.42], [-0.15, 1.52, 0.4, 0.5], [0.45, 1.62, 0.45, 0.36], [0.9, 1.45, 0.28, 0.4]];
+  for (const [u, y, nw, nh] of notes) {
+    k.front(u, y, nw, nh, PLASTER, 0.02);
+    k.front(u, y + nh / 2 - 0.05, 0.05, 0.05, IRON, 0.035);
+  }
+}
+
+/** The woodpile: logs lying along its front in rows, 5, 4, 3 and 2, held at each end by two stakes. */
+function woodpile(k: Kit): void {
+  const { w, d } = k, r = 0.15, len = w - 0.3;
+  const shades = [TIMBER, TIMBER_LIGHT, 0x6b4f33];
+  for (let row = 0, y = r; row < 4; row++, y += r * 1.75) {
+    const n = 5 - row;
+    for (let i = 0; i < n; i++) {
+      const z = (i - (n - 1) / 2) * ((d - 2 * r) / 4);
+      const x = (jitter(row, i) - 0.5) * 0.12;
+      k.add(new THREE.CylinderGeometry(r, r, len - jitter(i, row + 3) * 0.2, 7).rotateZ(Math.PI / 2), shades[(row + i) % shades.length], [x, y, z]);
+    }
+  }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.add(box(0.1, 1.15, 0.1), TIMBER_DARK, [sx * (w / 2 - 0.08), 0.575, sz * (d / 2 - 0.08)]);
+}
+
+/** The herb bed: a soil bed edged in boards, four rows of low herbs and a few in flower. Walkable, like a field. */
+function herbBed(k: Kit): void {
+  const { w, d } = k, edge = 0.12;
+  k.add(box(w, 0.08, d), SOIL, [0, 0.04, 0]);
+  for (const s of [-1, 1]) {
+    k.add(box(w, 0.22, edge), TIMBER, [0, 0.11, s * (d / 2 - edge / 2)]);
+    k.add(box(edge, 0.22, d - 2 * edge), TIMBER, [s * (w / 2 - edge / 2), 0.11, 0]);
+  }
+  const rows = 4, step = 0.5, n = Math.floor((w - 1) / step);
+  for (let r = 0; r < rows; r++) {
+    const z = (r - (rows - 1) / 2) * ((d - 0.8) / (rows - 1));
+    k.add(box(w - 0.5, 0.1, 0.4), SOIL_RIDGE, [0, 0.1, z]);
+    for (let i = 0; i <= n; i++) {
+      const x = -(n * step) / 2 + i * step + (jitter(r, i) - 0.5) * 0.12;
+      const zz = z + (jitter(i, r + 11) - 0.5) * 0.1;
+      if (r % 2 === 0) k.add(new THREE.IcosahedronGeometry(0.17, 0).scale(1, 0.75, 1), r === 0 ? 0x5f8a45 : 0x7d9a6a, [x, 0.27, zz]);
+      else {
+        k.add(new THREE.ConeGeometry(0.07, 0.45, 5), 0x6a5a9a, [x, 0.36, zz]);
+        k.add(new THREE.IcosahedronGeometry(0.1, 0).scale(1, 0.7, 1), 0x4f7a3a, [x, 0.17, zz]);
+      }
+    }
+  }
+}
+
 const BUILDERS: Record<BaseProp['kind'], (k: Kit, p: BaseProp) => void> = {
-  cage, cookhouse, healer, workshop, chartHouse, bellTower, hut, shelter, pen, campfire,
+  cage, cookhouse, healer, workshop, chartHouse, bellTower, hut, shelter, pen, campfire, board, woodpile, herbBed,
   field: (k, p) => field(k, BASE_PROPS.filter((q) => q.kind === 'field').indexOf(p)),
 };
 

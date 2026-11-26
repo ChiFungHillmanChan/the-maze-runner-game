@@ -235,6 +235,17 @@ export const CONFIG = {
   TALK: { openGrace: 0.25 },
 
   /**
+   * Duties and their mini-tasks (spec §6.5; people/tasks). `beat` s between the beats of a rhythm, a press within
+   * `beatWindow` s of one counting; `hold` s held for one count of a hold; `reach` m from a station the task counts
+   * there; `leave` m from its station the task is dropped; `walkFor` m/s the walk minSeconds times a task by; `near` m
+   * within which a person works beside you (their duty trust).
+   */
+  DUTIES: { beat: 0.8, beatWindow: 0.25, hold: 0.8, reach: 2.2, leave: 12, walkFor: 4, near: 15 },
+
+  /** Crops (people/crops): a sown bed ripens after `growDays` dawns on which it was watered. */
+  CROPS: { growDays: 3 },
+
+  /**
    * The whisperers' meetings (ruling C4; people/cover seenBy): standing at their meeting, they see the player within
    * `notice` m unless cover is between, and break up. Low cover right by a watcher hides nothing: the last
    * `watcherClear` m of the line to them is theirs to see over.

@@ -42,9 +42,23 @@ describe('the base layout (spec §5.3)', () => {
     expect(counts).toEqual({ cage: 1, field: 4, pen: 1, hut: 6, shelter: 1, cookhouse: 1, healer: 1, workshop: 1, chartHouse: 1, bellTower: 1, campfire: 1 });
     expect(new Set(BASE_PROPS.map((p) => p.id)).size).toBe(BASE_PROPS.length);
     expect(cage()).toMatchObject({ x: 0, z: 0, w: 3, d: 3, solid: true });
-    for (const f of of('field')) expect(f.solid).toBe(false); // walkable
+    for (const f of [...of('field'), ...of('herbBed')]) expect(f.solid).toBe(false); // walkable
     expect(shelter().solid).toBe(false); // walked into: its walls are solid instead (BASE_SOLIDS)
-    for (const p of BASE_PROPS) if (p.kind !== 'field' && p.kind !== 'shelter') expect(p.solid).toBe(true);
+    for (const p of BASE_PROPS) if (p.kind !== 'field' && p.kind !== 'herbBed' && p.kind !== 'shelter') expect(p.solid).toBe(true);
+  });
+
+  test('the duty board, woodpile and herb bed are in the layout (ruling C12)', () => {
+    expect(of('board')).toHaveLength(1);
+    expect(of('woodpile')).toHaveLength(1);
+    expect(of('herbBed')).toHaveLength(1);
+    expect(BASE_PROPS.find((p) => p.id === 'dutyBoard')).toMatchObject({ kind: 'board', w: 2.4, d: 0.3, solid: true });
+    expect(BASE_PROPS.find((p) => p.id === 'woodpile')).toMatchObject({ kind: 'woodpile', w: 3, d: 1.5, turn: 1, solid: true });
+    expect(BASE_PROPS.find((p) => p.id === 'herbBed')).toMatchObject({ kind: 'herbBed', w: 8, d: 4, solid: false });
+    // The board is by the cross path where everyone passes, the woodpile by the workshop, the herb bed by the healer's.
+    const near = (a: BaseProp, b: BaseProp) => gap(footprint(a), footprint(b));
+    expect(near(one('board'), one('cookhouse'))).toBeLessThan(15);
+    expect(near(one('woodpile'), one('workshop'))).toBeLessThan(15);
+    expect(near(one('herbBed'), one('healer'))).toBeLessThan(15);
   });
 
   test('turn 1 swaps the width and depth of a footprint', () => {
@@ -92,7 +106,7 @@ describe('the base layout (spec §5.3)', () => {
     const rim = footprint(cage());
     const solids = BASE_SOLIDS.filter((b) => !same(b, rim));
     expect(solids).toHaveLength(BASE_SOLIDS.length - 1); // the rim is in the list once
-    for (const b of [...solids, ...of('field').map(footprint)]) {
+    for (const b of [...solids, ...of('field').map(footprint), ...of('herbBed').map(footprint)]) {
       // The paths are |x| <= 4 and |z| <= 4; 4 m more each side is kept clear (ruling R2).
       expect(b.minX >= 8 || b.maxX <= -8).toBe(true);
       expect(b.minZ >= 8 || b.maxZ <= -8).toBe(true);
@@ -138,7 +152,7 @@ describe('the base layout (spec §5.3)', () => {
   test('every building has a front facing the cross path it is turned to, with a door step just outside it', () => {
     const buildings = BASE_PROPS.filter((p) => hasFront(p.kind));
     expect(buildings.map((p) => p.kind).sort()).toEqual(
-      BASE_PROPS.filter((p) => !['cage', 'field', 'campfire'].includes(p.kind)).map((p) => p.kind).sort());
+      BASE_PROPS.filter((p) => !['cage', 'field', 'campfire', 'board', 'woodpile', 'herbBed'].includes(p.kind)).map((p) => p.kind).sort());
     for (const p of buildings) {
       const f = frontOf(p), b = footprint(p), s = doorStep(p);
       expect(f).toBe(p.turn === 0 ? (p.z < 0 ? 'S' : 'N') : (p.x < 0 ? 'E' : 'W'));

@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { TREES } from '../core/baseLayout';
 import { CAST, npcDef, type NpcId } from './cast';
+import { growAtDawn } from './crops';
 
 // What the newcomer has done to the base and its people (spec §6.5, §10): trust with each person, the story's act and
 // flags, the stores, the four fields, the trees felled, the meal bonus and what the player carries. All of it goes
@@ -197,6 +198,11 @@ function readBeds(raw: unknown): Bed[] | null {
     beds.push({ stage: stage as BedStage, growth, wateredOn });
   }
   return beds;
+}
+
+/** A dawn after `cycle`, the day that is ending: the fields grow (people/crops). Game calls it on the `dawn` action. */
+export function peopleAtDawn(s: PeopleState, cycle: number): void {
+  growAtDawn(s.beds, cycle);
 }
 
 /** Trust read as a level: 0 below the first of TRUST.levels, up to 3 from the last. */

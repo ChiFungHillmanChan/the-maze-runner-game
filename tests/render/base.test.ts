@@ -197,6 +197,24 @@ describe('the base, built (spec §5.3)', () => {
     expect(seats.receiveShadow).toBe(true);
   });
 
+  test('the board, woodpile and herb bed are drawn: a board on posts, a stack of logs, a bed of herbs low enough to walk over', () => {
+    const board = vertices(allParts(one('board'))), pile = vertices(allParts(one('woodpile'))), herbs = vertices(allParts(one('herbBed')));
+    // The board: a slab on two posts, taller than a person's chest, its boards above the knee.
+    expect(Math.max(...board.map((v) => v.y))).toBeGreaterThan(1.8);
+    expect(board.some((v) => v.y > 1.4)).toBe(true);
+    // The pile: knee to chest high, stacked in rows.
+    expect(Math.max(...pile.map((v) => v.y))).toBeGreaterThan(0.6);
+    expect(Math.max(...pile.map((v) => v.y))).toBeLessThan(1.6);
+    expect(pile.length).toBeGreaterThan(300);
+    // The herb bed is walkable: nothing above the knee, nothing outside the plot, and plenty of plants in it.
+    const b = footprint(one('herbBed'));
+    expect(herbs.length).toBeGreaterThan(300);
+    for (const v of herbs) {
+      expect(v.y).toBeLessThanOrEqual(0.9);
+      expect(v.x >= b.minX - 0.01 && v.x <= b.maxX + 0.01 && v.z >= b.minZ - 0.01 && v.z <= b.maxZ + 0.01).toBe(true);
+    }
+  });
+
   test('the paths lie flat just above the grass, gate to gate', () => {
     const g = buildBase(tex);
     const paths = box(g.getObjectByName('basePaths')!);
