@@ -31,6 +31,9 @@ import { WallTick } from './wallTick';
 /** Real seconds between map updates: what the player sees is taken in, and the journal or mini map redrawn, this often. */
 const MAP_TICK = 0.25;
 
+/** Between the toasts raised in one frame, shown as one. */
+const TOAST_JOIN = ' · ';
+
 /** The Chart House board is put away once the player is this many metres past its reach (MAP.boardReach). */
 const BOARD_WALK_OFF = 1;
 
@@ -149,7 +152,10 @@ export class GameUi {
   use: UseTarget | null = null;
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
-  /** The run line under the day, which wins over the duty line while set: a runner test running (RunnerSystem sets it). */
+  /**
+   * The run line under the day, which wins over the duty line while set: a runner test running, or a runner day's run
+   * (RunnerSystem sets it).
+   */
   runLine: string | null = null;
   /**
    * Whether a tap on the mini map may open the journal now. RunControl sets the rule (miniMapTapOpens: only when the
@@ -166,8 +172,8 @@ export class GameUi {
   /** The mini map's sketch args, kept across ticks: each tick sets the memory and the state index in place. */
   private readonly miniArgs: SketchArgs;
   private readonly fade: Fade;
-  /** A toast waiting for the next HUD update. */
-  private toast: string | null = null;
+  /** The toasts raised since the last HUD update, in order, each once: it shows them as one, so none hides another. */
+  private readonly toasts: string[] = [];
   /** Real seconds to the next map update. */
   private readonly mapTick = new WallTick(MAP_TICK);
   /** Debug Alt+M: the journal draws every cell as seen. */
@@ -210,9 +216,9 @@ export class GameUi {
     return this.r.night.hiddenIn >= 0;
   }
 
-  /** A toast on the next HUD update. */
+  /** A toast on the next HUD update, with any others raised before it (TOAST_JOIN). */
   notify(text: string): void {
-    this.toast = text;
+    if (!this.toasts.includes(text)) this.toasts.push(text);
   }
 
   /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
@@ -290,13 +296,13 @@ export class GameUi {
       phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
       pages: run.pages.filter(Boolean).length,
       prompt: this.use && this.promptFor(this.use),
-      toast: this.toast,
+      toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null,
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
       duty: this.runLine ?? this.duty,
     });
-    this.toast = null;
+    this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));
     this.touchSource.setCrouched(player.crouched);
   }

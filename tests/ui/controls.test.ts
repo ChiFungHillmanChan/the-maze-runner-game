@@ -83,6 +83,9 @@ test('every debug key the game registers is in the list the settings show, and n
   for (const [, key, label] of registered) expect(key).toBe(label);
   expect(registered.map((m) => m[1]).sort()).toEqual(Object.keys(DEBUG_CONTROLS).sort());
   expect(game).not.toMatch(/debug\.addKey\('[^']+', '/); // no label written outside the list
+  // The runners' debug keys (Phase 3): registered, and listed with these words.
+  expect(registered.map((m) => m[1])).toEqual(expect.arrayContaining(['Alt+T', 'Alt+Y', 'Alt+L']));
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the runner test', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
 test('the journal map zooms with the wheel and R centres it', () => {
