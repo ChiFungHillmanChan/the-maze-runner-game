@@ -24,7 +24,11 @@ export type Interaction =
   /** The running task's station, with what E does there now (its step's prompt and the Use button's verb). */
   | { kind: 'task'; prompt: string; verb: string }
   /** The cookhouse's serving table (game/baseLife): eat a meal there now, or else take a bowl to give someone. */
-  | { kind: 'cookhouse'; eat: boolean };
+  | { kind: 'cookhouse'; eat: boolean }
+  /** The runner test's start post: take the test, or run the course again once it has been passed. */
+  | { kind: 'runnerTest'; again: boolean }
+  /** The Chart House board: it says the zones' chart. */
+  | { kind: 'chartBoard' };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;

@@ -28,7 +28,7 @@ const MAP_TICK = 0.25;
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
 /** The uses whose words never change. */
-const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse'>, { prompt: string; verb: string }> = {
+const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
@@ -36,6 +36,7 @@ const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhou
   exit: { prompt: 'Use the panel', verb: 'Panel' },
   coreDoor: { prompt: 'Open the sealed door', verb: 'Open' },
   board: { prompt: 'Read the duty board', verb: 'Read' },
+  chartBoard: { prompt: 'Read the Chart House board', verb: 'Read' },
 };
 
 /** The serving table's words: eating at a meal, or a bowl to give someone. */
@@ -51,6 +52,7 @@ export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
   if (t.kind === 'task') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
+  if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the runner test', verb: 'Run' };
   return USE[t.kind];
 }
 

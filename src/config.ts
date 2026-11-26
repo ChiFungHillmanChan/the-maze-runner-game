@@ -274,6 +274,39 @@ export const CONFIG = {
    */
   MEALS: { sprintBonus: 1.5 },
 
+  /**
+   * The passages (Phase 3): each night's shift also raises `min` to `max` locks, passages shut for the night. Each lock
+   * must force a detour of at least `minDetour` cells in the state that follows, and the planner tries up to `tries`
+   * candidates for each before giving up on it.
+   */
+  LOCKS: { min: 2, max: 3, minDetour: 24, tries: 12 },
+
+  /**
+   * The runner test (spec §6.3), offered from day `day`: a course east along a line `fromWall` m inside the south wall,
+   * `limit` s to run it, starting `startIn` m in from the wall's west end. The player passes pairs of posts `halfWidth` m
+   * either side of the line at each x of `flags`, straying no more than `stray` m, and finishes with a sprint slam into
+   * the east wall: a sprinting step that moves under `slamShare` of what was intended, after one that moved at least
+   * `freeShare` of it. The test is armed `armFor` s from the start post, which answers within `reach` m.
+   */
+  RUNNER_TEST: {
+    day: 6, limit: 27, fromWall: 3.7, startIn: 6.7, flags: [-30, 0, 30], halfWidth: 3.5, stray: 5, armFor: 20, reach: 2.2,
+    slamShare: 0.4, freeShare: 0.9,
+  },
+
+  /**
+   * The runners' days: each NPC runner is out between `leave` and `back` s of the cycle, jogging at `speed` m/s on
+   * average and never above `maxSpeed`. The chart takes the latest day, within `lookBack` days, on which a runner ran a
+   * zone and came home.
+   */
+  RUNNERS: { leave: 60, back: 440, speed: 3.2, maxSpeed: 4.5, lookBack: 30 },
+
+  /**
+   * The Chart House map: `forecast` is how many nights past the coming one a forecast covers, Pell's (`pell`) or the
+   * rescue's (`rescue`); Pell's comes from day `pellDay`. The board answers within `boardReach` m. The corner mini map
+   * spans `mini.span` cells and is `mini.size` px square (`mini.touchSize` in touch mode).
+   */
+  MAP: { forecast: { pell: 1, rescue: 3 }, pellDay: 22, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */
