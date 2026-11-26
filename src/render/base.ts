@@ -225,7 +225,9 @@ function chartHouse(k: Kit): void {
       [2.6 + (x0 + x1) / 2, 1.75 + (y0 + y1) / 2, k.d / 2 + 0.1]);
   }
   k.frontWindow(-2.8, 1.85, 1.0, 0.9);
-  for (const s of [-1, 1] as const) k.side(s, 0, 1.85, 1.0, 0.9, WINDOW);
+  // A window on the left end only: the middle of the right end, the east face CHART_BOARD stands at, carries the
+  // runners' board (render/runnerProps).
+  k.side(-1, 0, 1.85, 1.0, 0.9, WINDOW);
   k.roof(H, 2.2, 0.4, SLATE, 0xbfc3c6);
 }
 

@@ -149,6 +149,8 @@ export class GameUi {
   use: UseTarget | null = null;
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
+  /** The run line under the day, which wins over the duty line while set: a runner test running (RunnerSystem sets it). */
+  runLine: string | null = null;
   /**
    * Whether a tap on the mini map may open the journal now. RunControl sets the rule (miniMapTapOpens: only when the
    * Journal button would); until it does, taps do nothing.
@@ -292,7 +294,7 @@ export class GameUi {
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: this.duty,
+      duty: this.runLine ?? this.duty,
     });
     this.toast = null;
     this.touchSource.setUse(useLabel(this.use, run.pages));
