@@ -30,8 +30,8 @@ Once the Husks have screamed you can sleep on your bedroll in the shelter, and w
 
 Sixteen people live in the base when you arrive, and two more come up in the cage later. Each has a name, a face and a job of their own, and keeps to a daily routine on the base's worn paths: work at their place, meals at the cookhouse, the evening fire, sleep in their hut. The runners head out through the gates in the morning and are back before dusk.
 
-- **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, a personal story told over three or four talks, and everyday things to say that change with the days. Not everyone wants to talk.
-- **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them. Enough trust unlocks something a person can do for you: a tip, a skill, a bit of gossip.
+- **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, the first part of a personal story (the rest of each is still being written), and everyday things to say that change with the days. Not everyone wants to talk.
+- **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them. Enough trust earns a promise from some people. Two already keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, and Ewan sharpens your tools so every job takes fewer strokes. The rest are still to come.
 - **Duties.** Each morning the duty board names your job for the day: farming or woodcutting with Bram, cooking, healing, building, or herding the goats. A duty is a few short, hands-on tasks, each one to three minutes long, shown on a task panel: hold to pick a crop or chop a trunk, press in time to dig or hammer, carry seed, water, logs and herbs from one place to another. Work near the person whose job it is and they come to trust you. The fields grow over the days: till a bed, sow it, water it, and after three watered dawns it is ready to pick. Some days someone gets hurt at work and lies at the healer's until a bandage gets them up.
 - **Meals.** Cooking at the cookhouse turns crops into meals. Eat at the serving table at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and give it to someone.
 - **Crouching.** Press C (or Crouch) to crouch. You move slowly and quietly, a Husk behind you senses you only up close, and in the base the crops, fences and trees hide you from people.
@@ -63,13 +63,13 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Click | Tap | Start, or resume after a pause |
 | Mouse | Drag on the right half | Look around |
 | W A S D | Thumb on the left half | Move |
-| Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch |
+| Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
 | E | Use | Talk to someone, read the duty board, work at your duty, eat or take a bowl at the cookhouse, take a page, hide or step out, sleep, open the sealed door or the exit panel |
 | E (hold) | Use (hold) | A duty step that asks you to hold, such as picking a crop |
 | E (to the beat) | Use (to the beat) | A duty step that asks for a beat, such as digging: press as the dot on the task panel lights |
 | 1–4 or click | Tap a reply | Pick a reply in a talk |
-| Esc | × on the talk panel | Walk away from a talk with nothing said |
+| Esc (in a talk) | × on the talk panel | Walk away from a talk with nothing said |
 | F | Lantern | Lantern on or off (dusk and night). You see further, but Husks see you from further too |
 | Tab or J | Journal | Open or close the journal (Map, Pages, Code, People). The game keeps running while it is open |
 | Q | Tap a tab | Next journal tab |
@@ -77,7 +77,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Wheel | Pinch, or + and − beside the map | Zoom the map |
 | R | Centre on the map | Centre the map on you |
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
-| Esc | Pause | Pause |
+| Esc (any other time) | Pause | Pause |
 
 Settings lists every control, and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
 
