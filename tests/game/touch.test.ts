@@ -41,9 +41,12 @@ test('the Crouch button toggles, and its label follows', () => {
   expect(crouchLabel(false)).toBe('Crouch');
   expect(crouchLabel(true)).toBe('Stand');
   const keys: InputFrame = {
-    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false, pen: false,
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false,
   };
-  const none: TouchFrame = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false };
+  const none: TouchFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+  };
   const tap: TouchFrame = { ...none, crouch: true };
   const p = newPlayer(0);
   const frame = (t: TouchFrame) => stepPlayer(p, withTouch(keys, t), () => [], 1 / 60);
@@ -58,7 +61,8 @@ test('the Crouch button toggles, and its label follows', () => {
 test('on touch a crouched player at full tilt creeps on; only Stand stands them up', () => {
   const P = CONFIG.PLAYER, dt = 1 / 60;
   const keys: InputFrame = {
-    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false, pen: false,
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false,
   };
   const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
   const fingers = new FingerTracker();
@@ -87,6 +91,42 @@ test('on touch a crouched player at full tilt creeps on; only Stand stands them 
   expect(p.crouched).toBe(true);
   expect(frame(false, { ...keys, sprint: true })).toBeCloseTo(P.sprint);
   expect(p.crouched).toBe(false);
+});
+
+test('useHeld follows the touch Use finger', () => {
+  const f = new FingerTracker();
+  expect(f.useHeld).toBe(false);
+  expect(f.down(7, 760, 330, 'use')).toBe(true); // the Use button's finger, down
+  expect(f.useHeld).toBe(true);
+  // A thumb on the stick and a look drag come and go beside it; the Use finger holds on, and turns nothing.
+  f.down(8, 100, 300, 'stick');
+  f.down(9, 500, 200, 'look');
+  f.move(8, 100, 300 - R);
+  f.move(7, 790, 300); // sliding on the button
+  expect(f.take()).toMatchObject({ forward: 1, lookDX: 0, lookDY: 0 });
+  f.up(8);
+  f.up(9);
+  expect(f.useHeld).toBe(true);
+  expect(f.down(10, 770, 320, 'use')).toBe(false); // one Use finger at a time
+  f.up(7); // lifted
+  expect(f.useHeld).toBe(false);
+  f.down(7, 760, 330, 'use');
+  f.cancel(7); // the browser took it
+  expect(f.useHeld).toBe(false);
+  f.down(7, 760, 330, 'use');
+  f.release(); // hidden, or portrait
+  expect(f.useHeld).toBe(false);
+  // The frame TouchSource sends carries it, and Input ORs it with a held E.
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
+  expect(touchFrame(move, taps, false, true).useHeld).toBe(true);
+  expect(touchFrame(move, taps, false, false).useHeld).toBe(false);
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false,
+  };
+  expect(withTouch(keys, touchFrame(move, taps, false, true)).useHeld).toBe(true);
+  expect(withTouch({ ...keys, useHeld: true }, touchFrame(move, taps, false, false)).useHeld).toBe(true);
 });
 
 test('cancel releases the stick (Review Focus 1)', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { TimePoint } from '../../src/core/clock';
+import { GameClock, type TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { SPAWN } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
@@ -13,7 +13,7 @@ import {
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
-import { applyTrust, livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
+import { applyTrust, livePeople, newPeople, peopleAtDawn, setFlag, snapshotPeople } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -29,23 +29,66 @@ const night = (day: number, t = 140): TimePoint => ({ day, phase: 'night', t });
 
 describe('dawn', () => {
   test('after a night outside the Yard: it counts, and the run saves at this cycle', () => {
-    expect(runFlow({ kind: 'dawn', cycle: 3 }, state())).toEqual([{ kind: 'dawn', nightOutside: true }, { kind: 'save', cycle: 3 }]);
+    expect(runFlow({ kind: 'dawn', cycle: 3 }, state())).toEqual([{ kind: 'dawn', cycle: 3, nightOutside: true }, { kind: 'save', cycle: 3 }]);
   });
 
   test('after a night in the Yard, off the grid, or caught tonight: it does not count', () => {
     for (const s of [state({ playerCell: YARD_CENTRE }), state({ playerCell: -1 }), state({ caughtTonight: true })]) {
-      expect(runFlow({ kind: 'dawn', cycle: 2 }, s)).toEqual([{ kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: 2 }]);
+      expect(runFlow({ kind: 'dawn', cycle: 2 }, s)).toEqual([{ kind: 'dawn', cycle: 2, nightOutside: false }, { kind: 'save', cycle: 2 }]);
     }
   });
 
   test('the dawns of day 7 and every later day save too: the run has no last dawn', () => {
     for (const cycle of [7, 8, 40]) {
-      expect(runFlow({ kind: 'dawn', cycle }, state())).toEqual([{ kind: 'dawn', nightOutside: true }, { kind: 'save', cycle }]);
+      expect(runFlow({ kind: 'dawn', cycle }, state())).toEqual([{ kind: 'dawn', cycle, nightOutside: true }, { kind: 'save', cycle }]);
     }
   });
 
   test('a dawn after the run is over never saves', () => {
     expect(runFlow({ kind: 'dawn', cycle: 2 }, state({ status: 'won' })).at(-1)).toEqual({ kind: 'clearSave' });
+  });
+});
+
+describe('the dawn action carries the cycle it ends', () => {
+  test("from the clock's dawn, a wake and a jump over a dawn", () => {
+    // The clock's own: the dawn its night 3 runs into is cycle 3's (Game hands the phase event's day to the flow).
+    const clock = new GameClock([], night(3, CONFIG.NIGHT - 0.5));
+    const e = clock.advance(1).find((x) => x.type === 'phase' && x.phase === 'dawn');
+    expect(e).toEqual({ type: 'phase', phase: 'dawn', day: 3 });
+    expect(runFlow({ kind: 'dawn', cycle: e!.type === 'phase' ? e!.day : 0 }, state())[0]).toEqual({ kind: 'dawn', cycle: 3, nightOutside: true });
+    // A wake: sleep on night 5 wakes at cycle 5's dawn, and that dawn ends cycle 5.
+    const slept = runFlow({ kind: 'sleep', night: 5 }, state({ playerCell: YARD_CENTRE }));
+    expect(slept.filter((a) => a.kind === 'dawn')).toEqual([{ kind: 'dawn', cycle: 5, nightOutside: false }]);
+    // A jump over a dawn (debug N, night 6 to night 7): the dawn it crossed ends cycle 6, though the clock reads day 7.
+    const to = night(7, 2);
+    const cycle = dawnCrossed(night(6), to)!;
+    expect(runFlow({ kind: 'dawn', cycle }, state())[0]).toEqual({ kind: 'dawn', cycle: 6, nightOutside: true });
+    expect(to.day).toBe(7);
+  });
+
+  test('the beds grow on the dawn action, before its save: a reload right after the dawn has the grown field', () => {
+    // Game carries the actions out in runFlow's order: 'dawn' grows the beds (peopleAtDawn, with its cycle), then
+    // 'save' snapshots the people. Field 2 was sown and watered on cycle 4, one dawn short of ripe.
+    const people = livePeople(newPeople());
+    people.beds[1] = { stage: 'sown', growth: CONFIG.CROPS.growDays - 1, wateredOn: 4 };
+    const saves: ReturnType<typeof dawnSave>[] = [];
+    const acts = runFlow({ kind: 'dawn', cycle: 4 }, state());
+    expect(acts.map((a) => a.kind)).toEqual(['dawn', 'save']);
+    for (const a of acts) {
+      if (a.kind === 'dawn') peopleAtDawn(people, a.cycle);
+      if (a.kind === 'save') saves.push(dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), people));
+    }
+    expect(saves).toHaveLength(1);
+    expect(saves[0].people.beds[1]).toEqual({ stage: 'ripe', growth: CONFIG.CROPS.growDays, wateredOn: 4 });
+    // So does a sleep's dawn: the wake, then the dawn, then the save.
+    const slept = livePeople(newPeople());
+    slept.beds[1] = { stage: 'sown', growth: 0, wateredOn: 5 };
+    let saved: ReturnType<typeof dawnSave> | null = null;
+    for (const a of runFlow({ kind: 'sleep', night: 5 }, state({ playerCell: YARD_CENTRE }))) {
+      if (a.kind === 'dawn') peopleAtDawn(slept, a.cycle);
+      if (a.kind === 'save') saved = dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), slept);
+    }
+    expect(saved!.people.beds[1].growth).toBe(1);
   });
 });
 
@@ -116,7 +159,7 @@ describe('sleep', () => {
   test('on night 6: wake at this cycle\'s dawn where the bedroll is, and save at it', () => {
     expect(runFlow({ kind: 'sleep', night: 6 }, state({ playerCell: YARD_CENTRE }))).toEqual([
       { kind: 'wake', cycle: 6 },
-      { kind: 'dawn', nightOutside: false },
+      { kind: 'dawn', cycle: 6, nightOutside: false },
       { kind: 'save', cycle: 6 },
     ]);
   });
@@ -124,7 +167,7 @@ describe('sleep', () => {
   test('on night 7: wake at dawn 7 and save it, as on any night; the run goes on', () => {
     expect(runFlow({ kind: 'sleep', night: 7 }, state({ playerCell: YARD_CENTRE }))).toEqual([
       { kind: 'wake', cycle: 7 },
-      { kind: 'dawn', nightOutside: false },
+      { kind: 'dawn', cycle: 7, nightOutside: false },
       { kind: 'save', cycle: 7 },
     ]);
   });

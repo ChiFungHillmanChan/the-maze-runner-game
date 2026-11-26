@@ -12,6 +12,8 @@ import type { MoveInput } from './player';
 export interface TouchFrame extends MoveInput {
   /** Use, once per tap. */
   interact: boolean;
+  /** The Use button's finger is down (FingerTracker.useHeld): a hold step counts while it is. */
+  useHeld: boolean;
   /** Lantern, once per tap. */
   lantern: boolean;
   /** Journal, once per tap. */
@@ -28,8 +30,11 @@ export interface TouchInput {
   poll(): TouchFrame;
 }
 
-/** Where a finger landed: the stick walks, look turns the view. Buttons take their own fingers. */
-export type Zone = 'stick' | 'look';
+/**
+ * Where a finger landed: the stick walks, look turns the view. Buttons take their own fingers; the Use button's is
+ * tracked too (`use`), since a hold step counts while it stays down.
+ */
+export type Zone = 'stick' | 'look' | 'use';
 
 /** What changes whether the run has the player in touch mode. Portrait and landscape: the device turned. */
 export type EngageEvent = 'resume' | 'pause' | 'hidden' | 'portrait' | 'landscape';
@@ -59,7 +64,7 @@ export function pressEndsTouch(mode: TouchMode, pointerType: string): boolean {
 }
 
 /** The zone a finger landing at screen x takes, on a screen `width` px wide. */
-export function zoneAt(x: number, width: number): Zone {
+export function zoneAt(x: number, width: number): 'stick' | 'look' {
   return x < CONFIG.TOUCH.stickZone * width ? 'stick' : 'look';
 }
 
@@ -107,11 +112,11 @@ export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'jo
  * sends it. The stick never stands a crouched player up (ruling P2-R20): at full tilt they creep on at CROUCH.walk,
  * and only the Stand button gets them up (a keyboard's Shift still does). `crouched` is the player as the button shows
  * them (setCrouched). A tap on it this frame turns that over, so a tap on Stand at full tilt gets up and sprints at
- * once, and a tap on Crouch creeps at once.
+ * once, and a tap on Crouch creeps at once. `useHeld` is the Use button's finger, still down (FingerTracker.useHeld).
  */
-export function touchFrame(move: Omit<MoveInput, 'crouch'>, taps: TouchTaps, crouched: boolean): TouchFrame {
+export function touchFrame(move: Omit<MoveInput, 'crouch'>, taps: TouchTaps, crouched: boolean, useHeld = false): TouchFrame {
   const creeping = crouched !== taps.crouch;
-  return { ...move, ...taps, sprint: move.sprint && !creeping };
+  return { ...move, ...taps, useHeld, sprint: move.sprint && !creeping };
 }
 
 /** Whether the "turn your device sideways" card is up: touch mode is landscape only. A tall desktop window plays on. */
@@ -137,8 +142,9 @@ interface Finger {
 }
 
 /**
- * Every finger on the controls, each by its pointerId: one on the stick and one looking at most, so two thumbs walk
- * and look at once. A finger lifted or cancelled lets go of whatever it held, so the player never walks on alone.
+ * Every finger on the controls, each by its pointerId: one on the stick, one looking and one on the Use button at most,
+ * so two thumbs walk and look at once, or one holds Use. A finger lifted or cancelled lets go of whatever it held, so
+ * the player never walks on alone and no hold step counts on.
  */
 export class FingerTracker {
   private readonly fingers = new Map<number, Finger>();
@@ -192,6 +198,11 @@ export class FingerTracker {
     const dx = f.x - f.x0, dy = f.y - f.y0;
     const k = Math.min(1, r / (Math.hypot(dx, dy) || 1));
     return { x: f.x0, y: f.y0, dx: dx * k + 0, dy: dy * k + 0 };
+  }
+
+  /** Whether the Use button's finger is down: held from its pointerdown until it lifts, is cancelled or is released. */
+  get useHeld(): boolean {
+    return this.held('use') !== null;
   }
 
   /** This frame's walk and look. The look travel is consumed; the stick holds as long as its finger does. */

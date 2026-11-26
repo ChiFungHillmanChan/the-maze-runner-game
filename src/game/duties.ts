@@ -1,0 +1,312 @@
+import type * as THREE from 'three';
+import type { AudioEngine } from '../audio/audio';
+import { CONFIG } from '../config';
+import type { ClockEvent, TimePoint } from '../core/clock';
+import { BASE_PROPS, toWorld } from '../core/baseLayout';
+import { npcDef, type NpcId } from '../people/cast';
+import { DUTY_WITH, boardDuty, stationSpot, type DutyId, type StationId } from '../people/duties';
+import { cycleSeconds, type NpcPose } from '../people/routine';
+import { hasFlag, type PeopleState } from '../people/state';
+import { DutyRunner, TASKS, farmTaskFor, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { BedsView } from '../render/crops';
+import { taskPanel, type TaskPanelState } from '../ui/taskHud';
+import type { Interaction, UseAnchor } from './interact';
+import type { RunSystem, StepFrame } from './system';
+
+// The duties as a run system (spec §6.5; ruling C13): the duty board says each day's duty, a field whose bed needs
+// work starts its task, and the task's mini-steps count the player's E or Use (a press, a hold, a beat) at their
+// stations through the pure DutyRunner (people/tasks). The beds are drawn as they stand (render/crops).
+
+const D = CONFIG.DUTIES;
+
+/** A change of time this many seconds off what a step's dt accounts for is a jump of the clock (sleep, a debug key). */
+const JUMP = 1;
+/** Real seconds after a task ends before a field offers the next: the presses still coming in rhythm start nothing. */
+const REST = 1;
+/** Real seconds a count, or a missed beat, lights the panel. */
+const FLASH = 0.18;
+
+/** What each duty is, in a word, for `Today: Farming with Bram.` */
+const DUTY_WORK: Readonly<Record<DutyId, string>> = {
+  farmer: 'Farming', woodcutter: 'Woodcutting', cook: 'Cooking', healer: 'Healing', builder: 'Building', herder: 'Herding',
+};
+
+/** A duty as the board and the HUD name it: the work and who it is done with. */
+export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(DUTY_WITH[d]).name}`;
+
+/** What the duty board says on a day with duty `d`, or with none. */
+export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
+
+/** The toast when a task is done. */
+const DONE: Readonly<Record<TaskId, string>> = {
+  'farm.till': 'The field is dug.', 'farm.plant': 'The field is sown.', 'farm.water': 'The field is watered.', 'farm.harvest': 'The crop is in the store.',
+};
+
+/** The beds' stations, field1..field4. */
+const BEDS = ['bed1', 'bed2', 'bed3', 'bed4'] as const satisfies readonly StationId[];
+
+/** Work goes on by day and through dusk; nightfall drops it (DutyRunner.onClock) and nothing offers more until morning. */
+const working = (tp: TimePoint): boolean => tp.phase === 'day' || tp.phase === 'dusk';
+
+/** The bed (1..4) a station is, or null. */
+const bedOf = (id: StationId): number | null => {
+  const n = BEDS.indexOf(id as (typeof BEDS)[number]);
+  return n < 0 ? null : n + 1;
+};
+
+const BOARD = BASE_PROPS.find((p) => p.id === 'dutyBoard')!;
+/** The board answers at its face, so it is in view from its station and from anywhere closer. */
+const BOARD_FACE = toWorld(BOARD, 0, BOARD.d / 2);
+
+type Pt = { x: number; z: number };
+
+/** Metres from `p` to the segment a..b. */
+function toSegment(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x, dz = b.z - a.z, len = dx * dx + dz * dz;
+  const k = len === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len));
+  return Math.hypot(p.x - (a.x + k * dx), p.z - (a.z + k * dz));
+}
+
+/** What the panel needs of the task HUD (ui/taskHud TaskHud). */
+export interface DutyPanel {
+  show(s: TaskPanelState | null): void;
+}
+
+/** What the duties need of a run (Game). */
+export interface DutyHost {
+  readonly seed: number;
+  /** The run's scene, which the beds join. */
+  readonly scene: THREE.Object3D;
+  /** The stores, the beds, trust and the flags (Game.people): a finished task changes them. */
+  readonly people: PeopleState;
+  /** The people (PeopleSystem): who is on stage, and who today's duty is with, which they are told. */
+  readonly crowd: { readonly sim: { readonly poses: readonly NpcPose[] }; dutyNpc: NpcId | null };
+  /** Game seconds per real second (Game.timeScale): a step's dt is real seconds. */
+  timeScale(): number;
+  /** The task panel (GameUi.taskHud). */
+  readonly panel: DutyPanel;
+  /** The HUD's duty line under the day (GameUi.duty), or null for none. */
+  dutyLine(text: string | null): void;
+  /** A toast on the next HUD update. */
+  notify(text: string): void;
+  readonly audio: Pick<AudioEngine, 'footstep' | 'pickup'>;
+  /** The journal is open: no work is offered or counted until it closes (a task waits). */
+  journalOpen(): boolean;
+}
+
+/**
+ * The duty board, the fields' work and the task running now. The board and every field with work are use targets
+ * (priority 0); while a task runs, one `task` target stands at its step's station (priority 2, DUTIES.reach), so the
+ * task owns the press there over anyone nearer (Review Focus 5). E or Use counts toward the task only on a frame whose
+ * target is that one, and a hold only while it is. Everything the task asks is counted on real seconds of play (`now`),
+ * which stand still while the run is paused. A task is dropped, consuming nothing (Review Focus 4), DUTIES.leave m
+ * from its stations and its carries' ways between them, at nightfall and dawn, and on any jump of the clock.
+ */
+export class DutySystem implements RunSystem {
+  readonly runner = new DutyRunner();
+  readonly beds = new BedsView();
+  /** Real seconds of play: the task's clock, and its beat grid's. */
+  private now = 0;
+  /** When the running task began, on `now`, and the bed (1..4) it began at. */
+  private startedAt = 0;
+  private bed = 1;
+  /** The time at the last step, for the jumps. */
+  private last: TimePoint | null = null;
+  /** The day whose duty `duty` is (0 before the first step). */
+  private day = 0;
+  private duty: DutyId | null = null;
+  /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
+  private knownOn = 0;
+  /** The day a task of that day's duty was done. */
+  private doneOn = 0;
+  private restUntil = 0;
+  private flash: { kind: 'hit' | 'miss'; until: number } | null = null;
+
+  constructor(private readonly host: DutyHost) {
+    host.scene.add(this.beds);
+  }
+
+  anchors(tp: TimePoint): readonly UseAnchor[] {
+    if (this.host.journalOpen() || !working(tp)) return [];
+    const out: UseAnchor[] = [{ ...BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' } }];
+    const run = this.runner.run;
+    if (run) {
+      out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run) });
+      return out; // and no other field: a stray press never swaps the task
+    }
+    if (this.now < this.restUntil) return out;
+    const beds = this.host.people.beds;
+    BEDS.forEach((id, i) => {
+      if (farmTaskFor(beds[i], tp.day) !== null) out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id } });
+    });
+    return out;
+  }
+
+  /**
+   * The board says today's duty; a field with work starts its task (refused, consuming nothing, without the stores it
+   * needs). The task's own target takes the press here so nobody else acts on it; step() counts it.
+   */
+  use(t: Interaction, f: StepFrame): boolean {
+    const day = f.tp.day;
+    if (t.kind === 'board') {
+      const duty = this.dutyOn(day);
+      if (duty) this.knownOn = day;
+      this.host.notify(boardText(duty));
+      return true;
+    }
+    if (t.kind === 'task') return true;
+    if (t.kind !== 'duty') return false;
+    const bed = bedOf(t.station);
+    if (bed === null) return true; // no other station has work yet
+    const st = this.host.people, id = farmTaskFor(st.beds[bed - 1], day);
+    if (!id) {
+      this.host.notify('Nothing more to do here today.');
+      return true;
+    }
+    const def = TASKS[id];
+    // On the time this frame steps to, so the beat grid and the opening grace start with the press.
+    const now = this.now + f.dt;
+    const refusal = this.runner.start(def, st, now, hasFlag(st, 'special.ewan') ? D.sharpTools : 1, bed);
+    if (refusal) {
+      this.host.notify(refusal);
+      return true;
+    }
+    this.startedAt = now;
+    this.bed = bed;
+    this.flash = null;
+    if (def.duty === this.dutyOn(day)) this.knownOn = day;
+    return true;
+  }
+
+  /**
+   * One step of play: today's duty is known (and told to the people), then the running task hears this frame: E and a
+   * held Use if its target is this frame's, the station the player is at, and who works near them.
+   */
+  step(f: StepFrame): void {
+    this.now += f.dt;
+    const jumped = this.jumped(f);
+    this.last = { ...f.tp };
+    this.dutyOn(f.tp.day);
+    const run = this.runner.run;
+    if (!run) return;
+    if (jumped) {
+      this.drop();
+      return;
+    }
+    if (this.away(run, f)) {
+      this.drop();
+      this.host.notify('You walked away from the work.');
+      return;
+    }
+    const { player } = f;
+    const station = this.stationNow(run), at = this.spot(station, f.tp);
+    const onTask = f.target?.kind === 'task';
+    const near = this.host.crowd.sim.poses
+      .filter((p) => p.onStage && Math.hypot(p.x - player.x, p.z - player.z) <= D.near).map((p) => p.id);
+    const r = this.runner.step({
+      now: this.now, dt: f.dt, held: onTask && f.input.useHeld, pressed: onTask && f.input.interact,
+      at: Math.hypot(at.x - player.x, at.z - player.z) <= D.reach ? station : null,
+    }, this.host.people, f.tp.day, near);
+    this.heard(r, run, f.tp.day);
+  }
+
+  /** Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. */
+  onClock(e: ClockEvent): void {
+    if (!this.runner.run) return;
+    this.runner.onClock(e);
+    if (this.runner.run) return;
+    this.drop();
+    if (e.type === 'phase' && e.phase === 'night') this.host.notify('The work stops for the night.');
+  }
+
+  /** The beds as they stand, the task panel and the duty line, every drawn frame. */
+  draw(): void {
+    this.beds.update(this.host.people.beds);
+    const run = this.runner.run, flash = this.flash && this.now < this.flash.until ? this.flash.kind : null;
+    this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash) : null);
+    this.host.dutyLine(this.line());
+  }
+
+  dispose(): void {
+    this.runner.abandon();
+    this.host.panel.show(null);
+    this.host.dutyLine(null);
+    // Out of the scene first, so the scene's own disposal never meets the beds' freed buffers.
+    this.beds.removeFromParent();
+    this.beds.dispose();
+  }
+
+  /** The duty on `day`, worked out once a day and told to the people (TalkCtx.dutyToday). */
+  private dutyOn(day: number): DutyId | null {
+    if (day !== this.day) {
+      this.day = day;
+      this.duty = boardDuty(this.host.seed, day);
+      this.host.crowd.dutyNpc = this.duty ? DUTY_WITH[this.duty] : null;
+    }
+    return this.duty;
+  }
+
+  /** The HUD's duty line: once known that day, by day and dusk, `Duty: …` and then `Duty done`. */
+  private line(): string | null {
+    const tp = this.last;
+    if (!tp || !working(tp) || !this.duty || this.day !== tp.day) return null;
+    if (this.doneOn === tp.day) return 'Duty done';
+    return this.knownOn === tp.day ? `Duty: ${dutyLabel(this.duty)}` : null;
+  }
+
+  /** Whether the clock moved since the last step by more than JUMP s off what this step's dt accounts for. */
+  private jumped(f: StepFrame): boolean {
+    const last = this.last;
+    if (!last) return false;
+    if (last.day !== f.tp.day) return true;
+    return Math.abs(cycleSeconds(f.tp) - cycleSeconds(last) - f.dt * this.host.timeScale()) > JUMP;
+  }
+
+  /** Whether the player is more than DUTIES.leave m from every station of the task and every carry's way between two. */
+  private away(run: TaskRun, f: StepFrame): boolean {
+    const p = f.player, spot = (at: StepAt) => this.spot(this.resolve(at), f.tp);
+    let nearest = toSegment(p, spot(run.def.start), spot(run.def.start));
+    for (const s of run.def.steps) nearest = Math.min(nearest, toSegment(p, spot(s.from ?? s.at), spot(s.at)));
+    return nearest > D.leave;
+  }
+
+  /** A count lights the panel and thuds; a step or the task done chimes; a missed beat lights it red. */
+  private heard(r: StepResult, run: TaskRun, day: number): void {
+    if (r === 'none') return;
+    this.flash = { kind: r === 'miss' ? 'miss' : 'hit', until: this.now + FLASH };
+    if (r === 'beat') this.host.audio.footstep(false, 0.8);
+    if (r === 'step' || r === 'done') this.host.audio.pickup();
+    if (r !== 'done') return;
+    this.host.notify(DONE[run.def.id]);
+    if (run.def.duty === this.duty && day === this.day) this.doneOn = this.knownOn = day;
+    this.restUntil = this.now + REST;
+  }
+
+  /** Drops the running task, consuming nothing. */
+  private drop(): void {
+    this.runner.abandon();
+    this.restUntil = this.now + REST;
+  }
+
+  /** Where the task's next press is: a carry's pick-up until it is carried, else the step's own station. */
+  private stationNow(run: TaskRun): StationId {
+    const s = run.def.steps[run.stepIndex];
+    return this.resolve(s.gesture === 'carry' && !run.carrying ? s.from! : s.at);
+  }
+
+  /** What E does at the task's station now: the step's own words, or setting down what is carried. */
+  private taskTarget(run: TaskRun): Interaction {
+    const s = run.def.steps[run.stepIndex];
+    if (s.gesture === 'carry' && run.carrying) return { kind: 'task', prompt: 'Put it down', verb: 'Put down' };
+    return { kind: 'task', prompt: s.prompt, verb: s.verb };
+  }
+
+  /** A step's place as a station: `bed` is the bed the running task began at. */
+  private resolve(at: StepAt): StationId {
+    return at === 'bed' ? BEDS[this.bed - 1] : at;
+  }
+
+  private spot(id: StationId, tp: TimePoint): Pt {
+    return stationSpot(id, tp.day, this.host.seed, this.host.people.felled);
+  }
+}

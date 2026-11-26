@@ -4,7 +4,7 @@ import { newPlayer, stepPlayer } from '../../src/game/player';
 import type { TouchFrame } from '../../src/game/touch';
 
 const still: TouchFrame = {
-  forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false,
+  forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
 };
 
 // Node has EventTarget but no DOM: a fake document and element are enough to drive Input.
@@ -51,7 +51,8 @@ describe('Input', () => {
     const frame = input.poll();
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
-      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false, pen: false,
+      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+      pen: false,
     });
   });
 
@@ -94,6 +95,29 @@ describe('Input', () => {
     key('keydown', 'KeyM');
     expect(input.poll().pen).toBe(true);
     expect(input.poll().pen).toBe(false);
+  });
+
+  test('useHeld follows E held', () => {
+    expect(input.poll().useHeld).toBe(false);
+    key('keydown', 'KeyE');
+    expect(input.poll()).toMatchObject({ interact: true, useHeld: true }); // the press, and the hold it begins
+    key('keydown', 'KeyE', true); // auto-repeat while held
+    expect(input.poll()).toMatchObject({ interact: false, useHeld: true });
+    expect(input.poll()).toMatchObject({ interact: false, useHeld: true });
+    input.flush(); // a pause or a start forgets presses, not a key still held
+    expect(input.poll().useHeld).toBe(true);
+    key('keyup', 'KeyE');
+    expect(input.poll()).toMatchObject({ interact: false, useHeld: false });
+    // A touch source's held Use is a held E too: ORed with the key.
+    const t = { engaged: true, frames: [] as TouchFrame[], poll: () => t.frames.shift() ?? still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    t.frames.push({ ...still, useHeld: true });
+    expect(touched.poll().useHeld).toBe(true);
+    expect(touched.poll().useHeld).toBe(false);
+    key('keydown', 'KeyE');
+    t.frames.push({ ...still, useHeld: false });
+    expect(touched.poll().useHeld).toBe(true);
+    touched.dispose();
   });
 
   test('C toggles crouch once per press', () => {
@@ -179,7 +203,8 @@ describe('Input', () => {
     key('keydown', 'KeyD');
     t.frames.push({ ...still, forward: 0.5, strafe: -0.25, lookDX: 16, lookDY: -8, lantern: true, pause: true });
     expect(touched.poll()).toEqual({
-      forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, crouch: false, interact: false, lantern: true, journal: false, pause: true, pen: false,
+      forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, crouch: false, interact: false, useHeld: false, lantern: true, journal: false,
+      pause: true, pen: false,
     });
     key('keyup', 'KeyW');
     key('keyup', 'KeyD');

@@ -4,6 +4,8 @@ import type { TouchFrame, TouchInput } from './touch';
 export interface InputFrame extends MoveInput {
   /** E, once per press. */
   interact: boolean;
+  /** E held down now, or the touch Use button's finger: a duty task's hold step counts while it is (people/tasks). */
+  useHeld: boolean;
   /** F, once per press. */
   lantern: boolean;
   /** Tab or J, once per press. */
@@ -30,6 +32,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     lookDY: keys.lookDY + t.lookDY,
     crouch: keys.crouch || t.crouch,
     interact: keys.interact || t.interact,
+    useHeld: keys.useHeld || t.useHeld,
     lantern: keys.lantern || t.lantern,
     journal: keys.journal || t.journal,
     pause: keys.pause || t.pause,
@@ -88,6 +91,7 @@ export class Input {
       lookDY: this.dy,
       crouch: this.pressed.has('KeyC'),
       interact: this.pressed.has('KeyE'),
+      useHeld: k.has('KeyE'),
       lantern: this.pressed.has('KeyF'),
       journal: this.pressed.has('Tab') || this.pressed.has('KeyJ'),
       pause: this.pressed.has('Escape'),

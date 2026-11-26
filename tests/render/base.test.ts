@@ -66,18 +66,6 @@ describe('the base, built (spec §5.3)', () => {
     }
   });
 
-  test('the fields are walkable: their crop rows stay below the knee, inside the plot', () => {
-    for (const p of BASE_PROPS.filter((q) => q.kind === 'field')) {
-      const b = footprint(p);
-      const vs = vertices(allParts(p));
-      expect(vs.length).toBeGreaterThan(1000); // rows of crops, not a bare plot
-      for (const v of vs) {
-        expect(v.y).toBeLessThanOrEqual(1);
-        expect(v.x >= b.minX - 0.01 && v.x <= b.maxX + 0.01 && v.z >= b.minZ - 0.01 && v.z <= b.maxZ + 0.01).toBe(true);
-      }
-    }
-  });
-
   test('every building stays under 10 m, a third of the walls; the bell tower stands 14 m with its bell hung inside it', () => {
     for (const p of BASE_PROPS) {
       const top = Math.max(...vertices(allParts(p)).map((v) => v.y));
@@ -202,6 +190,17 @@ describe('the base, built (spec §5.3)', () => {
     // The board: a slab on two posts, taller than a person's chest, its boards above the knee.
     expect(Math.max(...board.map((v) => v.y))).toBeGreaterThan(1.8);
     expect(board.some((v) => v.y > 1.4)).toBe(true);
+    // Its notices and their nails are pinned to the plank's face: their backs within 1 cm of it, never floating off it.
+    const p = one('board');
+    const toLocal = new THREE.Matrix4().compose(new THREE.Vector3(p.x, 0, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), propYaw(p)),
+      new THREE.Vector3(1, 1, 1)).invert();
+    const local = allParts(p).map((q) => new THREE.Box3().setFromBufferAttribute(q.geo.getAttribute('position') as THREE.BufferAttribute).applyMatrix4(toLocal));
+    // The plank: the part as wide as the board, a metre and more tall.
+    const plank = local.find((b) => b.max.x - b.min.x > p.w - 0.01 && b.max.y - b.min.y > 1)!;
+    expect(plank).toBeDefined();
+    const pinned = local.filter((b) => b !== plank && b.min.z > (plank.min.z + plank.max.z) / 2 && b.min.y > plank.min.y && b.max.y < plank.max.y);
+    expect(pinned.length).toBeGreaterThanOrEqual(8); // four notices, a nail on each
+    for (const b of pinned) expect(Math.abs(b.min.z - plank.max.z)).toBeLessThanOrEqual(0.01);
     // The pile: knee to chest high, stacked in rows.
     expect(Math.max(...pile.map((v) => v.y))).toBeGreaterThan(0.6);
     expect(Math.max(...pile.map((v) => v.y))).toBeLessThan(1.6);

@@ -2,7 +2,8 @@ import { CONFIG } from '../config';
 import { FingerTracker, crouchLabel, touchFrame, zoneAt, type TouchFrame, type TouchInput, type TouchTaps } from '../game/touch';
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
-// Use, Crouch, Lantern, Journal and Pause buttons. The rules live in game/touch.ts; this is their DOM.
+// Use, Crouch, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). The rules live in
+// game/touch.ts; this is their DOM.
 
 type Tap = keyof TouchTaps;
 
@@ -42,6 +43,15 @@ export class TouchSource implements TouchInput {
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault(); // no focus, no emulated mouse events
         e.stopPropagation(); // a button never starts a look
+        // Use is held as well as tapped, as E is: its finger is tracked until it lifts, wherever it goes (its up and
+        // cancel bubble to the layer's own listeners, which let go of it). Held while dimmed too, as a held E is.
+        if (tap === 'interact' && this.fingers.down(e.pointerId, e.clientX, e.clientY, 'use')) {
+          try {
+            b.setPointerCapture(e.pointerId);
+          } catch {
+            this.fingers.cancel(e.pointerId); // already gone: its lift may never come, so it holds nothing
+          }
+        }
         if (tap === 'interact' && this.useLabel === null) return; // dimmed: nothing in reach
         this.taps[tap] = true;
         b.classList.add('down');
@@ -72,7 +82,8 @@ export class TouchSource implements TouchInput {
   }
 
   poll(): TouchFrame {
-    const frame = touchFrame(this.fingers.take(), this.taps, this.crouched); // crouched, the stick creeps (P2-R20)
+    // Crouched, the stick creeps (P2-R20); the Use finger still down holds Use.
+    const frame = touchFrame(this.fingers.take(), this.taps, this.crouched, this.fingers.useHeld);
     this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = false;
     return frame;
   }

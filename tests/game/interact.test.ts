@@ -10,6 +10,7 @@ import { REACH, canSleep, findInteraction, talkAnchors, type UseAnchor } from '.
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
+import { TASKS, TaskRun } from '../../src/people/tasks';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
 const facing = (cell: number, side: Dir) => { const a = anchorOf(cell, side); const c = cellCenter(cell); const p = newPlayer(cell);
@@ -195,10 +196,11 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(p, world, newRun(), day, [one])).toEqual({ kind: 'bedroll' });
   });
 
+  const pose = (id: NpcId, at: { x: number; z: number }, over: Partial<NpcPose> = {}): NpcPose =>
+    ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true, ...over });
+
   test('the nearest NPC in reach and view is the talk target; a nearer page still wins', () => {
     const p = atPage();
-    const pose = (id: NpcId, at: { x: number; z: number }, over: Partial<NpcPose> = {}): NpcPose =>
-      ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true, ...over });
     expect(CONFIG.PEOPLE.talkReach).toBe(2);
     const anchors = talkAnchors([pose('bram', off(p, 1.2)), pose('fen', off(p, 0.9, 20))]);
     expect(anchors.map((a) => [a.reach, a.priority])).toEqual([[CONFIG.PEOPLE.talkReach, 0], [CONFIG.PEOPLE.talkReach, 0]]);
@@ -213,5 +215,35 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(p, world, newRun(), day, talkAnchors([pose('bram', off(p, 1.8))]))).toEqual(PAGE);
     expect(findInteraction(p, world, newRun(), day, talkAnchors([pose('bram', off(p, 1.8)), pose('fen', off(p, 1.2, 10))])))
       .toEqual({ kind: 'talk', npc: 'fen' });
+  });
+
+  test("a running task's anchor beats a nearer NPC; the press is one beat and opens nothing", () => {
+    // Review Focus 5: mid-task, Bram stands nearer than the bed, and so does the page, a built-in target.
+    const p = atPage();
+    const task: UseAnchor = {
+      ...off(p, 1.8, -10), reach: CONFIG.DUTIES.reach, priority: 2, target: { kind: 'task', prompt: 'Dig the rows to the beat', verb: 'Dig' },
+    };
+    const bram = talkAnchors([pose('bram', off(p, 1, 10))]);
+    // Without the task, Bram at 1 m would take the press over the page at 1.55 m.
+    expect(findInteraction(p, world, newRun(), day, bram)).toEqual({ kind: 'talk', npc: 'bram' });
+    const target = findInteraction(p, world, newRun(), day, [...bram, task]);
+    expect(target).toBe(task.target);
+    // A nearer built-in target alone loses to it as well: the page at 1.55 m, with nobody about.
+    expect(findInteraction(p, world, newRun(), day)).toEqual(PAGE);
+    expect(findInteraction(p, world, newRun(), day, [task])).toBe(task.target);
+    // With Bram at the edge of his reach the page is the nearest of all, and still the task wins.
+    const farBram = talkAnchors([pose('bram', off(p, 1.9, 10))]);
+    expect(findInteraction(p, world, newRun(), day, farBram)).toEqual(PAGE);
+    expect(findInteraction(p, world, newRun(), day, [...farBram, task])).toBe(task.target);
+
+    // That frame's E, as DutySystem feeds it (only on a frame whose target is the task), lands on a rhythm beat: one beat.
+    const run = new TaskRun(TASKS['farm.till'], 1, 1, 0);
+    const D = CONFIG.DUTIES, dt = 1 / 60, interact = true;
+    const now = 3 * D.beat;
+    expect(run.step({ now, dt, held: false, pressed: target?.kind === 'task' && interact, at: 'bed1' })).toBe('beat');
+    expect(run.step({ now: now + dt, dt, held: false, pressed: false, at: 'bed1' })).toBe('none');
+    expect(run.progress).toBe(1);
+    // Nothing opened: the press went to the task, never to Bram.
+    expect(target).not.toEqual({ kind: 'talk', npc: 'bram' });
   });
 });

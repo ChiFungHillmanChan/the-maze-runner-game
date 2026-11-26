@@ -100,8 +100,12 @@ export type FlowAction =
   | { kind: 'reload' }
   /** The clock to the dawn of `cycle`; the player gets up where they lie, standing (wakeUp, ruling P2-R21). */
   | { kind: 'wake'; cycle: number }
-  /** The Husks sink away and the lantern goes out; `nightOutside` adds a night survived outside the Yard. */
-  | { kind: 'dawn'; nightOutside: boolean }
+  /**
+   * The Husks sink away, the lantern goes out and the fields grow (peopleAtDawn); `nightOutside` adds a night survived
+   * outside the Yard. `cycle` is the cycle the dawn ends, which after a debug jump over a dawn is no longer the clock's
+   * day. It comes before the dawn's save, so the save holds what the dawn grew.
+   */
+  | { kind: 'dawn'; cycle: number; nightOutside: boolean }
   /** Autosave, resuming at the dawn of `cycle`. */
   | { kind: 'save'; cycle: number }
   | { kind: 'clearSave' }
@@ -123,9 +127,9 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
   }
 }
 
-/** Every dawn the same way: a night outside counts, then the autosave (the run has no last dawn). */
+/** Every dawn the same way: a night outside counts and the fields grow, then the autosave (the run has no last dawn). */
 function dawn(cycle: number, status: RunState['status'], nightOutside: boolean): FlowAction[] {
-  return [{ kind: 'dawn', nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
+  return [{ kind: 'dawn', cycle, nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
 }
 
 const end = (won: boolean): FlowAction[] => [{ kind: 'clearSave' }, { kind: 'end', won }];

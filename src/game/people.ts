@@ -80,6 +80,8 @@ export class PeopleSystem implements RunSystem {
   private figuresIn = false;
   /** The talk open now: who with, its session, and where they stand. */
   private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
+  /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
+  dutyNpc: NpcId | null = null;
 
   constructor(private readonly host: PeopleHost) {
     this.sim = new PeopleSim(host.seed);
@@ -113,7 +115,7 @@ export class PeopleSystem implements RunSystem {
     const st = this.host.people, script = scriptFor(t.npc), day = f.tp.day;
     const ctx: TalkCtx = {
       npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
-      meeting: this.sim.atMeeting(t.npc), dutyToday: false, // Task 10b tells who today's duty is with
+      meeting: this.sim.atMeeting(t.npc), dutyToday: this.dutyNpc === t.npc,
     };
     const session = new TalkSession(script, ctx, realNow());
     const view = session.view;

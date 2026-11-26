@@ -10,13 +10,14 @@ import { part, partsMaterial, partsMesh, type Part } from './props';
 import { TEXTURE_METRES, type Textures } from './textures';
 
 // The base (spec §5.3), built in code from core/baseLayout: stone and timber buildings with pitched roofs, the hatch
-// and its headframe, the pen, the fields, the bell tower, the campfire, the worn paths and the forest. Every building
-// is drawn in its own frame (x along its front, +z out of it, y up) and turned into place; all of them merge into one
-// stone mesh and one flat-coloured mesh, so the whole base is a handful of draws.
+// and its headframe, the pen, the fields' soil, the bell tower, the campfire, the worn paths and the forest. Every
+// building is drawn in its own frame (x along its front, +z out of it, y up) and turned into place; all of them merge
+// into one stone mesh and one flat-coloured mesh, so the whole base is a handful of draws. What grows in the fields
+// changes with their beds, so it is drawn apart (render/crops).
 
 const TIMBER = 0x7a5a3a;
 const TIMBER_DARK = 0x4e3826;
-const TIMBER_LIGHT = 0x9c7d57;
+export const TIMBER_LIGHT = 0x9c7d57;
 const DOOR = 0x5a3c24;
 const WINDOW = 0x1c1915;
 const THATCH = 0xb39457;
@@ -27,7 +28,7 @@ const PLASTER = 0xd9d0b9;
 const IRON = 0x3a3c3e;
 const ROPE = 0xa08a62;
 const SOIL = 0x4e3a28;
-const SOIL_RIDGE = 0x644a32;
+export const SOIL_RIDGE = 0x644a32;
 const DIRT = 0x7d6a4e;
 const ASH = 0x1a1410;
 const RING_STONE = 0x6b655c;
@@ -61,7 +62,7 @@ function stoneBox(w: number, h: number, d: number): THREE.BufferGeometry {
 }
 
 /** A cheap hash in 0..1 for cosmetic jitter (crop spacing, tree sizes): the same every build. */
-const jitter = (a: number, b: number): number => {
+export const jitter = (a: number, b: number): number => {
   const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
   return s - Math.floor(s);
 };
@@ -80,9 +81,12 @@ class Kit {
     this.stone.push(part(stoneBox(w, h, d), tint, at));
   }
 
-  /** A slab `fw` × `fh` on the front face, centred `u` along it at height `y`, standing `proud` m out of it. */
-  front(u: number, y: number, fw: number, fh: number, color: number, proud = 0.06): void {
-    this.add(box(fw, fh, proud), color, [u, y, this.d / 2 + proud / 2]);
+  /**
+   * A slab `fw` × `fh` on a face parallel to the front, centred `u` along it at height `y`, standing `proud` m out of
+   * it. The face is the front itself unless `face` gives another, as for a board standing inside its footprint.
+   */
+  front(u: number, y: number, fw: number, fh: number, color: number, proud = 0.06, face = this.d / 2): void {
+    this.add(box(fw, fh, proud), color, [u, y, face + proud / 2]);
   }
 
   /** The same on a side face: `side` -1 is the left end (x = -w/2), 1 the right; `u` runs toward the front. */
@@ -313,30 +317,9 @@ function campfire(k: Kit): void {
   for (const a of [0, 2.1, 4.2]) k.add(new THREE.CylinderGeometry(0.07, 0.1, 1.1, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a), 0x4a3423, [0, 0.16, 0]);
 }
 
-/** Each field grows its own crop in rows across it: wheat, cabbages, beans on poles, squash. */
-function field(k: Kit, crop: number): void {
-  const { w, d } = k;
-  k.add(box(w, 0.08, d), SOIL, [0, 0.04, 0]);
-  const rows = Math.floor(d - 0.5);
-  for (let r = 0; r < rows; r++) {
-    const z = -((rows - 1) / 2) + r;
-    k.add(box(w - 0.6, 0.12, 0.5), SOIL_RIDGE, [0, 0.1, z]);
-    const step = [0.3, 0.55, 0.6, 1.0][crop];
-    const n = Math.floor((w - 1.6) / step);
-    for (let i = 0; i <= n; i++) {
-      const x = -(n * step) / 2 + i * step + (jitter(r, i) - 0.5) * step * 0.3;
-      const zz = z + (jitter(i, r + 7) - 0.5) * 0.12;
-      if (crop === 0) k.add(new THREE.ConeGeometry(0.06, 0.72, 4), 0xc9a84e, [x, 0.52, zz]);
-      else if (crop === 1) k.add(new THREE.IcosahedronGeometry(0.22, 0).scale(1, 0.8, 1), 0x6c9a48, [x, 0.32, zz]);
-      else if (crop === 2) {
-        k.add(new THREE.CylinderGeometry(0.02, 0.02, 0.8, 3), TIMBER_LIGHT, [x, 0.56, zz]);
-        k.add(new THREE.ConeGeometry(0.16, 0.62, 5), 0x4f7a3a, [x, 0.5, zz]);
-      } else {
-        k.add(box(0.55, 0.05, 0.42), 0x5a8a3e, [x + 0.15, 0.2, zz], [0, jitter(r, i) * 3, 0]);
-        k.add(new THREE.DodecahedronGeometry(0.2).scale(1, 0.75, 1), 0xd07a2a, [x - 0.15, 0.3, zz]);
-      }
-    }
-  }
+/** A field's plot of soil. What stands on it (ridges, sprouts, the crop, field3's bean poles) follows its bed: render/crops. */
+function field(k: Kit): void {
+  k.add(box(k.w, 0.08, k.d), SOIL, [0, 0.04, 0]);
 }
 
 /** The shelter: three walls open at the front, a roof sloping up toward the front on two posts, a plank floor. */
@@ -361,16 +344,17 @@ function shelter(k: Kit): void {
 
 /** The duty board: two posts, a plank board with a cap and a few notices pinned to its front. */
 function board(k: Kit): void {
-  const { w } = k, post = 0.14;
+  const { w } = k, post = 0.14, plank = 0.1;
   for (const s of [-1, 1]) k.add(box(post, 2.2, post), TIMBER_DARK, [s * (w / 2 - 0.1), 1.1, 0]);
-  k.add(box(w, 1.1, 0.1), TIMBER_LIGHT, [0, 1.5, 0]);
+  k.add(box(w, 1.1, plank), TIMBER_LIGHT, [0, 1.5, 0]);
   k.add(box(w + 0.2, 0.08, 0.3), TIMBER_DARK, [0, 2.12, 0]);
   k.add(box(w - 0.1, 0.06, 0.12), TIMBER_DARK, [0, 0.98, 0]);
-  // Notices of different sizes, and the nails that hold them.
+  // Notices of different sizes on the plank's face (it stands inside the prop's 0.3 m depth), and the nails driven
+  // through them into it, their heads just proud of the paper.
   const notes: readonly (readonly [number, number, number, number])[] = [[-0.8, 1.6, 0.5, 0.42], [-0.15, 1.52, 0.4, 0.5], [0.45, 1.62, 0.45, 0.36], [0.9, 1.45, 0.28, 0.4]];
   for (const [u, y, nw, nh] of notes) {
-    k.front(u, y, nw, nh, PLASTER, 0.02);
-    k.front(u, y + nh / 2 - 0.05, 0.05, 0.05, IRON, 0.035);
+    k.front(u, y, nw, nh, PLASTER, 0.02, plank / 2);
+    k.front(u, y + nh / 2 - 0.05, 0.05, 0.05, IRON, 0.035, plank / 2);
   }
 }
 
@@ -414,11 +398,11 @@ function herbBed(k: Kit): void {
 }
 
 const BUILDERS: Record<BaseProp['kind'], (k: Kit, p: BaseProp) => void> = {
-  cage, cookhouse, healer, workshop, chartHouse, bellTower, hut, shelter, pen, campfire, board, woodpile, herbBed,
-  field: (k, p) => field(k, BASE_PROPS.filter((q) => q.kind === 'field').indexOf(p)),
+  cage, cookhouse, healer, workshop, chartHouse, bellTower, hut, shelter, pen, campfire, board, woodpile, herbBed, field,
 };
 
-const frameMatrix = (p: BaseProp): THREE.Matrix4 =>
+/** Prop `p`'s frame in the world: its (x, z) at its centre, turned to its front (propYaw). */
+export const frameMatrix = (p: BaseProp): THREE.Matrix4 =>
   new THREE.Matrix4().compose(new THREE.Vector3(p.x, 0, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), propYaw(p)), new THREE.Vector3(1, 1, 1));
 
 /** The parts of prop `p`, built in its frame and turned into place in the world. */

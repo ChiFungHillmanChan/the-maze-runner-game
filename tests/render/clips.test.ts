@@ -41,9 +41,6 @@ test('crouchWalk loops and crouches', () => {
   }
   // Walk itself is left as it was.
   expect(walk.tracks.find((t) => t.name === 'Hips.position')!.values[1]).toBe(1);
-  // Task 10b builds chop and dig.
-  expect(codeClip('dig', { walk, idle: synthIdle() })).toBeNull();
-  expect(codeClip('chop', { walk, idle: synthIdle() })).toBeNull();
 });
 
 /** An Idle on the pack's upper body, as GLTFLoader names it: the hips breathe, the head and the arms hang still. */
@@ -103,6 +100,46 @@ test('talk loops on the idle pose', () => {
   const bare = codeClip('talk', { walk: synthWalk(), idle: synthIdle() })!;
   expect(bare.duration).toBe(3);
   expect(bare.tracks.map((t) => t.name)).toEqual(['Hips.position']);
+});
+
+test('dig and chop loop', () => {
+  const idle = synthIdleRig();
+  /** How far a bone turns off Idle's pose over the clip, at most, in degrees. */
+  const turned = (clip: THREE.AnimationClip, name: string): number => {
+    const at = (c: THREE.AnimationClip, time: number) =>
+      new THREE.Quaternion().fromArray((c.tracks.find((t) => t.name === name) as unknown as { createInterpolant(): THREE.Interpolant })
+        .createInterpolant().evaluate(time));
+    let most = 0;
+    for (let k = 0; k <= 32; k++) {
+      const time = (k / 32) * clip.duration;
+      most = Math.max(most, at(clip, time).angleTo(at(idle, (time / clip.duration) * idle.duration)));
+    }
+    return THREE.MathUtils.radToDeg(most);
+  };
+  for (const name of ['dig', 'chop'] as const) {
+    const clip = codeClip(name, { walk: synthWalk(), idle })!;
+    expect(clip, name).not.toBeNull();
+    expect(clip.name).toBe(name);
+    expect(clip.duration).toBe(1.6);
+    // Every Idle track, and nothing else.
+    expect(clip.tracks.map((t) => t.name).sort()).toEqual(idle.tracks.map((t) => t.name).sort());
+    // It loops: every track ends where it starts, over the whole 1.6 s.
+    for (const t of clip.tracks) {
+      const n = t.getValueSize();
+      const first = Array.from(t.values.slice(0, n)), last = Array.from(t.values.slice(t.values.length - n));
+      for (let i = 0; i < n; i++) expect(last[i], `${name} ${t.name}`).toBeCloseTo(first[i], 6);
+      expect(t.times[0]).toBe(0);
+      expect(t.times[t.times.length - 1]).toBeCloseTo(1.6, 6); // float32 key times
+    }
+    // Both arms work: each upper arm swings well off Idle's hang.
+    expect(turned(clip, 'UpperArmR.quaternion'), name).toBeGreaterThan(15);
+    expect(turned(clip, 'UpperArmL.quaternion'), name).toBeGreaterThan(15);
+  }
+  // A chop swings further than a dig: the axe goes up over the head.
+  const chop = codeClip('chop', { walk: synthWalk(), idle })!, dig = codeClip('dig', { walk: synthWalk(), idle })!;
+  expect(turned(chop, 'UpperArmR.quaternion')).toBeGreaterThan(turned(dig, 'UpperArmR.quaternion') + 40);
+  // A rig without arms still digs and chops: Idle, stretched.
+  expect(codeClip('dig', { walk: synthWalk(), idle: synthIdle() })!.tracks.map((t) => t.name)).toEqual(['Hips.position']);
 });
 
 function parseGlb(file: string): Promise<GLTF> {
@@ -184,4 +221,50 @@ test('on the pack\'s rig, talk nods the head forward and brings a hand up in fro
   }
   expect(nod).toBeGreaterThan(0.01); // metres
   expect(reach).toBeGreaterThan(0.1);
+});
+
+test("on the pack's rig, chop lifts both fists over the head and strikes down in front; dig works both hands low in front", async () => {
+  const [body, anims] = await Promise.all([parseGlb('Casual_Male.glb'), parseGlb('anims.glb')]);
+  const clips = motionClips(anims.animations);
+  const idle = clips.get('idle')!, chop = clips.get('chop')!, dig = clips.get('dig')!;
+  expect(chop).toBeDefined();
+  expect(dig).toBeDefined();
+  const t = prepareBody(body.scene);
+  const mixer = new THREE.AnimationMixer(t.root);
+  const world = (name: string) => t.root.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+  const pose = (clip: THREE.AnimationClip, time: number) => {
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    mixer.setTime(time);
+    t.root.updateMatrixWorld(true);
+  };
+  pose(idle, 0);
+  const rest = { head: world('Head'), torso: world('Torso'), fistR: world('FistR'), fistL: world('FistL') };
+  const sweep = (clip: THREE.AnimationClip) => {
+    const out = { top: -Infinity, low: Infinity, lowFront: -Infinity, front: Infinity, head: -Infinity, below: -Infinity };
+    for (let k = 0; k < 32; k++) {
+      pose(clip, (k / 32) * clip.duration);
+      const r = world('FistR'), l = world('FistL'), y = Math.min(r.y, l.y);
+      out.top = Math.max(out.top, Math.min(r.y, l.y));
+      if (y < out.low) {
+        out.low = y;
+        out.lowFront = Math.min(r.z, l.z) - rest.fistR.z;
+      }
+      out.front = Math.min(out.front, Math.min(r.z - rest.fistR.z, l.z - rest.fistL.z));
+      out.head = Math.max(out.head, world('Head').z - rest.head.z);
+      out.below = Math.max(out.below, Math.max(r.y, l.y) - rest.torso.y);
+      // The model faces +z: each fist stays on its own side, or meets the other in the middle on the axe's haft.
+      expect(r.x, `${clip.name} at ${k}`).toBeLessThan(0.08);
+      expect(l.x, `${clip.name} at ${k}`).toBeGreaterThan(-0.08);
+    }
+    return out;
+  };
+  const c = sweep(chop);
+  expect(c.top).toBeGreaterThan(rest.head.y + 0.1); // both fists up over the head bone at the top of the swing
+  expect(c.low).toBeLessThan(rest.torso.y - 0.1); // and down below the chest at the strike
+  expect(c.lowFront).toBeGreaterThan(0.1); // in front of the body
+  const d = sweep(dig);
+  expect(d.front).toBeGreaterThan(0.05); // both hands always in front, on the spade
+  expect(d.below).toBeLessThan(0); // and always below the chest
+  expect(d.head).toBeGreaterThan(0.08); // bending over it
 });

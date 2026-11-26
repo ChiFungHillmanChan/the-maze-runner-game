@@ -6,6 +6,7 @@ import { exitUnlocked, type RunState } from '../core/rules';
 import { coreDoorSide } from '../core/sealed';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
+import type { StationId } from '../people/duties';
 import type { NpcPose } from '../people/routine';
 import type { PlayerState } from './player';
 
@@ -15,7 +16,13 @@ export type Interaction =
   | { kind: 'exit' }
   | { kind: 'bedroll' }
   | { kind: 'coreDoor' }
-  | { kind: 'talk'; npc: NpcId };
+  | { kind: 'talk'; npc: NpcId }
+  /** The duty board: it says today's duty (game/duties). */
+  | { kind: 'board' }
+  /** A station with work to start: a field whose bed needs tilling, planting, watering or harvesting. */
+  | { kind: 'duty'; station: StationId }
+  /** The running task's station, with what E does there now (its step's prompt and the Use button's verb). */
+  | { kind: 'task'; prompt: string; verb: string };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;

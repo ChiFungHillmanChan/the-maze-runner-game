@@ -24,35 +24,100 @@ const PELVIS_PARTS = ['body', 'hips'];
 /** A leg is bent to its foot only if Walk's foot keeps to the shin's line, its length varying by less than this share. */
 const SHIN_SLACK = 0.05;
 
-/** talk: seconds it lasts, and keys a second. */
-const TALK_SECONDS = 3;
-const TALK_RATE = 30;
+/** Keys a second of the clips built over Idle (talk, dig, chop). */
+const KEY_RATE = 30;
 
 /**
- * talk's gestures, each a turn in a bone's own space (axis, then degrees as a function of the loop's phase 0..1, every
- * one ending where it starts). On the pack's rig a turn about a head's +x nods it forward; about these arm axes a
- * forearm or upper arm swings forward on its own side (measured on the rig: tests/render/clips). Head: three nods,
- * each a little deeper toward the middle, with a slow tilt. Right hand: the forearm up in front, beating twice; the
- * left: a smaller lift, out of step.
+ * A turn of one bone in its own space, over Idle's pose: an axis, then degrees as a function of the loop's phase 0..1,
+ * every one ending where it starts so the clip loops. The bone is the first whose name holds `part`, and whose rest is
+ * `side` if given. On the pack's rig (measured: tests/render/clips) a turn about a head's or the torso's +x bows it
+ * forward, and about these arm axes an upper arm or forearm swings forward on its own side.
  */
-const TALK_GESTURES: readonly { part: string; side?: 'l' | 'r'; axis: [number, number, number]; degrees: (phase: number) => number }[] = [
-  { part: 'head', axis: [1, 0, 0], degrees: (p) => (8 + 4 * Math.sin(Math.PI * p) ** 2) * (1 - Math.cos(6 * Math.PI * p)) / 2 },
+interface Gesture {
+  part: string;
+  side?: 'l' | 'r';
+  axis: [number, number, number];
+  degrees: (phase: number) => number;
+}
+
+/** The arm axes that swing each upper arm and forearm forward (and, far enough, up) on its own side. */
+const UPPER_R: [number, number, number] = [1, 0, 1.42];
+const UPPER_L: [number, number, number] = [1, 0, -1.7];
+const FORE_R: [number, number, number] = [1, 0, 0.59];
+const FORE_L: [number, number, number] = [1, 0, -0.625];
+const BOW: [number, number, number] = [1, 0, 0];
+
+/** talk: seconds it lasts. */
+const TALK_SECONDS = 3;
+
+/**
+ * talk's gestures. Head: three nods, each a little deeper toward the middle, with a slow tilt. Right hand: the forearm
+ * up in front, beating twice; the left: a smaller lift, out of step.
+ */
+const TALK_GESTURES: readonly Gesture[] = [
+  { part: 'head', axis: BOW, degrees: (p) => (8 + 4 * Math.sin(Math.PI * p) ** 2) * (1 - Math.cos(6 * Math.PI * p)) / 2 },
   { part: 'head', axis: [0, 0, 1], degrees: (p) => 3 * Math.sin(2 * Math.PI * p) },
-  { part: 'lowerarm', side: 'r', axis: [1, 0, 0.59], degrees: (p) => 55 + 12 * Math.sin(4 * Math.PI * p) },
-  { part: 'upperarm', side: 'r', axis: [1, 0, 1.42], degrees: (p) => 14 + 5 * Math.sin(2 * Math.PI * p) },
-  { part: 'lowerarm', side: 'l', axis: [1, 0, -0.625], degrees: (p) => 25 + 10 * Math.sin(2 * Math.PI * p + Math.PI) },
-  { part: 'upperarm', side: 'l', axis: [1, 0, -1.7], degrees: (p) => 6 + 3 * Math.sin(2 * Math.PI * p + Math.PI) },
+  { part: 'lowerarm', side: 'r', axis: FORE_R, degrees: (p) => 55 + 12 * Math.sin(4 * Math.PI * p) },
+  { part: 'upperarm', side: 'r', axis: UPPER_R, degrees: (p) => 14 + 5 * Math.sin(2 * Math.PI * p) },
+  { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 25 + 10 * Math.sin(2 * Math.PI * p + Math.PI) },
+  { part: 'upperarm', side: 'l', axis: UPPER_L, degrees: (p) => 6 + 3 * Math.sin(2 * Math.PI * p + Math.PI) },
 ];
 
-/** A clip built in code, or null while it is still to come: chop and dig in Task 10b. */
-export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip | null {
+/** dig and chop: seconds a stroke takes, and so the loop. */
+const WORK_SECONDS = 1.6;
+
+/** 0 to 1 and back over a loop, smooth at both ends: a dig's push into the soil at the middle. */
+const push = (p: number): number => (1 - Math.cos(2 * Math.PI * p)) / 2;
+const smooth = (x: number): number => x * x * (3 - 2 * x);
+
+/**
+ * A chop's lift, 0 (the axe down at the block) to 1 (up over the head): a slow raise over half the loop, a moment at
+ * the top, a quick strike, and a beat on the block before the next.
+ */
+function lift(p: number): number {
+  if (p < 0.5) return smooth(p / 0.5);
+  if (p < 0.62) return 1;
+  if (p < 0.78) return 1 - smooth((p - 0.62) / 0.16);
+  return 0;
+}
+
+/**
+ * dig: a spade worked in front, both hands on its handle. Bowed over it, the push leans in further, the arms reaching
+ * down and forward and the forearms straightening; then back up to lift the soil.
+ */
+const DIG_GESTURES: readonly Gesture[] = [
+  { part: 'torso', axis: BOW, degrees: (p) => 14 + 20 * push(p) },
+  { part: 'head', axis: BOW, degrees: (p) => -6 * push(p) },
+  { part: 'upperarm', side: 'r', axis: UPPER_R, degrees: (p) => 30 + 20 * push(p) },
+  { part: 'upperarm', side: 'l', axis: UPPER_L, degrees: (p) => 22 + 16 * push(p) },
+  { part: 'lowerarm', side: 'r', axis: FORE_R, degrees: (p) => 40 - 20 * push(p) },
+  { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 55 - 20 * push(p) },
+];
+
+/**
+ * chop: an axe in both hands, raised over the head (the hands meet in the middle) and brought down on the block in
+ * front, the body leaning back on the raise and into the strike.
+ */
+const CHOP_GESTURES: readonly Gesture[] = [
+  { part: 'torso', axis: BOW, degrees: (p) => 20 - 28 * lift(p) },
+  { part: 'head', axis: BOW, degrees: (p) => -8 * (1 - lift(p)) },
+  { part: 'upperarm', side: 'r', axis: UPPER_R, degrees: (p) => 35 + 120 * lift(p) },
+  { part: 'upperarm', side: 'l', axis: UPPER_L, degrees: (p) => 35 + 120 * lift(p) },
+  { part: 'lowerarm', side: 'r', axis: FORE_R, degrees: (p) => 12 + 33 * lift(p) },
+  { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 12 + 33 * lift(p) },
+];
+
+/** A clip built in code from the rig's own: crouchWalk on Walk; talk, dig and chop over Idle. */
+export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip {
   switch (name) {
     case 'crouchWalk':
       return crouchWalk(rig.walk);
     case 'talk':
-      return talk(rig.idle);
-    default:
-      return null;
+      return overIdle(rig.idle, 'talk', TALK_SECONDS, TALK_GESTURES);
+    case 'dig':
+      return overIdle(rig.idle, 'dig', WORK_SECONDS, DIG_GESTURES);
+    case 'chop':
+      return overIdle(rig.idle, 'chop', WORK_SECONDS, CHOP_GESTURES);
   }
 }
 
@@ -97,17 +162,17 @@ function sampler(track: Track): Sampler {
 }
 
 /**
- * Talk: every Idle track, stretched to TALK_SECONDS so it loops as Idle does, with TALK_GESTURES turned in on top of
- * the head's and arms' rotations: nods and hand gestures over Idle's breathing. A rig without those bones talks as it
- * idles.
+ * Every Idle track, stretched to `seconds` so it loops as Idle does, with `gestures` turned in on top of the bones'
+ * rotations: talk's nods and hand gestures, a dig's or a chop's stroke, over Idle's breathing. A rig without those bones
+ * plays Idle, stretched.
  */
-function talk(idle: THREE.AnimationClip): THREE.AnimationClip {
+function overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gestures: readonly Gesture[]): THREE.AnimationClip {
   const src = new Tracks(idle);
-  const keys = TALK_SECONDS * TALK_RATE;
-  const times = Array.from({ length: keys + 1 }, (_, k) => (k / keys) * TALK_SECONDS);
+  const keys = Math.round(seconds * KEY_RATE);
+  const times = Array.from({ length: keys + 1 }, (_, k) => (k / keys) * seconds);
   // Each gesturing bone's turns, by its name.
   const turns = new Map<string, { axis: THREE.Vector3; degrees: (phase: number) => number }[]>();
-  for (const g of TALK_GESTURES) {
+  for (const g of gestures) {
     const bone = src.find(g.part, g.side);
     if (bone === undefined || !src.get(bone, 'quaternion')) continue;
     if (!turns.has(bone)) turns.set(bone, []);
@@ -117,23 +182,23 @@ function talk(idle: THREE.AnimationClip): THREE.AnimationClip {
   const tracks = idle.tracks.map((track) => {
     const interpolant = (track as Track & { createInterpolant(): THREE.Interpolant }).createInterpolant();
     const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name);
-    const gestures = propertyName === 'quaternion' ? turns.get(nodeName) : undefined;
+    const own = propertyName === 'quaternion' ? turns.get(nodeName) : undefined;
     const values: number[] = [];
     for (const t of times) {
-      const phase = t / TALK_SECONDS;
+      const phase = t / seconds;
       const v = interpolant.evaluate(phase * idle.duration);
-      if (!gestures) {
+      if (!own) {
         values.push(...v);
         continue;
       }
       q.fromArray(v);
-      for (const g of gestures) q.multiply(turn.setFromAxisAngle(g.axis, THREE.MathUtils.degToRad(g.degrees(phase))));
+      for (const g of own) q.multiply(turn.setFromAxisAngle(g.axis, THREE.MathUtils.degToRad(g.degrees(phase))));
       values.push(q.x, q.y, q.z, q.w);
     }
     const Kind = track.constructor as new (name: string, times: number[], values: number[]) => Track;
     return new Kind(track.name, times, values);
   });
-  return new THREE.AnimationClip('talk', TALK_SECONDS, tracks);
+  return new THREE.AnimationClip(name, seconds, tracks);
 }
 
 /**

@@ -13,6 +13,7 @@ import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
+import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
@@ -27,18 +28,24 @@ const MAP_TICK = 0.25;
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
 /** The uses whose words never change. */
-const USE: Record<Exclude<UseTarget['kind'], 'talk'>, { prompt: string; verb: string }> = {
+const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
   bedroll: { prompt: 'Sleep until dawn', verb: 'Sleep' },
   exit: { prompt: 'Use the panel', verb: 'Panel' },
   coreDoor: { prompt: 'Open the sealed door', verb: 'Open' },
+  board: { prompt: 'Read the duty board', verb: 'Read' },
 };
 
-/** A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with. */
+/**
+ * A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with, a field
+ * with work offers it, and a running task's station says what its step does there.
+ */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
+  if (t.kind === 'duty') return { prompt: t.station.startsWith('bed') ? 'Work the field' : 'Start work here', verb: 'Work' };
+  if (t.kind === 'task') return { prompt: t.prompt, verb: t.verb };
   return USE[t.kind];
 }
 
@@ -69,9 +76,10 @@ export interface UiRun {
 }
 
 /**
- * One run's in-game UI: the HUD, journal, page overlay, exit panel, talk panel, fade and touch controls, all built
- * into one layer of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the HUD each
- * frame, and toasts. The talk panel is the people's (PeopleSystem opens and closes it), so closeOverlays leaves it be.
+ * One run's in-game UI: the HUD, journal, page overlay, exit panel, talk panel, task panel, fade and touch controls,
+ * all built into one layer of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the
+ * HUD each frame, and toasts. The talk panel is the people's (PeopleSystem opens and closes it), and the task panel
+ * and the duty line the duties' (DutySystem fills them), so closeOverlays leaves them be.
  */
 export class GameUi {
   readonly root: HTMLElement;
@@ -80,12 +88,16 @@ export class GameUi {
   readonly exitPanel: ExitPanel;
   /** A conversation's lines and replies. */
   readonly dialogue: DialoguePanel;
+  /** The running duty task: what it asks, and how far along it is. */
+  readonly taskHud: TaskHud;
   /** Sleeping and being caught: time stands still under it. */
   readonly blackout: Blackout;
   /** The touch controls; hidden unless touch mode is on. */
   readonly touchSource: TouchSource;
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
   use: UseTarget | null = null;
+  /** Today's duty line under the day, or null (DutySystem sets it). */
+  duty: string | null = null;
   /** Touch mode (setTouch). */
   private touch = false;
   private readonly hud: Hud;
@@ -105,6 +117,7 @@ export class GameUi {
     this.root.append(Object.assign(doc.createElement('div'), { className: 'crosshair' }));
     this.touchSource = new TouchSource(this.root);
     this.hud = new Hud(this.root);
+    this.taskHud = new TaskHud(this.root);
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
     this.exitPanel = new ExitPanel(this.root, new ExitPanelModel(r.world.code), onEscape, onWrongCode);
@@ -176,6 +189,7 @@ export class GameUi {
       toast: this.toast,
       hide: night.hideMeter(),
       crouched: player.crouched,
+      duty: this.duty,
     });
     this.toast = null;
     this.touchSource.setUse(useLabel(this.use, run.pages));

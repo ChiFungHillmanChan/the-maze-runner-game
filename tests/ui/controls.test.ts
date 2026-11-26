@@ -9,7 +9,7 @@ test('the one-line reminder under the menus is built from the full list and read
 
 test('the full list covers every key a player can press, each with a plain description', () => {
   const keys = GAME_CONTROLS.map((c) => c.keys);
-  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'C', 'E', '1–4 or click', 'F', 'Tab', 'J', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) {
+  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'C', 'E', 'E (hold)', '1–4 or click', 'F', 'Tab', 'J', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) {
     expect(keys).toContain(k);
   }
   expect(keys).not.toContain('Space (hold)');
@@ -26,9 +26,19 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
   expect(action('E')).toBe(
-    'Use what you face: talk to someone, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
+    'Use what you face: talk to someone, read the duty board, work at your duty, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
+});
+
+test('a duty step held down has its own row, E (hold) and Use (hold), in the order the keys come', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  expect(row(GAME_CONTROLS, 'E (hold)')!.action).toMatch(/^Hold .*duty/);
+  expect(row(TOUCH_CONTROLS, 'Use (hold)')!.action).toBe(row(GAME_CONTROLS, 'E (hold)')!.action);
+  const keys = GAME_CONTROLS.map((c) => c.keys), touch = TOUCH_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('E (hold)')).toBe(keys.indexOf('E') + 1);
+  expect(touch.indexOf('Use (hold)')).toBe(touch.indexOf('Use') + 1);
+  expect(row(TOUCH_CONTROLS, 'Use')!.action).toMatch(/read the duty board, work at your duty/);
 });
 
 test('settings shows the debug keys only with ?debug=1', () => {
@@ -80,6 +90,10 @@ test('C crouches, and the touch list has its Crouch button and the talk panel\'s
   const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
   expect(row(GAME_CONTROLS, 'C')).toMatch(/^Crouch or stand up\./);
   expect(row(GAME_CONTROLS, 'C')).toMatch(/Shift stands you up/);
+  // Cover hides you from the people in the base, never from a Husk: the Husk's clause is its close sense alone.
+  for (const list of [GAME_CONTROLS, TOUCH_CONTROLS]) {
+    expect(row(list, list === GAME_CONTROLS ? 'C' : 'Crouch')).toMatch(/crops, fences and the trees hide you from people in the base/);
+  }
   expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/^Crouch or stand up\./);
   expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/only a tap on it gets you up/); // the Stand button (ruling P2-R20)
   expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/edge of the ring creeps on/);

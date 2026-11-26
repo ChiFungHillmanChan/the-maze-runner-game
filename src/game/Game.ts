@@ -10,7 +10,7 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
-import { livePeople, type PeopleState } from '../people/state';
+import { livePeople, peopleAtDawn, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -27,6 +27,7 @@ import type { RunSummary } from '../ui/menus';
 import { liveBoxSource, type BoxSource } from './collision';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
+import { DutySystem } from './duties';
 import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
@@ -129,6 +130,8 @@ export class Game {
   readonly systems: RunSystem[] = [];
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
+  /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
+  readonly duties: DutySystem;
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -229,7 +232,12 @@ export class Game {
         if (this.control.touch) this.control.disengage('pause');
       }, journalOpen: () => this.ui.journal.isOpen,
     });
-    this.systems.push(this.peopleSystem);
+    this.duties = new DutySystem({
+      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, timeScale: () => this.timeScale,
+      panel: this.ui.taskHud, dutyLine: (text) => (this.ui.duty = text), notify: (text) => this.ui.notify(text), audio: this.audio,
+      journalOpen: () => this.ui.journal.isOpen,
+    });
+    this.systems.push(this.peopleSystem, this.duties); // the people step first: the duties read where they stand
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
@@ -487,6 +495,9 @@ export class Game {
       case 'dawn':
         this.night.dawn();
         if (a.nightOutside) this.run.nightsOutside++;
+        // The fields grow by the cycle this dawn ends, before the dawn's save (the next action) snapshots them: a
+        // reload right after it has the grown beds (Review Focus 2). Not on a system's onClock, which comes after.
+        peopleAtDawn(this.people, a.cycle);
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
