@@ -26,15 +26,6 @@ export function chartable(world: Layout, cell: number): boolean {
 }
 
 /**
- * Raises the memory's change counter, MapMemory.version, which a cached wall list is keyed on (P3-PF12). The field is
- * written through this view because MapMemory gains its declaration in Task 8; until then the first raise adds it.
- */
-function raiseVersion(m: MapMemory): void {
-  const counted = m as MapMemory & { version?: number };
-  counted.version = (counted.version ?? 0) + 1;
-}
-
-/**
  * The map the player holds: per cell, the later of their own sight (`own`) and, where the cell is chartable, its zone's
  * chart (`zoneIndex`, per zone the state index, as chartIndexes gives it). It writes into `into` when given one, raising
  * its version when any cell changes, and never touches `own`.
@@ -53,6 +44,6 @@ export function chartedMemory(world: Layout, own: MapMemory, zoneIndex: ArrayLik
       changed = true;
     }
   }
-  if (changed) raiseVersion(into);
+  if (changed) into.version++;
   return into;
 }

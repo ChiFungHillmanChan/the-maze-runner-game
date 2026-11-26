@@ -12,9 +12,6 @@ const WORLDS = [1, 2, 3].map(buildLayout);
 const ALL = [...Array(CELL_COUNT).keys()];
 const ZONES = SECTORS.map((_, z) => z);
 
-/** MapMemory's change counter (P3-PF12), read whether or not the class declares it yet. */
-const versionOf = (m: MapMemory): number => (m as MapMemory & { version?: number }).version ?? 0;
-
 test('chartable: every zone cell but the sealed block and the vaults, never the Yard', () => {
   for (const W of WORLDS) {
     const sealed = ALL.filter((c) => inSealed(W.base.sealed, c));
@@ -78,19 +75,19 @@ test('chartedMemory raises the version of the memory it writes whenever it chang
   const own = new MapMemory();
   const chart = ZONES.map(() => 0);
   const into = new MapMemory();
-  const v0 = versionOf(into);
+  const v0 = into.version;
   chartedMemory(W, own, chart, into);
-  const v1 = versionOf(into);
+  const v1 = into.version;
   expect(v1).toBeGreaterThan(v0);
   chartedMemory(W, own, chart, into);
-  expect(versionOf(into)).toBe(v1); // the same cells again: nothing changed
+  expect(into.version).toBe(v1); // the same cells again: nothing changed
   own.markSeen([ALL.find(isYard)!], 6);
   chartedMemory(W, own, chart, into);
-  const v2 = versionOf(into);
+  const v2 = into.version;
   expect(v2).toBeGreaterThan(v1); // own sight moved on
   chart[4] = 9;
   chartedMemory(W, own, chart, into);
-  expect(versionOf(into)).toBeGreaterThan(v2); // the chart moved on
+  expect(into.version).toBeGreaterThan(v2); // the chart moved on
 });
 
 test('a charted zone that moved since reads stale; one charted after its move reads fresh', () => {
