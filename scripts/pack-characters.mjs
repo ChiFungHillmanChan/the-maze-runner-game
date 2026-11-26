@@ -4,10 +4,11 @@
 //   node scripts/pack-characters.mjs <srcDir> public/characters
 //
 // <srcDir> holds the pack's glTF files as the pack names them (SOURCES below). Each body becomes <BodyId>.glb with
-// its mesh, skin and nodes and only the buffer bytes those use; the clips, the same on every body of the pack, are
-// written once, from the first body, into anims.glb with the rig's nodes and no mesh. It aborts, writing nothing,
-// if a body's rig (joints or bind pose) differs from the first's, if the first body lacks one of the 17 clips, or if a
-// body has a clip that is not one of them. Node built-ins only.
+// its mesh (less any part DROP_PARTS leaves out), skin and nodes and only the buffer bytes those use; the clips, the
+// same on every body of the pack, are written once, from the first body, into anims.glb with the rig's nodes and no
+// mesh. It aborts, writing nothing, if a body's rig (joints or bind pose) differs from the first's, if the first body
+// lacks one of the 17 clips, if a body has a clip that is not one of them, or if a part to drop is missing. Node
+// built-ins only.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,6 +33,13 @@ const CLIPS = [
   'Idle', 'Walk', 'Run', 'Death', 'RecieveHit', 'PickUp', 'Walk_Carry', 'Run_Carry', 'Roll', 'Jump', 'SitDown', 'StandUp',
   'Victory', 'Defeat', 'Punch', 'SwordSlash', 'Shoot_OneHanded',
 ];
+
+/**
+ * Parts left out of a body, by its part material's name (ruling P2-R7): a top hat reads as a costume, not as someone
+ * living in the base. OldClassy's hat is its own part over a full head of hair; Suit has no hat. A listed part a body
+ * does not have aborts the pack, so the list cannot quietly go stale.
+ */
+const DROP_PARTS = { OldClassy_Male: ['Hat'], OldClassy_Female: ['Hat'] };
 
 /** Inverse bind matrices of two bodies count as one bind pose within this. */
 const BIND_TOLERANCE = 1e-4;
@@ -147,17 +155,31 @@ function checkRig(id, src, first) {
   if (extra.length) fail(`${id}: clips ${extra.join(', ')} are not among the pack's 17`);
 }
 
-/** A body: every node (the mesh's renamed so it never shares a bone's name), the skin, the mesh and its materials. */
+/**
+ * A body: every node (the mesh's renamed so it never shares a bone's name), the skin, the mesh, less any DROP_PARTS,
+ * and the materials its parts still use.
+ */
 function packBody(id, src) {
   const p = new Packer(src);
   const { json } = src;
+  const drop = DROP_PARTS[id] ?? [];
+  const partName = (pr) => json.materials[pr.material]?.name;
+  for (const name of drop) {
+    if (!json.meshes.some((m) => m.primitives.some((pr) => partName(pr) === name))) fail(`${id}: has no ${name} part to drop`);
+  }
+  const materials = [];
+  const material = new Map();
   const meshes = json.meshes.map((m) => ({
     ...m,
-    primitives: m.primitives.map((pr) => ({
-      ...pr,
-      attributes: Object.fromEntries(Object.entries(pr.attributes).map(([k, v]) => [k, p.accessor(v)])),
-      ...(pr.indices !== undefined ? { indices: p.accessor(pr.indices) } : {}),
-    })),
+    primitives: m.primitives.filter((pr) => !drop.includes(partName(pr))).map((pr) => {
+      if (pr.material !== undefined && !material.has(pr.material)) material.set(pr.material, materials.push(json.materials[pr.material]) - 1);
+      return {
+        ...pr,
+        attributes: Object.fromEntries(Object.entries(pr.attributes).map(([k, v]) => [k, p.accessor(v)])),
+        ...(pr.indices !== undefined ? { indices: p.accessor(pr.indices) } : {}),
+        ...(pr.material !== undefined ? { material: material.get(pr.material) } : {}),
+      };
+    }),
   }));
   const skins = json.skins.map((s) => ({ ...s, inverseBindMatrices: p.accessor(s.inverseBindMatrices) }));
   // GLTFLoader gives each node a unique name in load order, and the pack's mesh node is called "Body", like the
@@ -169,7 +191,7 @@ function packBody(id, src) {
     scenes: json.scenes,
     nodes,
     meshes,
-    materials: json.materials,
+    materials,
     skins,
     accessors: p.accessors,
     bufferViews: p.views,

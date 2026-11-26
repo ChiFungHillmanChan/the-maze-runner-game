@@ -38,29 +38,47 @@ export const HOLD_LAST = new Set<Motion>(['sit', 'lie']);
 
 const CODE_PREFIX = 'code:';
 
+/** The face's eyes and brows, the same on everyone: the pack ships them white, which reads as blank eyes. */
+export const FEATURE_COLOUR = 0x1e1612;
+
+/** What colour a part takes: one of the person's palette, FEATURE_COLOUR, or the pack's own (keep). */
+export type PartRole = keyof Palette | 'features' | 'keep';
+
 /**
- * Which palette colour each of the pack's part materials takes, by the material's name. Face, Eyes and any name not
- * here keep the pack's own colour.
+ * Each of the pack's part materials, by name, and the colour it takes. Every part of the sixteen bodies is here
+ * (tests/render/characterFiles checks); a name not here keeps the pack's colour, as Eyes does.
  */
-export const PART_ROLE: Record<string, keyof Palette | 'keep'> = {
+export const PART_ROLE: Record<string, PartRole> = {
   Skin: 'skin',
   Hair: 'hair',
   Eyebrows: 'hair',
+  Face: 'features',
+  Eyes: 'keep',
+  // Tops: Chef's jacket is Clothes, Doctor's coat Main.
   Shirt: 'shirt',
   Vest: 'shirt',
   Coat: 'shirt',
   Jacket: 'shirt',
+  Clothes: 'shirt',
+  Main: 'shirt',
+  // Legs: Chef's DarkClothes and Doctor's Brown are trousers; Suit's Black is the whole suit, jacket and trousers
+  // (on Doctor, Black is the strip of shirt the open coat shows).
   Pants: 'trousers',
+  DarkClothes: 'trousers',
+  Brown: 'trousers',
+  Black: 'trousers',
+  // Small things: Chef's Band is a neckerchief, Suit's Details a tie, OldClassy's Detail braces.
   Belt: 'accent',
   Hat: 'accent',
   Shoes: 'accent',
   Tie: 'accent',
   Apron: 'accent',
-  Face: 'keep',
-  Eyes: 'keep',
+  Band: 'accent',
+  Details: 'accent',
+  Detail: 'accent',
 };
 
-function roleOf(part: string): keyof Palette | 'keep' {
+function roleOf(part: string): PartRole {
   return Object.hasOwn(PART_ROLE, part) ? PART_ROLE[part] : 'keep';
 }
 
@@ -135,7 +153,7 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
 
 /**
  * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,
- * except a new per-vertex `color` that paints each part in the palette's colour for its role (PART_ROLE).
+ * except a new per-vertex `color` that paints each part the colour of its role (PART_ROLE).
  */
 export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
   const root = cloneSkinned(t.root);
@@ -150,7 +168,8 @@ export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
   // THREE.Color takes sRGB hex into the linear working space vertex colours are in.
   const tints = t.parts.map((name) => {
     const role = roleOf(name);
-    return role === 'keep' ? null : new THREE.Color(p[role]);
+    if (role === 'keep') return null;
+    return new THREE.Color(role === 'features' ? FEATURE_COLOUR : p[role]);
   });
   const part = src.getAttribute('part');
   const source = src.getAttribute('color');

@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Palette } from '../../src/people/bodies';
-import { CLIP_NAMES, HOLD_LAST, PART_ROLE, figureYaw, makePerson, prepareBody, type Motion } from '../../src/render/characters';
+import {
+  CLIP_NAMES, FEATURE_COLOUR, HOLD_LAST, PART_ROLE, figureYaw, makePerson, prepareBody, type Motion,
+} from '../../src/render/characters';
 
 const PACK_CLIPS = [
   'Idle', 'Walk', 'Run', 'Death', 'RecieveHit', 'PickUp', 'Walk_Carry', 'Run_Carry', 'Roll', 'Jump', 'SitDown', 'StandUp',
@@ -13,7 +15,7 @@ const MOTIONS: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 
 
 /** Vertices per synthetic part: a strip of triangles from y = 0 up to y = 2, two to a part. */
 const PER_PART = 4;
-const SOURCE = [0x804020, 0x204080, 0x408020, 0x202020];
+const SOURCE = [0x804020, 0x204080, 0x408020, 0x202020, 0xe0e0d0];
 
 /**
  * A loaded body as GLTFLoader gives it: a scene root holding the armature (two bones) and, beside it, a group of
@@ -83,8 +85,8 @@ test('prepareBody merges a body into one skinned draw', () => {
 });
 
 test('makePerson tints by part and shares the rest', () => {
-  const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face']));
-  expect(PART_ROLE.Face).toBe('keep');
+  const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Mystery']));
+  expect(Object.hasOwn(PART_ROLE, 'Mystery')).toBe(false);
   const person = makePerson(t, PALETTE);
   const [mesh] = skinnedMeshes(person);
   expect(skinnedMeshes(person)).toHaveLength(1);
@@ -100,7 +102,7 @@ test('makePerson tints by part and shares the rest', () => {
     expectVertex(0 * PER_PART + k, linear(PALETTE.skin));
     expectVertex(1 * PER_PART + k, linear(PALETTE.shirt));
     expectVertex(2 * PER_PART + k, linear(PALETTE.trousers));
-    expectVertex(3 * PER_PART + k, linear(SOURCE[3])); // Face keeps the source colour
+    expectVertex(3 * PER_PART + k, linear(SOURCE[3])); // a part PART_ROLE does not name keeps the source colour
   }
   // sRGB hex comes in as linear values, not as the hex's own bytes.
   expect(color.getX(PER_PART)).toBeCloseTo(Math.pow(0x5a / 255, 2.2), 1);
@@ -121,6 +123,21 @@ test('makePerson tints by part and shares the rest', () => {
   const other = skinnedMeshes(makePerson(t, { ...PALETTE, shirt: 0xff0000 }))[0];
   expect(other.geometry.getAttribute('color').getX(PER_PART)).toBeCloseTo(1, 6);
   expect(color.getX(PER_PART)).toBeCloseTo(linear(PALETTE.shirt).r, 6);
+});
+
+test('the face (eyes and brows) is painted FEATURE_COLOUR, near-black, whatever the palette', () => {
+  expect(FEATURE_COLOUR).toBe(0x1e1612);
+  const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Belt', 'Face']));
+  const want = new THREE.Color(FEATURE_COLOUR);
+  for (const p of [PALETTE, { skin: 0x2a1a10, hair: 0xf0e0c0, shirt: 0xffffff, trousers: 0, accent: 0x808080 }]) {
+    const color = skinnedMeshes(makePerson(t, p))[0].geometry.getAttribute('color');
+    for (let k = 0; k < PER_PART; k++) {
+      const v = 4 * PER_PART + k;
+      expect(color.getX(v)).toBeCloseTo(want.r, 6);
+      expect(color.getY(v)).toBeCloseTo(want.g, 6);
+      expect(color.getZ(v)).toBeCloseTo(want.b, 6);
+    }
+  }
 });
 
 test('a figure at yaw 0 faces −z', () => {

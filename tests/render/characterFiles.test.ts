@@ -4,6 +4,7 @@ import type { AnimationClip, Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
+import { PART_ROLE } from '../../src/render/characters';
 
 const DIR = 'public/characters';
 /** The pack's 17 clips (P2-R1), spelt as the pack spells them. */
@@ -16,7 +17,8 @@ interface GltfJson {
   asset: { version: string };
   nodes?: { name?: string; mesh?: number; skin?: number }[];
   skins?: { joints: number[] }[];
-  meshes?: unknown[];
+  meshes?: { primitives: { material?: number }[] }[];
+  materials?: { name?: string }[];
   animations?: { name?: string; channels: { target: { node: number } }[] }[];
 }
 
@@ -59,6 +61,29 @@ test('every body is a glTF 2 binary with one 23-joint skin and no animations', (
     expect(jointNames(glb.json)).toEqual(first);
     expect(glb.json.animations ?? []).toEqual([]);
   }
+});
+
+/** The names of the part materials a body's mesh draws with. */
+function partNames(json: GltfJson): string[] {
+  return json.meshes!.flatMap((m) => m.primitives.map((p) => json.materials![p.material!].name ?? ''));
+}
+
+test('every part of every body has a PART_ROLE entry, a role or an explicit keep', () => {
+  for (const id of BODY_IDS) {
+    const { json } = readGlb(`${id}.glb`);
+    const parts = partNames(json);
+    expect(parts.length).toBeGreaterThan(3);
+    for (const name of parts) expect(Object.hasOwn(PART_ROLE, name), `${id}: ${name}`).toBe(true);
+    // Every material the file carries is one a part draws with.
+    expect(json.materials!.map((m) => m.name).sort()).toEqual([...new Set(parts)].sort());
+  }
+});
+
+test('the top hats are left out: no Suit or OldClassy body has a Hat part, and the Worker keeps its cap', () => {
+  for (const id of BODY_IDS.filter((b) => b.startsWith('Suit') || b.startsWith('OldClassy'))) {
+    expect(partNames(readGlb(`${id}.glb`).json), id).not.toContain('Hat');
+  }
+  expect(partNames(readGlb('Worker_Male.glb').json)).toContain('Hat');
 });
 
 test('anims.glb holds the 17 clips once and no mesh', () => {
