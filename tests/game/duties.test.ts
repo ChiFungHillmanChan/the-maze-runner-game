@@ -119,8 +119,41 @@ describe('DutySystem (game/duties)', () => {
     h.frame({}, null); // let go of the press that started it
     for (let i = 0; i < 12; i++) h.frame({ useHeld: true }, null);
     expect(pick.progress).toBe(0);
+    h.frame({}); // held while aimed elsewhere, it counts only once let go and held afresh on the task
     for (let i = 0; i < Math.ceil(D.hold / DT); i++) h.frame({ useHeld: true });
     expect(pick.progress).toBe(1);
+  });
+
+  test('the press that starts a task, held on, never counts: a pick needs a release and a fresh hold', () => {
+    const holdFor = Math.ceil((CONFIG.TALK.openGrace + D.hold) / DT) + 5;
+    const r = rig();
+    r.stand('bed1');
+    r.frame({ interact: true, useHeld: true }, 'duty', 'bed1'); // E (or the Use finger) goes down and stays down
+    const pick = r.sys.runner.run!;
+    expect(pick.def.id).toBe('farm.harvest');
+    for (let i = 0; i < holdFor; i++) r.frame({ useHeld: true });
+    expect(pick.progress).toBe(0);
+    r.frame({}); // let go
+    for (let i = 0; i < Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
+    expect(pick.progress).toBe(1);
+  });
+
+  test('a hold whose target flickers off the task for a frame stops there: held on, nothing counts until a release', () => {
+    const r = rig();
+    r.stand('bed1');
+    r.frame({ interact: true }, 'duty', 'bed1');
+    const pick = r.sys.runner.run!;
+    for (let i = 0; i < Math.ceil(CONFIG.TALK.openGrace / DT); i++) r.frame({}); // past the opening grace, E up
+    for (let i = 0; i < Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
+    expect(pick.progress).toBe(1);
+    r.frame({}); // a fresh hold, part way...
+    for (let i = 0; i < 4; i++) r.frame({ useHeld: true });
+    r.frame({ useHeld: true }, null); // ...the target lost for one frame (turned away, someone stepped in), E still down
+    for (let i = 0; i < 3 * Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
+    expect(pick.progress).toBe(1);
+    r.frame({});
+    for (let i = 0; i < Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
+    expect(pick.progress).toBe(2);
   });
 
   test("the task anchor stands at the step's station, priority 2, and names what E does there", () => {

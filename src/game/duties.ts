@@ -121,6 +121,12 @@ export class DutySystem implements RunSystem {
   private doneOn = 0;
   private restUntil = 0;
   private flash: { kind: 'hit' | 'miss'; until: number } | null = null;
+  /**
+   * E (or the Use finger) has been down since a frame the task could not hear it: the press that began the task, or a
+   * hold whose target slipped off the task. The runner hears no hold until it is let go, so a pick always takes a
+   * fresh hold (TaskRun's own lock opens on any frame it is fed no hold, which those frames are).
+   */
+  private latched = false;
 
   constructor(private readonly host: DutyHost) {
     host.scene.add(this.beds);
@@ -174,6 +180,7 @@ export class DutySystem implements RunSystem {
     this.startedAt = now;
     this.bed = bed;
     this.flash = null;
+    this.latched = true; // the starting press, should it be held on
     if (def.duty === this.dutyOn(day)) this.knownOn = day;
     return true;
   }
@@ -201,10 +208,12 @@ export class DutySystem implements RunSystem {
     const { player } = f;
     const station = this.stationNow(run), at = this.spot(station, f.tp);
     const onTask = f.target?.kind === 'task';
+    if (!f.input.useHeld) this.latched = false;
+    else if (!onTask) this.latched = true;
     const near = this.host.crowd.sim.poses
       .filter((p) => p.onStage && Math.hypot(p.x - player.x, p.z - player.z) <= D.near).map((p) => p.id);
     const r = this.runner.step({
-      now: this.now, dt: f.dt, held: onTask && f.input.useHeld, pressed: onTask && f.input.interact,
+      now: this.now, dt: f.dt, held: onTask && f.input.useHeld && !this.latched, pressed: onTask && f.input.interact,
       at: Math.hypot(at.x - player.x, at.z - player.z) <= D.reach ? station : null,
     }, this.host.people, f.tp.day, near);
     this.heard(r, run, f.tp.day);
