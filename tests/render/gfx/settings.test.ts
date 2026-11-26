@@ -56,7 +56,7 @@ test('isPhone: a touch screen with a short side under the tablet cut-off', () =>
   expect(isPhone({ touch: false, shortSide: 390 })).toBe(false);
 });
 
-test('presets start Auto-friendly: every preset is a fresh object with no extra fields', () => {
+test('presetValues returns a fresh object each call', () => {
   const a = presetValues('high', desk);
   const b = presetValues('high', desk);
   expect(a).toEqual(b);
@@ -105,8 +105,9 @@ test('save and load round-trip; Auto follows the current auto preset on load', (
   expect(higher.values).toEqual(presetValues('high', desk));
   expect(higher.auto).toEqual(withRecord.auto);
 
-  // A named preset and a custom set come back as saved.
+  // A custom set comes back as saved.
   const custom = setValue(choose(s, 'high', desk, 'medium'), 'resScale', 0.75);
+  expect(custom.choice).toBe('custom');
   saveGraphics(kv, custom);
   expect(loadGraphics(kv, desk, 'auto', 'low')).toEqual(custom);
 });
@@ -119,30 +120,48 @@ test('Review Focus 1: corrupt, partial or foreign JSON never throws', () => {
   expect(s.values.resScale).toBe(1); // out of 0.5..1 → the preset's
   expect(loadGraphics(null, desk, 'auto', 'low').values).toEqual(presetValues('low', desk));
   expect(saveGraphics(null, s)).toBe(false);
+  // Anything that is not a stored object with a known choice is a first start: the old row's choice, nothing done yet.
+  for (const raw of ['null', '[]', '"x"', '{"choice":"turbo"}']) {
+    const f = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'low', 'medium');
+    expect(f.choice).toBe('low');
+    expect(f.firstRunDone).toBe(false);
+  }
 });
 
-test('bad fields fall back one by one, to the choice\'s preset', () => {
+test('Custom: bad fields fall back one by one, to the Medium preset\'s', () => {
   const raw = JSON.stringify({
-    choice: 'high',
-    values: { shadows: 'ultra', resScale: 0.72, fpsLimit: 45, dynamicRes: 'yes', smoothing: false, faces: 2.5, grass: 'dense', pixelBudget: 'lots' },
+    choice: 'custom',
+    values: { shadows: 'ultra', resScale: 0.72, fpsLimit: 45, dynamicRes: 'yes', smoothing: true, faces: 2.5, grass: 'dense', pixelBudget: 'lots' },
     auto: { renderer: 7, preset: 'high', measured: [] },
     smoothStreak: -2,
     firstRunDone: 'sure',
   });
-  const s = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'medium');
-  const high = presetValues('high', desk);
-  expect(s.choice).toBe('high');
+  const s = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'low');
+  const medium = presetValues('medium', desk);
+  expect(s.choice).toBe('custom');
   expect(s.values.shadows).toBe('ultra'); // valid, kept
-  expect(s.values.smoothing).toBe(false); // valid, kept
+  expect(s.values.smoothing).toBe(true); // valid, kept
   expect(s.values.grass).toBe('dense'); // valid, kept
-  expect(s.values.resScale).toBe(high.resScale); // not a 0.05 step
-  expect(s.values.fpsLimit).toBe(high.fpsLimit);
-  expect(s.values.dynamicRes).toBe(high.dynamicRes);
-  expect(s.values.faces).toBe(high.faces);
-  expect(s.values.pixelBudget).toBe(high.pixelBudget);
+  expect(s.values.resScale).toBe(medium.resScale); // not a 0.05 step
+  expect(s.values.fpsLimit).toBe(medium.fpsLimit);
+  expect(s.values.dynamicRes).toBe(medium.dynamicRes);
+  expect(s.values.faces).toBe(medium.faces);
+  expect(s.values.pixelBudget).toBe(medium.pixelBudget);
   expect(s.auto).toBeNull();
   expect(s.smoothStreak).toBe(0);
   expect(s.firstRunDone).toBe(false);
+});
+
+test('a stored named preset follows the table, not its stored values, and keeps showFps', () => {
+  const raw = JSON.stringify({ choice: 'high', values: { shadows: 'ultra', resScale: 0.75, faces: 3, showFps: true }, firstRunDone: true });
+  const s = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'low');
+  expect(s.choice).toBe('high');
+  expect(s.values).toEqual({ ...presetValues('high', desk), showFps: true });
+  expect(s.firstRunDone).toBe(true);
+  for (const c of ['low', 'medium', 'ultra'] as const) {
+    const r = JSON.stringify({ choice: c, values: { shadows: 'off', fx: 'low' } });
+    expect(loadGraphics(mem({ [GRAPHICS_KEY]: r }), phone, 'auto', 'high').values).toEqual(presetValues(c, phone));
+  }
 });
 
 test('resScale accepts 0.5 to 1 in 0.05 steps only', () => {

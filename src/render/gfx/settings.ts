@@ -159,9 +159,9 @@ function readStored(kv: KV | null): unknown {
 
 /**
  * The stored settings, or on a first start (nothing stored, or nothing readable) the old Graphics row's choice: High
- * and Low carry over as those presets, Auto as Auto. Auto always takes the values of today's `autoPreset`, so a device
- * that measured differently gets the new preset. Any other field that is missing or not allowed takes the choice's
- * preset's value, and a Custom set the Medium preset's.
+ * and Low carry over as those presets, Auto as Auto. Auto takes the values of today's `autoPreset` and a named preset
+ * those of the table, so a saved one follows later retuning; both keep the saved Show frame rate. Only Custom keeps its
+ * stored values, field by field: a field that is missing or not allowed takes the Medium preset's.
  */
 export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, autoPreset: Preset): GraphicsSettings {
   const s = readStored(kv) as Record<string, unknown> | null;
@@ -171,8 +171,9 @@ export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, a
   const whole = (x: unknown): number => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : 0);
   return {
     choice,
-    // Show frame rate is a display preference, so Auto keeps the saved one though it takes the preset's other values.
-    values: stored ? readValues(stored.values, base, choice === 'auto' ? ['showFps'] : undefined) : base,
+    // Only Custom keeps its stored values, so a saved preset follows the table when later stages retune it. Show frame
+    // rate is a display preference and is kept in every case.
+    values: stored ? readValues(stored.values, base, choice === 'custom' ? undefined : ['showFps']) : base,
     auto: stored ? readAuto(stored.auto) : null,
     firstRunDone: stored?.firstRunDone === true,
     smoothStreak: whole(stored?.smoothStreak),
