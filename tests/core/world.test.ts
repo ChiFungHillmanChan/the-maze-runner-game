@@ -55,7 +55,7 @@ const cheb = (a: number, b: number) => Math.max(Math.abs((a % CONFIG.GRID) - (b 
 
 test('90 burrows, 15 per zone, spaced', () => {
   const { perZone, minRing, spacing } = CONFIG.HUSKS;
-  expect(CONFIG.HUSKS).toEqual({ perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000 });
+  expect(CONFIG.HUSKS).toEqual({ perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000, lights: 6 });
   for (let seed = 1; seed <= 10; seed++) {
     const w = createWorld(seed);
     expect(w.burrows).toHaveLength(90);

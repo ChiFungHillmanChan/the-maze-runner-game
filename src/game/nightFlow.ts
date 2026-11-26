@@ -17,7 +17,10 @@ import type { PlayerState } from './player';
 
 // The night: the Husks out in the maze, the player hiding from them, and the lantern. Game wires this in (R11).
 
-/** Husk figures, and so Husk lights, in the scene at all times: one per burrow plus two for debug H (ruling R12). */
+/**
+ * Husk figures in the scene at all times: one per burrow plus two for debug H (ruling R12). Their lights are a separate
+ * pool of CONFIG.HUSKS.lights (ruling R7).
+ */
 export const HUSK_POOL = CONFIG.HUSKS.perZone * SECTORS.length + 2;
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
 const HIDE_YAW = 0.7;
@@ -263,7 +266,7 @@ export class NightFlow {
 
   /**
    * Moves the figures after their Husks, keeping them close as they close in on the player, and lets the sinking ones
-   * finish. Cosmetic; once per drawn frame.
+   * finish; then the pooled lights go to the glowing figures nearest the player. Cosmetic; once per drawn frame.
    */
   animate(dt: number): void {
     this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, dt, this.view));
@@ -274,6 +277,7 @@ export class NightFlow {
       this.pool.release(s.mesh);
       this.sinking.splice(i, 1);
     }
+    this.pool.updateLights(this.view);
   }
 
   /** Debug H: one more Husk out of the burrow nearest the player. Returns the toast to show. */
@@ -324,8 +328,7 @@ export class NightFlow {
   /** husks[i] has left the player's range: it stands where it is, unseen and unheard. */
   private freeze(i: number): void {
     this.frozen[i] = true;
-    this.meshes[i].body.visible = false;
-    this.meshes[i].light.intensity = 0; // animate() leaves a hidden figure alone, so its light is put out here
+    this.meshes[i].body.visible = false; // a hidden figure has no glow, so no light goes to it
     this.active.splice(this.active.indexOf(this.husks[i]), 1);
   }
 

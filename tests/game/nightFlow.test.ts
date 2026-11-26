@@ -119,13 +119,13 @@ test('Husks gone before they are taken never scream', () => {
 test('R12: the Husk lights are pooled, always in the scene, and dark when idle', () => {
   const { scene, flow } = make();
   const lights = pointLights(scene);
-  expect(lights).toHaveLength(HUSK_POOL);
+  expect(lights).toHaveLength(CONFIG.HUSKS.lights); // R7: not one per figure
   expect(HUSK_POOL).toBe(90 + 2);
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
   flow.sync(night(7));
   flow.animate(3); // fully out of the ground
   expect(pointLights(scene)).toEqual(lights);
-  expect(lights.filter((l) => l.intensity > 0)).toHaveLength(ALL);
+  expect(lights.filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest of the 90
   flow.sync(dayTime(8));
   expect(pointLights(scene)).toEqual(lights);
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
@@ -138,7 +138,7 @@ test('dawn sinks the Husks over 2 s, and ends a night caught', () => {
   flow.dawn();
   expect(flow.husks).toHaveLength(0); // they no longer hunt while they sink
   flow.animate(1);
-  expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(ALL);
+  expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest sinking
   flow.animate(1.05);
   expect(pointLights(scene).every((l) => l.intensity === 0)).toBe(true);
 

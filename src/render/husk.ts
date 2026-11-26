@@ -12,8 +12,8 @@ const ROOT = 0x3e2e22;
 const ROOT_DARK = 0x2a1f17;
 const CORE_COLOR = 0xbfff9a;
 /** The core light: small and close, so a Husk reads in the dark without lighting up the corridor. */
-const CORE_LIGHT = 2.4;
-const CORE_RANGE = 6;
+export const CORE_LIGHT = 2.4;
+export const CORE_RANGE = 6;
 const CORE_AT = new THREE.Vector3(0, 1.68, -0.15);
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
 const LIGHT_AT = new THREE.Vector3(0, 2.5, -0.7);
@@ -141,15 +141,17 @@ export function lagLimit(toPlayer: number): number {
 }
 
 /**
- * One pooled Husk figure. The group and its light stay in the scene all the time, so the scene's light count never
- * changes (ruling R12); when idle only `body` is hidden and the light is dark.
+ * One pooled Husk figure. The group stays in the scene all the time; when idle only `body` is hidden. It owns no
+ * light (ruling R7): its glow says how bright its core light would be, and HuskPool's few lights go to the figures
+ * nearest the player.
  */
 export class HuskMesh extends THREE.Group {
   readonly body = new THREE.Group();
-  readonly light = new THREE.PointLight(CORE_COLOR, 0, CORE_RANGE, 2);
   private readonly arms: THREE.Mesh[];
   /** 0 underground, 1 standing. */
   private rise = 1;
+  /** Its core light's intensity, pulsing, as the last pose left it. */
+  private glow = 0;
   private sinking = false;
   private hold = 0;
   private burst = 0;
@@ -173,14 +175,30 @@ export class HuskMesh extends THREE.Group {
     for (const m of [body, core, ...this.arms]) m.castShadow = m.receiveShadow = true;
     core.castShadow = false;
     this.body.add(body, core, ...this.arms);
-    this.light.castShadow = false;
-    this.light.position.copy(LIGHT_AT);
-    this.add(this.body, this.light);
+    this.add(this.body);
   }
 
   /** True once a sink has taken it fully underground. */
   get sunk(): boolean {
     return this.sinking && this.rise <= 0;
+  }
+
+  /** How bright its core light is now: up to CORE_LIGHT as it stands, pulsing; 0 underground, idle or hidden. */
+  get lightLevel(): number {
+    return this.body.visible ? this.glow : 0;
+  }
+
+  /**
+   * Where its core light sits, in its parent's space: LIGHT_AT above and ahead of the head, turned with the figure and
+   * sunk with it while it rises or sinks.
+   */
+  lightPosition(out: THREE.Vector3): THREE.Vector3 {
+    const s = Math.sin(this.rotation.y), c = Math.cos(this.rotation.y);
+    return out.set(
+      this.position.x + LIGHT_AT.x * c + LIGHT_AT.z * s,
+      this.position.y + LIGHT_AT.y + this.body.position.y,
+      this.position.z - LIGHT_AT.x * s + LIGHT_AT.z * c,
+    );
   }
 
   /** Puts it where `h` stands, still underground, to rise over EMERGE_SECONDS. */
@@ -199,12 +217,12 @@ export class HuskMesh extends THREE.Group {
     this.burst = 0;
   }
 
-  /** Back to the pool: body hidden, light dark. */
+  /** Back to the pool: body hidden, glow out. */
   idle(): void {
     this.body.visible = false;
     this.sinking = false;
     this.rise = 0;
-    this.light.intensity = 0;
+    this.glow = 0;
   }
 
   /**
@@ -246,18 +264,17 @@ export class HuskMesh extends THREE.Group {
   /** Height out of the ground, the arms swinging (wide in a lunge, settling while it holds), and the core's pulse. */
   private pose(lunging: boolean, dt: number): void {
     this.body.position.y = (this.rise - 1) * BURY;
-    this.light.position.y = LIGHT_AT.y + this.body.position.y;
     const ease = 1 - Math.exp(-ARM_RATE * dt);
     this.arms.forEach((arm, i) => {
       arm.rotation.x += ((lunging ? this.swing[i] : this.swing[i] * 0.3) - arm.rotation.x) * ease;
       arm.rotation.z = (i === 0 ? -1 : 1) * 0.08;
     });
     const pulse = 0.82 + 0.12 * Math.sin(this.glowPhase * 2.3) + 0.06 * Math.sin(this.glowPhase * 7.1);
-    this.light.intensity = this.rise <= 0 ? 0 : CORE_LIGHT * this.rise * pulse;
+    this.glow = this.rise <= 0 ? 0 : CORE_LIGHT * this.rise * pulse;
   }
 }
 
-/** A Husk figure, standing; its core light comes up once it animates. */
+/** A Husk figure, standing; its glow comes up once it animates. */
 export function buildHuskMesh(): HuskMesh {
   return new HuskMesh();
 }
@@ -270,11 +287,39 @@ export function animateHusk(g: HuskMesh, h: Husk, dt: number, player?: { x: numb
   g.animate(h, dt, player);
 }
 
-/** A fixed set of figures, all added to `parent` up front (ruling R12). acquire() is null once every one is out. */
+/**
+ * The indices of the (at most) `n` entries with `lit` set that stand nearest `player`, nearest first; the earlier
+ * entry wins a tie. Which figures get HuskPool's lights.
+ */
+export function nearestLit(
+  figures: readonly { x: number; z: number; lit: boolean }[], player: { x: number; z: number }, n: number,
+): number[] {
+  const d = (i: number): number => Math.hypot(figures[i].x - player.x, figures[i].z - player.z);
+  const out: number[] = [];
+  for (let i = 0; i < figures.length; i++) {
+    if (!figures[i].lit) continue;
+    // Insertion into the short sorted list: ahead of every entry farther off, behind every one as near or nearer.
+    let k = out.length;
+    while (k > 0 && d(out[k - 1]) > d(i)) k--;
+    if (k < n) out.splice(k, 0, i);
+    if (out.length > n) out.pop();
+  }
+  return out;
+}
+
+/**
+ * A fixed set of figures and CONFIG.HUSKS.lights point lights, all added to `parent` up front, so the scene's light
+ * count never changes, whatever the pool's size (rulings R12, R7). acquire() is null once every figure is out.
+ */
 export class HuskPool {
   readonly size: number;
   private readonly all: HuskMesh[];
   private readonly free: HuskMesh[];
+  private readonly lights: THREE.PointLight[];
+  /** The figure lights[k] is on, null when it is dark. */
+  private readonly litBy: (HuskMesh | null)[];
+  /** nearestLit's view of every figure, refreshed in place by updateLights. */
+  private readonly spots: { x: number; z: number; lit: boolean }[];
 
   constructor(parent: THREE.Object3D, size: number) {
     this.size = size;
@@ -285,14 +330,48 @@ export class HuskPool {
       return m;
     });
     this.free = [...this.all].reverse();
+    this.spots = this.all.map(() => ({ x: 0, z: 0, lit: false }));
+    this.lights = Array.from({ length: CONFIG.HUSKS.lights }, () => {
+      const l = new THREE.PointLight(CORE_COLOR, 0, CORE_RANGE, 2);
+      l.castShadow = false;
+      parent.add(l);
+      return l;
+    });
+    this.litBy = this.lights.map(() => null);
+  }
+
+  /**
+   * Once per drawn frame, after the figures animate: the lights go to the glowing figures (shown, out of the ground)
+   * nearest `player`, each placed and pulsing as that figure's own light would; the lights left over are dark.
+   */
+  updateLights(player: { x: number; z: number }): void {
+    this.all.forEach((m, i) => {
+      const s = this.spots[i];
+      s.x = m.position.x;
+      s.z = m.position.z;
+      s.lit = m.lightLevel > 0;
+    });
+    const lit = nearestLit(this.spots, player, this.lights.length);
+    this.lights.forEach((l, k) => {
+      const m = k < lit.length ? this.all[lit[k]] : null;
+      this.litBy[k] = m;
+      l.intensity = m ? m.lightLevel : 0;
+      if (m) m.lightPosition(l.position);
+    });
   }
 
   acquire(): HuskMesh | null {
     return this.free.pop() ?? null;
   }
 
+  /** Back to the pool, idle; a light on it goes dark at once rather than at the next updateLights. */
   release(m: HuskMesh): void {
     m.idle();
+    this.litBy.forEach((on, k) => {
+      if (on !== m) return;
+      this.lights[k].intensity = 0;
+      this.litBy[k] = null;
+    });
     if (!this.free.includes(m)) this.free.push(m);
   }
 
