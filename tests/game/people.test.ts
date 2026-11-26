@@ -133,6 +133,9 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   expect(h.people.trust.rook).toBe(start + CONFIG.TRUST.talk); // opening is a talk
   expect(h.murmur).toHaveBeenCalledTimes(1);
   expect(h.murmur.mock.calls[0][0]).toMatchObject({ x: rook.x, z: rook.z });
+  // A phrase for each line on screen: his intro is three lines, so the murmur is three lines long.
+  expect(h.panel.shown!.view.lines).toHaveLength(3);
+  expect(h.murmur.mock.calls[0][2]).toBe(3);
 
   // The press that opened it is no pick: within the grace nothing is chosen.
   now += CONFIG.TALK.openGrace / 2;
@@ -144,6 +147,7 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   expect(hasFlag(h.people, 'met.rook')).toBe(true);
   expect(h.people.trust.rook).toBe(start + CONFIG.TRUST.talk + CONFIG.TRUST.intro);
   expect(h.murmur).toHaveBeenCalledTimes(2);
+  expect(h.murmur.mock.calls[1][2]).toBe(h.panel.shown!.view.lines.length);
   expect(h.requestLock).not.toHaveBeenCalled();
   h.panel.onChoose(9); // nothing shown there
   expect(h.panel.opened).toBe(2);

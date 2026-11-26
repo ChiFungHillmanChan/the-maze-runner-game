@@ -38,7 +38,7 @@ export interface PeopleHost {
   readonly people: PeopleState;
   /** The talk panel (GameUi.dialogue). */
   readonly dialogue: TalkPanel;
-  /** The partner murmurs under each node's lines. */
+  /** The partner murmurs under each node's lines, a phrase a line. */
   readonly audio: Pick<AudioEngine, 'murmur'>;
   /** A toast on the next HUD update. */
   notify(text: string): void;
@@ -174,11 +174,11 @@ export class PeopleSystem implements RunSystem {
     this.host.letGo();
   }
 
-  /** A node of the talk on screen, and the partner's murmur under it. */
+  /** A node of the talk on screen, and the partner's murmur under it: a phrase for each line. */
   private show(view: TalkView): void {
     const t = this.talk!;
     this.host.dialogue.open(npcDef(t.npc).name, view, this.host.touch());
-    this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc));
+    this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
   }
 
   /** Closes the talk, if one is open: the session applies nothing more and the panel goes. */

@@ -80,14 +80,15 @@ const SCREAM_FALLOFF: Falloff = { ref: 8, rolloff: 0.6 };
 const VOICE_FALLOFF: Falloff = { ref: 2, rolloff: 1.4 };
 
 /**
- * A murmur under a talk's lines (spec §13): `syllables` [fewest, most] of `length` [shortest, longest] s, `gap` s
- * apart. A voice's pitch lies in `pitch` Hz and its vowel band in `vowel` Hz, both from its number; each syllable moves
- * them by up to ±`wander` of themselves, and the phrase falls by `fall`. All of it goes through a lowpass at `muffle`
- * Hz, so it is a voice and never a word. Peak level `level`.
+ * A murmur under a talk's lines (spec §13): a phrase for each line shown, `phrases` at most, `pause` s apart. A phrase
+ * is `syllables` [fewest, most] of `length` [shortest, longest] s, `gap` s apart. A voice's pitch lies in `pitch` Hz
+ * and its vowel band in `vowel` Hz, both from its number; each syllable moves them by up to ±`wander` of themselves,
+ * and each phrase falls by `fall`. All of it goes through a lowpass at `muffle` Hz, so it is a voice and never a word.
+ * Peak level `level`.
  */
 const MURMUR = {
-  syllables: [3, 5], length: [0.09, 0.17], gap: 0.05, pitch: [95, 240], vowel: [450, 1100], wander: 0.06, fall: 0.08, muffle: 1400,
-  level: 0.14,
+  phrases: 4, pause: 0.22, syllables: [3, 5], length: [0.09, 0.17], gap: 0.05, pitch: [95, 240], vowel: [450, 1100], wander: 0.06,
+  fall: 0.08, muffle: 1400, level: 0.14,
 } as const;
 
 /** The dusk horn: [Hz, detune in cents] per sawtooth (D2 twice, A2, D3), and [delay s, level] per far-wall echo. */
@@ -495,13 +496,15 @@ export class AudioEngine {
   }
 
   /**
-   * Someone talking, from `pos`: a few soft syllables, muffled so no word is heard. `voice` (a hash of who it is) gives
-   * them their own pitch and vowel, so each person sounds like themselves every time.
+   * Someone talking, from `pos`: a phrase of a few soft syllables for each of the `lines` shown (one at least, and
+   * MURMUR.phrases at most), muffled so no word is heard. `voice` (a hash of who it is) gives them their own pitch and
+   * vowel, so each person sounds like themselves every time.
    */
-  murmur(pos: SoundPos, voice: number): void {
+  murmur(pos: SoundPos, voice: number, lines = 1): void {
     const g = this.live;
     if (!g) return;
     const { ctx } = g, M = MURMUR, t0 = ctx.currentTime;
+    const phrases = Math.min(Math.max(1, Math.floor(lines)), M.phrases);
     const v = voice >>> 0;
     const pitch = M.pitch[0] + ((v & 0xffff) / 0xffff) * (M.pitch[1] - M.pitch[0]);
     const vowel = M.vowel[0] + ((v >>> 16) / 0xffff) * (M.vowel[1] - M.vowel[0]);
@@ -513,16 +516,19 @@ export class AudioEngine {
     const throat = osc(ctx, 'sawtooth', pitch);
     throat.connect(mouth);
     const wander = (x: number): number => x * (1 + (Math.random() * 2 - 1) * M.wander);
-    const n = M.syllables[0] + Math.floor(Math.random() * (M.syllables[1] - M.syllables[0] + 1));
     let t = t0 + 0.02;
-    for (let i = 0; i < n; i++) {
-      const len = M.length[0] + Math.random() * (M.length[1] - M.length[0]);
-      throat.frequency.setTargetAtTime(wander(pitch) * (1 - (M.fall * i) / n), t, 0.02);
-      mouth.frequency.setTargetAtTime(wander(vowel), t, 0.03);
-      env.gain.setValueAtTime(0, t);
-      env.gain.linearRampToValueAtTime(M.level, t + 0.03);
-      env.gain.setTargetAtTime(0, t + len * 0.6, len * 0.25);
-      t += len + M.gap;
+    for (let phrase = 0; phrase < phrases; phrase++) {
+      if (phrase > 0) t += M.pause - M.gap; // a breath between lines
+      const n = M.syllables[0] + Math.floor(Math.random() * (M.syllables[1] - M.syllables[0] + 1));
+      for (let i = 0; i < n; i++) {
+        const len = M.length[0] + Math.random() * (M.length[1] - M.length[0]);
+        throat.frequency.setTargetAtTime(wander(pitch) * (1 - (M.fall * i) / n), t, 0.02);
+        mouth.frequency.setTargetAtTime(wander(vowel), t, 0.03);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(M.level, t + 0.03);
+        env.gain.setTargetAtTime(0, t + len * 0.6, len * 0.25);
+        t += len + M.gap;
+      }
     }
     throat.start(t0);
     throat.stop(t + 0.3);

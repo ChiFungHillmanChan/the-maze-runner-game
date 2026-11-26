@@ -659,7 +659,8 @@ input {
 
 /* A conversation: the partner's lines and the replies, over the bottom of the view, never above its bottom 40%. Time
    stands still while it is open and the pointer is free, so only the box takes the mouse: a click beside it reaches
-   the canvas, which takes no lock during a talk. The lines scroll inside when they do not fit; the replies never do. */
+   the canvas, which takes no lock during a talk. The lines scroll inside when they do not fit; on a desktop the replies
+   never do. */
 .dialogue {
   position: absolute;
   left: 0;
@@ -676,6 +677,7 @@ input {
 }
 
 .dialogue-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -743,6 +745,51 @@ input {
 .dialogue-reply:focus-visible,
 .dialogue-reply:active {
   background: rgba(242, 234, 214, 0.2);
+}
+
+/* Touch mode (ruling P2-R17): a close control in the box's top-right corner does as Esc does, and the reply rows are
+   at least 32 px tall for a thumb. Where they do not all fit, the replies scroll inside the box as the lines do. */
+.dialogue-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #f2ead6;
+  font: 24px/1 system-ui, sans-serif;
+  opacity: 0.7;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dialogue-close[hidden] {
+  display: none;
+}
+
+.dialogue-close:active {
+  opacity: 1;
+  background: rgba(242, 234, 214, 0.15);
+}
+
+.dialogue-touch .dialogue-lines {
+  margin-right: 32px; /* clear of the close control, scrollbar and all */
+}
+
+.dialogue-touch .dialogue-replies {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.dialogue-touch .dialogue-reply {
+  flex: none;
+  min-height: 32px;
 }
 
 /* A page, read in full. */

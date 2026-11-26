@@ -176,6 +176,41 @@ test('a murmur is placed at its speaker, is soft and brief, and each voice has i
   expect(made.length).toBe(before);
 });
 
+test('a murmur says a phrase for each line shown: more lines, more syllables, for longer', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  lastCtx.currentTime = 2;
+  /** Syllables said (each is one rise of the voice's gain) and when the last one is scheduled. */
+  const say = (lines?: number) => {
+    const from = made.length;
+    if (lines === undefined) a.murmur({ x: 1, z: 1 }, 7);
+    else a.murmur({ x: 1, z: 1 }, 7, lines);
+    let syllables = 0, last = 0;
+    for (const n of made.slice(from)) {
+      const gain = n.gain;
+      if (!(gain instanceof FakeParam)) continue;
+      for (const [method, , t] of gain.events) {
+        if (method === 'linearRampToValueAtTime') syllables++;
+        last = Math.max(last, t);
+      }
+    }
+    return { syllables, last };
+  };
+  for (let i = 0; i < 20; i++) { // the syllables per phrase are random: whatever they come to, three lines say more
+    const one = say(1), three = say(3);
+    expect(one.syllables).toBeGreaterThanOrEqual(3);
+    expect(one.syllables).toBeLessThanOrEqual(5);
+    expect(three.syllables).toBeGreaterThan(5);
+    expect(three.last).toBeGreaterThan(one.last);
+  }
+  // Called as before, it says one line's worth; a node with no lines still murmurs once.
+  expect(say().syllables).toBeLessThanOrEqual(5);
+  expect(say(0).syllables).toBeGreaterThanOrEqual(3);
+  // A long node is capped, so the murmur never drones on.
+  expect(say(40).last).toBeLessThan(2 + 8);
+});
+
 test('nothing is built until unlock, which builds the graph once', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();

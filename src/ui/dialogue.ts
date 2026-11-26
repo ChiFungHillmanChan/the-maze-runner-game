@@ -30,8 +30,9 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
 
 /**
  * The talk panel, one layer of a run's UI. While it is open its own keydown listener takes 1 to 4 (the reply shown
- * there) and Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one. Never more than
- * the bottom 40% of the screen: the lines scroll inside it when they do not fit.
+ * there) and Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one, and in touch
+ * mode a tap on its close control does as Esc does. Never more than the bottom 40% of the screen: the lines scroll
+ * inside it when they do not fit, and in touch mode the replies do too.
  */
 export class DialoguePanel {
   isOpen = false;
@@ -42,6 +43,8 @@ export class DialoguePanel {
   private readonly root: HTMLElement;
   private readonly lines: HTMLElement;
   private readonly replies: HTMLElement;
+  /** Touch mode's Esc (ruling P2-R17): it walks away, with nothing picked. Hidden on a desktop, where Esc does it. */
+  private readonly leave: HTMLButtonElement;
   /** Replies on screen now. */
   private shown = 0;
 
@@ -52,15 +55,27 @@ export class DialoguePanel {
     box.setAttribute('role', 'dialog');
     this.lines = box.appendChild(div(doc, 'dialogue-lines'));
     this.replies = box.appendChild(div(doc, 'dialogue-replies'));
+    this.leave = box.appendChild(Object.assign(doc.createElement('button'), { className: 'dialogue-close', type: 'button', textContent: '×' }));
+    this.leave.setAttribute('aria-label', 'Leave');
+    this.leave.hidden = true;
+    this.leave.addEventListener('click', () => {
+      this.leave.blur();
+      if (this.isOpen) this.walkAway();
+    });
     uiRoot.append(this.root);
     doc.addEventListener('keydown', this.onKeyDown);
   }
 
-  /** Shows `view` from `name`: open, or the next node of a talk already open. */
+  /**
+   * Shows `view` from `name`: open, or the next node of a talk already open. In touch mode the replies have no digit,
+   * the close control shows, and the rows are tall enough for a thumb (the replies scroll when they do not all fit).
+   */
   open(name: string, view: TalkView, touch: boolean): void {
     const doc = this.doc;
     this.isOpen = true;
     this.root.hidden = false;
+    this.root.className = touch ? 'dialogue dialogue-touch' : 'dialogue';
+    this.leave.hidden = !touch;
     const label = Object.assign(doc.createElement('span'), { className: 'dialogue-name', textContent: name });
     const lines = view.lines.length > 0 ? view.lines : [''];
     this.lines.replaceChildren(...lines.map((text, i) => {
@@ -70,6 +85,7 @@ export class DialoguePanel {
       return p;
     }));
     this.lines.scrollTop = 0;
+    this.replies.scrollTop = 0;
     this.replies.replaceChildren(...view.replies.map((r, shown) => {
       const b = Object.assign(doc.createElement('button'), { className: 'dialogue-reply', type: 'button', textContent: replyLabel(shown, r.text, touch) });
       b.addEventListener('click', () => {
@@ -97,11 +113,13 @@ export class DialoguePanel {
     const key = replyKey(e, this.shown);
     if (key === null) return;
     e.preventDefault();
-    if (key !== 'close') {
-      this.onChoose(key);
-      return;
-    }
+    if (key === 'close') this.walkAway();
+    else this.onChoose(key);
+  };
+
+  /** Esc, or the close control: the panel closes with no reply picked, and onClose says so. */
+  private walkAway(): void {
     this.close();
     this.onClose();
-  };
+  }
 }
