@@ -7,6 +7,8 @@ import { GATE_ZONE, NPC_RUNNERS, zoneLetter } from '../../src/people/runnerTypes
 
 test("the NPC runners are the cast's runners, in cast order", () => {
   expect(NPC_RUNNERS).toEqual(CAST.filter((d) => d.gate !== undefined).map((d) => d.id));
+  // Pinned, so the RunnerId union cannot drift from the cast.
+  expect(NPC_RUNNERS).toEqual(['mara', 'ivo', 'cass', 'oren']);
 });
 
 test("each runner's gate opens into its GATE_ZONE", () => {
