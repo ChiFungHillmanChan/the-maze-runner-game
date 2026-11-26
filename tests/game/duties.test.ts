@@ -11,7 +11,7 @@ import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, repairToday, stationSpot, type StationId } from '../../src/people/duties';
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
-import { hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
+import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS, type TaskId } from '../../src/people/tasks';
 import type { TaskPanelState } from '../../src/ui/taskHud';
 
@@ -329,6 +329,37 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(s.toasts.at(-1)).toBe('Fen got up and went.');
     expect(s.people.stores.herbs).toBe(herbs);
     expect(s.cuts).toEqual([]);
+  });
+
+  test("a live special a task unlocks is told with the task's toast; a hook's unlocks without a word", () => {
+    // Tamsin's gossip: a cook duty beside her, at her level already, unlocks it (it needs a duty: ruling P2-R43).
+    const hearth = spot('hearth');
+    const tamsin: NpcPose = { id: 'tamsin', x: hearth.x + 1, z: hearth.z, yaw: 0, gait: 'still', activity: 'work', place: 'cookhouse', onStage: true };
+    const r = rig(2, [tamsin]);
+    r.people.trust.tamsin = CONFIG.TRUST.levels[0];
+    r.stand('hearth');
+    r.frame({ interact: true }, 'duty', 'hearth');
+    expect(r.sys.runner.run!.def.id).toBe('cook.meal');
+    r.work();
+    expect(r.sys.runner.run).toBeNull();
+    expect(hasFlag(r.people, 'special.tamsin')).toBe(true);
+    expect(r.toasts.at(-1)).toBe(`The meal is cooked. ${SPECIALS.tamsin!.label}`);
+    // A second meal that day: the meal, and no word of a special unlocked already.
+    for (let i = 0; i < 12; i++) r.frame({}, null);
+    r.stand('hearth');
+    r.frame({ interact: true }, 'duty', 'hearth');
+    r.work();
+    expect(r.toasts.at(-1)).toBe('The meal is cooked.');
+    // Bandaging Ewan unlocks Juno's remedy, a hook, and Ewan's sharp tools, which are live: only his is told.
+    const b = rig(2, [lying('ewan')]);
+    b.people.trust.juno = CONFIG.TRUST.levels[SPECIALS.juno!.level - 1];
+    b.people.trust.ewan = CONFIG.TRUST.levels[SPECIALS.ewan!.level - 1];
+    b.stand('healerDoor');
+    b.frame({ interact: true }, 'duty', 'healerDoor');
+    b.work();
+    expect(b.sys.runner.run).toBeNull();
+    expect(hasFlag(b.people, 'special.juno') && hasFlag(b.people, 'special.ewan')).toBe(true);
+    expect(b.toasts.at(-1)).toBe(`Ewan is bandaged. ${SPECIALS.ewan!.label}`);
   });
 
   test("the repair is the day's: the panel names where it goes, and once mended it is not offered again that day", () => {

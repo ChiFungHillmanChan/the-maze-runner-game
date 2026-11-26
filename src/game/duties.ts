@@ -6,7 +6,7 @@ import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
 import { cycleSeconds, type NpcPose } from '../people/routine';
-import { hasFlag, type PeopleState } from '../people/state';
+import { hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { BedsView } from '../render/crops';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
@@ -337,7 +337,8 @@ export class DutySystem implements RunSystem {
   /**
    * A count lights the panel and sounds the step's tool at `at`, its station (STEP_TOOLS), or thuds for a carry; a
    * step or the task done chimes too; a missed beat lights it red. A bandage done gets its patient up now (their
-   * sickbed cut at this step's time). `stepIndex` is the step that counted until the step result moves it on.
+   * sickbed cut at this step's time). The task's toast tells of a live special its trust unlocked (specialNews).
+   * `stepIndex` is the step that counted until the step result moves it on.
    */
   private heard(r: StepResult, run: TaskRun, tp: TimePoint, patient: NpcId | null, at: Pt): void {
     if (r === 'none') return;
@@ -352,7 +353,8 @@ export class DutySystem implements RunSystem {
     if (r !== 'done') return;
     const day = tp.day;
     if (patient !== null) this.host.crowd.sim.cut(patient, day, cycleSeconds(tp));
-    this.host.notify(DONE[run.def.id]({ patient, repair: this.repairOn(day) }));
+    // One toast: the work done, then any live special it unlocked (Tamsin's gossip, Ewan's sharp tools).
+    this.host.notify([DONE[run.def.id]({ patient, repair: this.repairOn(day) }), ...specialNews(this.runner.trust)].join(' '));
     if (run.def.duty === this.duty && day === this.day) this.doneOn = this.knownOn = day;
     this.restUntil = this.now + REST;
   }

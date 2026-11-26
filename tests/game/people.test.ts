@@ -11,7 +11,7 @@ import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
 import { placeSpot } from '../../src/people/places';
 import { hurtToday, meetingPlace, poseAt, presentAt } from '../../src/people/routine';
-import { hasFlag, livePeople, newPeople } from '../../src/people/state';
+import { SPECIALS, hasFlag, livePeople, newPeople } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
 import { prepareBody, type CharacterKit } from '../../src/render/characters';
 import { synthBody } from '../render/synthBody';
@@ -222,6 +222,35 @@ test('leaving a talk (P2-R42): × on touch goes straight back to play in the sam
     expect(h.requestLock).toHaveBeenCalledTimes(touch ? 1 : 0);
     vi.restoreAllMocks();
   }
+});
+
+test("a live special's unlock is a toast, once; a hook special's unlocks without a word", () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  let now = 100;
+  vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  // Ewan's sharp tools are live: the talk that brings him to their level says so.
+  const ewan = SPECIALS.ewan!;
+  h.people.trust.ewan = CONFIG.TRUST.levels[ewan.level - 1] - CONFIG.TRUST.talk;
+  people.use({ kind: 'talk', npc: 'ewan' }, frame(h.tp, 1 / 60));
+  expect(hasFlag(h.people, 'special.ewan')).toBe(true);
+  expect(h.notify.mock.calls).toEqual([[ewan.label]]);
+  now += 1;
+  h.panel.onClose();
+  // Rook's is a hook: it unlocks, and nothing is said.
+  const rook = SPECIALS.rook!;
+  expect(rook.live).toBe(false);
+  h.people.trust.rook = CONFIG.TRUST.levels[rook.level - 1] - CONFIG.TRUST.talk;
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(hasFlag(h.people, 'special.rook')).toBe(true);
+  now += 1;
+  h.panel.onClose();
+  // The next day Ewan's talk counts again, but his special is long since unlocked: no second toast.
+  h.tp = { ...h.tp, day: h.tp.day + 1 };
+  people.step(frame(h.tp, 0));
+  people.use({ kind: 'talk', npc: 'ewan' }, frame(h.tp, 1 / 60));
+  expect(h.notify.mock.calls).toEqual([[ewan.label]]);
 });
 
 test('Sol says nothing: a toast that marks him met and opens nothing', () => {

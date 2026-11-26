@@ -355,6 +355,17 @@ export function applyTrust(s: PeopleState, npc: NpcId, e: TrustEvent, day: numbe
 }
 
 /**
+ * What the newcomer is told of the specials `changes` unlocked: the label of each live one (ruling C11), in order. A
+ * hook's unlock says nothing, since it does nothing yet; a null change (nothing happened) says nothing either.
+ */
+export function specialNews(changes: readonly (TrustChange | null)[]): string[] {
+  return changes.flatMap((c) => {
+    const sp = c?.special ? SPECIALS[c.npc] : null;
+    return sp?.live ? [sp.label] : [];
+  });
+}
+
+/**
  * Unlocks `npc`'s special if trust `to` stands at its level after event `e`, `e` is the kind it unlocks `on` (if it
  * names one), and it is not unlocked yet.
  */

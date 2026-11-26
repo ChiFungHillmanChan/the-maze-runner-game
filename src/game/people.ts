@@ -5,7 +5,7 @@ import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
 import { scriptFor } from '../people/lines';
 import { PeopleSim } from '../people/sim';
-import { applyTrust, hasFlag, peopleAtDawn, setFlag, type PeopleState } from '../people/state';
+import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
 import type { CharacterKit } from '../render/characters';
 import { PeopleView } from '../render/people';
@@ -108,7 +108,7 @@ export class PeopleSystem implements RunSystem {
 
   /**
    * E or Use on someone. Their script opens in the panel: the pointer is freed (desktop), and opening counts as a talk
-   * with them, once a day. `meeting` tells whether they stand at their meeting, though no script opens on it: walking
+   * with them, once a day (a live special it unlocks is a toast, as one a reply unlocks is). `meeting` tells whether they stand at their meeting, though no script opens on it: walking
    * up, the whisperers see the player and break up first (ruling P2-R19). A silent line (Sol) is a toast that marks
    * them met and opens nothing. Someone lying hurt also gets only a toast (hurtToast): no talk, no trust, not met.
    */
@@ -138,7 +138,7 @@ export class PeopleSystem implements RunSystem {
       return true;
     }
     this.talk = { npc: t.npc, session, x: pose.x, z: pose.z };
-    applyTrust(st, t.npc, 'talk', day);
+    this.tell([applyTrust(st, t.npc, 'talk', day)]);
     this.host.freeLock();
     this.show(view);
     return true;
@@ -161,8 +161,9 @@ export class PeopleSystem implements RunSystem {
     this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player);
     if (!this.figuresIn || this.talk) return;
     const st = this.host.people;
-    const { toasts } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day);
-    if (toasts.length > 0) this.host.notify(toasts.join(' ')); // one toast shows at a time: the curt line, then why
+    const { toasts, changes } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day);
+    const all = [...toasts, ...specialNews(changes)];
+    if (all.length > 0) this.host.notify(all.join(' ')); // one toast shows at a time: the curt line, then why
   }
 
   /**
@@ -196,7 +197,8 @@ export class PeopleSystem implements RunSystem {
     if (!t) return;
     const effects = t.session.press(shown, realNow());
     if (!effects) return;
-    const { breakMeeting } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
+    const { changes, breakMeeting } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
+    this.tell(changes);
     if (breakMeeting) this.sim.breakMeeting(); // they head off once the talk lets time run again
     const next = t.session.view;
     if (next) {
@@ -215,6 +217,12 @@ export class PeopleSystem implements RunSystem {
     if (!this.talk) return;
     this.end();
     if (this.host.touch()) this.host.requestLock();
+  }
+
+  /** A toast for each live special these trust changes unlocked (specialNews), as one: a hook's says nothing. */
+  private tell(changes: readonly (TrustChange | null)[]): void {
+    const news = specialNews(changes);
+    if (news.length > 0) this.host.notify(news.join(' '));
   }
 
   /** A node of the talk on screen, and the partner's murmur under it: a phrase for each line. */
