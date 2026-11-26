@@ -45,14 +45,33 @@ test('the stripping reads comments and strings for what they are', () => {
   expect(bare).toMatch(/\bwindow\.name/);
 });
 
-/** What a pure file may not hold, as a list of what it holds: read in its code only (strings kept for the imports). */
+/**
+ * The modules a file imports or re-exports, as written. Comments go, and each string literal is read as one whole
+ * token ("#<n>", its text set aside), so nothing inside a string (a `;`, a line break, `import '…'`) can pass for a
+ * statement. A statement is an import or export at a statement's start, `from` a module or bare (a side-effect
+ * import), or an import() anywhere.
+ */
+function importsOf(text: string): string[] {
+  const strings: string[] = [];
+  const skeleton = text.replace(TOKENS, (t) => {
+    if (isComment(t)) return ' ';
+    strings.push(t.startsWith('`') ? '' : t.slice(1, -1)); // a template literal names no module
+    return `"#${strings.length - 1}"`;
+  });
+  const named = [
+    ...skeleton.matchAll(/(?:^|[;}\n])\s*(?:import|export)\b(?:[^;"]*?\bfrom)?\s*"#(\d+)"/g),
+    ...skeleton.matchAll(/(?<![\w$.])import\s*\(\s*"#(\d+)"/g),
+  ];
+  return named.map((m) => strings[Number(m[1])]);
+}
+
+/** What a pure file may not hold, as a list of what it holds: read in its code only. */
 function impurities(text: string): string[] {
-  const code = codeOnly(text, true), bare = codeOnly(text, false);
+  const modules = importsOf(text), bare = codeOnly(text, false);
   const out: string[] = [];
-  if (/from ['"]three(['"\/])/.test(code)) out.push('three');
-  // An import or re-export statement (or an import()) of a layer above, at any depth of ../; not a string saying so.
-  const layer = code.match(/(?:^|[;}\n])\s*(?:import|export)\b[^;'"`]*?from\s*['"](?:\.\.\/)+(game|render|ui|audio)['"/]/)
-    ?? code.match(/\bimport\s*\(\s*['"](?:\.\.\/)+(game|render|ui|audio)['"/]/);
+  if (modules.some((m) => /^three(\/|$)/.test(m))) out.push('three');
+  // A layer above, at any depth of ../.
+  const layer = modules.map((m) => /^(?:\.\.\/)+(game|render|ui|audio)(\/|$)/.exec(m)).find((m) => m !== null);
   if (layer) out.push(layer[1]);
   for (const [name, bad] of [
     ['document', /\bdocument\./], ['window', /\bwindow\./], ['localStorage', /\blocalStorage\b/], ['Math.random', /Math\.random/],
@@ -74,6 +93,20 @@ test('the guard knows each impurity, in code and not in comments or strings', ()
   expect(impurities('const t = Date.now();')).toEqual(['Date.now']);
   expect(impurities('// performance.now(), Date.now() and window.x\nconst s = "from \'../ui/hud\'";')).toEqual([]);
   expect(impurities('const r = Math.random(); document.title = `${window.name}`;')).toEqual(['document', 'window', 'Math.random']);
+});
+
+test('a bare (side-effect) import counts; an import written inside a string does not', () => {
+  expect(impurities("import '../ui/x';")).toEqual(['ui']);
+  expect(impurities('const a = 1;\nimport "../../render/fx"\nconst b = 2;')).toEqual(['render']);
+  expect(impurities("import 'three';")).toEqual(['three']);
+  expect(impurities("import './cast';\nimport '../config';")).toEqual([]);
+  // Inside a string, a `;` or a line break before the text is the string's, not the start of a statement.
+  expect(impurities('const s = "x; import \'../ui/x\';";')).toEqual([]);
+  expect(impurities('const s = "x; import { a } from \'../ui/hud\'";')).toEqual([]);
+  expect(impurities("const t = `\nimport '../audio/audio';\nimport { G } from '../game/Game';\n`;")).toEqual([]);
+  expect(impurities("const t = `${n}\nimport * as THREE from 'three';`;")).toEqual([]);
+  // A string beside a real import does not hide it.
+  expect(impurities("const s = 'import';\nimport '../ui/x';")).toEqual(['ui']);
 });
 
 test('core and people stay pure', () => {
