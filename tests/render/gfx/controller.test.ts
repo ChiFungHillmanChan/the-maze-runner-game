@@ -245,12 +245,12 @@ describe('keeping it smooth', () => {
     expect(c.scale).toBe(0.7); // resolution went first
   });
 
-  test('the step is announced once per setting, however far it goes down', () => {
+  test('every step is announced, so shadows going down two levels says so twice', () => {
     const { c, notices } = rig();
     play(c, 5, () => false, 400); // always slow; each shadow level gains 12%
     expect(c.lowered()).toEqual(['shadows']);
     expect(c.effective().shadows).toBe('low');
-    expect(notices).toEqual([stepNotice('shadows')]);
+    expect(notices).toEqual([stepNotice('shadows'), stepNotice('shadows')]);
   });
 
   test('a wider available set lets other settings step first', () => {
@@ -461,7 +461,7 @@ describe('the session streak', () => {
     expect(kv.saved().steppedLastSession).toBe(true);
     // More steps in the same session do not count again or repeat it.
     play(s3.c, 5, () => false, 400);
-    expect(s3.notices).toHaveLength(2);
+    expect(s3.notices.filter((n) => n === streakNotice('medium'))).toHaveLength(1); // the streak notice is not repeated
     expect(kv.saved().smoothStreak).toBe(0);
 
     // The next session starts the count again.

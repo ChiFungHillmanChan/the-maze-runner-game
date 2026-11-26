@@ -186,12 +186,11 @@ export class GraphicsController {
   /** An automatic step down: applied and announced, never saved. */
   private step(key: SettingKey, to: GraphicsValues[SettingKey]): void {
     const prior = this.eff[key];
-    const first = !this.steps.has(key);
     this.steps.set(key, to);
     this.lastStep = { key, prior };
     this.refresh();
     this.apply();
-    if (first) this.notify(stepNotice(key));
+    this.notify(stepNotice(key));
     if (!this.stepped) this.firstStep();
     this.emit();
   }
