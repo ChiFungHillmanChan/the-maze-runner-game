@@ -346,6 +346,16 @@ describe('lock slabs', () => {
     expect(lm.locks.mesh.instanceColor).toBeNull();
   });
 
+  test("every vertex of a slab has a stone shade, its foot too: none is black", () => {
+    // A box built round its middle and moved up keeps its foot a hair under the floor in float32 (the slab's lowest box
+    // is 1.1 m tall), which must shade as the floor line does.
+    expect(wallShade(-1e-7, CONFIG.WALL_H)).toBeCloseTo(wallShade(0, CONFIG.WALL_H));
+    const geo = lm.locks.mesh.geometry, pos = geo.getAttribute('position'), color = geo.getAttribute('color');
+    for (let i = 0; i < color.count; i++) {
+      expect(color.getX(i), `vertex ${i}, ${pos.getY(i)} m up`).toBeGreaterThanOrEqual(wallShade(0, CONFIG.WALL_H) - 1e-6);
+    }
+  });
+
   test('applyPoses stands a slab on each lock, its top pose × WALL_H up', () => {
     const geo = lm.locks.mesh.geometry;
     geo.computeBoundingBox();

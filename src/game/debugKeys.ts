@@ -29,6 +29,15 @@ export interface DebugHost {
   openCoreDoor(): void;
   /** The Settings' volume, which unmuting goes back to. */
   volume(): number;
+  /** The runners' shortcuts, on the run's own runner block and people (Game), not the people's sim. */
+  readonly runnerDebug: {
+    /** A pass of the runner test today, at its time limit (becomeRunner): a map now, a runner from tomorrow. */
+    passTest(): void;
+    /** The rescue's forecast (grantForecast 'rescue'): the deepest there is. */
+    fullForecast(): void;
+    /** Ivo dies today (killNpc): out of the base from RUNNERS.back, and off the rota from tomorrow. */
+    loseIvo(): void;
+  };
 }
 
 /** Registers the run's debug keys (DEBUG_CONTROLS) on `debug`. */
@@ -73,5 +82,19 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
   debug.addKey('Alt+V', DEBUG_CONTROLS['Alt+V'], () => {
     audio.setMaster((muted = !muted) ? 0 : host.volume());
     ui.notify(`Sound ${muted ? 'off' : 'on'}`);
+  });
+  // The runners' shortcuts (Game's runnerDebug), each saying what it did.
+  const { runnerDebug } = host;
+  debug.addKey('Alt+T', DEBUG_CONTROLS['Alt+T'], () => {
+    runnerDebug.passTest();
+    ui.notify('Runner test passed (debug)');
+  });
+  debug.addKey('Alt+Y', DEBUG_CONTROLS['Alt+Y'], () => {
+    runnerDebug.fullForecast();
+    ui.notify(`The full forecast: ${CONFIG.MAP.forecast.rescue} nights ahead (debug)`);
+  });
+  debug.addKey('Alt+L', DEBUG_CONTROLS['Alt+L'], () => {
+    runnerDebug.loseIvo();
+    ui.notify('Ivo is lost for good (debug)');
   });
 }

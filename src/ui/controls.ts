@@ -118,6 +118,9 @@ export const DEBUG_CONTROLS = {
   H: 'spawn a Husk',
   K: 'play a Husk scream 6 m ahead',
   'Alt+V': 'mute sound',
+  'Alt+T': 'pass the runner test',
+  'Alt+Y': 'the full forecast',
+  'Alt+L': 'lose Ivo for good',
 } as const;
 
 export type DebugKey = keyof typeof DEBUG_CONTROLS;

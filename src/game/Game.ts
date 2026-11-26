@@ -10,7 +10,8 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
-import { copyRunner, type RunnerSave } from '../people/runner';
+import { killNpc } from '../people/lives';
+import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
@@ -21,6 +22,7 @@ import { RenderScale, settingTier, type Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
+import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
@@ -30,7 +32,7 @@ import { BaseLife } from './baseLife';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
-import { GameUi } from './gameUi';
+import { GameUi, type UiRun } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
@@ -246,7 +248,7 @@ export class Game {
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
     };
 
-    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
+    const run: UiRun = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
     this.ui = new GameUi(opts.uiRoot, run, () => this.doors.startEscape(), () => this.audio.buzz());
     const canvas = renderer.domElement;
     this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
@@ -265,6 +267,8 @@ export class Game {
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
       dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
     });
+    // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
+    this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
     const life = new BaseLife({
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
       timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
@@ -275,6 +279,10 @@ export class Game {
       people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
       timeScale: () => this.timeScale, journalOpen, audio: this.audio,
     });
+    // The Chart House board read where it hangs, and what the map knows at each map tick: its stage, the charted cells
+    // and the board, the same board while nothing on it changes (Journal.setBoard and boardLocks keep theirs by it).
+    runnerSys.onBoard = (v) => this.ui.board.open(boardLines(v, this.clock.timePoint(), this.world));
+    run.knowledge = (tp) => runnerSys.knowledge(tp);
     this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
@@ -422,6 +430,9 @@ export class Game {
     this.ui.use = null;
     if (paused) {
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
+      // A lost pointer lock (Esc on a desktop) or the Pause button puts the Chart House board away: the pause menu
+      // never sits over it.
+      if (paused === 'focus') this.ui.board.close();
       return;
     }
     if (this.ui.blackout.active) {
@@ -621,6 +632,11 @@ export class Game {
     addDebugKeys(debug, {
       clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
+      runnerDebug: {
+        passTest: () => becomeRunner(this.runner, clock.day, CONFIG.RUNNER_TEST.limit),
+        fullForecast: () => grantForecast(this.runner, 'rescue'),
+        loseIvo: () => killNpc(this.people, 'ivo', clock.day),
+      },
     });
     return debug;
   }
