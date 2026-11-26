@@ -617,7 +617,8 @@ function carParts(): Part[] {
  * Three crates in the yard's corner by the hatch, in its frame, on the side away from where an arrival steps out. They
  * are drawn, not solid (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn
  * paths and everything people walk on, by a person's radius or more: in the quarter between the two cross paths, never
- * on them. (tests/render/base.test.ts pins that.)
+ * on them, and tucked into its corner, the grass nearest the hatch, so they read as the cage's load (ruling P2-R37).
+ * (tests/render/base.test.ts pins both.)
  */
 function crateParts(): Part[] {
   const out: Part[] = [];
@@ -626,9 +627,9 @@ function crateParts(): Part[] {
     // A slat round its middle and its lid's edge, proud of the boards.
     for (const y of [0, h / 2 - 0.04]) out.push(part(box(w + 0.02, 0.06, d + 0.02), TIMBER, [at[0], at[1] + y, at[2]], [0, turn, 0]));
   };
-  crate(0.7, 0.6, 0.6, [-5.75, 0.3, 5.45], 0.05);
-  crate(0.6, 0.55, 0.55, [-4.9, 0.275, 5.42], -0.18);
-  crate(0.5, 0.4, 0.5, [-5.7, 0.8, 5.44], 0.32);
+  crate(0.7, 0.6, 0.6, [-5.62, 0.3, 4.82], 0.05);
+  crate(0.6, 0.55, 0.55, [-4.77, 0.275, 4.79], -0.18);
+  crate(0.5, 0.4, 0.5, [-5.57, 0.8, 4.81], 0.32);
   return out;
 }
 
