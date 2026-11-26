@@ -261,3 +261,15 @@ test('RenderScale thresholds can be set: a 30 fps limit judges against 25 and 28
   expect(play(s, 6, 30)).toEqual([]); // 30 fps is fast, not slow, and 1 is the top
   expect(play(s, 2, 24)).toEqual([0.9]);
 });
+
+test('a last step down cut short by the floor is not judged: no undo, no hold, it stays at the floor (R10c)', () => {
+  // Frame time goes as 0.4 + 0.6 × scale²: each full step gains 12-13%, the 0.05 one to 0.65 only 6%.
+  const s = new RenderScale({ minScale: 0.65 });
+  const scales = windows(s, 8, (scale) => 25 / (0.4 + 0.6 * scale * scale));
+  expect(scales).toEqual([0.9, 0.8, 0.7, 0.65, 0.65, 0.65, 0.65, 0.65]);
+  expect(s.isHeld).toBe(false);
+  // A device that gains nothing at all still holds, at a full step as ever (the existing rule).
+  const flat = new RenderScale({ minScale: 0.65 });
+  windows(flat, 4, () => 30);
+  expect(flat.isHeld).toBe(true);
+});

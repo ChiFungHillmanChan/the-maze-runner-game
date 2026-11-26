@@ -145,9 +145,12 @@ export class RenderScale {
     if (fps < this.o.lowFps) {
       this.fast = 0;
       if (this.raised) this.ceiling = Math.min(this.ceiling, this.scale);
-      if (!this.moveTo(this.scale - Q.step)) return false; // at the floor already
+      const from = this.scale;
+      if (!this.moveTo(from - Q.step)) return false; // at the floor already
       this.raised = false;
-      this.stepFrom = fps;
+      // A step the floor cut short (0.7 → 0.65) is a different size from the one undoing adds back, and a scale that
+      // was never tried: it is not judged, so it is never undone and never holds. Whole steps are checked as ever.
+      if (hundredths(from - this.scale) >= hundredths(Q.step)) this.stepFrom = fps;
       return true;
     }
     if (fps <= this.o.highFps) {

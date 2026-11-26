@@ -46,12 +46,16 @@ export function nextStep(
 /** Slow windows in a row at the floor that call for a step. */
 const SLOW_WINDOWS = 2;
 
+/** A frame longer than this many seconds is a tab switch, a debugger pause or a stall, not play: it is not counted at all. */
+const STALL = 1;
+
 /**
  * Resolution first, then effects. A RenderScale does the resolution; this watches its windows. A step comes when the
  * scale is at its floor, not held, and two windows in a row at the floor ran slow, with the setting on. The count then
- * starts again. The step is checked on the next window: if that is not at least minGain faster than the slow one, the
- * game is at a cap lowering cannot beat (iOS Low Power, Energy Saver), so the step is undone and nothing is lowered
- * again. With dynamic resolution on, the scale's own hold usually finds such a cap before it reaches the floor.
+ * starts again. The first window after a step settles and counts for nothing (it holds the step's own cost: a render
+ * target made anew, shaders compiled); the second checks it: if that is not at least minGain faster than the slow
+ * window behind the step, the game is at a cap lowering cannot beat (iOS Low Power, Energy Saver), so the step is
+ * undone and nothing is lowered again. A frame over a second is never counted (STALL). With dynamic resolution on, the scale's own hold usually finds such a cap before it reaches the floor.
  * Effects are never raised here.
  */
 export class KeepSmooth {
@@ -62,8 +66,10 @@ export class KeepSmooth {
   private readonly lowFps: number;
   /** Slow windows in a row at the floor since the last step. */
   private slow = 0;
-  /** The step taken last, until the next window has judged it. */
+  /** The step taken last, until a window has judged it. */
   private stepKey: SettingKey | null = null;
+  /** Whether the window that settles after that step is still to close. */
+  private settling = false;
   /** The frame rate of the slow window behind that step. */
   private stepFrom = 0;
   /** A step gained nothing and was undone: no more steps. */
@@ -97,6 +103,7 @@ export class KeepSmooth {
     blocked: ReadonlySet<SettingKey>,
     available: ReadonlySet<SettingKey>,
   ): { kind: 'scale'; scale: number } | { kind: 'step'; key: SettingKey; to: GraphicsValues[SettingKey] } | { kind: 'undo'; key: SettingKey } | null {
+    if (dt > STALL) return null;
     const rs = this.rs;
     const windows = rs.windows;
     const atFloor = rs.scale <= this.floor; // where this window was judged, before it could move the scale
@@ -106,6 +113,11 @@ export class KeepSmooth {
 
     const key = this.stepKey;
     if (key !== null) {
+      if (this.settling) {
+        this.settling = false;
+        this.slow = 0;
+        return moved ? { kind: 'scale', scale: rs.scale } : null;
+      }
       this.stepKey = null;
       if (fps < this.stepFrom * (1 + CONFIG.QUALITY.minGain)) {
         this.stopped = true;
@@ -129,6 +141,7 @@ export class KeepSmooth {
     }
     this.slow = 0;
     this.stepKey = step.key;
+    this.settling = true;
     this.stepFrom = fps;
     return { kind: 'step', key: step.key, to: step.to };
   }

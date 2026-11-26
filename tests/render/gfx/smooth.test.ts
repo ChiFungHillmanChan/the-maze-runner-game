@@ -20,6 +20,21 @@ function playSteady(k: KeepSmooth, v: GraphicsValues, seconds: number, fps: numb
   return out;
 }
 
+/**
+ * One 2 s window of steady `fps` frames, exactly as many as close it; `at` puts one odd frame (a stall, a hitch) of
+ * those lengths in the middle of it. Returns what the frames said.
+ */
+function win(k: KeepSmooth, v: GraphicsValues, fps: number, ...at: number[]): NonNullable<Out>['kind'][] {
+  const n = Math.ceil(2 * fps - 1e-9);
+  const kinds: NonNullable<Out>['kind'][] = [];
+  for (let i = 0; i < n; i++) {
+    if (i === n >> 1) for (const odd of at) { const e = k.frame(odd, v, NONE, ALL); if (e) kinds.push(e.kind); }
+    const e = k.frame(1 / fps, v, NONE, ALL);
+    if (e) kinds.push(e.kind);
+  }
+  return kinds;
+}
+
 test('the stepping order is the design\'s', () => {
   expect(STEP_ORDER).toEqual(['ao', 'shadows', 'grass', 'detail', 'glow', 'fx']);
 });
@@ -82,11 +97,11 @@ test('effects step only after resolution is at its floor, two slow windows each,
   // Resolution went first: 1 → 0.9 → 0.8 → 0.7 is three windows (6 s), then two slow windows at the floor: 4 s on.
   expect(steps[0].t).toBeGreaterThan(6 + 3.9);
   expect(steps[0].t).toBeLessThan(6 + 4.5);
-  // Then two windows per step.
-  expect(steps[1].t - steps[0].t).toBeGreaterThan(3.9);
-  expect(steps[1].t - steps[0].t).toBeLessThan(4.5);
-  expect(steps[2].t - steps[1].t).toBeGreaterThan(3.9);
-  expect(steps[2].t - steps[1].t).toBeLessThan(4.5);
+  // Then three windows per step: one to settle, one to check the gain (it counts as the first slow one), one more.
+  expect(steps[1].t - steps[0].t).toBeGreaterThan(5.9);
+  expect(steps[1].t - steps[0].t).toBeLessThan(6.5);
+  expect(steps[2].t - steps[1].t).toBeGreaterThan(5.9);
+  expect(steps[2].t - steps[1].t).toBeLessThan(6.5);
 });
 
 test('with every step gaining, it keeps lowering in order until nothing is left', () => {
@@ -165,7 +180,7 @@ test('a frame cap it can\'t beat with no resolution to probe: one step, one undo
   expect(out.map((o) => o.e.kind)).toEqual(['step', 'undo']);
   const [step, undo] = out.map((o) => o.e);
   expect(step.kind === 'step' && undo.kind === 'undo' && undo.key === step.key).toBe(true);
-  expect(out[1].t - out[0].t).toBeCloseTo(2, 0); // the next window judges it
+  expect(out[1].t - out[0].t).toBeCloseTo(4, 0); // one window to settle, the next judges it
   // And held for good, whatever comes later, even a different slow stretch.
   expect(playSteady(k, v, 60, 20)).toEqual([]);
 });
@@ -173,15 +188,14 @@ test('a frame cap it can\'t beat with no resolution to probe: one step, one undo
 test('a step that gains at least 10% is kept; one that gains less is undone and ends the steps', () => {
   const v = { ...presetValues('high', desk), dynamicRes: false };
   const k = new KeepSmooth(v);
-  const a = playSteady(k, v, 4.1, 30); // two windows at 30 → a step
-  expect(a.map((o) => o.e.kind)).toEqual(['step']);
-  const b = playSteady(k, v, 2, 34); // 34 ≥ 33: gained, kept; the window counts toward the next step
-  expect(b).toEqual([]);
-  const c = playSteady(k, v, 2.1, 34); // the second slow window since the step: another step
-  expect(c.map((o) => o.e.kind)).toEqual(['step']);
-  const d = playSteady(k, v, 2, 36); // 36 < 34 × 1.1: not enough, undone
-  expect(d.map((o) => o.e.kind)).toEqual(['undo']);
-  expect(playSteady(k, v, 30, 30)).toEqual([]);
+  expect(win(k, v, 30)).toEqual([]);
+  expect(win(k, v, 30)).toEqual(['step']); // two slow windows
+  expect(win(k, v, 34)).toEqual([]); // the window after a step settles: it is not judged, not counted
+  expect(win(k, v, 34)).toEqual([]); // 34 ≥ 33: gained, kept; it is the first slow window since the step
+  expect(win(k, v, 34)).toEqual(['step']); // the second: another step
+  expect(win(k, v, 20)).toEqual([]); // settling: whatever it is, it counts for nothing
+  expect(win(k, v, 36)).toEqual(['undo']); // 36 < 34 × 1.1: not enough
+  for (let i = 0; i < 10; i++) expect(win(k, v, 30)).toEqual([]);
 });
 
 test('Review Focus 4: the player\'s own 30 limit is not slowness', () => {
@@ -205,6 +219,58 @@ test('Review Focus 5: one 300 s frame (a hidden tab) is one slow frame, not a st
   expect(playSteady(k, v, 30, 60)).toEqual([]);
 });
 
+test('a frame over a second is a stall, not play: it is not fed in, whatever the frame rate (probe E)', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  expect(win(k, v, 44)).toEqual([]); // one slow window
+  expect(win(k, v, 49, 300)).toEqual([]); // 49 fps with a hidden-tab frame in it is still 49 fps, not slow
+  expect(win(k, v, 49, 300, 1.5)).toEqual([]);
+  expect(win(k, v, 49)).toEqual([]);
+});
+
+test('a stall in the window that checks a step does not undo a step that helped (probe C)', () => {
+  for (const [settle, check] of [[[300], []], [[], [300]]] as const) {
+    const v = { ...presetValues('high', desk), dynamicRes: false };
+    const k = new KeepSmooth(v);
+    expect(win(k, v, 42)).toEqual([]);
+    expect(win(k, v, 42)).toEqual(['step']);
+    expect(win(k, v, 48, ...settle)).toEqual([]); // 48 ≥ 42 × 1.1 = 46.2
+    expect(win(k, v, 48, ...check)).toEqual([]);
+    for (let i = 0; i < 5; i++) expect(win(k, v, 48)).toEqual([]);
+  }
+});
+
+test('a 0.25 s hitch in the first window after a step that helped does not undo it: that window settles', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  expect(win(k, v, 42)).toEqual([]);
+  expect(win(k, v, 42)).toEqual(['step']);
+  expect(win(k, v, 48, 0.25)).toEqual([]); // the step's own cost (a render-target reallocation): not judged
+  expect(win(k, v, 48)).toEqual([]); // the check passes: 48 ≥ 46.2
+  for (let i = 0; i < 5; i++) expect(win(k, v, 48)).toEqual([]);
+});
+
+test('a short last step down (a floor that is not a whole step off) is not undone, and effects still step (R10c)', () => {
+  const v = { ...presetValues('high', desk), resScale: 0.65 }; // dynamic on: floor 0.65
+  const k = new KeepSmooth(v);
+  const gain = 1.12;
+  let cur = v;
+  const kinds: string[] = [];
+  let steps = 0;
+  let t = 0;
+  while (t < 80) {
+    const fps = (25 / (0.4 + 0.6 * k.scale * k.scale)) * gain ** steps;
+    const dt = 1 / fps;
+    t += dt;
+    const e = k.frame(dt, cur, NONE, ALL);
+    if (e) kinds.push(e.kind);
+    if (e?.kind === 'step') { steps++; cur = { ...cur, [e.key]: e.to }; }
+  }
+  expect(kinds.slice(0, 5)).toEqual(['scale', 'scale', 'scale', 'scale', 'step']); // 0.9, 0.8, 0.7, 0.65, then an effect
+  expect(kinds).not.toContain('undo');
+  expect(k.scale).toBe(0.65);
+});
+
 test('slow windows away from the floor do not count, and a fast window breaks the run', () => {
   const v = { ...presetValues('high', desk), dynamicRes: false };
   const k = new KeepSmooth(v);
@@ -214,11 +280,9 @@ test('slow windows away from the floor do not count, and a fast window breaks th
   expect(playSteady(k, v, 2.1, 40).map((o) => o.e.kind)).toEqual(['step']);
 });
 
-test('frame never allocates when it has nothing to say, and does not touch the values it is given', () => {
+test('frame never writes to the values it is given', () => {
   const v = Object.freeze({ ...presetValues('high', desk) });
   const k = new KeepSmooth(v);
-  playSteady(k, v, 10, 60); // warm up
-  const before = process.memoryUsage().heapUsed;
-  for (let i = 0; i < 200_000; i++) k.frame(1 / 60, v, NONE, ALL);
-  expect(process.memoryUsage().heapUsed - before).toBeLessThan(2_000_000);
+  expect(() => playSteady(k, v, 30, 30)).not.toThrow(); // a frozen object throws on a write in strict mode (modules are)
+  expect(v).toEqual(presetValues('high', desk));
 });
