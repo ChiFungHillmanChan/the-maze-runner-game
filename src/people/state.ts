@@ -288,20 +288,23 @@ export interface Special {
 const special = (level: TrustLevel, id: SpecialId, label: string, live = false, on?: TrustEvent): Special =>
   Object.freeze({ level, id, label, live, ...(on === undefined ? {} : { on }) });
 
-/** Each person's special, or null for none. */
+/**
+ * Each person's special, or null for none. A hook's label is what the person has said they will do (ruling P2-R44):
+ * true in Act 1, and giving away nothing Phase 4 keeps for later.
+ */
 export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
   rook: special(2, 'ear', 'Rook hears you out, and takes what you say to heart.'),
-  mara: special(2, 'route', 'Mara shows you the way she runs her zone.'),
-  ivo: special(2, 'cache', "Ivo tells you about the old runners' hiding places."),
-  cass: special(2, 'rhythm', 'Cass teaches you to read how the walls move.'),
+  mara: special(2, 'route', "Mara says she'll show you how she runs her zone once you run."),
+  ivo: special(2, 'cache', "Ivo says he'll show you a trick or two once you're out there."),
+  cass: special(2, 'rhythm', "Cass says she'll teach you to read how the walls move once you run."),
   oren: special(3, 'rival', 'Oren wants to race you, fair and square.'),
-  pell: special(2, 'schedule', "Pell walks you through the runners' schedule."),
-  juno: special(1, 'remedy', 'Juno keeps a remedy aside for you.', false, 'duty'),
-  bram: special(2, 'resin', 'Bram shows you the trees that give the best resin.'),
+  pell: special(2, 'schedule', "Pell says she'll walk you through the schedule once you run."),
+  juno: special(1, 'remedy', "Juno says she'll keep a remedy by for you, in case.", false, 'duty'),
+  bram: special(2, 'resin', "Bram says he'll show you which trees give the good resin."),
   tamsin: special(1, 'gossip', 'Tamsin tells you the kitchen talk.', true, 'duty'),
   ewan: special(2, 'sharpTools', 'Ewan sharpens your tools: fewer strokes for every job.', true),
-  fen: special(2, 'wool', 'Fen puts some wool by for you.'),
-  kit: special(1, 'lateList', 'Kit tells you who came back late.'),
+  fen: special(2, 'wool', "Fen says she'll keep some wool by for you, for the cold nights."),
+  kit: special(1, 'lateList', "Kit says she'll tell you who comes back late."),
   sol: null,
   dace: null,
   lio: null,
