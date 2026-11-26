@@ -9,7 +9,9 @@ import {
 } from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
-import { HINT_MAX, HINT_MIN, hintFloor, journalFoot } from '../../src/ui/journal';
+import {
+  HINT_MAX, HINT_MIN, HINT_STEP, PEOPLE_FIT_MAX, PEOPLE_FIT_MIN, PEOPLE_FIT_STEP, fitDown, hintFloor, journalFoot, peopleFitFloor,
+} from '../../src/ui/journal';
 import { menuHint, resumeHeading } from '../../src/ui/menus';
 import { pageCloseHint } from '../../src/ui/overlays';
 import { ROTATE_NOTE, ROTATE_TEXT } from '../../src/ui/rotateGate';
@@ -412,4 +414,53 @@ test("the title and pause menus' reminder line: keys on a desktop, the touch con
 test('in touch mode the pages pane scrolls, so the hint text keeps its normal size', () => {
   expect(hintFloor(false)).toBe(HINT_MIN);
   expect(hintFloor(true)).toBe(HINT_MAX);
+});
+
+// Under pointer lock nothing in the journal can scroll, so the Pages tab and the People tab both fit their pane: a size
+// shrinks in steps until the pane holds everything (fitDown), down to a floor that touch mode, which scrolls by finger,
+// keeps at the full size.
+
+/** A pane that holds everything at `limit` and below, keeping a log of the sizes it was set to, as the journal sets them. */
+const paneFitting = (limit: number) => {
+  const set: number[] = [];
+  return { set, fits: (v: number) => (set.push(v), v <= limit + 1e-9) };
+};
+
+test('a pane fits by shrinking step by step to the first size that fits, never below its floor', () => {
+  // Fits at once: set once, at the full size.
+  const roomy = paneFitting(2);
+  expect(fitDown(roomy.fits, 1, 0.6, 0.05)).toBe(1);
+  expect(roomy.set).toEqual([1]);
+  // Fits at 0.8: the steps on the way, then 0.8, which is the last set and so stays in place.
+  const snug = paneFitting(0.8);
+  expect(fitDown(snug.fits, 1, 0.6, 0.05)).toBe(0.8);
+  expect(snug.set).toEqual([1, 0.95, 0.9, 0.85, 0.8]);
+  // Never fits: it stops at the floor and leaves the floor set.
+  const full = paneFitting(0.1);
+  expect(fitDown(full.fits, 1, 0.6, 0.05)).toBe(0.6);
+  expect(full.set.at(-1)).toBe(0.6);
+  expect(Math.min(...full.set)).toBe(0.6);
+  // A step that does not divide the range still ends on the floor.
+  const odd = paneFitting(0);
+  expect(fitDown(odd.fits, 13.5, 8, 2)).toBe(8);
+  expect(odd.set).toEqual([13.5, 11.5, 9.5, 8]);
+  // The Pages tab's hint text, as it always fitted: 13.5 down by 0.5 to 8.
+  const pages = paneFitting(10);
+  expect(fitDown(pages.fits, HINT_MAX, hintFloor(false), HINT_STEP)).toBe(10);
+  expect(pages.set).toEqual([13.5, 13, 12.5, 12, 11.5, 11, 10.5, 10]);
+});
+
+test("in touch mode the people pane scrolls, so the cards keep their size; on a desktop they shrink until all fit", () => {
+  expect(peopleFitFloor(false)).toBe(PEOPLE_FIT_MIN);
+  expect(peopleFitFloor(true)).toBe(PEOPLE_FIT_MAX);
+  expect(PEOPLE_FIT_MAX).toBe(1);
+  expect(PEOPLE_FIT_MIN).toBeGreaterThan(0.5);
+  expect(PEOPLE_FIT_MIN).toBeLessThan(PEOPLE_FIT_MAX);
+  // Too many cards for the pane: a desktop shrinks them to the floor, touch keeps them whole and scrolls.
+  expect(fitDown(paneFitting(0).fits, PEOPLE_FIT_MAX, peopleFitFloor(false), PEOPLE_FIT_STEP)).toBe(PEOPLE_FIT_MIN);
+  const touch = paneFitting(0);
+  expect(fitDown(touch.fits, PEOPLE_FIT_MAX, peopleFitFloor(true), PEOPLE_FIT_STEP)).toBe(PEOPLE_FIT_MAX);
+  expect(touch.set).toEqual([PEOPLE_FIT_MAX]);
+  // A pane they nearly fit: a desktop takes the largest step that fits.
+  expect(fitDown(paneFitting(0.9).fits, PEOPLE_FIT_MAX, peopleFitFloor(false), PEOPLE_FIT_STEP)).toBe(0.9);
 });
