@@ -37,6 +37,9 @@ export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(D
 /** What the duty board says on a day with duty `d`, or with none. */
 export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
 
+/** What the duty board says on a day the player runs: the day's work is the run. */
+const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
+
 /** Who a task is for and the day's repair: what the words for a bandage and a repair name. */
 interface Named {
   patient: NpcId | null;
@@ -144,6 +147,12 @@ export interface DutyHost {
  * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage.
  */
 export class DutySystem implements RunSystem {
+  /**
+   * Whether the player runs on `day` (Game: a runner day of people/runner runnerStatusOn). Such a day has no board duty:
+   * the board sends the player to the Chart House board, the HUD names no duty and nobody's duty is worked with them,
+   * while every station still offers its work (spec §6.1: from Act 2 the other duties are optional).
+   */
+  runsToday: (day: number) => boolean = () => false;
   readonly runner = new DutyRunner();
   readonly beds = new BedsView();
   /** Real seconds of play: the task's clock, and its beat grid's. */
@@ -205,7 +214,7 @@ export class DutySystem implements RunSystem {
     if (t.kind === 'board') {
       const duty = this.dutyOn(day);
       if (duty) this.knownOn = day;
-      this.host.notify(boardText(duty));
+      this.host.notify(this.runsToday(day) ? RUNNER_BOARD : boardText(duty));
       return true;
     }
     if (t.kind === 'task') return true;
@@ -301,11 +310,14 @@ export class DutySystem implements RunSystem {
     this.beds.dispose();
   }
 
-  /** The duty on `day`, worked out once a day and told to the people (TalkCtx.dutyToday), and the day's repair. */
+  /**
+   * The duty on `day`, none on a day the player runs (runsToday), worked out once a day and told to the people
+   * (TalkCtx.dutyToday), and the day's repair.
+   */
   private dutyOn(day: number): DutyId | null {
     if (day !== this.day) {
       this.day = day;
-      this.duty = boardDuty(this.host.seed, day);
+      this.duty = this.runsToday(day) ? null : boardDuty(this.host.seed, day);
       this.repair = repairToday(this.host.seed, day);
       this.host.crowd.dutyNpc = this.duty ? DUTY_WITH[this.duty] : null;
     }

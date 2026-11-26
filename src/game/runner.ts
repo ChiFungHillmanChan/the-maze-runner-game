@@ -1,17 +1,27 @@
 import type * as THREE from 'three';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
-import type { TimePoint } from '../core/clock';
-import { worldToCell } from '../core/grid';
-import type { MapMemory } from '../core/mapMemory';
+import { chartedMemory } from '../core/chartMemory';
+import type { ClockEvent, TimePoint } from '../core/clock';
+import { worldToCell, type Walls } from '../core/grid';
+import { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
-import { isYard } from '../core/sectors';
+import { nextNight } from '../core/schedule';
+import { SECTORS, isYard } from '../core/sectors';
+import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
-import { becomeRunner, type RunnerSave } from '../people/runner';
-import { COURSE } from '../people/runnerPlaces';
+import { boardView, type BoardView } from '../people/board';
+import type { NpcId } from '../people/cast';
+import { historyOf } from '../people/history';
+import { absentAt } from '../people/lives';
+import { chartIndexes, lastDusk, movedLastNight, rotaFor, zoneOf, type Rota, type RunnerHistory } from '../people/rota';
+import { becomeRunner, grantForecast, mapStage, pellForecastDue, runnerStatusOn, type RunnerSave } from '../people/runner';
+import { CHART_BOARD, COURSE } from '../people/runnerPlaces';
+import { mazePoseAt, runnerRoute, type MazeRoute } from '../people/runnerRoute';
 import { SlamWatch, TestRun, testOpen, type TestEvent } from '../people/runnerTest';
+import { NPC_RUNNERS, zoneLetter, type MapStage, type PlayerRun, type RunnerId } from '../people/runnerTypes';
 import type { PeopleSim } from '../people/sim';
-import type { PeopleState } from '../people/state';
+import { applyTrust, specialNews, type PeopleState } from '../people/state';
 import { runnerProps } from '../render/runnerProps';
 import { disposeObjects } from '../render/scene';
 import type { Interaction, UseAnchor } from './interact';
@@ -21,8 +31,65 @@ import type { RunSystem, StepFrame } from './system';
 // The runner test in play (spec §7 beat 5): Mara's course in the Yard, offered at its start post from RUNNER_TEST.day
 // by day, run on the pure rules of people/runnerTest, and drawn with the Chart House board (render/runnerProps). A
 // pass makes the player a runner (people/runner becomeRunner); every failure says what was missing (Review Focus 4).
+// Then the runners' days (spec §8): the rota (people/rota), the NPC runners out in the maze on their routes
+// (people/runnerRoute), the player's own run and Pell's mark on it at dusk, Pell's forecast, and what the map and the
+// Chart House board know, all worked out from the time and the save, so a jump or a reload gives what living through
+// the days would have (Review Focus 2).
 
 const T = CONFIG.RUNNER_TEST;
+const WAVES = CONFIG.WAVE_TIMES.length;
+
+/**
+ * The landmarks of the player's zone, seen with their own eyes that day, that make the day's run (ruling P3-X6): one on
+ * the first run, the short tour with Mara, and all three of the zone's after it.
+ */
+const LANDMARKS_NEEDED: Readonly<Record<Exclude<PlayerRun, 'none'>, number>> = { first: 1, runs: 3 };
+/** The second of the day phase whose walls the NPC runners' routes are made on: the day's walls, the gates open. */
+const ROUTE_T = 300;
+/** Rotas kept by day: today's and the last dusk's are the ones asked for; past this many the memo starts again. */
+const ROTAS_KEPT = 8;
+
+/** A number of nights in words, as the toasts say them. */
+const NIGHTS_IN_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'] as const;
+const PELL_FORECAST = 'Pell hands you a copy of the rota: the moves for the next ' +
+  `${NIGHTS_IN_WORDS[CONFIG.MAP.forecast.pell] ?? CONFIG.MAP.forecast.pell} nights, written down.`;
+const RUN_MARKED = 'Pell marks your run on the board.';
+
+/** The Chart House board, read at every phase and stage, at the spot before it. */
+const BOARD_ANCHOR: UseAnchor = Object.freeze({
+  x: CHART_BOARD.x, z: CHART_BOARD.z, reach: CONFIG.MAP.boardReach, priority: 0, target: Object.freeze({ kind: 'chartBoard' as const }),
+});
+const BOARD_ONLY: readonly UseAnchor[] = Object.freeze([BOARD_ANCHOR]);
+
+const isRunner = (id: NpcId): id is RunnerId => (NPC_RUNNERS as readonly NpcId[]).includes(id);
+const sameChart = (a: Int32Array, b: Int32Array | null): boolean => b !== null && a.every((k, i) => k === b[i]);
+const sameZones = (a: readonly number[] | null, b: readonly number[] | null): boolean =>
+  a === b || (a !== null && b !== null && a.length === b.length && a.every((z, i) => z === b[i]));
+
+/** What the map knows at a time (GameUi's MapKnowledge): its stage, the cells it holds, and the Chart House board. */
+export interface RunnerKnowledge {
+  stage: MapStage;
+  memory: MapMemory;
+  board: BoardView;
+}
+
+/** The player's run on a day: their zone, whether Mara runs it with them, and the landmarks it needs and has seen. */
+interface DayRun {
+  zone: number;
+  withMara: boolean;
+  needed: number;
+  seen: number;
+}
+
+/** The board view last handed out, and what it was made from. */
+interface KeptBoard {
+  view: BoardView;
+  night: number;
+  rota: Rota;
+  forecast: number;
+  chartedDay: number;
+  zones: readonly number[] | null;
+}
 
 /** The pairs of posts by number, as a missed one is named. */
 const NTH = ['first', 'second', 'third'] as const;
@@ -86,7 +153,7 @@ export interface RunnerHost {
   readonly runner: RunnerSave;
   readonly people: PeopleState;
   readonly player: PlayerState;
-  /** The people (PeopleSystem). */
+  /** The people (PeopleSystem): who is out of the base, and where the runners are in the maze, are this system's to say. */
   readonly crowd: { readonly sim: PeopleSim };
   /** A toast on the next HUD update. */
   notify(text: string): void;
@@ -100,13 +167,22 @@ export interface RunnerHost {
 }
 
 /**
- * The runner test as a run system. The start post is a use target (RUNNER_TEST.reach, priority 0) while the test is
- * open (people/runnerTest testOpen: from RUNNER_TEST.day, by day), while canOfferTest says so, while no test runs and the
- * journal is shut, and only from behind the start line, so the clock always starts at it. A press arms a TestRun on
- * that frame's step, with the rules; from then each step feeds it the player and the step's slam (SlamWatch), turns what
- * it brings into a toast, a chime for each pair of posts and the pass, and onTestResult, and keeps the run line on it. A
- * pass makes the player a runner (becomeRunner). A jump of the clock (StepFrame.jumped) or the end of the day drops a
- * running test, saying so. Every step, armed or not, a sprint slam into any wall is told to onSlam.
+ * The runner test, and the runners' days, as a run system.
+ *
+ * The test: the start post is a use target (RUNNER_TEST.reach, priority 0) while the test is open (people/runnerTest
+ * testOpen: from RUNNER_TEST.day, by day), while canOfferTest says so, while no test runs and the journal is shut, and
+ * only from behind the start line, so the clock always starts at it. A press arms a TestRun on that frame's step, with
+ * the rules; from then each step feeds it the player and the step's slam (SlamWatch), turns what it brings into a
+ * toast, a chime for each pair of posts and the pass, and onTestResult, and keeps the run line on it. A pass makes the
+ * player a runner (becomeRunner). A jump of the clock (StepFrame.jumped) or the end of the day drops a running test,
+ * saying so. Every step, armed or not, a sprint slam into any wall is told to onSlam.
+ *
+ * The days: the people's sim leaves out whoever lives.ts absentAt says is out of the base, and stands each NPC runner on
+ * the day's rota in the maze on their route through their zone (made once a day on the day's walls). On a runner day the
+ * run line names the player's zone and counts its landmarks seen that day, by own sight only (ruling P3-PF13), until
+ * the run is done; at dusk a run done with the player home in the Yard earns Pell's duty trust. The first step of each
+ * day, and each dawn's work for the day it begins, give Pell's forecast once it is due. The Chart House board answers
+ * at every phase and stage (onBoard). Toasts made in one step go out as one, so none hides another.
  */
 export class RunnerSystem implements RunSystem {
   /** A sprint slam into any wall (Phase 4's name flash): `inBase` when the player stood in the Yard. */
@@ -115,6 +191,8 @@ export class RunnerSystem implements RunSystem {
   onTestResult: (e: TestEvent) => void = () => {};
   /** Whether the post may offer the test at `tp` (Phase 4 may hold it back); asked only while testOpen. */
   canOfferTest: (tp: TimePoint) => boolean = () => true;
+  /** The Chart House board was read: its view now (knowledge's board), for the board's panel. */
+  onBoard: (v: BoardView) => void = () => {};
   /** The course's posts, its start line, the band at its finish and the Chart House board (render/runnerProps). */
   readonly props: THREE.Mesh;
   private readonly slams = new SlamWatch();
@@ -122,20 +200,78 @@ export class RunnerSystem implements RunSystem {
   private test: TestRun | null = null;
   /** The post was pressed this frame: the step arms the test (after any jump this step drops what ran before it). */
   private pressed = false;
+  /** The days behind the chart, read live from the run's runner block and flags. */
+  private readonly history: RunnerHistory;
+  /** Per zone, its landmarks' cells. */
+  private readonly landmarks: readonly (readonly number[])[];
+  private readonly rotas = new Map<number, Rota>();
+  /** The day the routes are made for, its walls, and each NPC runner's route that day (null for none). */
+  private routesDay = 0;
+  private routeWalls: Walls | null = null;
+  private readonly routes = new Map<RunnerId, MazeRoute | null>();
+  /** The charted map from stage 1 (never own sight itself), and the own-sight version and chart it was made from. */
+  private readonly kept = new MapMemory();
+  private keptVersion = -1;
+  private keptChart: Int32Array | null = null;
+  private board: KeptBoard | null = null;
+  /** The day of the last step: a step on another day is that day's first. */
+  private stepDay = 0;
+  /** This step's toasts so far, told as one at its end. */
+  private readonly toasts: string[] = [];
 
   constructor(private readonly host: RunnerHost) {
     this.props = runnerProps();
     host.scene.add(this.props);
+    this.history = historyOf(host.runner, host.people);
+    this.landmarks = SECTORS.map((_, z) => host.world.landmarks.filter((l) => l.zone === z).map((l) => l.cell));
+    const sim = host.crowd.sim;
+    sim.absent = (id, day, cs) => absentAt(host.people, id, day, cs);
+    sim.mazePose = (id, day, cs) => {
+      const route = this.routeOf(id, day);
+      return route && mazePoseAt(route, cs);
+    };
+  }
+
+  /**
+   * Day `day`'s rota, memoised by day: who can run is read from the history (alive, and not kept out the dusk before),
+   * and the player runs from the day after the pass. Each of those is settled before its day begins (a death or a
+   * keep-out counts from the next day), so today's rota and every one before it stand; nothing asks for a day to come.
+   */
+  rotaOn(day: number): Rota {
+    let rota = this.rotas.get(day);
+    if (!rota) {
+      if (this.rotas.size >= ROTAS_KEPT) this.rotas.clear();
+      const h = this.history;
+      rota = rotaFor(this.host.seed, day, movedLastNight(this.host.world, day), h.player(day), (id) => h.aliveOn(id, day));
+      this.rotas.set(day, rota);
+    }
+    return rota;
+  }
+
+  /**
+   * What the map knows at `tp`: its stage (people/runner mapStage); the cells it holds, own sight alone before stage 1
+   * and from it the runners' chart laid over own sight (core/chartMemory), kept in one memory that is worked out again
+   * only when own sight or the chart moves, so a result kept from it holds between changes; and the Chart House board's
+   * view, with the nights ahead only from stage 2 and the zones charted at the last dusk, the same view until one of
+   * those changes.
+   */
+  knowledge(tp: TimePoint): RunnerKnowledge {
+    const stage = mapStage(this.host.runner, this.host.run.coreDoorOpen);
+    return { stage, memory: stage === 0 ? this.host.memory : this.charted(tp), board: this.boardAt(tp, stage) };
   }
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
-    if (!this.offered(tp)) return [];
+    if (!this.offered(tp)) return BOARD_ONLY;
     const target: Interaction = { kind: 'runnerTest', again: this.host.runner.passedOn !== null };
-    return [{ x: COURSE.post.x, z: COURSE.post.z, reach: T.reach, priority: 0, target }];
+    return [BOARD_ANCHOR, { x: COURSE.post.x, z: COURSE.post.z, reach: T.reach, priority: 0, target }];
   }
 
-  /** The post: the test is armed on this frame's step. */
-  use(t: Interaction): boolean {
+  /** The Chart House board: read now (onBoard). The post: the test is armed on this frame's step. */
+  use(t: Interaction, f: StepFrame): boolean {
+    if (t.kind === 'chartBoard') {
+      this.onBoard(this.knowledge(f.tp).board);
+      return true;
+    }
     if (t.kind !== 'runnerTest') return false;
     this.pressed = true;
     return true;
@@ -143,6 +279,11 @@ export class RunnerSystem implements RunSystem {
 
   step(f: StepFrame): void {
     const p = f.player;
+    if (f.tp.day !== this.stepDay) {
+      // The day's first step: a dawn slept through, a load or a jump brings what that dawn's work would have.
+      this.stepDay = f.tp.day;
+      this.dawnWork(f.tp.day);
+    }
     if (f.jumped) {
       this.slams.reset();
       this.drop(f);
@@ -155,15 +296,127 @@ export class RunnerSystem implements RunSystem {
     if (!testOpen(f.tp.day, f.tp.phase)) this.drop(f); // the day is over
     if (this.pressed) this.arm(f);
     else if (this.test) this.feed(this.test, slam, f);
-    this.host.setRunLine(this.test && runLine(this.test));
+    this.host.setRunLine(this.test ? runLine(this.test) : this.dayLine(f.tp));
+    this.tell();
+  }
+
+  /** Dusk (the clock's own): a run done that day, with the player home in the Yard, is marked by Pell, for duty trust. */
+  onClock(e: ClockEvent): void {
+    if (e.type !== 'phase' || e.phase !== 'dusk') return;
+    const run = this.runOn(e.day), p = this.host.player, cell = worldToCell(p.x, p.z);
+    if (run === null || run.seen < run.needed || cell < 0 || !isYard(cell)) return;
+    const change = applyTrust(this.host.people, 'pell', 'duty', e.day);
+    this.say([RUN_MARKED, ...specialNews([change])].join(' '));
+  }
+
+  /** The dawn that ends `cycle` does the work of the day it begins, before the dawn's save. */
+  onDawn(cycle: number): void {
+    this.dawnWork(cycle + 1);
   }
 
   dispose(): void {
     this.test = null;
+    this.toasts.length = 0;
     this.host.setRunLine(null);
     // Out of the scene first, so the scene's own disposal never meets the props' freed buffers.
     this.props.removeFromParent();
     disposeObjects(this.props);
+  }
+
+  /** The work of day `day`'s start: Pell hands over her forecast once it is due (pellForecastDue). */
+  private dawnWork(day: number): void {
+    const { runner, people } = this.host;
+    if (!pellForecastDue(runner, people, day)) return;
+    grantForecast(runner, 'pell');
+    this.say(PELL_FORECAST);
+  }
+
+  /** `id`'s route through their zone on `day`, made once a day; null for anyone not on that day's rota. */
+  private routeOf(id: NpcId, day: number): MazeRoute | null {
+    if (!isRunner(id)) return null;
+    if (day !== this.routesDay) {
+      this.routesDay = day;
+      this.routeWalls = null;
+      this.routes.clear();
+    }
+    let route = this.routes.get(id);
+    if (route === undefined) {
+      const zone = zoneOf(this.rotaOn(day), id);
+      route = zone === null ? null : runnerRoute(this.wallsForRoutes(day), this.host.world, id, zone);
+      this.routes.set(id, route);
+    }
+    return route;
+  }
+
+  /** The walls of `day` by day (ROUTE_T) that its routes are made on, worked out once for them all. */
+  private wallsForRoutes(day: number): Walls {
+    return (this.routeWalls ??= wallsAt(this.host.world, { day, phase: 'day', t: ROUTE_T }, this.host.run));
+  }
+
+  /** The charted map at `tp`, worked out again into `kept` only when own sight or the chart has moved. */
+  private charted(tp: TimePoint): MapMemory {
+    const own = this.host.memory, chart = chartIndexes(this.host.world, tp, this.history);
+    if (own.version !== this.keptVersion || !sameChart(chart, this.keptChart)) {
+      chartedMemory(this.host.world, own, chart, this.kept);
+      this.keptVersion = own.version;
+      this.keptChart = chart;
+    }
+    return this.kept;
+  }
+
+  /** The board's view at `tp` at map stage `stage`: the last one handed out while nothing it shows has changed. */
+  private boardAt(tp: TimePoint, stage: MapStage): BoardView {
+    const rota = this.rotaOn(tp.day), forecast = stage >= 2 ? this.host.runner.forecast : 0;
+    const night = nextNight(tp), chartedDay = lastDusk(tp), zones = chartedDay === 0 ? null : this.homeZones(chartedDay);
+    const b = this.board;
+    if (b && b.night === night && b.rota === rota && b.forecast === forecast && b.chartedDay === chartedDay && sameZones(b.zones, zones)) {
+      return b.view;
+    }
+    const view = boardView(this.host.world, tp, rota, forecast, zones && { day: chartedDay, zones });
+    this.board = { view, night, rota, forecast, chartedDay, zones };
+    return view;
+  }
+
+  /** The zones of `day`'s NPC runners who came home at its dusk, ascending: the ones charted then. */
+  private homeZones(day: number): number[] {
+    return this.rotaOn(day).entries
+      .filter((e) => e.who !== 'player' && this.history.homeAtDusk(e.who, day)).map((e) => e.zone).sort((a, b) => a - b);
+  }
+
+  /** The player's run on `day`, or null on a day they do not run. Seen counts own sight that day, up to what it needs. */
+  private runOn(day: number): DayRun | null {
+    const status = runnerStatusOn(this.host.runner, day);
+    if (status === 'none') return null;
+    const rota = this.rotaOn(day), zone = zoneOf(rota, 'player');
+    if (zone === null) return null;
+    const since = (day - 1) * WAVES, seen = this.host.memory.seen, needed = LANDMARKS_NEEDED[status];
+    let count = 0;
+    for (const c of this.landmarks[zone]) if (seen[c] >= since) count++;
+    return { zone, withMara: status === 'first' && zoneOf(rota, 'mara') === zone, needed, seen: Math.min(count, needed) };
+  }
+
+  /**
+   * The run line with no test running, by day and at dusk (as the duty line it stands in for): on a runner day
+   * `Run: zone C · landmarks 1/3` (`Run: zone A with Mara · landmarks 0/1` on the first), then `Run done`.
+   */
+  private dayLine(tp: TimePoint): string | null {
+    if (tp.phase !== 'day' && tp.phase !== 'dusk') return null;
+    const run = this.runOn(tp.day);
+    if (run === null) return null;
+    if (run.seen >= run.needed) return 'Run done';
+    return `Run: zone ${zoneLetter(run.zone)}${run.withMara ? ' with Mara' : ''} · landmarks ${run.seen}/${run.needed}`;
+  }
+
+  /** A toast of this step's, told with the others at its end. */
+  private say(text: string): void {
+    this.toasts.push(text);
+  }
+
+  /** This step's toasts, as one (GameUi's notify keeps one a frame). */
+  private tell(): void {
+    if (this.toasts.length === 0) return;
+    this.host.notify(this.toasts.join(' '));
+    this.toasts.length = 0;
   }
 
   /** Whether the post offers the test now (see the class). */
@@ -177,7 +430,7 @@ export class RunnerSystem implements RunSystem {
     this.pressed = false;
     if (!this.offered(f.tp)) return;
     this.test = new TestRun();
-    this.host.notify(RULES);
+    this.say(RULES);
   }
 
   /** One step of the running test. */
@@ -200,7 +453,7 @@ export class RunnerSystem implements RunSystem {
     if (e.kind === 'pass') this.passed(e.seconds, f.tp.day);
     else {
       const text = eventText(e, f.player.winded);
-      if (text !== null) this.host.notify(text);
+      if (text !== null) this.say(text);
     }
     if (e.kind === 'flag' || e.kind === 'pass') this.host.audio.pickup();
     this.onTestResult(e);
@@ -211,7 +464,7 @@ export class RunnerSystem implements RunSystem {
     const r = this.host.runner, first = r.passedOn === null, best = r.best !== null && seconds < r.best;
     becomeRunner(r, day, seconds);
     const time = `${hundredths(seconds, false)} s.`;
-    if (first) this.host.notify(`${time} You're a runner from tomorrow. The runners' map is yours.`);
-    else this.host.notify(best ? `${time} Your best yet.` : time);
+    if (first) this.say(`${time} You're a runner from tomorrow. The runners' map is yours.`);
+    else this.say(best ? `${time} Your best yet.` : time);
   }
 }

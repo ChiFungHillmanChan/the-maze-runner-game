@@ -5,7 +5,9 @@ import { GameClock, clockJumped, type Phase, type TimePoint } from '../../src/co
 import { CELL_COUNT, YARD_CENTRE, canPass, cellCenter, worldToCell } from '../../src/core/grid';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import { isYard } from '../../src/core/sectors';
+import { chartable } from '../../src/core/chartMemory';
+import { inSealed } from '../../src/core/sealed';
+import { SECTORS, SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
@@ -14,11 +16,17 @@ import { findInteraction } from '../../src/game/interact';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { RunnerSystem, type RunnerHost } from '../../src/game/runner';
 import type { StepFrame } from '../../src/game/system';
-import { becomeRunner, hasMap, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
-import { COURSE } from '../../src/people/runnerPlaces';
+import type { BoardView } from '../../src/people/board';
+import { historyOf } from '../../src/people/history';
+import { aliveOn, keepOut, killNpc } from '../../src/people/lives';
+import { chartIndexes, zoneOf } from '../../src/people/rota';
+import { becomeRunner, grantForecast, hasMap, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
+import { CHART_BOARD, COURSE } from '../../src/people/runnerPlaces';
+import { mazePoseAt, runnerRoute } from '../../src/people/runnerRoute';
 import type { TestEvent } from '../../src/people/runnerTest';
+import { NPC_RUNNERS, zoneLetter } from '../../src/people/runnerTypes';
 import { PeopleSim } from '../../src/people/sim';
-import { livePeople, newPeople } from '../../src/people/state';
+import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 
 // The runner test in play: a RunnerSystem on seed 1, played the way Game plays it, a frame at a time: the clock
 // advances, the real player moves (stepPlayer against the live walls), the use target is found among its anchors, E
@@ -51,37 +59,54 @@ interface Order { x: number; z: number; sprint: boolean }
 type Pilot = (p: PlayerState) => Order;
 const stick = (v: number) => Math.max(-1, Math.min(1, v));
 
+/** What a rig starts from: the time, the player's runner block, the people, own sight, the core door, the frame's dt. */
+interface RigOptions {
+  day?: number;
+  phase?: Phase;
+  t?: number;
+  runner?: RunnerSave;
+  people?: PeopleState;
+  memory?: MapMemory;
+  coreDoorOpen?: boolean;
+  dt?: number;
+}
+
 /**
- * A RunnerSystem on seed 1 at `t` s into day `day`'s day phase, with the player at the start post facing east. The
- * rig's first frame is a jump, as a run's first step is.
+ * A RunnerSystem on seed 1 at `t` s into day `day`'s `phase` (the day phase unless given), with the player at the start
+ * post facing east. The rig's first frame is a jump, as a run's first step is. Each frame's clock events reach onClock.
  */
-function rig({ day = T.day, t = 100, runner = newRunner() }: { day?: number; t?: number; runner?: RunnerSave } = {}) {
-  const toasts: string[] = [], events: TestEvent[] = [], slams: boolean[] = [], lines: (string | null)[] = [];
+function rig({
+  day = T.day, phase = 'day', t = 100, runner = newRunner(), people = livePeople(newPeople()), memory = new MapMemory(),
+  coreDoorOpen = false, dt = DT,
+}: RigOptions = {}) {
+  const toasts: string[] = [], events: TestEvent[] = [], slams: boolean[] = [], lines: (string | null)[] = [], boards: BoardView[] = [];
   let line: string | null = null, journal = false, chimes = 0;
   const player: PlayerState = { ...newPlayer(YARD_CENTRE), x: COURSE.post.x, z: COURSE.post.z, yaw: EAST, sprintScale: 1 };
   const scene = new THREE.Group();
+  const sim = new PeopleSim(1);
+  const run = { ...newRun(), coreDoorOpen };
   const host: RunnerHost = {
-    seed: 1, world: WORLD, memory: new MapMemory(), run: { coreDoorOpen: false }, scene, runner, people: livePeople(newPeople()), player,
-    crowd: { sim: new PeopleSim(1) }, notify: (text) => void toasts.push(text), setRunLine: (text) => void (line = text), timeScale: () => 1,
+    seed: 1, world: WORLD, memory, run, scene, runner, people, player,
+    crowd: { sim }, notify: (text) => void toasts.push(text), setRunLine: (text) => void (line = text), timeScale: () => 1,
     journalOpen: () => journal, audio: { pickup: () => void chimes++ },
   };
   const sys = new RunnerSystem(host);
   sys.onSlam = (inBase) => void slams.push(inBase);
   sys.onTestResult = (e) => void events.push(e);
-  const run = newRun();
-  const clock = new GameClock(WORLD.vaults, { day, phase: 'day', t });
+  sys.onBoard = (v) => void boards.push(v);
+  const clock = new GameClock(WORLD.vaults, { day, phase, t });
   const boxes = liveBoxSource(WORLD, { day, phase: 'day', t: CONFIG.DAY / 2 }, 1);
   let last: TimePoint | null = null;
 
-  /** One frame of DT as Game plays it: the clock, the player, the target, E on it, the step. */
+  /** One frame of `dt` as Game plays it: the clock (its events to onClock), the player, the target, E on it, the step. */
   const frame = (input: Partial<InputFrame> = {}): StepFrame => {
-    clock.advance(DT);
+    for (const e of clock.advance(dt)) sys.onClock(e);
     const tp = clock.timePoint(), inp = keys(input);
-    stepPlayer(player, inp, boxes, DT);
+    stepPlayer(player, inp, boxes, dt);
     const target = findInteraction(player, WORLD, run, tp, sys.anchors(tp));
-    const f: StepFrame = { dt: DT, tp, jumped: clockJumped(last, tp, DT), input: inp, player, target };
+    const f: StepFrame = { dt, tp, jumped: clockJumped(last, tp, dt), input: inp, player, target };
     last = tp;
-    if (target && inp.interact) sys.use(target);
+    if (target && inp.interact) sys.use(target, f);
     sys.step(f);
     lines.push(line);
     return f;
@@ -91,7 +116,7 @@ function rig({ day = T.day, t = 100, runner = newRunner() }: { day?: number; t?:
   /** Flies the pilot until the test ends (a pass or a fail) or `seconds` run out. */
   const fly = (pilot: Pilot, seconds = T.armFor + T.limit) => {
     const from = events.length;
-    for (let i = 0; i < Math.round(seconds / DT); i++) {
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
       steer(pilot(player));
       if (events.slice(from).some((e) => e.kind === 'pass' || e.kind === 'fail')) return;
     }
@@ -115,8 +140,9 @@ function rig({ day = T.day, t = 100, runner = newRunner() }: { day?: number; t?:
   };
   const offered = () => sys.anchors(clock.timePoint()).filter((a) => a.target.kind === 'runnerTest');
   return {
-    sys, host, runner, player, scene, toasts, events, slams, lines, frame, steer, fly, walkTo, press, jumpTo, place, offered,
-    line: () => line, chimes: () => chimes, tp: () => clock.timePoint(), setJournal: (open: boolean) => void (journal = open),
+    sys, host, runner, people, memory, run, sim, player, scene, toasts, events, slams, lines, boards, frame, steer, fly, walkTo, press,
+    jumpTo, place, offered, line: () => line, chimes: () => chimes, tp: () => clock.timePoint(),
+    setJournal: (open: boolean) => void (journal = open),
   };
 }
 
@@ -166,7 +192,7 @@ describe('RunnerSystem (game/runner)', () => {
       const r = rig({ day });
       for (const phase of phases) {
         const tp = { day, phase, t: 10 };
-        const posts = r.sys.anchors(tp);
+        const posts = r.sys.anchors(tp).filter((a) => a.target.kind === 'runnerTest');
         if (day < T.day || phase !== 'day') {
           expect(posts, `${day} ${phase}`).toEqual([]);
           continue;
@@ -247,8 +273,8 @@ describe('RunnerSystem (game/runner)', () => {
     east.frame();
     expect(Math.hypot(east.player.x - COURSE.post.x, east.player.z - COURSE.post.z)).toBeLessThan(T.reach);
     expect(east.offered()).toEqual([]);
-    east.frame({ interact: true });
-    expect(east.sys.use({ kind: 'runnerTest', again: false })).toBe(true); // a stray press is taken, and does nothing
+    const stray = east.frame({ interact: true });
+    expect(east.sys.use({ kind: 'runnerTest', again: false }, stray)).toBe(true); // a stray press is taken, and does nothing
     east.frame();
     expect(east.toasts).toEqual([]);
     expect(east.line()).toBeNull();
@@ -440,5 +466,383 @@ describe('RunnerSystem (game/runner)', () => {
     expect(idle.events).toEqual([{ kind: 'fail', reason: 'dropped', seconds: 0 }]);
     expect(idle.toasts).toEqual([RULES, DROPPED]);
     expect(idle.offered()).toHaveLength(1);
+  });
+});
+
+// The runners' days (Task 12): the rota, the NPC runners in the maze, the player's run and its line, Pell's marks and
+// forecast, and what the map and the Chart House board know.
+
+const M = CONFIG.MAP, R = CONFIG.RUNNERS;
+const WAVES = CONFIG.WAVE_TIMES.length;
+/** The day every runner-days rig's player passed the test. */
+const PASSED = T.day;
+/** A runner block that passed on PASSED, with `forecast` nights of forecast. */
+const passed = (forecast = 0): RunnerSave => ({ passedOn: PASSED, best: T.limit - 1, forecast });
+/** A day the player runs as one of the runners ('runs'), and the day of their first run ('first'). */
+const RUNS = PASSED + 3, FIRST = PASSED + 1;
+const DUSK_TOAST = 'Pell marks your run on the board.';
+const PELL_TOAST = 'Pell hands you a copy of the rota: the moves for the next three nights, written down.';
+/** Somewhere nobody walks: the player kept out of every walker's way. */
+const FAR = { x: 1e6, z: 1e6 };
+/** The cells of zone `zone`'s landmarks. */
+const landmarksOf = (zone: number): number[] => WORLD.landmarks.filter((l) => l.zone === zone).map((l) => l.cell);
+/** `cs` seconds into day `day`, by day. */
+const byDay = (day: number, cs: number): TimePoint => ({ day, phase: 'day', t: cs });
+/** One chartable cell of each zone, to read each zone's chart by (own sight never marks it in these rigs). */
+const ZONE_CELLS: number[] = SECTORS.map((_, z) => {
+  const marks = new Set(landmarksOf(z));
+  return Array.from({ length: CELL_COUNT }, (_, c) => c).find((c) => SECTOR_OF_CELL[c] === z && chartable(WORLD, c) && !marks.has(c))!;
+});
+/** Per zone, the state index the map holds for it. */
+const chartOf = (memory: MapMemory): number[] => ZONE_CELLS.map((c) => memory.seen[c]);
+/** The zones of `day`'s NPC runners, ascending. */
+const npcZones = (r: ReturnType<typeof rig>, day: number, skip: string[] = []): number[] =>
+  r.sys.rotaOn(day).entries.filter((e) => e.who !== 'player' && !skip.includes(e.who)).map((e) => e.zone).sort((a, b) => a - b);
+
+describe('RunnerSystem: the runners\' days (game/runner)', () => {
+  test("on a runner day the line names the player's zone and counts its landmarks, then says Run done", () => {
+    const r = rig({ day: RUNS, runner: passed() });
+    r.frame();
+    const zone = zoneOf(r.sys.rotaOn(RUNS), 'player')!;
+    expect(zone).not.toBeNull();
+    const marks = landmarksOf(zone);
+    expect(marks).toHaveLength(3);
+    const head = `Run: zone ${zoneLetter(zone)} · landmarks`;
+    expect(r.line()).toBe(`${head} 0/3`);
+    // Seen on an earlier day counts for nothing; seen today with the player's own eyes counts, night or day.
+    r.memory.markSeen([marks[0]], (RUNS - 2) * WAVES);
+    r.frame();
+    expect(r.line()).toBe(`${head} 0/3`);
+    r.memory.markSeen([marks[0]], (RUNS - 1) * WAVES);
+    r.frame();
+    expect(r.line()).toBe(`${head} 1/3`);
+    r.memory.markSeen([marks[1]], (RUNS - 1) * WAVES + 2);
+    r.frame();
+    expect(r.line()).toBe(`${head} 2/3`);
+    r.memory.markSeen([marks[2]], (RUNS - 1) * WAVES);
+    r.frame();
+    expect(r.line()).toBe('Run done');
+    // A running test's line wins.
+    r.press();
+    expect(r.line()).toMatch(LINE);
+    // The line is the day's and the dusk's: at night and at dawn there is none, as there is no duty line.
+    r.jumpTo({ day: RUNS, phase: 'dusk', t: 5 });
+    r.frame();
+    expect(r.line()).toBe('Run done');
+    for (const phase of ['night', 'dawn'] as const) {
+      r.jumpTo({ day: RUNS, phase, t: 5 });
+      r.frame();
+      expect(r.line(), phase).toBeNull();
+    }
+
+    // The first run, with Mara in zone A: one of its landmarks is the run.
+    const first = rig({ day: FIRST, runner: passed() });
+    first.frame();
+    expect(zoneOf(first.sys.rotaOn(FIRST), 'player')).toBe(zoneOf(first.sys.rotaOn(FIRST), 'mara'));
+    const a = zoneOf(first.sys.rotaOn(FIRST), 'player')!;
+    expect(first.line()).toBe(`Run: zone ${zoneLetter(a)} with Mara · landmarks 0/1`);
+    expect(zoneLetter(a)).toBe('A');
+    first.memory.markSeen([landmarksOf(a)[2]], (FIRST - 1) * WAVES);
+    first.frame();
+    expect(first.line()).toBe('Run done');
+    // With Mara lost, the player runs it alone.
+    const people = livePeople(newPeople());
+    killNpc(people, 'mara', PASSED);
+    const alone = rig({ day: FIRST, runner: passed(), people });
+    alone.frame();
+    expect(alone.line()).toBe('Run: zone A · landmarks 0/1');
+
+    // No run on the pass day, nor for a player who never passed.
+    for (const none of [rig({ day: PASSED, runner: passed() }), rig({ day: RUNS })]) {
+      none.frame();
+      expect(none.line()).toBeNull();
+    }
+  });
+
+  test('a run done and home at dusk gives Pell duty trust once; not done, or out in the maze, gives none', () => {
+    /** The last second of day `day`'s day phase into dusk, with `seen` of the player's zone's landmarks seen today. */
+    const atDusk = (seen: number, where: 'yard' | 'maze', day = RUNS, runner = passed()) => {
+      const r = rig({ day, t: CONFIG.DAY - 1, runner });
+      r.frame();
+      const zone = zoneOf(r.sys.rotaOn(day), 'player');
+      const marks = zone === null ? landmarksOf(0) : landmarksOf(zone);
+      r.memory.markSeen(marks.slice(0, seen), (day - 1) * WAVES);
+      if (where === 'maze') {
+        const c = cellCenter(marks[0]);
+        r.place(c.x, c.z);
+      }
+      const before = r.people.trust.pell;
+      for (let i = 0; i < Math.round(3 / DT); i++) r.frame(); // into dusk, and on through it
+      expect(r.tp().phase).toBe('dusk');
+      expect(isYard(worldToCell(r.player.x, r.player.z))).toBe(where === 'yard');
+      return { gained: r.people.trust.pell - before, told: r.toasts.filter((t) => t.includes(DUSK_TOAST)).length, r };
+    };
+    const done = atDusk(3, 'yard');
+    expect(done).toMatchObject({ gained: CONFIG.TRUST.duty, told: 1 });
+    expect(done.r.toasts).toContain(DUSK_TOAST);
+    expect(atDusk(2, 'yard')).toMatchObject({ gained: 0, told: 0 });
+    expect(atDusk(3, 'maze')).toMatchObject({ gained: 0, told: 0 });
+    // The first run: one landmark of zone A.
+    expect(atDusk(1, 'yard', FIRST)).toMatchObject({ gained: CONFIG.TRUST.duty, told: 1 });
+    // The chart is not the player's sight (P3-PF13): at dusk Mara's zone A is charted today, and still no run of theirs.
+    const unseen = atDusk(0, 'yard', FIRST);
+    expect(unseen).toMatchObject({ gained: 0, told: 0 });
+    const chart = unseen.r.sys.knowledge(unseen.r.tp()).memory;
+    expect(landmarksOf(zoneOf(unseen.r.sys.rotaOn(FIRST), 'player')!).every((c) => chart.seen[c] >= (FIRST - 1) * WAVES)).toBe(true);
+    // No runner day, no run to mark.
+    expect(atDusk(3, 'yard', RUNS, newRunner())).toMatchObject({ gained: 0, told: 0 });
+  });
+
+  test("two of its toasts in one step come as one, never one over the other", () => {
+    // A rerun of the test under way when dusk comes on a day whose run is done: Pell marks the run, and the course keeps.
+    const r = rig({ day: RUNS, t: CONFIG.DAY - 6, runner: passed() });
+    r.frame();
+    r.memory.markSeen(landmarksOf(zoneOf(r.sys.rotaOn(RUNS), 'player')!), (RUNS - 1) * WAVES);
+    r.press();
+    r.walkTo(COURSE.startX - 1, COURSE.line);
+    while (r.tp().phase === 'day') r.steer({ ...BEYOND, sprint: false });
+    expect(r.events.map(outcome)).toEqual(['go', 'fail:dropped']);
+    expect(r.toasts.at(-1)).toBe(`${DUSK_TOAST} ${DROPPED}`);
+  });
+
+  test('the NPC runners stand in the maze on their routes by day and are home by RUNNERS.back', () => {
+    const r = rig({ day: RUNS, runner: passed() });
+    const crew = r.sys.rotaOn(RUNS).entries.filter((e) => e.who !== 'player');
+    expect(crew.map((e) => e.who)).toEqual([...NPC_RUNNERS]);
+    const walls = wallsAt(WORLD, { day: RUNS, phase: 'day', t: 300 }, newRun());
+    const routes = new Map(crew.map((e) => [e.who, runnerRoute(walls, WORLD, e.who as (typeof NPC_RUNNERS)[number], e.zone)]));
+    const inZone = new Map(crew.map((e) => [e.who, 0]));
+    let last: number = R.leave;
+    r.sim.step(byDay(RUNS, last), 0, FAR);
+    for (let cs = R.leave + 1; cs < R.back; cs += 3) {
+      r.sim.step(byDay(RUNS, cs), cs - last, FAR);
+      last = cs;
+      for (const e of crew) {
+        const p = r.sim.poses.find((q) => q.id === e.who)!, want = mazePoseAt(routes.get(e.who)!, cs);
+        expect(p, `${e.who} at ${cs}`).toMatchObject({ x: want.x, z: want.z, yaw: want.yaw, onStage: true, gait: want.moving ? 'jog' : 'still' });
+        if (SECTOR_OF_CELL[worldToCell(p.x, p.z)] === e.zone) inZone.set(e.who, inZone.get(e.who)! + 1);
+      }
+    }
+    for (const e of crew) expect(inZone.get(e.who), e.who).toBeGreaterThan(0);
+    // By RUNNERS.back each stands at their out spot again; then they come in through their gate.
+    r.sim.step(byDay(RUNS, R.back), R.back - last, FAR);
+    for (const e of crew) {
+      const out = routes.get(e.who)!.out;
+      expect(r.sim.poses.find((q) => q.id === e.who), e.who).toMatchObject({ x: out.x, z: out.z, gait: 'still' });
+    }
+    r.sim.step(byDay(RUNS, CONFIG.DAY - 50), CONFIG.DAY - 50 - R.back, FAR);
+    for (const e of crew) {
+      const p = r.sim.poses.find((q) => q.id === e.who)!;
+      expect(isYard(worldToCell(p.x, p.z)), e.who).toBe(true);
+    }
+  });
+
+  test('a lost runner is not in the poses, the rota or the chart from the next day', () => {
+    const people = livePeople(newPeople());
+    killNpc(people, 'ivo', RUNS);
+    // The day he is lost he runs: on the rota, out in the maze, and gone from the poses from RUNNERS.back.
+    const r = rig({ day: RUNS, runner: passed(), people });
+    const lostZone = zoneOf(r.sys.rotaOn(RUNS), 'ivo');
+    expect(lostZone).not.toBeNull();
+    r.sim.step(byDay(RUNS, (R.leave + R.back) / 2), 0, FAR);
+    expect(r.sim.poses.find((p) => p.id === 'ivo')?.onStage).toBe(true);
+    r.sim.step(byDay(RUNS, R.back), 0, FAR);
+    expect(r.sim.poses.some((p) => p.id === 'ivo')).toBe(false);
+
+    // From the next day he is on no rota and in no pose, and his last run is not on the chart.
+    const day = RUNS + 1;
+    const next = rig({ day, runner: passed(), people });
+    for (let d = day; d < day + 5; d++) expect(zoneOf(next.sys.rotaOn(d), 'ivo'), `day ${d}`).toBeNull();
+    for (const cs of [10, (R.leave + R.back) / 2, R.back + 20, CONFIG.DAY - 50]) {
+      next.sim.step(byDay(day, cs), 0, FAR);
+      expect(next.sim.poses.some((p) => p.id === 'ivo'), `${cs}`).toBe(false);
+    }
+    const k = next.sys.knowledge(byDay(day, 100)), chart = chartOf(k.memory), lastRun = (RUNS - 1) * WAVES;
+    expect(chart[lostZone!]).toBeLessThan(lastRun);
+    for (const z of npcZones(next, RUNS, ['ivo'])) expect(chart[z], `zone ${z}`).toBe(lastRun);
+    expect(k.board.charted).toEqual({ day: RUNS, zones: npcZones(next, RUNS, ['ivo']) });
+    expect(k.board.rota.entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+  });
+
+  /** A rig on RUNS with Ivo kept out at the dusk before it (the night out the rescue is, P3-X4). */
+  const keptOutRig = () => {
+    const people = livePeople(newPeople());
+    keepOut(people, 'ivo', RUNS - 1);
+    const r = rig({ day: RUNS, runner: passed(), people });
+    r.frame();
+    return r;
+  };
+
+  test("a runner kept out last night is not on today's board", () => {
+    const r = keptOutRig();
+    const board = r.sys.knowledge(r.tp()).board;
+    expect(board.rota.entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(zoneOf(r.sys.rotaOn(RUNS), 'ivo')).toBeNull();
+    // Not home at the last dusk, his zone of that day is not charted from it.
+    const kept = zoneOf(r.sys.rotaOn(RUNS - 1), 'ivo');
+    expect(kept).not.toBeNull();
+    expect(chartOf(r.sys.knowledge(r.tp()).memory)[kept!]).toBeLessThan((RUNS - 2) * WAVES);
+    expect(board.charted).toEqual({ day: RUNS - 1, zones: npcZones(r, RUNS - 1, ['ivo']) });
+    // He runs again the day after.
+    expect(zoneOf(r.sys.rotaOn(RUNS + 1), 'ivo')).not.toBeNull();
+  });
+
+  test('a runner kept out last night charts nothing today', () => {
+    const r = keptOutRig();
+    // At today's dusk only the three who ran today are charted today; had he run while resting, there would be four.
+    const dusk: TimePoint = { day: RUNS, phase: 'dusk', t: 1 }, today = (RUNS - 1) * WAVES;
+    expect(chartOf(r.sys.knowledge(dusk).memory).filter((k) => k === today)).toHaveLength(3);
+    expect(r.sys.knowledge(dusk).board.charted).toEqual({ day: RUNS, zones: npcZones(r, RUNS) });
+    const restless = chartIndexes(WORLD, dusk, { ...historyOf(r.runner, r.people), aliveOn: (id, d) => aliveOn(r.people, id, d) });
+    expect([...restless].filter((k) => k === today)).toHaveLength(4);
+  });
+
+  test('a jump over dusk gives the same chart as living through it', () => {
+    const start: RigOptions = { day: RUNS + 2, phase: 'day', t: 500, runner: passed(), dt: 0.25 };
+    const end: TimePoint = { day: RUNS + 2, phase: 'night', t: 30 };
+    const lived = rig(start);
+    lived.frame();
+    const morning = chartOf(lived.sys.knowledge(lived.tp()).memory);
+    while (lived.tp().phase !== 'night' || lived.tp().t < end.t) {
+      lived.frame();
+      lived.sys.knowledge(lived.tp()); // a map tick a frame, as at 4 Hz with these steps
+    }
+    const jumped = rig(start);
+    jumped.frame();
+    jumped.jumpTo(end);
+    jumped.frame();
+    const livedSeen = lived.sys.knowledge(end).memory.seen, jumpedSeen = jumped.sys.knowledge(end).memory.seen;
+    expect(Array.from(livedSeen)).toEqual(Array.from(jumpedSeen));
+    // Dusk charted today's runs: the chart moved on from the morning's.
+    expect(chartOf(lived.sys.knowledge(end).memory)).not.toEqual(morning);
+    expect(chartOf(lived.sys.knowledge(end).memory).filter((k) => k === (RUNS + 1) * WAVES)).toHaveLength(NPC_RUNNERS.length);
+  });
+
+  test("Pell's forecast comes on the first day from 22 at level 2, even when that dawn was slept through", () => {
+    const level2 = CONFIG.TRUST.levels[1];
+    const told = (r: ReturnType<typeof rig>) => r.toasts.filter((t) => t.includes(PELL_TOAST)).length;
+    // Day 22 with Pell below level 2: nothing; at level 2 later that day, still nothing until a day begins.
+    const r = rig({ day: M.pellDay, runner: passed() });
+    r.frame();
+    expect(r.runner.forecast).toBe(0);
+    r.people.trust.pell = level2;
+    for (let i = 0; i < 10; i++) r.frame();
+    expect(r.runner.forecast).toBe(0);
+    // That dawn slept through, so no dawn work saw it: the first step of day 23 gives it, once.
+    r.jumpTo({ day: M.pellDay + 1, phase: 'day', t: 10 });
+    r.frame();
+    expect(r.runner.forecast).toBe(M.forecast.pell);
+    expect(told(r)).toBe(1);
+    for (let i = 0; i < 10; i++) r.frame();
+    expect(told(r)).toBe(1);
+
+    // At a dawn it comes in the dawn's work (before the dawn's save), for the day that dawn begins, told on the next step.
+    const people = livePeople(newPeople());
+    people.trust.pell = level2;
+    const dawn = rig({ day: M.pellDay - 1, runner: passed(), people });
+    dawn.frame();
+    expect(dawn.runner.forecast).toBe(0); // day 21: too soon
+    dawn.sys.onDawn(M.pellDay - 1);
+    expect(dawn.runner.forecast).toBe(M.forecast.pell);
+    dawn.frame();
+    expect(told(dawn)).toBe(1);
+
+    // A load on a later day at level 2 gives it on its first step; with no map, or below level 2, nothing.
+    const later = livePeople(newPeople());
+    later.trust.pell = level2;
+    const load = rig({ day: M.pellDay + 8, phase: 'dawn', t: 0, runner: passed(), people: later });
+    load.frame();
+    expect(load.runner.forecast).toBe(M.forecast.pell);
+    expect(told(load)).toBe(1);
+    const noMap = rig({ day: M.pellDay + 8, runner: newRunner(), people: later });
+    noMap.frame();
+    noMap.sys.onDawn(M.pellDay + 8);
+    expect(noMap.runner.forecast).toBe(0);
+    const wary = rig({ day: M.pellDay + 8, runner: passed() });
+    wary.frame();
+    wary.sys.onDawn(M.pellDay + 8);
+    expect(wary.runner.forecast).toBe(0);
+    expect(told(noMap) + told(wary)).toBe(0);
+  });
+
+  test("before the test the knowledge is stage 0 with own sight only; after it, stage 1 with the runners' chart", () => {
+    const day = RUNS + 4, own = new MapMemory();
+    const mine = landmarksOf(0).concat(landmarksOf(3));
+    own.markSeen(mine, (day - 1) * WAVES);
+    const ownBefore = Array.from(own.seen);
+    const r = rig({ day, memory: own });
+    r.frame();
+    const k0 = r.sys.knowledge(r.tp());
+    expect(k0.stage).toBe(0);
+    expect(k0.memory).toBe(own); // own sight, and nothing charted
+    const sealed = Array.from({ length: CELL_COUNT }, (_, c) => c).filter((c) => inSealed(WORLD.base.sealed, c));
+    expect(sealed.length).toBeGreaterThan(0);
+
+    becomeRunner(r.runner, day - 2, T.limit - 1);
+    const k1 = r.sys.knowledge(r.tp());
+    expect(k1.stage).toBe(1);
+    expect(k1.memory).not.toBe(own);
+    for (let c = 0; c < CELL_COUNT; c++) {
+      if (chartable(WORLD, c)) expect(k1.memory.seen[c], `cell ${c}`).toBeGreaterThanOrEqual(Math.max(0, own.seen[c]));
+      else expect(k1.memory.seen[c], `cell ${c}`).toBe(own.seen[c]);
+    }
+    expect(Array.from(own.seen)).toEqual(ownBefore); // never charted into own sight
+
+    // Stage 2 (a forecast) and 3 (the core door open) chart nothing of the sealed block either.
+    grantForecast(r.runner, 'pell');
+    expect(r.sys.knowledge(r.tp()).stage).toBe(2);
+    r.run.coreDoorOpen = true;
+    const k3 = r.sys.knowledge(r.tp());
+    expect(k3.stage).toBe(3);
+    for (const k of [k0, k1, k3]) expect(sealed.filter((c) => k.memory.seen[c] >= 0)).toEqual([]);
+  });
+
+  test('the board is readable from day 1, and its view carries a forecast only from stage 2', () => {
+    const BOARD = { x: CHART_BOARD.x, z: CHART_BOARD.z, reach: M.boardReach, priority: 0, target: { kind: 'chartBoard' } };
+    const r = rig({ day: 1 });
+    for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) expect(r.sys.anchors({ day: 1, phase, t: 5 }), phase).toContainEqual(BOARD);
+    // Standing at the board, E reads it: onBoard has its view.
+    r.place(CHART_BOARD.x, CHART_BOARD.z);
+    r.player.yaw = CHART_BOARD.yaw;
+    expect(r.frame({ interact: true }).target).toEqual({ kind: 'chartBoard' });
+    expect(r.boards).toHaveLength(1);
+    expect(r.boards[0]).toMatchObject({ rota: { day: 1 }, forecast: [], charted: null, next: { night: 1 } });
+
+    const read = (runner: RunnerSave): BoardView => {
+      const q = rig({ day: RUNS, runner });
+      const f = q.frame();
+      expect(q.sys.use({ kind: 'chartBoard' }, f)).toBe(true);
+      return q.boards.at(-1)!;
+    };
+    expect(read(passed()).forecast).toEqual([]); // stage 1
+    expect(read(passed(M.forecast.pell)).forecast.map((n) => n.night)).toEqual(Array.from({ length: M.forecast.pell }, (_, i) => RUNS + 1 + i));
+    // A forecast held with no map (only a debug grant gives one) reads nothing ahead: the map is at stage 0.
+    expect(read({ ...newRunner(), forecast: M.forecast.rescue }).forecast).toEqual([]);
+  });
+
+  test("a map tick's knowledge on day 40 costs under 2 ms once warm, and gives the same memory while nothing changed", () => {
+    const day = 40;
+    const r = rig({ day, runner: passed() });
+    r.frame();
+    const tp = r.tp(), first = r.sys.knowledge(tp), version = first.memory.version;
+    for (let i = 0; i < 3; i++) r.sys.knowledge(tp);
+    const times: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const t0 = performance.now();
+      const k = r.sys.knowledge(tp);
+      times.push(performance.now() - t0);
+      expect(k.memory).toBe(first.memory);
+      expect(k.board).toBe(first.board);
+    }
+    expect(times.sort((a, b) => a - b)[10]).toBeLessThan(2);
+    expect(first.memory.version).toBe(version);
+    // A cell the player newly sees: the same memory, moved on once, with that cell.
+    const cell = ZONE_CELLS[0];
+    r.memory.markSeen([cell], (day - 1) * WAVES);
+    const k = r.sys.knowledge(tp);
+    expect(k.memory).toBe(first.memory);
+    expect(k.memory.version).toBe(version + 1);
+    expect(k.memory.seen[cell]).toBe((day - 1) * WAVES);
+    expect(r.sys.knowledge(tp).memory.version).toBe(version + 1);
   });
 });
