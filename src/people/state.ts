@@ -273,15 +273,20 @@ export function trustLevel(v: number): TrustLevel {
 export type SpecialId =
   | 'sharpTools' | 'gossip' | 'remedy' | 'lateList' | 'schedule' | 'route' | 'resin' | 'wool' | 'ear' | 'cache' | 'rhythm' | 'rival';
 
-/** What a person's trust unlocks at `level` (spec §6.5). Only the `live` ones act in Phase 2 (ruling C11); the rest are hooks. */
+/**
+ * What a person's trust unlocks at `level` (spec §6.5). Only the `live` ones act in Phase 2 (ruling C11); the rest are
+ * hooks. One with `on` unlocks only on that kind of trust event (ruling P2-R43): a duty beside them, say, not a chat.
+ */
 export interface Special {
   level: TrustLevel;
   id: SpecialId;
   label: string;
   live: boolean;
+  on?: TrustEvent;
 }
 
-const special = (level: TrustLevel, id: SpecialId, label: string, live = false): Special => Object.freeze({ level, id, label, live });
+const special = (level: TrustLevel, id: SpecialId, label: string, live = false, on?: TrustEvent): Special =>
+  Object.freeze({ level, id, label, live, ...(on === undefined ? {} : { on }) });
 
 /** Each person's special, or null for none. */
 export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
@@ -291,9 +296,9 @@ export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
   cass: special(2, 'rhythm', 'Cass teaches you to read how the walls move.'),
   oren: special(3, 'rival', 'Oren wants to race you, fair and square.'),
   pell: special(2, 'schedule', "Pell walks you through the runners' schedule."),
-  juno: special(1, 'remedy', 'Juno keeps a remedy aside for you.'),
+  juno: special(1, 'remedy', 'Juno keeps a remedy aside for you.', false, 'duty'),
   bram: special(2, 'resin', 'Bram shows you the trees that give the best resin.'),
-  tamsin: special(1, 'gossip', 'Tamsin tells you the kitchen talk.', true),
+  tamsin: special(1, 'gossip', 'Tamsin tells you the kitchen talk.', true, 'duty'),
   ewan: special(2, 'sharpTools', 'Ewan sharpens your tools: fewer strokes for every job.', true),
   fen: special(2, 'wool', 'Fen puts some wool by for you.'),
   kit: special(1, 'lateList', 'Kit tells you who came back late.'),
@@ -322,9 +327,9 @@ export interface TrustChange {
 /**
  * Moves `npc`'s trust by event `e` (CONFIG.TRUST) on `day`, the clock's tp.day, within 0..max. `talk`, `duty`, `meal`
  * and `spied` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts the day
- * log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event, and
- * stays unlocked whatever trust does later. Null when nothing changed: an event already counted, or trust already at
- * the end it was pushed toward, with no special to unlock.
+ * log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event (of
+ * its `on` kind, for one that names it), and stays unlocked whatever trust does later. Null when nothing changed: an
+ * event already counted, or trust already at the end it was pushed toward, with no special to unlock.
  */
 export function applyTrust(s: PeopleState, npc: NpcId, e: TrustEvent, day: number): TrustChange | null {
   npcDef(npc);
@@ -340,17 +345,20 @@ export function applyTrust(s: PeopleState, npc: NpcId, e: TrustEvent, day: numbe
   const from = s.trust[npc];
   const to = clamp(from + CONFIG.TRUST[e], 0, CONFIG.TRUST.max);
   s.trust[npc] = to;
-  const unlocked = unlockSpecial(s, npc, to, day);
+  const unlocked = unlockSpecial(s, npc, e, to, day);
   if (to === from && !unlocked) return null;
   const level = trustLevel(to);
   return { npc, from, to, levelUp: level > trustLevel(from) ? level : null, special: unlocked };
 }
 
-/** Unlocks `npc`'s special if trust `to` stands at its level and it is not unlocked yet. */
-function unlockSpecial(s: PeopleState, npc: NpcId, to: number, day: number): SpecialId | null {
+/**
+ * Unlocks `npc`'s special if trust `to` stands at its level after event `e`, `e` is the kind it unlocks `on` (if it
+ * names one), and it is not unlocked yet.
+ */
+function unlockSpecial(s: PeopleState, npc: NpcId, e: TrustEvent, to: number, day: number): SpecialId | null {
   const sp = SPECIALS[npc];
   const flag = `special.${npc}`;
-  if (!sp || trustLevel(to) < sp.level || hasFlag(s, flag)) return null;
+  if (!sp || trustLevel(to) < sp.level || (sp.on !== undefined && sp.on !== e) || hasFlag(s, flag)) return null;
   setFlag(s, flag, day);
   return sp.id;
 }

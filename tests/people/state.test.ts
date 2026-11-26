@@ -111,7 +111,7 @@ describe('trust (spec §6.5)', () => {
     const live = IDS.filter((id) => SPECIALS[id]?.live);
     expect(live).toEqual(['tamsin', 'ewan']);
     expect(SPECIALS.ewan).toEqual({ level: 2, id: 'sharpTools', label: 'Ewan sharpens your tools: fewer strokes for every job.', live: true });
-    expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true });
+    expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true, on: 'duty' });
     const hooks: [NpcId, number, string][] = [
       ['juno', 1, 'remedy'], ['kit', 1, 'lateList'], ['pell', 2, 'schedule'], ['mara', 2, 'route'], ['bram', 2, 'resin'],
       ['fen', 2, 'wool'], ['rook', 2, 'ear'], ['ivo', 2, 'cache'], ['cass', 2, 'rhythm'], ['oren', 3, 'rival'],
