@@ -25,7 +25,7 @@ const MINI_LINE_SCALE = 0.7;
 const STALE_ALPHA = 0.4;
 /** The board's lock marks: a bar this many CSS px wide along a passage locked now... */
 const LOCK_BAR_PX = 3.5;
-/** ...and a cross of strokes this wide on a passage the coming night locks, reaching this share of a cell each way. */
+/** ...and a cross of strokes this wide on a passage the coming night newly locks, reaching this share of a cell each way. */
 const LOCK_CROSS_PX = 2;
 const LOCK_CROSS_SIZE = 0.3;
 /** Either mark reaches at least this many CSS px each way from the passage's middle, so it reads on the whole-grid map. */
@@ -70,9 +70,9 @@ export interface SketchArgs {
   stateIndex: number;
   /**
    * The board's locks (from stage 1; chartBoard boardLocks): the edges locked `now`, drawn as a red bar across the
-   * passage, and the ones the `coming` nightfall locks, drawn as a red cross. None without a board.
+   * passage, and the ones the `coming` nightfall newly locks, drawn as a red cross. None without a board.
    */
-  locks?: { now: readonly number[]; coming: readonly number[] };
+  locks?: { readonly now: readonly number[]; readonly coming: readonly number[] };
 }
 
 /**

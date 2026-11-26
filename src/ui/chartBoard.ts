@@ -47,25 +47,41 @@ function runnersLine(entries: readonly RotaEntry[], unrun: readonly number[]): s
   return `${runners} ${unrun.length === 1 ? `Zone ${letters} goes` : `Zones ${letters} go`} unrun.`;
 }
 
-/** A forecast night's line: `Night 8: zones A and C move. Locks: …. Unlocks: ….` */
-function forecastLine(world: Layout, n: NightView): string {
-  const locks = n.locks.length > 0 ? `Locks: ${lockNames(world, n.locks)}.` : 'No new locks.';
-  const unlocks = n.unlocks.length > 0 ? ` Unlocks: ${lockNames(world, n.unlocks)}.` : '';
-  return `Night ${n.night}: ${moves(n.zones)}. ${locks}${unlocks}`;
+/**
+ * A night's locks against the night before's (`before`): the ones it newly locks, and the ones it keeps locked
+ * (P3-X25). Both keep the night's order.
+ */
+function lockSplit(locks: readonly number[], before: readonly number[]): { fresh: number[]; held: number[] } {
+  return { fresh: locks.filter((e) => !before.includes(e)), held: locks.filter((e) => before.includes(e)) };
 }
 
 /**
- * The board at `tp`, line by line: the coming night's moves (marked "tonight" by day and at dusk of its own day), its
- * locks and unlocks, what is locked now, the vaults' next nights, today's runners and the unrun zones, the last dusk's
- * charting when there is one, then a line for each forecast night.
+ * A forecast night's line, against the night before's locks: `Night 8: zones A and C move. Locks: …. Still locked: ….
+ * Unlocks: ….`, with `No new locks.` in the Locks sentence's place, and the other two left out when empty.
+ */
+function forecastLine(world: Layout, n: NightView, before: readonly number[]): string {
+  const { fresh, held } = lockSplit(n.locks, before);
+  const locks = fresh.length > 0 ? `Locks: ${lockNames(world, fresh)}.` : 'No new locks.';
+  const still = held.length > 0 ? ` Still locked: ${lockNames(world, held)}.` : '';
+  const unlocks = n.unlocks.length > 0 ? ` Unlocks: ${lockNames(world, n.unlocks)}.` : '';
+  return `Night ${n.night}: ${moves(n.zones)}. ${locks}${still}${unlocks}`;
+}
+
+/**
+ * The board at `tp`, line by line: the coming night's moves (marked "tonight" by day and at dusk of its own day), the
+ * locks new at its nightfall, the ones it keeps locked and the ones it lets go (P3-X25), what is locked now, the vaults'
+ * next nights, today's runners and the unrun zones, the last dusk's charting when there is one, then a line for each
+ * forecast night, each against the night before it.
  */
 export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[] {
   const { next } = v;
   const tonight = (tp.phase === 'day' || tp.phase === 'dusk') && next.night === tp.day;
+  const { fresh, held } = lockSplit(next.locks, v.lockedNow);
   const lines = [
     `Night ${next.night}${tonight ? ' (tonight)' : ''}: ${moves(next.zones)}.`,
-    next.locks.length > 0 ? `Locks at nightfall: ${lockNames(world, next.locks)}.` : 'No new locks.',
+    fresh.length > 0 ? `Locks at nightfall: ${lockNames(world, fresh)}.` : 'No new locks.',
   ];
+  if (held.length > 0) lines.push(`Still locked at nightfall: ${lockNames(world, held)}.`);
   if (next.unlocks.length > 0) lines.push(`Unlocks at nightfall: ${lockNames(world, next.unlocks)}.`);
   lines.push(v.lockedNow.length > 0 ? `Locked now: ${lockNames(world, v.lockedNow)}.` : 'Nothing is locked now.');
   if (v.vaults.length > 0) {
@@ -77,15 +93,25 @@ export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[]
     const { day, zones } = v.charted;
     lines.push(zones.length > 0 ? `Charted at dusk on day ${day}: ${zonesNamed(zones)}.` : `Nothing was charted at dusk on day ${day}.`);
   }
-  for (const n of v.forecast) lines.push(forecastLine(world, n));
+  v.forecast.forEach((n, i) => lines.push(forecastLine(world, n, i === 0 ? next.locks : v.forecast[i - 1].locks)));
   return lines;
 }
 
-/** The map's lock marks from the board: the passages locked now, and the ones the coming nightfall locks. */
-export const boardLocks = (v: BoardView): { now: readonly number[]; coming: readonly number[] } => ({
-  now: v.lockedNow,
-  coming: v.next.locks,
-});
+/** The map's lock marks: the passages locked now, and the ones the coming nightfall newly locks (P3-X25). */
+export interface BoardLocks {
+  now: readonly number[];
+  coming: readonly number[];
+}
+
+/** boardLocks' answers, kept per board: the map tick asks for the same board's four times a second. */
+const locksOfBoard = new WeakMap<BoardView, BoardLocks>();
+
+/** The board's lock marks for the map (BoardLocks), made once per board. */
+export function boardLocks(v: BoardView): BoardLocks {
+  let marks = locksOfBoard.get(v);
+  if (!marks) locksOfBoard.set(v, (marks = { now: v.lockedNow, coming: lockSplit(v.next.locks, v.lockedNow).fresh }));
+  return marks;
+}
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });

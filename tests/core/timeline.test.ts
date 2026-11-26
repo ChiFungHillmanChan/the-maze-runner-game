@@ -5,8 +5,8 @@ import { EDGE_COUNT } from '../../src/core/grid';
 import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, shiftPoseAt,
-  stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
+  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, openVaultsAt,
+  shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
@@ -296,6 +296,27 @@ test('blockingKey changes exactly when a vault door or a lock crosses DOOR_BLOCK
     }
   }
   expect(changes).toBeGreaterThanOrEqual(4); // a lock up, a lock down, the door open, the door shut
+});
+
+test("blockingKey's kept answer is always the key worked out afresh, frame by frame, across layouts, days and jumps back", () => {
+  const { l, n } = lockedTwice();
+  const other = buildLayout(8);
+  /** The key as it reads in full: the open vaults' bits, then the blocking locks' edges. */
+  const fresh = (layout: Layout, tp: TimePoint): string =>
+    `${openVaultsAt(layout, tp)}:${locksAt(layout, tp).filter(({ pose }) => pose > DOOR_BLOCKS_ABOVE).map(({ edge }) => edge).join(',')}`;
+  const tps: TimePoint[] = [];
+  for (const day of [n, n + 1, l.vaults[0].period]) {
+    for (let t = 0; t <= CONFIG.DAY; t += 7) tps.push({ day, phase: 'day', t });
+    for (let t = 0; t <= CONFIG.DUSK; t += 3) tps.push({ day, phase: 'dusk', t });
+    for (let t = 0; t <= CONFIG.NIGHT; t += 0.25) tps.push({ day, phase: 'night', t });
+    // A jump back into the locks' rise, after the key was kept from the settled night.
+    tps.push({ day, phase: 'night', t: CONFIG.SHIFT_DURATION + 5 }, { day, phase: 'night', t: CONFIG.SHIFT_DURATION / 2 });
+    for (let t = 0; t <= CONFIG.DAWN; t += 2) tps.push({ day, phase: 'dawn', t });
+  }
+  tps.forEach((tp, i) => {
+    expect(blockingKey(l, tp), `day ${tp.day} ${tp.phase} t ${tp.t}`).toBe(fresh(l, tp));
+    if (i % 5 === 0) expect(blockingKey(other, tp)).toBe(fresh(other, tp)); // another layout asked between frames
+  });
 });
 
 test('day 1 has no locks', () => {

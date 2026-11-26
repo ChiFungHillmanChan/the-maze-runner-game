@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { toGrid } from '../core/grid';
+import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
@@ -44,6 +45,15 @@ const NO_MAP_YET = 'No map yet. Only runners carry one.';
 
 /** The Schedule tab at a stage with a map while no board has been given to read (setBoard). */
 const NO_BOARD_YET = 'Nothing from the Chart House board yet.';
+
+/** What the Schedule tab shows: the locked Map tab's line, the line for no board yet, or the board's lines. */
+export type SchedulePane = { kind: 'locked' | 'noBoard'; line: string } | { kind: 'board'; lines: string[] };
+
+/** The Schedule tab at map stage `stage` with `board` (or none) at `tp`: locked before the map, as the Map tab is. */
+export function schedulePane(stage: MapStage, board: BoardView | null, tp: TimePoint, world: Layout): SchedulePane {
+  if (lockedTabs(stage).has('schedule')) return { kind: 'locked', line: NO_MAP_YET };
+  return board ? { kind: 'board', lines: boardLines(board, tp, world) } : { kind: 'noBoard', line: NO_BOARD_YET };
+}
 
 /** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
 export const HINT_MAX = 13.5;
@@ -162,6 +172,8 @@ export class Journal {
   private peopleFitKey = '';
   /** The board the Schedule tab reads and the map's locks come from (setBoard), or null while there is none. */
   private board: BoardView | null = null;
+  /** The board's lock marks for the map (chartBoard boardLocks), made when the board is set. */
+  private boardMarks: SketchArgs['locks'] = undefined;
   /** The Schedule tab's lines as last drawn, and with the pane size, as last fitted. */
   private scheduleKey = '';
   private scheduleFitKey = '';
@@ -327,6 +339,8 @@ export class Journal {
   setBoard(v: BoardView | null): void {
     if (v === this.board) return;
     this.board = v;
+    this.boardMarks = v ? boardLocks(v) : undefined;
+    if (this.args) this.args.locks = this.boardMarks;
     this.sketchStale = true;
   }
 
@@ -345,7 +359,7 @@ export class Journal {
   render(
     world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[], tp: TimePoint,
   ): void {
-    this.args = { world, memory, run, player, stateIndex, people, tp };
+    this.args = { world, memory, run, player, stateIndex, people, tp, locks: this.boardMarks };
     this.sketchStale = true;
     this.draw();
   }
@@ -547,14 +561,13 @@ export class Journal {
    */
   private drawSchedule({ world, tp }: JournalArgs): void {
     const doc = this.doc;
-    const locked = this.locked.has('schedule');
-    const lines = locked || !this.board ? null : boardLines(this.board, tp, world);
-    const empty = locked ? NO_MAP_YET : NO_BOARD_YET;
-    const key = lines ? lines.join('\n') : empty;
+    const pane = schedulePane(this.mapStage, this.board, tp, world);
+    const key = pane.kind === 'board' ? pane.lines.join('\n') : pane.line;
     if (key === this.scheduleKey) return;
     this.scheduleKey = key;
-    if (lines) this.panes.schedule.replaceChildren(...lines.map((l) => div(doc, 'journal-schedule-line', l)));
-    else this.panes.schedule.replaceChildren(div(doc, locked ? 'journal-empty journal-no-map' : 'journal-empty', empty));
+    const into = this.panes.schedule;
+    if (pane.kind === 'board') into.replaceChildren(...pane.lines.map((l) => div(doc, 'journal-schedule-line', l)));
+    else into.replaceChildren(div(doc, pane.kind === 'locked' ? 'journal-empty journal-no-map' : 'journal-empty', pane.line));
   }
 
   /**
@@ -666,12 +679,11 @@ export class Journal {
     if (this.canvas.width !== backing) this.canvas.width = this.canvas.height = backing;
     const g = this.ctx;
     const style = { size, dpr, mini: false, sealedShown: this.mapStage === 3 };
-    const drawn = { ...args, locks: this.board ? boardLocks(this.board) : undefined };
     const sketch = this.sketch;
     if (sketch) {
       if (this.sketchStale || sketch.width !== backing || this.sketchView !== view) {
         sketch.width = sketch.height = backing;
-        sketchMap(sketch.getContext('2d')!, drawn, view, style);
+        sketchMap(sketch.getContext('2d')!, args, view, style);
         this.sketchStale = false;
         this.sketchView = view;
       }
@@ -679,7 +691,7 @@ export class Journal {
       g.clearRect(0, 0, backing, backing);
       g.drawImage(sketch, 0, 0);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    } else sketchMap(g, drawn, view, style);
+    } else sketchMap(g, args, view, style);
     g.save();
     clipToWindow(g, size);
     inkMarks(g, this.pen.strokes, size, view);

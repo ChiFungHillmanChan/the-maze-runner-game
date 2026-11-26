@@ -169,7 +169,7 @@ function countingContext(size: number): { g: CanvasRenderingContext2D; lines: ()
   return { g, lines: () => n };
 }
 
-test("the board's locks are drawn on the map: a bar across a passage locked now, a cross on one the coming night locks", () => {
+test("the board's locks are drawn on the map: a bar across a passage locked now, a cross on one the coming night newly locks", () => {
   const a = busyArgs();
   const edge = a.world.passages[0].edge;
   const cells = edgeCells(edge);
@@ -193,7 +193,7 @@ test("the board's locks are drawn on the map: a bar across a passage locked now,
     expect(lines(onIt, { now: [], coming: [] }, mini)).toBe(bare);
     expect(lines(onIt, { now: [edge], coming: [] }, mini)).toBe(bare + 1); // one stroke along the edge
     expect(lines(onIt, { now: [], coming: [edge] }, mini)).toBe(bare + 2); // two crossing strokes
-    expect(lines(onIt, { now: [edge], coming: [edge] }, mini)).toBe(bare + 3); // held over the nightfall: both
+    expect(lines(onIt, { now: [edge], coming: [edge] }, mini)).toBe(bare + 3); // both marks given: both drawn
     // Out of view, nothing is drawn for it.
     expect(lines(far, { now: [edge], coming: [edge] }, mini)).toBe(lines(far, undefined, mini));
   }

@@ -91,6 +91,20 @@ export interface MapKnowledge {
   board?: BoardView;
 }
 
+/** Whether the player at (`x`, `z`) has walked off from the Chart House board: past its reach by BOARD_WALK_OFF. */
+export const walkedOffBoard = (x: number, z: number): boolean =>
+  Math.hypot(x - CHART_BOARD.x, z - CHART_BOARD.z) > CONFIG.MAP.boardReach + BOARD_WALK_OFF;
+
+/**
+ * E or Esc puts an open Chart House board away, and the E goes no further, so it neither reads the board again nor
+ * uses anything else this frame. The board holds nobody still.
+ */
+export function boardKeys(board: { readonly isOpen: boolean; close(): void }, input: InputFrame): void {
+  if (!board.isOpen || !(input.interact || input.pause)) return;
+  board.close();
+  input.interact = false;
+}
+
 /** The People tab's rows without the dead (C9): peopleTab is frozen, so they are left out here. */
 export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): PeopleRow[] {
   return rows.filter((r) => isAlive(people, r.id));
@@ -242,8 +256,7 @@ export class GameUi {
    */
   stepMap(dt: number, tp: TimePoint): void {
     const { world, memory, run, player, night, people } = this.r;
-    const fromBoard = Math.hypot(player.x - CHART_BOARD.x, player.z - CHART_BOARD.z);
-    if (this.board.isOpen && fromBoard > CONFIG.MAP.boardReach + BOARD_WALK_OFF) this.board.close();
+    if (this.board.isOpen && walkedOffBoard(player.x, player.z)) this.board.close();
     if (!this.mapTick.due(dt, blockingKey(world, tp))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
@@ -318,10 +331,7 @@ export class GameUi {
       input.interact = false;
       return false;
     }
-    if (this.board.isOpen && (input.interact || input.pause)) {
-      this.board.close();
-      input.interact = false;
-    }
+    boardKeys(this.board, input);
     return true;
   }
 

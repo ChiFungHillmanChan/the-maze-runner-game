@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { edgeCells } from '../../src/core/grid';
+import { cellXY, edgeCells } from '../../src/core/grid';
 import { buildLayout, planThrough } from '../../src/core/layout';
 import { vaultOpensOn } from '../../src/core/rules';
 import { lockLabel, nextNight, nightView, vaultNights } from '../../src/core/schedule';
@@ -40,19 +40,63 @@ test('the coming night is tonight by day and at dusk, and the next one from nigh
   expect(nextNight(at('dawn'))).toBe(5);
 });
 
+/** A lock's name in parts: `the [ordinal ]B–C passage (by|north of|…) the dead tree`. */
+const LABEL = /^the (?:(\S+) )?([A-F]–[A-F]) passage (by|north of|east of|south of|west of) the ([a-z ]+)$/;
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const parse = (label: string) => {
+  const m = LABEL.exec(label);
+  if (!m) throw new Error(`not a lock's name: ${label}`);
+  return { ordinal: m[1] ?? null, letters: m[2], where: m[3], landmark: m[4] };
+};
+
 test('lockLabel names both zones and the nearest landmark', () => {
   for (const W of WORLDS) {
     for (const p of W.passages.slice(0, 40)) {
       const label = lockLabel(W, p.edge);
-      expect(label).toMatch(/^the [A-F]–[A-F] passage by the [a-z ]+$/);
+      const { letters, where, landmark } = parse(label);
       const [lo, hi] = p.zones;
-      expect(label.startsWith(`the ${SECTORS[lo].letter}–${SECTORS[hi].letter} passage by the `)).toBe(true);
-      // The landmark is one of the nearest to either side of the passage.
-      const name = label.replace(/^.* passage by the /, '');
-      expect(edgeCells(p.edge).map((c) => nearestLandmark(W, c).name)).toContain(name);
+      expect(letters).toBe(`${SECTORS[lo].letter}–${SECTORS[hi].letter}`);
+      // The landmark is one of the nearest to either side of the passage...
+      const [a, b] = edgeCells(p.edge);
+      const near = [a, b].map((c) => nearestLandmark(W, c)).filter((l) => l.name === landmark);
+      expect(near.length).toBeGreaterThan(0);
+      // ...and a side named is the side of it the passage lies on: the axis it is further along (north is -y).
+      if (where === 'by') continue;
+      const [ax, ay] = cellXY(a), [bx, by] = cellXY(b);
+      const sides = near.map((l) => {
+        const [lx, ly] = cellXY(l.cell);
+        const dx = (ax + bx) / 2 - lx, dy = (ay + by) / 2 - ly;
+        return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east of' : 'west of') : dy < 0 ? 'north of' : 'south of';
+      });
+      expect(sides).toContain(where);
     }
   }
   expect(() => lockLabel(WORLDS[0], -1)).toThrow();
+});
+
+test('every passage of a world has a name of its own: the side of its landmark, then an ordinal, only where names collide', () => {
+  for (const W of WORLDS) {
+    const labels = W.passages.map((p) => lockLabel(W, p.edge));
+    expect(new Set(labels).size).toBe(labels.length);
+    // The same for the seed every time, however it was asked.
+    const again = buildLayout(W.seed);
+    expect([...again.passages].reverse().map((p) => lockLabel(again, p.edge))).toEqual([...labels].reverse());
+    const parts = labels.map(parse);
+    const groupOf = (key: (p: ReturnType<typeof parse>) => string) => {
+      const groups = new Map<string, ReturnType<typeof parse>[]>();
+      for (const p of parts) groups.set(key(p), [...(groups.get(key(p)) ?? []), p]);
+      return [...groups.values()];
+    };
+    // "by the" only for a passage alone with its zones and landmark's name; a side only where there are more.
+    for (const g of groupOf((p) => `${p.letters}|${p.landmark}`)) {
+      expect(g.map((p) => p.where === 'by'), g.map((p) => p.letters + ' ' + p.landmark).join()).toEqual(g.map(() => g.length === 1));
+    }
+    // An ordinal only where the side is shared too, and then counted first, second, … with none missing.
+    for (const g of groupOf((p) => `${p.letters}|${p.where}|${p.landmark}`)) {
+      if (g.length === 1) expect(g[0].ordinal).toBeNull();
+      else expect(g.map((p) => p.ordinal).sort()).toEqual(g.map((_, i) => ORDINALS[i] ?? `${i + 1}th`).sort());
+    }
+  }
 });
 
 test("vaultNights gives each vault's next open nights from a night on, agreeing with vaultOpensOn", () => {
