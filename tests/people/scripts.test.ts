@@ -45,12 +45,17 @@ test('each script has the common set', () => {
     expect(intro.lines.length, `${id}: intro lines`).toBeLessThanOrEqual(4);
     expect(intro.replies, `${id}: intro replies`).toHaveLength(3);
     for (const r of intro.replies) expect(r.effects, `${id}: ${r.text}`).toEqual(expect.arrayContaining([{ flag: met }, { trust: 'intro' }]));
-    // The evening, at the fire: 1 line (Kit, the lookout, has 2: who cut it close coming home), 2 replies.
+    // The evening, at the fire: 1 line (Kit, the lookout, has 2: who cut it close coming home), 2 replies of its own,
+    // and the meal reply, so a bowl taken at supper can be handed over there (ruling P2-R12).
     const eveningAt = opener(s, { phase: ['dusk'] });
     expect(eveningAt, `${id}: evening`).toBeGreaterThanOrEqual(0);
     const evening = node(s.openers[eveningAt].node);
     expect(evening.lines, `${id}: evening`).toHaveLength(id === 'kit' ? 2 : 1);
-    expect(evening.replies, `${id}: evening`).toHaveLength(2);
+    const eveningMeal = evening.replies.filter((r) => same(r.when, { carrying: 'meal' }));
+    expect(evening.replies.length - eveningMeal.length, `${id}: the evening's own replies`).toBe(2);
+    expect(eveningMeal, `${id}: evening meal reply`).toHaveLength(1);
+    expect(eveningMeal[0].effects).toEqual([{ giveMeal: true }]);
+    expect(node(eveningMeal[0].next).lines, `${id}: the thanks`).toHaveLength(1);
     // The four trust openers come last, one per level in order, each leading in with the day's line.
     const levels = ([0, 1, 2, 3] as const).map((l) => opener(s, { trust: [l, l] }));
     const n = s.openers.length;
@@ -130,6 +135,20 @@ describe('Rook', () => {
   const rook = SCRIPTS.rook!;
   const RULES = ['Be friendly to each other.', 'Everyone has a duty. Be part of the team and work.', 'Never go out into the maze.'];
 
+  test('Rook\'s lines keep clear of the films\' framing (ruling P2-R14)', () => {
+    const all = [
+      ...Object.values(rook.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
+      ...rook.everyday.map((l) => l.text),
+    ];
+    for (const text of all) {
+      expect(text, text).not.toMatch(/only three/i);
+      expect(text, text).not.toMatch(/nobody stays out there/i);
+      expect(text, text).not.toMatch(/\b(survived?|survives) (a|the) night\b/i);
+    }
+    // The spec's point stays: anyone caught outside when the gates shut dies.
+    expect(rook.everyday[0].text).toMatch(/dies/);
+  });
+
   test('Rook states the three rules', () => {
     const at = opener(rook, { notFlag: 'rook.rules' });
     expect(at).toBeGreaterThan(opener(rook, { notFlag: 'met.rook' })); // an extra: after the intro
@@ -153,7 +172,8 @@ describe('Rook', () => {
     expect(extra).toHaveLength(1);
     const maze = extra[0].text;
     expect(rook.everyday[0].text).toBe(maze); // ahead of the bands
-    expect(extra[0].when?.days?.[0]).toBe(2);
+    // Ruling P2-R11: the second and third days after he gave the rules.
+    expect(extra[0].when).toEqual({ since: { flag: 'rook.rules', days: 2 }, within: { flag: 'rook.rules', days: 3 } });
     // A run where he gives the rules on day 1 and the newcomer talks to him every day after.
     const flags = { 'met.rook': 1, 'rook.rules': 1 };
     const leads = Array.from({ length: 12 }, (_, i) => {

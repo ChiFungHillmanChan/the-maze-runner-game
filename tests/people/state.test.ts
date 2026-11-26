@@ -129,10 +129,11 @@ describe('trust (spec §6.5)', () => {
   });
 
   test('meeting Tamsin does not unlock gossip; one cook duty beside her does', () => {
-    // Ruling P2-R10 (spec §6.2: she trades gossip for help in the kitchen).
+    // Rulings P2-R10 and P2-R13 (spec §6.2: she trades gossip for help in the kitchen, not for a bowl or a chat).
     const s = fresh();
     expect(applyTrust(s, 'tamsin', 'intro', 1)).toMatchObject({ special: null, levelUp: null });
     expect(applyTrust(s, 'tamsin', 'talk', 1)).toMatchObject({ special: null, levelUp: null }); // and a word that day
+    expect(applyTrust(s, 'tamsin', 'meal', 1)).toMatchObject({ special: null, levelUp: null }); // and a bowl handed over
     expect(trustLevel(s.trust.tamsin)).toBeLessThan(SPECIALS.tamsin!.level);
     expect(hasFlag(s, 'special.tamsin')).toBe(false);
     expect(applyTrust(s, 'tamsin', 'duty', 1)).toMatchObject({ npc: 'tamsin', special: 'gossip' });

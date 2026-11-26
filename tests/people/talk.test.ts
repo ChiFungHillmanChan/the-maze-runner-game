@@ -318,6 +318,39 @@ describe('checkScript', () => {
     }))).toEqual(['not a flag name: ""']);
   });
 
+  test('a within-gated opener does not hide the nodes after it: an old flag is walked too', () => {
+    // Task 13b's whisperer shape: a cold opener while spied.<id> is at most 2 days old, then the trust openers, whose
+    // node shows a fifth reply once spied is set. In play that node opens with spied 6 days old (set day 3, on day 9).
+    const s = broken((s) => {
+      s.openers.splice(1, 0, { when: { within: { flag: 'spied.bram', days: 2 } }, node: 'cold' });
+      s.nodes.cold = { lines: ['Go away.'], replies: [{ text: 'Sorry.', next: 'end' }, { text: 'Fine.', next: 'end' }] };
+      s.nodes.known.replies = ['a', 'b', 'c', 'd'].map((text) => ({ text, next: 'end' }));
+      s.nodes.known.replies.push({ text: 'About the other day.', when: { flag: 'spied.bram' }, next: 'end' });
+    });
+    expect(checkScript(s)).toEqual(['node "known" shows 5 replies at trust 25, day 1, day, flags met.bram spied.bram (3 days ago), empty hands']);
+    // The shape as it should be: the gated reply takes the place of one of its own. Sound.
+    s.nodes.known.replies.splice(3, 1);
+    expect(checkScript(s)).toEqual([]);
+  });
+
+  test('an opener gated on since opens in the walk once its flag is old enough', () => {
+    const s = broken((s) => {
+      s.openers.splice(1, 0, { when: { since: { flag: 'met.bram', days: 2 } }, node: 'later' });
+      s.nodes.later = { lines: ['You again.'], replies: [{ text: 'Me again.', next: 'end' }] };
+    });
+    expect(checkScript(s)).toEqual(['node "later" shows 1 reply at trust 0, day 1, day, flags met.bram (2 days ago), empty hands']);
+  });
+
+  test('a script\'s own day bounds are walked, besides the sampled days', () => {
+    for (const [days, first] of [[[3, 3], 3], [[7, 8], 7], [[10, 17], 10]] as [[number, number], number][]) {
+      const s = broken((s) => {
+        s.openers.splice(1, 0, { when: { days }, node: 'odd' });
+        s.nodes.odd = { lines: ['Odd day.'], replies: [{ text: 'It is.', next: 'end' }] };
+      });
+      expect(checkScript(s), `days ${days}`).toEqual([`node "odd" shows 1 reply at trust 0, day ${first}, day, flags met.bram, empty hands`]);
+    }
+  });
+
   test('the walk applies a path\'s flags, and gives each fault once', () => {
     // A node that loses its way out only once a flag set on the way is up: found, and named once.
     const s = broken((s) => {

@@ -279,11 +279,14 @@ const CHECK_DAYS = [1, 2, 4, 6, 9, 18, 34];
 const CHECK_PHASES: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
 const CHECK_CARRY: readonly (Carry | null)[] = [null, 'meal'];
 
-/** Every condition in a script: its openers', silent line's, everyday lines' and replies'. */
-function conditions(s: Script): Cond[] {
+/**
+ * Every condition in a script that decides what a talk opens and offers: its openers', silent line's and replies'.
+ * With `everyday`, its everyday lines' too, which only choose the lead-in line.
+ */
+function conditions(s: Script, everyday = true): Cond[] {
   const out: Cond[] = s.openers.map((o) => o.when);
   if (s.silent) out.push(s.silent.when);
-  for (const l of s.everyday) if (l.when) out.push(l.when);
+  if (everyday) for (const l of s.everyday) if (l.when) out.push(l.when);
   for (const n of Object.values(s.nodes)) for (const r of n.replies) if (r.when) out.push(r.when);
   return out;
 }
@@ -298,9 +301,58 @@ function flagsNamed(s: Script): string[] {
   return [...names].sort();
 }
 
-/** A context, as a fault names it. */
+/**
+ * The ages (days since it was set) the walk gives `flag` when it starts set: the day before, and one more for each
+ * other way the script's `since` and `within` conditions on it read, so a flag old enough to turn a `within` off or a
+ * `since` on is walked too (an age of 0 is set today).
+ */
+function agesFor(flag: string, conds: readonly Cond[]): number[] {
+  const tests: ((age: number) => boolean)[] = [];
+  const edges = new Set([1, 0]);
+  for (const c of conds) {
+    if (c.since?.flag === flag) {
+      const d = c.since.days;
+      tests.push((age) => age >= d);
+      for (const e of [d - 1, d]) edges.add(e);
+    }
+    if (c.within?.flag === flag) {
+      const d = c.within.days;
+      tests.push((age) => age <= d);
+      for (const e of [d, d + 1]) edges.add(e);
+    }
+  }
+  const ages: number[] = [];
+  const readings = new Set<string>();
+  for (const age of edges) {
+    if (!Number.isInteger(age) || age < 0) continue;
+    const reading = tests.map((t) => (t(age) ? 1 : 0)).join('');
+    if (readings.has(reading)) continue;
+    readings.add(reading);
+    ages.push(age);
+  }
+  return ages;
+}
+
+/**
+ * The days the walk opens a talk on: CHECK_DAYS, and either side of every end of a `days` range in the script's
+ * openers, silent line and replies, so a range between the sampled days is opened too.
+ */
+function daysFor(conds: readonly Cond[]): number[] {
+  const days = new Set(CHECK_DAYS);
+  for (const c of conds) {
+    if (!c.days) continue;
+    const [a, b] = c.days;
+    for (const d of [a - 1, a, b, b + 1]) if (Number.isInteger(d) && d >= 1) days.add(d);
+  }
+  return [...days].sort((x, y) => x - y);
+}
+
+/** A context, as a fault names it: a flag set before yesterday says how long ago. */
 function describe(c: TalkCtx): string {
-  const flags = Object.keys(c.flags).sort().join(' ') || 'none';
+  const flags = Object.keys(c.flags).sort().map((f) => {
+    const age = c.day - c.flags[f];
+    return age > 1 ? `${f} (${age} days ago)` : f;
+  }).join(' ') || 'none';
   const parts = [`trust ${c.trust}`, `day ${c.day}`, c.phase, `flags ${flags}`, c.carrying === 'meal' ? 'carrying a meal' : 'empty hands'];
   if (c.act !== 1) parts.push(`act ${c.act}`);
   if (c.meeting) parts.push('in a meeting');
@@ -314,12 +366,14 @@ const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
  * A script's faults, one message each, or [] for a sound one. First what can be read off the page: an opener or a
  * reply leading to no node; an empty line or reply; a line over 200 characters or a reply over 80; a storyTopics step
  * (2, 3, 4) missing or repeated; a flag name setFlag would refuse; more than 8 flags named. Then, unless there are too
- * many flags, a walk under every combination of trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9, 18 and 34; the four
- * phases; every subset of the flags the script names, each set flag dated the day before; empty hands or a meal; and a
- * meeting, a duty today and an act other than 1 where the script names them. Each walk opens the talk as openTalk
- * would and follows every reply on show, its effects applied as a session applies them, to every node it can reach.
- * Faults: no opener and no silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no
- * path reaches 'end'. A walk's fault names the first combination it was found in.
+ * many flags, a walk under every combination of trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9, 18 and 34, and either side
+ * of each end of the script's own day ranges (daysFor); the four phases; every subset of the flags the script names,
+ * each set flag dated the day before, and a flag a `since` or `within` asks about also at each age that reads it
+ * another way (agesFor); empty hands or a meal; and a meeting, a duty today and an act other than 1 where the script
+ * names them. Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and
+ * follows every reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no
+ * opener and no silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path
+ * reaches 'end'. A walk's fault names the first combination it was found in.
  */
 export function checkScript(s: Script): string[] {
   const faults: string[] = [];
@@ -366,6 +420,11 @@ export function checkScript(s: Script): string[] {
   const conds = conditions(s);
   const named = (k: 'meeting' | 'dutyToday'): boolean[] => (conds.some((c) => c[k] !== undefined) ? [false, true] : [false]);
   const meetings = named('meeting'), duties = named('dutyToday');
+  const deciding = conditions(s, false);
+  const days = daysFor(deciding);
+  // Each flag's states: not set, or set at each of its ages (agesFor). Counted through like digits, the first flag fastest.
+  const ages = names.map((f) => agesFor(f, deciding));
+  const combos = ages.reduce((n, a) => n * (a.length + 1), 1);
   const acts = [...new Set([1, ...conds.flatMap((c) => c.act ?? [])])].sort((a, b) => a - b);
 
   /** One walk: the talk opened under `start`, and every node its replies reach. */
@@ -409,12 +468,15 @@ export function checkScript(s: Script): string[] {
   };
 
   for (const trust of CHECK_TRUST) {
-    for (const day of CHECK_DAYS) {
+    for (const day of days) {
       for (const phase of CHECK_PHASES) {
-        for (let mask = 0; mask < 1 << names.length; mask++) {
+        for (let combo = 0; combo < combos; combo++) {
           const flags: Record<string, number> = {};
-          names.forEach((f, b) => {
-            if (mask & (1 << b)) flags[f] = day - 1;
+          let rest = combo;
+          names.forEach((f, i) => {
+            const state = rest % (ages[i].length + 1);
+            rest = (rest - state) / (ages[i].length + 1);
+            if (state > 0) flags[f] = day - ages[i][state - 1];
           });
           for (const carrying of CHECK_CARRY) {
             for (const meeting of meetings) {

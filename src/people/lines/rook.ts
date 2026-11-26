@@ -35,7 +35,7 @@ export const ROOK: Script = {
     },
     rules: {
       lines: [
-        "I'll answer what I can. The rules come first, and there are only three.",
+        "I'll answer what I can. The rules first, though. Everyone hears them on their first day.",
         'Be friendly to each other.',
         'Everyone has a duty. Be part of the team and work.',
         'Never go out into the maze.',
@@ -43,7 +43,7 @@ export const ROOK: Script = {
       replies: [
         { text: "I'll keep them.", next: 'end', effects: rules },
         { text: 'Why never the maze?', next: 'whyMaze', effects: rules },
-        { text: 'Only three?', next: 'onlyThree', effects: rules },
+        { text: 'Who made them?', next: 'whoMade', effects: rules },
       ],
     },
     whyMaze: {
@@ -56,8 +56,8 @@ export const ROOK: Script = {
         { text: "That isn't much of an answer.", next: 'end' },
       ],
     },
-    onlyThree: {
-      lines: ['Three is what people remember on a bad day. Give them more and they start choosing which ones count.'],
+    whoMade: {
+      lines: ['Everyone who came up before you, a bit at a time. Each one is there because we learned it the hard way.'],
       replies: [
         { text: 'Fair enough.', next: 'end' },
         { text: 'And if someone breaks one?', next: 'broken' },
@@ -75,6 +75,7 @@ export const ROOK: Script = {
       replies: [
         { text: "I'll sit a while.", next: 'end' },
         { text: 'Just passing.', next: 'end' },
+        meal,
       ],
     },
     wary: {
@@ -161,11 +162,12 @@ export const ROOK: Script = {
     },
   },
   everyday: [
-    // His word on the maze, never before day 2: the second and third days after he gave the rules, once the nights have
-    // made the point for him. Days 2 onward alone would hold for good, ahead of the bands, and leave them nothing.
+    // His word on the maze (ruling P2-R11): the second and third days after he gave the rules, once the nights have made
+    // the point for him, so never before day 3. A plain days-2-onward would hold for good, ahead of the bands, and leave
+    // them nothing.
     {
-      text: "You've heard them at night. That's the third rule. Nobody stays out there and comes back.",
-      when: { days: [2, Infinity], since: { flag: 'rook.rules', days: 2 }, within: { flag: 'rook.rules', days: 3 } },
+      text: "You've heard them now. Anyone outside when the gates shut dies. That's the third rule.",
+      when: { since: { flag: 'rook.rules', days: 2 }, within: { flag: 'rook.rules', days: 3 } },
     },
     { text: 'Drink water. People forget to in the first days, and then they fall over.', when: { days: [1, 3] } },
     { text: "If anyone gives you trouble, come to me. Don't try to sort it out yourself.", when: { days: [1, 3] } },
