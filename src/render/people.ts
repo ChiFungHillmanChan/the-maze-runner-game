@@ -31,7 +31,7 @@ const WORK_MOTION: Partial<Record<PlaceId, Motion>> = {
 };
 
 /**
- * What a person's figure plays: their gait on the way, otherwise what they do where they are. Only the fire sits, on
+ * What a person's figure plays: their gait on the way, otherwise what they do where they are (a meeting talks). Only the fire sits, on
  * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15).
  */
 export function motionFor(pose: NpcPose): Motion {
@@ -44,6 +44,8 @@ export function motionFor(pose: NpcPose): Motion {
       return WORK_MOTION[pose.place] ?? 'idle';
     case 'ring':
       return 'chop';
+    case 'meet':
+      return 'talk';
     case 'hurt':
       return 'lie';
     default:
