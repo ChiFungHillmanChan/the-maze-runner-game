@@ -463,7 +463,6 @@ function stoneMaterial(tex: Textures, color: number, metalness = 0, roughness = 
   return new THREE.MeshStandardMaterial({ map: tex.stone, color, vertexColors: true, metalness, roughness });
 }
 
-/** A `len` × `height` × `thick` box along x, its base on y = 0, with stone UVs in metres and grime at the foot. */
 /** Metres of damp, darker stone at a wall's foot. */
 const FOOT_GRIME = 6;
 
@@ -476,6 +475,7 @@ export function wallShade(y: number, height: number): number {
   return 1 - 0.08 * Math.min(1, (y - FOOT_GRIME) / Math.max(4, height - FOOT_GRIME));
 }
 
+/** A `len` × `height` × `thick` box along x, its base on y = 0, with stone UVs in metres and grime at the foot. */
 function wallGeometry(len: number, thick: number, height: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(len, height, thick, 1, 4, 1).translate(0, height / 2, 0);
   const pos = g.getAttribute('position');
