@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import * as rules from '../../src/core/rules';
-import { codeMatches, exitUnlocked, husksOnNight, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
+import { codeMatches, exitUnlocked, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
 
 test('caught loses a day, on any night', () => {
   expect(wakeCycleAfterCaught(3)).toBe(4);
@@ -14,8 +14,9 @@ test('no week and no overtime: the rules that ended it are gone', () => {
   expect('DAYS' in CONFIG).toBe(false);
 });
 
-test('late nights keep the last Husk count', () => {
-  expect([1, 7, 8, 50].map(husksOnNight)).toEqual([2, 6, 6, 6]);
+test('no Husk count per night: every burrow has its Husk out every night', () => {
+  expect('husksOnNight' in rules).toBe(false);
+  expect('HUSKS_PER_NIGHT' in CONFIG).toBe(false);
 });
 
 test('vault rota', () => {

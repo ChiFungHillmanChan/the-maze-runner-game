@@ -1,9 +1,13 @@
 import { CONFIG } from '../config';
-import { ANCHOR_OFFSET, MID, N, SIDE_UNIT, V_EDGES, WALL_FACE, canPass, cellCenter, cellIdx, toGrid, worldToCell, type Walls } from './grid';
+import {
+  ANCHOR_OFFSET, MID, N, SIDE_UNIT, V_EDGES, WALL_FACE, canPass, cellCenter, cellIdx, gridIndex, toGrid, worldToCell, type Walls,
+} from './grid';
 import { segmentClear } from './los';
 import { astar } from './pathfind';
 import type { HideSpot } from './placements';
 import type { Rng } from './rng';
+import { inSealed, type Sealed } from './sealed';
+import { isYard } from './sectors';
 
 const H = CONFIG.HUSK;
 
@@ -52,11 +56,39 @@ export interface HuskEnv {
   walls: Walls;
   hideSpots: HideSpot[];
   rng: Rng;
+  /** Cells a patrol or search never picks to walk to, given `walls` (offLimits). Without it, any cell will do. */
+  avoid?: (cell: number, walls: Walls) => boolean;
 }
 
 export function newHusk(id: number, cell: number): Husk {
   const c = cellCenter(cell);
   return { id, x: c.x, z: c.z, heading: 0, mode: 'patrol', path: [], timer: 0, repath: 0, lastSeen: null, unseen: 0, checkSpots: [], spot: -1 };
+}
+
+/** True while h is within CONFIG.HUSKS.activeRadius cells (Chebyshev) of the player at (px, pz): only then it steps. */
+export function isActive(h: Pick<Husk, 'x' | 'z'>, px: number, pz: number): boolean {
+  const r = CONFIG.HUSKS.activeRadius;
+  return Math.abs(gridIndex(h.x) - gridIndex(px)) <= r && Math.abs(gridIndex(h.z) - gridIndex(pz)) <= r;
+}
+
+/**
+ * The maze's HuskEnv.avoid: the Yard, which Husks never enter, and the sealed block while `walls` shut its core door.
+ * Walking to either would cost a route that cannot be found.
+ */
+export function offLimits(sealed: Sealed): (cell: number, walls: Walls) => boolean {
+  return (cell, walls) => isYard(cell) || (walls[sealed.door] !== 0 && inSealed(sealed, cell));
+}
+
+/**
+ * A Husk back within range of the player after standing frozen (isActive): it patrols on from where it stands, with
+ * no path, and whatever it was chasing, searching or flushing is forgotten.
+ */
+export function wakeHusk(h: Husk): void {
+  startPatrol(h);
+  h.timer = 0;
+  h.repath = 0;
+  h.lastSeen = null;
+  h.unseen = 0;
 }
 
 // ---- senses ----
@@ -240,7 +272,10 @@ function goTo(h: Husk, walls: Walls, budget: number, tx: number, tz: number): 'm
   return travel(h, walls, budget, tx, tz) ? 'arrived' : 'moving';
 }
 
-/** Sets h.path to a reachable random cell within `radius` cells of `around`, trying a few cells at most. */
+/**
+ * Sets h.path to a reachable random cell within `radius` cells of `around`, trying a few cells at most. A cell
+ * env.avoid rules out counts as a try.
+ */
 function pickTarget(h: Husk, env: HuskEnv, around: number, radius: number): void {
   const here = worldToCell(h.x, h.z);
   const ax = around % N, ay = (around - ax) / N;
@@ -248,7 +283,7 @@ function pickTarget(h: Husk, env: HuskEnv, around: number, radius: number): void
   const y0 = Math.max(0, ay - radius), y1 = Math.min(N - 1, ay + radius);
   for (let i = 0; i < H.targetTries; i++) {
     const goal = cellIdx(x0 + env.rng.int(x1 - x0 + 1), y0 + env.rng.int(y1 - y0 + 1));
-    if (goal === here) continue;
+    if (goal === here || env.avoid?.(goal, env.walls)) continue;
     const r = route(env.walls, here, goal);
     if (r) {
       h.path = r;

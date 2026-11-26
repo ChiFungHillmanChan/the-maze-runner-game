@@ -47,8 +47,14 @@ export const CONFIG = {
    */
   SEALED: { size: 20, doorTime: 3 },
 
-  /** Husks out on nights 1, 2, ...; every night past the table has its last entry's. */
-  HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
+  /**
+   * The Husks: `perZone` burrows in every zone, one Husk out of each every night, at ring `minRing` or more and at least
+   * `spacing` cells apart (Chebyshev) within the zone where it has room (placeBurrows relaxes the spacing by 1 until
+   * they fit, never below 3). Only a Husk within `activeRadius` cells (Chebyshev) of the player steps; the rest stand
+   * frozen, unseen. A* gives up after `maxNodes` expansions, so a Husk chasing a player it cannot reach never searches
+   * the whole maze.
+   */
+  HUSKS: { perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000 },
 
   PLAYER: {
     radius: 0.35,
@@ -120,10 +126,11 @@ export const CONFIG = {
   },
 
   /**
-   * As they rise (NIGHTS.riseAt) every Husk screams once from its burrow: each starts 0..stagger s late, at a pitch
-   * varied by ±pitchSpread, and lasts minLength..maxLength s, so together they are a ragged chorus.
+   * As they rise (NIGHTS.riseAt) the Husks scream from their burrows, the `maxVoices` nearest the player only: each
+   * starts 0..stagger s late, at a pitch varied by ±pitchSpread, and lasts minLength..maxLength s, so together they
+   * are a ragged chorus.
    */
-  SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2 },
+  SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2, maxVoices: 8 },
 
   /**
    * Map marks: the strokes the player pens on the journal map. Units are grid cells, the map's own toGrid space (0..GRID).

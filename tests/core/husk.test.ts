@@ -4,11 +4,13 @@ import {
   DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeBetween, edgeOfSide, worldToCell,
   type Walls,
 } from '../../src/core/grid';
-import { canSee, newHusk, stepHusk, type Husk, type HuskEnv, type PlayerView } from '../../src/core/husk';
+import { canSee, isActive, newHusk, offLimits, stepHusk, type Husk, type HuskEnv, type PlayerView } from '../../src/core/husk';
 import { segmentClear } from '../../src/core/los';
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import type { HideSpot } from '../../src/core/placements';
 import { rngFor } from '../../src/core/rng';
+import { inSealed, placeSealed } from '../../src/core/sealed';
+import { isYard } from '../../src/core/sectors';
 
 const open = new Uint8Array(EDGE_COUNT);
 const env = (spots: HideSpot[] = []) => ({ walls: open, hideSpots: spots, rng: rngFor(1, 'h') });
@@ -420,4 +422,53 @@ test('a stunned husk does not catch, then chases', () => {
   steps(h, next, env(), 2);
   expect(h.mode).toBe('chase');
   expect(stepHusk(h, next, env(), 0.1)).toBe('caught');
+});
+
+test('isActive: within activeRadius cells of the player, Chebyshev', () => {
+  const r = CONFIG.HUSKS.activeRadius;
+  expect(r).toBe(28);
+  const p = cellCenter(at(0, 0));
+  const near = (dx: number, dy: number) => isActive(cellCenter(at(dx, dy)), p.x, p.z);
+  expect(near(0, 0)).toBe(true);
+  expect(near(r, 0)).toBe(true);
+  expect(near(-r, r)).toBe(true);
+  expect(near(r + 1, 0)).toBe(false);
+  expect(near(0, -(r + 1))).toBe(false);
+  expect(near(r + 1, r + 1)).toBe(false);
+  // Anywhere in the player's cell counts as that cell.
+  const edge = cellCenter(at(r, 0));
+  expect(isActive({ x: edge.x + 1.9, z: edge.z }, p.x - 1.9, p.z)).toBe(true);
+});
+
+/** The goal cells of `n` fresh patrol picks by a husk standing at `cell`'s centre. */
+const patrolGoals = (cell: number, e: HuskEnv, n: number): number[] => {
+  const goals: number[] = [];
+  const h = newHusk(0, cell);
+  for (let i = 0; i < n; i++) {
+    Object.assign(h, cellCenter(cell));
+    h.path.length = 0;
+    stepHusk(h, away, e, 0.1);
+    if (h.path.length > 0) goals.push(h.path[h.path.length - 1]);
+  }
+  return goals;
+};
+
+test('patrol targets skip the Yard, and the sealed block while the core door is shut', () => {
+  const sealed = placeSealed(7);
+  const avoid = offLimits(sealed);
+  // Just outside the Yard's north edge, on an open grid: a third of the patrol square is Yard, all of it reachable.
+  const north = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  expect(patrolGoals(north, envOn(open), 200).some(isYard)).toBe(true); // without the rule it walks in
+  const yardGoals = patrolGoals(north, { ...envOn(open), avoid }, 200);
+  expect(yardGoals.length).toBeGreaterThan(100);
+  expect(yardGoals.some(isYard)).toBe(false);
+  // Beside the core door, every block cell still reachable round the shut door.
+  const shut = new Uint8Array(EDGE_COUNT);
+  shut[sealed.door] = 1;
+  const shutGoals = patrolGoals(sealed.outside, { ...envOn(shut), avoid }, 200);
+  expect(shutGoals.length).toBeGreaterThan(50);
+  expect(shutGoals.some((c) => inSealed(sealed, c))).toBe(false);
+  expect(patrolGoals(sealed.outside, envOn(shut), 200).some((c) => inSealed(sealed, c))).toBe(true);
+  // With the door open the block is maze like any other.
+  expect(patrolGoals(sealed.outside, { ...envOn(open), avoid }, 200).some((c) => inSealed(sealed, c))).toBe(true);
 });

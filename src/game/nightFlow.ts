@@ -3,10 +3,12 @@ import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
 import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/grid';
 import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
-import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
+import {
+  isActive, newHusk, offLimits, stepHusk, wakeHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView,
+} from '../core/husk';
 import type { HideSpot } from '../core/placements';
-import { husksOnNight } from '../core/rules';
 import { rngFor } from '../core/rng';
+import { SECTORS } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
@@ -15,16 +17,15 @@ import type { PlayerState } from './player';
 
 // The night: the Husks out in the maze, the player hiding from them, and the lantern. Game wires this in (R11).
 
-/** Husk figures, and so Husk lights, in the scene at all times: tonight's most plus two for debug H (ruling R12). */
-export const HUSK_POOL = Math.max(...CONFIG.HUSKS_PER_NIGHT) + 2;
+/** Husk figures, and so Husk lights, in the scene at all times: one per burrow plus two for debug H (ruling R12). */
+export const HUSK_POOL = CONFIG.HUSKS.perZone * SECTORS.length + 2;
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
 const HIDE_YAW = 0.7;
 const HIDE_PITCH = 0.4;
 
-/** Night `night`'s Husks, husksOnNight(night) of them, one per burrow in a seeded order. */
-export function spawnHusks(world: World, night: number): Husk[] {
-  const order = rngFor(world.seed, 'husks', night).shuffle([...world.burrows]);
-  return Array.from({ length: husksOnNight(night) }, (_, i) => newHusk(i, order[i % order.length]));
+/** A night's Husks, the same on every night: one out of each burrow, husk i out of burrows[i]. */
+export function spawnHusks(world: World, _night: number): Husk[] {
+  return world.burrows.map((cell, i) => newHusk(i, cell));
 }
 
 /** How far a Husk sees the player: much farther when the lantern is lit. */
@@ -48,8 +49,16 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * (runFlow).
  */
 export class NightFlow {
-  /** The Husks hunting now. Ones sinking at dawn are no longer here. */
+  /**
+   * Tonight's Husks, one per burrow, and debug H's. Only the ones in `active` step; the rest stand frozen where they
+   * are, figures hidden. Ones sinking at dawn are no longer here.
+   */
   readonly husks: Husk[] = [];
+  /**
+   * The Husks near enough the player to step (isActive), as the last step found them: the ones the player can meet,
+   * and so the ones the soundscape hears. Updated in place.
+   */
+  readonly active: Husk[] = [];
   /** The hide spot the player is in, -1 when not hidden. */
   hiddenIn = -1;
   /** The air cycle: held while hidden, then a breath out of the spot. */
@@ -67,6 +76,8 @@ export class NightFlow {
   private readonly meshes: HuskMesh[] = [];
   /** Seconds husks[i] still takes to rise out of its burrow; it hunts only once this is 0. */
   private readonly rising: number[] = [];
+  /** husks[i] is out of range of the player: it stands still, its figure hidden, and its rise waits too. */
+  private readonly frozen: boolean[] = [];
   private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
   /** The burrow spots of the Husks risen since takeRisen() last read them: tonight's scream. */
   private risen: { x: number; z: number }[] = [];
@@ -85,7 +96,7 @@ export class NightFlow {
   ) {
     this.pool = new HuskPool(parent, HUSK_POOL);
     const walls = wallsAt(world, { day: 1, phase: 'night', t: 0 }, coreDoorOpen());
-    this.env = { walls, hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0) };
+    this.env = { walls, hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0), avoid: offLimits(world.base.sealed) };
     veil.visible = false;
   }
 
@@ -112,7 +123,8 @@ export class NightFlow {
   }
 
   /**
-   * The burrow spots of the Husks that rose (at NIGHTS.riseAt) since the last call, once each: Game has them scream.
+   * The burrow spots of the Husks that rose (at NIGHTS.riseAt) since the last call, once each: Game has the nearest
+   * CONFIG.SCREAM.maxVoices of them scream.
    * Ones gone (cleared or sunk) before being read are dropped. Debug H's extra Husks are not counted.
    */
   takeRisen(): readonly { x: number; z: number }[] {
@@ -131,14 +143,19 @@ export class NightFlow {
     return this.caught;
   }
 
-  /** At every dawn: the Husks sink away and the lantern goes out. */
+  /** At every dawn: the Husks sink away (the frozen ones, unseen, go at once) and the lantern goes out. */
   dawn(): void {
     this.caught = false;
     this.husks.forEach((husk, i) => {
-      this.meshes[i].sink();
-      this.sinking.push({ husk, mesh: this.meshes[i] });
+      const mesh = this.meshes[i];
+      if (this.frozen[i]) {
+        this.pool.release(mesh); // hidden already: no sinking to watch
+        return;
+      }
+      mesh.sink();
+      this.sinking.push({ husk, mesh });
     });
-    this.husks.length = this.meshes.length = this.rising.length = 0;
+    this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = 0;
     this.risen = [];
     this.lanternOn = false; // no lantern by day, and none lit through the fade in after sleeping
   }
@@ -164,7 +181,7 @@ export class NightFlow {
   clear(): void {
     for (const m of this.meshes) this.pool.release(m);
     for (const s of this.sinking) this.pool.release(s.mesh);
-    this.husks.length = this.meshes.length = this.rising.length = this.sinking.length = 0;
+    this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = this.sinking.length = 0;
     this.risen = [];
   }
 
@@ -205,9 +222,11 @@ export class NightFlow {
   }
 
   /**
-   * One tick: the air cycle first (`moving` is the player trying to walk), then every Husk out of the ground steps with
-   * the same clamped dt as the player; one still rising only counts down. A flush throws the player out at once and
-   * ends the air cycle; 'caught' is returned for Game to act on. God mode ignores both.
+   * One tick: the air cycle first (`moving` is the player trying to walk), then every Husk out of the ground and in
+   * range of the player (isActive) steps with the same clamped dt as the player; one still rising only counts down.
+   * One out of range freezes where it stands, its figure hidden; back in range, it stands up on that step and patrols
+   * from the next, its chase forgotten (wakeHusk). A flush throws the player out at once and ends the air cycle;
+   * 'caught' is returned for Game to act on. God mode ignores both.
    */
   step(dt: number, moving: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
     this.airEvent = 'none';
@@ -219,6 +238,14 @@ export class NightFlow {
     this.justHid = false;
     let result: HuskEvent = 'none';
     for (let i = 0; i < this.husks.length; i++) {
+      if (!isActive(this.husks[i], p.x, p.z)) {
+        if (!this.frozen[i]) this.freeze(i);
+        continue;
+      }
+      if (this.frozen[i]) {
+        this.wake(i);
+        continue;
+      }
       if (this.rising[i] > 0) {
         this.rising[i] -= dt;
         continue;
@@ -289,7 +316,25 @@ export class NightFlow {
     this.husks.push(h);
     this.meshes.push(m);
     this.rising.push(CONFIG.HUSK.emerge);
+    this.frozen.push(false);
+    this.active.push(h);
     return true;
+  }
+
+  /** husks[i] has left the player's range: it stands where it is, unseen and unheard. */
+  private freeze(i: number): void {
+    this.frozen[i] = true;
+    this.meshes[i].body.visible = false;
+    this.meshes[i].light.intensity = 0; // animate() leaves a hidden figure alone, so its light is put out here
+    this.active.splice(this.active.indexOf(this.husks[i]), 1);
+  }
+
+  /** husks[i] is back in the player's range: its figure shows again where it stood, and it patrols from there. */
+  private wake(i: number): void {
+    this.frozen[i] = false;
+    wakeHusk(this.husks[i]);
+    this.meshes[i].body.visible = true;
+    this.active.push(this.husks[i]);
   }
 
   private spot(id: number): HideSpot {

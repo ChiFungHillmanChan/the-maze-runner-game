@@ -24,11 +24,6 @@ export function vaultOpensOn(vault: Pick<Vault, 'period'>, night: number): boole
   return night % vault.period === 0;
 }
 
-/** Night `night`'s Husk count: CONFIG.HUSKS_PER_NIGHT, whose last entry holds for every night past the table. */
-export function husksOnNight(night: number): number {
-  return CONFIG.HUSKS_PER_NIGHT[Math.min(night, CONFIG.HUSKS_PER_NIGHT.length) - 1];
-}
-
 export function exitUnlocked(pages: boolean[]): boolean {
   return pages.length >= CONFIG.PAGES && pages.every(Boolean);
 }

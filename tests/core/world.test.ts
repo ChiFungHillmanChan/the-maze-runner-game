@@ -3,7 +3,9 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, MID, cellIdx, edgeOfSide } from '../../src/core/grid';
 import { compassWord } from '../../src/core/pages';
-import { isPermanentWall } from '../../src/core/placements';
+import { isPermanentWall, spacedPicks } from '../../src/core/placements';
+import { rngFor } from '../../src/core/rng';
+import { inSealed } from '../../src/core/sealed';
 import { isYard, nearestLandmark, ringDist, sectorOfCell, SECTORS } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
@@ -39,13 +41,58 @@ test('exit, burrows, code', () => {
   expect(ringDist(W.exit.cell)).toBe(MID);
   expect(edgeOfSide(W.exit.cell, W.exit.side)).toBe(-1);
   W.vaults.forEach((v) => expect(W.exit.sector).not.toBe(v.sector));
-  expect(W.burrows.map(sectorOfCell).sort()).toEqual(SECTORS.map((s) => s.id));
+  expect(new Set(W.burrows.map(sectorOfCell))).toEqual(new Set(SECTORS.map((s) => s.id)));
   W.burrows.forEach((b) => expect(ringDist(b)).toBeGreaterThanOrEqual(24));
   expect(new Set(W.code).size).toBe(6);
   W.code.forEach((g) => {
     expect(g).toBeGreaterThanOrEqual(0);
     expect(g).toBeLessThan(12);
   });
+});
+
+/** Chebyshev distance between two cells, in cells. */
+const cheb = (a: number, b: number) => Math.max(Math.abs((a % CONFIG.GRID) - (b % CONFIG.GRID)), Math.abs(Math.floor(a / CONFIG.GRID) - Math.floor(b / CONFIG.GRID)));
+
+test('90 burrows, 15 per zone, spaced', () => {
+  const { perZone, minRing, spacing } = CONFIG.HUSKS;
+  expect(CONFIG.HUSKS).toEqual({ perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000 });
+  for (let seed = 1; seed <= 10; seed++) {
+    const w = createWorld(seed);
+    expect(w.burrows).toHaveLength(90);
+    const vaults = new Set(w.vaults.map((v) => v.cell));
+    SECTORS.forEach((s, z) => {
+      const zone = w.burrows.slice(z * perZone, (z + 1) * perZone); // zone-major
+      zone.forEach((c) => expect(sectorOfCell(c)).toBe(s.id));
+      for (let i = 0; i < zone.length; i++) for (let j = i + 1; j < zone.length; j++) expect(cheb(zone[i], zone[j])).toBeGreaterThanOrEqual(3);
+    });
+    for (const c of w.burrows) {
+      expect(isYard(c)).toBe(false);
+      expect(inSealed(w.base.sealed, c)).toBe(false);
+      expect(vaults.has(c)).toBe(false);
+      expect(c).not.toBe(w.exit.cell);
+      expect(ringDist(c)).toBeGreaterThanOrEqual(minRing);
+    }
+    expect(new Set(w.burrows).size).toBe(w.burrows.length);
+  }
+  // A zone has room for its burrows at the full spacing.
+  for (let z = 0; z < SECTORS.length; z++) {
+    const zone = W.burrows.slice(z * perZone, (z + 1) * perZone);
+    for (let i = 0; i < zone.length; i++) for (let j = i + 1; j < zone.length; j++) expect(cheb(zone[i], zone[j])).toBeGreaterThanOrEqual(spacing);
+  }
+});
+
+test('burrow spacing relaxes by 1 until the picks fit, never below 3', () => {
+  // A 7 x 7 block of cells: no two are 8 apart, any two picks fit at 3, and no more than 9 ever do.
+  const block: number[] = [];
+  for (let dy = 0; dy < 7; dy++) for (let dx = 0; dx < 7; dx++) block.push(cellIdx(MID + dx, MID + dy));
+  for (let seed = 1; seed <= 10; seed++) {
+    const two = spacedPicks(block, 2, 8, rngFor(seed, 'spaced'))!;
+    expect(two).toHaveLength(2);
+    expect(cheb(two[0], two[1])).toBeGreaterThanOrEqual(3);
+    expect(cheb(two[0], two[1])).toBeLessThan(8);
+  }
+  expect(spacedPicks(block, 1, 8, rngFor(1, 'spaced'))).toHaveLength(1);
+  expect(spacedPicks(block, 10, 8, rngFor(1, 'spaced'))).toBeNull();
 });
 
 test('pages and hints', () => {

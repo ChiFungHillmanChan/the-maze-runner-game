@@ -159,7 +159,8 @@ export class Game {
     if (save && start) Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose())));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
     this.sound = {
-      dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.husks, movers: this.maze.moving,
+      // Only the Husks in range of the player: the frozen ones far off make no sound.
+      dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
     };
 
     const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
@@ -425,8 +426,9 @@ export class Game {
     if (this.doorOpen >= 0) return;
     night.sync(tp);
     const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
-    // Every Husk that rose this frame (once the big shift is done, or after a debug jump) screams once from its burrow.
-    for (const c of screamPlan(night.takeRisen(), Math.random)) this.audio.scream(c.pos, c);
+    // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
+    // nearest CONFIG.SCREAM.maxVoices of them.
+    for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });

@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, DIRS, MID, canPass, edgeOfSide, type Dir } from './grid';
+import { CELL_COUNT, DIRS, MID, N, canPass, edgeOfSide, type Dir } from './grid';
 import type { Layout } from './layout';
-import { rngFor } from './rng';
+import { rngFor, type Rng } from './rng';
 import { inSealed } from './sealed';
 import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
 import type { World } from './world';
@@ -59,7 +59,8 @@ const HIDE_EVERY_INNER = 12;
 const HIDE_EVERY_OUTER = 7;
 /** The exit is cut into the outer boundary wall, the outermost ring, inside the sealed block. */
 const EXIT_RING = MID;
-const BURROW_MIN_RING = 24;
+/** Burrows in a crowded zone may stand closer than CONFIG.HUSKS.spacing, but never closer than this (Chebyshev). */
+const BURROW_MIN_SPACING = 3;
 
 /** The outer boundary, or a fixed wall that is not a gate, a vault door or the core door. */
 export function isPermanentWall(layout: Layout, c: number, d: Dir): boolean {
@@ -131,18 +132,45 @@ export function placeHideSpots(layout: Layout, exitCell: number): HideSpot[] {
   return cells.map((cell, id) => ({ id, cell, side: rng.pick(permanentSides(layout, cell)) }));
 }
 
-/** One burrow per zone, far from the Yard, never in a vault, the sealed block or the exit cell. */
+const chebyshev = (a: number, b: number): number => {
+  const ax = a % N, bx = b % N;
+  return Math.max(Math.abs(ax - bx), Math.abs((a - ax) / N - (b - bx) / N));
+};
+
+/**
+ * `count` of `cells`, each at least `spacing` cells (Chebyshev) from the others, taken greedily in a seeded order. When
+ * they do not fit, the spacing drops by 1 and they are taken again, never below 3: null when not even 3 fits.
+ */
+export function spacedPicks(cells: readonly number[], count: number, spacing: number, rng: Rng): number[] | null {
+  const order = rng.shuffle([...cells]);
+  for (let gap = spacing; gap >= BURROW_MIN_SPACING; gap--) {
+    const picks: number[] = [];
+    for (const c of order) {
+      if (picks.length === count) break;
+      if (picks.every((p) => chebyshev(p, c) >= gap)) picks.push(c);
+    }
+    if (picks.length === count) return picks;
+  }
+  return null;
+}
+
+/**
+ * CONFIG.HUSKS.perZone burrows in every zone, zone-major: at ring minRing or more, `spacing` apart where the zone has
+ * room (spacedPicks), never in a vault, the sealed block or the exit cell (nor the Yard, well inside minRing).
+ */
 export function placeBurrows(layout: Layout, exitCell: number): number[] {
+  const { perZone, minRing, spacing } = CONFIG.HUSKS;
   const rng = rngFor(layout.seed, 'burrow');
   const vaultCells = new Set(layout.vaults.map((v) => v.cell));
   const bySector: number[][] = SECTORS.map(() => []);
   for (let c = 0; c < CELL_COUNT; c++) {
-    if (ringDist(c) < BURROW_MIN_RING || vaultCells.has(c) || c === exitCell || inSealed(layout.base.sealed, c)) continue;
+    if (ringDist(c) < minRing || vaultCells.has(c) || c === exitCell || inSealed(layout.base.sealed, c)) continue;
     bySector[sectorOfCell(c)].push(c);
   }
-  return bySector.map((cells, s) => {
-    if (cells.length === 0) throw new Error(`seed ${layout.seed}: no burrow cell in zone ${SECTORS[s].letter} at ring >= ${BURROW_MIN_RING}`);
-    return rng.pick(cells);
+  return bySector.flatMap((cells, s) => {
+    const picks = spacedPicks(cells, perZone, spacing, rng);
+    if (!picks) throw new Error(`seed ${layout.seed}: no room for ${perZone} burrows in zone ${SECTORS[s].letter} at ring >= ${minRing}`);
+    return picks;
   });
 }
 

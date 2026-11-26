@@ -1,3 +1,4 @@
+import { CONFIG } from '../config';
 import { N, CELL_COUNT, V_EDGES, type Walls } from './grid';
 
 const queue = new Int32Array(CELL_COUNT);
@@ -77,9 +78,11 @@ function heapPop(): number {
 
 /**
  * Shortest cell path from `from` to `to` over open edges, including both ends, or null when `to` is unreachable.
- * Manhattan distance is the heuristic, so the path is as short as a BFS one. Deterministic for given walls.
+ * Manhattan distance is the heuristic, so the path is as short as a BFS one. Deterministic for given walls. It gives
+ * up, null too, after expanding `maxNodes` cells: a target walled off from `from` then costs a bounded search, not
+ * the whole maze.
  */
-export function astar(walls: Walls, from: number, to: number): number[] | null {
+export function astar(walls: Walls, from: number, to: number, maxNodes: number = CONFIG.HUSKS.maxNodes): number[] | null {
   if (++stamp === 0xffffffff) { seen.fill(0); closed.fill(0); stamp = 1; }
   const tx = to % N, ty = (to - tx) / N;
   const h = (c: number): number => { const x = c % N; return Math.abs(x - tx) + Math.abs((c - x) / N - ty); };
@@ -98,6 +101,7 @@ export function astar(walls: Walls, from: number, to: number): number[] | null {
     heapPush((g + hn) * H_SCALE + hn, n);
   };
 
+  let expanded = 0;
   while (heapSize > 0) {
     const c = heapPop();
     if (closed[c] === stamp) continue;
@@ -106,6 +110,7 @@ export function astar(walls: Walls, from: number, to: number): number[] | null {
       for (let k = to; k !== -1; k = parent[k]) path.push(k);
       return path.reverse();
     }
+    if (expanded++ === maxNodes) return null;
     closed[c] = stamp;
     const x = c % N, y = (c - x) / N;
     const g = gCost[c] + 1;

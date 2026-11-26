@@ -246,7 +246,7 @@ describe('burrows (M10)', () => {
     const marks = buildBurrows(W.burrows, tex);
     expect(marks).toBeInstanceOf(THREE.InstancedMesh);
     expect(marks.count).toBe(W.burrows.length);
-    expect(W.burrows).toHaveLength(SECTORS.length);
+    expect(W.burrows).toHaveLength(CONFIG.HUSKS.perZone * SECTORS.length);
     const lights: THREE.Light[] = [];
     marks.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
     expect(lights).toEqual([]); // R12: no light is added
