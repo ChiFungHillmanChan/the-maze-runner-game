@@ -93,11 +93,11 @@ function buildProbeScene(aspect: number): ProbeScene {
     slabs.setMatrixAt(i, m.compose(p, (col + row) % 3 === 0 ? q.copy(turn) : q.identity(), one));
   }
   scene.add(slabs);
+  // The ground is a one-instance InstancedMesh of the slabs' material, so the scene needs one program (and one shadow
+  // depth program) rather than two: every compile blocks the page for a while on a slow machine.
   const groundGeo = new THREE.PlaneGeometry(200, 200);
-  const groundMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
-  const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(4, 0, -60);
+  const ground = new THREE.InstancedMesh(groundGeo, slabMat, 1);
+  ground.setMatrixAt(0, m.compose(p.set(4, 0, -60), q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), one));
   ground.receiveShadow = true;
   scene.add(ground);
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
@@ -119,8 +119,8 @@ function buildProbeScene(aspect: number): ProbeScene {
       slabs.dispose();
       slabGeo.dispose();
       slabMat.dispose();
+      ground.dispose();
       groundGeo.dispose();
-      groundMat.dispose();
       tex.dispose();
       sun.shadow.dispose(); // its map and map pass
     },
@@ -256,6 +256,38 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     signal.addEventListener('abort', onStop);
     document.addEventListener('visibilitychange', onStop);
 
+    /** Whether the test was stopped meanwhile (finish has run, or it was aborted or hidden, which then finishes it). */
+    const stopped = (): boolean => {
+      if (done) return true;
+      if (!signal.aborted && !document.hidden) return false;
+      onStop();
+      return true;
+    };
+    let preparing = false;
+    /**
+     * Starts a preset: applies it, lets the page breathe, and compiles the scene's programs for it without blocking
+     * (compileAsync), so the frames timed never include a compile; then the frame loop goes on.
+     */
+    const prepare = async (): Promise<void> => {
+      preparing = true;
+      try {
+        begin();
+        await new Promise<void>((go) => setTimeout(go, 0));
+        if (stopped()) return;
+        try {
+          await r.compileAsync(kit!.scene, kit!.camera);
+        } catch (e) {
+          console.warn('[shiftwall] graphics test: the shaders could not be compiled ahead; they compile as drawn', e);
+        }
+        if (stopped()) return;
+        raf = requestAnimationFrame(tick);
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the test scene could not be set up', e);
+        finish([]);
+      } finally {
+        preparing = false;
+      }
+    };
     const begin = (): void => {
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -274,7 +306,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly), gpu };
       results.push(m);
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
-      else begin();
+      else void prepare();
     };
     const tick = (now: number): void => {
       if (done) return;
@@ -301,7 +333,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           if (slow || full) endPreset(slow);
         }
         last = now;
-        if (!done) raf = requestAnimationFrame(tick);
+        if (!done && !preparing) raf = requestAnimationFrame(tick);
       } catch (e) {
         console.warn('[shiftwall] graphics test: a frame failed; no measurement is used', e);
         finish([]); // no measurement is better than a wrong one
@@ -310,8 +342,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     try {
       kit = buildProbeScene(window.innerWidth / window.innerHeight);
       r.setRenderTarget(null);
-      begin();
-      raf = requestAnimationFrame(tick);
+      void prepare();
     } catch (e) {
       console.warn('[shiftwall] graphics test: the test scene could not be set up', e);
       finish([]);
