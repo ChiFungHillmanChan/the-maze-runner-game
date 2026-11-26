@@ -326,3 +326,29 @@ test('two memories at the same version never share a cached list', () => {
   expect(a.knownWalls(W, 0, SHUT)).not.toEqual(b.knownWalls(W, 0, SHUT));
   expect(b.knownWalls(W, 0, SHUT).every((w) => w.cell === cellIdx(N_LAST, N_LAST))).toBe(true);
 });
+
+test('knownWalls works the same from a memory that answered other areas before: its scratch is put back', () => {
+  const seed = (m: MapMemory) => {
+    m.markSeen(ALL.filter((c) => c % 3 !== 0), 0);
+    m.markSeen(ALL.filter((c) => c % 3 === 0), 4);
+  };
+  const used = new MapMemory(), fresh = new MapMemory();
+  seed(used); seed(fresh);
+  const areas = [
+    { x0: MID - 4, y0: MID - 4, x1: MID + 4, y1: MID + 4 },
+    { x0: 0, y0: 0, x1: 5, y1: 5 },
+    { x0: N - 6, y0: N - 6, x1: N - 1, y1: N - 1 },
+  ];
+  for (const area of areas) used.knownWalls(W, 4, SHUT, area);
+  expect(used.knownWalls(W, 4, SHUT)).toEqual(fresh.knownWalls(W, 4, SHUT));
+  for (const area of areas) expect(used.knownWalls(W, 6, SHUT, area)).toEqual(fresh.knownWalls(W, 6, SHUT, area));
+});
+
+test('knownWalls never spreads the whole of `seen` into a call', () => {
+  const m = new MapMemory();
+  m.markSeen(ALL, 0);
+  const max = vi.spyOn(Math, 'max');
+  m.knownWalls(W, 0, SHUT, { x0: MID, y0: MID, x1: MID + 3, y1: MID + 3 });
+  expect(max.mock.calls.every((args) => args.length < 100)).toBe(true);
+  max.mockRestore();
+});

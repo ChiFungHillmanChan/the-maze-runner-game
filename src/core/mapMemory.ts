@@ -130,6 +130,8 @@ export class MapMemory {
   version = 0;
   /** The last two knownWalls results, newest first. */
   private kept: KeptWalls[] = [];
+  /** Scratch for knownWalls' ranks, all -1 between calls: each call writes the area and its ring and puts them back. */
+  private readonly rank = new Int32Array(CELL_COUNT).fill(-1);
 
   /** `saved` is a previous toJSON(). Anything that is not a whole state index of 0 or more reads as never seen. */
   constructor(saved?: number[]) {
@@ -180,39 +182,50 @@ export class MapMemory {
    */
   knownWalls(world: Layout, currentIndex: number, run: Readonly<RunWalls>, area: CellArea = WHOLE_GRID): readonly KnownWall[] {
     const { coreDoorOpen } = run;
-    const hit = this.kept.find((k) => k.world === world && k.version === this.version && k.index === currentIndex && k.coreDoorOpen === coreDoorOpen && sameArea(k.area, area));
-    if (hit) return hit.walls;
+    // A plain loop: this runs every tick, and a hit must allocate nothing.
+    for (let i = 0; i < this.kept.length; i++) {
+      const k = this.kept[i];
+      if (k.world === world && k.version === this.version && k.index === currentIndex && k.coreDoorOpen === coreDoorOpen && sameArea(k.area, area)) return k.walls;
+    }
     const walls = this.workOutKnownWalls(world, currentIndex, run, area);
     this.kept = [{ world, version: this.version, index: currentIndex, coreDoorOpen, area: { ...area }, walls }, ...this.kept].slice(0, KEPT_WALLS);
     return walls;
   }
 
   private workOutKnownWalls(world: Layout, currentIndex: number, run: Readonly<RunWalls>, area: CellArea): KnownWall[] {
-    planThrough(world, nightOfState(Math.max(currentIndex, ...this.seen)));
+    let latest = currentIndex;
+    for (const k of this.seen) if (k > latest) latest = k;
+    planThrough(world, nightOfState(latest));
     // Ranks for the area and a ring around it: a shared wall on the area's edge is settled by the cell beyond it.
-    const rank = new Int32Array(CELL_COUNT).fill(-1);
-    for (let y = Math.max(0, area.y0 - 1); y <= Math.min(N - 1, area.y1 + 1); y++) {
-      for (let x = Math.max(0, area.x0 - 1); x <= Math.min(N - 1, area.x1 + 1); x++) {
-        const c = cellIdx(x, y);
-        if (this.seen[c] >= 0) rank[c] = this.seen[c] * 2 + (this.isStale(world, c, currentIndex) ? 0 : 1);
-      }
-    }
-    const out: KnownWall[] = [];
-    // Row by row, so the walls come in cell order whatever the area.
-    for (let y = Math.max(0, area.y0); y <= Math.min(N - 1, area.y1); y++) {
-      for (let x = Math.max(0, area.x0); x <= Math.min(N - 1, area.x1); x++) {
-        const c = cellIdx(x, y);
-        if (rank[c] < 0) continue;
-        const walls = this.wallsAsSeen(world, c, run);
-        for (const d of DIRS) {
-          if (!walls[d]) continue;
-          const n = neighbor(c, d);
-          if (n >= 0 && (rank[n] > rank[c] || (rank[n] === rank[c] && n < c))) continue;
-          out.push({ cell: c, side: d, stale: rank[c] % 2 === 0 });
+    const { rank } = this;
+    const x0 = Math.max(0, area.x0 - 1), x1 = Math.min(N - 1, area.x1 + 1);
+    const y0 = Math.max(0, area.y0 - 1), y1 = Math.min(N - 1, area.y1 + 1);
+    try {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const c = cellIdx(x, y);
+          if (this.seen[c] >= 0) rank[c] = this.seen[c] * 2 + (this.isStale(world, c, currentIndex) ? 0 : 1);
         }
       }
+      const out: KnownWall[] = [];
+      // Row by row, so the walls come in cell order whatever the area.
+      for (let y = Math.max(0, area.y0); y <= Math.min(N - 1, area.y1); y++) {
+        for (let x = Math.max(0, area.x0); x <= Math.min(N - 1, area.x1); x++) {
+          const c = cellIdx(x, y);
+          if (rank[c] < 0) continue;
+          const walls = this.wallsAsSeen(world, c, run);
+          for (const d of DIRS) {
+            if (!walls[d]) continue;
+            const n = neighbor(c, d);
+            if (n >= 0 && (rank[n] > rank[c] || (rank[n] === rank[c] && n < c))) continue;
+            out.push({ cell: c, side: d, stale: rank[c] % 2 === 0 });
+          }
+        }
+      }
+      return out;
+    } finally {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) rank[cellIdx(x, y)] = -1;
     }
-    return out;
   }
 
   toJSON(): number[] {
