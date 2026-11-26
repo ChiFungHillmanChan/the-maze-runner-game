@@ -26,6 +26,9 @@ const SLOTS: Slot[] = PLACES.flatMap((place) =>
   Array.from({ length: PLACE_SLOTS[place] }, (_, slot) => ({ place, slot, spot: placeSpot(place, slot) })));
 const slotsOf = (place: PlaceId) => SLOTS.filter((s) => s.place === place).map((s) => s.spot);
 
+/** The pinned hash of the built graph (see its test). */
+const PINNED = 43877071;
+
 const prop = (id: string): BaseProp => BASE_PROPS.find((p) => p.id === id)!;
 const CAGE = BASE_PROPS.find((p) => p.kind === 'cage')!;
 const trunkBox = (t: { x: number; z: number; r: number }): BaseBox => ({ minX: t.x - t.r, maxX: t.x + t.r, minZ: t.z - t.r, maxZ: t.z + t.r });
@@ -322,5 +325,15 @@ describe('the walk graph (spec §6)', () => {
       expect(still.points).toEqual([{ x: placeSpot(a.place, a.slot).x, z: placeSpot(a.place, a.slot).z }]);
     }
     expect(() => routeBetween({ place: 'cage', slot: 0 }, { place: 'cage', slot: 3 })).toThrow();
+  });
+  test('the built graph is pinned: every node, and every link, bit for bit', () => {
+    // FNV-1a 32-bit over each node's x and z and each node's neighbour list. A cheaper build must give this same graph.
+    let h = 0x811c9dc5;
+    const feed = (text: string) => {
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    };
+    WALK_GRAPH.nodes.forEach((n, i) => feed(`${i}:${n.x},${n.z}|${WALK_GRAPH.adj[i].join(',')};`));
+    expect(WALK_GRAPH.nodes.length).toBe(WALK_GRAPH.adj.length);
+    expect(h).toBe(PINNED);
   });
 });
