@@ -4,6 +4,9 @@ import { createWorld } from '../../src/core/world';
 import { WallTick } from '../../src/game/wallTick';
 import type { TimePoint } from '../../src/core/clock';
 
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+
 const W = createWorld(7);
 const v = W.vaults[0];
 const night = v.period; // its first night open
@@ -15,7 +18,7 @@ test('openVaultsAt: bit i is set exactly while vault i\'s door is down to DOOR_B
     W.vaults.forEach((vault, i) => {
       const open = vaultDoorPoseAt(vault, tp) <= DOOR_BLOCKS_ABOVE;
       expect(((bits >> i) & 1) === 1).toBe(open);
-      expect(wallsAt(W, tp)[vault.door]).toBe(open ? 0 : 1);
+      expect(wallsAt(W, tp, SHUT)[vault.door]).toBe(open ? 0 : 1);
     });
   }
 });
@@ -24,10 +27,10 @@ test('M11: frame by frame, the Husks\' walls shut a vault door the same frame it
   // As GameUi.stepMap runs it: the shared walls are worked out again only when the tick says so (ruling R13).
   for (const [from, to] of [[134, 137], [76, 79]]) {
     const tick = new WallTick(0.25);
-    let walls = wallsAt(W, { day: night, phase: 'night', t: from });
+    let walls = wallsAt(W, { day: night, phase: 'night', t: from }, SHUT);
     for (let t = from; t < to; t += 1 / 60) {
       const tp: TimePoint = { day: night, phase: 'night', t };
-      if (tick.due(1 / 60, openVaultsAt(W, tp))) walls = wallsAt(W, tp);
+      if (tick.due(1 / 60, openVaultsAt(W, tp))) walls = wallsAt(W, tp, SHUT);
       const blocks = vaultDoorPoseAt(v, tp) > DOOR_BLOCKS_ABOVE;
       expect(walls[v.door], `t ${t.toFixed(3)} pose ${vaultDoorPoseAt(v, tp).toFixed(3)}`).toBe(blocks ? 1 : 0);
     }

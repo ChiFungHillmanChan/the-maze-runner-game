@@ -139,7 +139,7 @@ export class GameUi {
     const { world, memory, run, player, night } = this.r;
     if (!this.mapTick.due(dt, openVaultsAt(world, tp))) return;
     const k = stateIndexAt(tp);
-    const walls = wallsAt(world, tp, run.coreDoorOpen);
+    const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
     if (!this.journal.isOpen) return;

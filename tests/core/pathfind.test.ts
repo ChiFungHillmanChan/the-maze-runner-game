@@ -9,6 +9,9 @@ import { isYard, ringDist } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+
 const open = new Uint8Array(EDGE_COUNT);
 /** The cell `dx` east and `dy` south of the grid's middle cell. */
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
@@ -47,7 +50,7 @@ test('astar on a real maze: shortest, and every step crosses an open edge', () =
 test('astar gives up after maxNodes and returns null', () => {
   expect(CONFIG.HUSKS.maxNodes).toBe(4000);
   const w = createWorld(7);
-  const walls = wallsAt(w, { day: 1, phase: 'night', t: 20 }); // the gates are shut
+  const walls = wallsAt(w, { day: 1, phase: 'night', t: 20 }, SHUT); // the gates are shut
   const vaults = new Set(w.vaults.map((v) => v.cell));
   const from = [...Array(CELL_COUNT).keys()].find((c) => ringDist(c) === 30 && !inSealed(w.base.sealed, c) && !vaults.has(c))!;
   expect(isYard(from)).toBe(false);

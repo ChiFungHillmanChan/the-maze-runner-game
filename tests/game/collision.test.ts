@@ -9,6 +9,9 @@ import { boundaryBox, edgeBox } from '../../src/core/wallBoxes';
 import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type BoxSource, type WallBox } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
+
 const r = CONFIG.PLAYER.radius;
 /** The cell `dx` east and `dy` south of the grid's middle cell, whose centre is the world origin. */
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
@@ -147,7 +150,7 @@ describe('solid props (ruling R7)', () => {
     const props = propBoxes(W);
     const g = CONFIG.CELL;
     const key = (b: WallBox) => [b.minX, b.maxX, b.minZ, b.maxZ].map((v) => v.toFixed(4)).join();
-    const src = liveBoxSource(W, DAY);
+    const src = liveBoxSource(W, DAY, SHUT_POSE);
     const lm = cellCenter(W.landmarks[0].cell);
     const points: [number, number][] = [[lm.x + 0.3, lm.z - 1.7]];
     for (let x = -71; x <= 71; x += 1.7) for (let z = -71; z <= 71; z += 1.9) points.push([x, z]);
@@ -173,7 +176,7 @@ describe('solid props (ruling R7)', () => {
         const p = newPlayer(cell);
         const b = props[i];
         p.yaw = Math.atan2((b.minX + b.maxX) / 2 - p.x, -((b.minZ + b.maxZ) / 2 - p.z));
-        walk(p, 2, liveBoxSource(w, DAY));
+        walk(p, 2, liveBoxSource(w, DAY, SHUT_POSE));
         expect(touches(p, b)).toBe(false);
         expect(Math.hypot((b.minX + b.maxX) / 2 - p.x, (b.minZ + b.maxZ) / 2 - p.z)).toBeGreaterThan(r);
       });
@@ -185,7 +188,7 @@ describe('solid props (ruling R7)', () => {
     const t = TREES.find((a) => TREES.every((o) => o === a || Math.hypot(o.x - a.x, o.z - (a.z + 1.5)) > 3.5))!;
     expect(t).toBeDefined();
     const trunk = { minX: t.x - t.r, maxX: t.x + t.r, minZ: t.z - t.r, maxZ: t.z + t.r, line: 'x' as const, moving: false };
-    const boxes = liveBoxSource(W, DAY);
+    const boxes = liveBoxSource(W, DAY, SHUT_POSE);
     const run = (x: number) => {
       const p = { ...newPlayer(YARD_CENTRE), x, z: t.z + 2, yaw: 0 }; // facing north, at the trunk
       for (let s = 0; s < 1.5; s += 1 / 60) {
@@ -203,7 +206,7 @@ describe('solid props (ruling R7)', () => {
     const p = { ...newPlayer(YARD_CENTRE), x: SPAWN.x, z: SPAWN.z };
     p.yaw = Math.atan2(c.x - p.x, -(c.z - p.z));
     const fire = propBoxes(W).find((b) => b.minX === ring.minX && b.minZ === ring.minZ && b.maxX === ring.maxX)!;
-    const boxes = liveBoxSource(W, DAY);
+    const boxes = liveBoxSource(W, DAY, SHUT_POSE);
     let closest = Infinity;
     for (let t = 0; t < 6; t += 1 / 60) {
       stepPlayer(p, { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 }, boxes, 1 / 60);

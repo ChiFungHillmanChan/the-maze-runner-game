@@ -9,6 +9,7 @@ import {
 import type { HideSpot } from '../core/placements';
 import { rngFor } from '../core/rng';
 import { SECTORS } from '../core/sectors';
+import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
@@ -92,13 +93,13 @@ export class NightFlow {
   private justHid = false;
   private caught = false;
 
-  /** `coreDoorOpen` reads RunState.coreDoorOpen, so the Husks' walls match the run's. */
+  /** `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's. */
   constructor(
     private readonly world: World, parent: Object3D, private readonly veil: Object3D,
-    private readonly coreDoorOpen: () => boolean = () => false,
+    private readonly run: Readonly<RunWalls>,
   ) {
     this.pool = new HuskPool(parent, HUSK_POOL);
-    const walls = wallsAt(world, { day: 1, phase: 'night', t: 0 }, coreDoorOpen());
+    const walls = wallsAt(world, { day: 1, phase: 'night', t: 0 }, run);
     this.env = { walls, hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0), avoid: offLimits(world.base.sealed) };
     veil.visible = false;
   }
@@ -307,7 +308,7 @@ export class NightFlow {
     this.spawnedFor = tp.day;
     this.caught = false;
     this.env.rng = rngFor(this.world.seed, 'husk-ai', tp.day);
-    this.env.walls = wallsAt(this.world, tp, this.coreDoorOpen());
+    this.env.walls = wallsAt(this.world, tp, this.run);
     const husks = spawnHusks(this.world, tp.day);
     for (const h of husks) if (this.add(h)) this.risen.push({ x: h.x, z: h.z });
     this.nextId = husks.length;

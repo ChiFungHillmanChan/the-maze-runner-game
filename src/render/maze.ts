@@ -291,9 +291,10 @@ export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, se
 /**
  * Moves every shift wall, gate half-leaf, vault door and the core door to its pose at `tp` and lists in `m.moving` the
  * pieces that moved since the last call while between their two rests. Doors rise out of the floor: the part above it
- * is pose * WALL_H tall. `corePose` is the core door's (coreDoorPoseAt), shut unless given.
+ * is pose * WALL_H tall. `corePose` is the core door's (coreDoorPoseAt): 1 while the run has it shut. It is required,
+ * never a default (I3).
  */
-export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose = 1): void {
+export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number): void {
   m.moving.length = 0;
   const shift = shiftPoseAt(world, tp);
   for (const sw of world.shiftWalls) {

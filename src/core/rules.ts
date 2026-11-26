@@ -1,13 +1,13 @@
 import { CONFIG } from '../config';
+import type { RunWalls } from './shiftWalls';
 import type { Vault } from './vaults';
 
-export interface RunState {
+/** The run as it stands. Its own walls (RunWalls: the core door, opened for good) are what every wall query is given. */
+export interface RunState extends RunWalls {
   pages: boolean[];
   caught: number;
   nightsOutside: number;
   status: 'playing' | 'won' | 'lost';
-  /** The core door into the sealed block has been opened; it never shuts again. */
-  coreDoorOpen: boolean;
 }
 
 export function newRun(): RunState {

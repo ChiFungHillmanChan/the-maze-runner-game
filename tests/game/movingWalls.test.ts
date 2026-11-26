@@ -11,6 +11,9 @@ import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type WallBox 
 import { WallDust, applyPoses, buildMazeMeshes } from '../../src/render/maze';
 import { makeTextures } from '../../src/render/textures';
 
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
+
 const inside = (p: { x: number; z: number }, b: WallBox) => p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ;
 const centreOf = (b: WallBox) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
 
@@ -18,26 +21,25 @@ test('gate close sequence never leaves the player inside a wall (Review Focus 2)
   const w = createWorld(7); const g = w.base.gateEdges.N; const c = edgeCenter(g);
   let pos = { x: c.x + 0.05, z: c.z };
   for (let t = 45; t <= 60; t += 0.5) {
-    const boxes = liveBoxSource(w, { day: 1, phase: 'dusk', t })(pos.x, pos.z);
+    const boxes = liveBoxSource(w, { day: 1, phase: 'dusk', t }, SHUT_POSE)(pos.x, pos.z);
     pos = resolveCircle(pos.x, pos.z, CONFIG.PLAYER.radius, boxes);
   }
-  const final = liveBoxSource(w, { day: 1, phase: 'night', t: 0 })(pos.x, pos.z);
+  const final = liveBoxSource(w, { day: 1, phase: 'night', t: 0 }, SHUT_POSE)(pos.x, pos.z);
   for (const b of final) expect(pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ).toBe(false);
   expect(worldToCell(pos.x, pos.z)).not.toBe(-1);
 });
 
 test('vault door blocks only above 0.1', () => {
   const w = createWorld(7); const v = w.vaults[0]; const dc = edgeCenter(v.door);
-  const has = (tp: TimePoint) => liveBoxSource(w, tp)(dc.x, dc.z).some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
+  const has = (tp: TimePoint) => liveBoxSource(w, tp, SHUT_POSE)(dc.x, dc.z).some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
   expect(has({ day: 2, phase: 'night', t: 100 })).toBe(false); expect(has({ day: 2, phase: 'day', t: 0 })).toBe(true);
 });
 
 test('the core door blocks until its pose is down to DOOR_BLOCKS_ABOVE, by day or night', () => {
   const w = createWorld(7); const dc = edgeCenter(w.base.sealed.door);
-  const has = (tp: TimePoint, pose?: number) => liveBoxSource(w, tp, pose)(dc.x, dc.z)
+  const has = (tp: TimePoint, pose: number) => liveBoxSource(w, tp, pose)(dc.x, dc.z)
     .some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
   for (const tp of [{ day: 1, phase: 'day', t: 0 }, { day: 3, phase: 'night', t: 100 }] as TimePoint[]) {
-    expect(has(tp)).toBe(true); // closed unless told otherwise
     expect(has(tp, 1)).toBe(true);
     expect(has(tp, DOOR_BLOCKS_ABOVE + 0.01)).toBe(true);
     expect(has(tp, DOOR_BLOCKS_ABOVE)).toBe(false);
@@ -65,9 +67,9 @@ function firstSlide() {
 function standInPath(start: { x: number; z: number }, tps: TimePoint[]): { x: number; z: number } {
   let pos = start;
   for (const tp of tps) {
-    const boxes = liveBoxSource(W, tp)(pos.x, pos.z);
+    const boxes = liveBoxSource(W, tp, SHUT_POSE)(pos.x, pos.z);
     pos = resolveCircle(pos.x, pos.z, R, boxes);
-    for (const b of liveBoxSource(W, tp)(pos.x, pos.z)) expect(inside(pos, b)).toBe(false);
+    for (const b of liveBoxSource(W, tp, SHUT_POSE)(pos.x, pos.z)) expect(inside(pos, b)).toBe(false);
   }
   return pos;
 }
@@ -81,17 +83,17 @@ describe('liveBoxSource', () => {
     const corner = -(N * CONFIG.CELL) / 2 + 2;
     const lm = cellCenter(W.landmarks[0].cell), hide = cellCenter(W.hideSpots[0].cell);
     for (const [x, z] of [[0, 0], [corner, corner], [lm.x + 1, lm.z - 0.5], [hide.x - 0.7, hide.z + 1.2]]) {
-      const live = liveBoxSource(W, { day: 3, phase: 'day', t: 10 })(x, z);
+      const live = liveBoxSource(W, { day: 3, phase: 'day', t: 10 }, SHUT_POSE)(x, z);
       const near = props.filter((b) => x >= b.minX - 4 && x <= b.maxX + 4 && z >= b.minZ - 4 && z <= b.maxZ + 4);
       expect(live.filter((b) => !b.moving).map(key).sort()).toEqual([...fixed(x, z), ...near].map(key).sort());
     }
-    expect(liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(0, 0).filter((b) => props.some((p) => key(p) === key(b)))).not.toEqual([]);
+    expect(liveBoxSource(W, { day: 1, phase: 'day', t: 0 }, SHUT_POSE)(0, 0).filter((b) => props.some((p) => key(p) === key(b)))).not.toEqual([]);
   });
 
   test('every moving piece in the maze is in the walls at each corner of its box', () => {
     const { night, t0 } = firstSlide();
     const tp: TimePoint = { day: night, phase: 'night', t: t0 + 4 }; // some walls mid-slide, the gates and vault doors shut
-    const src = liveBoxSource(W, tp);
+    const src = liveBoxSource(W, tp, SHUT_POSE);
     const pose = shiftPoseAt(W, tp);
     const centres = [
       ...W.shiftWalls.map((sw) => shiftWallCenter(sw, pose[sw.id])),
@@ -112,7 +114,7 @@ describe('liveBoxSource', () => {
   test('a parked shift wall is a moving box on its current edge', () => {
     const sw = W.shiftWalls[0];
     const c = edgeCenter(sw.edges[0]);
-    const boxes = liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(c.x, c.z);
+    const boxes = liveBoxSource(W, { day: 1, phase: 'day', t: 0 }, SHUT_POSE)(c.x, c.z);
     const own = boxes.filter((b) => b.moving && Math.hypot(centreOf(b).x - c.x, centreOf(b).z - c.z) < 1e-6);
     expect(own).toHaveLength(1);
     expect(own[0].line).toBe(edgeIsVertical(sw.edges[0]) ? 'z' : 'x');
@@ -125,7 +127,7 @@ describe('liveBoxSource', () => {
     expect(pose).toBeGreaterThan(0);
     expect(pose).toBeLessThan(1);
     const c = shiftWallCenter(sw, pose);
-    const boxes = liveBoxSource(W, tp)(c.x, c.z);
+    const boxes = liveBoxSource(W, tp, SHUT_POSE)(c.x, c.z);
     expect(boxes.some((b) => b.moving && Math.hypot(centreOf(b).x - c.x, centreOf(b).z - c.z) < 1e-6)).toBe(true);
   });
 
@@ -133,8 +135,8 @@ describe('liveBoxSource', () => {
     for (const d of DIRS) {
       const g = W.base.gateEdges[d];
       const c = edgeCenter(g);
-      expect(resolveCircle(c.x, c.z, R, liveBoxSource(W, { day: 1, phase: 'day', t: 100 })(c.x, c.z))).toEqual(c);
-      const night = liveBoxSource(W, { day: 1, phase: 'night', t: 0 })(c.x, c.z);
+      expect(resolveCircle(c.x, c.z, R, liveBoxSource(W, { day: 1, phase: 'day', t: 100 }, SHUT_POSE)(c.x, c.z))).toEqual(c);
+      const night = liveBoxSource(W, { day: 1, phase: 'night', t: 0 }, SHUT_POSE)(c.x, c.z);
       const leaves = night.filter((b) => b.moving && ([-1, 1] as const).some((s) => {
         const lc = gateLeafCenter(g, s, 1);
         return Math.hypot(centreOf(b).x - lc.x, centreOf(b).z - lc.z) < 1e-6;
@@ -151,7 +153,7 @@ describe('liveBoxSource', () => {
   test('a vault door box runs along its door edge', () => {
     const v = W.vaults[1];
     const dc = edgeCenter(v.door);
-    const door = liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(dc.x, dc.z)
+    const door = liveBoxSource(W, { day: 1, phase: 'day', t: 0 }, SHUT_POSE)(dc.x, dc.z)
       .find((b) => Math.hypot(centreOf(b).x - dc.x, centreOf(b).z - dc.z) < 1e-6)!;
     expect(door.moving).toBe(true);
     expect(door.line).toBe(edgeIsVertical(v.door) ? 'z' : 'x');
@@ -234,10 +236,10 @@ describe('closing walls next to props (ruling R23)', () => {
       });
       if (starts.length === 0) continue;
       // Standing still, the player is resolved against the live boxes every step, as the game does.
-      const first = liveBoxSource(W, m.tps[0]);
+      const first = liveBoxSource(W, m.tps[0], SHUT_POSE);
       let pos = starts.map((p) => resolveCircle(p.x, p.z, R, first(p.x, p.z)));
       for (const tp of m.tps) {
-        const src = liveBoxSource(W, tp);
+        const src = liveBoxSource(W, tp, SHUT_POSE);
         pos = pos.map((p, i) => {
           const q = resolveCircle(p.x, p.z, R, src(p.x, p.z));
           // Without props the player always ends flush against what pushed them; a prop must not change that.
@@ -260,7 +262,7 @@ describe('applyPoses', () => {
   test('shift walls sit at lerp(edgeCenter(edges[0]), edgeCenter(edges[1]), pose)', () => {
     const { night, t0 } = firstSlide();
     const tp: TimePoint = { day: night, phase: 'night', t: t0 + 4 };
-    applyPoses(m, W, tp);
+    applyPoses(m, W, tp, SHUT_POSE);
     const pose = shiftPoseAt(W, tp);
     const mat = new THREE.Matrix4(), p = new THREE.Vector3();
     W.shiftWalls.forEach((sw, i) => {
@@ -278,7 +280,7 @@ describe('applyPoses', () => {
   test('gate half-leaves slide from inside the Yard wall into the gap', () => {
     for (const t of [40, 50, 55, 60]) {
       const tp: TimePoint = { day: 1, phase: 'dusk', t };
-      applyPoses(m, W, tp);
+      applyPoses(m, W, tp, SHUT_POSE);
       DIRS.forEach((d, i) => {
         ([-1, 1] as const).forEach((side, j) => {
           const want = gateLeafCenter(W.base.gateEdges[d], side, gatePoseAt(tp));
@@ -294,7 +296,7 @@ describe('applyPoses', () => {
     const night = v.period; // its first night open
     for (const t of [70, 75.75, 76.5, 77.25, 80]) {
       const tp: TimePoint = { day: night, phase: 'night', t };
-      applyPoses(m, W, tp);
+      applyPoses(m, W, tp, SHUT_POSE);
       const pose = vaultDoorPoseAt(v, tp);
       const door = m.vaultDoors[0];
       if (pose === 0) {
@@ -310,9 +312,9 @@ describe('applyPoses', () => {
   test('the core door sinks into the floor as its pose falls, and is moving while it does', () => {
     const tp: TimePoint = { day: 1, phase: 'day', t: 100 };
     const door = m.coreDoor;
-    applyPoses(m, W, tp);
+    applyPoses(m, W, tp, SHUT_POSE);
     expect(door.visible).toBe(true);
-    expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(CONFIG.WALL_H); // closed unless told otherwise
+    expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(CONFIG.WALL_H); // shut while the run has it shut
     for (const pose of [1, 0.75, 0.5, 0.25]) {
       applyPoses(m, W, tp, pose);
       expect(door.visible).toBe(true);
@@ -326,22 +328,22 @@ describe('applyPoses', () => {
   });
 
   test('moving lists exactly the pieces that moved since the last call', () => {
-    applyPoses(m, W, { day: 1, phase: 'day', t: 100 });
-    applyPoses(m, W, { day: 1, phase: 'day', t: 101 });
+    applyPoses(m, W, { day: 1, phase: 'day', t: 100 }, SHUT_POSE);
+    applyPoses(m, W, { day: 1, phase: 'day', t: 101 }, SHUT_POSE);
     expect(m.moving).toHaveLength(0);
-    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50 });
-    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 });
+    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50 }, SHUT_POSE);
+    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }, SHUT_POSE);
     expect(new Set(m.moving)).toEqual(new Set(m.pieces.gateLeaves));
     DIRS.forEach((d, i) => ([-1, 1] as const).forEach((side, j) => {
       const at = gateLeafCenter(W.base.gateEdges[d], side, gatePoseAt({ day: 1, phase: 'dusk', t: 50.1 }));
       expect(m.pieces.gateLeaves[2 * i + j]).toMatchObject({ x: at.x, z: at.z });
     }));
-    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }); // time stood still: nothing is moving
+    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }, SHUT_POSE); // time stood still: nothing is moving
     expect(m.moving).toHaveLength(0);
 
     const { night, t0 } = firstSlide();
-    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4 });
-    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4.1 });
+    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4 }, SHUT_POSE);
+    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4.1 }, SHUT_POSE);
     const pose = shiftPoseAt(W, { day: night, phase: 'night', t: t0 + 4.1 });
     const sliding = m.pieces.shift.filter((_, i) => pose[i] > 0 && pose[i] < 1);
     expect(sliding.length).toBeGreaterThan(0);

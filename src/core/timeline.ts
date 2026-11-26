@@ -3,7 +3,7 @@ import type { TimePoint } from './clock';
 import type { Walls } from './grid';
 import { planThrough, type Layout } from './layout';
 import { vaultOpensOn } from './rules';
-import { wallsForState } from './shiftWalls';
+import { wallsForState, type RunWalls } from './shiftWalls';
 import type { Vault } from './vaults';
 
 const WAVES = CONFIG.WAVE_TIMES.length;
@@ -104,13 +104,13 @@ export function openVaultsAt(layout: Layout, tp: TimePoint): number {
 /**
  * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
  * DOOR_BLOCKS_ABOVE, as the player finds it (M11). A shift wall that is mid-slide blocks both of its edges, so
- * nothing passes where it still stands. The core door is shut unless `coreDoorOpen` (RunState.coreDoorOpen).
+ * nothing passes where it still stands. `run` is the run's own (RunState): the core door is open once it has opened it.
  */
-export function wallsAt(layout: Layout, tp: TimePoint, coreDoorOpen = false): Walls {
+export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>): Walls {
   planThrough(layout, tp.day);
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
-  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen });
+  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen });
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {
     if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;

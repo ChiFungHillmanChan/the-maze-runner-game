@@ -233,10 +233,10 @@ const PROP_NEAR = CONFIG.CELL;
 /**
  * The walls at `tp`: fixed walls, the boundary and the solid props within PROP_NEAR (cached per world, the props
  * bucketed by cell), plus the moving pieces at their poses. Only props and movers listed in the cell of (x, z) are
- * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): shut unless
- * given.
+ * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): 1 while the
+ * run has it shut. It is required, never a default (I3).
  */
-export function liveBoxSource(world: World, tp: TimePoint, corePose = 1): BoxSource {
+export function liveBoxSource(world: World, tp: TimePoint, corePose: number): BoxSource {
   let parts = liveParts.get(world);
   if (!parts) {
     const props = byCell(propBoxes(world), PROP_NEAR);

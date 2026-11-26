@@ -15,6 +15,9 @@ import { makeTextures } from '../../src/render/textures';
 import { VIEW_FOV } from '../../src/render/scene';
 import { MAX_PITCH } from '../../src/game/player';
 
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
+
 const w = createWorld(7);
 const m = buildMazeMeshes(w, makeTextures());
 m.group.updateMatrixWorld(true);
@@ -280,8 +283,8 @@ test('a shift wall\'s pose moves its instance', () => {
   const sw = pw.shiftWalls.find((s) => pw.states[k][s.id] !== pw.states[k - 1][s.id])!;
   const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
   const tp: TimePoint = { day: night, phase: 'night', t: t0 + CONFIG.SHIFT_DURATION / 2 };
-  applyPoses(pm, pw, { ...tp, t: tp.t - 0.1 });
-  applyPoses(pm, pw, tp);
+  applyPoses(pm, pw, { ...tp, t: tp.t - 0.1 }, SHUT_POSE);
+  applyPoses(pm, pw, tp, SHUT_POSE);
   const pose = shiftPoseAt(pw, tp)[sw.id];
   expect(pose).toBeGreaterThan(0);
   expect(pose).toBeLessThan(1);

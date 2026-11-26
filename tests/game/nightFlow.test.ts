@@ -13,6 +13,11 @@ import { liveBoxSource } from '../../src/game/collision';
 import { HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
 
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
+
 const W = createWorld(7);
 /** Every night's Husks: one per burrow. */
 const ALL = CONFIG.HUSKS.perZone * SECTORS.length;
@@ -36,7 +41,7 @@ const SPOT = [...W.hideSpots].sort((a, b) => ringDist(a.cell) - ringDist(b.cell)
 const make = () => {
   const scene = new THREE.Scene();
   const veil = new THREE.Group();
-  return { scene, veil, flow: new NightFlow(W, scene, veil) };
+  return { scene, veil, flow: new NightFlow(W, scene, veil, SHUT) };
 };
 /** How far `p` stands from the centre of SPOT's cell toward SPOT's wall. */
 const towardWall = (p: { x: number; z: number }) => {
@@ -176,7 +181,7 @@ test('hiding locks the player at the spot facing out; stepping out pushes them c
   expect(facingOut(p.yaw)).toBeGreaterThan(0.7);
   expect(Math.abs(p.pitch)).toBeLessThan(0.5);
 
-  flow.stepOut(p, liveBoxSource(W, tp));
+  flow.stepOut(p, liveBoxSource(W, tp, SHUT_POSE));
   expect(towardWall(p)).toBeCloseTo((CONFIG.CELL - CONFIG.WALL_T) / 2 - CONFIG.PLAYER.radius);
   expect(flow.hiddenIn).toBe(-1);
   expect(veil.visible).toBe(false);
@@ -187,7 +192,7 @@ test('justHid is true for exactly one tick', () => {
   const { flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   flow.hide(SPOT.id, p);
   flow.step(0.016, false, p, boxes);
   expect(flow.view.justHid).toBe(true);
@@ -218,7 +223,7 @@ test('a flush ejects the player at the anchor, facing away from the wall, pushed
   const { veil, flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   risen(flow, p, boxes);
   flow.hide(SPOT.id, p);
   flow.step(0.016, false, p, boxes);
@@ -237,7 +242,7 @@ test('caught in the open; god mode ignores caught and flush', () => {
   const { flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   risen(flow, p, boxes);
   const a = anchorOf(SPOT.cell, SPOT.side);
   p.x = a.x; p.z = a.z;
@@ -258,7 +263,7 @@ test('caught in the open; god mode ignores caught and flush', () => {
 
 test('sprinting is noisy; hiding and breathing out are silent', () => {
   const { flow } = make();
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   p.noisy = true;
   flow.step(0.1, false, p, boxes);
   expect(flow.view.noisy).toBe(true);
@@ -288,7 +293,7 @@ const wait = (flow: NightFlow, p: ReturnType<typeof newPlayer>, boxes: ReturnTyp
 
 test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips back into the same spot', () => {
   const { veil, flow } = make(); // no Husks out: the cycle alone
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(flow.air).toEqual(newAir());
   expect(wait(flow, p, boxes, 119)).toEqual([]);
@@ -327,7 +332,7 @@ test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips b
 
 test('moving while breathing out cancels the way back', () => {
   const { flow } = make();
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(wait(flow, p, boxes, 120)).toEqual(['out']);
   flow.step(0.1, true, p, boxes);
@@ -341,7 +346,7 @@ test('moving while breathing out cancels the way back', () => {
 
 test('E out and E back in restarts the 12 s', () => {
   const { flow } = make();
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(wait(flow, p, boxes, 100)).toEqual([]);
   flow.stepOut(p, boxes);
@@ -366,7 +371,7 @@ test('E out and E back in restarts the 12 s', () => {
 test('a reset during the breath, or a flush while hidden, clears it', () => {
   const { flow } = make();
   const tp = night(1);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(wait(flow, p, boxes, 120)).toEqual(['out']);
   flow.reset();
@@ -398,7 +403,7 @@ test('a Husk that sees the breath tears the spot open when the player slips back
   const { flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   risen(flow, p, boxes);
   flow.hide(SPOT.id, p);
   for (let i = 0; i < 119; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
@@ -469,7 +474,7 @@ test('reset (a caught wake, a disposed run) leaves no hiding, fresh air, no veil
   flow.toggleLantern('night');
   expect(flow.lanternOn).toBe(true);
   flow.hide(SPOT.id, p);
-  flow.step(3, false, p, liveBoxSource(W, night(2))); // 3 s of held air, hidden
+  flow.step(3, false, p, liveBoxSource(W, night(2), SHUT_POSE)); // 3 s of held air, hidden
   expect(flow.hiddenIn).toBe(SPOT.id);
   expect(flow.air.left).toBeCloseTo(CONFIG.HIDE.air - 3);
   expect(veil.visible).toBe(true);
@@ -488,7 +493,7 @@ test('a Husk rising out of its burrow does not hunt until it is fully out', () =
   flow.sync(tp);
   const h = flow.husks[0];
   const p = newPlayer(worldToCell(h.x, h.z)); // standing right on its burrow
-  const boxes = liveBoxSource(W, tp);
+  const boxes = liveBoxSource(W, tp, SHUT_POSE);
   const start = { x: h.x, z: h.z, mode: h.mode };
   for (let i = 0; i < 19; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect({ x: h.x, z: h.z, mode: h.mode }).toEqual(start);
@@ -502,7 +507,7 @@ test('a debug Husk rises before it hunts too', () => {
   flow.sync(night(1));
   const p = newPlayer(W.burrows[3]);
   flow.debugSpawn(p, night(1));
-  const boxes = liveBoxSource(W, night(1));
+  const boxes = liveBoxSource(W, night(1), SHUT_POSE);
   for (let i = 0; i < 19; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
 });
 
@@ -536,7 +541,7 @@ test('only Husks near the player step', () => {
   const { scene, flow } = make();
   flow.god = true; // tonight's other Husks may find the player; they are not what this test watches
   flow.sync(night(1));
-  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   const [near, far] = flow.husks;
   Object.assign(near, cellCenter(cellAt(OUT, 10)));
   Object.assign(far, cellCenter(cellAt(OUT, 40)));
@@ -556,7 +561,7 @@ test('a Husk coming back into range patrols', () => {
   const { scene, flow } = make();
   flow.god = true;
   flow.sync(night(1));
-  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   const h = flow.husks[0], far = cellAt(OUT, 40);
   Object.assign(h, cellCenter(far));
   risen(flow, p, boxes);
@@ -576,7 +581,7 @@ test('a Husk coming back into range patrols', () => {
 test('at dawn the frozen Husks go at once, so every figure is back in the pool once the rest have sunk', () => {
   const { scene, flow } = make();
   flow.sync(night(1));
-  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.step(0.1, false, p, boxes);
   flow.animate(3); // the ones in range fully out of the ground
   const near = inRange(flow, p);

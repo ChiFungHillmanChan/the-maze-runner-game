@@ -9,6 +9,9 @@ import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/c
 import { DEATH_CAPTION, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowState } from '../../src/game/runFlow';
 import { hudDay } from '../../src/ui/hud';
 
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
+
 /** A maze cell, three diagonally out from the Yard's north-west corner. */
 const OUTSIDE = cellIdx(CONFIG.YARD_MIN - 3, CONFIG.YARD_MIN - 3);
 /** A maze cell standing in for a vault, and its neighbour to the south. */
@@ -182,7 +185,7 @@ describe('Continue (M9)', () => {
 
   test('every hide spot anchor of a real seed comes back out in the open at its cell', () => {
     const W = createWorld(7);
-    const boxes = liveBoxSource(W, continueTime(3));
+    const boxes = liveBoxSource(W, continueTime(3), SHUT_POSE);
     for (const h of W.hideSpots) {
       const a = anchorOf(h.cell, h.side); // where a player hidden at dawn was saved
       const out = continueSpot({ x: a.x, z: a.z, yaw: 2 }, boxes);

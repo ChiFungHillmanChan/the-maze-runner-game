@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical, toGrid } from '../core/grid';
 import { isActive, type Husk, type HuskMode } from '../core/husk';
+import type { RunWalls } from '../core/shiftWalls';
 import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../core/wallBoxes';
@@ -128,8 +129,8 @@ export class DebugOverlay {
 
   /** Call once per frame. `now` is the rAF timestamp in ms; `pagesTaken` is indexed by page - 1. */
   update(
-    now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night?: DebugNight,
-    coreDoorOpen = false,
+    now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night: DebugNight | undefined,
+    run: Readonly<RunWalls>,
   ): void {
     this.frames++;
     if (this.since < 0) this.since = now;
@@ -146,7 +147,7 @@ export class DebugOverlay {
       `state ${stateIndexAt(tp)}  time x${timeScale}\n` +
       (night ? `husks ${night.husks.length} (${near} near)  sight ${night.sight} m${night.god ? '  GOD' : ''}\n` : '') +
       `${this.fps.toFixed(0)} fps`;
-    this.drawMap(tp, player, pagesTaken, coreDoorOpen);
+    this.drawMap(tp, player, pagesTaken, run);
     if (night) this.drawHusks(night.husks, player);
   }
 
@@ -184,7 +185,7 @@ export class DebugOverlay {
   }
 
   /** The window around the player, then the walls and doors in it. Leaves the window's transform on for drawHusks. */
-  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[], coreDoorOpen: boolean): void {
+  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[], run: Readonly<RunWalls>): void {
     const g = this.ctx;
     const win = debugWindow(p.x, p.z);
     const reach = win.span / 2 + 1;
@@ -227,7 +228,7 @@ export class DebugOverlay {
     });
 
     const core = this.world.base.sealed.door;
-    g.strokeStyle = coreDoorOpen ? 'rgba(200, 120, 70, 0.35)' : '#c87846';
+    g.strokeStyle = run.coreDoorOpen ? 'rgba(200, 120, 70, 0.35)' : '#c87846';
     g.beginPath();
     segment(g, edgeCenter(core), edgeIsVertical(core), CONFIG.CELL);
     g.stroke();

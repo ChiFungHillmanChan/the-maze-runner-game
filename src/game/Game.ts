@@ -179,7 +179,7 @@ export class Game {
     this.syncPages();
     const veil = buildHideVeil(tex);
     this.view.camera.add(veil);
-    this.night = new NightFlow(this.world, this.view.scene, veil, () => this.run.coreDoorOpen);
+    this.night = new NightFlow(this.world, this.view.scene, veil, this.run);
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
     // morning of day 1 at SPAWN, by the hatch. A core door opened before this session stands open from the first frame.
@@ -362,7 +362,7 @@ export class Game {
       sound.silentSteps = this.ui.blackout.active || this.doorOpen >= 0;
       this.soundscape.update(sound);
     }
-    this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run.coreDoorOpen);
+    this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
@@ -527,7 +527,7 @@ export class Game {
     if (this.run.coreDoorOpen) return;
     this.run.coreDoorOpen = true;
     this.coreDoorOpenedAt = this.viewSeconds;
-    this.night.setWalls(wallsAt(this.world, this.clock.timePoint(), true)); // the Husks path through it at once (ruling R13)
+    this.night.setWalls(wallsAt(this.world, this.clock.timePoint(), this.run)); // the Husks path through it at once (ruling R13)
     this.ui.notify('The sealed door grinds open.');
   }
 
@@ -549,7 +549,7 @@ export class Game {
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.flow({ kind: 'dawn', cycle: e.day });
     else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
-      this.night.setWalls(wallsAt(this.world, tp, this.run.coreDoorOpen)); // the Husks path round the new walls at once (ruling R13)
+      this.night.setWalls(wallsAt(this.world, tp, this.run)); // the Husks path round the new walls at once (ruling R13)
       if (e.type === 'vaultWarn') this.ui.notify('The vault door is grinding shut.');
       if (e.type === 'vaultClosed') this.flow({ kind: 'vaultClosed', vaultCell: this.world.vaults[e.vault].cell, god: this.night.god });
     }

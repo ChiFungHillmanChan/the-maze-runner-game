@@ -10,6 +10,9 @@ import { isYard, nearestLandmark, ringDist, sectorOfCell, SECTORS } from '../../
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+
 const W = createWorld(7);
 const vaultCells = new Set(W.vaults.map((v) => v.cell));
 const OUTSIDE_YARD = [...Array(CELL_COUNT).keys()].filter((c) => !isYard(c)).length;
@@ -123,9 +126,8 @@ test('pages and hints', () => {
 test('wallsAt honours coreDoorOpen', () => {
   const noon: TimePoint = { day: 3, phase: 'day', t: CONFIG.DAY / 2 };
   const door = W.base.sealed.door;
-  expect(wallsAt(W, noon)[door]).toBe(1);
-  expect(wallsAt(W, noon, false)[door]).toBe(1);
-  expect(wallsAt(W, noon, true)[door]).toBe(0);
+  expect(wallsAt(W, noon, SHUT)[door]).toBe(1);
+  expect(wallsAt(W, noon, { coreDoorOpen: true })[door]).toBe(0);
 });
 
 test('deterministic', () => expect(JSON.stringify(createWorld(7).pages)).toBe(JSON.stringify(W.pages)));

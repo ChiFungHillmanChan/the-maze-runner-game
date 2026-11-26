@@ -585,7 +585,7 @@ export class Journal {
 
     // Walls in pencil: a heavy stroke and a lighter second pass, both a little off true.
     // The core door is drawn open once the run has opened it; vault doors stay drawn shut, the gates open.
-    const walls = memory.knownWalls(world, stateIndex, run.coreDoorOpen, area);
+    const walls = memory.knownWalls(world, stateIndex, run, area);
     // Lines thin out as the cells shrink, or the whole-grid view is all graphite.
     const heavy = Math.min(2, Math.max(0.9, cell * 0.16));
     for (const pass of [0, 1]) {

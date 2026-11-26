@@ -9,6 +9,9 @@ import {
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+
 const L = buildLayout(7);
 
 test('day is stable; waves step the index, the big one at nightfall', () => {
@@ -60,7 +63,7 @@ test('the gates close every dusk and open every dawn, with no last night', () =>
 
 test('wallsAt shuts every gate at night, on late nights too, so nothing walks into the Yard', () => {
   for (const day of [1, 8, 40]) {
-    const walls = wallsAt(L, { day, phase: 'night', t: 10 });
+    const walls = wallsAt(L, { day, phase: 'night', t: 10 }, SHUT);
     for (const e of Object.values(L.base.gateEdges)) expect(walls[e]).toBe(1);
   }
 });
@@ -74,8 +77,8 @@ test('each vault keeps its rota on late nights: vault 0 every second night, vaul
   expect(vaultDoorPoseAt(v1, { day: 9, phase: 'night', t: 90 })).toBe(0);
   expect(vaultWarningAt(v1, { day: 9, phase: 'night', t: 125 })).toBe(true);
   expect(vaultWarningAt(v0, { day: 9, phase: 'night', t: 125 })).toBe(false);
-  expect(wallsAt(L, { day: 8, phase: 'night', t: 90 })[v0.door]).toBe(0);
-  expect(wallsAt(L, { day: 8, phase: 'night', t: 90 })[v1.door]).toBe(1);
+  expect(wallsAt(L, { day: 8, phase: 'night', t: 90 }, SHUT)[v0.door]).toBe(0);
+  expect(wallsAt(L, { day: 8, phase: 'night', t: 90 }, SHUT)[v1.door]).toBe(1);
 });
 
 test('vault door ramps, nights and warning window', () => {
@@ -120,33 +123,33 @@ test('during a wave only changing walls animate, easing from the old state to th
 
 test('wallsAt applies gates and vault doors', () => {
   const g = L.base.gateEdges.N;
-  expect(wallsAt(L, { day: 1, phase: 'day', t: 0 })[g]).toBe(0); expect(wallsAt(L, { day: 1, phase: 'night', t: 0 })[g]).toBe(1);
-  expect(wallsAt(L, { day: 2, phase: 'night', t: 100 })[L.vaults[0].door]).toBe(0); expect(wallsAt(L, { day: 2, phase: 'day', t: 0 })[L.vaults[0].door]).toBe(1);
+  expect(wallsAt(L, { day: 1, phase: 'day', t: 0 }, SHUT)[g]).toBe(0); expect(wallsAt(L, { day: 1, phase: 'night', t: 0 }, SHUT)[g]).toBe(1);
+  expect(wallsAt(L, { day: 2, phase: 'night', t: 100 }, SHUT)[L.vaults[0].door]).toBe(0); expect(wallsAt(L, { day: 2, phase: 'day', t: 0 }, SHUT)[L.vaults[0].door]).toBe(1);
 });
 
 test('wallsAt blocks both edges of a shift wall while it is mid-slide (R6)', () => {
   const k = L.shiftedSectors.findIndex(s => s.length > 0);
   const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
   const w = L.shiftWalls.find(sw => L.states[k][sw.id] !== L.states[k - 1][sw.id])!;
-  const mid = wallsAt(L, { day: night, phase: 'night', t: t0 + 4.5 });
+  const mid = wallsAt(L, { day: night, phase: 'night', t: t0 + 4.5 }, SHUT);
   expect(mid[w.edges[0]]).toBe(1); expect(mid[w.edges[1]]).toBe(1);
-  const after = wallsAt(L, { day: night, phase: 'night', t: t0 + CONFIG.SHIFT_DURATION + 0.5 });
+  const after = wallsAt(L, { day: night, phase: 'night', t: t0 + CONFIG.SHIFT_DURATION + 0.5 }, SHUT);
   const s = L.states[k][w.id];
   expect(after[w.edges[s]]).toBe(1); expect(after[w.edges[1 - s]]).toBe(0);
 });
 
 test('wallsAt uses the logical state, gate pose and door pose at that moment', () => {
   const tp: TimePoint = { day: 3, phase: 'night', t: 100 };
-  expect(wallsAt(L, tp)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1], coreDoorOpen: false }));
-  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [], coreDoorOpen: false }));
-  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [], coreDoorOpen: false }));
-  expect(wallsAt(L, { day: 2, phase: 'night', t: 76 })[L.vaults[0].door]).toBe(1);
-  expect(wallsAt(L, { day: 2, phase: 'night', t: 77.8 })[L.vaults[0].door]).toBe(0);
+  expect(wallsAt(L, tp, SHUT)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1], coreDoorOpen: false }));
+  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 }, SHUT)).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [], coreDoorOpen: false }));
+  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 }, SHUT)).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [], coreDoorOpen: false }));
+  expect(wallsAt(L, { day: 2, phase: 'night', t: 76 }, SHUT)[L.vaults[0].door]).toBe(1);
+  expect(wallsAt(L, { day: 2, phase: 'night', t: 77.8 }, SHUT)[L.vaults[0].door]).toBe(0);
 });
 
 test('M11: a Husk paths through a vault door only where the player could pass, at door pose 0.1 or less', () => {
   expect(DOOR_BLOCKS_ABOVE).toBe(0.1);
-  const door = (t: number) => wallsAt(L, { day: 2, phase: 'night', t })[L.vaults[0].door];
+  const door = (t: number) => wallsAt(L, { day: 2, phase: 'night', t }, SHUT)[L.vaults[0].door];
   // Opening from wave 2 (t = 75): pose 1 - (t - 75) / 3 drops to 0.1 at t = 77.7.
   expect(door(76.5)).toBe(1); // pose 0.5: 5 m of door still up
   expect(door(77.6)).toBe(1);
@@ -159,7 +162,7 @@ test('M11: a Husk paths through a vault door only where the player could pass, a
 
 test('wallsAt plans the walls it needs, however late the night', () => {
   const w = createWorld(7);
-  const walls = wallsAt(w, { day: 30, phase: 'night', t: 80 });
+  const walls = wallsAt(w, { day: 30, phase: 'night', t: 80 }, SHUT);
   expect(walls).toHaveLength(EDGE_COUNT);
   expect(w.states.length).toBeGreaterThanOrEqual(30 * 3 + 1);
 });

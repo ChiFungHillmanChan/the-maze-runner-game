@@ -6,6 +6,9 @@ import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
 import { sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+
 const W = createWorld(7);
 planThrough(W, 7); // a week of waves for the tests that look for one
 const ALL = [...Array(CELL_COUNT).keys()];
@@ -78,17 +81,17 @@ test('wallsAsSeen shows the walls as they stood when the cell was last seen', ()
   const side = (['N', 'E', 'S', 'W'] as const).find(d => neighbor(a, d) === b)!;
   const m = new MapMemory();
   m.markSeen([a], k - 1);
-  expect(m.wallsAsSeen(W, a)[side]).toBe(W.states[k - 1][sw.id] === 0);
+  expect(m.wallsAsSeen(W, a, SHUT)[side]).toBe(W.states[k - 1][sw.id] === 0);
   m.markSeen([a], k);
-  expect(m.wallsAsSeen(W, a)[side]).toBe(W.states[k][sw.id] === 0);
+  expect(m.wallsAsSeen(W, a, SHUT)[side]).toBe(W.states[k][sw.id] === 0);
 });
 
 test('knownWalls never comes from an unseen cell, takes a shared wall from the fresher side, and keeps the boundary', () => {
   const m = new MapMemory();
-  expect(m.knownWalls(W, 0)).toEqual([]);
+  expect(m.knownWalls(W, 0, SHUT)).toEqual([]);
   const corner = cellIdx(0, 0);
   m.markSeen([corner], 0);
-  const walls = m.knownWalls(W, 0);
+  const walls = m.knownWalls(W, 0, SHUT);
   expect(walls.every(w => w.cell === corner)).toBe(true);
   expect(walls.map(w => w.side)).toEqual(expect.arrayContaining(['N', 'W']));
 
@@ -99,10 +102,10 @@ test('knownWalls never comes from an unseen cell, takes a shared wall from the f
   const fresh = new MapMemory();
   fresh.markSeen([a], 0);
   fresh.markSeen([b], k);
-  const shared = fresh.knownWalls(W, k).filter(w => (w.cell === a && neighbor(a, w.side) === b) || (w.cell === b && neighbor(b, w.side) === a));
+  const shared = fresh.knownWalls(W, k, SHUT).filter(w => (w.cell === a && neighbor(a, w.side) === b) || (w.cell === b && neighbor(b, w.side) === a));
   expect(shared).toEqual([{ cell: b, side: (['N', 'E', 'S', 'W'] as const).find(d => neighbor(b, d) === a), stale: false }]);
   expect(fresh.isStale(W, a, k)).toBe(true);
-  expect(fresh.knownWalls(W, k).filter(w => w.cell === a).every(w => w.stale)).toBe(true);
+  expect(fresh.knownWalls(W, k, SHUT).filter(w => w.cell === a).every(w => w.stale)).toBe(true);
 });
 
 test('a saved map survives a round trip; bad saved entries read as never seen', () => {
@@ -126,7 +129,7 @@ test('a cell seen at state 90 (night 30) is kept and judged against later waves'
   const m = new MapMemory(saved);
   expect(m.seen[100]).toBe(90);
   expect(() => m.isStale(w, 100, 96)).not.toThrow();
-  expect(() => m.knownWalls(w, 96)).not.toThrow();
+  expect(() => m.knownWalls(w, 96, SHUT)).not.toThrow();
 });
 
 test('on a late night (night 8 on) a wave that shifts a sector the player saw makes its cells stale', () => {
@@ -142,7 +145,7 @@ test('on a late night (night 8 on) a wave that shifts a sector the player saw ma
   m.markSeen([cell], k! - 1);
   expect(m.isStale(w, cell, k! - 1)).toBe(false);
   expect(m.isStale(w, cell, k!)).toBe(true);
-  expect(m.knownWalls(w, k!).filter(x => x.cell === cell).every(x => x.stale)).toBe(true);
+  expect(m.knownWalls(w, k!, SHUT).filter(x => x.cell === cell).every(x => x.stale)).toBe(true);
   m.markSeen([cell], k!);
   expect(m.isStale(w, cell, k!)).toBe(false);
 });
@@ -156,7 +159,7 @@ test('the map draws the core door shut until the run opens it, then open; vault 
   /** Whether the map draws a wall on edge e, with the run's core door open or not. */
   const drawn = (e: number, coreDoorOpen: boolean): boolean => {
     const [a, b] = edgeCells(e);
-    return m.knownWalls(W, 0, coreDoorOpen).some((w) => (w.cell === a && neighbor(a, w.side) === b) || (w.cell === b && neighbor(b, w.side) === a));
+    return m.knownWalls(W, 0, { coreDoorOpen }).some((w) => (w.cell === a && neighbor(a, w.side) === b) || (w.cell === b && neighbor(b, w.side) === a));
   };
   expect(drawn(door, false)).toBe(true);
   expect(drawn(door, true)).toBe(false);
@@ -167,9 +170,8 @@ test('the map draws the core door shut until the run opens it, then open; vault 
   }
   const [a, b] = edgeCells(door);
   const side = (['N', 'E', 'S', 'W'] as const).find((d) => neighbor(a, d) === b)!;
-  expect(m.wallsAsSeen(W, a, true)[side]).toBe(false);
-  expect(m.wallsAsSeen(W, a, false)[side]).toBe(true);
-  expect(m.wallsAsSeen(W, a)[side]).toBe(true); // shut unless the run says otherwise
+  expect(m.wallsAsSeen(W, a, { coreDoorOpen: true })[side]).toBe(false);
+  expect(m.wallsAsSeen(W, a, SHUT)[side]).toBe(true);
 });
 
 test('knownWalls for an area of cells gives just the walls of those cells that the whole map would draw', () => {
@@ -184,7 +186,7 @@ test('knownWalls for an area of cells gives just the walls of those cells that t
     const [x, y] = cellXY(c);
     return x >= area.x0 && x <= area.x1 && y >= area.y0 && y <= area.y1;
   };
-  const part = m.knownWalls(W, k, false, area);
+  const part = m.knownWalls(W, k, SHUT, area);
   expect(part.length).toBeGreaterThan(0);
-  expect(part).toEqual(m.knownWalls(W, k, false).filter(w => within(w.cell)));
+  expect(part).toEqual(m.knownWalls(W, k, SHUT).filter(w => within(w.cell)));
 });

@@ -19,12 +19,19 @@ export interface ShiftWall {
 /** The parts of a Layout that decide which edges are walls. */
 export type WallParts = Pick<Layout, 'base' | 'fixed' | 'shiftWalls' | 'vaults'>;
 
-export interface WallOptions {
+/**
+ * What the run itself has done to the walls, for good. Every wall query takes it as a required argument, never a
+ * default, so a caller that forgets it does not compile (I3); a new run-level override joins it here.
+ */
+export interface RunWalls {
+  /** The core door into the sealed block has been opened: it stays open for the rest of the run. */
+  coreDoorOpen: boolean;
+}
+
+export interface WallOptions extends RunWalls {
   gatesClosed: boolean;
   /** Indices into `vaults` whose doors are open. */
   openVaults: number[];
-  /** The core door into the sealed block has been opened: it stays open for the rest of the run. */
-  coreDoorOpen: boolean;
 }
 
 export interface NightPlan {

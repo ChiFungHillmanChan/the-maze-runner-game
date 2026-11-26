@@ -4,7 +4,7 @@ import { CELL_COUNT, DIRS, N, canPass, cellCenter, cellIdx, cellXY, edgeCells, n
 import { planThrough, type Layout } from './layout';
 import { segmentClear } from './los';
 import { sectorOfCell } from './sectors';
-import { wallsForState } from './shiftWalls';
+import { wallsForState, type RunWalls } from './shiftWalls';
 
 /** The night whose waves produce state k: the one planThrough must reach before states[k] is read. */
 const nightOfState = (k: number): number => Math.ceil(k / CONFIG.WAVE_TIMES.length);
@@ -80,7 +80,7 @@ const wallsCache = new WeakMap<Layout, { shut: Walls[]; open: Walls[] }>();
  * The walls of state k as the map knows them: gates drawn open, vault doors drawn shut, and the core door drawn shut
  * until the run has opened it (it never closes again, so an open door is drawn open at every state).
  */
-function mapWallsAt(L: Layout, k: number, coreDoorOpen: boolean): Walls {
+function mapWallsAt(L: Layout, k: number, { coreDoorOpen }: Readonly<RunWalls>): Walls {
   planThrough(L, nightOfState(k));
   let cache = wallsCache.get(L);
   if (!cache) wallsCache.set(L, (cache = { shut: [], open: [] }));
@@ -117,22 +117,22 @@ export class MapMemory {
 
   /**
    * The cell's walls as they stood when it was last seen (the outer boundary counts). Nothing for an unseen cell.
-   * `coreDoorOpen`: the run has opened the core door, so it is drawn open.
+   * `run`: the run's own walls (RunState); a core door it has opened is drawn open.
    */
-  wallsAsSeen(world: Layout, cell: number, coreDoorOpen = false): Record<Dir, boolean> {
+  wallsAsSeen(world: Layout, cell: number, run: Readonly<RunWalls>): Record<Dir, boolean> {
     const k = this.seen[cell];
     if (k < 0) return { N: false, E: false, S: false, W: false };
-    const walls = mapWallsAt(world, k, coreDoorOpen);
+    const walls = mapWallsAt(world, k, run);
     return { N: !canPass(walls, cell, 'N'), E: !canPass(walls, cell, 'E'), S: !canPass(walls, cell, 'S'), W: !canPass(walls, cell, 'W') };
   }
 
   /**
    * Every wall the map should draw, each once. Only seen cells contribute. A wall between two seen cells comes
    * from the one seen more recently, then the fresh one, then the lower index, so newer knowledge wins.
-   * `coreDoorOpen`: the run has opened the core door, so it is drawn open. `area`: only the walls of the cells in it,
+   * `run`: the run's own walls (RunState); a core door it has opened is drawn open. `area`: only the walls of the cells in it,
    * each exactly as the whole map has it (the zoomed journal map asks for the cells in view, which costs far less).
    */
-  knownWalls(world: Layout, currentIndex: number, coreDoorOpen = false, area: CellArea = WHOLE_GRID): KnownWall[] {
+  knownWalls(world: Layout, currentIndex: number, run: Readonly<RunWalls>, area: CellArea = WHOLE_GRID): KnownWall[] {
     planThrough(world, nightOfState(Math.max(currentIndex, ...this.seen)));
     // Ranks for the area and a ring around it: a shared wall on the area's edge is settled by the cell beyond it.
     const rank = new Int32Array(CELL_COUNT).fill(-1);
@@ -148,7 +148,7 @@ export class MapMemory {
       for (let x = Math.max(0, area.x0); x <= Math.min(N - 1, area.x1); x++) {
         const c = cellIdx(x, y);
         if (rank[c] < 0) continue;
-        const walls = this.wallsAsSeen(world, c, coreDoorOpen);
+        const walls = this.wallsAsSeen(world, c, run);
         for (const d of DIRS) {
           if (!walls[d]) continue;
           const n = neighbor(c, d);
