@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { TREES } from '../../src/core/baseLayout';
+import { FELL_ORDER } from '../../src/people/duties';
 import { rngFor } from '../../src/core/rng';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import {
@@ -175,10 +176,11 @@ describe('the state and its save (spec §10)', () => {
     expect(readPeople(JSON.parse(JSON.stringify(snap)))).toEqual(snap);
   });
 
-  test('readPeople keeps felled within the trees and fedFor within the days a save can know', () => {
+  test('readPeople keeps felled within the trees there are to fell (FELL_ORDER) and fedFor within the days a save can know', () => {
     const at = (patch: Record<string, unknown>) => readPeople({ ...newPeople(), ...patch });
-    expect(at({ felled: TREES.length, fedFor: LAST_DAY })).toMatchObject({ felled: TREES.length, fedFor: LAST_DAY });
-    for (const felled of [TREES.length + 1, -1, 1.5, '2', null]) expect(at({ felled }).felled).toBe(0);
+    expect(FELL_ORDER.length).toBeLessThan(TREES.length); // the resin trees and the meeting's cover are never felled
+    expect(at({ felled: FELL_ORDER.length, fedFor: LAST_DAY })).toMatchObject({ felled: FELL_ORDER.length, fedFor: LAST_DAY });
+    for (const felled of [FELL_ORDER.length + 1, TREES.length, -1, 1.5, '2', null]) expect(at({ felled }).felled).toBe(0);
     for (const fedFor of [LAST_DAY + 1, -1, 4.5, '5', null]) expect(at({ fedFor }).fedFor).toBe(0);
     expect(at({ hands: 'meal' }).hands).toBe('meal');
     for (const hands of ['axe', 'Meal', 1, {}]) expect(at({ hands }).hands).toBeNull();

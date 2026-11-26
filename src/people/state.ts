@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
-import { TREES } from '../core/baseLayout';
 import { CAST, npcDef, type NpcId } from './cast';
 import { growAtDawn } from './crops';
+import { FELL_ORDER } from './duties';
 import { MEAL_TIMES } from './mealTimes';
 
 // What the newcomer has done to the base and its people (spec §6.5, §10): trust with each person, the story's act and
@@ -154,10 +154,10 @@ export function hasFlag(s: PeopleSave, flag: string): boolean {
  * damaged takes its default on its own. Trust is rounded and clamped to 0..max, ids not in the cast are dropped and
  * missing ones start at their trustStart; a store must be a whole number 0..MAX_STORE; the beds must be four sound
  * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY, the flags must be an object
- * (not an array) and only the first MAX_FLAGS good ones are kept; an act outside 1..4 is 1;
- * `felled` must be a whole number of TREES at most and `fedFor` and `sprintOn` each a whole day 0..LAST_DAY, else 0 (a
- * save from before `sprintOn` reads its bonus from fedFor alone, as it did); hands hold a meal or nothing. Only named
- * fields are read, so no stray key (`__proto__` either) reaches the state.
+ * (not an array) and only the first MAX_FLAGS good ones are kept; an act outside 1..4 is 1; `felled` must be a whole
+ * number, at most the trees there are to fell (FELL_ORDER), and `fedFor` and `sprintOn` each a whole day 0..LAST_DAY,
+ * else 0 (a save from before `sprintOn` reads its bonus from fedFor alone, as it did); hands hold a meal or nothing.
+ * Only named fields are read, so no stray key (`__proto__` either) reaches the state.
  */
 export function readPeople(raw: unknown): PeopleSave {
   const out = newPeople();
@@ -190,7 +190,7 @@ export function readPeople(raw: unknown): PeopleSave {
     }
   }
   out.beds = readBeds(beds) ?? out.beds;
-  if (isWhole(felled, 0, TREES.length)) out.felled = felled;
+  if (isWhole(felled, 0, FELL_ORDER.length)) out.felled = felled;
   if (isWhole(fedFor, 0, LAST_DAY)) out.fedFor = fedFor;
   if (isWhole(sprintOn, 0, LAST_DAY)) out.sprintOn = sprintOn;
   if (hands === 'meal') out.hands = hands;
