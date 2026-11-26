@@ -85,9 +85,13 @@ test('a cycle below 0, or not a whole day, loads as null; cycle 0 (the New Game 
   for (const cycle of [1, 6, 7, 8, 50]) expect(loadSlot(stored({ cycle }), 1)?.cycle).toBe(cycle);
 });
 
-test('a cycle above 9999 loads as null: a huge one would spend minutes planning walls on resume', () => {
-  expect(loadSlot(stored({ cycle: 9999 }), 1)?.cycle).toBe(9999);
-  expect(loadSlot(stored({ cycle: 10000 }), 1)).toBeNull();
+test('M3: a cycle above 1000 loads as null: a hand-edited huge one would spend a long while planning walls on resume', () => {
+  // 1000 nights is about 190 hours of play, far past the 24 to 48 a run is meant to take.
+  expect(loadSlot(stored({ cycle: 1000 }), 1)?.cycle).toBe(1000);
+  expect(loadSlot(stored({ cycle: 1001 }), 1)).toBeNull();
+  expect(loadSlot(stored({ cycle: 9999 }), 1)).toBeNull();
+  expect(importSave(exportText({ ...data, cycle: 1000 }, []))?.save.cycle).toBe(1000);
+  expect(importSave(exportText({ ...data, cycle: 1001 }, []))).toBeNull();
 });
 
 test('pages must be one boolean per page', () => {

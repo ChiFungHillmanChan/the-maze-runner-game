@@ -24,8 +24,11 @@ export const EXPORT_KIND = 'shiftwall-save';
  */
 export const MAX_IMPORT_CHARS = 10_000_000;
 
-/** The latest cycle a save may name: a hand-edited huge one would spend minutes planning walls on resume. */
-const MAX_CYCLE = 9999;
+/**
+ * The latest cycle a save may name: about 190 hours of play, far past the 24 to 48 a run takes. A hand-edited huge one
+ * would spend a long while planning walls on resume (some 55 s at 9999).
+ */
+const MAX_CYCLE = 1000;
 /** The most catches or nights outside a save may count: far past any real run, short of what the end screen can't show. */
 export const MAX_COUNT = 999_999;
 
