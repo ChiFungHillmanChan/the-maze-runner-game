@@ -930,6 +930,82 @@ input {
   color: #8f8570;
 }
 
+/* The title's save slots: one row each, the label on the left and its buttons on the right, a line under them for a
+   refused import. */
+.menu-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.menu-slot {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: rgba(36, 32, 27, 0.72);
+  box-shadow: inset 0 0 0 1px #3a332b;
+}
+
+.menu-slot-label {
+  text-align: left;
+  white-space: nowrap;
+  font: 15px system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: #e8dcc0;
+}
+
+.menu-slot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.menu-slot-buttons .menu-button {
+  min-width: 96px;
+  padding: 8px 14px;
+}
+
+/* New Game over a filled slot, armed: the next tap within 3 s overwrites it. */
+.menu-button.armed,
+.menu-button.armed:hover {
+  background: #7a2e22;
+  color: #ffe8d8;
+}
+
+.menu-slot-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  text-align: left;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #e3a184;
+}
+
+.menu-slot-note[hidden],
+.menu-legacy[hidden] {
+  display: none;
+}
+
+.menu-legacy {
+  margin: 0;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #d4b67c;
+}
+
+/* Import's file input: out of sight, but not display:none, which some mobile browsers will not open a picker for. */
+.menu-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 /* The pause menu fades in after a moment, so the frame or two before a granted lock never flashes it. */
 .menu-pause {
   cursor: pointer;
@@ -1576,6 +1652,36 @@ input {
 
   .menu-settings-box {
     max-height: calc(100% - 26px);
+  }
+
+  /* The title packs closer to fit three slots on a phone held sideways; should it still outgrow the screen (the
+     old-save line), it scrolls, as Settings does. */
+  .menu-title .menu-box {
+    gap: 6px;
+    max-height: calc(100% - 26px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .menu-title .menu-tag {
+    margin: 0;
+  }
+
+  .menu-title .menu-seed {
+    padding: 5px 10px;
+  }
+
+  .menu-slots,
+  .menu-slot-buttons {
+    gap: 6px;
+  }
+
+  .menu-slot {
+    padding: 3px 10px;
+  }
+
+  .menu-slot-buttons .menu-button {
+    padding: 5px 12px;
   }
 
   .menu-logo {

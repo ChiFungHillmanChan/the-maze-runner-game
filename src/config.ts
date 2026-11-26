@@ -141,6 +141,9 @@ export const CONFIG = {
    */
   MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6, clearWindowMs: 3000 },
 
+  /** Save slots. overwriteWindowMs: New Game on a filled slot starts only on a second tap this soon (ms) after the first. */
+  SAVES: { overwriteWindowMs: 3000 },
+
   /**
    * Touch mode's controls. stickRadius: px from where the thumb landed to the stick's ring, which is full tilt; a push
    * inside deadZone of it (a share of the radius) is still, and one at sprintAt or more that leans forward sprints.

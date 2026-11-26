@@ -1,13 +1,16 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { YARD_CENTRE, cellCenter, worldToCell } from '../core/grid';
-import { wakeCycleAfterCaught, type RunState } from '../core/rules';
-import { shouldAutosave, type SavedSpot } from '../core/save';
+import { CELL_COUNT, YARD_CENTRE, cellCenter, worldToCell } from '../core/grid';
+import { newRun, type RunState } from '../core/rules';
+import { shouldAutosave, type SaveData, type SavedSpot } from '../core/save';
 import { isYard } from '../core/sectors';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
 // actions out in order (rulings R4, R20). Nothing here touches the clock, the scene, the DOM or storage.
+
+/** The caption on the fade after a catch: death, and the run reloads its last save (spec §9). */
+export const DEATH_CAPTION = 'The maze took you.';
 
 export type FlowEvent =
   /** A dawn came or was crossed: the clock's own, a wake, or a debug jump over one. `cycle` is the night it ends. */
@@ -30,12 +33,17 @@ export interface FlowState {
 }
 
 export type FlowAction =
-  /** Start the caught fade ("Taken in the night."). */
+  /** Start the death fade (DEATH_CAPTION). */
   | { kind: 'catch' }
   /** One more catch, and every Husk gone. */
   | { kind: 'countCaught' }
-  /** The clock to the dawn of `cycle`; `toYard` also puts the player, out of any hide spot, at the Yard centre. */
-  | { kind: 'wake'; cycle: number; toYard: boolean }
+  /**
+   * Death: the session starts the run again from its slot's last save (the last dawn's, or the New Game's), with one
+   * more catch on it. So a death never costs more than a day (spec §9). Nothing follows it.
+   */
+  | { kind: 'reload' }
+  /** The clock to the dawn of `cycle`; the player stays where they lie. */
+  | { kind: 'wake'; cycle: number }
   /** The Husks sink away and the lantern goes out; `nightOutside` adds a night survived outside the Yard. */
   | { kind: 'dawn'; nightOutside: boolean }
   /** Autosave, resuming at the dawn of `cycle`. */
@@ -50,12 +58,10 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
       return dawn(e.cycle, s.status, s.playerCell >= 0 && !isYard(s.playerCell) && !s.caughtTonight);
     case 'vaultClosed':
       return s.playerCell === e.vaultCell && !e.god ? [{ kind: 'catch' }] : [];
-    case 'caught': {
-      const cycle = wakeCycleAfterCaught(e.night);
-      return [{ kind: 'countCaught' }, { kind: 'wake', cycle, toYard: true }, ...dawn(cycle, s.status, false)];
-    }
+    case 'caught':
+      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // on every night, wherever it happened
     case 'sleep':
-      return [{ kind: 'wake', cycle: e.night, toYard: false }, ...dawn(e.night, s.status, false)];
+      return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'win':
       return end(true);
   }
@@ -81,9 +87,18 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
 /** Metres of overlap that still count as only touching. */
 const TOUCH = 1e-6;
 
-/** Continue resumes at the dawn of the saved cycle. */
+/** Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the morning of day 1. */
 export function continueTime(cycle: number): TimePoint {
-  return { day: cycle, phase: 'dawn', t: 0 };
+  return cycle === 0 ? { day: 1, phase: 'day', t: 0 } : { day: cycle, phase: 'dawn', t: 0 };
+}
+
+/**
+ * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
+ * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at the Yard centre.
+ */
+export function startSave(seed: number): SaveData {
+  const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
+  return { v: 2, seed, cycle: 0, pages, caught, nightsOutside, seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen };
 }
 
 /**

@@ -3,30 +3,52 @@ import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
 import type { Stroke } from './mapMarks';
 
-// The dawn autosave and the player's settings, kept in a key-value store (localStorage in the browser). Nothing
-// here throws: blocked or throwing storage, bad JSON and saves of the wrong shape all read as "nothing saved".
+// The dawn autosaves, three slots of them, and the player's settings, kept in a key-value store (localStorage in the
+// browser), plus a slot's save as a file to export and import. Nothing here throws: blocked or throwing storage, bad
+// JSON and saves of the wrong shape all read as "nothing saved".
 
-export const SAVE_KEY = 'shiftwall.save.v1';
+/** How many runs can be kept at once, in slots 1..SLOTS. */
+export const SLOTS = 3;
+/** The one save of v1 (one slot, the 31-cell maze). It is never loaded, written or removed: the title only notes it. */
+export const LEGACY_SAVE_KEY = 'shiftwall.save.v1';
 export const SETTINGS_KEY = 'shiftwall.settings.v1';
-export const MARKS_KEY = 'shiftwall.marks.v1';
+/** Where slot `slot`'s run is kept. */
+export const slotKey = (slot: number): string => `shiftwall.save.v2.slot${slot}`;
+/** Where slot `slot`'s map marks are kept, beside its run. */
+export const slotMarksKey = (slot: number): string => `shiftwall.marks.v2.slot${slot}`;
+/** What an exported file says it is. */
+export const EXPORT_KIND = 'shiftwall-save';
+/**
+ * The longest file importSave reads, in characters: far past any real export (a full map and every mark the pen
+ * allows come to under 9 MB), so a wrong file picked by mistake is refused before it is parsed.
+ */
+export const MAX_IMPORT_CHARS = 10_000_000;
 
 /** The latest cycle a save may name: a hand-edited huge one would spend minutes planning walls on resume. */
 const MAX_CYCLE = 9999;
 
-/** A run as it stood at a dawn. The maze itself comes back from the seed and the cycle. */
+/** A run as it stood at a dawn, or at its start. The maze itself comes back from the seed and the cycle. */
 export interface SaveData {
-  v: 1;
+  v: 2;
   seed: number;
-  /** The cycle whose dawn the run resumes at: any whole number from 1, with no last one. */
+  /**
+   * The cycle whose dawn the run resumes at, any whole number from 1 with no last one; 0 is the morning of day 1, the
+   * save a New Game writes. The slot calls it day cycle + 1.
+   */
   cycle: number;
   /** Indexed by page - 1. */
   pages: boolean[];
   caught: number;
   nightsOutside: number;
-  /** MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never; at most cycle * WAVE_TIMES.length (3), that dawn's. */
+  /**
+   * MapMemory.toJSON(): per cell, the state index it was last seen at, -1 for never; at most cycle * WAVE_TIMES.length
+   * (3), that dawn's. Run-length encoded in storage and in an export (encodeRuns), one entry per cell here.
+   */
   seen: number[];
-  /** Where the player stood and faced at that dawn (world metres, radians). Older saves have none: the Yard centre. */
+  /** Where the player stood and faced at that dawn (world metres, radians). None at a New Game: the Yard centre. */
   pos?: SavedSpot;
+  /** The core door into the sealed block was opened; it stays open on Continue. */
+  coreDoorOpen: boolean;
 }
 
 export interface SavedSpot {
@@ -92,34 +114,139 @@ export function shouldAutosave(_day: number, status: RunState['status']): boolea
   return status === 'playing';
 }
 
-/** False when there is no storage or it refused the write. */
-export function saveGame(kv: KV | null, data: SaveData): boolean {
-  return write(kv, SAVE_KEY, data);
+const isSlot = (slot: number): boolean => isWhole(slot, 1, SLOTS);
+
+/** `a` as [value, count, value, count, ...], each run as long as it goes: a map is mostly long runs of one value. */
+export function encodeRuns(a: readonly number[]): number[] {
+  const out: number[] = [];
+  for (const v of a) {
+    if (out.length > 0 && out[out.length - 2] === v) out[out.length - 1]++;
+    else out.push(v, 1);
+  }
+  return out;
 }
 
-/** The saved run, or null when there is none or it is not a save this version can resume (Review Focus 3). */
-export function loadGame(kv: KV | null): SaveData | null {
-  const s = read(kv, SAVE_KEY) as Partial<Record<keyof SaveData, unknown>> | null;
-  if (typeof s !== 'object' || s === null || s.v !== 1) return null;
-  const { seed, cycle, pages, caught, nightsOutside, seen, pos } = s;
-  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 1, MAX_CYCLE)) return null;
-  if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0)) return null;
+/**
+ * The array encodeRuns gave `r` for, or null unless `r` is pairs whose counts are whole numbers from 1 that add up to
+ * exactly `length`. The values are not checked: the caller knows what they may be.
+ */
+export function decodeRuns(r: readonly number[], length: number): number[] | null {
+  if (!Array.isArray(r) || r.length % 2 !== 0) return null;
+  const out: number[] = [];
+  for (let i = 0; i < r.length; i += 2) {
+    const n = r[i + 1];
+    if (!isWhole(n, 1, length - out.length)) return null; // also stops a huge count before it is laid out
+    for (let k = 0; k < n; k++) out.push(r[i]);
+  }
+  return out.length === length ? out : null;
+}
+
+/** The run in the form it is stored and exported in: `seen` run-length encoded. */
+const storedForm = (data: SaveData): SaveData => ({ ...data, seen: encodeRuns(data.seen) });
+
+/** A stored or exported run, checked field by field; null unless it is a save this version can resume (Review Focus 3). */
+function readSave(raw: unknown): SaveData | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const s = raw as Partial<Record<keyof SaveData, unknown>>;
+  if (s.v !== 2) return null;
+  const { seed, cycle, pages, caught, nightsOutside, pos, coreDoorOpen } = s;
+  if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 0, MAX_CYCLE)) return null;
+  if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0) || typeof coreDoorOpen !== 'boolean') return null;
   if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
+  const seen = decodeRuns(s.seen as number[], CELL_COUNT);
   const dawnState = cycle * CONFIG.WAVE_TIMES.length; // stateIndexAt the dawn of `cycle`
-  if (!Array.isArray(seen) || seen.length !== CELL_COUNT || !seen.every((k) => isWhole(k, -1, dawnState))) return null;
-  const out: SaveData = { v: 1, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen] };
+  if (!seen || !seen.every((k) => isWhole(k, -1, dawnState))) return null;
+  const out: SaveData = { v: 2, seed, cycle, pages: [...pages], caught, nightsOutside, seen, coreDoorOpen };
   if (pos === undefined) return out;
   const spot = readSpot(pos);
   return spot && { ...out, pos: spot };
 }
 
-export function clearSave(kv: KV | null): void {
-  try {
-    kv?.removeItem(SAVE_KEY);
-  } catch {
-    // Storage is blocked: there is nothing to clear.
+/** Strokes as this version drew them, copied; null when they are not (too many, too long, off the map, not numbers). */
+function readStrokes(strokes: unknown): Stroke[] | null {
+  if (!Array.isArray(strokes) || strokes.length > CONFIG.MARKS.maxStrokes || !strokes.every(isStroke)) return null;
+  return strokes.map((s) => [...s]);
+}
+
+/**
+ * The dawn autosave into `slot`: the run, then its marks, so the marks store always follows the save. A New Game on a
+ * used seed that drew nothing saves its own empty marks, and Continue brings back none of the old run's. The marks go
+ * second and never throw, so a refused marks write (over quota) never stops the game save; after a game save that was
+ * refused they are not written, as the save Continue loads is still the old one. False when the game save was refused
+ * or there is no such slot.
+ */
+export function saveSlot(kv: KV | null, slot: number, data: SaveData, strokes: Stroke[]): boolean {
+  if (!isSlot(slot) || !write(kv, slotKey(slot), storedForm(data))) return false;
+  saveSlotMarks(kv, slot, data.seed, strokes);
+  return true;
+}
+
+/** The run saved in `slot`, or null when there is none or it is not a save this version can resume. */
+export function loadSlot(kv: KV | null, slot: number): SaveData | null {
+  return isSlot(slot) ? readSave(read(kv, slotKey(slot))) : null;
+}
+
+/** Empties `slot`: its run and its marks, which belong to that run's maze. */
+export function clearSlot(kv: KV | null, slot: number): void {
+  if (!isSlot(slot)) return;
+  for (const key of [slotKey(slot), slotMarksKey(slot)]) {
+    try {
+      kv?.removeItem(key);
+    } catch {
+      // Storage is blocked: there is nothing to clear.
+    }
   }
-  clearMarks(kv); // the marks belong to the run's maze; a new run starts with a clean map
+}
+
+/** What the title shows of a slot. `day` is the day its run resumes in: cycle + 1. */
+export interface SlotSummary {
+  slot: number;
+  day: number;
+  seed: number;
+}
+
+/** Slots 1..SLOTS in order, null where nothing resumable is saved. */
+export function slotSummaries(kv: KV | null): (SlotSummary | null)[] {
+  return Array.from({ length: SLOTS }, (_, i) => {
+    const save = loadSlot(kv, i + 1);
+    return save && { slot: i + 1, day: save.cycle + 1, seed: save.seed };
+  });
+}
+
+/** Whether the v1 save key holds anything: the title says that save can't be continued. */
+export function hasLegacySave(kv: KV | null): boolean {
+  try {
+    return Boolean(kv?.getItem(LEGACY_SAVE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/** `slot`'s save and its marks as a file's text, or null when the slot holds nothing resumable. */
+export function exportSlot(kv: KV | null, slot: number): string | null {
+  const save = loadSlot(kv, slot);
+  if (!save) return null;
+  return JSON.stringify({ kind: EXPORT_KIND, v: 2, save: storedForm(save), marks: loadSlotMarks(kv, slot, save.seed) });
+}
+
+/**
+ * An exported file's save and marks, or null for anything else (Review Focus 3): not JSON, another game's file,
+ * another version, a save that would not load from a slot, or marks this version's pen could not have drawn.
+ */
+export function importSave(text: string): { save: SaveData; marks: Stroke[] } | null {
+  if (text.length > MAX_IMPORT_CHARS) return null;
+  let file: unknown;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof file !== 'object' || file === null) return null;
+  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown };
+  if (f.kind !== EXPORT_KIND || f.v !== 2) return null;
+  const save = readSave(f.save);
+  const marks = readStrokes(f.marks);
+  return save && marks && { save, marks };
 }
 
 export function defaultSettings(): Settings {
@@ -156,36 +283,15 @@ function isStroke(s: unknown): s is Stroke {
   );
 }
 
-/**
- * The dawn autosave: the run, then its marks, so the marks store always follows the save. A New Game on a used seed
- * that drew nothing saves its own empty marks, and Continue brings back none of the old run's. The marks go second
- * and never throw, so a refused marks write (over quota) never stops the game save; after a game save that was
- * refused they are not written, as the save Continue loads is still the old one. False when the game save was refused.
- */
-export function saveRun(kv: KV | null, data: SaveData, strokes: Stroke[]): boolean {
-  if (!saveGame(kv, data)) return false;
-  saveMarks(kv, data.seed, strokes);
-  return true;
+/** False when there is no storage, no such slot, or the write was refused; never throws. Only good for this seed's maze. */
+export function saveSlotMarks(kv: KV | null, slot: number, seed: number, strokes: Stroke[]): boolean {
+  return isSlot(slot) && write(kv, slotMarksKey(slot), { seed, strokes });
 }
 
-/** False when there is no storage or it refused the write; never throws. The marks are only good for this seed's maze. */
-export function saveMarks(kv: KV | null, seed: number, strokes: Stroke[]): boolean {
-  return write(kv, MARKS_KEY, { seed, strokes });
-}
-
-/** The stored strokes for this seed; none when absent, for another seed, or malformed. */
-export function loadMarks(kv: KV | null, seed: number): Stroke[] {
-  const m = read(kv, MARKS_KEY) as { seed?: unknown; strokes?: unknown } | null;
+/** `slot`'s strokes for this seed; none when absent, for another seed, or malformed. */
+export function loadSlotMarks(kv: KV | null, slot: number, seed: number): Stroke[] {
+  if (!isSlot(slot)) return [];
+  const m = read(kv, slotMarksKey(slot)) as { seed?: unknown; strokes?: unknown } | null;
   if (typeof m !== 'object' || m === null || m.seed !== seed) return [];
-  const { strokes } = m;
-  if (!Array.isArray(strokes) || strokes.length > CONFIG.MARKS.maxStrokes || !strokes.every(isStroke)) return [];
-  return strokes.map((s) => [...s]);
-}
-
-export function clearMarks(kv: KV | null): void {
-  try {
-    kv?.removeItem(MARKS_KEY);
-  } catch {
-    // Storage is blocked: there is nothing to clear.
-  }
+  return readStrokes(m.strokes) ?? [];
 }

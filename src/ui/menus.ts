@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import type { QualitySetting, Settings } from '../core/save';
+import { MAX_IMPORT_CHARS, type QualitySetting, type Settings, type SlotSummary } from '../core/save';
 import {
   CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
   type Control,
@@ -33,7 +33,67 @@ export function endStats(s: RunSummary): [string, string][] {
 }
 
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
-export const NEW_GAME_CONFIRM = 'Start over? Your saved run will be replaced.';
+/** New Game on a filled slot asks for a second tap, in its own button. */
+export const OVERWRITE_PROMPT = 'Tap again to overwrite';
+/** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
+export const LEGACY_NOTE = "A save from an older version of Shiftwall can't be continued.";
+/** Under a slot's row when the file picked for Import is not an export of this version. */
+export const IMPORT_REFUSED = "That file isn't a Shiftwall save.";
+/** Under a slot's row when the file was a save but storage refused it (blocked, or full). */
+export const IMPORT_NOT_STORED = "The save couldn't be stored in this browser.";
+
+/** A title row's label: `Slot 2 · Day 14`, or `Slot 3 · Empty`. */
+export const slotLabel = (s: SlotSummary | null, slot: number): string => `Slot ${slot} · ${s ? `Day ${s.day}` : 'Empty'}`;
+
+/** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
+export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
+
+/** Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when every slot is full. */
+export function firstEmptySlot(slots: readonly (SlotSummary | null)[]): number | null {
+  const i = slots.indexOf(null);
+  return i < 0 ? null : i + 1;
+}
+
+/**
+ * A second tap within CONFIG.SAVES.overwriteWindowMs of the first: the first only arms it (the overwrite confirm,
+ * never a browser dialog). Times are ms on one clock. Pure, so it runs in Node.
+ */
+export class TapAgain {
+  /** When the first tap came; -Infinity while not armed. */
+  private armedAt = -Infinity;
+
+  constructor(private readonly windowMs: number = CONFIG.SAVES.overwriteWindowMs) {}
+
+  /** Whether a tap at `now` would go ahead. */
+  armed(now: number): boolean {
+    return now - this.armedAt < this.windowMs;
+  }
+
+  /** True when this tap is the second, in time: go ahead. Otherwise it arms, and returns false. */
+  tap(now: number): boolean {
+    if (this.armed(now)) {
+      this.armedAt = -Infinity;
+      return true;
+    }
+    this.armedAt = now;
+    return false;
+  }
+
+  reset(): void {
+    this.armedAt = -Infinity;
+  }
+}
+
+/** Hands the viewer `text` as a JSON file named `name`, through an object URL. */
+export function downloadText(doc: Document, name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = Object.assign(doc.createElement('a'), { href: url, download: name });
+  doc.body.append(a);
+  a.click();
+  a.remove();
+  // Some browsers read the URL only after the click returns; it is let go once the download has surely begun.
+  doc.defaultView?.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
 export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
@@ -139,51 +199,72 @@ class Layer {
 }
 
 export interface TitleActions {
-  /** The seed field's text, as typed: empty means a random seed. */
-  newGame(seedText: string): void;
-  continueGame(): void;
+  /** A new run in `slot`, from the seed field's text as typed: empty means a random seed. */
+  newGame(slot: number, seedText: string): void;
+  continueGame(slot: number): void;
+  /** Stores an exported file's text in `slot`: null when it went in, else the line to show under the slot's row. */
+  importFile(slot: number, text: string): string | null;
+  /** The slots as stored now, 1..SLOTS in order. */
+  slots(): (SlotSummary | null)[];
   settings(): void;
 }
 
+/** One slot's row on the title: its label, its buttons and the line under them. */
+interface SlotRow {
+  root: HTMLElement;
+  note: HTMLElement;
+  /** Takes back an armed overwrite. */
+  disarm(): void;
+}
+
 /**
- * SHIFTWALL, a seed field, New Game, Continue (only with a save to resume) and Settings. Enter in the field starts.
- * With a save to resume, New Game first asks whether to replace it (M8).
+ * SHIFTWALL, a seed field, then one row per save slot and Settings. A filled slot offers Continue, New Game and
+ * Import; an empty one New Game and Import. New Game over a filled slot needs a second tap within
+ * CONFIG.SAVES.overwriteWindowMs. Import reads a file from a hidden file input; one that is refused leaves the slot as
+ * it was and says so under its row. Enter in the seed field starts in the first empty slot.
  */
 export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
-  private readonly resume: HTMLButtonElement;
-  private readonly confirm: ConfirmGate;
   private readonly hint: HTMLElement;
+  private readonly legacy: HTMLElement;
+  private readonly slotList: HTMLElement;
+  private readonly file: HTMLInputElement;
+  private summaries: (SlotSummary | null)[] = [];
+  private rows: SlotRow[] = [];
+  /** The slot the file input is choosing a file for; 0 for none. */
+  private importing = 0;
 
-  constructor(uiRoot: HTMLElement, a: TitleActions) {
+  constructor(uiRoot: HTMLElement, private readonly a: TitleActions) {
     super(uiRoot, 'menu-title');
     const doc = this.doc;
     const form = el(doc, 'form', 'menu-box');
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      this.confirm.ask(() => a.newGame(this.seed.value), !this.resume.disabled);
+      const slot = firstEmptySlot(this.summaries);
+      if (slot !== null) a.newGame(slot, this.seed.value);
     });
     this.seed = Object.assign(el(doc, 'input', 'menu-seed'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
     const seedRow = el(doc, 'label', 'menu-seed-row', 'Seed');
     seedRow.append(this.seed);
-    const start = el(doc, 'button', 'menu-button menu-primary', 'New Game');
-    start.type = 'submit';
-    this.resume = button(doc, 'Continue', () => a.continueGame());
-    const row = el(doc, 'div', 'menu-row');
-    row.append(start, this.resume);
-    const ask = confirmBox(doc, NEW_GAME_CONFIRM, 'Start over', row);
-    this.confirm = ask.gate;
+    this.legacy = el(doc, 'p', 'menu-legacy', LEGACY_NOTE);
+    this.legacy.hidden = true;
+    this.slotList = el(doc, 'div', 'menu-slots');
     this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
     form.append(
       el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       seedRow,
-      row,
-      ask.box,
+      this.legacy,
+      this.slotList,
       button(doc, 'Settings', () => a.settings()),
       this.hint,
     );
-    this.root.append(form);
+    // Out of sight but not display:none, which some mobile browsers will not open a picker for. Outside the form, so
+    // it never counts towards Enter in the seed field.
+    this.file = Object.assign(el(doc, 'input', 'menu-file'), { type: 'file', accept: '.json,application/json', tabIndex: -1 });
+    this.file.setAttribute('aria-hidden', 'true');
+    this.file.addEventListener('change', () => this.onFile());
+    this.root.append(form, this.file);
   }
 
   get seedText(): string {
@@ -195,33 +276,110 @@ export class TitleScreen extends Layer {
     this.hint.textContent = menuHint(on);
   }
 
-  show(canContinue: boolean): void {
-    this.resume.disabled = !canContinue;
-    this.confirm.no();
+  /** Up with the slots as stored now; `legacy` adds the line about a v1 save. */
+  show(legacy: boolean): void {
+    this.legacy.hidden = !legacy;
+    this.showSlots();
     this.reveal();
   }
 
   override hide(): void {
-    this.confirm.no();
+    for (const r of this.rows) r.disarm();
+    this.importing = 0;
     super.hide();
+  }
+
+  private showSlots(): void {
+    for (const r of this.rows) r.disarm();
+    this.summaries = this.a.slots();
+    this.rows = this.summaries.map((s, i) => this.slotRow(s, i + 1));
+    this.slotList.replaceChildren(...this.rows.map((r) => r.root));
+  }
+
+  private slotRow(s: SlotSummary | null, slot: number): SlotRow {
+    const doc = this.doc;
+    const win = doc.defaultView;
+    const root = el(doc, 'div', 'menu-slot');
+    const note = el(doc, 'p', 'menu-slot-note');
+    note.hidden = true;
+    const overwrite = new TapAgain();
+    let timer = 0;
+    const disarm = (): void => {
+      win?.clearTimeout(timer);
+      overwrite.reset();
+      start.textContent = 'New Game';
+      start.classList.remove('armed');
+    };
+    const start = button(doc, 'New Game', () => {
+      if (s && !overwrite.tap(performance.now())) {
+        start.textContent = OVERWRITE_PROMPT;
+        start.classList.add('armed');
+        win?.clearTimeout(timer);
+        timer = win?.setTimeout(disarm, CONFIG.SAVES.overwriteWindowMs) ?? 0;
+        return;
+      }
+      disarm();
+      this.a.newGame(slot, this.seed.value);
+    }, s ? 'menu-button' : 'menu-button menu-primary');
+    const buttons = el(doc, 'div', 'menu-slot-buttons');
+    if (s) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), 'menu-button menu-primary'));
+    buttons.append(start, button(doc, 'Import', () => this.chooseFile(slot)));
+    root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
+    return { root, note, disarm };
+  }
+
+  /** Import: the picker opens for `slot`, inside the tap's gesture. */
+  private chooseFile(slot: number): void {
+    this.importing = slot;
+    this.file.value = ''; // so picking the same file again still fires a change
+    this.file.click();
+  }
+
+  /** The file is read and handed over; a refusal shows under the slot's row and leaves the slot as it was. */
+  private onFile(): void {
+    const file = this.file.files?.[0];
+    const slot = this.importing;
+    if (!file || slot === 0) return;
+    if (file.size > MAX_IMPORT_CHARS) return this.note(slot, IMPORT_REFUSED);
+    file.text().then(
+      (text) => {
+        if (!this.isOpen || this.importing !== slot) return; // the title went, or another Import began, while it read
+        this.importing = 0;
+        const refused = this.a.importFile(slot, text);
+        if (refused) this.note(slot, refused);
+        else this.showSlots();
+      },
+      () => this.note(slot, IMPORT_REFUSED),
+    );
+  }
+
+  private note(slot: number, text: string): void {
+    const row = this.rows[slot - 1];
+    if (!row) return;
+    row.note.textContent = text;
+    row.note.hidden = false;
   }
 }
 
 export interface PauseActions {
   resume(): void;
   settings(): void;
+  /** Downloads the run's slot, as saved at its last dawn, as a file. */
+  exportSave(): void;
   quit(): void;
 }
 
 /**
  * "Click to resume": a click anywhere but the other buttons or the seed resumes, asking for the pointer lock again. In
- * touch mode it reads "Tap to resume", and a tap needs no lock: Game.requestLock engages the run. Quit to title asks
- * first, as everything since the dawn autosave goes with it (M8).
+ * touch mode it reads "Tap to resume", and a tap needs no lock: Game.requestLock engages the run. Export save downloads
+ * the slot's last save (spec §10: a browser clearing its storage must not wipe a long game). Quit to title asks first,
+ * as everything since the dawn autosave goes with it (M8).
  */
 export class PauseMenu extends Layer {
   private readonly heading: HTMLElement;
   private readonly hint: HTMLElement;
   private readonly seedText: HTMLElement;
+  private readonly exportButton: HTMLButtonElement;
   private readonly confirm: ConfirmGate;
 
   constructor(uiRoot: HTMLElement, a: PauseActions) {
@@ -232,9 +390,11 @@ export class PauseMenu extends Layer {
     const row = el(doc, 'div', 'menu-row');
     const ask = confirmBox(doc, QUIT_CONFIRM, 'Quit', row);
     this.confirm = ask.gate;
+    this.exportButton = button(doc, 'Export save', () => a.exportSave());
     row.append(
       button(doc, 'Resume', () => a.resume(), 'menu-button menu-primary'),
       button(doc, 'Settings', () => a.settings()),
+      this.exportButton,
       button(doc, 'Quit to title', () => this.confirm.ask(() => a.quit())),
     );
     this.seedText = el(doc, 'p', 'menu-seed-text');
@@ -245,8 +405,10 @@ export class PauseMenu extends Layer {
     this.root.append(box);
   }
 
-  show(seed: number): void {
+  /** `canExport`: the slot holds a save to download (storage may be blocked). */
+  show(seed: number, canExport: boolean): void {
     this.seedText.textContent = `Seed ${seed}`;
+    this.exportButton.disabled = !canExport;
     this.reveal();
   }
 

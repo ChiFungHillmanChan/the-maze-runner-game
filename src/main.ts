@@ -1,18 +1,22 @@
 import { AudioEngine } from './audio/audio';
 import { seedFromText } from './core/rng';
-import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
+import {
+  exportSlot, hasLegacySave, importSave, loadSettings, loadSlot, loadSlotMarks, saveSettings, saveSlot, slotSummaries, type KV, type SaveData,
+} from './core/save';
 import { Game } from './game/Game';
+import { startSave } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { settingTier, tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { goFullscreenLandscape } from './ui/fullscreen';
-import { EndScreen, PauseMenu, SettingsPanel, TitleScreen } from './ui/menus';
+import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
 import './ui/styles.css';
 
-// The session: the title screen, then runs, each ending on the end screen or quitting to the title. One renderer and
-// one AudioEngine serve every run, as a page only gets so many WebGL contexts (ruling R19).
+// The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
+// title; a death starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
+// a page only gets so many WebGL contexts (ruling R19).
 
 /** localStorage, or null where the browser blocks it: even reading the property can throw. */
 function storage(): KV | null {
@@ -47,6 +51,8 @@ const renderer = createRenderer(app, settingTier(autoTier, settings.quality));
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 let game: Game | null = null;
+/** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
+let slot = 1;
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -58,12 +64,18 @@ const settingsPanel = new SettingsPanel(
   debugRequested(location.search),
 );
 const title = new TitleScreen(ui, {
-  newGame: (text) => startRun(seedFromText(text) ?? randomSeed()),
-  continueGame: () => {
-    const save = loadGame(kv);
-    if (save) startRun(save.seed, save);
-    else title.show(false); // the save went bad since the title came up
+  newGame: (s, text) => startRun(s, seedFromText(text) ?? randomSeed()),
+  continueGame: (s) => {
+    const save = loadSlot(kv, s);
+    if (save) startRun(s, save.seed, save);
+    else title.show(hasLegacySave(kv)); // the save went bad since the title came up
   },
+  importFile: (s, text) => {
+    const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
+    if (!got) return IMPORT_REFUSED;
+    return saveSlot(kv, s, got.save, got.marks) ? null : IMPORT_NOT_STORED;
+  },
+  slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
 });
 const pause = new PauseMenu(ui, {
@@ -76,10 +88,15 @@ const pause = new PauseMenu(ui, {
     pause.hide();
     settingsPanel.open();
   },
+  exportSave: () => {
+    const text = exportSlot(kv, slot);
+    const s = slotSummaries(kv)[slot - 1];
+    if (text && s) downloadText(document, exportFileName(s), text);
+  },
   quit: () => toTitle(),
 });
 const end = new EndScreen(ui, {
-  newGame: () => startRun(seedFromText(title.seedText) ?? randomSeed()),
+  newGame: () => startRun(slot, seedFromText(title.seedText) ?? randomSeed()), // the slot the won run cleared
   title: () => toTitle(),
 });
 
@@ -131,22 +148,25 @@ function fullscreenOnTouch(): void {
 }
 
 /**
+ * A run in `runSlot`: Continue's `save`, or with none a New Game on `seed`, which writes its own start save there.
  * Call from a click or tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run
  * engages, unless the rotate card is up.
  */
-function startRun(seed: number, save: SaveData | null = null): void {
+function startRun(runSlot: number, seed: number, save: SaveData | null = null): void {
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
   title.hide();
   end.hide();
   settingsPanel.hide();
+  slot = runSlot;
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch: touchOn(), autoTier,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, kv, settings, touch: touchOn(), autoTier,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
-      onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
+      onPause: (reason) => (reason === 'focus' ? pause.show(seed, loadSlot(kv, runSlot) !== null) : pause.hide()),
       onEnd: (summary) => end.show(summary),
+      onDeath: () => reload(runSlot, seed),
     },
   });
   game.setUpright(gate.isOpen);
@@ -156,6 +176,17 @@ function startRun(seed: number, save: SaveData | null = null): void {
     console.log(`[shiftwall] seed ${seed}`);
     (window as unknown as { game: Game | null }).game = game;
   }
+}
+
+/**
+ * Death (spec §9): the run starts again from its slot's last save, the last dawn's or the New Game's, with one more
+ * catch written into it. Storage that kept nothing (blocked) starts the seed again at the morning of day 1.
+ */
+function reload(runSlot: number, seed: number): void {
+  const last = loadSlot(kv, runSlot) ?? startSave(seed);
+  const save = { ...last, caught: last.caught + 1 };
+  saveSlot(kv, runSlot, save, loadSlotMarks(kv, runSlot, save.seed)); // the marks stay as last drawn
+  startRun(runSlot, save.seed, save);
 }
 
 function closeRun(): void {
@@ -169,7 +200,7 @@ function toTitle(): void {
   closeRun();
   end.hide();
   settingsPanel.hide();
-  title.show(loadGame(kv) !== null);
+  title.show(hasLegacySave(kv));
 }
 
 toTitle();

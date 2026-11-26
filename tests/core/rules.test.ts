@@ -1,11 +1,10 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import * as rules from '../../src/core/rules';
-import { codeMatches, exitUnlocked, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
+import { codeMatches, exitUnlocked, newRun, vaultOpensOn } from '../../src/core/rules';
 
-test('caught loses a day, on any night', () => {
-  expect(wakeCycleAfterCaught(3)).toBe(4);
-  expect(wakeCycleAfterCaught(40)).toBe(41);
+test('a catch no longer loses a day: it reloads the last dawn save (runFlow), so the day rule is gone', () => {
+  expect('wakeCycleAfterCaught' in rules).toBe(false);
 });
 
 test('no week and no overtime: the rules that ended it are gone', () => {

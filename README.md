@@ -12,10 +12,10 @@ Shiftwall plays on a desktop with keyboard and mouse, and on phones and iPads wi
 - **Get back before dark, or hide.** The maze moves at night. You can stay out and hide behind the vines set into the walls, but you can only hold your breath for 12 seconds at a time. A Husk that sees you slip back in drags you out.
 - **Vaults.** Two sealed chambers each hold a page. Each one opens only on certain nights, so going in means staying out after dark.
 - **Mark your map.** Press M, or tap Draw on the map, to draw on the journal map. Time stands still while you draw. Your marks stay where you put them when the walls move.
-- **Getting caught.** Being caught costs you a day: you wake in the Yard and keep your pages. There is no last night: the gates close every dusk, however long you last.
+- **Getting caught.** A Husk that catches you, or a vault that seals you in, kills you: you wake at your last dawn save, so you lose at most a day. There is no last night: the gates close every dusk, however long you last.
 - **Escape.** Find the exit door and enter the six glyphs on its panel, in page order.
 
-The game saves at each dawn, and Continue picks up from your last save.
+There are three save slots. The game saves at each dawn, and Continue picks up from that slot's last save. Export save, in the pause menu, downloads it as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. Saves from before the bigger maze can't be continued.
 
 ## Controls
 

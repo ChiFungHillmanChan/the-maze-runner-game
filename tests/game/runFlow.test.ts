@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
-import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowState } from '../../src/game/runFlow';
+import { DEATH_CAPTION, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowState } from '../../src/game/runFlow';
+import { hudDay } from '../../src/ui/hud';
 
 /** A maze cell, three diagonally out from the Yard's north-west corner. */
 const OUTSIDE = cellIdx(CONFIG.YARD_MIN - 3, CONFIG.YARD_MIN - 3);
@@ -37,38 +39,56 @@ describe('dawn', () => {
 });
 
 describe('caught', () => {
-  test('on night 3: a day lost, waking at the dawn of cycle 4 in the Yard, saved there, and the night never counts', () => {
-    expect(runFlow({ kind: 'caught', night: 3 }, state())).toEqual([
-      { kind: 'countCaught' },
-      { kind: 'wake', cycle: 4, toYard: true },
-      { kind: 'dawn', nightOutside: false },
-      { kind: 'save', cycle: 4 },
-    ]);
+  test('a catch reloads', () => {
+    expect(runFlow({ kind: 'caught', night: 9 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
   });
 
-  test('on nights 6 and 7: a day lost as usual, waking at the dawn of the next cycle, saved there', () => {
-    expect(runFlow({ kind: 'caught', night: 6 }, state())).toEqual([
-      { kind: 'countCaught' }, { kind: 'wake', cycle: 7, toYard: true }, { kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: 7 },
-    ]);
-    expect(runFlow({ kind: 'caught', night: 7 }, state())).toEqual([
-      { kind: 'countCaught' }, { kind: 'wake', cycle: 8, toYard: true }, { kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: 8 },
-    ]);
-  });
-
-  test('on night 8 or later: a day lost as on any night; a catch never ends the run', () => {
-    for (const night of [8, 9, 40]) {
-      expect(runFlow({ kind: 'caught', night }, state())).toEqual([
-        { kind: 'countCaught' }, { kind: 'wake', cycle: night + 1, toYard: true }, { kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: night + 1 },
-      ]);
+  test('on every night, in the Yard or out, the same: one more catch and a reload; it never ends the run or saves', () => {
+    for (const night of [1, 3, 6, 7, 8, 40]) {
+      for (const s of [state(), state({ playerCell: YARD_CENTRE }), state({ caughtTonight: true })]) {
+        expect(runFlow({ kind: 'caught', night }, s)).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+      }
     }
   });
 
-  test('sealed in a vault on night 8: the shut door starts a catch, and that catch costs a day as on any night', () => {
+  test('sealed in a vault on night 8: the shut door starts a catch, and that catch reloads as on any night', () => {
     const vaultCell = VAULT;
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
     const after = runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell }));
-    expect(after.at(-1)).toEqual({ kind: 'save', cycle: 9 });
-    expect(after.some((a) => a.kind === 'end')).toBe(false);
+    expect(after).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+    expect(after.some((a) => a.kind === 'end' || a.kind === 'save' || a.kind === 'clearSave')).toBe(false);
+  });
+
+  test('the fade reads "The maze took you."', () => {
+    expect(DEATH_CAPTION).toBe('The maze took you.');
+  });
+});
+
+describe('a death with only the start save reloads the morning of day 1 (Review Focus 2)', () => {
+  test('the New Game save: cycle 0, nothing found, nothing seen, the core door shut, no spot', () => {
+    const s = startSave(123);
+    expect(s).toEqual({
+      v: 2, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
+      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false,
+    });
+    expect('pos' in s).toBe(false);
+  });
+
+  test('cycle 0 resumes at the morning of day 1, in the Yard, as a New Game starts', () => {
+    expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: 0 });
+    expect(hudDay(continueTime(0))).toBe(1);
+    expect(continueSpot(startSave(5).pos, () => [])).toEqual({ ...cellCenter(YARD_CENTRE), yaw: 0 });
+  });
+
+  test('the New Game writes it to its slot, and caught on night 1 the reload finds it there on the same seed', () => {
+    const m = new Map<string, string>();
+    const kv: KV = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+    expect(saveSlot(kv, 2, startSave(77), [])).toBe(true);
+    expect(runFlow({ kind: 'caught', night: 1 }, state()).at(-1)).toEqual({ kind: 'reload' });
+    const back = loadSlot(kv, 2)!;
+    expect(back).toEqual(startSave(77));
+    expect(continueTime(back.cycle)).toEqual({ day: 1, phase: 'day', t: 0 });
+    expect(slotSummaries(kv)[1]).toEqual({ slot: 2, day: 1, seed: 77 });
   });
 });
 
@@ -84,7 +104,7 @@ describe('sealed', () => {
 describe('sleep', () => {
   test('on night 6: wake at this cycle\'s dawn where the bedroll is, and save at it', () => {
     expect(runFlow({ kind: 'sleep', night: 6 }, state({ playerCell: YARD_CENTRE }))).toEqual([
-      { kind: 'wake', cycle: 6, toYard: false },
+      { kind: 'wake', cycle: 6 },
       { kind: 'dawn', nightOutside: false },
       { kind: 'save', cycle: 6 },
     ]);
@@ -92,7 +112,7 @@ describe('sleep', () => {
 
   test('on night 7: wake at dawn 7 and save it, as on any night; the run goes on', () => {
     expect(runFlow({ kind: 'sleep', night: 7 }, state({ playerCell: YARD_CENTRE }))).toEqual([
-      { kind: 'wake', cycle: 7, toYard: false },
+      { kind: 'wake', cycle: 7 },
       { kind: 'dawn', nightOutside: false },
       { kind: 'save', cycle: 7 },
     ]);
@@ -125,8 +145,9 @@ describe('debug N across a dawn (M4)', () => {
 describe('Continue (M9)', () => {
   const yard = { ...cellCenter(YARD_CENTRE), yaw: 0 };
 
-  test('resumes at the dawn of the saved cycle', () => {
+  test('resumes at the dawn of the saved cycle, which the HUD and the slot call the next day', () => {
     expect(continueTime(4)).toEqual({ day: 4, phase: 'dawn', t: 0 });
+    for (const cycle of [1, 4, 59]) expect(hudDay(continueTime(cycle))).toBe(cycle + 1);
   });
 
   test('a save without a spot (an older one) starts at the Yard centre, as before', () => {

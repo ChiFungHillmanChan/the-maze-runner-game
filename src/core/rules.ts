@@ -14,11 +14,6 @@ export function newRun(): RunState {
   return { pages: Array.from({ length: CONFIG.PAGES }, () => false), caught: 0, nightsOutside: 0, status: 'playing', coreDoorOpen: false };
 }
 
-/** Being caught on night `nightDay`, on any night, wakes the player at the dawn of the next cycle: a day is lost. */
-export function wakeCycleAfterCaught(nightDay: number): number {
-  return nightDay + 1;
-}
-
 /** A vault opens on every night that is a multiple of its period (CONFIG.VAULT_PERIODS), without end. */
 export function vaultOpensOn(vault: Pick<Vault, 'period'>, night: number): boolean {
   return night % vault.period === 0;

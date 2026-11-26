@@ -6,7 +6,7 @@ import { GameClock, type ClockEvent } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
-import { clearSave, loadMarks, saveMarks, saveRun, type KV, type SaveData, type Settings } from '../core/save';
+import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { coreDoorPoseAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
@@ -28,7 +28,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
-import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
+import { DEATH_CAPTION, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowAction, type FlowEvent } from './runFlow';
 import { debugScream, screamPlan } from './scream';
 import { controlsShown, engagedAfter } from './touch';
 
@@ -37,7 +37,7 @@ export const clampDt = (dt: number): number => Math.min(dt, 0.1);
 
 /** Real seconds the exit door takes to sink once the code is right. */
 const DOOR_OPEN_SECONDS = 2;
-/** Real seconds to fade to black when falling asleep, and when caught; then wake under the black and fade back in. */
+/** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
@@ -45,7 +45,7 @@ const NO_BOXES: BoxSource = () => [];
 
 const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 
-/** What the session (main.ts) hears from a run, and the one thing a run asks of it. */
+/** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
   /** True while a menu of the session's is over the run (settings). */
   menuOpen(): boolean;
@@ -53,6 +53,11 @@ export interface GameHooks {
   onPause(reason: PauseReason | null): void;
   /** The run was won or lost. Called once. */
   onEnd(summary: RunSummary): void;
+  /**
+   * The player died and the screen is black: the session starts the run again from its slot's last save (spec §9),
+   * which ends this one. Called once, mid-frame; nothing more of this frame runs after it.
+   */
+  onDeath(): void;
 }
 
 export interface GameOptions {
@@ -61,9 +66,14 @@ export interface GameOptions {
   renderer: WebGLRenderer;
   audio: AudioEngine;
   seed: number;
-  /** Continue: start at the dawn of its cycle with its pages, map and counts. Its seed wins over `seed`. */
+  /**
+   * Continue (or a reload after a death): start at its cycle's dawn with its pages, map, counts and core door. Its seed
+   * wins over `seed`. None is a New Game, which first writes its own start save (startSave) to `slot`.
+   */
   save?: SaveData | null;
-  /** Where the dawn autosave goes; null when storage is blocked. */
+  /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
+  slot: number;
+  /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
   /** Read every frame, so a change applies at once. */
   settings: Settings;
@@ -128,12 +138,17 @@ export class Game {
   private upright = false;
 
   constructor(private readonly opts: GameOptions) {
-    const { renderer, save } = opts;
-    this.seed = save ? save.seed : opts.seed;
+    const { renderer, kv, slot } = opts;
+    // A New Game writes its start save first, so a death before the first dawn reloads day 1 (Review Focus 2); its
+    // marks go with it, empty, so none of the slot's old run's come back.
+    const save = opts.save ?? startSave(opts.seed);
+    if (!opts.save) saveSlot(kv, slot, save, []);
+    this.seed = save.seed;
     this.audio = opts.audio;
     this.world = createWorld(this.seed);
-    this.memory = new MapMemory(save?.seen);
-    if (save) Object.assign(this.run, { pages: [...save.pages], caught: save.caught, nightsOutside: save.nightsOutside });
+    this.memory = new MapMemory(save.seen);
+    const { pages, caught, nightsOutside, coreDoorOpen } = save;
+    Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, this.graphicsTier());
 
     const tex = makeTextures();
@@ -152,11 +167,12 @@ export class Game {
     this.view.camera.add(veil);
     this.night = new NightFlow(this.world, this.view.scene, veil, () => this.run.coreDoorOpen);
     this.compileAll();
-    // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run starts at day 1 in the Yard.
-    const start = save ? continueTime(save.cycle) : undefined;
+    // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
+    // morning of day 1 in the Yard. A core door opened before this session stands open from the first frame.
+    const start = continueTime(save.cycle);
     this.clock = new GameClock(this.world.vaults, start);
     this.player = newPlayer(YARD_CENTRE);
-    if (save && start) Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose())));
+    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose())));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
     this.sound = {
       // Only the Husks in range of the player: the frozen ones far off make no sound.
@@ -175,12 +191,12 @@ export class Game {
     this.doc.addEventListener('pointerlockchange', this.onLockAnswer);
     this.doc.addEventListener('pointerlockerror', this.onLockAnswer);
 
-    // The map pen: a Continue brings back the run's marks, each finished stroke is saved, and Done or M takes the
+    // The map pen: a Continue brings back the slot's marks, each finished stroke is saved, and Done or M takes the
     // mouse back (in touch mode, engages). Esc leaves it free (disengaged), so the run lands on its pause menu.
     const journal = this.ui.journal;
-    if (save) journal.setMarks(loadMarks(opts.kv, this.seed));
+    journal.setMarks(opts.save ? loadSlotMarks(kv, slot, this.seed) : []);
     journal.onMarksChanged = (strokes) => {
-      saveMarks(this.opts.kv, this.seed, strokes);
+      saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
     };
     journal.onPenDone = (how) => {
       if (penExit(how).relock) this.requestLock();
@@ -311,6 +327,7 @@ export class Game {
     this.viewSeconds += dt;
     this.keepQuality(paused ? 0 : elapsed);
     this.update(dt, paused);
+    if (!this.raf) return; // a death handed the session a reload, which disposed this run
     if (this.redraw.due(now, paused !== null)) this.draw(dt, paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
@@ -531,42 +548,40 @@ export class Game {
       case 'countCaught':
         this.run.caught++;
         return this.night.clear();
+      case 'reload':
+        return this.opts.hooks.onDeath();
       case 'wake':
-        if (a.toYard) {
-          this.night.reset(); // out of any hide spot and any breath, lantern out (T12 carry)
-          Object.assign(this.player, newPlayer(YARD_CENTRE));
-        }
         return this.clock.wakeAtDawn(a.cycle);
       case 'dawn':
         this.night.dawn();
         if (a.nightOutside) this.run.nightsOutside++;
         return;
       case 'save': {
-        const { pages, caught, nightsOutside } = this.run;
+        const { pages, caught, nightsOutside, coreDoorOpen } = this.run;
         const { x, z, yaw } = this.player;
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
         const data: SaveData = {
-          v: 1, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw },
+          v: 2, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw }, coreDoorOpen,
         };
-        saveRun(this.opts.kv, data, this.ui.journal.marks);
+        saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks);
         return;
       }
       case 'clearSave':
-        return clearSave(this.opts.kv);
+        return clearSlot(this.opts.kv, this.opts.slot);
       case 'end':
         return this.end(a.won);
     }
   }
 
   /**
-   * Caught in the open, or sealed in a vault: every overlay closes and the screen fades to black on "Taken in the
-   * night.". Under the black a day is lost and the player wakes in the Yard.
+   * Caught in the open, or sealed in a vault: death. Every overlay closes and the screen fades to black on "The maze
+   * took you.". Under the black the run reloads its last save.
    */
   private onCaught(): void {
     if (this.ui.blackout.active) return;
     this.ui.closeOverlays();
     this.night.noteCaught();
-    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), 'Taken in the night.');
+    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);
   }
 
   /** Won or lost (runFlow has cleared the save): every sound stops, the pointer is freed for the end screen's buttons. */

@@ -1,6 +1,10 @@
 import { expect, test } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS } from '../../src/ui/controls';
-import { ConfirmGate, GRAPHICS_CHOICES, GRAPHICS_NOTE, NEW_GAME_CONFIRM, QUIT_CONFIRM, controlSections, endStats, endTitle, sensitivityLabel } from '../../src/ui/menus';
+import { CONFIG } from '../../src/config';
+import {
+  ConfirmGate, GRAPHICS_CHOICES, GRAPHICS_NOTE, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
+  endTitle, exportFileName, firstEmptySlot, sensitivityLabel, slotLabel,
+} from '../../src/ui/menus';
 
 const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
 
@@ -14,9 +18,52 @@ test('the end screen: "Escaped on day N" or "The maze kept you.", then the run i
   ]);
 });
 
-test('M8: the wording of the two in-page confirms', () => {
+test('M8: the wording of the in-page confirms: Quit asks, a New Game over a save wants a second tap', () => {
   expect(QUIT_CONFIRM).toBe('Quit to title? Progress since dawn is lost.');
-  expect(NEW_GAME_CONFIRM).toBe('Start over? Your saved run will be replaced.');
+  expect(OVERWRITE_PROMPT).toBe('Tap again to overwrite');
+});
+
+test('slot row labels', () => {
+  expect(slotLabel({ slot: 2, day: 14, seed: 7 }, 2)).toBe('Slot 2 · Day 14');
+  expect(slotLabel(null, 3)).toBe('Slot 3 · Empty');
+  expect(slotLabel({ slot: 1, day: 1, seed: 7 }, 1)).toBe('Slot 1 · Day 1');
+});
+
+test('the title\'s other lines: an old save, and an import that was refused or not stored', () => {
+  expect(LEGACY_NOTE).toBe("A save from an older version of Shiftwall can't be continued.");
+  expect(IMPORT_REFUSED).toBe("That file isn't a Shiftwall save.");
+  expect(IMPORT_NOT_STORED).toBe("The save couldn't be stored in this browser.");
+});
+
+test('an export is named for its slot and day', () => {
+  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('shiftwall-slot2-day14.json');
+});
+
+test('Enter in the seed field starts in the first empty slot, or nowhere when every slot is full', () => {
+  const s = (slot: number) => ({ slot, day: 3, seed: 1 });
+  expect(firstEmptySlot([null, null, null])).toBe(1);
+  expect(firstEmptySlot([s(1), null, s(3)])).toBe(2);
+  expect(firstEmptySlot([s(1), s(2), null])).toBe(3);
+  expect(firstEmptySlot([s(1), s(2), s(3)])).toBeNull();
+});
+
+test('overwriting a slot: the first tap arms, a second within the window goes, a late one arms again', () => {
+  const w = CONFIG.SAVES.overwriteWindowMs;
+  expect(w).toBe(3000);
+  const t = new TapAgain();
+  expect(t.armed(0)).toBe(false);
+  expect(t.tap(1000)).toBe(false); // arms
+  expect(t.armed(1000 + w - 1)).toBe(true);
+  expect(t.tap(1000 + w - 1)).toBe(true); // the second tap, in time
+  expect(t.armed(1000 + w)).toBe(false); // spent
+  expect(t.tap(10_000)).toBe(false);
+  expect(t.armed(10_000 + w)).toBe(false); // the window ran out
+  expect(t.tap(10_000 + w)).toBe(false); // so this tap only arms again
+  expect(t.tap(10_000 + w + 10)).toBe(true);
+  t.tap(20_000);
+  t.reset();
+  expect(t.armed(20_001)).toBe(false);
+  expect(t.tap(20_002)).toBe(false);
 });
 
 test('M8: a confirm holds the action until Yes, drops it on Cancel, and lets it straight through when not needed', () => {
@@ -32,7 +79,7 @@ test('M8: a confirm holds the action until Yes, drops it on Cancel, and lets it 
   gate.ask(() => ran++);
   gate.no();
   expect([ran, gate.asking]).toEqual([1, false]);
-  gate.ask(() => ran++, false); // e.g. New Game with no save to lose
+  gate.ask(() => ran++, false); // nothing would be lost
   expect([ran, gate.asking]).toEqual([2, false]);
   gate.ask(() => ran++);
   gate.no(); // a layer hidden mid-question forgets it
