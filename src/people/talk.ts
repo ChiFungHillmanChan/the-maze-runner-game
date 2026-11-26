@@ -283,6 +283,8 @@ const CHECK_TRUST = [0, 25, 50, 75];
 const CHECK_DAYS = [1, 2, 4, 6, 9, 18, 34];
 const CHECK_PHASES: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
 const CHECK_CARRY: readonly (Carry | null)[] = [null, 'meal'];
+/** Every act of the story (StoryState.act). */
+const CHECK_ACTS = [1, 2, 3, 4] as const;
 
 /**
  * Every condition in a script that decides what a talk opens and offers: its openers', silent line's and replies'.
@@ -374,7 +376,7 @@ const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
  * many flags, a walk under every combination of trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9, 18 and 34, and either side
  * of each end of the script's own day ranges (daysFor); the four phases; every subset of the flags the script names,
  * each set flag dated the day before, and a flag a `since` or `within` asks about also at each age that reads it
- * another way (agesFor); empty hands or a meal; and a meeting, a duty today and an act other than 1 where the script
+ * another way (agesFor); empty hands or a meal; each of the four acts; and a meeting and a duty today where the script
  * names them. Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and
  * follows every reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no
  * opener and no silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path
@@ -430,7 +432,6 @@ export function checkScript(s: Script): string[] {
   // Each flag's states: not set, or set at each of its ages (agesFor). Counted through like digits, the first flag fastest.
   const ages = names.map((f) => agesFor(f, deciding));
   const combos = ages.reduce((n, a) => n * (a.length + 1), 1);
-  const acts = [...new Set([1, ...conds.flatMap((c) => c.act ?? [])])].sort((a, b) => a - b);
 
   /** One walk: the talk opened under `start`, and every node its replies reach. */
   const walk = (start: TalkCtx): void => {
@@ -486,7 +487,7 @@ export function checkScript(s: Script): string[] {
           for (const carrying of CHECK_CARRY) {
             for (const meeting of meetings) {
               for (const dutyToday of duties) {
-                for (const act of acts) walk({ npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday });
+                for (const act of CHECK_ACTS) walk({ npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday });
               }
             }
           }
