@@ -1,0 +1,62 @@
+import { CONFIG } from '../config';
+import { CAST, npcDef, type NpcId } from './cast';
+import { hasFlag, setFlag, type PeopleSave } from './state';
+
+// Who is alive, and who is not in the base (spec §8). Everything is kept in the story flags, so it saves with them and
+// the scripts can read it: `dead.<id>` is the day of the death, the first one kept, and `out.<id>.<day>` says the
+// person was kept out of the base at that day's dusk.
+
+const deadFlag = (id: NpcId): string => `dead.${id}`;
+const outFlag = (id: NpcId, day: number): string => `out.${id}.${day}`;
+
+/** `id` dies on `day`. A person dies once: a second death changes nothing, so the first day is kept. */
+export function killNpc(s: PeopleSave, id: NpcId, day: number): void {
+  if (!hasFlag(s, deadFlag(id))) setFlag(s, deadFlag(id), day);
+}
+
+/** The day `id` died, or null while they live. */
+export function diedOn(s: PeopleSave, id: NpcId): number | null {
+  return hasFlag(s, deadFlag(id)) ? s.story.flags[deadFlag(id)] : null;
+}
+
+export function isAlive(s: PeopleSave, id: NpcId): boolean {
+  return diedOn(s, id) === null;
+}
+
+/** Whether `id` was alive at the start of `day`: on the day of their death they were, the next day they are not. */
+export function aliveOn(s: PeopleSave, id: NpcId, day: number): boolean {
+  const died = diedOn(s, id);
+  return died === null || day <= died;
+}
+
+/** `id` is kept out of the base at dusk on `day`. */
+export function keepOut(s: PeopleSave, id: NpcId, day: number): void {
+  setFlag(s, outFlag(id, day), day);
+}
+
+export function keptOut(s: PeopleSave, id: NpcId, day: number): boolean {
+  return hasFlag(s, outFlag(id, day));
+}
+
+/** Whether `id` is in the base after `day`'s dusk: alive past that day and not kept out on it. */
+export function homeAtDusk(s: PeopleSave, id: NpcId, day: number): boolean {
+  const died = diedOn(s, id);
+  return (died === null || died > day) && !keptOut(s, id, day);
+}
+
+/** The dead, in cast order. */
+export function lost(s: PeopleSave): NpcId[] {
+  return CAST.filter((d) => !isAlive(s, d.id)).map((d) => d.id);
+}
+
+/**
+ * Whether `id` is out of the base at `cs` seconds into `day`. After a death, always. On the day of a death or a
+ * keep-out, a runner is gone from the time the runners are due back (CONFIG.RUNNERS.back); anyone else began the day
+ * in the base and stays until it ends, and a keep-out takes only the runners, who are the ones out of the base.
+ */
+export function absentAt(s: PeopleSave, id: NpcId, day: number, cs: number): boolean {
+  const died = diedOn(s, id);
+  if (died !== null && day > died) return true;
+  if (npcDef(id).gate === undefined) return false;
+  return (died === day || keptOut(s, id, day)) && cs >= CONFIG.RUNNERS.back;
+}

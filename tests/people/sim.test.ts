@@ -7,8 +7,8 @@ import { CAST, npcDef, type NpcDef, type NpcId } from '../../src/people/cast';
 import { coverOf } from '../../src/people/cover';
 import { scriptFor } from '../../src/people/lines';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
-import { CYCLE, cycleSeconds, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
-import { PeopleSim } from '../../src/people/sim';
+import { CYCLE, cycleSeconds, hurtToday, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
+import { PeopleSim, type MazePose } from '../../src/people/sim';
 import { livePeople, newPeople } from '../../src/people/state';
 import { caughtLine } from '../../src/people/talk';
 import { routeBetween, type Route } from '../../src/people/walkGraph';
@@ -377,6 +377,25 @@ describe('the whisperers meet and scatter (ruling C4)', () => {
     expect(early.watch({ ...huddle(day).mid, crouched: false }, COVER, st, day)).toEqual({ toasts: [], changes: [] });
   });
 
+  test('a dead whisperer takes no spied trust', () => {
+    const day = DAYS[0], cs = meetingTime(day), { toward } = huddle(day);
+    const gone = WHISPERERS[0].id, left = WHISPERERS.slice(1).map((d) => d.id);
+    const st = livePeople(newPeople());
+    const trust = { ...st.trust };
+    const sim = new PeopleSim(SEED);
+    sim.absent = (id) => id === gone;
+    sim.step(at(day, cs), 0, AWAY);
+    expect(sim.poses.some((p) => p.id === gone)).toBe(false);
+    for (const id of left) expect(sim.atMeeting(id)).toBe(true);
+    const caught = sim.watch({ ...toward(1), crouched: true }, COVER, st, day);
+    expect(caught.toasts).toHaveLength(2);
+    expect(caught.toasts[0].startsWith(`${npcDef(gone).name}:`)).toBe(false);
+    expect(caught.changes.map((c) => c.npc)).toEqual(left);
+    expect(st.trust[gone]).toBe(trust[gone]);
+    expect(Object.keys(st.story.flags).sort()).toEqual(left.map((id) => `spied.${id}`).sort());
+    for (const id of left) expect(sim.atMeeting(id)).toBe(false);
+  });
+
   test('a breakMeeting reply sends all three off', () => {
     for (const day of DAYS) {
       const cs = meetingTime(day);
@@ -391,5 +410,89 @@ describe('the whisperers meet and scatter (ruling C4)', () => {
         expect(dist(p, placeSpot(meetingPlace(SEED, day), k))).toBeGreaterThan(1);
       });
     }
+  });
+});
+
+describe('absence and the maze (lives.ts hooks)', () => {
+  const RUNNER = CAST.find((d) => d.gate !== undefined)!;
+  /** A second when the runner is out past their gate, standing off stage. */
+  const OUT = (() => {
+    const away = stopsFor(RUNNER, DAY, SEED).find((s) => s.activity === 'away')!;
+    const home = stopsFor(RUNNER, DAY, SEED).find((s) => s.activity === 'idle' && s.from > away.from)!;
+    return Math.floor((away.from + home.from) / 2);
+  })();
+  const IN_MAZE: MazePose = { x: 123.5, z: -7.25, yaw: 1.25, moving: true };
+
+  test('an absent person drops out of the poses', () => {
+    const sim = new PeopleSim(SEED);
+    const seen: [NpcId, number, number][] = [];
+    sim.absent = (id, day, cs) => { seen.push([id, day, cs]); return id === 'bram' || id === 'mara'; };
+    sim.step(at(DAY, 100), 0, AWAY);
+    expect(sim.poses.map((p) => p.id)).toEqual(CAST.filter((d) => d.id !== 'bram' && d.id !== 'mara' && presentAt(d, at(DAY, 100))).map((d) => d.id));
+    expect(seen).toContainEqual(['bram', DAY, 100]);
+    // Nobody is absent by default.
+    const plain = new PeopleSim(SEED);
+    plain.step(at(DAY, 100), 0, AWAY);
+    expect(plain.poses.map((p) => p.id)).toContain('bram');
+  });
+
+  test('a runner out past their gate stands where mazePose says, on stage, jogging while it moves', () => {
+    const sim = new PeopleSim(SEED);
+    const asked: [NpcId, number, number][] = [];
+    let pose = IN_MAZE;
+    sim.mazePose = (id, day, cs) => { asked.push([id, day, cs]); return id === RUNNER.id ? pose : null; };
+    sim.step(at(DAY, OUT), 0, AWAY);
+    expect(asked).toContainEqual([RUNNER.id, DAY, OUT]);
+    const p = poseOf(sim, RUNNER.id);
+    expect(p).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, yaw: IN_MAZE.yaw, gait: 'jog', activity: 'away', onStage: true });
+    pose = { ...IN_MAZE, moving: false };
+    sim.step(at(DAY, OUT + 1), 1, AWAY);
+    expect(poseOf(sim, RUNNER.id)).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'still', activity: 'away', onStage: true });
+    // Nobody else is touched.
+    expect(poseOf(sim, 'bram')).toEqual(poseAt(npcDef('bram'), at(DAY, OUT + 1), SEED));
+  });
+
+  test('with no mazePose a runner out past the gate stays off stage as before', () => {
+    const sim = new PeopleSim(SEED);
+    sim.step(at(DAY, OUT), 0, AWAY);
+    expect(poseOf(sim, RUNNER.id)).toEqual(poseAt(RUNNER, at(DAY, OUT), SEED));
+    expect(poseOf(sim, RUNNER.id)).toMatchObject({ activity: 'away', gait: 'still', onStage: false });
+    sim.mazePose = () => null;
+    sim.step(at(DAY, OUT + 1), 1, AWAY);
+    expect(poseOf(sim, RUNNER.id).onStage).toBe(false);
+  });
+
+  test('a runner in the maze never waits for the player', () => {
+    const sim = new PeopleSim(SEED);
+    sim.mazePose = (id) => (id === RUNNER.id ? IN_MAZE : null);
+    sim.step(at(DAY, OUT), 0, IN_MAZE);
+    const first = poseOf(sim, RUNNER.id);
+    sim.step(at(DAY, OUT + 0.1), 0.1, IN_MAZE);
+    expect(poseOf(sim, RUNNER.id)).toEqual(first);
+    expect(first).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'jog', activity: 'away' });
+  });
+
+  test("a hook does not move a runner on their way out or back, only one out past the gate", () => {
+    const sim = new PeopleSim(SEED);
+    sim.mazePose = () => IN_MAZE;
+    const out = stopsFor(RUNNER, DAY, SEED).find((s) => s.activity === 'away')!;
+    sim.step(at(DAY, out.from + 1), 0, AWAY);
+    expect(poseOf(sim, RUNNER.id)).toEqual(poseAt(RUNNER, at(DAY, out.from + 1), SEED));
+    expect(poseOf(sim, RUNNER.id).x).not.toBe(IN_MAZE.x);
+  });
+
+  test("today's hurt person, absent, is not lying at the healer's", () => {
+    const hurt = hurtToday(SEED, DAY)!;
+    expect(hurt).not.toBeNull();
+    const lie = stopsFor(npcDef(hurt), DAY, SEED).find((s) => s.activity === 'hurt')!;
+    const cs = lie.from + 60;
+    const sim = new PeopleSim(SEED);
+    sim.step(at(DAY, cs), 0, AWAY);
+    expect(sim.poses.some((p) => p.activity === 'hurt' && p.id === hurt)).toBe(true);
+    const gone = new PeopleSim(SEED);
+    gone.absent = (id) => id === hurt;
+    gone.step(at(DAY, cs), 0, AWAY);
+    expect(gone.poses.some((p) => p.activity === 'hurt')).toBe(false);
+    expect(gone.poses.some((p) => p.id === hurt)).toBe(false);
   });
 });
