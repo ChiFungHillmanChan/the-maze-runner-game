@@ -33,6 +33,12 @@ export const CONFIG = {
   /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
   VAULT_MIN_RING: 55,
 
+  /**
+   * The sealed zone: a `size` × `size`-cell block in one corner of the grid, behind the core door. It holds the exit.
+   * Once opened, the door sinks into the floor over `doorTime` real seconds and stays open.
+   */
+  SEALED: { size: 20, doorTime: 3 },
+
   HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
 
   PLAYER: {

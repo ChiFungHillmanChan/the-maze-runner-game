@@ -2,6 +2,7 @@ import { CELL_COUNT, cellXY, type Dir } from './grid';
 import type { Layout } from './layout';
 import { permanentSides, type ExitPlacement, type HideSpot } from './placements';
 import { rngFor } from './rng';
+import { inSealed } from './sealed';
 import { isYard, nearestLandmark, ringDist, sectorOfCell, SECTORS } from './sectors';
 
 export interface PagePlacement {
@@ -41,7 +42,7 @@ function formatNights(nights: readonly number[]): string {
 }
 
 /** Text of the notes, filled from the real positions so every hint is true. */
-function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacement): string {
+function hintFor(page: number, layout: Layout, cells: number[]): string {
   // The zone, where it lies (read off the HUD compass), and the nearest of its landmarks.
   const spot = (c: number) => {
     const s = SECTORS[sectorOfCell(c)];
@@ -64,17 +65,19 @@ function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacem
       return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens on ${formatNights(v.nights)}, then every night once the gates have failed. The last page is in there. Run when the wall starts to grind.`;
     }
     default:
-      return `The way out is set into the outer wall of ${spot(exit.cell)}. A great carved door with a dial of six glyphs. All six pages, in order. Please get out.`;
+      // Named from the maze cell outside the core door: the exit itself lies beyond it, in the sealed block.
+      return `The runners never got past a sealed door in ${spot(layout.base.sealed.outside)}. Behind it the walls stop moving, and somewhere in there is the way out: a great carved door with a dial of six glyphs. With every page in hand, the sealed door will answer you. All six glyphs, in order. Please get out.`;
   }
 }
 
-/** Page 1 near the Yard, pages 2-4 in three distinct outer zones, pages 5-6 in the two vaults. */
+/** Page 1 near the Yard, pages 2-4 in three distinct outer zones, pages 5-6 in the two vaults; none in the sealed block. */
 export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideSpot[]): PagePlacement[] {
   const rng = rngFor(layout.seed, 'pages');
   const vaultCells = new Set(layout.vaults.map((v) => v.cell));
   const used = new Set(hideSpots.map((h) => `${h.cell}:${h.side}`));
   const freeSides = (c: number): Dir[] => permanentSides(layout, c).filter((d) => !used.has(`${c}:${d}`));
-  const usable = (c: number): boolean => !isYard(c) && c !== exit.cell && !vaultCells.has(c) && freeSides(c).length > 0;
+  const usable = (c: number): boolean =>
+    !isYard(c) && !inSealed(layout.base.sealed, c) && c !== exit.cell && !vaultCells.has(c) && freeSides(c).length > 0;
 
   const near: number[] = [];
   const farBySector: number[][] = SECTORS.map(() => []);
@@ -92,6 +95,6 @@ export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideS
   return cells.map((cell, i) => {
     const sides = freeSides(cell);
     if (sides.length === 0) throw new Error(`seed ${layout.seed}: page ${i + 1} cell ${cell} has no permanent wall free of hide spots`);
-    return { page: i + 1, cell, side: rng.pick(sides), vault: i >= 4 ? i - 4 : -1, hint: hintFor(i + 1, layout, cells, exit) };
+    return { page: i + 1, cell, side: rng.pick(sides), vault: i >= 4 ? i - 4 : -1, hint: hintFor(i + 1, layout, cells) };
   });
 }

@@ -5,6 +5,7 @@ import { anchorOf, cellCenter, neighbor, type Dir } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
 import { BEDROLL_ANCHOR } from '../../src/core/placements';
+import { coreDoorSide } from '../../src/core/sealed';
 import { canSleep, findInteraction } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 
@@ -99,4 +100,25 @@ test('the nearest target wins', () => {
   };
   expect(findInteraction(toward(page), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
   expect(findInteraction(toward(hide), world, newRun(), day)).toEqual({ kind: 'hide', spot: 0 });
+});
+
+test('the sealed door answers at its outer face once every page is held, and never again once it is open', () => {
+  const s = W.base.sealed;
+  const side = coreDoorSide(s);
+  expect(neighbor(s.outside, side)).toBe(s.inside);
+  const world = only({}); // nothing else in the cell can answer
+  const atDoor = facing(s.outside, side);
+  const run = newRun();
+  expect(findInteraction(atDoor, world, run, day)).toBeNull(); // no pages yet
+  run.pages.fill(true);
+  run.pages[5] = false;
+  expect(findInteraction(atDoor, world, run, day)).toBeNull(); // five of six
+  run.pages[5] = true;
+  expect(findInteraction(atDoor, world, run, day)).toEqual({ kind: 'coreDoor' });
+  expect(findInteraction(atDoor, world, run, { day: 2, phase: 'night', t: 40 })).toEqual({ kind: 'coreDoor' });
+  // Not through the door from the inside, and not once it is open.
+  const back: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
+  expect(findInteraction(facing(s.inside, back[side]), world, run, day)).toBeNull();
+  run.coreDoorOpen = true;
+  expect(findInteraction(atDoor, world, run, day)).toBeNull();
 });

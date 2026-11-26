@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import { CELL_COUNT, cellXY } from './grid';
 import type { Layout } from './layout';
 import { rngFor } from './rng';
+import { inSealed, type Sealed } from './sealed';
 
 const CENTER = (CONFIG.GRID - 1) / 2;
 
@@ -76,11 +77,15 @@ const landmarkCandidates: number[][][] = (() => {
   return out;
 })();
 
-/** Three landmarks per zone, zone-major then slot, each in its slot's ring band; they depend only on the seed. */
-export function placeLandmarks(seed: number): Landmark[] {
-  return SECTORS.flatMap((s) => s.landmarks.map((l, slot) => ({
-    zone: s.id, slot, kind: l.kind, name: l.name, cell: rngFor(seed, 'landmark', s.id, slot).pick(landmarkCandidates[s.id][slot]),
-  })));
+/**
+ * Three landmarks per zone, zone-major then slot, each in its slot's ring band and never inside the sealed block; they
+ * depend only on the seed (`sealed` is the seed's own, placeSealed).
+ */
+export function placeLandmarks(seed: number, sealed: Sealed): Landmark[] {
+  return SECTORS.flatMap((s) => s.landmarks.map((l, slot) => {
+    const cells = landmarkCandidates[s.id][slot].filter((c) => !inSealed(sealed, c));
+    return { zone: s.id, slot, kind: l.kind, name: l.name, cell: rngFor(seed, 'landmark', s.id, slot).pick(cells) };
+  }));
 }
 
 /**

@@ -5,6 +5,7 @@ import {
 } from '../../src/core/grid';
 import { buildLayout } from '../../src/core/layout';
 import { bfsDistances } from '../../src/core/pathfind';
+import { inSealed } from '../../src/core/sealed';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { extendNights, planNights, shiftSectorCount, wallsForState } from '../../src/core/shiftWalls';
 
@@ -96,20 +97,25 @@ test('fixed is the base maze minus every shift-wall edge', () => {
   expect(L.fixed).toEqual(expected);
 });
 
-test('wallsForState composes fixed walls, shift states, gates and vault doors', () => {
+test('wallsForState composes fixed walls, shift states, gates, vault doors and the core door', () => {
   const allOnes = new Uint8Array(L.shiftWalls.length).fill(1);
   const before = L.fixed.slice();
-  const w = wallsForState(L, allOnes, { gatesClosed: true, openVaults: [1] });
+  const w = wallsForState(L, allOnes, { gatesClosed: true, openVaults: [1], coreDoorOpen: false });
   const expected = L.fixed.slice();
   for (const sw of L.shiftWalls) expected[sw.edges[1]] = 1;
   for (const g of Object.values(L.base.gateEdges)) expected[g] = 1;
   expected[L.vaults[0].door] = 1;
+  expected[L.base.sealed.door] = 1;
   expect(w).toEqual(expected);
   expect(L.fixed).toEqual(before);
+  expected[L.base.sealed.door] = 0;
+  expect(wallsForState(L, allOnes, { gatesClosed: true, openVaults: [1], coreDoorOpen: true })).toEqual(expected);
 });
 
-test('the base state with gates and vaults open is exactly the base maze', () => {
-  expect(wallsForState(L, L.states[0], { gatesClosed: false, openVaults: [0, 1] })).toEqual(L.base.walls);
+test('the base state with gates, vaults and the core door open is exactly the base maze', () => {
+  expect(L.base.walls[L.base.sealed.door]).toBe(0);
+  expect(L.fixed[L.base.sealed.door]).toBe(0);
+  expect(wallsForState(L, L.states[0], { gatesClosed: false, openVaults: [0, 1], coreDoorOpen: true })).toEqual(L.base.walls);
 });
 
 test('night plan shape', () => {
@@ -160,10 +166,11 @@ test('connectivity holds after every wave, seeds 1..30', () => {
     const seed = SEEDS[i];
     fallbacks += l.fallbacks; waves += l.states.length - 1;
     const vaultCells = new Set(l.vaults.map(v => v.cell));
+    // The rule holds for every cell outside the vaults and the sealed block, with the core door shut (sealed.test.ts has the block).
     l.states.forEach((st, k) => {
-      const d = bfsDistances(wallsForState(l, st, { gatesClosed: false, openVaults: [] }), [YARD_CENTRE]);
+      const d = bfsDistances(wallsForState(l, st, { gatesClosed: false, openVaults: [], coreDoorOpen: false }), [YARD_CENTRE]);
       let unreachable = 0;
-      for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && d[c] < 0) unreachable++;
+      for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && !inSealed(l.base.sealed, c) && d[c] < 0) unreachable++;
       if (unreachable > 0) failures.push(`seed ${seed} k ${k}: ${unreachable} unreachable cells`);
     });
   }
@@ -203,9 +210,9 @@ test('every overtime wall state keeps every non-vault cell reachable from the Ya
     const plan = planNights(seed, l, 15);
     const vaultCells = new Set(l.vaults.map(v => v.cell));
     for (let k = 7 * 3 + 1; k <= 15 * 3; k++) {
-      const d = bfsDistances(wallsForState(l, plan.states[k], { gatesClosed: false, openVaults: [] }), [YARD_CENTRE]);
+      const d = bfsDistances(wallsForState(l, plan.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen: false }), [YARD_CENTRE]);
       let unreachable = 0;
-      for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && d[c] < 0) unreachable++;
+      for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && !inSealed(l.base.sealed, c) && d[c] < 0) unreachable++;
       if (unreachable > 0) failures.push(`seed ${seed} k ${k}: ${unreachable} unreachable cells`);
     }
   }

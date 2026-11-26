@@ -5,10 +5,12 @@ export interface RunState {
   caught: number;
   nightsOutside: number;
   status: 'playing' | 'won' | 'lost';
+  /** The core door into the sealed block has been opened; it never shuts again. */
+  coreDoorOpen: boolean;
 }
 
 export function newRun(): RunState {
-  return { pages: Array.from({ length: CONFIG.PAGES }, () => false), caught: 0, nightsOutside: 0, status: 'playing' };
+  return { pages: Array.from({ length: CONFIG.PAGES }, () => false), caught: 0, nightsOutside: 0, status: 'playing', coreDoorOpen: false };
 }
 
 /** Being caught on night `nightDay` wakes the player at the dawn of the next cycle: a day is lost. */

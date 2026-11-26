@@ -34,7 +34,7 @@ test('vault doors are open in the base maze and in fixed', () => {
 
 test('placeVaults is deterministic and seed-dependent', () => {
   const base = generateBaseMaze(7);
-  expect(placeVaults(7, base, placeLandmarks(7))).toEqual(L.vaults);
+  expect(placeVaults(7, base, placeLandmarks(7, base.sealed))).toEqual(L.vaults);
   const other = buildLayout(8).vaults.map(v => v.cell);
   expect(other).not.toEqual(L.vaults.map(v => v.cell));
 });

@@ -78,9 +78,14 @@ export class NightFlow {
   private justHid = false;
   private caught = false;
 
-  constructor(private readonly world: World, parent: Object3D, private readonly veil: Object3D) {
+  /** `coreDoorOpen` reads RunState.coreDoorOpen, so the Husks' walls match the run's. */
+  constructor(
+    private readonly world: World, parent: Object3D, private readonly veil: Object3D,
+    private readonly coreDoorOpen: () => boolean = () => false,
+  ) {
     this.pool = new HuskPool(parent, HUSK_POOL);
-    this.env = { walls: wallsAt(world, { day: 1, phase: 'night', t: 0 }), hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0) };
+    const walls = wallsAt(world, { day: 1, phase: 'night', t: 0 }, coreDoorOpen());
+    this.env = { walls, hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0) };
     veil.visible = false;
   }
 
@@ -270,7 +275,7 @@ export class NightFlow {
     this.spawnedFor = tp.day;
     this.caught = false;
     this.env.rng = rngFor(this.world.seed, 'husk-ai', tp.day);
-    this.env.walls = wallsAt(this.world, tp);
+    this.env.walls = wallsAt(this.world, tp, this.coreDoorOpen());
     const husks = spawnHusks(this.world, tp.day);
     for (const h of husks) if (this.add(h)) this.risen.push({ x: h.x, z: h.z });
     this.nextId = husks.length;

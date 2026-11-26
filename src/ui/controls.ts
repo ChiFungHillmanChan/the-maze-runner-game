@@ -82,6 +82,7 @@ export const DEBUG_CONTROLS = {
   N: 'next wall wave',
   'Alt+D': 'next dawn',
   P: 'grant all pages',
+  O: 'open the sealed door',
   R: 'reveal pages, exit, vaults',
   'Alt+M': 'reveal the journal map',
   G: 'god mode',

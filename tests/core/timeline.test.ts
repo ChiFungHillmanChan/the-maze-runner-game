@@ -5,7 +5,7 @@ import { EDGE_COUNT } from '../../src/core/grid';
 import { buildLayout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
+  DOOR_BLOCKS_ABOVE, coreDoorPoseAt, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
@@ -130,9 +130,9 @@ test('wallsAt blocks both edges of a shift wall while it is mid-slide (R6)', () 
 
 test('wallsAt uses the logical state, gate pose and door pose at that moment', () => {
   const tp: TimePoint = { day: 3, phase: 'night', t: 100 };
-  expect(wallsAt(L, tp)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1] }));
-  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [] }));
-  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [] }));
+  expect(wallsAt(L, tp)).toEqual(wallsForState(L, L.states[8], { gatesClosed: true, openVaults: [1], coreDoorOpen: false }));
+  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 52 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: false, openVaults: [], coreDoorOpen: false }));
+  expect(wallsAt(L, { day: 3, phase: 'dusk', t: 53 })).toEqual(wallsForState(L, L.states[6], { gatesClosed: true, openVaults: [], coreDoorOpen: false }));
   expect(wallsAt(L, { day: 2, phase: 'night', t: 76 })[L.vaults[0].door]).toBe(1);
   expect(wallsAt(L, { day: 2, phase: 'night', t: 77.8 })[L.vaults[0].door]).toBe(0);
 });
@@ -155,4 +155,16 @@ test('wallsAt plans the walls it needs, however late the night', () => {
   const walls = wallsAt(w, { day: 30, phase: 'night', t: 80 });
   expect(walls).toHaveLength(EDGE_COUNT);
   expect(w.states.length).toBeGreaterThanOrEqual(30 * 3 + 1);
+});
+
+test('the core door stands closed until opened, sinks over SEALED.doorTime real seconds, then stays open', () => {
+  const T = CONFIG.SEALED.doorTime;
+  expect(T).toBe(3);
+  expect(coreDoorPoseAt(null, 0)).toBe(1);
+  expect(coreDoorPoseAt(null, 1e6)).toBe(1);
+  expect(coreDoorPoseAt(10, 10)).toBe(1);
+  expect(coreDoorPoseAt(10, 10 + T / 2)).toBeCloseTo(0.5);
+  expect(coreDoorPoseAt(10, 10 + T)).toBe(0);
+  expect(coreDoorPoseAt(10, 10 + 1e6)).toBe(0);
+  expect(coreDoorPoseAt(-Infinity, 0)).toBe(0); // opened before this run's clock started: open from the first frame
 });

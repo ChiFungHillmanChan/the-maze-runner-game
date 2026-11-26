@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, MID, cellIdx, edgeOfSide } from '../../src/core/grid';
 import { compassWord } from '../../src/core/pages';
 import { isPermanentWall } from '../../src/core/placements';
 import { isYard, nearestLandmark, ringDist, sectorOfCell, SECTORS } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 
 const W = createWorld(7);
@@ -66,8 +69,16 @@ test('pages and hints', () => {
   expect(p[3].hint).toContain('nights 2, 4 and 6');
   expect(p[4].hint).toContain(sec(W.vaults[1].cell).name);
   expect(p[4].hint).toContain('nights 3, 5 and 6');
-  expect(p[5].hint).toContain(SECTORS[W.exit.sector].name);
-  expect(p[5].hint).toMatch(/outer wall/i);
+  expect(p[5].hint).toContain(sec(W.base.sealed.outside).name);
+  expect(p[5].hint).toMatch(/sealed door/i);
+});
+
+test('wallsAt honours coreDoorOpen', () => {
+  const noon: TimePoint = { day: 3, phase: 'day', t: CONFIG.DAY / 2 };
+  const door = W.base.sealed.door;
+  expect(wallsAt(W, noon)[door]).toBe(1);
+  expect(wallsAt(W, noon, false)[door]).toBe(1);
+  expect(wallsAt(W, noon, true)[door]).toBe(0);
 });
 
 test('deterministic', () => expect(JSON.stringify(createWorld(7).pages)).toBe(JSON.stringify(W.pages)));
@@ -117,7 +128,7 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   const place = ['the north of the maze', 'the north-east of the maze', 'the south-east of the maze', 'the south of the maze', 'the south-west of the maze', 'the north-west of the maze'];
   for (let seed = 1; seed <= 30; seed++) {
     const w = createWorld(seed);
-    const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.exit.cell];
+    const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
     w.pages.forEach((p, i) => {
       const s = SECTORS[sectorOfCell(named[i])];
       expect(p.hint).toContain(`zone ${s.letter} (${s.name}), ${place[s.id]}, `);

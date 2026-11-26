@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { DIRS, N, cellCenter, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
-import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
 import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type WallBox } from '../../src/game/collision';
@@ -29,6 +29,19 @@ test('vault door blocks only above 0.1', () => {
   const w = createWorld(7); const v = w.vaults[0]; const dc = edgeCenter(v.door);
   const has = (tp: TimePoint) => liveBoxSource(w, tp)(dc.x, dc.z).some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
   expect(has({ day: 2, phase: 'night', t: 100 })).toBe(false); expect(has({ day: 2, phase: 'day', t: 0 })).toBe(true);
+});
+
+test('the core door blocks until its pose is down to DOOR_BLOCKS_ABOVE, by day or night', () => {
+  const w = createWorld(7); const dc = edgeCenter(w.base.sealed.door);
+  const has = (tp: TimePoint, pose?: number) => liveBoxSource(w, tp, pose)(dc.x, dc.z)
+    .some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
+  for (const tp of [{ day: 1, phase: 'day', t: 0 }, { day: 3, phase: 'night', t: 100 }] as TimePoint[]) {
+    expect(has(tp)).toBe(true); // closed unless told otherwise
+    expect(has(tp, 1)).toBe(true);
+    expect(has(tp, DOOR_BLOCKS_ABOVE + 0.01)).toBe(true);
+    expect(has(tp, DOOR_BLOCKS_ABOVE)).toBe(false);
+    expect(has(tp, 0)).toBe(false);
+  }
 });
 
 const W = createWorld(7);
@@ -284,6 +297,24 @@ describe('applyPoses', () => {
       const box = new THREE.Box3().setFromObject(door);
       expect(box.max.y).toBeCloseTo(pose * CONFIG.WALL_H);
     }
+  });
+
+  test('the core door sinks into the floor as its pose falls, and is moving while it does', () => {
+    const tp: TimePoint = { day: 1, phase: 'day', t: 100 };
+    const door = m.coreDoor;
+    applyPoses(m, W, tp);
+    expect(door.visible).toBe(true);
+    expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(CONFIG.WALL_H); // closed unless told otherwise
+    for (const pose of [1, 0.75, 0.5, 0.25]) {
+      applyPoses(m, W, tp, pose);
+      expect(door.visible).toBe(true);
+      expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(pose * CONFIG.WALL_H);
+      expect(m.moving.includes(door)).toBe(pose < 1);
+    }
+    applyPoses(m, W, tp, 0);
+    expect(door.visible).toBe(false);
+    expect(m.moving.includes(door)).toBe(false);
+    applyPoses(m, W, tp, 1);
   });
 
   test('moving lists exactly the pieces that moved since the last call', () => {

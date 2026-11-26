@@ -104,7 +104,10 @@ export class DebugOverlay {
   }
 
   /** Call once per frame. `now` is the rAF timestamp in ms; `pagesTaken` is indexed by page - 1. */
-  update(now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night?: DebugNight): void {
+  update(
+    now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night?: DebugNight,
+    coreDoorOpen = false,
+  ): void {
     this.frames++;
     if (this.since < 0) this.since = now;
     if (now - this.since >= 500) {
@@ -119,7 +122,7 @@ export class DebugOverlay {
       `state ${stateIndexAt(tp)}  time x${timeScale}\n` +
       (night ? `husks ${night.husks.length}  sight ${night.sight} m${night.god ? '  GOD' : ''}\n` : '') +
       `${this.fps.toFixed(0)} fps`;
-    this.drawMap(tp, player, pagesTaken);
+    this.drawMap(tp, player, pagesTaken, coreDoorOpen);
     if (night) this.drawHusks(night.husks);
   }
 
@@ -156,7 +159,7 @@ export class DebugOverlay {
     return c;
   }
 
-  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[]): void {
+  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[], coreDoorOpen: boolean): void {
     const g = this.ctx;
     g.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
     g.drawImage(this.base, 0, 0);
@@ -190,6 +193,12 @@ export class DebugOverlay {
       segment(g, c, edgeIsVertical(v.door), CONFIG.CELL);
       g.stroke();
     });
+
+    const core = this.world.base.sealed.door;
+    g.strokeStyle = coreDoorOpen ? 'rgba(200, 120, 70, 0.35)' : '#c87846';
+    g.beginPath();
+    segment(g, edgeCenter(core), edgeIsVertical(core), CONFIG.CELL);
+    g.stroke();
 
     if (this.reveal) this.drawReveal(pagesTaken);
 

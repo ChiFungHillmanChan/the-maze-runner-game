@@ -65,12 +65,12 @@ function staleMasks(L: Layout): Uint8Array[] {
 
 const wallsCache = new WeakMap<Layout, Walls[]>();
 
-/** The walls of state k as the map knows them: gates drawn open, vault doors drawn shut. */
+/** The walls of state k as the map knows them: gates drawn open, vault doors and the core door drawn shut. */
 function mapWallsAt(L: Layout, k: number): Walls {
   planThrough(L, nightOfState(k));
   let byState = wallsCache.get(L);
   if (!byState) wallsCache.set(L, (byState = []));
-  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [] }));
+  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen: false }));
 }
 
 /** What the player has seen of the maze, and when: the state index each cell was last seen at. */

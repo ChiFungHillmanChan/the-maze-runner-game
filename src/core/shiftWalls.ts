@@ -4,6 +4,7 @@ import type { Layout } from './layout';
 import type { BaseMaze } from './mazeGen';
 import { bfsDistances } from './pathfind';
 import { rngFor } from './rng';
+import { inSealed } from './sealed';
 import { SECTORS, isYard, sectorOfCell } from './sectors';
 import type { Vault } from './vaults';
 
@@ -22,6 +23,8 @@ export interface WallOptions {
   gatesClosed: boolean;
   /** Indices into `vaults` whose doors are open. */
   openVaults: number[];
+  /** The core door into the sealed block has been opened: it stays open for the rest of the run. */
+  coreDoorOpen: boolean;
 }
 
 export interface NightPlan {
@@ -42,8 +45,8 @@ interface Candidate {
  * Interior corners where exactly one of the four meeting edges is a wall. The four edges are the inner
  * edges of the 2×2 cell block around the corner, so that wall can slide through the corner onto the
  * collinear edge opposite it without clipping anything (both perpendicular edges are open), and the
- * block's four cells stay connected in either position. The block must avoid the Yard and the vaults,
- * which also keeps gates (Yard boundary) and vault doors (vault cell edges) out of it.
+ * block's four cells stay connected in either position. The block must avoid the Yard, the vaults and the
+ * sealed block, which also keeps gates (Yard boundary), vault doors (vault cell edges) and the core door out of it.
  */
 function shiftCandidates(base: BaseMaze, vaults: Vault[]): Candidate[] {
   const vaultCells = new Set(vaults.map((v) => v.cell));
@@ -52,7 +55,7 @@ function shiftCandidates(base: BaseMaze, vaults: Vault[]): Candidate[] {
     for (let px = 1; px < N; px++) {
       // Corner (px, py) is the north-west corner of cell (px, py).
       const cNW = cellIdx(px - 1, py - 1), cNE = cellIdx(px, py - 1), cSW = cellIdx(px - 1, py), cSE = cellIdx(px, py);
-      if ([cNW, cNE, cSW, cSE].some((c) => isYard(c) || vaultCells.has(c))) continue;
+      if ([cNW, cNE, cSW, cSE].some((c) => isYard(c) || vaultCells.has(c) || inSealed(base.sealed, c))) continue;
       const lines: [number, number][] = [
         [edgeBetween(cNW, cNE), edgeBetween(cSW, cSE)], // vertical line through the corner
         [edgeBetween(cNW, cSW), edgeBetween(cNE, cSE)], // horizontal line through the corner
@@ -113,6 +116,7 @@ export function wallsForState(layout: WallParts, state: Uint8Array, opts: WallOp
   layout.vaults.forEach((v, i) => {
     if (!opts.openVaults.includes(i)) walls[v.door] = 1;
   });
+  if (!opts.coreDoorOpen) walls[layout.base.sealed.door] = 1;
   return walls;
 }
 
@@ -124,8 +128,9 @@ function allReachable(walls: Walls, vaultCells: Set<number>): boolean {
 
 /**
  * First re-roll of the movers that changes enough of them and keeps every non-vault cell reachable, or
- * null. Reachability already follows from how shift walls are chosen (see shiftCandidates); the BFS
- * check guards that invariant.
+ * null. It checks with the core door open, so the sealed block counts too: shut, the door cuts off the block and
+ * nothing else, as no shift wall touches the block. Reachability already follows from how shift walls are chosen
+ * (see shiftCandidates); the BFS check guards that invariant.
  */
 function rollWave(
   seed: number, k: number, prev: Uint8Array, movers: ShiftWall[], parts: WallParts, vaultCells: Set<number>,
@@ -139,7 +144,7 @@ function rollWave(
       if (next[w.id] !== prev[w.id]) changed++;
     }
     if (changed < CONFIG.WAVE_MIN_CHANGE * movers.length) continue;
-    if (allReachable(wallsForState(parts, next, { gatesClosed: false, openVaults: [] }), vaultCells)) return next;
+    if (allReachable(wallsForState(parts, next, { gatesClosed: false, openVaults: [], coreDoorOpen: true }), vaultCells)) return next;
   }
   return null;
 }

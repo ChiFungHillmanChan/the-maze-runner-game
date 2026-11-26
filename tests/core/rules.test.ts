@@ -32,7 +32,7 @@ test('code match is exact and ordered', () => {
 
 test('newRun starts fresh each time', () => {
   const a = newRun();
-  expect(a).toEqual({ pages: [false, false, false, false, false, false], caught: 0, nightsOutside: 0, status: 'playing' });
+  expect(a).toEqual({ pages: [false, false, false, false, false, false], caught: 0, nightsOutside: 0, status: 'playing', coreDoorOpen: false });
   a.pages[0] = true;
   expect(newRun().pages[0]).toBe(false);
 });

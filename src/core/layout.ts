@@ -10,7 +10,7 @@ export interface Layout {
   /** Three landmarks per zone, zone-major then slot (placeLandmarks). */
   landmarks: Landmark[];
   vaults: Vault[];
-  /** Base walls minus every shift-wall edge. Gates and vault doors are 0 here; wallsForState applies them. */
+  /** Base walls minus every shift-wall edge. Gates, vault doors and the core door are 0 here; wallsForState applies them. */
   fixed: Walls;
   shiftWalls: ShiftWall[];
   /**
@@ -26,7 +26,7 @@ export interface Layout {
 
 export function buildLayout(seed: number): Layout {
   const base = generateBaseMaze(seed);
-  const landmarks = placeLandmarks(seed);
+  const landmarks = placeLandmarks(seed, base.sealed);
   const vaults = placeVaults(seed, base, landmarks);
   const shiftWalls = pickShiftWalls(seed, base, vaults);
   const fixed = base.walls.slice();

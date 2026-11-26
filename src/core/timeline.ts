@@ -78,6 +78,16 @@ export function vaultDoorPoseAt(vault: Vault, tp: TimePoint): number {
   return clamp01((tp.t - VAULT_CLOSE_AT) / CONFIG.VAULT_DOOR_TIME);
 }
 
+/**
+ * 1 = closed. The core door stands shut until the run opens it (`openedAt` null), then sinks over SEALED.doorTime real
+ * seconds from `openedAt` and stays open. Both times are the same real-seconds clock, so debug jumps and sleep never
+ * move it.
+ */
+export function coreDoorPoseAt(openedAt: number | null, now: number): number {
+  if (openedAt === null) return 1;
+  return 1 - clamp01((now - openedAt) / CONFIG.SEALED.doorTime);
+}
+
 /** True from VAULT_WARN s before the door starts closing until it has shut. */
 export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
   return isVaultNight(vault, tp) && tp.t >= VAULT_CLOSE_AT - CONFIG.VAULT_WARN && tp.t < VAULT_CLOSE_AT + CONFIG.VAULT_DOOR_TIME;
@@ -95,13 +105,13 @@ export function openVaultsAt(layout: Layout, tp: TimePoint): number {
 /**
  * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
  * DOOR_BLOCKS_ABOVE, as the player finds it (M11). A shift wall that is mid-slide blocks both of its edges, so
- * nothing passes where it still stands.
+ * nothing passes where it still stands. The core door is shut unless `coreDoorOpen` (RunState.coreDoorOpen).
  */
-export function wallsAt(layout: Layout, tp: TimePoint): Walls {
+export function wallsAt(layout: Layout, tp: TimePoint, coreDoorOpen = false): Walls {
   planThrough(layout, tp.day);
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
-  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults });
+  const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen });
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {
     if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;

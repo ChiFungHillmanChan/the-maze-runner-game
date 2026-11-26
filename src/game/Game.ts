@@ -7,7 +7,7 @@ import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { caughtEndsRun, exitUnlocked, newRun, type RunState } from '../core/rules';
 import { clearSave, loadMarks, saveMarks, saveRun, type KV, type SaveData, type Settings } from '../core/save';
-import { wallsAt } from '../core/timeline';
+import { coreDoorPoseAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
@@ -108,6 +108,8 @@ export class Game {
   private readonly doc: Document;
   /** 0..1 while the exit door sinks; -1 until the right code is entered. */
   private doorOpen = -1;
+  /** The viewSeconds at which the core door was opened in this session, null before; corePose() reads it. */
+  private coreDoorOpenedAt: number | null = null;
   /** The HUD day last seen, 0 before the first frame, so a Continue into overtime warns once. */
   private lastHudDay = 0;
   /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
@@ -151,13 +153,13 @@ export class Game {
     this.syncPages();
     const veil = buildHideVeil(tex);
     this.view.camera.add(veil);
-    this.night = new NightFlow(this.world, this.view.scene, veil);
+    this.night = new NightFlow(this.world, this.view.scene, veil, () => this.run.coreDoorOpen);
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run starts at day 1 in the Yard.
     const start = save ? continueTime(save.cycle) : undefined;
     this.clock = new GameClock(this.world.vaults.map((v) => v.nights), start);
     this.player = newPlayer(YARD_CENTRE);
-    if (save && start) Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start)));
+    if (save && start) Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose())));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
     this.sound = {
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.husks, movers: this.maze.moving,
@@ -322,7 +324,7 @@ export class Game {
       sound.silentSteps = this.ui.blackout.active || this.doorOpen >= 0;
       this.soundscape.update(sound);
     }
-    this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night);
+    this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run.coreDoorOpen);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
@@ -408,7 +410,7 @@ export class Game {
     this.lastHudDay = day;
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
-    const boxes = liveBoxSource(this.world, tp);
+    const boxes = liveBoxSource(this.world, tp, this.corePose());
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
@@ -448,6 +450,7 @@ export class Game {
     if (t.kind === 'page') this.takePage(t.page);
     else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.ui.exitPanel.open(this.run.pages);
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
+    else if (t.kind === 'coreDoor') this.openCoreDoor();
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4).
       this.ui.blackout.start(SLEEP_FADE_OUT, () => this.flow({ kind: 'sleep', night: this.clock.day }));
@@ -475,6 +478,23 @@ export class Game {
     this.exitProp.setLit(exitUnlocked(this.run.pages));
   }
 
+  /**
+   * The core door's pose now: shut (1) until the run opens it, then sinking over SEALED.doorTime real seconds. A run
+   * whose door was opened before this session (no opening time here) has it open from the first frame.
+   */
+  private corePose(): number {
+    return this.run.coreDoorOpen ? coreDoorPoseAt(this.coreDoorOpenedAt ?? -Infinity, this.viewSeconds) : 1;
+  }
+
+  /** The core door opens for good: the walls, the Husks' paths and the map's sight lines take it from now on. */
+  private openCoreDoor(): void {
+    if (this.run.coreDoorOpen) return;
+    this.run.coreDoorOpen = true;
+    this.coreDoorOpenedAt = this.viewSeconds;
+    this.night.setWalls(wallsAt(this.world, this.clock.timePoint(), true)); // the Husks path through it at once (ruling R13)
+    this.ui.notify('The sealed door grinds open.');
+  }
+
   private startEscape(): void {
     this.doorOpen = 0;
     this.audio.doorOpen(DOOR_OPEN_SECONDS);
@@ -495,7 +515,7 @@ export class Game {
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.flow({ kind: 'dawn', cycle: e.day });
     else if (e.type === 'wave' || e.type === 'vaultWarn' || e.type === 'vaultClosed') {
-      this.night.setWalls(wallsAt(this.world, tp)); // the Husks path round the new walls at once (ruling R13)
+      this.night.setWalls(wallsAt(this.world, tp, this.run.coreDoorOpen)); // the Husks path round the new walls at once (ruling R13)
       if (e.type === 'vaultWarn') this.ui.notify('The vault door is grinding shut.');
       if (e.type === 'vaultClosed') this.flow({ kind: 'vaultClosed', vaultCell: this.world.vaults[e.vault].cell, god: this.night.god });
     }
@@ -572,7 +592,7 @@ export class Game {
   private draw(dt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;
     const tp = this.clock.timePoint();
-    applyPoses(this.maze, this.world, tp);
+    applyPoses(this.maze, this.world, tp, this.corePose());
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
     const sky = skyAt(tp);
     applySky(sky, this.view.lights, scene);
@@ -613,6 +633,7 @@ export class Game {
       this.syncPages();
       this.ui.notify(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
     });
+    debug.addKey('O', DEBUG_CONTROLS['O'], () => this.openCoreDoor());
     debug.addKey('R', DEBUG_CONTROLS['R'], () => (debug.reveal = !debug.reveal));
     debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => this.ui.toggleMapReveal());
     debug.addKey('G', DEBUG_CONTROLS['G'], () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));

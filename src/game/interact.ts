@@ -1,7 +1,8 @@
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
 import { BEDROLL_ANCHOR } from '../core/placements';
-import { isOvertime, type RunState } from '../core/rules';
+import { exitUnlocked, isOvertime, type RunState } from '../core/rules';
+import { coreDoorSide } from '../core/sealed';
 import { gatePoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { PlayerState } from './player';
@@ -10,7 +11,8 @@ export type Interaction =
   | { kind: 'page'; page: number }
   | { kind: 'hide'; spot: number }
   | { kind: 'exit' }
-  | { kind: 'bedroll' };
+  | { kind: 'bedroll' }
+  | { kind: 'coreDoor' };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;
@@ -55,6 +57,9 @@ export function findInteraction(p: PlayerState, world: World, run: RunState, tp:
   for (const pp of world.pages) if (!run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
   for (const h of world.hideSpots) if (onWall(h.cell, h.side)) best = { kind: 'hide', spot: h.id };
   if (onWall(world.exit.cell, world.exit.side)) best = { kind: 'exit' };
+  // Phase 1 placeholder: holding all six pages opens the core door. Phase 4 replaces this with the Husk core.
+  const sealed = world.base.sealed;
+  if (exitUnlocked(run.pages) && !run.coreDoorOpen && onWall(sealed.outside, coreDoorSide(sealed))) best = { kind: 'coreDoor' };
   if (canSleep(tp) && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
   return best;
 }

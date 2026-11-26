@@ -30,7 +30,7 @@ test('page 1 lies at ring 20..28; pages 2-4 at ring 45 or more, in three distinc
 
 test("a hint names the zone by letter and name, where it lies, and where the spot is from that zone's nearest landmark (seeds 1..30)", () => {
   for (const w of WORLDS) {
-    const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.exit.cell];
+    const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
     w.pages.forEach((p, i) => {
       const c = named[i];
       const s = SECTORS[sectorOfCell(c)];
@@ -38,5 +38,19 @@ test("a hint names the zone by letter and name, where it lies, and where the spo
       const way = compassWord(near.cell, c);
       expect(p.hint).toContain(`zone ${s.letter} (${s.name}), ${s.place}, ${way === 'right by' ? way : `${way} of`} the ${near.name}`);
     });
+  }
+});
+
+test('page 6 sends the player to the sealed door, named from the maze cell outside it (seeds 1..30)', () => {
+  for (const w of WORLDS) {
+    const c = w.base.sealed.outside;
+    const s = SECTORS[sectorOfCell(c)];
+    const near = nearestLandmark(w, c);
+    const way = compassWord(near.cell, c);
+    const spot = `zone ${s.letter} (${s.name}), ${s.place}, ${way === 'right by' ? way : `${way} of`} the ${near.name}`;
+    expect(w.pages[5].hint).toBe(
+      `The runners never got past a sealed door in ${spot}. Behind it the walls stop moving, and somewhere in there is the way out: ` +
+      'a great carved door with a dial of six glyphs. With every page in hand, the sealed door will answer you. All six glyphs, in order. Please get out.',
+    );
   }
 });

@@ -24,12 +24,16 @@ export interface MazeMeshes {
   gateLeaves: THREE.Mesh[];
   /** Indexed like `world.vaults`; the geometry's base is at y = 0. */
   vaultDoors: THREE.Mesh[];
+  /** The core door into the sealed block, built like a vault door; it sinks once the run opens it. */
+  coreDoor: THREE.Mesh;
   /** Hanging ivy on fixed and boundary walls, tinted with the sector's moss colour. */
   ivy: THREE.InstancedMesh;
-  /** Shift walls, gate leaves and vault doors that moved in the last applyPoses. */
+  /** Shift walls, gate leaves, vault doors and the core door that moved in the last applyPoses. */
   moving: THREE.Mesh[];
   /** Indexed like `world.vaults`: the warning glyph over each door (ruling R17). */
   vaultGlyphs: VaultGlyph[];
+  /** The plaque over the core door, a plain ring on it, glowing steady. */
+  coreGlyph: VaultGlyph;
 }
 
 /**
@@ -65,6 +69,11 @@ const SHIFT_T = T - 4 * NUDGE;
 const VISUAL_LEN = LEN - 6 * NUDGE;
 /** Gate leaves and vault doors: thin enough to hide inside a wall. */
 const DOOR_T = T - 0.1;
+/**
+ * The core door is a heavier slab than a vault door, still inside the wall line so the plaque over it stands clear,
+ * and a few millimetres off every static and shift wall thickness, so it never z-fights the walls it meets.
+ */
+const CORE_DOOR_T = T - 6 * NUDGE;
 /** Open gate leaves tuck under the wall top. */
 const LEAF_H = H - 0.05;
 
@@ -160,18 +169,30 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     return mesh;
   });
 
+  // The core door: a full-height slab built like a vault door, in the same stone.
+  const sealed = world.base.sealed;
+  const coreDoor = wallMesh(wallGeometry(VISUAL_LEN, CORE_DOOR_T, H), doorMat, sealed.door, edgeCenter(sealed.door));
+  coreDoor.name = 'coreDoor';
+
   const plaqueGeo = wallGeometry(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
-  const markGeo = mergeGeometries([new THREE.RingGeometry(0.34, 0.46, 40), new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)]);
-  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, doorMat, markGeo, i));
+  const ringGeo = new THREE.RingGeometry(0.34, 0.46, 40);
+  const markGeo = mergeGeometries([ringGeo, new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)]);
+  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, doorMat, markGeo, `vaultGlyph${i}`));
+  // The same plaque over the core door, with an empty ring: no warning mark, as the door never shuts on anyone.
+  const coreGlyph = buildVaultGlyph(sealed.inside, sealed.door, plaqueGeo, doorMat, ringGeo, 'coreGlyph');
 
   const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
 
-  group.add(fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors, ...vaultGlyphs.flatMap((g) => [g.group, g.inner]));
-  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, ivy, moving: [], vaultGlyphs };
+  group.add(
+    fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor,
+    ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]),
+  );
+  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, coreDoor, ivy, moving: [], vaultGlyphs, coreGlyph };
 }
 
+/** A plaque and mark over a doorway into `cell` through `door`, on both faces; `name` names the outer face's group. */
 function buildVaultGlyph(
-  cell: number, door: number, plaqueGeo: THREE.BufferGeometry, plaqueMat: THREE.Material, markGeo: THREE.BufferGeometry, i: number,
+  cell: number, door: number, plaqueGeo: THREE.BufferGeometry, plaqueMat: THREE.Material, markGeo: THREE.BufferGeometry, name: string,
 ): VaultGlyph {
   const at = edgeCenter(door), inside = cellCenter(cell);
   const ox = Math.sign(at.x - inside.x), oz = Math.sign(at.z - inside.z); // out of the vault, a unit grid step
@@ -193,7 +214,7 @@ function buildVaultGlyph(
     group.add(plaque, mark);
     return { group, mark };
   };
-  const outer = face(1, `vaultGlyph${i}`), inner = face(-1, `vaultGlyph${i}Inner`);
+  const outer = face(1, name), inner = face(-1, `${name}Inner`);
   return { group: outer.group, inner: inner.group, marks: [outer.mark, inner.mark], material, pulsing: false };
 }
 
@@ -212,11 +233,11 @@ export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, se
 }
 
 /**
- * Moves every shift wall, gate half-leaf and vault door to its pose at `tp` and lists in `m.moving` the pieces
- * that moved since the last call while between their two rests. Vault doors rise out of the floor: the part
- * above it is pose * WALL_H tall.
+ * Moves every shift wall, gate half-leaf, vault door and the core door to its pose at `tp` and lists in `m.moving` the
+ * pieces that moved since the last call while between their two rests. Doors rise out of the floor: the part above it
+ * is pose * WALL_H tall. `corePose` is the core door's (coreDoorPoseAt), shut unless given.
  */
-export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint): void {
+export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose = 1): void {
   m.moving.length = 0;
   const shift = shiftPoseAt(world, tp);
   for (const sw of world.shiftWalls) {
@@ -230,12 +251,14 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint): void {
     place(m, m.gateLeaves[2 * i], a.x, 0, a.z, gate);
     place(m, m.gateLeaves[2 * i + 1], b.x, 0, b.z, gate);
   });
-  world.vaults.forEach((v, i) => {
-    const pose = vaultDoorPoseAt(v, tp);
-    const door = m.vaultDoors[i];
-    place(m, door, door.position.x, (pose - 1) * H, door.position.z, pose);
-    door.visible = pose > 0;
-  });
+  world.vaults.forEach((v, i) => placeDoor(m, m.vaultDoors[i], vaultDoorPoseAt(v, tp)));
+  placeDoor(m, m.coreDoor, corePose);
+}
+
+/** A door at `pose`: its top pose * WALL_H above the floor, hidden once it is all the way down. */
+function placeDoor(m: MazeMeshes, door: THREE.Mesh, pose: number): void {
+  place(m, door, door.position.x, (pose - 1) * H, door.position.z, pose);
+  door.visible = pose > 0;
 }
 
 /** Sets a piece's position. It is moving when the position changed and its pose is strictly between 0 and 1. */

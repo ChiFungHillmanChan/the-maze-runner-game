@@ -110,6 +110,25 @@ describe('maze meshes', () => {
     });
   });
 
+  test('the core door is closed and full height on its edge, under a ring glyph on its outer face', () => {
+    const s = w.base.sealed;
+    const b = boxOf(m.coreDoor);
+    expect(insideXZ(b, edgeBox(s.door))).toBe(true);
+    expect(b.min.y).toBeCloseTo(0);
+    expect(b.max.y).toBeCloseTo(CONFIG.WALL_H);
+    expect((m.coreDoor.material as THREE.MeshStandardMaterial).color.getHex()).toBe(
+      (m.vaultDoors[0].material as THREE.MeshStandardMaterial).color.getHex(),
+    );
+    const at = m.coreGlyph.group.getWorldPosition(new THREE.Vector3());
+    const door = edgeCenter(s.door), outside = cellCenter(s.outside);
+    const out = { x: outside.x - door.x, z: outside.z - door.z };
+    const beyond = ((at.x - door.x) * out.x + (at.z - door.z) * out.z) / Math.hypot(out.x, out.z);
+    expect(beyond).toBeGreaterThan(CONFIG.WALL_T / 2); // on the maze side of the wall line
+    expect(beyond).toBeLessThan(CONFIG.WALL_T);
+    expect(at.y).toBeGreaterThan(CONFIG.WALL_H - 2);
+    expect(m.coreGlyph.marks.length).toBeGreaterThan(0);
+  });
+
   test('one floor plane over the grid, grass over the Yard', () => {
     const floor = boxOf(m.group.getObjectByName('floor')!);
     expect(floor.max.x - floor.min.x).toBeCloseTo(CONFIG.GRID * CONFIG.CELL);

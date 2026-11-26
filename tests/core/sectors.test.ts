@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT, MID, N, YARD_CENTRE, cellIdx, cellXY } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
+import { inSealed, placeSealed } from '../../src/core/sealed';
 import { SECTORS, isYard, nearestLandmark, placeLandmarks, ringDist, sectorOfCell } from '../../src/core/sectors';
 
 /** The cell at compass bearing `deg` (0 = north = y decreasing, 90 = east) whose ring distance is `ring`. */
@@ -57,7 +58,8 @@ describe('zones', () => {
 
   test('landmarks: 3 per zone, in band, distinct, seeded', () => {
     for (let seed = 1; seed <= 30; seed++) {
-      const lm = placeLandmarks(seed);
+      const sealed = placeSealed(seed);
+      const lm = placeLandmarks(seed, sealed);
       expect(lm).toHaveLength(18);
       for (let z = 0; z < 6; z++) for (let s = 0; s < 3; s++) {
         const l = lm[3 * z + s];
@@ -68,11 +70,12 @@ describe('zones', () => {
         const [lo, hi] = CONFIG.LANDMARK_RINGS[s];
         expect(ringDist(l.cell)).toBeGreaterThanOrEqual(lo);
         expect(ringDist(l.cell)).toBeLessThanOrEqual(hi);
+        expect(inSealed(sealed, l.cell)).toBe(false);
       }
       expect(new Set(lm.map((l) => l.cell)).size).toBe(18);
-      expect(placeLandmarks(seed)).toEqual(lm);
+      expect(placeLandmarks(seed, sealed)).toEqual(lm);
     }
-    expect(placeLandmarks(8)).not.toEqual(placeLandmarks(7));
+    expect(placeLandmarks(8, placeSealed(8))).not.toEqual(placeLandmarks(7, placeSealed(7)));
   });
 
   test("nearestLandmark stays in the cell's zone", () => {

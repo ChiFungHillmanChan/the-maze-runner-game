@@ -100,11 +100,11 @@ export function staticBoxSource(walls: Walls): BoxSource {
   };
 }
 
-/** The poses at one time point, each worked out on first use. */
+/** The poses at one time point, each worked out on first use, and the core door's (coreDoorPoseAt, real time). */
 class PosesAt {
   private shift?: Float32Array;
   private gate?: number;
-  constructor(private readonly layout: Layout, private readonly tp: TimePoint) {}
+  constructor(private readonly layout: Layout, private readonly tp: TimePoint, readonly corePose: number) {}
   shiftPose(id: number): number { return (this.shift ??= shiftPoseAt(this.layout, this.tp))[id]; }
   gatePose(): number { return (this.gate ??= gatePoseAt(this.tp)); }
   doorPose(vault: number): number { return vaultDoorPoseAt(this.layout.vaults[vault], this.tp); }
@@ -133,7 +133,7 @@ function leafBox(edge: number, side: -1 | 1, pose: number): WallBox {
   return boxAt(c.x, c.z, lineOf(edge), WALL_LENGTH / 2, true);
 }
 
-/** Shift walls, gate half-leaves and vault doors. Every box they give is `moving`, at rest too. */
+/** Shift walls, gate half-leaves, vault doors and the core door. Every box they give is `moving`, at rest too. */
 function buildMovers(world: Layout): Mover[] {
   const out: Mover[] = [];
   for (const sw of world.shiftWalls) {
@@ -153,6 +153,8 @@ function buildMovers(world: Layout): Mover[] {
     const door: WallBox = { ...edgeBox(v.door), moving: true };
     out.push(mover([door], (p) => (p.doorPose(i) > DOOR_BLOCKS_ABOVE ? door : null)));
   });
+  const core: WallBox = { ...edgeBox(world.base.sealed.door), moving: true };
+  out.push(mover([core], (p) => (p.corePose > DOOR_BLOCKS_ABOVE ? core : null)));
   return out;
 }
 
@@ -219,15 +221,16 @@ const liveParts = new WeakMap<World, { fixed: BoxSource; props: WallBox[]; mover
 
 /**
  * The walls at `tp`: fixed walls, the boundary and the solid props (cached per world), plus the moving pieces at their
- * poses. Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source.
+ * poses. Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source. `corePose` is
+ * the core door's (coreDoorPoseAt): shut unless given.
  */
-export function liveBoxSource(world: World, tp: TimePoint): BoxSource {
+export function liveBoxSource(world: World, tp: TimePoint, corePose = 1): BoxSource {
   let parts = liveParts.get(world);
   if (!parts) {
     liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props: propBoxes(world), movers: moversByCell(buildMovers(world)) }));
   }
   const { fixed, props, movers } = parts;
-  const poses = new PosesAt(world, tp);
+  const poses = new PosesAt(world, tp, corePose);
   const g = CONFIG.CELL;
   return (x, z) => {
     const out = fixed(x, z);
