@@ -1,0 +1,274 @@
+import { expect, test } from 'vitest';
+import type { KV } from '../../../src/core/save';
+import {
+  AVAILABLE,
+  GRAPHICS_KEY,
+  choose,
+  isPhone,
+  legacyTier,
+  loadGraphics,
+  lowerOne,
+  presetBelow,
+  presetOf,
+  presetValues,
+  saveGraphics,
+  setValue,
+  type Device,
+  type GraphicsSettings,
+  type GraphicsValues,
+} from '../../../src/render/gfx/settings';
+
+const desk: Device = { touch: false, shortSide: 1080 };
+const phone: Device = { touch: true, shortSide: 390 };
+const tablet: Device = { touch: true, shortSide: 820 };
+
+const mem = (init: Record<string, string> = {}): KV & { data: Record<string, string> } => {
+  const data = { ...init };
+  return {
+    data,
+    getItem: (k) => (k in data ? data[k] : null),
+    setItem: (k, v) => {
+      data[k] = v;
+    },
+    removeItem: (k) => {
+      delete data[k];
+    },
+  };
+};
+
+test('presets match the design table', () => {
+  expect(presetValues('low', desk)).toMatchObject({ pixelBudget: 1.0, dynamicRes: true, fpsLimit: 60, shadows: 'low', ao: false, grass: 'short', detail: 'near', glow: false, textures: 'low', smoothing: false, fx: 'low', faces: 8, autoSmooth: true });
+  expect(presetValues('medium', desk)).toMatchObject({ pixelBudget: 2.2, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'high', faces: 15 });
+  expect(presetValues('high', desk)).toMatchObject({ pixelBudget: 4.0, shadows: 'high', ao: true, detail: 'far', smoothing: true, fx: 'high', faces: 25 });
+  expect(presetValues('ultra', desk)).toMatchObject({ pixelBudget: 8.0, dynamicRes: false, fpsLimit: 0, shadows: 'ultra', grass: 'dense', autoSmooth: false, fx: 'high', faces: 40 });
+});
+
+test('Low on a phone: no shadows and a 30 fps limit', () => {
+  expect(presetValues('low', phone)).toMatchObject({ shadows: 'off', fpsLimit: 30 });
+  // Only Low on a phone is trimmed.
+  expect(presetValues('low', tablet)).toMatchObject({ shadows: 'low', fpsLimit: 60 });
+  expect(presetValues('medium', phone)).toMatchObject({ shadows: 'medium', fpsLimit: 60 });
+});
+
+test('isPhone: a touch screen with a short side under the tablet cut-off', () => {
+  expect(isPhone(phone)).toBe(true);
+  expect(isPhone(tablet)).toBe(false);
+  expect(isPhone({ touch: false, shortSide: 390 })).toBe(false);
+});
+
+test('presetValues returns a fresh object each call', () => {
+  const a = presetValues('high', desk);
+  const b = presetValues('high', desk);
+  expect(a).toEqual(b);
+  expect(a).not.toBe(b);
+  expect(a.resScale).toBe(1);
+  expect(a.showFps).toBe(false);
+});
+
+test('first start reads the old Graphics row once: high → High, low → Low, auto → Auto', () => {
+  expect(loadGraphics(mem(), desk, 'high', 'medium').choice).toBe('high');
+  expect(loadGraphics(mem(), desk, 'low', 'medium').choice).toBe('low');
+  const a = loadGraphics(mem(), desk, 'auto', 'medium');
+  expect(a.choice).toBe('auto');
+  expect(a.values).toEqual(presetValues('medium', desk));
+  expect(a.firstRunDone).toBe(false);
+  expect(a.auto).toBeNull();
+  expect(a.smoothStreak).toBe(0);
+  expect(a.steppedLastSession).toBe(false);
+});
+
+test('once stored, the old Graphics row is no longer read', () => {
+  const kv = mem();
+  const first = choose(loadGraphics(kv, desk, 'low', 'medium'), 'ultra', desk, 'medium');
+  expect(saveGraphics(kv, first)).toBe(true);
+  expect(loadGraphics(kv, desk, 'high', 'medium').choice).toBe('ultra');
+});
+
+test('save and load round-trip; Auto follows the current auto preset on load', () => {
+  const kv = mem();
+  const s = loadGraphics(kv, desk, 'auto', 'medium');
+  const withRecord: GraphicsSettings = {
+    ...s,
+    firstRunDone: true,
+    smoothStreak: 3,
+    steppedLastSession: true,
+    auto: { renderer: 'ANGLE (Apple M2)', preset: 'medium', measured: [{ preset: 'high', ms: 21.5 }, { preset: 'medium', ms: 9 }] },
+  };
+  expect(saveGraphics(kv, withRecord)).toBe(true);
+  expect(Object.keys(kv.data)).toEqual([GRAPHICS_KEY]);
+
+  const same = loadGraphics(kv, desk, 'auto', 'medium');
+  expect(same).toEqual(withRecord);
+
+  const higher = loadGraphics(kv, desk, 'auto', 'high');
+  expect(higher.choice).toBe('auto');
+  expect(higher.values).toEqual(presetValues('high', desk));
+  expect(higher.auto).toEqual(withRecord.auto);
+
+  // A custom set comes back as saved.
+  const custom = setValue(choose(s, 'high', desk, 'medium'), 'resScale', 0.75);
+  expect(custom.choice).toBe('custom');
+  saveGraphics(kv, custom);
+  expect(loadGraphics(kv, desk, 'auto', 'low')).toEqual(custom);
+});
+
+test('Review Focus 1: corrupt, partial or foreign JSON never throws', () => {
+  for (const raw of ['{', 'null', '[]', '"x"', '{"choice":"turbo"}', '{"choice":"custom","values":{"shadows":"giant","resScale":7}}'])
+    expect(() => loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'medium')).not.toThrow();
+  const s = loadGraphics(mem({ [GRAPHICS_KEY]: '{"choice":"custom","values":{"shadows":"giant","resScale":7}}' }), desk, 'auto', 'medium');
+  expect(s.values.shadows).toBe('medium'); // bad field → the medium preset's
+  expect(s.values.resScale).toBe(1); // out of 0.5..1 → the preset's
+  expect(loadGraphics(null, desk, 'auto', 'low').values).toEqual(presetValues('low', desk));
+  expect(saveGraphics(null, s)).toBe(false);
+  // Anything that is not a stored object with a known choice is a first start: the old row's choice, nothing done yet.
+  for (const raw of ['null', '[]', '"x"', '{"choice":"turbo"}']) {
+    const f = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'low', 'medium');
+    expect(f.choice).toBe('low');
+    expect(f.firstRunDone).toBe(false);
+  }
+});
+
+test('Custom: bad fields fall back one by one, to the Medium preset\'s', () => {
+  const raw = JSON.stringify({
+    choice: 'custom',
+    values: { shadows: 'ultra', resScale: 0.72, fpsLimit: 45, dynamicRes: 'yes', smoothing: true, faces: 2.5, grass: 'dense', pixelBudget: 'lots' },
+    auto: { renderer: 7, preset: 'high', measured: [] },
+    smoothStreak: -2,
+    firstRunDone: 'sure',
+  });
+  const s = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'low');
+  const medium = presetValues('medium', desk);
+  expect(s.choice).toBe('custom');
+  expect(s.values.shadows).toBe('ultra'); // valid, kept
+  expect(s.values.smoothing).toBe(true); // valid, kept
+  expect(s.values.grass).toBe('dense'); // valid, kept
+  expect(s.values.resScale).toBe(medium.resScale); // not a 0.05 step
+  expect(s.values.fpsLimit).toBe(medium.fpsLimit);
+  expect(s.values.dynamicRes).toBe(medium.dynamicRes);
+  expect(s.values.faces).toBe(medium.faces);
+  expect(s.values.pixelBudget).toBe(medium.pixelBudget);
+  expect(s.auto).toBeNull();
+  expect(s.smoothStreak).toBe(0);
+  expect(s.firstRunDone).toBe(false);
+});
+
+test('a stored named preset follows the table, not its stored values, and keeps showFps', () => {
+  const raw = JSON.stringify({ choice: 'high', values: { shadows: 'ultra', resScale: 0.75, faces: 3, showFps: true }, firstRunDone: true });
+  const s = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'low');
+  expect(s.choice).toBe('high');
+  expect(s.values).toEqual({ ...presetValues('high', desk), showFps: true });
+  expect(s.firstRunDone).toBe(true);
+  for (const c of ['low', 'medium', 'ultra'] as const) {
+    const r = JSON.stringify({ choice: c, values: { shadows: 'off', fx: 'low' } });
+    expect(loadGraphics(mem({ [GRAPHICS_KEY]: r }), phone, 'auto', 'high').values).toEqual(presetValues(c, phone));
+  }
+});
+
+test('resScale accepts 0.5 to 1 in 0.05 steps only', () => {
+  const load = (r: unknown) => loadGraphics(mem({ [GRAPHICS_KEY]: JSON.stringify({ choice: 'custom', values: { resScale: r } }) }), desk, 'auto', 'medium').values.resScale;
+  expect(load(0.5)).toBe(0.5);
+  expect(load(0.85)).toBe(0.85);
+  expect(load(1)).toBe(1);
+  expect(load(0.45)).toBe(1);
+  expect(load(0.87)).toBe(1);
+  expect(load('0.8')).toBe(1);
+});
+
+test('storage that throws on write is refused, not raised', () => {
+  const kv: KV = { getItem: () => null, setItem: () => { throw new Error('quota'); }, removeItem: () => {} };
+  expect(saveGraphics(kv, loadGraphics(kv, desk, 'auto', 'medium'))).toBe(false);
+  const blocked: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => {}, removeItem: () => {} };
+  expect(loadGraphics(blocked, desk, 'low', 'medium').choice).toBe('low');
+});
+
+test('choose stores the preset\'s values; custom keeps the current ones', () => {
+  const s0 = loadGraphics(mem(), desk, 'auto', 'medium');
+  const ultra = choose(s0, 'ultra', desk, 'medium');
+  expect(ultra.choice).toBe('ultra');
+  expect(ultra.values).toEqual(presetValues('ultra', desk));
+  const auto = choose(ultra, 'auto', desk, 'low');
+  expect(auto.choice).toBe('auto');
+  expect(auto.values).toEqual(presetValues('low', desk));
+  const custom = choose(ultra, 'custom', desk, 'low');
+  expect(custom.choice).toBe('custom');
+  expect(custom.values).toEqual(ultra.values);
+  // The rest of the record is carried over, and the input is not changed.
+  const marked = { ...s0, firstRunDone: true, smoothStreak: 2 };
+  expect(choose(marked, 'low', desk, 'medium')).toMatchObject({ firstRunDone: true, smoothStreak: 2 });
+  expect(s0.choice).toBe('auto');
+});
+
+test('changing one setting makes the choice Custom and keeps the rest', () => {
+  const s = setValue(choose(loadGraphics(mem(), desk, 'auto', 'high'), 'high', desk, 'high'), 'shadows', 'low');
+  expect(s.choice).toBe('custom');
+  expect(s.values).toEqual({ ...presetValues('high', desk), shadows: 'low' });
+});
+
+test('presetBelow: Ultra→High→Medium→Low→Low', () => {
+  expect(presetBelow('ultra')).toBe('high');
+  expect(presetBelow('high')).toBe('medium');
+  expect(presetBelow('medium')).toBe('low');
+  expect(presetBelow('low')).toBe('low');
+});
+
+test('lowerOne: Ultra→High→Medium→Low→Low; Auto lowers from the auto preset; Custom from its tier', () => {
+  const base = loadGraphics(mem(), desk, 'auto', 'medium');
+  let s = choose(base, 'ultra', desk, 'medium');
+  const seen: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    s = lowerOne(s, desk, 'medium');
+    seen.push(s.choice);
+  }
+  expect(seen).toEqual(['high', 'medium', 'low', 'low']);
+  expect(s.values).toEqual(presetValues('low', desk));
+
+  // Auto at High lowers to Medium, named.
+  const auto = choose(base, 'auto', desk, 'high');
+  expect(lowerOne(auto, desk, 'high').choice).toBe('medium');
+  expect(presetOf(auto, 'high')).toBe('high');
+
+  // Custom with high shadows counts as High; with off shadows as Low.
+  const customHigh = setValue(choose(base, 'low', desk, 'medium'), 'shadows', 'ultra');
+  expect(presetOf(customHigh, 'low')).toBe('high');
+  expect(lowerOne(customHigh, desk, 'low').choice).toBe('medium');
+  const customLow = setValue(choose(base, 'ultra', desk, 'medium'), 'shadows', 'off');
+  expect(presetOf(customLow, 'high')).toBe('low');
+  expect(lowerOne(customLow, desk, 'high').choice).toBe('low');
+});
+
+test('legacyTier maps shadows to the old tiers', () => {
+  const v = (shadows: GraphicsValues['shadows']): GraphicsValues => ({ ...presetValues('medium', desk), shadows });
+  expect(legacyTier(v('off'))).toBe('low');
+  expect(legacyTier(v('low'))).toBe('low');
+  expect(legacyTier(v('medium'))).toBe('medium');
+  expect(legacyTier(v('high'))).toBe('high');
+  expect(legacyTier(v('ultra'))).toBe('high');
+});
+
+test('only stage 0 settings are shown', () => {
+  expect([...AVAILABLE].sort()).toEqual(['autoSmooth', 'dynamicRes', 'fpsLimit', 'resScale', 'shadows', 'showFps', 'smoothing']);
+});
+
+test('Show frame rate is a display preference: it never makes the choice Custom', () => {
+  const high = choose(loadGraphics(mem(), desk, 'auto', 'medium'), 'high', desk, 'medium');
+  const on = setValue(high, 'showFps', true);
+  expect(on.choice).toBe('high');
+  expect(on.values).toEqual({ ...high.values, showFps: true });
+  // Other settings still do.
+  expect(setValue(high, 'shadows', 'low').choice).toBe('custom');
+});
+
+test('choose and Auto on load keep the saved showFps', () => {
+  const s0 = loadGraphics(mem(), desk, 'auto', 'medium');
+  const on = setValue(s0, 'showFps', true);
+  expect(on.choice).toBe('auto');
+  for (const c of ['low', 'medium', 'high', 'ultra', 'auto', 'custom'] as const)
+    expect(choose(on, c, desk, 'high').values.showFps).toBe(true);
+  expect(choose(on, 'low', desk, 'medium').values).toEqual({ ...presetValues('low', desk), showFps: true });
+
+  const kv = mem();
+  expect(saveGraphics(kv, on)).toBe(true);
+  const back = loadGraphics(kv, desk, 'auto', 'high');
+  expect(back.choice).toBe('auto');
+  expect(back.values).toEqual({ ...presetValues('high', desk), showFps: true });
+});

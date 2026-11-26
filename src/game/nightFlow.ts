@@ -293,14 +293,20 @@ export class NightFlow {
     return `Husk ${this.nextId++} out of the nearest burrow`;
   }
 
-  /** Every figure's body shown for the length of `compile`, so the Husk and veil materials compile up front. */
-  warmUp(compile: () => void): void {
+  /**
+   * Every figure's body shown for the length of the synchronous call of `compile`, so the Husk and veil materials compile
+   * up front. Returns what `compile` returns, so a caller can await compileAsync.
+   */
+  warmUp<T>(compile: () => T): T {
     this.pool.revealAll(true);
     const veil = this.veil.visible;
     this.veil.visible = true;
-    compile();
-    this.veil.visible = veil;
-    this.pool.revealAll(false);
+    try {
+      return compile();
+    } finally {
+      this.veil.visible = veil;
+      this.pool.revealAll(false);
+    }
   }
 
   private spawnNight(tp: TimePoint): void {

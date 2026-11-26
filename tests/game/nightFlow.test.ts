@@ -594,3 +594,19 @@ test('at dawn the frozen Husks go at once, so every figure is back in the pool o
   for (let i = 0; i < HUSK_POOL; i++) flow.debugSpawn(p, night(1));
   expect(flow.husks).toHaveLength(HUSK_POOL);
 });
+
+test('warmUp returns what compile returns, and the figures and veil are hidden again afterwards', () => {
+  const { scene, veil, flow } = make();
+  expect(shownFigures(scene)).toBe(0);
+  expect(veil.visible).toBe(false);
+  let during = { figures: 0, veil: false };
+  const out = flow.warmUp(() => {
+    during = { figures: shownFigures(scene), veil: veil.visible };
+    return 'compiled';
+  });
+  expect(out).toBe('compiled');
+  expect(during.figures).toBeGreaterThan(0);
+  expect(during.veil).toBe(true);
+  expect(shownFigures(scene)).toBe(0);
+  expect(veil.visible).toBe(false);
+});

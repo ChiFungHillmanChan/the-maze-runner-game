@@ -1,0 +1,239 @@
+import { CONFIG } from '../../config';
+import type { KV, QualitySetting } from '../../core/save';
+import type { Tier } from '../quality';
+
+// The graphics settings: a choice (Auto, a preset, or Custom) and the values it stands for, kept under their own
+// storage key. Pure, so it runs in Node: no three.js, no DOM. The controller, the menu and the scene build on these
+// names. Nothing here throws: blocked storage, bad JSON and values of the wrong shape read as the preset's own.
+
+export type Preset = 'low' | 'medium' | 'high' | 'ultra';
+export type Choice = 'auto' | Preset | 'custom';
+export type ShadowLevel = 'off' | 'low' | 'medium' | 'high' | 'ultra';
+
+export interface GraphicsValues {
+  /** Millions of pixels a frame may draw at most: the resolution ceiling a preset sets. */
+  pixelBudget: number;
+  dynamicRes: boolean;
+  /** The render scale the player picks, 0.5..1 in 0.05 steps. */
+  resScale: number;
+  /** Frames per second to hold; 0 is no limit. */
+  fpsLimit: 30 | 60 | 0;
+  shadows: ShadowLevel;
+  ao: boolean;
+  grass: 'short' | 'normal' | 'dense';
+  detail: 'near' | 'medium' | 'far';
+  glow: boolean;
+  textures: 'low' | 'high';
+  smoothing: boolean;
+  fx: 'low' | 'high';
+  /** How many faces' worth of detail people get. */
+  faces: number;
+  /** Whether the game may step the preset down by itself when the frame rate drops. */
+  autoSmooth: boolean;
+  showFps: boolean;
+}
+
+/** A setting the player can change: all of them but the budget, which only a preset sets. */
+export type SettingKey = Exclude<keyof GraphicsValues, 'pixelBudget'>;
+
+/** What Auto learned about this device: the renderer it saw, the preset it settled on, and what it measured. */
+export interface AutoRecord {
+  renderer: string;
+  preset: Preset;
+  measured: { preset: Preset; ms: number }[];
+}
+
+export interface GraphicsSettings {
+  choice: Choice;
+  values: GraphicsValues;
+  auto: AutoRecord | null;
+  firstRunDone: boolean;
+  smoothStreak: number;
+  steppedLastSession: boolean;
+}
+
+export interface Device {
+  touch: boolean;
+  shortSide: number;
+}
+
+export const GRAPHICS_KEY = 'shiftwall.graphics.v1';
+
+/** The settings that do something yet and so are shown (stage 0); the rest wait for their stages. */
+export const AVAILABLE: ReadonlySet<SettingKey> = new Set<SettingKey>([
+  'dynamicRes',
+  'resScale',
+  'fpsLimit',
+  'shadows',
+  'smoothing',
+  'autoSmooth',
+  'showFps',
+]);
+
+/** A touch screen smaller than a tablet, by the same cut-off the old Graphics tiers use. */
+export function isPhone(d: Device): boolean {
+  return d.touch && d.shortSide < CONFIG.QUALITY.tabletShortSide;
+}
+
+const PRESETS: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
+const CHOICES: readonly Choice[] = ['auto', ...PRESETS, 'custom'];
+const SHADOWS: readonly ShadowLevel[] = ['off', 'low', 'medium', 'high', 'ultra'];
+
+/** The design table: what each preset stands for, before the device trims it. */
+const TABLE: Record<Preset, GraphicsValues> = {
+  low: { pixelBudget: 1.0, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'low', ao: false, grass: 'short', detail: 'near', glow: false, textures: 'low', smoothing: false, fx: 'low', faces: 8, autoSmooth: true, showFps: false },
+  medium: { pixelBudget: 2.2, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'high', faces: 15, autoSmooth: true, showFps: false },
+  high: { pixelBudget: 4.0, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'high', ao: true, grass: 'normal', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 25, autoSmooth: true, showFps: false },
+  ultra: { pixelBudget: 8.0, dynamicRes: false, resScale: 1, fpsLimit: 0, shadows: 'ultra', ao: true, grass: 'dense', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 40, autoSmooth: false, showFps: false },
+};
+
+/** A fresh copy of `p`'s values for `d`: Low on a phone draws no shadows and holds 30 fps, to spare the battery. */
+export function presetValues(p: Preset, d: Device): GraphicsValues {
+  const v = { ...TABLE[p] };
+  if (p === 'low' && isPhone(d)) {
+    v.shadows = 'off';
+    v.fpsLimit = 30;
+  }
+  return v;
+}
+
+/** One check per field: whether a stored value is one the setting allows. */
+const VALID: { [K in keyof GraphicsValues]: (x: unknown) => x is GraphicsValues[K] } = {
+  pixelBudget: (x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0.5 && x <= 8,
+  dynamicRes: isBool,
+  resScale: (x): x is number => typeof x === 'number' && x >= 0.5 && x <= 1 && Math.abs(x * 20 - Math.round(x * 20)) < 1e-6,
+  fpsLimit: (x): x is 30 | 60 | 0 => x === 30 || x === 60 || x === 0,
+  shadows: (x): x is ShadowLevel => SHADOWS.includes(x as ShadowLevel),
+  ao: isBool,
+  grass: (x): x is 'short' | 'normal' | 'dense' => x === 'short' || x === 'normal' || x === 'dense',
+  detail: (x): x is 'near' | 'medium' | 'far' => x === 'near' || x === 'medium' || x === 'far',
+  glow: isBool,
+  textures: (x): x is 'low' | 'high' => x === 'low' || x === 'high',
+  smoothing: isBool,
+  fx: (x): x is 'low' | 'high' => x === 'low' || x === 'high',
+  faces: (x): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 40,
+  autoSmooth: isBool,
+  showFps: isBool,
+};
+
+function isBool(x: unknown): x is boolean {
+  return typeof x === 'boolean';
+}
+
+const isPreset = (x: unknown): x is Preset => PRESETS.includes(x as Preset);
+const isChoice = (x: unknown): x is Choice => CHOICES.includes(x as Choice);
+
+/** `raw`'s fields where they are allowed, else `base`'s: one bad field never costs the others. `only` limits which are read. */
+function readValues(raw: unknown, base: GraphicsValues, only?: (keyof GraphicsValues)[]): GraphicsValues {
+  const out = { ...base };
+  if (typeof raw !== 'object' || raw === null) return out;
+  const r = raw as Record<string, unknown>;
+  const set = <K extends keyof GraphicsValues>(k: K): void => {
+    if (VALID[k](r[k])) out[k] = r[k] as GraphicsValues[K];
+  };
+  (only ?? (Object.keys(VALID) as (keyof GraphicsValues)[])).forEach(set);
+  return out;
+}
+
+function readAuto(raw: unknown): AutoRecord | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const a = raw as Record<string, unknown>;
+  if (typeof a.renderer !== 'string' || !isPreset(a.preset) || !Array.isArray(a.measured)) return null;
+  const measured: AutoRecord['measured'] = [];
+  for (const m of a.measured) {
+    const e = m as { preset?: unknown; ms?: unknown } | null;
+    if (typeof e !== 'object' || e === null || !isPreset(e.preset) || typeof e.ms !== 'number' || !Number.isFinite(e.ms)) return null;
+    measured.push({ preset: e.preset, ms: e.ms });
+  }
+  return { renderer: a.renderer, preset: a.preset, measured };
+}
+
+function readStored(kv: KV | null): unknown {
+  try {
+    const raw = kv?.getItem(GRAPHICS_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The stored settings, or on a first start (nothing stored, or nothing readable) the old Graphics row's choice: High
+ * and Low carry over as those presets, Auto as Auto. Auto takes the values of today's `autoPreset` and a named preset
+ * those of the table, so a saved one follows later retuning; both keep the saved Show frame rate. Only Custom keeps its
+ * stored values, field by field: a field that is missing or not allowed takes the Medium preset's.
+ */
+export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, autoPreset: Preset): GraphicsSettings {
+  const s = readStored(kv) as Record<string, unknown> | null;
+  const stored = typeof s === 'object' && s !== null && !Array.isArray(s) && isChoice(s.choice) ? s : null;
+  const choice: Choice = stored ? (stored.choice as Choice) : legacy;
+  const base = presetValues(choice === 'auto' ? autoPreset : choice === 'custom' ? 'medium' : choice, d);
+  const whole = (x: unknown): number => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : 0);
+  return {
+    choice,
+    // Only Custom keeps its stored values, so a saved preset follows the table when later stages retune it. Show frame
+    // rate is a display preference and is kept in every case.
+    values: stored ? readValues(stored.values, base, choice === 'custom' ? undefined : ['showFps']) : base,
+    auto: stored ? readAuto(stored.auto) : null,
+    firstRunDone: stored?.firstRunDone === true,
+    smoothStreak: whole(stored?.smoothStreak),
+    steppedLastSession: stored?.steppedLastSession === true,
+  };
+}
+
+/** False when there is no storage or the write was refused; never throws. */
+export function saveGraphics(kv: KV | null, s: GraphicsSettings): boolean {
+  if (!kv) return false;
+  try {
+    kv.setItem(
+      GRAPHICS_KEY,
+      JSON.stringify({
+        choice: s.choice,
+        values: s.values,
+        auto: s.auto,
+        firstRunDone: s.firstRunDone,
+        smoothStreak: s.smoothStreak,
+        steppedLastSession: s.steppedLastSession,
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `c` as the choice: a preset (or Auto, by `autoPreset`) brings its values, all but Show frame rate, which is the
+ * player's display preference and stays; Custom keeps the values in hand.
+ */
+export function choose(s: GraphicsSettings, c: Choice, d: Device, autoPreset: Preset): GraphicsSettings {
+  if (c === 'custom') return { ...s, choice: c };
+  return { ...s, choice: c, values: { ...presetValues(c === 'auto' ? autoPreset : c, d), showFps: s.values.showFps } };
+}
+
+/** One setting changed by hand: the choice becomes Custom and the other values stay. Show frame rate leaves the choice be. */
+export function setValue<K extends SettingKey>(s: GraphicsSettings, k: K, v: GraphicsValues[K]): GraphicsSettings {
+  return { ...s, choice: k === 'showFps' ? s.choice : 'custom', values: { ...s.values, [k]: v } };
+}
+
+/** The old tier a set of values draws like: by its shadows, the part that cost the most. */
+export function legacyTier(v: GraphicsValues): Tier {
+  if (v.shadows === 'off' || v.shadows === 'low') return 'low';
+  return v.shadows === 'medium' ? 'medium' : 'high';
+}
+
+/** The preset the settings stand on: Auto's, the choice itself, or for Custom the nearest by its old tier. */
+export function presetOf(s: GraphicsSettings, autoPreset: Preset): Preset {
+  if (s.choice === 'auto') return autoPreset;
+  return s.choice === 'custom' ? legacyTier(s.values) : s.choice;
+}
+
+/** The next preset down; Low is the floor. */
+export function presetBelow(p: Preset): Preset {
+  return p === 'ultra' ? 'high' : p === 'high' ? 'medium' : 'low';
+}
+
+/** One preset lower than where the settings stand, chosen by name (so Auto and Custom become that preset). */
+export function lowerOne(s: GraphicsSettings, d: Device, autoPreset: Preset): GraphicsSettings {
+  return choose(s, presetBelow(presetOf(s, autoPreset)), d, autoPreset);
+}

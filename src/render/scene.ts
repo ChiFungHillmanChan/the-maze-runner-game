@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { pixelRatioFor, type Tier } from './quality';
+import { pixelRatioForBudget } from './gfx/budget';
+import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
+import type { Tier } from './quality';
 import { FOG_NEAR_SHARE, mixHex, type Sky } from './sky';
 
 export interface SceneLights {
@@ -15,9 +17,19 @@ export interface SceneKit {
   lights: SceneLights;
   /** Unit vector toward the sun (or moon). followShadow keeps the light on this bearing. */
   sunDir: THREE.Vector3;
-  /** The graphics tier and render scale the scene draws at; setQuality changes them. */
+  /** The graphics tier (legacyTier of the values) and render scale the scene draws at; applyGraphics changes them. */
   readonly quality: { readonly tier: Tier; readonly scale: number };
-  /** Draws at `tier` and render `scale` from now on (applyQuality); true when the shadows turned on or off. */
+  /**
+   * Draws at the graphics `v` and render `scale` from now on, sized to the container as it is now (applyGraphics); true
+   * when the shadows turned on or off.
+   */
+  applyGraphics(v: Readonly<GraphicsValues>, scale: number): boolean;
+  /**
+   * The old Graphics row's way in, kept only until Game.ts moves to the GraphicsController. A `tier` other than the one
+   * last asked for (the start's, or the last setQuality's) applies that tier's desktop preset at `scale`. The same tier
+   * at a new `scale` reapplies the last values (a custom set stays) at it; the same tier and scale do nothing and
+   * return false. Otherwise as applyGraphics.
+   */
   setQuality(tier: Tier, scale: number): boolean;
   resize(): void;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
@@ -98,30 +110,42 @@ export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: n
 
 /**
  * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
- * Its canvas goes into `container`, which createScene sizes it to. Smoothing (MSAA) is the load-time tier's and is
- * fixed for the session: it belongs to the WebGL context.
+ * Its canvas goes into `container`, which createScene sizes it to. Smoothing (MSAA) is fixed for the session: it belongs
+ * to the WebGL context. Shadows start off; createScene turns them on through applyGraphics.
  */
-export function createRenderer(container: HTMLElement, tier: Tier): THREE.WebGLRenderer {
-  const { msaa, shadow } = CONFIG.QUALITY.tiers[tier];
-  const renderer = new THREE.WebGLRenderer({ antialias: msaa, powerPreference: 'high-performance' });
+export function createRenderer(container: HTMLElement, smoothing: boolean): THREE.WebGLRenderer {
+  const renderer = new THREE.WebGLRenderer({ antialias: smoothing, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = shadow > 0;
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
+  renderer.shadowMap.enabled = false;
   // r187 removed PCFSoftShadowMap (it warns and falls back); its PCFShadowMap is the soft, filtered one.
   renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
   return renderer;
 }
 
+/** The sun's shadow map side in texels (0: no shadows) and filter radius at each shadow level. */
+export const SHADOW_LEVELS: Record<ShadowLevel, { size: number; radius: number }> = {
+  off: { size: 0, radius: 1 },
+  low: { size: 1024, radius: 1 },
+  medium: { size: 2048, radius: 1 },
+  high: { size: 2048, radius: 2 },
+  ultra: { size: 4096, radius: 2 },
+};
+
 /**
- * Sets what a graphics tier and render scale ask of the renderer: the pixel ratio (the screen's, up to the tier's cap,
- * times the scale) and the sun's shadows, on with the tier's map size or off. A map of another size, or one no longer
- * used, is freed; three.js makes the new one on the next render, and recompiles the lit materials when the shadows turn
- * on or off. True when they did, so the caller can compile anything not on screen now.
+ * Sets what graphics values and a render scale ask of the renderer: the pixel ratio (the screen's, held to the values'
+ * pixel budget for a `cssW` x `cssH` canvas, times the scale) and the sun's shadows, on with the level's map size and
+ * radius or off. A map of another size, or one no longer used, is freed; three.js makes the new one on the next render,
+ * and recompiles the lit materials when the shadows turn on or off. True when they did, so the caller can compile
+ * anything not on screen now.
  */
-export function applyQuality(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight, tier: Tier, scale: number): boolean {
-  const ratio = pixelRatioFor(window.devicePixelRatio, tier, scale);
+export function applyGraphics(
+  renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight, v: Readonly<GraphicsValues>, scale: number, cssW: number, cssH: number,
+): boolean {
+  const ratio = pixelRatioForBudget(cssW, cssH, window.devicePixelRatio, v.pixelBudget, scale);
   if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio); // even an equal one clears the canvas
-  const size = CONFIG.QUALITY.tiers[tier].shadow;
+  const { size, radius } = SHADOW_LEVELS[v.shadows];
   const on = size > 0;
   const toggled = sun.castShadow !== on;
   renderer.shadowMap.enabled = on;
@@ -132,11 +156,18 @@ export function applyQuality(renderer: THREE.WebGLRenderer, sun: THREE.Direction
     sun.shadow.map = null;
   }
   if (on) sun.shadow.mapSize.set(size, size);
+  sun.shadow.radius = radius;
   return toggled;
 }
 
-/** One run's scene, camera and lights on the shared renderer at graphics `tier`, sized to the renderer's container. */
-export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit {
+/** What a Tier means to the scene for now: its same-named preset on a desktop. */
+const DESKTOP = { touch: false, shortSide: 1080 } as const;
+
+/**
+ * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
+ * values `start`, or for a Tier the same-named preset on a desktop device.
+ */
+export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
   const container = renderer.domElement.parentElement;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
@@ -146,7 +177,7 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   camera.rotation.order = 'YXZ';
 
   const hemi = new THREE.HemisphereLight(0xdfeaf5, 0x6e6250, 1.3);
-  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6); // its shadows and their map size are the tier's: setQuality
+  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6); // its shadows and their map size are the values': applyGraphics
   const cam = sun.shadow.camera;
   cam.left = cam.bottom = -SHADOW_EXTENT;
   cam.right = cam.top = SHADOW_EXTENT;
@@ -155,7 +186,6 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   cam.updateProjectionMatrix();
   sun.shadow.bias = -SHADOW_BIAS_M / (SHADOW_FAR - SHADOW_NEAR);
   sun.shadow.normalBias = 0.04;
-  sun.shadow.radius = 2;
   scene.add(hemi, sun, sun.target);
 
   // The lantern is always in the scene, dark until lit: three.js recompiles every material when the number of lights
@@ -211,17 +241,38 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
     sun.position.copy(target).addScaledVector(sunDir, SUN_DISTANCE);
   };
 
-  let quality = { tier, scale: 1 };
-  const setQuality = (tier: Tier, scale: number): boolean => {
-    quality = { tier, scale };
-    return applyQuality(renderer, sun, tier, scale);
+  let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
+  let lastScale = 1;
+  /** The tier the old Graphics row last asked for, as setQuality compares against it. */
+  let asked: Tier = typeof start === 'string' ? start : legacyTier(lastValues);
+  let quality = { tier: legacyTier(lastValues), scale: lastScale };
+  /** The container's CSS size now (the window's without one). */
+  const cssSize = (): { w: number; h: number } => ({
+    w: container?.clientWidth || window.innerWidth,
+    h: container?.clientHeight || window.innerHeight,
+  });
+  const applyGraphicsNow = (v: Readonly<GraphicsValues>, scale: number): boolean => {
+    lastValues = v;
+    lastScale = scale;
+    quality = { tier: legacyTier(v), scale };
+    const { w, h } = cssSize();
+    return applyGraphics(renderer, sun, v, scale, w, h);
   };
-  setQuality(tier, 1);
+  const setQuality = (tier: Tier, scale: number): boolean => {
+    if (tier !== asked) {
+      asked = tier;
+      return applyGraphicsNow(presetValues(tier, DESKTOP), scale);
+    }
+    if (scale === lastScale) return false;
+    return applyGraphicsNow(lastValues, scale);
+  };
+  applyGraphicsNow(lastValues, 1);
 
   const resize = (): void => {
-    const w = container?.clientWidth || window.innerWidth;
-    const h = container?.clientHeight || window.innerHeight;
-    renderer.setPixelRatio(pixelRatioFor(window.devicePixelRatio, quality.tier, quality.scale)); // the screen may have changed
+    const { w, h } = cssSize();
+    // The screen or the window may have changed: the ratio is worked out afresh from the size, the screen's ratio and the values.
+    const ratio = pixelRatioForBudget(w, h, window.devicePixelRatio, lastValues.pixelBudget, lastScale);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -234,7 +285,7 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   };
 
   return {
-    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, setQuality, resize, followShadow, setLantern,
+    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern,
     fitFarToFog, setFar, placeEye, dispose,
   };
 }

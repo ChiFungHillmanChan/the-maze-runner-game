@@ -36,7 +36,7 @@ declare global {
 
 const app = document.getElementById('app')!;
 const panel = document.getElementById('panel')!;
-const renderer = createRenderer(app, 'high');
+const renderer = createRenderer(app, true);
 const view = createScene(renderer, 'high');
 const { scene, camera } = view;
 
