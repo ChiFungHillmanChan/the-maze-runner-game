@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import { SIDE_UNIT, WALL_FACE, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
 import { BEDROLL_ANCHOR, CAMPFIRE, YARD_CRATES, type ExitPlacement, type HideSpot } from '../core/placements';
+import { chunkedInstances } from './chunks';
 import type { Textures } from './textures';
 
 /**
@@ -165,30 +166,22 @@ function curtainGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Every hide spot as two instanced draws: a dark recess on the wall face and a curtain of vines in front of it.
- * Shared geometry and materials, no per-spot lights. Instance i is `spots[i]`.
+ * Every hide spot as a dark recess on the wall face and a curtain of vines in front of it, each kind instanced per
+ * chunk (render/chunks): two draws per chunk that holds any. Shared geometry and materials, no per-spot lights.
  */
 export function buildHideSpots(spots: readonly HideSpot[], tex: Textures): THREE.Group {
-  const recess = new THREE.InstancedMesh(recessGeometry(), new THREE.MeshBasicMaterial({ color: 0x070605 }), spots.length);
-  recess.name = 'hideRecess';
-  const vines = new THREE.InstancedMesh(
+  const onWall = (i: number, o: THREE.Object3D): void => {
+    placeOnWall(o, spots[i].cell, spots[i].side);
+  };
+  const recess = chunkedInstances(recessGeometry(), new THREE.MeshBasicMaterial({ color: 0x070605 }), spots.length, onWall, { name: 'hideRecess' });
+  const vines = chunkedInstances(
     curtainGeometry(),
     new THREE.MeshStandardMaterial({ map: tex.vine, color: HIDE_VINE_COLOR, alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide }),
-    spots.length,
+    spots.length, onWall, { name: 'hideVines', receiveShadow: true },
   );
-  vines.name = 'hideVines';
-  vines.receiveShadow = true;
-  const at = new THREE.Object3D();
-  spots.forEach((h, i) => {
-    placeOnWall(at, h.cell, h.side).updateMatrix();
-    recess.setMatrixAt(i, at.matrix);
-    vines.setMatrixAt(i, at.matrix);
-  });
-  recess.computeBoundingSphere();
-  vines.computeBoundingSphere();
   const g = new THREE.Group();
   g.name = 'hideSpots';
-  g.add(recess, vines);
+  g.add(...recess.meshes, ...vines.meshes);
   return g;
 }
 
@@ -198,27 +191,24 @@ const BURROW_SIZE = 2.6;
 const BURROW_Y = 0.006;
 
 /**
- * Where the Husks rise (M10): a cracked, root-split patch of earth at the centre of each burrow cell, one instanced
- * draw with one material and no light. Lit like the floor, so it reads by day and is faint by moonlight.
+ * Where the Husks rise (M10): a cracked, root-split patch of earth at the centre of each burrow cell, instanced per
+ * chunk (render/chunks) with one shared geometry and material and no light. Lit like the floor, so it reads by day
+ * and is faint by moonlight.
  */
-export function buildBurrows(burrows: readonly number[], tex: Textures): THREE.InstancedMesh {
+export function buildBurrows(burrows: readonly number[], tex: Textures): THREE.Group {
   const geo = new THREE.PlaneGeometry(BURROW_SIZE, BURROW_SIZE).rotateX(-Math.PI / 2);
   const mat = new THREE.MeshStandardMaterial({
     map: tex.burrow, alphaTest: 0.4, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
   });
-  const marks = new THREE.InstancedMesh(geo, mat, burrows.length);
-  marks.name = 'burrows';
-  marks.receiveShadow = true;
-  const at = new THREE.Object3D();
-  burrows.forEach((cell, i) => {
-    const c = cellCenter(cell);
-    at.position.set(c.x, BURROW_Y, c.z);
-    at.rotation.set(0, (cell * 2.39996) % (Math.PI * 2), 0); // each one turned its own way; cosmetic
-    at.updateMatrix();
-    marks.setMatrixAt(i, at.matrix);
-  });
-  marks.computeBoundingSphere();
-  return marks;
+  const marks = chunkedInstances(geo, mat, burrows.length, (i, o) => {
+    const c = cellCenter(burrows[i]);
+    o.position.set(c.x, BURROW_Y, c.z);
+    o.rotation.y = (burrows[i] * 2.39996) % (Math.PI * 2); // each one turned its own way; cosmetic
+  }, { name: 'burrows', receiveShadow: true });
+  const g = new THREE.Group();
+  g.name = 'burrows';
+  g.add(...marks.meshes);
+  return g;
 }
 
 /** How far in front of the camera the hiding veil hangs: just past the near plane. */

@@ -98,8 +98,8 @@ export function skyAt(tp: TimePoint): Sky {
   return { ...lookAt(TRACKS[tp.phase], u), sunDir, isMoon };
 }
 
-/** Fog starts this share of the way to fogFar (12 m of 60 by day). */
-const FOG_NEAR_SHARE = 0.2;
+/** Fog starts this share of the way to fogFar (22 m of 110 by day). */
+export const FOG_NEAR_SHARE = 0.2;
 const GROUND = 0x6e6250;
 
 /** `hex` scaled up until its brightest channel is full: the hue of a sky colour without its darkness. */

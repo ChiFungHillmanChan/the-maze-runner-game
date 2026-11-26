@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioFor, type Tier } from './quality';
+import { FOG_NEAR_SHARE } from './sky';
 
 export interface SceneLights {
   hemi: THREE.HemisphereLight;
@@ -30,10 +31,22 @@ export interface SceneKit {
 }
 
 const SKY = 0xb4cbdc;
-const FOG_NEAR = 12;
+/** The camera's far plane: a little past the day fog's far end, where everything is fog already. */
+const VIEW_FAR = CONFIG.FOG_DAY + 20;
 /** Half-size of the square the sun's shadow camera covers around the player. */
-const SHADOW_EXTENT = 40;
-const SUN_DISTANCE = 80;
+const SHADOW_EXTENT = 60;
+/** The lowest light the shadow camera's depth is fitted to; below it, the farthest walls' shadows may fall short. */
+const SHADOW_MIN_ELEVATION = THREE.MathUtils.degToRad(10);
+const SHADOW_NEAR = 1;
+/**
+ * How far back along the light the shadow camera stands (from the ground under the player): far enough that the top of
+ * a WALL_H wall whose shadow falls within SHADOW_EXTENT of the player, the light SHADOW_MIN_ELEVATION up or higher, is
+ * past the near plane, with a 2 m margin. The far plane is past the farthest ground in reach by as much again.
+ */
+const SUN_DISTANCE = SHADOW_NEAR + SHADOW_EXTENT + CONFIG.WALL_H / Math.sin(SHADOW_MIN_ELEVATION) + 2;
+const SHADOW_FAR = SUN_DISTANCE + SHADOW_EXTENT + 2;
+/** The depth bias in metres; three.js takes it as a share of the shadow camera's depth range. */
+const SHADOW_BIAS_M = 0.064;
 /** Midday: high in the south-east, so every corridor gets a lit side and a shaded side. */
 const SUN_ELEVATION = THREE.MathUtils.degToRad(68);
 const SUN_AZIMUTH = THREE.MathUtils.degToRad(150); // clockwise from north
@@ -47,10 +60,10 @@ const SHAKE_RADIUS = 12;
 /** Peak camera offset in metres, right beside a moving wall; it fades to nothing at SHAKE_RADIUS. */
 const SHAKE_AMP = 0.035;
 
-/** SHAKE_AMP beside a wall piece that is moving right now, fading to 0 at SHAKE_RADIUS. */
-export function shakeAmplitude(moving: readonly { position: { x: number; z: number } }[], x: number, z: number): number {
+/** SHAKE_AMP beside a wall piece that is moving right now (its position), fading to 0 at SHAKE_RADIUS. */
+export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: number, z: number): number {
   let nearest = SHAKE_RADIUS;
-  for (const m of moving) nearest = Math.min(nearest, Math.hypot(m.position.x - x, m.position.z - z));
+  for (const m of moving) nearest = Math.min(nearest, Math.hypot(m.x - x, m.z - z));
   return SHAKE_AMP * (1 - nearest / SHAKE_RADIUS);
 }
 
@@ -98,9 +111,9 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   const container = renderer.domElement.parentElement;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, FOG_NEAR, CONFIG.FOG_DAY);
+  scene.fog = new THREE.Fog(SKY, CONFIG.FOG_DAY * FOG_NEAR_SHARE, CONFIG.FOG_DAY);
 
-  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 150);
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, VIEW_FAR);
   camera.rotation.order = 'YXZ';
 
   const hemi = new THREE.HemisphereLight(0xdfeaf5, 0x6e6250, 1.3);
@@ -108,10 +121,10 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   const cam = sun.shadow.camera;
   cam.left = cam.bottom = -SHADOW_EXTENT;
   cam.right = cam.top = SHADOW_EXTENT;
-  cam.near = 1;
-  cam.far = SUN_DISTANCE * 2;
+  cam.near = SHADOW_NEAR;
+  cam.far = SHADOW_FAR;
   cam.updateProjectionMatrix();
-  sun.shadow.bias = -0.0004;
+  sun.shadow.bias = -SHADOW_BIAS_M / (SHADOW_FAR - SHADOW_NEAR);
   sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 2;
   scene.add(hemi, sun, sun.target);

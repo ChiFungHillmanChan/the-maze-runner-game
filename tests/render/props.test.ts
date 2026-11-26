@@ -8,6 +8,7 @@ import { createWorld, type World } from '../../src/core/world';
 import { BEDROLL_ANCHOR, CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES } from '../../src/core/placements';
 import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
+import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
 import { buildBurrows, buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
@@ -176,22 +177,38 @@ describe('props', () => {
     }
   });
 
-  test('hide spots: a recess and a vine curtain per spot, on its wall face, in two instanced draws', () => {
+  test('hide spots: a recess and a vine curtain per spot, on its wall face, instanced per chunk', () => {
     const g = buildHideSpots(W.hideSpots, tex);
-    expect(g.children).toHaveLength(2);
     const m = new THREE.Matrix4(), p = new THREE.Vector3();
-    for (const mesh of g.children as THREE.InstancedMesh[]) {
-      expect(mesh.isInstancedMesh).toBe(true);
-      expect(mesh.count).toBe(W.hideSpots.length);
-      W.hideSpots.forEach((h, i) => {
-        mesh.getMatrixAt(i, m);
-        p.setFromMatrixPosition(m);
-        expect(alongSide(p, h.cell, h.side)).toBeGreaterThan(FACE - 0.2);
-        // Instance matrices are float32: a few hundred metres out, that is good to about 3e-5 m.
-        expect(alongSide(p, h.cell, h.side)).toBeLessThanOrEqual(FACE + 1e-4);
-        expect(worldToCell(p.x, p.z)).toBe(h.cell);
-      });
+    for (const kind of ['hideRecess', 'hideVines']) {
+      const meshes = (g.children as THREE.InstancedMesh[]).filter((o) => o.name.startsWith(kind));
+      expect(meshes.length).toBeGreaterThan(1);
+      expect(meshes.reduce((n, mesh) => n + mesh.count, 0)).toBe(W.hideSpots.length);
+      const geo = new Set(meshes.map((o) => o.geometry)), mat = new Set(meshes.map((o) => o.material));
+      expect([geo.size, mat.size]).toEqual([1, 1]); // shared: one geometry and one material for the kind
+      // Each instance stands on the wall face of the one hide spot in its cell that it faces, and in its mesh's chunk.
+      const found = new Set<number>();
+      for (const mesh of meshes) {
+        expect(mesh.isInstancedMesh).toBe(true);
+        expect(mesh.boundingSphere).not.toBeNull();
+        const chunks = new Set<number>();
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, m);
+          p.setFromMatrixPosition(m);
+          chunks.add(chunkOfPoint(p.x, p.z));
+          expect(mesh.boundingSphere!.containsPoint(p)).toBe(true);
+          const h = W.hideSpots.find((s) => s.cell === worldToCell(p.x, p.z) && alongSide(p, s.cell, s.side) > FACE - 0.2)!;
+          expect(h).toBeDefined();
+          // Instance matrices are float32: a few hundred metres out, that is good to about 3e-5 m.
+          expect(alongSide(p, h.cell, h.side)).toBeLessThanOrEqual(FACE + 1e-4);
+          expect(found.has(h.id)).toBe(false);
+          found.add(h.id);
+        }
+        expect(chunks.size).toBe(1);
+      }
+      expect(found.size).toBe(W.hideSpots.length);
     }
+    expect(g.children.length).toBe(2 * new Set(W.hideSpots.map((h) => chunkOfCell(h.cell))).size);
   });
 
   test('exit: a tall door on the outer wall, dials dark until lit, sinking as it opens', () => {
@@ -242,23 +259,42 @@ describe('props', () => {
 });
 
 describe('burrows (M10)', () => {
-  test('one shared, flat, unlit-free mark per burrow cell: a single instanced draw lying on the floor at the cell centre', () => {
-    const marks = buildBurrows(W.burrows, tex);
-    expect(marks).toBeInstanceOf(THREE.InstancedMesh);
-    expect(marks.count).toBe(W.burrows.length);
+  test('one shared, flat, unlit-free mark per burrow cell: instanced per chunk, lying on the floor at the cell centre', () => {
+    const group = buildBurrows(W.burrows, tex);
+    const meshes = group.children as THREE.InstancedMesh[];
+    expect(meshes).toHaveLength(new Set(W.burrows.map(chunkOfCell)).size);
+    expect(meshes.reduce((n, mesh) => n + mesh.count, 0)).toBe(W.burrows.length);
     expect(W.burrows).toHaveLength(CONFIG.HUSKS.perZone * SECTORS.length);
     const lights: THREE.Light[] = [];
-    marks.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
+    group.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
     expect(lights).toEqual([]); // R12: no light is added
     const m = new THREE.Matrix4(), at = new THREE.Vector3();
-    W.burrows.forEach((cell, i) => {
-      marks.getMatrixAt(i, m);
-      at.setFromMatrixPosition(m);
-      const c = cellCenter(cell);
-      expect([at.x, at.z]).toEqual([c.x, c.z]);
-      expect(at.y).toBeGreaterThan(0);
-      expect(at.y).toBeLessThan(0.02);
-    });
+    const placed = new Set<number>();
+    for (const marks of meshes) {
+      expect(marks).toBeInstanceOf(THREE.InstancedMesh);
+      expect(marks.geometry).toBe(meshes[0].geometry);
+      expect(marks.material).toBe(meshes[0].material);
+      expect(marks.castShadow).toBe(false);
+      expect(marks.boundingSphere).not.toBeNull();
+      const chunks = new Set<number>();
+      for (let i = 0; i < marks.count; i++) {
+        marks.getMatrixAt(i, m);
+        at.setFromMatrixPosition(m);
+        expect(marks.boundingSphere!.containsPoint(at)).toBe(true);
+        const cell = worldToCell(at.x, at.z);
+        chunks.add(chunkOfCell(cell));
+        expect(W.burrows).toContain(cell);
+        expect(placed.has(cell)).toBe(false);
+        placed.add(cell);
+        const c = cellCenter(cell);
+        expect([at.x, at.z]).toEqual([c.x, c.z]);
+        expect(at.y).toBeGreaterThan(0);
+        expect(at.y).toBeLessThan(0.02);
+      }
+      expect(chunks.size).toBe(1);
+    }
+    expect(placed.size).toBe(W.burrows.length);
+    const marks = meshes[0];
     const geo = marks.geometry;
     geo.computeBoundingBox();
     const size = geo.boundingBox!.getSize(new THREE.Vector3());

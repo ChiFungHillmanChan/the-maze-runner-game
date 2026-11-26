@@ -103,7 +103,8 @@ export const CONFIG = {
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
   SIGHT_DAY: 20,
   SIGHT_DARK: 6,
-  FOG_DAY: 60,
+  /** Metres to where the fog hides everything: by day (the camera draws FOG_DAY + 20 m out), and at night. */
+  FOG_DAY: 110,
   FOG_NIGHT: 25,
   PAGES: 6,
   GLYPHS: 12,

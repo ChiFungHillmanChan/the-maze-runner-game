@@ -9,27 +9,55 @@ import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
 import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
+import { chunkedInstances, type Chunked } from './chunks';
 import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
 
+/**
+ * A wall piece that moves (a shift wall, gate half-leaf, vault door or the core door), where it stands now: its centre
+ * at the floor, or for a door its top's height less WALL_H. applyPoses updates it in place.
+ */
+export interface Piece {
+  /** Unique among the pieces of one maze; a grind voice follows it. */
+  readonly id: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Half its length along its wall line, and half its thickness. */
+  readonly halfLen: number;
+  readonly halfT: number;
+  /** Its wall line runs along x (a horizontal edge); otherwise along z. */
+  readonly alongX: boolean;
+}
+
+/**
+ * The maze's meshes. The static kinds and the shift walls are instanced per 16-cell chunk (render/chunks), one mesh per
+ * chunk that holds any, so three.js culls the chunks off screen; gates and doors are few and stay meshes of their own.
+ */
 export interface MazeMeshes {
   group: THREE.Group;
-  /** One instance per fixed wall, in edge order. */
-  fixed: THREE.InstancedMesh;
-  boundary: THREE.InstancedMesh;
-  /** Indexed like `world.shiftWalls`; each is positioned on its own so it can slide. */
-  shift: THREE.Mesh[];
-  grooves: THREE.Mesh[];
+  /** One instance per fixed wall, across the chunks. */
+  fixed: THREE.InstancedMesh[];
+  boundary: THREE.InstancedMesh[];
+  /**
+   * One instance per shift wall, in the chunk of its edges[0]; `at` is indexed like `world.shiftWalls`. applyPoses
+   * writes each wall's pose into its instance matrix, and each mesh's bounding sphere holds its walls at both rests.
+   */
+  shift: Chunked;
+  /** One groove per shift wall, across the chunks. */
+  grooves: THREE.InstancedMesh[];
   /** Two half-leaves per gate, in DIRS order, the -1 side first. */
   gateLeaves: THREE.Mesh[];
   /** Indexed like `world.vaults`; the geometry's base is at y = 0. */
   vaultDoors: THREE.Mesh[];
   /** The core door into the sealed block, built like a vault door; it sinks once the run opens it. */
   coreDoor: THREE.Mesh;
-  /** Hanging ivy on fixed and boundary walls, tinted with the sector's moss colour. */
-  ivy: THREE.InstancedMesh;
-  /** Shift walls, gate leaves, vault doors and the core door that moved in the last applyPoses. */
-  moving: THREE.Mesh[];
+  /** Hanging ivy on fixed and boundary walls, tinted with the sector's moss colour, across the chunks. */
+  ivy: THREE.InstancedMesh[];
+  /** Where every moving piece stands, indexed like the meshes (shift walls like `world.shiftWalls`). */
+  pieces: { shift: Piece[]; gateLeaves: Piece[]; vaultDoors: Piece[]; coreDoor: Piece };
+  /** The pieces that moved in the last applyPoses: positions (x, z), the shift walls', gate leaves' and doors'. */
+  moving: Piece[];
   /** Indexed like `world.vaults`: the warning glyph over each door (ruling R17). */
   vaultGlyphs: VaultGlyph[];
   /** The plaque over the core door, a plain ring on it, glowing steady. */
@@ -118,37 +146,42 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const fixedEdges: number[] = [];
   for (let e = 0; e < world.fixed.length; e++) if (world.fixed[e] === 1) fixedEdges.push(e);
   const fixedBoxes = fixedEdges.map(edgeBox);
-  const fixed = wallInstances(staticGeo, wallMat, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)));
-  fixed.name = 'fixedWalls';
+  const fixed = wallInstances(staticGeo, wallMat, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls');
 
   const boundarySides: { cell: number; side: Dir }[] = [];
   for (let c = 0; c < CELL_COUNT; c++) for (const d of DIRS) if (edgeOfSide(c, d) < 0) boundarySides.push({ cell: c, side: d });
   const boundaryBoxes = boundarySides.map((s) => boundaryBox(s.cell, s.side));
-  const boundary = wallInstances(staticGeo, wallMat, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)));
-  boundary.name = 'boundaryWalls';
+  const boundary = wallInstances(staticGeo, wallMat, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
 
-  const shiftGeo = wallGeometry(VISUAL_LEN, SHIFT_T, H);
-  const shiftMats = SECTORS.map((s) => stoneMaterial(tex, s.wallColor));
-  const shift = world.shiftWalls.map((sw) => {
-    const mesh = wallMesh(shiftGeo, shiftMats[sw.sector], sw.edges[0], edgeCenter(sw.edges[0]));
-    mesh.name = `shift${sw.id}`;
-    return mesh;
+  // Shift walls share one stone, tinted per instance with their zone's wall colour, and start on edges[0].
+  const shift = chunkedInstances(wallGeometry(VISUAL_LEN, SHIFT_T, H), stoneMaterial(tex, 0xffffff), world.shiftWalls.length, (i, o) => {
+    const sw = world.shiftWalls[i];
+    const at = edgeCenter(sw.edges[0]);
+    o.position.set(at.x, 0, at.z);
+    o.rotation.y = edgeIsVertical(sw.edges[0]) ? Math.PI / 2 : 0;
+    return SECTORS[sw.sector].wallColor;
+  }, { name: 'shiftWalls', castShadow: true, receiveShadow: true });
+  // A wall may slide out of its chunk: each mesh's sphere is widened to hold its walls on edges[1] too, so it is never
+  // culled mid-slide (a sphere holding both rests holds every pose between).
+  const atRest = shift.meshes.map((mesh) => mesh.boundingSphere!.clone());
+  for (const sw of world.shiftWalls) setShiftAt(shift, sw.id, edgeCenter(sw.edges[1]));
+  shift.meshes.forEach((mesh, k) => {
+    mesh.computeBoundingSphere();
+    mesh.boundingSphere!.union(atRest[k]);
   });
+  for (const sw of world.shiftWalls) setShiftAt(shift, sw.id, edgeCenter(sw.edges[0]));
 
   const grooveGeo = new THREE.PlaneGeometry(GROOVE_LEN, GROOVE_W).rotateX(-Math.PI / 2);
   scaleUVs(grooveGeo, GROOVE_LEN / TEXTURE_METRES.groove, 1);
   const grooveMat = new THREE.MeshStandardMaterial({
     map: tex.groove, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  const grooves = world.shiftWalls.map((sw) => {
+  const grooves = chunkedInstances(grooveGeo, grooveMat, world.shiftWalls.length, (i, o) => {
+    const sw = world.shiftWalls[i];
     const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
-    const mesh = new THREE.Mesh(grooveGeo, grooveMat);
-    mesh.position.set((a.x + b.x) / 2, 0.004, (a.z + b.z) / 2);
-    mesh.rotation.y = edgeIsVertical(sw.edges[0]) ? Math.PI / 2 : 0;
-    mesh.receiveShadow = true;
-    mesh.name = `groove${sw.id}`;
-    return mesh;
-  });
+    o.position.set((a.x + b.x) / 2, 0.004, (a.z + b.z) / 2);
+    o.rotation.y = edgeIsVertical(sw.edges[0]) ? Math.PI / 2 : 0;
+  }, { name: 'grooves', receiveShadow: true }).meshes;
 
   const leafGeo = wallGeometry(LEN / 2, DOOR_T, LEAF_H);
   const gateMat = stoneMaterial(tex, GATE_COLOR, 0.3, 0.6);
@@ -183,11 +216,34 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
 
+  // The moving pieces, each with an id of its own: the shift walls by their id, then the gate leaves and the doors.
+  let nextId = world.shiftWalls.length;
+  const pieces = {
+    shift: world.shiftWalls.map((sw) => piece(sw.id, sw.edges[0], VISUAL_LEN, SHIFT_T)),
+    gateLeaves: gateLeaves.map((mesh, k) => piece(nextId++, world.base.gateEdges[DIRS[k >> 1]], LEN / 2, DOOR_T, mesh.position)),
+    vaultDoors: world.vaults.map((v) => piece(nextId++, v.door, VISUAL_LEN, DOOR_T)),
+    coreDoor: piece(nextId++, sealed.door, VISUAL_LEN, CORE_DOOR_T),
+  };
+
   group.add(
-    fixed, boundary, ivy, ...shift, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor,
+    ...fixed, ...boundary, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor,
     ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]),
   );
-  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, coreDoor, ivy, moving: [], vaultGlyphs, coreGlyph };
+  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, coreDoor, ivy, pieces, moving: [], vaultGlyphs, coreGlyph };
+}
+
+/** A piece `len` long and `thick` thick on `edge`'s line, standing at `at` (the edge's centre unless given). */
+function piece(id: number, edge: number, len: number, thick: number, at: { x: number; z: number } = edgeCenter(edge)): Piece {
+  return { id, x: at.x, y: 0, z: at.z, halfLen: len / 2, halfT: thick / 2, alongX: !edgeIsVertical(edge) };
+}
+
+/** Moves shift wall `id`'s instance to (at.x, 0, at.z); its turn never changes, so only the translation is written. */
+function setShiftAt(shift: Chunked, id: number, at: { x: number; z: number }): void {
+  const { chunk, index } = shift.at[id];
+  const matrix = shift.meshes[chunk].instanceMatrix;
+  matrix.array[index * 16 + 12] = at.x;
+  matrix.array[index * 16 + 14] = at.z;
+  matrix.needsUpdate = true;
 }
 
 /** A plaque and mark over a doorway into `cell` through `door`, on both faces; `name` names the outer face's group. */
@@ -242,30 +298,41 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
   const shift = shiftPoseAt(world, tp);
   for (const sw of world.shiftWalls) {
     const c = shiftWallCenter(sw, shift[sw.id]);
-    place(m, m.shift[sw.id], c.x, 0, c.z, shift[sw.id]);
+    if (place(m, m.pieces.shift[sw.id], c.x, 0, c.z, shift[sw.id])) setShiftAt(m.shift, sw.id, c);
   }
   const gate = gatePoseAt(tp);
   DIRS.forEach((d, i) => {
     const e = world.base.gateEdges[d];
     const a = gateLeafCenter(e, -1, gate), b = gateLeafCenter(e, 1, gate);
-    place(m, m.gateLeaves[2 * i], a.x, 0, a.z, gate);
-    place(m, m.gateLeaves[2 * i + 1], b.x, 0, b.z, gate);
+    placeMesh(m, m.gateLeaves[2 * i], m.pieces.gateLeaves[2 * i], a.x, 0, a.z, gate);
+    placeMesh(m, m.gateLeaves[2 * i + 1], m.pieces.gateLeaves[2 * i + 1], b.x, 0, b.z, gate);
   });
-  world.vaults.forEach((v, i) => placeDoor(m, m.vaultDoors[i], vaultDoorPoseAt(v, tp)));
-  placeDoor(m, m.coreDoor, corePose);
+  world.vaults.forEach((v, i) => placeDoor(m, m.vaultDoors[i], m.pieces.vaultDoors[i], vaultDoorPoseAt(v, tp)));
+  placeDoor(m, m.coreDoor, m.pieces.coreDoor, corePose);
 }
 
 /** A door at `pose`: its top pose * WALL_H above the floor, hidden once it is all the way down. */
-function placeDoor(m: MazeMeshes, door: THREE.Mesh, pose: number): void {
-  place(m, door, door.position.x, (pose - 1) * H, door.position.z, pose);
+function placeDoor(m: MazeMeshes, door: THREE.Mesh, p: Piece, pose: number): void {
+  placeMesh(m, door, p, p.x, (pose - 1) * H, p.z, pose);
   door.visible = pose > 0;
 }
 
-/** Sets a piece's position. It is moving when the position changed and its pose is strictly between 0 and 1. */
-function place(m: MazeMeshes, mesh: THREE.Mesh, x: number, y: number, z: number, pose: number): void {
-  const p = mesh.position;
-  if (pose > 0 && pose < 1 && (p.x !== x || p.y !== y || p.z !== z)) m.moving.push(mesh);
-  p.set(x, y, z);
+/** place, and the piece's own mesh follows it. */
+function placeMesh(m: MazeMeshes, mesh: THREE.Mesh, p: Piece, x: number, y: number, z: number, pose: number): void {
+  if (place(m, p, x, y, z, pose)) mesh.position.set(x, y, z);
+}
+
+/**
+ * Sets a piece's position; true when it changed. It is moving when the position changed and its pose is strictly
+ * between 0 and 1.
+ */
+function place(m: MazeMeshes, p: Piece, x: number, y: number, z: number, pose: number): boolean {
+  if (p.x === x && p.y === y && p.z === z) return false;
+  if (pose > 0 && pose < 1) m.moving.push(p);
+  p.x = x;
+  p.y = y;
+  p.z = z;
+  return true;
 }
 
 const DUST_POOL = 512;
@@ -318,7 +385,7 @@ export class WallDust {
   }
 
   /** Spawns puffs along the base of each moving piece and ages the rest. Real seconds, not clock time. */
-  update(dt: number, moving: readonly THREE.Mesh[], fogColor: number): void {
+  update(dt: number, moving: readonly Piece[], fogColor: number): void {
     this.material.color.setHex(mixHex(DUST_COLOR, fogColor, DUST_HAZE));
     if (moving.length === 0) this.owed = 0;
     else this.owed += Math.min(moving.length * DUST_RATE, DUST_MAX_RATE) * dt;
@@ -344,22 +411,19 @@ export class WallDust {
     this.rgbaAttr.needsUpdate = true;
   }
 
-  private spawn(mesh: THREE.Mesh): void {
-    const g = mesh.geometry;
-    if (!g.boundingBox) g.computeBoundingBox();
-    const half = g.boundingBox!.max;
-    const along = (Math.random() * 2 - 1) * half.x;
+  private spawn(p: Piece): void {
+    const along = (Math.random() * 2 - 1) * p.halfLen;
     const side = Math.random() < 0.5 ? -1 : 1;
-    const out = side * (half.z + 0.05);
+    const out = side * (p.halfT + 0.05);
     const outSpeed = side * (0.3 + Math.random() * 0.6);
     const drift = (Math.random() * 2 - 1) * 0.2;
-    const alongX = mesh.rotation.y === 0; // wallMesh turns pieces on vertical edges by 90°
+    const alongX = p.alongX;
     const i = this.next;
     this.next = (this.next + 1) % DUST_POOL;
     const k = i * 3;
-    this.pos[k] = mesh.position.x + (alongX ? along : out);
+    this.pos[k] = p.x + (alongX ? along : out);
     this.pos[k + 1] = 0.15 + Math.random() * 0.3;
-    this.pos[k + 2] = mesh.position.z + (alongX ? out : along);
+    this.pos[k + 2] = p.z + (alongX ? out : along);
     this.vel[k] = alongX ? drift : outSpeed;
     this.vel[k + 1] = 0.15 + Math.random() * 0.45;
     this.vel[k + 2] = alongX ? outSpeed : drift;
@@ -424,25 +488,20 @@ function scaleUVs(g: THREE.BufferGeometry, su: number, sv: number): void {
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
 }
 
-const dummy = new THREE.Object3D();
-
-/** Static walls on `boxes`, coloured by sector. Thickness alternates along each line so overlaps never share a face. */
-function wallInstances(geo: THREE.BufferGeometry, mat: THREE.Material, boxes: WallBox[], sectors: number[]): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geo, mat, boxes.length);
-  const color = new THREE.Color();
-  boxes.forEach((b, i) => {
+/**
+ * Static walls on `boxes`, coloured by sector, across the chunks. Thickness alternates along each line so overlaps
+ * never share a face.
+ */
+function wallInstances(geo: THREE.BufferGeometry, mat: THREE.Material, boxes: WallBox[], sectors: number[], name: string): THREE.InstancedMesh[] {
+  return chunkedInstances(geo, mat, boxes.length, (i, o) => {
+    const b = boxes[i];
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     const parity = Math.abs(Math.round((b.line === 'x' ? cx : cz) / CELL)) % 2;
-    dummy.position.set(cx, 0, cz);
-    dummy.rotation.set(0, b.line === 'z' ? Math.PI / 2 : 0, 0);
-    dummy.scale.set(1, 1, STATIC_T[parity] / T);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    mesh.setColorAt(i, color.setHex(wallColor(sectors[i])));
-  });
-  mesh.castShadow = mesh.receiveShadow = true;
-  mesh.computeBoundingSphere();
-  return mesh;
+    o.position.set(cx, 0, cz);
+    o.rotation.y = b.line === 'z' ? Math.PI / 2 : 0;
+    o.scale.z = STATIC_T[parity] / T;
+    return wallColor(sectors[i]);
+  }, { name, castShadow: true, receiveShadow: true }).meshes;
 }
 
 /** A wall-like mesh on `edge`'s line, centred at `at`. Later tasks move it by setting its position. */
@@ -489,7 +548,7 @@ const OPPOSITE: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
 function buildIvy(
   world: World, tex: Textures, fixedEdges: number[], fixedBoxes: WallBox[],
   boundarySides: { cell: number; side: Dir }[], boundaryBoxes: WallBox[],
-): THREE.InstancedMesh {
+): THREE.InstancedMesh[] {
   const reserved = new Set([...world.pages, ...world.hideSpots, world.exit].map((f) => `${f.cell}${f.side}`));
   // A face is the side of a wall seen from one cell; `out` is its outward normal.
   const faces: { box: WallBox; cell: number; side: Dir; out: number; sector: number }[] = [];
@@ -509,9 +568,9 @@ function buildIvy(
 
   const geo = new THREE.PlaneGeometry(IVY_W, IVY_H);
   const mat = new THREE.MeshStandardMaterial({ map: tex.vine, alphaTest: 0.5, roughness: 0.85 });
-  const mesh = new THREE.InstancedMesh(geo, mat, chosen.length);
-  const color = new THREE.Color();
-  chosen.forEach((f, i) => {
+  // The seeded draws stay in face order: chunkedInstances places each instance once, in order.
+  return chunkedInstances(geo, mat, chosen.length, (i, o) => {
+    const f = chosen[i];
     const s = 0.7 + rng.next() * 0.6;
     const hanging = rng.next() < 0.7;
     const slide = (rng.next() * 2 - 1) * Math.max(0, IVY_REACH - (IVY_W * s) / 2);
@@ -519,19 +578,13 @@ function buildIvy(
     const off = f.out * (T / 2 + 0.02);
     const y = hanging ? H - (IVY_H * s) / 2 : (IVY_H * s) / 2;
     if (f.box.line === 'x') {
-      dummy.position.set(cx + slide, y, cz + off);
-      dummy.rotation.set(0, f.out > 0 ? 0 : Math.PI, hanging ? 0 : Math.PI);
+      o.position.set(cx + slide, y, cz + off);
+      o.rotation.set(0, f.out > 0 ? 0 : Math.PI, hanging ? 0 : Math.PI);
     } else {
-      dummy.position.set(cx + off, y, cz + slide);
-      dummy.rotation.set(0, f.out > 0 ? Math.PI / 2 : -Math.PI / 2, hanging ? 0 : Math.PI);
+      o.position.set(cx + off, y, cz + slide);
+      o.rotation.set(0, f.out > 0 ? Math.PI / 2 : -Math.PI / 2, hanging ? 0 : Math.PI);
     }
-    dummy.scale.setScalar(s);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    mesh.setColorAt(i, color.setHex(mossColor(f.sector)));
-  });
-  mesh.receiveShadow = true;
-  mesh.computeBoundingSphere();
-  mesh.name = 'ivy';
-  return mesh;
+    o.scale.setScalar(s);
+    return mossColor(f.sector);
+  }, { name: 'ivy', receiveShadow: true }).meshes;
 }

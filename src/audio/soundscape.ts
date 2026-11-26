@@ -20,10 +20,12 @@ export type SoundOut = Pick<
   'footstep' | 'grindStart' | 'grindStop' | 'breathStart' | 'breathStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'
 >;
 
-/** A wall piece that moved on the last pose (a shift wall, gate leaf or vault door). A three.js Mesh fits. */
-export interface Mover {
+/**
+ * A wall piece that moved on the last pose (a shift wall, gate leaf or vault door): its id and where it stands now. A
+ * maze Piece fits; it is updated in place as it slides, so a voice re-picked later hears where it went.
+ */
+export interface Mover extends SoundPos {
   readonly id: number;
-  readonly position: SoundPos;
 }
 
 /** A vault and its door piece, which grinds from its vaultWarn until it has shut (vaultWarningAt). */
@@ -201,7 +203,7 @@ export class Soundscape {
     if ((this.repick -= f.dt) > 0) return;
     this.repick = A.grindRepick;
     const { x, z } = f.player;
-    const dist = (m: Mover): number => Math.hypot(m.position.x - x, m.position.z - z);
+    const dist = (m: Mover): number => Math.hypot(m.x - x, m.z - z);
     const byDistance = (a: Mover, b: Mover): number => dist(a) - dist(b);
     const wall = f.movers.filter((m) => !has(warning, m.id)).sort(byDistance);
     const chosen = [...[...warning].sort(byDistance), ...wall].slice(0, A.grindVoices);
@@ -211,7 +213,7 @@ export class Soundscape {
       this.grinding.delete(id);
     }
     for (const m of chosen) {
-      this.out.grindStart(m.id, m.position, has(warning, m.id));
+      this.out.grindStart(m.id, m, has(warning, m.id));
       this.grinding.add(m.id);
     }
   }

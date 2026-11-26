@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import type { TimePoint } from '../../src/core/clock';
 import { DIRS, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeIsVertical } from '../../src/core/grid';
+import { planThrough } from '../../src/core/layout';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
-import { edgeBox, gateLeafCenter, type WallBox } from '../../src/core/wallBoxes';
-import { applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow } from '../../src/render/maze';
-import { vaultWarningAt } from '../../src/core/timeline';
+import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
+import { chunkOfPoint } from '../../src/render/chunks';
+import { applyPoses, applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow } from '../../src/render/maze';
+import { shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
 
@@ -16,6 +19,8 @@ m.group.updateMatrixWorld(true);
 
 const fixedEdges = [...w.fixed.keys()].filter((e) => w.fixed[e] === 1);
 const boxOf = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o);
+/** The box round every mesh of a chunked kind. */
+const boxOfAll = (meshes: THREE.Object3D[]) => meshes.reduce((b, o) => b.union(boxOf(o)), new THREE.Box3());
 const insideXZ = (b: THREE.Box3, wall: WallBox, eps = 1e-6) =>
   b.min.x >= wall.minX - eps && b.max.x <= wall.maxX + eps && b.min.z >= wall.minZ - eps && b.max.z <= wall.maxZ + eps;
 const instancePos = (mesh: THREE.InstancedMesh, i: number) => {
@@ -23,24 +28,98 @@ const instancePos = (mesh: THREE.InstancedMesh, i: number) => {
   mesh.getMatrixAt(i, mat);
   return new THREE.Vector3().setFromMatrixPosition(mat);
 };
+const total = (meshes: THREE.InstancedMesh[]) => meshes.reduce((n, mesh) => n + mesh.count, 0);
+/** A world point to the centimetre, to find the instance standing on it. */
+const spot = (x: number, z: number) => `${x.toFixed(2)},${z.toFixed(2)}`;
+interface Found { mesh: THREE.InstancedMesh; index: number; pos: THREE.Vector3 }
+/** Every instance of a chunked kind by where it stands; no two of a kind share a spot. */
+function bySpot(meshes: THREE.InstancedMesh[]): Map<string, Found> {
+  const out = new Map<string, Found>();
+  for (const mesh of meshes) {
+    for (let index = 0; index < mesh.count; index++) {
+      const pos = instancePos(mesh, index);
+      const key = spot(pos.x, pos.z);
+      expect(out.has(key), key).toBe(false);
+      out.set(key, { mesh, index, pos });
+    }
+  }
+  return out;
+}
+const fixedAt = bySpot(m.fixed);
+/** The fixed wall instance on edge `e`. */
+const fixedOn = (e: number): Found => fixedAt.get(spot(edgeCenter(e).x, edgeCenter(e).z))!;
+/** The matrix of shift wall `id`'s instance. */
+const shiftMatrix = (id: number) => {
+  const { chunk, index } = m.shift.at[id];
+  const mat = new THREE.Matrix4();
+  m.shift.meshes[chunk].getMatrixAt(index, mat);
+  return mat;
+};
 
 test('mesh counts match the world', () => {
-  expect(m.fixed.count).toBe([...w.fixed].filter((v) => v === 1).length);
-  expect(m.boundary.count).toBe(4 * CONFIG.GRID); // one wall per cell side on the grid's outer edge
-  expect(m.shift).toHaveLength(w.shiftWalls.length);
-  expect(m.grooves).toHaveLength(w.shiftWalls.length);
+  expect(total(m.fixed)).toBe([...w.fixed].filter((v) => v === 1).length);
+  expect(total(m.boundary)).toBe(4 * CONFIG.GRID); // one wall per cell side on the grid's outer edge
+  expect(m.shift.at).toHaveLength(w.shiftWalls.length);
+  expect(total(m.shift.meshes)).toBe(w.shiftWalls.length);
+  expect(total(m.grooves)).toBe(w.shiftWalls.length);
   expect(m.gateLeaves).toHaveLength(8);
   expect(m.vaultDoors).toHaveLength(2);
+});
+
+describe('chunked walls', () => {
+  test('one instance per fixed wall across the chunks', () => {
+    expect(total(m.fixed)).toBe(fixedEdges.length);
+    expect(fixedAt.size).toBe(fixedEdges.length);
+    for (const e of fixedEdges) expect(fixedOn(e)).toBeDefined();
+  });
+
+  test('every chunked mesh holds one chunk, inside its bounding sphere', () => {
+    const kinds = { fixed: m.fixed, boundary: m.boundary, ivy: m.ivy, grooves: m.grooves, shift: m.shift.meshes };
+    for (const [kind, meshes] of Object.entries(kinds)) {
+      expect(meshes.length, kind).toBeGreaterThan(1);
+      const chunks = new Set<number>();
+      for (const mesh of meshes) {
+        expect(mesh.isInstancedMesh).toBe(true);
+        expect(mesh.count).toBeGreaterThan(0);
+        expect(mesh.boundingSphere, `${kind} ${mesh.name}`).not.toBeNull();
+        const own = new Set<number>();
+        for (let i = 0; i < mesh.count; i++) {
+          const p = instancePos(mesh, i);
+          own.add(chunkOfPoint(p.x, p.z));
+          expect(mesh.boundingSphere!.containsPoint(p)).toBe(true);
+        }
+        expect(own.size, `${kind} ${mesh.name}`).toBe(1);
+        const [k] = own;
+        expect(chunks.has(k), `${kind}: two meshes in chunk ${k}`).toBe(false);
+        chunks.add(k);
+      }
+    }
+  });
+
+  test('a shift wall\'s sphere holds it at both rests, so it is never culled mid-slide', () => {
+    const box = new THREE.Box3();
+    w.shiftWalls.forEach((sw) => {
+      const mesh = m.shift.meshes[m.shift.at[sw.id].chunk];
+      for (const e of sw.edges) {
+        const b = edgeBox(e);
+        box.set(new THREE.Vector3(b.minX, 0, b.minZ), new THREE.Vector3(b.maxX, CONFIG.WALL_H, b.maxZ));
+        // The sphere holds the box when it holds all eight corners.
+        for (const x of [box.min.x, box.max.x]) for (const y of [0, CONFIG.WALL_H]) for (const z of [box.min.z, box.max.z]) {
+          expect(mesh.boundingSphere!.distanceToPoint(new THREE.Vector3(x, y, z))).toBeLessThan(1e-3);
+        }
+      }
+    });
+  });
 });
 
 describe('maze meshes', () => {
   test('fixed walls sit on their edges, tinted by sector, the Yard neutral', () => {
     const c = new THREE.Color();
-    fixedEdges.forEach((e, i) => {
-      const p = instancePos(m.fixed, i);
+    fixedEdges.forEach((e) => {
+      const { mesh, index, pos: p } = fixedOn(e);
       expect(p.x).toBeCloseTo(edgeCenter(e).x);
       expect(p.z).toBeCloseTo(edgeCenter(e).z);
-      m.fixed.getColorAt(i, c);
+      mesh.getColorAt(index, c);
       const [a, b] = edgeCells(e);
       if (isYard(a) || isYard(b)) expect(SECTORS.map((s) => s.wallColor)).not.toContain(c.getHex());
       else expect(c.getHex()).toBe(SECTORS[sectorOfCell(a)].wallColor);
@@ -48,28 +127,38 @@ describe('maze meshes', () => {
   });
 
   test('walls tower WALL_H', () => {
-    const b = boxOf(m.fixed);
+    const b = boxOfAll(m.fixed);
     expect(b.min.y).toBeCloseTo(0);
     expect(b.max.y).toBeCloseTo(CONFIG.WALL_H);
   });
 
   test('boundary walls ring the grid', () => {
     const half = (CONFIG.GRID * CONFIG.CELL) / 2;
-    for (let i = 0; i < m.boundary.count; i++) {
-      const p = instancePos(m.boundary, i);
-      expect(Math.max(Math.abs(p.x), Math.abs(p.z))).toBeCloseTo(half);
-    }
+    for (const { pos: p } of bySpot(m.boundary).values()) expect(Math.max(Math.abs(p.x), Math.abs(p.z))).toBeCloseTo(half);
   });
 
   test('shift walls stand on edges[0], their grooves span both edges', () => {
-    w.shiftWalls.forEach((sw, i) => {
+    const grooves = bySpot(m.grooves);
+    const shiftGeo = m.shift.meshes[0].geometry, grooveGeo = m.grooves[0].geometry;
+    shiftGeo.computeBoundingBox();
+    grooveGeo.computeBoundingBox();
+    w.shiftWalls.forEach((sw) => {
       const at = edgeCenter(sw.edges[0]);
-      expect(m.shift[i].position.x).toBeCloseTo(at.x);
-      expect(m.shift[i].position.z).toBeCloseTo(at.z);
-      expect(insideXZ(boxOf(m.shift[i]), edgeBox(sw.edges[0]))).toBe(true);
+      const mat = shiftMatrix(sw.id);
+      const p = new THREE.Vector3().setFromMatrixPosition(mat);
+      expect(p.x).toBeCloseTo(at.x);
+      expect(p.z).toBeCloseTo(at.z);
+      expect(insideXZ(shiftGeo.boundingBox!.clone().applyMatrix4(mat), edgeBox(sw.edges[0]))).toBe(true);
+      // Tinted with its zone's wall colour, like the fixed walls there.
+      const { chunk, index } = m.shift.at[sw.id];
+      expect(m.shift.meshes[chunk].getColorAt(index, new THREE.Color()).getHex()).toBe(SECTORS[sw.sector].wallColor);
 
-      const g = boxOf(m.grooves[i]);
       const other = edgeCenter(sw.edges[1]);
+      const groove = grooves.get(spot((at.x + other.x) / 2, (at.z + other.z) / 2))!;
+      expect(groove).toBeDefined();
+      const gm = new THREE.Matrix4();
+      groove.mesh.getMatrixAt(groove.index, gm);
+      const g = grooveGeo.boundingBox!.clone().applyMatrix4(gm);
       expect((g.min.x + g.max.x) / 2).toBeCloseTo((at.x + other.x) / 2);
       expect((g.min.z + g.max.z) / 2).toBeCloseTo((at.z + other.z) / 2);
       const along = edgeIsVertical(sw.edges[0]) ? g.max.z - g.min.z : g.max.x - g.min.x;
@@ -140,11 +229,12 @@ describe('maze meshes', () => {
 
   test('collinear neighbours differ in thickness, so their overlapping faces never z-fight', () => {
     const thickness = new Map<number, number>();
-    const geo = m.fixed.geometry;
+    const geo = m.fixed[0].geometry;
     geo.computeBoundingBox();
-    fixedEdges.forEach((e, i) => {
+    fixedEdges.forEach((e) => {
       const mat = new THREE.Matrix4();
-      m.fixed.getMatrixAt(i, mat);
+      const { mesh, index } = fixedOn(e);
+      mesh.getMatrixAt(index, mat);
       const b = geo.boundingBox!.clone().applyMatrix4(mat);
       thickness.set(e, Math.min(b.max.x - b.min.x, b.max.z - b.min.z));
     });
@@ -161,6 +251,36 @@ describe('maze meshes', () => {
     }
     expect(pairs).toBeGreaterThan(100);
   });
+});
+
+test('a shift wall\'s pose moves its instance', () => {
+  const pw = createWorld(7);
+  planThrough(pw, 1);
+  const pm = buildMazeMeshes(pw, makeTextures());
+  const k = pw.shiftedSectors.findIndex((s) => s.length > 0); // the first wave that moved a wall
+  const sw = pw.shiftWalls.find((s) => pw.states[k][s.id] !== pw.states[k - 1][s.id])!;
+  const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
+  const tp: TimePoint = { day: night, phase: 'night', t: t0 + CONFIG.SHIFT_DURATION / 2 };
+  applyPoses(pm, pw, { ...tp, t: tp.t - 0.1 });
+  applyPoses(pm, pw, tp);
+  const pose = shiftPoseAt(pw, tp)[sw.id];
+  expect(pose).toBeGreaterThan(0);
+  expect(pose).toBeLessThan(1);
+  const want = shiftWallCenter(sw, pose);
+  const { chunk, index } = pm.shift.at[sw.id];
+  const mat = new THREE.Matrix4();
+  pm.shift.meshes[chunk].getMatrixAt(index, mat);
+  const p = new THREE.Vector3().setFromMatrixPosition(mat);
+  expect(p.x).toBeCloseTo(want.x, 4);
+  expect(p.z).toBeCloseTo(want.z, 4);
+  expect(p.y).toBe(0);
+  expect(pm.moving.some((q) => Math.abs(q.x - want.x) < 1e-9 && Math.abs(q.z - want.z) < 1e-9)).toBe(true);
+  // Every moving entry is a position the instance of a sliding wall stands at.
+  const sliding = pw.shiftWalls.filter((s) => {
+    const u = shiftPoseAt(pw, tp)[s.id];
+    return u > 0 && u < 1;
+  });
+  expect(pm.moving).toHaveLength(sliding.length);
 });
 
 describe('R17: vault glyphs', () => {

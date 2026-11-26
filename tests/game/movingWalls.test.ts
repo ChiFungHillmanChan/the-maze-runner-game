@@ -262,10 +262,16 @@ describe('applyPoses', () => {
     const tp: TimePoint = { day: night, phase: 'night', t: t0 + 4 };
     applyPoses(m, W, tp);
     const pose = shiftPoseAt(W, tp);
+    const mat = new THREE.Matrix4(), p = new THREE.Vector3();
     W.shiftWalls.forEach((sw, i) => {
       const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
-      expect(m.shift[i].position.x).toBeCloseTo(a.x + (b.x - a.x) * pose[i]);
-      expect(m.shift[i].position.z).toBeCloseTo(a.z + (b.z - a.z) * pose[i]);
+      const { chunk, index } = m.shift.at[i];
+      m.shift.meshes[chunk].getMatrixAt(index, mat);
+      p.setFromMatrixPosition(mat);
+      expect(p.x).toBeCloseTo(a.x + (b.x - a.x) * pose[i]);
+      expect(p.z).toBeCloseTo(a.z + (b.z - a.z) * pose[i]);
+      expect(m.pieces.shift[i].x).toBe(a.x + (b.x - a.x) * pose[i]);
+      expect(m.pieces.shift[i].z).toBe(a.z + (b.z - a.z) * pose[i]);
     });
   });
 
@@ -311,11 +317,11 @@ describe('applyPoses', () => {
       applyPoses(m, W, tp, pose);
       expect(door.visible).toBe(true);
       expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(pose * CONFIG.WALL_H);
-      expect(m.moving.includes(door)).toBe(pose < 1);
+      expect(m.moving.includes(m.pieces.coreDoor)).toBe(pose < 1);
     }
     applyPoses(m, W, tp, 0);
     expect(door.visible).toBe(false);
-    expect(m.moving.includes(door)).toBe(false);
+    expect(m.moving.includes(m.pieces.coreDoor)).toBe(false);
     applyPoses(m, W, tp, 1);
   });
 
@@ -325,7 +331,11 @@ describe('applyPoses', () => {
     expect(m.moving).toHaveLength(0);
     applyPoses(m, W, { day: 1, phase: 'dusk', t: 50 });
     applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 });
-    expect(new Set(m.moving)).toEqual(new Set(m.gateLeaves));
+    expect(new Set(m.moving)).toEqual(new Set(m.pieces.gateLeaves));
+    DIRS.forEach((d, i) => ([-1, 1] as const).forEach((side, j) => {
+      const at = gateLeafCenter(W.base.gateEdges[d], side, gatePoseAt({ day: 1, phase: 'dusk', t: 50.1 }));
+      expect(m.pieces.gateLeaves[2 * i + j]).toMatchObject({ x: at.x, z: at.z });
+    }));
     applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }); // time stood still: nothing is moving
     expect(m.moving).toHaveLength(0);
 
@@ -333,7 +343,7 @@ describe('applyPoses', () => {
     applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4 });
     applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4.1 });
     const pose = shiftPoseAt(W, { day: night, phase: 'night', t: t0 + 4.1 });
-    const sliding = m.shift.filter((_, i) => pose[i] > 0 && pose[i] < 1);
+    const sliding = m.pieces.shift.filter((_, i) => pose[i] > 0 && pose[i] < 1);
     expect(sliding.length).toBeGreaterThan(0);
     expect(new Set(m.moving)).toEqual(new Set(sliding));
   });
@@ -356,17 +366,17 @@ describe('WallDust', () => {
     dust.update(0.1, [], 0x808080);
     expect(alive(dust)).toBe(0);
 
-    for (let i = 0; i < 10; i++) dust.update(1 / 60, [m.shift[0]], 0x808080);
+    for (let i = 0; i < 10; i++) dust.update(1 / 60, [m.pieces.shift[0]], 0x808080);
     expect(alive(dust)).toBeGreaterThan(0);
     // Puffs start at the wall's base.
-    const wall = m.shift[0].position;
+    const wall = m.pieces.shift[0];
     for (let i = 0; i < pos.count; i++) {
       if (dust.points.geometry.getAttribute('color').getW(i) === 0) continue;
       expect(Math.hypot(pos.getX(i) - wall.x, pos.getZ(i) - wall.z)).toBeLessThan(CONFIG.CELL);
       expect(pos.getY(i)).toBeLessThan(2);
     }
     // Many moving walls for a long time never grow the pool.
-    for (let i = 0; i < 300; i++) dust.update(1 / 60, m.shift, 0x808080);
+    for (let i = 0; i < 300; i++) dust.update(1 / 60, m.pieces.shift, 0x808080);
     expect(dust.points.geometry.getAttribute('position')).toBe(pos);
     expect(pos.count).toBe(512);
     for (let i = 0; i < 300; i++) dust.update(1 / 60, [], 0x808080);
@@ -377,7 +387,7 @@ describe('WallDust', () => {
     const m = buildMazeMeshes(W, makeTextures());
     const dust = new WallDust();
     const color = dust.points.geometry.getAttribute('color');
-    const movers = m.shift.slice(0, 30);
+    const movers = m.pieces.shift.slice(0, 30);
     expect(movers).toHaveLength(30);
     let prev = new Float32Array(color.count);
     let pops = 0;

@@ -9,7 +9,7 @@ const at = (phase: Phase, t: number, day = 1): Sky => skyAt({ day, phase, t });
 
 test('sky phases', () => {
   expect(skyAt({ day: 1, phase: 'day', t: 120 }).sunDir.y).toBeGreaterThan(0.5);
-  expect(skyAt({ day: 1, phase: 'day', t: 120 }).fogFar).toBe(60);
+  expect(skyAt({ day: 1, phase: 'day', t: 120 }).fogFar).toBe(110); // the 30 m walls' world is seen 110 m out by day
   const n = skyAt({ day: 1, phase: 'night', t: 60 }); expect(n.isMoon).toBe(true); expect(n.fogFar).toBe(25);
 });
 
