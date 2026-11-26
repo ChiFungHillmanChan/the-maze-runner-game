@@ -1,0 +1,261 @@
+import type { KV } from '../../core/save';
+import { stepNotice, streakNotice } from './copy';
+import { KeepSmooth } from './smooth';
+import { AVAILABLE, choose, lowerOne, presetBelow, presetOf, saveGraphics, setValue } from './settings';
+import type { AutoRecord, Choice, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from './settings';
+
+// The graphics controller: the player's saved settings, and this session's automatic "keep it smooth" steps on top of
+// them. It applies both to the scene through a small view, hands the frame-rate limit to the loop, and tells the player
+// what it did. Pure but for the view and the storage, so it runs in Node. Steps are never saved.
+
+export interface GraphicsView {
+  /** Applies the values at `scale`. True when shadows turned on or off, so the shaders must be recompiled. */
+  applyGraphics(v: GraphicsValues, scale: number): boolean;
+}
+
+/** Changing one of these starts keeping-it-smooth afresh: it sets the scale's floor, top or the frame rate it aims for. */
+const RESTARTS: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit']);
+
+/** A streak of this many sessions in a row that needed a step suggests the preset below. */
+const STREAK = 3;
+
+type Step = { key: SettingKey; prior: GraphicsValues[SettingKey] };
+
+export class GraphicsController {
+  private s: GraphicsSettings;
+  private view: GraphicsView | null = null;
+  private smooth: KeepSmooth;
+  /** This session's automatic steps: a setting and the level it now stands at, in the order they came. */
+  private readonly steps = new Map<SettingKey, GraphicsValues[SettingKey]>();
+  /** The step taken last and the level it replaced, for KeepSmooth to undo; null once it cannot. */
+  private lastStep: Step | null = null;
+  /** The settings the player undid: never stepped again this session. One set, reused. */
+  private readonly blocked = new Set<SettingKey>();
+  /** The saved values with the steps on top; replaced (never changed) when either changes. */
+  private eff: GraphicsValues;
+  private readonly subs = new Set<() => void>();
+  /** Whether a view asked for a recompile that frame() has not yet reported. */
+  private pending = false;
+  /** When the frame-rate limit last let a frame through; -Infinity before the first. */
+  private last = -Infinity;
+  /** Whether the session before this one took a step, as saved at load. */
+  private readonly steppedLastSession: boolean;
+  /** Whether this session has taken its first step. */
+  private stepped = false;
+
+  constructor(
+    private readonly kv: KV | null,
+    s: GraphicsSettings,
+    private readonly d: Device,
+    private readonly fallback: () => Preset,
+    private readonly notify: (text: string) => void,
+    private readonly available: ReadonlySet<SettingKey> = AVAILABLE,
+  ) {
+    this.steppedLastSession = s.steppedLastSession;
+    this.s = { ...s, steppedLastSession: false };
+    // Auto's values follow the preset Auto stands on today, whatever was saved.
+    if (this.s.choice === 'auto') this.s = choose(this.s, 'auto', d, this.autoPreset());
+    this.eff = this.s.values;
+    this.smooth = new KeepSmooth(this.eff);
+    this.save();
+  }
+
+  /** As saved. */
+  get settings(): GraphicsSettings {
+    return this.s;
+  }
+
+  /** The saved values with this session's automatic steps on top. The same object until something changes. */
+  effective(): GraphicsValues {
+    return this.eff;
+  }
+
+  /** Settings stepped down this session. */
+  lowered(): SettingKey[] {
+    return [...this.steps.keys()];
+  }
+
+  /** The render scale to draw at now. */
+  get scale(): number {
+    return this.smooth.scale;
+  }
+
+  /** The preset Auto stands on: what Auto measured on this device, or the device's own guess. */
+  autoPreset(): Preset {
+    return this.s.auto?.preset ?? this.fallback();
+  }
+
+  /** Saves the choice; clears this session's steps, blocks and KeepSmooth. */
+  choose(c: Choice): void {
+    this.s = choose(this.s, c, this.d, this.autoPreset());
+    this.restart();
+    this.saveApplyNotify();
+  }
+
+  /** Saves one value (the choice becomes Custom) and drops that setting's step. */
+  set<K extends SettingKey>(k: K, v: GraphicsValues[K]): void {
+    this.s = setValue(this.s, k, v);
+    this.steps.delete(k);
+    if (this.lastStep?.key === k) this.lastStep = null;
+    this.refresh();
+    if (RESTARTS.has(k)) {
+      this.smooth = new KeepSmooth(this.eff);
+      this.lastStep = null;
+    }
+    if (k === 'fpsLimit') this.last = -Infinity;
+    this.saveApplyNotify();
+  }
+
+  /** Drops the setting's step and blocks it for the rest of the session. */
+  undo(k: SettingKey): void {
+    this.steps.delete(k);
+    if (this.lastStep?.key === k) this.lastStep = null;
+    this.blocked.add(k);
+    this.refresh();
+    this.apply();
+    this.emit();
+  }
+
+  /** Saves one preset lower than where the settings stand, and returns it. */
+  lowerOne(): Preset {
+    this.s = lowerOne(this.s, this.d, this.autoPreset());
+    this.restart();
+    this.saveApplyNotify();
+    return this.s.choice as Preset;
+  }
+
+  /** Saves what Auto learned; when Auto is the choice, its values follow. */
+  setAuto(r: AutoRecord): void {
+    this.s = { ...this.s, auto: r };
+    if (this.s.choice === 'auto') {
+      this.s = choose(this.s, 'auto', this.d, this.autoPreset());
+      this.refresh();
+      this.smooth = new KeepSmooth(this.eff);
+      this.lastStep = null;
+      this.last = -Infinity;
+      this.saveApplyNotify();
+      return;
+    }
+    this.save();
+    this.emit();
+  }
+
+  markFirstRunDone(): void {
+    this.s = { ...this.s, firstRunDone: true };
+    this.save();
+    this.emit();
+  }
+
+  /** Gives the scene a view and applies the effective values to it at once. */
+  attach(view: GraphicsView | null): void {
+    this.view = view;
+    this.apply();
+  }
+
+  /**
+   * Counts one played frame of `played` seconds, and applies what keeping-it-smooth decides. True when shadows were
+   * turned on or off since the last call, so the shaders must be recompiled. Allocates nothing unless something changes.
+   */
+  frame(played: number): boolean {
+    const r = this.smooth.frame(played, this.eff, this.blocked, this.available);
+    if (r !== null) {
+      if (r.kind === 'scale') this.apply();
+      else if (r.kind === 'step') this.step(r.key, r.to);
+      else this.drop(r.key);
+    }
+    if (!this.pending) return false;
+    this.pending = false;
+    return true;
+  }
+
+  /** Whether a frame is due at `now` (ms) under the frame-rate limit. A frame skipped is not made up. */
+  drawDue(now: number): boolean {
+    const limit = this.eff.fpsLimit;
+    if (limit !== 0 && now - this.last < 1000 / limit - 2) return false;
+    this.last = now;
+    return true;
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.subs.add(fn);
+    return () => {
+      this.subs.delete(fn);
+    };
+  }
+
+  /** An automatic step down: applied and announced, never saved. */
+  private step(key: SettingKey, to: GraphicsValues[SettingKey]): void {
+    const prior = this.eff[key];
+    const first = !this.steps.has(key);
+    this.steps.set(key, to);
+    this.lastStep = { key, prior };
+    this.refresh();
+    this.apply();
+    if (first) this.notify(stepNotice(key));
+    if (!this.stepped) this.firstStep();
+    this.emit();
+  }
+
+  /** KeepSmooth found its last step useless: back to the level before it, with no word to the player. */
+  private drop(key: SettingKey): void {
+    const step = this.lastStep;
+    this.lastStep = null;
+    if (step === null || step.key !== key || !this.steps.has(key)) return;
+    if (step.prior === this.s.values[key]) this.steps.delete(key);
+    else this.steps.set(key, step.prior);
+    this.refresh();
+    this.apply();
+    this.emit();
+  }
+
+  /** This session's first step: it counts toward the streak of sessions in a row that needed one. */
+  private firstStep(): void {
+    this.stepped = true;
+    const streak = this.steppedLastSession ? this.s.smoothStreak + 1 : 1;
+    this.s = { ...this.s, smoothStreak: streak, steppedLastSession: true };
+    if (streak >= STREAK) {
+      this.notify(streakNotice(presetBelow(presetOf(this.s, this.autoPreset()))));
+      this.s = { ...this.s, smoothStreak: 0 };
+    }
+    this.save();
+  }
+
+  /** A new choice: nothing the session learnt carries over. */
+  private restart(): void {
+    this.steps.clear();
+    this.blocked.clear();
+    this.lastStep = null;
+    this.last = -Infinity;
+    this.refresh();
+    this.smooth = new KeepSmooth(this.eff);
+  }
+
+  private saveApplyNotify(): void {
+    this.save();
+    this.apply();
+    this.emit();
+  }
+
+  /** Rebuilds the effective values: the saved ones with the steps on top. */
+  private refresh(): void {
+    if (this.steps.size === 0) {
+      this.eff = this.s.values;
+      return;
+    }
+    const e: GraphicsValues = { ...this.s.values };
+    for (const [k, v] of this.steps) (e as unknown as Record<string, unknown>)[k] = v;
+    this.eff = e;
+  }
+
+  private apply(): void {
+    if (this.view?.applyGraphics(this.eff, this.smooth.scale)) this.pending = true;
+  }
+
+  private save(): void {
+    saveGraphics(this.kv, this.s);
+  }
+
+  private emit(): void {
+    for (const fn of [...this.subs]) fn();
+  }
+}
