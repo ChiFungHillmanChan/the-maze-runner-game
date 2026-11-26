@@ -296,3 +296,25 @@ describe('Game.dispose', () => {
     expect(frames).toEqual([]); // and the frames stopped
   });
 });
+
+describe('a catch', () => {
+  test('in the frame a talk opens: the talk ends, with nothing applied, so the death fade is not held under it', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const tp = g.clock.timePoint();
+    const pose = g.peopleSystem.sim.poses.find((p) => p.id !== 'sol' && p.activity !== 'hurt');
+    expect(pose).toBeDefined();
+    const trust = g.people.trust[pose!.id];
+    g.peopleSystem.use({ kind: 'talk', npc: pose!.id }, { tp } as StepFrame);
+    expect(g.peopleSystem.holding()).toBe(true); // the talk is open, and holds time
+    expect(r.ui.dialogue.isOpen).toBe(true);
+    const taken = { ...g.people.trust };
+    (g as unknown as { onCaught(): void }).onCaught();
+    expect(g.peopleSystem.holding()).toBe(false);
+    expect(r.ui.dialogue.isOpen).toBe(false);
+    expect(r.ui.blackout.active).toBe(true);
+    expect(g.people.trust).toEqual(taken); // ending it applied nothing more
+    expect(g.people.trust[pose!.id]).toBe(Math.min(CONFIG.TRUST.max, trust + CONFIG.TRUST.talk)); // the opening counted, as ever
+  });
+});

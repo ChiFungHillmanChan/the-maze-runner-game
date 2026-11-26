@@ -544,11 +544,13 @@ export class Game {
   }
 
   /**
-   * Caught in the open, or sealed in a vault: death. Every overlay closes and the screen fades to black on "The maze
-   * took you.". Under the black the run reloads its last save.
+   * Caught in the open, or sealed in a vault: death. A talk open (it may have opened in this very step) ends with
+   * nothing applied, and every overlay closes, so the fade is never held under them; the screen fades to black on "The
+   * maze took you.". Under the black the run reloads its last save.
    */
   private onCaught(): void {
     if (this.ui.blackout.active) return;
+    this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);

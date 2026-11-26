@@ -154,6 +154,11 @@ export class PeopleSystem implements RunSystem {
     return this.talk !== null;
   }
 
+  /** Ends an open talk, applying nothing (Review Focus 4): a catch's fade must not wait under it. Nothing open, nothing. */
+  endTalk(): void {
+    this.end();
+  }
+
   /** A dawn ends `cycle`: the base's own dawn work (people/state peopleAtDawn: the fields grow), before its save. */
   onDawn(cycle: number): void {
     peopleAtDawn(this.host.people, cycle);
