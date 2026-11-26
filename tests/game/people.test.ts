@@ -253,6 +253,37 @@ test("a live special's unlock is a toast, once; a hook special's unlocks without
   expect(h.notify.mock.calls).toEqual([[ewan.label]]);
 });
 
+test("a talk opens on the trust its own talk event leaves: the first node sees the level, and the special, just reached", () => {
+  // Stand-in scripts, gated on what opening the talk brings: Rook's level 1, and Ewan's special (at his level 2).
+  const written = { rook: SCRIPTS.rook, ewan: SCRIPTS.ewan };
+  const two = [{ text: 'Right.', next: 'end' }, { text: 'Sure.', next: 'end' }];
+  SCRIPTS.rook = {
+    npc: 'rook', openers: [{ when: { trust: [1, 3] }, node: 'known' }, { when: {}, node: 'wary' }],
+    nodes: { known: { lines: ['You again.'], replies: two }, wary: { lines: ['Who are you?'], replies: two } }, everyday: [], storyTopics: [],
+  };
+  SCRIPTS.ewan = {
+    npc: 'ewan', openers: [{ when: { flag: 'special.ewan' }, node: 'sharp' }, { when: {}, node: 'blunt' }],
+    nodes: { sharp: { lines: ['Give me your tools.'], replies: two }, blunt: { lines: ['Hm.'], replies: two } }, everyday: [], storyTopics: [],
+  };
+  try {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    people.step(frame(h.tp, 0));
+    vi.spyOn(performance, 'now').mockImplementation(() => 100_000);
+    h.people.trust.rook = CONFIG.TRUST.levels[0] - CONFIG.TRUST.talk;
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(h.people.trust.rook).toBe(CONFIG.TRUST.levels[0]);
+    expect(h.panel.shown!.view.node).toBe('known');
+    h.panel.onClose();
+    h.people.trust.ewan = CONFIG.TRUST.levels[1] - CONFIG.TRUST.talk;
+    people.use({ kind: 'talk', npc: 'ewan' }, frame(h.tp, 1 / 60));
+    expect(hasFlag(h.people, 'special.ewan')).toBe(true);
+    expect(h.panel.shown!.view.node).toBe('sharp');
+  } finally {
+    Object.assign(SCRIPTS, written);
+  }
+});
+
 test('Sol says nothing: a toast that marks him met and opens nothing', () => {
   const { h, ph } = host(Promise.resolve(kit()));
   const people = new PeopleSystem(ph);

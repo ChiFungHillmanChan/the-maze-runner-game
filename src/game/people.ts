@@ -108,9 +108,10 @@ export class PeopleSystem implements RunSystem {
 
   /**
    * E or Use on someone. Their script opens in the panel: the pointer is freed (desktop), and opening counts as a talk
-   * with them, once a day (a live special it unlocks is a toast, as one a reply unlocks is). `meeting` tells whether they stand at their meeting, though no script opens on it: walking
-   * up, the whisperers see the player and break up first (ruling P2-R19). A silent line (Sol) is a toast that marks
-   * them met and opens nothing. Someone lying hurt also gets only a toast (hurtToast): no talk, no trust, not met.
+   * with them, once a day (a live special it unlocks is a toast, as one a reply unlocks is), before the first node is
+   * chosen, so that node sees the trust the talk just reached. `meeting` tells whether they stand at their meeting,
+   * though no script opens on it: walking up, the whisperers see the player and break up first (ruling P2-R19). A
+   * silent line (Sol) is a toast that marks them met and opens nothing. Someone lying hurt also gets only a toast (hurtToast): no talk, no trust, not met.
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
@@ -122,25 +123,30 @@ export class PeopleSystem implements RunSystem {
       return true;
     }
     const st = this.host.people, script = scriptFor(t.npc), day = f.tp.day;
-    const ctx: TalkCtx = {
+    /** The talk's context, read from the people state as it stands when called. */
+    const ctxNow = (): TalkCtx => ({
       npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
       meeting: this.sim.atMeeting(t.npc), dutyToday: this.dutyNpc === t.npc,
-    };
-    const session = new TalkSession(script, ctx, realNow());
-    const view = session.view;
-    if (!view) {
+    });
+    const before = new TalkSession(script, ctxNow(), realNow());
+    if (!before.view) {
       // A silent line, or nothing to say (never so for a sound script: checkScript).
-      const opened = openTalk(script, ctx);
+      const opened = openTalk(script, ctxNow());
       if (opened?.kind === 'silent') {
         this.host.notify(opened.line);
         if (!hasFlag(st, `met.${t.npc}`)) setFlag(st, `met.${t.npc}`, day);
       }
       return true;
     }
+    // A talk opens, so it counts; then its first node sees the trust, and any special, that talk just brought. Should
+    // the rise turn the opening silent (no script does), the talk keeps the opening it had.
+    const change = applyTrust(st, t.npc, 'talk', day);
+    const after = new TalkSession(script, ctxNow(), realNow());
+    const session = after.view ? after : before;
     this.talk = { npc: t.npc, session, x: pose.x, z: pose.z };
-    this.tell([applyTrust(st, t.npc, 'talk', day)]);
+    this.tell([change]);
     this.host.freeLock();
-    this.show(view);
+    this.show(session.view!);
     return true;
   }
 
