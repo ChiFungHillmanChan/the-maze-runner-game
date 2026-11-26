@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   server: { port: 5173 },
@@ -14,5 +14,6 @@ export default defineConfig({
     // raised again: a chunk that outgrows it is split instead.
     chunkSizeWarningLimit: 1000,
   },
-  test: { environment: 'node' },
+  // Worktrees inside the repo folder (.worktrees/) hold other branches' copies of the tests: never collect them.
+  test: { environment: 'node', exclude: [...configDefaults.exclude, '.worktrees/**'] },
 });
