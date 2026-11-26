@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiftwall: Graphics settings (mockup)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: #070806 url('./files/bg-dusk.png') center / cover fixed no-repeat;
+    font: 16px/1.4 Georgia, 'Times New Roman', serif; color: #e8e0cc;
+  }
+  .veil { min-height: 100vh; background: rgba(6, 5, 4, 0.62); display: flex; justify-content: center; align-items: flex-start; padding: 34px 16px; }
+  .box { width: min(900px, 100%); background: #24201b; border-radius: 6px; box-shadow: 0 14px 60px rgba(0,0,0,.7), inset 0 0 0 2px #463e34; padding: 24px 30px 22px; }
+  h1 { margin: 0 0 4px; font: 400 30px Georgia, serif; letter-spacing: .06em; color: #f2e8cc; text-align: center; }
+  .note { margin: 0 0 16px; text-align: center; font-style: italic; color: #b9ae94; font-size: 14px; }
+  .tabs { display: flex; gap: 6px; justify-content: center; margin-bottom: 18px; }
+  .tab { font: 14px system-ui, sans-serif; letter-spacing: .04em; padding: 7px 18px; border-radius: 4px; background: #2e2923; color: #9d927b; }
+  .tab.on { background: #3e3830; color: #f0e2b8; box-shadow: inset 0 -2px 0 #c9a25a; }
+
+  .device { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 12px 16px; border-radius: 5px; background: #1b1814; box-shadow: inset 0 0 0 1px #3a332a; margin-bottom: 16px; font: 14px system-ui, sans-serif; }
+  .device b { color: #f0e2b8; font-weight: 600; }
+  .device .sub { color: #a89d85; font-size: 13px; }
+  .btn { font: 14px system-ui, sans-serif; letter-spacing: .03em; border: 0; border-radius: 4px; padding: 8px 16px; background: #3e3830; color: #f0e2b8; cursor: pointer; }
+  .btn:hover { background: #4b443a; }
+
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 6px; }
+  .presets .btn { min-width: 96px; padding: 10px 16px; }
+  .presets .btn.on, .seg button.on { background: #c9a25a; color: #1d1913; font-weight: 600; }
+  .presetLine { text-align: center; font: 13px system-ui, sans-serif; color: #b9ae94; min-height: 20px; margin-bottom: 14px; }
+
+  .meter { margin: 0 0 18px; font: 13px system-ui, sans-serif; color: #b9ae94; }
+  .meter .bar { height: 10px; border-radius: 5px; background: #15120f; box-shadow: inset 0 0 0 1px #3a332a; overflow: hidden; margin: 6px 0 4px; position: relative; }
+  .meter .fill { height: 100%; width: 40%; border-radius: 5px; transition: width .25s, background .25s; }
+  .meter .tick { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #e8e0cc; opacity: .5; }
+  .meter .row { display: flex; justify-content: space-between; }
+  .meter b { color: #f0e2b8; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .set { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid #332d26; }
+  .set .name { font: 15px system-ui, sans-serif; color: #efe4c6; display: flex; align-items: center; gap: 8px; }
+  .set .hint { grid-column: 1 / -1; font: 12.5px system-ui, sans-serif; color: #998e77; }
+  .cost { font: 600 10.5px system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; padding: 2px 6px; border-radius: 3px; }
+  .cost.light { background: #2c3a26; color: #9fc48a; }
+  .cost.medium { background: #3d3522; color: #e0c072; }
+  .cost.heavy { background: #432622; color: #ee9a86; }
+  .seg { display: inline-flex; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px #4a4236; }
+  .seg button { font: 13px system-ui, sans-serif; border: 0; padding: 6px 11px; background: #2e2923; color: #cfc3a6; cursor: pointer; }
+  .seg button + button { box-shadow: -1px 0 0 #4a4236; }
+  .seg button:hover:not(.on) { background: #3a342c; }
+  .res { display: flex; align-items: center; gap: 8px; font: 13px system-ui, sans-serif; color: #cfc3a6; }
+  .res input[type=range] { width: 110px; accent-color: #c9a25a; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; gap: 10px; flex-wrap: wrap; }
+  .foot .small { font: 12.5px system-ui, sans-serif; color: #998e77; max-width: 560px; }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: rgba(20,17,13,.92); box-shadow: inset 0 0 0 1px #5a4f3f; color: #efe4c6; padding: 10px 16px; border-radius: 5px; font: 14px system-ui, sans-serif; }
+  .toast span { color: #c9a25a; }
+  .mock { position: fixed; top: 10px; right: 12px; font: 12px system-ui, sans-serif; color: #b9ae94; background: rgba(0,0,0,.5); padding: 4px 8px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="mock">Mockup: the numbers are made up</div>
+<div class="veil">
+  <div class="box">
+    <h1>Settings</h1>
+    <p class="note">Opened from the pause menu. Changes apply at once and the game behind keeps drawing, so you see the difference.</p>
+    <div class="tabs"><span class="tab">Game</span><span class="tab">Controls</span><span class="tab on">Graphics</span><span class="tab">Sound</span></div>
+
+    <div class="device">
+      <div>
+        <div>This computer: <b>Intel UHD Graphics 620</b> · 1920 × 1080</div>
+        <div class="sub">Tested at first start: 41 fps on High, 63 fps on Medium. Auto chose <b>Medium</b>.</div>
+      </div>
+      <button class="btn" id="retest">Test again</button>
+    </div>
+
+    <div class="presets" id="presets">
+      <button class="btn on" data-p="auto">Auto (Medium)</button>
+      <button class="btn" data-p="low">Low</button>
+      <button class="btn" data-p="medium">Medium</button>
+      <button class="btn" data-p="high">High</button>
+      <button class="btn" data-p="ultra">Ultra</button>
+      <button class="btn" data-p="custom">Custom</button>
+    </div>
+    <div class="presetLine" id="presetLine"></div>
+
+    <div class="meter">
+      <div class="row"><span>How hard this works the graphics card on this computer</span><span>Expected: <b id="fpsEst">~60 fps</b></span></div>
+      <div class="bar"><div class="fill" id="fill"></div><div class="tick" style="left:75%"></div></div>
+      <div class="row"><span>Light</span><span>The line is where it starts to stutter</span></div>
+    </div>
+
+    <div class="grid" id="grid">
+      <div class="set"><span class="name">Render resolution <span class="cost heavy">heavy</span></span>
+        <span class="res"><label><input type="checkbox" id="dyn" checked> Dynamic</label><input type="range" id="scale" min="50" max="100" step="5" value="100"><span id="scaleV">100%</span></span>
+        <span class="hint">Dynamic lowers it a little when the game slows, and raises it again when it can.</span></div>
+      <div class="set"><span class="name">Frame rate limit <span class="cost light">saves power</span></span>
+        <span class="seg" data-k="fps"><button>30</button><button>60</button><button>No limit</button></span>
+        <span class="hint">30 is smoother on weak laptops and saves battery.</span></div>
+      <div class="set"><span class="name">Shadows <span class="cost heavy">heavy</span></span>
+        <span class="seg" data-k="shadows"><button>Off</button><button>Low</button><button>Medium</button><button>High</button></span>
+        <span class="hint">Sun and moon shadows from walls, houses, trees and people.</span></div>
+      <div class="set"><span class="name">Soft corner shadows <span class="cost heavy">heavy</span></span>
+        <span class="seg" data-k="ao"><button>Off</button><button>On</button></span>
+        <span class="hint">The darkening where walls meet the ground and under eaves (ambient occlusion).</span></div>
+      <div class="set"><span class="name">Grass <span class="cost heavy">heavy</span></span>
+        <span class="seg" data-k="grass"><button>Short</button><button>Normal</button><button>Dense</button></span>
+        <span class="hint">How many blades, and how far out they reach.</span></div>
+      <div class="set"><span class="name">Detail distance <span class="cost medium">medium</span></span>
+        <span class="seg" data-k="dist"><button>Near</button><button>Medium</button><button>Far</button></span>
+        <span class="hint">How far ivy, stones, flowers and fine wall detail are drawn.</span></div>
+      <div class="set"><span class="name">Glow &amp; colour <span class="cost light">light</span></span>
+        <span class="seg" data-k="glow"><button>Off</button><button>On</button></span>
+        <span class="hint">The glow round lamps, fire and windows, and the film-like colour.</span></div>
+      <div class="set"><span class="name">Texture quality <span class="cost medium">memory</span></span>
+        <span class="seg" data-k="tex"><button>Low</button><button>High</button></span>
+        <span class="hint">Sharpness of stone, wood, cloth and skin up close.</span></div>
+      <div class="set"><span class="name">Smoothing <span class="cost medium">medium</span></span>
+        <span class="seg" data-k="aa"><button>Off</button><button>On</button></span>
+        <span class="hint">Removes jagged edges (anti-aliasing). Takes effect on restart.</span></div>
+      <div class="set"><span class="name">Fog, smoke &amp; fireflies <span class="cost light">light</span></span>
+        <span class="seg" data-k="fx"><button>Low</button><button>High</button></span>
+        <span class="hint">Mist in the maze, chimney smoke, pollen, sparks and fireflies.</span></div>
+      <div class="set"><span class="name">Keep it smooth automatically</span>
+        <span class="seg" data-k="auto"><button>Off</button><button>On</button></span>
+        <span class="hint">If the game slows for a while, turns the heaviest setting down one step and tells you.</span></div>
+      <div class="set"><span class="name">Show frame rate</span>
+        <span class="seg" data-k="showfps"><button>Off</button><button>On</button></span>
+        <span class="hint">A small counter in the corner.</span></div>
+    </div>
+
+    <div class="foot">
+      <span class="small">Low is built to stay playable on a 2017 laptop with Intel graphics and on phones; it still has the new sky,
+        materials, trees and faces. Ultra is for gaming PCs.</span>
+      <span style="display:flex;gap:8px"><button class="btn">Reset to Auto</button><button class="btn" style="background:#c9a25a;color:#1d1913;font-weight:600">Back</button></span>
+    </div>
+  </div>
+</div>
+<div class="toast">Graphics: <span>Grass</span> turned down to keep the game smooth · <u>Undo</u></div>
+
+<script>
+  const PRESETS = {
+    low:    { fps: 1, shadows: 1, ao: 0, grass: 0, dist: 0, glow: 0, tex: 0, aa: 0, fx: 0, auto: 1, showfps: 0, dyn: true, scale: 100 },
+    medium: { fps: 1, shadows: 2, ao: 0, grass: 1, dist: 1, glow: 1, tex: 1, aa: 0, fx: 1, auto: 1, showfps: 0, dyn: true, scale: 100 },
+    high:   { fps: 1, shadows: 3, ao: 1, grass: 1, dist: 2, glow: 1, tex: 1, aa: 1, fx: 1, auto: 1, showfps: 0, dyn: true, scale: 100 },
+    ultra:  { fps: 2, shadows: 3, ao: 1, grass: 2, dist: 2, glow: 1, tex: 1, aa: 1, fx: 1, auto: 0, showfps: 0, dyn: false, scale: 100 },
+  };
+  PRESETS.auto = PRESETS.medium;
+  const LINES = {
+    auto: 'Auto: tested on this computer and picked Medium. It tests again after a graphics driver or screen change.',
+    low: 'Low: the new look with the expensive extras off. Built to stay playable on weak laptops and phones.',
+    medium: 'Medium: shadows, glow and normal grass; no soft corner shadows. A good middle for most laptops.',
+    high: 'High: the full look C from the mockups.',
+    ultra: 'Ultra: High plus dense grass reaching further, no frame limit and full resolution all the time.',
+    custom: 'Custom: your own mix.',
+  };
+  // Cost per step of each setting, in made-up units; this computer's budget is 100 at 60 fps.
+  const COST = { shadows: [0, 10, 18, 28], ao: [0, 26], grass: [6, 16, 32], dist: [4, 9, 15], glow: [0, 6], tex: [2, 4], aa: [0, 10], fx: [2, 6] };
+  const state = { ...PRESETS.medium };
+  let preset = 'auto';
+  const segs = [...document.querySelectorAll('.seg')];
+  function paint() {
+    for (const s of segs) [...s.children].forEach((b, i) => b.classList.toggle('on', state[s.dataset.k] === i));
+    for (const b of document.querySelectorAll('#presets .btn')) b.classList.toggle('on', b.dataset.p === preset);
+    document.getElementById('presetLine').textContent = LINES[preset];
+    document.getElementById('dyn').checked = state.dyn;
+    document.getElementById('scale').value = state.scale; document.getElementById('scaleV').textContent = state.scale + '%';
+    let load = 20; for (const k in COST) load += COST[k][state[k]];
+    load *= (state.scale / 100) ** 2;
+    const fps = Math.round(60 * 100 / Math.max(load, 1));
+    const cap = [30, 60, 999][state.fps];
+    const shown = Math.min(cap, fps);
+    const pct = Math.min(100, load * 0.75);
+    const fill = document.getElementById('fill'); fill.style.width = pct + '%';
+    fill.style.background = pct < 60 ? '#7fae6a' : pct < 75 ? '#d6b25e' : '#d9735e';
+    document.getElementById('fpsEst').textContent = '~' + shown + ' fps' + (state.dyn && fps < 45 ? ' (resolution drops to keep up)' : '');
+  }
+  for (const s of segs) s.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    state[s.dataset.k] = [...s.children].indexOf(b); preset = 'custom'; paint();
+  });
+  document.getElementById('presets').addEventListener('click', (e) => {
+    const b = e.target.closest('.btn'); if (!b) return;
+    preset = b.dataset.p; if (PRESETS[preset]) Object.assign(state, PRESETS[preset]); paint();
+  });
+  document.getElementById('scale').addEventListener('input', (e) => { state.scale = Number(e.target.value); preset = 'custom'; paint(); });
+  document.getElementById('dyn').addEventListener('change', (e) => { state.dyn = e.target.checked; preset = 'custom'; paint(); });
+  paint();
+</script>
+</body>
+</html>
