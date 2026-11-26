@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+// Deliberate: a save holds the people block, so core/save reads it through people/state (both are pure layers).
 import { newPeople, readPeople, type PeopleSave } from '../people/state';
 import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
