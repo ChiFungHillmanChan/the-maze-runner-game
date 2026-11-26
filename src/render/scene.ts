@@ -25,8 +25,10 @@ export interface SceneKit {
    */
   applyGraphics(v: Readonly<GraphicsValues>, scale: number): boolean;
   /**
-   * Reapplies the last graphics values at render `scale`. The tier is ignored, as it comes from the values now; this is
-   * kept until Game.ts moves to the GraphicsController.
+   * The old Graphics row's way in, kept only until Game.ts moves to the GraphicsController. A `tier` other than the one
+   * last asked for (the start's, or the last setQuality's) applies that tier's desktop preset at `scale`. The same tier
+   * at a new `scale` reapplies the last values (a custom set stays) at it; the same tier and scale do nothing and
+   * return false. Otherwise as applyGraphics.
    */
   setQuality(tier: Tier, scale: number): boolean;
   resize(): void;
@@ -158,6 +160,9 @@ export function applyGraphics(
   return toggled;
 }
 
+/** What a Tier means to the scene for now: its same-named preset on a desktop. */
+const DESKTOP = { touch: false, shortSide: 1080 } as const;
+
 /**
  * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
  * values `start`, or for a Tier the same-named preset on a desktop device.
@@ -236,8 +241,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     sun.position.copy(target).addScaledVector(sunDir, SUN_DISTANCE);
   };
 
-  let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, { touch: false, shortSide: 1080 }) : start;
+  let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
   let lastScale = 1;
+  /** The tier the old Graphics row last asked for, as setQuality compares against it. */
+  let asked: Tier = typeof start === 'string' ? start : legacyTier(lastValues);
   let quality = { tier: legacyTier(lastValues), scale: lastScale };
   /** The container's CSS size now (the window's without one). */
   const cssSize = (): { w: number; h: number } => ({
@@ -251,7 +258,14 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     const { w, h } = cssSize();
     return applyGraphics(renderer, sun, v, scale, w, h);
   };
-  const setQuality = (_tier: Tier, scale: number): boolean => applyGraphicsNow(lastValues, scale);
+  const setQuality = (tier: Tier, scale: number): boolean => {
+    if (tier !== asked) {
+      asked = tier;
+      return applyGraphicsNow(presetValues(tier, DESKTOP), scale);
+    }
+    if (scale === lastScale) return false;
+    return applyGraphicsNow(lastValues, scale);
+  };
   applyGraphicsNow(lastValues, 1);
 
   const resize = (): void => {
