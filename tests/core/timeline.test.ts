@@ -5,8 +5,8 @@ import { EDGE_COUNT } from '../../src/core/grid';
 import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  DOOR_BLOCKS_ABOVE, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, shiftPoseAt, stateIndexAt,
-  vaultDoorPoseAt, vaultWarningAt, wallsAt,
+  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, shiftPoseAt,
+  stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
@@ -266,6 +266,36 @@ test('wallsAt shuts a lock edge only while its pose is above DOOR_BLOCKS_ABOVE',
     }
   }
   expect(seen.size).toBe(4); // both nights pass through the threshold
+});
+
+test('blockingKey changes exactly when a vault door or a lock crosses DOOR_BLOCKS_ABOVE (P3-PF17)', () => {
+  const { l, n } = lockedTwice();
+  const D = CONFIG.SHIFT_DURATION;
+  const doors = l.vaults.map((v) => v.door);
+  /** Whether each lock of nights n − 1 to n + 1 and each vault door shuts its edge in wallsAt. */
+  const blocking = (tp: TimePoint) => {
+    const walls = wallsAt(l, tp, SHUT);
+    return [...l.locks[n - 1], ...l.locks[n], ...l.locks[n + 1], ...doors].map((e) => walls[e]).join();
+  };
+  /** Frames 1/60 s apart over [t0, t1] of `day`'s night. */
+  const frames = (day: number, t0: number, t1: number): TimePoint[] =>
+    Array.from({ length: Math.round((t1 - t0) * 60) + 1 }, (_, i) => ({ day, phase: 'night', t: t0 + i / 60 }));
+  // Nights n and n + 1, each with locks rising, sinking or holding, and a vault night's door opening and closing.
+  const vault = l.vaults[0], vaultNight = vault.period;
+  const sweeps = [
+    frames(n, 0, D), frames(n + 1, 0, D),
+    frames(vaultNight, CONFIG.WAVE_TIMES[1] - 1, CONFIG.WAVE_TIMES[1] + CONFIG.VAULT_DOOR_TIME + 1),
+    frames(vaultNight, CONFIG.WAVE_TIMES[2] - 1, CONFIG.WAVE_TIMES[2] + CONFIG.VAULT_DOOR_TIME + 1),
+  ];
+  let changes = 0;
+  for (const tps of sweeps) {
+    for (let i = 1; i < tps.length; i++) {
+      const crossed = blocking(tps[i]) !== blocking(tps[i - 1]);
+      expect(blockingKey(l, tps[i]) !== blockingKey(l, tps[i - 1]), `day ${tps[i].day} t ${tps[i].t}`).toBe(crossed);
+      if (crossed) changes++;
+    }
+  }
+  expect(changes).toBeGreaterThanOrEqual(4); // a lock up, a lock down, the door open, the door shut
 });
 
 test('day 1 has no locks', () => {

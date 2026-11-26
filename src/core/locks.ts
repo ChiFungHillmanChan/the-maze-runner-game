@@ -5,6 +5,7 @@ import { astar, bfsDistances } from './pathfind';
 import { rngFor } from './rng';
 import { inSealed } from './sealed';
 import { SECTORS, SECTOR_OF_CELL, isYard } from './sectors';
+// shiftWalls.ts imports planLocks back: the cycle is call-time only, as neither module uses the other as it loads.
 import { wallsForState, type PlanParts } from './shiftWalls';
 
 /**
@@ -76,8 +77,9 @@ export function planLocks(
       // The cheap test first: a BFS cut off at minDetour in the day state that follows.
       const day = withLocks(states[states.length - 1], edges);
       if (!ends.every((cells) => farApart(day, cells, minDetour))) continue;
-      // Every wave state is all-reachable before locks (rollWave checks it, and a fallback keeps a checked state), so
-      // the locks cut nothing off exactly when each one's two cells stay joined with all of them shut.
+      // Every wave state is all-reachable before locks: rollWave checks each state it rolls, and a fallback repeats the
+      // state before it, back to the base maze, which is connected but for its dead-end vaults. So the locks cut nothing
+      // off exactly when each one's two cells stay joined with all of them shut.
       const walls = [...states.slice(0, -1).map((st) => withLocks(st, edges)), day];
       const joined = walls.every((w) => ends.every(([a, b]) => astar(w, a, b, CELL_COUNT) !== null));
       if (joined) return { edges: edges.sort((x, y) => x - y), fallback: n < want };

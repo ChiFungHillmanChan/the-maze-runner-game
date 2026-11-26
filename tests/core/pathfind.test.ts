@@ -47,6 +47,25 @@ test('astar on a real maze: shortest, and every step crosses an open edge', () =
   }
 });
 
+test('bfsDistances with maxDist: cells within it as a full BFS has them, every cell beyond it -1', () => {
+  const walls = generateBaseMaze(7).walls;
+  /** A full BFS's distances cut off at maxDist. */
+  const cutOff = (full: Int32Array, maxDist: number) => Array.from(full, (d) => (d >= 0 && d <= maxDist ? d : -1));
+  const rng = rngFor(7, 'bfs-maxdist-test');
+  for (let i = 0; i < 5; i++) {
+    const from = rng.int(CELL_COUNT);
+    const full = bfsDistances(walls, [from]);
+    for (const maxDist of [0, 1, 7, CONFIG.LOCKS.minDetour]) {
+      const want = cutOff(full, maxDist);
+      expect(Array.from(bfsDistances(walls, [from], maxDist))).toEqual(want);
+      expect(want.filter((d) => d >= 0).length).toBeGreaterThan(maxDist); // a real walk out, not an empty answer
+    }
+  }
+  // Several starts: steps from the nearest, cut off alike.
+  const starts = [YARD_CENTRE, at(30, -30)];
+  expect(Array.from(bfsDistances(walls, starts, 5))).toEqual(cutOff(bfsDistances(walls, starts), 5));
+});
+
 test('astar gives up after maxNodes and returns null', () => {
   expect(CONFIG.HUSKS.maxNodes).toBe(4000);
   const w = createWorld(7);

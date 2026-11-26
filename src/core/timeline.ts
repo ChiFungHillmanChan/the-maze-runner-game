@@ -124,7 +124,7 @@ export function lockPoseAt(layout: Layout, edge: number, tp: TimePoint): number 
       return locksOfNight(layout, tp.day).includes(edge) ? 1 : 0;
     case 'night': {
       const { rising, sinking, held } = lockChanges(layout, tp.day);
-      const u = smoothstep(clamp01(tp.t / CONFIG.SHIFT_DURATION));
+      const u = smoothstep(clamp01((tp.t - CONFIG.WAVE_TIMES[0]) / CONFIG.SHIFT_DURATION));
       if (held.includes(edge)) return 1;
       if (rising.includes(edge)) return u;
       if (sinking.includes(edge)) return 1 - u;
@@ -137,6 +137,11 @@ export function lockPoseAt(layout: Layout, edge: number, tp: TimePoint): number 
 export function locksAt(layout: Layout, tp: TimePoint): { edge: number; pose: number }[] {
   const edges = [...new Set([...locksOfNight(layout, tp.day - 1), ...locksOfNight(layout, tp.day)])].sort((a, b) => a - b);
   return edges.map((edge) => ({ edge, pose: lockPoseAt(layout, edge, tp) })).filter(({ pose }) => pose > 0);
+}
+
+/** The edges of the locks standing above DOOR_BLOCKS_ABOVE at `tp`, ascending: the ones that block the way. */
+function blockingLocksAt(layout: Layout, tp: TimePoint): number[] {
+  return locksAt(layout, tp).flatMap(({ edge, pose }) => (pose > DOOR_BLOCKS_ABOVE ? [edge] : []));
 }
 
 /** True from VAULT_WARN s before the door starts closing until it has shut. */
@@ -154,6 +159,15 @@ export function openVaultsAt(layout: Layout, tp: TimePoint): number {
 }
 
 /**
+ * A key that changes on the frame a vault door or a lock crosses DOOR_BLOCKS_ABOVE, and only then: openVaultsAt's bits
+ * and the edges of the locks that block. The wall tick keys on it, so the map and the Husks' paths never lag a door
+ * or a lock the player already bumps into (P3-PF17).
+ */
+export function blockingKey(layout: Layout, tp: TimePoint): string {
+  return `${openVaultsAt(layout, tp)}:${blockingLocksAt(layout, tp).join(',')}`;
+}
+
+/**
  * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
  * DOOR_BLOCKS_ABOVE, as the player finds it (M11); a lock blocks while it stands above DOOR_BLOCKS_ABOVE, as the doors
  * do. A shift wall that is mid-slide blocks both of its edges, so nothing passes where it still stands. `run` is the
@@ -163,7 +177,7 @@ export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>):
   planThrough(layout, tp.day);
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
-  const locks = locksAt(layout, tp).flatMap(({ edge, pose }) => (pose > DOOR_BLOCKS_ABOVE ? [edge] : []));
+  const locks = blockingLocksAt(layout, tp);
   const opts = { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks };
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], opts);
   const pose = shiftPoseAt(layout, tp);

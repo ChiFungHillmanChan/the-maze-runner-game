@@ -6,7 +6,7 @@ import {
 import type { Layout } from '../core/layout';
 import { BASE_SOLIDS } from '../core/baseLayout';
 import { LANDMARK_FOOTPRINT, landmarkSpot, type LandmarkSpot } from '../core/placements';
-import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
 import {
   WALL_LENGTH, boundaryBox, boxAt, edgeBox, gateLeafCenter, lineOf, shiftWallCenter, type WallBox,
 } from '../core/wallBoxes';
@@ -105,10 +105,17 @@ export function staticBoxSource(walls: Walls): BoxSource {
 class PosesAt {
   private shift?: Float32Array;
   private gate?: number;
+  /** Every lock standing, by edge: locksAt, once. */
+  private locks?: Map<number, number>;
   constructor(private readonly layout: Layout, private readonly tp: TimePoint, readonly corePose: number) {}
   shiftPose(id: number): number { return (this.shift ??= shiftPoseAt(this.layout, this.tp))[id]; }
   gatePose(): number { return (this.gate ??= gatePoseAt(this.tp)); }
   doorPose(vault: number): number { return vaultDoorPoseAt(this.layout.vaults[vault], this.tp); }
+  /** The lock on `edge`: 0 while it is down in the floor. */
+  lockPose(edge: number): number {
+    this.locks ??= new Map(locksAt(this.layout, this.tp).map(({ edge: e, pose }) => [e, pose]));
+    return this.locks.get(edge) ?? 0;
+  }
 }
 
 /** A wall piece that moves: its reach (every box it can ever fill, grown by a cell) and its box, if any, at given poses. */
@@ -134,7 +141,11 @@ function leafBox(edge: number, side: -1 | 1, pose: number): WallBox {
   return boxAt(c.x, c.z, lineOf(edge), WALL_LENGTH / 2, true);
 }
 
-/** Shift walls, gate half-leaves, vault doors and the core door. Every box they give is `moving`, at rest too. */
+/**
+ * Shift walls, gate half-leaves, vault doors, the core door and a lock on every border passage. Every box they give is
+ * `moving`, at rest too, so one that rises or closes where the player stands pushes them out across its line, into one
+ * of the cells either side of it, never along it.
+ */
 function buildMovers(world: Layout): Mover[] {
   const out: Mover[] = [];
   for (const sw of world.shiftWalls) {
@@ -156,6 +167,10 @@ function buildMovers(world: Layout): Mover[] {
   });
   const core: WallBox = { ...edgeBox(world.base.sealed.door), moving: true };
   out.push(mover([core], (p) => (p.corePose > DOOR_BLOCKS_ABOVE ? core : null)));
+  for (const { edge } of world.passages) {
+    const lock: WallBox = { ...edgeBox(edge), moving: true };
+    out.push(mover([lock], (p) => (p.lockPose(edge) > DOOR_BLOCKS_ABOVE ? lock : null)));
+  }
   return out;
 }
 
