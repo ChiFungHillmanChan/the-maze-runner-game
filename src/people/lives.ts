@@ -6,10 +6,16 @@ import { hasFlag, setFlag, type PeopleSave } from './state';
 // the scripts can read it: `dead.<id>` is the day of the death, the first one kept, and `out.<id>.<day>` says the
 // person was kept out of the base at that day's dusk.
 
-const deadFlag = (id: NpcId): string => `dead.${id}`;
+/** Every cast member's `dead.<id>` flag, made once: diedOn runs for the whole cast every frame. */
+const DEAD_FLAGS = Object.fromEntries(CAST.map((d) => [d.id, `dead.${d.id}`])) as Record<NpcId, string>;
+const deadFlag = (id: NpcId): string => DEAD_FLAGS[id];
 const outFlag = (id: NpcId, day: number): string => `out.${id}.${day}`;
 
-/** `id` dies on `day`. A person dies once: a second death changes nothing, so the first day is kept. */
+/**
+ * `id` dies on `day`. A person dies once: a second death changes nothing, so the first day is kept. A death recorded at
+ * night, on day d, takes back that dusk's charting: homeAtDusk is false for any death recorded on day d, so the zone
+ * falls back to its older chart.
+ */
 export function killNpc(s: PeopleSave, id: NpcId, day: number): void {
   if (!hasFlag(s, deadFlag(id))) setFlag(s, deadFlag(id), day);
 }
@@ -57,6 +63,6 @@ export function lost(s: PeopleSave): NpcId[] {
 export function absentAt(s: PeopleSave, id: NpcId, day: number, cs: number): boolean {
   const died = diedOn(s, id);
   if (died !== null && day > died) return true;
-  if (npcDef(id).gate === undefined) return false;
-  return (died === day || keptOut(s, id, day)) && cs >= CONFIG.RUNNERS.back;
+  if (cs < CONFIG.RUNNERS.back || npcDef(id).gate === undefined) return false;
+  return died === day || keptOut(s, id, day);
 }
