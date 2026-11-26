@@ -35,6 +35,14 @@ export const CONFIG = {
   VAULT_MIN_RING: 55,
 
   /**
+   * The warning plaques over the vault doors and the core door (ruling R17): the height of the mark's centre, a lintel
+   * well above the player's head. Low enough that, looking level, the mark is in view from a cell and a half out from
+   * the door line (inside the night fog, where the warning pulse plays), and that from the middle of a vault the player
+   * can look up at the inner one without reaching the pitch limit.
+   */
+  PLAQUES: { markY: 5.5 },
+
+  /**
    * The nights. Each night `zonesMin..zonesMax` zones move (zonesForNight): wave 1 moves all of them, wave 2 only the
    * first and wave 3 only the second. The Husks rise at `riseAt` s, once wave 1 is done, screaming as they rise; the
    * bedroll takes the player from `sleepAfter` s, once the scream is over.

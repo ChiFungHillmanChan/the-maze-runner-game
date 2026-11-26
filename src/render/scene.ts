@@ -31,6 +31,8 @@ export interface SceneKit {
 }
 
 const SKY = 0xb4cbdc;
+/** The camera's vertical field of view, in degrees. */
+export const VIEW_FOV = 70;
 /** The camera's far plane: a little past the day fog's far end, where everything is fog already. */
 const VIEW_FAR = CONFIG.FOG_DAY + 20;
 /** Half-size of the square the sun's shadow camera covers around the player. */
@@ -113,7 +115,7 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
   scene.background = new THREE.Color(SKY);
   scene.fog = new THREE.Fog(SKY, CONFIG.FOG_DAY * FOG_NEAR_SHARE, CONFIG.FOG_DAY);
 
-  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, VIEW_FAR);
+  const camera = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.1, VIEW_FAR);
   camera.rotation.order = 'YXZ';
 
   const hemi = new THREE.HemisphereLight(0xdfeaf5, 0x6e6250, 1.3);

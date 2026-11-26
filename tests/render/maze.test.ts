@@ -12,6 +12,8 @@ import { applyPoses, applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow, wallShad
 import { shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
+import { VIEW_FOV } from '../../src/render/scene';
+import { MAX_PITCH } from '../../src/game/player';
 
 const w = createWorld(7);
 const m = buildMazeMeshes(w, makeTextures());
@@ -231,7 +233,7 @@ describe('maze meshes', () => {
     const beyond = ((at.x - door.x) * out.x + (at.z - door.z) * out.z) / Math.hypot(out.x, out.z);
     expect(beyond).toBeGreaterThan(CONFIG.WALL_T / 2); // on the maze side of the wall line
     expect(beyond).toBeLessThan(CONFIG.WALL_T);
-    expect(at.y).toBeGreaterThan(CONFIG.WALL_H - 2);
+    expect(at.y).toBe(CONFIG.PLAQUES.markY);
     expect(m.coreGlyph.marks.length).toBeGreaterThan(0);
   });
 
@@ -300,15 +302,60 @@ test('a shift wall\'s pose moves its instance', () => {
   expect(pm.moving).toHaveLength(sliding.length);
 });
 
+describe('I1: the plaques hang at a lintel, where the player can see them', () => {
+  const eye = CONFIG.PLAYER.eye;
+  const halfFov = THREE.MathUtils.degToRad(VIEW_FOV / 2);
+  /** Radians above level from the eye at `from` (a floor point) to `to`. */
+  const elevation = (from: { x: number; z: number }, to: THREE.Vector3) => Math.atan2(to.y - eye, Math.hypot(to.x - from.x, to.z - from.z));
+  /** The floor point `cells` cells out from the door's centre, along the line from `inside` through the door. */
+  const outFrom = (door: { x: number; z: number }, inside: { x: number; z: number }, cells: number) => {
+    const ux = Math.sign(door.x - inside.x), uz = Math.sign(door.z - inside.z);
+    return { x: door.x + ux * cells * CONFIG.CELL, z: door.z + uz * cells * CONFIG.CELL };
+  };
+  const doorways = () => [
+    ...w.vaults.map((v, i) => ({ name: `vault ${i}`, glyph: m.vaultGlyphs[i], door: v.door, inside: v.cell })),
+    { name: 'core door', glyph: m.coreGlyph, door: w.base.sealed.door, inside: w.base.sealed.inside },
+  ];
+
+  test('every plaque is clear above head height and well below the wall top', () => {
+    for (const d of doorways()) {
+      for (const face of [d.glyph.group, d.glyph.inner]) {
+        const b = boxOf(face);
+        expect(b.min.y, d.name).toBeGreaterThan(eye + 1);
+        expect(b.max.y, d.name).toBeLessThan(CONFIG.WALL_H / 2);
+      }
+    }
+  });
+
+  test('the outer mark is in view looking level from a cell out, and long before the night fog hides it', () => {
+    for (const d of doorways()) {
+      const door = edgeCenter(d.door), inside = cellCenter(d.inside);
+      const mark = d.glyph.group.getWorldPosition(new THREE.Vector3());
+      // The middle of the next cell out beyond the doorway's own: a cell and a half from the door line.
+      expect(elevation(outFrom(door, inside, 1.5), mark), d.name).toBeLessThan(halfFov);
+      // Looking level it comes into view this far out, well inside the night fog.
+      expect((mark.y - eye) / Math.tan(halfFov), d.name).toBeLessThan(CONFIG.FOG_NIGHT / 2);
+      // In the doorway's own cell, a look up (inside the pitch limit) finds it.
+      expect(elevation(outFrom(door, inside, 0.5), mark), d.name).toBeLessThan(MAX_PITCH);
+    }
+  });
+
+  test('the inner mark can be looked at from the middle of the vault (or the block\'s door cell)', () => {
+    for (const d of doorways()) {
+      const mark = d.glyph.inner.getWorldPosition(new THREE.Vector3());
+      expect(elevation(cellCenter(d.inside), mark), d.name).toBeLessThan(MAX_PITCH - THREE.MathUtils.degToRad(10));
+    }
+  });
+});
+
 describe('R17: vault glyphs', () => {
-  test('one glyph per vault, high over the door on its outer face, with its own shared material', () => {
+  test('one glyph per vault, over the door on its outer face, with its own shared material', () => {
     expect(m.vaultGlyphs).toHaveLength(w.vaults.length);
     w.vaults.forEach((v, i) => {
       const g = m.vaultGlyphs[i];
       const at = g.group.getWorldPosition(new THREE.Vector3());
       const door = edgeCenter(v.door), inside = cellCenter(v.cell);
-      expect(at.y).toBeGreaterThan(CONFIG.WALL_H - 2);
-      expect(at.y).toBeLessThan(CONFIG.WALL_H);
+      expect(at.y).toBe(CONFIG.PLAQUES.markY);
       // Outside the wall line, on the far side from the vault, centred on the doorway.
       const out = { x: door.x - inside.x, z: door.z - inside.z };
       const beyond = ((at.x - door.x) * out.x + (at.z - door.z) * out.z) / Math.hypot(out.x, out.z);

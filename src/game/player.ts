@@ -30,7 +30,8 @@ export interface MoveInput {
 
 /** Radians of turn per pixel of mouse travel at sensitivity 1. */
 export const LOOK_RATE = 0.0022;
-const MAX_PITCH = 1.4;
+/** How far (radians) the player can look up or down from level: about 80°. */
+export const MAX_PITCH = 1.4;
 /** Longest single move between collision checks; well under a wall's 0.6 m thickness plus the radius. */
 const MAX_SUBSTEP = 0.25;
 

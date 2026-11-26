@@ -65,7 +65,7 @@ export interface MazeMeshes {
 }
 
 /**
- * A stone plaque across the top of a vault doorway with a warning mark on it, on the outer face and mirrored on the
+ * A stone plaque across a vault doorway at lintel height with a warning mark on it, on the outer face and mirrored on the
  * inner face for the player inside (R18). The world gives a vault no glyph of its own (its page's glyph is part of
  * the code), so every vault shows the same fixed mark: a ring around a downward triangle.
  */
@@ -112,8 +112,8 @@ const GROOVE_W = T + 0.1;
 const PLAQUE_LEN = LEN - 0.02;
 const PLAQUE_H = 1.4;
 const PLAQUE_D = 0.12;
-/** Mark centre height, and how far it stands off the plaque face. */
-const GLYPH_Y = H - 1;
+/** Mark centre height (a lintel, CONFIG.PLAQUES), and how far it stands off the plaque face. */
+const GLYPH_Y = CONFIG.PLAQUES.markY;
 const GLYPH_GAP = 0.006;
 const GLYPH_COLOR = 0xff7a3d;
 /** Emissive intensity: steady when calm; while warning, MID ± AMP at PULSE_HZ. */
