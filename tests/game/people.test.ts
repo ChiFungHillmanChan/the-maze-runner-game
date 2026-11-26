@@ -250,7 +250,8 @@ test('nobody is a use target until the figures are in, nor ever after a failed l
   expect(people.sim.poses.some((p) => p.onStage)).toBe(true);
   expect(people.anchors()).toEqual([]);
   await settle();
-  expect(people.anchors().length).toBe(people.sim.poses.filter((p) => p.onStage).length);
+  // Anyone out on a run, walking out to the gate included, is on stage but not to be talked to.
+  expect(people.anchors().length).toBe(people.sim.poses.filter((p) => p.onStage && p.activity !== 'away').length);
 
   const failed = host(Promise.reject(new Error('offline')));
   const none = new PeopleSystem(failed.ph);

@@ -109,11 +109,11 @@ export function findInteraction(
 
 /**
  * Everyone on stage can be talked to (spec §6.4): one anchor each where they stand, within CONFIG.PEOPLE.talkReach and
- * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep or out past the
- * gate, nobody answers.
+ * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep, out past the gate
+ * or out on a run (activity 'away', on stage when the maze shows them), nobody answers.
  */
 export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
-  return poses.filter((p) => p.onStage).map((p) => ({
+  return poses.filter((p) => p.onStage && p.activity !== 'away').map((p) => ({
     x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
   }));
 }
