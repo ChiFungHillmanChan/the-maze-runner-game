@@ -8,6 +8,7 @@ import { shouldAutosave, type SaveData, type SavedSpot } from '../core/save';
 import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
+import { newPeople, type PeopleSave } from '../people/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -21,8 +22,9 @@ export const DEATH_CAPTION = 'The maze took you.';
 export const SAVE_REFUSED = "Couldn't save to this browser. Use Export save in the pause menu to keep your run.";
 
 /**
- * Says so once a run when storage refuses a save (M5): a New Game's start save or a dawn's. Quit would otherwise lose
- * the run without a word. A death's reload is the same run, so it carries `given` over.
+ * Says so once a run when storage refuses a save (M5): a New Game's start save, a dawn's, or a death's (R18: the
+ * reloaded run hears it as GameOptions.deathRefused). Quit would otherwise lose the run without a word. A death's
+ * reload is the same run, so it carries `given` over.
  */
 export class SaveWarning {
   constructor(private warned = false) {}
@@ -122,23 +124,25 @@ export function continueTime(cycle: number): TimePoint {
 
 /**
  * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
- * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN.
+ * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN. Its people are a new run's.
  */
 export function startSave(seed: number): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
-  return { v: 2, seed, cycle: 0, pages, caught, nightsOutside, seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen };
+  const seen = new Array<number>(CELL_COUNT).fill(-1);
+  return { v: 3, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople() };
 }
 
 /**
  * The dawn autosave (FlowAction 'save'): the run's pages (copied), counts and core door, the map as seen (`seen`,
- * MapMemory.toJSON()) and where the player stands and faces, resuming at the dawn of `cycle`.
+ * MapMemory.toJSON()), where the player stands and faces, and the people (`people`, the caller's own snapshotPeople
+ * copy, held as given), resuming at the dawn of `cycle`.
  */
 export function dawnSave(
-  seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[],
+  seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[], people: PeopleSave,
 ): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = run;
   const { x, z, yaw } = player;
-  return { v: 2, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen };
+  return { v: 3, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen, people };
 }
 
 /**

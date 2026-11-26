@@ -5,13 +5,14 @@ import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, 
 import { SPAWN } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
 import { inSealed } from '../../src/core/sealed';
-import { loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
+import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
   DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, runFlow, startSave, trappedAt, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer } from '../../src/game/player';
+import { livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -77,8 +78,8 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
   test('the New Game save: cycle 0, nothing found, nothing seen, the core door shut, no spot', () => {
     const s = startSave(123);
     expect(s).toEqual({
-      v: 2, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
-      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false,
+      v: 3, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
+      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(),
     });
     expect('pos' in s).toBe(false);
   });
@@ -223,6 +224,20 @@ describe('M5: a refused save says so, once a run', () => {
     const w = new SaveWarning();
     expect(w.after(saveSlot(null, 1, startSave(5), []))).toBe(SAVE_REFUSED);
   });
+
+  test('R18: a refused death save warns on the reload as a refused dawn save does, once a run', () => {
+    const refusing: KV = { getItem: () => null, setItem: () => { throw new DOMException('full', 'QuotaExceededError'); }, removeItem: () => {} };
+    const { save, stored } = deathSave(refusing, 1, startSave(5), []);
+    expect(stored).toBe(false);
+    expect(save.caught).toBe(1);
+    // The reloaded run hears the refusal (GameOptions.deathRefused) through the same once-a-run toast.
+    expect(new SaveWarning(false).after(stored)).toBe(SAVE_REFUSED);
+    expect(new SaveWarning(true).after(stored)).toBeNull(); // the run warned already, at a dawn or an earlier death
+    // A death save storage took says nothing.
+    const m = new Map<string, string>();
+    const kv: KV = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+    expect(new SaveWarning(false).after(deathSave(kv, 1, startSave(5), []).stored)).toBeNull();
+  });
 });
 
 describe('M6: Continue never puts the player where they would be trapped', () => {
@@ -265,11 +280,15 @@ test('dawnSave copies the run and the player\'s spot', () => {
   const player = { ...newPlayer(YARD_CENTRE), x: 1.5, z: -2.25, yaw: 0.7, pitch: 0.3, stamina: 0.4 };
   const seen = new Array<number>(CELL_COUNT).fill(-1);
   seen[YARD_CENTRE] = 12;
-  const data = dawnSave(77, 4, run, player, seen);
+  const people = livePeople(newPeople());
+  setFlag(people, 'met.rook', 2);
+  people.trust.rook = 44;
+  const data = dawnSave(77, 4, run, player, seen, snapshotPeople(people));
   expect(data).toEqual({
-    v: 2, seed: 77, cycle: 4, pages: [false, false, true, false, false, false], caught: 3, nightsOutside: 2, seen, pos: { x: 1.5, z: -2.25, yaw: 0.7 },
-    coreDoorOpen: true,
+    v: 3, seed: 77, cycle: 4, pages: [false, false, true, false, false, false], caught: 3, nightsOutside: 2, seen, pos: { x: 1.5, z: -2.25, yaw: 0.7 },
+    coreDoorOpen: true, people: snapshotPeople(people),
   });
+  expect(data.people.trust.rook).toBe(44);
   // The pages are copied, not aliased: the run taking another page later never changes a save already made.
   expect(data.pages).not.toBe(run.pages);
   run.pages[0] = true;

@@ -1,0 +1,189 @@
+import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { TREES } from '../../src/core/baseLayout';
+import { rngFor } from '../../src/core/rng';
+import { CAST, npcDef, type NpcId } from '../../src/people/cast';
+import {
+  LAST_DAY, SPECIALS, TRUST_WORDS, applyTrust, hasFlag, livePeople, newPeople, readPeople, setFlag, snapshotPeople, trustLevel,
+  type PeopleState, type TrustEvent,
+} from '../../src/people/state';
+
+// The people state (spec §6.5, §10): trust, story flags, the stores and the fields. Pure; the save carries it.
+
+const { max: MAX } = CONFIG.TRUST;
+const fresh = (): PeopleState => livePeople(newPeople());
+const IDS = CAST.map((d) => d.id);
+
+describe('trust (spec §6.5)', () => {
+  test('trust stays within 0..max', () => {
+    const rng = rngFor(3, 'trust');
+    // Losses weighted so the walk wanders both ways and meets both ends.
+    const EVENTS: TrustEvent[] = ['intro', 'talk', 'duty', 'meal', 'storyStep', 'spied', 'spied', 'spied'];
+    const s = fresh();
+    let atMax = 0, atZero = 0;
+    const bad: string[] = [];
+    for (let k = 0; k < 2000; k++) {
+      const npc = rng.pick(IDS), e = rng.pick(EVENTS), day = 1 + rng.int(300);
+      const prev = { ...s.trust }, before = prev[npc];
+      const c = applyTrust(s, npc, e, day);
+      const after = s.trust[npc];
+      if (!Number.isInteger(after) || after < 0 || after > MAX) bad.push(`${npc} ${e} day ${day}: ${after}`);
+      if (c && (c.npc !== npc || c.from !== before || c.to !== after)) bad.push(`${npc} ${e} day ${day}: change ${JSON.stringify(c)}`);
+      if (before + CONFIG.TRUST[e] > MAX && after === MAX) atMax++;
+      if (before + CONFIG.TRUST[e] < 0 && after === 0) atZero++;
+      for (const id of IDS) if (id !== npc && s.trust[id] !== prev[id]) bad.push(`${id} moved on ${npc}'s ${e}`);
+    }
+    expect(bad.slice(0, 10), `${bad.length} faults`).toEqual([]);
+    expect(atMax).toBeGreaterThan(0); // both clamps were met
+    expect(atZero).toBeGreaterThan(0);
+  });
+
+  test('levels at 25, 50 and 75', () => {
+    expect(CONFIG.TRUST.levels).toEqual([25, 50, 75]);
+    expect([0, 24, 25, 49, 50, 74, 75, 100].map(trustLevel)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    expect(TRUST_WORDS).toEqual(['Wary', 'Knows you', 'Trusts you', 'Close']);
+  });
+
+  test('duty and meal count once per NPC per day', () => {
+    for (const e of ['duty', 'meal'] as const) {
+      const s = fresh();
+      const bram = npcDef('bram').trustStart, juno = npcDef('juno').trustStart;
+      const gain = CONFIG.TRUST[e];
+      expect(applyTrust(s, 'bram', e, 4)).toMatchObject({ npc: 'bram', from: bram, to: bram + gain });
+      expect(applyTrust(s, 'bram', e, 4)).toBeNull();
+      expect(s.trust.bram).toBe(bram + gain);
+      expect(s.trust.juno).toBe(juno); // Juno is unaffected, and her own counts that day
+      expect(applyTrust(s, 'juno', e, 4)).toMatchObject({ from: juno, to: juno + gain });
+      expect(applyTrust(s, 'bram', e, 5)).toMatchObject({ from: bram + gain, to: bram + 2 * gain });
+      expect(s.today.day).toBe(5); // a new day reset the once-a-day log
+    }
+    // talk and spied are once a day too; storyStep is not.
+    const s = fresh();
+    expect(applyTrust(s, 'dace', 'talk', 2)).not.toBeNull();
+    expect(applyTrust(s, 'dace', 'talk', 2)).toBeNull();
+    expect(applyTrust(s, 'dace', 'spied', 2)).not.toBeNull();
+    expect(applyTrust(s, 'dace', 'spied', 2)).toBeNull();
+    expect(applyTrust(s, 'dace', 'storyStep', 2)).not.toBeNull();
+    expect(applyTrust(s, 'dace', 'storyStep', 2)).not.toBeNull();
+  });
+
+  test('intro counts once ever, across a save and a reload', () => {
+    const s = fresh();
+    const start = s.trust.mara;
+    expect(applyTrust(s, 'mara', 'intro', 1)).toMatchObject({ from: start, to: start + CONFIG.TRUST.intro });
+    expect(applyTrust(s, 'mara', 'intro', 2)).toBeNull();
+    const back = livePeople(readPeople(JSON.parse(JSON.stringify(snapshotPeople(s)))));
+    expect(applyTrust(back, 'mara', 'intro', 3)).toBeNull();
+    expect(back.trust.mara).toBe(start + CONFIG.TRUST.intro);
+  });
+
+  test('a gain that hits max, or a loss at 0, changes nothing and gives null', () => {
+    const s = fresh();
+    s.trust.fen = 0;
+    expect(applyTrust(s, 'fen', 'spied', 3)).toBeNull();
+    s.trust.ivo = MAX - 2;
+    expect(applyTrust(s, 'ivo', 'storyStep', 3)).toMatchObject({ from: MAX - 2, to: MAX, levelUp: null });
+    expect(applyTrust(s, 'ivo', 'storyStep', 3)).toBeNull();
+    expect(s.trust.ivo).toBe(MAX);
+    s.trust.cass = 70;
+    expect(applyTrust(s, 'cass', 'duty', 3)).toMatchObject({ from: 70, to: 78, levelUp: 3 });
+  });
+
+  test('a special unlocks once and stays', () => {
+    const s = fresh();
+    s.trust.ewan = 45;
+    const up = applyTrust(s, 'ewan', 'duty', 6);
+    expect(up).toMatchObject({ npc: 'ewan', from: 45, to: 53, levelUp: 2, special: 'sharpTools' });
+    expect(hasFlag(s, 'special.ewan')).toBe(true);
+    expect(s.story.flags['special.ewan']).toBe(6);
+    expect(applyTrust(s, 'ewan', 'spied', 6)).toMatchObject({ from: 53, to: 43, special: null });
+    expect(hasFlag(s, 'special.ewan')).toBe(true); // falling below keeps it
+    expect(applyTrust(s, 'ewan', 'duty', 7)).toMatchObject({ from: 43, to: 51, levelUp: 2, special: null });
+    expect(s.story.flags['special.ewan']).toBe(6); // the day it was first reached
+    // Tamsin starts at her special's level: her first gain unlocks it.
+    const t = fresh();
+    expect(trustLevel(t.trust.tamsin)).toBe(SPECIALS.tamsin!.level);
+    expect(applyTrust(t, 'tamsin', 'talk', 1)).toMatchObject({ special: 'gossip' });
+    // No special, no flag.
+    const sol = fresh();
+    sol.trust.sol = 70;
+    expect(applyTrust(sol, 'sol', 'duty', 1)).toMatchObject({ levelUp: 3, special: null });
+    expect(hasFlag(sol, 'special.sol')).toBe(false);
+  });
+
+  test('the specials: two act in Phase 2, the rest are labelled hooks', () => {
+    const live = IDS.filter((id) => SPECIALS[id]?.live);
+    expect(live).toEqual(['tamsin', 'ewan']);
+    expect(SPECIALS.ewan).toEqual({ level: 2, id: 'sharpTools', label: 'Ewan sharpens your tools: fewer strokes for every job.', live: true });
+    expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true });
+    const hooks: [NpcId, number, string][] = [
+      ['juno', 1, 'remedy'], ['kit', 1, 'lateList'], ['pell', 2, 'schedule'], ['mara', 2, 'route'], ['bram', 2, 'resin'],
+      ['fen', 2, 'wool'], ['rook', 2, 'ear'], ['ivo', 2, 'cache'], ['cass', 2, 'rhythm'], ['oren', 3, 'rival'],
+    ];
+    for (const [id, level, sp] of hooks) {
+      expect(SPECIALS[id]).toMatchObject({ level, id: sp, live: false });
+      expect(SPECIALS[id]!.label.length).toBeGreaterThan(10);
+    }
+    for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) expect(SPECIALS[id]).toBeNull();
+    // Every special is above where its NPC starts, but Tamsin's, which is reached at her first gain.
+    for (const def of CAST) {
+      const sp = SPECIALS[def.id];
+      if (sp && def.id !== 'tamsin') expect(trustLevel(def.trustStart), def.id).toBeLessThan(sp.level);
+    }
+  });
+});
+
+describe('the state and its save (spec §10)', () => {
+  test('a new run: trust as the cast starts it, act 1, no flags, the starting stores and fields', () => {
+    const p = newPeople();
+    expect(Object.keys(p.trust)).toEqual(IDS);
+    for (const def of CAST) expect(p.trust[def.id]).toBe(def.trustStart);
+    expect(p.story).toEqual({ act: 1, flags: {} });
+    expect(p.stores).toEqual({ seeds: 6, crops: 4, meals: 2, logs: 4, resin: 0, herbs: 1, cloth: 2 });
+    expect(p.beds.map((b) => b.stage)).toEqual(['ripe', 'sown', 'tilled', 'bare']);
+    expect(p.beds[1].growth).toBe(1);
+    expect(p).toMatchObject({ felled: 0, fedFor: 0, hands: null });
+    expect(newPeople()).not.toBe(p);
+    expect(newPeople().beds[0]).not.toBe(p.beds[0]);
+  });
+
+  test('live and snapshot copy: a save never moves with the live state', () => {
+    const save = newPeople();
+    const s = livePeople(save);
+    expect(s.today).toEqual({ day: 0, got: [] });
+    s.trust.rook = 90; s.stores.seeds = 1; s.beds[0].stage = 'bare'; setFlag(s, 'met.rook', 2);
+    expect(save).toEqual(newPeople());
+    const snap = snapshotPeople(s);
+    expect('today' in snap).toBe(false);
+    s.trust.rook = 10; s.stores.seeds = 9; s.beds[0].stage = 'ripe'; setFlag(s, 'met.kit', 3);
+    expect(snap.trust.rook).toBe(90);
+    expect(snap.stores.seeds).toBe(1);
+    expect(snap.beds[0].stage).toBe('bare');
+    expect(snap.story.flags).toEqual({ 'met.rook': 2 });
+    expect(readPeople(JSON.parse(JSON.stringify(snap)))).toEqual(snap);
+  });
+
+  test('readPeople keeps felled within the trees and fedFor within the days a save can know', () => {
+    const at = (patch: Record<string, unknown>) => readPeople({ ...newPeople(), ...patch });
+    expect(at({ felled: TREES.length, fedFor: LAST_DAY })).toMatchObject({ felled: TREES.length, fedFor: LAST_DAY });
+    for (const felled of [TREES.length + 1, -1, 1.5, '2', null]) expect(at({ felled }).felled).toBe(0);
+    for (const fedFor of [LAST_DAY + 1, -1, 4.5, '5', null]) expect(at({ fedFor }).fedFor).toBe(0);
+    expect(at({ hands: 'meal' }).hands).toBe('meal');
+    for (const hands of ['axe', 'Meal', 1, {}]) expect(at({ hands }).hands).toBeNull();
+  });
+
+  test('flags: the day set, by name only; a bad name is a mistake in the code', () => {
+    const s = fresh();
+    expect(hasFlag(s, 'met.bram')).toBe(false);
+    setFlag(s, 'met.bram', 3);
+    expect(hasFlag(s, 'met.bram')).toBe(true);
+    expect(s.story.flags['met.bram']).toBe(3);
+    setFlag(s, 'duty.bram', 4);
+    setFlag(s, 'duty.bram', 6); // set again: the latest day
+    expect(s.story.flags['duty.bram']).toBe(6);
+    for (const name of ['constructor', 'tostring', 'hasownproperty']) expect(hasFlag(s, name)).toBe(false);
+    for (const bad of ['', 'Met.bram', 'met bram', '__proto__', 'a'.repeat(41)]) expect(() => setFlag(s, bad, 1)).toThrow(RangeError);
+    setFlag(s, 'late.day', LAST_DAY + 50); // past the last day a save can hold: kept, at that day
+    expect(s.story.flags['late.day']).toBe(LAST_DAY);
+  });
+});

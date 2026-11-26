@@ -211,6 +211,14 @@ export const CONFIG = {
   PEOPLE: { height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3 },
 
   /**
+   * Trust (spec §6.5): each person's in the newcomer, 0..max, from their trustStart (people/cast). It reads as four
+   * levels, each from one of `levels` up (people/state trustLevel). The rest is what each event moves it by
+   * (people/state applyTrust): meeting them (`intro`, once ever); a talk, a duty worked beside them and a meal brought
+   * to them, once a day each; a step of their story; and being caught creeping up on them (`spied`, once a day).
+   */
+  TRUST: { max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10 },
+
+  /**
    * The cage (spec §6.6): it comes up every `every` days with supplies, and on an arrival's day with them. It starts
    * up at `riseAt` s of the day, its hatch opens over `hatch` s and the lift takes `liftSeconds` s, so an arrival
    * stands on the rim from riseAt + hatch + liftSeconds (people/cage arriveAt).

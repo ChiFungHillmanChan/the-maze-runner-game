@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
+import { CELL_COUNT } from '../../src/core/grid';
+import { slotKey, slotSummaries, type KV, type SlotSummary } from '../../src/core/save';
 import {
   ConfirmGate, GRAPHICS_CHOICES, GRAPHICS_NOTE, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
   endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, sensitivityLabel, slotLabel,
@@ -158,4 +160,17 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
   }
   // The debug keys are keys on any device: they stay with ?debug=1.
   expect(controlSections(true, true).map(([h]) => h)).toEqual(['Touch controls', 'Map pen', 'At the exit panel', 'Debug keys (?debug=1)']);
+});
+
+test('a migrated v2 slot reads as a normal slot', () => {
+  const m = new Map<string, string>();
+  const kv: KV = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+  // A v2 build's save at the dawn of cycle 39, `seen` run-length encoded, with no people block.
+  const v2 = { v: 2, seed: 9, cycle: 39, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0, seen: [-1, CELL_COUNT], coreDoorOpen: false };
+  kv.setItem(slotKey(1), JSON.stringify(v2));
+  const [one] = slotSummaries(kv);
+  expect(one).toEqual({ slot: 1, day: 40, seed: 9 });
+  expect(slotLabel(one, 1)).toBe('Slot 1 · Day 40');
+  expect(resumable(one)).toBe(true);
+  expect(exportFileName(one as SlotSummary)).toBe('shiftwall-slot1-day40.json');
 });

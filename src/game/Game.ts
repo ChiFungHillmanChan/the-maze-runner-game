@@ -10,6 +10,7 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
+import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -70,8 +71,8 @@ export interface GameOptions {
   audio: AudioEngine;
   seed: number;
   /**
-   * Continue (or a reload after a death): start at its cycle's dawn with its pages, map, counts and core door. Its seed
-   * wins over `seed`. None is a New Game, which first writes its own start save (startSave) to `slot`.
+   * Continue (or a reload after a death): start at its cycle's dawn with its pages, map, counts, core door and people.
+   * Its seed wins over `seed`. None is a New Game, which first writes its own start save (startSave) to `slot`.
    */
   save?: SaveData | null;
   /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
@@ -85,6 +86,11 @@ export interface GameOptions {
   marks?: Stroke[];
   /** A reload after a death whose run has already said storage refused a save (M5): it says so once a run. */
   saveWarned?: boolean;
+  /**
+   * A reload after a death whose own save storage refused (deathSave's `stored` false, R18): the run says so as it
+   * would for a refused dawn save, once a run.
+   */
+  deathRefused?: boolean;
   /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
   /** Read every frame, so a change applies at once. */
@@ -110,6 +116,11 @@ export class Game {
   readonly clock: GameClock;
   readonly run: RunState = newRun();
   readonly memory: MapMemory;
+  /**
+   * Trust, the story's flags, the stores and the fields (people/state), from the save it started from. Every dawn saves
+   * a snapshot of it; a death reloads that dawn's.
+   */
+  readonly people: PeopleState;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
@@ -150,13 +161,15 @@ export class Game {
     // A New Game writes its start save first, so a death before the first dawn reloads day 1 (Review Focus 2); its
     // marks go with it, empty, so none of the slot's old run's come back.
     const save = opts.save ?? startSave(opts.seed);
-    const stored = opts.save ? true : saveSlot(kv, slot, save, []);
+    // A Continue read its save from storage; a death's reload wrote its own (deathSave), which storage may have refused.
+    const stored = opts.save ? !opts.deathRefused : saveSlot(kv, slot, save, []);
     this.saveWarning = new SaveWarning(opts.saveWarned);
     this.latest = save;
     this.seed = save.seed;
     this.audio = opts.audio;
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save.seen);
+    this.people = livePeople(save.people);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, this.graphicsTier());
@@ -461,7 +474,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON());
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), snapshotPeople(this.people));
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;

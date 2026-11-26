@@ -1,0 +1,276 @@
+import { CONFIG } from '../config';
+import { TREES } from '../core/baseLayout';
+import { CAST, npcDef, type NpcId } from './cast';
+
+// What the newcomer has done to the base and its people (spec §6.5, §10): trust with each person, the story's act and
+// flags, the stores, the four fields, the trees felled, the meal bonus and what the player carries. All of it goes
+// into every dawn save (save v3) but the once-a-day log, `today`. Its day is always the clock's `tp.day`, so at dawn it
+// is still the cycle that is ending. A saved block is read leniently: a damaged one clamps and loads (Review Focus 1).
+
+/** What the base has put by: whole numbers, 0..MAX_STORE. */
+export interface Stores {
+  seeds: number;
+  crops: number;
+  meals: number;
+  logs: number;
+  resin: number;
+  herbs: number;
+  cloth: number;
+}
+
+export type BedStage = 'bare' | 'tilled' | 'sown' | 'ripe';
+
+/**
+ * One field's bed (field1..field4, in order): its stage, the dawns a sown crop has grown, and the day it was last
+ * watered, 0 for never.
+ */
+export interface Bed {
+  stage: BedStage;
+  growth: number;
+  wateredOn: number;
+}
+
+/** What the player can carry about the base. */
+export type Carry = 'meal';
+
+/**
+ * The story: its act, and its flags, each the day it was last set (setFlag). Names match FLAG_NAME, such as
+ * `met.bram`, `story.bram.1`, `spied.dace`, `duty.bram` and `special.ewan`; applyTrust keeps `intro.<id>` and
+ * `special.<id>` itself.
+ */
+export interface StoryState {
+  act: 1 | 2 | 3 | 4;
+  flags: Record<string, number>;
+}
+
+/** The people block of a save. */
+export interface PeopleSave {
+  /** Every person's trust in the newcomer, 0..TRUST.max, keyed in CAST order. */
+  trust: Record<NpcId, number>;
+  story: StoryState;
+  stores: Stores;
+  /** field1..field4. */
+  beds: Bed[];
+  /** Trees felled so far. */
+  felled: number;
+  /** The day a meal's sprint bonus is for (the day after the meal), 0 for none. */
+  fedFor: number;
+  hands: Carry | null;
+}
+
+/** The people block as a run holds it: the save's, plus the once-a-day log, which is never saved. */
+export interface PeopleState extends PeopleSave {
+  /** The once-a-day trust events counted on `day`, as `<event>.<id>`; applyTrust starts it afresh on a new day. */
+  today: { day: number; got: string[] };
+}
+
+/** The last day a save can know of: the one opened by the latest dawn a save may name (save.ts MAX_CYCLE, 1000). */
+export const LAST_DAY = 1001;
+/** The most of anything the stores hold. */
+export const MAX_STORE = 9999;
+
+/** A flag's name: lower-case letters, digits and dots, 1 to 40 of them. */
+const FLAG_NAME = /^[a-z0-9.]{1,40}$/;
+const STAGES: readonly BedStage[] = ['bare', 'tilled', 'sown', 'ripe'];
+const STORE_KEYS = ['seeds', 'crops', 'meals', 'logs', 'resin', 'herbs', 'cloth'] as const satisfies readonly (keyof Stores)[];
+const START_STORES: Readonly<Stores> = Object.freeze({ seeds: 6, crops: 4, meals: 2, logs: 4, resin: 0, herbs: 1, cloth: 2 });
+const bed = (stage: BedStage, growth = 0): Readonly<Bed> => Object.freeze({ stage, growth, wateredOn: 0 });
+/** The fields the newcomer finds: one ripe, one sown a dawn ago, one tilled, one bare. */
+const START_BEDS: readonly Readonly<Bed>[] = Object.freeze([bed('ripe'), bed('sown', 1), bed('tilled'), bed('bare')]);
+
+const isWhole = (x: unknown, min: number, max: number): x is number =>
+  typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/** The people block a New Game starts with, and a v2 save migrates to (ruling C7). */
+export function newPeople(): PeopleSave {
+  return {
+    trust: Object.fromEntries(CAST.map((d) => [d.id, d.trustStart])) as Record<NpcId, number>,
+    story: { act: 1, flags: {} },
+    stores: { ...START_STORES },
+    beds: START_BEDS.map((b) => ({ ...b })),
+    felled: 0,
+    fedFor: 0,
+    hands: null,
+  };
+}
+
+/** A deep copy of the saved fields only. */
+function copyPeople(s: PeopleSave): PeopleSave {
+  return {
+    trust: { ...s.trust },
+    story: { act: s.story.act, flags: { ...s.story.flags } },
+    stores: { ...s.stores },
+    beds: s.beds.map((b) => ({ ...b })),
+    felled: s.felled,
+    fedFor: s.fedFor,
+    hands: s.hands,
+  };
+}
+
+/** The state a run plays with, from a save's block (copied: the save never moves with it), with an empty day log. */
+export function livePeople(s: PeopleSave): PeopleState {
+  return { ...copyPeople(s), today: { day: 0, got: [] } };
+}
+
+/** The block a dawn save holds: a copy of the run's state, without its day log. */
+export function snapshotPeople(s: PeopleState): PeopleSave {
+  return copyPeople(s);
+}
+
+/** Sets `flag` to `day` (the latest day it was set), within 1..LAST_DAY. A name that is not FLAG_NAME's is a bug: it throws. */
+export function setFlag(s: PeopleSave, flag: string, day: number): void {
+  if (!FLAG_NAME.test(flag)) throw new RangeError(`not a flag name: ${JSON.stringify(flag)}`);
+  s.story.flags[flag] = clamp(day, 1, LAST_DAY);
+}
+
+export function hasFlag(s: PeopleSave, flag: string): boolean {
+  return Object.hasOwn(s.story.flags, flag);
+}
+
+/**
+ * A saved people block, never null: anything that is not an object reads as newPeople(), and each field that is
+ * damaged takes its default on its own. Trust is rounded and clamped to 0..max, ids not in the cast are dropped and
+ * missing ones start at their trustStart; a store must be a whole number 0..MAX_STORE; the beds must be four sound
+ * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY; an act outside 1..4 is 1;
+ * `felled` must be a whole number of TREES at most and `fedFor` a whole day 0..LAST_DAY, else 0; hands hold a meal or
+ * nothing. Only named fields are read, so no stray key (`__proto__` either) reaches the state.
+ */
+export function readPeople(raw: unknown): PeopleSave {
+  const out = newPeople();
+  if (!isObject(raw)) return out;
+  const { trust, story, stores, beds, felled, fedFor, hands } = raw;
+  if (isObject(trust)) {
+    for (const { id } of CAST) {
+      const v = Object.hasOwn(trust, id) ? trust[id] : undefined;
+      if (typeof v === 'number' && Number.isFinite(v)) out.trust[id] = clamp(Math.round(v), 0, CONFIG.TRUST.max);
+    }
+  }
+  if (isObject(story)) {
+    const { act, flags } = story;
+    if (act === 1 || act === 2 || act === 3 || act === 4) out.story.act = act;
+    if (isObject(flags)) {
+      for (const [name, day] of Object.entries(flags)) if (FLAG_NAME.test(name) && isWhole(day, 1, LAST_DAY)) out.story.flags[name] = day;
+    }
+  }
+  if (isObject(stores)) {
+    for (const k of STORE_KEYS) {
+      const n = stores[k];
+      if (isWhole(n, 0, MAX_STORE)) out.stores[k] = n;
+    }
+  }
+  out.beds = readBeds(beds) ?? out.beds;
+  if (isWhole(felled, 0, TREES.length)) out.felled = felled;
+  if (isWhole(fedFor, 0, LAST_DAY)) out.fedFor = fedFor;
+  if (hands === 'meal') out.hands = hands;
+  return out;
+}
+
+/** Four sound beds, copied, or null. */
+function readBeds(raw: unknown): Bed[] | null {
+  if (!Array.isArray(raw) || raw.length !== START_BEDS.length) return null;
+  const beds: Bed[] = [];
+  for (const b of raw) {
+    if (!isObject(b)) return null;
+    const { stage, growth, wateredOn } = b;
+    if (!STAGES.includes(stage as BedStage) || !isWhole(growth, 0, LAST_DAY) || !isWhole(wateredOn, 0, LAST_DAY)) return null;
+    beds.push({ stage: stage as BedStage, growth, wateredOn });
+  }
+  return beds;
+}
+
+/** Trust read as a level: 0 below the first of TRUST.levels, up to 3 from the last. */
+export type TrustLevel = 0 | 1 | 2 | 3;
+
+/** What each level reads as in the journal. */
+export const TRUST_WORDS: readonly [string, string, string, string] = ['Wary', 'Knows you', 'Trusts you', 'Close'];
+
+export function trustLevel(v: number): TrustLevel {
+  return CONFIG.TRUST.levels.filter((l) => v >= l).length as TrustLevel;
+}
+
+export type SpecialId =
+  | 'sharpTools' | 'gossip' | 'remedy' | 'lateList' | 'schedule' | 'route' | 'resin' | 'wool' | 'ear' | 'cache' | 'rhythm' | 'rival';
+
+/** What a person's trust unlocks at `level` (spec §6.5). Only the `live` ones act in Phase 2 (ruling C11); the rest are hooks. */
+export interface Special {
+  level: TrustLevel;
+  id: SpecialId;
+  label: string;
+  live: boolean;
+}
+
+const special = (level: TrustLevel, id: SpecialId, label: string, live = false): Special => Object.freeze({ level, id, label, live });
+
+/** Each person's special, or null for none. */
+export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
+  rook: special(2, 'ear', 'Rook hears you out, and takes what you say to heart.'),
+  mara: special(2, 'route', 'Mara shows you the way she runs her zone.'),
+  ivo: special(2, 'cache', "Ivo tells you about the old runners' hiding places."),
+  cass: special(2, 'rhythm', 'Cass teaches you to read how the walls move.'),
+  oren: special(3, 'rival', 'Oren wants to race you, fair and square.'),
+  pell: special(2, 'schedule', "Pell walks you through the runners' schedule."),
+  juno: special(1, 'remedy', 'Juno keeps a remedy aside for you.'),
+  bram: special(2, 'resin', 'Bram shows you the trees that give the best resin.'),
+  tamsin: special(1, 'gossip', 'Tamsin tells you the kitchen talk.', true),
+  ewan: special(2, 'sharpTools', 'Ewan sharpens your tools: fewer strokes for every job.', true),
+  fen: special(2, 'wool', 'Fen puts some wool by for you.'),
+  kit: special(1, 'lateList', 'Kit tells you who came back late.'),
+  sol: null,
+  dace: null,
+  lio: null,
+  wren: null,
+  tove: null,
+  arlo: null,
+});
+
+export type TrustEvent = 'intro' | 'talk' | 'duty' | 'meal' | 'storyStep' | 'spied';
+
+/** The events that count once per person per day; `intro` counts once ever, and a story step every time. */
+const ONCE_A_DAY: ReadonlySet<TrustEvent> = new Set(['talk', 'duty', 'meal', 'spied']);
+
+/** What one trust event did: the trust before and after, a level newly reached, a special newly unlocked. */
+export interface TrustChange {
+  npc: NpcId;
+  from: number;
+  to: number;
+  levelUp: TrustLevel | null;
+  special: SpecialId | null;
+}
+
+/**
+ * Moves `npc`'s trust by event `e` (CONFIG.TRUST) on `day`, the clock's tp.day, within 0..max. `talk`, `duty`, `meal`
+ * and `spied` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts the day
+ * log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event, and
+ * stays unlocked whatever trust does later. Null when nothing changed: an event already counted, or trust already at
+ * the end it was pushed toward, with no special to unlock.
+ */
+export function applyTrust(s: PeopleState, npc: NpcId, e: TrustEvent, day: number): TrustChange | null {
+  npcDef(npc);
+  if (s.today.day !== day) s.today = { day, got: [] };
+  if (e === 'intro') {
+    if (hasFlag(s, `intro.${npc}`)) return null;
+    setFlag(s, `intro.${npc}`, day);
+  } else if (ONCE_A_DAY.has(e)) {
+    const key = `${e}.${npc}`;
+    if (s.today.got.includes(key)) return null;
+    s.today.got.push(key);
+  }
+  const from = s.trust[npc];
+  const to = clamp(from + CONFIG.TRUST[e], 0, CONFIG.TRUST.max);
+  s.trust[npc] = to;
+  const unlocked = unlockSpecial(s, npc, to, day);
+  if (to === from && !unlocked) return null;
+  const level = trustLevel(to);
+  return { npc, from, to, levelUp: level > trustLevel(from) ? level : null, special: unlocked };
+}
+
+/** Unlocks `npc`'s special if trust `to` stands at its level and it is not unlocked yet. */
+function unlockSpecial(s: PeopleState, npc: NpcId, to: number, day: number): SpecialId | null {
+  const sp = SPECIALS[npc];
+  const flag = `special.${npc}`;
+  if (!sp || trustLevel(to) < sp.level || hasFlag(s, flag)) return null;
+  setFlag(s, flag, day);
+  return sp.id;
+}
