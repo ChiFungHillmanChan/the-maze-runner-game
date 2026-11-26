@@ -210,14 +210,37 @@ export interface SlotSummary {
   seed: number;
 }
 
+/**
+ * A slot holding something this version can't resume: a damaged save, another version's, a hand-edit gone wrong (M4).
+ * It is not empty: New Game and Import ask before they replace it, and nothing clears it on its own.
+ */
+export interface UnreadableSlot {
+  slot: number;
+  unreadable: true;
+}
+
+/** A slot as the title shows it: a run it can resume, something it can't read, or nothing at all (null). */
+export type SlotState = SlotSummary | UnreadableSlot | null;
+
 /** What the title (or an export's name) shows of `save` in `slot`. */
 export const slotSummary = (slot: number, save: SaveData): SlotSummary => ({ slot, day: save.cycle + 1, seed: save.seed });
 
-/** Slots 1..SLOTS in order, null where nothing resumable is saved. */
-export function slotSummaries(kv: KV | null): (SlotSummary | null)[] {
-  return Array.from({ length: SLOTS }, (_, i) => {
-    const save = loadSlot(kv, i + 1);
-    return save && slotSummary(i + 1, save);
+/** Whether anything at all is stored under `key`; storage that can't be read holds nothing. */
+function holds(kv: KV | null, key: string): boolean {
+  try {
+    return Boolean(kv?.getItem(key));
+  } catch {
+    return false;
+  }
+}
+
+/** Slots 1..SLOTS in order: each one's run, unreadable where it holds something that is not a resumable save, else null. */
+export function slotSummaries(kv: KV | null): SlotState[] {
+  return Array.from({ length: SLOTS }, (_, i): SlotState => {
+    const slot = i + 1;
+    const save = loadSlot(kv, slot);
+    if (save) return slotSummary(slot, save);
+    return holds(kv, slotKey(slot)) ? { slot, unreadable: true } : null;
   });
 }
 
@@ -235,11 +258,7 @@ export function deathSave(kv: KV | null, slot: number, last: SaveData, strokes: 
 
 /** Whether the v1 save key holds anything: the title says that save can't be continued. */
 export function hasLegacySave(kv: KV | null): boolean {
-  try {
-    return Boolean(kv?.getItem(LEGACY_SAVE_KEY));
-  } catch {
-    return false;
-  }
+  return holds(kv, LEGACY_SAVE_KEY);
 }
 
 /** A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 2, save, marks }`, `seen` run-length encoded. */

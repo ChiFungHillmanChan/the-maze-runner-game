@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { MAX_IMPORT_CHARS, type QualitySetting, type Settings, type SlotSummary } from '../core/save';
+import { MAX_IMPORT_CHARS, type QualitySetting, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import {
   CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
   type Control,
@@ -33,7 +33,7 @@ export function endStats(s: RunSummary): [string, string][] {
 }
 
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
-/** New Game or Import on a filled slot asks for a second tap, in the button itself. */
+/** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
 export const OVERWRITE_PROMPT = 'Tap again to overwrite';
 /** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
 export const LEGACY_NOTE = "A save from an older version of Shiftwall can't be continued.";
@@ -42,14 +42,24 @@ export const IMPORT_REFUSED = "That file isn't a Shiftwall save.";
 /** Under a slot's row when the file was a save but storage refused it (blocked, or full). */
 export const IMPORT_NOT_STORED = "The save couldn't be stored in this browser.";
 
-/** A title row's label: `Slot 2 · Day 14`, or `Slot 3 · Empty`. */
-export const slotLabel = (s: SlotSummary | null, slot: number): string => `Slot ${slot} · ${s ? `Day ${s.day}` : 'Empty'}`;
+/** Whether the slot holds a run this version can resume, so its row offers Continue. */
+export const resumable = (s: SlotState): s is SlotSummary => s !== null && !('unreadable' in s);
+
+/**
+ * Whether New Game and Import over the slot need the second tap (R9): it holds a run, or something that can't be read
+ * (M4), which one tap must never replace either. Only an empty slot goes at once.
+ */
+export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
+
+/** A title row's label: `Slot 2 · Day 14`, `Slot 1 · Can't be read`, or `Slot 3 · Empty`. */
+export const slotLabel = (s: SlotState, slot: number): string =>
+  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}` : "Can't be read"}`;
 
 /** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
 export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
 
-/** Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when every slot is full. */
-export function firstEmptySlot(slots: readonly (SlotSummary | null)[]): number | null {
+/** Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is (M4: not one that can't be read). */
+export function firstEmptySlot(slots: readonly SlotState[]): number | null {
   const i = slots.indexOf(null);
   return i < 0 ? null : i + 1;
 }
@@ -210,7 +220,7 @@ export interface TitleActions {
   /** Stores an exported file's text in `slot`: null when it went in, else the line to show under the slot's row. */
   importFile(slot: number, text: string): string | null;
   /** The slots as stored now, 1..SLOTS in order. */
-  slots(): (SlotSummary | null)[];
+  slots(): SlotState[];
   settings(): void;
 }
 
@@ -223,9 +233,9 @@ interface SlotRow {
 }
 
 /**
- * SHIFTWALL, a seed field, then one row per save slot and Settings. A filled slot offers Continue, New Game and
- * Import; an empty one New Game and Import. New Game and Import over a filled slot need a second tap within
- * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
+ * SHIFTWALL, a seed field, then one row per save slot and Settings. A slot with a run offers Continue, New Game and
+ * Import; an empty one, or one whose save can't be read (M4), New Game and Import. New Game and Import over any slot
+ * that is not empty need a second tap within CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
  * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
  */
 export class TitleScreen extends Layer {
@@ -234,7 +244,7 @@ export class TitleScreen extends Layer {
   private readonly legacy: HTMLElement;
   private readonly slotList: HTMLElement;
   private readonly file: HTMLInputElement;
-  private summaries: (SlotSummary | null)[] = [];
+  private summaries: SlotState[] = [];
   private rows: SlotRow[] = [];
   /** The slot the file input is choosing a file for; 0 for none. */
   private importing = 0;
@@ -301,16 +311,16 @@ export class TitleScreen extends Layer {
     this.slotList.replaceChildren(...this.rows.map((r) => r.root));
   }
 
-  private slotRow(s: SlotSummary | null, slot: number): SlotRow {
+  private slotRow(s: SlotState, slot: number): SlotRow {
     const doc = this.doc;
     const root = el(doc, 'div', 'menu-slot');
     const note = el(doc, 'p', 'menu-slot-note');
     note.hidden = true;
-    const filled = s !== null;
+    const filled = overwriteNeedsConfirm(s);
     const start = this.overwriteButton('New Game', filled, () => this.a.newGame(slot, this.seed.value), filled ? 'menu-button' : 'menu-button menu-primary');
     const load = this.overwriteButton('Import', filled, () => this.chooseFile(slot), 'menu-button');
     const buttons = el(doc, 'div', 'menu-slot-buttons');
-    if (s) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), 'menu-button menu-primary'));
+    if (resumable(s)) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), 'menu-button menu-primary'));
     buttons.append(start.b, load.b);
     root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
     return {
@@ -324,9 +334,9 @@ export class TitleScreen extends Layer {
   }
 
   /**
-   * A button that would replace the slot's run: over a filled slot (`filled`) the first tap only arms it, reading
-   * OVERWRITE_PROMPT until the window runs out, and a second in time does `act` (TapAgain decides). Over an empty
-   * slot it does `act` at once.
+   * A button that would replace what the slot holds: over a slot that is not empty (`filled`) the first tap only arms
+   * it, reading OVERWRITE_PROMPT until the window runs out, and a second in time does `act` (TapAgain decides). Over an
+   * empty slot it does `act` at once.
    */
   private overwriteButton(label: string, filled: boolean, act: () => void, className: string): { b: HTMLButtonElement; disarm(): void } {
     const win = this.doc.defaultView;

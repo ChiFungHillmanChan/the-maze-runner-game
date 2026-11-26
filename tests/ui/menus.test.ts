@@ -3,7 +3,7 @@ import { PANEL_CONTROLS, PEN_CONTROLS } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import {
   ConfirmGate, GRAPHICS_CHOICES, GRAPHICS_NOTE, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
-  endTitle, exportFileName, firstEmptySlot, sensitivityLabel, slotLabel,
+  endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, sensitivityLabel, slotLabel,
 } from '../../src/ui/menus';
 
 const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
@@ -27,6 +27,22 @@ test('slot row labels', () => {
   expect(slotLabel({ slot: 2, day: 14, seed: 7 }, 2)).toBe('Slot 2 · Day 14');
   expect(slotLabel(null, 3)).toBe('Slot 3 · Empty');
   expect(slotLabel({ slot: 1, day: 1, seed: 7 }, 1)).toBe('Slot 1 · Day 1');
+});
+
+test('M4: a slot that can\'t be read says so, offers no Continue, and New Game or Import over it want the second tap', () => {
+  const unreadable = { slot: 2, unreadable: true } as const;
+  const saved = { slot: 1, day: 14, seed: 7 };
+  expect(slotLabel(unreadable, 2)).toBe("Slot 2 · Can't be read");
+  expect(resumable(unreadable)).toBe(false);
+  expect(resumable(saved)).toBe(true);
+  expect(resumable(null)).toBe(false);
+  // The second-tap confirm of New Game and Import (R9): over a saved run and over an unreadable slot, not an empty one.
+  expect(overwriteNeedsConfirm(unreadable)).toBe(true);
+  expect(overwriteNeedsConfirm(saved)).toBe(true);
+  expect(overwriteNeedsConfirm(null)).toBe(false);
+  // Enter in the seed field never starts over it.
+  expect(firstEmptySlot([saved, unreadable, null])).toBe(3);
+  expect(firstEmptySlot([unreadable, unreadable, saved])).toBeNull();
 });
 
 test('the title\'s other lines: an old save, and an import that was refused or not stored', () => {

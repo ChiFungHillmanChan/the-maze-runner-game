@@ -192,6 +192,21 @@ test('runs round-trip', () => {
   expect(decodeRuns([7, 0, 3, 2], 2)).toBeNull(); // an empty run
 });
 
+test('M4: a slot holding something this version cannot read is "unreadable", not empty, and is never cleared by reading', () => {
+  const kv = mem();
+  const v1 = JSON.stringify({ ...data, seen: rle(data.seen), v: 1 }); // another version's save
+  kv.setItem(slotKey(1), '{not json');
+  kv.setItem(slotKey(2), v1);
+  saveSlot(kv, 3, data, []);
+  expect(slotSummaries(kv)).toEqual([{ slot: 1, unreadable: true }, { slot: 2, unreadable: true }, slotSummary(3, data)]);
+  expect(kv.getItem(slotKey(1))).toBe('{not json'); // left exactly as it was
+  expect(kv.getItem(slotKey(2))).toBe(v1);
+  // Empty is only a slot with nothing in it, or storage that cannot be read at all.
+  kv.removeItem(slotKey(1));
+  expect(slotSummaries(kv)[0]).toBeNull();
+  expect(slotSummaries(boomKv())).toEqual([null, null, null]);
+});
+
 test('slots are independent', () => {
   const kv = mem();
   const two: SaveData = { ...data, seed: 99, cycle: 13 };
@@ -317,7 +332,7 @@ test('a day-60 save with a fully seen map fits in 200 kB', () => {
   const marks: Stroke[] = Array.from({ length: 20 }, () => Array.from({ length: 200 }, () => Math.round(rand() * CONFIG.GRID * 100) / 100));
   const save: SaveData = { ...data, cycle, seen, pos: { x: 1.234567, z: -7.654321, yaw: 2.5 }, pages: new Array<boolean>(CONFIG.PAGES).fill(true), caught: 30, nightsOutside: 40 };
   expect(saveSlot(kv, 1, save, marks)).toBe(true);
-  expect(slotSummaries(kv)[0]?.day).toBe(60);
+  expect(slotSummaries(kv)[0]).toMatchObject({ day: 60 });
   const text = exportSlot(kv, 1)!;
   expect(text.length).toBeLessThan(200_000);
   expect(importSave(text)).toEqual({ save, marks });

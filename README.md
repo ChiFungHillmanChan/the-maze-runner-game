@@ -37,7 +37,7 @@ Once the Husks have screamed you can sleep on your bedroll in the shelter, and w
 
 ## Saving
 
-There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. Continue picks up from that slot's last save, and a death reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident.
+There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. Continue picks up from that slot's last save, and a death reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
 
 Export save, in the pause menu, downloads the run as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. Escaping empties the slot. Saves from before the bigger maze can't be continued.
 
