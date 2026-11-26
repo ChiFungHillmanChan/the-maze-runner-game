@@ -1,0 +1,194 @@
+import { CONFIG } from '../config';
+import { DIRS, canPass, cellCenter, cellIdx, edgeBetween, neighbor, worldToCell, type Dir, type Walls } from '../core/grid';
+import type { Layout } from '../core/layout';
+import { bfsDistances } from '../core/pathfind';
+import { isYard, type Landmark } from '../core/sectors';
+import { npcDef } from './cast';
+import { placeSpot, type Spot } from './places';
+import type { RunnerId } from './runnerTypes';
+
+// The NPC runners' days in the maze (C4): from `RUNNERS.leave` to `RUNNERS.back` each runner jogs from their gate's out
+// spot past their zone's landmarks, nearest first, and home. A route is made once from a day's walls; mazePoseAt then
+// says where the runner is at any second.
+
+/** A landmark the route stops by: its cell, the seconds after leaving the runner gets there, and how long they stay. */
+export interface RouteStop {
+  readonly cell: number;
+  readonly arrive: number;
+  readonly hold: number;
+}
+
+/**
+ * One runner's day. `length` is the metres walked, `speed` the m/s they jog at, `landmarks` how many they reach. `cells`
+ * are the maze cells they walk through in order, from the out spot's cell and back to it; `out` is the out spot, where they
+ * stand before and after. `points` and `along` (metres from the start to each point) are the path itself.
+ */
+export interface MazeRoute {
+  readonly length: number;
+  readonly speed: number;
+  readonly landmarks: number;
+  readonly cells: readonly number[];
+  readonly stops: readonly RouteStop[];
+  readonly out: Spot;
+  readonly points: readonly { readonly x: number; readonly z: number }[];
+  readonly along: readonly number[];
+}
+
+/** Where a runner is in the maze: structurally the people sim's `MazePose`. */
+export interface RoutePose {
+  x: number;
+  z: number;
+  yaw: number;
+  moving: boolean;
+}
+
+const { leave, back, speed: JOG, maxSpeed } = CONFIG.RUNNERS;
+/** The seconds a runner is out, and the most metres they can cover in them. */
+const OUT_FOR = back - leave;
+const BUDGET = maxSpeed * OUT_FOR;
+
+/** The way someone faces going along (dx, dz): the player's yaw, 0 facing -z. */
+const yawAlong = (dx: number, dz: number): number => Math.atan2(dx, -dz);
+
+/** `walls` with every edge between the Yard and the maze shut, which seals the Yard: the four gates are the only ones open. */
+function sealYard(walls: Walls): Walls {
+  const sealed = walls.slice();
+  for (let y = CONFIG.YARD_MIN; y <= CONFIG.YARD_MAX; y++) {
+    for (let x = CONFIG.YARD_MIN; x <= CONFIG.YARD_MAX; x++) {
+      const c = cellIdx(x, y);
+      for (const d of DIRS) {
+        const n = neighbor(c, d);
+        if (n >= 0 && !isYard(n)) sealed[edgeBetween(c, n)] = 1;
+      }
+    }
+  }
+  return sealed;
+}
+
+/** Steps to `target` from every cell: over the sealed maze, and (made only if a cell needs it) with the Yard let in. */
+interface Field {
+  readonly target: number;
+  readonly sealed: Int32Array;
+  open?: Int32Array;
+}
+
+/**
+ * The route of `id` through `zone` on a day's `walls` (spec C4). It starts and ends at the runner's out spot and visits
+ * the zone's landmarks nearest-first by BFS distance, each up to its cell. The BFS keeps out of the Yard, and lets it
+ * in only for a cell no other way reaches. Landmarks are dropped from the end while the route is longer than the runner
+ * can cover flat out in their time out; then `speed` is as slow as that allows (never under RUNNERS.speed) and the spare
+ * time is split into equal stops at the landmarks reached. If not even the nearest landmark's round trip fits, they head
+ * for it and turn back at half the budget, reaching none.
+ */
+export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: RunnerId, zone: number): MazeRoute {
+  const def = npcDef(id);
+  if (def.gate === undefined) throw new RangeError(`${id} has no gate to run from`);
+  const out = placeSpot(`out${def.gate}`, def.workSlot);
+  const home = worldToCell(out.x, out.z);
+  const sealed = sealYard(walls);
+
+  const fieldTo = (target: number): Field => ({ target, sealed: bfsDistances(sealed, [target]) });
+  /** The distances and walls to walk to `f.target` from `from` by: the sealed maze if it reaches, else the whole one. */
+  const via = (f: Field, from: number): { dist: Int32Array; walls: Walls } => {
+    if (f.sealed[from] >= 0) return { dist: f.sealed, walls: sealed };
+    f.open ??= bfsDistances(walls, [f.target]);
+    return { dist: f.open, walls };
+  };
+  const stepsTo = (f: Field, from: number): number => via(f, from).dist[from];
+  /** The cells from `from` to `f.target`, both included, always taking the first open way a step closer. */
+  const walk = (f: Field, from: number): number[] => {
+    const { dist, walls: w } = via(f, from);
+    const cells = [from];
+    for (let c = from; dist[c] > 0;) {
+      const next = DIRS.find((d) => canPass(w, c, d) && dist[neighbor(c, d)] === dist[c] - 1);
+      c = neighbor(c, next as Dir);
+      cells.push(c);
+    }
+    return cells;
+  };
+
+  const toHome = fieldTo(home);
+  const landmarks: Landmark[] = world.landmarks
+    .filter((l) => l.zone === zone && stepsTo(toHome, l.cell) >= 0)
+    .sort((a, b) => stepsTo(toHome, a.cell) - stepsTo(toHome, b.cell));
+  const centre = cellCenter(home);
+  const endM = Math.hypot(out.x - centre.x, out.z - centre.z);
+
+  let cells: number[] = [home];
+  const stopAt: number[] = [];
+  if (landmarks.length > 0) {
+    // legSteps[j]: steps into landmark j from the one before it (the out spot's cell for the first); homeSteps[j]: back.
+    const into = landmarks.map((l) => fieldTo(l.cell));
+    const legSteps = landmarks.map((l, j) => stepsTo(into[j], j === 0 ? home : landmarks[j - 1].cell));
+    const homeSteps = landmarks.map((l) => stepsTo(toHome, l.cell));
+    const lengthFor = (k: number): number =>
+      2 * endM + CONFIG.CELL * (legSteps.slice(0, k).reduce((a, b) => a + b, 0) + homeSteps[k - 1]);
+    let k = landmarks.length;
+    while (k > 0 && lengthFor(k) > BUDGET) k--;
+    if (k > 0) {
+      for (let j = 0; j < k; j++) {
+        cells = cells.concat(walk(into[j], cells[cells.length - 1]).slice(1));
+        stopAt.push(cells.length - 1);
+      }
+      cells = cells.concat(walk(toHome, cells[cells.length - 1]).slice(1));
+    } else {
+      // Not even the nearest landmark's round trip fits: out as far as half the budget allows, and back the same way.
+      const there = walk(into[0], home);
+      const farthest = Math.max(0, Math.min(there.length - 1, Math.floor((BUDGET / 2 - endM) / CONFIG.CELL)));
+      const half = there.slice(0, farthest + 1);
+      cells = half.concat(half.slice(0, -1).reverse());
+    }
+  }
+
+  // The path in metres: the out spot, each cell's centre, the out spot.
+  const points: { x: number; z: number }[] = [];
+  const along: number[] = [];
+  if (cells.length > 1) {
+    for (const p of [out, ...cells.map(cellCenter), out]) {
+      const last = points[points.length - 1];
+      along.push(last ? along[along.length - 1] + Math.hypot(p.x - last.x, p.z - last.z) : 0);
+      points.push({ x: p.x, z: p.z });
+    }
+  } else {
+    points.push({ x: out.x, z: out.z });
+    along.push(0);
+  }
+  const length = along[along.length - 1];
+  const jog = Math.min(maxSpeed, Math.max(JOG, length / OUT_FOR));
+  const hold = stopAt.length > 0 ? Math.max(0, OUT_FOR - length / jog) / stopAt.length : 0;
+  const stops = stopAt.map((i, j): RouteStop => ({ cell: cells[i], arrive: along[i + 1] / jog + j * hold, hold }));
+  return { length, speed: jog, landmarks: stopAt.length, cells, stops, out, points, along };
+}
+
+/**
+ * Where the runner of `route` is at cycle second `cs`: on the out spot, facing out, before RUNNERS.leave and from
+ * RUNNERS.back (or from when they get home); still at each stop, facing the way they came; and jogging along the path
+ * between, facing the way they go.
+ */
+export function mazePoseAt(route: MazeRoute, cs: number): RoutePose {
+  const { out, speed: jog, along } = route;
+  const standing = (): RoutePose => ({ x: out.x, z: out.z, yaw: out.yaw, moving: false });
+  const t = cs - leave;
+  if (t <= 0 || t >= OUT_FOR || route.length === 0) return standing();
+
+  let held = 0;
+  let d = -1;
+  for (const s of route.stops) {
+    if (t < s.arrive) break;
+    if (t < s.arrive + s.hold) { d = (s.arrive - held) * jog; break; }
+    held += s.hold;
+  }
+  const still = d >= 0;
+  if (!still) d = (t - held) * jog;
+  if (d >= route.length) return standing();
+
+  // The segment d lies in: the last one that starts short of it.
+  let i = 0;
+  for (let lo = 0, hi = along.length - 2; lo <= hi;) {
+    const mid = (lo + hi) >> 1;
+    if (along[mid] < d) { i = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  const a = route.points[i], b = route.points[i + 1];
+  const f = (d - along[i]) / (along[i + 1] - along[i]);
+  return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: yawAlong(b.x - a.x, b.z - a.z), moving: !still };
+}
