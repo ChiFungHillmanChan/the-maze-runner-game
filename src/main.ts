@@ -1,10 +1,10 @@
 import { AudioEngine } from './audio/audio';
 import { seedFromText } from './core/rng';
+import type { Stroke } from './core/mapMarks';
 import {
-  exportSlot, hasLegacySave, importSave, loadSettings, loadSlot, loadSlotMarks, saveSettings, saveSlot, slotSummaries, type KV, type SaveData,
+  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
 } from './core/save';
 import { Game } from './game/Game';
-import { startSave } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { settingTier, tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
@@ -89,9 +89,10 @@ const pause = new PauseMenu(ui, {
     settingsPanel.open();
   },
   exportSave: () => {
-    const text = exportSlot(kv, slot);
-    const s = slotSummaries(kv)[slot - 1];
-    if (text && s) downloadText(document, exportFileName(s), text);
+    // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
+    if (!game) return;
+    const save = game.lastSave;
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks));
   },
   quit: () => toTitle(),
 });
@@ -149,10 +150,11 @@ function fullscreenOnTouch(): void {
 
 /**
  * A run in `runSlot`: Continue's `save`, or with none a New Game on `seed`, which writes its own start save there.
- * `reloaded`: a death's reload, which fades in from the death's black. Call from a click or tap: sound, the pointer
- * lock and full screen all need the user gesture. In touch mode the run engages, unless the rotate card is up.
+ * `reload`: a death's reload, which fades in from the death's black with the map's marks as drawn. Call from a click
+ * or tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run engages, unless the
+ * rotate card is up.
  */
-function startRun(runSlot: number, seed: number, save: SaveData | null = null, reloaded = false): void {
+function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: { marks: Stroke[] } | null = null): void {
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
@@ -161,12 +163,16 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   settingsPanel.hide();
   slot = runSlot;
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reloaded, kv, settings, touch: touchOn(), autoTier,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reloaded: reload !== null, marks: reload?.marks, kv, settings, touch: touchOn(), autoTier,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
-      onPause: (reason) => (reason === 'focus' ? pause.show(seed, loadSlot(kv, runSlot) !== null) : pause.hide()),
+      onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
       onEnd: (summary) => end.show(summary),
-      onDeath: () => reload(runSlot, seed),
+      // Death (spec §9): the run's own last save, held in memory, with one more catch; storage is only written to.
+      onDeath: (last, marks) => {
+        const next = deathSave(kv, runSlot, last, marks);
+        startRun(runSlot, next.seed, next, { marks });
+      },
     },
   });
   game.setUpright(gate.isOpen);
@@ -176,17 +182,6 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
     console.log(`[shiftwall] seed ${seed}`);
     (window as unknown as { game: Game | null }).game = game;
   }
-}
-
-/**
- * Death (spec §9): the run starts again from its slot's last save, the last dawn's or the New Game's, with one more
- * catch written into it. Storage that kept nothing (blocked) starts the seed again at the morning of day 1.
- */
-function reload(runSlot: number, seed: number): void {
-  const last = loadSlot(kv, runSlot) ?? startSave(seed);
-  const save = { ...last, caught: last.caught + 1 };
-  saveSlot(kv, runSlot, save, loadSlotMarks(kv, runSlot, save.seed)); // the marks stay as last drawn
-  startRun(runSlot, save.seed, save, true);
 }
 
 function closeRun(): void {

@@ -26,6 +26,8 @@ export const MAX_IMPORT_CHARS = 10_000_000;
 
 /** The latest cycle a save may name: a hand-edited huge one would spend minutes planning walls on resume. */
 const MAX_CYCLE = 9999;
+/** The most catches or nights outside a save may count: far past any real run, short of what the end screen can't show. */
+export const MAX_COUNT = 999_999;
 
 /** A run as it stood at a dawn, or at its start. The maze itself comes back from the seed and the cycle. */
 export interface SaveData {
@@ -151,7 +153,7 @@ function readSave(raw: unknown): SaveData | null {
   if (s.v !== 2) return null;
   const { seed, cycle, pages, caught, nightsOutside, pos, coreDoorOpen } = s;
   if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 0, MAX_CYCLE)) return null;
-  if (!isWhole(caught, 0) || !isWhole(nightsOutside, 0) || typeof coreDoorOpen !== 'boolean') return null;
+  if (!isWhole(caught, 0, MAX_COUNT) || !isWhole(nightsOutside, 0, MAX_COUNT) || typeof coreDoorOpen !== 'boolean') return null;
   if (!Array.isArray(pages) || pages.length !== CONFIG.PAGES || !pages.every((p) => typeof p === 'boolean')) return null;
   const seen = decodeRuns(s.seen as number[], CELL_COUNT);
   const dawnState = cycle * CONFIG.WAVE_TIMES.length; // stateIndexAt the dawn of `cycle`
@@ -205,12 +207,27 @@ export interface SlotSummary {
   seed: number;
 }
 
+/** What the title (or an export's name) shows of `save` in `slot`. */
+export const slotSummary = (slot: number, save: SaveData): SlotSummary => ({ slot, day: save.cycle + 1, seed: save.seed });
+
 /** Slots 1..SLOTS in order, null where nothing resumable is saved. */
 export function slotSummaries(kv: KV | null): (SlotSummary | null)[] {
   return Array.from({ length: SLOTS }, (_, i) => {
     const save = loadSlot(kv, i + 1);
-    return save && { slot: i + 1, day: save.cycle + 1, seed: save.seed };
+    return save && slotSummary(i + 1, save);
   });
+}
+
+/**
+ * Death (spec §9): the run starts again from its own last save, the one the run holds in memory (its last dawn's, or
+ * the New Game's), with one more catch; the slot is written to match as a best effort. Storage is never trusted for
+ * it: after a refused dawn write, with a slot that no longer reads back, or with storage blocked, a death still costs
+ * at most the day since that dawn, and the count carries on in the save returned, which the next run holds.
+ */
+export function deathSave(kv: KV | null, slot: number, last: SaveData, strokes: Stroke[]): SaveData {
+  const save: SaveData = { ...last, caught: last.caught + 1 };
+  saveSlot(kv, slot, save, strokes);
+  return save;
 }
 
 /** Whether the v1 save key holds anything: the title says that save can't be continued. */
@@ -222,11 +239,15 @@ export function hasLegacySave(kv: KV | null): boolean {
   }
 }
 
+/** A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 2, save, marks }`, `seen` run-length encoded. */
+export function exportText(save: SaveData, strokes: Stroke[]): string {
+  return JSON.stringify({ kind: EXPORT_KIND, v: 2, save: storedForm(save), marks: strokes });
+}
+
 /** `slot`'s save and its marks as a file's text, or null when the slot holds nothing resumable. */
 export function exportSlot(kv: KV | null, slot: number): string | null {
   const save = loadSlot(kv, slot);
-  if (!save) return null;
-  return JSON.stringify({ kind: EXPORT_KIND, v: 2, save: storedForm(save), marks: loadSlotMarks(kv, slot, save.seed) });
+  return save && exportText(save, loadSlotMarks(kv, slot, save.seed));
 }
 
 /**

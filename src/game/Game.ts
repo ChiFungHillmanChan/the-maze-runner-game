@@ -6,6 +6,7 @@ import { GameClock, type ClockEvent } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
+import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { coreDoorPoseAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
@@ -54,10 +55,11 @@ export interface GameHooks {
   /** The run was won or lost. Called once. */
   onEnd(summary: RunSummary): void;
   /**
-   * The player died and the screen is black: the session starts the run again from its slot's last save (spec §9),
-   * which ends this one. Called once, mid-frame; nothing more of this frame runs after it.
+   * The player died and the screen is black: the session starts the run again from `last`, the run's own latest save
+   * (its last dawn's, or the New Game's) as held here whether or not storage took it, with the map's `marks` as drawn
+   * (spec §9; deathSave). That ends this run. Called once, mid-frame; nothing more of this frame runs after it.
    */
-  onDeath(): void;
+  onDeath(last: SaveData, marks: Stroke[]): void;
 }
 
 export interface GameOptions {
@@ -78,6 +80,8 @@ export interface GameOptions {
    * the reloaded dawn with a wake's hold and fade back in. Time stands still until it has.
    */
   reloaded?: boolean;
+  /** The map's marks, when the session holds them (a reload): they come through even if storage refused them. */
+  marks?: Stroke[];
   /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
   /** Read every frame, so a change applies at once. */
@@ -141,6 +145,8 @@ export class Game {
   private touchMode = false;
   /** Touch mode held upright: the rotate card is up, and nothing engages the run until it is sideways again. */
   private upright = false;
+  /** See lastSave. */
+  private latest: SaveData;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, kv, slot } = opts;
@@ -148,6 +154,7 @@ export class Game {
     // marks go with it, empty, so none of the slot's old run's come back.
     const save = opts.save ?? startSave(opts.seed);
     if (!opts.save) saveSlot(kv, slot, save, []);
+    this.latest = save;
     this.seed = save.seed;
     this.audio = opts.audio;
     this.world = createWorld(this.seed);
@@ -199,7 +206,7 @@ export class Game {
     // The map pen: a Continue brings back the slot's marks, each finished stroke is saved, and Done or M takes the
     // mouse back (in touch mode, engages). Esc leaves it free (disengaged), so the run lands on its pause menu.
     const journal = this.ui.journal;
-    journal.setMarks(opts.save ? loadSlotMarks(kv, slot, this.seed) : []);
+    journal.setMarks(opts.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
     journal.onMarksChanged = (strokes) => {
       saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
     };
@@ -209,6 +216,14 @@ export class Game {
     };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
     if (opts.reloaded) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
+  }
+
+  /**
+   * The run's latest save as this session built it: the one it started from (a New Game's start save, a Continue's,
+   * a reload's), then each dawn's, whether or not storage took it. A death reloads from it; Export save downloads it.
+   */
+  get lastSave(): SaveData {
+    return this.latest;
   }
 
   start(): void {
@@ -555,7 +570,7 @@ export class Game {
         this.run.caught++;
         return this.night.clear();
       case 'reload':
-        return this.opts.hooks.onDeath();
+        return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]));
       case 'wake':
         return this.clock.wakeAtDawn(a.cycle);
       case 'dawn':
@@ -569,6 +584,7 @@ export class Game {
         const data: SaveData = {
           v: 2, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw }, coreDoorOpen,
         };
+        this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks);
         return;
       }

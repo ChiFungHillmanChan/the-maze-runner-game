@@ -388,7 +388,7 @@ export class TitleScreen extends Layer {
 export interface PauseActions {
   resume(): void;
   settings(): void;
-  /** Downloads the run's slot, as saved at its last dawn, as a file. */
+  /** Downloads the run's last save (its last dawn's, or its start's) and its marks as a file. */
   exportSave(): void;
   quit(): void;
 }
@@ -396,14 +396,13 @@ export interface PauseActions {
 /**
  * "Click to resume": a click anywhere but the other buttons or the seed resumes, asking for the pointer lock again. In
  * touch mode it reads "Tap to resume", and a tap needs no lock: Game.requestLock engages the run. Export save downloads
- * the slot's last save (spec §10: a browser clearing its storage must not wipe a long game). Quit to title asks first,
- * as everything since the dawn autosave goes with it (M8).
+ * the run's last save as the run holds it (spec §10: a browser clearing its storage must not wipe a long game). Quit
+ * to title asks first, as everything since the dawn autosave goes with it (M8).
  */
 export class PauseMenu extends Layer {
   private readonly heading: HTMLElement;
   private readonly hint: HTMLElement;
   private readonly seedText: HTMLElement;
-  private readonly exportButton: HTMLButtonElement;
   private readonly confirm: ConfirmGate;
 
   constructor(uiRoot: HTMLElement, a: PauseActions) {
@@ -414,11 +413,10 @@ export class PauseMenu extends Layer {
     const row = el(doc, 'div', 'menu-row');
     const ask = confirmBox(doc, QUIT_CONFIRM, 'Quit', row);
     this.confirm = ask.gate;
-    this.exportButton = button(doc, 'Export save', () => a.exportSave());
     row.append(
       button(doc, 'Resume', () => a.resume(), 'menu-button menu-primary'),
       button(doc, 'Settings', () => a.settings()),
-      this.exportButton,
+      button(doc, 'Export save', () => a.exportSave()),
       button(doc, 'Quit to title', () => this.confirm.ask(() => a.quit())),
     );
     this.seedText = el(doc, 'p', 'menu-seed-text');
@@ -429,10 +427,8 @@ export class PauseMenu extends Layer {
     this.root.append(box);
   }
 
-  /** `canExport`: the slot holds a save to download (storage may be blocked). */
-  show(seed: number, canExport: boolean): void {
+  show(seed: number): void {
     this.seedText.textContent = `Seed ${seed}`;
-    this.exportButton.disabled = !canExport;
     this.reveal();
   }
 

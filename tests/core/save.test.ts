@@ -1,11 +1,12 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import type { Stroke } from '../../src/core/mapMarks';
 import { mulberry32 } from '../../src/core/rng';
 import {
-  LEGACY_SAVE_KEY, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, decodeRuns, defaultSettings, encodeRuns, exportSlot, hasLegacySave, importSave, loadSettings, loadSlot,
-  loadSlotMarks, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, type KV, type SaveData, type Settings,
+  LEGACY_SAVE_KEY, MAX_COUNT, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
+  importSave, loadSettings, loadSlot, loadSlotMarks, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
+  type SaveData, type Settings,
 } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
@@ -119,12 +120,14 @@ test('seen is stored run-length encoded; a plain per-cell array, or runs that ar
   for (const seen of runs) expect(loadSlot(stored({ seen }), 1)).toBeNull();
 });
 
-test('caught and nightsOutside must be whole numbers, zero or more', () => {
-  for (const n of [-1, 0.5, Number.NaN, '1', null]) {
+test('caught and nightsOutside must be whole numbers, zero up to MAX_COUNT', () => {
+  for (const n of [-1, 0.5, Number.NaN, '1', null, MAX_COUNT + 1, 1e300]) {
     expect(loadSlot(stored({ caught: n }), 1)).toBeNull();
     expect(loadSlot(stored({ nightsOutside: n }), 1)).toBeNull();
   }
   expect(loadSlot(stored({ caught: 0, nightsOutside: 0 }), 1)).toMatchObject({ caught: 0, nightsOutside: 0 });
+  expect(loadSlot(stored({ caught: MAX_COUNT, nightsOutside: MAX_COUNT }), 1)).toMatchObject({ caught: MAX_COUNT, nightsOutside: MAX_COUNT });
+  expect(MAX_COUNT).toBeGreaterThanOrEqual(99_999); // room for a very long run's deaths
 });
 
 test('the seed must be a 32-bit unsigned whole number', () => {
@@ -235,6 +238,63 @@ test('importSave refuses wrong kind, wrong version, bad seen and oversize marks 
   expect(loadSlot(kv, 1)).toEqual(withPos);
   expect(loadSlotMarks(kv, 1, withPos.seed)).toEqual(marks);
   expect(exportSlot(kv, 2)).toBeNull(); // nothing saved there
+});
+
+test('an export is the save and marks the run holds, named from that same save', () => {
+  const kv = mem();
+  const save: SaveData = { ...data, cycle: 13, pos: { x: 1, z: 2, yaw: 3 } };
+  const marks: Stroke[] = [[1, 1, 2, 2]];
+  saveSlot(kv, 2, save, marks);
+  expect(exportText(save, marks)).toBe(exportSlot(kv, 2)); // one format, whether from memory or from the slot
+  expect(importSave(exportText(save, marks))).toEqual({ save, marks });
+  expect(slotSummary(2, save)).toEqual({ slot: 2, day: 14, seed: data.seed });
+  expect(slotSummaries(kv)[1]).toEqual(slotSummary(2, save));
+});
+
+describe('deathSave: a death resumes the run\'s own last save, never trusting storage for it', () => {
+  const lastDawn: SaveData = { ...data, cycle: 5, caught: 2, pages: [true, true, false, false, false, false], pos: { x: 3, z: 4, yaw: 1 } };
+  const marks: Stroke[] = [[2, 2, 3, 3]];
+
+  test('caught + 1, from the save in memory, and written to the slot', () => {
+    const kv = mem();
+    const out = deathSave(kv, 1, lastDawn, marks);
+    expect(out).toEqual({ ...lastDawn, caught: 3 });
+    expect(loadSlot(kv, 1)).toEqual(out);
+    expect(loadSlotMarks(kv, 1, lastDawn.seed)).toEqual(marks);
+    expect(lastDawn.caught).toBe(2); // the held save is not changed in place
+  });
+
+  test('the save in memory wins over storage: a refused dawn write left an older dawn in the slot', () => {
+    const kv = mem();
+    saveSlot(kv, 1, { ...lastDawn, cycle: 2, caught: 0 }, []); // the last dawn storage took
+    const out = deathSave(kv, 1, lastDawn, marks);
+    expect(out.cycle).toBe(5);
+    expect(out.caught).toBe(3);
+    expect(loadSlot(kv, 1)?.cycle).toBe(5); // and the slot is brought up to it
+  });
+
+  test('a slot that no longer reads back is not replaced by day 1', () => {
+    const kv = mem();
+    kv.setItem(slotKey(1), '{garbage');
+    const out = deathSave(kv, 1, lastDawn, marks);
+    expect(out.cycle).toBe(5);
+    expect(loadSlot(kv, 1)).toEqual(out);
+  });
+
+  test('storage blocked or refusing: the last dawn still, not day 1, and the count carries on in memory', () => {
+    const blocked = deathSave(null, 1, lastDawn, marks);
+    expect(blocked).toEqual({ ...lastDawn, caught: 3 });
+    const refusing: KV = { getItem: () => null, setItem: () => { throw new DOMException('full', 'QuotaExceededError'); }, removeItem: () => {} };
+    const once = deathSave(refusing, 1, lastDawn, marks);
+    const twice = deathSave(refusing, 1, once, marks); // the next run holds `once`, so its death counts on from it
+    expect(twice).toEqual({ ...lastDawn, caught: 4 });
+    expect(deathSave(boomKv(), 1, lastDawn, marks)).toEqual({ ...lastDawn, caught: 3 });
+  });
+
+  test('a death before the first dawn resumes the New Game save, cycle 0 (Review Focus 2)', () => {
+    const start: SaveData = { ...data, cycle: 0, caught: 0, nightsOutside: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), seen: new Array<number>(CELL_COUNT).fill(-1) };
+    expect(deathSave(null, 3, start, [])).toEqual({ ...start, caught: 1 });
+  });
 });
 
 test('a day-60 save with a fully seen map fits in 200 kB', () => {
