@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, cellIdx, edgeBetween, edgeCells, type Walls } from './grid';
 import type { Layout } from './layout';
+// locks.ts imports wallsForState back: the cycle is call-time only, as neither module uses the other as it loads.
 import { planLocks } from './locks';
 import type { BaseMaze } from './mazeGen';
 import { bfsDistances } from './pathfind';

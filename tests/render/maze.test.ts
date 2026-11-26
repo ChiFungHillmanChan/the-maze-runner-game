@@ -9,7 +9,7 @@ import { createWorld } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
 import { chunkOfPoint } from '../../src/render/chunks';
 import { applyPoses, applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow, wallShade } from '../../src/render/maze';
-import { shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
+import { lockChanges, locksAt, shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
 import { VIEW_FOV } from '../../src/render/scene';
@@ -297,12 +297,99 @@ test('a shift wall\'s pose moves its instance', () => {
   expect(p.z).toBeCloseTo(want.z, 4);
   expect(p.y).toBe(0);
   expect(pm.moving.some((q) => Math.abs(q.x - want.x) < 1e-9 && Math.abs(q.z - want.z) < 1e-9)).toBe(true);
-  // Every moving entry is a position the instance of a sliding wall stands at.
+  // Every moving entry is a position the instance of a sliding wall stands at, or a lock on its way up or down.
   const sliding = pw.shiftWalls.filter((s) => {
     const u = shiftPoseAt(pw, tp)[s.id];
     return u > 0 && u < 1;
   });
-  expect(pm.moving).toHaveLength(sliding.length);
+  const locksMoving = locksAt(pw, tp).filter((lk) => lk.pose < 1);
+  expect(pm.moving).toHaveLength(sliding.length + locksMoving.length);
+});
+
+describe('lock slabs', () => {
+  /**
+   * Seed 7 planned through a night n that locks two or more passages, the first of them new that night, with night
+   * n + 1 set by hand to lock again only the second: on night n the first rises, on night n + 1 it sinks and the
+   * second holds.
+   */
+  const lw = createWorld(7);
+  const { n, sinks, holds } = (() => {
+    for (let n = 2; n <= 20; n++) {
+      planThrough(lw, n + 1);
+      const [sinks, holds] = lw.locks[n];
+      if (holds === undefined || lw.locks[n - 1].includes(sinks)) continue;
+      lw.locks[n + 1] = [holds];
+      return { n, sinks, holds };
+    }
+    throw new Error('no night from 2 to 20 locks two passages with the first new');
+  })();
+  const lm = buildMazeMeshes(lw, makeTextures());
+  const D = CONFIG.SHIFT_DURATION;
+  const pieceOf = (edge: number) => lm.pieces.locks.get(edge)!;
+  const lockPieces = () => lm.moving.filter((p) => [...lm.pieces.locks.values()].includes(p));
+  /** The poses at `tp`, after a frame a tenth of a second before it, as the game steps them. */
+  const frame = (tp: TimePoint) => {
+    applyPoses(lm, lw, { ...tp, t: tp.t - 0.1 }, SHUT_POSE);
+    applyPoses(lm, lw, tp, SHUT_POSE);
+  };
+
+  test('built with the maze, one piece per border passage, each with an id of its own, in neutral stone', () => {
+    expect(lm.locks.mesh.parent).toBe(lm.group);
+    expect(lm.pieces.locks.size).toBe(lw.passages.length);
+    for (const p of lw.passages) expect(pieceOf(p.edge)).toMatchObject({ x: edgeCenter(p.edge).x, z: edgeCenter(p.edge).z });
+    const { shift, gateLeaves, vaultDoors, coreDoor, locks } = lm.pieces;
+    const all = [...shift, ...gateLeaves, ...vaultDoors, coreDoor, ...locks.values()];
+    expect(new Set(all.map((p) => p.id)).size).toBe(all.length);
+    // The tint of no zone: one stone colour, not set per instance.
+    const color = (lm.locks.mesh.material as THREE.MeshStandardMaterial).color.getHex();
+    expect(SECTORS.map((s) => s.wallColor)).not.toContain(color);
+    expect(lm.locks.mesh.instanceColor).toBeNull();
+  });
+
+  test('applyPoses stands a slab on each lock, its top pose × WALL_H up', () => {
+    const geo = lm.locks.mesh.geometry;
+    geo.computeBoundingBox();
+    for (const tp of [{ day: n, phase: 'night', t: D / 2 }, { day: n + 1, phase: 'night', t: D / 3 }, { day: n + 1, phase: 'day', t: 300 }] as TimePoint[]) {
+      frame(tp);
+      const locks = locksAt(lw, tp);
+      expect(locks.length).toBeGreaterThan(0);
+      const tops = new Map<string, number>();
+      for (let i = 0; i < lm.locks.mesh.count; i++) {
+        const mat = new THREE.Matrix4();
+        lm.locks.mesh.getMatrixAt(i, mat);
+        if (new THREE.Vector3().setFromMatrixScale(mat).length() === 0) continue;
+        const b = geo.boundingBox!.clone().applyMatrix4(mat);
+        tops.set(spot((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2), b.max.y);
+      }
+      expect(tops.size).toBe(locks.length);
+      for (const { edge, pose } of locks) {
+        const c = edgeCenter(edge);
+        expect(tops.get(spot(c.x, c.z))).toBeCloseTo(pose * CONFIG.WALL_H, 6);
+        expect(pieceOf(edge).y).toBeCloseTo((pose - 1) * CONFIG.WALL_H, 9);
+      }
+    }
+  });
+
+  test('a rising or sinking lock is in m.moving; a lock at rest is not', () => {
+    // Night n: the first rises, with the rest of tonight's new locks, while last night's that it lets go sink.
+    const { rising, sinking } = lockChanges(lw, n);
+    expect(rising).toContain(sinks);
+    frame({ day: n, phase: 'night', t: D / 2 });
+    expect(new Set(lockPieces())).toEqual(new Set([...rising, ...sinking].map(pieceOf)));
+    // Night n + 1: the first sinks, the second holds.
+    frame({ day: n + 1, phase: 'night', t: D / 2 });
+    expect(lm.moving).toContain(pieceOf(sinks));
+    expect(lm.moving).not.toContain(pieceOf(holds));
+    expect(new Set(lockPieces())).toEqual(new Set(lockChanges(lw, n + 1).sinking.map(pieceOf)));
+    // At rest: risen or sunk, by night and by day; and with time standing still mid-rise.
+    for (const tp of [{ day: n + 1, phase: 'night', t: D + 1 }, { day: n + 2, phase: 'day', t: 300 }] as TimePoint[]) {
+      frame(tp);
+      expect(lockPieces()).toEqual([]);
+    }
+    applyPoses(lm, lw, { day: n, phase: 'night', t: D / 2 }, SHUT_POSE);
+    applyPoses(lm, lw, { day: n, phase: 'night', t: D / 2 }, SHUT_POSE);
+    expect(lockPieces()).toEqual([]);
+  });
 });
 
 describe('I1: the plaques hang at a lintel, where the player can see them', () => {
