@@ -70,7 +70,7 @@ export const WREN: Script = {
       ],
     },
     evening: {
-      lines: ["Sit, if you're sitting. I'm only resting my eyes."],
+      lines: ["Pull up some grass. I'm only resting my eyes."],
       replies: [
         { text: "I'll sit.", next: 'end' },
         { text: 'Goodnight, Wren.', next: 'end' },
@@ -163,7 +163,7 @@ export const WREN: Script = {
   everyday: [
     { text: "Walk between the rows, not on them. Bram won't tell you. I will.", when: { days: [1, 3] } },
     { text: "You'll want to sleep all the time, the first days. Let yourself.", when: { days: [1, 3] } },
-    { text: "You've a bit of colour in your face now. The sun's found you.", when: { days: [4, 8] } },
+    { text: "The sun's found you at last. You've gone a bit brown across the nose.", when: { days: [4, 8] } },
     { text: "Bram says you've a good hand for tilling. Don't let him make a farmer of you.", when: { days: [4, 8] } },
     { text: "The beans are up again. Every year I'm surprised. If there are years, here.", when: { days: [9, Infinity] } },
     { text: "I've stopped counting the days. Rook counts them for all of us, poor man.", when: { days: [9, Infinity] } },

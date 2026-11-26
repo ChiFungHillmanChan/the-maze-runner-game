@@ -42,7 +42,7 @@ export const DACE: Script = {
       ],
     },
     trees: {
-      lines: ['Ask Bram. He decides who swings an axe.'],
+      lines: ['Ask the board. It decides who swings an axe.'],
       replies: [
         { text: 'I will.', next: 'end' },
         { text: 'Fair enough.', next: 'end' },

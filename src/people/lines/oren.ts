@@ -66,7 +66,7 @@ export const OREN: Script = {
       ],
     },
     known: {
-      lines: ["You again. Fine. I've got a minute."],
+      lines: ["Oh. Fine. I've got a minute."],
       replies: [
         { text: 'How was your run?', next: 'run' },
         { text: "I'll leave you be.", next: 'end' },
@@ -114,7 +114,7 @@ export const OREN: Script = {
       ],
     },
     push: {
-      lines: ["Don't push it."],
+      lines: ["Careful. I can still take it back."],
       replies: [
         { text: "I won't.", next: 'end' },
         { text: "I'll take it.", next: 'end' },
@@ -128,7 +128,7 @@ export const OREN: Script = {
       ],
     },
     fed: {
-      lines: ["For me? Hm. Thanks. Don't make a thing of it."],
+      lines: ["For me? Hm. Thanks. If Mara hears of this, I'll deny it."],
       replies: [
         { text: "I won't.", next: 'end' },
         { text: "You're welcome, Oren.", next: 'end' },

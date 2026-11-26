@@ -1,10 +1,11 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { CAST } from '../src/people/cast';
 
 // Spec §2's anti-goal: nothing of the Maze Runner books or films in the game. Every file under src is scanned, the
-// written conversations (src/people/lines) among them.
+// written conversations (src/people/lines) among them, and so are the pages a player or a reader meets: the README,
+// index.html and lineup.html.
 
 function allFiles(dir: string): string[] {
   const out: string[] = [];
@@ -20,7 +21,7 @@ function allFiles(dir: string): string[] {
 const WORDS = new RegExp(
   '\\b(' + [
     'glade', 'gladers?', 'grievers?', 'wicked', 'wckd', 'greenies?', 'greenbean', 'shuck(face|ing|ed)?', 'klunks?',
-    'slintheads?', 'shanks?', 'med[- ]?jacks?', 'homestead', 'keepers?', 'cranks?', 'bloodhouse', 'sloppers?', 'baggers?',
+    'slintheads?', 'slicers?', 'bricknicks?', 'shanks?', 'med[- ]?jacks?', 'homestead', 'keepers?', 'cranks?', 'bloodhouse', 'sloppers?', 'baggers?',
     'track[- ]?hoes?', 'beetle[- ]?blades?', 'thomas', 'minho', 'newt', 'alby', 'gally', 'chuck', 'teresa', 'frypan',
     'winston', 'zart', 'ben',
     'clint', 'jeff', 'brenda', 'jorge', 'aris', 'janson', 'harriet', 'sonya', 'siggy', 'paige',
@@ -28,7 +29,7 @@ const WORDS = new RegExp(
   'i',
 );
 /** Its places and its event, as written there: case-sensitive phrases, at the start of a sentence too (ruling P2-R36). */
-const PHRASES = /\b[Tt]he (Box|Changing|Scorch)|\bMap [Rr]oom/;
+const PHRASES = /\b[Tt]he (Box|Changing|Scorch|Gathering|Slammer|Deadheads|Creators)|\bMap [Rr]oom|\bGood that\b|\bslim it\b/;
 
 test('no franchise names in src', () => {
   // The patterns catch what they name, and leave ordinary words that merely start the same alone.
@@ -36,13 +37,19 @@ test('no franchise names in src', () => {
     'the Glade', 'a Med-jack', 'medjacks', 'Keepers', 'track-hoe', 'beetle blade', 'Chuck',
     // Ruling P2-R36: plurals, verb forms, and the hyphen or space spellings.
     'greenies', 'klunks', 'slintheads', 'shucking', 'shucked', 'beetle-blade', 'med jack', 'track hoe',
+    'slicer', 'Slicers', 'a bricknick', 'bricknicks',
   ]) expect(hit, hit).toMatch(WORDS);
-  for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise', 'greenery', 'tracking', 'medical']) expect(miss, miss).not.toMatch(WORDS);
+  for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise', 'greenery', 'tracking', 'medical', 'sliced', 'slicing', 'bricks']) expect(miss, miss).not.toMatch(WORDS);
   for (const hit of [
     'up in the Box', 'the Changing', 'the Map Room', 'out in the Scorch',
     'The Box', 'The Changing', 'The Scorch', 'Map room', // a sentence's first word, or a lower-case room
+    'the Gathering', 'The Gathering', 'the Slammer', 'the Deadheads', 'the Creators', 'Good that', 'slim it',
   ]) expect(hit, hit).toMatch(PHRASES);
-  for (const miss of ['the box of seeds', 'The boxes are stacked.', 'the changing light', 'a scorched pot', 'mapping the room', 'theBox']) {
+  for (const miss of [
+    'the box of seeds', 'The boxes are stacked.', 'the changing light', 'a scorched pot', 'mapping the room', 'theBox',
+    // Ordinary words stay legal: the task panel says "Gathering herbs".
+    'Gathering herbs', 'a gathering of friends', 'the gatherings', 'the creators of the game', 'good that you came', 'slimmed it down',
+  ]) {
     expect(miss, miss).not.toMatch(PHRASES);
   }
 
@@ -52,6 +59,22 @@ test('no franchise names in src', () => {
     const text = readFileSync(f, 'utf8');
     expect(text, f).not.toMatch(WORDS);
     expect(text, f).not.toMatch(PHRASES);
+  }
+});
+
+test('no franchise names in the README or the pages', () => {
+  // The README keeps its one non-affiliation line (ruling P2-R39); it is a disclaimer, not franchise content.
+  const DISCLAIMER = /^.*not affiliated with, or endorsed by, the \*Maze Runner\* books or films\..*$/m;
+  const FRANCHISE = /maze[- ]?runner/i;
+  expect(DISCLAIMER.test('It is not affiliated with, or endorsed by, the *Maze Runner* books or films.')).toBe(true);
+  expect(FRANCHISE.test('A game like the Maze Runner')).toBe(true);
+  const pages = ['README.md', 'index.html', 'lineup.html'].filter((f) => existsSync(f));
+  expect(pages).toContain('README.md');
+  for (const f of pages) {
+    const text = readFileSync(f, 'utf8').replace(DISCLAIMER, '');
+    expect(text, f).not.toMatch(WORDS);
+    expect(text, f).not.toMatch(PHRASES);
+    expect(text, f).not.toMatch(FRANCHISE);
   }
 });
 

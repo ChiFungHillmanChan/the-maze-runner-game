@@ -151,7 +151,7 @@ export const ROOK: Script = {
     marks: {
       lines: [
         'Every morning I scratch a mark into the rim of the cage. One for each day since I came up.',
-        "A while back I had a fever. Two days of it, or three. I woke up by the fire and couldn't tell you how long I'd been gone.",
+        "A while back I had a fever. Two days of it, or three. I woke up at the healer's and couldn't tell you how long I'd been gone.",
         "So somewhere in there I missed a mark, and I don't know which day it was.",
         "Every mark after it might be wrong. It's a stupid thing to lose sleep over. I lose it anyway.",
       ],
