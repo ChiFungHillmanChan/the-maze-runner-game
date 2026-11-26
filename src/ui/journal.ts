@@ -87,8 +87,9 @@ export class Journal {
   private readonly pen = new PenState();
   /** The map's view, and what presses, pinches and the wheel do to it and to the pen. */
   private readonly map = new MapGestures(this.pen);
-  /** The canvas and its zoom buttons: the wheel zooms over any of it. */
+  /** The canvas's box, and the zoom buttons' row beside the map (never over it): the wheel zooms over either. */
   private readonly mapWrap: HTMLElement;
+  private readonly zoomRow: HTMLElement;
   private readonly zoomButtons: Record<'in' | 'out' | 'centre', HTMLButtonElement>;
   /** The journal opened: the next map drawn goes back to the nearest zoom, centred on the player. */
   private recentre = true;
@@ -138,7 +139,8 @@ export class Journal {
     this.panes = { map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code') };
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
-    const zoom = this.mapWrap.appendChild(div(doc, 'journal-zoom'));
+    // Beside the map, not in its box: over the map it would hide the grid's south-east corner at every zoom.
+    const zoom = (this.zoomRow = this.panes.map.appendChild(div(doc, 'journal-zoom')));
     const zoomButton = (text: string, label: string, fn: () => void): HTMLButtonElement => {
       const b = Object.assign(doc.createElement('button'), { className: 'journal-zoom-button', textContent: text, type: 'button' });
       b.setAttribute('aria-label', label);
@@ -384,7 +386,7 @@ export class Journal {
    */
   private readonly onWheel = (e: WheelEvent): void => {
     if (!this.isOpen || this.tab !== 'map') return;
-    const onMap = this.mapWrap.contains(e.target as Node | null);
+    const onMap = this.mapWrap.contains(e.target as Node | null) || this.zoomRow.contains(e.target as Node | null);
     if (!onMap && !this.doc.pointerLockElement) return;
     e.preventDefault(); // no page zoom from a trackpad pinch
     const at = e.target === this.canvas ? { x: e.offsetX, y: e.offsetY } : undefined;
