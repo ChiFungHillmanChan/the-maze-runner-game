@@ -168,12 +168,14 @@ test('wave 1 moves tonight\'s zones, waves 2 and 3 one zone each', () => {
   expect(got.some((s) => s.length > 0)).toBe(true); // not three fallbacks: the check above saw real waves
 });
 
-test('planning 40 nights at the full grid takes under 3 s (Review Focus 1)', () => {
+test('planning 250 nights, a completionist\'s whole run, at the full grid takes under 8 s (Review Focus 1)', () => {
+  // The spec's completionist pace runs 125 to 250 days; a Continue that late plans every night up to it.
+  const nights = 250;
   const l = buildLayout(5);
   const start = performance.now();
-  planThrough(l, 40);
-  expect(performance.now() - start).toBeLessThan(3000);
-  expect(l.states).toHaveLength(40 * 3 + 1);
+  planThrough(l, nights);
+  expect(performance.now() - start).toBeLessThan(8000); // about 1.4 s on the dev Mac
+  expect(l.states).toHaveLength(nights * 3 + 1);
 });
 
 test('each wave moves only its zones and changes at least 30% of their walls (seeds 1..20)', () => {
