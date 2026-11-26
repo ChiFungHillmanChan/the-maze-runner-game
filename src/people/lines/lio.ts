@@ -153,12 +153,12 @@ export const LIO: Script = {
     fire: {
       lines: [
         'Not much. Some nights not at all.',
-        "So I go and sit by the fire after it's gone out. The stones keep warm for hours, if you sit close.",
+        "So I lie in the hut and listen to the others breathe. Somebody always snores. I've come to like it.",
         "It's quiet then. Even the walls settle down. You'd think that would help. It doesn't.",
-        "If you ever see someone out there in the dark, it's only me. Don't shout. Please.",
+        "If you ever hear someone moving about in the dark, it's only me. Don't shout. Please.",
       ],
       replies: [
-        { text: "I'll sit with you one night.", next: 'end', effects: step1 },
+        { text: "I'll stay up with you one night.", next: 'end', effects: step1 },
         { text: 'Try to get some rest.', next: 'end', effects: step1 },
       ],
     },

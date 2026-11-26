@@ -1,8 +1,10 @@
 import type { Effect, Script } from '../talk';
 
 // Juno, the healer (spec §6.2): calm. She will help, but you need to do something for her first (the user's words):
-// until you have worked a healer's duty beside her she asks for that help, and the first time after it she is warmer.
-// The common set, plus those lines. Her story starts with the count of bandages she keeps in ink on her wrist.
+// until you have worked a healer's duty beside her (duty.juno) she asks for that help, at any level of trust, and the
+// first time after it she is warmer. Her remedy is earned the same way: her line about it needs special.juno, which
+// only that duty unlocks (ruling P2-R43). The common set, plus those lines. Her story starts with the count of bandages
+// she keeps in ink on her wrist.
 
 const met: Effect[] = [{ flag: 'met.juno' }, { trust: 'intro' }];
 const warmed: Effect[] = [{ flag: 'juno.warm' }];
@@ -75,14 +77,14 @@ export const JUNO: Script = {
       ],
     },
     hurtMost: {
-      lines: ["The runners. Turned ankles, torn hands. And the ones who work all day in the sun and won't admit they're dizzy."],
+      lines: ["Anyone with a tool in their hands. Turned ankles, torn palms. And the ones who work all day in the sun and won't admit they're dizzy."],
       replies: [
         { text: "I'll admit it if I'm dizzy.", next: 'end' },
         { text: 'Sounds like Bram.', next: 'end' },
       ],
     },
     again: {
-      lines: ['Always. The herb bed never stops wanting digging, and someone always needs binding up. Come whenever you can.'],
+      lines: ['Always. The herb bed never stops wanting picking, and someone always needs binding up. Come whenever you can.'],
       replies: [
         { text: 'I will.', next: 'end' },
         { text: "When I'm not on another duty.", next: 'end' },
@@ -105,7 +107,7 @@ export const JUNO: Script = {
       ],
     },
     known: {
-      lines: ["I've put a remedy by for you, in case. You'll most likely never need it. That's the best kind."],
+      lines: ["You're getting your bearings. Good. Come and find me before a cut goes bad, not after."],
       replies: [
         { text: "What's the worst you've seen here?", next: 'worst' },
         { text: "I'll let you work.", next: 'end' },
@@ -132,7 +134,7 @@ export const JUNO: Script = {
       ],
     },
     help: {
-      lines: ["Yes. The herb bed behind my house. Dig it, bring me what comes up, and I'll owe you a proper talk."],
+      lines: ["Yes. The herb bed behind my house. Pick the herbs, bring them to me, and I'll owe you a proper talk."],
       replies: [
         { text: "I'll do it.", next: 'end' },
         { text: 'Maybe later.', next: 'end' },
@@ -175,9 +177,11 @@ export const JUNO: Script = {
   everyday: [
     // A healer's duty with her today.
     { text: "The board sent you to me today. Good. Herbs first, then we'll see who needs binding up.", when: { dutyToday: true } },
-    // Help her first: until you have worked a healer's duty beside her, she asks.
-    { text: "I'm low on herbs. Dig the bed behind my house and bring me what comes up, and I'll have more time for you.", when: { trust: [0, 0], notFlag: 'duty.juno' } },
-    { text: 'Help me first. A basket of herbs, a bandage bound. Then ask me anything you like.', when: { trust: [0, 0], notFlag: 'duty.juno' } },
+    // Her remedy, which only a duty with her unlocks: said on the day her special does and the two after.
+    { text: "I've put a remedy by for you, in case. You'll most likely never need it. That's the best kind.", when: { flag: 'special.juno', within: { flag: 'special.juno', days: 2 } } },
+    // Help her first: until you have worked a healer's duty beside her, she asks, whatever your trust.
+    { text: "I'm low on herbs. Pick the ones in the bed behind my house and bring them to me, and I'll have more time for you.", when: { notFlag: 'duty.juno' } },
+    { text: 'Help me first. A basket of herbs, a bandage bound. Then ask me anything you like.', when: { notFlag: 'duty.juno' } },
     { text: "Drink when you're thirsty, rest when you're dizzy. Most people here manage neither.", when: { days: [1, 3] } },
     { text: "If your head aches, it's the light. Everyone's does, the first days. It passes.", when: { days: [1, 3] } },
     { text: 'You have colour in your face now. You looked like chalk when you came up.', when: { days: [4, 8] } },

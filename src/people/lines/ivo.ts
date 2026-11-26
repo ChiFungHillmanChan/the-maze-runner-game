@@ -81,7 +81,7 @@ export const IVO: Script = {
       ],
     },
     close: {
-      lines: ["You're the best thing to come up in that cage in a long while. Don't tell Bram. He thinks it was the bean seed."],
+      lines: ["You're the best thing to come up in that cage in a long while. Don't tell Bram. He thinks it was the turnip seed."],
       replies: [
         { text: "That's the nicest thing you've ever said.", next: 'end' },
         { text: 'Just be careful out there.', next: 'careful' },
@@ -145,8 +145,8 @@ export const IVO: Script = {
     { text: "Nobody remembers anything when they come up. I didn't know I was funny. Still don't.", when: { days: [1, 3] } },
     { text: "Tamsin says the cookhouse stew has a secret. I think the secret is it's yesterday's.", when: { days: [4, 8] } },
     { text: "You've stopped looking at the walls like they bite. They don't. They just move. Rudely.", when: { days: [4, 8] } },
-    { text: "Oren says I'm all mouth and no legs. I beat him home three days running. Mouth and legs.", when: { days: [9, Infinity] } },
-    { text: 'I tried counting the stones in the gate wall. Got to forty and lost my place. Twice.', when: { days: [9, Infinity] } },
+    { text: "Oren says I'm all mouth and no legs. I say I just have both. Mouth and legs.", when: { days: [9, Infinity] } },
+    { text: 'I tried teaching a goat to say good morning. Fen says I upset it. It started it.', when: { days: [9, Infinity] } },
   ],
   storyTopics: [
     { step: 2, topic: 'the first stretch he named, and why' },
