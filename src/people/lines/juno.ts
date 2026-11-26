@@ -110,25 +110,29 @@ export const JUNO: Script = {
       lines: ["You're getting your bearings. Good. Come and find me before a cut goes bad, not after."],
       replies: [
         { text: "What's the worst you've seen here?", next: 'worst' },
-        { text: "I'll let you work.", next: 'end' },
+        // Until a duty with her, the way out of the talk is to offer help, as at level 0.
+        { text: "I'll let you work.", when: { flag: 'duty.juno' }, next: 'end' },
+        { text: 'Can I help?', when: { notFlag: 'duty.juno' }, next: 'help' },
         story,
         meal,
       ],
     },
     trusted: {
-      lines: ["You've a steady pair of hands. I could teach you to bind a wound properly, if you wanted to learn."],
+      lines: ["You've a steady pair of hands, I think. I could teach you to bind a wound properly, if you wanted to learn."],
       replies: [
         { text: "I'd like that.", next: 'end' },
-        { text: "I'd rather nobody needed it.", next: 'end' },
+        { text: "I'd rather nobody needed it.", when: { flag: 'duty.juno' }, next: 'end' },
+        { text: 'Can I help?', when: { notFlag: 'duty.juno' }, next: 'help' },
         story,
         meal,
       ],
     },
     close: {
-      lines: ["When I'm tired, I think of the people who'd sit with me if I asked. You're one of them now."],
+      lines: ["When I'm tired, I think of the people who'd sit with me if I asked. I'd like you to be one of them."],
       replies: [
         { text: 'Ask, then. Any time.', next: 'end' },
-        { text: 'Are you tired now?', next: 'tired' },
+        { text: 'Are you tired now?', when: { flag: 'duty.juno' }, next: 'tired' },
+        { text: 'Can I help?', when: { notFlag: 'duty.juno' }, next: 'help' },
         story,
         meal,
       ],

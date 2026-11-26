@@ -128,7 +128,7 @@ export const OREN: Script = {
       ],
     },
     fed: {
-      lines: ["For me? Hm. Thanks. Keep it to yourself."],
+      lines: ["For me? Hm. Thanks. If Mara hears of this, I'll deny it."],
       replies: [
         { text: "I won't.", next: 'end' },
         { text: "You're welcome, Oren.", next: 'end' },

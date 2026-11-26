@@ -89,7 +89,7 @@ export const KIT: Script = {
     late: {
       lines: [
         'Ivo again. Back at the east gate hours before the bell, grinning, like he had beaten the walls at their own game.',
-        "One day he'll cut it too close. I shout it down to him every time. He just waves up at the tower.",
+        "He's early until the day he isn't. I shout it down to him every time. He just waves up at the tower.",
       ],
       replies: [
         { text: "He's lucky you're watching.", next: 'end' },
@@ -100,7 +100,7 @@ export const KIT: Script = {
     // The other dusk, once Ivo is gone from the list: nobody is named.
     evening: {
       lines: [
-        'Bell rung, gates shut. This is the part of the day I like best.',
+        "Bell's rung. This is the part of the day I like best.",
         'From the tower I can see the whole base at once, every one of you where you ought to be. It never lasts long.',
       ],
       replies: [

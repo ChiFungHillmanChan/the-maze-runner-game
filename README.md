@@ -77,7 +77,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Wheel | Pinch, or + and − beside the map | Zoom the map |
 | R | Centre on the map | Centre the map on you |
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
-| Esc (any other time) | Pause | Pause |
+| Esc (any other time) | Pause | Pause. While you draw on the map, Esc also ends the pen |
 
 Settings lists every control, and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
 
