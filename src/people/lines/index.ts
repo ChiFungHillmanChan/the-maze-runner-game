@@ -1,11 +1,31 @@
 import type { NpcId } from '../cast';
 import type { Script } from '../talk';
+import { ARLO } from './arlo';
+import { CASS } from './cass';
+import { DACE } from './dace';
+import { IVO } from './ivo';
+import { LIO } from './lio';
+import { OREN } from './oren';
 import { ROOK } from './rook';
 import { SOL } from './sol';
+import { TOVE } from './tove';
+import { WREN } from './wren';
 
-// Everyone's written conversations (spec §6.4), one file each. Tasks 13a and 13b write the rest of the cast.
+// Everyone's written conversations (spec §6.4), one file each: Rook and Sol (Task 6); the runners, the whisperers and
+// the arrivals (Task 13b). Task 13a writes the rest of the cast.
 
-export const SCRIPTS: Partial<Record<NpcId, Script>> = { rook: ROOK, sol: SOL };
+export const SCRIPTS: Partial<Record<NpcId, Script>> = {
+  rook: ROOK,
+  ivo: IVO,
+  cass: CASS,
+  oren: OREN,
+  sol: SOL,
+  dace: DACE,
+  lio: LIO,
+  wren: WREN,
+  tove: TOVE,
+  arlo: ARLO,
+};
 
 /**
  * Someone whose lines are not written yet: a nod and two ways to leave them be. It stands in until Task 13b writes

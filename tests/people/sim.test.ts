@@ -326,7 +326,7 @@ describe('the whisperers meet and scatter (ruling C4)', () => {
       const near = nearestName(sim, walker);
       const seen = sim.watch(walker, COVER, st, day);
       expect(seen).toEqual({ toasts: [`${near.name}: ${caughtLine(scriptFor(near.id), day)}`], changes: [] });
-      expect(caughtLine(scriptFor(near.id), day)).toBe('Not now.'); // no caught lines are written yet (Task 13b)
+      expect(scriptFor(near.id).caught).toContain(caughtLine(scriptFor(near.id), day)); // their own written lines (Task 13b)
       expect(st.trust).toEqual(trust);
       expect(Object.keys(st.story.flags)).toEqual([]);
       for (const d of WHISPERERS) {

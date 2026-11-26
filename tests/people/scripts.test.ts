@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { npcDef, type NpcId } from '../../src/people/cast';
+import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { SCRIPTS, fallbackScript, scriptFor } from '../../src/people/lines';
-import { checkScript, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
+import { caughtLine, checkScript, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
-// and for the common set (Task 6's table); then Rook's and Sol's own lines.
+// and for the common set (Task 6's table); then each person's own lines.
 
 const scripts = (): [NpcId, Script][] => Object.entries(SCRIPTS) as [NpcId, Script][];
 const ctx = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => ({
@@ -18,9 +18,14 @@ const BANDS: [number, number][] = [[1, 3], [4, 8], [9, Infinity]];
 /** The people whose duty puts a duty line ahead of their bands. */
 const DUTY_LINE: readonly NpcId[] = ['bram', 'tamsin', 'juno', 'ewan', 'fen'];
 
-test('SCRIPTS has Rook and Sol, each keyed by its own npc', () => {
-  expect(SCRIPTS.rook).toBeDefined();
-  expect(SCRIPTS.sol).toBeDefined();
+/** Everyone whose lines are written in this tree: Rook and Sol (Task 6), the runners, the whisperers and the arrivals. */
+const WRITTEN: readonly NpcId[] = ['rook', 'sol', 'ivo', 'cass', 'oren', 'dace', 'lio', 'wren', 'tove', 'arlo'];
+
+test('every person has their own lines', () => {
+  for (const id of WRITTEN) {
+    expect(SCRIPTS[id], id).toBeDefined();
+    expect(scriptFor(id), id).toBe(SCRIPTS[id]);
+  }
   for (const [id, s] of scripts()) expect(s.npc).toBe(id);
 });
 
@@ -60,9 +65,10 @@ test('each script has the common set', () => {
     const levels = ([0, 1, 2, 3] as const).map((l) => opener(s, { trust: [l, l] }));
     const n = s.openers.length;
     expect(levels, `${id}: trust openers`).toEqual([n - 4, n - 3, n - 2, n - 1]);
-    // In order: the meeting (whisperers only), the intro, the extras, the evening, the trust openers.
-    expect(introAt, `${id}: order`).toBe(def.whisperer ? 1 : 0);
-    if (def.whisperer) expect(s.openers[0].when, `${id}: meeting`).toEqual({ meeting: true });
+    // In order: the intro, the extras, the evening, the trust openers. No opener waits on a meeting, the whisperers'
+    // included: walking up to one, they see you and break up first (ruling P2-R19).
+    expect(introAt, `${id}: order`).toBe(0);
+    expect(s.openers.filter((o) => o.when.meeting !== undefined), `${id}: no meeting opener`).toEqual([]);
     expect(eveningAt, `${id}: order`).toBe(n - 5);
     const storyNodes = new Set<string>();
     for (const [level, at] of levels.entries()) {
@@ -104,6 +110,125 @@ test('each script has the common set', () => {
     }
     // The duty line, ahead of the bands, for the people whose duty you work beside them.
     if (DUTY_LINE.includes(id)) expect(s.everyday.some((l) => l.when?.dutyToday === true), `${id}: duty line`).toBe(true);
+  }
+});
+
+/** The spoken text of a script: its nodes' lines and replies, its everyday, silent and caught lines. */
+const said = (s: Script): string[] => [
+  ...Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
+  ...s.everyday.map((l) => l.text),
+  ...(s.silent?.lines ?? []),
+  ...(s.caught ?? []),
+];
+/** The first line of the talk that opens under `o`: the day's everyday line where one leads in. Null when none opens. */
+const leadOn = (s: Script, o: Partial<TalkCtx>): string | null => {
+  const t = openTalk(s, ctx(s.npc, o));
+  return t?.kind === 'talk' ? (t.view.lines[0] ?? null) : null;
+};
+
+describe('the runners', () => {
+  test('Ivo jokes his way through every day band, once about the cookhouse', () => {
+    const ivo = SCRIPTS.ivo!;
+    expect(ivo.everyday.every((l) => isBand(l.when)), 'no extras ahead of the bands').toBe(true);
+    expect(ivo.everyday.filter((l) => /cookhouse/i.test(l.text)).length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("Cass's word on the walls comes once she trusts you a little, and leaves every day band its turn", () => {
+    const cass = SCRIPTS.cass!;
+    const extra = cass.everyday.filter((l) => !isBand(l.when));
+    expect(extra).toHaveLength(1);
+    const walls = extra[0].text;
+    expect(cass.everyday[0].text).toBe(walls); // ahead of the bands
+    expect(extra[0].when?.trust).toEqual([1, 3]); // level 1 and up
+    expect(walls).toMatch(/wall/i);
+    // Met on day 1 and talked to every day after, at level 1: the word comes, though not on the day you meet, and
+    // every band line is heard too.
+    const flags = { 'met.cass': 1 };
+    const leads = Array.from({ length: 12 }, (_, i) => leadOn(cass, { day: i + 1, trust: 30, flags }));
+    expect(leads[0]).not.toBe(walls);
+    expect(leads).toContain(walls);
+    for (const l of cass.everyday) expect(leads, l.text).toContain(l.text);
+    // At level 0 she keeps it to herself.
+    const cold = Array.from({ length: 12 }, (_, i) => leadOn(cass, { day: i + 1, trust: 10, flags }));
+    expect(cold).not.toContain(walls);
+  });
+
+  test('Oren is sore about the newcomer while he trusts you least, and only then', () => {
+    const oren = SCRIPTS.oren!;
+    const sore = oren.everyday.filter((l) => same(l.when, { trust: [0, 0] }));
+    expect(sore).toHaveLength(2);
+    expect(oren.everyday.slice(0, 2)).toEqual(sore); // ahead of the bands
+    const flags = { 'met.oren': 1 };
+    expect([1, 2, 3].map((day) => leadOn(oren, { day, trust: 10, flags }))).toEqual([sore[0].text, sore[1].text, sore[0].text]);
+    const warmer = [1, 2, 3, 4, 9].map((day) => leadOn(oren, { day, trust: 30, flags }));
+    for (const l of warmer) expect(sore.map((x) => x.text)).not.toContain(l);
+  });
+});
+
+test('the whisperers are curt when caught', () => {
+  const whisperers = CAST.filter((d) => d.whisperer).map((d) => d.id);
+  expect(whisperers).toEqual(['dace', 'lio', 'wren']);
+  for (const id of whisperers) {
+    const s = SCRIPTS[id]!;
+    expect(s, id).toBeDefined();
+    // Two curt lines as a meeting breaks up, toasted in turn by day (Task 9).
+    expect(s.caught, `${id}: caught`).toHaveLength(2);
+    for (const l of s.caught!) expect(l.length, `${id}: ${l}`).toBeLessThanOrEqual(60);
+    expect([1, 2, 3].map((day) => caughtLine(s, day))).toEqual([s.caught![0], s.caught![1], s.caught![0]]);
+    // Ruling P2-R19: caught at a meeting they walk off, so nothing opens on one and no reply breaks one up.
+    expect(s.openers.some((o) => o.when.meeting !== undefined), `${id}: meeting opener`).toBe(false);
+    const replies = Object.values(s.nodes).flatMap((n) => n.replies);
+    expect(replies.some((r) => r.effects?.some((e) => 'breakMeeting' in e)), `${id}: breakMeeting`).toBe(false);
+    // Cold for two days after catching you creeping up: one opener straight after the intro, so ahead of the evening
+    // and every trust level, with no small talk.
+    const spied = `spied.${id}`;
+    const coldAt = opener(s, { within: { flag: spied, days: 2 } });
+    expect(coldAt, `${id}: cold opener`).toBe(1);
+    expect(s.openers[coldAt].everyday, `${id}: cold small talk`).toBeFalsy();
+    const cold = s.openers[coldAt].node;
+    const met = { [`met.${id}`]: 1 };
+    for (const phase of ['day', 'dusk'] as const) {
+      for (const trust of [10, 60, 90]) {
+        for (const ago of [0, 1, 2]) {
+          const o = openTalk(s, ctx(id, { day: 6, trust, phase, flags: { ...met, [spied]: 6 - ago } }));
+          expect(o?.kind === 'talk' && o.view.node, `${id}: ${ago} days after, ${phase}, trust ${trust}`).toBe(cold);
+        }
+        const later = openTalk(s, ctx(id, { day: 6, trust, phase, flags: { ...met, [spied]: 3 } }));
+        expect(later?.kind === 'talk' && later.view.node, `${id}: 3 days after`).not.toBe(cold);
+      }
+    }
+    // Never caught: never cold.
+    expect(openTalk(s, ctx(id, { day: 6, flags: met }))).not.toMatchObject({ view: { node: cold } });
+  }
+});
+
+test('the arrivals speak only from their day', () => {
+  const arrivals = CAST.filter((d) => d.arrivesOn !== undefined);
+  expect(arrivals.map((d) => [d.id, d.arrivesOn])).toEqual([['tove', 18], ['arlo', 34]]);
+  for (const { id, arrivesOn } of arrivals) {
+    const s = SCRIPTS[id]!;
+    expect(s, id).toBeDefined();
+    const day = arrivesOn!;
+    // Every everyday line is dated from the day they come up or later.
+    for (const l of s.everyday) expect(l.when?.days?.[0] ?? 0, `${id}: ${l.text}`).toBeGreaterThanOrEqual(day);
+    const everyday = new Set(s.everyday.map((l) => l.text));
+    const flags = { [`met.${id}`]: 1 };
+    for (const trust of [20, 30, 60, 90]) {
+      for (let d = 1; d < day; d++) {
+        const t = openTalk(s, ctx(id, { day: d, trust, flags }));
+        expect(t?.kind === 'talk' && t.view.lines.filter((l) => everyday.has(l)), `${id}: day ${d}`).toEqual([]);
+      }
+      expect(everyday.has(leadOn(s, { day, trust, flags: { [`met.${id}`]: day } }) ?? ''), `${id}: day ${day}`).toBe(true);
+    }
+    // You greet them now: their intro notes you were new not long ago yourself.
+    const intro = s.nodes[s.openers[opener(s, { notFlag: `met.${id}` })].node];
+    expect(intro.lines.join(' '), `${id}: intro`).toMatch(/not long ago/i);
+  }
+});
+
+test("Task 13b's people keep Phase 4's secrets: no pages, nothing sealed", () => {
+  for (const id of ['ivo', 'cass', 'oren', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) {
+    for (const text of said(SCRIPTS[id]!)) expect(text, `${id}: ${text}`).not.toMatch(/\bpages?\b|\bsealed\b/i);
   }
 });
 

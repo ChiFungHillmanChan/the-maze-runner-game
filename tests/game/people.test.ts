@@ -11,7 +11,7 @@ import { SOL } from '../../src/people/lines/sol';
 import { placeSpot } from '../../src/people/places';
 import { meetingPlace, poseAt, presentAt } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople } from '../../src/people/state';
-import type { TalkView } from '../../src/people/talk';
+import { caughtLine, type TalkView } from '../../src/people/talk';
 import { prepareBody, type CharacterKit } from '../../src/render/characters';
 import { synthBody } from '../render/synthBody';
 
@@ -251,7 +251,8 @@ test('seen by the whisperers: one toast, the nearest one\'s curt line, and they 
   people.step(frame(tp, 0, player));
   expect(h.notify).toHaveBeenCalledTimes(1);
   const [text] = h.notify.mock.calls[0];
-  expect(text).toMatch(/^(Dace|Lio|Wren): Not now\. They saw you creeping up\.$/);
+  // The nearest one's own curt line for the day (Task 13b), then the note that they saw you creeping.
+  expect(WHISPERERS.map((d) => `${d.name}: ${caughtLine(SCRIPTS[d.id]!, tp.day)} They saw you creeping up.`)).toContain(text);
   for (const d of WHISPERERS) {
     expect(people.sim.atMeeting(d.id)).toBe(false);
     expect(h.people.story.flags[`spied.${d.id}`]).toBe(tp.day);
@@ -261,6 +262,7 @@ test('seen by the whisperers: one toast, the nearest one\'s curt line, and they 
 test('a reply that breaks up the meeting sends the whisperers off', async () => {
   const tp = meeting();
   // No script of Phase 2 opens on a meeting (ruling P2-R19): this one stands in for Phase 4's use of the hook.
+  const written = SCRIPTS.dace;
   SCRIPTS.dace = {
     npc: 'dace',
     openers: [{ when: { meeting: true }, node: 'caught' }, { when: {}, node: 'later' }],
@@ -286,6 +288,7 @@ test('a reply that breaks up the meeting sends the whisperers off', async () => 
     expect(brk).toHaveBeenCalledTimes(1);
     for (const d of WHISPERERS) expect(people.sim.atMeeting(d.id)).toBe(false);
   } finally {
-    delete SCRIPTS.dace;
+    if (written) SCRIPTS.dace = written;
+    else delete SCRIPTS.dace;
   }
 });
