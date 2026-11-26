@@ -3,7 +3,7 @@ import type { Phase } from './clock';
 import { CELL_COUNT, DIRS, N, canPass, cellCenter, cellIdx, cellXY, edgeCells, neighbor, worldToCell, type Dir, type Walls } from './grid';
 import { planThrough, type Layout } from './layout';
 import { segmentClear } from './los';
-import { sectorOfCell } from './sectors';
+import { SECTORS, SECTOR_OF_CELL } from './sectors';
 import { wallsForState, type RunWalls } from './shiftWalls';
 
 /** The night whose waves produce state k: the one planThrough must reach before states[k] is read. */
@@ -60,10 +60,16 @@ const staleCache = new WeakMap<Layout, Uint8Array[]>();
 function staleMasks(L: Layout): Uint8Array[] {
   let masks = staleCache.get(L);
   if (!masks) staleCache.set(L, (masks = [new Uint8Array(CELL_COUNT)]));
+  const zones = SECTOR_OF_CELL; // read straight, not per call (M2)
+  const shifted = new Uint8Array(SECTORS.length);
   for (let k = masks.length; k < L.states.length; k++) {
     const mask = new Uint8Array(CELL_COUNT);
-    const sectors = L.shiftedSectors[k];
-    for (let c = 0; c < CELL_COUNT; c++) if (sectors.includes(sectorOfCell(c))) mask[c] = 1;
+    shifted.fill(0);
+    for (const s of L.shiftedSectors[k]) shifted[s] = 1;
+    for (let c = 0; c < CELL_COUNT; c++) {
+      const zone = zones[c];
+      if (zone >= 0 && shifted[zone] === 1) mask[c] = 1;
+    }
     for (const sw of L.shiftWalls) {
       if (L.states[k][sw.id] === L.states[k - 1][sw.id]) continue;
       for (const e of sw.edges) for (const c of edgeCells(e)) mask[c] = 1;

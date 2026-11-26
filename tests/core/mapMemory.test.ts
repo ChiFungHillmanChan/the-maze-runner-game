@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT, EDGE_COUNT, MID, cellIdx, cellXY, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
 import { planThrough, type Layout } from '../../src/core/layout';
@@ -189,4 +189,16 @@ test('knownWalls for an area of cells gives just the walls of those cells that t
   const part = m.knownWalls(W, k, SHUT, area);
   expect(part.length).toBeGreaterThan(0);
   expect(part).toEqual(m.knownWalls(W, k, SHUT).filter(w => within(w.cell)));
+});
+
+test('M2: the stale masks look each cell\'s zone up, never working it out again per cell per wave', () => {
+  const w = createWorld(11);
+  planThrough(w, 20);
+  const m = new MapMemory();
+  const cell = cellIdx(MID - 30, MID - 30);
+  m.markSeen([cell], 0);
+  const atan2 = vi.spyOn(Math, 'atan2');
+  m.isStale(w, cell, 20 * CONFIG.WAVE_TIMES.length); // builds the masks of every wave up to night 20's dawn
+  expect(atan2).not.toHaveBeenCalled();
+  atan2.mockRestore();
 });

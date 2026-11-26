@@ -55,12 +55,23 @@ export function ringDist(c: number): number {
 
 const ZONE_ARC = 360 / 6;
 
-/** -1 in the Yard, else 0..5 clockwise from north: zone A spans compass bearings −30°..30°, then 60° wedges. */
-export function sectorOfCell(c: number): number {
+/** The wedge rule: -1 in the Yard, else 0..5 clockwise from north, zone A spanning compass bearings −30°..30°. */
+function zoneOf(c: number): number {
   if (isYard(c)) return -1;
   const [x, y] = cellXY(c);
   const bearing = (Math.atan2(x - CENTER, CENTER - y) * 180) / Math.PI;
   return Math.floor(((bearing + ZONE_ARC / 2 + 360) % 360) / ZONE_ARC);
+}
+
+/**
+ * Every cell's zone (sectorOfCell), worked out once (M2), for the hot loops to read straight: the stale masks look up
+ * each cell of every wave, and an atan2 per lookup made the first map after a long Continue take most of a second.
+ */
+export const SECTOR_OF_CELL: Readonly<Int8Array> = Int8Array.from({ length: CELL_COUNT }, (_, c) => zoneOf(c));
+
+/** -1 in the Yard, else 0..5 clockwise from north: zone A spans compass bearings −30°..30°, then 60° wedges. */
+export function sectorOfCell(c: number): number {
+  return c >= 0 && c < CELL_COUNT ? SECTOR_OF_CELL[c] : zoneOf(c);
 }
 
 /** Cells eligible for each zone's landmark slots, [zone][slot], built once (depends on geometry only). */

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT, MID, N, YARD_CENTRE, cellIdx, cellXY } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
@@ -93,4 +93,20 @@ describe('zones', () => {
       for (const l of w.landmarks) if (l.zone === z) expect(d2(near.cell, c)).toBeLessThanOrEqual(d2(l.cell, c));
     }
   });
+});
+
+test('M2: sectorOfCell is a table built once, the wedge rule without a trig call per lookup', () => {
+  const atan2 = vi.spyOn(Math, 'atan2');
+  const got = Array.from({ length: CELL_COUNT }, (_, c) => sectorOfCell(c));
+  expect(atan2).not.toHaveBeenCalled();
+  atan2.mockRestore();
+  // -1 in the Yard, else 60° wedges clockwise from north, zone A centred on north.
+  const mid = (N - 1) / 2;
+  const want = Array.from({ length: CELL_COUNT }, (_, c) => {
+    if (isYard(c)) return -1;
+    const [x, y] = cellXY(c);
+    const bearing = (Math.atan2(x - mid, mid - y) * 180) / Math.PI;
+    return Math.floor(((bearing + 30 + 360) % 360) / 60);
+  });
+  expect(got).toEqual(want);
 });
