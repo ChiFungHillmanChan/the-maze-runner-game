@@ -8,7 +8,7 @@ import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
 import { presentAt } from '../../src/people/routine';
 import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
-import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
+import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
 import {
   LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
@@ -398,6 +398,25 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     expect(back).toEqual(save);
     expect('today' in back.people).toBe(false);
     expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [] });
+  });
+
+  test('a v3 save from before the kept sprint bonus loads, its bonus read from fedFor as before', () => {
+    const kv = mem();
+    expect(saveSlot(kv, 1, { ...data, people: { ...newPeople(), fedFor: 4 } }, [])).toBe(true);
+    const stored = JSON.parse(kv.getItem(slotKey(1))!);
+    delete stored.people.sprintOn; // as a build before it wrote the block
+    kv.setItem(slotKey(1), JSON.stringify(stored));
+    const back = loadSlot(kv, 1)!;
+    expect(back.people).toMatchObject({ fedFor: 4, sprintOn: 0 });
+    expect([3, 4, 5].map((d) => sprintScaleOn(back.people, d))).toEqual([1, CONFIG.MEALS.sprintBonus, 1]);
+    // Writes are v4 now, so the same block as a v3 build stored it too: no sprintOn, and no runner block.
+    const v3 = v3Stored({ ...data, people: { ...newPeople(), fedFor: 4 } });
+    delete (v3.people as Record<string, unknown>).sprintOn;
+    kv.setItem(slotKey(1), JSON.stringify(v3));
+    const back3 = loadSlot(kv, 1)!;
+    expect(back3.runner).toEqual(newRunner());
+    expect(back3.people).toMatchObject({ fedFor: 4, sprintOn: 0 });
+    expect([3, 4, 5].map((d) => sprintScaleOn(back3.people, d))).toEqual([1, CONFIG.MEALS.sprintBonus, 1]);
   });
 
   test('a v2 save migrates through v3 to v4: default people, a new runner block, the slot reads Day 40', () => {

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { GameClock, type ClockEvent } from '../../src/core/clock';
+import { GameClock, JUMP_SECONDS, clockJumped, type ClockEvent, type TimePoint } from '../../src/core/clock';
 
 /** Vault 0 opens every second night, vault 1 every third. */
 const VP = [{ period: 2 }, { period: 3 }];
@@ -186,4 +186,31 @@ test('a time point outside the run throws: day below 1 or not whole, t not finit
   const c = new GameClock(VP, { day: 3, phase: 'dusk', t: 10 });
   expect(() => c.jumpTo({ day: 0, phase: 'day', t: 0 })).toThrow(RangeError);
   expect(c.timePoint()).toEqual({ day: 3, phase: 'dusk', t: 10 });
+});
+
+test('clockJumped: a move of the clock more than JUMP_SECONDS off what was advanced is a jump; no time to measure from is one', () => {
+  expect(JUMP_SECONDS).toBe(1);
+  const at = (day: number, phase: TimePoint['phase'], t: number): TimePoint => ({ day, phase, t });
+  // A step of play: the clock moved by what it was advanced, at any time scale, or by up to 1 s more or less.
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 100.016), 0.016)).toBe(false);
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 103), 3)).toBe(false); // 30x, a 0.1 s step
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 100.9), 0)).toBe(false);
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 100.5), 1.5)).toBe(false);
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 100), 0)).toBe(false); // time held still
+  // A phase or a cycle passed in play is no jump: the dawn of cycle 3 runs on into the morning of day 4.
+  expect(clockJumped(at(3, 'day', CONFIG.DAY - 0.05), at(3, 'dusk', 0.05), 0.1)).toBe(false);
+  expect(clockJumped(at(3, 'dawn', CONFIG.DAWN - 0.05), at(4, 'day', 0.05), 0.1)).toBe(false);
+  // More than 1 s off: a sleep, a wake under the black, a debug jump, a jump back, a skipped day.
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 101.2), 0.1)).toBe(true);
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 100.5), 2)).toBe(true);
+  expect(clockJumped(at(3, 'night', 40), at(3, 'dawn', 0), 0.016)).toBe(true);
+  expect(clockJumped(at(3, 'day', 100), at(3, 'day', 50), 0.016)).toBe(true);
+  expect(clockJumped(at(3, 'day', 100), at(4, 'day', 100), 0.016)).toBe(true);
+  expect(clockJumped(at(4, 'day', 100), at(3, 'day', 100), 0.016)).toBe(true);
+  // A whole cycle on, at the same time of day, is a jump too, however late in a run.
+  expect(clockJumped(at(900, 'night', 3), at(901, 'night', 3), 0.016)).toBe(true);
+  expect(clockJumped(at(900, 'night', 3), at(900, 'night', 3.016), 0.016)).toBe(false);
+  expect(clockJumped(at(900, 'night', 3), at(901, 'night', 3), CYCLE)).toBe(false);
+  // Nothing to measure from: a run's first step.
+  expect(clockJumped(null, at(1, 'day', 0), 0)).toBe(true);
 });

@@ -2,7 +2,7 @@ import type { Object3D, WebGLRenderer } from 'three';
 import type { AudioEngine } from '../audio/audio';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
-import { GameClock, type ClockEvent } from '../core/clock';
+import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
@@ -11,7 +11,7 @@ import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveDa
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { copyRunner, type RunnerSave } from '../people/runner';
-import { livePeople, peopleAtDawn, type PeopleState } from '../people/state';
+import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -47,6 +47,22 @@ import type { RunSystem, StepFrame } from './system';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
+
+/**
+ * Runs every one of `parts` in order, each in its own try, so one that throws still lets the rest free what they hold.
+ * The first throw is rethrown once all have run.
+ */
+function freeAll(parts: readonly (() => void)[]): void {
+  let thrown: { error: unknown } | null = null;
+  for (const free of parts) {
+    try {
+      free();
+    } catch (error) {
+      thrown ??= { error };
+    }
+  }
+  if (thrown) throw thrown.error;
+}
 
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
@@ -162,6 +178,8 @@ export class Game {
   private readonly renderScale = new RenderScale();
   private raf = 0;
   private last = -1;
+  /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
+  private stepTp: TimePoint | null = null;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
   private viewSeconds = 0;
   /** The camera's height: down while crouched, easing (eyeHeight). */
@@ -236,14 +254,12 @@ export class Game {
       seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
       timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.view.quality.tier, player: this.player,
       people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
-      freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), letGo: () => {
-        if (this.control.touch) this.control.disengage('pause');
-      }, journalOpen: () => this.ui.journal.isOpen,
+      freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
     });
     const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
     this.duties = new DutySystem({
-      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, timeScale: () => this.timeScale,
-      panel: this.ui.taskHud, dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
+      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
+      dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
     });
     const life = new BaseLife({
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
@@ -309,18 +325,24 @@ export class Game {
     this.control.requestLock();
   }
 
-  /** Stops the run and frees all it made: listeners, its UI layer, the scene's GPU resources and its sounds. */
+  /**
+   * Stops the run and frees all it made: listeners, its UI layer, the scene's GPU resources and its sounds. The input
+   * and the pointer control go first, so nothing reaches a half-freed run; then the systems, the last added first (one
+   * may lean on those before it); then the rest. Every part is freed even if one before it throws (freeAll).
+   */
   dispose(): void {
-    this.stop();
-    for (const s of this.systems) s.dispose();
-    this.input.dispose();
-    this.control.dispose();
-    this.night.reset();
-    this.soundscape.stop();
-    this.debug?.dispose();
-    this.ui.dispose();
-    this.view.dispose();
-    disposeObjects(...this.pageProps); // taken pages are no longer in the scene
+    freeAll([
+      () => this.stop(),
+      () => this.input.dispose(),
+      () => this.control.dispose(),
+      ...[...this.systems].reverse().map((s) => () => s.dispose()),
+      () => this.night.reset(),
+      () => this.soundscape.stop(),
+      () => this.debug?.dispose(),
+      () => this.ui.dispose(),
+      () => this.view.dispose(),
+      () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
+    ]);
   }
 
   private readonly frame = (now: number): void => {
@@ -336,7 +358,9 @@ export class Game {
     this.keepQuality(paused ? 0 : elapsed);
     this.update(dt, paused);
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
-    if (this.control.drawDue(now, viewHeld(paused))) this.draw(dt, clampDt(elapsed), paused !== null);
+    // The frame's real seconds, which a talk's partner animates by, unless the view holds still (the pause menu).
+    const held = viewHeld(paused), realDt = held ? 0 : clampDt(elapsed);
+    if (this.control.drawDue(now, held)) this.draw(dt, realDt, paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
@@ -414,7 +438,9 @@ export class Game {
     if (input.lantern) night.toggleLantern(tp.phase);
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     const target = hidden || busy ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
-    const f: StepFrame = { dt, tp, input, player: this.player, target };
+    // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
+    const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, dt * this.timeScale), input, player: this.player, target };
+    this.stepTp = tp;
     if (hidden) {
       this.ui.use = { kind: 'stepOut' };
       if (input.interact) night.stepOut(this.player, boxes);
@@ -507,9 +533,10 @@ export class Game {
       case 'dawn':
         this.night.dawn();
         if (a.nightOutside) this.run.nightsOutside++;
-        // The fields grow by the cycle this dawn ends, before the dawn's save (the next action) snapshots them: a
-        // reload right after it has the grown beds (Review Focus 2). Not on a system's onClock, which comes after.
-        peopleAtDawn(this.people, a.cycle);
+        // Every system's dawn work (the fields grow: PeopleSystem.onDawn), in order, before the dawn's save (the next
+        // action) snapshots it: a reload right after it has the grown beds (Review Focus 2). Not on a system's onClock,
+        // which comes after, and which a wake or a debug jump never brings.
+        for (const s of this.systems) s.onDawn?.(a.cycle);
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
@@ -526,11 +553,13 @@ export class Game {
   }
 
   /**
-   * Caught in the open, or sealed in a vault: death. Every overlay closes and the screen fades to black on "The maze
-   * took you.". Under the black the run reloads its last save.
+   * Caught in the open, or sealed in a vault: death. A talk open (it may have opened in this very step) ends with
+   * nothing applied, and every overlay closes, so the fade is never held under them; the screen fades to black on "The
+   * maze took you.". Under the black the run reloads its last save.
    */
   private onCaught(): void {
     if (this.ui.blackout.active) return;
+    this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);
@@ -548,7 +577,8 @@ export class Game {
 
   /**
    * Paused, the view still draws but holds still: no glyph pulse, fire flicker or shake. `realDt` is the frame's real
-   * seconds (clamped as dt is), which the run systems may animate by even while time stands still.
+   * seconds (clamped as dt is), which the run systems may animate by even while time stands still (a talk), and 0
+   * while the view is held (pause viewHeld: every pause but a talk).
    */
   private draw(dt: number, realDt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;

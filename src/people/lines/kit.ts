@@ -1,7 +1,8 @@
 import type { Effect, Script } from '../talk';
 
 // Kit, the lookout (spec §6.2): sharp eyes. She watches the gates from the bell tower, rings the dusk bell, and tells
-// you who came back late: her evening has two lines, on who cut it close coming home. From her first level she tells
+// you of the runners' homecoming: her evening has two lines, on Ivo's grin at the gate while Ivo lives. Once the flag
+// dead.ivo is set (Phase 3's debug kill) she says the other evening's two lines, which name nobody. From her first level she tells
 // you, once, that three people meet most days (spec §6.3's places; never what they hide). The common set, plus those.
 // Her story starts with the count she says out loud as everyone comes in.
 
@@ -16,6 +17,7 @@ export const KIT: Script = {
   openers: [
     { when: { notFlag: 'met.kit' }, node: 'intro' },
     { when: { trust: [1, 3], notFlag: 'kit.whisperers' }, node: 'three' },
+    { when: { phase: ['dusk'], notFlag: 'dead.ivo' }, node: 'late' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -82,15 +84,28 @@ export const KIT: Script = {
         { text: "I'll keep an eye out.", next: 'end' },
       ],
     },
-    // Who cut it close coming home (her special, ruling C11: a hook for now).
-    evening: {
+    // The runners home (her special, ruling C11: a hook for now): all of them are back through their gates together, well
+    // before the bell, and Ivo is the one who grins at it. Said while he lives.
+    late: {
       lines: [
-        'Ivo again. Last one in through the east gate, grinning, like the walls were playing a game with him.',
-        "One day he'll cut it too close. I shout it down to him every time. He just waves up at the tower.",
+        'Ivo again. Back at the east gate hours before the bell, grinning, like he had beaten the walls at their own game.',
+        "He's early until the day he isn't. I shout it down to him every time. He just waves up at the tower.",
       ],
       replies: [
         { text: "He's lucky you're watching.", next: 'end' },
-        { text: 'Does he ever come in early?', next: 'end' },
+        { text: 'Does he ever listen?', next: 'end' },
+        meal,
+      ],
+    },
+    // The other dusk, once Ivo is gone from the list: nobody is named.
+    evening: {
+      lines: [
+        "Bell's rung. This is the part of the day I like best.",
+        'From the tower I can see the whole base at once, every one of you where you ought to be. It never lasts long.',
+      ],
+      replies: [
+        { text: "Sounds peaceful, from up there.", next: 'end' },
+        { text: 'Do you ever come down for it?', next: 'end' },
         meal,
       ],
     },

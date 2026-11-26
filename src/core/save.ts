@@ -1,4 +1,6 @@
 import { CONFIG } from '../config';
+// Deliberate: a save holds the people and runner blocks, so core/save reads them through people/state and
+// people/runner (both are pure layers).
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
 import type { RunState } from './rules';

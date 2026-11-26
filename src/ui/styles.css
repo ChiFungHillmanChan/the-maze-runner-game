@@ -939,7 +939,9 @@ input {
 }
 
 /* Touch mode (ruling P2-R17): a close control in the box's top-right corner does as Esc does, and the reply rows are
-   at least 32 px tall for a thumb. Where they do not all fit, the replies scroll inside the box as the lines do. */
+   at least 32 px tall for a thumb. The box keeps a gutter on its right for the control, so it never sits over a line or
+   a reply, however short the node. Where they do not all fit, the replies scroll inside the box as the lines do (the
+   compact layout below lays them out in two columns instead, so they all show). */
 .dialogue-close {
   position: absolute;
   top: 2px;
@@ -966,8 +968,8 @@ input {
   background: rgba(242, 234, 214, 0.15);
 }
 
-.dialogue-touch .dialogue-lines {
-  margin-right: 32px; /* clear of the close control, scrollbar and all */
+.dialogue-touch .dialogue-box {
+  padding-right: 40px; /* the close control's gutter: 36 px and its 2 px inset, and 2 px clear */
 }
 
 .dialogue-touch .dialogue-replies {
@@ -2241,6 +2243,16 @@ input {
     padding: 2px 8px;
     font-size: 13px;
     line-height: 1.25;
+  }
+
+  /* Touch, in the compact layout: the replies in two columns, and never scrolling, so a 4-reply node shows all four in
+     the bottom 40% of a phone held sideways (four 32 px rows in one column would not fit with a line above them). It is
+     the lines that give way and scroll. */
+  .dialogue-touch .dialogue-replies {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    flex: none;
+    overflow: visible;
   }
 
   .journal-people {

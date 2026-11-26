@@ -350,6 +350,23 @@ describe('checkScript', () => {
     expect(checkScript(s)).toEqual(['node "later" shows 1 reply at trust 0, day 1, day, flags met.bram (2 days ago), empty hands']);
   });
 
+  test('every act, 1 to 4, is walked: a script that names only some of them is checked in the others too', () => {
+    // An opener held to acts 1 and 2 leaves acts 3 and 4 with nothing to say; one for act 4 alone, the first three.
+    expect(checkScript(broken((s) => { s.openers = s.openers.map((o) => ({ ...o, when: { ...o.when, act: [1, 2] } })); }))).toEqual([
+      `no opener or silent line holds at ${AT}, act 3`,
+    ]);
+    expect(checkScript(broken((s) => { s.openers = s.openers.map((o) => ({ ...o, when: { ...o.when, act: [4] } })); }))).toEqual([
+      `no opener or silent line holds at ${AT}`,
+    ]);
+    // A reply shown only in act 3 leaves its node one reply short in the acts the script never names.
+    expect(checkScript(broken((s) => { s.nodes.who.replies[1].when = { act: [3] }; }))).toEqual([
+      'node "who" shows 1 reply at trust 0, day 1, day, flags met.bram, empty hands',
+    ]);
+    expect(checkScript(broken((s) => { s.nodes.who.replies[1].when = { act: [1] }; }))).toEqual([
+      'node "who" shows 1 reply at trust 0, day 1, day, flags met.bram, empty hands, act 2',
+    ]);
+  });
+
   test('a script\'s own day bounds are walked, besides the sampled days', () => {
     for (const [days, first] of [[[3, 3], 3], [[7, 8], 7], [[10, 17], 10]] as [[number, number], number][]) {
       const s = broken((s) => {

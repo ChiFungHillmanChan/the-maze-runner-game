@@ -102,9 +102,10 @@ export type FlowAction =
   /** The clock to the dawn of `cycle`; the player gets up where they lie, standing (wakeUp, ruling P2-R21). */
   | { kind: 'wake'; cycle: number }
   /**
-   * The Husks sink away, the lantern goes out and the fields grow (peopleAtDawn); `nightOutside` adds a night survived
-   * outside the Yard. `cycle` is the cycle the dawn ends, which after a debug jump over a dawn is no longer the clock's
-   * day. It comes before the dawn's save, so the save holds what the dawn grew.
+   * The Husks sink away, the lantern goes out and every run system does its dawn work (RunSystem.onDawn: the fields
+   * grow); `nightOutside` adds a night survived outside the Yard. `cycle` is the cycle the dawn ends, which after a
+   * debug jump over a dawn is no longer the clock's day. It comes before the dawn's save, so the save holds what the
+   * dawn did.
    */
   | { kind: 'dawn'; cycle: number; nightOutside: boolean }
   /** Autosave, resuming at the dawn of `cycle`. */

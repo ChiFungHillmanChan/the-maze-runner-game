@@ -32,7 +32,7 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * The talk panel, one layer of a run's UI. While it is open its own keydown listener takes 1 to 4 (the reply shown
  * there) and Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one, and in touch
  * mode a tap on its close control does as Esc does. Never more than the bottom 40% of the screen: the lines scroll
- * inside it when they do not fit, and in touch mode the replies do too.
+ * inside it when they do not fit, and in touch mode the replies do too (except in the compact layout, where they are two columns that all show).
  */
 export class DialoguePanel {
   isOpen = false;
@@ -68,7 +68,7 @@ export class DialoguePanel {
 
   /**
    * Shows `view` from `name`: open, or the next node of a talk already open. In touch mode the replies have no digit,
-   * the close control shows, and the rows are tall enough for a thumb (the replies scroll when they do not all fit).
+   * the close control shows in a gutter of its own, and the rows are tall enough for a thumb (the replies scroll when they do not all fit).
    */
   open(name: string, view: TalkView, touch: boolean): void {
     const doc = this.doc;

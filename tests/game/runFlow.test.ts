@@ -80,7 +80,7 @@ describe('the dawn action carries the cycle it ends', () => {
       if (a.kind === 'save') saves.push(dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), people, newRunner()));
     }
     expect(saves).toHaveLength(1);
-    expect(saves[0].people.beds[1]).toEqual({ stage: 'ripe', growth: CONFIG.CROPS.growDays, wateredOn: 4 });
+    expect(saves[0].people.beds[1]).toEqual({ stage: 'ripe', growth: CONFIG.CROPS.growDays, wateredOn: 0 }); // the dawn took the water up
     // So does a sleep's dawn: the wake, then the dawn, then the save.
     const slept = livePeople(newPeople());
     slept.beds[1] = { stage: 'sown', growth: 0, wateredOn: 5 };

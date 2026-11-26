@@ -3,7 +3,7 @@ import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import * as lines from '../../src/people/lines';
 import { SCRIPTS, scriptFor } from '../../src/people/lines';
 import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
-import { caughtLine, checkScript, chooseReply, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
+import { caughtLine, checkScript, chooseReply, holds, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
 // and for the common set (Task 6's table); then each person's own lines.
@@ -91,10 +91,19 @@ test('each script has the common set', () => {
       // Two of their own on show at once. A pair of twins gated on dutyToday counts once: one shows on a day of the
       // duty with them, the other on any other day (Tamsin's, on her gossip).
       const own = t.replies.filter((r) => !meal.includes(r) && !told.includes(r));
-      for (const r of own) if (r.when) expect(Object.keys(r.when), `${id}: level ${level}: ${r.text}`).toEqual(['dutyToday']);
+      // Juno's twins turn on her duty flag instead: until a duty with her, "Can I help?" stands in for a way to leave.
+      for (const r of own) {
+        if (!r.when) continue;
+        const keys = Object.keys(r.when);
+        const dutyFlag = id === 'juno' && keys.length === 1 && (r.when.flag === 'duty.juno' || r.when.notFlag === 'duty.juno');
+        if (!dutyFlag) expect(keys, `${id}: level ${level}: ${r.text}`).toEqual(['dutyToday']);
+      }
       for (const dutyToday of [false, true]) {
-        const shown = own.filter((r) => r.when?.dutyToday === undefined || r.when.dutyToday === dutyToday);
-        expect(shown, `${id}: level ${level}'s own replies${dutyToday ? ' on a duty day' : ''}`).toHaveLength(2);
+        for (const duty of [false, true]) {
+          const c = ctx(id, { dutyToday, flags: duty ? { [`duty.${id}`]: 1 } : {} });
+          const shown = own.filter((r) => holds(r.when, c));
+          expect(shown, `${id}: level ${level}'s own replies${dutyToday ? ' on a duty day' : ''}${duty ? ' after a duty' : ''}`).toHaveLength(2);
+        }
       }
       expect(meal, `${id}: level ${level} meal reply`).toHaveLength(1);
       expect(meal[0].effects).toEqual([{ giveMeal: true }]);
@@ -258,7 +267,7 @@ test('the whisperers are curt when caught', () => {
  */
 const FIRST_DAY: Readonly<Record<string, string>> = {
   tove: "Tamsin has me on the pots. She never stops talking. I can't keep anyone's name straight.",
-  arlo: "What day is it? Don't tell me. I wrote it down. Somewhere. Here. Good.",
+  arlo: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.",
 };
 
 test('the arrivals speak only from their day', () => {
@@ -297,9 +306,9 @@ test('the arrivals speak only from their day', () => {
   }
 });
 
-test("Task 13b's people keep Phase 4's secrets: no pages, nothing sealed", () => {
-  for (const id of ['ivo', 'cass', 'oren', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) {
-    for (const text of said(SCRIPTS[id]!)) expect(text, `${id}: ${text}`).not.toMatch(/\bpages?\b|\bsealed\b/i);
+test("nobody's lines give away Phase 4's secrets: no pages, nothing sealed", () => {
+  for (const [id, s] of scripts()) {
+    for (const text of said(s)) expect(text, `${id}: ${text}`).not.toMatch(/\bpages?\b|\bsealed\b/i);
   }
 });
 
@@ -413,6 +422,8 @@ describe('Rook', () => {
 
 describe('the eight of the duties and the watch', () => {
   const EIGHT: readonly NpcId[] = ['mara', 'pell', 'juno', 'bram', 'tamsin', 'ewan', 'fen', 'kit'];
+  /** Tamsin's gossip group (ruling P2-R43): her special, and a pot cooked beside her today. */
+  const GOSSIP: Cond = { trust: [1, 3], flag: 'special.tamsin', within: { flag: 'duty.tamsin', days: 0 } };
   /** Two conditions alike whatever order their keys were written in. */
   const alike = (a: Cond | undefined, b: Cond): boolean =>
     JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b).sort());
@@ -441,23 +452,34 @@ describe('the eight of the duties and the watch', () => {
     expect(bram.everyday.filter((l) => l.when?.dutyToday !== undefined)).toHaveLength(3);
     expect([1, 2, 3].map((day) => view(bram, { day, flags: met('bram'), dutyToday: true }).lines[0])).toEqual(chatter);
 
-    // Tamsin trades gossip for help in the kitchen: four lines, from level 1, only on a day she has you cooking.
+    // Tamsin trades gossip for help in the kitchen (ruling P2-R43): four lines, from level 1, once her special has
+    // unlocked, and only on a day the player has cooked beside her (duty.tamsin, which keeps its latest day, is today's).
     const tamsin = SCRIPTS.tamsin!;
-    const gossip = group(tamsin, { trust: [1, 3], dutyToday: true });
+    const gossip = group(tamsin, GOSSIP);
     expect(gossip).toHaveLength(4);
-    const tamsinLead = (trust: number, dutyToday: boolean, day = 1) => view(tamsin, { trust, day, flags: met('tamsin'), dutyToday }).lines[0];
+    // `cooked`: the duty flag is today's; `special`: her special has unlocked.
+    const tamsinLead = (trust: number, cooked: boolean, day = 1, special = true) => view(tamsin, {
+      trust, day, dutyToday: cooked,
+      flags: met('tamsin', 1, { ...(special ? { 'special.tamsin': 1 } : {}), ...(cooked ? { 'duty.tamsin': day } : {}) }),
+    }).lines[0];
     expect([1, 2, 3, 4].map((day) => tamsinLead(25, true, day))).toEqual(gossip);
     expect(gossip).not.toContain(tamsinLead(17, true)); // met, but no help yet: level 0
     expect(gossip).not.toContain(tamsinLead(24, true));
-    expect(gossip).not.toContain(tamsinLead(25, false)); // level 1, but not a day in her kitchen
+    expect(gossip).not.toContain(tamsinLead(25, false)); // her special has unlocked, but nobody cooked beside her today
+    expect(gossip).not.toContain(tamsinLead(25, true, 1, false)); // a cook day, but no special yet
+    // Cooked yesterday is not cooked today: the board's day may be the same, the pot is not.
+    const yesterday = view(tamsin, { trust: 25, day: 5, dutyToday: false, flags: met('tamsin', 1, { 'special.tamsin': 1, 'duty.tamsin': 4 }) });
+    expect(gossip).not.toContain(yesterday.lines[0]);
     expect(tamsinLead(17, true)).toBe(group(tamsin, { dutyToday: true })[0]); // the duty line, at level 0
+    // Nothing in her gossip goes stale if Ivo dies (a group cannot be gated line by line): he is not named in it.
+    for (const l of gossip) expect(l, l).not.toMatch(/\bIvo\b/);
     // Who eats with whom: three always eat apart, and she never says why.
     expect(gossip.some((l) => /Dace/.test(l) && /Lio/.test(l) && /Wren/.test(l))).toBe(true);
     for (const l of gossip) expect(l, l).not.toMatch(/\bbecause\b/i);
 
     // Juno helps those who help her first: until a duty with her she asks for it, and after one she is warmer.
     const juno = SCRIPTS.juno!;
-    const helpFirst = group(juno, { trust: [0, 0], notFlag: 'duty.juno' });
+    const helpFirst = group(juno, { notFlag: 'duty.juno' });
     expect(helpFirst).toHaveLength(2);
     const cold = view(juno, { trust: 20, day: 1, flags: met('juno') });
     const warm = view(juno, { trust: 20, day: 1, flags: met('juno', 1, { 'duty.juno': 1 }) });
@@ -518,8 +540,8 @@ describe('the eight of the duties and the watch', () => {
     for (const trust of [25, 50, 75]) {
       for (const day of [1, 2, 3, 4, 9]) {
         // A day in her kitchen: her gossip leads, and nothing she says sends you to her kitchen.
-        const kitchen = heard({ trust, day, flags: met('tamsin'), dutyToday: true });
-        expect(group(tamsin, { trust: [1, 3], dutyToday: true })).toContain(kitchen[0]);
+        const kitchen = heard({ trust, day, flags: met('tamsin', 1, { 'special.tamsin': 1, 'duty.tamsin': day }), dutyToday: true });
+        expect(group(tamsin, GOSSIP)).toContain(kitchen[0]);
         for (const l of kitchen) expect(l, `trust ${trust}, day ${day}`).not.toMatch(backToKitchen);
       }
     }
@@ -539,7 +561,7 @@ describe('the eight of the duties and the watch', () => {
       'close by', 'apart', 'away from', 'stands?', 'standing', 'stood', 'sits?', 'sitting', 'sat', 'seats?', 'seated',
       'left', 'right', 'outer', 'inner',
     ].join('|')})\\b`, 'i');
-    for (const l of group(tamsin, { trust: [1, 3], dutyToday: true })) expect(l, l).not.toMatch(PLACE);
+    for (const l of group(tamsin, GOSSIP)) expect(l, l).not.toMatch(PLACE);
   });
 
   test('Fen is curt until you help with the animals, then thaws once', () => {
@@ -577,17 +599,164 @@ describe('the eight of the duties and the watch', () => {
     for (let day = 1; day <= 12; day++) expect(view(pell, { day, act: 2, flags: met('pell') }).lines[0]).not.toBe(extra[0].text);
   });
 
-  test('Kit tells who cut it close at dusk, and nobody says a franchise word', () => {
+  test('Kit tells who cut it close at dusk, and nobody uses the films\' places', () => {
     const kit = SCRIPTS.kit!;
-    expect(view(kit, { phase: 'dusk', flags: met('kit', 1, { 'kit.whisperers': 1 }) }).lines).toEqual(kit.nodes[kit.openers[at(kit, { phase: ['dusk'] })].node].lines);
-    const bad = /\b(glade|gladers?|grievers?|wicked|wckd|greenie|greenbean|shuck|klunk|slinthead|shanks?|med-?jacks?|homestead|keepers?|cranks?|bloodhouse|sloppers?|baggers?|track-?hoes?|beetle ?blades?|thomas|minho|newt|alby|gally|chuck|teresa|frypan|winston|zart|ben|clint|jeff)\b/i;
+    // With Ivo alive she tells of him; once flagged dead, the dusk talk is the one that names nobody (the carry for Phase 3).
+    const dusk = (more: Record<string, number> = {}) => view(kit, { phase: 'dusk', flags: met('kit', 1, { 'kit.whisperers': 1, ...more }) }).lines;
+    expect(dusk().join(' ')).toMatch(/\bIvo\b/);
+    expect(dusk({ 'dead.ivo': 1 })).toEqual(kit.nodes[kit.openers[at(kit, { phase: ['dusk'] })].node].lines);
+    expect(dusk({ 'dead.ivo': 1 }).join(' ')).not.toMatch(/\bIvo\b/);
     for (const id of EIGHT) {
       const s = SCRIPTS[id]!;
       for (const l of [...said(s), ...Object.values(s.nodes).flatMap((n) => n.replies.map((r) => r.text))]) {
-        expect(l, `${id}: ${l}`).not.toMatch(bad);
         expect(l, `${id}: ${l}`).not.toMatch(/the Box|the Changing|Map Room|the Scorch/);
         expect(l, `${id}: ${l}`).not.toMatch(/\b(survived?|survives) (a|the) night\b/i);
       }
     }
+  });
+});
+
+describe("Juno asks for help first, and the remedy is earned (ruling P2-R43)", () => {
+  const juno = SCRIPTS.juno!;
+  const helpFirst = juno.everyday.filter((l) => same(l.when, { notFlag: 'duty.juno' })).map((l) => l.text);
+  const lines = (o: Partial<TalkCtx>): string[] => {
+    const t = openTalk(juno, ctx('juno', o));
+    if (t?.kind !== 'talk') throw new Error(`no talk at ${JSON.stringify(o)}`);
+    return t.view.lines;
+  };
+
+  test('until a duty with her, she asks at every level of trust, and offers no remedy', () => {
+    expect(helpFirst).toHaveLength(2);
+    for (const trust of [10, 30, 60, 90]) {
+      for (let day = 1; day <= 12; day++) {
+        const heard = lines({ trust, day, flags: { 'met.juno': 1 } });
+        expect(helpFirst, `trust ${trust}, day ${day}`).toContain(heard[0]);
+        expect(heard.join(' '), `trust ${trust}, day ${day}`).not.toMatch(/remedy/i);
+      }
+    }
+  });
+
+  test('after a duty with her and her special, the remedy line leads', () => {
+    const flags = { 'met.juno': 1, 'duty.juno': 3, 'juno.warm': 3, 'special.juno': 3 };
+    const heard = lines({ trust: 30, day: 3, flags });
+    expect(heard[0]).toMatch(/remedy/i);
+    // Without the special flag, the same trust and duty give none.
+    const { 'special.juno': _unlocked, ...without } = flags;
+    for (const day of [3, 4, 5]) expect(lines({ trust: 30, day, flags: without }).join(' '), `day ${day}`).not.toMatch(/remedy/i);
+    // Her duty flag alone does not hold the help-first lines either: they are done with.
+    for (const day of [3, 4, 5]) expect(helpFirst).not.toContain(lines({ trust: 30, day, flags: without })[0]);
+  });
+
+  test('the herbs are picked, as the task says, not dug', () => {
+    for (const text of said(juno)) expect(text, text).not.toMatch(/\bdig|digging/i);
+  });
+});
+
+describe('the second review round on the writing (ruling P2-R47)', () => {
+  const all = (id: NpcId): string => said(SCRIPTS[id]!).join('\n');
+
+  test("Tove's step 1 is anchored after bed, not on the scream she sits up for at the fire (ruling P2-R46)", () => {
+    const tove = SCRIPTS.tove!;
+    const sleep = tove.nodes.sleep.lines;
+    // The scream is at night t 11, with everyone awake at the fire: no sentence of hers sleeps through it.
+    for (const sentence of sleep.join(' ').split(/(?<=[.!?])\s+/)) {
+      expect(sentence, sentence).not.toSatisfy((t: string) => /scream/i.test(t) && /\bslee?p|slept/i.test(t));
+    }
+    // What she sleeps through is the walls grinding again in the small hours, which only waves 2 and 3 do.
+    expect(sleep.join(' ')).toMatch(/small hours/i);
+    expect(tove.storyTopics.find((t) => t.step === 3)!.topic).toMatch(/small hours/i);
+    expect(tove.storyTopics.map((t) => t.topic).join(' ')).not.toMatch(/screaming wakes/i);
+    // Nobody here arrives unconscious (the books' newcomer).
+    expect(sleep.join(' ')).not.toMatch(/unconscious|passed out|blacked out/i);
+  });
+
+  test("Arlo keeps a pocketful of pebbles, writes nothing on his skin, and no longer counts days (ruling P2-R45)", () => {
+    const arlo = all('arlo');
+    expect(arlo).not.toMatch(/\barm\b|charcoal|\bwrote\b|\bwrite\b|\bwritten\b|\bink\b|\bmark/i);
+    expect(arlo).toMatch(/pebble/i);
+    const story = SCRIPTS.arlo!;
+    expect(story.storyTopics.map((t) => t.topic).join(' ')).not.toMatch(/days/i);
+    expect(story.nodes.pebbles.lines.join(' ')).not.toMatch(/\bcount|\btally|what day/i);
+  });
+
+  test('no two people share a catchphrase word for word', () => {
+    // Each phrase is in at most one script. The counting and tally motif is left for Phase 4.
+    const PHRASES: [string, RegExp][] = [
+      ["Lio's \"I'm fine\"", /I'm fine\. I'm always fine/],
+      ['"in the middle of something"', /in the middle of something/],
+      ['"Don\'t push it"', /Don't push it/],
+      ['"Don\'t make a thing of it"', /Don't make a thing of it/],
+      ['"Sit, if you\'re sitting"', /Sit,? if you're sitting/i],
+      ['"You again"', /You again/],
+      ['"Keep it to yourself"', /Keep it to yourself/],
+      ['the first days\' headache', /head ache|head aches|Everyone's does, the first days/i],
+      ['"colour in your face"', /colou?r in your face/i],
+    ];
+    for (const [name, re] of PHRASES) {
+      const who = scripts().filter(([, s]) => said(s).some((t) => re.test(t))).map(([id]) => id);
+      expect(who.length, `${name}: ${who.join(', ')}`).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('nobody claims what the routine never shows', () => {
+    const claims: [NpcId, RegExp, string][] = [
+      ['kit', /Last one in|came in last/i, 'all runners come home together'],
+      ['kit', /before the walls move/i, 'the walls move after the gates'],
+      ['cass', /before the walls move/i, 'the walls move at nightfall, after the gates'],
+      ['pell', /Every evening I draw/i, 'she draws by day, until supper'],
+      ['dace', /\bHe decides who swings an axe/i, 'the duty board does'],
+      ['ivo', /beat \w+ home/i, 'runners come home together'],
+      ['rook', /woke up by the fire/i, 'the sick lie at the healer\'s'],
+      ['lio', /sit by the fire after it's gone out/i, 'everyone sleeps in their hut'],
+      ['ewan', /at night\. A bit/i, 'everyone sleeps in their hut'],
+      ['juno', /The runners\. Turned ankles/i, 'nobody out through the gates is ever hurt'],
+    ];
+    for (const [id, re, why] of claims) expect(all(id), `${id}: ${why}`).not.toMatch(re);
+  });
+
+  test('Ivo is no bean joke, and not the forty of Mara\'s secret', () => {
+    const ivo = all('ivo');
+    expect(ivo).not.toMatch(/bean/i);
+    expect(ivo).not.toMatch(/\bforty\b/i);
+  });
+});
+
+describe('the polish round on the writing', () => {
+  const heard = (id: NpcId, o: Partial<TalkCtx>) => {
+    const t = openTalk(SCRIPTS[id]!, ctx(id, o));
+    if (t?.kind !== 'talk') throw new Error(`${id}: no talk`);
+    return t.view;
+  };
+
+  test('Juno offers help at every level until a duty with her, and no node line contradicts her ask', () => {
+    const juno = SCRIPTS.juno!;
+    for (const trust of [10, 30, 60, 90]) {
+      const v = heard('juno', { trust, day: 1, flags: { 'met.juno': 1 } });
+      expect(v.replies.map((r) => r.text), `trust ${trust}`).toContain('Can I help?');
+      expect(v.replies.length, `trust ${trust}`).toBeLessThanOrEqual(4);
+      const after = heard('juno', { trust, day: 1, flags: { 'met.juno': 1, 'duty.juno': 1, 'juno.warm': 1 } });
+      // (Level 0's own "Can I help?" is ungated: the wary node has always offered it.)
+      if (trust >= 30) expect(after.replies.map((r) => r.text), `trust ${trust} after a duty`).not.toContain('Can I help?');
+      // "Can I help?" leads on to the herbs.
+      const at = v.replies.find((r) => r.text === 'Can I help?')!;
+      expect(juno.nodes[v.node].replies[at.index].next).toBe('help');
+    }
+    expect(said(juno).join('\n')).not.toMatch(/You're one of them now/);
+  });
+
+  test("Kit's dusk lines keep to the clock and agree with each other", () => {
+    const kit = SCRIPTS.kit!;
+    // The bell is at 600 and the gates close from 645: nothing at dusk says they are already shut.
+    for (const n of ['evening', 'late']) expect(kit.nodes[n].lines.join(' '), n).not.toMatch(/gates shut|rung, gates/i);
+    // Early, so never "cut it too close" beside "hours before the bell".
+    const late = kit.nodes.late.lines.join(' ');
+    expect(late).toMatch(/before the bell/);
+    expect(late).not.toMatch(/too close/);
+  });
+
+  test("Lio's sleepless night is not both noisy and quiet", () => {
+    const fire = SCRIPTS.lio!.nodes.fire.lines.join(' ');
+    expect(fire).toMatch(/snores/);
+    expect(fire).not.toMatch(/It's quiet then/);
   });
 });

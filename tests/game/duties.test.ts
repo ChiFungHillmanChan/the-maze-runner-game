@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { TimePoint } from '../../src/core/clock';
+import { clockJumped, type TimePoint } from '../../src/core/clock';
 import { DutySystem, STEP_TOOLS, type DutyHost } from '../../src/game/duties';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
@@ -11,7 +11,7 @@ import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, repairToday, stationSpot, type StationId } from '../../src/people/duties';
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
-import { hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
+import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS, type TaskId } from '../../src/people/tasks';
 import type { TaskPanelState } from '../../src/ui/taskHud';
 
@@ -33,12 +33,13 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const tools: [string, { x: number; z: number }][] = [];
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
+  let journal = false;
   const host: DutyHost = {
-    seed: 1, scene, people, crowd, timeScale: () => 1, panel: { show: (s) => void panels.push(s) },
+    seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: {
       footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
-    journalOpen: () => false,
+    journalOpen: () => journal,
   };
   const sys = new DutySystem(host);
   const player = newPlayer(0);
@@ -53,11 +54,12 @@ function rig(day = 1, poses: NpcPose[] = []) {
    * would from this frame's anchors: a kind (the duty anchor at `at`), another system's target, or nothing.
    */
   const frame = (input: Partial<InputFrame> = {}, aim: Interaction['kind'] | Interaction | null = 'task', at?: StationId, skip = 0): StepFrame => {
+    const from = tp;
     tp = { ...tp, t: tp.t + DT + skip };
     const anchors = sys.anchors(tp);
     const target = aim === null || typeof aim === 'object' ? aim
       : anchors.find((a) => a.target.kind === aim && (at === undefined || (a.target.kind === 'duty' && a.target.station === at)))?.target ?? null;
-    const f: StepFrame = { dt: DT, tp, input: keys(input), player, target };
+    const f: StepFrame = { dt: DT, tp, jumped: clockJumped(from, tp, DT), input: keys(input), player, target };
     if (target && f.input.interact) sys.use(target, f);
     sys.step(f);
     sys.draw();
@@ -94,10 +96,39 @@ function rig(day = 1, poses: NpcPose[] = []) {
       }
     }
   };
-  return { sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, line: () => line, tp: () => tp };
+  /** Opens (true) or closes the journal, as the player's J would. */
+  const setJournal = (open: boolean) => void (journal = open);
+  return { sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
+  test('the journal opened mid-task: the task waits, kept, with nothing offered or counted, and goes on once it closes', () => {
+    const r = rig(1);
+    r.stand('bed4');
+    r.frame({ interact: true }, 'duty', 'bed4'); // field 4 is bare: till it
+    const run = r.sys.runner.run!;
+    expect(run.def.id).toBe('farm.till');
+    r.beat();
+    expect(run.progress).toBe(1);
+    const toasts = r.toasts.length;
+    r.setJournal(true);
+    // Open, it offers nothing to aim at, the task's own target and the board too, so no press reaches the task.
+    expect(r.sys.anchors(r.tp())).toEqual([]);
+    for (let i = 0; i < 4; i++) r.beat();
+    expect(r.sys.runner.run).toBe(run); // kept: not dropped, not told
+    expect(run.progress).toBe(1); // and nothing counted
+    expect(r.toasts).toHaveLength(toasts);
+    expect(r.panels.at(-1)).not.toBeNull(); // its panel stays up
+    // Closed, the next beats count again, and the task is done.
+    r.setJournal(false);
+    expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'task')).toBe(true);
+    r.beat();
+    expect(run.progress).toBe(2);
+    r.work();
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.people.beds[3].stage).toBe('tilled');
+  });
+
   test("the board says today's duty; the HUD reads Duty: …, then Duty done; Bram near earns his trust", () => {
     const bram = (x: number, z: number): NpcPose => ({ id: 'bram', x, z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true });
     const bed4 = spot('bed4');
@@ -328,6 +359,37 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(s.toasts.at(-1)).toBe('Fen got up and went.');
     expect(s.people.stores.herbs).toBe(herbs);
     expect(s.cuts).toEqual([]);
+  });
+
+  test("a live special a task unlocks is told with the task's toast; a hook's unlocks without a word", () => {
+    // Tamsin's gossip: a cook duty beside her, at her level already, unlocks it (it needs a duty: ruling P2-R43).
+    const hearth = spot('hearth');
+    const tamsin: NpcPose = { id: 'tamsin', x: hearth.x + 1, z: hearth.z, yaw: 0, gait: 'still', activity: 'work', place: 'cookhouse', onStage: true };
+    const r = rig(2, [tamsin]);
+    r.people.trust.tamsin = CONFIG.TRUST.levels[0];
+    r.stand('hearth');
+    r.frame({ interact: true }, 'duty', 'hearth');
+    expect(r.sys.runner.run!.def.id).toBe('cook.meal');
+    r.work();
+    expect(r.sys.runner.run).toBeNull();
+    expect(hasFlag(r.people, 'special.tamsin')).toBe(true);
+    expect(r.toasts.at(-1)).toBe(`The meal is cooked. ${SPECIALS.tamsin!.label}`);
+    // A second meal that day: the meal, and no word of a special unlocked already.
+    for (let i = 0; i < 12; i++) r.frame({}, null);
+    r.stand('hearth');
+    r.frame({ interact: true }, 'duty', 'hearth');
+    r.work();
+    expect(r.toasts.at(-1)).toBe('The meal is cooked.');
+    // Bandaging Ewan unlocks Juno's remedy, a hook, and Ewan's sharp tools, which are live: only his is told.
+    const b = rig(2, [lying('ewan')]);
+    b.people.trust.juno = CONFIG.TRUST.levels[SPECIALS.juno!.level - 1];
+    b.people.trust.ewan = CONFIG.TRUST.levels[SPECIALS.ewan!.level - 1];
+    b.stand('healerDoor');
+    b.frame({ interact: true }, 'duty', 'healerDoor');
+    b.work();
+    expect(b.sys.runner.run).toBeNull();
+    expect(hasFlag(b.people, 'special.juno') && hasFlag(b.people, 'special.ewan')).toBe(true);
+    expect(b.toasts.at(-1)).toBe(`Ewan is bandaged. ${SPECIALS.ewan!.label}`);
   });
 
   test("the repair is the day's: the panel names where it goes, and once mended it is not offered again that day", () => {

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  MEAL_TIMES, canEat, canTakeBowl, eat, livePeople, newPeople, sprintScaleOn, takeBowl, type PeopleState,
+  LAST_DAY, MEAL_TIMES, canEat, canTakeBowl, eat, livePeople, newPeople, readPeople, snapshotPeople, sprintScaleOn, takeBowl,
+  type PeopleState,
 } from '../../src/people/state';
 import { applyEffects } from '../../src/people/talk';
 import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from '../../src/people/mealTimes';
@@ -47,6 +48,34 @@ describe('meals (ruling C10)', () => {
     expect(canEat(none, 4, BREAKFAST[0])).toBe(false);
     eat(none, 4);
     expect([none.stores.meals, none.fedFor]).toEqual([0, 0]);
+  });
+
+  test('eating on the bonus day keeps it: the meal before it still holds all that day, and this one gives the next', () => {
+    const s = fresh(3);
+    eat(s, 4);
+    expect(sprintScaleOn(s, 5)).toBe(1.5);
+    eat(s, 5); // breakfast on the bonus day
+    expect(s.stores.meals).toBe(1);
+    expect(sprintScaleOn(s, 5)).toBe(1.5); // today's bonus, earned yesterday, stays
+    expect(sprintScaleOn(s, 6)).toBe(1.5); // and today's meal gives tomorrow's
+    expect(sprintScaleOn(s, 7)).toBe(1);
+    // A save and a reload in between keep both.
+    const back = livePeople(readPeople(JSON.parse(JSON.stringify(snapshotPeople(s)))));
+    expect([sprintScaleOn(back, 5), sprintScaleOn(back, 6), sprintScaleOn(back, 7)]).toEqual([1.5, 1.5, 1]);
+    // A day with no meal before it has no bonus, a meal on it or not.
+    const t = fresh(3);
+    eat(t, 8);
+    expect([sprintScaleOn(t, 8), sprintScaleOn(t, 9)]).toEqual([1, 1.5]);
+  });
+
+  test('an old save without the kept bonus loads, and its bonus reads as before', () => {
+    const old: Record<string, unknown> = { ...newPeople(), fedFor: 5 };
+    delete old.sprintOn;
+    const s = livePeople(readPeople(JSON.parse(JSON.stringify(old))));
+    expect([sprintScaleOn(s, 4), sprintScaleOn(s, 5), sprintScaleOn(s, 6)]).toEqual([1, 1.5, 1]);
+    expect(s.fedFor).toBe(5);
+    for (const sprintOn of [LAST_DAY + 1, -1, 2.5, '5', null]) expect(readPeople({ ...newPeople(), sprintOn }).sprintOn).toBe(0);
+    expect(readPeople({ ...newPeople(), sprintOn: 9 }).sprintOn).toBe(9);
   });
 
   test('a bowl needs a meal and free hands; giving it costs the bowl and gains trust once a day', () => {

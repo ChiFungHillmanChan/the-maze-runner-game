@@ -3,7 +3,7 @@ import type { ClockEvent } from '../core/clock';
 import type { NpcId } from './cast';
 import { finishFarmTask } from './crops';
 import { DUTY_WITH, FELL_ORDER, stationSpot, type DutyId, type StationId } from './duties';
-import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores } from './state';
+import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores, type TrustChange } from './state';
 
 // The mini-tasks (spec §6.5; rulings C13): a duty is a few tasks, each a few steps of tactile work, counted against the
 // station it is done at. A step is one of four gestures; a TaskRun counts them and a DutyRunner takes and gives the
@@ -308,6 +308,8 @@ interface Ended {
   day: number;
   bed: number | null;
   patient: NpcId | null;
+  /** The trust changes the end makes, for DutyRunner.trust. */
+  trust: TrustChange[];
 }
 
 const farmBed = ({ st, def, day, bed }: Ended): void => {
@@ -324,10 +326,11 @@ const AFTER: { readonly [K in TaskId]?: (e: Ended) => void } = {
   'wood.fell': ({ st }) => {
     st.felled = Math.min(FELL_ORDER.length, st.felled + 1);
   },
-  'heal.bandage': ({ st, day, patient }) => {
+  'heal.bandage': ({ st, day, patient, trust }) => {
     for (const npc of [DUTY_WITH.healer, patient]) {
       if (npc === null) continue;
-      applyTrust(st, npc, 'duty', day);
+      const c = applyTrust(st, npc, 'duty', day);
+      if (c) trust.push(c);
       setFlag(st, `duty.${npc}`, day);
     }
   },
@@ -336,6 +339,8 @@ const AFTER: { readonly [K in TaskId]?: (e: Ended) => void } = {
 /** The one task being worked, if any, and what its end does to the stores, the base and trust. */
 export class DutyRunner {
   run: TaskRun | null = null;
+  /** What trust the last task done changed (a duty beside its person, a bandage), in order: the game tells of a special. */
+  trust: readonly TrustChange[] = [];
   private bed: number | null = null;
   private patient: NpcId | null = null;
   private withNpc = false;
@@ -364,7 +369,8 @@ export class DutyRunner {
   /**
    * One frame. `near` lists the people on stage within DUTIES.near m of the player this frame. On `done` it takes the
    * needs and adds the gives, once, leaves the task's mark (AFTER), sets `task.<id>` to the day, and gives `duty`
-   * trust to the duty's person (setting `duty.<npc>`) if they were near at any step of the task; the run is then over.
+   * trust to the duty's person (setting `duty.<npc>`) if they were near at any step of the task; the run is then over,
+   * and `trust` holds what trust its end changed.
    */
   step(f: Frame, st: PeopleState, day: number, near: readonly NpcId[]): StepResult {
     const run = this.run;
@@ -377,13 +383,16 @@ export class DutyRunner {
     for (const k of STORE_KEYS) {
       st.stores[k] = Math.min(MAX_STORE, Math.max(0, st.stores[k] - (def.needs[k] ?? 0) + (def.gives[k] ?? 0)));
     }
-    AFTER[def.id]?.({ st, def, day, bed: this.bed, patient: this.patient });
+    const trust: TrustChange[] = [];
+    AFTER[def.id]?.({ st, def, day, bed: this.bed, patient: this.patient, trust });
     setFlag(st, doneFlag(def.id), day);
     if (this.withNpc) {
       const npc = DUTY_WITH[def.duty];
-      applyTrust(st, npc, 'duty', day);
+      const c = applyTrust(st, npc, 'duty', day);
+      if (c) trust.push(c);
       setFlag(st, `duty.${npc}`, day);
     }
+    this.trust = trust;
     return 'done';
   }
 

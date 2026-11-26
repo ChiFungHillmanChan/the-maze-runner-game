@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
+import { PHASE_LENGTH, clockJumped, type Phase, type TimePoint } from '../core/clock';
 import { CAST, npcDef, type NpcDef, type NpcId } from './cast';
 import { seenBy, type Cover } from './cover';
 import { scriptFor } from './lines';
@@ -18,8 +18,6 @@ import { caughtLine } from './talk';
 const AHEAD = 0.3;
 /** Metres a walker walks on through the player after a wait, paying them no mind. */
 const THROUGH = 2;
-/** A change of time this many seconds off what a step's dt accounts for is a jump of the clock. */
-const JUMP = 1;
 /** Seconds one walk can be held in all: the spare the routine leaves before every next stop, so it always ends in time. */
 const HELD_MAX = 2 * CONFIG.PEOPLE.yieldMax;
 
@@ -126,17 +124,18 @@ export class PeopleSim {
 
   /**
    * One step: the time after it, the game seconds the clock should have advanced to get there (the frame's dt times
-   * the time scale), and where the player stands. A change of time more than 1 s off that is a jump, which ends every
-   * wait; a new day also drops the day before's cuts. A wait counts the time the clock really moved, so steps that
-   * bring none (time held still) leave the waiter where they stand. When the 0.3 m of route ahead of a walker passes within yieldDist of the player
-   * ahead of them, the walker stops and faces the player, idle, for up to yieldMax s, then walks through them for
-   * 2 m; one walk is held 2 × yieldMax s at most, the spare the routine leaves, so it still ends before the next stop.
+   * the time scale), and where the player stands. A jump of the clock from the last step (core/clock clockJumped) or
+   * a new day ends every wait; a new day also drops the day before's cuts. A wait counts the time the clock really
+   * moved, so steps that bring none (time held still) leave the waiter where they stand. When the 0.3 m of route ahead
+   * of a walker passes within yieldDist of the player ahead of them, the walker stops and faces the player, idle, for
+   * up to yieldMax s, then walks through them for 2 m; one walk is held 2 × yieldMax s at most, the spare the routine
+   * leaves, so it still ends before the next stop.
    */
   step(tp: TimePoint, dt: number, player: Pt): void {
     const cs = cycleSeconds(tp), last = this.last;
     const newDay = last === null || last.day !== tp.day;
     const moved = newDay ? 0 : cs - cycleSeconds(last);
-    if (newDay || Math.abs(moved - dt) > JUMP) this.walks.clear();
+    if (newDay || clockJumped(last, tp, dt)) this.walks.clear();
     if (newDay) for (const [id, c] of this.cuts) if (c.day !== tp.day) this.cuts.delete(id);
     this.last = { day: tp.day, phase: tp.phase, t: tp.t };
     const poses: NpcPose[] = [];

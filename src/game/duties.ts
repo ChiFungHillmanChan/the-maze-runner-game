@@ -6,7 +6,7 @@ import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
 import { cycleSeconds, type NpcPose } from '../people/routine';
-import { hasFlag, type PeopleState } from '../people/state';
+import { hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { BedsView } from '../render/crops';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
@@ -21,8 +21,6 @@ import type { RunSystem, StepFrame } from './system';
 
 const D = CONFIG.DUTIES;
 
-/** A change of time this many seconds off what a step's dt accounts for is a jump of the clock (sleep, a debug key). */
-const JUMP = 1;
 /** Real seconds after a task ends before a field offers the next: the presses still coming in rhythm start nothing. */
 const REST = 1;
 /** Real seconds a count, or a missed beat, lights the panel. */
@@ -125,8 +123,6 @@ export interface DutyHost {
     readonly sim: { readonly poses: readonly NpcPose[]; cut(id: NpcId, day: number, at: number): void };
     dutyNpc: NpcId | null;
   };
-  /** Game seconds per real second (Game.timeScale): a step's dt is real seconds. */
-  timeScale(): number;
   /** The task panel (GameUi.taskHud). */
   readonly panel: DutyPanel;
   /** The HUD's duty line under the day (GameUi.duty), or null for none. */
@@ -145,7 +141,7 @@ export interface DutyHost {
  * only on a frame whose target is that one, and a hold only while it is. Everything the task asks is counted on real
  * seconds of play (`now`), which stand still while the run is paused. A task is dropped, consuming nothing (Review
  * Focus 4), DUTIES.leave m from its stations and its carries' ways between them, at nightfall and dawn, on any jump of
- * the clock, and, for a bandage, once its patient is no longer lying there to bandage.
+ * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage.
  */
 export class DutySystem implements RunSystem {
   readonly runner = new DutyRunner();
@@ -155,7 +151,7 @@ export class DutySystem implements RunSystem {
   /** When the running task began, on `now`, and the bed (1..4) it began at. */
   private startedAt = 0;
   private bed = 1;
-  /** The time at the last step, for the jumps. */
+  /** The time at the last step: the duty line's. */
   private last: TimePoint | null = null;
   /** The day whose duty `duty` is (0 before the first step). */
   private day = 0;
@@ -243,12 +239,11 @@ export class DutySystem implements RunSystem {
    */
   step(f: StepFrame): void {
     this.now += f.dt;
-    const jumped = this.jumped(f);
     this.last = { ...f.tp };
     this.dutyOn(f.tp.day);
     const run = this.runner.run;
     if (!run) return;
-    if (jumped) {
+    if (f.jumped) {
       this.drop();
       return;
     }
@@ -331,14 +326,6 @@ export class DutySystem implements RunSystem {
     return this.knownOn === tp.day ? `Duty: ${dutyLabel(this.duty)}` : null;
   }
 
-  /** Whether the clock moved since the last step by more than JUMP s off what this step's dt accounts for. */
-  private jumped(f: StepFrame): boolean {
-    const last = this.last;
-    if (!last) return false;
-    if (last.day !== f.tp.day) return true;
-    return Math.abs(cycleSeconds(f.tp) - cycleSeconds(last) - f.dt * this.host.timeScale()) > JUMP;
-  }
-
   /** Whether the player is more than DUTIES.leave m from every station of the task and every carry's way between two. */
   private away(run: TaskRun, f: StepFrame): boolean {
     const p = f.player, spot = (at: StepAt) => this.spot(this.resolve(at), f.tp);
@@ -350,7 +337,8 @@ export class DutySystem implements RunSystem {
   /**
    * A count lights the panel and sounds the step's tool at `at`, its station (STEP_TOOLS), or thuds for a carry; a
    * step or the task done chimes too; a missed beat lights it red. A bandage done gets its patient up now (their
-   * sickbed cut at this step's time). `stepIndex` is the step that counted until the step result moves it on.
+   * sickbed cut at this step's time). The task's toast tells of a live special its trust unlocked (specialNews).
+   * `stepIndex` is the step that counted until the step result moves it on.
    */
   private heard(r: StepResult, run: TaskRun, tp: TimePoint, patient: NpcId | null, at: Pt): void {
     if (r === 'none') return;
@@ -365,7 +353,8 @@ export class DutySystem implements RunSystem {
     if (r !== 'done') return;
     const day = tp.day;
     if (patient !== null) this.host.crowd.sim.cut(patient, day, cycleSeconds(tp));
-    this.host.notify(DONE[run.def.id]({ patient, repair: this.repairOn(day) }));
+    // One toast: the work done, then any live special it unlocked (Tamsin's gossip, Ewan's sharp tools).
+    this.host.notify([DONE[run.def.id]({ patient, repair: this.repairOn(day) }), ...specialNews(this.runner.trust)].join(' '));
     if (run.def.duty === this.duty && day === this.day) this.doneOn = this.knownOn = day;
     this.restUntil = this.now + REST;
   }
