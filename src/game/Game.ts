@@ -31,7 +31,7 @@ import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import type { PauseReason } from './pause';
+import { viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { RunControl } from './runControl';
@@ -129,7 +129,7 @@ export class Game {
   readonly systems: RunSystem[] = [];
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
-  /** Game seconds per real second. The debug keys 1/2/3 set it. */
+  /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
   readonly debug: DebugOverlay | null;
@@ -210,19 +210,24 @@ export class Game {
       // Only the Husks in range of the player: the frozen ones far off make no sound.
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
     };
-    this.peopleSystem = new PeopleSystem({
-      seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
-      timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.view.quality.tier, player: this.player,
-    });
-    this.systems.push(this.peopleSystem);
 
-    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
+    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
     this.ui = new GameUi(opts.uiRoot, run, () => this.doors.startEscape(), () => this.audio.buzz());
     const canvas = renderer.domElement;
     this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
     this.control = new RunControl({
       input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
+      holding: () => this.systems.some((s) => s.holding?.() ?? false),
     }, canvas, opts.touch);
+    this.peopleSystem = new PeopleSystem({
+      seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
+      timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.view.quality.tier, player: this.player,
+      people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
+      freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), letGo: () => {
+        if (this.control.touch) this.control.disengage('pause');
+      },
+    });
+    this.systems.push(this.peopleSystem);
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
@@ -309,7 +314,7 @@ export class Game {
     this.keepQuality(paused ? 0 : elapsed);
     this.update(dt, paused);
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
-    if (this.control.drawDue(now, paused !== null)) this.draw(dt, clampDt(elapsed), paused !== null);
+    if (this.control.drawDue(now, viewHeld(paused))) this.draw(dt, clampDt(elapsed), paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run

@@ -208,13 +208,14 @@ export const CONFIG = {
    * day by day (people/routine stopsFor). yieldMax: seconds at most a walking person waits for the player on their
    * path before walking through (ruling C2); every walk leaves twice that before the next stop, so a walk is held
    * that long at most in all (people/sim). yieldDist: metres from the player inside which the route just ahead of a
-   * walker counts as blocked.
+   * walker counts as blocked. talkReach: metres from someone within which E or Use talks to them (game/interact
+   * talkAnchors), in the view cone as every use target is.
    * draw (render/people): nobody is drawn past `far` m or out of view; within `animate[tier]` m a figure's animation
    * steps every frame, and further out every `slowEvery`th frame on the time summed since; figures cast shadows only on
    * High and only within `shadow` m.
    */
   PEOPLE: {
-    height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3, yieldDist: 0.9,
+    height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3, yieldDist: 0.9, talkReach: 2.0,
     draw: { far: 60, animate: { high: 35, medium: 30, low: 20 }, slowEvery: 4, shadow: 25 },
   },
 

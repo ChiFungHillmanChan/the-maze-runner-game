@@ -586,6 +586,165 @@ input {
   white-space: pre;
 }
 
+/* The People tab: a card for each person met, in columns. The pane scrolls where the cards outgrow it (the wheel
+   with the pointer free; a finger in touch mode). */
+.journal-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-auto-rows: min-content;
+  gap: 8px 14px;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.journal-person {
+  padding-top: 5px;
+  border-top: 1px solid rgba(42, 29, 18, 0.25);
+}
+
+.journal-person-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.journal-person-name {
+  font-size: 16px;
+}
+
+.journal-person-duty {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-style: italic;
+  opacity: 0.65;
+}
+
+.journal-person-trust {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+/* Trust in fifths: filled segments in red pencil. */
+.journal-person-bar {
+  display: flex;
+  gap: 2px;
+}
+
+.journal-person-seg {
+  width: 14px;
+  height: 6px;
+  border: 1px solid rgba(42, 29, 18, 0.45);
+  border-radius: 1px;
+}
+
+.journal-person-seg.on {
+  border-color: #a33a2c;
+  background: #a33a2c;
+}
+
+.journal-person-special {
+  margin-top: 2px;
+  font-size: 12px;
+  font-style: italic;
+  line-height: 1.3;
+  color: #6a2a20;
+}
+
+/* A conversation: the partner's lines and the replies, over the bottom of the view, never above its bottom 40%. Time
+   stands still while it is open and the pointer is free, so only the box takes the mouse: a click beside it reaches
+   the canvas, which takes no lock during a talk. The lines scroll inside when they do not fit; the replies never do. */
+.dialogue {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(14px + var(--safe-bottom));
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  padding: 0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+}
+
+.dialogue[hidden] {
+  display: none;
+}
+
+.dialogue-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(760px, 100%);
+  max-height: calc(40 * var(--vh) - 14px - var(--safe-bottom));
+  padding: 14px 18px 12px;
+  border-radius: 6px;
+  background: rgba(16, 13, 10, 0.86);
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(242, 234, 214, 0.12);
+  color: #f2ead6;
+  pointer-events: auto;
+}
+
+.dialogue-lines {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  font: 17px/1.45 Georgia, 'Times New Roman', serif;
+}
+
+.dialogue-line {
+  margin: 0 0 4px;
+}
+
+.dialogue-line:last-child {
+  margin-bottom: 0;
+}
+
+/* Who is talking, at the head of their first line. */
+.dialogue-name {
+  margin-right: 0.7em;
+  font: 600 12px system-ui, sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #d9b77a;
+}
+
+.dialogue-replies {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* A reply: its key, two spaces, its text (no key in touch mode). */
+.dialogue-reply {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(242, 234, 214, 0.08);
+  color: #f2ead6;
+  cursor: pointer;
+  text-align: left;
+  white-space: pre-wrap;
+  font: 15px/1.3 system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dialogue-reply:hover,
+.dialogue-reply:focus-visible,
+.dialogue-reply:active {
+  background: rgba(242, 234, 214, 0.2);
+}
+
 /* A page, read in full. */
 .page-overlay {
   position: absolute;
@@ -1340,7 +1499,8 @@ input {
   pointer-events: auto;
 }
 
-/* The pages scroll by finger, so the hint text keeps its normal size. */
+/* The pages and the people scroll by finger, so the hint text keeps its normal size. */
+.touch-mode .journal-people,
 .touch-mode .journal-pages {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1607,8 +1767,10 @@ input {
      the map (the pages scroll). */
   .touch-mode .journal {
     --room: calc(100vw - 8px - var(--safe-left) - var(--gutter));
-    --map: min(600px, var(--map-h), calc(var(--room) - var(--side) - 24px));
-    --pane: var(--map);
+    /* As on a desktop, the map leaves the zoom strip clear on either side of it (R16): the zoom stack never covers the
+       map's south-east corner. */
+    --map: min(600px, var(--map-h), calc(var(--room) - var(--side) - 24px - 2 * var(--zoom) - 16px));
+    --pane: calc(var(--map) + 2 * var(--zoom) + 16px);
     justify-content: flex-end;
   }
 
@@ -1654,6 +1816,49 @@ input {
 
   .page-close {
     margin-top: 8px;
+  }
+
+  /* A conversation, a size smaller, so four full replies and a line or two fit in the bottom 40% of a 360 px screen. */
+  .dialogue {
+    bottom: calc(6px + var(--safe-bottom));
+  }
+
+  .dialogue-box {
+    gap: 4px;
+    max-height: calc(40 * var(--vh) - 6px - var(--safe-bottom));
+    padding: 6px 10px;
+  }
+
+  .dialogue-lines {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  .dialogue-name {
+    font-size: 10px;
+  }
+
+  .dialogue-replies {
+    gap: 2px;
+  }
+
+  .dialogue-reply {
+    padding: 2px 8px;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+
+  .journal-people {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 4px 10px;
+  }
+
+  .journal-person-name {
+    font-size: 14px;
+  }
+
+  .journal-person-special {
+    font-size: 11px;
   }
 
   /* The exit panel, a size smaller all through. */

@@ -69,6 +69,18 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ lantern: false, journal: false, pause: false });
   });
 
+  test('J opens the journal like Tab', () => {
+    key('keydown', 'KeyJ');
+    key('keydown', 'KeyJ', true); // auto-repeat while held
+    expect(input.poll()).toMatchObject({ journal: true, interact: false, pen: false });
+    expect(input.poll().journal).toBe(false);
+    key('keyup', 'KeyJ');
+    key('keydown', 'Tab');
+    expect(input.poll().journal).toBe(true);
+    key('keydown', 'KeyJ');
+    expect(input.poll().journal).toBe(true);
+  });
+
   test('M is a once-per-press pen key', () => {
     key('keydown', 'KeyM');
     key('keydown', 'KeyM', true); // auto-repeat while held

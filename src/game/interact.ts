@@ -5,6 +5,8 @@ import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
 import { exitUnlocked, type RunState } from '../core/rules';
 import { coreDoorSide } from '../core/sealed';
 import type { World } from '../core/world';
+import type { NpcId } from '../people/cast';
+import type { NpcPose } from '../people/routine';
 import type { PlayerState } from './player';
 
 export type Interaction =
@@ -12,7 +14,8 @@ export type Interaction =
   | { kind: 'hide'; spot: number }
   | { kind: 'exit' }
   | { kind: 'bedroll' }
-  | { kind: 'coreDoor' };
+  | { kind: 'coreDoor' }
+  | { kind: 'talk'; npc: NpcId };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;
@@ -89,4 +92,15 @@ export function findInteraction(
   if (canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
   for (const a of extra) if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
   return best;
+}
+
+/**
+ * Everyone on stage can be talked to (spec §6.4): one anchor each where they stand, within CONFIG.PEOPLE.talkReach and
+ * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep or out past the
+ * gate, nobody answers.
+ */
+export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
+  return poses.filter((p) => p.onStage).map((p) => ({
+    x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
+  }));
 }

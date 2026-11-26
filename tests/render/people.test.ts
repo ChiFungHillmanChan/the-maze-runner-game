@@ -5,7 +5,7 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
-import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
+import { figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { PeopleView, animTier, motionFor } from '../../src/render/people';
 import type { Tier } from '../../src/render/quality';
 import { synthBody } from './synthBody';
@@ -175,6 +175,37 @@ test('a walker who did not move holds its step; one who stands keeps breathing',
   expect(view.figure('pell')!.mixer.time).toBeCloseTo(i + 10 / 60, 9);
   view.update([{ ...walker, z: -10.03 }, idler], cam, 1 / 60, 'high');
   expect(view.figure('rook')!.mixer.time).toBeCloseTo(w + 1 / 60, 9);
+});
+
+test('the talk partner turns to the player and talks', () => {
+  const view = new PeopleView();
+  const k = kit();
+  view.setKit(k);
+  const cam = camera();
+  // Rook stopped mid-walk (time stands still in a talk), Pell standing by.
+  const rook = standing('rook', 0, -10, { gait: 'walk', yaw: 1 }), pell = standing('pell', 2, -10, { yaw: 0.5 });
+  const player = { x: 0, z: -8 };
+  view.update([rook, pell], cam, 1 / 60, 'high', { id: 'rook', ...player });
+  const f = view.figure('rook')!;
+  expect(f.root.position.toArray()).toEqual([0, 0, -10]); // turned where they stand
+  expect(f.root.rotation.y).toBeCloseTo(figureYaw(Math.atan2(player.x - rook.x, -(player.z - rook.z))), 9);
+  expect(view.clipOf('rook')).toBe(k.clips.get('talk'));
+  expect(view.clipOf('pell')).toBe(k.clips.get('idle'));
+  expect(view.figure('pell')!.root.rotation.y).toBeCloseTo(figureYaw(0.5), 9);
+  // The talk plays on real time even though the walker has not moved.
+  const t0 = f.mixer.time;
+  for (let i = 0; i < 6; i++) view.update([rook, pell], cam, 1 / 60, 'high', { id: 'rook', ...player });
+  expect(f.mixer.time).toBeCloseTo(t0 + 6 / 60, 9);
+  // From the side, the turn follows the player.
+  view.update([rook, pell], cam, 1 / 60, 'high', { id: 'rook', x: 3, z: -10 });
+  expect(f.root.rotation.y).toBeCloseTo(figureYaw(Math.PI / 2), 9);
+  // The talk over, they go back to their own way and motion.
+  view.update([rook, pell], cam, 1 / 60, 'high', null);
+  expect(f.root.rotation.y).toBeCloseTo(figureYaw(1), 9);
+  expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+  // A partner who is not on stage is not drawn, talk or not.
+  view.update([{ ...rook, onStage: false }], cam, 1 / 60, 'high', { id: 'rook', ...player });
+  expect(f.root.visible).toBe(false);
 });
 
 test('shadows: only on High, only within draw.shadow', () => {

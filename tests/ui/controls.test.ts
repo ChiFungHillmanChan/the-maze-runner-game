@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, debugRequested } from '../../src/ui/controls';
+import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, debugRequested } from '../../src/ui/controls';
 import { controlSections } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
@@ -9,7 +9,9 @@ test('the one-line reminder under the menus is built from the full list and read
 
 test('the full list covers every key a player can press, each with a plain description', () => {
   const keys = GAME_CONTROLS.map((c) => c.keys);
-  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', 'F', 'Tab', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) expect(keys).toContain(k);
+  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', '1–4 or click', 'F', 'Tab', 'J', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) {
+    expect(keys).toContain(k);
+  }
   expect(keys).not.toContain('Space (hold)');
   for (const c of [...GAME_CONTROLS, ...PANEL_CONTROLS, ...PEN_CONTROLS]) expect(c.action.length).toBeGreaterThan(8);
   expect(new Set(keys).size).toBe(keys.length);
@@ -23,7 +25,8 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
-  expect(action('E')).toBe('Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
+  expect(action('E')).toBe(
+    'Use what you face: talk to someone, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });
@@ -58,4 +61,17 @@ test('no plain debug key takes a letter the game uses: the debug reveal is Alt+R
   const plain = Object.keys(DEBUG_CONTROLS).filter((k) => !k.startsWith('Alt+'));
   expect(plain.filter((k) => letters.includes(k))).toEqual([]);
   expect(DEBUG_CONTROLS).toHaveProperty('Alt+R', 'reveal pages, exit, vaults');
+});
+
+test('digits are free for replies: the debug time keys are Alt+1..3', () => {
+  // Review Focus 3: 1-4 pick a reply, so no plain digit is a debug key (ruling C6).
+  expect(Object.keys(DEBUG_CONTROLS).filter((k) => /^[0-9]$/.test(k))).toEqual([]);
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+1': 'time x1', 'Alt+2': 'time x10', 'Alt+3': 'time x60' });
+  const row = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys);
+  expect(row('J')!.action).toMatch(/journal/i);
+  expect(row('1–4 or click')!.action).toMatch(/reply/i);
+  expect(row('E')!.action).toMatch(/talk to someone/);
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Pages, then Code, then People');
+  expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
+  expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });

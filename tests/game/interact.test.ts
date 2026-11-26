@@ -6,8 +6,10 @@ import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
 import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/baseLayout';
 import { coreDoorSide } from '../../src/core/sealed';
-import { REACH, canSleep, findInteraction, type UseAnchor } from '../../src/game/interact';
+import { REACH, canSleep, findInteraction, talkAnchors, type UseAnchor } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
+import type { NpcId } from '../../src/people/cast';
+import type { NpcPose } from '../../src/people/routine';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
 const facing = (cell: number, side: Dir) => { const a = anchorOf(cell, side); const c = cellCenter(cell); const p = newPlayer(cell);
@@ -191,5 +193,25 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(p, world, newRun(), day, [task, near])).toEqual({ kind: 'bedroll' });
     const one = anchor(off(p, 1.5, -10), { target: { kind: 'bedroll' }, priority: 1 });
     expect(findInteraction(p, world, newRun(), day, [one])).toEqual({ kind: 'bedroll' });
+  });
+
+  test('the nearest NPC in reach and view is the talk target; a nearer page still wins', () => {
+    const p = atPage();
+    const pose = (id: NpcId, at: { x: number; z: number }, over: Partial<NpcPose> = {}): NpcPose =>
+      ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true, ...over });
+    expect(CONFIG.PEOPLE.talkReach).toBe(2);
+    const anchors = talkAnchors([pose('bram', off(p, 1.2)), pose('fen', off(p, 0.9, 20))]);
+    expect(anchors.map((a) => [a.reach, a.priority])).toEqual([[CONFIG.PEOPLE.talkReach, 0], [CONFIG.PEOPLE.talkReach, 0]]);
+    expect(findInteraction(p, only({}), newRun(), day, anchors)).toEqual({ kind: 'talk', npc: 'fen' });
+    // Past REACH but within talkReach, someone still answers.
+    expect(findInteraction(p, only({}), newRun(), day, talkAnchors([pose('bram', off(p, 1.9))]))).toEqual({ kind: 'talk', npc: 'bram' });
+    // Past talkReach, behind the player, outside the view cone or off stage (asleep, out past the gate): nobody.
+    const none = [pose('bram', off(p, 2.1)), pose('fen', off(p, 1, 180)), pose('kit', off(p, 1, 65)), pose('rook', off(p, 1), { onStage: false })];
+    expect(talkAnchors(none)).toHaveLength(3);
+    expect(findInteraction(p, only({}), newRun(), day, talkAnchors(none))).toBeNull();
+    // The page 1.55 m away beats Bram at 1.8 m; Fen at 1.2 m beats the page.
+    expect(findInteraction(p, world, newRun(), day, talkAnchors([pose('bram', off(p, 1.8))]))).toEqual(PAGE);
+    expect(findInteraction(p, world, newRun(), day, talkAnchors([pose('bram', off(p, 1.8)), pose('fen', off(p, 1.2, 10))])))
+      .toEqual({ kind: 'talk', npc: 'fen' });
   });
 });

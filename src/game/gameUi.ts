@@ -5,10 +5,14 @@ import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
 import { exitUnlocked, type RunState } from '../core/rules';
 import { openVaultsAt, stateIndexAt, wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
+import { npcDef } from '../people/cast';
+import type { PeopleState } from '../people/state';
+import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
+import { peopleRows } from '../ui/peopleTab';
 import { TouchSource } from '../ui/touchControls';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
@@ -22,8 +26,8 @@ const MAP_TICK = 0.25;
 /** What E or the Use button would do this frame: an Interaction in reach, or stepping out of the vines. */
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
-/** Each use's prompt, without its key hint, and its verb on the touch Use button. */
-const USE: Record<UseTarget['kind'], { prompt: string; verb: string }> = {
+/** The uses whose words never change. */
+const USE: Record<Exclude<UseTarget['kind'], 'talk'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
@@ -32,19 +36,25 @@ const USE: Record<UseTarget['kind'], { prompt: string; verb: string }> = {
   coreDoor: { prompt: 'Open the sealed door', verb: 'Open' },
 };
 
+/** A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with. */
+export function useText(t: UseTarget): { prompt: string; verb: string } {
+  if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
+  return USE[t.kind];
+}
+
 /** The exit panel stays dark, and does nothing, until every page is held. */
 const panelDark = (t: UseTarget, pages: boolean[]): boolean => t.kind === 'exit' && !exitUnlocked(pages);
 
 /** The HUD prompt for `t`: 'E  Take the page' and so on. In touch mode the Use button carries the verb, so no key hint. */
 export function promptText(t: UseTarget, pages: boolean[], touch: boolean): string {
   if (panelDark(t, pages)) return `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
-  const text = USE[t.kind].prompt;
+  const text = useText(t).prompt;
   return touch ? text : `E  ${text}`;
 }
 
 /** The touch Use button's label for `t`, or null (dimmed) while nothing is in reach or the panel is dark. */
 export function useLabel(t: UseTarget | null, pages: boolean[]): string | null {
-  return t === null || panelDark(t, pages) ? null : USE[t.kind].verb;
+  return t === null || panelDark(t, pages) ? null : useText(t).verb;
 }
 
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
@@ -54,17 +64,22 @@ export interface UiRun {
   run: RunState;
   player: PlayerState;
   night: NightFlow;
+  /** Who the newcomer has met and their trust: the journal's People tab. */
+  people: PeopleState;
 }
 
 /**
- * One run's in-game UI: the HUD, journal, page overlay, exit panel, fade and touch controls, all built into one layer
- * of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the HUD each frame, and toasts.
+ * One run's in-game UI: the HUD, journal, page overlay, exit panel, talk panel, fade and touch controls, all built
+ * into one layer of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the HUD each
+ * frame, and toasts. The talk panel is the people's (PeopleSystem opens and closes it), so closeOverlays leaves it be.
  */
 export class GameUi {
   readonly root: HTMLElement;
   readonly journal: Journal;
   readonly pageOverlay: PageOverlay;
   readonly exitPanel: ExitPanel;
+  /** A conversation's lines and replies. */
+  readonly dialogue: DialoguePanel;
   /** Sleeping and being caught: time stands still under it. */
   readonly blackout: Blackout;
   /** The touch controls; hidden unless touch mode is on. */
@@ -93,6 +108,7 @@ export class GameUi {
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
     this.exitPanel = new ExitPanel(this.root, new ExitPanelModel(r.world.code), onEscape, onWrongCode);
+    this.dialogue = new DialoguePanel(this.root);
     this.fade = new Fade(this.root);
     this.blackout = new Blackout(this.fade);
   }
@@ -136,14 +152,15 @@ export class GameUi {
    * the current walls, give the Husks those walls, and redraw an open journal.
    */
   stepMap(dt: number, tp: TimePoint): void {
-    const { world, memory, run, player, night } = this.r;
+    const { world, memory, run, player, night, people } = this.r;
     if (!this.mapTick.due(dt, openVaultsAt(world, tp))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
     if (!this.journal.isOpen) return;
-    this.journal.render(world, this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : memory, run, player, k);
+    const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : memory;
+    this.journal.render(world, seen, run, player, k, peopleRows(people, tp.day));
   }
 
   updateHud(tp: TimePoint): void {
@@ -212,6 +229,7 @@ export class GameUi {
   dispose(): void {
     this.journal.dispose();
     this.exitPanel.dispose();
+    this.dialogue.dispose();
     this.root.remove();
   }
 }

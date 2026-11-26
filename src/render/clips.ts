@@ -24,11 +24,33 @@ const PELVIS_PARTS = ['body', 'hips'];
 /** A leg is bent to its foot only if Walk's foot keeps to the shin's line, its length varying by less than this share. */
 const SHIN_SLACK = 0.05;
 
-/** A clip built in code, or null while it is still to come: talk in Task 8, chop and dig in Task 10b. */
+/** talk: seconds it lasts, and keys a second. */
+const TALK_SECONDS = 3;
+const TALK_RATE = 30;
+
+/**
+ * talk's gestures, each a turn in a bone's own space (axis, then degrees as a function of the loop's phase 0..1, every
+ * one ending where it starts). On the pack's rig a turn about a head's +x nods it forward; about these arm axes a
+ * forearm or upper arm swings forward on its own side (measured on the rig: tests/render/clips). Head: three nods,
+ * each a little deeper toward the middle, with a slow tilt. Right hand: the forearm up in front, beating twice; the
+ * left: a smaller lift, out of step.
+ */
+const TALK_GESTURES: readonly { part: string; side?: 'l' | 'r'; axis: [number, number, number]; degrees: (phase: number) => number }[] = [
+  { part: 'head', axis: [1, 0, 0], degrees: (p) => (8 + 4 * Math.sin(Math.PI * p) ** 2) * (1 - Math.cos(6 * Math.PI * p)) / 2 },
+  { part: 'head', axis: [0, 0, 1], degrees: (p) => 3 * Math.sin(2 * Math.PI * p) },
+  { part: 'lowerarm', side: 'r', axis: [1, 0, 0.59], degrees: (p) => 55 + 12 * Math.sin(4 * Math.PI * p) },
+  { part: 'upperarm', side: 'r', axis: [1, 0, 1.42], degrees: (p) => 14 + 5 * Math.sin(2 * Math.PI * p) },
+  { part: 'lowerarm', side: 'l', axis: [1, 0, -0.625], degrees: (p) => 25 + 10 * Math.sin(2 * Math.PI * p + Math.PI) },
+  { part: 'upperarm', side: 'l', axis: [1, 0, -1.7], degrees: (p) => 6 + 3 * Math.sin(2 * Math.PI * p + Math.PI) },
+];
+
+/** A clip built in code, or null while it is still to come: chop and dig in Task 10b. */
 export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip | null {
   switch (name) {
     case 'crouchWalk':
       return crouchWalk(rig.walk);
+    case 'talk':
+      return talk(rig.idle);
     default:
       return null;
   }
@@ -72,6 +94,46 @@ function sampler(track: Track): Sampler {
   // three sets createInterpolant on each track by its interpolation; its typings leave it out.
   const interpolant = (track as Track & { createInterpolant(): THREE.Interpolant }).createInterpolant();
   return (t, out) => out.fromArray(interpolant.evaluate(t)) as typeof out;
+}
+
+/**
+ * Talk: every Idle track, stretched to TALK_SECONDS so it loops as Idle does, with TALK_GESTURES turned in on top of
+ * the head's and arms' rotations: nods and hand gestures over Idle's breathing. A rig without those bones talks as it
+ * idles.
+ */
+function talk(idle: THREE.AnimationClip): THREE.AnimationClip {
+  const src = new Tracks(idle);
+  const keys = TALK_SECONDS * TALK_RATE;
+  const times = Array.from({ length: keys + 1 }, (_, k) => (k / keys) * TALK_SECONDS);
+  // Each gesturing bone's turns, by its name.
+  const turns = new Map<string, { axis: THREE.Vector3; degrees: (phase: number) => number }[]>();
+  for (const g of TALK_GESTURES) {
+    const bone = src.find(g.part, g.side);
+    if (bone === undefined || !src.get(bone, 'quaternion')) continue;
+    if (!turns.has(bone)) turns.set(bone, []);
+    turns.get(bone)!.push({ axis: new THREE.Vector3(...g.axis).normalize(), degrees: g.degrees });
+  }
+  const q = new THREE.Quaternion(), turn = new THREE.Quaternion();
+  const tracks = idle.tracks.map((track) => {
+    const interpolant = (track as Track & { createInterpolant(): THREE.Interpolant }).createInterpolant();
+    const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name);
+    const gestures = propertyName === 'quaternion' ? turns.get(nodeName) : undefined;
+    const values: number[] = [];
+    for (const t of times) {
+      const phase = t / TALK_SECONDS;
+      const v = interpolant.evaluate(phase * idle.duration);
+      if (!gestures) {
+        values.push(...v);
+        continue;
+      }
+      q.fromArray(v);
+      for (const g of gestures) q.multiply(turn.setFromAxisAngle(g.axis, THREE.MathUtils.degToRad(g.degrees(phase))));
+      values.push(q.x, q.y, q.z, q.w);
+    }
+    const Kind = track.constructor as new (name: string, times: number[], values: number[]) => Track;
+    return new Kind(track.name, times, values);
+  });
+  return new THREE.AnimationClip('talk', TALK_SECONDS, tracks);
 }
 
 /**

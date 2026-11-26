@@ -1,10 +1,20 @@
 import type * as THREE from 'three';
+import type { AudioEngine } from '../audio/audio';
 import type { TimePoint } from '../core/clock';
+import { npcDef, type NpcId } from '../people/cast';
+import { scriptFor } from '../people/lines';
 import { PeopleSim } from '../people/sim';
+import { applyTrust, hasFlag, setFlag, type PeopleState } from '../people/state';
+import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
 import type { CharacterKit } from '../render/characters';
 import { PeopleView } from '../render/people';
 import type { Tier } from '../render/quality';
+import type { DialoguePanel } from '../ui/dialogue';
+import { talkAnchors, type Interaction, type UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
+
+/** What a talk needs of its panel (ui/dialogue DialoguePanel). */
+export type TalkPanel = Pick<DialoguePanel, 'open' | 'close' | 'isOpen' | 'onChoose' | 'onClose'>;
 
 /** What the people need of a run (Game). */
 export interface PeopleHost {
@@ -24,16 +34,45 @@ export interface PeopleHost {
   tier(): Tier;
   /** Where the player stands. */
   readonly player: { readonly x: number; readonly z: number };
+  /** Trust, the story's flags and what the player carries (Game.people): a talk reads them and its replies change them. */
+  readonly people: PeopleState;
+  /** The talk panel (GameUi.dialogue). */
+  readonly dialogue: TalkPanel;
+  /** The partner murmurs under each node's lines. */
+  readonly audio: Pick<AudioEngine, 'murmur'>;
+  /** A toast on the next HUD update. */
+  notify(text: string): void;
+  /** Touch mode now: the replies carry no digit. */
+  touch(): boolean;
+  /** Frees the pointer lock, if the page holds it (desktop), so the replies can be clicked. */
+  freeLock(): void;
+  /** Takes the run's input back (Game.requestLock). Called inside the click or keydown that picked the last reply. */
+  requestLock(): void;
+  /** Esc walked away: in touch mode the run lets go, as Esc does in play; on a desktop the lock is free already. */
+  letGo(): void;
+}
+
+/** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
+const realNow = (): number => performance.now() / 1000;
+
+/** A person's voice for their murmur: a hash of their id (FNV-1a), the same every run. */
+export function voiceOf(id: NpcId): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+  return h >>> 0;
 }
 
 /**
  * The people as a run system: the pure sim (people/sim) steps with the run, and the figures (render/people) draw what
- * it says. It adds no collision (ruling C2: people are not solid).
+ * it says. It adds no collision (ruling C2: people are not solid). Everyone on stage is a use target (talkAnchors); E
+ * or Use on one opens a talk (people/talk) in the panel, which holds time still (ruling C1) until a last reply or Esc.
  */
 export class PeopleSystem implements RunSystem {
   readonly sim: PeopleSim;
   readonly view = new PeopleView();
   private ended = false;
+  /** The talk open now: who with, its session, and where they stand. */
+  private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
 
   constructor(private readonly host: PeopleHost) {
     this.sim = new PeopleSim(host.seed);
@@ -44,6 +83,44 @@ export class PeopleSystem implements RunSystem {
       this.view.setKit(kit);
       host.compile();
     }, () => {});
+    host.dialogue.onChoose = (shown) => this.choose(shown);
+    host.dialogue.onClose = () => this.walkAway();
+  }
+
+  anchors(): readonly UseAnchor[] {
+    return talkAnchors(this.sim.poses);
+  }
+
+  /**
+   * E or Use on someone. A silent line (Sol) is a toast that marks them met and opens nothing. Otherwise their script
+   * opens in the panel: the pointer is freed (desktop), and opening counts as a talk with them, once a day.
+   */
+  use(t: Interaction, f: StepFrame): boolean {
+    if (t.kind !== 'talk') return false;
+    const pose = this.sim.poses.find((p) => p.id === t.npc);
+    if (!pose || this.talk) return true;
+    const st = this.host.people, script = scriptFor(t.npc), day = f.tp.day;
+    const ctx: TalkCtx = {
+      npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
+      meeting: pose.activity === 'meet', dutyToday: false, // Task 10b tells who today's duty is with
+    };
+    const opened = openTalk(script, ctx);
+    if (!opened) return true; // nothing to say: never so for a sound script (checkScript)
+    if (opened.kind === 'silent') {
+      this.host.notify(opened.line);
+      if (!hasFlag(st, `met.${t.npc}`)) setFlag(st, `met.${t.npc}`, day);
+      return true;
+    }
+    const session = new TalkSession(script, ctx, realNow());
+    this.talk = { npc: t.npc, session, x: pose.x, z: pose.z };
+    applyTrust(st, t.npc, 'talk', day);
+    this.host.freeLock();
+    this.show(opened.view);
+    return true;
+  }
+
+  holding(): boolean {
+    return this.talk !== null;
   }
 
   step(f: StepFrame): void {
@@ -53,18 +130,63 @@ export class PeopleSystem implements RunSystem {
   /**
    * Draws with the frame's real seconds, so the figures move even while time stands still (C1). A clock that moved
    * with no step since (a wake under the black, a debug jump while paused, the frames before the first step) is a jump
-   * for the sim, so the figures always stand where the clock says.
+   * for the sim, so the figures always stand where the clock says. The talk partner turns to the player and talks.
    */
   draw(_dt: number, realDt: number): void {
     const tp = this.host.timePoint(), last = this.sim.time;
     if (!last || last.day !== tp.day || last.phase !== tp.phase || last.t !== tp.t) this.sim.step(tp, 0, this.host.player);
-    this.view.update(this.sim.poses, this.host.camera, realDt, this.host.tier());
+    const { player } = this.host, t = this.talk;
+    this.view.update(this.sim.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z });
   }
 
   dispose(): void {
     this.ended = true;
+    this.end();
     // Out of the scene first: the run's scene disposal frees every geometry it holds, the figures' shared buffers too.
     this.view.removeFromParent();
     this.view.dispose();
+  }
+
+  /**
+   * The reply at `shown` on screen was picked (inside its click or keydown). Its effects apply to the people state on
+   * the clock's day; then the next node shows, or, the talk over, the run takes the player's input back in that same
+   * gesture. A pick within the grace of opening, or of nothing, does nothing.
+   */
+  private choose(shown: number): void {
+    const t = this.talk;
+    if (!t) return;
+    const effects = t.session.press(shown, realNow());
+    if (!effects) return;
+    applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day); // breakMeeting: Task 9 sends the whisperers off
+    const next = t.session.view;
+    if (next) {
+      this.show(next);
+      return;
+    }
+    this.end();
+    this.host.requestLock();
+  }
+
+  /** Esc: the talk ends with nothing applied (Review Focus 4), and the run lands on its pause menu. */
+  private walkAway(): void {
+    if (!this.talk) return;
+    this.end();
+    this.host.letGo();
+  }
+
+  /** A node of the talk on screen, and the partner's murmur under it. */
+  private show(view: TalkView): void {
+    const t = this.talk!;
+    this.host.dialogue.open(npcDef(t.npc).name, view, this.host.touch());
+    this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc));
+  }
+
+  /** Closes the talk, if one is open: the session applies nothing more and the panel goes. */
+  private end(): void {
+    const t = this.talk;
+    if (!t) return;
+    this.talk = null;
+    t.session.close();
+    this.host.dialogue.close();
   }
 }

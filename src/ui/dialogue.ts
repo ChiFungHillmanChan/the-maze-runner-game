@@ -1,0 +1,107 @@
+import type { TalkView } from '../people/talk';
+
+// A conversation on screen (spec §6.4, §12): the partner's lines and the replies on offer, over the bottom of the view.
+// It only shows and hears; which reply leads where, and what it does, is people/talk's, and the flow is PeopleSystem's.
+
+/** A reply's label: its key and two spaces, then its text. Touch mode has no keys, so no digit. */
+export function replyLabel(shown: number, text: string, touch: boolean): string {
+  return touch ? text : `${shown + 1}  ${text}`;
+}
+
+/** The keys that pick a reply: 1 to 4, on the top row or the number pad. */
+const DIGIT = /^(?:Digit|Numpad)([1-4])$/;
+
+/**
+ * What a keydown does to an open panel with `shown` replies on screen: Esc closes it, 1 to 4 picks that reply if it is
+ * there, and anything else does nothing. A held key's repeats do nothing, so a key held through one node never picks on
+ * the next, and neither does a key with Alt (the debug time keys), Ctrl or Cmd (the browser's).
+ */
+export function replyKey(e: Pick<KeyboardEvent, 'code' | 'repeat' | 'altKey' | 'ctrlKey' | 'metaKey'>, shown: number): number | 'close' | null {
+  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return null;
+  if (e.code === 'Escape') return 'close';
+  const digit = DIGIT.exec(e.code);
+  if (!digit) return null;
+  const pick = Number(digit[1]) - 1;
+  return pick < shown ? pick : null;
+}
+
+const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
+  Object.assign(doc.createElement('div'), { className, textContent: text });
+
+/**
+ * The talk panel, one layer of a run's UI. While it is open its own keydown listener takes 1 to 4 (the reply shown
+ * there) and Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one. Never more than
+ * the bottom 40% of the screen: the lines scroll inside it when they do not fit.
+ */
+export class DialoguePanel {
+  isOpen = false;
+  /** A reply was picked: its place on screen, view.replies[shown]. Called inside the click or keydown. */
+  onChoose: (shown: number) => void = () => {};
+  /** Esc closed the panel, with no reply picked. */
+  onClose: () => void = () => {};
+  private readonly root: HTMLElement;
+  private readonly lines: HTMLElement;
+  private readonly replies: HTMLElement;
+  /** Replies on screen now. */
+  private shown = 0;
+
+  constructor(uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
+    this.root = div(doc, 'dialogue');
+    this.root.hidden = true;
+    const box = this.root.appendChild(div(doc, 'dialogue-box'));
+    box.setAttribute('role', 'dialog');
+    this.lines = box.appendChild(div(doc, 'dialogue-lines'));
+    this.replies = box.appendChild(div(doc, 'dialogue-replies'));
+    uiRoot.append(this.root);
+    doc.addEventListener('keydown', this.onKeyDown);
+  }
+
+  /** Shows `view` from `name`: open, or the next node of a talk already open. */
+  open(name: string, view: TalkView, touch: boolean): void {
+    const doc = this.doc;
+    this.isOpen = true;
+    this.root.hidden = false;
+    const label = Object.assign(doc.createElement('span'), { className: 'dialogue-name', textContent: name });
+    const lines = view.lines.length > 0 ? view.lines : [''];
+    this.lines.replaceChildren(...lines.map((text, i) => {
+      const p = Object.assign(doc.createElement('p'), { className: 'dialogue-line' });
+      if (i === 0) p.append(label);
+      p.append(text);
+      return p;
+    }));
+    this.lines.scrollTop = 0;
+    this.replies.replaceChildren(...view.replies.map((r, shown) => {
+      const b = Object.assign(doc.createElement('button'), { className: 'dialogue-reply', type: 'button', textContent: replyLabel(shown, r.text, touch) });
+      b.addEventListener('click', () => {
+        b.blur(); // a focused button would take the next Space or Enter as another click
+        if (this.isOpen) this.onChoose(shown);
+      });
+      return b;
+    }));
+    this.shown = view.replies.length;
+  }
+
+  close(): void {
+    this.isOpen = false;
+    this.root.hidden = true;
+    this.shown = 0;
+  }
+
+  dispose(): void {
+    this.doc.removeEventListener('keydown', this.onKeyDown);
+    this.root.remove();
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (!this.isOpen) return;
+    const key = replyKey(e, this.shown);
+    if (key === null) return;
+    e.preventDefault();
+    if (key !== 'close') {
+      this.onChoose(key);
+      return;
+    }
+    this.close();
+    this.onClose();
+  };
+}

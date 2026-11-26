@@ -34,9 +34,10 @@ export interface DebugHost {
 /** Registers the run's debug keys (DEBUG_CONTROLS) on `debug`. */
 export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
   const { clock, run, night, player, audio, ui, people } = host;
-  debug.addKey('1', DEBUG_CONTROLS['1'], () => host.setTimeScale(1));
-  debug.addKey('2', DEBUG_CONTROLS['2'], () => host.setTimeScale(10));
-  debug.addKey('3', DEBUG_CONTROLS['3'], () => host.setTimeScale(60));
+  // The digits pick replies in a talk, so the time keys need Alt (ruling C6).
+  debug.addKey('Alt+1', DEBUG_CONTROLS['Alt+1'], () => host.setTimeScale(1));
+  debug.addKey('Alt+2', DEBUG_CONTROLS['Alt+2'], () => host.setTimeScale(10));
+  debug.addKey('Alt+3', DEBUG_CONTROLS['Alt+3'], () => host.setTimeScale(60));
   debug.addKey('N', DEBUG_CONTROLS['N'], () => {
     const from = clock.timePoint(), to = nextWaveJump(from);
     if (!to) return;

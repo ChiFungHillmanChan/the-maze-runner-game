@@ -9,10 +9,11 @@ import { glyphCanvas } from './glyphs';
 import {
   MAP_SPANS, MapGestures, PAD, PenState, clampView, gridToCanvas, mapScale, penExit, viewCells, type MapView, type PenDone, type PenTool,
 } from './pen';
+import { peopleCards, type PeopleRow } from './peopleTab';
 
-export type JournalTab = 'map' | 'pages' | 'code';
-const TABS: readonly JournalTab[] = ['map', 'pages', 'code'];
-const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code: 'Code' };
+export type JournalTab = 'map' | 'pages' | 'code' | 'people';
+const TABS: readonly JournalTab[] = ['map', 'pages', 'code', 'people'];
+const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code: 'Code', people: 'People' };
 
 /** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
 export const HINT_MAX = 13.5;
@@ -41,6 +42,8 @@ interface RenderArgs {
   run: RunState;
   player: PlayerState;
   stateIndex: number;
+  /** The People tab's rows (peopleTab peopleRows). */
+  people: readonly PeopleRow[];
 }
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
@@ -56,8 +59,9 @@ function wobble(n: number, salt: number): number {
 }
 
 /**
- * The Tab journal: a pencil sketch of the maze as the player has seen it, the collected pages in full, and the
- * code slots. Reading it never pauses the game. Q (or a click while the pointer is free) turns to the next tab.
+ * The journal (Tab or J): a pencil sketch of the maze as the player has seen it, the collected pages in full, the code
+ * slots, and the people met with their trust. Reading it never pauses the game. Q (or a click while the pointer is
+ * free) turns to the next tab.
  *
  * Draw mode (M, or Draw on the Map tab) puts a pen on the map; Game counts it as a menu, so time stands still until
  * Done, M or Esc. The marks are kept in grid units, so they stay put when the walls move and at every zoom.
@@ -106,6 +110,8 @@ export class Journal {
   private args: RenderArgs | null = null;
   /** run.pages as last drawn into the pages and code tabs. */
   private pagesKey = '';
+  /** The People tab's rows as last drawn. */
+  private peopleKey = '';
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
   /** Touch mode (setTouch). */
@@ -136,7 +142,10 @@ export class Journal {
     this.canvas = doc.createElement('canvas');
     this.canvas.className = 'journal-map';
     this.ctx = this.canvas.getContext('2d')!;
-    this.panes = { map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code') };
+    this.panes = {
+      map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'),
+      people: div(doc, 'journal-pane journal-people'),
+    };
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
     // Beside the map, not in its box: over the map it would hide the grid's south-east corner at every zoom.
@@ -249,8 +258,8 @@ export class Journal {
   }
 
   /** Redraws the open tab. Call when the journal opens and a few times a second while it stays open. */
-  render(world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number): void {
-    this.args = { world, memory, run, player, stateIndex };
+  render(world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[]): void {
+    this.args = { world, memory, run, player, stateIndex, people };
     this.sketchStale = true;
     this.draw();
   }
@@ -430,8 +439,17 @@ export class Journal {
   private draw(): void {
     if (!this.isOpen || !this.args) return;
     if (this.tab === 'map') this.drawMap(this.args);
+    else if (this.tab === 'people') this.drawPeople(this.args.people);
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
+  }
+
+  /** The People tab, rebuilt only when a row changes: someone met, trust moved, a special reached. */
+  private drawPeople(rows: readonly PeopleRow[]): void {
+    const key = JSON.stringify(rows);
+    if (key === this.peopleKey) return;
+    this.peopleKey = key;
+    this.panes.people.replaceChildren(...peopleCards(this.doc, rows));
   }
 
   /**

@@ -3,7 +3,7 @@ import type { RunState } from '../core/rules';
 import { penExit } from '../ui/pen';
 import type { GameUi } from './gameUi';
 import type { Input } from './input';
-import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
+import { HeldRedraw, LockWait, PauseWatch, canvasClickLocks, runLocked, type PauseReason } from './pause';
 import { controlsShown, engagedAfter } from './touch';
 
 /** What RunControl reads of the run, and what it tells the session (GameHooks). */
@@ -20,6 +20,8 @@ export interface ControlHost {
   status(): RunState['status'];
   /** The exit door is sinking (Doors.escaping): the escape needs no input. */
   escaping(): boolean;
+  /** A run system holds time still (RunSystem.holding): a conversation is open. */
+  holding(): boolean;
 }
 
 /**
@@ -149,6 +151,7 @@ export class RunControl {
       locked: runLocked(input.locked, this.touch, ui.touchSource.engaged, this.h.escaping()),
       tabHidden: this.doc.hidden,
       menuOpen: exitPanelOpen || this.h.hooks.menuOpen() || ui.journal.drawing, // drawing stops time
+      talking: this.h.holding(),
       status: this.h.status(),
       exitPanelOpen,
       lockPending: this.lockWait.pending(performance.now()),
@@ -175,9 +178,9 @@ export class RunControl {
     if (this.doc.pointerLockElement === this.canvas) this.doc.exitPointerLock();
   }
 
+  /** The cursor is the pen while drawing, and a talk's panel takes the clicks that count: a click beside either locks nothing. */
   private readonly onCanvasClick = (): void => {
-    if (this.h.ui.journal.drawing) return; // the cursor is the pen: a lock now would leave it nothing to press Done with
-    this.requestLock();
+    if (canvasClickLocks(this.h.ui.journal.drawing, this.h.holding())) this.requestLock();
   };
   private readonly onFocusChange = (): void => {
     if (this.doc.hidden) this.disengage('hidden'); // fingers on the glass when the tab went are not on it now

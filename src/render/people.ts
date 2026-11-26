@@ -51,6 +51,13 @@ export function motionFor(pose: NpcPose): Motion {
   }
 }
 
+/** Who the player is talking to, and where the player stands: that figure turns to (x, z) and talks. */
+export interface TalkPartner {
+  id: NpcId;
+  x: number;
+  z: number;
+}
+
 /** One person's figure: its root (placed and turned), its one skinned draw and the mixer that moves it. */
 export interface Figure {
   readonly id: NpcId;
@@ -146,9 +153,10 @@ export class PeopleView extends THREE.Group {
   /**
    * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, facing its way
    * and playing motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
-   * the last frame (time stood still) holds its step; standing figures keep breathing.
+   * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
+   * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
    */
-  update(poses: readonly NpcPose[], camera: THREE.Camera, dt: number, tier: Tier): void {
+  update(poses: readonly NpcPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
     this.frame++;
     this.mixersStepped = 0;
     camera.updateMatrixWorld();
@@ -163,12 +171,13 @@ export class PeopleView extends THREE.Group {
         continue;
       }
       const moved = pose.x !== f.x || pose.z !== f.z;
+      const talking = talk !== null && talk.id === pose.id;
       f.x = pose.x;
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
-      f.root.rotation.y = figureYaw(pose.yaw);
-      this.setMotion(pose.id, motionFor(pose));
-      if (moved || pose.gait === 'still') f.pending += dt;
+      f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
+      this.setMotion(pose.id, talking ? 'talk' : motionFor(pose));
+      if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
       this.sphere.center.set(pose.x, FIGURE_BOUNDS.y, pose.z);

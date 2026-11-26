@@ -112,6 +112,7 @@ function playEverything(a: AudioEngine): void {
   a.breathStart(4, { x: 1, z: 2 });
   a.breathStop(4);
   a.scream({ x: 20, z: -8 }, { delay: 0.4, pitch: 1.1, length: 1.5 });
+  a.murmur({ x: 2, z: -1 }, 0x9e3779b9);
 }
 
 test('without an AudioContext, unlock and every sound do nothing and never throw', () => {
@@ -124,6 +125,55 @@ test('without an AudioContext, unlock and every sound do nothing and never throw
   }).not.toThrow();
   expect(a.state).toBe('unavailable');
   expect(a.probe().grind).toEqual([]);
+});
+
+test('without an AudioContext, murmur does nothing and never throws', () => {
+  expect(globalThis.AudioContext).toBeUndefined();
+  const a = new AudioEngine();
+  expect(() => {
+    a.murmur({ x: 1, z: 2 }, 0);
+    a.unlock();
+    a.murmur({ x: 1, z: 2 }, 123456789);
+    a.murmur({ x: 1, z: 2 }, -1);
+  }).not.toThrow();
+  expect(a.state).toBe('unavailable');
+});
+
+test('a murmur is placed at its speaker, is soft and brief, and each voice has its own pitch', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  lastCtx.currentTime = 2;
+  /** The murmur's panner, and its voice's lowest frequency scheduled. */
+  const speak = (voice: number) => {
+    const from = made.length;
+    a.murmur({ x: 5, z: -3 }, voice);
+    const mine = made.slice(from);
+    const pans = mine.filter((n) => n.panningModel === 'HRTF');
+    expect(pans).toHaveLength(1);
+    const freqs = mine.filter((n) => n.type === 'sawtooth' || n.type === 'triangle').map((n) => (n.frequency as FakeParam).value);
+    expect(freqs.length).toBeGreaterThan(0);
+    // Every gain it schedules stays soft, and nothing it schedules runs past 2 s.
+    for (const n of mine) {
+      for (const k of Object.keys(n)) {
+        const p = n[k];
+        if (!(p instanceof FakeParam)) continue;
+        for (const [, v, t] of p.events) {
+          expect(t).toBeLessThanOrEqual(2 + 2);
+          if (k === 'gain') expect(v).toBeLessThanOrEqual(0.3);
+        }
+      }
+    }
+    return { pan: pans[0], pitch: Math.min(...freqs) };
+  };
+  const one = speak(1), other = speak(0x7fffffff);
+  expect([(one.pan.positionX as FakeParam).value, (one.pan.positionZ as FakeParam).value]).toEqual([5, -3]);
+  expect(one.pitch).not.toBeCloseTo(other.pitch, 1);
+  // In a suspended context it waits, as every one-shot does.
+  lastCtx.state = 'suspended';
+  const before = made.length;
+  a.murmur({ x: 0, z: 0 }, 1);
+  expect(made.length).toBe(before);
 });
 
 test('nothing is built until unlock, which builds the graph once', () => {

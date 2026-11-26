@@ -18,10 +18,12 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Mouse', action: 'Look around' },
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
-  { keys: 'E', action: 'Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
+  { keys: 'E', action: 'Use what you face: talk to someone, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
+  { keys: '1–4 or click', action: 'Pick a reply when someone talks with you. Time stands still while you talk; Esc walks away with nothing said' },
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
-  { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },
+  { keys: 'J', action: 'Open or close the journal, as Tab does' },
+  { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code, then People' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'Wheel', action: 'Zoom the map' },
   { keys: 'R', action: 'Centre the map' },
@@ -57,6 +59,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   },
   { keys: 'Right thumb', action: 'Look around: drag anywhere on the right of the screen' },
   { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
+  { keys: 'Tap a reply', action: 'Pick a reply when someone talks with you. Time stands still while you talk' },
   { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },
   { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
   { keys: 'Journal', action: 'Open or close the journal, and tap a tab to turn to it. The game keeps running while it is open' },
@@ -78,11 +81,11 @@ export const TOUCH_PANEL_CONTROLS: readonly Control[] = [
   { keys: 'Close', action: actionOf(PANEL_CONTROLS, 'Close, E or Esc') },
 ];
 
-/** The ?debug=1 keys, as the debug overlay registers them. */
+/** The ?debug=1 keys, as the debug overlay registers them. The digits pick replies, so the time keys need Alt (C6). */
 export const DEBUG_CONTROLS = {
-  '1': 'time x1',
-  '2': 'time x10',
-  '3': 'time x60',
+  'Alt+1': 'time x1',
+  'Alt+2': 'time x10',
+  'Alt+3': 'time x60',
   N: 'next wall wave',
   'Alt+D': 'next dawn',
   P: 'grant all pages',

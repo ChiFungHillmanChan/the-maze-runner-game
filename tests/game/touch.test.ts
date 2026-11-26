@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { promptText, useLabel } from '../../src/game/gameUi';
+import { promptText, useLabel, useText } from '../../src/game/gameUi';
 import { FingerTracker, controlsShown, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchModeAtLoad, touchModeWanted, zoneAt } from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
@@ -272,6 +272,19 @@ test('prompt text: touch mode drops the E key hint, and the Use button carries t
   expect(promptText({ kind: 'coreDoor' }, all, true)).toBe('Open the sealed door');
   expect(useLabel({ kind: 'coreDoor' }, all)).toBe('Open');
   expect(useLabel(null, none)).toBeNull();
+});
+
+test('prompt text: Talk to Bram; touch drops the key, the Use button says Talk', () => {
+  const none = [false, false, false, false, false, false];
+  const bram = { kind: 'talk', npc: 'bram' } as const;
+  expect(useText(bram)).toEqual({ prompt: 'Talk to Bram', verb: 'Talk' });
+  expect(promptText(bram, none, false)).toBe('E  Talk to Bram');
+  expect(promptText(bram, none, true)).toBe('Talk to Bram');
+  expect(useLabel(bram, none)).toBe('Talk');
+  expect(promptText({ kind: 'talk', npc: 'tamsin' }, none, false)).toBe('E  Talk to Tamsin');
+  // The table keeps every other kind's words.
+  expect(useText({ kind: 'page', page: 1 })).toEqual({ prompt: 'Take the page', verb: 'Take' });
+  expect(useText({ kind: 'stepOut' })).toEqual({ prompt: 'Step out', verb: 'Step out' });
 });
 
 test("touch mode's words: the journal footer, the page's close hint and the pause heading", () => {

@@ -1,12 +1,15 @@
 import * as THREE from 'three';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { PeopleSystem, type PeopleHost } from '../../src/game/people';
+import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/people';
 import type { StepFrame } from '../../src/game/system';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CAST } from '../../src/people/cast';
+import { SOL } from '../../src/people/lines/sol';
 import { poseAt, presentAt } from '../../src/people/routine';
+import { hasFlag, livePeople, newPeople } from '../../src/people/state';
+import type { TalkView } from '../../src/people/talk';
 import { prepareBody, type CharacterKit } from '../../src/render/characters';
 import { synthBody } from '../render/synthBody';
 
@@ -17,18 +20,42 @@ const kit = (): CharacterKit => ({
   clips: new Map([['idle', new THREE.AnimationClip('Idle', 1, [])]]),
 });
 
+/** The talk panel as a test drives it: what it was last given, and the player's picks and Esc. */
+class FakePanel implements TalkPanel {
+  isOpen = false;
+  shown: { name: string; view: TalkView; touch: boolean } | null = null;
+  opened = 0;
+  onChoose: (shown: number) => void = () => {};
+  onClose: () => void = () => {};
+  open(name: string, view: TalkView, touch: boolean): void {
+    this.isOpen = true;
+    this.shown = { name, view, touch };
+    this.opened++;
+  }
+  close(): void {
+    this.isOpen = false;
+  }
+}
+
 /** A run as the people system sees it: `h` is what a test moves, `ph` the host the system is given. */
 function host(characters: Promise<CharacterKit>) {
   const h = {
     tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn(),
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130),
+    people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
+    letGo: vi.fn(), touch: false,
   };
   const ph: PeopleHost = {
     seed: 4, scene: h.scene, camera: h.camera, characters, compile: h.compile, timePoint: () => h.tp, timeScale: () => h.timeScale,
-    tier: () => 'high', player: { x: 1e6, z: 1e6 },
+    tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur },
+    notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, letGo: h.letGo,
   };
   return { h, ph };
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const frame = (tp: TimePoint, dt: number): StepFrame =>
   ({ dt, tp, input: {} as StepFrame['input'], player: { x: 1e6, z: 1e6 } as StepFrame['player'], target: null });
@@ -87,4 +114,82 @@ test('a step hears game seconds: the frame\'s real dt times the time scale', () 
   people.step(frame(h.tp, 0.05));
   expect(spy).toHaveBeenCalledWith(h.tp, 0.5, expect.objectContaining({ x: 1e6 }));
   expect(CONFIG.PEOPLE.yieldDist).toBe(0.9);
+});
+
+test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pick after the grace goes on; the last asks for the lock', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  let now = 100;
+  vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  const rook = people.sim.poses.find((p) => p.id === 'rook')!;
+  const start = h.people.trust.rook;
+
+  expect(people.use({ kind: 'page', page: 1 }, frame(h.tp, 0))).toBe(false); // not a talk: Game's own
+  expect(people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60))).toBe(true);
+  expect(people.holding()).toBe(true);
+  expect(h.panel.shown).toMatchObject({ name: 'Rook', view: { npc: 'rook', node: 'intro' }, touch: false });
+  expect(h.freeLock).toHaveBeenCalledTimes(1);
+  expect(h.people.trust.rook).toBe(start + CONFIG.TRUST.talk); // opening is a talk
+  expect(h.murmur).toHaveBeenCalledTimes(1);
+  expect(h.murmur.mock.calls[0][0]).toMatchObject({ x: rook.x, z: rook.z });
+
+  // The press that opened it is no pick: within the grace nothing is chosen.
+  now += CONFIG.TALK.openGrace / 2;
+  h.panel.onChoose(1);
+  expect(h.panel.opened).toBe(1);
+  now += CONFIG.TALK.openGrace;
+  h.panel.onChoose(1); // "Who are all of you?": he is met, and the rules follow
+  expect(h.panel.shown!.view.node).toBe('rules');
+  expect(hasFlag(h.people, 'met.rook')).toBe(true);
+  expect(h.people.trust.rook).toBe(start + CONFIG.TRUST.talk + CONFIG.TRUST.intro);
+  expect(h.murmur).toHaveBeenCalledTimes(2);
+  expect(h.requestLock).not.toHaveBeenCalled();
+  h.panel.onChoose(9); // nothing shown there
+  expect(h.panel.opened).toBe(2);
+  h.panel.onChoose(0); // "I'll keep them.": the last reply
+  expect(hasFlag(h.people, 'rook.rules')).toBe(true);
+  expect(people.holding()).toBe(false);
+  expect(h.panel.isOpen).toBe(false);
+  expect(h.requestLock).toHaveBeenCalledTimes(1); // inside that click or keydown
+  h.panel.onChoose(0); // the talk is over: a stray pick does nothing
+  expect(h.requestLock).toHaveBeenCalledTimes(1);
+
+  // Again the same day: the talk counts once a day. Esc walks away with nothing applied and asks for no lock.
+  const trust = h.people.trust.rook, flags = { ...h.people.story.flags };
+  h.touch = true;
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(h.panel.shown).toMatchObject({ touch: true });
+  expect(h.people.trust.rook).toBe(trust);
+  now += 1;
+  expect(h.letGo).not.toHaveBeenCalled();
+  h.panel.onClose();
+  expect(people.holding()).toBe(false);
+  expect(h.people.story.flags).toEqual(flags);
+  expect(h.requestLock).toHaveBeenCalledTimes(1);
+  expect(h.letGo).toHaveBeenCalledTimes(1); // in touch mode the run lets go, as Esc does in play
+  // The figures are told who is talking only while the talk is open.
+  const update = vi.spyOn(people.view, 'update');
+  people.draw(0, 1 / 60);
+  expect(update.mock.calls[0][4]).toBeNull();
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  people.draw(0, 1 / 60);
+  expect(update.mock.calls[1][4]).toEqual({ id: 'rook', x: 1e6, z: 1e6 });
+  // A run that ends mid-talk closes the panel.
+  people.dispose();
+  expect(h.panel.isOpen).toBe(false);
+  expect(people.holding()).toBe(false);
+});
+
+test('Sol says nothing: a toast that marks him met and opens nothing', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  expect(people.use({ kind: 'talk', npc: 'sol' }, frame(h.tp, 1 / 60))).toBe(true);
+  expect(h.notify).toHaveBeenCalledTimes(1);
+  expect(SOL.silent!.lines).toContain(h.notify.mock.calls[0][0]);
+  expect(h.people.story.flags['met.sol']).toBe(h.tp.day);
+  expect(people.holding()).toBe(false);
+  expect(h.panel.opened).toBe(0);
+  expect(h.freeLock).not.toHaveBeenCalled();
 });
