@@ -240,6 +240,29 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     expect(poseOf(sim, long.def.id)).toEqual(now);
   });
 
+  test('a wait runs on game time: steps that bring no time leave the waiter where they stand', () => {
+    const long = longMeetingWalk();
+    const sim = new PeopleSim(SEED);
+    const t0 = long.from + 2;
+    sim.step(at(DAY, t0), 0, AWAY);
+    const lw = poseOf(sim, long.def.id);
+    const player = { x: lw.x + 1.1 * Math.sin(lw.yaw), z: lw.z - 1.1 * Math.cos(lw.yaw) };
+    const DT = 0.05;
+    let cs = t0;
+    for (let k = 0; k < 20; k++) sim.step(at(DAY, (cs += DT)), DT, player);
+    const held = poseOf(sim, long.def.id);
+    expect(held.gait).toBe('still');
+    // Real seconds pass but the clock does not (time held still): 5 s of steps on the same time point.
+    for (let k = 0; k < 100; k++) sim.step(at(DAY, cs), DT, player);
+    expect(poseOf(sim, long.def.id)).toEqual(held);
+    // The clock goes on: the rest of the wait, then on through the player.
+    const waitedBefore = (20 - 1) * DT;
+    let left = 0;
+    while (poseOf(sim, long.def.id).gait === 'still' && left < 2 * YIELD_MAX) sim.step(at(DAY, (cs += DT)), DT, player), (left += DT);
+    expect(left).toBeGreaterThan(YIELD_MAX - waitedBefore - 3 * DT);
+    expect(left).toBeLessThan(YIELD_MAX - waitedBefore + 3 * DT);
+  });
+
   test('everyoneHome keeps the runners in the base at noon', () => {
     const sim = new PeopleSim(SEED);
     const noon = at(DAY, 300);

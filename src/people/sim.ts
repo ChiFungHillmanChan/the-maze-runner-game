@@ -100,21 +100,23 @@ export class PeopleSim {
   }
 
   /**
-   * One step: the time after it, the game seconds the clock advanced to get there (the frame's dt times the time
-   * scale), and where the player stands. Any other change of time is a jump, which ends every wait; a new day also
-   * drops the day before's cuts. When the 0.3 m of route ahead of a walker passes within yieldDist of the player
+   * One step: the time after it, the game seconds the clock should have advanced to get there (the frame's dt times
+   * the time scale), and where the player stands. A change of time more than 1 s off that is a jump, which ends every
+   * wait; a new day also drops the day before's cuts. A wait counts the time the clock really moved, so steps that
+   * bring none (time held still) leave the waiter where they stand. When the 0.3 m of route ahead of a walker passes within yieldDist of the player
    * ahead of them, the walker stops and faces the player, idle, for up to yieldMax s, then walks through them for
    * 2 m; one walk is held 2 × yieldMax s at most, the spare the routine leaves, so it still ends before the next stop.
    */
   step(tp: TimePoint, dt: number, player: Pt): void {
     const cs = cycleSeconds(tp), last = this.last;
     const newDay = last === null || last.day !== tp.day;
-    if (newDay || Math.abs(cs - cycleSeconds(last) - dt) > JUMP) this.walks.clear();
+    const moved = newDay ? 0 : cs - cycleSeconds(last);
+    if (newDay || Math.abs(moved - dt) > JUMP) this.walks.clear();
     if (newDay) for (const [id, c] of this.cuts) if (c.day !== tp.day) this.cuts.delete(id);
     this.last = { day: tp.day, phase: tp.phase, t: tp.t };
     const poses: NpcPose[] = [];
     for (const def of CAST) {
-      if (presentAt(def, tp)) poses.push(this.poseOf(def, tp, cs, dt, player));
+      if (presentAt(def, tp)) poses.push(this.poseOf(def, tp, cs, Math.max(0, moved), player));
       else this.walks.delete(def.id);
     }
     this.current = poses;
@@ -130,7 +132,8 @@ export class PeopleSim {
     return poseAt(def, tp, this.seed, this.cutOf(def.id, tp.day), delay, this.home);
   }
 
-  private poseOf(def: NpcDef, tp: TimePoint, cs: number, dt: number, player: Pt): NpcPose {
+  /** A person's pose this step, `moved` game seconds after the last. */
+  private poseOf(def: NpcDef, tp: TimePoint, cs: number, moved: number, player: Pt): NpcPose {
     let w = this.walks.get(def.id);
     if (!w) this.walks.set(def.id, (w = freshWalk()));
     let pose = this.routine(def, tp, w.delay);
@@ -144,10 +147,10 @@ export class PeopleSim {
     const speed = pose.gait === 'jog' ? CONFIG.PEOPLE.jog : CONFIG.PEOPLE.walk;
     if (w.waiting) {
       // Held where they stood at the last step: is the player still in the way there?
-      const held = this.routine(def, tp, w.delay + dt);
+      const held = this.routine(def, tp, w.delay + moved);
       const room = Math.min(CONFIG.PEOPLE.yieldMax - w.waited, HELD_MAX - w.delay);
-      if (room > 0 && this.inWay(def, tp, w.delay + dt, held, speed, player)) {
-        const hold = Math.min(dt, room);
+      if (room > 0 && this.inWay(def, tp, w.delay + moved, held, speed, player)) {
+        const hold = Math.min(moved, room);
         w.delay += hold;
         w.waited += hold;
         if (hold < room) return facing(held, player);
