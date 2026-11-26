@@ -1,16 +1,30 @@
 import { CONFIG } from '../config';
 import type { MapStage } from '../people/runnerTypes';
-import { miniView, sketchMap, type SketchArgs } from './mapSketch';
+import { miniView, sketchMap, type SketchArgs, type SketchStyle } from './mapSketch';
+import type { MapView } from './pen';
 
 /** Whether the corner mini map is up: from stage 1 (there is no map before the runner test), with the journal shut. */
 export const miniMapShown = (stage: MapStage, journalOpen: boolean): boolean => stage > 0 && !journalOpen;
 
+/** What a tap on the mini map is weighed against: the run as the Journal button sees it. */
+export interface MiniMapTapState {
+  /** The touch controls are up: touch mode, with the run playing (no talk, menu or turned phone). */
+  controlsUp: boolean;
+  pageOpen: boolean;
+  exitPanelOpen: boolean;
+  /** The exit door is sinking: the run is ending. */
+  escaping: boolean;
+  /** The player is hidden in the vines. */
+  hidden: boolean;
+}
+
 /**
- * Whether a tap on the mini map opens the journal on the map. Only touch mode's mini map takes a finger, and it acts
- * only while the touch controls are up (the run plays: no talk, menu or turned phone), as the Journal button does,
- * and never from inside the vines, where the journal does not open.
+ * Whether a tap on the mini map opens the journal on the map: only when the Journal button would. Only touch mode's
+ * mini map takes a finger; Game refuses the journal while a page, the exit panel or the escape holds the run, and
+ * from inside the vines.
  */
-export const miniMapTapOpens = (s: { controlsUp: boolean; hidden: boolean }): boolean => s.controlsUp && !s.hidden;
+export const miniMapTapOpens = (s: MiniMapTapState): boolean =>
+  s.controlsUp && !s.pageOpen && !s.exitPanelOpen && !s.escaping && !s.hidden;
 
 /**
  * The corner mini map, top right under the pages chip: the journal's sketch of the cells round the player, north up,
@@ -22,6 +36,9 @@ export class MiniMap {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private touch = false;
+  /** The sketch's style and window, kept across ticks: each render sets them in place rather than make new ones. */
+  private readonly style: SketchStyle = { size: 0, dpr: 1, mini: true, sealedShown: false };
+  private readonly view: MapView = { cx: 0, cy: 0, span: CONFIG.MAP.mini.span };
 
   constructor(parent: HTMLElement, onTap: () => void) {
     const doc = parent.ownerDocument;
@@ -56,11 +73,13 @@ export class MiniMap {
   /** Redraws the sketch round the player. `sealedShown` (stage 3) adds the sealed block's outline. */
   render(a: SketchArgs, sealedShown = false): void {
     if (this.canvas.hidden) return;
-    const size = this.size();
-    const dpr = this.canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-    const backing = Math.round(size * dpr);
+    const style = this.style;
+    style.size = this.size();
+    style.dpr = this.canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1;
+    style.sealedShown = sealedShown;
+    const backing = Math.round(style.size * style.dpr);
     if (this.canvas.width !== backing) this.canvas.width = this.canvas.height = backing;
-    sketchMap(this.ctx, a, miniView(a.player.x, a.player.z), { size, dpr, mini: true, sealedShown });
+    sketchMap(this.ctx, a, miniView(a.player.x, a.player.z, CONFIG.MAP.mini.span, this.view), style);
   }
 
   /** The square's size in CSS px. */

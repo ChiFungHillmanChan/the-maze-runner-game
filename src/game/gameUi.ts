@@ -12,8 +12,8 @@ import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
-import { penRefusal } from '../ui/mapSketch';
-import { MiniMap, miniMapShown, miniMapTapOpens } from '../ui/miniMap';
+import { penRefusal, type SketchArgs } from '../ui/mapSketch';
+import { MiniMap, miniMapShown } from '../ui/miniMap';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
@@ -117,13 +117,20 @@ export class GameUi {
   use: UseTarget | null = null;
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
+  /**
+   * Whether a tap on the mini map may open the journal now. RunControl sets the rule (miniMapTapOpens: only when the
+   * Journal button would); until it does, taps do nothing.
+   */
+  miniMapTaps: () => boolean = () => false;
   /** Touch mode (setTouch). */
   private touch = false;
-  /** The touch controls are up (showTouchControls): the mini map takes taps only then. */
-  private controlsUp = false;
   private readonly hud: Hud;
   /** The corner map, from stage 1 while the journal is shut. */
   private readonly miniMap: MiniMap;
+  /** What the map knows when the run gives no knowledge: own sight at stage 1, the map as it was before Phase 3. */
+  private readonly ownSight: MapKnowledge;
+  /** The mini map's sketch args, kept across ticks: each tick sets the memory and the state index in place. */
+  private readonly miniArgs: SketchArgs;
   private readonly fade: Fade;
   /** A toast waiting for the next HUD update. */
   private toast: string | null = null;
@@ -148,6 +155,8 @@ export class GameUi {
     this.dialogue = new DialoguePanel(this.root);
     this.fade = new Fade(this.root);
     this.blackout = new Blackout(this.fade);
+    this.ownSight = { stage: 1, memory: r.memory };
+    this.miniArgs = { world: r.world, memory: r.memory, run: r.run, player: r.player, stateIndex: 0 };
   }
 
   /**
@@ -161,10 +170,9 @@ export class GameUi {
     this.miniMap.setTouch(on);
   }
 
-  /** The touch controls up or away (RunControl, each frame). */
-  showTouchControls(on: boolean): void {
-    this.controlsUp = on;
-    this.touchSource.show(on);
+  /** The player is hidden in the vines, where the journal does not open. */
+  get playerHidden(): boolean {
+    return this.r.night.hiddenIn >= 0;
   }
 
   /** A toast on the next HUD update. */
@@ -193,9 +201,9 @@ export class GameUi {
     return this.journal.openPen();
   }
 
-  /** A tap on the mini map (touch mode) opens the journal on the map, drawn this frame, when miniMapTapOpens allows. */
+  /** A tap on the mini map (touch mode) opens the journal on the map, drawn this frame, when miniMapTaps allows. */
   private readonly tapMiniMap = (): void => {
-    if (!miniMapTapOpens({ controlsUp: this.controlsUp, hidden: this.r.night.hiddenIn >= 0 })) return;
+    if (!this.miniMapTaps()) return;
     this.journal.open('map');
     this.mapTick.reset();
   };
@@ -218,13 +226,18 @@ export class GameUi {
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
-    const known: MapKnowledge = this.r.knowledge?.(tp) ?? { stage: 1, memory };
+    const known = this.r.knowledge?.(tp) ?? this.ownSight;
     this.journal.setStage(known.stage);
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
     if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, peopleRows(people, tp.day));
     const mini = miniMapShown(known.stage, this.journal.isOpen);
     this.miniMap.show(mini);
-    if (mini) this.miniMap.render({ world, memory: seen, run, player, stateIndex: k }, known.stage === 3);
+    if (mini) {
+      const a = this.miniArgs;
+      a.memory = seen;
+      a.stateIndex = k;
+      this.miniMap.render(a, known.stage === 3);
+    }
   }
 
   updateHud(tp: TimePoint): void {

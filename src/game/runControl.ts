@@ -1,5 +1,6 @@
 import type { AudioEngine } from '../audio/audio';
 import type { RunState } from '../core/rules';
+import { miniMapTapOpens } from '../ui/miniMap';
 import { penExit } from '../ui/pen';
 import type { GameUi } from './gameUi';
 import type { Input } from './input';
@@ -55,6 +56,15 @@ export class RunControl {
     h.ui.journal.onPenDone = (how) => {
       if (penExit(how).relock) this.requestLock();
       else if (this.touch) this.disengage('pause');
+    };
+    // A tap on the mini map opens the journal map only when the Journal button would: Game refuses the journal while
+    // a page, the exit panel or the escape holds the run, and from inside the vines. Weighed at the tap.
+    h.ui.miniMapTaps = () => {
+      const { ui } = this.h;
+      return miniMapTapOpens({
+        controlsUp: controlsShown(this.touch, this.pause.reason, ui.journal.drawing), pageOpen: ui.pageOverlay.isOpen,
+        exitPanelOpen: ui.exitPanel.isOpen, escaping: this.h.escaping(), hidden: ui.playerHidden,
+      });
     };
   }
 
@@ -167,7 +177,7 @@ export class RunControl {
       if (soundOff) audio.suspend();
       else audio.resume();
     }
-    ui.showTouchControls(controlsShown(this.touch, reason, ui.journal.drawing));
+    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing));
     return reason;
   }
 

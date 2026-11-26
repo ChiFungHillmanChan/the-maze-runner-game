@@ -1,12 +1,12 @@
 import { CONFIG } from '../config';
-import { MID, cellIdx, cellXY, edgeCells, toGrid, type Dir } from '../core/grid';
-import type { MapMemory } from '../core/mapMemory';
+import { MID, N, cellIdx, edgeCells, toGrid, type Dir } from '../core/grid';
+import type { CellArea, MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
-import { PAD, clampView, mapScale, viewCells, type MapView } from './pen';
+import { PAD, mapScale, viewCells, type MapView } from './pen';
 
 // The pencil sketch of the maze as the player knows it, shared by the journal's map and the corner mini map, with the
 // small rules about what the map shows: where a zone's letter stands, the mini map's window, and the pen's refusal
@@ -25,6 +25,34 @@ const MINI_LINE_SCALE = 0.7;
 const STALE_ALPHA = 0.4;
 const GRAPHITE = '38, 33, 28';
 const RED_PENCIL = '#a33a2c';
+
+// The sketch's inks and dashes, made once: the mini map redraws four times a second for the whole run.
+const WASH = `rgba(${GRAPHITE}, 0.09)`;
+const PENCIL = `rgb(${GRAPHITE})`;
+const ZONE_LETTER_INK = `rgba(${GRAPHITE}, 0.2)`;
+const ZONE_LETTER_FONT = `bold ${ZONE_LETTER_PX}px Georgia, 'Times New Roman', serif`;
+const BASE_LINE = `rgba(${GRAPHITE}, 0.55)`;
+const BASE_LABEL = `rgba(${GRAPHITE}, 0.6)`;
+const NORTH_LABEL = `rgba(${GRAPHITE}, 0.7)`;
+const WALL_PASSES = [`rgba(${GRAPHITE}, 0.85)`, `rgba(${GRAPHITE}, 0.35)`] as const;
+const BASE_DASH = [4, 4];
+const SEALED_DASH = [6, 4];
+const NO_DASH: number[] = [];
+/** Where the exit's label sits, in cells from the exit cell's middle: inside the maze, clear of the boundary wall. */
+const EXIT_LABEL_AT: Readonly<Record<Dir, readonly [number, number]>> = { N: [0, 1], S: [0, -1], E: [-1.6, 0], W: [1.6, 0] };
+
+/** A cell's column and row, as cellXY gives them, without making a pair. */
+const colOf = (c: number): number => c % N;
+const rowOf = (c: number): number => Math.floor(c / N);
+
+/** Whether cell `c` is in `area`. */
+function inArea(area: CellArea, c: number): boolean {
+  const x = colOf(c), y = rowOf(c);
+  return x >= area.x0 && x <= area.x1 && y >= area.y0 && y <= area.y1;
+}
+
+/** One axis of the mini map's window: the centre that keeps `span` cells on the grid, as pen's clampView keeps it. */
+const clampCentre = (c: number, span: number): number => (span >= N ? N / 2 : Math.min(N - span / 2, Math.max(span / 2, c)));
 
 /** What the sketch draws from: the run's world, what the map knows, and the player. */
 export interface SketchArgs {
@@ -59,10 +87,15 @@ export function zoneLabelPoint(zone: number): { x: number; y: number } {
 
 /**
  * The mini map's window: `span` cells across, centred on the player at world (`px`, `pz`) metres, and moved as little
- * as it takes to stay on the grid.
+ * as it takes to stay on the grid (clampView's window). It is written into `into` when one is given (the mini map's
+ * own, kept across ticks), else into a new view.
  */
-export function miniView(px: number, pz: number, span: number = CONFIG.MAP.mini.span): MapView {
-  return clampView({ cx: toGrid(px), cy: toGrid(pz), span });
+export function miniView(px: number, pz: number, span: number = CONFIG.MAP.mini.span, into?: MapView): MapView {
+  const v = into ?? { cx: 0, cy: 0, span };
+  v.cx = clampCentre(toGrid(px), span);
+  v.cy = clampCentre(toGrid(pz), span);
+  v.span = span;
+  return v;
 }
 
 /** What M says when there is no pen to take up: there is no map at all before the runner test (stage 0). */
@@ -82,7 +115,8 @@ export function clipToWindow(g: CanvasRenderingContext2D, size: number, pad = PA
 
 /**
  * The pencil sketch of the maze as the player knows it, onto a map canvas `style.size` CSS px square showing `view`.
- * Only the cells in view are drawn (viewCells), clipped to the window, so the cost follows the zoom, not the grid.
+ * Only the cells in view are drawn (viewCells), clipped to the window, so the cost follows the zoom, not the grid. The
+ * mini map draws it four times a second, so it makes as little as it can along the way: no paths, pairs or closures.
  */
 export function sketchMap(
   g: CanvasRenderingContext2D, { world, memory, run, player, stateIndex }: SketchArgs, view: MapView,
@@ -93,53 +127,44 @@ export function sketchMap(
   g.clearRect(0, 0, backing, backing);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const pad = windowPad(mini);
   /** Line widths: the mini map's are thinner. */
   const line = mini ? MINI_LINE_SCALE : 1;
-  /** CSS px per cell, and where grid (0, 0) falls on the canvas. */
+  /** CSS px per cell, and where grid (0, 0) falls on the canvas: cell (x, y)'s corner is (ox + x·cell, oy + y·cell). */
   const cell = mini ? size / view.span : mapScale(size, view);
   const ox = size / 2 - view.cx * cell;
   const oy = size / 2 - view.cy * cell;
-  const cellX = (c: number): number => ox + cellXY(c)[0] * cell;
-  const cellY = (c: number): number => oy + cellXY(c)[1] * cell;
-  /** World metres to map px. North (-z) is up. */
-  const mx = (x: number): number => ox + toGrid(x) * cell;
-  const mz = (z: number): number => oy + toGrid(z) * cell;
   const area = viewCells(view);
   const { x0, y0, x1, y1 } = area;
-  const inView = (c: number): boolean => {
-    const [x, y] = cellXY(c);
-    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
-  };
   g.save();
-  clipToWindow(g, size, pad);
+  clipToWindow(g, size, windowPad(mini));
 
-  // Seen floor: a faint wash, fresh cells full strength, stale ones faded and hatched.
-  const hatch = new Path2D();
-  g.fillStyle = `rgba(${GRAPHITE}, 0.09)`;
+  // Seen floor: a faint wash, fresh cells full strength, stale ones faded and hatched. The hatching gathers in the
+  // context's path (fillRect leaves it be) and is stroked once after.
+  g.beginPath();
+  g.fillStyle = WASH;
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const c = cellIdx(x, y);
       if (memory.seen[c] < 0) continue;
       const stale = memory.isStale(world, c, stateIndex);
       g.globalAlpha = stale ? STALE_ALPHA : 1;
-      g.fillRect(cellX(c), cellY(c), cell, cell);
-      if (stale) hatchCell(hatch, cellX(c), cellY(c), cell);
+      g.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+      if (stale) hatchCell(g, ox + x * cell, oy + y * cell, cell);
     }
   }
   g.globalAlpha = STALE_ALPHA;
-  g.strokeStyle = `rgb(${GRAPHITE})`;
+  g.strokeStyle = PENCIL;
   g.lineWidth = 0.8 * line;
-  g.stroke(hatch);
+  g.stroke();
   g.globalAlpha = 1;
 
   // The zone letters, large and faint, under the walls: they read through a fully charted maze without hiding it
   // (the journal's map only).
   if (!mini) {
-    g.font = `bold ${ZONE_LETTER_PX}px Georgia, 'Times New Roman', serif`;
+    g.font = ZONE_LETTER_FONT;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillStyle = `rgba(${GRAPHITE}, 0.2)`;
+    g.fillStyle = ZONE_LETTER_INK;
     for (const s of SECTORS) {
       const p = zoneLabelPoint(s.id);
       g.fillText(s.letter, ox + p.x * cell, oy + p.y * cell);
@@ -149,23 +174,23 @@ export function sketchMap(
   // The base's outline, always known: it is where every run starts. It is square, so one span serves both axes.
   const yardX = ox + CONFIG.YARD_MIN * cell, yardY = oy + CONFIG.YARD_MIN * cell;
   const yardW = (CONFIG.YARD_MAX + 1 - CONFIG.YARD_MIN) * cell;
-  g.setLineDash([4, 4]);
-  g.strokeStyle = `rgba(${GRAPHITE}, 0.55)`;
+  g.setLineDash(BASE_DASH);
+  g.strokeStyle = BASE_LINE;
   g.lineWidth = line;
   g.strokeRect(yardX - 3, yardY - 3, yardW + 6, yardW + 6);
-  g.setLineDash([]);
-  if (!mini) label(g, 'the base', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, `rgba(${GRAPHITE}, 0.6)`);
+  g.setLineDash(NO_DASH);
+  if (!mini) label(g, 'the base', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, BASE_LABEL);
 
   // Stage 3: the sealed block's outline, and its name, though nothing inside it is charted.
   if (sealedShown) {
     const s = world.base.sealed;
     const sx = ox + s.x0 * cell, sy = oy + s.y0 * cell;
     const sw = (s.x1 + 1 - s.x0) * cell, sh = (s.y1 + 1 - s.y0) * cell;
-    g.setLineDash([6, 4]);
+    g.setLineDash(SEALED_DASH);
     g.strokeStyle = RED_PENCIL;
     g.lineWidth = 1.2 * line;
     g.strokeRect(sx, sy, sw, sh);
-    g.setLineDash([]);
+    g.setLineDash(NO_DASH);
     if (!mini) label(g, 'Sealed', sx + sw / 2, sy + sh / 2, 13, RED_PENCIL);
   }
 
@@ -174,16 +199,19 @@ export function sketchMap(
   const walls = memory.knownWalls(world, stateIndex, run, area);
   // Lines thin out as the cells shrink, or the whole-grid view is all graphite.
   const heavy = Math.min(2, Math.max(0.9, cell * 0.16)) * line;
-  for (const pass of [0, 1]) {
-    for (const isStale of [false, true]) {
+  for (let pass = 0; pass < 2; pass++) {
+    for (let staleSet = 0; staleSet < 2; staleSet++) {
+      const isStale = staleSet === 1;
       g.globalAlpha = isStale ? STALE_ALPHA : 1;
-      g.strokeStyle = `rgba(${GRAPHITE}, ${pass === 0 ? 0.85 : 0.35})`;
+      g.strokeStyle = WALL_PASSES[pass];
       g.lineWidth = pass === 0 ? heavy : heavy / 2;
       g.lineCap = 'round';
       g.beginPath();
-      for (const w of walls) {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
         if (w.stale !== isStale) continue;
-        sketchWall(g, cellX(w.cell), cellY(w.cell), cell, w.side, w.cell * 4 + 'NESW'.indexOf(w.side), pass);
+        const id = w.cell * 4 + 'NESW'.indexOf(w.side);
+        sketchWall(g, ox + colOf(w.cell) * cell, oy + rowOf(w.cell) * cell, cell, w.side, id, pass);
       }
       g.stroke();
     }
@@ -193,9 +221,9 @@ export function sketchMap(
   // Landmarks, vaults and the exit, each once the player has laid eyes on it. Labels keep clear of their marks
   // however small the cells are drawn.
   for (const { cell: c, name } of world.landmarks) {
-    if (memory.seen[c] < 0 || !inView(c)) continue;
-    const x = cellX(c) + cell / 2, y = cellY(c) + cell / 2;
-    g.strokeStyle = g.fillStyle = `rgb(${GRAPHITE})`;
+    if (memory.seen[c] < 0 || !inArea(area, c)) continue;
+    const x = ox + (colOf(c) + 0.5) * cell, y = oy + (rowOf(c) + 0.5) * cell;
+    g.strokeStyle = g.fillStyle = PENCIL;
     g.lineWidth = 1.2 * line;
     g.beginPath();
     g.arc(x, y, Math.max(4, cell * 0.28), 0, Math.PI * 2);
@@ -203,31 +231,33 @@ export function sketchMap(
     g.beginPath();
     g.arc(x, y, 1.6, 0, Math.PI * 2);
     g.fill();
-    if (!mini) label(g, name, x, y + Math.max(12, cell * 0.8), 11, `rgb(${GRAPHITE})`);
+    if (!mini) label(g, name, x, y + Math.max(12, cell * 0.8), 11, PENCIL);
   }
   for (const v of world.vaults) {
     // The door is a wall of the cell in front of it, so seeing that cell is seeing the vault.
     const [a, b] = edgeCells(v.door);
-    if ((memory.seen[a] < 0 && memory.seen[b] < 0) || !(inView(a) || inView(b))) continue;
-    const x = (cellX(a) + cellX(b)) / 2 + cell / 2, y = (cellY(a) + cellY(b)) / 2 + cell / 2;
+    if ((memory.seen[a] < 0 && memory.seen[b] < 0) || !(inArea(area, a) || inArea(area, b))) continue;
+    const x = ox + ((colOf(a) + colOf(b)) / 2 + 0.5) * cell, y = oy + ((rowOf(a) + rowOf(b)) / 2 + 0.5) * cell;
     g.fillStyle = RED_PENCIL;
     g.fillRect(x - 3.5, y - 3.5, 7, 7);
     if (!mini) label(g, 'vault', x, y - Math.max(10, cell * 0.55), 11, RED_PENCIL);
   }
   const { cell: exitCell, side: exitSide } = world.exit;
-  if (memory.seen[exitCell] >= 0 && inView(exitCell)) {
+  if (memory.seen[exitCell] >= 0 && inArea(area, exitCell)) {
+    const ex = ox + colOf(exitCell) * cell, ey = oy + rowOf(exitCell) * cell;
     g.strokeStyle = RED_PENCIL;
     g.lineWidth = 4 * line;
     g.beginPath();
-    sideLine(g, cellX(exitCell), cellY(exitCell), cell, exitSide, 0);
+    sideLine(g, ex, ey, cell, exitSide, 0);
     g.stroke();
-    // The label sits inside the maze, clear of the boundary wall the door is cut into.
-    const [ix, iy] = { N: [0, 1], S: [0, -1], E: [-1.6, 0], W: [1.6, 0] }[exitSide];
-    if (!mini) label(g, 'way out', cellX(exitCell) + (0.5 + ix) * cell, cellY(exitCell) + (0.5 + iy) * cell, 11, RED_PENCIL);
+    if (!mini) {
+      const [ix, iy] = EXIT_LABEL_AT[exitSide];
+      label(g, 'way out', ex + (0.5 + ix) * cell, ey + (0.5 + iy) * cell, 11, RED_PENCIL);
+    }
   }
 
-  // The player: an arrow along their facing.
-  const px = mx(player.x), pz = mz(player.z);
+  // The player: an arrow along their facing. World metres to map px; north (-z) is up.
+  const px = ox + toGrid(player.x) * cell, pz = oy + toGrid(player.z) * cell;
   const r = Math.max(5, cell * 0.38);
   g.save();
   g.translate(px, pz);
@@ -243,7 +273,7 @@ export function sketchMap(
   g.restore();
   g.restore(); // the window's clip
 
-  if (!mini) label(g, 'N', size - PAD, PAD / 2, 12, `rgba(${GRAPHITE}, 0.7)`);
+  if (!mini) label(g, 'N', size - PAD, PAD / 2, 12, NORTH_LABEL);
 }
 
 /** A small, stable wobble in -1..1 per (wall, salt), so the pencil lines don't shimmer between redraws. */
@@ -255,24 +285,24 @@ function wobble(n: number, salt: number): number {
   return ((h >>> 0) / 0xffffffff) * 2 - 1;
 }
 
-/** Diagonal lines across a cell, spaced so that neighbouring hatched cells join up. */
-function hatchCell(p: Path2D, x: number, y: number, s: number): void {
-  for (const k of [0.5, 1, 1.5]) {
+/** Diagonal lines across a cell, spaced so that neighbouring hatched cells join up, added to the context's path. */
+function hatchCell(g: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  for (let k = 0.5; k <= 1.5; k += 0.5) {
     const c = k * s;
-    p.moveTo(x + Math.max(0, c - s), y + Math.min(s, c));
-    p.lineTo(x + Math.min(s, c), y + Math.max(0, c - s));
+    g.moveTo(x + Math.max(0, c - s), y + Math.min(s, c));
+    g.lineTo(x + Math.min(s, c), y + Math.max(0, c - s));
   }
 }
 
 /** Adds one side of the cell at (x, y) to the path, nudged off true by `jitter` px at each end. */
 function sideLine(g: CanvasRenderingContext2D, x: number, y: number, s: number, side: Dir, jitter: number, seed = 0): void {
-  const j = (salt: number): number => wobble(seed, salt) * jitter;
-  const over = 0.6 + j(5); // pencil overshoots the corners a little
+  const j1 = wobble(seed, 1) * jitter, j2 = wobble(seed, 2) * jitter;
+  const over = 0.6 + wobble(seed, 5) * jitter; // pencil overshoots the corners a little
   switch (side) {
-    case 'N': g.moveTo(x - over, y + j(1)); g.lineTo(x + s + over, y + j(2)); break;
-    case 'S': g.moveTo(x - over, y + s + j(1)); g.lineTo(x + s + over, y + s + j(2)); break;
-    case 'W': g.moveTo(x + j(1), y - over); g.lineTo(x + j(2), y + s + over); break;
-    case 'E': g.moveTo(x + s + j(1), y - over); g.lineTo(x + s + j(2), y + s + over); break;
+    case 'N': g.moveTo(x - over, y + j1); g.lineTo(x + s + over, y + j2); break;
+    case 'S': g.moveTo(x - over, y + s + j1); g.lineTo(x + s + over, y + s + j2); break;
+    case 'W': g.moveTo(x + j1, y - over); g.lineTo(x + j2, y + s + over); break;
+    case 'E': g.moveTo(x + s + j1, y - over); g.lineTo(x + s + j2, y + s + over); break;
   }
 }
 
