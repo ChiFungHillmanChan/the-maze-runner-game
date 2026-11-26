@@ -1,11 +1,15 @@
 import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
 import { toGrid } from '../core/grid';
+import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
+import type { BoardView } from '../people/board';
 import type { MapStage } from '../people/runnerTypes';
+import { boardLines, boardLocks } from './chartBoard';
 import { glyphCanvas } from './glyphs';
 import { clipToWindow, sketchMap, type SketchArgs } from './mapSketch';
 import {
@@ -13,14 +17,17 @@ import {
 } from './pen';
 import { peopleCards, type PeopleRow } from './peopleTab';
 
-export type JournalTab = 'map' | 'pages' | 'code' | 'people';
-const TABS: readonly JournalTab[] = ['map', 'pages', 'code', 'people'];
-const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', pages: 'Pages', code: 'Code', people: 'People' };
+export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people';
+const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people'];
+const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People' };
 
 const NO_TABS: ReadonlySet<JournalTab> = new Set();
-const NO_MAP: ReadonlySet<JournalTab> = new Set(['map']);
+const NO_MAP: ReadonlySet<JournalTab> = new Set(['map', 'schedule']);
 
-/** The tabs locked at map stage `stage`: before the runner test (stage 0) there is no map, so the Map tab is locked. */
+/**
+ * The tabs locked at map stage `stage`: before the runner test (stage 0) there is no map, so the Map tab is locked,
+ * and the Schedule tab with it.
+ */
 export const lockedTabs = (stage: MapStage): ReadonlySet<JournalTab> => (stage === 0 ? NO_MAP : NO_TABS);
 
 /** The tab Q turns to from `tab`: the next one round that is not locked. Opening on a locked tab turns on so too. */
@@ -33,8 +40,20 @@ export function nextTab(tab: JournalTab, locked: ReadonlySet<JournalTab>): Journ
   return tab;
 }
 
-/** The locked Map tab's pane: there is no map before the runner test. */
+/** The locked Map and Schedule tabs' pane: there is no map before the runner test. */
 const NO_MAP_YET = 'No map yet. Only runners carry one.';
+
+/** The Schedule tab at a stage with a map while no board has been given to read (setBoard). */
+const NO_BOARD_YET = 'Nothing from the Chart House board yet.';
+
+/** What the Schedule tab shows: the locked Map tab's line, the line for no board yet, or the board's lines. */
+export type SchedulePane = { kind: 'locked' | 'noBoard'; line: string } | { kind: 'board'; lines: string[] };
+
+/** The Schedule tab at map stage `stage` with `board` (or none) at `tp`: locked before the map, as the Map tab is. */
+export function schedulePane(stage: MapStage, board: BoardView | null, tp: TimePoint, world: Layout): SchedulePane {
+  if (lockedTabs(stage).has('schedule')) return { kind: 'locked', line: NO_MAP_YET };
+  return board ? { kind: 'board', lines: boardLines(board, tp, world) } : { kind: 'noBoard', line: NO_BOARD_YET };
+}
 
 /** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
 export const HINT_MAX = 13.5;
@@ -75,9 +94,11 @@ export function journalFoot(drawing: boolean, touch: boolean): string {
   return touch ? 'Journal button  close  ·  tap a tab to turn' : 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
 }
 
-/** What the journal draws from: the map's sketch, and the People tab's rows (peopleTab peopleRows). */
+/** What the journal draws from: the map's sketch, the People tab's rows (peopleTab peopleRows), and the time. */
 interface JournalArgs extends SketchArgs {
   people: readonly PeopleRow[];
+  /** The Schedule tab's lines say "tonight" by it. */
+  tp: TimePoint;
 }
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
@@ -101,6 +122,9 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * The map follows its stage (setStage). Until it is told otherwise there is no map (stage 0): the Map tab is locked,
  * its pane says why, the Draw tool hides and M takes up no pen; Q passes the tab by, and opening on it opens Pages.
  * From stage 3 the sealed block's outline is drawn.
+ *
+ * The Schedule tab, after the Map, shows the Chart House board's lines (setBoard, chartBoard boardLines), and the map
+ * draws the board's locks. It is locked with the Map tab, on the same line, and fitted as the People tab is.
  */
 export class Journal {
   isOpen = false;
@@ -146,6 +170,13 @@ export class Journal {
   private fitKey = '';
   /** People and pane size the People tab's cards were last fitted to. */
   private peopleFitKey = '';
+  /** The board the Schedule tab reads and the map's locks come from (setBoard), or null while there is none. */
+  private board: BoardView | null = null;
+  /** The board's lock marks for the map (chartBoard boardLocks), made when the board is set. */
+  private boardMarks: SketchArgs['locks'] = undefined;
+  /** The Schedule tab's lines as last drawn, and with the pane size, as last fitted. */
+  private scheduleKey = '';
+  private scheduleFitKey = '';
   /** Touch mode (setTouch). */
   private touch = false;
   /** How far the map has reached (setStage), and the tabs that locks. */
@@ -180,8 +211,8 @@ export class Journal {
     this.canvas.className = 'journal-map';
     this.ctx = this.canvas.getContext('2d')!;
     this.panes = {
-      map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'),
-      people: div(doc, 'journal-pane journal-people'),
+      map: div(doc, 'journal-pane journal-map-pane'), schedule: div(doc, 'journal-pane journal-schedule'),
+      pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'), people: div(doc, 'journal-pane journal-people'),
     };
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
@@ -283,7 +314,7 @@ export class Journal {
   setTouch(on: boolean): void {
     if (on === this.touch) return;
     this.touch = on;
-    this.fitKey = this.peopleFitKey = ''; // re-fit the hint text and the cards to the new floor
+    this.fitKey = this.peopleFitKey = this.scheduleFitKey = ''; // re-fit the hint text, the cards and the lines to the new floor
     this.syncPen();
     this.draw();
   }
@@ -304,6 +335,15 @@ export class Journal {
     return this.mapStage;
   }
 
+  /** The Chart House board as the map knows it now, or null. The Schedule tab and the map's locks show it at the next render. */
+  setBoard(v: BoardView | null): void {
+    if (v === this.board) return;
+    this.board = v;
+    this.boardMarks = v ? boardLocks(v) : undefined;
+    if (this.args) this.args.locks = this.boardMarks;
+    this.sketchStale = true;
+  }
+
   /** The marks on the map now, as the dawn save writes them. */
   get marks(): Stroke[] {
     return this.pen.strokes;
@@ -316,8 +356,10 @@ export class Journal {
   }
 
   /** Redraws the open tab. Call when the journal opens and a few times a second while it stays open. */
-  render(world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[]): void {
-    this.args = { world, memory, run, player, stateIndex, people };
+  render(
+    world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[], tp: TimePoint,
+  ): void {
+    this.args = { world, memory, run, player, stateIndex, people, tp, locks: this.boardMarks };
     this.sketchStale = true;
     this.draw();
   }
@@ -505,10 +547,43 @@ export class Journal {
   private draw(): void {
     if (!this.isOpen || !this.args) return;
     if (this.tab === 'map') this.drawMap(this.args);
+    else if (this.tab === 'schedule') this.drawSchedule(this.args);
     else if (this.tab === 'people') this.drawPeople(this.args.people);
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
     if (this.tab === 'people') this.fitPeople();
+    if (this.tab === 'schedule') this.fitSchedule();
+  }
+
+  /**
+   * The Schedule tab: the board's lines, rebuilt only when one changes. Locked, it says why, as the Map tab does; with
+   * a map but no board, that there is nothing to read yet.
+   */
+  private drawSchedule({ world, tp }: JournalArgs): void {
+    const doc = this.doc;
+    const pane = schedulePane(this.mapStage, this.board, tp, world);
+    const key = pane.kind === 'board' ? pane.lines.join('\n') : pane.line;
+    if (key === this.scheduleKey) return;
+    this.scheduleKey = key;
+    const into = this.panes.schedule;
+    if (pane.kind === 'board') into.replaceChildren(...pane.lines.map((l) => div(doc, 'journal-schedule-line', l)));
+    else into.replaceChildren(div(doc, pane.kind === 'locked' ? 'journal-empty journal-no-map' : 'journal-empty', pane.line));
+  }
+
+  /**
+   * The board's lines must all be read, and nothing scrolls under pointer lock, so their text shrinks (--schedule-fit)
+   * on the People tab's scale until they fit the pane. Re-fitted only when the lines or the pane's size change. In
+   * touch mode the pane scrolls instead (peopleFitFloor).
+   */
+  private fitSchedule(): void {
+    const pane = this.panes.schedule;
+    const key = `${this.scheduleKey}|${pane.offsetWidth}x${pane.offsetHeight}`;
+    if (key === this.scheduleFitKey) return;
+    this.scheduleFitKey = key;
+    fitDown((scale) => {
+      pane.style.setProperty('--schedule-fit', String(scale));
+      return pane.scrollHeight <= pane.clientHeight;
+    }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
   /** The People tab, rebuilt only when a row changes: someone met, trust moved, a special reached. */

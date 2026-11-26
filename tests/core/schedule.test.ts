@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { edgeCells } from '../../src/core/grid';
-import { buildLayout, planThrough } from '../../src/core/layout';
+import { cellXY, edgeCells } from '../../src/core/grid';
+import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { vaultOpensOn } from '../../src/core/rules';
-import { lockLabel, nextNight, nightView, vaultNights } from '../../src/core/schedule';
+import { lockLabel, lockLabels, nextNight, nightView, vaultNights } from '../../src/core/schedule';
 import { SECTORS, nearestLandmark, sectorOfCell } from '../../src/core/sectors';
 import { locksOfNight } from '../../src/core/timeline';
 
@@ -53,6 +53,97 @@ test('lockLabel names both zones and the nearest landmark', () => {
     }
   }
   expect(() => lockLabel(WORLDS[0], -1)).toThrow();
+});
+
+/** A name lockLabels gives, in parts: `the B–C passage (by|north of|…) the dead tree[, second from the west]`. */
+const NAME = /^the ([A-F]–[A-F]) passage (by|north of|east of|south of|west of) the ([a-z ]+?)(?:, (\S+) from the (north|west))?$/;
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const parse = (name: string) => {
+  const m = NAME.exec(name);
+  if (!m) throw new Error(`not a lock's name: ${name}`);
+  return { letters: m[1], where: m[2], landmark: m[3], ordinal: m[4] ?? null, from: m[5] ?? null };
+};
+/** A passage's middle, in cells (north is -y). */
+const middle = (edge: number): [number, number] => {
+  const [[ax, ay], [bx, by]] = edgeCells(edge).map(cellXY);
+  return [(ax + bx) / 2, (ay + by) / 2];
+};
+
+/**
+ * The sets of passages lockLabels is asked to name here: each night's locks with the night before's, runs of
+ * passages in the world's order (neighbours along a border, so names collide), and every passage at once.
+ */
+const edgeSets = (W: Layout): number[][] => {
+  const edges = W.passages.map((p) => p.edge);
+  const runs = Array.from({ length: Math.ceil(edges.length / 8) }, (_, i) => edges.slice(i * 8, i * 8 + 8));
+  return [...NIGHTS.map((n) => [...locksOfNight(W, n - 1), ...locksOfNight(W, n)]), ...runs, edges];
+};
+
+test('lockLabels names each passage of a set its own way, and only where names collide (P3-X26)', () => {
+  let toldApart = 0, numbered = 0;
+  for (const W of WORLDS) {
+    planThrough(W, 12);
+    for (const set of edgeSets(W)) {
+      const names = lockLabels(W, set);
+      const edges = [...new Set(set)];
+      expect([...names.keys()].sort((a, b) => a - b)).toEqual([...edges].sort((a, b) => a - b));
+      expect(new Set(names.values()).size).toBe(edges.length);
+      // However the set is given: in another order, or with an edge twice.
+      expect(lockLabels(W, [...set].reverse().concat(set.slice(0, 1)))).toEqual(names);
+      const base = (e: number) => lockLabel(W, e);
+      const alike = (e: number) => edges.filter((f) => base(f) === base(e));
+      for (const e of edges) {
+        const name = names.get(e)!;
+        const part = parse(name), own = parse(base(e));
+        // An edge alone with its name keeps it; one that shares it is told apart, and keeps its zones and landmark.
+        if (alike(e).length === 1) {
+          expect(name).toBe(base(e));
+          continue;
+        }
+        expect(part.where).not.toBe('by');
+        expect([part.letters, part.landmark]).toEqual([own.letters, own.landmark]);
+        // The side named is the passage's side of its landmark (one of that name nearest either side of it): the axis
+        // it is further along.
+        const [mx, my] = middle(e);
+        const sides = edgeCells(e)
+          .map((c) => nearestLandmark(W, c))
+          .filter((l) => l.name === own.landmark)
+          .map((l) => {
+            const [lx, ly] = cellXY(l.cell);
+            const dx = mx - lx, dy = my - ly;
+            return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east of' : 'west of') : dy < 0 ? 'north of' : 'south of';
+          });
+        expect(sides).toContain(part.where);
+        // Counted only where the side is shared too.
+        const sameSide = alike(e).filter((f) => parse(names.get(f)!).where === part.where);
+        expect(part.ordinal === null).toBe(sameSide.length === 1);
+        toldApart++;
+        if (part.ordinal !== null) numbered++;
+      }
+      // Counted first, second, … along the border from its north or west end, with none missing.
+      const counted = new Map<string, number[]>();
+      for (const e of edges) {
+        const { ordinal, letters, where, landmark } = parse(names.get(e)!);
+        if (ordinal === null) continue;
+        const key = `${letters}|${where}|${landmark}`;
+        counted.set(key, [...(counted.get(key) ?? []), e]);
+      }
+      for (const group of counted.values()) {
+        const from = parse(names.get(group[0])!).from!;
+        expect(group.every((e) => parse(names.get(e)!).from === from)).toBe(true);
+        const [along, across] = from === 'west' ? [0, 1] : [1, 0];
+        const order = [...group].sort((p, q) => middle(p)[along] - middle(q)[along] || middle(p)[across] - middle(q)[across] || p - q);
+        expect(order.map((e) => parse(names.get(e)!).ordinal)).toEqual(order.map((_, i) => ORDINALS[i] ?? `${i + 1}th`));
+        // From the west where the passages lie further apart east to west, else from the north.
+        const spread = (k: 0 | 1) => Math.max(...group.map((e) => middle(e)[k])) - Math.min(...group.map((e) => middle(e)[k]));
+        expect(from).toBe(spread(0) >= spread(1) ? 'west' : 'north');
+      }
+    }
+  }
+  // Both tie-breaks were needed somewhere.
+  expect(toldApart).toBeGreaterThan(0);
+  expect(numbered).toBeGreaterThan(0);
+  expect(() => lockLabels(WORLDS[0], [-1])).toThrow();
 });
 
 test("vaultNights gives each vault's next open nights from a night on, agreeing with vaultOpensOn", () => {

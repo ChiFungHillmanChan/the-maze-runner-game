@@ -152,19 +152,47 @@ export function vaultWarningAt(vault: Vault, tp: TimePoint): boolean {
 /** Bit i is set while vault i's door is down to DOOR_BLOCKS_ABOVE: open to the player and to the Husks' paths. */
 export function openVaultsAt(layout: Layout, tp: TimePoint): number {
   let bits = 0;
-  layout.vaults.forEach((v, i) => {
-    if (vaultDoorPoseAt(v, tp) <= DOOR_BLOCKS_ABOVE) bits |= 1 << i;
-  });
+  for (let i = 0; i < layout.vaults.length; i++) if (vaultDoorPoseAt(layout.vaults[i], tp) <= DOOR_BLOCKS_ABOVE) bits |= 1 << i;
   return bits;
 }
+
+/** From this far into the night no lock is moving: tonight's have risen and last night's have sunk (lockPoseAt). */
+const LOCKS_SETTLED_AT = CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION;
+
+/**
+ * blockingKey's last answer and what it came from. The blocking locks change only with the layout, the day and the
+ * phase, except over the first SHIFT_DURATION s of a night, when they rise and sink; `locksFor` is null when the
+ * `locks` held were worked out over those seconds, which are never reused.
+ */
+const keyMemo = {
+  locksFor: null as { layout: Layout; day: number; phase: TimePoint['phase'] } | null,
+  locks: '',
+  vaults: -1,
+  key: '',
+};
 
 /**
  * A key that changes on the frame a vault door or a lock crosses DOOR_BLOCKS_ABOVE, and only then: openVaultsAt's bits
  * and the edges of the locks that block. The wall tick keys on it, so the map and the Husks' paths never lag a door
- * or a lock the player already bumps into (P3-PF17).
+ * or a lock the player already bumps into (P3-PF17). It is asked for every frame, so while nothing can change it,
+ * the last answer is given again (keyMemo) without working the locks out or making a new string.
  */
 export function blockingKey(layout: Layout, tp: TimePoint): string {
-  return `${openVaultsAt(layout, tp)}:${blockingLocksAt(layout, tp).join(',')}`;
+  const m = keyMemo;
+  const settled = tp.phase !== 'night' || tp.t >= LOCKS_SETTLED_AT;
+  const known = settled && m.locksFor?.layout === layout && m.locksFor.day === tp.day && m.locksFor.phase === tp.phase;
+  if (!known) {
+    const locks = blockingLocksAt(layout, tp).join(',');
+    if (locks !== m.locks) m.vaults = -1; // the key below is made afresh
+    m.locks = locks;
+    m.locksFor = settled ? { layout, day: tp.day, phase: tp.phase } : null;
+  }
+  const vaults = openVaultsAt(layout, tp);
+  if (vaults !== m.vaults) {
+    m.vaults = vaults;
+    m.key = `${vaults}:${m.locks}`;
+  }
+  return m.key;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { MID, N, cellIdx, edgeCells, toGrid, type Dir } from '../core/grid';
+import { MID, N, cellIdx, edgeCells, edgeIsVertical, toGrid, type Dir } from '../core/grid';
 import type { CellArea, MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import { SECTORS } from '../core/sectors';
@@ -23,6 +23,13 @@ const MINI_LINE_SCALE = 0.7;
 
 /** Stale cells: their walls and wash are drawn at this opacity, under diagonal hatching. */
 const STALE_ALPHA = 0.4;
+/** The board's lock marks: a bar this many CSS px wide along a passage locked now... */
+const LOCK_BAR_PX = 3.5;
+/** ...and a cross of strokes this wide on a passage the coming night newly locks, reaching this share of a cell each way. */
+const LOCK_CROSS_PX = 2;
+const LOCK_CROSS_SIZE = 0.3;
+/** Either mark reaches at least this many CSS px each way from the passage's middle, so it reads on the whole-grid map. */
+const LOCK_MARK_MIN_PX = 3;
 const GRAPHITE = '38, 33, 28';
 const RED_PENCIL = '#a33a2c';
 
@@ -61,6 +68,11 @@ export interface SketchArgs {
   run: RunState;
   player: PlayerState;
   stateIndex: number;
+  /**
+   * The board's locks (from stage 1; chartBoard boardLocks): the edges locked `now`, drawn as a red bar across the
+   * passage, and the ones the `coming` nightfall newly locks, drawn as a red cross. None without a board.
+   */
+  locks?: { readonly now: readonly number[]; readonly coming: readonly number[] };
 }
 
 /**
@@ -119,7 +131,7 @@ export function clipToWindow(g: CanvasRenderingContext2D, size: number, pad = PA
  * mini map draws it four times a second, so it makes as little as it can along the way: no paths, pairs or closures.
  */
 export function sketchMap(
-  g: CanvasRenderingContext2D, { world, memory, run, player, stateIndex }: SketchArgs, view: MapView,
+  g: CanvasRenderingContext2D, { world, memory, run, player, stateIndex, locks }: SketchArgs, view: MapView,
   { size, dpr, mini, sealedShown }: SketchStyle,
 ): void {
   const backing = g.canvas.width;
@@ -218,6 +230,20 @@ export function sketchMap(
   }
   g.globalAlpha = 1;
 
+  // The board's locks, over the walls. The board is common knowledge, so they are drawn seen or not.
+  if (locks && (locks.now.length > 0 || locks.coming.length > 0)) {
+    g.strokeStyle = RED_PENCIL;
+    g.lineCap = 'round';
+    g.lineWidth = LOCK_BAR_PX * line;
+    g.beginPath();
+    for (const e of locks.now) if (edgeInArea(area, e)) lockMark(g, e, ox, oy, cell, 'bar');
+    g.stroke();
+    g.lineWidth = LOCK_CROSS_PX * line;
+    g.beginPath();
+    for (const e of locks.coming) if (edgeInArea(area, e)) lockMark(g, e, ox, oy, cell, 'cross');
+    g.stroke();
+  }
+
   // Landmarks, vaults and the exit, each once the player has laid eyes on it. Labels keep clear of their marks
   // however small the cells are drawn.
   for (const { cell: c, name } of world.landmarks) {
@@ -274,6 +300,36 @@ export function sketchMap(
   g.restore(); // the window's clip
 
   if (!mini) label(g, 'N', size - PAD, PAD / 2, 12, NORTH_LABEL);
+}
+
+/** Whether either cell of edge `e` is in `area`. */
+function edgeInArea(area: CellArea, e: number): boolean {
+  const [a, b] = edgeCells(e);
+  return inArea(area, a) || inArea(area, b);
+}
+
+/** Adds a lock's mark on edge `e` to the path: a `bar` along the edge, where the lock stands, or a `cross` on its middle. */
+function lockMark(g: CanvasRenderingContext2D, e: number, ox: number, oy: number, cell: number, mark: 'bar' | 'cross'): void {
+  const [a, b] = edgeCells(e);
+  // The edge's middle: halfway between the two cells' middles.
+  const x = ox + ((colOf(a) + colOf(b)) / 2 + 0.5) * cell, y = oy + ((rowOf(a) + rowOf(b)) / 2 + 0.5) * cell;
+  if (mark === 'bar') {
+    const half = Math.max(LOCK_MARK_MIN_PX, cell / 2);
+    // A vertical edge parts two cells side by side, so its line runs north to south.
+    if (edgeIsVertical(e)) {
+      g.moveTo(x, y - half);
+      g.lineTo(x, y + half);
+    } else {
+      g.moveTo(x - half, y);
+      g.lineTo(x + half, y);
+    }
+    return;
+  }
+  const r = Math.max(LOCK_MARK_MIN_PX, cell * LOCK_CROSS_SIZE);
+  g.moveTo(x - r, y - r);
+  g.lineTo(x + r, y + r);
+  g.moveTo(x + r, y - r);
+  g.lineTo(x - r, y + r);
 }
 
 /** A small, stable wobble in -1..1 per (wall, salt), so the pencil lines don't shimmer between redraws. */

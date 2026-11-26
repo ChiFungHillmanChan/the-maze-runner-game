@@ -39,7 +39,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'J', action: 'Open or close the journal, as Tab does' },
-  { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code, then People' },
+  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'Wheel', action: 'Zoom the map' },
   { keys: 'R', action: 'Centre the map' },
