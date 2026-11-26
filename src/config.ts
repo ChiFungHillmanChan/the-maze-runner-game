@@ -28,6 +28,11 @@ export const CONFIG = {
   /** Seconds a moving shift wall takes to slide into place. */
   SHIFT_DURATION: 10,
   VAULT_DOOR_TIME: 3,
+  /**
+   * The vault doors and the core door, which sink into the floor: one blocks the way (the player and the Husks' paths
+   * alike) until its top is down to `blockAbove` metres, below the eye, so the camera never passes through stone.
+   */
+  DOORS: { blockAbove: 1 },
   /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3. */
   VAULT_PERIODS: [2, 3],
   VAULT_WARN: 15,

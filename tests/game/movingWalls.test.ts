@@ -44,6 +44,10 @@ test('the core door blocks until its pose is down to DOOR_BLOCKS_ABOVE, by day o
     expect(has(tp, DOOR_BLOCKS_ABOVE + 0.01)).toBe(true);
     expect(has(tp, DOOR_BLOCKS_ABOVE)).toBe(false);
     expect(has(tp, 0)).toBe(false);
+    // M1, in metres: the door's top stands pose * WALL_H up. It blocks until that is down to a metre.
+    expect(has(tp, 3 / CONFIG.WALL_H)).toBe(true);
+    expect(has(tp, 1.1 / CONFIG.WALL_H)).toBe(true);
+    expect(has(tp, 0.9 / CONFIG.WALL_H)).toBe(false);
   }
 });
 

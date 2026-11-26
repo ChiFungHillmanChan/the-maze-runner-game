@@ -3,7 +3,7 @@ import type { TimePoint } from '../core/clock';
 import { DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical, toGrid } from '../core/grid';
 import { isActive, type Husk, type HuskMode } from '../core/husk';
 import type { RunWalls } from '../core/shiftWalls';
-import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../core/wallBoxes';
 import type { PlayerState } from '../game/player';
@@ -220,7 +220,7 @@ export class DebugOverlay {
 
     this.world.vaults.forEach((v) => {
       const c = edgeCenter(v.door);
-      const open = vaultDoorPoseAt(v, tp) <= 0.1;
+      const open = vaultDoorPoseAt(v, tp) <= DOOR_BLOCKS_ABOVE;
       g.strokeStyle = open ? 'rgba(200, 120, 70, 0.35)' : '#c87846';
       g.beginPath();
       segment(g, c, edgeIsVertical(v.door), CONFIG.CELL);

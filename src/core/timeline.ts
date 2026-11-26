@@ -11,8 +11,11 @@ const WAVES = CONFIG.WAVE_TIMES.length;
 const VAULT_OPEN_AT = CONFIG.WAVE_TIMES[1];
 const VAULT_CLOSE_AT = CONFIG.WAVE_TIMES[2];
 
-/** A vault door blocks the way once it has risen past this pose: for the player's collision and the Husks' paths alike. */
-export const DOOR_BLOCKS_ABOVE = 0.1;
+/**
+ * A vault door or the core door blocks the way while its pose is above this, for the player's collision and the
+ * Husks' paths alike. A door's top stands pose * WALL_H up, so this is CONFIG.DOORS.blockAbove metres of it (M1).
+ */
+export const DOOR_BLOCKS_ABOVE = CONFIG.DOORS.blockAbove / CONFIG.WALL_H;
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 const smoothstep = (u: number): number => u * u * (3 - 2 * u);
