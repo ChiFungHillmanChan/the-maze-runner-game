@@ -10,6 +10,7 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
+import { copyRunner, type RunnerSave } from '../people/runner';
 import { livePeople, peopleAtDawn, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
@@ -124,6 +125,11 @@ export class Game {
    * a snapshot of it; a death reloads that dawn's.
    */
   readonly people: PeopleState;
+  /**
+   * The runner test's pass and best time, and the map's forecast (people/runner), a copy of the save's (a New Game's is
+   * newRunner(), from startSave). Every dawn saves a copy of it; a death reloads that dawn's.
+   */
+  readonly runner: RunnerSave;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
@@ -179,6 +185,7 @@ export class Game {
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save.seen);
     this.people = livePeople(save.people);
+    this.runner = copyRunner(save.runner);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, this.graphicsTier());
@@ -506,7 +513,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people);
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner);
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
