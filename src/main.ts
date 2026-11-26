@@ -6,6 +6,8 @@ import {
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
+import { BODY_IDS } from './people/bodies';
+import { loadCharacters } from './render/characters';
 import { settingTier, tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
@@ -50,6 +52,12 @@ const autoTier = tierFor({ touch: touchOn(), shortSide: Math.min(screen.width, s
 const renderer = createRenderer(app, settingTier(autoTier, settings.quality));
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
+/**
+ * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
+ * C8): a run shows them once they are in. A failed load is said here, once; the runs play on without them.
+ */
+const characters = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS);
+characters.catch((e: unknown) => console.warn('[shiftwall] the people could not be loaded; runs go on without them', e));
 let game: Game | null = null;
 /** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
 let slot = 1;
@@ -164,7 +172,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   settingsPanel.hide();
   slot = runSlot;
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), autoTier,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), autoTier, characters,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),

@@ -5,7 +5,10 @@ import type { PlayerState } from './player';
 
 /** One step of play as the run systems see it: the player has moved and the use target is found. */
 export interface StepFrame {
-  /** Seconds of logic this step (clampDt's; 0 never comes here, as a paused run does not step). */
+  /**
+   * Real seconds of logic this step (clampDt's), not scaled by Game.timeScale: the clock advanced dt × timeScale. The
+   * first frame of a run can bring 0.
+   */
   dt: number;
   /** The game time after this step's clock advance. */
   tp: TimePoint;
@@ -21,7 +24,8 @@ export interface StepFrame {
  * - use: the player pressed E or Use on `t`; true when it handled it. Game asks every system before acting itself.
  * - step: each step of play, after the player moves and before the Husks.
  * - onClock: each event of the clock's own advance (a jump, a wake or sleep emits none).
- * - draw: each drawn frame, with the game step's `dt` (0 while paused) and the frame's real seconds `realDt`.
+ * - draw: each drawn frame, once the camera is placed and just before the render, with the game step's `dt` (0 while
+ *   paused) and the frame's real seconds `realDt`.
  * - holding: true while it holds time still.
  * - dispose: the run is over; free what it made.
  */

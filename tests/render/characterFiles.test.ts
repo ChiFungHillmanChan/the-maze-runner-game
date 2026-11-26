@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import * as THREE from 'three';
 import type { AnimationClip, Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { PART_ROLE } from '../../src/render/characters';
+import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, makePerson, motionClips, prepareBody } from '../../src/render/characters';
 
 const DIR = 'public/characters';
 /** The pack's 17 clips (P2-R1), spelt as the pack spells them. */
@@ -118,4 +119,41 @@ test('each body parses with GLTFLoader, and its bones answer every track of the 
     expect(skinned).toBeGreaterThan(0);
     for (const t of targets) expect(bones, `${id} lacks ${t}`).toContain(t);
   }
+});
+
+test('every body, in every pose of every clip, stays inside its culling sphere', async () => {
+  // Death ends lying a body's length forward, which a sphere fitted to the first pose drawn would cut off at the edge.
+  const clips = motionClips((await parseGlb('anims.glb')).animations);
+  const v = new THREE.Vector3(), centre = new THREE.Vector3();
+  let worst = 0;
+  for (const id of BODY_IDS) {
+    const person = makePerson(prepareBody((await parseGlb(`${id}.glb`)).scene), { skin: 0, hair: 0, shirt: 0, trousers: 0, accent: 0 });
+    let mesh!: THREE.SkinnedMesh;
+    person.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
+    const mixer = new THREE.AnimationMixer(person);
+    const position = mesh.geometry.getAttribute('position');
+    for (const [motion, clip] of clips) {
+      mixer.stopAllAction();
+      const action = mixer.clipAction(clip);
+      if (HOLD_LAST.has(motion)) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+      action.reset().play();
+      for (let k = 0; k <= 6; k++) {
+        mixer.setTime((clip.duration * k) / 6);
+        person.updateMatrixWorld(true);
+        mesh.skeleton.update();
+        const sphere = mesh.boundingSphere!.clone().applyMatrix4(mesh.matrixWorld);
+        centre.copy(sphere.center);
+        for (let i = 0; i < position.count; i++) {
+          mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
+          worst = Math.max(worst, v.distanceTo(centre) / sphere.radius);
+        }
+      }
+    }
+  }
+  expect(worst).toBeLessThan(1);
+  expect(worst).toBeGreaterThan(0.8); // and it is not needlessly loose
+  expect(FIGURE_BOUNDS.y).toBeGreaterThan(0);
 });

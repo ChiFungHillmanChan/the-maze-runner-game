@@ -3,8 +3,9 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Palette } from '../../src/people/bodies';
 import {
-  CLIP_NAMES, FEATURE_COLOUR, HOLD_LAST, PART_ROLE, figureYaw, makePerson, prepareBody, type Motion,
+  CLIP_NAMES, FEATURE_COLOUR, FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, disposePerson, figureYaw, makePerson, prepareBody, type Motion,
 } from '../../src/render/characters';
+import { PER_PART, SOURCE, skinnedMeshes, synthBody } from './synthBody';
 
 const PACK_CLIPS = [
   'Idle', 'Walk', 'Run', 'Death', 'RecieveHit', 'PickUp', 'Walk_Carry', 'Run_Carry', 'Roll', 'Jump', 'SitDown', 'StandUp',
@@ -12,52 +13,6 @@ const PACK_CLIPS = [
 ];
 const CODE_CLIPS = ['crouchWalk', 'talk', 'chop', 'dig'];
 const MOTIONS: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
-
-/** Vertices per synthetic part: a strip of triangles from y = 0 up to y = 2, two to a part. */
-const PER_PART = 4;
-const SOURCE = [0x804020, 0x204080, 0x408020, 0x202020, 0xe0e0d0];
-
-/**
- * A loaded body as GLTFLoader gives it: a scene root holding the armature (two bones) and, beside it, a group of
- * skinned meshes on one skeleton, one per part, each with its own flat material named after the part.
- */
-function synthBody(parts: string[]): THREE.Group {
-  const root = new THREE.Group();
-  const armature = new THREE.Object3D();
-  armature.name = 'CharacterArmature';
-  const hips = new THREE.Bone();
-  hips.name = 'Hips';
-  const leg = new THREE.Bone();
-  leg.name = 'LowerLegL';
-  leg.position.y = 1;
-  hips.add(leg);
-  const group = new THREE.Group();
-  armature.add(group, hips);
-  root.add(armature);
-  root.updateMatrixWorld(true);
-  const skeleton = new THREE.Skeleton([hips, leg]);
-  parts.forEach((name, i) => {
-    const geo = new THREE.BufferGeometry();
-    const y0 = (2 * i) / parts.length, y1 = (2 * (i + 1)) / parts.length;
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, y0, 0, 0.3, y0, 0, 0, y1, 0, 0.3, y1, 0], 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(PER_PART * 3).fill(0).map((_, k) => (k % 3 === 2 ? 1 : 0)), 3));
-    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
-    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
-    geo.setIndex([0, 1, 2, 2, 1, 3]);
-    const mat = new THREE.MeshStandardMaterial({ name, color: SOURCE[i] });
-    const mesh = new THREE.SkinnedMesh(geo, mat);
-    mesh.name = `part${i}`;
-    group.add(mesh);
-    mesh.bind(skeleton, new THREE.Matrix4());
-  });
-  return root;
-}
-
-const skinnedMeshes = (o: THREE.Object3D) => {
-  const out: THREE.SkinnedMesh[] = [];
-  o.traverse((c) => { if ((c as THREE.SkinnedMesh).isSkinnedMesh) out.push(c as THREE.SkinnedMesh); });
-  return out;
-};
 
 const PALETTE: Palette = { skin: 0xc68c64, hair: 0x3a2412, shirt: 0x5a7a4a, trousers: 0x40444c, accent: 0x7a5030 };
 
@@ -138,6 +93,52 @@ test('the face (eyes and brows) is painted FEATURE_COLOUR, near-black, whatever 
       expect(color.getZ(v)).toBeCloseTo(want.b, 6);
     }
   }
+});
+
+test('disposing a person frees only its own colour, geometry and bones, never what it shares', () => {
+  const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
+  const a = makePerson(t, PALETTE), b = makePerson(t, PALETTE);
+  const [ma] = skinnedMeshes(a), [mb] = skinnedMeshes(b);
+  // What the renderer frees on a geometry's dispose event is its index and every attribute it holds then
+  // (WebGLGeometries); a shared buffer freed there would leave the other figures drawing from a deleted one.
+  const freed: { attributes: string[]; index: boolean }[] = [];
+  ma.geometry.addEventListener('dispose', () => freed.push({ attributes: Object.keys(ma.geometry.attributes), index: ma.geometry.index !== null }));
+  let shared = 0;
+  t.mesh.geometry.addEventListener('dispose', () => shared++);
+  mb.geometry.addEventListener('dispose', () => shared++);
+  (t.mesh.material as THREE.Material).addEventListener('dispose', () => shared++);
+  ma.skeleton.computeBoneTexture();
+  const bones = ma.skeleton.boneTexture!;
+  let bonesFreed = 0;
+  bones.addEventListener('dispose', () => bonesFreed++);
+  const before = Object.fromEntries(Object.entries(t.mesh.geometry.attributes).map(([k, v]) => [k, v]));
+  disposePerson(a);
+  expect(freed).toEqual([{ attributes: ['color'], index: false }]);
+  expect(shared).toBe(0);
+  expect(bonesFreed).toBe(1);
+  expect(t.mesh.geometry.attributes).toEqual(before);
+  for (const [name, attr] of Object.entries(t.mesh.geometry.attributes)) {
+    if (name !== 'color') expect(mb.geometry.getAttribute(name)).toBe(attr);
+  }
+  expect(mb.geometry.index).toBe(t.mesh.geometry.index);
+});
+
+test('a figure culls by a fixed sphere round its feet, which moves and turns with it', () => {
+  const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
+  const person = makePerson(t, PALETTE);
+  const [mesh] = skinnedMeshes(person);
+  person.position.set(5, 0, -3);
+  person.rotation.y = 1.1;
+  person.updateMatrixWorld(true);
+  const sphere = mesh.boundingSphere!.clone().applyMatrix4(mesh.matrixWorld);
+  expect(sphere.center.x).toBeCloseTo(5, 6);
+  expect(sphere.center.y).toBeCloseTo(FIGURE_BOUNDS.y, 6);
+  expect(sphere.center.z).toBeCloseTo(-3, 6);
+  expect(sphere.radius).toBeCloseTo(FIGURE_BOUNDS.radius, 6);
+  // Culling never replaces it with one fitted to the pose of the moment (three computes one only when there is none).
+  const kept = mesh.boundingSphere;
+  new THREE.Frustum().intersectsObject(mesh);
+  expect(mesh.boundingSphere).toBe(kept);
 });
 
 test('a figure at yaw 0 faces −z', () => {

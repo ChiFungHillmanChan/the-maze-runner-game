@@ -152,8 +152,16 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
 }
 
 /**
+ * A figure's culling sphere, in metres from its feet: centred `y` up, `radius` round. A skinned mesh otherwise fits
+ * one to the first pose it is drawn in and keeps it, so a figure that later lay down (Death ends a body's length
+ * forward) could vanish at the edge of the screen. This one holds every pose of every clip (tests/render/characterFiles).
+ */
+export const FIGURE_BOUNDS = { y: 0.9, radius: 2.2 } as const;
+
+/**
  * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,
- * except a new per-vertex `color` that paints each part the colour of its role (PART_ROLE).
+ * except a new per-vertex `color` that paints each part the colour of its role (PART_ROLE). It culls by
+ * FIGURE_BOUNDS. Free it with disposePerson, never by disposing its geometry, which would free the shared buffers.
  */
 export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
   const root = cloneSkinned(t.root);
@@ -181,7 +189,30 @@ export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
   mesh.geometry = geo;
+
+  // FIGURE_BOUNDS in the mesh's own space, which the culling sphere is kept in: the root's own space is the figure's
+  // metres scaled by root.scale.
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+  const scale = root.scale.x * toRoot.getMaxScaleOnAxis();
+  const centre = new THREE.Vector3(0, FIGURE_BOUNDS.y / root.scale.x, 0).applyMatrix4(toRoot.invert());
+  mesh.boundingSphere = new THREE.Sphere(centre, FIGURE_BOUNDS.radius / scale);
   return root;
+}
+
+/**
+ * Frees what one person (makePerson) holds on the GPU of its own: its `color` buffer, its geometry and its bones'
+ * texture. Every other attribute, the index and the material are the template's, shared by everyone of that body, so
+ * the geometry lets go of them first: the renderer frees all a geometry still holds when it is disposed.
+ */
+export function disposePerson(person: THREE.Object3D): void {
+  for (const mesh of skinnedMeshes(person)) {
+    const geo = mesh.geometry;
+    for (const name of Object.keys(geo.attributes)) if (name !== 'color') geo.deleteAttribute(name);
+    geo.setIndex(null);
+    geo.dispose();
+    mesh.skeleton.dispose();
+  }
 }
 
 /** A figure's rotation.y for a facing `yaw` (the player's convention: yaw 0 faces −z). The model faces +z. */

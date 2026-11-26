@@ -2,6 +2,7 @@ import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
 import type { RunState } from '../core/rules';
+import type { PeopleSim } from '../people/sim';
 import { DEBUG_CONTROLS } from '../ui/controls';
 import { nextDawnCycle, nextWaveJump, type DebugOverlay } from '../ui/debug';
 import type { GameUi } from './gameUi';
@@ -18,6 +19,7 @@ export interface DebugHost {
   readonly player: PlayerState;
   readonly audio: Pick<AudioEngine, 'scream' | 'setMaster'>;
   readonly ui: Pick<GameUi, 'notify' | 'toggleMapReveal'>;
+  readonly people: Pick<PeopleSim, 'everyoneHome'>;
   /** Game seconds per real second (Game.timeScale). */
   setTimeScale(scale: number): void;
   /** A turning point of the run, through runFlow (Game.flow): the dawn a jump crossed or landed on. */
@@ -31,7 +33,7 @@ export interface DebugHost {
 
 /** Registers the run's debug keys (DEBUG_CONTROLS) on `debug`. */
 export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
-  const { clock, run, night, player, audio, ui } = host;
+  const { clock, run, night, player, audio, ui, people } = host;
   debug.addKey('1', DEBUG_CONTROLS['1'], () => host.setTimeScale(1));
   debug.addKey('2', DEBUG_CONTROLS['2'], () => host.setTimeScale(10));
   debug.addKey('3', DEBUG_CONTROLS['3'], () => host.setTimeScale(60));
@@ -58,6 +60,9 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
   debug.addKey('Alt+R', DEBUG_CONTROLS['Alt+R'], () => (debug.reveal = !debug.reveal)); // R centres the journal map (ruling R12)
   debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => ui.toggleMapReveal());
   debug.addKey('G', DEBUG_CONTROLS['G'], () => ui.notify(`God mode ${(night.god = !night.god) ? 'on' : 'off'}`));
+  // P alone grants the pages.
+  debug.addKey('Alt+P', DEBUG_CONTROLS['Alt+P'], () =>
+    ui.notify(`Everyone stays in the base: ${(people.everyoneHome = !people.everyoneHome) ? 'on' : 'off'}`));
   debug.addKey('H', DEBUG_CONTROLS['H'], () => ui.notify(night.debugSpawn(player, clock.timePoint())));
   debug.addKey('K', DEBUG_CONTROLS['K'], () => {
     const c = debugScream(player);

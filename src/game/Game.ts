@@ -14,6 +14,7 @@ import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
+import type { CharacterKit } from '../render/characters';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import { RenderScale, settingTier, type Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
@@ -31,6 +32,7 @@ import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import type { PauseReason } from './pause';
+import { PeopleSystem } from './people';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import {
@@ -97,6 +99,11 @@ export interface GameOptions {
    * Touch mode coming on later does not change it.
    */
   autoTier: Tier;
+  /**
+   * The people's figures, loading since the page opened and shared by every run (ruling C8): they join the scene once
+   * loaded, and if the load fails the run plays on without them.
+   */
+  characters: Promise<CharacterKit>;
 }
 
 /** One run, from its first frame to dispose(). */
@@ -120,6 +127,8 @@ export class Game {
   readonly ui: GameUi;
   /** People, duties and base life plug in here (RunSystem); Game steps, draws and frees them in order. */
   readonly systems: RunSystem[] = [];
+  /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
+  readonly peopleSystem: PeopleSystem;
   /** Game seconds per real second. The debug keys 1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -201,6 +210,11 @@ export class Game {
       // Only the Husks in range of the player: the frozen ones far off make no sound.
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
     };
+    this.peopleSystem = new PeopleSystem({
+      seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
+      timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.view.quality.tier, player: this.player,
+    });
+    this.systems.push(this.peopleSystem);
 
     const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
     this.ui = new GameUi(opts.uiRoot, run, () => this.doors.startEscape(), () => this.audio.buzz());
@@ -519,13 +533,13 @@ export class Game {
     this.dust.update(dt, this.maze.moving, sky.fogColor);
     if (!paused) this.base.update(this.viewSeconds); // the fire's flicker has a random part, so frozen time is not enough
     this.night.animate(dt);
-    for (const s of this.systems) s.draw?.(dt, realDt);
     this.view.setLantern(this.night.lanternOn);
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds);
     this.view.followShadow(p.x, p.z);
+    for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     renderer.render(scene, camera);
   }
 
@@ -533,7 +547,7 @@ export class Game {
     const debug = new DebugOverlay(uiRoot, this.world);
     const { clock, run, night, player, audio, ui } = this;
     addDebugKeys(debug, {
-      clock, run, night, player, audio, ui, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
+      clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
     });
     return debug;

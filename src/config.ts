@@ -206,9 +206,17 @@ export const CONFIG = {
    * person keeps from anything solid, where they stand and along every walk (people/walkGraph segmentClear). walk and
    * jog: their speeds in m/s; runners jog every walk. jitter: seconds either way a routine stop's start is moved by,
    * day by day (people/routine stopsFor). yieldMax: seconds at most a walking person waits for the player on their
-   * path before walking through (ruling C2); every walk leaves twice that before the next stop.
+   * path before walking through (ruling C2); every walk leaves twice that before the next stop, so a walk is held
+   * that long at most in all (people/sim). yieldDist: metres from the player inside which the route just ahead of a
+   * walker counts as blocked.
+   * draw (render/people): nobody is drawn past `far` m or out of view; within `animate[tier]` m a figure's animation
+   * steps every frame, and further out every `slowEvery`th frame on the time summed since; figures cast shadows only on
+   * High and only within `shadow` m.
    */
-  PEOPLE: { height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3 },
+  PEOPLE: {
+    height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3, yieldDist: 0.9,
+    draw: { far: 60, animate: { high: 35, medium: 30, low: 20 }, slowEvery: 4, shadow: 25 },
+  },
 
   /**
    * Trust (spec §6.5): each person's in the newcomer, 0..max, from their trustStart (people/cast). It reads as four

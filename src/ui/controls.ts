@@ -90,6 +90,7 @@ export const DEBUG_CONTROLS = {
   'Alt+R': 'reveal pages, exit, vaults',
   'Alt+M': 'reveal the journal map',
   G: 'god mode',
+  'Alt+P': 'everyone stays in the base',
   H: 'spawn a Husk',
   K: 'play a Husk scream 6 m ahead',
   'Alt+V': 'mute sound',
