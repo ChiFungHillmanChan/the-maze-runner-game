@@ -231,3 +231,33 @@ test('a change of tier mid-run starts the scale afresh: no hold, ceiling or step
   expect(step.scale).toBe(1);
   expect(windows(step, 1, () => 31)).toEqual([0.9]); // carried over, 31 fps would fail the old step's check: undone and held
 });
+
+test('RenderScale honours a custom floor and ceiling, and exposes the last window and whether it holds', () => {
+  const floor = new RenderScale({ minScale: 0.85 });
+  expect(floor.lastFps).toBeNull();
+  expect(floor.windows).toBe(0);
+  expect(windows(floor, 4, fillBound(20))).toEqual([0.9, 0.85, 0.85, 0.85]); // steps of 0.1 stop at the floor
+  expect(floor.lastFps).toBeCloseTo(20 / 0.85 ** 2, 0);
+  expect(floor.windows).toBe(4);
+
+  const ceiling = new RenderScale({ maxScale: 0.9 });
+  expect(ceiling.scale).toBe(0.9); // starts at the ceiling
+  expect(windows(ceiling, 1, () => 30)).toEqual([0.8]);
+  expect(windows(ceiling, 6, () => 60)).toEqual([0.8, 0.9, 0.9, 0.9, 0.9, 0.9]); // fast windows stop at 0.9
+
+  const fixed = new RenderScale({ minScale: 0.75, maxScale: 0.75 }); // a scale that cannot move
+  expect(fixed.scale).toBe(0.75);
+  expect(windows(fixed, 3, () => 30)).toEqual([0.75, 0.75, 0.75]);
+  expect(windows(fixed, 4, () => 60)).toEqual([0.75, 0.75, 0.75, 0.75]);
+
+  const held = new RenderScale();
+  expect(held.isHeld).toBe(false);
+  windows(held, 3, () => 30); // 1 → 0.9, the step gains nothing, undone and held
+  expect(held.isHeld).toBe(true);
+});
+
+test('RenderScale thresholds can be set: a 30 fps limit judges against 25 and 28', () => {
+  const s = new RenderScale({ lowFps: 25, highFps: 28 });
+  expect(play(s, 6, 30)).toEqual([]); // 30 fps is fast, not slow, and 1 is the top
+  expect(play(s, 2, 24)).toEqual([0.9]);
+});

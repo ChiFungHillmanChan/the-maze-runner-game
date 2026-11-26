@@ -1,0 +1,135 @@
+import { CONFIG } from '../../config';
+import { RenderScale } from '../quality';
+import type { GraphicsValues, SettingKey } from './settings';
+
+// Keeping it smooth while playing (design 6.5). Resolution goes first, by RenderScale; once it is at its floor and the
+// game is still slow, effects come down one step at a time. Pure, so it runs in Node. The controller owns an instance,
+// applies each step on top of the player's saved values for the session only, and tells the player.
+
+/** The order effects come down: soft corner shadows, shadows, grass, detail distance, glow and colour, fog and smoke. */
+export const STEP_ORDER: readonly SettingKey[] = ['ao', 'shadows', 'grass', 'detail', 'glow', 'fx'];
+
+/** The level one below `key`'s now, or undefined when it has none to give (shadows stop at low: off is the player's to choose). */
+function lowered(v: GraphicsValues, key: SettingKey): GraphicsValues[SettingKey] | undefined {
+  switch (key) {
+    case 'ao':
+      return v.ao ? false : undefined;
+    case 'glow':
+      return v.glow ? false : undefined;
+    case 'fx':
+      return v.fx === 'high' ? 'low' : undefined;
+    case 'shadows':
+      return v.shadows === 'ultra' ? 'high' : v.shadows === 'high' ? 'medium' : v.shadows === 'medium' ? 'low' : undefined;
+    case 'grass':
+      return v.grass === 'dense' ? 'normal' : v.grass === 'normal' ? 'short' : undefined;
+    case 'detail':
+      return v.detail === 'far' ? 'medium' : v.detail === 'medium' ? 'near' : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** The next step down: the first setting in STEP_ORDER that is shown, not blocked and has a level below, one level. Null when none. */
+export function nextStep(
+  v: GraphicsValues,
+  blocked: ReadonlySet<SettingKey>,
+  available: ReadonlySet<SettingKey>,
+): { key: SettingKey; to: GraphicsValues[SettingKey] } | null {
+  for (const key of STEP_ORDER) {
+    if (blocked.has(key) || !available.has(key)) continue;
+    const to = lowered(v, key);
+    if (to !== undefined) return { key, to };
+  }
+  return null;
+}
+
+/** Slow windows in a row at the floor that call for a step. */
+const SLOW_WINDOWS = 2;
+
+/**
+ * Resolution first, then effects. A RenderScale does the resolution; this watches its windows. A step comes when the
+ * scale is at its floor, not held, and two windows in a row at the floor ran slow, with the setting on. The count then
+ * starts again. The step is checked on the next window: if that is not at least minGain faster than the slow one, the
+ * game is at a cap lowering cannot beat (iOS Low Power, Energy Saver), so the step is undone and nothing is lowered
+ * again. With dynamic resolution on, the scale's own hold usually finds such a cap before it reaches the floor.
+ * Effects are never raised here.
+ */
+export class KeepSmooth {
+  private readonly rs: RenderScale;
+  /** The scale at which no more resolution can be given up: 0.7, or the player's own when lower; with dynamic resolution off, the scale itself. */
+  private readonly floor: number;
+  /** Below this frame rate a window is slow: 45, or 25 at a 30 fps limit. */
+  private readonly lowFps: number;
+  /** Slow windows in a row at the floor since the last step. */
+  private slow = 0;
+  /** The step taken last, until the next window has judged it. */
+  private stepKey: SettingKey | null = null;
+  /** The frame rate of the slow window behind that step. */
+  private stepFrom = 0;
+  /** A step gained nothing and was undone: no more steps. */
+  private stopped = false;
+
+  constructor(v: GraphicsValues) {
+    const fixed = !v.dynamicRes;
+    const limited = v.fpsLimit === 30;
+    this.floor = fixed ? v.resScale : Math.min(CONFIG.QUALITY.minScale, v.resScale);
+    this.lowFps = limited ? 25 : CONFIG.QUALITY.lowFps;
+    this.rs = new RenderScale({
+      minScale: this.floor,
+      maxScale: fixed ? v.resScale : 1,
+      lowFps: this.lowFps,
+      highFps: limited ? 28 : CONFIG.QUALITY.highFps,
+    });
+  }
+
+  /** The render scale to draw at now. */
+  get scale(): number {
+    return this.rs.scale;
+  }
+
+  /**
+   * Counts one played frame `dt` seconds long, `v` being the values in force now (steps already taken included; it is
+   * not changed). A new scale, a step down, an undo of the last step, or null; null allocates nothing.
+   */
+  frame(
+    dt: number,
+    v: GraphicsValues,
+    blocked: ReadonlySet<SettingKey>,
+    available: ReadonlySet<SettingKey>,
+  ): { kind: 'scale'; scale: number } | { kind: 'step'; key: SettingKey; to: GraphicsValues[SettingKey] } | { kind: 'undo'; key: SettingKey } | null {
+    const rs = this.rs;
+    const windows = rs.windows;
+    const atFloor = rs.scale <= this.floor; // where this window was judged, before it could move the scale
+    const moved = rs.frame(dt);
+    if (rs.windows === windows) return null; // no window closed
+    const fps = rs.lastFps as number;
+
+    const key = this.stepKey;
+    if (key !== null) {
+      this.stepKey = null;
+      if (fps < this.stepFrom * (1 + CONFIG.QUALITY.minGain)) {
+        this.stopped = true;
+        this.slow = 0;
+        return { kind: 'undo', key };
+      }
+    }
+    if (moved) {
+      this.slow = 0;
+      return { kind: 'scale', scale: rs.scale };
+    }
+    if (!atFloor || rs.isHeld || fps >= this.lowFps) {
+      this.slow = 0;
+      return null;
+    }
+    if (++this.slow < SLOW_WINDOWS || this.stopped || !v.autoSmooth) return null;
+    const step = nextStep(v, blocked, available);
+    if (step === null) {
+      this.slow = SLOW_WINDOWS;
+      return null;
+    }
+    this.slow = 0;
+    this.stepKey = step.key;
+    this.stepFrom = fps;
+    return { kind: 'step', key: step.key, to: step.to };
+  }
+}
