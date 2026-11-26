@@ -97,23 +97,58 @@ export function locksOfNight(layout: Layout, night: number): readonly number[] {
   return layout.locks[night];
 }
 
+/** How a night's locks change at its nightfall; see lockChanges. */
+interface LockChanges {
+  readonly rising: readonly number[];
+  readonly sinking: readonly number[];
+  readonly held: readonly number[];
+}
+
+/** What depends only on (layout, night): the changes, and every edge that can show that night, ascending. */
+interface NightLocks {
+  changes: LockChanges;
+  edges: readonly number[];
+}
+
+/** Per layout, the last few nights' NightLocks, oldest first: locksAt and lockPoseAt run every frame, in one night. */
+const NIGHT_LOCKS = new WeakMap<Layout, Map<number, NightLocks>>();
+const NIGHT_LOCKS_KEPT = 4;
+
+function nightLocks(layout: Layout, night: number): NightLocks {
+  let nights = NIGHT_LOCKS.get(layout);
+  if (!nights) NIGHT_LOCKS.set(layout, (nights = new Map()));
+  const known = nights.get(night);
+  if (known) return known;
+  const tonight = locksOfNight(layout, night), before = locksOfNight(layout, night - 1);
+  const made: NightLocks = {
+    changes: Object.freeze({
+      rising: Object.freeze(tonight.filter((e) => !before.includes(e))),
+      sinking: Object.freeze(before.filter((e) => !tonight.includes(e))),
+      held: Object.freeze(tonight.filter((e) => before.includes(e))),
+    }),
+    edges: Object.freeze([...new Set([...before, ...tonight])].sort((a, b) => a - b)),
+  };
+  if (nights.size >= NIGHT_LOCKS_KEPT) nights.delete(nights.keys().next().value!);
+  nights.set(night, made);
+  return made;
+}
+
 /**
  * How night `night`'s locks change at its nightfall, each list ascending: `rising` locks it alone, `sinking` the night
- * before's that it lets go, and `held` both nights', which stay up.
+ * before's that it lets go, and `held` both nights', which stay up. Memoised per layout and night, and frozen: the same
+ * object comes back for the same night.
  */
-export function lockChanges(layout: Layout, night: number): { rising: number[]; sinking: number[]; held: number[] } {
-  const tonight = locksOfNight(layout, night), before = locksOfNight(layout, night - 1);
-  return {
-    rising: tonight.filter((e) => !before.includes(e)),
-    sinking: before.filter((e) => !tonight.includes(e)),
-    held: tonight.filter((e) => before.includes(e)),
-  };
+export function lockChanges(layout: Layout, night: number): LockChanges {
+  return nightLocks(layout, night).changes;
 }
 
 /**
  * 0 = down in the floor, 1 = up across its passage. A lock rises with wave 1 of its night, over SHIFT_DURATION with the
  * shift walls' easing, and holds until the next nightfall, when it sinks the same way unless that night locks it again.
  * By day and at dusk of day d the locks of night d − 1 stand; at dawn, those of night d.
+ *
+ * At a nightfall a sinking lock and a rising one can both stand above DOOR_BLOCKS_ABOVE at once, for about 7.8 s in
+ * about 4% of nightfalls (ruling P3-PF18): the overlap is left as it is.
  */
 export function lockPoseAt(layout: Layout, edge: number, tp: TimePoint): number {
   switch (tp.phase) {
@@ -135,8 +170,12 @@ export function lockPoseAt(layout: Layout, edge: number, tp: TimePoint): number 
 
 /** Every lock edge with a pose above 0 at `tp`, in edge order: last night's and tonight's are the only ones that can be. */
 export function locksAt(layout: Layout, tp: TimePoint): { edge: number; pose: number }[] {
-  const edges = [...new Set([...locksOfNight(layout, tp.day - 1), ...locksOfNight(layout, tp.day)])].sort((a, b) => a - b);
-  return edges.map((edge) => ({ edge, pose: lockPoseAt(layout, edge, tp) })).filter(({ pose }) => pose > 0);
+  const out: { edge: number; pose: number }[] = [];
+  for (const edge of nightLocks(layout, tp.day).edges) {
+    const pose = lockPoseAt(layout, edge, tp);
+    if (pose > 0) out.push({ edge, pose });
+  }
+  return out;
 }
 
 /** The edges of the locks standing above DOOR_BLOCKS_ABOVE at `tp`, ascending: the ones that block the way. */

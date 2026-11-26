@@ -33,7 +33,7 @@ export function nightView(world: Layout, night: number): NightView {
     night,
     zones: [...zones].sort((a, b) => a - b),
     locks: [...locksOfNight(world, night)],
-    unlocks: lockChanges(world, night).sinking,
+    unlocks: [...lockChanges(world, night).sinking],
     vaults: world.vaults.flatMap((v, i) => (vaultOpensOn(v, night) ? [i] : [])),
   };
 }
