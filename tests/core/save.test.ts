@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
+import { MapMemory } from '../../src/core/mapMemory';
 import type { Stroke } from '../../src/core/mapMarks';
 import { mulberry32 } from '../../src/core/rng';
 import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
 import { presentAt } from '../../src/people/routine';
+import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
 import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
+import { hudDay } from '../../src/ui/hud';
 import {
   LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
   importSave, loadSettings, loadSlot, loadSlotMarks, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
@@ -17,7 +20,7 @@ const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k
 /** Every key a store holds. */
 const keysOf = (kv: KV): string[] => { const keys: string[] = []; for (const k of ['shiftwall.save.v1', 'shiftwall.marks.v1', SETTINGS_KEY, ...[1, 2, 3].flatMap(s => [slotKey(s), slotMarksKey(s)])]) if (kv.getItem(k) !== null) keys.push(k); return keys; };
 // The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
-const data: SaveData = { v: 3, seed: 7, cycle: 3, pages: [true, false, false, false, false, false], caught: 1, nightsOutside: 1, seen: [-1, 0, 2, ...new Array<number>(CELL_COUNT - 3).fill(-1)], coreDoorOpen: false, people: newPeople() };
+const data: SaveData = { v: 4, seed: 7, cycle: 3, pages: [true, false, false, false, false, false], caught: 1, nightsOutside: 1, seen: [-1, 0, 2, ...new Array<number>(CELL_COUNT - 3).fill(-1)], coreDoorOpen: false, people: newPeople(), runner: newRunner() };
 /** The test's own run-length encoder, so the loader is checked against more than encodeRuns: [value, count, ...]. */
 const rle = (a: readonly unknown[]): unknown[] => { const out: unknown[] = []; for (const v of a) { if (out.length && out[out.length - 2] === v) (out[out.length - 1] as number)++; else out.push(v, 1); } return out; };
 const boomKv = (): KV => ({ getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} });
@@ -238,13 +241,13 @@ test('importSave refuses wrong kind, wrong version, bad seen and oversize marks 
   expect(importSave(text)).toEqual({ save: withPos, marks }); // a real export round-trips equal
   const file = JSON.parse(text) as { kind: string; v: number; save: Record<string, unknown>; marks: unknown };
   expect(file.kind).toBe('shiftwall-save');
-  expect(file.v).toBe(3);
+  expect(file.v).toBe(4);
   const edit = (patch: Record<string, unknown>) => JSON.stringify({ ...file, ...patch });
   const refused = [
     '', '{', 'null', '[]', '"shiftwall-save"', // not a save file at all
     edit({ kind: 'other-game' }), edit({ kind: undefined }), // another game's file
-    edit({ v: 1 }), edit({ v: 4 }), edit({ save: { ...file.save, v: 1 } }), edit({ save: { ...file.save, v: 4 } }), // another version
-    edit({ v: 2 }), edit({ save: { ...file.save, v: 2 } }), // a file and its save of two versions
+    edit({ v: 1 }), edit({ v: 5 }), edit({ save: { ...file.save, v: 1 } }), edit({ save: { ...file.save, v: 5 } }), // another version
+    edit({ v: 2 }), edit({ v: 3 }), edit({ save: { ...file.save, v: 2 } }), edit({ save: { ...file.save, v: 3 } }), // a file and its save of two versions
     JSON.stringify({ ...withPos, seen: rle(withPos.seen), v: 1 }), // a v1-style save, as it sat in the browser
     edit({ save: { ...file.save, seen: withPos.seen } }), // seen not run-length encoded
     edit({ save: { ...file.save, seen: [-1, CELL_COUNT - 1] } }), // seen short of the map
@@ -367,14 +370,19 @@ test('a day-60 save with 300 flags fits in 200 kB', () => {
   expect(importSave(text)).toEqual({ save, marks });
 });
 
-/** `save` as a v2 build stored it: no people block, `seen` run-length encoded. */
+/** `save` as a v2 build stored it: no people block and no runner block, `seen` run-length encoded. */
 const v2Stored = (save: SaveData): Record<string, unknown> => {
-  const { people: _, ...rest } = save;
+  const { people: _, runner: __, ...rest } = save;
   return { ...rest, v: 2, seen: rle(save.seen) };
 };
+/** `save` as a v3 build stored it: its people block but no runner block, `seen` run-length encoded. */
+const v3Stored = (save: SaveData): Record<string, unknown> => {
+  const { runner: _, ...rest } = save;
+  return { ...rest, v: 3, seen: rle(save.seen) };
+};
 
-describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', () => {
-  test('a v3 save round-trips with its people', () => {
+describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
+  test('a save round-trips with its people', () => {
     const kv = mem();
     const p = livePeople(newPeople());
     setFlag(p, 'met.bram', 2); setFlag(p, 'story.bram.1', 3); setFlag(p, 'spied.dace', 3);
@@ -385,14 +393,14 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
     Object.assign(p, { felled: 3, fedFor: 4, hands: 'meal' });
     const save: SaveData = { ...data, people: snapshotPeople(p) };
     expect(saveSlot(kv, 1, save, [])).toBe(true);
-    expect(JSON.parse(kv.getItem(slotKey(1))!).v).toBe(3);
+    expect(JSON.parse(kv.getItem(slotKey(1))!).v).toBe(4);
     const back = loadSlot(kv, 1)!;
     expect(back).toEqual(save);
     expect('today' in back.people).toBe(false);
     expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [] });
   });
 
-  test('a day-40 v2 save migrates: default people, the slot reads Day 40', () => {
+  test('a v2 save migrates through v3 to v4: default people, a new runner block, the slot reads Day 40', () => {
     const kv = mem();
     const seen = new Array<number>(CELL_COUNT).fill(-1); seen[100] = 117; seen[101] = 3;
     // Exactly as a v2 build wrote it at the dawn of cycle 39.
@@ -403,25 +411,27 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
     kv.setItem(slotKey(2), JSON.stringify(v2));
     kv.setItem(slotMarksKey(2), JSON.stringify({ seed: 4242, strokes: [[1, 2, 3, 4]] }));
     const save = loadSlot(kv, 2)!;
-    expect(save).toEqual({ ...v2, v: 3, seen, people: newPeople() });
+    expect(save).toEqual({ ...v2, v: 4, seen, people: newPeople(), runner: newRunner() });
     expect(save.people).toEqual(newPeople());
     expect(slotSummaries(kv)).toEqual([null, { slot: 2, day: 40, seed: 4242 }, null]);
-    // Writes and exports are v3; the export loads back as the same save, marks and all.
+    // Writes and exports are v4; the export loads back as the same save, marks and all.
     const file = JSON.parse(exportSlot(kv, 2)!);
-    expect(file.v).toBe(3);
-    expect(file.save.v).toBe(3);
+    expect(file.v).toBe(4);
+    expect(file.save.v).toBe(4);
     expect(file.save.people).toEqual(newPeople());
+    expect(file.save.runner).toEqual(newRunner());
     expect(importSave(exportSlot(kv, 2)!)).toEqual({ save, marks: [[1, 2, 3, 4]] });
     expect(saveSlot(kv, 2, save, [[1, 2, 3, 4]])).toBe(true);
-    expect(JSON.parse(kv.getItem(slotKey(2))!).v).toBe(3);
+    expect(JSON.parse(kv.getItem(slotKey(2))!).v).toBe(4);
     expect(loadSlot(kv, 2)).toEqual(save);
     // Both arrivals came up long before day 40: they are in the base from the resumed dawn on.
     for (const id of ['tove', 'arlo'] as const) {
       expect(presentAt(npcDef(id), continueTime(save.cycle))).toBe(true);
       expect(presentAt(npcDef(id), { day: 40, phase: 'day', t: 0 })).toBe(true);
     }
-    // A v2 save is read as strictly as ever, and a people block it holds is not its own: it is ignored.
+    // A v2 save is read as strictly as ever, and a people or runner block it holds is not its own: it is ignored.
     expect(loadSlot(stored({ ...v2Stored(data), people: { trust: { rook: 99 } } }), 1)?.people).toEqual(newPeople());
+    expect(loadSlot(stored({ ...v2Stored(data), runner: { passedOn: 6, best: 25, forecast: 1 } }), 1)?.runner).toEqual(newRunner());
     expect(loadSlot(stored({ ...v2Stored(data), caught: -1 }), 1)).toBeNull();
     expect(loadSlot(stored({ ...v2Stored(data), seen: data.seen }), 1)).toBeNull();
   });
@@ -430,12 +440,12 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
     const marks: Stroke[] = [[2, 3, 4, 5]];
     const withPos: SaveData = { ...data, cycle: 12, pos: { x: 3, z: -4, yaw: 1 } };
     const text = JSON.stringify({ kind: 'shiftwall-save', v: 2, save: v2Stored(withPos), marks });
-    expect(importSave(text)).toEqual({ save: { ...withPos, people: newPeople() }, marks });
-    // An import goes into a slot as v3.
+    expect(importSave(text)).toEqual({ save: { ...withPos, people: newPeople(), runner: newRunner() }, marks });
+    // An import goes into a slot as v4.
     const kv = mem();
     const got = importSave(text)!;
     expect(saveSlot(kv, 1, got.save, got.marks)).toBe(true);
-    expect(JSON.parse(kv.getItem(slotKey(1))!).v).toBe(3);
+    expect(JSON.parse(kv.getItem(slotKey(1))!).v).toBe(4);
     expect(loadSlot(kv, 1)).toEqual(got.save);
   });
 
@@ -466,7 +476,7 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
     // Whatever the block holds, the save loads.
     const junk: unknown[] = ['x', 7, null, [], true, { trust: null, story: 'act 4', stores: [], beds: {} }, { story: { act: 9, flags: ['met.rook'] } }];
     for (const people of junk) expect(loadSlot(stored({ people }), 1)?.people, JSON.stringify(people)).toEqual(newPeople());
-    expect(loadSlot(stored({ people: undefined }), 1)?.people).toEqual(newPeople()); // a v3 save with no block at all
+    expect(loadSlot(stored({ people: undefined }), 1)?.people).toEqual(newPeople()); // a save with no block at all
     // A bed is kept only when all four are sound.
     const oneBad = good.beds.map((b, i) => (i === 2 ? { ...b, stage: 'burnt' } : b));
     for (const beds of [oneBad, [...good.beds, good.beds[0]], good.beds.map((b) => ({ ...b, growth: -1 })), good.beds.map((b) => ({ ...b, wateredOn: 1.5 }))]) {
@@ -486,10 +496,10 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
 
   test('unreadable stays unreadable', () => {
     const kv = mem();
-    const v4 = JSON.stringify({ ...data, seen: rle(data.seen), v: 4 });
+    const v5 = JSON.stringify({ ...data, seen: rle(data.seen), v: 5 });
     const v1 = JSON.stringify({ ...v2Stored(data), v: 1 });
-    const badSeen = JSON.stringify({ ...data, seen: data.seen }); // v3, but seen not run-length encoded
-    kv.setItem(slotKey(1), v4);
+    const badSeen = JSON.stringify({ ...data, seen: data.seen }); // v4, but seen not run-length encoded
+    kv.setItem(slotKey(1), v5);
     kv.setItem(slotKey(2), v1);
     kv.setItem(slotKey(3), badSeen);
     expect(slotSummaries(kv)).toEqual([1, 2, 3].map((slot) => ({ slot, unreadable: true })));
@@ -498,7 +508,7 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
       expect(exportSlot(kv, slot)).toBeNull();
     }
     // Reading never rewrites or clears them.
-    expect([1, 2, 3].map((slot) => kv.getItem(slotKey(slot)))).toEqual([v4, v1, badSeen]);
+    expect([1, 2, 3].map((slot) => kv.getItem(slotKey(slot)))).toEqual([v5, v1, badSeen]);
     // A v2 save is as strict as before: a damaged one is unreadable too, never a fresh day 1.
     kv.setItem(slotKey(1), JSON.stringify({ ...v2Stored(data), pages: [true] }));
     expect(slotSummaries(kv)[0]).toEqual({ slot: 1, unreadable: true });
@@ -507,6 +517,116 @@ describe('save v3: the people block, and v2 saves migrating (Review Focus 1)', (
   test('the last cycle a save can name, and the last day a flag can hold', () => {
     expect(MAX_CYCLE).toBe(1000);
     expect(LAST_DAY).toBe(MAX_CYCLE + 1); // the day the latest save resumes in
+  });
+});
+
+describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', () => {
+  /** A runner who passed on day 6 in 24.2 s and holds Pell's forecast. */
+  const charted = (): RunnerSave => {
+    const r = newRunner();
+    becomeRunner(r, 6, 24.2);
+    grantForecast(r, 'pell');
+    return r;
+  };
+
+  test('a v4 save round-trips its runner block', () => {
+    const kv = mem();
+    const save: SaveData = { ...data, cycle: 30, runner: charted() };
+    expect(saveSlot(kv, 1, save, [])).toBe(true);
+    const raw = JSON.parse(kv.getItem(slotKey(1))!);
+    expect(raw.v).toBe(4);
+    expect(raw.runner).toEqual(charted());
+    const back = loadSlot(kv, 1)!;
+    expect(back).toEqual(save);
+    expect(mapStage(back.runner, back.coreDoorOpen)).toBe(2);
+    expect(runnerStatusOn(back.runner, back.cycle + 1)).toBe('runs');
+    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [] });
+  });
+
+  test('a day-40 v3 save migrates to v4: its seed, day, map memory and people kept, a new runner block, the slot reads Day 40', () => {
+    const kv = mem();
+    const cycle = 39; // its dawn opens day 40
+    const top = cycle * CONFIG.WAVE_TIMES.length;
+    // A well-walked map: most cells seen, at states up to that dawn's.
+    const seen = Array.from({ length: CELL_COUNT }, (_, c) => (c % 7 === 0 ? -1 : c % (top + 1)));
+    const p = livePeople(newPeople());
+    setFlag(p, 'met.pell', 3); setFlag(p, 'story.bram.1', 12);
+    p.trust.pell = 55; p.trust.bram = 70; p.story.act = 2;
+    Object.assign(p.stores, { seeds: 3, crops: 20, meals: 8 });
+    Object.assign(p, { felled: 4, fedFor: 40 });
+    const people = snapshotPeople(p);
+    // Exactly as a v3 build wrote it at the dawn of cycle 39.
+    const v3 = {
+      v: 3, seed: 4242, cycle, pages: [true, true, false, true, false, false], caught: 7, nightsOutside: 5,
+      seen: rle(seen), pos: { x: 4.5, z: -3.25, yaw: 1.5 }, coreDoorOpen: true, people,
+    };
+    kv.setItem(slotKey(2), JSON.stringify(v3));
+    kv.setItem(slotMarksKey(2), JSON.stringify({ seed: 4242, strokes: [[1, 2, 3, 4]] }));
+    const save = loadSlot(kv, 2)!;
+    expect(save).toEqual({ ...v3, v: 4, seen, runner: newRunner() });
+    // The seed and the day: the same maze, resumed at the dawn that opens day 40.
+    expect(save.seed).toBe(4242);
+    expect(slotSummaries(kv)).toEqual([null, { slot: 2, day: 40, seed: 4242 }, null]);
+    expect(hudDay(continueTime(save.cycle))).toBe(40);
+    // The map memory: every cell as it was last seen.
+    expect(new MapMemory(save.seen).toJSON()).toEqual(seen);
+    // The people, as they stood.
+    expect(save.people).toEqual(people);
+    // A new runner block: no map until the test is passed, though the core door is open, and the test open at once.
+    expect(save.runner).toEqual(newRunner());
+    expect(mapStage(save.runner, save.coreDoorOpen)).toBe(0);
+    expect(runnerStatusOn(save.runner, 40)).toBe('none');
+    // Its marks come with it, and the next write is v4.
+    expect(loadSlotMarks(kv, 2, 4242)).toEqual([[1, 2, 3, 4]]);
+    expect(saveSlot(kv, 2, save, [[1, 2, 3, 4]])).toBe(true);
+    expect(JSON.parse(kv.getItem(slotKey(2))!)).toMatchObject({ v: 4, runner: newRunner() });
+    expect(loadSlot(kv, 2)).toEqual(save);
+    // A v3 save is read as strictly as ever, and a runner block it holds is not its own: it is ignored.
+    expect(loadSlot(stored({ ...v3Stored(data), runner: charted() }), 1)?.runner).toEqual(newRunner());
+    expect(loadSlot(stored({ ...v3Stored(data), caught: -1 }), 1)).toBeNull();
+    expect(loadSlot(stored({ ...v3Stored(data), seen: data.seen }), 1)).toBeNull();
+  });
+
+  test('export writes v4; import takes v2, v3 and v4 exports', () => {
+    const marks: Stroke[] = [[2, 3, 4, 5]];
+    const p = livePeople(newPeople());
+    setFlag(p, 'met.pell', 2);
+    p.trust.pell = 60;
+    const save: SaveData = { ...data, cycle: 25, pos: { x: 3, z: -4, yaw: 1 }, people: snapshotPeople(p), runner: charted() };
+    expect(JSON.parse(exportText(save, marks))).toMatchObject({ kind: 'shiftwall-save', v: 4, save: { v: 4, runner: charted() } });
+    const file = (v: number, inner: Record<string, unknown>): string => JSON.stringify({ kind: 'shiftwall-save', v, save: inner, marks });
+    const v4 = exportText(save, marks);
+    const v3 = file(3, v3Stored(save));
+    const v2 = file(2, v2Stored(save));
+    expect(importSave(v4)).toEqual({ save, marks });
+    expect(importSave(v3)).toEqual({ save: { ...save, runner: newRunner() }, marks }); // its people kept
+    expect(importSave(v2)).toEqual({ save: { ...save, people: newPeople(), runner: newRunner() }, marks });
+    // A file and its save say the same version, one this build reads.
+    expect(importSave(file(4, v3Stored(save)))).toBeNull();
+    expect(importSave(file(3, { ...v3Stored(save), v: 4 }))).toBeNull();
+    expect(importSave(file(5, { ...v3Stored(save), v: 5 }))).toBeNull();
+    // Each one goes into a slot as v4.
+    const kv = mem();
+    for (const text of [v4, v3, v2]) {
+      const got = importSave(text)!;
+      expect(saveSlot(kv, 1, got.save, got.marks)).toBe(true);
+      expect(JSON.parse(kv.getItem(slotKey(1))!).v).toBe(4);
+      expect(loadSlot(kv, 1)).toEqual(got.save);
+    }
+  });
+
+  test('a damaged runner block reads as safe values; it never makes the save unreadable', () => {
+    for (const runner of [{ passedOn: -4, best: 'x', forecast: 99 }, null, 'runner', 7, [], true, undefined]) {
+      const kv = stored({ runner });
+      expect(loadSlot(kv, 1)?.runner, String(JSON.stringify(runner))).toEqual(newRunner());
+      expect(slotSummaries(kv)[0]).toEqual({ slot: 1, day: data.cycle + 1, seed: data.seed });
+    }
+    // Field by field: what is sound is kept.
+    const { rescue } = CONFIG.MAP.forecast;
+    expect(loadSlot(stored({ runner: { passedOn: 6, best: -1, forecast: rescue } }), 1)?.runner).toEqual({ passedOn: 6, best: null, forecast: rescue });
+    // An export with a damaged block imports the same way.
+    const text = JSON.stringify({ kind: 'shiftwall-save', v: 4, save: { ...data, seen: rle(data.seen), runner: { passedOn: 0 } }, marks: [] });
+    expect(importSave(text)).toEqual({ save: data, marks: [] });
   });
 });
 

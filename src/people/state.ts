@@ -82,7 +82,8 @@ const bed = (stage: BedStage, growth = 0): Readonly<Bed> => Object.freeze({ stag
 /** The fields the newcomer finds: one ripe, one sown a dawn ago, one tilled, one bare. */
 const START_BEDS: readonly Readonly<Bed>[] = Object.freeze([bed('ripe'), bed('sown', 1), bed('tilled'), bed('bare')]);
 
-const isWhole = (x: unknown, min: number, max: number): x is number =>
+/** Whether `x` is a whole number from `min` to `max`: how a saved block's counts and days are checked (save, runner). */
+export const isWhole = (x: unknown, min: number, max: number): x is number =>
   typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
