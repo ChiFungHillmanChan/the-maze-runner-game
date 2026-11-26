@@ -5,9 +5,12 @@ import { planThrough, type Layout } from './layout';
 import { segmentClear } from './los';
 import { SECTORS, SECTOR_OF_CELL } from './sectors';
 import { wallsForState, type RunWalls } from './shiftWalls';
+import { lockChanges, locksOfNight } from './timeline';
+
+const WAVES = CONFIG.WAVE_TIMES.length;
 
 /** The night whose waves produce state k: the one planThrough must reach before states[k] is read. */
-const nightOfState = (k: number): number => Math.ceil(k / CONFIG.WAVE_TIMES.length);
+const nightOfState = (k: number): number => Math.ceil(k / WAVES);
 
 /** How far the player takes in cells: far by day and dawn, short at dusk and night unless the lantern is lit. */
 export function viewRange(phase: Phase, lanternOn: boolean): number {
@@ -55,7 +58,9 @@ const staleCache = new WeakMap<Layout, Uint8Array[]>();
 /**
  * Per state index k, 1 for every cell that wave k may have changed (ruling R5): the cells of the sectors that
  * shifted at k, plus the cells of both edges of every shift wall whose state changed at k. The second set
- * matters because a shift wall can straddle a sector boundary. The cached masks grow as `L.states` does.
+ * matters because a shift wall can straddle a sector boundary. At each night's wave 1, which is when the night's locks
+ * rise and the last night's sink, the cells of both sides of every lock that changed are marked too. The cached masks
+ * grow as `L.states` does.
  */
 function staleMasks(L: Layout): Uint8Array[] {
   let masks = staleCache.get(L);
@@ -74,6 +79,10 @@ function staleMasks(L: Layout): Uint8Array[] {
       if (L.states[k][sw.id] === L.states[k - 1][sw.id]) continue;
       for (const e of sw.edges) for (const c of edgeCells(e)) mask[c] = 1;
     }
+    if (k % WAVES === 1) {
+      const { rising, sinking } = lockChanges(L, (k - 1) / WAVES + 1);
+      for (const e of [...rising, ...sinking]) for (const c of edgeCells(e)) mask[c] = 1;
+    }
     masks.push(mask);
   }
   return masks;
@@ -83,21 +92,44 @@ function staleMasks(L: Layout): Uint8Array[] {
 const wallsCache = new WeakMap<Layout, { shut: Walls[]; open: Walls[] }>();
 
 /**
- * The walls of state k as the map knows them: gates drawn open, vault doors drawn shut, and the core door drawn shut
- * until the run has opened it (it never closes again, so an open door is drawn open at every state).
+ * The walls of state k as the map knows them: gates drawn open, vault doors drawn shut, the locks of the night in force
+ * at k drawn shut (night n's rise at its wave 1, state 3n − 2, and stand until the next nightfall), and the core door
+ * drawn shut until the run has opened it (it never closes again, so an open door is drawn open at every state).
  */
 function mapWallsAt(L: Layout, k: number, { coreDoorOpen }: Readonly<RunWalls>): Walls {
   planThrough(L, nightOfState(k));
   let cache = wallsCache.get(L);
   if (!cache) wallsCache.set(L, (cache = { shut: [], open: [] }));
   const byState = coreDoorOpen ? cache.open : cache.shut;
-  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen, locks: [] }));
+  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen, locks: locksOfNight(L, nightOfState(k)) }));
 }
+
+/** One knownWalls answer and what it was asked with, for the memory's own version of `seen`. */
+interface KeptWalls {
+  world: Layout;
+  version: number;
+  index: number;
+  coreDoorOpen: boolean;
+  area: CellArea;
+  walls: readonly KnownWall[];
+}
+
+/** How many knownWalls answers a memory keeps: the journal's whole-grid or zoomed view and the mini map's. */
+const KEPT_WALLS = 2;
+
+const sameArea = (a: CellArea, b: CellArea): boolean => a.x0 === b.x0 && a.y0 === b.y0 && a.x1 === b.x1 && a.y1 === b.y1;
 
 /** What the player has seen of the maze, and when: the state index each cell was last seen at. */
 export class MapMemory {
   /** Per cell, the state index it was last seen at; -1 = never. */
   readonly seen = new Int32Array(CELL_COUNT).fill(-1);
+  /**
+   * Counts the changes to `seen`, so a result worked out from it can be kept until it moves. markSeen raises it, and so
+   * must whatever else writes `seen` (chartedMemory does). Never saved.
+   */
+  version = 0;
+  /** The last two knownWalls results, newest first. */
+  private kept: KeptWalls[] = [];
 
   /** `saved` is a previous toJSON(). Anything that is not a whole state index of 0 or more reads as never seen. */
   constructor(saved?: number[]) {
@@ -108,7 +140,13 @@ export class MapMemory {
   }
 
   markSeen(cells: number[], stateIndex: number): void {
-    for (const c of cells) this.seen[c] = stateIndex;
+    let changed = false;
+    for (const c of cells) {
+      if (this.seen[c] === stateIndex) continue;
+      this.seen[c] = stateIndex;
+      changed = true;
+    }
+    if (changed) this.version++;
   }
 
   /** True when some wave after the cell was last seen, up to `currentIndex`, may have moved its walls. */
@@ -137,8 +175,19 @@ export class MapMemory {
    * from the one seen more recently, then the fresh one, then the lower index, so newer knowledge wins.
    * `run`: the run's own walls (RunState); a core door it has opened is drawn open. `area`: only the walls of the cells in it,
    * each exactly as the whole map has it (the zoomed journal map asks for the cells in view, which costs far less).
+   * The last two answers are kept for this memory (by `version`, the index, the core door and the area), so asking
+   * again while nothing changed hands back the same list: treat it as read-only.
    */
-  knownWalls(world: Layout, currentIndex: number, run: Readonly<RunWalls>, area: CellArea = WHOLE_GRID): KnownWall[] {
+  knownWalls(world: Layout, currentIndex: number, run: Readonly<RunWalls>, area: CellArea = WHOLE_GRID): readonly KnownWall[] {
+    const { coreDoorOpen } = run;
+    const hit = this.kept.find((k) => k.world === world && k.version === this.version && k.index === currentIndex && k.coreDoorOpen === coreDoorOpen && sameArea(k.area, area));
+    if (hit) return hit.walls;
+    const walls = this.workOutKnownWalls(world, currentIndex, run, area);
+    this.kept = [{ world, version: this.version, index: currentIndex, coreDoorOpen, area: { ...area }, walls }, ...this.kept].slice(0, KEPT_WALLS);
+    return walls;
+  }
+
+  private workOutKnownWalls(world: Layout, currentIndex: number, run: Readonly<RunWalls>, area: CellArea): KnownWall[] {
     planThrough(world, nightOfState(Math.max(currentIndex, ...this.seen)));
     // Ranks for the area and a ring around it: a shared wall on the area's edge is settled by the cell beyond it.
     const rank = new Int32Array(CELL_COUNT).fill(-1);

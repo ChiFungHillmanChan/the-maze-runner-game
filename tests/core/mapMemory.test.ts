@@ -1,9 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { CELL_COUNT, EDGE_COUNT, MID, cellIdx, cellXY, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
-import { planThrough, type Layout } from '../../src/core/layout';
+import { CELL_COUNT, EDGE_COUNT, MID, N, cellIdx, cellXY, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
+import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
 import { sectorOfCell } from '../../src/core/sectors';
+import { lockChanges, locksOfNight } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
 /** The run's own walls (RunState) with the core door never opened. */
@@ -12,6 +13,7 @@ const SHUT = { coreDoorOpen: false };
 const W = createWorld(7);
 planThrough(W, 7); // a week of waves for the tests that look for one
 const ALL = [...Array(CELL_COUNT).keys()];
+const N_LAST = N - 1;
 /** A cell `dx` east and `dy` south of the grid's middle cell, whose centre is the origin. */
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
 
@@ -201,4 +203,126 @@ test('M2: the stale masks look each cell\'s zone up, never working it out again 
   m.isStale(w, cell, 20 * CONFIG.WAVE_TIMES.length); // builds the masks of every wave up to night 20's dawn
   expect(atan2).not.toHaveBeenCalled();
   atan2.mockRestore();
+});
+
+const WAVES = CONFIG.WAVE_TIMES.length;
+const SIDES = ['N', 'E', 'S', 'W'] as const;
+/** The state index of night n's wave 1, when its locks rise. */
+const waveOne = (n: number): number => (n - 1) * WAVES + 1;
+/** Every lock of nights 1..6 of a few worlds: its world, night, edge and which of the night's changes it is. */
+const LOCKED = [1, 2, 3].map(buildLayout).flatMap((L) => {
+  planThrough(L, 6);
+  return [1, 2, 3, 4, 5, 6].flatMap((night) => {
+    const tonight = locksOfNight(L, night), before = locksOfNight(L, night - 1);
+    return tonight.map((edge) => ({ L, night, edge, rises: !before.includes(edge) }))
+      .concat(before.filter((e) => !tonight.includes(e)).map((edge) => ({ L, night, edge, rises: false })));
+  });
+});
+/** Whether wave k leaves the cell alone but for a lock: no moving zone and no changed shift wall touches it. */
+const quietAt = (L: Layout, k: number, c: number): boolean =>
+  !L.shiftedSectors[k].includes(sectorOfCell(c)) && !touchedAt(L, k).has(c);
+
+test('a lock seen in force is a wall on the map; seen before it rose, it is not', () => {
+  const rising = LOCKED.filter((l) => l.rises);
+  expect(rising.length).toBeGreaterThan(0);
+  for (const { L, night, edge } of rising.slice(0, 20)) {
+    const [a, b] = edgeCells(edge);
+    const side = SIDES.find((d) => neighbor(a, d) === b)!;
+    const walls = (k: number): boolean => {
+      const m = new MapMemory();
+      m.markSeen([a], k);
+      return m.wallsAsSeen(L, a, SHUT)[side];
+    };
+    expect(walls(waveOne(night) - 1)).toBe(false); // the day before, the passage stood open
+    expect(walls(waveOne(night))).toBe(true); // wave 1 raised the lock
+    expect(walls(night * WAVES)).toBe(true); // it holds through the night and the day after
+    // As the drawn map has it, from either side
+    const m = new MapMemory();
+    m.markSeen([b], waveOne(night));
+    expect(m.knownWalls(L, waveOne(night), SHUT).some((w) => w.cell === b && neighbor(b, w.side) === a)).toBe(true);
+  }
+});
+
+test('the cells beside a lock read stale after the nightfall it rises or sinks at', () => {
+  let rose = 0, sank = 0;
+  for (const { L, night, edge, rises } of LOCKED) {
+    const k = waveOne(night);
+    const cells = edgeCells(edge);
+    if (!cells.every((c) => quietAt(L, k, c))) continue; // only the lock can make these stale
+    const sinks = !rises && !locksOfNight(L, night).includes(edge);
+    for (const c of cells) {
+      const m = new MapMemory();
+      m.markSeen([c], k - 1);
+      expect(m.isStale(L, c, k - 1)).toBe(false);
+      expect(m.isStale(L, c, k)).toBe(true);
+      m.markSeen([c], k);
+      expect(m.isStale(L, c, k)).toBe(false);
+    }
+    if (rises) rose++; else if (sinks) sank++;
+  }
+  expect(rose).toBeGreaterThan(0);
+  expect(sank).toBeGreaterThan(0);
+
+  // A lock that stays up from one night to the next changes nothing at its nightfall.
+  let held = 0;
+  for (let seed = 1; seed <= 5; seed++) {
+    const L = buildLayout(seed);
+    planThrough(L, 24);
+    for (let night = 2; night <= 24; night++) {
+      for (const edge of lockChanges(L, night).held) {
+        const cells = edgeCells(edge);
+        if (!cells.every((c) => quietAt(L, waveOne(night), c))) continue;
+        const m = new MapMemory();
+        m.markSeen(cells, waveOne(night) - 1);
+        expect(cells.some((c) => m.isStale(L, c, waveOne(night)))).toBe(false);
+        held++;
+      }
+    }
+  }
+  expect(held).toBeGreaterThan(0);
+});
+
+test('knownWalls returns its cached list while nothing changed, and a fresh one after markSeen changes a cell; a markSeen that changes nothing keeps the version', () => {
+  const m = new MapMemory();
+  m.markSeen([cellIdx(0, 0), at(3, 3)], 0);
+  const first = m.knownWalls(W, 0, SHUT);
+  expect(m.knownWalls(W, 0, SHUT)).toBe(first);
+
+  const v = m.version;
+  m.markSeen([cellIdx(0, 0)], 0); // already seen at 0: no change
+  expect(m.version).toBe(v);
+  expect(m.knownWalls(W, 0, SHUT)).toBe(first);
+
+  m.markSeen([cellIdx(0, 0)], 3);
+  expect(m.version).toBe(v + 1);
+  const second = m.knownWalls(W, 3, SHUT);
+  expect(second).not.toBe(first);
+  expect(m.knownWalls(W, 0, SHUT)).not.toBe(second); // another index is another answer
+
+  // Another core door is answered apart.
+  const open = m.knownWalls(W, 3, { coreDoorOpen: true });
+  expect(open).not.toBe(second);
+  expect(m.knownWalls(W, 3, { coreDoorOpen: true })).toBe(open);
+});
+
+test('knownWalls keeps two answers, so the whole map and an area of it do not evict each other', () => {
+  const m = new MapMemory();
+  m.markSeen(ALL, 0);
+  const area = { x0: MID - 4, y0: MID - 4, x1: MID + 4, y1: MID + 4 };
+  const whole = m.knownWalls(W, 0, SHUT);
+  const part = m.knownWalls(W, 0, SHUT, area);
+  expect(part).not.toBe(whole);
+  expect(m.knownWalls(W, 0, SHUT)).toBe(whole);
+  expect(m.knownWalls(W, 0, SHUT, { ...area })).toBe(part); // an equal area, not the same object
+  expect(m.knownWalls(W, 0, SHUT, { ...area, x1: area.x1 + 1 })).not.toBe(part);
+  expect(m.knownWalls(W, 0, SHUT)).not.toBe(whole); // a third answer pushed the oldest out
+});
+
+test('two memories at the same version never share a cached list', () => {
+  const a = new MapMemory(), b = new MapMemory();
+  a.markSeen([cellIdx(0, 0)], 0);
+  b.markSeen([cellIdx(N_LAST, N_LAST)], 0);
+  expect(a.version).toBe(b.version);
+  expect(a.knownWalls(W, 0, SHUT)).not.toEqual(b.knownWalls(W, 0, SHUT));
+  expect(b.knownWalls(W, 0, SHUT).every((w) => w.cell === cellIdx(N_LAST, N_LAST))).toBe(true);
 });
