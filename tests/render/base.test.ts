@@ -316,7 +316,11 @@ describe('the base, built (spec §5.3)', () => {
       const s = placeSpot('cage', i);
       expect(c.distanceToPoint(new THREE.Vector3(s.x, 0.5, s.z)), `rim slot ${i}`).toBeGreaterThan(0.6);
     }
-    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - one('cage').x, c.getCenter(new THREE.Vector3()).z - one('cage').z)).toBeLessThan(9);
+    // By the hatch: tucked into the grass corner nearest it, where the two cross paths meet, so they read as the cage's
+    // load and not as something by the Chart House. Every spot nearer is path (the crates' own test keeps them off it).
+    const hatchAt = new THREE.Vector3(one('cage').x, 0, one('cage').z);
+    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - hatchAt.x, c.getCenter(new THREE.Vector3()).z - hatchAt.z)).toBeLessThan(8);
+    expect(c.distanceToPoint(hatchAt), 'nearest crate edge to the hatch').toBeLessThan(6.5);
     // Back to rest: shut again.
     expect(shown(null)).toEqual({ cover: opening, top: null, crates: false });
     v.dispose();
