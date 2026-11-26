@@ -13,8 +13,9 @@ const WAVE_LEAD = 0.1;
 
 /**
  * Where the debug N key puts the clock: just before the next wave. Day and dusk lead into this cycle's night;
- * dawn and a night past its last wave lead into the next cycle's. The run has no last wave; the null return stays for
- * callers written when it had.
+ * dawn and a night past its last wave lead into the next cycle's. Wave 1 opens the night at t 0, so the jump to it
+ * lands at the end of dusk, and the clock's own advance then crosses nightfall. Already inside the lead, it stays put
+ * rather than step back in time. The run has no last wave; the null return stays for callers written when it had.
  */
 export function nextWaveJump(tp: TimePoint): TimePoint | null {
   if (tp.phase === 'night') {
@@ -22,7 +23,10 @@ export function nextWaveJump(tp: TimePoint): TimePoint | null {
     if (wave !== undefined) return { day: tp.day, phase: 'night', t: Math.max(tp.t, wave - WAVE_LEAD) };
   }
   const day = tp.phase === 'day' || tp.phase === 'dusk' ? tp.day : tp.day + 1;
-  return { day, phase: 'night', t: CONFIG.WAVE_TIMES[0] - WAVE_LEAD };
+  const lead = CONFIG.WAVE_TIMES[0] - WAVE_LEAD;
+  if (lead >= 0) return { day, phase: 'night', t: lead };
+  const t = CONFIG.DUSK + lead;
+  return { day, phase: 'dusk', t: tp.phase === 'dusk' ? Math.max(tp.t, t) : t };
 }
 
 /** The cycle whose dawn the debug D key wakes into: this one's, or the next one's when already in dawn. */

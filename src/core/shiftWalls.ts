@@ -149,16 +149,28 @@ function rollWave(
   return null;
 }
 
-/** Sectors shifted on `night`: SHIFT_SECTORS per night, then its last value for every overtime night. */
-export function shiftSectorCount(night: number): number {
-  return CONFIG.SHIFT_SECTORS[Math.min(night, CONFIG.SHIFT_SECTORS.length) - 1];
+/**
+ * The zones that move on `night`, sorted: NIGHTS.zonesMin..zonesMax of them. Pure in (seed, night), so it can be read
+ * any number of nights ahead.
+ */
+export function zonesForNight(seed: number, night: number): number[] {
+  const { zonesMin, zonesMax } = CONFIG.NIGHTS;
+  const rng = rngFor(seed, 'zones', night);
+  const count = zonesMin + rng.int(zonesMax - zonesMin + 1);
+  return rng.shuffle(SECTORS.map((s) => s.id)).slice(0, count).sort((a, b) => a - b);
+}
+
+/** The zones wave `wave` (1-based) of a night moves: wave 1, the big shift, all of `zones`; wave w > 1 only zones[w - 2]. */
+function waveZones(zones: readonly number[], wave: number): number[] {
+  return wave === 1 ? [...zones] : [zones[wave - 2]];
 }
 
 /**
  * The run's wall states through `throughNight`. states[0] is the base (all zeros) and states[(night-1)*WAVE_TIMES.length (3) + wave]
- * the state after that wave. Each night shifts shiftSectorCount(night) sectors in every one of its WAVE_TIMES.length (3) waves.
+ * the state after that wave. Wave 1 moves every shift wall of zonesForNight(night); waves 2 and 3 move one of those zones
+ * each. Night 1 is planned by default; later nights come on demand (extendNights).
  */
-export function planNights(seed: number, parts: WallParts, throughNight: number = CONFIG.DAYS): NightPlan {
+export function planNights(seed: number, parts: WallParts, throughNight = 1): NightPlan {
   const plan: NightPlan = { states: [new Uint8Array(parts.shiftWalls.length)], shiftedSectors: [[]], fallbacks: 0 };
   extendNights(seed, parts, plan, throughNight);
   return plan;
@@ -174,18 +186,16 @@ export function extendNights(seed: number, parts: WallParts, plan: NightPlan, th
   const { states, shiftedSectors } = plan;
   const vaultCells = new Set(parts.vaults.map((v) => v.cell));
   for (let night = first; night <= throughNight; night++) {
-    const sectors = rngFor(seed, 'night', night)
-      .shuffle(SECTORS.map((s) => s.id))
-      .slice(0, shiftSectorCount(night))
-      .sort((a, b) => a - b);
-    const movers = parts.shiftWalls.filter((w) => sectors.includes(w.sector));
+    const zones = zonesForNight(seed, night);
     for (let wave = 1; wave <= WAVES; wave++) {
       const k = (night - 1) * WAVES + wave;
       const prev = states[k - 1];
+      const sectors = waveZones(zones, wave);
+      const movers = parts.shiftWalls.filter((w) => sectors.includes(w.sector));
       const next = rollWave(seed, k, prev, movers, parts, vaultCells);
       if (next) {
         states.push(next);
-        shiftedSectors.push([...sectors]);
+        shiftedSectors.push(sectors);
       } else {
         states.push(prev.slice());
         shiftedSectors.push([]);

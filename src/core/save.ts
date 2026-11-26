@@ -17,7 +17,7 @@ const MAX_CYCLE = 9999;
 export interface SaveData {
   v: 1;
   seed: number;
-  /** The cycle whose dawn the run resumes at: any whole number from 1, overtime cycles included. */
+  /** The cycle whose dawn the run resumes at: any whole number from 1, with no last one. */
   cycle: number;
   /** Indexed by page - 1. */
   pages: boolean[];
@@ -87,7 +87,7 @@ function write(kv: KV | null, key: string, value: unknown): boolean {
   }
 }
 
-/** Whether a dawn autosaves: while the run plays. Overtime dawns save too; the run has no last one. */
+/** Whether a dawn autosaves: while the run plays. Every dawn saves; the run has no last one. */
 export function shouldAutosave(_day: number, status: RunState['status']): boolean {
   return status === 'playing';
 }

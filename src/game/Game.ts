@@ -5,7 +5,7 @@ import { CONFIG } from '../config';
 import { GameClock, type ClockEvent } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
-import { caughtEndsRun, exitUnlocked, newRun, type RunState } from '../core/rules';
+import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import { clearSave, loadMarks, saveMarks, saveRun, type KV, type SaveData, type Settings } from '../core/save';
 import { coreDoorPoseAt, wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
@@ -26,7 +26,6 @@ import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { GATES_FAILED, overtimeEntered, overtimeToast } from './overtime';
 import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowAction, type FlowEvent } from './runFlow';
@@ -110,8 +109,6 @@ export class Game {
   private doorOpen = -1;
   /** The viewSeconds at which the core door was opened in this session, null before; corePose() reads it. */
   private coreDoorOpenedAt: number | null = null;
-  /** The HUD day last seen, 0 before the first frame, so a Continue into overtime warns once. */
-  private lastHudDay = 0;
   /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
   private readonly pause = new PauseWatch();
   /** A pointer lock asked for and not yet answered: the run waits for it without the pause menu (M3). */
@@ -157,7 +154,7 @@ export class Game {
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run starts at day 1 in the Yard.
     const start = save ? continueTime(save.cycle) : undefined;
-    this.clock = new GameClock(this.world.vaults.map((v) => v.nights), start);
+    this.clock = new GameClock(this.world.vaults, start);
     this.player = newPlayer(YARD_CENTRE);
     if (save && start) Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose())));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.vaultDoors[i] })));
@@ -404,10 +401,6 @@ export class Game {
     else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
     const tp = this.clock.timePoint();
-    // After the clock and any wake or flow this frame: a sleep or catch can wake straight into overtime.
-    const day = hudDay(tp);
-    if (overtimeEntered(this.lastHudDay, day)) this.ui.notify(GATES_FAILED);
-    this.lastHudDay = day;
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const boxes = liveBoxSource(this.world, tp, this.corePose());
@@ -432,7 +425,7 @@ export class Game {
     if (this.doorOpen >= 0) return;
     night.sync(tp);
     const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
-    // Every Husk that rose this frame (at nightfall, or a debug jump into a night) screams once from its burrow.
+    // Every Husk that rose this frame (once the big shift is done, or after a debug jump) screams once from its burrow.
     for (const c of screamPlan(night.takeRisen(), Math.random)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
@@ -452,7 +445,8 @@ export class Game {
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
     else if (t.kind === 'coreDoor') this.openCoreDoor();
     else if (t.kind === 'bedroll') {
-      // Wake at this cycle's dawn while the screen is black (ruling R4).
+      // Wake at this cycle's dawn while the screen is black (ruling R4). The clock jumps there, so waves 2 and 3 and
+      // the vault doors are applied under the fade: the walls are read from the time.
       this.ui.blackout.start(SLEEP_FADE_OUT, () => this.flow({ kind: 'sleep', night: this.clock.day }));
       this.ui.use = null;
     }
@@ -509,8 +503,6 @@ export class Game {
 
   private onClockEvent(e: ClockEvent): void {
     const tp = this.clock.timePoint();
-    const warning = overtimeToast(e);
-    if (warning !== null) this.ui.notify(warning);
     if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
     else if (e.type === 'phase' && e.phase === 'night') this.night.sync(tp);
     else if (e.type === 'phase' && e.phase === 'dawn') this.flow({ kind: 'dawn', cycle: e.day });
@@ -566,15 +558,12 @@ export class Game {
 
   /**
    * Caught in the open, or sealed in a vault: every overlay closes and the screen fades to black on "Taken in the
-   * night.". Under the black a day is lost (or the run, in overtime) and the player wakes in the Yard.
+   * night.". Under the black a day is lost and the player wakes in the Yard.
    */
   private onCaught(): void {
     if (this.ui.blackout.active) return;
     this.ui.closeOverlays();
     this.night.noteCaught();
-    // In overtime the run is over from this moment: Esc in the fade pauses before its work runs, and Quit then
-    // keeps the dawn save for Continue to revive. (The fade clears it again under the black: harmless.)
-    if (caughtEndsRun(this.clock.day)) clearSave(this.opts.kv);
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), 'Taken in the night.');
   }
 

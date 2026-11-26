@@ -66,9 +66,9 @@ test('pages and hints', () => {
     expect(p[i].hint).toContain(nearestLandmark(W, p[i + 1].cell).name);
   }
   expect(p[3].hint).toContain(sec(W.vaults[0].cell).name);
-  expect(p[3].hint).toContain('nights 2, 4 and 6');
+  expect(p[3].hint).toContain('every second night');
   expect(p[4].hint).toContain(sec(W.vaults[1].cell).name);
-  expect(p[4].hint).toContain('nights 3, 5 and 6');
+  expect(p[4].hint).toContain('every third night');
   expect(p[5].hint).toContain(sec(W.base.sealed.outside).name);
   expect(p[5].hint).toMatch(/sealed door/i);
 });

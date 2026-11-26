@@ -3,16 +3,23 @@ import { CONFIG } from '../../src/config';
 import {
   CELL_COUNT, EDGE_COUNT, N, V_EDGES, YARD_CENTRE, cellIdx, edgeBetween, edgeCells, edgeIsVertical,
 } from '../../src/core/grid';
-import { buildLayout } from '../../src/core/layout';
+import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { bfsDistances } from '../../src/core/pathfind';
 import { inSealed } from '../../src/core/sealed';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
-import { extendNights, planNights, shiftSectorCount, wallsForState } from '../../src/core/shiftWalls';
+import { extendNights, planNights, wallsForState, zonesForNight } from '../../src/core/shiftWalls';
 
-const L = buildLayout(7);
+/** Nights the sweeping tests plan and check: the old week's worth. */
+const NIGHTS = 7;
+const planned = (seed: number): Layout => {
+  const l = buildLayout(seed);
+  planThrough(l, NIGHTS);
+  return l;
+};
+const L = planned(7);
 /** Seeds 1..30, built once for the tests that sweep seeds. */
 const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
-const LAYOUTS = SEEDS.map(buildLayout);
+const LAYOUTS = SEEDS.map(planned);
 
 /** Grid corner (px, py), px and py in 0..N, is the north-west corner of cell (px, py). */
 const corner = (px: number, py: number) => py * (N + 1) + px;
@@ -118,8 +125,10 @@ test('the base state with gates, vaults and the core door open is exactly the ba
   expect(wallsForState(L, L.states[0], { gatesClosed: false, openVaults: [0, 1], coreDoorOpen: true })).toEqual(L.base.walls);
 });
 
-test('night plan shape', () => {
-  expect(L.states).toHaveLength(22); expect(L.shiftedSectors).toHaveLength(22);
+test('night plan shape: a layout plans night 1 up front, and later nights on demand', () => {
+  const fresh = buildLayout(7);
+  expect(fresh.states).toHaveLength(4); expect(fresh.shiftedSectors).toHaveLength(4);
+  expect(L.states).toHaveLength(NIGHTS * 3 + 1); expect(L.shiftedSectors).toHaveLength(NIGHTS * 3 + 1);
   expect([...L.states[0]].every(s => s === 0)).toBe(true); expect(L.shiftedSectors[0]).toEqual([]);
   for (const st of L.states) {
     expect(st).toHaveLength(L.shiftWalls.length);
@@ -128,26 +137,59 @@ test('night plan shape', () => {
   expect(L.shiftedSectors.filter((s, k) => k > 0 && s.length === 0)).toHaveLength(L.fallbacks);
 });
 
-test('each wave moves only its sectors, changes at least 30% of their walls, and keeps a night\'s sectors (seeds 1..20)', () => {
+test('zonesForNight is 2 or 3 sorted zones, the same for a seed', () => {
+  const failures: string[] = [];
+  const sizes = new Set<number>();
+  for (let seed = 1; seed <= 30; seed++) {
+    for (let night = 1; night <= 20; night++) {
+      const zones = zonesForNight(seed, night);
+      sizes.add(zones.length);
+      const sorted = zones.every((z, i) => i === 0 || zones[i - 1] < z);
+      const known = zones.every((z) => SECTORS.some((s) => s.id === z));
+      if (zones.length < CONFIG.NIGHTS.zonesMin || zones.length > CONFIG.NIGHTS.zonesMax || !sorted || !known) {
+        failures.push(`seed ${seed} night ${night}: ${zones}`);
+      }
+      if (zonesForNight(seed, night).join() !== zones.join()) failures.push(`seed ${seed} night ${night}: not repeatable`);
+    }
+  }
+  expect(failures).toEqual([]);
+  expect([...sizes].sort()).toEqual([2, 3]); // both counts turn up
+  expect(zonesForNight(1, 1)).not.toEqual(zonesForNight(1, 2)); // it changes night to night
+});
+
+test('wave 1 moves tonight\'s zones, waves 2 and 3 one zone each', () => {
+  const l = buildLayout(11);
+  planThrough(l, 4);
+  const zones = zonesForNight(11, 4);
+  const first = 3 * 3 + 1; // wave 1 of night 4
+  const want = [zones, [zones[0]], [zones[1]]];
+  const got = l.shiftedSectors.slice(first, first + 3);
+  got.forEach((s, i) => expect(s).toEqual(s.length === 0 ? [] : want[i])); // [] only for a fallback
+  expect(got.some((s) => s.length > 0)).toBe(true); // not three fallbacks: the check above saw real waves
+});
+
+test('planning 40 nights at the full grid takes under 3 s (Review Focus 1)', () => {
+  const l = buildLayout(5);
+  const start = performance.now();
+  planThrough(l, 40);
+  expect(performance.now() - start).toBeLessThan(3000);
+  expect(l.states).toHaveLength(40 * 3 + 1);
+});
+
+test('each wave moves only its zones and changes at least 30% of their walls (seeds 1..20)', () => {
   const failures: string[] = [];
   for (const [i, l] of LAYOUTS.slice(0, 20).entries()) {
     const seed = SEEDS[i];
     for (let k = 1; k < l.states.length; k++) {
-      const night = Math.floor((k - 1) / 3) + 1, sectors = l.shiftedSectors[k];
+      const night = Math.floor((k - 1) / 3) + 1, wave = ((k - 1) % 3) + 1, sectors = l.shiftedSectors[k];
       const moved = (id: number) => l.states[k][id] !== l.states[k - 1][id];
       if (sectors.length === 0) {
         if (l.shiftWalls.some(w => moved(w.id))) failures.push(`seed ${seed} k ${k}: fallback changed walls`);
         continue;
       }
-      if (sectors.length !== CONFIG.SHIFT_SECTORS[night - 1] || new Set(sectors).size !== sectors.length) {
-        failures.push(`seed ${seed} k ${k}: sectors ${sectors}`);
-      }
-      const nightFirst = (night - 1) * 3 + 1;
-      for (let j = nightFirst; j < k; j++) {
-        if (l.shiftedSectors[j].length > 0 && l.shiftedSectors[j].join() !== sectors.join()) {
-          failures.push(`seed ${seed} k ${k}: sectors differ from wave k ${j}`);
-        }
-      }
+      const zones = zonesForNight(seed, night);
+      const want = wave === 1 ? zones : [zones[wave - 2]];
+      if (sectors.join() !== want.join()) failures.push(`seed ${seed} k ${k}: sectors ${sectors}, want ${want}`);
       const movers = l.shiftWalls.filter(w => sectors.includes(w.sector));
       const changed = movers.filter(w => moved(w.id)).length;
       if (changed < 0.3 * movers.length) failures.push(`seed ${seed} k ${k}: ${changed}/${movers.length} changed`);
@@ -179,7 +221,7 @@ test('connectivity holds after every wave, seeds 1..30', () => {
 });
 
 test('buildLayout is deterministic', () => {
-  const again = buildLayout(7);
+  const again = planned(7);
   expect(again.shiftWalls).toEqual(L.shiftWalls);
   expect(again.states).toEqual(L.states);
   expect(again.shiftedSectors).toEqual(L.shiftedSectors);
@@ -188,7 +230,9 @@ test('buildLayout is deterministic', () => {
 
 test('planning nights on demand gives exactly the states planned up front', () => {
   const upFront = planNights(7, L, 12);
-  const lazy = planNights(7, L); // nights 1..7
+  const lazy = planNights(7, L); // night 1 only
+  expect(lazy.states).toHaveLength(4);
+  extendNights(7, L, lazy, 7);
   expect(lazy.states).toHaveLength(22);
   extendNights(7, L, lazy, 9);
   extendNights(7, L, lazy, 12);
@@ -199,11 +243,7 @@ test('planning nights on demand gives exactly the states planned up front', () =
   expect(lazy.fallbacks).toBe(upFront.fallbacks);
 });
 
-test('overtime nights shift the last SHIFT_SECTORS count', () => {
-  expect([1, 4, 7, 8, 30].map(shiftSectorCount)).toEqual([2, 3, 3, 3, 3]);
-});
-
-test('every overtime wall state keeps every non-vault cell reachable from the Yard', () => {
+test('every late wall state (nights 8..15) keeps every non-vault cell reachable from the Yard', () => {
   const failures: string[] = [];
   for (const seed of [1, 2]) {
     const l = buildLayout(seed);

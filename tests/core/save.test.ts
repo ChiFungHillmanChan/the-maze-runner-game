@@ -52,9 +52,9 @@ test('the keys are shiftwall.save.v1 and shiftwall.settings.v1', () => {
   expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
 });
 
-test('a cycle below 1, or not a whole day, loads as null; overtime cycles load', () => {
+test('a cycle below 1, or not a whole day, loads as null; late cycles load', () => {
   for (const cycle of [0, -1, 2.5, Number.NaN, '3', null]) expect(loadGame(stored({ cycle }))).toBeNull();
-  for (const cycle of [1, CONFIG.DAYS - 1, CONFIG.DAYS, CONFIG.DAYS + 1, 50]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
+  for (const cycle of [1, 6, 7, 8, 50]) expect(loadGame(stored({ cycle }))?.cycle).toBe(cycle);
 });
 
 test('a cycle above 9999 loads as null: a huge one would spend minutes planning walls on resume', () => {
@@ -158,13 +158,13 @@ test('graphics setting defaults to auto and round-trips', () => {
   expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' });
 });
 
-test('a dawn autosaves while the run plays, in overtime too: the run has no last dawn', () => {
-  for (const day of [1, CONFIG.DAYS - 1, CONFIG.DAYS, CONFIG.DAYS + 1, 40]) expect(shouldAutosave(day, 'playing')).toBe(true);
+test('a dawn autosaves while the run plays, every dawn: the run has no last one', () => {
+  for (const day of [1, 6, 7, 8, 40]) expect(shouldAutosave(day, 'playing')).toBe(true);
   expect(shouldAutosave(3, 'won')).toBe(false);
   expect(shouldAutosave(3, 'lost')).toBe(false);
 });
 
-test('loads a save from day 20 of overtime', () => {
+test('loads a save from day 20', () => {
   const seen = new Array<number>(CELL_COUNT).fill(-1); seen[10] = 60; seen[11] = 59;
   expect(loadGame(stored({ cycle: 20, seen }))).toEqual({ ...data, cycle: 20, seen });
 });
@@ -174,7 +174,7 @@ test('rejects a seen index beyond its own dawn', () => {
   expect(loadGame(stored({ cycle: 3, seen }))).toBeNull();
 });
 
-test('a save written before overtime still loads', () => {
+test('a save from the first week still loads', () => {
   const seen = Array.from({ length: CELL_COUNT }, (_, c) => (c % 20) - 1); // -1..18
   expect(loadGame(stored({ cycle: 6, seen }))).toEqual({ ...data, cycle: 6, seen });
 });

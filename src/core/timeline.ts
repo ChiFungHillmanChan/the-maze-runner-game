@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import type { TimePoint } from './clock';
 import type { Walls } from './grid';
 import { planThrough, type Layout } from './layout';
-import { isOvertime, vaultOpensOn } from './rules';
+import { vaultOpensOn } from './rules';
 import { wallsForState } from './shiftWalls';
 import type { Vault } from './vaults';
 
@@ -53,10 +53,9 @@ export function shiftPoseAt(layout: Layout, tp: TimePoint): Float32Array {
 
 /**
  * 0 = open. Gates close over the last GATE_CLOSE s of dusk, stay shut all night and reopen over the start of dawn,
- * on days 1..DAYS. In overtime they stay open.
+ * every night without end.
  */
 export function gatePoseAt(tp: TimePoint): number {
-  if (isOvertime(tp.day)) return 0;
   switch (tp.phase) {
     case 'day':
       return 0;
@@ -69,7 +68,7 @@ export function gatePoseAt(tp: TimePoint): number {
   }
 }
 
-const isVaultNight = (vault: Vault, tp: TimePoint): boolean => tp.phase === 'night' && vaultOpensOn(vault.nights, tp.day);
+const isVaultNight = (vault: Vault, tp: TimePoint): boolean => tp.phase === 'night' && vaultOpensOn(vault, tp.day);
 
 /** 1 = closed. On a vault night the door opens over VAULT_DOOR_TIME from wave 2 and closes likewise from wave 3. */
 export function vaultDoorPoseAt(vault: Vault, tp: TimePoint): number {

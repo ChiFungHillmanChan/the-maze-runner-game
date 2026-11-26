@@ -23,7 +23,7 @@ test('collected page is ignored; facing away finds nothing', () => {
 });
 test('bedroll only when sleep allowed', () => {
   expect(canSleep({ day: 1, phase: 'day', t: 10 })).toBe(false); expect(canSleep({ day: 1, phase: 'dusk', t: 50 })).toBe(false);
-  expect(canSleep({ day: 1, phase: 'dusk', t: 60 })).toBe(true); expect(canSleep({ day: 1, phase: 'night', t: 1 })).toBe(true);
+  expect(canSleep({ day: 1, phase: 'night', t: 20 })).toBe(true); expect(canSleep({ day: 1, phase: 'dawn', t: 1 })).toBe(false);
 });
 
 /** W with only the given targets, so nothing else in the cell can answer. */
@@ -77,12 +77,16 @@ test('the exit answers in its cell; the bedroll only when sleep is allowed', () 
   expect(findInteraction(yard, W, newRun(), { day: 2, phase: 'dawn', t: 3 })).toBeNull();
 });
 
-test('no sleep in overtime, night or dusk: there is no dawn to skip to, so the bedroll is not offered', () => {
-  const last = CONFIG.DAYS;
-  expect(canSleep({ day: last, phase: 'night', t: 1 })).toBe(true);
-  expect(canSleep({ day: last + 1, phase: 'night', t: 1 })).toBe(false);
-  expect(canSleep({ day: last + 1, phase: 'dusk', t: 60 })).toBe(false);
-  expect(findInteraction(at(0, 0, Math.PI), W, newRun(), { day: last + 1, phase: 'night', t: 20 })).toBeNull();
+test('sleep only after the scream', () => {
+  expect(CONFIG.NIGHTS.sleepAfter).toBe(14);
+  expect(canSleep({ day: 1, phase: 'dusk', t: CONFIG.DUSK })).toBe(false); // the gates are shut, but the maze has not moved
+  expect(canSleep({ day: 1, phase: 'night', t: 1 })).toBe(false); // the big shift is grinding
+  expect(canSleep({ day: 1, phase: 'night', t: 13.9 })).toBe(false); // the Husks are still screaming
+  expect(canSleep({ day: 1, phase: 'night', t: 14 })).toBe(true);
+  expect(canSleep({ day: 60, phase: 'night', t: 14 })).toBe(true); // no week: every night, however late
+  const yard = at(0, 0, Math.PI);
+  expect(findInteraction(yard, W, newRun(), { day: 3, phase: 'night', t: 13.9 })).toBeNull();
+  expect(findInteraction(yard, W, newRun(), { day: 60, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
 });
 
 test('the nearest target wins', () => {

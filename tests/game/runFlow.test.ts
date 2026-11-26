@@ -25,8 +25,8 @@ describe('dawn', () => {
     }
   });
 
-  test('the dawns of day 7 and of overtime save too: the run has no last dawn', () => {
-    for (const cycle of [CONFIG.DAYS, CONFIG.DAYS + 1, 40]) {
+  test('the dawns of day 7 and every later day save too: the run has no last dawn', () => {
+    for (const cycle of [7, 8, 40]) {
       expect(runFlow({ kind: 'dawn', cycle }, state())).toEqual([{ kind: 'dawn', nightOutside: true }, { kind: 'save', cycle }]);
     }
   });
@@ -55,16 +55,20 @@ describe('caught', () => {
     ]);
   });
 
-  test('on night 8 or later (overtime): the run ends lost and the save goes', () => {
+  test('on night 8 or later: a day lost as on any night; a catch never ends the run', () => {
     for (const night of [8, 9, 40]) {
-      expect(runFlow({ kind: 'caught', night }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'clearSave' }, { kind: 'end', won: false }]);
+      expect(runFlow({ kind: 'caught', night }, state())).toEqual([
+        { kind: 'countCaught' }, { kind: 'wake', cycle: night + 1, toYard: true }, { kind: 'dawn', nightOutside: false }, { kind: 'save', cycle: night + 1 },
+      ]);
     }
   });
 
-  test('sealed in a vault on night 8: the shut door starts a catch, and that catch ends the run', () => {
+  test('sealed in a vault on night 8: the shut door starts a catch, and that catch costs a day as on any night', () => {
     const vaultCell = VAULT;
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
-    expect(runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell })).at(-1)).toEqual({ kind: 'end', won: false });
+    const after = runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell }));
+    expect(after.at(-1)).toEqual({ kind: 'save', cycle: 9 });
+    expect(after.some((a) => a.kind === 'end')).toBe(false);
   });
 });
 
@@ -86,7 +90,7 @@ describe('sleep', () => {
     ]);
   });
 
-  test('on night 7: wake at dawn 7 and save it, as on any night; the run goes on into overtime', () => {
+  test('on night 7: wake at dawn 7 and save it, as on any night; the run goes on', () => {
     expect(runFlow({ kind: 'sleep', night: 7 }, state({ playerCell: YARD_CENTRE }))).toEqual([
       { kind: 'wake', cycle: 7, toYard: false },
       { kind: 'dawn', nightOutside: false },

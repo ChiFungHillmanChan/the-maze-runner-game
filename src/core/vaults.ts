@@ -10,8 +10,8 @@ export interface Vault {
   /** The dead end's single open edge. Open in the base maze; the timeline owns its state. */
   door: number;
   sector: number;
-  /** Nights (1-based) on which the door opens between waves 2 and 3. */
-  nights: number[];
+  /** The door opens, between waves 2 and 3, on every night that is a multiple of this (vaultOpensOn). */
+  period: number;
 }
 
 /** Edge of the only open side of `c`, or -1 when `c` is not a dead end. */
@@ -21,7 +21,7 @@ function soleOpenEdge(base: BaseMaze, c: number): number {
 }
 
 /**
- * One vault per entry of CONFIG.VAULT_NIGHTS, in outer dead ends of distinct zones, never on a landmark. None is in the
+ * One vault per entry of CONFIG.VAULT_PERIODS, in outer dead ends of distinct zones, never on a landmark. None is in the
  * zone of the sealed block, which holds the exit, so the exit's zone holds neither vault (as before the block).
  */
 export function placeVaults(seed: number, base: BaseMaze, landmarks: readonly Landmark[]): Vault[] {
@@ -37,14 +37,14 @@ export function placeVaults(seed: number, base: BaseMaze, landmarks: readonly La
   const vaults: Vault[] = [];
   const usedSectors = new Set<number>();
   for (const cell of rngFor(seed, 'vault').shuffle(candidates)) {
-    if (vaults.length === CONFIG.VAULT_NIGHTS.length) break;
+    if (vaults.length === CONFIG.VAULT_PERIODS.length) break;
     const sector = sectorOfCell(cell);
     if (usedSectors.has(sector)) continue;
     usedSectors.add(sector);
-    vaults.push({ cell, door: soleOpenEdge(base, cell), sector, nights: [...CONFIG.VAULT_NIGHTS[vaults.length]] });
+    vaults.push({ cell, door: soleOpenEdge(base, cell), sector, period: CONFIG.VAULT_PERIODS[vaults.length] });
   }
-  if (vaults.length < CONFIG.VAULT_NIGHTS.length) {
-    throw new Error(`seed ${seed}: only ${vaults.length} vault candidates in distinct sectors, need ${CONFIG.VAULT_NIGHTS.length}`);
+  if (vaults.length < CONFIG.VAULT_PERIODS.length) {
+    throw new Error(`seed ${seed}: only ${vaults.length} vault candidates in distinct sectors, need ${CONFIG.VAULT_PERIODS.length}`);
   }
   return vaults;
 }

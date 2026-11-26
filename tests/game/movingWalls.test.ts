@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { DIRS, N, cellCenter, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
+import { planThrough } from '../../src/core/layout';
 import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
@@ -45,6 +46,7 @@ test('the core door blocks until its pose is down to DOOR_BLOCKS_ABOVE, by day o
 });
 
 const W = createWorld(7);
+planThrough(W, 7); // a week of waves, so the sweeps below see every zone's walls move
 const R = CONFIG.PLAYER.radius;
 
 /** The first wave that moved a shift wall, and that wall. */
@@ -160,7 +162,7 @@ describe('liveBoxSource', () => {
     const c = edgeCenter(to);
     const off = edgeIsVertical(to) ? { x: 0.05, z: 0 } : { x: 0, z: 0.05 };
     const tps: TimePoint[] = [];
-    for (let t = t0 - 0.5; t <= t0 + CONFIG.SHIFT_DURATION + 0.5; t += 0.1) tps.push({ day: night, phase: 'night', t });
+    for (let t = Math.max(0, t0 - 0.5); t <= t0 + CONFIG.SHIFT_DURATION + 0.5; t += 0.1) tps.push({ day: night, phase: 'night', t });
     const end = standInPath({ x: c.x + off.x, z: c.z + off.z }, tps);
     expect(edgeCells(to)).toContain(worldToCell(end.x, end.z));
     expect(shiftPoseAt(W, tps[tps.length - 1])[sw.id]).toBe(W.states[firstSlide().k][sw.id]);
@@ -168,7 +170,7 @@ describe('liveBoxSource', () => {
 
   test('a vault door closing on the player pushes them into the vault or the corridor (Review Focus 2)', () => {
     const v = W.vaults[0];
-    const night = v.nights[0];
+    const night = v.period; // its first night open
     const dc = edgeCenter(v.door);
     const off = edgeIsVertical(v.door) ? { x: -0.05, z: 0.3 } : { x: 0.3, z: -0.05 };
     const tps: TimePoint[] = [];
@@ -204,14 +206,14 @@ describe('closing walls next to props (ruling R23)', () => {
         const to = W.states[k][sw.id];
         if (to === W.states[k - 1][sw.id] || seen.has(`${sw.id}:${to}`)) continue;
         seen.add(`${sw.id}:${to}`);
-        out.push({ label: `wave ${k} wall ${sw.id}`, tps: span(night, 'night', t0 - 0.1, t0 + CONFIG.SHIFT_DURATION + 0.1), cells: sw.edges.flatMap(edgeCells) });
+        out.push({ label: `wave ${k} wall ${sw.id}`, tps: span(night, 'night', Math.max(0, t0 - 0.1), t0 + CONFIG.SHIFT_DURATION + 0.1), cells: sw.edges.flatMap(edgeCells) });
       }
     }
     const gates = Object.values(W.base.gateEdges).flatMap(edgeCells);
     out.push({ label: 'gates close', tps: span(1, 'dusk', 44.9, 60), cells: gates });
     out.push({ label: 'gates open', tps: span(1, 'dawn', 0, 15), cells: gates });
     W.vaults.forEach((v, i) => {
-      const night = v.nights[0];
+      const night = v.period; // its first night open
       out.push({ label: `vault ${i} opens`, tps: span(night, 'night', 74.9, 78.2), cells: edgeCells(v.door) });
       out.push({ label: `vault ${i} closes`, tps: span(night, 'night', 134.9, 138.2), cells: edgeCells(v.door) });
     });
@@ -283,7 +285,7 @@ describe('applyPoses', () => {
 
   test('vault doors rise from the floor: height = pose * WALL_H', () => {
     const v = W.vaults[0];
-    const night = v.nights[0];
+    const night = v.period; // its first night open
     for (const t of [70, 75.75, 76.5, 77.25, 80]) {
       const tp: TimePoint = { day: night, phase: 'night', t };
       applyPoses(m, W, tp);

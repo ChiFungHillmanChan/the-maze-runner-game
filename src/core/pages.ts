@@ -35,10 +35,14 @@ const relation = (from: number, to: number): string => {
   return w === 'right by' ? w : `${w} of`;
 };
 
-/** [1, 2, 3] nights -> "nights 1, 2 and 3". */
-function formatNights(nights: readonly number[]): string {
-  if (nights.length === 1) return `night ${nights[0]}`;
-  return `nights ${nights.slice(0, -1).join(', ')} and ${nights[nights.length - 1]}`;
+const ORDINALS = ['', '', 'second', 'third', 'fourth', 'fifth', 'sixth'] as const;
+
+/** A vault's rota in words: period 2 -> "every second night", 1 -> "every night". */
+function everyNth(period: number): string {
+  if (period === 1) return 'every night';
+  const nth = ORDINALS[period];
+  if (!nth) throw new RangeError(`no words for a vault period of ${period}`);
+  return `every ${nth} night`;
 }
 
 /** Text of the notes, filled from the real positions so every hint is true. */
@@ -58,11 +62,11 @@ function hintFor(page: number, layout: Layout, cells: number[]): string {
       return `Almost the whole way round and still no door. One more page is in ${spot(cells[3])}. Mind your breath. I heard something walking the corridors behind me.`;
     case 4: {
       const v = layout.vaults[0];
-      return `There is a sealed dead end in ${spot(v.cell)}. The door only opens on ${formatNights(v.nights)}, between the second and third waves of the dark, and it closes again before dawn. After the seventh night, when the gates fail, it opens every night. A page is waiting inside. I never dared.`;
+      return `There is a sealed dead end in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`;
     }
     case 5: {
       const v = layout.vaults[1];
-      return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens on ${formatNights(v.nights)}, then every night once the gates have failed. The last page is in there. Run when the wall starts to grind.`;
+      return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}. The last page is in there. Run when the wall starts to grind.`;
     }
     default:
       // Named from the maze cell outside the core door: the exit itself lies beyond it, in the sealed block.

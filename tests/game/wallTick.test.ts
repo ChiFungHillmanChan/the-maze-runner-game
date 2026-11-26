@@ -6,7 +6,7 @@ import type { TimePoint } from '../../src/core/clock';
 
 const W = createWorld(7);
 const v = W.vaults[0];
-const night = v.nights[0];
+const night = v.period; // its first night open
 
 test('openVaultsAt: bit i is set exactly while vault i\'s door is down to DOOR_BLOCKS_ABOVE, as wallsAt opens it', () => {
   for (let t = 70; t < 140; t += 0.05) {

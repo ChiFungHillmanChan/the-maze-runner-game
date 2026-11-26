@@ -14,11 +14,11 @@ export interface Layout {
   fixed: Walls;
   shiftWalls: ShiftWall[];
   /**
-   * k = 0 is the base (all zeros), k = (night-1)*WAVE_TIMES.length (3) + wave is the state after that wave. Nights 1..DAYS are planned
-   * up front and later nights on demand: call planThrough before indexing.
+   * k = 0 is the base (all zeros), k = (night-1)*WAVE_TIMES.length (3) + wave is the state after that wave. Night 1 is planned
+   * up front and later nights on demand, as the days have no end: call planThrough before indexing.
    */
   states: Uint8Array[];
-  /** Sectors that shifted at wave k: [] at k = 0 and on a fallback. */
+  /** Zones that shifted at wave k (all of the night's at wave 1, one at waves 2 and 3): [] at k = 0 and on a fallback. */
   shiftedSectors: number[][];
   /** Waves where no candidate passed, so the previous state was kept. */
   fallbacks: number;

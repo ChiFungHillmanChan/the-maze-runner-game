@@ -1,20 +1,30 @@
 import { expect, test } from 'vitest';
-import { caughtEndsRun, codeMatches, exitUnlocked, husksOnNight, isOvertime, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
+import { CONFIG } from '../../src/config';
+import * as rules from '../../src/core/rules';
+import { codeMatches, exitUnlocked, husksOnNight, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
 
-test('caught loses a day', () => {
+test('caught loses a day, on any night', () => {
   expect(wakeCycleAfterCaught(3)).toBe(4);
-  expect([6, 7, 8, 40].map(caughtEndsRun)).toEqual([false, false, true, true]);
+  expect(wakeCycleAfterCaught(40)).toBe(41);
 });
 
-test('overtime starts after the last day', () => {
-  expect([1, 7, 8, 40].map(isOvertime)).toEqual([false, false, true, true]);
+test('no week and no overtime: the rules that ended it are gone', () => {
+  expect('isOvertime' in rules).toBe(false);
+  expect('caughtEndsRun' in rules).toBe(false);
+  expect('DAYS' in CONFIG).toBe(false);
 });
 
-test('in overtime every night has the most Husks, and every vault opens', () => {
+test('late nights keep the last Husk count', () => {
   expect([1, 7, 8, 50].map(husksOnNight)).toEqual([2, 6, 6, 6]);
-  expect(vaultOpensOn([2, 4, 6], 6)).toBe(true);
-  expect(vaultOpensOn([2, 4, 6], 7)).toBe(false);
-  expect(vaultOpensOn([2, 4, 6], 8)).toBe(true);
+});
+
+test('vault rota', () => {
+  expect(CONFIG.VAULT_PERIODS).toEqual([2, 3]);
+  const second = { period: 2 }, third = { period: 3 };
+  expect([2, 4, 40].map((n) => vaultOpensOn(second, n))).toEqual([true, true, true]);
+  expect([1, 3].map((n) => vaultOpensOn(second, n))).toEqual([false, false]);
+  expect([3, 6, 39].map((n) => vaultOpensOn(third, n))).toEqual([true, true, true]);
+  expect([1, 2, 4, 40].map((n) => vaultOpensOn(third, n))).toEqual([false, false, false, false]);
 });
 
 test('exit needs all six pages', () => {

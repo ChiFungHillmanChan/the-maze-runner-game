@@ -1,12 +1,13 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT, EDGE_COUNT, MID, cellIdx, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
-import type { Layout } from '../../src/core/layout';
+import { planThrough, type Layout } from '../../src/core/layout';
 import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
 import { sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 
 const W = createWorld(7);
+planThrough(W, 7); // a week of waves for the tests that look for one
 const ALL = [...Array(CELL_COUNT).keys()];
 /** A cell `dx` east and `dy` south of the grid's middle cell, whose centre is the origin. */
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
@@ -128,15 +129,15 @@ test('a cell seen at state 90 (night 30) is kept and judged against later waves'
   expect(() => m.knownWalls(w, 96)).not.toThrow();
 });
 
-test('in overtime (night 8 on) a wave that shifts a sector the player saw makes its cells stale', () => {
+test('on a late night (night 8 on) a wave that shifts a sector the player saw makes its cells stale', () => {
   const w = createWorld(7);
-  const first = CONFIG.DAYS * CONFIG.WAVE_TIMES.length + 1; // the first state of night 8
+  const first = 7 * CONFIG.WAVE_TIMES.length + 1; // the first state of night 8
   const m = new MapMemory();
   m.markSeen([0], 0);
   m.isStale(w, 0, first + 8); // grows the plan through the nights this test looks at
   const k = Array.from({ length: 9 }, (_, i) => first + i).find(i => w.shiftedSectors[i].length > 0);
-  expect(k).toBeDefined(); // an overtime wave does shift something
-  expect(k).toBeGreaterThan(CONFIG.DAYS * CONFIG.WAVE_TIMES.length);
+  expect(k).toBeDefined(); // a late wave does shift something
+  expect(k).toBeGreaterThan(7 * CONFIG.WAVE_TIMES.length);
   const cell = ALL.find(c => sectorOfCell(c) === w.shiftedSectors[k!][0])!;
   m.markSeen([cell], k! - 1);
   expect(m.isStale(w, cell, k! - 1)).toBe(false);

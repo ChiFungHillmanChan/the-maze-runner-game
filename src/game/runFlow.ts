@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { YARD_CENTRE, cellCenter, worldToCell } from '../core/grid';
-import { caughtEndsRun, wakeCycleAfterCaught, type RunState } from '../core/rules';
+import { wakeCycleAfterCaught, type RunState } from '../core/rules';
 import { shouldAutosave, type SavedSpot } from '../core/save';
 import { isYard } from '../core/sectors';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
@@ -51,7 +51,6 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'vaultClosed':
       return s.playerCell === e.vaultCell && !e.god ? [{ kind: 'catch' }] : [];
     case 'caught': {
-      if (caughtEndsRun(e.night)) return [{ kind: 'countCaught' }, ...end(false)];
       const cycle = wakeCycleAfterCaught(e.night);
       return [{ kind: 'countCaught' }, { kind: 'wake', cycle, toYard: true }, ...dawn(cycle, s.status, false)];
     }
@@ -62,7 +61,7 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
   }
 }
 
-/** Every dawn the same way: a night outside counts, then the autosave (overtime dawns too: the run has no last one). */
+/** Every dawn the same way: a night outside counts, then the autosave (the run has no last dawn). */
 function dawn(cycle: number, status: RunState['status'], nightOutside: boolean): FlowAction[] {
   return [{ kind: 'dawn', nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
 }

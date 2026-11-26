@@ -214,15 +214,6 @@ input {
   letter-spacing: 0.04em;
 }
 
-/* Overtime: the gates have failed, so the day counter turns a warning red. */
-.hud-day.overtime {
-  box-shadow: inset 0 0 0 1px rgba(255, 90, 74, 0.6);
-}
-
-.hud-day.overtime .hud-day-text {
-  color: #ff5a4a;
-}
-
 .hud-pages {
   top: calc(10px + var(--safe-top));
   right: calc(10px + var(--safe-right));

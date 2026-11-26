@@ -23,17 +23,17 @@ test('cycleFraction runs day, dusk, night, dawn around one dial', () => {
   expect(cycleFraction('dawn', 1)).toBeCloseTo(1);
 });
 
-test('R15: dawn reads as the coming day, and past the last day it is overtime', () => {
+test('R15: dawn reads as the coming day, with no last day', () => {
   expect(hudDay({ day: 2, phase: 'day', t: 0 })).toBe(2);
   expect(hudDay({ day: 2, phase: 'night', t: 149 })).toBe(2);
   expect(hudDay({ day: 2, phase: 'dawn', t: 0 })).toBe(3);
-  expect(hudDay({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS + 1);
   expect(hudDay({ day: 7, phase: 'dawn', t: 0 })).toBe(8);
   expect(hudDay({ day: 30, phase: 'night', t: 0 })).toBe(30);
 });
 
-test('dayLabel: "Day n / 7" up to the last day, then plain "Day n"', () => {
-  expect([3, 7, 8, 12].map(dayLabel)).toEqual(['Day 3 / 7', 'Day 7 / 7', 'Day 8', 'Day 12']);
+test('dayLabel reads "Day N": no week to count towards', () => {
+  expect(dayLabel(12)).toBe('Day 12');
+  expect([1, 3, 7, 8, 60].map(dayLabel)).toEqual(['Day 1', 'Day 3', 'Day 7', 'Day 8', 'Day 60']);
 });
 
 test('hideMeterText: the air left in whole seconds while holding, "breathing" while out', () => {

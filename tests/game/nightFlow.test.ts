@@ -15,12 +15,13 @@ const W = createWorld(7);
 
 test('spawn counts per night', () => {
   [1, 4, 7].forEach(n => expect(spawnHusks(W, n)).toHaveLength(CONFIG.HUSKS_PER_NIGHT[n - 1]));
-  expect(spawnHusks(W, 9)).toHaveLength(6); // overtime nights keep the last count
+  expect(spawnHusks(W, 9)).toHaveLength(6); // late nights keep the last count
   spawnHusks(W, 7).forEach(h => expect(W.burrows).toContain(worldToCell(h.x, h.z)));
 });
 test('sight range follows lantern', () => { expect(sightRange(true)).toBe(30); expect(sightRange(false)).toBe(8); });
 
-const night = (day: number, t = 10): TimePoint => ({ day, phase: 'night', t });
+/** Night `day` at `t`, by default once its Husks have risen (CONFIG.NIGHTS.riseAt). */
+const night = (day: number, t = 20): TimePoint => ({ day, phase: 'night', t });
 const dayTime = (day: number): TimePoint => ({ day, phase: 'day', t: 10 });
 /** The hide spot nearest the Yard: far from every burrow, so no Husk reaches it within a few steps. */
 const SPOT = [...W.hideSpots].sort((a, b) => ringDist(a.cell) - ringDist(b.cell))[0];
@@ -65,7 +66,23 @@ test('sync spawns a night\'s Husks once, and clears them by day or dusk', () => 
   expect(flow.husks).toHaveLength(0);
 });
 
-test('the Husks that rise at nightfall are taken once', () => {
+test('Husks rise after the big wave', () => {
+  expect(CONFIG.NIGHTS.riseAt).toBe(11);
+  expect(CONFIG.NIGHTS.riseAt).toBeGreaterThan(CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION); // wave 1 is done
+  const { flow } = make();
+  flow.sync(night(1, 0)); // nightfall: the big shift starts, nothing rises
+  flow.sync(night(1, 5));
+  expect(flow.husks).toHaveLength(0);
+  expect(flow.takeRisen()).toEqual([]); // no scream while the walls grind
+  flow.sync(night(1, 10.99));
+  expect(flow.takeRisen()).toEqual([]);
+  flow.sync(night(1, CONFIG.NIGHTS.riseAt));
+  expect(flow.husks).toHaveLength(husksOnNight(1));
+  expect(flow.takeRisen()).toEqual(spawnHusks(W, 1).map(({ x, z }) => ({ x, z })));
+  expect(flow.takeRisen()).toEqual([]);
+});
+
+test('the Husks that rise after the big wave are taken once', () => {
   const { flow } = make();
   expect(flow.takeRisen()).toEqual([]); // nothing has risen by day
   flow.sync(night(1));
@@ -74,7 +91,7 @@ test('the Husks that rise at nightfall are taken once', () => {
   expect(spots).toEqual(spawnHusks(W, 1).map(({ x, z }) => ({ x, z })));
   for (const s of spots) expect(W.burrows).toContain(worldToCell(s.x, s.z));
   expect(flow.takeRisen()).toEqual([]);
-  flow.sync(night(1, 10.016)); // the next frame, the same night
+  flow.sync(night(1, 20.016)); // the next frame, the same night
   expect(flow.takeRisen()).toEqual([]);
   flow.sync(night(2)); // a debug jump into the next night: its Husks rise, and scream, too
   expect(flow.takeRisen()).toHaveLength(husksOnNight(2));

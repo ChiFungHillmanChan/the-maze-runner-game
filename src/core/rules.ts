@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import type { Vault } from './vaults';
 
 export interface RunState {
   pages: boolean[];
@@ -13,24 +14,14 @@ export function newRun(): RunState {
   return { pages: Array.from({ length: CONFIG.PAGES }, () => false), caught: 0, nightsOutside: 0, status: 'playing', coreDoorOpen: false };
 }
 
-/** Being caught on night `nightDay` wakes the player at the dawn of the next cycle: a day is lost. */
+/** Being caught on night `nightDay`, on any night, wakes the player at the dawn of the next cycle: a day is lost. */
 export function wakeCycleAfterCaught(nightDay: number): number {
   return nightDay + 1;
 }
 
-/** Days 1..CONFIG.DAYS are the regular run; from the next day on the run is in overtime: it has no end but a catch. */
-export function isOvertime(day: number): boolean {
-  return day > CONFIG.DAYS;
-}
-
-/** A catch costs a day in the regular run, but in overtime it ends the run. */
-export function caughtEndsRun(nightDay: number): boolean {
-  return isOvertime(nightDay);
-}
-
-/** A vault opens on its own nights, and on every night in overtime. */
-export function vaultOpensOn(nights: readonly number[], day: number): boolean {
-  return nights.includes(day) || isOvertime(day);
+/** A vault opens on every night that is a multiple of its period (CONFIG.VAULT_PERIODS), without end. */
+export function vaultOpensOn(vault: Pick<Vault, 'period'>, night: number): boolean {
+  return night % vault.period === 0;
 }
 
 /** Night `night`'s Husk count: CONFIG.HUSKS_PER_NIGHT, whose last entry holds for every night past the table. */

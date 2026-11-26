@@ -57,8 +57,8 @@ const gaps = (ts: number[]) => ts.slice(1).map((t, i) => t - ts[i]);
 
 const husk = (id: number, x: number, z: number, mode: HuskMode = 'patrol'): Husk => Object.assign(newHusk(id, YARD_CENTRE), { x, z, mode });
 const mover = (id: number, x: number, z: number): Mover => ({ id, position: { x, z } });
-/** A vault that opens on `nights`; only its nights matter to the soundscape. */
-const vault = (nights: number[]): Vault => ({ cell: 0, door: 0, sector: 0, nights });
+/** A vault that opens every `period`th night; only its rota matters to the soundscape. */
+const vault = (period: number): Vault => ({ cell: 0, door: 0, sector: 0, period });
 
 // ---- footsteps ----
 
@@ -279,7 +279,7 @@ function nightRun(scape: Soundscape, rec: Recorder, day: number, t0: number, t1:
 test('R17: a warning vault door grinds from vaultWarn to vaultClosed, never dropped for nearer wave pieces', () => {
   const rec = new Recorder();
   const door: Mover = { id: 500, position: { x: 40, z: 0 } }; // farther than every wave piece
-  const scape = new Soundscape(rec, [{ vault: vault([2]), door }]);
+  const scape = new Soundscape(rec, [{ vault: vault(2), door }]);
   const wave = Array.from({ length: 8 }, (_, i) => mover(i + 1, i + 1, 0)); // 8 nearer pieces moving all along
   const frames = nightRun(scape, rec, 2, 110, 141, wave);
   const withDoor = frames.filter((f) => f.on.includes(500));
@@ -303,7 +303,7 @@ test('R17: a warning vault door grinds from vaultWarn to vaultClosed, never drop
 test('R17: a clock jump into the warning window starts the door grind at once; a jump out stops it', () => {
   const rec = new Recorder();
   const door: Mover = { id: 500, position: { x: 12, z: 0 } };
-  const scape = new Soundscape(rec, [{ vault: vault([2, 4]), door }]);
+  const scape = new Soundscape(rec, [{ vault: vault(2), door }]);
   expect(nightRun(scape, rec, 4, 130, 130 + DT, [])[0].on).toEqual([500]); // a debug jump: no vaultWarn event
   expect(nightRun(scape, rec, 4, 140, 140 + DT, [])[0].on).toEqual([]);
   expect(nightRun(scape, rec, 3, 125, 125 + DT, [])[0].on).toEqual([]); // not this vault's night
@@ -314,7 +314,7 @@ test('R17: a clock jump into the warning window starts the door grind at once; a
 test('R17: a wave that starts while a door is warning is voiced on its first frame', () => {
   const rec = new Recorder();
   const door: Mover = { id: 500, position: { x: 12, z: 0 } };
-  const scape = new Soundscape(rec, [{ vault: vault([2]), door }]);
+  const scape = new Soundscape(rec, [{ vault: vault(2), door }]);
   nightRun(scape, rec, 2, 121, 121.1, []); // the door holds a voice; the next re-pick is still 0.15 s off
   const [first] = nightRun(scape, rec, 2, 121.1, 121.1 + DT, [mover(1, 2, 0), mover(2, 3, 0)]);
   expect(first.on).toEqual([1, 2, 500]);

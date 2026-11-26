@@ -11,27 +11,35 @@ export const CONFIG = {
   SHIFT_WALL_FRACTION: 0.1,
   /** A night wave re-rolls its sectors' shift walls up to this many times to find a valid arrangement. */
   WAVE_ATTEMPTS: 50,
-  /** Share of the shifting sectors' shift walls that must change for a wave candidate to count. */
+  /** Share of a wave's moving shift walls that must change for a wave candidate to count. */
   WAVE_MIN_CHANGE: 0.3,
   /** Inclusive ring-distance bands (from the Yard centre) for each zone's landmarks: slot i of every zone stands in band i. */
   LANDMARK_RINGS: [[22, 34], [38, 52], [56, 70]],
 
-  // Clock (seconds)
-  DAY: 240,
+  // Clock (seconds). Days run on without end: the gates close over the last GATE_CLOSE s of every dusk and open over
+  // the first GATE_CLOSE s of every dawn. The clock never ends the run.
+  DAY: 600,
   DUSK: 60,
   NIGHT: 150,
   DAWN: 15,
   GATE_CLOSE: 15,
-  /** The nights whose gates close at dusk, 1..DAYS. Overtime follows: from day DAYS + 1 the gates stay open, sleep is refused, a catch ends the run, every vault opens and every night has the last HUSKS_PER_NIGHT entry's Husks. The clock never ends the run. */
-  DAYS: 7,
-  WAVE_TIMES: [5, 75, 135],
-  SHIFT_DURATION: 9,
+  /** Night times of the three wall waves: wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
+  WAVE_TIMES: [0, 75, 135],
+  /** Seconds a moving shift wall takes to slide into place. */
+  SHIFT_DURATION: 10,
   VAULT_DOOR_TIME: 3,
-  SHIFT_SECTORS: [2, 2, 2, 3, 3, 3, 3],
-  VAULT_NIGHTS: [[2, 4, 6], [3, 5, 6]],
+  /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3. */
+  VAULT_PERIODS: [2, 3],
   VAULT_WARN: 15,
   /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
   VAULT_MIN_RING: 55,
+
+  /**
+   * The nights. Each night `zonesMin..zonesMax` zones move (zonesForNight): wave 1 moves all of them, wave 2 only the
+   * first and wave 3 only the second. The Husks rise at `riseAt` s, once wave 1 is done, screaming as they rise; the
+   * bedroll takes the player from `sleepAfter` s, once the scream is over.
+   */
+  NIGHTS: { zonesMin: 2, zonesMax: 3, riseAt: 11, sleepAfter: 14 },
 
   /**
    * The sealed zone: a `size` × `size`-cell block in one corner of the grid, behind the core door. It holds the exit.
@@ -39,6 +47,7 @@ export const CONFIG = {
    */
   SEALED: { size: 20, doorTime: 3 },
 
+  /** Husks out on nights 1, 2, ...; every night past the table has its last entry's. */
   HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
 
   PLAYER: {
@@ -66,7 +75,7 @@ export const CONFIG = {
     searchTime: 12,
     sniffTime: 4,
     flushStun: 1.0,
-    /** Seconds a Husk takes to rise out of its burrow at nightfall; it hunts only once it is out. */
+    /** Seconds a Husk takes to rise out of its burrow (from NIGHTS.riseAt); it hunts only once it is out. */
     emerge: 2,
     /** Seconds between A* repaths while chasing. */
     repath: 0.5,
@@ -111,8 +120,8 @@ export const CONFIG = {
   },
 
   /**
-   * At nightfall every Husk screams once from its burrow: each starts 0..stagger s late, at a pitch varied by
-   * ±pitchSpread, and lasts minLength..maxLength s, so together they are a ragged chorus.
+   * As they rise (NIGHTS.riseAt) every Husk screams once from its burrow: each starts 0..stagger s late, at a pitch
+   * varied by ±pitchSpread, and lasts minLength..maxLength s, so together they are a ragged chorus.
    */
   SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2 },
 

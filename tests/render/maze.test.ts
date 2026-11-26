@@ -195,7 +195,7 @@ describe('R17: vault glyphs', () => {
 
   test('the glyph pulses at about 2 Hz while vaultWarningAt, and holds a steady glow otherwise', () => {
     const v = w.vaults[0];
-    const night = v.nights[0];
+    const night = v.period; // its first night open
     const glowAt = (t: number, s: number) => {
       applyVaultGlyphs(m, w, { day: night, phase: 'night', t }, s);
       return m.vaultGlyphs[0].material.emissiveIntensity;

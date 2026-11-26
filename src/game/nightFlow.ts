@@ -101,18 +101,19 @@ export class NightFlow {
 
   /**
    * Matches the Husks to the clock, which debug jumps move without events: a night whose Husks are not out yet
-   * spawns them, and day or dusk clears any left. Also puts the lantern out by day.
+   * spawns them once it reaches NIGHTS.riseAt (after the big shift), and day or dusk clears any left. Also puts the
+   * lantern out by day.
    */
   sync(tp: TimePoint): void {
     if (tp.phase === 'night') {
-      if (this.spawnedFor !== tp.day) this.spawnNight(tp);
+      if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt) this.spawnNight(tp);
     } else if (tp.phase !== 'dawn' && (this.husks.length > 0 || this.sinking.length > 0)) this.clear();
     if (!lanternAllowed(tp.phase)) this.lanternOn = false;
   }
 
   /**
-   * The burrow spots of the Husks that rose at nightfall since the last call, once each: Game has them scream. Ones
-   * gone (cleared or sunk) before being read are dropped. Debug H's extra Husks are not counted.
+   * The burrow spots of the Husks that rose (at NIGHTS.riseAt) since the last call, once each: Game has them scream.
+   * Ones gone (cleared or sunk) before being read are dropped. Debug H's extra Husks are not counted.
    */
   takeRisen(): readonly { x: number; z: number }[] {
     const spots = this.risen;

@@ -11,18 +11,19 @@ import { createWorld } from '../../src/core/world';
 
 const L = buildLayout(7);
 
-test('day is stable; waves step the index', () => {
-  expect(stateIndexAt({ day: 3, phase: 'day', t: 0 })).toBe(6); expect(stateIndexAt({ day: 3, phase: 'dusk', t: 59 })).toBe(6);
-  expect(stateIndexAt({ day: 3, phase: 'night', t: 4.9 })).toBe(6); expect(stateIndexAt({ day: 3, phase: 'night', t: 5 })).toBe(7);
+test('day is stable; waves step the index, the big one at nightfall', () => {
+  expect(stateIndexAt({ day: 3, phase: 'day', t: 0 })).toBe(6); expect(stateIndexAt({ day: 3, phase: 'dusk', t: 60 })).toBe(6);
+  expect(stateIndexAt({ day: 3, phase: 'night', t: 0 })).toBe(7); expect(stateIndexAt({ day: 3, phase: 'night', t: 74.9 })).toBe(7);
+  expect(stateIndexAt({ day: 3, phase: 'night', t: 75 })).toBe(8);
   expect(stateIndexAt({ day: 3, phase: 'night', t: 135 })).toBe(9); expect(stateIndexAt({ day: 3, phase: 'dawn', t: 0 })).toBe(9);
 });
 
-test('stateIndexAt spans 0..21 over the run', () => {
+test('stateIndexAt counts three waves a night, with no last night', () => {
   expect(stateIndexAt({ day: 1, phase: 'day', t: 0 })).toBe(0);
   expect(stateIndexAt({ day: 1, phase: 'night', t: 75 })).toBe(2);
   expect(stateIndexAt({ day: 7, phase: 'night', t: 149 })).toBe(21);
   expect(stateIndexAt({ day: 7, phase: 'dawn', t: 14 })).toBe(21);
-  expect(stateIndexAt({ day: 7, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS * CONFIG.WAVE_TIMES.length);
+  expect(stateIndexAt({ day: 40, phase: 'dawn', t: 0 })).toBe(40 * CONFIG.WAVE_TIMES.length);
 });
 
 test('poses', () => {
@@ -36,7 +37,7 @@ test('poses', () => {
   const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
   const moving = L.shiftWalls.findIndex(w => L.shiftedSectors[k].includes(w.sector) && L.states[k][w.id] !== L.states[k - 1][w.id]);
   const mid = shiftPoseAt(L, { day: night, phase: 'night', t: t0 + 4.5 })[moving]; expect(mid).toBeGreaterThan(0); expect(mid).toBeLessThan(1);
-  expect(shiftPoseAt(L, { day: night, phase: 'night', t: t0 + 9.5 })[moving]).toBe(L.states[k][moving]);
+  expect(shiftPoseAt(L, { day: night, phase: 'night', t: t0 + CONFIG.SHIFT_DURATION + 0.5 })[moving]).toBe(L.states[k][moving]);
 });
 
 test('gate pose edges', () => {
@@ -47,28 +48,34 @@ test('gate pose edges', () => {
   expect(gatePoseAt({ day: 4, phase: 'dawn', t: 15 })).toBe(0);
 });
 
-test('gates close on days 1..7 only: from day 8 they stay open', () => {
-  expect(gatePoseAt({ day: 7, phase: 'night', t: 10 })).toBe(1);
-  expect(gatePoseAt({ day: 7, phase: 'dawn', t: 15 })).toBe(0);
-  expect(gatePoseAt({ day: 8, phase: 'dusk', t: 60 })).toBe(0);
-  expect(gatePoseAt({ day: 8, phase: 'night', t: 10 })).toBe(0);
-  expect(gatePoseAt({ day: 8, phase: 'dawn', t: 0 })).toBe(0);
+test('the gates close every dusk and open every dawn, with no last night', () => {
+  for (const day of [7, 8, 40]) {
+    expect(gatePoseAt({ day, phase: 'day', t: 300 })).toBe(0);
+    expect(gatePoseAt({ day, phase: 'dusk', t: 60 })).toBe(1);
+    expect(gatePoseAt({ day, phase: 'night', t: 10 })).toBe(1);
+    expect(gatePoseAt({ day, phase: 'dawn', t: 0 })).toBe(1);
+    expect(gatePoseAt({ day, phase: 'dawn', t: 15 })).toBe(0);
+  }
 });
 
-test('overtime: wallsAt leaves every gate edge open at night, so the Yard is reachable from outside', () => {
-  const night8 = wallsAt(L, { day: 8, phase: 'night', t: 10 });
-  for (const e of Object.values(L.base.gateEdges)) expect(night8[e]).toBe(0);
-  expect(wallsAt(L, { day: 7, phase: 'night', t: 10 })[L.base.gateEdges.N]).toBe(1);
+test('wallsAt shuts every gate at night, on late nights too, so nothing walks into the Yard', () => {
+  for (const day of [1, 8, 40]) {
+    const walls = wallsAt(L, { day, phase: 'night', t: 10 });
+    for (const e of Object.values(L.base.gateEdges)) expect(walls[e]).toBe(1);
+  }
 });
 
-test('overtime: every vault opens on every night; a vault with nights [2, 4, 6] is shut at night 7, t 90, open at night 8', () => {
-  const v0 = L.vaults[0];
-  expect(v0.nights).toEqual([2, 4, 6]);
+test('each vault keeps its rota on late nights: vault 0 every second night, vault 1 every third', () => {
+  const [v0, v1] = L.vaults;
+  expect([v0.period, v1.period]).toEqual([2, 3]);
   expect(vaultDoorPoseAt(v0, { day: 7, phase: 'night', t: 90 })).toBe(1);
   expect(vaultDoorPoseAt(v0, { day: 8, phase: 'night', t: 90 })).toBe(0);
-  expect(vaultDoorPoseAt(L.vaults[1], { day: 8, phase: 'night', t: 90 })).toBe(0);
-  expect(vaultWarningAt(v0, { day: 9, phase: 'night', t: 125 })).toBe(true);
+  expect(vaultDoorPoseAt(v1, { day: 8, phase: 'night', t: 90 })).toBe(1);
+  expect(vaultDoorPoseAt(v1, { day: 9, phase: 'night', t: 90 })).toBe(0);
+  expect(vaultWarningAt(v1, { day: 9, phase: 'night', t: 125 })).toBe(true);
+  expect(vaultWarningAt(v0, { day: 9, phase: 'night', t: 125 })).toBe(false);
   expect(wallsAt(L, { day: 8, phase: 'night', t: 90 })[v0.door]).toBe(0);
+  expect(wallsAt(L, { day: 8, phase: 'night', t: 90 })[v1.door]).toBe(1);
 });
 
 test('vault door ramps, nights and warning window', () => {
@@ -89,7 +96,7 @@ test('vault door ramps, nights and warning window', () => {
 
 test('shift poses hold the state value outside animation windows', () => {
   const points: TimePoint[] = [
-    { day: 1, phase: 'day', t: 0 }, { day: 2, phase: 'dusk', t: 30 }, { day: 2, phase: 'night', t: 4 },
+    { day: 1, phase: 'day', t: 0 }, { day: 2, phase: 'dusk', t: 30 }, { day: 2, phase: 'night', t: 74.9 },
     { day: 2, phase: 'night', t: 14 }, { day: 2, phase: 'night', t: 100 }, { day: 5, phase: 'night', t: 149 },
     { day: 5, phase: 'dawn', t: 3 },
   ];
@@ -123,7 +130,7 @@ test('wallsAt blocks both edges of a shift wall while it is mid-slide (R6)', () 
   const w = L.shiftWalls.find(sw => L.states[k][sw.id] !== L.states[k - 1][sw.id])!;
   const mid = wallsAt(L, { day: night, phase: 'night', t: t0 + 4.5 });
   expect(mid[w.edges[0]]).toBe(1); expect(mid[w.edges[1]]).toBe(1);
-  const after = wallsAt(L, { day: night, phase: 'night', t: t0 + 9.5 });
+  const after = wallsAt(L, { day: night, phase: 'night', t: t0 + CONFIG.SHIFT_DURATION + 0.5 });
   const s = L.states[k][w.id];
   expect(after[w.edges[s]]).toBe(1); expect(after[w.edges[1 - s]]).toBe(0);
 });

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT, MID, N, YARD_CENTRE, cellXY, edgeCells, edgeIsVertical, edgeOfSide } from '../../src/core/grid';
+import { planThrough } from '../../src/core/layout';
 import { bfsDistances } from '../../src/core/pathfind';
 import { placeBurrows } from '../../src/core/placements';
 import { inSealed, placeSealed } from '../../src/core/sealed';
@@ -11,6 +12,7 @@ import { createWorld } from '../../src/core/world';
 const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
 /** A few whole worlds, built once for the tests that need placements and wall states. */
 const WORLDS = [1, 2, 3, 4, 7].map(createWorld);
+for (const w of WORLDS) planThrough(w, 7); // a week of wall states for the sweep below
 const SIZE = CONFIG.SEALED.size;
 
 test('the block is 20 × 20 in a corner, seeded', () => {

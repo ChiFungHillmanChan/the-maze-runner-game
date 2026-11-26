@@ -21,9 +21,9 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
   expect(controlSections(false).find(([h]) => h === 'Map pen')![1]).toBe(PEN_CONTROLS);
 });
 
-test('the E rows say sleeping is for nights 1-7 and give the air and breathing seconds', () => {
+test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
-  expect(action('E')).toBe('Use what you face: take a page, hide in vines or step out, sleep on the bedroll at night (nights 1–7 only), open the exit panel');
+  expect(action('E')).toBe('Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the exit panel');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });
