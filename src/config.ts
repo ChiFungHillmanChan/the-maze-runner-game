@@ -204,9 +204,18 @@ export const CONFIG = {
   /**
    * The people. height: metres a figure stands in its bind pose (render/characters prepareBody). radius: metres a
    * person keeps from anything solid, where they stand and along every walk (people/walkGraph segmentClear). walk and
-   * jog: their speeds in m/s; runners jog every walk.
+   * jog: their speeds in m/s; runners jog every walk. jitter: seconds either way a routine stop's start is moved by,
+   * day by day (people/routine stopsFor). yieldMax: seconds at most a walking person waits for the player on their
+   * path before walking through (ruling C2); every walk leaves twice that before the next stop.
    */
-  PEOPLE: { height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2 },
+  PEOPLE: { height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3 },
+
+  /**
+   * The cage (spec §6.6): it comes up every `every` days with supplies, and on an arrival's day with them. It starts
+   * up at `riseAt` s of the day, its hatch opens over `hatch` s and the lift takes `liftSeconds` s, so an arrival
+   * stands on the rim from riseAt + hatch + liftSeconds (people/cage arriveAt).
+   */
+  CAGE: { every: 7, riseAt: 60, hatch: 2, liftSeconds: 8 },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {

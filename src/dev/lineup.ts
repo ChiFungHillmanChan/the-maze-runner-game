@@ -1,33 +1,23 @@
 import * as THREE from 'three';
-import { BODY_IDS, type Palette } from '../people/bodies';
+import { BODY_IDS } from '../people/bodies';
+import { CAST, paletteFor } from '../people/cast';
 import { HOLD_LAST, figureYaw, loadCharacters, makePerson, type CharacterKit, type Motion } from '../render/characters';
 import { createRenderer, createScene } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { TEXTURE_METRES, makeTextures } from '../render/textures';
 
-// A dev-only look page (lineup.html; the build keeps only index.html): the sixteen bodies in two rows on the game's
-// grass, in its noon light and shadows, each tinted with a sample palette, playing one motion together. The camera
-// stands 5 m or 15 m from the front row. window.lineup drives it from a script and reads the draw calls.
-
-/** Sample palettes, one per body: natural skin and hair, muted clothes. Task 4 gives the cast their own. */
-const SKIN = [0xf1d3bc, 0x8a5a3a, 0xe0b896, 0x5a3622, 0xc89a72, 0xa87650, 0x6b4128, 0xd8a982];
-const HAIR = [0x1c1410, 0x6a4426, 0xc8a060, 0x3b2616, 0x8e4a22, 0x9a9a94, 0x2a1a10, 0xb07a40];
-const SHIRT = [0x6b7a4a, 0x4e6070, 0x9a5a3a, 0xc8b898, 0x7a3a34, 0x5a6a5a, 0x46506a, 0x8a7a5a];
-const TROUSERS = [0x3e3a34, 0x4a4e58, 0x5a4a38, 0x36404a, 0x6a5e4a, 0x2e2e30, 0x4a5240, 0x5e4e44];
-const ACCENT = [0x5a3a22, 0x3a2a1e, 0x7a6a50, 0x2a2a2a, 0x8a6a3a, 0x4a3a2e, 0x6a4a2a, 0x30302a];
-const paletteFor = (i: number): Palette => ({
-  skin: SKIN[i % 8],
-  hair: HAIR[(i * 3 + 1) % 8],
-  shirt: SHIRT[(i * 5 + 2) % 8],
-  trousers: TROUSERS[(i * 3 + 5) % 8],
-  accent: ACCENT[(i * 7 + 3) % 8],
-});
+// A dev-only look page (lineup.html; the build keeps only index.html): the cast, the sixteen and the two arrivals, in
+// two rows on the game's grass, in its noon light and shadows, each on their own body in their own colours
+// (people/cast paletteFor), playing one motion together. The camera stands 5 m or 15 m from the front row.
+// window.lineup drives it from a script and reads the draw calls.
 
 const MOTIONS: [Motion, string][] = [['idle', 'Idle'], ['walk', 'Walk'], ['crouchWalk', 'Crouch walk'], ['lie', 'Lie']];
 const DISTANCES = [5, 15];
 /** The figures' facing, as the player's yaw: toward the camera, three-quarter, side on. */
 const FACINGS: [string, number][] = [['Front', Math.PI], ['Three-quarter', Math.PI - 0.7], ['Side', Math.PI / 2]];
 const SPACING = 1.3;
+/** Figures in each of the two rows. */
+const PER_ROW = Math.ceil(CAST.length / 2);
 const ROW_GAP = 2.2;
 const EYE = 1.6;
 
@@ -132,12 +122,12 @@ press('facing', String(facing));
 
 api.ready = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS).then((k) => {
   kit = k;
-  BODY_IDS.forEach((id, i) => {
-    const row = Math.floor(i / 8), col = i % 8;
-    const root = makePerson(k.bodies.get(id)!, paletteFor(i));
+  CAST.forEach((def, i) => {
+    const row = Math.floor(i / PER_ROW), col = i % PER_ROW;
+    const root = makePerson(k.bodies.get(def.body)!, paletteFor(def.id));
     root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     // The back row stands between the front row's figures, so every one of them can be seen.
-    root.position.set((col - 3.5 + row * 0.5) * SPACING, 0, -row * ROW_GAP);
+    root.position.set((col - (PER_ROW - 1) / 2 + row * 0.5) * SPACING, 0, -row * ROW_GAP);
     root.rotation.y = figureYaw(facing);
     scene.add(root);
     figures.push({ root, mixer: new THREE.AnimationMixer(root), offset: i * 0.137 });

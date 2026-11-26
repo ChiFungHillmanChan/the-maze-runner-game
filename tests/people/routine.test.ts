@@ -1,0 +1,310 @@
+import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { BASE_SOLIDS, SPAWN, type BaseBox } from '../../src/core/baseLayout';
+import type { Phase, TimePoint } from '../../src/core/clock';
+import { worldToCell } from '../../src/core/grid';
+import { rngFor } from '../../src/core/rng';
+import { isYard } from '../../src/core/sectors';
+import { arriveAt } from '../../src/people/cage';
+import { CAST, npcDef, type NpcDef } from '../../src/people/cast';
+import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
+import {
+  CYCLE, cycleSeconds, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose, type Stop,
+} from '../../src/people/routine';
+import { WALK_GRAPH, nodeNear, routeBetween } from '../../src/people/walkGraph';
+
+// Where each person is, as a pure function of seed and time (spec §6.3). Nothing here names a cell or a metre of the
+// layout: positions come from placeSpot, SPAWN, BASE_SOLIDS and the walk graph; random time points from rngFor(7, 'times').
+
+const { radius: R, walk: WALK, jog: JOG, yieldMax: YIELD_MAX } = CONFIG.PEOPLE;
+const EPS = 1e-9;
+const SEEDS = [1, 2, 3, 4, 5];
+const DAYS = Array.from({ length: 40 }, (_, i) => i + 1);
+
+type Pt = { x: number; z: number };
+const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
+const pointBox = (p: Pt, b: BaseBox) => Math.hypot(Math.max(b.minX - p.x, 0, p.x - b.maxX), Math.max(b.minZ - p.z, 0, p.z - b.maxZ));
+const spotOf = (s: { place: PlaceId; slot: number }) => placeSpot(s.place, s.slot);
+const speedOf = (def: NpcDef) => (def.gate ? JOG : WALK);
+
+/** The time point `cs` seconds into cycle `day`. */
+const PHASES: [Phase, number][] = [['day', CONFIG.DAY], ['dusk', CONFIG.DUSK], ['night', CONFIG.NIGHT], ['dawn', CONFIG.DAWN]];
+function at(day: number, cs: number): TimePoint {
+  let t = cs;
+  for (const [phase, len] of PHASES) {
+    if (t < len || phase === 'dawn') return { day, phase, t };
+    t -= len;
+  }
+  throw new Error('unreachable');
+}
+
+/** Where a day's walking starts: the dawn idle at the hut, except on an arrival's day, when they come up in the cage. */
+const startOf = (def: NpcDef, day: number, stops: readonly Stop[]): { place: PlaceId; slot: number } =>
+  def.arrivesOn === day ? stops[0] : { place: def.hut, slot: def.hutSlot };
+
+const RUNNERS = CAST.filter((d) => d.gate !== undefined);
+const WHISPERERS = CAST.filter((d) => d.whisperer);
+const KIT = npcDef('kit');
+const outCell = (def: NpcDef) => worldToCell(placeSpot(`out${def.gate!}`, 0).x, placeSpot(`out${def.gate!}`, 0).z);
+
+/** The nodes reachable along the walk graph from a node. */
+function flood(start: number): Set<number> {
+  const seen = new Set([start]), queue = [start];
+  while (queue.length > 0) for (const n of WALK_GRAPH.adj[queue.shift()!]) if (!seen.has(n)) { seen.add(n); queue.push(n); }
+  return seen;
+}
+
+/** Every present person's pose at `tp`. */
+const posesAt = (tp: TimePoint, seed: number): NpcPose[] =>
+  CAST.filter((d) => presentAt(d, tp)).map((d) => poseAt(d, tp, seed));
+
+describe('routines (spec §6.3)', () => {
+  test('the cycle: day, dusk, night and dawn in one count of seconds', () => {
+    expect(CYCLE).toBe(CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN);
+    expect(cycleSeconds({ day: 4, phase: 'day', t: 37 })).toBe(37);
+    expect(cycleSeconds({ day: 4, phase: 'dusk', t: 5 })).toBe(CONFIG.DAY + 5);
+    expect(cycleSeconds({ day: 4, phase: 'night', t: 0 })).toBe(CONFIG.DAY + CONFIG.DUSK);
+    expect(cycleSeconds({ day: 4, phase: 'dawn', t: CONFIG.DAWN })).toBe(CYCLE);
+    for (const cs of [0, 1, 599, 600, 659, 660, 809, 810, 825]) expect(cycleSeconds(at(2, cs))).toBe(cs);
+  });
+
+  test('routines are deterministic for a seed and time', () => {
+    const rng = rngFor(7, 'times');
+    for (let k = 0; k < 60; k++) {
+      const tp = at(1 + rng.int(40), rng.next() * CYCLE);
+      for (const def of CAST) expect(poseAt(def, tp, 3)).toEqual(poseAt(def, { ...tp }, 3));
+    }
+    let differ = false;
+    for (let cs = 0; cs <= CYCLE && !differ; cs += 5) {
+      differ = CAST.some((d) => JSON.stringify(poseAt(d, at(3, cs), 1)) !== JSON.stringify(poseAt(d, at(3, cs), 2)));
+    }
+    expect(differ).toBe(true);
+    // A delay holds someone back along their own day: they are where they would have been that much earlier.
+    for (const def of CAST) {
+      for (const cs of [40, 130, 333, 525, 700]) expect(poseAt(def, at(5, cs), 2, null, 3)).toEqual(poseAt(def, at(5, cs - 3), 2));
+    }
+  });
+
+  test('every routine stop is reachable on the walk graph from SPAWN', () => {
+    const reached = flood(nodeNear(SPAWN.x, SPAWN.z));
+    const nodeAt = (p: Pt) => WALK_GRAPH.nodes.findIndex((n) => n.x === p.x && n.z === p.z);
+    const seen = new Set<string>();
+    for (const seed of SEEDS) for (const day of DAYS) for (const home of [false, true]) for (const def of CAST) {
+      for (const s of stopsFor(def, day, seed, home)) seen.add(`${s.place}:${s.slot}`);
+    }
+    expect(seen.size).toBeGreaterThan(40);
+    for (const key of seen) {
+      const [place, slot] = key.split(':');
+      const node = nodeAt(placeSpot(place as PlaceId, Number(slot)));
+      expect(node, key).toBeGreaterThanOrEqual(0);
+      expect(reached.has(node), key).toBe(true);
+    }
+  });
+
+  test('every walk ends before the next stop begins, with time to spare', () => {
+    let walks = 0;
+    for (const seed of SEEDS) for (const day of DAYS) for (const home of [false, true]) for (const def of CAST) {
+      const stops = stopsFor(def, day, seed, home);
+      if (stops.length === 0) continue;
+      const nextDay = stopsFor(def, day + 1, seed, home);
+      stops.forEach((stop, i) => {
+        const from = i === 0 ? startOf(def, day, stops) : stops[i - 1];
+        const next = i + 1 < stops.length ? stops[i + 1].from : CYCLE + nextDay[0].from;
+        const walk = routeBetween(from, stop).length / speedOf(def);
+        expect(walk, `${def.id} day ${day} seed ${seed} to ${stop.place} at ${stop.from}`).toBeLessThanOrEqual(next - stop.from - 2 * YIELD_MAX);
+        walks++;
+      });
+    }
+    expect(walks).toBeGreaterThan(SEEDS.length * DAYS.length * 2 * 16 * 6);
+  });
+
+  test('no NPC ever stands inside a BASE_SOLID', () => {
+    const clear = (p: NpcPose) => BASE_SOLIDS.every((b) => pointBox(p, b) >= R - EPS);
+    // Cycles 1..3, a supplies day and an arrival's, every 2 s; the whisperers' meeting cut on the way in and once there.
+    for (const day of [1, 2, 3, 7, 18]) {
+      for (let cs = 0; cs <= CYCLE; cs += 2) {
+        const tp = at(day, cs);
+        for (const def of CAST) {
+          if (!presentAt(def, tp)) continue;
+          for (const cut of def.whisperer ? [null, 304, 330] : [null]) {
+            const p = poseAt(def, tp, 7, cut);
+            if (p.onStage) expect(clear(p), `${def.id} day ${day} at ${cs}`).toBe(true);
+          }
+        }
+      }
+    }
+    // At random moments over days 1..60, everyone on stage is inside the walls, or a runner in the maze cell past its gate.
+    const rng = rngFor(7, 'times');
+    let onStage = 0;
+    for (let k = 0; k < 300; k++) {
+      const tp = at(1 + rng.int(60), rng.next() * CYCLE);
+      for (const def of CAST) {
+        if (!presentAt(def, tp)) continue;
+        const p = poseAt(def, tp, 7);
+        if (!p.onStage) continue;
+        onStage++;
+        expect(clear(p)).toBe(true);
+        const cell = worldToCell(p.x, p.z);
+        expect(isYard(cell) || (def.gate !== undefined && cell === outCell(def)), `${def.id} at ${JSON.stringify(tp)}`).toBe(true);
+      }
+    }
+    expect(onStage).toBeGreaterThan(1000);
+  });
+
+  test('no two NPCs stand on one spot', () => {
+    for (const day of [1, 2, 3, 7, 18]) {
+      for (let cs = 0; cs <= CYCLE; cs += 2) {
+        const still = posesAt(at(day, cs), 7).filter((p) => p.onStage && p.gait === 'still');
+        for (let i = 0; i < still.length; i++) for (let j = i + 1; j < still.length; j++) {
+          expect(dist(still[i], still[j]), `${still[i].id} and ${still[j].id} day ${day} at ${cs}`).toBeGreaterThanOrEqual(0.6);
+        }
+      }
+    }
+  });
+
+  test('nobody jumps: from one moment to the next a person moves no faster than they walk', () => {
+    const STEP = 0.5;
+    for (const def of CAST) {
+      for (const cut of def.whisperer ? [null, 304, 330, 380] : [null]) {
+        let last: NpcPose | null = null;
+        for (const day of [1, 2, 3]) {
+          for (let cs = 0; cs <= CYCLE; cs += STEP) {
+            const tp = at(day, cs);
+            const p = presentAt(def, tp) ? poseAt(def, tp, 7, cut) : null;
+            // From the last moment of one day (dawn t 15) to the first of the next is no time at all.
+            const dt = cs === 0 ? 0 : STEP;
+            if (p && last) expect(dist(p, last), `${def.id} day ${day} at ${cs} cut ${cut}`).toBeLessThanOrEqual(speedOf(def) * dt + 1e-6);
+            last = p;
+          }
+        }
+      }
+    }
+  });
+
+  test('runners leave at dawn and are home before dusk', () => {
+    expect(RUNNERS).toHaveLength(4);
+    for (const seed of SEEDS) for (const day of DAYS) for (const def of RUNNERS) {
+      expect(poseAt(def, at(day, 300), seed).onStage).toBe(false);
+      // Back in from the maze cell past their gate, jogging, as every runner's walk is.
+      const back = poseAt(def, at(day, 450.5), seed);
+      expect(back).toMatchObject({ gait: 'jog', onStage: true, place: `gate${def.gate!}` });
+      expect(worldToCell(back.x, back.z)).toBe(outCell(def));
+      for (const tp of [at(day, 560), { day, phase: 'dusk' as const, t: 0 }]) {
+        const p = poseAt(def, tp, seed);
+        expect(p.onStage).toBe(true);
+        expect(isYard(worldToCell(p.x, p.z))).toBe(true);
+      }
+      // With everyone kept home, a runner stands at their own gate instead.
+      const home = poseAt(def, at(day, 300), seed, null, 0, true);
+      expect(home.onStage).toBe(true);
+      expect(home).toMatchObject({ place: `gate${def.gate!}`, activity: 'work', gait: 'still' });
+      expect(dist(home, placeSpot(`gate${def.gate!}`, def.workSlot))).toBeLessThan(EPS);
+    }
+  });
+
+  test('Kit is at the bell tower when dusk begins', () => {
+    for (const seed of SEEDS) for (const day of DAYS) {
+      const p = poseAt(KIT, { day, phase: 'dusk', t: 0 }, seed);
+      expect(dist(p, placeSpot('bellTower', 0))).toBeLessThanOrEqual(0.5);
+      expect(p.activity).toBe('ring');
+      expect(p.onStage).toBe(true);
+    }
+  });
+
+  test('everyone is in bed by night t 100 and up at dawn', () => {
+    for (const seed of SEEDS) for (const day of DAYS) {
+      const night = posesAt({ day, phase: 'night', t: 100 }, seed);
+      expect(night.length).toBeGreaterThanOrEqual(16);
+      for (const p of night) expect(p, `${p.id} day ${day}`).toMatchObject({ onStage: false, activity: 'sleep' });
+      const dawn = posesAt({ day, phase: 'dawn', t: 5 }, seed);
+      expect(dawn).toHaveLength(night.length);
+      for (const p of dawn) {
+        expect(p.onStage).toBe(true);
+        expect(p.place).toBe(npcDef(p.id).hut);
+      }
+    }
+  });
+
+  test('the whisperers meet daily in a covered place', () => {
+    expect(WHISPERERS.map((d) => d.id)).toEqual(['dace', 'lio', 'wren']);
+    for (const seed of SEEDS) {
+      for (const day of DAYS) {
+        const place = meetingPlace(seed, day);
+        expect(MEETING_PLACES).toContain(place);
+        WHISPERERS.forEach((def, slot) => {
+          const p = poseAt(def, at(day, 400), seed);
+          expect(p).toMatchObject({ place, activity: 'meet', gait: 'still', onStage: true });
+          expect(dist(p, placeSpot(place, slot))).toBeLessThan(EPS);
+        });
+      }
+      expect(new Set(DAYS.slice(0, 30).map((day) => meetingPlace(seed, day)))).toEqual(new Set(MEETING_PLACES));
+    }
+  });
+
+  test('a cut meeting sends them off early', () => {
+    for (const seed of SEEDS) for (const day of DAYS) {
+      const arrived = WHISPERERS.map((def) => {
+        const stops = stopsFor(def, day, seed), k = stops.findIndex((s) => s.activity === 'meet');
+        return stops[k].from + routeBetween(stops[k - 1], stops[k]).length / WALK;
+      });
+      const cutAt = Math.max(...arrived) + 1;
+      const tp = at(day, cutAt + 3);
+      WHISPERERS.forEach((def, slot) => {
+        const spot = placeSpot(meetingPlace(seed, day), slot);
+        const uncut = poseAt(def, tp, seed);
+        expect(uncut.gait).toBe('still');
+        expect(dist(uncut, spot)).toBeLessThan(EPS);
+        const cut = poseAt(def, tp, seed, cutAt);
+        expect(cut).toMatchObject({ gait: 'walk', activity: 'work', onStage: true });
+        expect(dist(cut, spot)).toBeGreaterThan(1);
+      });
+    }
+    // Cut on the way there, they turn back where they stand: no jump at the cut.
+    const def = WHISPERERS[2], meet = stopsFor(def, 4, 1).find((s) => s.activity === 'meet')!;
+    const cutAt = meet.from + 6;
+    const before = poseAt(def, at(4, cutAt - 0.01), 1, cutAt), after = poseAt(def, at(4, cutAt + 0.01), 1, cutAt);
+    expect(before.activity).toBe('meet');
+    expect(after.activity).toBe('work');
+    expect(dist(before, after)).toBeLessThan(0.05);
+  });
+
+  test('arrivals come up in the cage on their day', () => {
+    const cage = placeSpot('cage', 0);
+    for (const [id, day] of [['tove', 18], ['arlo', 34]] as const) {
+      const def = npcDef(id);
+      for (const seed of SEEDS) {
+        for (const cs of [0, arriveAt + 1, 400, CYCLE]) {
+          expect(presentAt(def, at(day - 1, cs))).toBe(false);
+          expect(poseAt(def, at(day - 1, cs), seed).onStage).toBe(false);
+        }
+        expect(presentAt(def, at(day, arriveAt - 1))).toBe(false);
+        expect(poseAt(def, at(day, arriveAt - 1), seed).onStage).toBe(false);
+        const p = poseAt(def, at(day, arriveAt + 1), seed);
+        expect(presentAt(def, at(day, arriveAt + 1))).toBe(true);
+        expect(p).toMatchObject({ onStage: true, place: 'cage', activity: 'cage', gait: 'still' });
+        expect(dist(p, cage)).toBeLessThan(EPS);
+        // From then on they are one of the base.
+        for (const cs of [0, 400]) expect(presentAt(def, at(day + 1, cs))).toBe(true);
+      }
+    }
+  });
+
+  test('the work places: Rook goes round three, Bram farms on odd days and cuts wood on even, the cage on supplies days', () => {
+    const rook = npcDef('rook'), ewan = npcDef('ewan'), bram = npcDef('bram');
+    for (const seed of SEEDS) {
+      const places = (def: NpcDef, day: number) => stopsFor(def, day, seed).filter((s) => s.activity === 'work').map((s) => `${s.place}:${s.slot}`);
+      expect(places(rook, 1)).toEqual(['chartHouse:1', 'fields:2', 'workshop:2']);
+      expect(places(bram, 1)).toEqual(['fields:0']);
+      expect(places(bram, 2)).toEqual(['forestEdge:0']);
+      // Day 7: Rook and Ewan take the supplies off the cage, from 100 to 180, then go to their own work.
+      expect(places(rook, 7)).toEqual(['cage:1', 'chartHouse:1', 'fields:2', 'workshop:2']);
+      expect(places(ewan, 7)).toEqual(['cage:2', 'workshop:0']);
+      for (const [def, slot] of [[rook, 1], [ewan, 2]] as const) {
+        const p = poseAt(def, at(7, 170), seed);
+        expect(p).toMatchObject({ place: 'cage', activity: 'work', gait: 'still' });
+        expect(dist(p, placeSpot('cage', slot))).toBeLessThan(EPS);
+        expect(poseAt(def, at(7, 200), seed).place).not.toBe('cage');
+      }
+    }
+  });
+});
