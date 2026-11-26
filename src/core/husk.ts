@@ -193,6 +193,17 @@ function travel(h: Husk, walls: Walls, budget: number, tx: number, tz: number): 
       return false;
     }
     const wx = centreX(next), wz = centreZ(next);
+    if (next !== here) {
+      // Standing past a wall face (in the gap of an open side), it first comes back in line with the way to `next`:
+      // the straight walk to that centre would otherwise enter `next` inside a closed wall on that side.
+      const sameRow = wz === centreZ(here);
+      const off = sameRow ? h.z - wz : h.x - wx;
+      if (Math.abs(off) > STEER_MAX) {
+        const lim = Math.sign(off) * STEER_MAX;
+        budget = sameRow ? stepToward(h, h.x, wz + lim, budget) : stepToward(h, wx + lim, h.z, budget);
+        continue;
+      }
+    }
     budget = stepToward(h, wx, wz, budget);
     if (h.x === wx && h.z === wz) h.path.shift();
   }

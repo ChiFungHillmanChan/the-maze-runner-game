@@ -17,6 +17,8 @@ const pv = (o: Partial<PlayerView>): PlayerView => ({ x: 0, z: 0, hiddenIn: -1, 
 const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
 /** A maze cell `k` cells diagonally out from the Yard's north-west corner. */
 const mazeCell = (k: number) => cellIdx(CONFIG.YARD_MIN - k, CONFIG.YARD_MIN - k);
+/** Cells from `c` to the nearest outer edge of the grid: 0 on a boundary cell. */
+const toEdge = (c: number) => { const [x, y] = cellXY(c); return Math.min(x, y, N - 1 - x, N - 1 - y); };
 
 test('sight ranges', () => {
   const h = newHusk(0, at(0, 0)); h.heading = 0; // facing north (-z)
@@ -173,10 +175,11 @@ test('walls shifting under a patrolling husk never leave it in a closed edge, of
   const base = generateBaseMaze(3).walls;
   const w = base.slice();
   const rng = rngFor(3, 'fuzz');
-  const h = newHusk(0, mazeCell(6));
+  // Six cells in from the grid's south-east corner, so the walk meets the outer boundary.
+  const h = newHusk(0, cellIdx(N - 7, N - 7));
   const e = envOn(w, [], 3);
   const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
-  let prev = worldToCell(h.x, h.z), crossings = 0;
+  let prev = worldToCell(h.x, h.z), crossings = 0, nearest = toEdge(prev);
   for (let i = 0; i < 3000; i++) {
     // Flip a wall around the husk's own cell now and then, plus some anywhere.
     if (rng.next() < 0.3) { const s = edgeOfSide(prev, rng.pick(DIRS)); if (s >= 0) w[s] = 1 - w[s]; }
@@ -191,8 +194,23 @@ test('walls shifting under a patrolling husk never leave it in a closed edge, of
     }
     if (c !== prev) { expect(w[edgeBetween(prev, c)]).toBe(0); crossings++; }
     prev = c;
+    nearest = Math.min(nearest, toEdge(c));
   }
   expect(crossings).toBeGreaterThan(20);
+  expect(nearest).toBe(0); // it walked a boundary cell
+});
+
+test('a husk leaving a doorway sideways never cuts into a closed wall of the next cell', () => {
+  // a's south side is open and the husk stands in that gap, near a's west edge; b (west of a) is walled to the south.
+  const a = at(0, 0), b = at(-1, 0);
+  const w = walled([b, at(-1, 1)]);
+  const h = newHusk(0, a); h.x = -1.95; h.z = 1.9; h.path = [b];
+  const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
+  for (let i = 0; i < 30 && h.path.length > 0; i++) {
+    stepHusk(h, away, envOn(w), 0.1);
+    if (worldToCell(h.x, h.z) === b) expect(h.z - cellCenter(b).z).toBeLessThanOrEqual(slab);
+  }
+  expect([h.x, h.z]).toEqual([cellCenter(b).x, cellCenter(b).z]);
 });
 
 test('a stale lastSeen in a doorway that shuts never pulls a chasing husk into the wall', () => {
@@ -221,19 +239,24 @@ test('every mode, any dt: no step ends inside a closed edge or off the grid, and
     const c = worldToCell(x, z), ctr = cellCenter(c);
     return DIRS.find((d) => (x - ctr.x) * SIDE_UNIT[d][0] + (z - ctr.z) * SIDE_UNIT[d][1] > slab && !canPass(w, c, d)) ?? null;
   };
-  /** Cell i of the 31 x 31 block centred on the grid's middle. */
-  const near = (i: number) => at((i % 31) - 15, Math.floor(i / 31) - 15);
+  // The husk starts 15 cells in from the grid's south-east corner: the 31 x 31 block round it is all maze corridor and
+  // reaches the outer boundary, as the block round the Yard did on the 31-cell grid.
+  const start = cellIdx(N - 16, N - 16);
+  const [sx, sy] = cellXY(start);
+  /** Cell i of the 31 x 31 block centred on the start. */
+  const near = (i: number) => cellIdx(sx + (i % 31) - 15, sy + Math.floor(i / 31) - 15);
   /** A metre short of the outer boundary. */
   const EDGE = (N * CONFIG.CELL) / 2 - 1;
   const modes = new Set<string>();
+  let nearest = toEdge(start);
   for (let seed = 1; seed <= 20; seed++) {
     const w = base.slice();
     const rng = rngFor(seed, 'fuzz-all');
     const spots: HideSpot[] = [];
-    // 40 spots among the 31 x 31 cells round the middle, where the husk and the player roam.
+    // 40 spots among the 31 x 31 cells round the start, where the husk and the player roam.
     for (let i = 0; i < 40; i++) spots.push({ id: i, cell: near(rng.int(31 * 31)), side: rng.pick(DIRS) });
     const e = envOn(w, spots, seed);
-    const h = newHusk(0, at(0, 0));
+    const h = newHusk(0, start);
     let hidden = -1;
     for (let i = 0; i < 1500; i++) {
       if (rng.next() < 0.3) { const s = edgeOfSide(worldToCell(h.x, h.z), rng.pick(DIRS)); if (s >= 0) w[s] = 1 - w[s]; }
@@ -251,12 +274,14 @@ test('every mode, any dt: no step ends inside a closed edge or off the grid, and
       modes.add(h.mode);
       const after = worldToCell(h.x, h.z);
       expect(after).toBeGreaterThanOrEqual(0);
+      nearest = Math.min(nearest, toEdge(after));
       expect(inClosed(h.x, h.z, w)).toBeNull();
       // A short step crosses at most one edge, so a cell change must have gone through an open one.
       if (dt < 0.2 && after !== before) expect(w[edgeBetween(before, after)]).toBe(0);
     }
   }
   expect([...modes].sort()).toEqual(['chase', 'flush', 'investigate', 'patrol', 'search', 'sniff', 'stunned']);
+  expect(nearest).toBe(0); // some husk walked a boundary cell
 });
 
 test('patrol with nowhere to go stays put and tries again later', () => {

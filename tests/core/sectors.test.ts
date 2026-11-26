@@ -20,7 +20,7 @@ describe('zones', () => {
     expect(sectorOfCell(cellAtBearing(29, 40))).toBe(0);
     expect(sectorOfCell(cellAtBearing(31, 40))).toBe(1);
     for (let c = 0; c < CELL_COUNT; c++) if (isYard(c)) expect(sectorOfCell(c)).toBe(-1);
-    // Every zone is a real share of the maze: a 60° wedge of a square is at least 4/5 of an even sixth.
+    // Every zone is a real share of the maze: a 60° wedge of a square is at least 3/4 of an even sixth.
     const counts = Array(SECTORS.length).fill(0);
     let outside = 0;
     for (let c = 0; c < CELL_COUNT; c++) if (!isYard(c)) { counts[sectorOfCell(c)]++; outside++; }
