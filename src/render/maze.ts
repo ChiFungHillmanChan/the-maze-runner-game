@@ -464,6 +464,18 @@ function stoneMaterial(tex: Textures, color: number, metalness = 0, roughness = 
 }
 
 /** A `len` × `height` × `thick` box along x, its base on y = 0, with stone UVs in metres and grime at the foot. */
+/** Metres of damp, darker stone at a wall's foot. */
+const FOOT_GRIME = 6;
+
+/**
+ * A wall's vertex shade `y` m up a wall `height` m tall: darker over the foot's FOOT_GRIME m, lightest above it, and
+ * fading to a touch darker (0.92) at the weathered top, whatever the height.
+ */
+export function wallShade(y: number, height: number): number {
+  if (y < FOOT_GRIME) return 0.55 + 0.45 * Math.sqrt(y / FOOT_GRIME);
+  return 1 - 0.08 * Math.min(1, (y - FOOT_GRIME) / Math.max(4, height - FOOT_GRIME));
+}
+
 function wallGeometry(len: number, thick: number, height: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(len, height, thick, 1, 4, 1).translate(0, height / 2, 0);
   const pos = g.getAttribute('position');
@@ -475,9 +487,7 @@ function wallGeometry(len: number, thick: number, height: number): THREE.BufferG
     // Planar mapping in metres, so block courses line up from wall to wall.
     const [u, v] = Math.abs(nor.getX(i)) > 0.5 ? [z, y] : Math.abs(nor.getY(i)) > 0.5 ? [x, z] : [x, y];
     uv.setXY(i, u / TEXTURE_METRES.stone, v / TEXTURE_METRES.stone);
-    // Darker at the foot, lightest two-thirds up, a touch darker at the weathered top.
-    const shade = y < 6 ? 0.55 + 0.45 * Math.sqrt(y / 6) : 1 - 0.08 * ((y - 6) / 4);
-    colors.fill(shade, i * 3, i * 3 + 3);
+    colors.fill(wallShade(y, height), i * 3, i * 3 + 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return g;

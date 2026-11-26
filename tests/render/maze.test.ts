@@ -8,7 +8,7 @@ import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
 import { chunkOfPoint } from '../../src/render/chunks';
-import { applyPoses, applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow } from '../../src/render/maze';
+import { applyPoses, applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow, wallShade } from '../../src/render/maze';
 import { shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
@@ -130,6 +130,23 @@ describe('maze meshes', () => {
     const b = boxOfAll(m.fixed);
     expect(b.min.y).toBeCloseTo(0);
     expect(b.max.y).toBeCloseTo(CONFIG.WALL_H);
+  });
+
+  test('a wall is darker at the foot and only a touch darker at its top, however tall it stands', () => {
+    for (const h of [10, CONFIG.WALL_H]) {
+      expect(wallShade(0, h)).toBeCloseTo(0.55);
+      expect(wallShade(6, h)).toBeCloseTo(1);
+      expect(wallShade(h, h)).toBeCloseTo(0.92);
+      for (let y = 6; y < h; y += 0.5) expect(wallShade(y + 0.5, h)).toBeLessThanOrEqual(wallShade(y, h));
+    }
+    // The built walls carry it: the top of a fixed wall is the weathered 0.92, not as dark as its foot.
+    const geo = m.fixed[0].geometry;
+    const pos = geo.getAttribute('position'), color = geo.getAttribute('color');
+    const top = Math.max(...Array.from({ length: pos.count }, (_, i) => pos.getY(i)));
+    for (let i = 0; i < pos.count; i++) {
+      expect(color.getX(i)).toBeCloseTo(wallShade(pos.getY(i), CONFIG.WALL_H));
+      if (pos.getY(i) === top) expect(color.getX(i)).toBeGreaterThan(0.9);
+    }
   });
 
   test('boundary walls ring the grid', () => {
