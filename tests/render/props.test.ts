@@ -107,7 +107,7 @@ describe('landmarks', () => {
         }
       }
     }
-  });
+  }, 20_000); // thirty worlds: its own limit, so a busy machine does not time it out at the 5 s default
 
   test('each landmark is solid only where it stands below head height (ruling R7)', () => {
     /** The x/z bounds of `o`'s vertices below 2.2 m, grown by 2 cm. */

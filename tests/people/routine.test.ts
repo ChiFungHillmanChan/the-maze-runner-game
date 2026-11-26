@@ -58,6 +58,12 @@ function flood(start: number): Set<number> {
 const posesAt = (tp: TimePoint, seed: number): NpcPose[] =>
   CAST.filter((d) => presentAt(d, tp)).map((d) => poseAt(d, tp, seed));
 
+/**
+ * One assertion for a whole sweep: the sweeps below check thousands of samples, and an expect() each made some 300k
+ * of them, slow enough to time out under load. Shows the first few failing samples and how many there were.
+ */
+const none = (bad: readonly string[]) => expect(bad.slice(0, 10), `${bad.length} failing samples`).toEqual([]);
+
 describe('routines (spec §6.3)', () => {
   test('the cycle: day, dusk, night and dawn in one count of seconds', () => {
     expect(CYCLE).toBe(CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN);
@@ -103,6 +109,7 @@ describe('routines (spec §6.3)', () => {
 
   test('every walk ends before the next stop begins, with time to spare', () => {
     let walks = 0;
+    const bad: string[] = [];
     for (const seed of SEEDS) for (const day of DAYS) for (const home of [false, true]) for (const def of CAST) {
       const stops = stopsFor(def, day, seed, home);
       if (stops.length === 0) continue;
@@ -111,15 +118,18 @@ describe('routines (spec §6.3)', () => {
         const from = i === 0 ? startOf(def, day, stops) : stops[i - 1];
         const next = i + 1 < stops.length ? stops[i + 1].from : CYCLE + nextDay[0].from;
         const walk = routeBetween(from, stop).length / speedOf(def);
-        expect(walk, `${def.id} day ${day} seed ${seed} to ${stop.place} at ${stop.from}`).toBeLessThanOrEqual(next - stop.from - 2 * YIELD_MAX);
+        const room = next - stop.from - 2 * YIELD_MAX;
+        if (!(walk <= room)) bad.push(`${def.id} day ${day} seed ${seed} to ${stop.place} at ${stop.from}: ${walk} s walk, ${room} s room`);
         walks++;
       });
     }
+    none(bad);
     expect(walks).toBeGreaterThan(SEEDS.length * DAYS.length * 2 * 16 * 6);
   });
 
   test('no NPC ever stands inside a BASE_SOLID', () => {
     const clear = (p: NpcPose) => BASE_SOLIDS.every((b) => pointBox(p, b) >= R - EPS);
+    const bad: string[] = [];
     // Cycles 1..3, a supplies day and an arrival's, every 2 s; the whisperers' meeting cut on the way in and once there.
     for (const day of [1, 2, 3, 7, 18]) {
       for (let cs = 0; cs <= CYCLE; cs += 2) {
@@ -128,7 +138,7 @@ describe('routines (spec §6.3)', () => {
           if (!presentAt(def, tp)) continue;
           for (const cut of def.whisperer ? [null, 304, 330] : [null]) {
             const p = poseAt(def, tp, 7, cut);
-            if (p.onStage) expect(clear(p), `${def.id} day ${day} at ${cs}`).toBe(true);
+            if (p.onStage && !clear(p)) bad.push(`${def.id} day ${day} at ${cs} cut ${cut}: in a solid`);
           }
         }
       }
@@ -143,27 +153,35 @@ describe('routines (spec §6.3)', () => {
         const p = poseAt(def, tp, 7);
         if (!p.onStage) continue;
         onStage++;
-        expect(clear(p)).toBe(true);
+        if (!clear(p)) bad.push(`${def.id} at ${JSON.stringify(tp)}: in a solid`);
         const cell = worldToCell(p.x, p.z);
-        expect(isYard(cell) || (def.gate !== undefined && cell === outCell(def)), `${def.id} at ${JSON.stringify(tp)}`).toBe(true);
+        if (!(isYard(cell) || (def.gate !== undefined && cell === outCell(def)))) bad.push(`${def.id} at ${JSON.stringify(tp)}: outside the walls`);
       }
     }
+    none(bad);
     expect(onStage).toBeGreaterThan(1000);
   });
 
   test('no two NPCs stand on one spot', () => {
+    const bad: string[] = [];
+    let pairs = 0;
     for (const day of [1, 2, 3, 7, 18]) {
       for (let cs = 0; cs <= CYCLE; cs += 2) {
         const still = posesAt(at(day, cs), 7).filter((p) => p.onStage && p.gait === 'still');
         for (let i = 0; i < still.length; i++) for (let j = i + 1; j < still.length; j++) {
-          expect(dist(still[i], still[j]), `${still[i].id} and ${still[j].id} day ${day} at ${cs}`).toBeGreaterThanOrEqual(0.6);
+          const d = dist(still[i], still[j]);
+          if (!(d >= 0.6)) bad.push(`${still[i].id} and ${still[j].id} day ${day} at ${cs}: ${d} m apart`);
+          pairs++;
         }
       }
     }
+    none(bad);
+    expect(pairs).toBeGreaterThan(10_000); // the sweep did look at people standing together
   });
 
   test('nobody jumps: from one moment to the next a person moves no faster than they walk', () => {
     const STEP = 0.5;
+    const bad: string[] = [];
     for (const def of CAST) {
       for (const cut of def.whisperer ? [null, 304, 330, 380] : [null]) {
         let last: NpcPose | null = null;
@@ -173,12 +191,16 @@ describe('routines (spec §6.3)', () => {
             const p = presentAt(def, tp) ? poseAt(def, tp, 7, cut) : null;
             // From the last moment of one day (dawn t 15) to the first of the next is no time at all.
             const dt = cs === 0 ? 0 : STEP;
-            if (p && last) expect(dist(p, last), `${def.id} day ${day} at ${cs} cut ${cut}`).toBeLessThanOrEqual(speedOf(def) * dt + 1e-6);
+            if (p && last) {
+              const moved = dist(p, last);
+              if (!(moved <= speedOf(def) * dt + 1e-6)) bad.push(`${def.id} day ${day} at ${cs} cut ${cut}: ${moved} m in ${dt} s`);
+            }
             last = p;
           }
         }
       }
     }
+    none(bad);
   });
 
   test('runners leave at dawn and are home before dusk', () => {
