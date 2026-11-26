@@ -172,6 +172,41 @@ describe('attach, choose, set', () => {
   });
 });
 
+describe('read-only views', () => {
+  test('settings, effective() and applyGraphics values cannot be written (a type-level check)', () => {
+    // Never called: it only has to compile. Each line below must fail to compile, or typecheck fails on the unused directive.
+    const writes = (c: GraphicsController): void => {
+      const s = c.settings;
+      const e = c.effective();
+      // @ts-expect-error the choice is read-only
+      s.choice = 'low';
+      // @ts-expect-error the values are read-only all the way down
+      s.values.shadows = 'low';
+      // @ts-expect-error through the getter as well
+      c.settings.values.ao = false;
+      // @ts-expect-error the effective values are read-only
+      e.ao = false;
+      if (s.auto) {
+        // @ts-expect-error the auto record is read-only
+        s.auto.preset = 'low';
+        // @ts-expect-error its measurements too
+        s.auto.measured.push({ preset: 'low', ms: 1 });
+      }
+      const v: GraphicsView = {
+        applyGraphics: (x) => {
+          // @ts-expect-error the values handed to the view are read-only
+          x.ao = false;
+          return false;
+        },
+      };
+      v.applyGraphics(e, 1);
+    };
+    expect(writes).toBeTypeOf('function');
+    const { c } = rig();
+    expect(c.settings.values.ao).toBe(true); // reading is fine
+  });
+});
+
 describe('lowerOne', () => {
   test('lowerOne saves the next preset down and returns it', () => {
     const { c, kv, view } = rig();
@@ -587,6 +622,18 @@ describe('the session streak', () => {
     expect(c.lowered()).toEqual([]);
     expect(kv.saved().smoothStreak).toBe(0);
     expect(kv.saved().steppedLastSession).toBe(false);
+  });
+
+  test('subscribers are told when a step is kept and the streak is saved', () => {
+    const { c, kv } = rig();
+    let heard = 0;
+    c.subscribe(() => heard++);
+    play(c, 16, () => c.lowered().length > 0);
+    const atStep = heard;
+    expect(c.settings.steppedLastSession).toBe(false);
+    play(c, 16, () => c.settings.steppedLastSession);
+    expect(heard).toBeGreaterThan(atStep);
+    expect(kv.saved().steppedLastSession).toBe(true);
   });
 
   test('a session with no step restarts the count', () => {

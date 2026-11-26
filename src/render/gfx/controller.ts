@@ -19,8 +19,18 @@ const RESTARTS: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 're
 /** A streak of this many sessions in a row that needed a step suggests the preset below. */
 const STREAK = 3;
 
-/** What a caller may read: the saved settings, deep and read-only, so it cannot corrupt what is saved. */
-export type ReadonlySettings = Readonly<GraphicsSettings> & { readonly values: Readonly<GraphicsValues> };
+/** An auto record, read-only all the way down. */
+export interface ReadonlyAutoRecord {
+  readonly renderer: string;
+  readonly preset: Preset;
+  readonly measured: readonly Readonly<AutoRecord['measured'][number]>[];
+}
+
+/** What a caller may read: the saved settings, read-only all the way down, so a caller cannot corrupt what is saved. */
+export type ReadonlySettings = Readonly<Omit<GraphicsSettings, 'values' | 'auto'>> & {
+  readonly values: Readonly<GraphicsValues>;
+  readonly auto: ReadonlyAutoRecord | null;
+};
 
 /** The levels of each setting a step can lower, lowest first: a step must be strictly below the saved level. */
 const LEVELS: Partial<Record<SettingKey, readonly unknown[]>> = {
@@ -249,6 +259,7 @@ export class GraphicsController {
       this.s = { ...this.s, smoothStreak: 0 };
     }
     this.save();
+    this.emit();
   }
 
   /** A new choice: nothing the session learnt carries over. */
