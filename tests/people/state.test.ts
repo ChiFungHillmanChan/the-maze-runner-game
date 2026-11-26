@@ -239,4 +239,19 @@ describe('the state and its save (spec §10)', () => {
     const few = { 'met.kit': 2, 'dead.ivo': 9 };
     expect(readPeople({ ...newPeople(), story: { act: 1, flags: few } }).story.flags).toEqual(few);
   });
+
+  test('the cap keeps every keep-out (out.<id>.<day>) next, which the runners\' chart reads back, and the deaths before them', () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_FLAGS + 500 }, (_, i) => [`seen.${i}`, 3]));
+    const late = { ...many, 'out.ivo.30': 30, 'dead.cass': 12, 'out.cass.11': 11 };
+    const flags = readPeople({ ...newPeople(), story: { act: 1, flags: late } }).story.flags;
+    expect(Object.keys(flags)).toHaveLength(MAX_FLAGS);
+    expect(flags).toMatchObject({ 'out.ivo.30': 30, 'dead.cass': 12, 'out.cass.11': 11 });
+    expect(Object.keys(flags).filter((n) => n.startsWith('seen.'))).toEqual(Object.keys(many).slice(0, MAX_FLAGS - 3));
+    // A save full of keep-outs (only a damaged one) still keeps every death and the cage, ahead of them.
+    const outs = Object.fromEntries(Array.from({ length: MAX_FLAGS + 10 }, (_, i) => [`out.ivo.${i + 1}`, 1]));
+    const full = readPeople({ ...newPeople(), story: { act: 1, flags: { ...outs, 'dead.oren': 4, cage: 6 } } }).story.flags;
+    expect(Object.keys(full)).toHaveLength(MAX_FLAGS);
+    expect(full).toMatchObject({ 'dead.oren': 4, cage: 6 });
+    expect(Object.keys(full).filter((n) => n.startsWith('out.'))).toEqual(Object.keys(outs).slice(0, MAX_FLAGS - 2));
+  });
 });
