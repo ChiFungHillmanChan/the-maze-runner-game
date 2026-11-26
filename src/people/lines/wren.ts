@@ -150,8 +150,8 @@ export const WREN: Script = {
     buttons: {
       lines: [
         'Whoever told you talks too much. But yes.',
-        'One button for everyone who has come up in the cage. I cut it off whatever came up with them. A sleeve, a cuff, a sack.',
-        "Yours is in there. Brown, with a chip out of the edge. It came off the sack that rode up with you.",
+        'One button for everyone who has come up in the cage, each off the first shirt they were given here.',
+        'Yours is in there. Brown, with a chip out of the edge. I took it off your first shirt before you ever saw it.',
         "Some of them are for people who aren't here any more. I don't take those out. Somebody ought to remember them.",
       ],
       replies: [

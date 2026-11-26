@@ -1,12 +1,13 @@
 import type { Effect, Reply, Script } from '../talk';
 
 // Ivo, a runner (spec §6.2): warm and reckless, the runner the newcomer can save (§7, beat 8). His day lines are
-// jokes, one about the cookhouse. His story starts with the little stone animals he leaves on doorsteps.
+// jokes, one about the cookhouse. His story starts with the names he gives every stretch of the maze he runs (ruling
+// P2-R33: no keepsake, nothing he hands you to keep).
 
 const met: Effect[] = [{ flag: 'met.ivo' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.ivo.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you a bowl from the cookhouse.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
-const story: Reply = { text: 'What are you carving?', when: { notFlag: 'story.ivo.1' }, next: 'animals' };
+const story: Reply = { text: 'Do you really talk to the walls out there?', when: { notFlag: 'story.ivo.1' }, next: 'names' };
 
 export const IVO: Script = {
   npc: 'ivo',
@@ -23,7 +24,7 @@ export const IVO: Script = {
       lines: [
         "So you're the one who came up in the cage. Everyone's been pretending not to stare. I don't pretend.",
         "I'm Ivo. I'm a runner, which means I go out through the gates every morning and Rook worries until I'm back.",
-        "He needn't. I always come back. Usually with all my fingers.",
+        "He needn't. I'm quick, I'm lucky and I'm very good-looking. Two of those are true.",
       ],
       replies: [
         { text: "What's it like out there?", next: 'outThere', effects: met },
@@ -80,13 +81,10 @@ export const IVO: Script = {
       ],
     },
     close: {
-      lines: [
-        "If anything ever happens to me out there, don't let them all go quiet and sad. Make them laugh instead.",
-        "Nothing's going to happen. I'm just saying.",
-      ],
+      lines: ["You're the best thing to come up in that cage in a long while. Don't tell Bram. He thinks it was the bean seed."],
       replies: [
-        { text: "Nothing's going to happen to you.", next: 'end' },
-        { text: 'Then be careful out there.', next: 'careful' },
+        { text: "That's the nicest thing you've ever said.", next: 'end' },
+        { text: 'Just be careful out there.', next: 'careful' },
         story,
         meal,
       ],
@@ -100,7 +98,7 @@ export const IVO: Script = {
     },
     tale: {
       lines: [
-        "There's a corner out east where the wall leans, like it's listening. I say good morning to it every time I pass.",
+        "There's a corner out east I call the Eavesdropper. The wall leans in, like it's listening. I say good morning to it every time I pass.",
         "It's never said anything back. Yet.",
       ],
       replies: [
@@ -129,16 +127,16 @@ export const IVO: Script = {
         { text: 'Your secret is safe.', next: 'end' },
       ],
     },
-    animals: {
+    names: {
       lines: [
-        'This? A hare. Or it will be. Some of the stone out there is soft enough to scratch with a nail, so I bring a pocketful home.',
-        "I make little animals and leave them on doorsteps before anyone's up. A goat for Fen. An owl for Kit, up in her tower.",
-        "Nobody's ever caught me at it. Half of them think it's Bram. I let them.",
-        "You should see Fen's face when she finds one. She tries so hard to look cross.",
+        'Talk to them? I name them. Every stretch I run has a name of mine, and the maze has never once complained.',
+        "Nan's Elbow bends twice. I don't remember having a nan, but if I did, that's her elbow. Then the Grumbler, then the Bit Where I Fell Over.",
+        "I shout each one as I pass it. Mara says it's a waste of breath. It's the only part of the run that's mine.",
+        "When a wall moves in the night and a name stops fitting, I find it a new one. I'm never short of names.",
       ],
       replies: [
-        { text: 'Is there one for me?', next: 'end', effects: step1 },
-        { text: "I won't tell a soul.", next: 'end', effects: step1 },
+        { text: 'Save one for me to name.', next: 'end', effects: step1 },
+        { text: "I'd like to hear them all one day.", next: 'end', effects: step1 },
       ],
     },
   },
@@ -151,8 +149,8 @@ export const IVO: Script = {
     { text: 'I tried counting the stones in the gate wall. Got to forty and lost my place. Twice.', when: { days: [9, Infinity] } },
   ],
   storyTopics: [
-    { step: 2, topic: 'the one for someone gone' },
-    { step: 3, topic: 'asking you to keep one' },
-    { step: 4, topic: 'after the rescue' },
+    { step: 2, topic: 'the first stretch he named, and why' },
+    { step: 3, topic: 'letting you name one' },
+    { step: 4, topic: 'after the rescue: a name for the place it happened' },
   ],
 };

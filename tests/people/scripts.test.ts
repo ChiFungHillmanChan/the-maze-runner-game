@@ -232,6 +232,27 @@ test("Task 13b's people keep Phase 4's secrets: no pages, nothing sealed", () =>
   }
 });
 
+test('Ruling P2-R33: no keepsake to hand over, and nothing brought up in the cage', () => {
+  const topics = (s: Script): string[] => s.storyTopics.map((t) => t.topic);
+  // Ivo: no carved figure, nothing he gives you to keep or to carry for him; he is still the joker of the cookhouse line.
+  const ivo = SCRIPTS.ivo!;
+  for (const text of [...said(ivo), ...topics(ivo)]) {
+    expect(text, `ivo: ${text}`).not.toMatch(/carv|whittl|keepsake|figur|deliver|\bkeep (this|it|one)\b|give (this|it) to/i);
+  }
+  expect(topics(ivo).find((t) => /after the rescue/.test(t)), 'ivo: step 4 follows the rescue').toBeDefined();
+  // Tove, and Arlo with her: no note, word, message or thing carried up in the cage, and no "last one".
+  for (const id of ['tove', 'arlo'] as const) {
+    const s = SCRIPTS[id]!;
+    for (const text of [...said(s), ...topics(s)]) {
+      expect(text, `${id}: ${text}`).not.toMatch(/\b(note|message|letter|holding|clutch\w*|last one)\b/i);
+    }
+  }
+  const tove = SCRIPTS.tove!;
+  const toveStory = [...tove.nodes[tove.openers[opener(tove, { trust: [1, 1] })].node].replies.filter((r) => same(r.when, { notFlag: 'story.tove.1' }))
+    .flatMap((r) => [r.text, ...tove.nodes[r.next].lines]), ...topics(tove)];
+  for (const text of toveStory) expect(text, `tove: ${text}`).not.toMatch(/\bwords?\b/i);
+});
+
 describe('Sol', () => {
   test('Sol says nothing before the rescue', () => {
     const sol = SCRIPTS.sol!;

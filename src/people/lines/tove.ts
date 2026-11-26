@@ -2,12 +2,13 @@ import type { Effect, Reply, Script } from '../talk';
 
 // Tove, the cook's hand, who comes up in the cage on day 18 (spec §6.6, ruling C9): curious and shaken, and brave
 // about it. The newcomer is the one who greets her now. Her day lines start the day she comes up, four in place of the
-// six. Her story starts with a word she woke holding and can't place.
+// six. Her story starts with the screams at nightfall, which she sleeps straight through and is frightened that she
+// can (ruling P2-R33: nothing brought up in the cage, no message, no "last one").
 
 const met: Effect[] = [{ flag: 'met.tove' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.tove.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
-const story: Reply = { text: 'You keep mouthing something to yourself. What is it?', when: { notFlag: 'story.tove.1' }, next: 'word' };
+const story: Reply = { text: 'How are you sleeping, with the noise at night?', when: { notFlag: 'story.tove.1' }, next: 'sleep' };
 
 export const TOVE: Script = {
   npc: 'tove',
@@ -109,16 +110,16 @@ export const TOVE: Script = {
         { text: "You've earned it.", next: 'end' },
       ],
     },
-    word: {
+    sleep: {
       lines: [
-        "You noticed. I didn't think anyone had.",
-        "When the hatch opened I had a word in my mouth, like I'd been saying it over and over in the dark the whole way up.",
-        "It isn't a name. I don't think it's a name. It isn't anything here either. I've listened.",
-        "I say it to myself before I sleep, so I don't lose it. I'm not ready to say it out loud. It might stop being mine.",
+        'Everyone told me the first night would be the worst. The grinding, and then the screaming out in the maze.',
+        "I slept through it. All of it. In the morning everyone looked at me like I'd done something wrong.",
+        "It's the same every night since. They scream, and I sleep like a stone.",
+        "It ought to be a good thing. It frightens me more than the noise would. What sort of person isn't scared of that?",
       ],
       replies: [
-        { text: 'Keep it as long as you need.', next: 'end', effects: step1 },
-        { text: "When you're ready, I'll listen.", next: 'end', effects: step1 },
+        { text: 'Maybe someone who feels safe here.', next: 'end', effects: step1 },
+        { text: "Count yourself lucky. I can't sleep through it.", next: 'end', effects: step1 },
       ],
     },
   },
@@ -130,8 +131,8 @@ export const TOVE: Script = {
     { text: 'Kit counts us all in at dusk, out loud. I like being part of the count now.', when: { days: [25, Infinity] } },
   ],
   storyTopics: [
-    { step: 2, topic: 'the word' },
-    { step: 3, topic: 'who greeted her' },
-    { step: 4, topic: 'settling in' },
+    { step: 2, topic: 'what frightens her instead' },
+    { step: 3, topic: 'the night the screaming wakes her' },
+    { step: 4, topic: 'settling in: afraid like everyone, and all right' },
   ],
 };
