@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
-import { SCRIPTS, fallbackScript, scriptFor } from '../../src/people/lines';
+import * as lines from '../../src/people/lines';
+import { SCRIPTS, scriptFor } from '../../src/people/lines';
 import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
 import { caughtLine, checkScript, chooseReply, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
 
@@ -19,15 +20,19 @@ const BANDS: [number, number][] = [[1, 3], [4, 8], [9, Infinity]];
 /** The people whose duty puts a duty line ahead of their bands. */
 const DUTY_LINE: readonly NpcId[] = ['bram', 'tamsin', 'juno', 'ewan', 'fen'];
 
-/** Everyone whose lines are written in this tree: Rook and Sol (Task 6), the runners, the whisperers and the arrivals. */
-const WRITTEN: readonly NpcId[] = ['rook', 'sol', 'ivo', 'cass', 'oren', 'dace', 'lio', 'wren', 'tove', 'arlo'];
-
 test('every person has their own lines', () => {
-  for (const id of WRITTEN) {
+  // All eighteen: every CAST id has its own script, scriptFor gives exactly that, and SCRIPTS holds nobody else.
+  const ids = CAST.map((d) => d.id);
+  expect(ids).toHaveLength(18);
+  for (const id of ids) {
     expect(SCRIPTS[id], id).toBeDefined();
     expect(scriptFor(id), id).toBe(SCRIPTS[id]);
   }
+  expect(Object.keys(SCRIPTS).sort()).toEqual([...ids].sort());
   for (const [id, s] of scripts()) expect(s.npc).toBe(id);
+  // The stand-in is gone: nobody is left to nod and go back to their work.
+  expect('fallbackScript' in lines).toBe(false);
+  for (const id of ids) expect(scriptFor(id).everyday.map((l) => l.text), id).not.toContain('They nod and go back to their work.');
 });
 
 test('every script has no dead ends', () => {
@@ -584,21 +589,5 @@ describe('the eight of the duties and the watch', () => {
         expect(l, `${id}: ${l}`).not.toMatch(/\b(survived?|survives) (a|the) night\b/i);
       }
     }
-  });
-});
-
-test('scriptFor gives the written script, or a fallback until Task 13b writes every one', () => {
-  expect(scriptFor('rook')).toBe(SCRIPTS.rook);
-  expect(scriptFor('sol')).toBe(SCRIPTS.sol);
-  expect(scriptFor('mara')).toBe(SCRIPTS.mara);
-  expect(scriptFor('ivo')).toBe(SCRIPTS.ivo);
-  // Everyone has their own now; the fallback itself, until the follow-up removes it.
-  const f = fallbackScript('ivo');
-  expect(f.npc).toBe('ivo');
-  expect(f.everyday.map((l) => l.text)).toEqual(['They nod and go back to their work.']);
-  const o = openTalk(f, ctx('ivo', { day: 7, trust: 80, phase: 'dusk', carrying: 'meal' }));
-  expect(o).toEqual({
-    kind: 'talk',
-    view: { npc: 'ivo', node: expect.any(String), lines: ['They nod and go back to their work.'], replies: [{ text: 'Later.', index: 0 }, { text: 'Sorry, carry on.', index: 1 }] },
   });
 });

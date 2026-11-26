@@ -320,7 +320,6 @@ test('a reply that breaks up the meeting sends the whisperers off', async () => 
     expect(brk).toHaveBeenCalledTimes(1);
     for (const d of WHISPERERS) expect(people.sim.atMeeting(d.id)).toBe(false);
   } finally {
-    if (written) SCRIPTS.dace = written;
-    else delete SCRIPTS.dace;
+    SCRIPTS.dace = written;
   }
 });

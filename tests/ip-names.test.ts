@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { CAST } from '../src/people/cast';
 
 // Spec §2's anti-goal: nothing of the Maze Runner books or films in the game. Every file under src is scanned, the
 // written conversations (src/people/lines) among them.
@@ -58,8 +59,7 @@ test('the dialogue files are in the scan', () => {
   const files = allFiles('src');
   const dir = join('src', 'people', 'lines');
   const lines = readdirSync(dir).filter((n) => n.endsWith('.ts'));
-  expect(lines).toEqual(expect.arrayContaining([
-    'index.ts', 'rook.ts', 'sol.ts', 'ivo.ts', 'cass.ts', 'oren.ts', 'dace.ts', 'lio.ts', 'wren.ts', 'tove.ts', 'arlo.ts',
-  ]));
+  // One file for each of the eighteen, and the index.
+  expect(lines.sort()).toEqual(['index.ts', ...CAST.map((d) => `${d.id}.ts`)].sort());
   for (const n of lines) expect(files, n).toContain(join(dir, n));
 });
