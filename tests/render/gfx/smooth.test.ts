@@ -250,6 +250,39 @@ test('a 0.25 s hitch in the first window after a step that helped does not undo 
   for (let i = 0; i < 5; i++) expect(win(k, v, 48)).toEqual([]);
 });
 
+test('a hitch in the check window does not undo a step that helped: that window is skipped once (R10e)', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  for (const hitch of [0.1, 0.25, 0.9]) {
+    const k = new KeepSmooth(v);
+    expect(win(k, v, 42)).toEqual([]);
+    expect(win(k, v, 42)).toEqual(['step']);
+    expect(win(k, v, 48)).toEqual([]); // settles
+    expect(win(k, v, 48, hitch)).toEqual([]); // marginal gain, a hitch in it: not used for the check
+    expect(win(k, v, 48)).toEqual([]); // the next window checks it: 48 ≥ 46.2, kept
+    for (let i = 0; i < 5; i++) expect(win(k, v, 48)).toEqual([]);
+  }
+});
+
+test('two hitchy check windows in a row with no real gain: the second still undoes', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  expect(win(k, v, 30)).toEqual([]);
+  expect(win(k, v, 30)).toEqual(['step']);
+  expect(win(k, v, 30)).toEqual([]); // settles
+  expect(win(k, v, 30, 0.25)).toEqual([]); // skipped, once
+  expect(win(k, v, 30, 0.25)).toEqual(['undo']);
+  for (let i = 0; i < 5; i++) expect(win(k, v, 30)).toEqual([]);
+});
+
+test('steady slow frames are not hitches: at 8 fps no frame is 4 x the mean, so the first check window counts', () => {
+  const v = { ...presetValues('high', desk), dynamicRes: false };
+  const k = new KeepSmooth(v);
+  expect(win(k, v, 8)).toEqual([]);
+  expect(win(k, v, 8)).toEqual(['step']);
+  expect(win(k, v, 8)).toEqual([]); // settles
+  expect(win(k, v, 8)).toEqual(['undo']); // no gain, and not skipped
+});
+
 test('a short last step down (a floor that is not a whole step off) is not undone, and effects still step (R10c)', () => {
   const v = { ...presetValues('high', desk), resScale: 0.65 }; // dynamic on: floor 0.65
   const k = new KeepSmooth(v);
@@ -281,8 +314,10 @@ test('slow windows away from the floor do not count, and a fast window breaks th
 });
 
 test('frame never writes to the values it is given', () => {
-  const v = Object.freeze({ ...presetValues('high', desk) });
+  // Dynamic resolution off, so the step and undo paths (which read the values) run on the frozen object.
+  const v = Object.freeze({ ...presetValues('high', desk), dynamicRes: false });
   const k = new KeepSmooth(v);
-  expect(() => playSteady(k, v, 30, 30)).not.toThrow(); // a frozen object throws on a write in strict mode (modules are)
-  expect(v).toEqual(presetValues('high', desk));
+  const out = playSteady(k, v, 30, 30); // pinned at 30: a step, then its undo
+  expect(out.map((o) => o.e.kind)).toEqual(['step', 'undo']);
+  expect(v).toEqual({ ...presetValues('high', desk), dynamicRes: false });
 });

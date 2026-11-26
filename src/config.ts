@@ -182,8 +182,9 @@ export const CONFIG = {
    * lowFps lowers it, and two windows in a row above highFps raise it. A step down whose next window is not at least
    * minGain (a share) faster is undone, and the scale then holds (a frame-rate cap, not the GPU). No frame counts for
    * more than maxFrame s, so one hitch (a GC pause, a shader compile) is one slow frame: it cannot make a window slow
-   * at 60 fps, but at about 45-51 fps it can (a 0.25 s frame costs a 2 s window about 0.5 fps and an eighth of the
-   * rest), so KeepSmooth also leaves out frames over a second and the window after an effect step; a step's gain
+   * at 60 fps, but at about 45-51 fps it can (a 0.25 s frame in a 2 s window reads as about 7/8 of the true frame
+   * rate f, plus 0.5 fps), so KeepSmooth also leaves out frames over a second, the window after an effect step, and
+   * once a check window that held a hitch; a step's gain
    * still shows on a device as slow as 1 / maxFrame (4) fps. Auto takes a touch screen whose short side is tabletShortSide
    * CSS px or more for a tablet (medium), and a smaller one for a phone (low).
    */
