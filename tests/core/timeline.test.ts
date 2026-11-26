@@ -222,6 +222,23 @@ test('lockChanges splits a night\'s locks into rising, sinking and held against 
   expect(lockChanges(l, 1)).toEqual({ rising: l.locks[1], sinking: [], held: [] });
 });
 
+test('lockChanges is memoised per layout and night, as frozen arrays that a fresh layout recomputes equal', () => {
+  const { l, n } = lockedTwice();
+  const first = lockChanges(l, n);
+  const again = lockChanges(l, n);
+  expect(again).toBe(first); // the same object, so the same arrays
+  expect(Object.isFrozen(first.rising) && Object.isFrozen(first.sinking) && Object.isFrozen(first.held)).toBe(true);
+  expect(lockChanges(l, n + 1)).not.toBe(first); // another night is worked out afresh
+  expect(lockChanges(l, n + 1)).toEqual(lockChanges(l, n + 1));
+  // A fresh layout of the same seed gives an equal result, not the memo's own.
+  const fresh = lockChanges(buildLayout(l.seed), n);
+  expect(fresh).toEqual(first);
+  expect(fresh).not.toBe(first);
+  // Many nights on, an early night is worked out again, equal to what it was.
+  for (let night = 1; night <= 12; night++) lockChanges(l, night);
+  expect(lockChanges(l, n)).toEqual(first);
+});
+
 test('a lock rises over wave 1, holds through the next day, and sinks at the next nightfall unless locked again', () => {
   const { l, n, sinks, holds } = lockedTwice();
   const D = CONFIG.SHIFT_DURATION;

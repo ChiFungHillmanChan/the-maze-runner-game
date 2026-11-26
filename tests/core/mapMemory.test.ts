@@ -3,7 +3,8 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT, EDGE_COUNT, MID, N, cellIdx, cellXY, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
 import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
-import { sectorOfCell } from '../../src/core/sectors';
+import { chartedMemory } from '../../src/core/chartMemory';
+import { SECTORS, sectorOfCell } from '../../src/core/sectors';
 import { lockChanges, locksOfNight } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
@@ -342,6 +343,23 @@ test('knownWalls works the same from a memory that answered other areas before: 
   for (const area of areas) used.knownWalls(W, 4, SHUT, area);
   expect(used.knownWalls(W, 4, SHUT)).toEqual(fresh.knownWalls(W, 4, SHUT));
   for (const area of areas) expect(used.knownWalls(W, 6, SHUT, area)).toEqual(fresh.knownWalls(W, 6, SHUT, area));
+});
+
+test('knownWalls works the same from a memory whose cells went from seen back to unseen: its scratch is put back', () => {
+  // markSeen never turns a seen cell back to unseen; chartedMemory refilling `into` from another own memory does.
+  const none = SECTORS.map(() => -1);
+  const wide = new MapMemory(), narrow = new MapMemory();
+  wide.markSeen(ALL, 0);
+  narrow.markSeen(ALL.filter((c) => c % 3 === 0), 0);
+  const used = chartedMemory(W, wide, none);
+  const whole = used.knownWalls(W, 0, SHUT);
+  chartedMemory(W, narrow, none, used); // the cells off the third go back to -1
+  const fresh = chartedMemory(W, narrow, none);
+  expect(used.seen).toEqual(fresh.seen);
+  expect(whole.length).toBeGreaterThan(fresh.knownWalls(W, 0, SHUT).length); // the refill changed what the map shows
+  expect(used.knownWalls(W, 0, SHUT)).toEqual(fresh.knownWalls(W, 0, SHUT));
+  const area = { x0: MID - 4, y0: MID - 4, x1: MID + 4, y1: MID + 4 };
+  expect(used.knownWalls(W, 0, SHUT, area)).toEqual(fresh.knownWalls(W, 0, SHUT, area));
 });
 
 test('knownWalls never spreads the whole of `seen` into a call', () => {

@@ -70,8 +70,8 @@ export function grantForecast(r: RunnerSave, from: 'pell' | 'rescue'): void {
 }
 
 /**
- * Whether Pell gives his forecast on `day`: the player has a map and no forecast as deep as his, it is day MAP.pellDay
- * or later, and Pell's trust is at his special's level.
+ * Whether Pell gives her forecast on `day`: the player has a map and no forecast as deep as hers, it is day MAP.pellDay
+ * or later, and Pell's trust is at her special's level.
  */
 export function pellForecastDue(r: RunnerSave, people: PeopleSave, day: number): boolean {
   const pell = SPECIALS.pell;

@@ -279,8 +279,8 @@ export const CONFIG = {
 
   /**
    * The passages (Phase 3): each night's shift also raises `min` to `max` locks, passages shut until the next nightfall. Each lock
-   * must force a detour of at least `minDetour` cells in the state that follows, and the planner tries up to `tries`
-   * candidates for each before giving up on it.
+   * must force a detour of at least `minDetour` cells in the state that follows. Each lock count, from the number wanted
+   * down to 1, gets `tries` draws; when none of them fits, fewer locks are planned.
    */
   LOCKS: { min: 2, max: 3, minDetour: 24, tries: 12 },
 
@@ -298,9 +298,9 @@ export const CONFIG = {
   },
 
   /**
-   * The runners' days: each NPC runner is out between `leave` and `back` s of the cycle, jogging at `speed` m/s on
-   * average and never above `maxSpeed`. The chart takes the latest day, within `lookBack` days, on which a runner ran a
-   * zone and came home.
+   * The runners' days: each NPC runner is out between `leave` and `back` s of the cycle, jogging at least `speed`
+   * m/s (the slowest jog, not an average; spare time becomes stops) and never above `maxSpeed`. The chart takes the
+   * latest day, within `lookBack` days, on which a runner ran a zone and came home.
    */
   RUNNERS: { leave: 60, back: 440, speed: 3.2, maxSpeed: 4.5, lookBack: 30 },
 
