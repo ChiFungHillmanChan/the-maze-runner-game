@@ -6,11 +6,14 @@ import { exitUnlocked, type RunState } from '../core/rules';
 import { openVaultsAt, stateIndexAt, wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { npcDef } from '../people/cast';
+import type { MapStage } from '../people/runnerTypes';
 import type { PeopleState } from '../people/state';
 import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
+import { penRefusal, type SketchArgs } from '../ui/mapSketch';
+import { MiniMap, miniMapShown } from '../ui/miniMap';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
@@ -21,7 +24,7 @@ import type { NightFlow } from './nightFlow';
 import type { PlayerState } from './player';
 import { WallTick } from './wallTick';
 
-/** Real seconds between map updates: what the player sees is taken in, and an open journal redrawn, this often. */
+/** Real seconds between map updates: what the player sees is taken in, and the journal or mini map redrawn, this often. */
 const MAP_TICK = 0.25;
 
 /** What E or the Use button would do this frame: an Interaction in reach, or stepping out of the vines. */
@@ -71,22 +74,31 @@ export function useLabel(t: UseTarget | null, pages: boolean[]): string | null {
   return t === null || panelDark(t, pages) ? null : useText(t).verb;
 }
 
+/** What the map knows at a time: how far it has reached, and the cells it holds (own sight, from stage 1 the chart). */
+export interface MapKnowledge {
+  stage: MapStage;
+  memory: MapMemory;
+}
+
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
 export interface UiRun {
   world: World;
+  /** The player's own sight, marked at every map tick, map or no map. */
   memory: MapMemory;
   run: RunState;
   player: PlayerState;
   night: NightFlow;
   /** Who the newcomer has met and their trust: the journal's People tab. */
   people: PeopleState;
+  /** What the map shows at `tp` (the runners'). Without it the map is own sight at stage 1, as before Phase 3. */
+  knowledge?: (tp: TimePoint) => MapKnowledge;
 }
 
 /**
- * One run's in-game UI: the HUD, journal, page overlay, exit panel, talk panel, task panel, fade and touch controls,
- * all built into one layer of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map tick, the
- * HUD each frame, and toasts. The talk panel is the people's (PeopleSystem opens and closes it), and the task panel
- * and the duty line the duties' (DutySystem fills them), so closeOverlays leaves them be.
+ * One run's in-game UI: the HUD, mini map, journal, page overlay, exit panel, talk panel, task panel, fade and touch
+ * controls, all built into one layer of #ui that dispose() removes. Game drives it: the journal toggle, the 4 Hz map
+ * tick, the HUD each frame, and toasts. The talk panel is the people's (PeopleSystem opens and closes it), and the
+ * task panel and the duty line the duties' (DutySystem fills them), so closeOverlays leaves them be.
  */
 export class GameUi {
   readonly root: HTMLElement;
@@ -105,9 +117,20 @@ export class GameUi {
   use: UseTarget | null = null;
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
+  /**
+   * Whether a tap on the mini map may open the journal now. RunControl sets the rule (miniMapTapOpens: only when the
+   * Journal button would); until it does, taps do nothing.
+   */
+  miniMapTaps: () => boolean = () => false;
   /** Touch mode (setTouch). */
   private touch = false;
   private readonly hud: Hud;
+  /** The corner map, from stage 1 while the journal is shut. */
+  private readonly miniMap: MiniMap;
+  /** What the map knows when the run gives no knowledge: own sight at stage 1, the map as it was before Phase 3. */
+  private readonly ownSight: MapKnowledge;
+  /** The mini map's sketch args, kept across ticks: each tick sets the memory and the state index in place. */
+  private readonly miniArgs: SketchArgs;
   private readonly fade: Fade;
   /** A toast waiting for the next HUD update. */
   private toast: string | null = null;
@@ -124,6 +147,7 @@ export class GameUi {
     this.root.append(Object.assign(doc.createElement('div'), { className: 'crosshair' }));
     this.touchSource = new TouchSource(this.root);
     this.hud = new Hud(this.root);
+    this.miniMap = new MiniMap(this.root, this.tapMiniMap);
     this.taskHud = new TaskHud(this.root);
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
@@ -131,13 +155,24 @@ export class GameUi {
     this.dialogue = new DialoguePanel(this.root);
     this.fade = new Fade(this.root);
     this.blackout = new Blackout(this.fade);
+    this.ownSight = { stage: 1, memory: r.memory };
+    this.miniArgs = { world: r.world, memory: r.memory, run: r.run, player: r.player, stateIndex: 0 };
   }
 
-  /** Touch mode on or off: prompts drop their key hints, a tap closes a page, and the journal's pages scroll. */
+  /**
+   * Touch mode on or off: prompts drop their key hints, a tap closes a page, the journal's pages scroll, and the mini
+   * map shrinks and takes taps.
+   */
   setTouch(on: boolean): void {
     this.touch = on;
     this.root.classList.toggle('touch-mode', on);
     this.journal.setTouch(on);
+    this.miniMap.setTouch(on);
+  }
+
+  /** The player is hidden in the vines, where the journal does not open. */
+  get playerHidden(): boolean {
+    return this.r.night.hiddenIn >= 0;
   }
 
   /** A toast on the next HUD update. */
@@ -147,19 +182,31 @@ export class GameUi {
 
   /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
   toggleJournal(): void {
-    if (this.journal.isOpen) {
-      this.journal.close();
-      return;
-    }
-    this.journal.open(this.journal.tab);
-    this.mapTick.reset(); // draw it this frame
+    if (this.journal.isOpen) this.journal.close();
+    else this.journal.open(this.journal.tab);
+    this.mapTick.reset(); // draw it, or the mini map back in its place, this frame
   }
 
-  /** M: the journal opens on the map in draw mode, sketched this frame. Game pauses the run while it draws. */
-  openPen(): void {
-    this.journal.openPen();
+  /**
+   * M: the journal opens on the map in draw mode, sketched this frame, and Game pauses the run while it draws. With no
+   * map yet it toasts why (penRefusal) and returns false.
+   */
+  openPen(): boolean {
+    const refusal = penRefusal(this.journal.stage);
+    if (refusal !== null) {
+      this.notify(refusal);
+      return false;
+    }
     this.mapTick.reset(); // draw it this frame
+    return this.journal.openPen();
   }
+
+  /** A tap on the mini map (touch mode) opens the journal on the map, drawn this frame, when miniMapTaps allows. */
+  private readonly tapMiniMap = (): void => {
+    if (!this.miniMapTaps()) return;
+    this.journal.open('map');
+    this.mapTick.reset();
+  };
 
   /** Debug Alt+M. */
   toggleMapReveal(): void {
@@ -169,7 +216,8 @@ export class GameUi {
 
   /**
    * Four times a second, and on the frame a vault door starts or stops blocking: mark the cells in view as seen at
-   * the current walls, give the Husks those walls, and redraw an open journal.
+   * the current walls (at every stage), give the Husks those walls, then read what the map knows: its stage goes to
+   * the journal, an open journal is redrawn from it, and with the journal shut the mini map shows it from stage 1.
    */
   stepMap(dt: number, tp: TimePoint): void {
     const { world, memory, run, player, night, people } = this.r;
@@ -178,9 +226,18 @@ export class GameUi {
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
-    if (!this.journal.isOpen) return;
-    const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : memory;
-    this.journal.render(world, seen, run, player, k, peopleRows(people, tp.day));
+    const known = this.r.knowledge?.(tp) ?? this.ownSight;
+    this.journal.setStage(known.stage);
+    const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
+    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, peopleRows(people, tp.day));
+    const mini = miniMapShown(known.stage, this.journal.isOpen);
+    this.miniMap.show(mini);
+    if (mini) {
+      const a = this.miniArgs;
+      a.memory = seen;
+      a.stateIndex = k;
+      this.miniMap.render(a, known.stage === 3);
+    }
   }
 
   updateHud(tp: TimePoint): void {

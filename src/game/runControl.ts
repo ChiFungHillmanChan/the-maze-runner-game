@@ -1,5 +1,6 @@
 import type { AudioEngine } from '../audio/audio';
 import type { RunState } from '../core/rules';
+import { miniMapTapOpens } from '../ui/miniMap';
 import { penExit } from '../ui/pen';
 import type { GameUi } from './gameUi';
 import type { Input } from './input';
@@ -55,6 +56,15 @@ export class RunControl {
     h.ui.journal.onPenDone = (how) => {
       if (penExit(how).relock) this.requestLock();
       else if (this.touch) this.disengage('pause');
+    };
+    // A tap on the mini map opens the journal map only when the Journal button would: Game refuses the journal while
+    // a page, the exit panel or the escape holds the run, and from inside the vines. Weighed at the tap.
+    h.ui.miniMapTaps = () => {
+      const { ui } = this.h;
+      return miniMapTapOpens({
+        controlsUp: controlsShown(this.touch, this.pause.reason, ui.journal.drawing), pageOpen: ui.pageOverlay.isOpen,
+        exitPanelOpen: ui.exitPanel.isOpen, escaping: this.h.escaping(), hidden: ui.playerHidden,
+      });
     };
   }
 
@@ -128,10 +138,12 @@ export class RunControl {
     if (this.doc.pointerLockElement) this.doc.exitPointerLock();
   }
 
-  /** M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. */
+  /**
+   * M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. With no
+   * map yet the pen is refused (GameUi.openPen toasts why), and the mouse stays where it is.
+   */
   openPen(): void {
-    this.h.ui.openPen();
-    this.freeLock();
+    if (this.h.ui.openPen()) this.freeLock();
   }
 
   /** Whether this frame draws (HeldRedraw): every frame of play; a held view only now and then. */
