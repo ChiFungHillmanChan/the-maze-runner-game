@@ -23,7 +23,7 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
-  expect(action('E')).toBe('Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the exit panel');
+  expect(action('E')).toBe('Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });

@@ -18,7 +18,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Mouse', action: 'Look around' },
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
-  { keys: 'E', action: 'Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the exit panel', short: 'use' },
+  { keys: 'E', action: 'Use what you face: take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },

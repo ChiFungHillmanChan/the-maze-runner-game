@@ -571,7 +571,7 @@ export class Journal {
     g.stroke(hatch);
     g.globalAlpha = 1;
 
-    // Yard outline, always known: it is where every run starts. The Yard is square, so one span serves both axes.
+    // The base's outline, always known: it is where every run starts. It is square, so one span serves both axes.
     const yardX = ox + CONFIG.YARD_MIN * cell, yardY = oy + CONFIG.YARD_MIN * cell;
     const yardW = (CONFIG.YARD_MAX + 1 - CONFIG.YARD_MIN) * cell;
     g.setLineDash([4, 4]);
@@ -579,7 +579,7 @@ export class Journal {
     g.lineWidth = 1;
     g.strokeRect(yardX - 3, yardY - 3, yardW + 6, yardW + 6);
     g.setLineDash([]);
-    label(g, 'the Yard', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, `rgba(${GRAPHITE}, 0.6)`);
+    label(g, 'the base', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, `rgba(${GRAPHITE}, 0.6)`);
 
     // Walls in pencil: a heavy stroke and a lighter second pass, both a little off true.
     // The core door is drawn open once the run has opened it; vault doors stay drawn shut, the gates open.
