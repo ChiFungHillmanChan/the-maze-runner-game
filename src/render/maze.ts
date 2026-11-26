@@ -326,7 +326,7 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
   world.vaults.forEach((v, i) => placeDoor(m, m.vaultDoors[i], m.pieces.vaultDoors[i], vaultDoorPoseAt(v, tp)));
   placeDoor(m, m.coreDoor, m.pieces.coreDoor, corePose);
   const locks = locksAt(world, tp);
-  m.locks.place(locks);
+  m.locks.place(locks, m.pieces.locks); // each piece holds its passage's centre
   for (const { edge, pose } of locks) {
     const p = m.pieces.locks.get(edge)!; // every lock is on a border passage
     place(m, p, p.x, (pose - 1) * H, p.z, pose);

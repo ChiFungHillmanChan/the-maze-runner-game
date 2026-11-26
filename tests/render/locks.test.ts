@@ -20,6 +20,8 @@ function boxOf(s: LockSlabs, i: number): THREE.Box3 {
   s.mesh.getMatrixAt(i, mat);
   return s.mesh.geometry.boundingBox!.clone().applyMatrix4(mat);
 }
+/** The slots the mesh holds, whatever `count` of them are drawn. */
+const slots = (s: LockSlabs) => s.mesh.instanceMatrix.count;
 const scaleOf = (s: LockSlabs, i: number) => {
   const mat = new THREE.Matrix4();
   s.mesh.getMatrixAt(i, mat);
@@ -89,22 +91,22 @@ test('the bar band is cut into both faces', () => {
 
 test('unused slabs are scaled to nothing', () => {
   const s = slabs();
-  for (let i = 0; i < s.mesh.count; i++) expect(scaleOf(s, i).length()).toBe(0); // none placed yet
+  for (let i = 0; i < slots(s); i++) expect(scaleOf(s, i).length()).toBe(0); // none placed yet
   s.place([{ edge: vertical, pose: 1 }, { edge: horizontal, pose: 0.5 }]);
   expect(scaleOf(s, 0).length()).toBeGreaterThan(0);
   expect(scaleOf(s, 1).length()).toBeGreaterThan(0);
   s.place([{ edge: horizontal, pose: 0.5 }]); // the second slot's lock gone
   expect(scaleOf(s, 0).length()).toBeGreaterThan(0);
-  for (let i = 1; i < s.mesh.count; i++) expect(scaleOf(s, i).length()).toBe(0);
+  for (let i = 1; i < slots(s); i++) expect(scaleOf(s, i).length()).toBe(0);
   s.place([]);
-  for (let i = 0; i < s.mesh.count; i++) expect(scaleOf(s, i).length()).toBe(0);
+  for (let i = 0; i < slots(s); i++) expect(scaleOf(s, i).length()).toBe(0);
 });
 
 test('the slabs are one draw', () => {
   const s = slabs();
   expect(s.mesh).toBeInstanceOf(THREE.InstancedMesh);
   // Last night's locks sinking while tonight's rise: twice the most one night locks.
-  expect(s.mesh.count).toBe(2 * CONFIG.LOCKS.max);
+  expect(slots(s)).toBe(2 * CONFIG.LOCKS.max);
   expect(Array.isArray(s.mesh.material)).toBe(false);
   expect(s.mesh.geometry.groups.length).toBeLessThanOrEqual(1);
   // Its instances go anywhere in the maze, so its bounds are never culled against; it casts shadows as the doors do.
@@ -118,4 +120,43 @@ test('the slabs are one draw', () => {
     expect((b.min.x + b.max.x) / 2).toBeCloseTo(c.x, 6);
     expect((b.min.z + b.max.z) / 2).toBeCloseTo(c.z, 6);
   });
+});
+
+test('the mesh draws only the locks shown', () => {
+  const s = slabs();
+  expect(s.mesh.count).toBe(0);
+  s.place([{ edge: vertical, pose: 1 }, { edge: horizontal, pose: 0.5 }]);
+  expect(s.mesh.count).toBe(2);
+  s.place([{ edge: horizontal, pose: 0.5 }]);
+  expect(s.mesh.count).toBe(1);
+  s.place([]);
+  expect(s.mesh.count).toBe(0);
+});
+
+test('a still frame rewrites no matrix and uploads nothing; a change uploads once', () => {
+  const s = slabs();
+  const locks = [{ edge: vertical, pose: 0.5 }, { edge: horizontal, pose: 1 }];
+  s.place(locks);
+  const v = s.mesh.instanceMatrix.version;
+  s.place(locks.map((l) => ({ ...l }))); // the same locks again, as a fresh list as locksAt may give it
+  s.place(locks);
+  expect(s.mesh.instanceMatrix.version).toBe(v);
+  s.place([{ edge: vertical, pose: 0.6 }, locks[1]]); // one rises a little
+  expect(s.mesh.instanceMatrix.version).toBe(v + 1);
+  const mat = new THREE.Matrix4();
+  s.mesh.getMatrixAt(0, mat);
+  expect(new THREE.Vector3().setFromMatrixPosition(mat).y).toBeCloseTo(-0.4 * H, 6);
+  s.place([locks[1]]); // the first lock gone: its slot is cleared, the count drops
+  expect(s.mesh.instanceMatrix.version).toBeGreaterThan(v + 1);
+});
+
+test("a slab stands where the given centres say", () => {
+  const s = slabs();
+  const centres = new Map([[vertical, { x: 12.5, z: -3.25 }]]);
+  s.place([{ edge: vertical, pose: 1 }], centres);
+  const mat = new THREE.Matrix4();
+  s.mesh.getMatrixAt(0, mat);
+  const at = new THREE.Vector3().setFromMatrixPosition(mat);
+  expect(at.x).toBeCloseTo(12.5, 9);
+  expect(at.z).toBeCloseTo(-3.25, 9);
 });

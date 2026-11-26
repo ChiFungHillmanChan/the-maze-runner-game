@@ -400,6 +400,20 @@ describe('lock slabs', () => {
     applyPoses(lm, lw, { day: n, phase: 'night', t: D / 2 }, SHUT_POSE);
     expect(lockPieces()).toEqual([]);
   });
+
+  test('a still frame uploads no slab matrix and draws exactly the locks standing', () => {
+    const tp: TimePoint = { day: n, phase: 'night', t: D / 2 };
+    frame(tp);
+    expect(lm.locks.mesh.count).toBe(locksAt(lw, tp).length);
+    const version = lm.locks.mesh.instanceMatrix.version;
+    applyPoses(lm, lw, tp, SHUT_POSE);
+    applyPoses(lm, lw, tp, SHUT_POSE);
+    expect(lm.locks.mesh.instanceMatrix.version).toBe(version);
+    // Time moving on does mark it, and the count follows the locks.
+    const later: TimePoint = { day: n + 1, phase: 'day', t: 300 };
+    applyPoses(lm, lw, later, SHUT_POSE);
+    expect(lm.locks.mesh.count).toBe(locksAt(lw, later).length);
+  });
 });
 
 describe('I1: the plaques hang at a lintel, where the player can see them', () => {
