@@ -30,7 +30,7 @@ const OFF_ON: readonly [boolean, string][] = [[false, 'Off'], [true, 'On']];
 
 /** Every setting of design §6.2, in its order, with the mockup's hints. */
 export const ROWS: readonly RowSpec[] = [
-  { key: 'resScale', label: 'Render resolution', cost: 'heavy', hint: 'Dynamic lowers it a little when the game slows, and raises it again when it can.', options: 'scale' },
+  { key: 'resScale', label: 'Render resolution', cost: 'heavy', hint: 'The sharpest it draws. Dynamic lowers it a little when the game slows, and raises it back when it can.', options: 'scale' },
   { key: 'fpsLimit', label: 'Frame rate limit', cost: 'saves power', hint: '30 is smoother on weak laptops and saves battery.', options: [[30, '30'], [60, '60'], [0, 'No limit']] },
   {
     key: 'shadows', label: 'Shadows', cost: 'heavy', hint: 'Sun and moon shadows from walls, houses, trees and people.',

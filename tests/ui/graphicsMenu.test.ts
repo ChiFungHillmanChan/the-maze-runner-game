@@ -12,6 +12,7 @@ test('each row: its cost tag and a one-line hint, Smoothing saying it waits for 
   expect(ROWS.map((r) => r.cost)).toEqual(['heavy', 'saves power', 'heavy', 'heavy', 'heavy', 'medium', 'light', 'memory', 'medium', 'light', null, null]);
   for (const r of ROWS) expect(r.hint).toMatch(/^[A-Z0-9].{10,}\.$/);
   expect(ROWS.find((r) => r.key === 'smoothing')?.hint).toContain('Takes effect on restart.');
+  expect(ROWS[0].hint).toBe('The sharpest it draws. Dynamic lowers it a little when the game slows, and raises it back when it can.'); // R17a
 });
 
 test('the buttons of each row: Shadows has all five levels, so the Ultra preset lights one', () => {

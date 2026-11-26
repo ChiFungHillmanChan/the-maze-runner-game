@@ -64,7 +64,10 @@ const HITCH = 4;
  */
 export class KeepSmooth {
   private readonly rs: RenderScale;
-  /** The scale at which no more resolution can be given up: 0.7, or the player's own when lower; with dynamic resolution off, the scale itself. */
+  /**
+   * The scale at which no more resolution can be given up: 0.7, or the player's own when lower; with dynamic resolution
+   * off, the player's scale itself. The player's scale is always the top (R17a), so at 0.7 or below it holds there.
+   */
   private readonly floor: number;
   /** Below this frame rate a window is slow: 45, or 25 at a 30 fps limit. */
   private readonly lowFps: number;
@@ -90,7 +93,7 @@ export class KeepSmooth {
     this.lowFps = limited ? 25 : CONFIG.QUALITY.lowFps;
     this.rs = new RenderScale({
       minScale: this.floor,
-      maxScale: fixed ? v.resScale : 1,
+      maxScale: v.resScale, // the slider is the most it draws, with dynamic resolution on or off (R17a)
       lowFps: this.lowFps,
       highFps: limited ? 28 : CONFIG.QUALITY.highFps,
     });

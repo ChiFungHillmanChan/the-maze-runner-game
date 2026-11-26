@@ -149,19 +149,47 @@ test('dynamic resolution off: the scale is the player\'s, fixed, and effects sti
   expect(k.scale).toBe(0.8);
 });
 
-test('the floor is 0.7, or the player\'s own scale when that is lower', () => {
-  const v = { ...presetValues('high', desk), resScale: 0.5 };
-  const k = new KeepSmooth(v);
-  const fps = device(12, 1.12);
-  const scales: number[] = [];
-  let t = 0;
-  while (t < 80) {
-    const dt = 1 / fps(k.scale, 0);
-    t += dt;
-    const e = k.frame(dt, v, NONE, ALL);
-    if (e?.kind === 'scale') scales.push(e.scale);
+test('the floor is 0.7, or the player\'s own scale when that is lower: then the scale holds there and effects step', () => {
+  const fps = device(8, 1.12); // slow at every scale: 16 fps at 0.7, 32 at 0.5
+  for (const [resScale, scales] of [[1, [0.9, 0.8, 0.7]], [0.5, []]] as const) {
+    let v: GraphicsValues = { ...presetValues('high', desk), resScale };
+    const k = new KeepSmooth(v);
+    const seen: number[] = [];
+    let steps = 0;
+    let t = 0;
+    while (t < 80) {
+      const dt = 1 / fps(k.scale, steps);
+      t += dt;
+      const e = k.frame(dt, v, NONE, ALL);
+      if (e?.kind === 'scale') seen.push(e.scale);
+      if (e?.kind === 'step') { steps++; v = { ...v, [e.key]: e.to }; }
+    }
+    expect(seen).toEqual(scales);
+    expect(k.scale).toBe(Math.min(0.7, resScale));
+    expect(steps).toBeGreaterThan(0);
   }
-  expect(scales.slice(0, 5)).toEqual([0.9, 0.8, 0.7, 0.6, 0.5]);
+});
+
+test('R17a: dynamic resolution on, the slider is the most it draws: the scale starts there, never goes above it, and comes down to 0.7', () => {
+  const v = { ...presetValues('high', desk), resScale: 0.8 };
+  const k = new KeepSmooth(v);
+  expect(k.scale).toBe(0.8);
+  let top = k.scale;
+  for (let i = 0; i < 120 * 60; i++) { // a minute of fast windows, each asking for more
+    k.frame(1 / 120, v, NONE, ALL);
+    top = Math.max(top, k.scale);
+  }
+  expect(top).toBe(0.8);
+  const seen = new Set<number>();
+  let t = 0;
+  while (t < 30) { // slow at 0.8 (39 fps), fine at 0.7 (51 fps)
+    const dt = (k.scale * k.scale) / 25;
+    t += dt;
+    k.frame(dt, v, NONE, ALL);
+    seen.add(k.scale);
+  }
+  expect([...seen].sort()).toEqual([0.7, 0.8]);
+  expect(k.scale).toBe(0.7);
 });
 
 test('Review Focus 4: a frame cap it can\'t beat never steps effects (dynamic resolution on)', () => {
@@ -284,7 +312,7 @@ test('steady slow frames are not hitches: at 8 fps no frame is 4 x the mean, so 
 });
 
 test('a short last step down (a floor that is not a whole step off) is not undone, and effects still step (R10c)', () => {
-  const v = { ...presetValues('high', desk), resScale: 0.65 }; // dynamic on: floor 0.65
+  const v = { ...presetValues('high', desk), resScale: 0.75 }; // dynamic on: from 0.75 down to the floor, 0.7
   const k = new KeepSmooth(v);
   const gain = 1.12;
   let cur = v;
@@ -299,9 +327,9 @@ test('a short last step down (a floor that is not a whole step off) is not undon
     if (e) kinds.push(e.kind);
     if (e?.kind === 'step') { steps++; cur = { ...cur, [e.key]: e.to }; }
   }
-  expect(kinds.slice(0, 5)).toEqual(['scale', 'scale', 'scale', 'scale', 'step']); // 0.9, 0.8, 0.7, 0.65, then an effect
+  expect(kinds.slice(0, 2)).toEqual(['scale', 'step']); // 0.7, then an effect
   expect(kinds).not.toContain('undo');
-  expect(k.scale).toBe(0.65);
+  expect(k.scale).toBe(0.7);
 });
 
 test('slow windows away from the floor do not count, and a fast window breaks the run', () => {
