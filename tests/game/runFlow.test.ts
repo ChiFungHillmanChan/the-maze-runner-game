@@ -6,7 +6,7 @@ import { SPAWN } from '../../src/core/baseLayout';
 import { loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
-import { DEATH_CAPTION, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowState } from '../../src/game/runFlow';
+import { DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowState } from '../../src/game/runFlow';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -193,5 +193,29 @@ describe('Continue (M9)', () => {
       expect(out.yaw).toBe(2);
       expect(Math.hypot(out.x - a.x, out.z - a.z)).toBeLessThan(0.2);
     }
+  });
+});
+
+describe('M5: a refused save says so, once a run', () => {
+  test('the first refusal warns, pointing to Export save; saves that went in and later refusals stay quiet', () => {
+    expect(SAVE_REFUSED).toBe("Couldn't save to this browser. Use Export save in the pause menu to keep your run.");
+    const w = new SaveWarning();
+    expect(w.after(true)).toBeNull();
+    expect(w.given).toBe(false);
+    expect(w.after(false)).toBe(SAVE_REFUSED);
+    expect(w.given).toBe(true);
+    expect(w.after(false)).toBeNull();
+    expect(w.after(true)).toBeNull();
+    expect(w.after(false)).toBeNull();
+  });
+
+  test('a death\'s reload is the same run: one that warned already stays quiet', () => {
+    expect(new SaveWarning(true).after(false)).toBeNull();
+    expect(new SaveWarning(false).after(false)).toBe(SAVE_REFUSED);
+  });
+
+  test('with storage blocked, a New Game\'s own start save is refused, so the run warns from its first frame', () => {
+    const w = new SaveWarning();
+    expect(w.after(saveSlot(null, 1, startSave(5), []))).toBe(SAVE_REFUSED);
   });
 });

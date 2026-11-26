@@ -13,6 +13,29 @@ import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 /** The caption on the fade after a catch: death, and the run reloads its last save (spec §9). */
 export const DEATH_CAPTION = 'The maze took you.';
 
+/** The toast when storage refuses a save (M5): a private window, blocked storage or a full quota. */
+export const SAVE_REFUSED = "Couldn't save to this browser. Use Export save in the pause menu to keep your run.";
+
+/**
+ * Says so once a run when storage refuses a save (M5): a New Game's start save or a dawn's. Quit would otherwise lose
+ * the run without a word. A death's reload is the same run, so it carries `given` over.
+ */
+export class SaveWarning {
+  constructor(private warned = false) {}
+
+  /** Whether the run has warned already. */
+  get given(): boolean {
+    return this.warned;
+  }
+
+  /** The toast after a save that storage took (`stored`) or refused: SAVE_REFUSED for the run's first refusal, else null. */
+  after(stored: boolean): string | null {
+    if (stored || this.warned) return null;
+    this.warned = true;
+    return SAVE_REFUSED;
+  }
+}
+
 export type FlowEvent =
   /** A dawn came or was crossed: the clock's own, a wake, or a debug jump over one. `cycle` is the night it ends. */
   | { kind: 'dawn'; cycle: number }

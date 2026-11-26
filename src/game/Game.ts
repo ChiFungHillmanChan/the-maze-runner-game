@@ -30,7 +30,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
-import { DEATH_CAPTION, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowAction, type FlowEvent } from './runFlow';
+import { DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, type FlowAction, type FlowEvent } from './runFlow';
 import { debugScream, screamPlan } from './scream';
 import { controlsShown, engagedAfter } from './touch';
 
@@ -83,6 +83,8 @@ export interface GameOptions {
   reloaded?: boolean;
   /** The map's marks, when the session holds them (a reload): they come through even if storage refused them. */
   marks?: Stroke[];
+  /** A reload after a death whose run has already said storage refused a save (M5): it says so once a run. */
+  saveWarned?: boolean;
   /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
   /** Read every frame, so a change applies at once. */
@@ -149,13 +151,16 @@ export class Game {
   private upright = false;
   /** See lastSave. */
   private latest: SaveData;
+  /** The run's one toast for a save storage refused (M5). */
+  private readonly saveWarning: SaveWarning;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, kv, slot } = opts;
     // A New Game writes its start save first, so a death before the first dawn reloads day 1 (Review Focus 2); its
     // marks go with it, empty, so none of the slot's old run's come back.
     const save = opts.save ?? startSave(opts.seed);
-    if (!opts.save) saveSlot(kv, slot, save, []);
+    const stored = opts.save ? true : saveSlot(kv, slot, save, []);
+    this.saveWarning = new SaveWarning(opts.saveWarned);
     this.latest = save;
     this.seed = save.seed;
     this.audio = opts.audio;
@@ -218,6 +223,7 @@ export class Game {
     };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
     if (opts.reloaded) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
+    this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
   }
 
   /**
@@ -226,6 +232,17 @@ export class Game {
    */
   get lastSave(): SaveData {
     return this.latest;
+  }
+
+  /** Whether this run has said storage refused a save (M5); a death's reload carries it (GameOptions.saveWarned). */
+  get saveWarned(): boolean {
+    return this.saveWarning.given;
+  }
+
+  /** The run's first refused save puts up a toast pointing to Export save (M5); any other save says nothing. */
+  private warnIfRefused(stored: boolean): void {
+    const toast = this.saveWarning.after(stored);
+    if (toast) this.ui.notify(toast);
   }
 
   start(): void {
@@ -587,7 +604,7 @@ export class Game {
           v: 2, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw }, coreDoorOpen,
         };
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
-        saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks);
+        this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
       }
       case 'clearSave':

@@ -150,11 +150,13 @@ function fullscreenOnTouch(): void {
 
 /**
  * A run in `runSlot`: Continue's `save`, or with none a New Game on `seed`, which writes its own start save there.
- * `reload`: a death's reload, which fades in from the death's black with the map's marks as drawn. Call from a click
- * or tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run engages, unless the
- * rotate card is up.
+ * `reload`: a death's reload, which fades in from the death's black with the map's marks as drawn, and carries whether
+ * the run has warned of a refused save. Call from a click or tap: sound, the pointer lock and full screen all need the
+ * user gesture. In touch mode the run engages, unless the rotate card is up.
  */
-function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: { marks: Stroke[] } | null = null): void {
+function startRun(
+  runSlot: number, seed: number, save: SaveData | null = null, reload: { marks: Stroke[]; saveWarned: boolean } | null = null,
+): void {
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
@@ -163,15 +165,17 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   settingsPanel.hide();
   slot = runSlot;
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reloaded: reload !== null, marks: reload?.marks, kv, settings, touch: touchOn(), autoTier,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reloaded: reload !== null, marks: reload?.marks, saveWarned: reload?.saveWarned,
+    kv, settings, touch: touchOn(), autoTier,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
       onEnd: (summary) => end.show(summary),
       // Death (spec §9): the run's own last save, held in memory, with one more catch; storage is only written to.
+      // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5).
       onDeath: (last, marks) => {
         const next = deathSave(kv, runSlot, last, marks);
-        startRun(runSlot, next.seed, next, { marks });
+        startRun(runSlot, next.seed, next, { marks, saveWarned: game?.saveWarned ?? false });
       },
     },
   });
