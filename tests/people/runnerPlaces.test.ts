@@ -56,6 +56,12 @@ describe('the runner test course', () => {
     expect(BASE_SOLIDS.filter(crossing)).toEqual([]);
   });
 
+  test('no pair of posts stands in the south gate\'s mouth (ruling P3-X14)', () => {
+    // The gate is the middle cell of the Yard's south row; its mouth is that cell's width, and a post keeps a body clear.
+    const gateX = cellCenter(cellIdx(MID, CONFIG.YARD_MAX)).x;
+    for (const x of COURSE.flags) expect(Math.abs(x - gateX), `pair at ${x}`).toBeGreaterThanOrEqual(CONFIG.CELL / 2 + 2 * R);
+  });
+
   test('the post and the board\'s spot stand clear of the solids, inside the Yard', () => {
     for (const s of [COURSE.post, CHART_BOARD]) {
       expect(isYard(worldToCell(s.x, s.z))).toBe(true);

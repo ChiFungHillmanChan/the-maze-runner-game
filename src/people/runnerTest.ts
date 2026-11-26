@@ -8,8 +8,8 @@ import { COURSE } from './runnerPlaces';
 // pair of posts and into the east wall at a sprint. Pure: the game feeds the player's position each step (game/runner).
 
 const T = CONFIG.RUNNER_TEST;
-/** A player this close to COURSE.wallX is at the east wall. */
-const AT_WALL = 0.05;
+/** A player within this many metres of COURSE.wallX is at the east wall. */
+export const AT_WALL = 0.05;
 /**
  * A step at the wall that takes the player no further east than this is held against it. A sprint's last free step, or
  * the part step that meets the wall, always lands at the wall a step before its slam, so only a held step can say the
@@ -87,9 +87,12 @@ export class TestRun {
   get started(): boolean { return this._started; }
   get over(): boolean { return this._over; }
 
-  /** Feeds one step's end position, whether that step was a slam (SlamWatch) and its dt; returns what it brought. */
+  /**
+   * Feeds one step's end position, whether that step was a slam (SlamWatch) and its dt; returns what it brought. A step
+   * with dt 0 is skipped, as SlamWatch skips it: it moved nobody, so it is neither a held step at the wall nor a stop.
+   */
   step(x: number, z: number, slam: boolean, dt: number): TestEvent | null {
-    if (this._over) return null;
+    if (this._over || dt <= 0) return null;
     if (!this._started) {
       if (x >= COURSE.startX) {
         this._started = true;

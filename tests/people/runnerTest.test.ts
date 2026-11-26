@@ -8,7 +8,7 @@ import { liveBoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type MoveInput, type PlayerState } from '../../src/game/player';
 import { placeSpot } from '../../src/people/places';
 import { COURSE } from '../../src/people/runnerPlaces';
-import { SlamWatch, TestRun, testOpen, type TestEvent } from '../../src/people/runnerTest';
+import { AT_WALL, SlamWatch, TestRun, testOpen, type TestEvent } from '../../src/people/runnerTest';
 
 // The runner test's rules, run with the real player: stepPlayer at 60 fps against the live walls of seed 1 at noon on
 // the test's first day, starting a metre short of the line and facing east. Every run is unfed (sprintScale 1, ruling
@@ -26,7 +26,7 @@ const BURST_MARGIN = 0.05;
 /** A point past the east wall on the line: steering for it runs the course and pushes into the wall. */
 const BEYOND = { x: COURSE.wallX + 1, z: COURSE.line };
 /** The x from which TestRun counts the player as at the east wall. */
-const AT_WALL = COURSE.wallX - 0.05;
+const AT_WALL_X = COURSE.wallX - AT_WALL;
 
 /** This frame: head for (x, z), with Shift held or not. */
 interface Order { x: number; z: number; sprint: boolean }
@@ -50,19 +50,28 @@ interface Flight {
   pastOver?: boolean;
   /** Where the player sets off on the line. */
   fromX?: number;
+  /** After every frame, a frame of dt 0 (a paused or zero-scaled one), fed to the player, the SlamWatch and the TestRun. */
+  zeroFrames?: boolean;
 }
 
 /** Flies the pilot over the course, feeding a SlamWatch and a TestRun every frame; it stops once the run is over. */
-function fly(pilot: Pilot, { seconds = T.armFor + T.limit, pastOver = false, fromX = COURSE.startX - 1 }: Flight = {}): Outcome {
+function fly(
+  pilot: Pilot, { seconds = T.armFor + T.limit, pastOver = false, fromX = COURSE.startX - 1, zeroFrames = false }: Flight = {},
+): Outcome {
   const p = startPlayer(fromX), run = new TestRun(), watch = new SlamWatch(), log: Logged[] = [];
   let slams = 0;
-  for (let i = 0; i < Math.round(seconds / DT); i++) {
+  const frame = (input: MoveInput, dt: number) => {
     const prevX = p.x;
-    stepPlayer(p, inputFor(p, pilot(p)), BOXES, DT);
-    const slam = watch.step(p.x, p.z, p.noisy, DT);
+    stepPlayer(p, input, BOXES, dt);
+    const slam = watch.step(p.x, p.z, p.noisy, dt);
     if (slam) slams++;
-    const e = run.over ? null : run.step(p.x, p.z, slam, DT);
+    const e = run.over ? null : run.step(p.x, p.z, slam, dt);
     if (e) log.push({ e, x: p.x, z: p.z, prevX, winded: p.winded, sprinting: p.noisy });
+  };
+  for (let i = 0; i < Math.round(seconds / DT); i++) {
+    const input = inputFor(p, pilot(p));
+    frame(input, DT);
+    if (zeroFrames) frame(input, 0);
     if (run.over && !pastOver) break;
   }
   return { log, run, p, slams };
@@ -120,17 +129,44 @@ describe('the runner test, run with the real player', () => {
     const end = last(o);
     expect(end.e.kind === 'pass' && end.e.seconds).toBeGreaterThan(21);
     expect(end.e.kind === 'pass' && end.e.seconds).toBeLessThan(26);
-    expect(end.x).toBeGreaterThanOrEqual(AT_WALL);
+    expect(end.x).toBeGreaterThanOrEqual(AT_WALL_X);
     expect(end.sprinting).toBe(true);
     expect(o.run).toMatchObject({ over: true, started: true, flags: 3 });
   });
 
   test('a sprint meets the wall at any phase of the frame: a pass every time, never wallWalking first', () => {
-    // A sprint's last free step lands at the wall a step before its slam; that is the run-up, not a walking arrival.
+    // A sprint's last free step lands at the wall a step before its slam; that is the run-up, not a walking arrival. A
+    // frame of dt 0 after every frame, so one falls between the step that meets the wall and its slam, changes nothing.
     for (let k = 0; k < 20; k++) {
-      const o = fly(twoBursts(), { fromX: COURSE.startX - 1 - (k * P.sprint * DT) / 20 });
+      const fromX = COURSE.startX - 1 - (k * P.sprint * DT) / 20;
+      const o = fly(twoBursts(), { fromX }), paused = fly(twoBursts(), { fromX, zeroFrames: true });
       expect(kinds(o), `phase ${k}/20`).toEqual(['go', 'flag', 'flag', 'flag', 'pass']);
+      expect(paused.log.map((l) => l.e), `phase ${k}/20, dt 0 frames`).toEqual(o.log.map((l) => l.e));
     }
+  });
+
+  test('a sprint that slides along the east wall and then turns into it slams, and passes inside the limit (ruling P3-X20)', () => {
+    // Two bursts, the last one kept long enough for the slide; a few metres out it bears north-east into the wall, slides
+    // north along it, and turns east into it.
+    const slide = { out: 2, along: 3 };
+    let leg: 'first' | 'breath' | 'last' = 'first', turned = false;
+    const o = fly((p) => {
+      if (leg === 'first' && p.stamina <= 0) leg = 'breath';
+      const reach = COURSE.wallX - p.x + slide.out + slide.along;
+      if (leg === 'breath' && reach <= BURST * p.stamina * (1 - BURST_MARGIN)) leg = 'last';
+      const sprint = leg !== 'breath';
+      if (p.x < COURSE.wallX - slide.out) return { ...BEYOND, sprint };
+      turned ||= p.x >= COURSE.wallX - 1e-9 && COURSE.line - p.z >= slide.along;
+      return turned ? { x: BEYOND.x, z: p.z, sprint } : { x: COURSE.wallX + 50, z: p.z - 50, sprint };
+    });
+    // The slide is held at the wall without a slam, so it says wallWalking once (ruling P3-X19); the turn is the slam.
+    expect(kinds(o)).toEqual(['go', 'flag', 'flag', 'flag', 'wallWalking', 'pass']);
+    const wall = o.log[4], end = last(o);
+    expect(wall.sprinting).toBe(true);
+    expect(end.e.kind === 'pass' && end.e.seconds).toBeLessThan(T.limit);
+    expect(end.x).toBeGreaterThanOrEqual(AT_WALL_X);
+    expect(COURSE.line - end.z).toBeGreaterThanOrEqual(slide.along); // north of the line: it slid first
+    expect(Math.abs(end.z - COURSE.line)).toBeLessThanOrEqual(T.stray);
   });
 
   test('holding Shift all the way fails slow before the wall', () => {
@@ -140,7 +176,7 @@ describe('the runner test, run with the real player', () => {
     expect(end.e).toMatchObject({ kind: 'fail', reason: 'slow' });
     expect(end.e.kind === 'fail' && end.e.seconds).toBeGreaterThan(T.limit);
     expect(end.e.kind === 'fail' && end.e.seconds).toBeLessThanOrEqual(T.limit + DT + 1e-9);
-    expect(end.x).toBeLessThan(AT_WALL); // short of the wall
+    expect(end.x).toBeLessThan(AT_WALL_X); // short of the wall
     expect(end.winded).toBe(true); // the bar ran dry with Shift still held
   });
 
@@ -148,7 +184,7 @@ describe('the runner test, run with the real player', () => {
     const o = fly(earlySecondBurst());
     expect(kinds(o)).toEqual(['go', 'flag', 'flag', 'flag', 'wallWalking', 'fail:slow']);
     const wall = o.log[4], end = o.log[5];
-    expect(wall.x).toBeGreaterThanOrEqual(AT_WALL);
+    expect(wall.x).toBeGreaterThanOrEqual(AT_WALL_X);
     expect(wall.winded).toBe(true);
     expect(o.run.seconds).toBeGreaterThan(T.limit);
     expect(end.e).toMatchObject({ kind: 'fail', reason: 'slow' });
@@ -171,7 +207,7 @@ describe('the runner test, run with the real player', () => {
     expect(kinds(o)).toEqual(['go', 'flag', 'flag', 'flag', 'fail:slow']);
     const end = last(o);
     expect(end.sprinting).toBe(true); // the burst was under way
-    expect(end.x).toBeLessThan(AT_WALL);
+    expect(end.x).toBeLessThan(AT_WALL_X);
   });
 
   test('a pair of posts passed outside halfWidth fails at once, naming it', () => {
@@ -207,9 +243,16 @@ describe('the runner test, run with the real player', () => {
     expect(kinds(west)).toEqual(['go', 'fail:strayed']);
     expect(last(west).x).toBeLessThan(COURSE.startX - T.stray);
 
-    // Out of the south gate after the middle pair, still within `stray` of the line: the Yard rule catches it.
-    const gate = placeSpot('outS', 0);
-    const out = fly((p) => (p.x > COURSE.flags[1] ? { x: gate.x, z: gate.z, sprint: false } : { ...BEYOND, sprint: false }));
+    // Out of the south gate after the middle pair, still within `stray` of the line: the Yard rule catches it. The pair
+    // stands east of the gate, so the player doubles back to the gate's inside spot, then heads out past it.
+    const inside = placeSpot('gateS', 0), outside = placeSpot('outS', 0);
+    let leg: 'course' | 'toGate' | 'out' = 'course';
+    const out = fly((p) => {
+      if (leg === 'course' && p.x > COURSE.flags[1]) leg = 'toGate';
+      if (leg === 'toGate' && Math.hypot(p.x - inside.x, p.z - inside.z) < 0.25) leg = 'out';
+      const to = leg === 'course' ? BEYOND : leg === 'toGate' ? inside : outside;
+      return { x: to.x, z: to.z, sprint: false };
+    });
     expect(kinds(out)).toEqual(['go', 'flag', 'flag', 'fail:strayed']);
     const end = last(out);
     expect(isYard(worldToCell(end.x, end.z))).toBe(false);
@@ -281,7 +324,7 @@ describe('SlamWatch', () => {
     for (const x of OFFSETS) {
       const { slams } = push(x, COURSE.line, BEYOND, () => true, 1);
       expect(slams, `from ${x}`).toHaveLength(1);
-      expect(slams[0].x).toBeGreaterThanOrEqual(AT_WALL);
+      expect(slams[0].x).toBeGreaterThanOrEqual(AT_WALL_X);
     }
     // ...and the same with a frame of dt 0 after every frame: those are never slams, and they hide none.
     for (const x of OFFSETS.slice(0, 10)) expect(push(x, COURSE.line, BEYOND, () => true, 1, true).slams).toHaveLength(1);
@@ -322,5 +365,17 @@ describe('SlamWatch', () => {
     r.reset();
     expect(r.step(x0 + free, z, true, DT)).toBe(false);
     expect(r.step(x0 + free, z, true, DT)).toBe(false); // the step before was not free
+  });
+
+  test('at the edge: a step of exactly slamShare is free, not a slam; one just under it after a free step is a slam', () => {
+    // SlamWatch measures only steps, so these start at the origin, where a step of slamShare × a sprint's step is exact in
+    // floating point: the step along z from (free, 0) to (free, edge) is edge, to the last bit.
+    const free = P.sprint * DT, edge = T.slamShare * free;
+    expect(Math.hypot(0, edge) / free).toBe(T.slamShare);
+    const w = new SlamWatch();
+    w.step(0, 0, true, DT);
+    expect(w.step(free, 0, true, DT)).toBe(false); // free
+    expect(w.step(free, edge, true, DT)).toBe(false); // exactly slamShare: free, not a slam
+    expect(w.step(free + edge * (1 - 1e-9), edge, true, DT)).toBe(true); // just under, after a free step: a slam
   });
 });
