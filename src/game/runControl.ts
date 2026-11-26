@@ -1,0 +1,192 @@
+import type { AudioEngine } from '../audio/audio';
+import type { RunState } from '../core/rules';
+import { penExit } from '../ui/pen';
+import type { GameUi } from './gameUi';
+import type { Input } from './input';
+import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
+import { controlsShown, engagedAfter } from './touch';
+
+/** What RunControl reads of the run, and what it tells the session (GameHooks). */
+export interface ControlHost {
+  readonly input: Input;
+  readonly ui: GameUi;
+  readonly audio: AudioEngine;
+  readonly hooks: {
+    /** True while a menu of the session's is over the run (settings). */
+    menuOpen(): boolean;
+    /** The pause reason changed; null means running again. */
+    onPause(reason: PauseReason | null): void;
+  };
+  status(): RunState['status'];
+  /** The exit door is sinking (Doors.escaping): the escape needs no input. */
+  escaping(): boolean;
+}
+
+/**
+ * The run's hold on the player: the pointer lock on a desktop, or engagement in touch mode (and the rotate card), the
+ * listeners that hear the lock and the tab come and go, and the pause all that makes (PauseWatch), with the wait for a
+ * lock (LockWait) and the held view's redraw (HeldRedraw).
+ */
+export class RunControl {
+  /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
+  private readonly pause = new PauseWatch();
+  /** A pointer lock asked for and not yet answered: the run waits for it without the pause menu (M3). */
+  private readonly lockWait = new LockWait();
+  /** The scene costs a full render; held still under a menu it is redrawn only now and then (M16). */
+  private readonly redraw = new HeldRedraw();
+  private readonly doc: Document;
+  /** Touch mode: see the getter. */
+  private touchMode = false;
+  /** Touch mode held upright: the rotate card is up, and nothing engages the run until it is sideways again. */
+  private upright = false;
+
+  constructor(private readonly h: ControlHost, private readonly canvas: HTMLCanvasElement, touch: boolean) {
+    this.doc = canvas.ownerDocument;
+    this.setTouch(touch);
+    canvas.addEventListener('click', this.onCanvasClick);
+    // A hidden tab stops requestAnimationFrame, so the pause (and the sound going off) cannot wait for a frame.
+    this.doc.addEventListener('visibilitychange', this.onFocusChange);
+    this.doc.addEventListener('pointerlockchange', this.onLockAnswer);
+    this.doc.addEventListener('pointerlockerror', this.onLockAnswer);
+    // The map pen: Done or M takes the mouse back (in touch mode, engages). Esc leaves it free (disengaged), so the run
+    // lands on its pause menu.
+    h.ui.journal.onPenDone = (how) => {
+      if (penExit(how).relock) this.requestLock();
+      else if (this.touch) this.disengage('pause');
+    };
+  }
+
+  /** Touch mode: the touch controls are up, prompts drop their key hints, and engagement stands in for the pointer lock. */
+  get touch(): boolean {
+    return this.touchMode;
+  }
+
+  /**
+   * Turns touch mode on or off, mid-run too; the pointer lock and engagement never hold together after either.
+   * - On (the session's first touch): a run playing under the pointer lock plays on engaged, with the mouse freed, so
+   *   the Pause button (not the lock) is what pauses it.
+   * - Off (a mouse press after a late first touch): engagement lets go, as it no longer stands in for the lock. A run
+   *   that was playing asks for the lock in that press (a user gesture); a refusal lands on "Click to resume".
+   */
+  setTouch(on: boolean): void {
+    if (on === this.touchMode) return;
+    const playing = this.pause.reason === null;
+    this.touchMode = on;
+    this.h.ui.setTouch(on);
+    if (on) {
+      if (this.h.input.locked) this.handBackLock();
+      return;
+    }
+    this.disengage('pause');
+    if (playing) this.requestLock();
+  }
+
+  /** Touch mode with the pointer lock held: the run plays on engaged instead, and the lock goes. */
+  private handBackLock(): void {
+    this.requestLock();
+    this.doc.exitPointerLock();
+  }
+
+  /**
+   * The rotate card went up (true) or down. Up, the run lets go of the player and every finger is released, so it
+   * pauses. Down, nothing changes (engagedAfter's 'landscape'): the run waits on its pause menu for the Resume tap.
+   */
+  setUpright(on: boolean): void {
+    this.upright = on;
+    if (on) this.disengage('portrait');
+  }
+
+  /**
+   * Takes the run's input back; call from a click or tap. In touch mode it engages at once, unless the rotate card is
+   * up (a keyboard can still press Enter or M under it). Otherwise it asks for the pointer lock, and a refusal leaves
+   * the run paused on "Click to resume".
+   */
+  requestLock(): void {
+    const touch = this.h.ui.touchSource;
+    if (this.touch) {
+      if (!this.upright) touch.engaged = engagedAfter(touch.engaged, 'resume');
+      return;
+    }
+    this.lockWait.asked(performance.now());
+    this.h.input.requestLock();
+  }
+
+  /**
+   * Touch mode's lost lock: the Pause button, Esc, a hidden tab or turning upright. Every finger is let go, so nothing
+   * walks on.
+   */
+  disengage(e: 'pause' | 'hidden' | 'portrait'): void {
+    const touch = this.h.ui.touchSource;
+    touch.engaged = engagedAfter(touch.engaged, e);
+    touch.release();
+  }
+
+  /** Frees the mouse: the pointer lock goes, if the page holds it (the map pen, the end screen). */
+  freeLock(): void {
+    if (this.doc.pointerLockElement) this.doc.exitPointerLock();
+  }
+
+  /** M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. */
+  openPen(): void {
+    this.h.ui.openPen();
+    this.freeLock();
+  }
+
+  /** Whether this frame draws (HeldRedraw): every frame of play; a held view only now and then. */
+  drawDue(now: number, held: boolean): boolean {
+    return this.redraw.due(now, held);
+  }
+
+  /**
+   * Works out the pause reason, tells the session when it changes, suspends or resumes the sound to match, and puts the
+   * touch controls up or away.
+   */
+  checkPause(): PauseReason | null {
+    const { ui, input, audio } = this.h;
+    const exitPanelOpen = ui.exitPanel.isOpen;
+    const changed = this.pause.update({
+      // The escape needs no input, so the door sinks on to the end screen with the pointer free.
+      locked: runLocked(input.locked, this.touch, ui.touchSource.engaged, this.h.escaping()),
+      tabHidden: this.doc.hidden,
+      menuOpen: exitPanelOpen || this.h.hooks.menuOpen() || ui.journal.drawing, // drawing stops time
+      status: this.h.status(),
+      exitPanelOpen,
+      lockPending: this.lockWait.pending(performance.now()),
+    });
+    const { reason, soundOff } = this.pause;
+    if (changed.reason) {
+      if (reason === null) input.flush(); // keys pressed in a menu never reach the run (T7)
+      this.h.hooks.onPause(reason);
+    }
+    if (changed.sound) {
+      if (soundOff) audio.suspend();
+      else audio.resume();
+    }
+    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing));
+    return reason;
+  }
+
+  /** Lets go of the page: its listeners, and the pointer lock if the canvas holds it. */
+  dispose(): void {
+    this.canvas.removeEventListener('click', this.onCanvasClick);
+    this.doc.removeEventListener('visibilitychange', this.onFocusChange);
+    this.doc.removeEventListener('pointerlockchange', this.onLockAnswer);
+    this.doc.removeEventListener('pointerlockerror', this.onLockAnswer);
+    if (this.doc.pointerLockElement === this.canvas) this.doc.exitPointerLock();
+  }
+
+  private readonly onCanvasClick = (): void => {
+    if (this.h.ui.journal.drawing) return; // the cursor is the pen: a lock now would leave it nothing to press Done with
+    this.requestLock();
+  };
+  private readonly onFocusChange = (): void => {
+    if (this.doc.hidden) this.disengage('hidden'); // fingers on the glass when the tab went are not on it now
+    this.checkPause();
+  };
+  private readonly onLockAnswer = (): void => {
+    this.lockWait.answered();
+    // A lock asked for before touch mode came on and granted after it: engagement takes over, as in setTouch.
+    if (this.touch && this.h.input.locked) this.handBackLock();
+    this.checkPause();
+  };
+}

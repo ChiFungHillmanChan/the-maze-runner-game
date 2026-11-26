@@ -1,0 +1,71 @@
+import type { AudioEngine } from '../audio/audio';
+import { CONFIG } from '../config';
+import type { GameClock } from '../core/clock';
+import type { RunState } from '../core/rules';
+import { DEBUG_CONTROLS } from '../ui/controls';
+import { nextDawnCycle, nextWaveJump, type DebugOverlay } from '../ui/debug';
+import type { GameUi } from './gameUi';
+import type { NightFlow } from './nightFlow';
+import type { PlayerState } from './player';
+import { dawnCrossed, type FlowEvent } from './runFlow';
+import { debugScream } from './scream';
+
+/** Exactly what the debug keys touch of a run (?debug=1). */
+export interface DebugHost {
+  readonly clock: Pick<GameClock, 'timePoint' | 'jumpTo' | 'wakeAtDawn'>;
+  readonly run: Pick<RunState, 'pages'>;
+  readonly night: Pick<NightFlow, 'god' | 'debugSpawn'>;
+  readonly player: PlayerState;
+  readonly audio: Pick<AudioEngine, 'scream' | 'setMaster'>;
+  readonly ui: Pick<GameUi, 'notify' | 'toggleMapReveal'>;
+  /** Game seconds per real second (Game.timeScale). */
+  setTimeScale(scale: number): void;
+  /** A turning point of the run, through runFlow (Game.flow): the dawn a jump crossed or landed on. */
+  flow(e: FlowEvent): void;
+  /** Collected pages leave the world, and the exit dials light once every page is held. */
+  syncPages(): void;
+  openCoreDoor(): void;
+  /** The Settings' volume, which unmuting goes back to. */
+  volume(): number;
+}
+
+/** Registers the run's debug keys (DEBUG_CONTROLS) on `debug`. */
+export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
+  const { clock, run, night, player, audio, ui } = host;
+  debug.addKey('1', DEBUG_CONTROLS['1'], () => host.setTimeScale(1));
+  debug.addKey('2', DEBUG_CONTROLS['2'], () => host.setTimeScale(10));
+  debug.addKey('3', DEBUG_CONTROLS['3'], () => host.setTimeScale(60));
+  debug.addKey('N', DEBUG_CONTROLS['N'], () => {
+    const from = clock.timePoint(), to = nextWaveJump(from);
+    if (!to) return;
+    clock.jumpTo(to);
+    const crossed = dawnCrossed(from, to); // that dawn's own cycle is the one saved (M4)
+    if (crossed !== null) host.flow({ kind: 'dawn', cycle: crossed });
+  });
+  // D alone strafes right, so the dawn jump needs Alt (Option).
+  debug.addKey('Alt+D', DEBUG_CONTROLS['Alt+D'], () => {
+    const cycle = nextDawnCycle(clock.timePoint());
+    if (cycle === null) return;
+    clock.wakeAtDawn(cycle);
+    host.flow({ kind: 'dawn', cycle });
+  });
+  debug.addKey('P', DEBUG_CONTROLS['P'], () => {
+    run.pages.fill(true);
+    host.syncPages();
+    ui.notify(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
+  });
+  debug.addKey('O', DEBUG_CONTROLS['O'], () => host.openCoreDoor());
+  debug.addKey('Alt+R', DEBUG_CONTROLS['Alt+R'], () => (debug.reveal = !debug.reveal)); // R centres the journal map (ruling R12)
+  debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => ui.toggleMapReveal());
+  debug.addKey('G', DEBUG_CONTROLS['G'], () => ui.notify(`God mode ${(night.god = !night.god) ? 'on' : 'off'}`));
+  debug.addKey('H', DEBUG_CONTROLS['H'], () => ui.notify(night.debugSpawn(player, clock.timePoint())));
+  debug.addKey('K', DEBUG_CONTROLS['K'], () => {
+    const c = debugScream(player);
+    audio.scream(c.pos, c);
+  });
+  let muted = false;
+  debug.addKey('Alt+V', DEBUG_CONTROLS['Alt+V'], () => {
+    audio.setMaster((muted = !muted) ? 0 : host.volume());
+    ui.notify(`Sound ${muted ? 'off' : 'on'}`);
+  });
+}

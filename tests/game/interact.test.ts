@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { anchorOf, cellCenter, neighbor, type Dir } from '../../src/core/grid';
@@ -6,7 +6,7 @@ import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
 import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/baseLayout';
 import { coreDoorSide } from '../../src/core/sealed';
-import { REACH, canSleep, findInteraction } from '../../src/game/interact';
+import { REACH, canSleep, findInteraction, type UseAnchor } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
@@ -140,4 +140,56 @@ test('the sealed door answers at its outer face once every page is held, and nev
   expect(findInteraction(facing(s.inside, back[side]), world, run, day)).toBeNull();
   run.coreDoorOpen = true;
   expect(findInteraction(atDoor, world, run, day)).toBeNull();
+});
+
+describe('extra use anchors (run systems)', () => {
+  const pp = W.pages[0];
+  const world = only({ pages: [pp] });
+  /** 1.55 m back from the page's anchor, facing it: the page is in reach and in view. */
+  const atPage = (): PlayerState => {
+    const c = cellCenter(pp.cell);
+    const [nx, nz] = UNIT[pp.side];
+    return at(c.x - nx * 0.05, c.z - nz * 0.05, yawTo(c, anchorOf(pp.cell, pp.side)));
+  };
+  /** The point `d` m from `p` at `deg` degrees off where they face (clockwise seen from above). */
+  const off = (p: PlayerState, d: number, deg = 0) => {
+    const yaw = p.yaw + (deg * Math.PI) / 180;
+    return { x: p.x + Math.sin(yaw) * d, z: p.z - Math.cos(yaw) * d };
+  };
+  const anchor = (pos: { x: number; z: number }, o: Partial<UseAnchor> = {}): UseAnchor =>
+    ({ ...pos, reach: REACH, target: { kind: 'hide', spot: 99 }, priority: 0, ...o });
+  const PAGE = { kind: 'page', page: 1 } as const;
+
+  test('an extra anchor in reach and view wins over a farther page', () => {
+    const p = atPage();
+    expect(findInteraction(p, world, newRun(), day)).toEqual(PAGE);
+    expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1))])).toEqual({ kind: 'hide', spot: 99 });
+    // Its own reach, not REACH: 1.8 m away with a 2 m reach still counts once nothing nearer answers.
+    expect(findInteraction(p, only({}), newRun(), day, [anchor(off(p, 1.8), { reach: 2 })])).toEqual({ kind: 'hide', spot: 99 });
+    // Nearer of two extras, at the same priority.
+    const two = [anchor(off(p, 1.2), { target: { kind: 'bedroll' } }), anchor(off(p, 0.8, 20))];
+    expect(findInteraction(p, world, newRun(), day, two)).toEqual({ kind: 'hide', spot: 99 });
+  });
+
+  test('an extra anchor behind the player, or past its reach, is ignored', () => {
+    const p = atPage();
+    expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 180))])).toEqual(PAGE);
+    expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 65))])).toEqual(PAGE); // outside the ±60° cone
+    expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1.2), { reach: 1 })])).toEqual(PAGE);
+    // A higher priority does not reach any farther, nor see behind.
+    expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1.2), { reach: 1, priority: 2 })])).toEqual(PAGE);
+    expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 180), { priority: 2 })])).toEqual(PAGE);
+    expect(findInteraction(p, only({}), newRun(), day, [anchor(off(p, 1.2), { reach: 1 })])).toBeNull();
+  });
+
+  test('a higher-priority anchor wins over a nearer one', () => {
+    const p = atPage();
+    const task = anchor(off(p, 1.5, -10), { target: { kind: 'bedroll' }, priority: 2, reach: 2 });
+    const near = anchor(off(p, 0.6, 10));
+    // Over a nearer extra anchor and over the page (built-in targets are priority 0), in either order.
+    expect(findInteraction(p, world, newRun(), day, [near, task])).toEqual({ kind: 'bedroll' });
+    expect(findInteraction(p, world, newRun(), day, [task, near])).toEqual({ kind: 'bedroll' });
+    const one = anchor(off(p, 1.5, -10), { target: { kind: 'bedroll' }, priority: 1 });
+    expect(findInteraction(p, world, newRun(), day, [one])).toEqual({ kind: 'bedroll' });
+  });
 });

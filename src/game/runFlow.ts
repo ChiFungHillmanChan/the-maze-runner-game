@@ -9,6 +9,7 @@ import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
+import type { PlayerState } from './player';
 
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
 // actions out in order (rulings R4, R20). Nothing here touches the clock, the scene, the DOM or storage.
@@ -126,6 +127,18 @@ export function continueTime(cycle: number): TimePoint {
 export function startSave(seed: number): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
   return { v: 2, seed, cycle: 0, pages, caught, nightsOutside, seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen };
+}
+
+/**
+ * The dawn autosave (FlowAction 'save'): the run's pages (copied), counts and core door, the map as seen (`seen`,
+ * MapMemory.toJSON()) and where the player stands and faces, resuming at the dawn of `cycle`.
+ */
+export function dawnSave(
+  seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[],
+): SaveData {
+  const { pages, caught, nightsOutside, coreDoorOpen } = run;
+  const { x, z, yaw } = player;
+  return { v: 2, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen };
 }
 
 /**

@@ -8,46 +8,44 @@ import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
-import { coreDoorPoseAt, wallsAt } from '../core/timeline';
+import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import { RenderScale, settingTier, type Tier } from '../render/quality';
-import { createScene, disposeObjects, shakeAmplitude, type SceneKit } from '../render/scene';
+import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
-import { DEBUG_CONTROLS, debugRequested } from '../ui/controls';
-import { DebugOverlay, FrameStats, nextDawnCycle, nextWaveJump } from '../ui/debug';
+import { debugRequested } from '../ui/controls';
+import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
-import { penExit } from '../ui/pen';
 import { liveBoxSource, type BoxSource } from './collision';
+import { addDebugKeys } from './debugKeys';
+import { Doors } from './doors';
 import { GameUi } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { HeldRedraw, LockWait, PauseWatch, runLocked, type PauseReason } from './pause';
+import type { PauseReason } from './pause';
 import { LOOK_RATE, newPlayer, stepPlayer, type PlayerState } from './player';
+import { RunControl } from './runControl';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnCrossed, runFlow, startSave, trappedAt, type FlowAction, type FlowEvent,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, trappedAt, type FlowAction, type FlowEvent,
 } from './runFlow';
-import { debugScream, screamPlan } from './scream';
-import { controlsShown, engagedAfter } from './touch';
+import { screamPlan } from './scream';
+import type { RunSystem, StepFrame } from './system';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
 
-/** Real seconds the exit door takes to sink once the code is right. */
-const DOOR_OPEN_SECONDS = 2;
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
-
-const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 
 /** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
@@ -115,6 +113,8 @@ export class Game {
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
+  /** People, duties and base life plug in here (RunSystem); Game steps, draws and frees them in order. */
+  readonly systems: RunSystem[] = [];
   /** Game seconds per real second. The debug keys 1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -129,17 +129,10 @@ export class Game {
   private readonly exitProp: ExitProp;
   /** The base's buildings, fields, forest and campfire. */
   private readonly base: BaseProps;
-  private readonly doc: Document;
-  /** 0..1 while the exit door sinks; -1 until the right code is entered. */
-  private doorOpen = -1;
-  /** The viewSeconds at which the core door was opened in this session, null before; corePose() reads it. */
-  private coreDoorOpenedAt: number | null = null;
-  /** Why the run is paused (null while it runs), and whether the sound is suspended for it. */
-  private readonly pause = new PauseWatch();
-  /** A pointer lock asked for and not yet answered: the run waits for it without the pause menu (M3). */
-  private readonly lockWait = new LockWait();
-  /** The scene costs a full render; held still under a menu it is redrawn only now and then (M16). */
-  private readonly redraw = new HeldRedraw();
+  /** The exit door's escape and the core door. */
+  private readonly doors: Doors;
+  /** The pointer lock, touch mode and engagement, and the pause they make. */
+  private readonly control: RunControl;
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   /** Trims the resolution to hold the frame rate; fed only frames of play. */
   private readonly renderScale = new RenderScale();
@@ -147,10 +140,6 @@ export class Game {
   private last = -1;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
   private viewSeconds = 0;
-  /** Touch mode: see the getter. */
-  private touchMode = false;
-  /** Touch mode held upright: the rotate card is up, and nothing engages the run until it is sideways again. */
-  private upright = false;
   /** See lastSave. */
   private latest: SaveData;
   /** The run's one toast for a save storage refused (M5). */
@@ -187,6 +176,10 @@ export class Game {
     const veil = buildHideVeil(tex);
     this.view.camera.add(veil);
     this.night = new NightFlow(this.world, this.view.scene, veil, this.run);
+    this.doors = new Doors({
+      world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
+      timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
+    });
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
     // morning of day 1 at SPAWN, by the hatch. A core door opened before this session stands open from the first frame.
@@ -195,7 +188,7 @@ export class Game {
     this.clock = new GameClock(this.world.vaults, start);
     this.player = newPlayer(YARD_CENTRE);
     const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
-    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.corePose()), trapped));
+    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose()), trapped));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.pieces.vaultDoors[i] })));
     this.sound = {
       // Only the Husks in range of the player: the frozen ones far off make no sound.
@@ -203,27 +196,19 @@ export class Game {
     };
 
     const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night };
-    this.ui = new GameUi(opts.uiRoot, run, () => this.startEscape(), () => this.audio.buzz());
+    this.ui = new GameUi(opts.uiRoot, run, () => this.doors.startEscape(), () => this.audio.buzz());
     const canvas = renderer.domElement;
-    this.doc = canvas.ownerDocument;
-    this.input = new Input(canvas, this.doc, this.ui.touchSource);
-    this.setTouch(opts.touch);
-    canvas.addEventListener('click', this.onCanvasClick);
-    // A hidden tab stops requestAnimationFrame, so the pause (and the sound going off) cannot wait for a frame.
-    this.doc.addEventListener('visibilitychange', this.onFocusChange);
-    this.doc.addEventListener('pointerlockchange', this.onLockAnswer);
-    this.doc.addEventListener('pointerlockerror', this.onLockAnswer);
+    this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
+    this.control = new RunControl({
+      input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
+    }, canvas, opts.touch);
 
-    // The map pen: a Continue brings back the slot's marks, each finished stroke is saved, and Done or M takes the
-    // mouse back (in touch mode, engages). Esc leaves it free (disengaged), so the run lands on its pause menu.
+    // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
+    // mouse back when the pen is done).
     const journal = this.ui.journal;
     journal.setMarks(opts.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
     journal.onMarksChanged = (strokes) => {
       saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
-    };
-    journal.onPenDone = (how) => {
-      if (penExit(how).relock) this.requestLock();
-      else if (this.touch) this.disengage('pause');
     };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
     if (opts.reloaded) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
@@ -261,71 +246,27 @@ export class Game {
     this.raf = 0;
   }
 
-  /** Touch mode: the touch controls are up, prompts drop their key hints, and engagement stands in for the pointer lock. */
-  get touch(): boolean {
-    return this.touchMode;
-  }
-
-  /**
-   * Turns touch mode on or off, mid-run too; the pointer lock and engagement never hold together after either.
-   * - On (the session's first touch): a run playing under the pointer lock plays on engaged, with the mouse freed, so
-   *   the Pause button (not the lock) is what pauses it.
-   * - Off (a mouse press after a late first touch): engagement lets go, as it no longer stands in for the lock. A run
-   *   that was playing asks for the lock in that press (a user gesture); a refusal lands on "Click to resume".
-   */
+  /** Turns touch mode on or off, mid-run too (RunControl.setTouch). */
   setTouch(on: boolean): void {
-    if (on === this.touchMode) return;
-    const playing = this.pause.reason === null;
-    this.touchMode = on;
-    this.ui.setTouch(on);
-    if (on) {
-      if (this.input.locked) this.handBackLock();
-      return;
-    }
-    this.disengage('pause');
-    if (playing) this.requestLock();
+    this.control.setTouch(on);
   }
 
-  /** Touch mode with the pointer lock held: the run plays on engaged instead, and the lock goes. */
-  private handBackLock(): void {
-    this.requestLock();
-    this.doc.exitPointerLock();
-  }
-
-  /**
-   * The rotate card went up (true) or down. Up, the run lets go of the player and every finger is released, so it
-   * pauses. Down, nothing changes (engagedAfter's 'landscape'): the run waits on its pause menu for the Resume tap.
-   */
+  /** The rotate card went up (true) or down (RunControl.setUpright). */
   setUpright(on: boolean): void {
-    this.upright = on;
-    if (on) this.disengage('portrait');
+    this.control.setUpright(on);
   }
 
-  /**
-   * Takes the run's input back; call from a click or tap. In touch mode it engages at once, unless the rotate card is
-   * up (a keyboard can still press Enter or M under it). Otherwise it asks for the pointer lock, and a refusal leaves
-   * the run paused on "Click to resume".
-   */
+  /** Takes the run's input back; call from a click or tap (RunControl.requestLock). */
   requestLock(): void {
-    const touch = this.ui.touchSource;
-    if (this.touch) {
-      if (!this.upright) touch.engaged = engagedAfter(touch.engaged, 'resume');
-      return;
-    }
-    this.lockWait.asked(performance.now());
-    this.input.requestLock();
+    this.control.requestLock();
   }
 
   /** Stops the run and frees all it made: listeners, its UI layer, the scene's GPU resources and its sounds. */
   dispose(): void {
     this.stop();
-    const canvas = this.view.renderer.domElement;
-    canvas.removeEventListener('click', this.onCanvasClick);
-    this.doc.removeEventListener('visibilitychange', this.onFocusChange);
-    this.doc.removeEventListener('pointerlockchange', this.onLockAnswer);
-    this.doc.removeEventListener('pointerlockerror', this.onLockAnswer);
+    for (const s of this.systems) s.dispose();
     this.input.dispose();
-    if (this.doc.pointerLockElement === canvas) this.doc.exitPointerLock();
+    this.control.dispose();
     this.night.reset();
     this.soundscape.stop();
     this.debug?.dispose();
@@ -334,45 +275,20 @@ export class Game {
     disposeObjects(...this.pageProps); // taken pages are no longer in the scene
   }
 
-  private readonly onCanvasClick = (): void => {
-    if (this.ui.journal.drawing) return; // the cursor is the pen: a lock now would leave it nothing to press Done with
-    this.requestLock();
-  };
-  private readonly onFocusChange = (): void => {
-    if (this.doc.hidden) this.disengage('hidden'); // fingers on the glass when the tab went are not on it now
-    this.checkPause();
-  };
-  private readonly onLockAnswer = (): void => {
-    this.lockWait.answered();
-    // A lock asked for before touch mode came on and granted after it: engagement takes over, as in setTouch.
-    if (this.touch && this.input.locked) this.handBackLock();
-    this.checkPause();
-  };
-
-  /**
-   * Touch mode's lost lock: the Pause button, Esc, a hidden tab or turning upright. Every finger is let go, so nothing
-   * walks on.
-   */
-  private disengage(e: 'pause' | 'hidden' | 'portrait'): void {
-    const touch = this.ui.touchSource;
-    touch.engaged = engagedAfter(touch.engaged, e);
-    touch.release();
-  }
-
   private readonly frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame);
     const elapsed = this.last < 0 ? 0 : (now - this.last) / 1000;
     this.last = now;
     const workStart = performance.now();
 
-    const paused = this.checkPause();
+    const paused = this.control.checkPause();
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
     const dt = paused ? 0 : clampDt(elapsed);
     this.viewSeconds += dt;
     this.keepQuality(paused ? 0 : elapsed);
     this.update(dt, paused);
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
-    if (this.redraw.due(now, paused !== null)) this.draw(dt, paused !== null);
+    if (this.control.drawDue(now, paused !== null)) this.draw(dt, clampDt(elapsed), paused !== null);
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
@@ -380,7 +296,7 @@ export class Game {
       sound.dt = dt;
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;
-      sound.silentSteps = this.ui.blackout.active || this.doorOpen >= 0;
+      sound.silentSteps = this.ui.blackout.active || this.doors.escaping;
       this.soundscape.update(sound);
     }
     this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run);
@@ -416,39 +332,11 @@ export class Game {
     this.night.warmUp(() => renderer.compile(scene, camera));
   }
 
-  /**
-   * Works out the pause reason, tells the session when it changes, suspends or resumes the sound to match, and puts the
-   * touch controls up or away.
-   */
-  private checkPause(): PauseReason | null {
-    const exitPanelOpen = this.ui.exitPanel.isOpen;
-    const changed = this.pause.update({
-      // The escape needs no input, so the door sinks on to the end screen with the pointer free.
-      locked: runLocked(this.input.locked, this.touch, this.ui.touchSource.engaged, this.doorOpen >= 0),
-      tabHidden: this.doc.hidden,
-      menuOpen: exitPanelOpen || this.opts.hooks.menuOpen() || this.ui.journal.drawing, // drawing stops time
-      status: this.run.status,
-      exitPanelOpen,
-      lockPending: this.lockWait.pending(performance.now()),
-    });
-    const { reason, soundOff } = this.pause;
-    if (changed.reason) {
-      if (reason === null) this.input.flush(); // keys pressed in a menu never reach the run (T7)
-      this.opts.hooks.onPause(reason);
-    }
-    if (changed.sound) {
-      if (soundOff) this.audio.suspend();
-      else this.audio.resume();
-    }
-    this.ui.touchSource.show(controlsShown(this.touch, reason, this.ui.journal.drawing));
-    return reason;
-  }
-
   private update(dt: number, paused: PauseReason | null): void {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
     // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses.
-    if (this.touch && input.pause) this.disengage('pause');
+    if (this.control.touch && input.pause) this.control.disengage('pause');
     this.ui.use = null;
     if (paused) {
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
@@ -459,32 +347,35 @@ export class Game {
       return;
     }
     // The clock also stands still while the door opens, so nothing can end the run under the escape.
-    if (this.doorOpen >= 0) this.stepDoor(dt);
+    if (this.doors.escaping) this.doors.stepDoor(dt);
     else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
     const tp = this.clock.timePoint();
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
-    const boxes = liveBoxSource(this.world, tp, this.corePose());
+    const boxes = liveBoxSource(this.world, tp, this.doors.corePose());
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
     stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false }, hidden ? NO_BOXES : boxes, dt, look);
     night.holdView(this.player);
-    const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doorOpen >= 0;
+    const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
-    if (input.pen && !busy && !hidden) this.openPen();
+    if (input.pen && !busy && !hidden) this.control.openPen();
     this.ui.stepMap(dt, tp);
     if (input.lantern) night.toggleLantern(tp.phase);
+    // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
+    const target = hidden || busy ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
+    const f: StepFrame = { dt, tp, input, player: this.player, target };
     if (hidden) {
       this.ui.use = { kind: 'stepOut' };
       if (input.interact) night.stepOut(this.player, boxes);
     } else {
-      const target = busy ? null : findInteraction(this.player, this.world, this.run, tp);
       this.ui.use = target;
-      if (target && input.interact) this.interact(target);
+      if (target && input.interact) this.interact(target, f);
     }
-    if (this.doorOpen >= 0) return;
+    if (this.doors.escaping) return;
+    for (const s of this.systems) s.step?.(f);
     night.sync(tp);
     const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
     // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
@@ -495,18 +386,14 @@ export class Game {
     else if (event === 'caught') this.act({ kind: 'catch' });
   }
 
-  /** M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. */
-  private openPen(): void {
-    this.ui.openPen();
-    if (this.doc.pointerLockElement) this.doc.exitPointerLock();
-  }
-
-  private interact(t: Interaction): void {
+  /** E or Use on `t`: the journal closes, then each run system may take the press (RunSystem.use) before Game acts. */
+  private interact(t: Interaction, f: StepFrame): void {
     this.ui.journal.close();
+    if (this.systems.some((s) => s.use?.(t, f))) return;
     if (t.kind === 'page') this.takePage(t.page);
     else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.ui.exitPanel.open(this.run.pages);
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
-    else if (t.kind === 'coreDoor') this.openCoreDoor();
+    else if (t.kind === 'coreDoor') this.doors.openCoreDoor();
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4). The clock jumps there, so waves 2 and 3 and
       // the vault doors are applied under the fade: the walls are read from the time.
@@ -535,35 +422,6 @@ export class Game {
     this.exitProp.setLit(exitUnlocked(this.run.pages));
   }
 
-  /**
-   * The core door's pose now: shut (1) until the run opens it, then sinking over SEALED.doorTime real seconds. A run
-   * whose door was opened before this session (no opening time here) has it open from the first frame.
-   */
-  private corePose(): number {
-    return this.run.coreDoorOpen ? coreDoorPoseAt(this.coreDoorOpenedAt ?? -Infinity, this.viewSeconds) : 1;
-  }
-
-  /** The core door opens for good: the walls, the Husks' paths and the map's sight lines take it from now on. */
-  private openCoreDoor(): void {
-    if (this.run.coreDoorOpen) return;
-    this.run.coreDoorOpen = true;
-    this.coreDoorOpenedAt = this.viewSeconds;
-    this.night.setWalls(wallsAt(this.world, this.clock.timePoint(), this.run)); // the Husks path through it at once (ruling R13)
-    this.ui.notify('The sealed door grinds open.');
-  }
-
-  private startEscape(): void {
-    this.doorOpen = 0;
-    this.audio.doorOpen(DOOR_OPEN_SECONDS);
-  }
-
-  /** Sinks the exit door; once it is down the run is won and the end screen comes up. */
-  private stepDoor(dt: number): void {
-    this.doorOpen = Math.min(1, this.doorOpen + dt / DOOR_OPEN_SECONDS);
-    this.exitProp.setOpen(smoothstep(this.doorOpen));
-    if (this.doorOpen >= 1) this.flow({ kind: 'win' });
-  }
-
   private onClockEvent(e: ClockEvent): void {
     const tp = this.clock.timePoint();
     if (e.type === 'phase' && e.phase === 'dusk') this.audio.horn();
@@ -574,6 +432,7 @@ export class Game {
       if (e.type === 'vaultWarn') this.ui.notify('The vault door is grinding shut.');
       if (e.type === 'vaultClosed') this.flow({ kind: 'vaultClosed', vaultCell: this.world.vaults[e.vault].cell, god: this.night.god });
     }
+    for (const s of this.systems) s.onClock?.(e, tp);
   }
 
   /**
@@ -601,12 +460,8 @@ export class Game {
         if (a.nightOutside) this.run.nightsOutside++;
         return;
       case 'save': {
-        const { pages, caught, nightsOutside, coreDoorOpen } = this.run;
-        const { x, z, yaw } = this.player;
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data: SaveData = {
-          v: 2, seed: this.seed, cycle: a.cycle, pages: [...pages], caught, nightsOutside, seen: this.memory.toJSON(), pos: { x, z, yaw }, coreDoorOpen,
-        };
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON());
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
@@ -634,24 +489,30 @@ export class Game {
     this.ui.endRun();
     this.run.status = won ? 'won' : 'lost';
     this.soundscape.stop();
-    if (this.doc.pointerLockElement) this.doc.exitPointerLock();
+    this.control.freeLock();
     const { caught, nightsOutside } = this.run;
     this.opts.hooks.onEnd({ won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed });
   }
 
-  /** Paused, the view still draws but holds still: no glyph pulse, fire flicker or shake. */
-  private draw(dt: number, paused: boolean): void {
+  /**
+   * Paused, the view still draws but holds still: no glyph pulse, fire flicker or shake. `realDt` is the frame's real
+   * seconds (clamped as dt is), which the run systems may animate by even while time stands still.
+   */
+  private draw(dt: number, realDt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;
     const tp = this.clock.timePoint();
-    applyPoses(this.maze, this.world, tp, this.corePose());
+    applyPoses(this.maze, this.world, tp, this.doors.corePose());
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
-    const sky = skyAt(tp);
-    applySky(sky, this.view.lights, scene);
-    this.view.fitFarToFog(sky.fogFar); // at night the 25 m fog hides all past 35 m, so none of it is drawn
+    const sky = skyAt(tp), look = skyView(sky);
+    applySky(sky, this.view.lights, scene, look.background);
+    // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
+    // is the fog colour, so it never cuts a hard edge at dusk (R17).
+    this.view.setFar(look.far);
     this.view.sunDir.copy(sky.sunDir);
     this.dust.update(dt, this.maze.moving, sky.fogColor);
     if (!paused) this.base.update(this.viewSeconds); // the fire's flicker has a random part, so frozen time is not enough
     this.night.animate(dt);
+    for (const s of this.systems) s.draw?.(dt, realDt);
     this.view.setLantern(this.night.lanternOn);
 
     const p = this.player;
@@ -663,41 +524,10 @@ export class Game {
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);
-    debug.addKey('1', DEBUG_CONTROLS['1'], () => (this.timeScale = 1));
-    debug.addKey('2', DEBUG_CONTROLS['2'], () => (this.timeScale = 10));
-    debug.addKey('3', DEBUG_CONTROLS['3'], () => (this.timeScale = 60));
-    debug.addKey('N', DEBUG_CONTROLS['N'], () => {
-      const from = this.clock.timePoint(), to = nextWaveJump(from);
-      if (!to) return;
-      this.clock.jumpTo(to);
-      const crossed = dawnCrossed(from, to); // that dawn's own cycle is the one saved (M4)
-      if (crossed !== null) this.flow({ kind: 'dawn', cycle: crossed });
-    });
-    // D alone strafes right, so the dawn jump needs Alt (Option).
-    debug.addKey('Alt+D', DEBUG_CONTROLS['Alt+D'], () => {
-      const cycle = nextDawnCycle(this.clock.timePoint());
-      if (cycle === null) return;
-      this.clock.wakeAtDawn(cycle);
-      this.flow({ kind: 'dawn', cycle });
-    });
-    debug.addKey('P', DEBUG_CONTROLS['P'], () => {
-      this.run.pages.fill(true);
-      this.syncPages();
-      this.ui.notify(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
-    });
-    debug.addKey('O', DEBUG_CONTROLS['O'], () => this.openCoreDoor());
-    debug.addKey('Alt+R', DEBUG_CONTROLS['Alt+R'], () => (debug.reveal = !debug.reveal)); // R centres the journal map (ruling R12)
-    debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => this.ui.toggleMapReveal());
-    debug.addKey('G', DEBUG_CONTROLS['G'], () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
-    debug.addKey('H', DEBUG_CONTROLS['H'], () => this.ui.notify(this.night.debugSpawn(this.player, this.clock.timePoint())));
-    debug.addKey('K', DEBUG_CONTROLS['K'], () => {
-      const c = debugScream(this.player);
-      this.audio.scream(c.pos, c);
-    });
-    let muted = false;
-    debug.addKey('Alt+V', DEBUG_CONTROLS['Alt+V'], () => {
-      this.audio.setMaster((muted = !muted) ? 0 : this.opts.settings.volume);
-      this.ui.notify(`Sound ${muted ? 'off' : 'on'}`);
+    const { clock, run, night, player, audio, ui } = this;
+    addDebugKeys(debug, {
+      clock, run, night, player, audio, ui, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
+      syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
     });
     return debug;
   }

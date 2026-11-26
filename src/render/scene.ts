@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioFor, type Tier } from './quality';
-import { FOG_NEAR_SHARE } from './sky';
+import { FOG_NEAR_SHARE, mixHex, type Sky } from './sky';
 
 export interface SceneLights {
   hemi: THREE.HemisphereLight;
@@ -26,6 +26,8 @@ export interface SceneKit {
   setLantern(on: boolean): void;
   /** Draws only as far as fog ending `fogFar` m out lets anything be seen: the camera's far plane goes to viewFar(fogFar). */
   fitFarToFog(fogFar: number): void;
+  /** The camera's far plane to `far` m: a run sets skyView(sky).far, which comes in only once the background is fog. */
+  setFar(far: number): void;
   /** Puts the camera at the player's eye, shaken by up to `shake` metres at real time `seconds`. */
   placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number): void;
   /** Stops following the window size and frees every geometry, material, texture and shadow map in the scene. */
@@ -45,6 +47,18 @@ const VIEW_FAR = CONFIG.FOG_DAY + CONFIG.FAR_PLANE.dayMargin;
 export function viewFar(fogFar: number): number {
   return Math.max(fogFar * (VIEW_FAR / CONFIG.FOG_DAY), fogFar + CONFIG.FAR_PLANE.minMargin);
 }
+/**
+ * What the camera sees past the fog under `sky`: its far plane and the background behind everything (R17, the dusk
+ * seam). As the fog closes in from the day's, the background blends to the fog colour over FAR_PLANE.blend m, and the
+ * far plane stays the day's until it is there; only then does it come in to viewFar(fogFar). So whatever the far plane
+ * cuts, it cuts against the fog's own colour, and no hard edge sweeps in at dusk or out at dawn. By day nothing
+ * changes; at night the plane is fog + 10 m.
+ */
+export function skyView(sky: Sky): { far: number; background: number } {
+  const u = Math.min(1, Math.max(0, (CONFIG.FOG_DAY - sky.fogFar) / CONFIG.FAR_PLANE.blend));
+  return { far: viewFar(u < 1 ? CONFIG.FOG_DAY : sky.fogFar), background: mixHex(sky.background, sky.fogColor, u) };
+}
+
 /** Half-size of the square the sun's shadow camera covers around the player. */
 const SHADOW_EXTENT = 60;
 /** The lowest light the shadow camera's depth is fitted to; below it, the farthest walls' shadows may fall short. */
@@ -153,12 +167,12 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
     lantern.intensity = on ? LANTERN_INTENSITY : 0;
   };
 
-  const fitFarToFog = (fogFar: number): void => {
-    const far = viewFar(fogFar);
+  const setFar = (far: number): void => {
     if (camera.far === far) return;
     camera.far = far;
     camera.updateProjectionMatrix();
   };
+  const fitFarToFog = (fogFar: number): void => setFar(viewFar(fogFar));
 
   const sunDir = new THREE.Vector3(
     Math.cos(SUN_ELEVATION) * Math.sin(SUN_AZIMUTH),
@@ -218,7 +232,7 @@ export function createScene(renderer: THREE.WebGLRenderer, tier: Tier): SceneKit
 
   return {
     renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, setQuality, resize, followShadow, setLantern,
-    fitFarToFog, placeEye, dispose,
+    fitFarToFog, setFar, placeEye, dispose,
   };
 }
 

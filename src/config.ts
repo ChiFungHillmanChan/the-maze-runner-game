@@ -122,9 +122,11 @@ export const CONFIG = {
   /**
    * The camera's far plane, past which nothing is drawn, follows the fog's end: as far past it, in proportion, as
    * `dayMargin` m is past the day fog, but always at least `minMargin` m past it. 130 m by day; 35 m under the 25 m
-   * night fog, so the night spends no draw calls on what the fog hides.
+   * night fog, so the night spends no draw calls on what the fog hides. As the fog closes in from the day's, the sky's
+   * background blends to the fog colour over its first `blend` m, and only then does the far plane come in (skyView), so
+   * nothing is ever cut against a background that differs from the fog (R17, the dusk seam).
    */
-  FAR_PLANE: { dayMargin: 20, minMargin: 10 },
+  FAR_PLANE: { dayMargin: 20, minMargin: 10, blend: 20 },
   PAGES: 6,
   GLYPHS: 12,
 

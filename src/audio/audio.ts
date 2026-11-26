@@ -54,7 +54,7 @@ const HEART_LEVEL = 0.35;
 const BREATH_LEVEL = 0.45;
 /** Heartbeats are scheduled this far ahead of the audio clock. */
 const HEART_LOOKAHEAD = 0.2;
-/** How long doorOpen() rumbles by default: as long as Game's door takes to sink. */
+/** How long doorOpen() rumbles by default: as long as the exit door takes to sink (Doors). */
 const DOOR_SECONDS = 2;
 
 /**

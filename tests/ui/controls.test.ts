@@ -38,7 +38,8 @@ test('settings shows the debug keys only with ?debug=1', () => {
 });
 
 test('every debug key the game registers is in the list the settings show, and nothing else is', () => {
-  const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
+  // Game registers them through addDebugKeys (debugKeys.ts); a key added in Game itself counts too.
+  const game = ['Game.ts', 'debugKeys.ts'].map((f) => readFileSync(new URL(`../../src/game/${f}`, import.meta.url), 'utf8')).join('\n');
   const registered = [...game.matchAll(/debug\.addKey\('([^']+)', DEBUG_CONTROLS\['([^']+)'\]/g)];
   expect(registered.length).toBeGreaterThan(0);
   for (const [, key, label] of registered) expect(key).toBe(label);

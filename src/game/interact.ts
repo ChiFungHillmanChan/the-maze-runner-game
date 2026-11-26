@@ -31,23 +31,45 @@ export function canSleep(tp: TimePoint): boolean {
 }
 
 /**
- * The target the player would use with E: the nearest anchor within REACH and inside the view cone. A wall-mounted
- * target answers only from inside its own cell, and the bedroll only from inside the shelter, so nothing is ever used
- * through the wall behind it. (From anywhere else its anchor is out of reach anyway, or behind that wall.)
+ * A use target a run system adds (RunSystem.anchors): `target` answers within `reach` m of (x, z), inside the view
+ * cone. The built-in targets are priority 0; a higher priority in reach and view wins over any nearer lower one, so a
+ * running task (priority 2) always owns its press.
  */
-export function findInteraction(p: PlayerState, world: World, run: RunState, tp: TimePoint): Interaction | null {
+export interface UseAnchor {
+  x: number;
+  z: number;
+  reach: number;
+  target: Interaction;
+  priority: number;
+}
+
+/**
+ * The target the player would use with E: of the anchors in reach and inside the view cone, the highest priority, then
+ * the nearest. The built-in targets are priority 0 with REACH; `extra` (the run systems' anchors) bring their own. A
+ * wall-mounted target answers only from inside its own cell, and the bedroll only from inside the shelter, so nothing is
+ * ever used through the wall behind it. (From anywhere else its anchor is out of reach anyway, or behind that wall.)
+ */
+export function findInteraction(
+  p: PlayerState, world: World, run: RunState, tp: TimePoint, extra: readonly UseAnchor[] = [],
+): Interaction | null {
   const here = worldToCell(p.x, p.z);
   const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
   let best: Interaction | null = null;
+  let bestPriority = -Infinity;
   let bestDist = Infinity;
 
-  /** True, and the new best distance, when the anchor at (x, z) is in reach, in view and nearer than the best. */
-  const better = (x: number, z: number): boolean => {
+  /**
+   * True, and the new best priority and distance, when the anchor at (x, z) is in `reach`, in view, and above the best's
+   * priority or as high and nearer.
+   */
+  const better = (x: number, z: number, reach = REACH, priority = 0): boolean => {
+    if (priority < bestPriority) return false;
     const dx = x - p.x, dz = z - p.z;
     const d = Math.hypot(dx, dz);
-    if (d > REACH || d >= bestDist) return false;
+    if (d > reach || (priority === bestPriority && d >= bestDist)) return false;
     // Standing on the anchor counts as facing it.
     if (d > 1e-6 && (dx * fx + dz * fz) / d < COS_VIEW) return false;
+    bestPriority = priority;
     bestDist = d;
     return true;
   };
@@ -65,5 +87,6 @@ export function findInteraction(p: PlayerState, world: World, run: RunState, tp:
   if (exitUnlocked(run.pages) && !run.coreDoorOpen && onWall(sealed.outside, coreDoorSide(sealed))) best = { kind: 'coreDoor' };
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
   if (canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
+  for (const a of extra) if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
   return best;
 }

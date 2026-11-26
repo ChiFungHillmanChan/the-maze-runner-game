@@ -113,9 +113,10 @@ function hueOf(hex: number): number {
 
 /**
  * Applies `sky` to the lights, fog and background. The light's direction is the caller's: copy sky.sunDir into
- * the SceneKit's sunDir, which followShadow uses.
+ * the SceneKit's sunDir, which followShadow uses. `background` is the colour behind everything; a run passes
+ * skyView(sky).background (scene.ts), which turns to the fog colour before the far plane comes in.
  */
-export function applySky(sky: Sky, lights: SceneLights, scene: Scene): void {
+export function applySky(sky: Sky, lights: SceneLights, scene: Scene, background = sky.background): void {
   lights.sun.color.setHex(sky.sunColor);
   lights.sun.intensity = sky.sunIntensity;
   // Skylight takes the sky's hue; the ground bounce is earth tinted by the haze.
@@ -129,5 +130,5 @@ export function applySky(sky: Sky, lights: SceneLights, scene: Scene): void {
     fog.near = sky.fogFar * FOG_NEAR_SHARE;
   }
   const bg = scene.background;
-  if (bg && 'isColor' in bg) bg.setHex(sky.background);
+  if (bg && 'isColor' in bg) bg.setHex(background);
 }
