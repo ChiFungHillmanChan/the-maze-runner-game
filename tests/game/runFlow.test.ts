@@ -12,7 +12,7 @@ import {
   DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
-import { newPlayer } from '../../src/game/player';
+import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
 import { applyTrust, livePeople, newPeople, setFlag, snapshotPeople } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
 
@@ -127,6 +127,21 @@ describe('sleep', () => {
       { kind: 'dawn', nightOutside: false },
       { kind: 'save', cycle: 7 },
     ]);
+  });
+
+  test('a sleep wakes you standing (ruling P2-R21), as a new run, a Continue and a reload start', () => {
+    const p = newPlayer(YARD_CENTRE);
+    stepPlayer(p, { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: true }, () => [], 1 / 60);
+    expect(p.crouched).toBe(true); // lay down on the bedroll crouched
+    const save = dawnSave(77, 5, newRun(), p, new Array<number>(CELL_COUNT).fill(-1), livePeople(newPeople()));
+    expect(JSON.stringify(save)).not.toMatch(/crouch/); // saved even while crouched, no save keeps a crouch
+    const [wake] = runFlow({ kind: 'sleep', night: 5 }, state({ playerCell: YARD_CENTRE }));
+    expect(wake).toEqual({ kind: 'wake', cycle: 5 });
+    wakeUp(p); // Game's wake: the clock to dawn, and the player up
+    expect(p.crouched).toBe(false);
+    // A new run, a Continue and a death's reload make a new player and put only the saved spot over it.
+    expect(newPlayer(YARD_CENTRE).crouched).toBe(false);
+    expect(Object.assign(newPlayer(YARD_CENTRE), continueSpot(save.pos, () => [], () => false)).crouched).toBe(false);
   });
 });
 

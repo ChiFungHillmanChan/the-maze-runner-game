@@ -45,9 +45,9 @@ export function newPlayer(c: number): PlayerState {
 }
 
 /**
- * One step of the player: look, then the walk. A crouch press toggles the crouch first; a sprint press (Shift, or the
- * stick at full tilt) then stands them up, so a crouched player walks at CROUCH.walk and never sprints, and one who
- * presses Shift stands and sprints in the same step.
+ * One step of the player: look, then the walk. A crouch press toggles the crouch first; a sprint press then stands them
+ * up, so a crouched player walks at CROUCH.walk and never sprints, and one who presses Shift stands and sprints in the
+ * same step. (The stick sends no sprint while crouched, so on touch only Stand gets them up: touchFrame, P2-R20.)
  */
 export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = LOOK_RATE): void {
   const P = CONFIG.PLAYER;
@@ -87,6 +87,11 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
     if (p.sinceSprint >= P.regenDelay) p.stamina = Math.min(1, p.stamina + dt / P.regenSeconds);
   }
   p.noisy = sprinting;
+}
+
+/** Up from the bedroll at dawn (ruling P2-R21): standing where they lay, as a new run, a Continue and a reload start. */
+export function wakeUp(p: PlayerState): void {
+  p.crouched = false;
 }
 
 /**

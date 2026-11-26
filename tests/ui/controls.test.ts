@@ -81,7 +81,8 @@ test('C crouches, and the touch list has its Crouch button and the talk panel\'s
   expect(row(GAME_CONTROLS, 'C')).toMatch(/^Crouch or stand up\./);
   expect(row(GAME_CONTROLS, 'C')).toMatch(/Shift stands you up/);
   expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/^Crouch or stand up\./);
-  expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/Stand/);
+  expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/only a tap on it gets you up/); // the Stand button (ruling P2-R20)
+  expect(row(TOUCH_CONTROLS, 'Crouch')).toMatch(/edge of the ring creeps on/);
   expect(row(TOUCH_CONTROLS, '× (Leave)')).toMatch(/walk away/i);
   // C is no debug key, and the one-line reminder stays as it was.
   expect(Object.keys(DEBUG_CONTROLS)).not.toContain('C');

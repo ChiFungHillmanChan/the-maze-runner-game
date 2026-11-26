@@ -33,7 +33,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
-import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, type PlayerState } from './player';
+import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import {
   DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
@@ -482,6 +482,7 @@ export class Game {
       case 'reload':
         return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]));
       case 'wake':
+        wakeUp(this.player); // standing, while the screen is black: the eye rises under it
         return this.clock.wakeAtDawn(a.cycle);
       case 'dawn':
         this.night.dawn();

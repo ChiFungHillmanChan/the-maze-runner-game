@@ -166,9 +166,10 @@ export class PeopleSim {
   }
 
   /**
-   * The whisperers' meeting breaks up now (a reply's breakMeeting, or watch): all three are cut at the last step's
-   * time, so they head back to work from where they stand. Their poses follow at once. Nothing happens outside a
-   * meeting, and a cut lasts for its day.
+   * The whisperers' meeting breaks up now (watch, or a reply's breakMeeting effect: the hook Phase 4 builds on, as no
+   * script of Phase 2 opens on a meeting, ruling P2-R19): all three are cut at the last step's time, so they head back
+   * to work from where they stand. Their poses follow at once. Nothing happens outside a meeting, and a cut lasts for
+   * its day.
    */
   breakMeeting(): void {
     const tp = this.last;

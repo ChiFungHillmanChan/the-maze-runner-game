@@ -1,10 +1,10 @@
 import { CONFIG } from '../config';
-import { FingerTracker, crouchLabel, zoneAt, type TouchFrame, type TouchInput } from '../game/touch';
+import { FingerTracker, crouchLabel, touchFrame, zoneAt, type TouchFrame, type TouchInput, type TouchTaps } from '../game/touch';
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
 // Use, Crouch, Lantern, Journal and Pause buttons. The rules live in game/touch.ts; this is their DOM.
 
-type Tap = 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause';
+type Tap = keyof TouchTaps;
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
@@ -72,7 +72,7 @@ export class TouchSource implements TouchInput {
   }
 
   poll(): TouchFrame {
-    const frame = { ...this.fingers.take(), ...this.taps };
+    const frame = touchFrame(this.fingers.take(), this.taps, this.crouched); // crouched, the stick creeps (P2-R20)
     this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = false;
     return frame;
   }

@@ -98,7 +98,7 @@ export type FlowAction =
    * more catch on it. So a death never costs more than a day (spec §9). Nothing follows it.
    */
   | { kind: 'reload' }
-  /** The clock to the dawn of `cycle`; the player stays where they lie. */
+  /** The clock to the dawn of `cycle`; the player gets up where they lie, standing (wakeUp, ruling P2-R21). */
   | { kind: 'wake'; cycle: number }
   /** The Husks sink away and the lantern goes out; `nightOutside` adds a night survived outside the Yard. */
   | { kind: 'dawn'; nightOutside: boolean }

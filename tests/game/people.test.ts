@@ -260,6 +260,7 @@ test('seen by the whisperers: one toast, the nearest one\'s curt line, and they 
 
 test('a reply that breaks up the meeting sends the whisperers off', async () => {
   const tp = meeting();
+  // No script of Phase 2 opens on a meeting (ruling P2-R19): this one stands in for Phase 4's use of the hook.
   SCRIPTS.dace = {
     npc: 'dace',
     openers: [{ when: { meeting: true }, node: 'caught' }, { when: {}, node: 'later' }],

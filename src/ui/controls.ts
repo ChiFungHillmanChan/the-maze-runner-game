@@ -63,7 +63,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
     action: 'Move: put a thumb down on the left of the screen and push the way to go. Push to the edge of the ring to sprint while the stamina bar lasts. Once it runs dry, ease off to get your breath back',
   },
   { keys: 'Right thumb', action: 'Look around: drag anywhere on the right of the screen' },
-  { keys: 'Crouch', action: `${CROUCHING}. A push to the edge of the ring stands you up and sprints. The button says Stand while you crouch` },
+  { keys: 'Crouch', action: `${CROUCHING}. While you crouch the button says Stand, and only a tap on it gets you up: a push to the edge of the ring creeps on` },
   { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
   { keys: 'Tap a reply', action: 'Pick a reply when someone talks with you. Time stands still while you talk' },
   { keys: '× (Leave)', action: 'Walk away from a talk with nothing said' },

@@ -4,8 +4,8 @@ import { promptText, useLabel, useText } from '../../src/game/gameUi';
 import { withTouch, type InputFrame } from '../../src/game/input';
 import { newPlayer, stepPlayer } from '../../src/game/player';
 import {
-  FingerTracker, controlsShown, crouchLabel, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchModeAtLoad, touchModeWanted, zoneAt,
-  type TouchFrame,
+  FingerTracker, controlsShown, crouchLabel, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchFrame, touchModeAtLoad, touchModeWanted,
+  zoneAt, type TouchFrame,
 } from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
@@ -53,11 +53,40 @@ test('the Crouch button toggles, and its label follows', () => {
   expect(crouchLabel(p.crouched)).toBe('Stand');
   frame(tap);
   expect(crouchLabel(p.crouched)).toBe('Crouch');
-  // The stick at full tilt forward sprints, and a sprint stands a crouched player up: the label goes back with it.
-  frame(tap);
-  frame({ ...none, ...stickVector(0, -R) });
+});
+
+test('on touch a crouched player at full tilt creeps on; only Stand stands them up', () => {
+  const P = CONFIG.PLAYER, dt = 1 / 60;
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, lantern: false, journal: false, pause: false, pen: false,
+  };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const fingers = new FingerTracker();
+  fingers.down(1, 100, 300, 'stick');
+  fingers.move(1, 100, 300 - R); // full tilt straight ahead: a sprint, standing
+  const p = newPlayer(0);
+  /** The Crouch button's player, as GameUi tells it after each frame (setCrouched). */
+  let shown = false;
+  /** One frame as the run has it: TouchSource.poll's frame, the step, then the button's label. Metres a second walked. */
+  const frame = (tap: boolean, k: InputFrame = keys): number => {
+    const z = p.z;
+    stepPlayer(p, withTouch(k, touchFrame(fingers.take(), { ...taps, crouch: tap }, shown)), () => [], dt);
+    shown = p.crouched;
+    return (z - p.z) / dt; // yaw 0 faces north, -z
+  };
+  expect(frame(false)).toBeCloseTo(P.sprint);
+  expect(frame(true)).toBeCloseTo(CONFIG.CROUCH.walk); // a tap on Crouch at full tilt creeps at once
+  for (let i = 0; i < 60; i++) expect(frame(false)).toBeCloseTo(CONFIG.CROUCH.walk); // a second on, still creeping
+  expect(p.crouched).toBe(true);
+  expect(p.noisy).toBe(false);
+  expect(crouchLabel(shown)).toBe('Stand');
+  expect(frame(true)).toBeCloseTo(P.sprint); // a tap on Stand at full tilt gets up and sprints in the same frame
+  expect(crouchLabel(shown)).toBe('Crouch');
+  // A keyboard's Shift still stands a crouched player up and sprints (desktop, or ?touch=1 with keys).
+  frame(true);
+  expect(p.crouched).toBe(true);
+  expect(frame(false, { ...keys, sprint: true })).toBeCloseTo(P.sprint);
   expect(p.crouched).toBe(false);
-  expect(crouchLabel(p.crouched)).toBe('Crouch');
 });
 
 test('cancel releases the stick (Review Focus 1)', () => {

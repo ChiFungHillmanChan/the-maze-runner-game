@@ -99,6 +99,21 @@ export function crouchLabel(crouched: boolean): 'Crouch' | 'Stand' {
   return crouched ? 'Stand' : 'Crouch';
 }
 
+/** A frame's taps on the touch buttons: TouchFrame's once-per-tap fields. */
+export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause'>;
+
+/**
+ * A frame of the touch controls from the fingers (FingerTracker.take) and the taps since the last, as TouchSource.poll
+ * sends it. The stick never stands a crouched player up (ruling P2-R20): at full tilt they creep on at CROUCH.walk,
+ * and only the Stand button gets them up (a keyboard's Shift still does). `crouched` is the player as the button shows
+ * them (setCrouched). A tap on it this frame turns that over, so a tap on Stand at full tilt gets up and sprints at
+ * once, and a tap on Crouch creeps at once.
+ */
+export function touchFrame(move: Omit<MoveInput, 'crouch'>, taps: TouchTaps, crouched: boolean): TouchFrame {
+  const creeping = crouched !== taps.crouch;
+  return { ...move, ...taps, sprint: move.sprint && !creeping };
+}
+
 /** Whether the "turn your device sideways" card is up: touch mode is landscape only. A tall desktop window plays on. */
 export function shouldGate(env: { touch: boolean; portrait: boolean }): boolean {
   return env.touch && env.portrait;

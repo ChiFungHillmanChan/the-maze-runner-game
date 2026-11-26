@@ -102,8 +102,9 @@ export class PeopleSystem implements RunSystem {
 
   /**
    * E or Use on someone. Their script opens in the panel: the pointer is freed (desktop), and opening counts as a talk
-   * with them, once a day. A whisperer standing at their meeting opens as in a meeting. A silent line (Sol) is a toast
-   * that marks them met and opens nothing.
+   * with them, once a day. `meeting` tells whether they stand at their meeting, though no script opens on it: walking
+   * up, the whisperers see the player and break up first (ruling P2-R19). A silent line (Sol) is a toast that marks
+   * them met and opens nothing.
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
@@ -137,8 +138,8 @@ export class PeopleSystem implements RunSystem {
   }
 
   /**
-   * The sim steps on game seconds; then, unless a talk has just opened (a talk is its own way to break up a meeting),
-   * the whisperers look up (PeopleSim.watch) from behind the base's cover. What they say is one toast.
+   * The sim steps on game seconds; then, unless a talk is open (time stands still in one), the whisperers look up
+   * (PeopleSim.watch) from behind the base's cover. What they say is one toast.
    */
   step(f: StepFrame): void {
     this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player);
