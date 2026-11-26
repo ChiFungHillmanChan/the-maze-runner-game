@@ -3,9 +3,15 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   server: { port: 5173 },
   build: {
-    // three.js is the cause: alone it minifies to about 580 kB, so even split into its own chunk it trips the default
-    // 500 kB warning, and the people bring in its glTF loader and animation system. The one bundle is about 890 kB
-    // (250 kB gzipped).
+    rollupOptions: {
+      output: {
+        // three.js goes in a chunk of its own (ruling P2-R38), so the game's own code is a chunk apart from it.
+        manualChunks: (id) => (/[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : null),
+      },
+    },
+    // three.js alone, with the glTF loader and animation system the people bring in, minifies to about 670 kB, past the
+    // default 500 kB warning; the game's own chunk is about 360 kB. Each stays under this limit, which is not to be
+    // raised again: a chunk that outgrows it is split instead.
     chunkSizeWarningLimit: 1000,
   },
   test: { environment: 'node' },
