@@ -41,6 +41,19 @@ test('a duty step held down has its own row, E (hold) and Use (hold), in the ord
   expect(row(TOUCH_CONTROLS, 'Use')!.action).toMatch(/read the duty board, work at your duty/);
 });
 
+test('the cookhouse has its own row after the holds: eat at a meal for a longer sprint tomorrow, or take a bowl to give', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  const keys = GAME_CONTROLS.map((c) => c.keys), touch = TOUCH_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('E (cookhouse)')).toBe(keys.indexOf('E (hold)') + 1);
+  expect(touch.indexOf('Use (cookhouse)')).toBe(touch.indexOf('Use (hold)') + 1);
+  const action = row(GAME_CONTROLS, 'E (cookhouse)')!.action;
+  expect(action).toMatch(/breakfast or supper/);
+  expect(action).toMatch(/once a day/);
+  expect(action).toMatch(/half as long again/);
+  expect(action).toMatch(/take a bowl/i);
+  expect(row(TOUCH_CONTROLS, 'Use (cookhouse)')!.action).toBe(action);
+});
+
 test('settings shows the debug keys only with ?debug=1', () => {
   expect(controlSections(false).map(([h]) => h)).toEqual(['Controls', 'Map pen', 'At the exit panel']);
   expect(controlSections(true).map(([h]) => h)).toEqual(['Controls', 'Map pen', 'At the exit panel', 'Debug keys (?debug=1)']);

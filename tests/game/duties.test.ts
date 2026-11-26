@@ -30,13 +30,15 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const panels: (TaskPanelState | null)[] = [];
   let line: string | null = null;
   const cuts: [NpcId, number, number][] = [];
-  const felled: number[] = [];
+  const tools: [string, { x: number; z: number }][] = [];
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
   const host: DutyHost = {
     seed: 1, scene, people, crowd, timeScale: () => 1, panel: { show: (s) => void panels.push(s) },
-    dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: { footstep: () => {}, pickup: () => {} },
-    journalOpen: () => false, trees: { setFelled: (n) => void felled.push(n) },
+    dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: {
+      footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
+    },
+    journalOpen: () => false,
   };
   const sys = new DutySystem(host);
   const player = newPlayer(0);
@@ -92,7 +94,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
       }
     }
   };
-  return { sys, people, toasts, panels, crowd, cuts, felled, scene, player, stand, frame, beat, work, line: () => line, tp: () => tp };
+  return { sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -283,10 +285,9 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(startAt(well, 'hearth')).toBeDefined();
   });
 
-  test('felling a tree: logs in, one more felled, its stump drawn, and the next tree offered', () => {
+  test('felling a tree: logs in, one more felled (base life draws its stump), and the next tree offered', () => {
     const r = rig(2);
     r.frame({}, null);
-    expect(r.felled.at(-1)).toBe(0); // the forest is drawn as the save has it
     const logs = r.people.stores.logs;
     r.stand('fellTree');
     r.frame({ interact: true }, 'duty', 'fellTree');
@@ -296,7 +297,6 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(r.toasts.at(-1)).toBe('The tree is down.');
     expect(r.people.felled).toBe(1);
     expect(r.people.stores.logs).toBe(logs + 4);
-    expect(r.felled.at(-1)).toBe(1);
     for (let i = 0; i < 12; i++) r.frame({}, null); // past the rest after a task
     const next = startAt(r, 'fellTree')!;
     expect({ x: next.x, z: next.z }).toEqual(spot('fellTree', 2, 1));
@@ -346,18 +346,40 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(startAt(r, 'hearth')).toBeDefined();
   });
 
-  test('the goats join the scene and amble on', () => {
-    const r = rig(1);
-    const goats = r.scene.getObjectByName('goats') as THREE.InstancedMesh;
-    expect(goats).toBeInstanceOf(THREE.InstancedMesh);
-    const m = new THREE.Matrix4();
+  test("the player's beats and holds sound the step's tool where it is worked; a carry or a miss sounds none", () => {
+    const r = rig(2);
     r.frame({}, null);
-    goats.getMatrixAt(0, m);
-    const before = m.elements.slice();
-    for (let i = 0; i < 20; i++) r.frame({}, null);
-    goats.getMatrixAt(0, m);
-    expect(m.elements).not.toEqual(before);
-    r.sys.dispose();
-    expect(r.scene.getObjectByName('goats')).toBeUndefined();
+    r.stand('bed4');
+    r.frame({ interact: true }, 'duty', 'bed4');
+    expect(r.sys.runner.run!.def.id).toBe('farm.till');
+    expect(r.tools).toEqual([]); // the starting press is no beat
+    for (let i = 0; i < 3; i++) r.beat();
+    const bed = spot('bed4', 2);
+    expect(r.tools).toEqual([['till', bed], ['till', bed], ['till', bed]]);
+    for (let i = 0; i < 3; i++) r.frame();
+    r.frame({ interact: true }); // half a beat off: a miss
+    expect(r.panels.at(-1)!.flash).toBe('miss');
+    expect(r.tools).toHaveLength(3);
+    r.sys.runner.abandon();
+
+    const w = rig(2);
+    w.frame({}, null);
+    w.stand('fellTree');
+    w.frame({ interact: true }, 'duty', 'fellTree');
+    expect(w.sys.runner.run!.def.id).toBe('wood.fell');
+    w.frame(); // let go of the starting press
+    for (let i = 0; i < Math.ceil(D.hold / DT) + 1; i++) w.frame({ useHeld: true });
+    expect(w.tools).toEqual([['chop', spot('fellTree', 2)]]);
+  });
+
+  test('a draw writes no shared state: the people hear the day\'s duty from a step', () => {
+    const r = rig(1);
+    r.sys.draw();
+    expect(r.crowd.dutyNpc).toBeNull();
+    r.frame({}, null);
+    expect(r.crowd.dutyNpc).toBe('bram');
+    r.crowd.dutyNpc = null;
+    r.sys.draw();
+    expect(r.crowd.dutyNpc).toBeNull();
   });
 });

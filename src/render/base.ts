@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CONFIG } from '../config';
 import {
   BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, BED_OFFSET, SHELTER, SHELTER_WALL, TREES, frontOf, type BaseProp,
 } from '../core/baseLayout';
@@ -7,14 +8,15 @@ import type { Dir } from '../core/grid';
 import { FELL_ORDER } from '../people/duties';
 import { PLACE_SLOTS, placeSpot } from '../people/places';
 import { SEAT } from './characters';
-import { part, partsMaterial, partsMesh, type Part } from './props';
+import { mergeParts, part, partsMaterial, partsMesh, type Part } from './props';
 import { TEXTURE_METRES, type Textures } from './textures';
 
 // The base (spec §5.3), built in code from core/baseLayout: stone and timber buildings with pitched roofs, the hatch
 // and its headframe, the pen, the fields' soil, the bell tower, the campfire, the worn paths and the forest. Every
 // building is drawn in its own frame (x along its front, +z out of it, y up) and turned into place; all of them merge
 // into one stone mesh and one flat-coloured mesh, so the whole base is a handful of draws. What grows in the fields
-// changes with their beds, so it is drawn apart (render/crops).
+// changes with their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage,
+// its rope and the crates it brings (CageView).
 
 const TIMBER = 0x7a5a3a;
 const TIMBER_DARK = 0x4e3826;
@@ -279,24 +281,27 @@ function pen(k: Kit): void {
   for (const [x, z, turn] of [[4.8, -0.6, 0.3], [5.4, 0.7, -0.2]] as const) k.add(box(1.1, 0.6, 0.7), THATCH, [x, 0.3, z], [0, turn, 0]);
 }
 
+/** The hatch's stone curb: CURB m wide and CURB_H tall round a shaft SHAFT_HALF m either way of its middle. */
+const CURB = 0.35;
+const CURB_H = 0.45;
+const SHAFT_HALF = 1.5 - CURB;
+/** The pulley's axle height, and the rope's line beside it (render/base CageView). */
+const PULLEY_Y = 4.05;
+const ROPE_X = 0.3;
+
+/** The hatch: the curb, the dark mouth of the shaft and the headframe. Its leaves, the cage and the rope move: CageView. */
 function cage(k: Kit): void {
-  const c = 0.35, h = 0.45, half = k.w / 2;
+  const half = k.w / 2;
   // The stone curb round the shaft.
   for (const s of [-1, 1]) {
-    k.addStone(k.w, h, c, 0xbdb6aa, [0, h / 2, s * (half - c / 2)]);
-    k.addStone(c, h, k.d - 2 * c, 0xbdb6aa, [s * (half - c / 2), h / 2, 0]);
+    k.addStone(k.w, CURB_H, CURB, 0xbdb6aa, [0, CURB_H / 2, s * (half - CURB / 2)]);
+    k.addStone(CURB, CURB_H, k.d - 2 * CURB, 0xbdb6aa, [s * (half - CURB / 2), CURB_H / 2, 0]);
   }
-  // Two iron leaves shut over it, a seam between, a ring on each.
-  for (const s of [-1, 1]) {
-    k.add(box(k.w / 2 - c - 0.02, 0.06, k.d - 2 * c), IRON, [s * ((k.w / 2 - c) / 2), 0.3, 0]);
-    k.add(new THREE.TorusGeometry(0.1, 0.02, 4, 10), 0x55585a, [s * 0.22, 0.34, 0], [Math.PI / 2, 0, 0]);
-  }
-  k.add(box(0.03, 0.065, k.d - 2 * c), 0x1a1a1a, [0, 0.3, 0]);
-  // The headframe: two posts on the curb, a beam, the pulley wheel and the rope down to the cage below.
+  k.add(box(k.w - 2 * CURB, 0.02, k.d - 2 * CURB), 0x0b0a09, [0, 0.01, 0]);
+  // The headframe: two posts on the curb, a beam and the pulley wheel.
   for (const s of [-1, 1]) k.add(box(0.25, 4.4, 0.25), TIMBER_DARK, [s * (half - 0.18), 2.2, 0]);
   k.add(box(k.w + 0.1, 0.3, 0.3), TIMBER_DARK, [0, 4.5, 0]);
-  k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 14), IRON, [0, 4.05, 0], [Math.PI / 2, 0, 0]);
-  k.add(new THREE.CylinderGeometry(0.025, 0.025, 3.65, 5), ROPE, [0.3, 2.2, 0]);
+  k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 14), IRON, [0, PULLEY_Y, 0], [Math.PI / 2, 0, 0]);
 }
 
 function campfire(k: Kit): void {
@@ -551,6 +556,145 @@ function paths(): THREE.Mesh {
   mesh.position.y = 0.006;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The cage
+
+/** Height the hatch's leaves lie at, inside the curb; the cage's floor stands there once it is up. */
+const LEAF_Y = 0.3;
+/** The cage: CAR_HALF m either way of the shaft's middle, CAR_H m tall from its floor. */
+const CAR_HALF = 1.02;
+const CAR_H = 2.3;
+
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
+/** Eases in and out: 0 at 0, 1 at 1, 0.5 at 0.5. */
+const ease = (x: number): number => {
+  const k = clamp01(x);
+  return k * k * (3 - 2 * k);
+};
+
+/**
+ * The hatch `s` s after the cage began to rise (CONFIG.CAGE.riseAt): its leaves slide apart over CAGE.hatch s (`open`
+ * 0..1), then the cage comes up the shaft over CAGE.liftSeconds (`lift` 0..1). Before then, and at rest (null), it is
+ * shut and the cage is down. Each eases in and out.
+ */
+export function cagePose(s: number | null): { open: number; lift: number } {
+  if (s === null || !(s > 0)) return { open: 0, lift: 0 };
+  const { hatch, liftSeconds } = CONFIG.CAGE;
+  return { open: ease(s / hatch), lift: ease((s - hatch) / liftSeconds) };
+}
+
+/** One leaf, in its own frame: an iron plate running in from its outer edge at x = 0, with a lip along its inner one. */
+function leafParts(): Part[] {
+  const len = SHAFT_HALF - 0.01, deep = 2 * SHAFT_HALF;
+  return [
+    part(box(len, 0.06, deep), IRON, [-len / 2, 0, 0]),
+    part(box(0.07, 0.08, deep), 0x2a2b2c, [-len + 0.035, 0.01, 0]),
+    part(new THREE.TorusGeometry(0.1, 0.02, 4, 10), 0x55585a, [-len + 0.3, 0.04, 0], [Math.PI / 2, 0, 0]),
+  ];
+}
+
+/** The cage, from its floor at y = 0: a plank floor, corner posts, a top frame and bars, with a gap to step out of at -z. */
+function carParts(): Part[] {
+  const h = CAR_HALF, out: Part[] = [part(box(2 * h, 0.08, 2 * h), TIMBER_DARK, [0, 0.04, 0])];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push(part(box(0.09, CAR_H, 0.09), IRON, [sx * (h - 0.05), CAR_H / 2, sz * (h - 0.05)]));
+  for (const s of [-1, 1]) {
+    out.push(part(box(2 * h, 0.08, 0.08), IRON, [0, CAR_H - 0.04, s * (h - 0.05)]));
+    out.push(part(box(0.08, 0.08, 2 * h), IRON, [s * (h - 0.05), CAR_H - 0.04, 0]));
+    out.push(part(box(2 * h, 0.06, 0.06), IRON, [0, 1.0, s * (h - 0.05)]));
+  }
+  out.push(part(box(0.08, 0.08, 2 * h), IRON, [ROPE_X, CAR_H - 0.04, 0])); // the beam the rope is hooked to
+  for (let u = -h + 0.3; u < h - 0.2; u += 0.3) {
+    for (const s of [-1, 1]) out.push(part(box(0.03, CAR_H, 0.03), IRON, [s * (h - 0.05), CAR_H / 2, u]));
+    out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, h - 0.05]));
+    if (Math.abs(u) > 0.45) out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, -(h - 0.05)])); // the way out
+  }
+  return out;
+}
+
+/** Three crates by the hatch, in its frame, on the side away from where an arrival steps out. */
+function crateParts(): Part[] {
+  const out: Part[] = [];
+  const crate = (w: number, h: number, d: number, at: readonly [number, number, number], turn: number) => {
+    out.push(part(box(w, h, d), TIMBER_LIGHT, at, [0, turn, 0]));
+    // A slat round its middle and its lid's edge, proud of the boards.
+    for (const y of [0, h / 2 - 0.04]) out.push(part(box(w + 0.02, 0.06, d + 0.02), TIMBER, [at[0], at[1] + y, at[2]], [0, turn, 0]));
+  };
+  crate(0.7, 0.6, 0.6, [-0.55, 0.3, 2.05], 0.05);
+  crate(0.6, 0.55, 0.55, [0.3, 0.275, 2.02], -0.18);
+  crate(0.5, 0.4, 0.5, [-0.5, 0.8, 2.04], 0.32);
+  return out;
+}
+
+/**
+ * What moves at the hatch, drawn in the hatch's frame: its two leaves (one instanced draw), the cage in the shaft, the
+ * rope from the pulley down to it, and the crates it brings. pose() sets them for a time; base life (game/baseLife)
+ * says which. A leaf slides open by drawing less of itself, from its inner edge, as if it ran in under the curb.
+ */
+export class CageView extends THREE.Group {
+  private readonly leaves: THREE.InstancedMesh;
+  private readonly car: THREE.Mesh;
+  private readonly rope: THREE.Mesh;
+  private readonly crates: THREE.Mesh;
+  private readonly o = new THREE.Object3D();
+  /** The pose last drawn, so an unchanged one sends nothing to the GPU. */
+  private shown = { open: -1, lift: -1, crates: false };
+
+  constructor() {
+    super();
+    this.name = 'cage';
+    const hatch = BASE_PROPS.find((p) => p.kind === 'cage')!;
+    this.position.set(hatch.x, 0, hatch.z);
+    this.rotation.y = propYaw(hatch);
+    const material = partsMaterial();
+    this.leaves = new THREE.InstancedMesh(mergeParts(leafParts()), material, 2);
+    this.leaves.name = 'cageLeaves';
+    this.car = partsMesh('cageCar', carParts(), material);
+    this.crates = partsMesh('cageCrates', crateParts(), material);
+    this.rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: ROPE, roughness: 1 }));
+    this.rope.name = 'cageRope';
+    this.rope.position.x = ROPE_X;
+    this.leaves.castShadow = this.leaves.receiveShadow = true;
+    this.add(this.leaves, this.car, this.rope, this.crates);
+    this.pose(null, false);
+    this.leaves.computeBoundingSphere(); // shut, so it holds them however far they open
+  }
+
+  /** The hatch `s` s into its rise (cagePose; null at rest), and whether the crates stand by it. */
+  pose(s: number | null, crates: boolean): void {
+    const { open, lift } = cagePose(s), shown = this.shown;
+    if (open !== shown.open) {
+      const o = this.o;
+      for (const [i, side] of [[0, 1], [1, -1]] as const) {
+        o.position.set(side * SHAFT_HALF, LEAF_Y, 0);
+        o.rotation.set(0, side === 1 ? 0 : Math.PI, 0);
+        o.scale.set(Math.max(1e-3, 1 - open), 1, 1);
+        o.updateMatrix();
+        this.leaves.setMatrixAt(i, o.matrix);
+      }
+      this.leaves.instanceMatrix.needsUpdate = true;
+      this.leaves.visible = open < 1;
+    }
+    if (open !== shown.open || lift !== shown.lift) {
+      this.car.visible = lift > 0;
+      this.car.position.y = LEAF_Y - (LEAF_Y + CAR_H + 0.05) * (1 - lift);
+      // The rope hangs from the pulley to the cage's top; with the cage down the shaft, to the leaves or into the dark.
+      const bottom = this.car.visible ? Math.max(0.02, this.car.position.y + CAR_H) : open < 1 ? LEAF_Y + 0.03 : 0.02;
+      this.rope.position.y = bottom;
+      this.rope.scale.y = PULLEY_Y - bottom;
+    }
+    this.crates.visible = crates;
+    this.shown = { open, lift, crates };
+  }
+
+  /** Frees its geometries and materials. */
+  dispose(): void {
+    for (const m of [this.leaves, this.car, this.rope, this.crates]) m.geometry.dispose();
+    (this.leaves.material as THREE.Material).dispose();
+    (this.rope.material as THREE.Material).dispose();
+    this.leaves.dispose();
+  }
 }
 
 /** Everything in the base. update() makes the campfire flicker. */

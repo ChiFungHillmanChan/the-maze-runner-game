@@ -7,7 +7,8 @@ import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
 
 // When the game makes which sound: footstep cadence, Husk clicks, sniffs and breathing, the heartbeat, the wind, and
 // which moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door)
-// straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17).
+// straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17). The base's own
+// sounds (the bell, the cage, the tools and the cookhouse) are base life's (game/baseLife), levelled here like the wind.
 
 const A = CONFIG.AUDIO;
 /** Moving at least this fast (m/s) counts as walking; faster than STEP_MAX is a teleport (a wake, stepping out). */
@@ -59,6 +60,24 @@ export function windLevel(tp: TimePoint): number {
     case 'dawn':
       return tp.t / CONFIG.DAWN;
   }
+}
+
+/**
+ * The cookhouse at mealtimes (sound design, not spec values): its murmur is full with COOK_FULL or more people eating
+ * there, full within COOK_NEAR m of them, and gone COOK_FAR m away.
+ */
+const COOK_FULL = 6;
+const COOK_NEAR = 6;
+const COOK_FAR = 40;
+
+/**
+ * The cookhouse murmur's level (AudioEngine.cookhouse), 0..1, for `eaters` people eating there whose middle is `dist`
+ * m from the player: more of them louder, and falling away steadily from COOK_NEAR to COOK_FAR m. None, none.
+ */
+export function cookhouseLevel(dist: number, eaters: number): number {
+  const crowd = Math.min(1, Math.max(0, eaters) / COOK_FULL);
+  const near = Math.min(1, Math.max(0, (COOK_FAR - dist) / (COOK_FAR - COOK_NEAR)));
+  return crowd * near;
 }
 
 export class Soundscape {

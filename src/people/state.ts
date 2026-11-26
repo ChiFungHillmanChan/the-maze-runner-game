@@ -200,6 +200,44 @@ function readBeds(raw: unknown): Bed[] | null {
   return beds;
 }
 
+/**
+ * The cookhouse's meals, in cycle seconds (people/routine cycleSeconds): breakfast and supper, as people/routine has
+ * everyone there for them. Both ends count.
+ */
+export const MEAL_TIMES: readonly (readonly [from: number, to: number])[] = Object.freeze([[0, 100], [520, 610]]);
+
+/**
+ * Whether the newcomer can eat at the cookhouse on `day` at cycle second `ct` (ruling C10): at breakfast or supper
+ * (MEAL_TIMES), with a meal in the stores, and not yet today (a meal today has already set fedFor to tomorrow).
+ */
+export function canEat(s: PeopleSave, day: number, ct: number): boolean {
+  return s.stores.meals >= 1 && s.fedFor !== day + 1 && MEAL_TIMES.some(([from, to]) => ct >= from && ct <= to);
+}
+
+/** Eats a meal from the stores on `day`: tomorrow's sprint is the longer one (sprintScaleOn). Once a day; none without a meal. */
+export function eat(s: PeopleSave, day: number): void {
+  if (s.stores.meals < 1 || s.fedFor === day + 1) return;
+  s.stores.meals -= 1;
+  s.fedFor = day + 1;
+}
+
+/** Whether a bowl can be taken from the cookhouse: a meal in the stores and empty hands. */
+export function canTakeBowl(s: PeopleSave): boolean {
+  return s.stores.meals >= 1 && s.hands === null;
+}
+
+/** Takes a meal from the stores into the player's hands, to give someone (people/talk's `giveMeal`); nothing if it can't. */
+export function takeBowl(s: PeopleSave): void {
+  if (!canTakeBowl(s)) return;
+  s.stores.meals -= 1;
+  s.hands = 'meal';
+}
+
+/** The sprint's length on `day`, as a multiple of PLAYER.sprintSeconds: MEALS.sprintBonus the day after a meal, else 1. */
+export function sprintScaleOn(s: PeopleSave, day: number): number {
+  return s.fedFor === day ? CONFIG.MEALS.sprintBonus : 1;
+}
+
 /** A dawn after `cycle`, the day that is ending: the fields grow (people/crops). Game calls it on the `dawn` action. */
 export function peopleAtDawn(s: PeopleState, cycle: number): void {
   growAtDawn(s.beds, cycle);

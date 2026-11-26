@@ -57,6 +57,26 @@ describe('player', () => {
     expect(p.winded).toBe(true); // Shift never let go
   });
 
+  test('a fed day sprints half as long again', () => {
+    // A meal the day before (people/state sprintScaleOn) sets sprintScale; the bar drains over sprintSeconds × it.
+    const dt = 1 / 60;
+    const sprintFor = (scale?: number): number => {
+      const p = newPlayer(at(0, 0));
+      expect(p.sprintScale).toBe(1);
+      if (scale !== undefined) p.sprintScale = scale;
+      let last = 0;
+      for (let i = 0; i < 20 * 60; i++) {
+        stepPlayer(p, input({ forward: 1, sprint: true }), open, dt);
+        if (p.noisy) last = (i + 1) * dt;
+      }
+      return last;
+    };
+    const plain = CONFIG.PLAYER.sprintSeconds, fed = plain * CONFIG.MEALS.sprintBonus;
+    expect(fed).toBeCloseTo(9);
+    expect(Math.abs(sprintFor() - plain)).toBeLessThanOrEqual(2 * dt);
+    expect(Math.abs(sprintFor(CONFIG.MEALS.sprintBonus) - fed)).toBeLessThanOrEqual(2 * dt);
+  });
+
   test('winded: letting go of Shift ends it, and a new sprint needs sprintResume stamina (I1)', () => {
     const P = CONFIG.PLAYER;
     expect(P.sprintResume).toBe(0.15);

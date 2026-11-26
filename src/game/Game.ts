@@ -25,6 +25,7 @@ import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
 import { liveBoxSource, type BoxSource } from './collision';
+import { BaseLife } from './baseLife';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -126,7 +127,7 @@ export class Game {
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
-  /** People, duties and base life plug in here (RunSystem); Game steps, draws and frees them in order. */
+  /** People, duties and base life (game/baseLife) plug in here (RunSystem); Game steps, draws and frees them in order. */
   readonly systems: RunSystem[] = [];
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
@@ -232,12 +233,16 @@ export class Game {
         if (this.control.touch) this.control.disengage('pause');
       }, journalOpen: () => this.ui.journal.isOpen,
     });
+    const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
     this.duties = new DutySystem({
-      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, trees: this.base, timeScale: () => this.timeScale,
-      panel: this.ui.taskHud, dutyLine: (text) => (this.ui.duty = text), notify: (text) => this.ui.notify(text), audio: this.audio,
-      journalOpen: () => this.ui.journal.isOpen,
+      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, timeScale: () => this.timeScale,
+      panel: this.ui.taskHud, dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
     });
-    this.systems.push(this.peopleSystem, this.duties); // the people step first: the duties read where they stand
+    const life = new BaseLife({
+      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
+      timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
+    });
+    this.systems.push(this.peopleSystem, this.duties, life); // the people step first: the others read where they stand
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).

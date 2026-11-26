@@ -261,11 +261,18 @@ export const CONFIG = {
   CROUCH: { walk: 1.8, eye: 1.0, ease: 0.2, huskProximity: 1.2, stepVolume: 0.35, stepInterval: 1.4 },
 
   /**
-   * The cage (spec §6.6): it comes up every `every` days with supplies, and on an arrival's day with them. It starts
-   * up at `riseAt` s of the day, its hatch opens over `hatch` s and the lift takes `liftSeconds` s, so an arrival
-   * stands on the rim from riseAt + hatch + liftSeconds (people/cage arriveAt).
+   * The cage (spec §6.6): it comes up every `every` days with `supplies` for the stores (ruling C9; people/cage
+   * cageArrive), and on an arrival's day with them instead. It starts up at `riseAt` s of the day phase, its hatch opens
+   * over `hatch` s and the lift takes `liftSeconds` s, so an arrival stands on the rim from riseAt + hatch +
+   * liftSeconds (people/cage arriveAt).
    */
-  CAGE: { every: 7, riseAt: 60, hatch: 2, liftSeconds: 8 },
+  CAGE: { every: 7, riseAt: 60, hatch: 2, liftSeconds: 8, supplies: { seeds: 6, cloth: 2, herbs: 1 } },
+
+  /**
+   * Meals (ruling C10; people/state canEat): one eaten at the cookhouse at breakfast or supper makes the next day's
+   * sprint last `sprintBonus` times PLAYER.sprintSeconds, once a day.
+   */
+  MEALS: { sprintBonus: 1.5 },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {

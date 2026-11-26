@@ -28,7 +28,7 @@ const MAP_TICK = 0.25;
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
 /** The uses whose words never change. */
-const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task'>, { prompt: string; verb: string }> = {
+const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
@@ -38,14 +38,19 @@ const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task'>, { prompt
   board: { prompt: 'Read the duty board', verb: 'Read' },
 };
 
+/** The serving table's words: eating at a meal, or a bowl to give someone. */
+const SERVE = { eat: { prompt: 'Eat a meal', verb: 'Eat' }, bowl: { prompt: 'Take a bowl to give someone', verb: 'Take a bowl' } } as const;
+
 /**
  * A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with, a station
- * with work says what it begins, and a running task's station says what its step does there.
+ * with work says what it begins, a running task's station says what its step does there, and the serving table says
+ * Eat or Take a bowl.
  */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
   if (t.kind === 'task') return { prompt: t.prompt, verb: t.verb };
+  if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
   return USE[t.kind];
 }
 
@@ -189,6 +194,7 @@ export class GameUi {
       toast: this.toast,
       hide: night.hideMeter(),
       crouched: player.crouched,
+      fed: player.sprintScale > 1,
       duty: this.duty,
     });
     this.toast = null;

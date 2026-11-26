@@ -15,6 +15,10 @@ export interface SoundPos {
   readonly z: number;
 }
 
+/** The tools the base is worked with, each with a sound of its own (AudioEngine.tool). */
+export const TOOLS = ['chop', 'till', 'hammer', 'saw', 'pour', 'stir'] as const;
+export type Tool = (typeof TOOLS)[number];
+
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 
 /** Beats per minute: CONFIG.AUDIO.heartbeat.slow at `far` m or more from the nearest Husk, `fast` at `near` or less. */
@@ -32,6 +36,8 @@ export interface AudioProbe {
   grind: { id: number | null; x: number; z: number; gain: number; ratchet: boolean }[];
   /** Likewise for the Husk breath voices; `id` is the Husk's. */
   breath: { id: number | null; x: number; z: number; gain: number }[];
+  /** The cookhouse murmur's level now; null before unlock. */
+  cookhouse: number | null;
 }
 
 // ---- levels and timings (sound design, not spec values) ----
@@ -78,6 +84,28 @@ const HUSK_FALLOFF: Falloff = { ref: 2, rolloff: 1.1 };
 const SCREAM_FALLOFF: Falloff = { ref: 8, rolloff: 0.6 };
 /** Someone talking is heard close by: full level within 2 m, and a fast fall beyond. */
 const VOICE_FALLOFF: Falloff = { ref: 2, rolloff: 1.4 };
+/** The dusk bell carries across the base from its tower. */
+const BELL_FALLOFF: Falloff = { ref: 14, rolloff: 0.5 };
+/** A tool at work is heard about the place it is worked. */
+const TOOL_FALLOFF: Falloff = { ref: 3, rolloff: 1.2 };
+/** The cage's winch, from the hatch. */
+const LIFT_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
+
+/**
+ * A toll of the dusk bell: [ratio to its strike note `note` Hz, level, seconds to die away] for each partial (the hum
+ * an octave down, the prime, the minor-third tierce, the quint, the nominal and two above), the hum and prime doubled
+ * `beat` Hz apart so they waver; the strike is a `strike` s knock of noise at `strikeBand` Hz. Peak level `level`.
+ */
+const BELL = {
+  note: 233, beat: 0.7, strike: 0.05, strikeBand: 2600, level: 0.5,
+  partials: [[0.5, 0.2, 7], [1, 0.26, 5], [1.19, 0.15, 3.5], [1.5, 0.1, 2.5], [2, 0.13, 2], [2.52, 0.05, 1.2], [3.01, 0.04, 0.9]],
+} as const;
+/** The cage's winch: the pawl clicks `click` times a second, under a strained rumble; no lift is longer than `max` s. */
+const LIFT = { click: 6, max: 30, level: 0.24 } as const;
+/** The cookhouse murmur at level 1, and the glide to a new level (s). Clinks of bowls come `clinkGap` [least, most] s apart at level 1. */
+const COOK_PEAK = 0.2;
+const GLIDE_COOK = 0.6;
+const COOK_CLINK_GAP = [0.4, 2.2] as const;
 
 /**
  * A murmur under a talk's lines (spec §13): a phrase for each line shown, `phrases` at most, `pause` s apart. A phrase
@@ -160,6 +188,8 @@ interface Graph {
   white: AudioBuffer;
   brown: AudioBuffer;
   wind: GainNode;
+  /** The cookhouse murmur's level. */
+  cook: GainNode;
   heart: Heart;
   grind: GrindVoice[];
   breath: PoolVoice[];
@@ -179,6 +209,9 @@ export class AudioEngine {
   private level = 1;
   /** The wind level last applied, -1 for none yet. */
   private windAt = -1;
+  /** The cookhouse level last applied, and the audio time its next clink may fall. */
+  private cookAt = -1;
+  private nextClink = 0;
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
 
@@ -223,7 +256,10 @@ export class AudioEngine {
     this.g?.ctx.resume().catch(() => {});
   }
 
-  /** Every long-lived voice falls silent: the grind and breath pools, the wind and the heartbeat. Each starts on its next call. */
+  /**
+   * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur and the heartbeat.
+   * Each starts on its next call.
+   */
   silence(): void {
     const g = this.g;
     if (!g) return;
@@ -231,9 +267,11 @@ export class AudioEngine {
     for (const v of g.breath) if (v.id !== null) this.breathStop(v.id);
     const t = g.ctx.currentTime, h = g.heart;
     // Not wind(0): its slow weather glide would blow on under the end screen for seconds.
-    g.wind.gain.cancelScheduledValues(t);
-    glide(g.wind.gain, 0, t, GLIDE_RELEASE);
-    this.windAt = 0;
+    for (const v of [g.wind, g.cook]) {
+      v.gain.cancelScheduledValues(t);
+      glide(v.gain, 0, t, GLIDE_RELEASE);
+    }
+    this.windAt = this.cookAt = 0;
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
     glide(h.env.gain, 0, t, GLIDE_FAST);
     h.last = -Infinity;
@@ -339,6 +377,25 @@ export class AudioEngine {
     glide(g.wind.gain, v * WIND_PEAK, g.ctx.currentTime, GLIDE_WIND);
   }
 
+  /**
+   * The cookhouse at mealtimes (spec §13), 0..1, gliding there: a crowd's muffled talk, and now and then the clink of
+   * a bowl, more often the louder it is. Not placed: the caller levels it by how near it is (soundscape cookhouseLevel).
+   * Call it every step; the clinks are one-shots, so they wait while the context is not running.
+   */
+  cookhouse(level: number): void {
+    const g = this.g;
+    if (!g) return;
+    const v = Number.isFinite(level) ? clamp01(level) : 0, t = g.ctx.currentTime;
+    if (v !== this.cookAt && !(Math.abs(v - this.cookAt) < WIND_STEP && v !== 0 && v !== 1)) {
+      this.cookAt = v;
+      glide(g.cook.gain, v * COOK_PEAK, t, GLIDE_COOK);
+    }
+    if (v <= 0.05 || g.ctx.state !== 'running' || t < this.nextClink) return;
+    const [least, most] = COOK_CLINK_GAP;
+    this.nextClink = t + (least + Math.random() * (most - least)) / v;
+    clink(g, t + Math.random() * 0.1, 0.05 * v);
+  }
+
   // ---- one-shots ----
 
   /** One step: grit and a heel knock, brighter and louder sprinting. `volume` (0..1) scales it: crouched steps are soft. */
@@ -399,6 +456,169 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(0.5, t + 0.9);
     env.gain.setValueAtTime(0.5, t + HORN_HOLD);
     env.gain.setTargetAtTime(0, t + HORN_HOLD, 0.45);
+  }
+
+  /**
+   * One toll of the dusk bell from `pos`: a bronze strike, and its partials ringing on, the low hum longest, with a
+   * slow waver in it.
+   */
+  bell(pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime, B = BELL;
+    const out = gain(ctx, B.level, panner(ctx, BELL_FALLOFF, pos, g.master));
+    for (const [ratio, level, seconds] of B.partials) {
+      const env = gain(ctx, 0, out);
+      const f = B.note * ratio;
+      for (const detune of ratio <= 1 ? [0, B.beat] : [0]) {
+        const o = osc(ctx, 'sine', f + detune);
+        o.connect(env);
+        o.start(t);
+        o.stop(t + seconds + 0.3);
+      }
+      pulse(env.gain, t, ratio <= 1 ? level / 2 : level, 0.004, seconds / 4);
+    }
+    const strike = gain(ctx, 0, out);
+    const src = noise(ctx, g.white);
+    src.connect(filter(ctx, 'bandpass', B.strikeBand, 2)).connect(strike);
+    pulse(strike.gain, t, 0.5, 0.001, B.strike / 3);
+    src.start(t, Math.random(), B.strike * 4);
+  }
+
+  /**
+   * The cage coming up the shaft from `pos` for `seconds` (LIFT.max at most): the winch's strained rumble under its
+   * pawl clicking, and a clank as it comes to the top.
+   */
+  cageLift(pos: SoundPos, seconds: number): void {
+    const g = this.live;
+    const len = Math.min(LIFT.max, seconds);
+    if (!g || !(len > 0)) return;
+    const { ctx } = g, t = ctx.currentTime, end = t + len;
+    const out = panner(ctx, LIFT_FALLOFF, pos, g.master);
+    // The strain: low rumble of brown noise and a sawtooth hum, swelling in and falling away at the top.
+    const body = gain(ctx, 0, out);
+    const grit = noise(ctx, g.brown, 0.8);
+    grit.connect(filter(ctx, 'lowpass', 240)).connect(body);
+    const hum = osc(ctx, 'sawtooth', 46);
+    hum.connect(filter(ctx, 'lowpass', 140)).connect(gain(ctx, 0.5, body));
+    body.gain.setValueAtTime(0, t);
+    body.gain.linearRampToValueAtTime(LIFT.level, t + Math.min(0.4, len / 3));
+    body.gain.setValueAtTime(LIFT.level, Math.max(t, end - 0.25));
+    body.gain.setTargetAtTime(0, Math.max(t, end - 0.25), 0.08);
+    grit.start(t, Math.random(), len + 0.5);
+    hum.start(t);
+    hum.stop(end + 0.5);
+    // The pawl: a short click of filtered noise, LIFT.click times a second.
+    const pawl = gain(ctx, 0, out);
+    const tick = noise(ctx, g.white);
+    tick.connect(filter(ctx, 'bandpass', 1900, 4)).connect(pawl);
+    for (let k = 0; k * (1 / LIFT.click) < len - 0.1; k++) pulse(pawl.gain, t + k / LIFT.click, 0.3, 0.002, 0.012);
+    tick.start(t, Math.random(), len + 0.2);
+    // The top: a heavy clank, a knock and a ring of iron.
+    const clank = gain(ctx, 0, out);
+    const knock = osc(ctx, 'sine', 150);
+    knock.frequency.setValueAtTime(150, end);
+    knock.frequency.exponentialRampToValueAtTime(60, end + 0.15);
+    knock.connect(clank);
+    const ring = osc(ctx, 'triangle', 1240);
+    ring.connect(gain(ctx, 0.25, clank));
+    pulse(clank.gain, end, 0.4, 0.003, 0.09);
+    for (const o of [knock, ring]) {
+      o.start(end);
+      o.stop(end + 0.8);
+    }
+  }
+
+  /**
+   * One stroke of a tool at `pos`: an axe or a split log (chop), a spade in soil (till), a hammer on a nail, a saw's
+   * push and pull, water or feed poured, a spoon round a pot (stir).
+   */
+  tool(kind: Tool, pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const out = panner(ctx, TOOL_FALLOFF, pos, g.master);
+    const r = (lo: number, hi: number): number => lo + Math.random() * (hi - lo);
+    /** A knock: a sine falling from `from` to `to` Hz, peaking at `peak`, dying with time constant `tau`. */
+    const knock = (from: number, to: number, peak: number, tau: number, at = t) => {
+      const o = osc(ctx, 'sine', from);
+      o.frequency.setValueAtTime(from, at);
+      o.frequency.exponentialRampToValueAtTime(to, at + 0.1);
+      const env = gain(ctx, 0, out);
+      o.connect(env);
+      pulse(env.gain, at, peak, 0.002, tau);
+      o.start(at);
+      o.stop(at + tau * 8 + 0.05);
+    };
+    /** Noise through `type` at `freq` Hz, the gain it feeds returned for its envelope; it plays `len` s. */
+    const hiss = (buffer: AudioBuffer, type: BiquadFilterType, freq: number, q: number, len: number, at = t): { env: GainNode; band: BiquadFilterNode } => {
+      const env = gain(ctx, 0, out);
+      const band = filter(ctx, type, freq, q);
+      const src = noise(ctx, buffer, r(0.9, 1.1));
+      src.connect(band).connect(env);
+      src.start(at, Math.random(), len);
+      return { env, band };
+    };
+    switch (kind) {
+      case 'chop': {
+        knock(r(130, 150), 55, 0.32, 0.04);
+        pulse(hiss(g.white, 'bandpass', r(1000, 1300), 1.5, 0.3).env.gain, t, 0.3, 0.001, 0.025);
+        return;
+      }
+      case 'till': {
+        knock(95, 50, 0.16, 0.05);
+        const { env } = hiss(g.brown, 'lowpass', r(650, 800), 0.8, 0.4);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(0.3, t + 0.05);
+        env.gain.setTargetAtTime(0, t + 0.07, 0.07);
+        pulse(hiss(g.white, 'highpass', 2600, 0.7, 0.2).env.gain, t + 0.02, 0.04, 0.01, 0.04);
+        return;
+      }
+      case 'hammer': {
+        knock(230, 110, 0.2, 0.03);
+        for (const [f, peak, tau] of [[r(2000, 2200), 0.1, 0.05], [r(3200, 3400), 0.05, 0.03]] as const) {
+          const o = osc(ctx, 'sine', f);
+          const env = gain(ctx, 0, out);
+          o.connect(env);
+          pulse(env.gain, t, peak, 0.001, tau);
+          o.start(t);
+          o.stop(t + 0.4);
+        }
+        pulse(hiss(g.white, 'highpass', 3000, 0.7, 0.1).env.gain, t, 0.18, 0.0008, 0.008);
+        return;
+      }
+      case 'saw': {
+        const { env, band } = hiss(g.white, 'bandpass', 2400, 2.5, 0.6);
+        for (const at of [t, t + 0.26]) {
+          env.gain.setValueAtTime(0, at);
+          env.gain.linearRampToValueAtTime(0.15, at + 0.06);
+          env.gain.setTargetAtTime(0, at + 0.18, 0.03);
+          band.frequency.setValueAtTime(2200, at);
+          band.frequency.linearRampToValueAtTime(3000, at + 0.2);
+        }
+        return;
+      }
+      case 'pour': {
+        const { env, band } = hiss(g.white, 'bandpass', 900, 0.9, 0.8);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(0.13, t + 0.1);
+        env.gain.setValueAtTime(0.13, t + 0.45);
+        env.gain.setTargetAtTime(0, t + 0.45, 0.08);
+        for (let k = 0; k < 6; k++) band.frequency.setTargetAtTime(r(700, 1300), t + k * 0.09, 0.03);
+        return;
+      }
+      case 'stir': {
+        const { env, band } = hiss(g.brown, 'bandpass', 420, 2, 0.8);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(0.14, t + 0.15);
+        env.gain.setTargetAtTime(0, t + 0.5, 0.08);
+        band.frequency.setValueAtTime(350, t);
+        band.frequency.linearRampToValueAtTime(650, t + 0.3);
+        band.frequency.linearRampToValueAtTime(400, t + 0.6);
+        knock(380, 300, 0.05, 0.05, t + 0.3);
+        return;
+      }
+    }
   }
 
   /** A burst of two to four sharp clicks from `pos`. */
@@ -607,17 +827,17 @@ export class AudioEngine {
     thud.stop(end);
   }
 
-  /** DEV debug read of the listener and the grind pool. */
+  /** DEV debug read of the listener, the grind and breath pools and the cookhouse murmur. */
   probe(): AudioProbe {
     const g = this.g;
-    if (!g) return { state: this.state, listener: null, grind: [], breath: [] };
+    if (!g) return { state: this.state, listener: null, grind: [], breath: [], cookhouse: null };
     const L = g.ctx.listener, l = this.lis;
     const listener: AudioProbe['listener'] = L.positionX
       ? { x: L.positionX.value, z: L.positionZ.value, forward: [L.forwardX.value, L.forwardY.value, L.forwardZ.value], up: [L.upX.value, L.upY.value, L.upZ.value] }
       : { x: l.x, z: l.z, forward: [Math.sin(l.yaw), 0, -Math.cos(l.yaw)], up: [0, 1, 0] };
     const read = (v: PoolVoice) => ({ id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value });
     const grind = g.grind.map((v) => ({ ...read(v), ratchet: v.ratchet }));
-    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read) };
+    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read), cookhouse: g.cook.gain.value };
   }
 
   /** The graph, when one-shots can play now. */
@@ -777,6 +997,7 @@ function build(ctx: AudioContext, level: number): Graph {
     white,
     brown,
     wind: windVoice(ctx, brown, master),
+    cook: cookhouseVoice(ctx, white, brown, master),
     heart: heartVoice(ctx, brown, master),
     grind: Array.from({ length: CONFIG.AUDIO.grindVoices }, () => grindVoice(ctx, white, brown, master)),
     breath: Array.from({ length: CONFIG.AUDIO.breathVoices }, () => breathVoice(ctx, white, master)),
@@ -804,6 +1025,43 @@ function windVoice(ctx: AudioContext, brown: AudioBuffer, master: AudioNode): Ga
   gust.start();
   howl.start();
   return level;
+}
+
+/**
+ * The cookhouse murmur: a crowd's talk, muffled, as three bands of noise where voices sit, each swelling and falling
+ * on slow beats of its own so it comes and goes as talk does. Starts silent; AudioEngine.cookhouse levels it.
+ */
+function cookhouseVoice(ctx: AudioContext, white: AudioBuffer, brown: AudioBuffer, master: AudioNode): GainNode {
+  const level = gain(ctx, 0, master);
+  const muffle = filter(ctx, 'lowpass', 2000);
+  muffle.connect(level);
+  for (const [buffer, freq, q, share, rates] of [
+    [brown, 520, 1.4, 0.9, [1.7, 0.63]], [white, 1250, 2.2, 0.18, [2.3, 0.9]], [brown, 300, 1, 0.6, [0.8, 0.37]],
+  ] as const) {
+    const band = gain(ctx, share * 0.5, muffle);
+    const src = noise(ctx, buffer, 0.9 + Math.random() * 0.2);
+    src.connect(filter(ctx, 'bandpass', freq, q)).connect(band);
+    for (const rate of rates) {
+      const lfo = osc(ctx, 'sine', rate);
+      lfo.connect(gain(ctx, share * 0.22)).connect(band.gain);
+      lfo.start();
+    }
+    src.start(0, Math.random() * buffer.duration);
+  }
+  return level;
+}
+
+/** A bowl or a spoon set down at the cookhouse at audio time `t`: two short pings, at `peak`. Cosmetic, so Math.random. */
+function clink(g: Graph, t: number, peak: number): void {
+  const { ctx } = g, f = 2400 + Math.random() * 1400;
+  const env = gain(ctx, 0, g.master);
+  for (const [ratio, share] of [[1, 1], [2.7, 0.4]] as const) {
+    const o = osc(ctx, 'sine', f * ratio);
+    o.connect(gain(ctx, share, env));
+    o.start(t);
+    o.stop(t + 0.4);
+  }
+  pulse(env.gain, t, peak, 0.001, 0.05);
 }
 
 /** A soft low thump (a triangle that drops in pitch, plus muffled noise) gated by an envelope the beats drive. */

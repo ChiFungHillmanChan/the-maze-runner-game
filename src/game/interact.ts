@@ -22,7 +22,9 @@ export type Interaction =
   /** A station with work to start (a field whose bed needs work, the tree to fell, the hearth...), and what E begins there. */
   | { kind: 'duty'; station: StationId; prompt: string }
   /** The running task's station, with what E does there now (its step's prompt and the Use button's verb). */
-  | { kind: 'task'; prompt: string; verb: string };
+  | { kind: 'task'; prompt: string; verb: string }
+  /** The cookhouse's serving table (game/baseLife): eat a meal there now, or else take a bowl to give someone. */
+  | { kind: 'cookhouse'; eat: boolean };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;

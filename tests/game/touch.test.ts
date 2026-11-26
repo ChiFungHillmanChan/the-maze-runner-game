@@ -384,6 +384,14 @@ test('prompt text: Talk to Bram; touch drops the key, the Use button says Talk',
   expect(useText({ kind: 'stepOut' })).toEqual({ prompt: 'Step out', verb: 'Step out' });
 });
 
+test('prompt text: the serving table says Eat at a meal, else Take a bowl', () => {
+  const none = [false, false, false, false, false, false];
+  expect(useText({ kind: 'cookhouse', eat: true })).toEqual({ prompt: 'Eat a meal', verb: 'Eat' });
+  expect(useText({ kind: 'cookhouse', eat: false })).toEqual({ prompt: 'Take a bowl to give someone', verb: 'Take a bowl' });
+  expect(promptText({ kind: 'cookhouse', eat: true }, none, false)).toBe('E  Eat a meal');
+  expect(useLabel({ kind: 'cookhouse', eat: false }, none)).toBe('Take a bowl');
+});
+
 test("touch mode's words: the journal footer, the page's close hint and the pause heading", () => {
   expect(journalFoot(false, false)).toBe('Tab  close  ·  Q  next tab  ·  the walls keep moving while you read');
   expect(journalFoot(true, false)).toBe('Drawing: time stands still  ·  M or Done  back to the maze');

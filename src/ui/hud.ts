@@ -23,6 +23,8 @@ export interface HudState {
   hide?: HideMeter;
   /** Crouching: `Crouching` shows under the stamina bar. */
   crouched: boolean;
+  /** A fed day (a meal yesterday): the sprint lasts longer, and the stamina bar is ringed in gold. */
+  fed: boolean;
   /** Today's duty under the day (`Duty: Farming with Bram`, then `Duty done`), or null for none. */
   duty: string | null;
 }
@@ -87,7 +89,8 @@ function ringPoint(f: number): string {
 
 /**
  * The in-game HUD: compass strip (top centre), day counter and sun dial with today's duty under them (top left), pages
- * held (top right), stamina bar, air timer and the crouch mark (bottom centre), the interaction prompt and a toast.
+ * held (top right), stamina bar (ringed in gold on a fed day), air timer and the crouch mark (bottom centre), the
+ * interaction prompt and a toast.
  * update() is cheap to call every frame; it only touches the DOM when something it shows has changed.
  */
 export class Hud {
@@ -108,7 +111,8 @@ export class Hud {
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
-    strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', hide: '', crouched: false, duty: null as string | null, prompt: null as string | null,
+    strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
+    prompt: null as string | null,
   };
 
   constructor(uiRoot: HTMLElement) {
@@ -197,6 +201,8 @@ export class Hud {
       this.stamina.classList.toggle('low', s.stamina < 0.25);
       if (s.stamina < 1) this.staminaFill.style.transform = `scaleX(${stamina})`;
     }
+
+    if (s.fed !== shown.fed) this.stamina.classList.toggle('fed', (shown.fed = s.fed));
 
     const text = s.hide ? hideMeterText(s.hide) : '';
     const fill = s.hide ? Math.min(1, Math.max(0, s.hide.fill)).toFixed(3) : '';

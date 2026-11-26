@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { AudioEngine, heartbeatBpm } from '../../src/audio/audio';
+import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
 
 test('heartbeat curve', () => { expect(heartbeatBpm(25)).toBe(60); expect(heartbeatBpm(3)).toBe(140); expect(heartbeatBpm(11.5)).toBeCloseTo(100); });
 
@@ -113,6 +113,17 @@ function playEverything(a: AudioEngine): void {
   a.breathStop(4);
   a.scream({ x: 20, z: -8 }, { delay: 0.4, pitch: 1.1, length: 1.5 });
   a.murmur({ x: 2, z: -1 }, 0x9e3779b9);
+  playBase(a);
+}
+
+/** The base's sounds (Task 12), once each: the bell, the cage's lift, every tool, and the cookhouse up and down. */
+function playBase(a: AudioEngine): void {
+  a.bell({ x: 59, z: -12 });
+  a.cageLift({ x: 0, z: 0 }, 10);
+  for (const kind of TOOLS) a.tool(kind, { x: 3, z: -4 });
+  a.cookhouse(0.8);
+  a.cookhouse(0.8);
+  a.cookhouse(0);
 }
 
 test('without an AudioContext, unlock and every sound do nothing and never throw', () => {
@@ -137,6 +148,74 @@ test('without an AudioContext, murmur does nothing and never throws', () => {
     a.murmur({ x: 1, z: 2 }, -1);
   }).not.toThrow();
   expect(a.state).toBe('unavailable');
+});
+
+test('without an AudioContext the new sounds do nothing and never throw', () => {
+  expect(globalThis.AudioContext).toBeUndefined();
+  const a = new AudioEngine();
+  expect(TOOLS).toEqual(['chop', 'till', 'hammer', 'saw', 'pour', 'stir']);
+  expect(() => {
+    playBase(a);
+    a.unlock();
+    playBase(a);
+    a.cageLift({ x: 0, z: 0 }, -1);
+    a.cookhouse(Number.NaN);
+    a.silence();
+  }).not.toThrow();
+  expect(a.state).toBe('unavailable');
+});
+
+test('the base sounds: the bell and each tool sound where they are, the lift lasts its seconds, the cookhouse follows its level', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  lastCtx.currentTime = 2;
+  /** The nodes a call makes, its panners' places, and the latest time it schedules: a param's event or a source's end. */
+  const heard = (play: () => void) => {
+    const from = made.length;
+    play();
+    const mine = made.slice(from);
+    const at = mine.filter((n) => n.panningModel === 'HRTF').map((n) => [(n.positionX as FakeParam).value, (n.positionZ as FakeParam).value]);
+    let last = 0;
+    for (const n of mine) {
+      for (const k of Object.keys(n)) if (n[k] instanceof FakeParam) for (const [, , t] of (n[k] as FakeParam).events) last = Math.max(last, t);
+      for (const [method, args] of n.calls) {
+        const [when = 0, , length] = args as number[];
+        if (method === 'stop') last = Math.max(last, when);
+        if (method === 'start' && length !== undefined) last = Math.max(last, when + length);
+      }
+    }
+    return { nodes: mine.length, at, last };
+  };
+  const bell = heard(() => a.bell({ x: 59, z: -12 }));
+  expect(bell.at).toEqual([[59, -12]]);
+  expect(bell.last).toBeGreaterThan(2 + 2); // a toll rings on
+  for (const kind of TOOLS) {
+    const tool = heard(() => a.tool(kind, { x: 3, z: -4 }));
+    expect(tool.at, kind).toEqual([[3, -4]]);
+    expect(tool.last, kind).toBeLessThan(2 + 1.5); // a stroke, a knock or a pour: brief
+  }
+  const lift = (s: number) => heard(() => a.cageLift({ x: 0, z: 0 }, s)).last;
+  expect(lift(10)).toBeGreaterThan(lift(4) + 5);
+  expect(lift(10)).toBeLessThan(2 + 10 + 2);
+  // The murmur is one long-lived voice, read by probe(): a new level glides it there, silence() takes it to nothing.
+  expect(a.probe().cookhouse).toBe(0);
+  a.cookhouse(0.6);
+  const loud = a.probe().cookhouse!;
+  expect(loud).toBeGreaterThan(0);
+  a.cookhouse(0.3);
+  expect(a.probe().cookhouse).toBeCloseTo(loud / 2, 5);
+  a.silence();
+  expect(a.probe().cookhouse).toBe(0);
+  // In a suspended context the one-shots wait, the clinks too; the murmur's level still follows.
+  lastCtx.state = 'suspended';
+  const quiet = made.length;
+  a.bell({ x: 0, z: 0 });
+  a.tool('chop', { x: 0, z: 0 });
+  a.cageLift({ x: 0, z: 0 }, 5);
+  for (let i = 0; i < 50; i++) a.cookhouse(1);
+  expect(made.length).toBe(quiet);
+  expect(a.probe().cookhouse).toBeGreaterThan(loud);
 });
 
 test('a murmur is placed at its speaker, is soft and brief, and each voice has its own pitch', () => {

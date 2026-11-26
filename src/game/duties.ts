@@ -1,14 +1,13 @@
 import type * as THREE from 'three';
-import type { AudioEngine } from '../audio/audio';
+import type { AudioEngine, Tool } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { ClockEvent, TimePoint } from '../core/clock';
-import { BASE_PROPS, footprint, toWorld } from '../core/baseLayout';
+import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { hasFlag, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
-import { Goats } from '../render/animals';
 import { BedsView } from '../render/crops';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { Interaction, UseAnchor } from './interact';
@@ -17,8 +16,8 @@ import type { RunSystem, StepFrame } from './system';
 // The duties as a run system (spec §6.5; ruling C13): the duty board says each day's duty, a station with work (a
 // field whose bed needs it, the tree to fell, the hearth, the healer's door while someone lies hurt...) starts its
 // task, and the task's mini-steps count the player's E or Use (a press, a hold, a beat) at their stations through the
-// pure DutyRunner (people/tasks). The beds are drawn as they stand (render/crops), the felled trees as stumps
-// (render/base), and the goats amble in the pen (render/animals).
+// pure DutyRunner (people/tasks), each count sounding the step's tool. The beds are drawn as they stand
+// (render/crops); the stumps and the goats are base life's (game/baseLife).
 
 const D = CONFIG.DUTIES;
 
@@ -69,8 +68,16 @@ const DONE: Readonly<Record<TaskId, (n: Named) => string>> = {
 /** The beds' stations, field1..field4. */
 const BEDS = ['bed1', 'bed2', 'bed3', 'bed4'] as const satisfies readonly StationId[];
 
-/** The pen the goats live in. */
-const PEN = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!);
+/**
+ * The tool each task's steps are worked with, in step order (AudioEngine.tool): a count of a rhythm, a tap or a hold
+ * sounds it where it is done. A carry has none (its pick-up thuds) and nor does a step done with bare hands.
+ */
+export const STEP_TOOLS: Readonly<Record<TaskId, readonly (Tool | null)[]>> = {
+  'farm.till': ['till'], 'farm.plant': [null, 'till', null], 'farm.water': [null, 'pour'], 'farm.harvest': ['till', null],
+  'wood.fell': ['chop', null, 'chop'], 'wood.resin': ['hammer', null], 'cook.meal': [null, 'chop', null, 'stir'],
+  'heal.herbs': ['till', null], 'heal.bandage': ['stir', null], 'build.repair': [null, 'saw', null, 'hammer'],
+  'herd.feed': [null, 'pour'], 'herd.mend': [null, 'hammer', 'hammer'],
+};
 
 /** Someone lying at the healer's now, hurt (routine hurtToday): the one a bandage is for, or null. */
 const lyingHurt = (poses: readonly NpcPose[]): NpcId | null =>
@@ -118,8 +125,6 @@ export interface DutyHost {
     readonly sim: { readonly poses: readonly NpcPose[]; cut(id: NpcId, day: number, at: number): void };
     dutyNpc: NpcId | null;
   };
-  /** The forest (BaseProps.setFelled): the felled trees stand as stumps. */
-  readonly trees: { setFelled(count: number): void };
   /** Game seconds per real second (Game.timeScale): a step's dt is real seconds. */
   timeScale(): number;
   /** The task panel (GameUi.taskHud). */
@@ -128,7 +133,7 @@ export interface DutyHost {
   dutyLine(text: string | null): void;
   /** A toast on the next HUD update. */
   notify(text: string): void;
-  readonly audio: Pick<AudioEngine, 'footstep' | 'pickup'>;
+  readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
   /** The journal is open: no work is offered or counted until it closes (a task waits). */
   journalOpen(): boolean;
 }
@@ -145,7 +150,6 @@ export interface DutyHost {
 export class DutySystem implements RunSystem {
   readonly runner = new DutyRunner();
   readonly beds = new BedsView();
-  readonly goats = new Goats(PEN);
   /** Real seconds of play: the task's clock, and its beat grid's. */
   private now = 0;
   /** When the running task began, on `now`, and the bed (1..4) it began at. */
@@ -158,8 +162,6 @@ export class DutySystem implements RunSystem {
   private duty: DutyId | null = null;
   /** That day's repair (people/duties repairToday). */
   private repair: Repair;
-  /** The trees the forest was last drawn with felled, -1 before the first draw. */
-  private shownFelled = -1;
   /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
   private knownOn = 0;
   /** The day a task of that day's duty was done. */
@@ -175,7 +177,7 @@ export class DutySystem implements RunSystem {
 
   constructor(private readonly host: DutyHost) {
     this.repair = repairToday(host.seed, 1);
-    host.scene.add(this.beds, this.goats);
+    host.scene.add(this.beds);
   }
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
@@ -272,7 +274,7 @@ export class DutySystem implements RunSystem {
       now: this.now, dt: f.dt, held: onTask && f.input.useHeld && !this.latched, pressed: onTask && f.input.interact,
       at: Math.hypot(at.x - player.x, at.z - player.z) <= D.reach ? station : null,
     }, this.host.people, f.tp.day, near);
-    this.heard(r, run, f.tp, patient);
+    this.heard(r, run, f.tp, patient, at);
   }
 
   /** Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. */
@@ -284,18 +286,14 @@ export class DutySystem implements RunSystem {
     if (e.type === 'phase' && e.phase === 'night') this.host.notify('The work stops for the night.');
   }
 
-  /** The beds as they stand, the felled trees, the goats, the task panel and the duty line, every drawn frame. */
+  /**
+   * The beds as they stand, the task panel and the duty line, every drawn frame. A draw only reads: the day's duty and
+   * repair are the last step's (a task runs only on a step, which works them out first).
+   */
   draw(): void {
     this.beds.update(this.host.people.beds);
-    const felled = this.host.people.felled;
-    if (felled !== this.shownFelled) {
-      this.host.trees.setFelled(felled);
-      this.shownFelled = felled;
-    }
-    this.goats.update(this.now);
     const run = this.runner.run, flash = this.flash && this.now < this.flash.until ? this.flash.kind : null;
-    const repair = this.repairOn(this.last?.day ?? 1).label;
-    this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash, { repair }) : null);
+    this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash, { repair: this.repair.label }) : null);
     this.host.dutyLine(this.line());
   }
 
@@ -303,11 +301,9 @@ export class DutySystem implements RunSystem {
     this.runner.abandon();
     this.host.panel.show(null);
     this.host.dutyLine(null);
-    // Out of the scene first, so the scene's own disposal never meets the beds' and goats' freed buffers.
-    for (const o of [this.beds, this.goats]) {
-      o.removeFromParent();
-      o.dispose();
-    }
+    // Out of the scene first, so the scene's own disposal never meets the beds' freed buffers.
+    this.beds.removeFromParent();
+    this.beds.dispose();
   }
 
   /** The duty on `day`, worked out once a day and told to the people (TalkCtx.dutyToday), and the day's repair. */
@@ -352,13 +348,19 @@ export class DutySystem implements RunSystem {
   }
 
   /**
-   * A count lights the panel and thuds; a step or the task done chimes; a missed beat lights it red. A bandage done
-   * gets its patient up now (their sickbed cut at this step's time).
+   * A count lights the panel and sounds the step's tool at `at`, its station (STEP_TOOLS), or thuds for a carry; a
+   * step or the task done chimes too; a missed beat lights it red. A bandage done gets its patient up now (their
+   * sickbed cut at this step's time). `stepIndex` is the step that counted until the step result moves it on.
    */
-  private heard(r: StepResult, run: TaskRun, tp: TimePoint, patient: NpcId | null): void {
+  private heard(r: StepResult, run: TaskRun, tp: TimePoint, patient: NpcId | null, at: Pt): void {
     if (r === 'none') return;
     this.flash = { kind: r === 'miss' ? 'miss' : 'hit', until: this.now + FLASH };
-    if (r === 'beat') this.host.audio.footstep(false, 0.8);
+    if (r !== 'miss') {
+      const counted = r === 'beat' ? run.stepIndex : r === 'done' ? run.def.steps.length - 1 : run.stepIndex - 1;
+      const tool = STEP_TOOLS[run.def.id][counted];
+      if (tool) this.host.audio.tool(tool, at);
+      else if (r === 'beat') this.host.audio.footstep(false, 0.8);
+    }
     if (r === 'step' || r === 'done') this.host.audio.pickup();
     if (r !== 'done') return;
     const day = tp.day;

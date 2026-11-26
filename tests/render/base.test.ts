@@ -5,7 +5,8 @@ import {
 } from '../../src/core/baseLayout';
 import { FELL_ORDER } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
-import { buildBase, propParts, propYaw } from '../../src/render/base';
+import { CONFIG } from '../../src/config';
+import { CageView, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
 import { SEAT } from '../../src/render/characters';
 import type { Part } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
@@ -251,6 +252,73 @@ describe('the base, built (spec §5.3)', () => {
       expect(v.y).toBeLessThanOrEqual(0.9);
       expect(v.x >= b.minX - 0.01 && v.x <= b.maxX + 0.01 && v.z >= b.minZ - 0.01 && v.z <= b.maxZ + 0.01).toBe(true);
     }
+  });
+
+  test('the hatch opens and the cage rises over liftSeconds; at rest it is closed', () => {
+    const { hatch, liftSeconds } = CONFIG.CAGE;
+    const shaft = footprint(one('cage'));
+    const v = new CageView();
+    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
+    const car = v.getObjectByName('cageCar')!;
+    const crates = v.getObjectByName('cageCrates')!;
+    /** The ground the two leaves cover, along the hatch's x, and the car's top, or null while it is not drawn. */
+    const shown = (s: number | null, withCrates = false) => {
+      v.pose(s, withCrates);
+      v.updateMatrixWorld(true); // turned to the hatch's frame, as the scene would
+      const m = new THREE.Matrix4(), b = new THREE.Box3();
+      leaves.geometry.computeBoundingBox();
+      let cover = 0;
+      if (leaves.visible) {
+        for (let i = 0; i < leaves.count; i++) {
+          leaves.getMatrixAt(i, m);
+          b.copy(leaves.geometry.boundingBox!).applyMatrix4(m);
+          cover += b.max.x - b.min.x;
+        }
+      }
+      return { cover, top: car.visible ? box(car).max.y : null, crates: crates.visible };
+    };
+    // The opening inside the curb, which the leaves cover shut.
+    const opening = shown(null).cover;
+    expect(opening).toBeGreaterThan(shaft.maxX - shaft.minX - 1);
+    // At rest, and before the rise begins: shut, the cage down out of sight, no crates.
+    for (const s of [null, -5, 0]) expect(shown(s)).toEqual({ cover: opening, top: null, crates: false });
+    expect(cagePose(null)).toEqual({ open: 0, lift: 0 });
+    // The leaves slide apart over CAGE.hatch s, the cage still down.
+    expect(cagePose(hatch / 2).open).toBeCloseTo(0.5, 5);
+    expect(shown(hatch / 2).cover).toBeCloseTo(opening / 2, 1);
+    expect(shown(hatch / 2).top).toBeNull();
+    expect(shown(hatch).cover).toBe(0);
+    expect(cagePose(hatch)).toEqual({ open: 1, lift: 0 });
+    // Then it comes up the shaft over liftSeconds, steadily, its top above the ground once it is up.
+    let prev = -Infinity;
+    for (let k = 1; k <= 8; k++) {
+      const top = shown(hatch + (liftSeconds * k) / 8).top!;
+      expect(top, `lift ${k}/8`).toBeGreaterThan(prev);
+      prev = top;
+    }
+    expect(cagePose(hatch + liftSeconds / 2).lift).toBeCloseTo(0.5, 5);
+    const up = shown(hatch + liftSeconds, true);
+    expect(up.top).toBeGreaterThan(2);
+    expect(up.crates).toBe(true);
+    expect(shown(hatch + liftSeconds + 100, true)).toEqual(up); // and it stays up
+    // The car fits the shaft: inside the curb.
+    const carBox = box(car);
+    expect(carBox.min.x).toBeGreaterThan(shaft.minX);
+    expect(carBox.max.x).toBeLessThan(shaft.maxX);
+    expect(carBox.min.z).toBeGreaterThan(shaft.minZ);
+    expect(carBox.max.z).toBeLessThan(shaft.maxZ);
+    // The crates stand by the hatch, outside its curb, clear of the rim's slots, and are knee to waist high.
+    const c = box(crates);
+    expect(c.max.y).toBeLessThan(1.2);
+    expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(shaft.minX, 0, shaft.minZ), new THREE.Vector3(shaft.maxX, 2, shaft.maxZ)))).toBe(false);
+    for (let i = 0; i < PLACE_SLOTS.cage; i++) {
+      const s = placeSpot('cage', i);
+      expect(c.distanceToPoint(new THREE.Vector3(s.x, 0.5, s.z)), `rim slot ${i}`).toBeGreaterThan(0.6);
+    }
+    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - one('cage').x, c.getCenter(new THREE.Vector3()).z - one('cage').z)).toBeLessThan(4);
+    // Back to rest: shut again.
+    expect(shown(null)).toEqual({ cover: opening, top: null, crates: false });
+    v.dispose();
   });
 
   test('the paths lie flat just above the grass, gate to gate', () => {

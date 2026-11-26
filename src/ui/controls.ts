@@ -16,6 +16,10 @@ export interface Control {
 const CROUCHING =
   'Crouch or stand up. Crouched, you walk slowly and quietly, a Husk behind you senses you only up close, and crops, fences and the trees hide you from people in the base';
 
+/** What the cookhouse's serving table does, for E and the Use button alike (ruling C10). */
+const COOKHOUSE =
+  "At the cookhouse's serving table: eat at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and talk to someone to give it to them";
+
 /** The game's own controls, in the order a new player needs them. */
 export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Click', action: 'Take the mouse into the game (and resume after a pause)' },
@@ -25,6 +29,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
   { keys: 'E', action: 'Use what you face: talk to someone, read the duty board, work at your duty, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
   { keys: 'E (hold)', action: 'Hold down for a duty step that asks you to hold, such as picking a crop: each one counts once held long enough, then let go and hold again' },
+  { keys: 'E (cookhouse)', action: COOKHOUSE },
   { keys: '1–4 or click', action: 'Pick a reply when someone talks with you. Time stands still while you talk; Esc walks away with nothing said' },
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
@@ -67,6 +72,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Crouch', action: `${CROUCHING}. While you crouch the button says Stand, and only a tap on it gets you up: a push to the edge of the ring creeps on` },
   { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
   { keys: 'Use (hold)', action: actionOf(GAME_CONTROLS, 'E (hold)') },
+  { keys: 'Use (cookhouse)', action: COOKHOUSE },
   { keys: 'Tap a reply', action: 'Pick a reply when someone talks with you. Time stands still while you talk' },
   { keys: '× (Leave)', action: 'Walk away from a talk with nothing said' },
   { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },

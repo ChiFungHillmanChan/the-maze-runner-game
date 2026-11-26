@@ -255,6 +255,15 @@ input {
   transform-origin: left;
 }
 
+/* A fed day (a meal yesterday): the bar lasts longer, so it is ringed and filled in gold. */
+.hud-stamina.fed {
+  box-shadow: 0 0 0 1px #d8b04a;
+}
+
+.hud-stamina.fed .hud-meter-fill {
+  background: #f0d48a;
+}
+
 .hud-stamina.low .hud-meter-fill {
   background: #e07a4a;
 }

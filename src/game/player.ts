@@ -18,6 +18,11 @@ export interface PlayerState {
   winded: boolean;
   /** Crouching (ruling C3): slower and quieter, and low cover hides them from the whisperers (people/cover). */
   crouched: boolean;
+  /**
+   * A full bar sprints for PLAYER.sprintSeconds times this: 1, or MEALS.sprintBonus the day after a meal (people/state
+   * sprintScaleOn; base life sets it each step).
+   */
+  sprintScale: number;
 }
 
 export interface MoveInput {
@@ -41,7 +46,7 @@ const MAX_SUBSTEP = 0.25;
 
 export function newPlayer(c: number): PlayerState {
   const ctr = cellCenter(c);
-  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false, crouched: false };
+  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false, crouched: false, sprintScale: 1 };
 }
 
 /**
@@ -80,7 +85,7 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
   }
 
   if (sprinting) {
-    p.stamina = Math.max(0, p.stamina - dt / P.sprintSeconds);
+    p.stamina = Math.max(0, p.stamina - dt / (P.sprintSeconds * p.sprintScale));
     p.sinceSprint = 0;
   } else {
     p.sinceSprint += dt;
