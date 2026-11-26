@@ -58,7 +58,10 @@ export const slotLabel = (s: SlotState, slot: number): string =>
 /** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
 export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
 
-/** Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is (M4: not one that can't be read). */
+/**
+ * Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is. A slot that
+ * can't be read is not empty (M4).
+ */
 export function firstEmptySlot(slots: readonly SlotState[]): number | null {
   const i = slots.indexOf(null);
   return i < 0 ? null : i + 1;
@@ -235,8 +238,9 @@ interface SlotRow {
 /**
  * SHIFTWALL, a seed field, then one row per save slot and Settings. A slot with a run offers Continue, New Game and
  * Import; an empty one, or one whose save can't be read (M4), New Game and Import. New Game and Import over any slot
- * that is not empty need a second tap within CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
- * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
+ * that is not empty need a second tap within CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden
+ * file input; one that is refused leaves the slot as it was and says so under its row. Enter in the seed field starts
+ * in the first empty slot.
  */
 export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;

@@ -54,7 +54,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Tab | Journal | Open or close the journal (Map, Pages, Code). The game keeps running while it is open |
 | Q | Tap a tab | Next journal tab |
 | M | Draw (on the Map tab) | Draw on the map, with time stopped |
-| Wheel | Pinch, or + and − on the map | Zoom the map |
+| Wheel | Pinch, or + and − beside the map | Zoom the map |
 | R | Centre on the map | Centre the map on you |
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc | Pause | Pause |
