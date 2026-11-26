@@ -3,7 +3,9 @@ import type { Effect, Script } from '../talk';
 // Tamsin, the cook (spec §6.2): she trades gossip for help in the kitchen, and knows who eats with whom. Her gossip is
 // earned (rulings P2-R10, P2-R13): it comes only on a day the board has you cooking with her, once her trust has
 // reached its first level, which meeting her alone never does. Before that, a cook's day gives the duty line. Of the
-// three who always eat apart she never says why. Her story starts with a dish nobody else remembers.
+// three who always eat apart she never says why. Gossip tells what people do at a meal, never where they stand: everyone
+// eats in their own cast slot, so a line about places would be wrong on screen. Her story starts with a dish nobody
+// else remembers.
 
 const met: Effect[] = [{ flag: 'met.tamsin' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.tamsin.1' }, { trust: 'storyStep' }];
@@ -69,7 +71,9 @@ export const TAMSIN: Script = {
     known: {
       lines: ["You chop like you're angry at it. Good. Angry is fast."],
       replies: [
-        { text: 'Heard anything good?', next: 'notToday' },
+        // Twins: off a kitchen day she keeps her gossip back; on one she has just given you the day's.
+        { text: 'Heard anything good?', when: { dutyToday: false }, next: 'notToday' },
+        { text: 'Anything else going round?', when: { dutyToday: true }, next: 'thatsAll' },
         { text: "I'll leave you to it.", next: 'end' },
         story,
         meal,
@@ -105,6 +109,13 @@ export const TAMSIN: Script = {
       replies: [
         { text: "I'll hold you to that.", next: 'end' },
         { text: 'Fine. Be like that.', next: 'end' },
+      ],
+    },
+    thatsAll: {
+      lines: ["That was today's. One piece of news per pot. Come back the next time the board sends you to me."],
+      replies: [
+        { text: "I'll hold you to that.", next: 'end' },
+        { text: 'You drive a hard bargain.', next: 'end' },
       ],
     },
     why: {
@@ -144,9 +155,9 @@ export const TAMSIN: Script = {
   everyday: [
     // Kitchen gossip, earned: who eats with whom.
     { text: 'Ivo eats twice and says the second bowl is for Cass. Cass has never once had seconds.', when: gossip },
-    { text: 'Oren waits to see where Mara stands to eat, then goes as far from her as the cookhouse allows. Every meal.', when: gossip },
-    { text: "Dace, Lio and Wren take their bowls to the far end, the three of them, apart from everyone. Always. Don't ask me why.", when: gossip },
-    { text: "Sol eats without a word, and whoever stands next to him doesn't try one. Nobody ever asked them not to. They just don't.", when: gossip },
+    { text: "Oren won't lift his spoon until Mara has lifted hers. Then he has to finish first. Every meal. She has no idea it's a race.", when: gossip },
+    { text: "Dace, Lio and Wren eat in the middle of everyone and are still somehow apart. Not a word to anyone else, every meal. Don't ask me why.", when: gossip },
+    { text: "Sol eats without a word, and nobody tries to get one out of him any more. Nobody was ever told not to. They just stopped.", when: gossip },
     // A cook's day with her, before her gossip is earned.
     { text: "You're mine today. Wash your hands, then chop. Small pieces. Smaller than that.", when: { dutyToday: true } },
     { text: "You eat like you've never seen food. Slow down. It isn't going anywhere.", when: { days: [1, 3] } },

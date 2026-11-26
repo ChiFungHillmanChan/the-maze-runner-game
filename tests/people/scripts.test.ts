@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { SCRIPTS, fallbackScript, scriptFor } from '../../src/people/lines';
-import { checkScript, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
+import { checkScript, chooseReply, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
 // and for the common set (Task 6's table); then Rook's and Sol's own lines.
@@ -73,7 +73,14 @@ test('each script has the common set', () => {
       expect(t.lines.length, `${id}: level ${level} lines`).toBeLessThanOrEqual(2);
       const meal = t.replies.filter((r) => same(r.when, { carrying: 'meal' }));
       const told = t.replies.filter((r) => same(r.when, { notFlag: story }));
-      expect(t.replies.length - meal.length - told.length, `${id}: level ${level}'s own replies`).toBe(2);
+      // Two of their own on show at once. A pair of twins gated on dutyToday counts once: one shows on a day of the
+      // duty with them, the other on any other day (Tamsin's, on her gossip).
+      const own = t.replies.filter((r) => !meal.includes(r) && !told.includes(r));
+      for (const r of own) if (r.when) expect(Object.keys(r.when), `${id}: level ${level}: ${r.text}`).toEqual(['dutyToday']);
+      for (const dutyToday of [false, true]) {
+        const shown = own.filter((r) => r.when?.dutyToday === undefined || r.when.dutyToday === dutyToday);
+        expect(shown, `${id}: level ${level}'s own replies${dutyToday ? ' on a duty day' : ''}`).toHaveLength(2);
+      }
       expect(meal, `${id}: level ${level} meal reply`).toHaveLength(1);
       expect(meal[0].effects).toEqual([{ giveMeal: true }]);
       expect(meal[0].next).not.toBe('end');
@@ -275,6 +282,48 @@ describe('the eight of the duties and the watch', () => {
     expect(view(SCRIPTS.kit!, { trust: 24, flags: met('kit') }).node).not.toBe(SCRIPTS.kit!.openers[at(SCRIPTS.kit!, ONCE[2][2])].node);
     expect(view(SCRIPTS.kit!, { trust: 25, flags: met('kit') }).node).toBe(SCRIPTS.kit!.openers[at(SCRIPTS.kit!, ONCE[2][2])].node);
     expect(view(SCRIPTS.mara!, { trust: 20, flags: met('mara') }).node).toBe(SCRIPTS.mara!.openers[at(SCRIPTS.mara!, ONCE[0][2])].node);
+  });
+
+  test("Tamsin never sends you back to her kitchen on a day you're in it, and her gossip places nobody", () => {
+    const tamsin = SCRIPTS.tamsin!;
+    /** The text of every line said in every talk that opens at `o`, following every reply on show to its end. */
+    const heard = (o: Partial<TalkCtx>): string[] => {
+      const c = ctx('tamsin', o);
+      const out: string[] = [];
+      const seen = new Set<string>();
+      const go = (v: ReturnType<typeof view>): void => {
+        if (seen.has(v.node)) return;
+        seen.add(v.node);
+        out.push(...v.lines);
+        for (const r of v.replies) {
+          const next = chooseReply(tamsin, v, r.index, c).view;
+          if (next) go(next);
+        }
+      };
+      go(view(tamsin, o));
+      return out;
+    };
+    const backToKitchen = /a day you're in my kitchen/;
+    for (const trust of [25, 50, 75]) {
+      for (const day of [1, 2, 3, 4, 9]) {
+        // A day in her kitchen: her gossip leads, and nothing she says sends you to her kitchen.
+        const kitchen = heard({ trust, day, flags: met('tamsin'), dutyToday: true });
+        expect(group(tamsin, { trust: [1, 3], dutyToday: true })).toContain(kitchen[0]);
+        for (const l of kitchen) expect(l, `trust ${trust}, day ${day}`).not.toMatch(backToKitchen);
+      }
+    }
+    // Any other day at level 1, asking for news still gets the nudge to come and cook.
+    const known = view(tamsin, { trust: 25, flags: met('tamsin') });
+    const ask = known.replies.find((r) => r.text === 'Heard anything good?')!;
+    expect(chooseReply(tamsin, known, ask.index, ctx('tamsin', { trust: 25, flags: met('tamsin') })).view!.lines[0]).toMatch(backToKitchen);
+    // On a kitchen day the twin shows instead.
+    const cooking = view(tamsin, { trust: 25, flags: met('tamsin'), dutyToday: true });
+    expect(cooking.replies.map((r) => r.text)).not.toContain('Heard anything good?');
+    expect(cooking.replies.map((r) => r.text)).toContain('Anything else going round?');
+    // Everyone eats in their own cast slot, so gossip says what people do at a meal, never where they stand.
+    for (const l of group(tamsin, { trust: [1, 3], dutyToday: true })) {
+      expect(l, l).not.toMatch(/\b(far end|as far|far from|end of the|next to|stands?|sits?|across from)\b/i);
+    }
   });
 
   test('Fen is curt until you help with the animals, then thaws once', () => {
