@@ -5,7 +5,8 @@ import { inSealed } from './sealed';
 import { SECTOR_OF_CELL } from './sectors';
 
 // The runners' chart laid over the player's own sight (planner's call C3). The chart covers zones A–F, but never the
-// sealed block, which no runner has been inside, nor a vault: the map must give neither away.
+// sealed block, which no runner has been inside, nor a vault's own cell. (The map does mark where a vault is, once its
+// front cell is seen.)
 
 const chartableCache = new WeakMap<Layout, Uint8Array>();
 
