@@ -39,12 +39,12 @@ const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task'>, { prompt
 };
 
 /**
- * A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with, a field
- * with work offers it, and a running task's station says what its step does there.
+ * A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with, a station
+ * with work says what it begins, and a running task's station says what its step does there.
  */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
-  if (t.kind === 'duty') return { prompt: t.station.startsWith('bed') ? 'Work the field' : 'Start work here', verb: 'Work' };
+  if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
   if (t.kind === 'task') return { prompt: t.prompt, verb: t.verb };
   return USE[t.kind];
 }

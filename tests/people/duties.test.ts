@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_PROPS, BASE_SOLIDS, type BaseBox } from '../../src/core/baseLayout';
-import { BOARD_DUTIES, DUTY_WITH, FIXED_STATIONS, boardDutyFrom, boardDuty, stationSpot, type DutyId } from '../../src/people/duties';
+import { BASE_PROPS, BASE_SOLIDS, SPAWN, TREES, footprint, type BaseBox } from '../../src/core/baseLayout';
+import {
+  BOARD_DUTIES, DUTY_WITH, FELL_ORDER, FIXED_STATIONS, REPAIRS, RESIN_TREES, boardDutyFrom, boardDuty, repairToday, stationSpot,
+  type DutyId,
+} from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot, type PlaceId } from '../../src/people/places';
 
 // Duties and where their stations stand (ruling C12, Review Focus 5). Pure.
@@ -13,6 +16,52 @@ const hits = (x: number, z: number, b: BaseBox) => {
   return dx * dx + dz * dz < R * R;
 };
 const ALL_DUTIES: readonly DutyId[] = ['farmer', 'woodcutter', 'cook', 'healer', 'builder', 'herder'];
+type Pt = { x: number; z: number };
+const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
+/** Every slot a person stands in. */
+const SLOTS = (Object.keys(PLACE_SLOTS) as PlaceId[]).flatMap((place) =>
+  Array.from({ length: PLACE_SLOTS[place] }, (_, k) => ({ id: `${place} ${k}`, ...placeSpot(place, k) })));
+const FIXED = FIXED_STATIONS.map((id) => ({ id, ...stationSpot(id, 1, 1, 0) }));
+
+/**
+ * What a player can reach on foot from SPAWN: a flood fill over a lattice every STEP m, a node open when a player
+ * circle there overlaps no solid (as baseLayout.test's). Built once, on first use.
+ */
+let reachedFrom: ((p: Pt) => boolean) | null = null;
+function reachable(p: Pt): boolean {
+  if (!reachedFrom) {
+    const WALL_FACE = ((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) * CONFIG.CELL) / 2 - CONFIG.WALL_T / 2;
+    const STEP = 0.25, LIM = Math.floor((WALL_FACE - R) / STEP), SIDE = 2 * LIM + 1, BUCKET = 4;
+    const buckets = new Map<string, BaseBox[]>();
+    for (const b of BASE_SOLIDS) {
+      for (let bx = Math.floor((b.minX - R) / BUCKET); bx <= Math.floor((b.maxX + R) / BUCKET); bx++) {
+        for (let bz = Math.floor((b.minZ - R) / BUCKET); bz <= Math.floor((b.maxZ + R) / BUCKET); bz++) {
+          const k = `${bx},${bz}`;
+          buckets.set(k, [...(buckets.get(k) ?? []), b]);
+        }
+      }
+    }
+    const open = (x: number, z: number) => !(buckets.get(`${Math.floor(x / BUCKET)},${Math.floor(z / BUCKET)}`) ?? []).some((b) => hits(x, z, b));
+    const idx = (i: number, j: number) => (j + LIM) * SIDE + (i + LIM);
+    const node = (m: number) => Math.round(Math.max(-LIM * STEP, Math.min(LIM * STEP, m)) / STEP);
+    const seen = new Uint8Array(SIDE * SIDE);
+    const queue = [[node(SPAWN.x), node(SPAWN.z)]];
+    seen[idx(queue[0][0], queue[0][1])] = 1;
+    for (let q = 0; q < queue.length; q++) {
+      const [i, j] = queue[q];
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ni = i + di, nj = j + dj;
+        if (Math.abs(ni) > LIM || Math.abs(nj) > LIM || seen[idx(ni, nj)]) continue;
+        if (open(ni * STEP, nj * STEP)) {
+          seen[idx(ni, nj)] = 1;
+          queue.push([ni, nj]);
+        } else seen[idx(ni, nj)] = 2;
+      }
+    }
+    reachedFrom = (q) => seen[idx(node(q.x), node(q.z))] === 1;
+  }
+  return reachedFrom(p);
+}
 
 describe('station spots (ruling C12)', () => {
   const spots = FIXED_STATIONS.map((id) => ({ id, ...stationSpot(id, 1, 1, 0) }));
@@ -67,21 +116,118 @@ describe('station spots (ruling C12)', () => {
     expect(Math.abs(Math.abs(trough.z - pen.z) - pen.d / 2)).toBeLessThan(2);
   });
 
-  test('the stations of the tasks to come are not yet laid out', () => {
-    for (const id of ['fellTree', 'resin', 'repair'] as const) expect(() => stationSpot(id, 1, 1, 0)).toThrow(RangeError);
+});
+
+describe('the stations that move: the tree to fell, the resin tree, the repair', () => {
+  const meet = placeSpot('meetForest', 0), edge = placeSpot('forestEdge', 0);
+  const trunk = (i: number) => TREES[i];
+
+  test('trees fall nearest the base first; every fell spot of the first 60 is clear and reachable', () => {
+    expect(new Set(FELL_ORDER).size).toBe(FELL_ORDER.length);
+    for (const i of FELL_ORDER) {
+      expect(Number.isInteger(i) && i >= 0 && i < TREES.length).toBe(true);
+      expect(RESIN_TREES).not.toContain(i);
+      expect(dist(trunk(i), meet), `tree ${i}`).toBeGreaterThan(8);
+    }
+    // Every other tree: only the resin trees and those by the forest meeting place stand for ever.
+    const kept = TREES.map((_, i) => i).filter((i) => !FELL_ORDER.includes(i) && !RESIN_TREES.includes(i));
+    for (const i of kept) expect(dist(trunk(i), meet), `tree ${i}`).toBeLessThanOrEqual(8);
+    for (let k = 1; k < FELL_ORDER.length; k++) {
+      expect(Math.hypot(trunk(FELL_ORDER[k]).x, trunk(FELL_ORDER[k]).z)).toBeGreaterThanOrEqual(Math.hypot(trunk(FELL_ORDER[k - 1]).x, trunk(FELL_ORDER[k - 1]).z));
+    }
+    const bad: string[] = [];
+    for (let felled = 0; felled < 60; felled++) {
+      const t = trunk(FELL_ORDER[felled]), s = stationSpot('fellTree', 1, 1, felled);
+      expect(stationSpot('fellTree', 30, 4, felled)).toEqual(s); // the day and seed move it not
+      // A metre off the bark, on the side toward the base centre.
+      expect(dist(s, t) - t.r, `felled ${felled}`).toBeCloseTo(1, 6);
+      expect(Math.hypot(s.x, s.z)).toBeLessThan(Math.hypot(t.x, t.z));
+      if (BASE_SOLIDS.some((b) => hits(s.x, s.z, b))) bad.push(`felled ${felled}: in a solid`);
+      if (!reachable(s)) bad.push(`felled ${felled}: not reached from SPAWN`);
+    }
+    expect(bad).toEqual([]);
+    expect(() => stationSpot('fellTree', 1, 1, FELL_ORDER.length)).toThrow(RangeError);
+  });
+
+  test("the resin trees are the three nearest the forest's edge; their spot is clear and reachable, one tree a day", () => {
+    expect(RESIN_TREES).toHaveLength(3);
+    const far = Math.max(...RESIN_TREES.map((i) => dist(trunk(i), edge)));
+    for (let i = 0; i < TREES.length; i++) if (!RESIN_TREES.includes(i)) expect(dist(trunk(i), edge)).toBeGreaterThan(far);
+    const seen = new Set<string>();
+    for (let day = 1; day <= 6; day++) {
+      const s = stationSpot('resin', day, 1, 0);
+      expect(stationSpot('resin', day, 5, 12)).toEqual(s);
+      const at = RESIN_TREES.find((i) => Math.abs(dist(s, trunk(i)) - trunk(i).r - 1) < 1e-6);
+      expect(at, `day ${day}`).toBeDefined();
+      seen.add(`${s.x},${s.z}`);
+      expect(BASE_SOLIDS.some((b) => hits(s.x, s.z, b))).toBe(false);
+      expect(reachable(s)).toBe(true);
+    }
+    expect(seen.size).toBe(3);
+  });
+
+  test('a repair a day: a hut door, the Chart House front or the pen gate, each clear and reachable', () => {
+    const labels = REPAIRS.map((r) => r.label);
+    expect(labels).toEqual([
+      'the door of hut 1', 'the door of hut 2', 'the door of hut 3', 'the door of hut 4', 'the door of hut 5', 'the door of hut 6',
+      'the Chart House door', 'the pen gate',
+    ]);
+    const seen = new Set<string>();
+    for (const seed of SEEDS) {
+      for (let day = 1; day <= 40; day++) {
+        const r = repairToday(seed, day);
+        expect(repairToday(seed, day)).toEqual(r);
+        expect(labels).toContain(r.label);
+        expect(stationSpot('repair', day, seed, 3)).toEqual({ x: r.x, z: r.z });
+        seen.add(r.label);
+      }
+    }
+    expect([...seen].sort()).toEqual([...labels].sort());
+    // Each stands out from the middle of its building's front (the pen's gate is its front's middle).
+    const ids = ['hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6', 'chartHouse', 'pen'];
+    REPAIRS.forEach((r, i) => {
+      const p = BASE_PROPS.find((q) => q.id === ids[i])!, b = footprint(p);
+      expect(Math.min(Math.abs(r.x - p.x), Math.abs(r.z - p.z)), r.label).toBeLessThan(1e-6);
+      const out = Math.hypot(Math.max(b.minX - r.x, 0, r.x - b.maxX), Math.max(b.minZ - r.z, 0, r.z - b.maxZ));
+      expect(out, r.label).toBeGreaterThan(R);
+      expect(out, r.label).toBeLessThan(CONFIG.DUTIES.reach + 2);
+      expect(reachable(r), r.label).toBe(true);
+    });
+  });
+
+  test('the moving stations keep the fixed ones\' rules: 2.5 m from every fixed station and every slot, clear of the solids', () => {
+    const moving = [
+      ...Array.from({ length: 60 }, (_, felled) => ({ id: `fellTree ${felled}`, ...stationSpot('fellTree', 1, 1, felled) })),
+      ...[1, 2, 3].map((day) => ({ id: `resin day ${day}`, ...stationSpot('resin', day, 1, 0) })),
+      ...REPAIRS.map((r) => ({ id: r.label, x: r.x, z: r.z })),
+    ];
+    const bad: string[] = [];
+    for (const m of moving) {
+      if (BASE_SOLIDS.some((b) => hits(m.x, m.z, b))) bad.push(`${m.id}: in a solid`);
+      for (const q of [...FIXED, ...SLOTS]) if (dist(m, q) < 2.5) bad.push(`${m.id} / ${q.id}: ${dist(m, q).toFixed(2)} m`);
+    }
+    expect(bad).toEqual([]);
   });
 });
 
 describe('the duty board (ruling C13)', () => {
-  test('the farmer comes only on odd days, and on day 1', () => {
-    for (const seed of SEEDS) {
-      expect(boardDuty(seed, 1)).toBe('farmer');
-      for (let day = 1; day <= 60; day++) {
-        const d = boardDuty(seed, day);
-        if (day % 2 === 0) expect(d, `seed ${seed} day ${day}`).not.toBe('farmer');
-        expect(boardDuty(seed, day)).toBe(d);
-      }
-    }
+  test('the board gives the farmer on day 1, never the same duty two days running, the farmer only on odd days and the woodcutter only on even', () => {
+    expect([...BOARD_DUTIES].sort()).toEqual([...ALL_DUTIES].sort());
+    const days = (seed: number) => Array.from({ length: 60 }, (_, i) => boardDuty(seed, i + 1));
+    const first = SEEDS.map(days);
+    SEEDS.forEach((seed, k) => {
+      const list = first[k];
+      expect(list[0]).toBe('farmer');
+      list.forEach((d, i) => {
+        const day = i + 1;
+        expect(d, `seed ${seed} day ${day}`).not.toBeNull();
+        if (i > 0) expect(d, `seed ${seed} day ${day}`).not.toBe(list[i - 1]);
+        if (d === 'farmer') expect(day % 2, `seed ${seed} day ${day}`).toBe(1);
+        if (d === 'woodcutter') expect(day % 2, `seed ${seed} day ${day}`).toBe(0);
+      });
+    });
+    // The same for a seed, asked again after the others.
+    expect(SEEDS.map(days)).toEqual(first);
   });
 
   test('with every duty on the board: never the day before\'s, the farmer on odd days and the woodcutter on even, never nothing', () => {

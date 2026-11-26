@@ -5,11 +5,11 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { worldToCell } from '../../src/core/grid';
 import { rngFor } from '../../src/core/rng';
 import { isYard } from '../../src/core/sectors';
-import { arriveAt } from '../../src/people/cage';
+import { arriveAt, cageEvent } from '../../src/people/cage';
 import { CAST, npcDef, type NpcDef } from '../../src/people/cast';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
 import {
-  CYCLE, cycleSeconds, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose, type Stop,
+  CYCLE, cycleSeconds, hurtToday, meetingPlace, plannedStops, poseAt, presentAt, stopsFor, type NpcPose, type Stop,
 } from '../../src/people/routine';
 import { WALK_GRAPH, nodeNear, routeBetween } from '../../src/people/walkGraph';
 
@@ -314,7 +314,8 @@ describe('routines (spec §6.3)', () => {
   test('the work places: Rook goes round three, Bram farms on odd days and cuts wood on even, the cage on supplies days', () => {
     const rook = npcDef('rook'), ewan = npcDef('ewan'), bram = npcDef('bram');
     for (const seed of SEEDS) {
-      const places = (def: NpcDef, day: number) => stopsFor(def, day, seed).filter((s) => s.activity === 'work').map((s) => `${s.place}:${s.slot}`);
+      // As planned: on a day someone is hurt, their work is a sickbed instead (the hurt tests below).
+      const places = (def: NpcDef, day: number) => plannedStops(def, day, seed).filter((s) => s.activity === 'work').map((s) => `${s.place}:${s.slot}`);
       expect(places(rook, 1)).toEqual(['chartHouse:1', 'fields:2', 'workshop:2']);
       expect(places(bram, 1)).toEqual(['fields:0']);
       expect(places(bram, 2)).toEqual(['forestEdge:0']);
@@ -328,5 +329,115 @@ describe('routines (spec §6.3)', () => {
         expect(poseAt(def, at(7, 200), seed).place).not.toBe('cage');
       }
     }
+  });
+});
+
+describe('the hurt at the healer\'s (Task 11)', () => {
+  /** When `def` stands still after a cut at `cutAt`: the first sample, every STEP s, at which they stand once more. */
+  const STEP = 0.25;
+  function afterCut(def: NpcDef, day: number, seed: number, cutAt: number): { arrived: number; jump: string | null } {
+    let last = poseAt(def, at(day, cutAt), seed, cutAt);
+    for (let t = cutAt + STEP; t < CYCLE; t += STEP) {
+      const p = poseAt(def, at(day, t), seed, cutAt);
+      const moved = dist(p, last);
+      if (!(moved <= speedOf(def) * STEP + 1e-6)) return { arrived: t, jump: `${moved.toFixed(2)} m in ${STEP} s at ${t}` };
+      if (p.gait === 'still' && t > cutAt + STEP) return { arrived: t, jump: null };
+      last = p;
+    }
+    return { arrived: CYCLE, jump: null };
+  }
+
+  test("the hurt NPC lies at the healer's until bandaged", () => {
+    const seed = 4, day = 2;
+    const id = hurtToday(seed, day);
+    expect(id).not.toBeNull();
+    const def = npcDef(id!);
+    const noon = poseAt(def, at(day, 300), seed);
+    expect(noon).toMatchObject({ activity: 'hurt', place: 'healer', gait: 'still', onStage: true });
+    expect(dist(noon, placeSpot('healer', 1))).toBeLessThan(EPS);
+    // The lie falls forward along the way they face (render/characters 'lie'), so they face out from the healer's:
+    // their whole length, LIE m of it, lies out in the yard, clear of every wall and trunk.
+    const LIE = 1.8;
+    for (let d = 0; d <= LIE; d += 0.1) {
+      const p = { x: noon.x + Math.sin(noon.yaw) * d, z: noon.z - Math.cos(noon.yaw) * d };
+      expect(BASE_SOLIDS.every((b) => pointBox(p, b) > 0), `${d.toFixed(1)} m along`).toBe(true);
+    }
+    // Their work stops became one hurt stop, from the first one's time to supper; the rest of the day is as planned.
+    const plan = plannedStops(def, day, seed), stops = stopsFor(def, day, seed);
+    const work = plan.filter((s) => s.activity === 'work');
+    expect(work.length).toBeGreaterThan(0);
+    expect(stops.filter((s) => s.activity === 'work')).toEqual([]);
+    expect(stops.filter((s) => s.activity === 'hurt')).toEqual([{ from: work[0].from, place: 'healer', slot: 1, activity: 'hurt' }]);
+    expect(stops.filter((s) => s.activity !== 'hurt')).toEqual(plan.filter((s) => s.activity !== 'work'));
+    // Bandaged at noon, they are back at the work of that hour.
+    const cutAt = 300;
+    const resumed = [...work].reverse().find((s) => s.from <= cutAt)!;
+    const back = poseAt(def, at(day, afterCut(def, day, seed, cutAt).arrived + 1), seed, cutAt);
+    expect(back).toMatchObject({ activity: 'work', gait: 'still', place: resumed.place });
+    expect(dist(back, placeSpot(resumed.place, resumed.slot))).toBeLessThan(EPS);
+    // Unbandaged, supper ends it.
+    const supper = stops.find((s) => s.activity === 'eat' && s.from > work[0].from)!;
+    expect(poseAt(def, at(day, supper.from - 1), seed).activity).toBe('hurt');
+    expect(poseAt(def, at(day, supper.from + 1), seed).activity).toBe('eat');
+    // Nobody else's day changes.
+    for (const other of CAST.filter((d) => d.id !== id)) expect(stopsFor(other, day, seed), other.id).toEqual(plannedStops(other, day, seed));
+    // Nobody is hurt on days 1 and 3, nor any day but every third from day 2.
+    for (const s of SEEDS) {
+      expect(hurtToday(s, 1)).toBeNull();
+      expect(hurtToday(s, 3)).toBeNull();
+      for (const d of CAST) for (const k of [1, 3]) expect(stopsFor(d, k, s)).toEqual(plannedStops(d, k, s));
+    }
+    // Over days 1..60: a person at work in the base, never Juno, a runner or a whisperer; not Rook or Ewan on a supplies day.
+    const picked = new Set<string>();
+    for (const s of SEEDS) {
+      for (let d = 1; d <= 60; d++) {
+        const h = hurtToday(s, d);
+        expect(h === null, `seed ${s} day ${d}`).toBe(d % 3 !== 2);
+        if (h === null) continue;
+        expect(hurtToday(s, d)).toBe(h);
+        const hd = npcDef(h);
+        expect(h).not.toBe('juno');
+        expect(hd.gate, h).toBeUndefined();
+        expect(hd.whisperer, h).toBeUndefined();
+        expect(hd.arrivesOn === undefined || hd.arrivesOn < d, `${h} day ${d}`).toBe(true);
+        if (cageEvent(d)?.kind === 'supplies') expect(['rook', 'ewan']).not.toContain(h);
+        picked.add(h);
+      }
+    }
+    expect(picked.size).toBeGreaterThan(4);
+  });
+
+  test('a walk from a cut ends before the next stop begins, with time to spare: the bandaged, and the whisperers cut mid-meeting', () => {
+    const SPARE = 2 * YIELD_MAX;
+    const bad: string[] = [];
+    let cases = 0;
+    /** After a cut at `cutAt` they walk on unbroken, and once standing again stand SPARE s or more before moving on. */
+    const check = (def: NpcDef, day: number, seed: number, cutAt: number) => {
+      const { arrived, jump } = afterCut(def, day, seed, cutAt);
+      const where = `${def.id} day ${day} seed ${seed} cut at ${cutAt.toFixed(1)}`;
+      if (jump) bad.push(`${where}: jumped ${jump}`);
+      const there = poseAt(def, at(day, arrived), seed, cutAt), later = poseAt(def, at(day, arrived + SPARE - STEP), seed, cutAt);
+      if (!(later.gait === 'still' && dist(there, later) < EPS)) bad.push(`${where}: stood ${there.place} from ${arrived}, moving again before ${SPARE} s`);
+      cases++;
+    };
+    for (const seed of SEEDS) {
+      for (let day = 2; day <= 59; day += 3) {
+        const id = hurtToday(seed, day);
+        if (!id) continue;
+        const def = npcDef(id), hurt = stopsFor(def, day, seed).find((s) => s.activity === 'hurt')!;
+        const end = stopsFor(def, day, seed).find((s) => s.from > hurt.from)!.from;
+        // Bandaged on the way there, the moment they lie down, and through the day to the last seconds before supper.
+        for (let cutAt = hurt.from + 5; cutAt < end; cutAt += 23) check(def, day, seed, cutAt);
+        check(def, day, seed, end - 1);
+      }
+      for (const day of [1, 4, 9, 16]) {
+        for (const def of WHISPERERS) {
+          const stops = stopsFor(def, day, seed), k = stops.findIndex((s) => s.activity === 'meet');
+          for (let cutAt = stops[k].from + 2; cutAt < stops[k + 1].from; cutAt += 29) check(def, day, seed, cutAt);
+        }
+      }
+    }
+    none(bad);
+    expect(cases).toBeGreaterThan(300);
   });
 });

@@ -2,20 +2,23 @@ import type * as THREE from 'three';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { ClockEvent, TimePoint } from '../core/clock';
-import { BASE_PROPS, toWorld } from '../core/baseLayout';
+import { BASE_PROPS, footprint, toWorld } from '../core/baseLayout';
 import { npcDef, type NpcId } from '../people/cast';
-import { DUTY_WITH, boardDuty, stationSpot, type DutyId, type StationId } from '../people/duties';
+import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { hasFlag, type PeopleState } from '../people/state';
-import { DutyRunner, TASKS, farmTaskFor, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { Goats } from '../render/animals';
 import { BedsView } from '../render/crops';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { Interaction, UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
 
-// The duties as a run system (spec §6.5; ruling C13): the duty board says each day's duty, a field whose bed needs
-// work starts its task, and the task's mini-steps count the player's E or Use (a press, a hold, a beat) at their
-// stations through the pure DutyRunner (people/tasks). The beds are drawn as they stand (render/crops).
+// The duties as a run system (spec §6.5; ruling C13): the duty board says each day's duty, a station with work (a
+// field whose bed needs it, the tree to fell, the hearth, the healer's door while someone lies hurt...) starts its
+// task, and the task's mini-steps count the player's E or Use (a press, a hold, a beat) at their stations through the
+// pure DutyRunner (people/tasks). The beds are drawn as they stand (render/crops), the felled trees as stumps
+// (render/base), and the goats amble in the pen (render/animals).
 
 const D = CONFIG.DUTIES;
 
@@ -37,13 +40,41 @@ export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(D
 /** What the duty board says on a day with duty `d`, or with none. */
 export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
 
+/** Who a task is for and the day's repair: what the words for a bandage and a repair name. */
+interface Named {
+  patient: NpcId | null;
+  repair: Repair;
+}
+
+const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const nameOf = (id: NpcId | null): string => (id ? npcDef(id).name : 'them');
+
+/** What E at a task's start begins. */
+const BEGIN: Readonly<Record<TaskId, (n: Named) => string>> = {
+  'farm.till': () => 'Work the field', 'farm.plant': () => 'Work the field', 'farm.water': () => 'Work the field',
+  'farm.harvest': () => 'Work the field', 'wood.fell': () => 'Fell the tree', 'wood.resin': () => 'Tap the tree for resin',
+  'cook.meal': () => 'Cook a meal', 'heal.herbs': () => 'Gather herbs', 'heal.bandage': (n) => `Bandage ${nameOf(n.patient)}`,
+  'build.repair': (n) => `Mend ${n.repair.label}`, 'herd.feed': () => 'Feed the goats', 'herd.mend': () => 'Mend the pen fence',
+};
+
 /** The toast when a task is done. */
-const DONE: Readonly<Record<TaskId, string>> = {
-  'farm.till': 'The field is dug.', 'farm.plant': 'The field is sown.', 'farm.water': 'The field is watered.', 'farm.harvest': 'The crop is in the store.',
+const DONE: Readonly<Record<TaskId, (n: Named) => string>> = {
+  'farm.till': () => 'The field is dug.', 'farm.plant': () => 'The field is sown.', 'farm.water': () => 'The field is watered.',
+  'farm.harvest': () => 'The crop is in the store.', 'wood.fell': () => 'The tree is down.',
+  'wood.resin': () => 'The resin is at the workbench.', 'cook.meal': () => 'The meal is cooked.', 'heal.herbs': () => "The herbs are at the healer's.",
+  'heal.bandage': (n) => `${nameOf(n.patient)} is bandaged.`, 'build.repair': (n) => `${upper(n.repair.label)} is mended.`,
+  'herd.feed': () => 'The goats are fed.', 'herd.mend': () => 'The pen fence is mended.',
 };
 
 /** The beds' stations, field1..field4. */
 const BEDS = ['bed1', 'bed2', 'bed3', 'bed4'] as const satisfies readonly StationId[];
+
+/** The pen the goats live in. */
+const PEN = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!);
+
+/** Someone lying at the healer's now, hurt (routine hurtToday): the one a bandage is for, or null. */
+const lyingHurt = (poses: readonly NpcPose[]): NpcId | null =>
+  poses.find((p) => p.onStage && p.activity === 'hurt' && p.gait === 'still')?.id ?? null;
 
 /** Work goes on by day and through dusk; nightfall drops it (DutyRunner.onClock) and nothing offers more until morning. */
 const working = (tp: TimePoint): boolean => tp.phase === 'day' || tp.phase === 'dusk';
@@ -79,8 +110,16 @@ export interface DutyHost {
   readonly scene: THREE.Object3D;
   /** The stores, the beds, trust and the flags (Game.people): a finished task changes them. */
   readonly people: PeopleState;
-  /** The people (PeopleSystem): who is on stage, and who today's duty is with, which they are told. */
-  readonly crowd: { readonly sim: { readonly poses: readonly NpcPose[] }; dutyNpc: NpcId | null };
+  /**
+   * The people (PeopleSystem): who is on stage, and who today's duty is with, which they are told. A bandage done
+   * cuts its patient's sickbed short (PeopleSim.cut), so they get up and go back to work.
+   */
+  readonly crowd: {
+    readonly sim: { readonly poses: readonly NpcPose[]; cut(id: NpcId, day: number, at: number): void };
+    dutyNpc: NpcId | null;
+  };
+  /** The forest (BaseProps.setFelled): the felled trees stand as stumps. */
+  readonly trees: { setFelled(count: number): void };
   /** Game seconds per real second (Game.timeScale): a step's dt is real seconds. */
   timeScale(): number;
   /** The task panel (GameUi.taskHud). */
@@ -95,16 +134,18 @@ export interface DutyHost {
 }
 
 /**
- * The duty board, the fields' work and the task running now. The board and every field with work are use targets
- * (priority 0); while a task runs, one `task` target stands at its step's station (priority 2, DUTIES.reach), so the
- * task owns the press there over anyone nearer (Review Focus 5). E or Use counts toward the task only on a frame whose
- * target is that one, and a hold only while it is. Everything the task asks is counted on real seconds of play (`now`),
- * which stand still while the run is paused. A task is dropped, consuming nothing (Review Focus 4), DUTIES.leave m
- * from its stations and its carries' ways between them, at nightfall and dawn, and on any jump of the clock.
+ * The duty board, the duties' work and the task running now. The board and every station with work (people/tasks
+ * taskAt) are use targets (priority 0); while a task runs, one `task` target stands at its step's station (priority 2,
+ * DUTIES.reach), so the task owns the press there over anyone nearer (Review Focus 5). E or Use counts toward the task
+ * only on a frame whose target is that one, and a hold only while it is. Everything the task asks is counted on real
+ * seconds of play (`now`), which stand still while the run is paused. A task is dropped, consuming nothing (Review
+ * Focus 4), DUTIES.leave m from its stations and its carries' ways between them, at nightfall and dawn, on any jump of
+ * the clock, and, for a bandage, once its patient is no longer lying there to bandage.
  */
 export class DutySystem implements RunSystem {
   readonly runner = new DutyRunner();
   readonly beds = new BedsView();
+  readonly goats = new Goats(PEN);
   /** Real seconds of play: the task's clock, and its beat grid's. */
   private now = 0;
   /** When the running task began, on `now`, and the bed (1..4) it began at. */
@@ -115,6 +156,10 @@ export class DutySystem implements RunSystem {
   /** The day whose duty `duty` is (0 before the first step). */
   private day = 0;
   private duty: DutyId | null = null;
+  /** That day's repair (people/duties repairToday). */
+  private repair: Repair;
+  /** The trees the forest was last drawn with felled, -1 before the first draw. */
+  private shownFelled = -1;
   /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
   private knownOn = 0;
   /** The day a task of that day's duty was done. */
@@ -129,7 +174,8 @@ export class DutySystem implements RunSystem {
   private latched = false;
 
   constructor(private readonly host: DutyHost) {
-    host.scene.add(this.beds);
+    this.repair = repairToday(host.seed, 1);
+    host.scene.add(this.beds, this.goats);
   }
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
@@ -138,19 +184,23 @@ export class DutySystem implements RunSystem {
     const run = this.runner.run;
     if (run) {
       out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run) });
-      return out; // and no other field: a stray press never swaps the task
+      return out; // and no other station: a stray press never swaps the task
     }
     if (this.now < this.restUntil) return out;
-    const beds = this.host.people.beds;
-    BEDS.forEach((id, i) => {
-      if (farmTaskFor(beds[i], tp.day) !== null) out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id } });
-    });
+    const st = this.host.people, patient = lyingHurt(this.host.crowd.sim.poses);
+    for (const id of START_STATIONS) {
+      const task = taskAt(id, st, tp.day, patient !== null);
+      if (task === null) continue;
+      const prompt = BEGIN[task]({ patient, repair: this.repairOn(tp.day) });
+      out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id, prompt } });
+    }
     return out;
   }
 
   /**
-   * The board says today's duty; a field with work starts its task (refused, consuming nothing, without the stores it
-   * needs). The task's own target takes the press here so nobody else acts on it; step() counts it.
+   * The board says today's duty; a station with work starts its task (refused, consuming nothing, without the stores
+   * it needs), a bandage for whoever lies hurt. The task's own target takes the press here so nobody else acts on it;
+   * step() counts it.
    */
   use(t: Interaction, f: StepFrame): boolean {
     const day = f.tp.day;
@@ -162,23 +212,23 @@ export class DutySystem implements RunSystem {
     }
     if (t.kind === 'task') return true;
     if (t.kind !== 'duty') return false;
-    const bed = bedOf(t.station);
-    if (bed === null) return true; // no other station has work yet
-    const st = this.host.people, id = farmTaskFor(st.beds[bed - 1], day);
+    const st = this.host.people, patient = lyingHurt(this.host.crowd.sim.poses);
+    const id = taskAt(t.station, st, day, patient !== null);
     if (!id) {
       this.host.notify('Nothing more to do here today.');
       return true;
     }
-    const def = TASKS[id];
+    const def = TASKS[id], bed = bedOf(t.station);
     // On the time this frame steps to, so the beat grid and the opening grace start with the press.
     const now = this.now + f.dt;
-    const refusal = this.runner.start(def, st, now, hasFlag(st, 'special.ewan') ? D.sharpTools : 1, bed);
+    const scale = hasFlag(st, 'special.ewan') ? D.sharpTools : 1;
+    const refusal = this.runner.start(def, st, now, scale, bed, id === 'heal.bandage' ? patient : null);
     if (refusal) {
       this.host.notify(refusal);
       return true;
     }
     this.startedAt = now;
-    this.bed = bed;
+    this.bed = bed ?? 1;
     this.flash = null;
     this.latched = true; // the starting press, should it be held on
     if (def.duty === this.dutyOn(day)) this.knownOn = day;
@@ -205,6 +255,12 @@ export class DutySystem implements RunSystem {
       this.host.notify('You walked away from the work.');
       return;
     }
+    const patient = this.runner.forNpc;
+    if (patient !== null && lyingHurt(this.host.crowd.sim.poses) !== patient) {
+      this.drop();
+      this.host.notify(`${nameOf(patient)} got up and went.`);
+      return;
+    }
     const { player } = f;
     const station = this.stationNow(run), at = this.spot(station, f.tp);
     const onTask = f.target?.kind === 'task';
@@ -216,7 +272,7 @@ export class DutySystem implements RunSystem {
       now: this.now, dt: f.dt, held: onTask && f.input.useHeld && !this.latched, pressed: onTask && f.input.interact,
       at: Math.hypot(at.x - player.x, at.z - player.z) <= D.reach ? station : null,
     }, this.host.people, f.tp.day, near);
-    this.heard(r, run, f.tp.day);
+    this.heard(r, run, f.tp, patient);
   }
 
   /** Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. */
@@ -228,11 +284,18 @@ export class DutySystem implements RunSystem {
     if (e.type === 'phase' && e.phase === 'night') this.host.notify('The work stops for the night.');
   }
 
-  /** The beds as they stand, the task panel and the duty line, every drawn frame. */
+  /** The beds as they stand, the felled trees, the goats, the task panel and the duty line, every drawn frame. */
   draw(): void {
     this.beds.update(this.host.people.beds);
+    const felled = this.host.people.felled;
+    if (felled !== this.shownFelled) {
+      this.host.trees.setFelled(felled);
+      this.shownFelled = felled;
+    }
+    this.goats.update(this.now);
     const run = this.runner.run, flash = this.flash && this.now < this.flash.until ? this.flash.kind : null;
-    this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash) : null);
+    const repair = this.repairOn(this.last?.day ?? 1).label;
+    this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash, { repair }) : null);
     this.host.dutyLine(this.line());
   }
 
@@ -240,19 +303,28 @@ export class DutySystem implements RunSystem {
     this.runner.abandon();
     this.host.panel.show(null);
     this.host.dutyLine(null);
-    // Out of the scene first, so the scene's own disposal never meets the beds' freed buffers.
-    this.beds.removeFromParent();
-    this.beds.dispose();
+    // Out of the scene first, so the scene's own disposal never meets the beds' and goats' freed buffers.
+    for (const o of [this.beds, this.goats]) {
+      o.removeFromParent();
+      o.dispose();
+    }
   }
 
-  /** The duty on `day`, worked out once a day and told to the people (TalkCtx.dutyToday). */
+  /** The duty on `day`, worked out once a day and told to the people (TalkCtx.dutyToday), and the day's repair. */
   private dutyOn(day: number): DutyId | null {
     if (day !== this.day) {
       this.day = day;
       this.duty = boardDuty(this.host.seed, day);
+      this.repair = repairToday(this.host.seed, day);
       this.host.crowd.dutyNpc = this.duty ? DUTY_WITH[this.duty] : null;
     }
     return this.duty;
+  }
+
+  /** The repair on `day`. */
+  private repairOn(day: number): Repair {
+    this.dutyOn(day);
+    return this.repair;
   }
 
   /** The HUD's duty line: once known that day, by day and dusk, `Duty: …` and then `Duty done`. */
@@ -279,14 +351,19 @@ export class DutySystem implements RunSystem {
     return nearest > D.leave;
   }
 
-  /** A count lights the panel and thuds; a step or the task done chimes; a missed beat lights it red. */
-  private heard(r: StepResult, run: TaskRun, day: number): void {
+  /**
+   * A count lights the panel and thuds; a step or the task done chimes; a missed beat lights it red. A bandage done
+   * gets its patient up now (their sickbed cut at this step's time).
+   */
+  private heard(r: StepResult, run: TaskRun, tp: TimePoint, patient: NpcId | null): void {
     if (r === 'none') return;
     this.flash = { kind: r === 'miss' ? 'miss' : 'hit', until: this.now + FLASH };
     if (r === 'beat') this.host.audio.footstep(false, 0.8);
     if (r === 'step' || r === 'done') this.host.audio.pickup();
     if (r !== 'done') return;
-    this.host.notify(DONE[run.def.id]);
+    const day = tp.day;
+    if (patient !== null) this.host.crowd.sim.cut(patient, day, cycleSeconds(tp));
+    this.host.notify(DONE[run.def.id]({ patient, repair: this.repairOn(day) }));
     if (run.def.duty === this.duty && day === this.day) this.doneOn = this.knownOn = day;
     this.restUntil = this.now + REST;
   }

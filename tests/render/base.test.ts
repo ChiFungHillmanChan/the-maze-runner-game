@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import {
-  BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, SHELTER, TREES, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
+  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SHELTER, TREES, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
 } from '../../src/core/baseLayout';
+import { FELL_ORDER } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { buildBase, propParts, propYaw } from '../../src/render/base';
 import { SEAT } from '../../src/render/characters';
@@ -152,6 +153,44 @@ describe('the base, built (spec §5.3)', () => {
     trunks.geometry.computeBoundingBox();
     expect(trunks.geometry.boundingBox!.max.x).toBeCloseTo(1, 5);
     expect(trunks.geometry.boundingBox!.min.y).toBeCloseTo(0, 5);
+  });
+
+  test('a felled tree is a stump; its box stays', () => {
+    const solids = JSON.stringify(BASE_SOLIDS);
+    const g = buildBase(tex);
+    const trunks = g.getObjectByName('treeTrunks') as THREE.InstancedMesh;
+    const canopies = g.getObjectByName('treeCanopies') as THREE.InstancedMesh;
+    const m = new THREE.Matrix4(), v = new THREE.Vector3();
+    /** An instance's size along each of its axes (its matrix's columns: decompose calls a flat one 1) and where it stands. */
+    const scaleOf = (mesh: THREE.InstancedMesh, i: number) => {
+      mesh.getMatrixAt(i, m);
+      const [x, y, z] = [0, 1, 2].map((k) => v.setFromMatrixColumn(m, k).length());
+      return { x, y, z, at: new THREE.Vector3().setFromMatrixPosition(m) };
+    };
+    const tall = FELL_ORDER.slice(0, 4).map((i) => scaleOf(trunks, i).y);
+    for (const h of tall) expect(h).toBeGreaterThan(3);
+    const version = trunks.instanceMatrix.version;
+    g.setFelled(3);
+    expect(trunks.instanceMatrix.version).toBeGreaterThan(version); // sent to the GPU again
+    FELL_ORDER.slice(0, 3).forEach((i) => {
+      const trunk = scaleOf(trunks, i), canopy = scaleOf(canopies, i);
+      expect(trunk.y, `tree ${i}`).toBeCloseTo(0.4, 5);
+      expect(trunk.x).toBeCloseTo(TREES[i].r, 5); // the foot still fills its box
+      expect(trunk.at.x).toBeCloseTo(TREES[i].x, 5);
+      expect(trunk.at.z).toBeCloseTo(TREES[i].z, 5);
+      expect(Math.max(canopy.x, canopy.y, canopy.z), `tree ${i}`).toBeLessThan(1e-6);
+    });
+    // The next stands as it did; so does every tree that is never felled.
+    expect(scaleOf(trunks, FELL_ORDER[3]).y).toBeCloseTo(tall[3], 5);
+    expect(scaleOf(canopies, FELL_ORDER[3]).y).toBeGreaterThan(3);
+    // The box stays: collision never changes.
+    expect(JSON.stringify(BASE_SOLIDS)).toBe(solids);
+    // Fewer felled (another save) stands them up again, and the count is held within the trees there are to fell.
+    g.setFelled(1);
+    expect(scaleOf(trunks, FELL_ORDER[1]).y).toBeCloseTo(tall[1], 5);
+    expect(scaleOf(trunks, FELL_ORDER[0]).y).toBeCloseTo(0.4, 5);
+    g.setFelled(TREES.length + 10);
+    expect(scaleOf(trunks, FELL_ORDER.at(-1)!).y).toBeCloseTo(0.4, 5);
   });
 
   test('every campfire slot has a seat under its sitter: one instanced log each, across their back, its top at SEAT.height', () => {

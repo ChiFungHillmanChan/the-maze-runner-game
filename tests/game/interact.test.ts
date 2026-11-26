@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -6,11 +7,15 @@ import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
 import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/baseLayout';
 import { coreDoorSide } from '../../src/core/sealed';
+import type { InputFrame } from '../../src/game/input';
 import { REACH, canSleep, findInteraction, talkAnchors, type UseAnchor } from '../../src/game/interact';
+import { PeopleSystem } from '../../src/game/people';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
+import { livePeople, newPeople } from '../../src/people/state';
 import { TASKS, TaskRun } from '../../src/people/tasks';
+import type { CharacterKit } from '../../src/render/characters';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
 const facing = (cell: number, side: Dir) => { const a = anchorOf(cell, side); const c = cellCenter(cell); const p = newPlayer(cell);
@@ -243,7 +248,21 @@ describe('extra use anchors (run systems)', () => {
     expect(run.step({ now, dt, held: false, pressed: target?.kind === 'task' && interact, at: 'bed1' })).toBe('beat');
     expect(run.step({ now: now + dt, dt, held: false, pressed: false, at: 'bed1' })).toBe('none');
     expect(run.progress).toBe(1);
-    // Nothing opened: the press went to the task, never to Bram.
-    expect(target).not.toEqual({ kind: 'talk', npc: 'bram' });
+    // Nothing opened: the people, who open talks, answer no task target, so the press went to the task alone.
+    let opened = 0;
+    const people = new PeopleSystem({
+      seed: 1, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), characters: new Promise<CharacterKit>(() => {}),
+      compile: () => {}, timePoint: () => day, timeScale: () => 1, tier: () => 'high', player: p, people: livePeople(newPeople()),
+      dialogue: { isOpen: false, open: () => void opened++, close: () => {}, onChoose: () => {}, onClose: () => {} },
+      audio: { murmur: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {}, letGo: () => {},
+      journalOpen: () => false,
+    });
+    const input: InputFrame = {
+      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact, useHeld: false, lantern: false, journal: false,
+      pause: false, pen: false,
+    };
+    expect(people.use(target!, { dt, tp: day, input, player: p, target })).toBe(false);
+    expect(opened).toBe(0);
+    people.dispose();
   });
 });

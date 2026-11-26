@@ -19,8 +19,8 @@ export type Interaction =
   | { kind: 'talk'; npc: NpcId }
   /** The duty board: it says today's duty (game/duties). */
   | { kind: 'board' }
-  /** A station with work to start: a field whose bed needs tilling, planting, watering or harvesting. */
-  | { kind: 'duty'; station: StationId }
+  /** A station with work to start (a field whose bed needs work, the tree to fell, the hearth...), and what E begins there. */
+  | { kind: 'duty'; station: StationId; prompt: string }
   /** The running task's station, with what E does there now (its step's prompt and the Use button's verb). */
   | { kind: 'task'; prompt: string; verb: string };
 

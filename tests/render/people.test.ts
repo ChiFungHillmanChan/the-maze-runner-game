@@ -75,7 +75,8 @@ test('eating at the cookhouse plays idle, not sit; the sit is for the fire only 
 });
 
 test('motionFor', () => {
-  const rook = npcDef('rook'), seed = 3, day = 2;
+  // Day 1: nobody is hurt (routine hurtToday), so Rook works his round.
+  const rook = npcDef('rook'), seed = 3, day = 1;
   const stops = stopsFor(rook, day, seed);
   /** Rook standing at his stop at `place`, just before the next one begins. */
   const there = (place: string): NpcPose => {

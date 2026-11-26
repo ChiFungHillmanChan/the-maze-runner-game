@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import type { ClockEvent } from '../core/clock';
 import type { NpcId } from './cast';
 import { finishFarmTask } from './crops';
-import { DUTY_WITH, stationSpot, type DutyId, type StationId } from './duties';
+import { DUTY_WITH, FELL_ORDER, stationSpot, type DutyId, type StationId } from './duties';
 import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores } from './state';
 
 // The mini-tasks (spec §6.5; rulings C13): a duty is a few tasks, each a few steps of tactile work, counted against the
@@ -27,8 +27,11 @@ export interface TaskStep {
   prompt: string;
 }
 
-export type TaskId = 'farm.till' | 'farm.plant' | 'farm.water' | 'farm.harvest';
+export type TaskId =
+  | 'farm.till' | 'farm.plant' | 'farm.water' | 'farm.harvest' | 'wood.fell' | 'wood.resin' | 'cook.meal' | 'heal.herbs'
+  | 'heal.bandage' | 'build.repair' | 'herd.feed' | 'herd.mend';
 
+/** A task: its duty, where it is begun (a farm task at its bed, every other at a station of its own), its steps, and what it takes and gives. */
 export interface TaskDef {
   id: TaskId;
   duty: DutyId;
@@ -40,12 +43,14 @@ export interface TaskDef {
 
 const step = (gesture: Gesture, count: number, at: StepAt, verb: string, prompt: string, from?: StepAt): TaskStep =>
   ({ gesture, count, at, ...(from === undefined ? {} : { from }), verb, prompt });
-const def = (id: TaskId, duty: DutyId, steps: TaskStep[], needs: Partial<Stores> = {}, gives: Partial<Stores> = {}): TaskDef =>
-  ({ id, duty, start: 'bed', steps, needs, gives });
+const def = (
+  id: TaskId, duty: DutyId, steps: TaskStep[], needs: Partial<Stores> = {}, gives: Partial<Stores> = {}, start: StepAt = 'bed',
+): TaskDef => ({ id, duty, start, steps, needs, gives });
 
 /**
- * The tasks. The counts are starting values that the "every task takes 1 to 3 minutes" test pins at both task scales
- * (minSeconds), so they are tuned there.
+ * The tasks. The counts are tuned so that the "every task takes 1 to 3 minutes" test holds at both task scales, at
+ * every bed and wherever the moving stations stand (minSeconds): 60 s or more at 0.75, 165 s or less at 1 (ruling
+ * P2-R23, which leaves a person's own route and pauses room inside 3 minutes).
  */
 export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.freeze({
   'farm.till': def('farm.till', 'farmer', [
@@ -64,6 +69,44 @@ export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.freeze({
     step('hold', 24, 'bed', 'Pick', 'Hold to pick the crop'),
     step('carry', 2, 'store', 'Carry', 'Carry the crop to the store', 'bed'),
   ], {}, { crops: 4 }),
+  'wood.fell': def('wood.fell', 'woodcutter', [
+    step('hold', 10, 'fellTree', 'Chop', 'Hold to chop the trunk'),
+    step('carry', 2, 'woodpile', 'Take logs', 'Take up the logs', 'fellTree'),
+    step('rhythm', 20, 'woodpile', 'Split', 'Split the logs to the beat'),
+  ], {}, { logs: 4 }, 'fellTree'),
+  'wood.resin': def('wood.resin', 'woodcutter', [
+    step('hold', 16, 'resin', 'Tap', 'Hold to tap the resin'),
+    step('carry', 2, 'workbench', 'Take resin', 'Take up the resin', 'resin'),
+  ], {}, { resin: 1 }, 'resin'),
+  'cook.meal': def('cook.meal', 'cook', [
+    step('carry', 1, 'hearth', 'Fetch crops', 'Fetch the crops from the store', 'store'),
+    step('tap', 24, 'hearth', 'Chop', 'Chop the vegetables'),
+    step('carry', 2, 'hearth', 'Fetch water', 'Fetch water from the trough', 'trough'),
+    step('hold', 6, 'hearth', 'Stir', 'Hold to stir the pot'),
+  ], { crops: 2 }, { meals: 4 }, 'hearth'),
+  'heal.herbs': def('heal.herbs', 'healer', [
+    step('hold', 32, 'herbBed', 'Pick', 'Hold to pick the herbs'),
+    step('carry', 6, 'healerDoor', 'Take herbs', 'Take up the herbs', 'herbBed'),
+  ], {}, { herbs: 3 }, 'herbBed'),
+  'heal.bandage': def('heal.bandage', 'healer', [
+    step('rhythm', 100, 'healerDoor', 'Grind', 'Grind the herbs to the beat'),
+    step('tap', 8, 'healerDoor', 'Bind', 'Bind the bandage'),
+  ], { herbs: 1, cloth: 1 }, {}, 'healerDoor'),
+  'build.repair': def('build.repair', 'builder', [
+    step('carry', 1, 'workbench', 'Fetch wood', 'Fetch wood from the woodpile', 'woodpile'),
+    step('hold', 4, 'workbench', 'Saw', 'Hold to saw the planks'),
+    step('carry', 1, 'repair', 'Take planks', 'Take up the planks', 'workbench'),
+    step('rhythm', 60, 'repair', 'Hammer', 'Hammer to the beat'),
+  ], { logs: 2 }, {}, 'workbench'),
+  'herd.feed': def('herd.feed', 'herder', [
+    step('carry', 3, 'penFeed', 'Fetch feed', 'Fetch feed from the store', 'store'),
+    step('tap', 12, 'penFeed', 'Feed', 'Feed the goats'),
+  ], { crops: 1 }, {}, 'penFeed'),
+  'herd.mend': def('herd.mend', 'herder', [
+    step('carry', 1, 'penFence', 'Fetch wood', 'Fetch wood from the woodpile', 'woodpile'),
+    step('hold', 6, 'penFence', 'Brace', 'Hold the rail in place'),
+    step('rhythm', 16, 'penFence', 'Hammer', 'Hammer to the beat'),
+  ], { logs: 1 }, {}, 'penFence'),
 });
 
 /** A step's count at `scale` (Ewan's sharp tools make it less): never below one. Shared by TaskRun and minSeconds. */
@@ -76,15 +119,22 @@ function resolve(at: StepAt, bed: number | null): StationId {
   return `bed${bed}` as StationId;
 }
 
-const SEED = 1;
+/** Where a task's moving stations stand (stationSpot): the day, the world and the trees down. */
+export interface TaskWhere {
+  day?: number;
+  seed?: number;
+  felled?: number;
+}
 
 /**
- * The shortest the task can take at `scale` on bed `bed`, measured at day 1 of seed 1 with nothing felled: a count of
- * hold is hold + 0.2 s (let go and press again), of tap 0.25 s, of rhythm one beat, of carry twice the straight-line
- * distance at `walkFor` m/s; and the walk from the start to the first station.
+ * The shortest the task can take at `scale` on bed `bed`, with its moving stations where `where` puts them (day 1 of
+ * seed 1 with nothing felled, unless it says): a count of hold is hold + 0.2 s (let go and press again), of tap
+ * 0.25 s, of rhythm one beat, of carry twice the straight-line distance at `walkFor` m/s; and the walk from the start
+ * to the first station.
  */
-export function minSeconds(d: TaskDef, scale = 1, bed = 1): number {
-  const spot = (at: StepAt) => stationSpot(resolve(at, bed), 1, SEED, 0);
+export function minSeconds(d: TaskDef, scale = 1, bed = 1, where: TaskWhere = {}): number {
+  const { day = 1, seed = 1, felled = 0 } = where;
+  const spot = (at: StepAt) => stationSpot(resolve(at, bed), day, seed, felled);
   const walk = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z) / D.walkFor;
   const first = d.steps[0];
   let total = walk(spot(d.start), spot(first.gesture === 'carry' ? first.from! : first.at));
@@ -222,30 +272,99 @@ export function farmTaskFor(bed: Bed, day: number): TaskId | null {
   }
 }
 
-/** The one task being worked, if any, and what its end does to the stores, the field and trust. */
+/** The task begun at each station but the beds: every task but the farm's has one of its own. */
+const BEGUN_AT: ReadonlyMap<StationId, TaskId> = new Map(
+  Object.values(TASKS).flatMap((d) => (d.start === 'bed' ? [] : [[d.start, d.id] as const])));
+
+/** The stations where a task is begun: the four beds, then each other task's own. */
+export const START_STATIONS: readonly StationId[] = Object.freeze(['bed1', 'bed2', 'bed3', 'bed4', ...BEGUN_AT.keys()]);
+
+/** Done once a day: the day's resin tree is tapped, its repair made, the goats fed and the pen mended. */
+const DAILY: ReadonlySet<TaskId> = new Set(['wood.resin', 'build.repair', 'herd.feed', 'herd.mend']);
+
+/** The flag a task's end sets to its day (`task.wood.fell`), which DAILY's read. */
+export const doneFlag = (id: TaskId): string => `task.${id}`;
+
+/**
+ * The task begun at `station` on `day`, or null for none: a bed's is what its stage needs (farmTaskFor); a bandage
+ * only while someone lies hurt (`someoneHurt`); a tree only while one is left to fell; and the DAILY ones only once a
+ * day. Herbs, a meal and a tree can be done again and again. Whether the stores hold the task's needs is start()'s.
+ */
+export function taskAt(station: StationId, st: PeopleState, day: number, someoneHurt: boolean): TaskId | null {
+  const bed = /^bed[1-4]$/.test(station) ? Number(station.slice(3)) : 0;
+  if (bed > 0) return farmTaskFor(st.beds[bed - 1], day);
+  const id = BEGUN_AT.get(station);
+  if (id === undefined) return null;
+  if (id === 'heal.bandage' && !someoneHurt) return null;
+  if (id === 'wood.fell' && st.felled >= FELL_ORDER.length) return null;
+  if (DAILY.has(id) && st.story.flags[doneFlag(id)] === day) return null;
+  return id;
+}
+
+/** What a task's end does beyond the stores: the run that ended (its bed, who it was for), on `day`. */
+interface Ended {
+  st: PeopleState;
+  def: TaskDef;
+  day: number;
+  bed: number | null;
+  patient: NpcId | null;
+}
+
+const farmBed = ({ st, def, day, bed }: Ended): void => {
+  if (bed !== null) finishFarmTask(st.beds[bed - 1], def.id, day);
+};
+
+/**
+ * Each task's own mark on the base at its end: a farm task leaves its bed tilled, sown, watered or bare; a felled
+ * tree is one more down (render/base draws its stump); a bandage gets the patient up (the game cuts their sickbed),
+ * which earns duty trust with Juno and with them.
+ */
+const AFTER: { readonly [K in TaskId]?: (e: Ended) => void } = {
+  'farm.till': farmBed, 'farm.plant': farmBed, 'farm.water': farmBed, 'farm.harvest': farmBed,
+  'wood.fell': ({ st }) => {
+    st.felled = Math.min(FELL_ORDER.length, st.felled + 1);
+  },
+  'heal.bandage': ({ st, day, patient }) => {
+    for (const npc of [DUTY_WITH.healer, patient]) {
+      if (npc === null) continue;
+      applyTrust(st, npc, 'duty', day);
+      setFlag(st, `duty.${npc}`, day);
+    }
+  },
+};
+
+/** The one task being worked, if any, and what its end does to the stores, the base and trust. */
 export class DutyRunner {
   run: TaskRun | null = null;
   private bed: number | null = null;
+  private patient: NpcId | null = null;
   private withNpc = false;
 
   /**
-   * Begins `def` at bed `bed` (1..4, null for a task with none) at time `now`, with step counts at `scale`. Returns a
-   * refusal such as `Not enough crops.` and starts nothing, else null. Nothing is taken yet: that is at the end.
+   * Begins `def` at bed `bed` (1..4, null for a task with none) at time `now`, with step counts at `scale`, for
+   * `patient` (a bandage's, else null). Returns a refusal such as `Not enough crops.` and starts nothing, else null.
+   * Nothing is taken yet: that is at the end.
    */
-  start(def: TaskDef, st: PeopleState, now: number, scale: number, bed: number | null): string | null {
+  start(def: TaskDef, st: PeopleState, now: number, scale: number, bed: number | null, patient: NpcId | null = null): string | null {
     for (const k of STORE_KEYS) {
       if (st.stores[k] < (def.needs[k] ?? 0)) return `Not enough ${NAMES[k]}.`;
     }
     this.run = new TaskRun(def, bed, scale, now);
     this.bed = bed;
+    this.patient = patient;
     this.withNpc = false;
     return null;
   }
 
+  /** Who the running task is for (a bandage's patient), or null. */
+  get forNpc(): NpcId | null {
+    return this.run ? this.patient : null;
+  }
+
   /**
    * One frame. `near` lists the people on stage within DUTIES.near m of the player this frame. On `done` it takes the
-   * needs and adds the gives, once, finishes the bed of a farm task, and gives `duty` trust to the duty's person
-   * (setting `duty.<npc>`) if they were near at any step of the task; the run is then over.
+   * needs and adds the gives, once, leaves the task's mark (AFTER), sets `task.<id>` to the day, and gives `duty`
+   * trust to the duty's person (setting `duty.<npc>`) if they were near at any step of the task; the run is then over.
    */
   step(f: Frame, st: PeopleState, day: number, near: readonly NpcId[]): StepResult {
     const run = this.run;
@@ -258,7 +377,8 @@ export class DutyRunner {
     for (const k of STORE_KEYS) {
       st.stores[k] = Math.min(MAX_STORE, Math.max(0, st.stores[k] - (def.needs[k] ?? 0) + (def.gives[k] ?? 0)));
     }
-    if (def.id.startsWith('farm.') && this.bed !== null) finishFarmTask(st.beds[this.bed - 1], def.id, day);
+    AFTER[def.id]?.({ st, def, day, bed: this.bed, patient: this.patient });
+    setFlag(st, doneFlag(def.id), day);
     if (this.withNpc) {
       const npc = DUTY_WITH[def.duty];
       applyTrust(st, npc, 'duty', day);
@@ -267,7 +387,10 @@ export class DutyRunner {
     return 'done';
   }
 
-  /** Drops the task, consuming nothing: walking away, the journal, a pause or a talk. */
+  /**
+   * Drops the task, consuming nothing: walking away from it, a jump of the clock, nightfall and the end of the run do
+   * (game/duties). The journal, a pause and a talk do not: the task waits through them.
+   */
   abandon(): void {
     this.run = null;
   }

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { ClockEvent } from '../../src/core/clock';
-import { DUTY_WITH, type StationId } from '../../src/people/duties';
-import { DutyRunner, TASKS, TaskRun, minSeconds, type TaskDef, type TaskId } from '../../src/people/tasks';
-import { hasFlag, livePeople, newPeople, type PeopleState, type Stores } from '../../src/people/state';
+import { DUTY_WITH, FELL_ORDER, type StationId } from '../../src/people/duties';
+import { DutyRunner, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
+import { hasFlag, livePeople, newPeople, setFlag, type PeopleState, type Stores } from '../../src/people/state';
 import type { NpcId } from '../../src/people/cast';
 
 // Mini-tasks: hold, tap, rhythm and carry, counted against a station (spec §6.5; ruling C13). Pure: a frame is data.
@@ -171,17 +171,29 @@ describe('the press that starts a task is not its first beat (Review Focus 3)', 
 });
 
 describe('every task takes 1 to 3 minutes', () => {
-  test('minSeconds at scale 1 and 0.75 lies in 60..180 for every task, at each of the four beds', () => {
-    expect(TASK_IDS.length).toBeGreaterThanOrEqual(4);
+  /**
+   * Every place a task's stations can stand: the first 60 trees to fell, and days 1..40 of seeds 1..3, which bring
+   * each of the three resin trees and every repair round (duties.test pins that they do).
+   */
+  const WHERE: { day: number; seed: number; felled: number }[] = [
+    ...Array.from({ length: 60 }, (_, felled) => ({ day: 1, seed: 1, felled })),
+    ...[1, 2, 3].flatMap((seed) => Array.from({ length: 40 }, (_, i) => ({ day: i + 1, seed, felled: 0 }))),
+  ];
+
+  test('minSeconds lies in 60..180 at scale 1 and 0.75 for all 12 tasks at every bed, and within 165 s at scale 1 (P2-R23)', () => {
+    expect(TASK_IDS).toHaveLength(12);
+    const bad: string[] = [];
     for (const id of TASK_IDS) {
       for (const bed of [1, 2, 3, 4]) {
-        for (const scale of [1, 0.75]) {
-          const s = minSeconds(TASKS[id], scale, bed);
-          expect(s, `${id} bed ${bed} scale ${scale}`).toBeGreaterThanOrEqual(60);
-          expect(s, `${id} bed ${bed} scale ${scale}`).toBeLessThanOrEqual(180);
+        for (const at of WHERE) {
+          const full = minSeconds(TASKS[id], 1, bed, at), sharp = minSeconds(TASKS[id], 0.75, bed, at);
+          const where = `${id} bed ${bed} day ${at.day} seed ${at.seed} felled ${at.felled}`;
+          if (!(full >= 60 && full <= 165)) bad.push(`${where} scale 1: ${full.toFixed(1)} s`);
+          if (!(sharp >= 60 && sharp <= 180)) bad.push(`${where} scale 0.75: ${sharp.toFixed(1)} s`);
         }
       }
     }
+    expect(bad.slice(0, 10), `${bad.length} failing`).toEqual([]);
   });
 
   test('scaled counts never fall below one, and a smaller scale never takes longer', () => {
@@ -227,6 +239,48 @@ describe('the duty runner', () => {
     expect(r.start(TASKS['farm.plant'], st, START, 1, 1)).toBeNull();
     expect(r.run).not.toBeNull();
     expect(st.stores.seeds).toBe(2);
+  });
+
+  test('needs are checked at the start: cook.meal with 1 crop does not start and says Not enough crops.', () => {
+    const st = fresh();
+    const r = new DutyRunner();
+    st.stores.crops = 1;
+    expect(r.start(TASKS['cook.meal'], st, START, 1, null)).toBe('Not enough crops.');
+    expect(r.run).toBeNull();
+    expect(st.stores.crops).toBe(1);
+    st.stores.crops = 2;
+    expect(r.start(TASKS['cook.meal'], st, START, 1, null)).toBeNull();
+    expect(st.stores.crops).toBe(2); // nothing is taken until the end
+    // A bandage needs herbs and cloth, a repair logs.
+    Object.assign(st.stores, { herbs: 0, cloth: 1, logs: 1 });
+    expect(r.start(TASKS['heal.bandage'], st, START, 1, null, 'bram')).toBe('Not enough herbs.');
+    expect(r.start(TASKS['build.repair'], st, START, 1, null)).toBe('Not enough logs.');
+  });
+
+  test("a task's end leaves its mark: a tree down, a patient bandaged with duty trust for Juno and for them", () => {
+    const st = fresh();
+    const r = new DutyRunner();
+    const logs = st.stores.logs;
+    expect(r.start(TASKS['wood.fell'], st, START, 1, null)).toBeNull();
+    expect(play(r, st, 2, [], START)).toBe('done');
+    expect(st.felled).toBe(1);
+    expect(st.stores.logs).toBe(logs + 4);
+    expect(st.story.flags['task.wood.fell']).toBe(2);
+
+    const { herbs, cloth } = st.stores;
+    const juno = st.trust.juno, bram = st.trust.bram;
+    expect(r.start(TASKS['heal.bandage'], st, START + 500, 1, null, 'bram')).toBeNull();
+    expect(play(r, st, 2, [], START + 500)).toBe('done');
+    expect(st.stores).toMatchObject({ herbs: herbs - 1, cloth: cloth - 1 });
+    expect(st.trust.juno).toBe(juno + CONFIG.TRUST.duty);
+    expect(st.trust.bram).toBe(bram + CONFIG.TRUST.duty);
+    expect(hasFlag(st, 'duty.juno')).toBe(true);
+    // The other tasks change only the stores: a meal cooked is four in the store, the crops it took gone.
+    const crops = st.stores.crops, meals = st.stores.meals, felled = st.felled;
+    expect(r.start(TASKS['cook.meal'], st, START + 900, 1, null)).toBeNull();
+    play(r, st, 2, [], START + 900);
+    expect(st.stores).toMatchObject({ crops: crops - 2, meals: meals + 4 });
+    expect(st.felled).toBe(felled);
   });
 
   test('on done it takes the needs and gives the rewards once, and finishes the bed', () => {
@@ -341,5 +395,61 @@ describe('the task table', () => {
     expect(TASKS['farm.plant'].needs).toEqual({ seeds: 2 });
     expect(TASKS['farm.harvest'].gives).toEqual({ crops: 4 });
     expect(TASKS['farm.till'].duty).toBe('farmer');
+    // What each of the other duties' tasks takes and gives.
+    const trade = (id: TaskId) => ({ duty: TASKS[id].duty, needs: TASKS[id].needs, gives: TASKS[id].gives });
+    expect(trade('wood.fell')).toEqual({ duty: 'woodcutter', needs: {}, gives: { logs: 4 } });
+    expect(trade('wood.resin')).toEqual({ duty: 'woodcutter', needs: {}, gives: { resin: 1 } });
+    expect(trade('cook.meal')).toEqual({ duty: 'cook', needs: { crops: 2 }, gives: { meals: 4 } });
+    expect(trade('heal.herbs')).toEqual({ duty: 'healer', needs: {}, gives: { herbs: 3 } });
+    expect(trade('heal.bandage')).toEqual({ duty: 'healer', needs: { herbs: 1, cloth: 1 }, gives: {} });
+    expect(trade('build.repair')).toEqual({ duty: 'builder', needs: { logs: 2 }, gives: {} });
+    expect(trade('herd.feed')).toEqual({ duty: 'herder', needs: { crops: 1 }, gives: {} });
+    expect(trade('herd.mend')).toEqual({ duty: 'herder', needs: { logs: 1 }, gives: {} });
+    // The steps the brief gives each, in order: the gesture and its station (a carry from one to the other).
+    const shape = (id: TaskId) => TASKS[id].steps.map((s) => `${s.gesture} ${s.from ? `${s.from}>` : ''}${s.at}`);
+    expect(shape('wood.fell')).toEqual(['hold fellTree', 'carry fellTree>woodpile', 'rhythm woodpile']);
+    expect(shape('wood.resin')).toEqual(['hold resin', 'carry resin>workbench']);
+    expect(shape('cook.meal')).toEqual(['carry store>hearth', 'tap hearth', 'carry trough>hearth', 'hold hearth']);
+    expect(shape('heal.herbs')).toEqual(['hold herbBed', 'carry herbBed>healerDoor']);
+    expect(shape('heal.bandage')).toEqual(['rhythm healerDoor', 'tap healerDoor']);
+    expect(shape('build.repair')).toEqual(['carry woodpile>workbench', 'hold workbench', 'carry workbench>repair', 'rhythm repair']);
+    expect(shape('herd.feed')).toEqual(['carry store>penFeed', 'tap penFeed']);
+    expect(shape('herd.mend')).toEqual(['carry woodpile>penFence', 'hold penFence', 'rhythm penFence']);
+  });
+
+  test('every task but the farm\'s starts at a station of its own, which taskAt offers', () => {
+    const starts = TASK_IDS.filter((id) => TASKS[id].start !== 'bed').map((id) => TASKS[id].start);
+    expect(starts).toHaveLength(8);
+    expect(new Set(starts).size).toBe(8);
+    const st = fresh();
+    for (const id of TASK_IDS) {
+      const at = TASKS[id].start;
+      if (at === 'bed') expect(id.startsWith('farm.')).toBe(true);
+      else expect(taskAt(at, st, 2, true), id).toBe(id);
+    }
+    // The beds offer what their stage needs; a station that starts nothing offers nothing.
+    expect(taskAt('bed1', st, 2, false)).toBe('farm.harvest');
+    expect(taskAt('woodpile', st, 2, false)).toBeNull();
+    expect(taskAt('store', st, 2, false)).toBeNull();
+  });
+
+  test('a bandage only while someone lies hurt; once a day the resin, the repair, the feed and the mend; no tree left, no felling', () => {
+    const st = fresh();
+    expect(taskAt('healerDoor', st, 2, false)).toBeNull();
+    expect(taskAt('healerDoor', st, 2, true)).toBe('heal.bandage');
+    for (const id of ['wood.resin', 'build.repair', 'herd.feed', 'herd.mend'] as const) {
+      const at = TASKS[id].start as StationId;
+      expect(taskAt(at, st, 5, false)).toBe(id);
+      setFlag(st, `task.${id}`, 5);
+      expect(taskAt(at, st, 5, false), id).toBeNull();
+      expect(taskAt(at, st, 6, false), id).toBe(id); // the next day, again
+    }
+    // Herbs, cooking and felling go on all day.
+    for (const id of ['heal.herbs', 'cook.meal', 'wood.fell'] as const) {
+      setFlag(st, `task.${id}`, 5);
+      expect(taskAt(TASKS[id].start as StationId, st, 5, false)).toBe(id);
+    }
+    st.felled = FELL_ORDER.length;
+    expect(taskAt('fellTree', st, 5, false)).toBeNull();
   });
 });

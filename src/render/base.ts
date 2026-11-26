@@ -4,6 +4,7 @@ import {
   BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, BED_OFFSET, SHELTER, SHELTER_WALL, TREES, frontOf, type BaseProp,
 } from '../core/baseLayout';
 import type { Dir } from '../core/grid';
+import { FELL_ORDER } from '../people/duties';
 import { PLACE_SLOTS, placeSpot } from '../people/places';
 import { SEAT } from './characters';
 import { part, partsMaterial, partsMesh, type Part } from './props';
@@ -270,20 +271,12 @@ function pen(k: Kit): void {
   // The brace runs from the bottom rail at one side to the top rail at the other.
   const brace = Math.hypot(GATE - 0.1, 0.7);
   k.add(box(brace, 0.08, 0.06), TIMBER_LIGHT, [0, 0.7, hz + 0.01], [0, 0, Math.atan2(0.7, GATE - 0.1)]);
-  // A shed at the back left, a trough, two bales, three sheep.
+  // A shed at the back left, a trough and two bales. The goats that live here walk about it (render/animals).
   k.add(box(4, 1.9, 2.4), TIMBER, [-hx + 2.2, 0.95, -hz + 1.4]);
   k.add(box(4.4, 0.14, 2.9), SHINGLE, [-hx + 2.2, 2.0, -hz + 1.45], [0.12, 0, 0]);
   k.add(box(2.0, 0.45, 0.6), TIMBER, [2.5, 0.225, -hz + 1.0]);
   k.add(box(1.8, 0.02, 0.45), 0x5a6a72, [2.5, 0.44, -hz + 1.0]);
   for (const [x, z, turn] of [[4.8, -0.6, 0.3], [5.4, 0.7, -0.2]] as const) k.add(box(1.1, 0.6, 0.7), THATCH, [x, 0.3, z], [0, turn, 0]);
-  for (const [x, z, turn] of [[-1.5, 0.8, 0.6], [0.6, -0.4, -1.2], [-3.4, 2.4, 2.4]] as const) {
-    const fx = Math.sin(turn), fz = Math.cos(turn);
-    k.add(box(0.55, 0.55, 0.95), 0xe6e0d2, [x, 0.65, z], [0, turn, 0]);
-    k.add(box(0.3, 0.3, 0.32), 0x2e2a26, [x + fx * 0.6, 0.82, z + fz * 0.6], [0, turn, 0]);
-    for (const [lx, lz] of [[-0.17, -0.32], [0.17, -0.32], [-0.17, 0.32], [0.17, 0.32]]) {
-      k.add(box(0.1, 0.4, 0.1), 0x2e2a26, [x + lx * Math.cos(turn) + lz * fx, 0.2, z - lx * Math.sin(turn) + lz * fz]);
-    }
-  }
 }
 
 function cage(k: Kit): void {
@@ -455,8 +448,15 @@ function bell(): THREE.Group {
   return g;
 }
 
-/** The forest: one instanced trunk and one instanced canopy for every tree, its foot the trunk's collision circle. */
-function trees(): THREE.InstancedMesh[] {
+/** A felled tree's stump: its trunk this tall, its foot the same. */
+const STUMP = 0.4;
+
+/**
+ * The forest: one instanced trunk and one instanced canopy for every tree, its foot the trunk's collision circle.
+ * `fell(count)` makes the first `count` trees of FELL_ORDER stumps (a trunk STUMP m tall, the canopy gone) and stands
+ * the rest up again; a stump keeps its box in BASE_SOLIDS, so collision never changes.
+ */
+function trees(): { meshes: THREE.InstancedMesh[]; fell: (count: number) => void } {
   // Eight sides: the foot reaches its radius along x and z, so it fills the trunk's square box at the middle of each side.
   const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 8).translate(0, 0.5, 0);
   // A pine of three cones, in units of the tree's height (y) and its canopy's radius (x, z); the lowest boughs at 0.3.
@@ -472,18 +472,22 @@ function trees(): THREE.InstancedMesh[] {
   canopies.name = 'treeCanopies';
   const o = new THREE.Object3D(), c = new THREE.Color();
   const greens = [0x3d5e34, 0x4a6b3a, 0x36552f, 0x557544];
-  TREES.forEach((t, i) => {
-    const h = 9 + 5 * jitter(i, 3) + (t.r - 0.25) * 12;
+  /** Tree `i`'s trunk `tall` m high (its own height, or a stump's), and its canopy `canopy` times its own size. */
+  const place = (i: number, tall: number | null, canopy: number) => {
+    const t = TREES[i], h = 9 + 5 * jitter(i, 3) + (t.r - 0.25) * 12;
     o.position.set(t.x, 0, t.z);
     o.rotation.set(0, jitter(i, 5) * Math.PI * 2, 0);
-    o.scale.set(t.r, h * 0.5, t.r);
+    o.scale.set(t.r, tall ?? h * 0.5, t.r);
     o.updateMatrix();
     trunks.setMatrixAt(i, o.matrix);
-    trunks.setColorAt(i, c.setHex(0x5a4330).offsetHSL(0, 0, (jitter(i, 9) - 0.5) * 0.06));
-    const cr = 2.2 + 1.3 * jitter(i, 11);
-    o.scale.set(cr, h, cr);
+    const cr = (2.2 + 1.3 * jitter(i, 11)) * canopy;
+    o.scale.set(cr, h * canopy, cr);
     o.updateMatrix();
     canopies.setMatrixAt(i, o.matrix);
+  };
+  TREES.forEach((_, i) => {
+    place(i, null, 1);
+    trunks.setColorAt(i, c.setHex(0x5a4330).offsetHSL(0, 0, (jitter(i, 9) - 0.5) * 0.06));
     canopies.setColorAt(i, c.setHex(greens[Math.floor(jitter(i, 13) * greens.length)]));
   });
   for (const m of [trunks, canopies]) {
@@ -491,7 +495,18 @@ function trees(): THREE.InstancedMesh[] {
     m.computeBoundingSphere();
   }
   canopies.castShadow = true;
-  return [trunks, canopies];
+  let down = 0;
+  const fell = (count: number) => {
+    const to = Math.max(0, Math.min(FELL_ORDER.length, Math.floor(count)));
+    if (to === down) return;
+    for (let k = Math.min(down, to); k < Math.max(down, to); k++) {
+      if (k < to) place(FELL_ORDER[k], STUMP, 0);
+      else place(FELL_ORDER[k], null, 1);
+    }
+    down = to;
+    trunks.instanceMatrix.needsUpdate = canopies.instanceMatrix.needsUpdate = true;
+  };
+  return { meshes: [trunks, canopies], fell };
 }
 
 /** A fire seat's log: LOG_RADIUS round, LOG_LENGTH long, its flat top SEAT.height up. */
@@ -544,6 +559,7 @@ export class BaseProps extends THREE.Group {
   /** The bell, hung from its pivot (Phase 2 rings it at dusk). */
   readonly bell: THREE.Group;
   private readonly flames: THREE.Mesh;
+  private readonly fell: (count: number) => void;
 
   constructor(tex: Textures) {
     super();
@@ -574,7 +590,17 @@ export class BaseProps extends THREE.Group {
     this.fire.position.set(fire.x, 0.9, fire.z);
 
     this.bell = bell();
-    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...trees(), fireSeats(), this.flames, this.fire);
+    const forest = trees();
+    this.fell = forest.fell;
+    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...forest.meshes, fireSeats(), this.flames, this.fire);
+  }
+
+  /**
+   * The first `count` trees of FELL_ORDER stand as stumps, the rest as trees (the people block's `felled`; a count
+   * past them all fells them all). Their boxes stay in BASE_SOLIDS either way.
+   */
+  setFelled(count: number): void {
+    this.fell(count);
   }
 
   /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */

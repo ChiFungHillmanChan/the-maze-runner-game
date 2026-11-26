@@ -8,8 +8,9 @@ import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import type { NpcId } from '../../src/people/cast';
-import { stationSpot, type StationId } from '../../src/people/duties';
-import type { NpcPose } from '../../src/people/routine';
+import { FELL_ORDER, repairToday, stationSpot, type StationId } from '../../src/people/duties';
+import { placeSpot } from '../../src/people/places';
+import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS } from '../../src/people/tasks';
 import type { TaskPanelState } from '../../src/ui/taskHud';
@@ -20,7 +21,7 @@ const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
   forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false,
   pause: false, pen: false, ...o,
 });
-const spot = (id: StationId) => stationSpot(id, 1, 1, 0);
+const spot = (id: StationId, day = 1, felled = 0) => stationSpot(id, day, 1, felled);
 
 /** A DutySystem on a run of seed 1 at day `day`, played the way Game plays it: anchors, the target, use, then step. */
 function rig(day = 1, poses: NpcPose[] = []) {
@@ -28,11 +29,14 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const toasts: string[] = [];
   const panels: (TaskPanelState | null)[] = [];
   let line: string | null = null;
-  const crowd = { sim: { poses }, dutyNpc: null as NpcId | null };
+  const cuts: [NpcId, number, number][] = [];
+  const felled: number[] = [];
+  const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
+  const scene = new THREE.Group();
   const host: DutyHost = {
-    seed: 1, scene: new THREE.Group(), people, crowd, timeScale: () => 1, panel: { show: (s) => void panels.push(s) },
+    seed: 1, scene, people, crowd, timeScale: () => 1, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: { footstep: () => {}, pickup: () => {} },
-    journalOpen: () => false,
+    journalOpen: () => false, trees: { setFelled: (n) => void felled.push(n) },
   };
   const sys = new DutySystem(host);
   const player = newPlayer(0);
@@ -62,7 +66,33 @@ function rig(day = 1, poses: NpcPose[] = []) {
     for (let i = 1; i < Math.round(D.beat / DT); i++) frame();
     frame({ interact: true });
   };
-  return { sys, people, toasts, panels, crowd, player, stand, frame, beat, line: () => line, tp: () => tp };
+  /**
+   * Works the running task the way a patient player would, at each step's station its gesture, until `until` says
+   * stop or the task is over; the frame that ends it is the last.
+   */
+  const work = (until: () => boolean = () => false) => {
+    const go = (input: Partial<InputFrame> = {}) => void (sys.runner.run && frame(input));
+    for (let n = 0; n < 3000 && sys.runner.run && !until(); n++) {
+      const run = sys.runner.run, s = run.def.steps[run.stepIndex];
+      const at = s.gesture === 'carry' && !run.carrying ? s.from! : s.at;
+      if (at !== 'bed') {
+        const p = stationSpot(at, tp.day, 1, people.felled);
+        player.x = p.x;
+        player.z = p.z;
+      }
+      if (s.gesture === 'hold') {
+        for (let i = 0; i < Math.ceil(D.hold / DT) + 1; i++) go({ useHeld: true });
+        go();
+      } else if (s.gesture === 'rhythm') {
+        for (let i = 1; i < Math.round(D.beat / DT); i++) go();
+        go({ interact: true });
+      } else {
+        go({ interact: true });
+        go();
+      }
+    }
+  };
+  return { sys, people, toasts, panels, crowd, cuts, felled, scene, player, stand, frame, beat, work, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -90,13 +120,13 @@ describe('DutySystem (game/duties)', () => {
     expect(r.line()).toBe('Duty done');
     expect(r.people.trust.bram).toBe(trust + CONFIG.TRUST.duty);
     expect(hasFlag(r.people, 'duty.bram')).toBe(true);
-    // Day 2 has no farmer (Bram fells on even days) and BOARD_DUTIES has no woodcutter yet: no duty, and no line.
+    // Day 2 has no farmer (Bram fells on even days): another of the six, never nothing.
     const two = rig(2);
     two.stand('board');
     two.frame({ interact: true }, 'board');
-    expect(two.toasts).toEqual(['No duty today.']);
-    expect(two.crowd.dutyNpc).toBeNull();
-    expect(two.line()).toBeNull();
+    expect(two.toasts).toHaveLength(1);
+    expect(two.toasts[0]).toMatch(/^Today: (Woodcutting with Bram|Cooking with Tamsin|Healing with Juno|Building with Ewan|Herding with Fen)\.$/);
+    expect(two.crowd.dutyNpc).not.toBeNull();
   });
 
   test('E and a held Use count only on frames whose target is the task anchor', () => {
@@ -225,5 +255,109 @@ describe('DutySystem (game/duties)', () => {
     r.frame({ interact: true }, 'duty', 'bed4');
     expect(D.sharpTools).toBe(0.75);
     expect(r.sys.runner.run!.target).toBe(Math.round(TASKS['farm.till'].steps[0].count * 0.75));
+  });
+});
+
+describe('the other five duties in the base (Task 11)', () => {
+  const lying = (id: NpcId): NpcPose => ({ ...placeSpot('healer', 1), id, gait: 'still', activity: 'hurt', place: 'healer', onStage: true });
+  const startAt = (r: ReturnType<typeof rig>, id: StationId) => r.sys.anchors(r.tp()).find((a) => a.target.kind === 'duty' && a.target.station === id);
+
+  test("each duty's task starts at its own station, saying what it is; the healer's door only while someone lies hurt", () => {
+    const r = rig(2, [lying('bram')]);
+    r.frame({}, null);
+    const label = repairToday(1, 2).label;
+    const want: [StationId, string][] = [
+      ['fellTree', 'Fell the tree'], ['resin', 'Tap the tree for resin'], ['hearth', 'Cook a meal'], ['herbBed', 'Gather herbs'],
+      ['healerDoor', 'Bandage Bram'], ['workbench', `Mend ${label}`], ['penFeed', 'Feed the goats'], ['penFence', 'Mend the pen fence'],
+    ];
+    for (const [id, prompt] of want) {
+      const a = startAt(r, id);
+      expect(a, id).toBeDefined();
+      expect(a!.target).toEqual({ kind: 'duty', station: id, prompt });
+      expect({ x: a!.x, z: a!.z, priority: a!.priority }).toEqual({ ...spot(id, 2), priority: 0 });
+    }
+    // Nobody hurt (or the hurt one still on their way there): no bandaging.
+    const well = rig(2, [{ ...lying('bram'), gait: 'walk' }]);
+    well.frame({}, null);
+    expect(startAt(well, 'healerDoor')).toBeUndefined();
+    expect(startAt(well, 'hearth')).toBeDefined();
+  });
+
+  test('felling a tree: logs in, one more felled, its stump drawn, and the next tree offered', () => {
+    const r = rig(2);
+    r.frame({}, null);
+    expect(r.felled.at(-1)).toBe(0); // the forest is drawn as the save has it
+    const logs = r.people.stores.logs;
+    r.stand('fellTree');
+    r.frame({ interact: true }, 'duty', 'fellTree');
+    expect(r.sys.runner.run!.def.id).toBe('wood.fell');
+    r.work();
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.toasts.at(-1)).toBe('The tree is down.');
+    expect(r.people.felled).toBe(1);
+    expect(r.people.stores.logs).toBe(logs + 4);
+    expect(r.felled.at(-1)).toBe(1);
+    for (let i = 0; i < 12; i++) r.frame({}, null); // past the rest after a task
+    const next = startAt(r, 'fellTree')!;
+    expect({ x: next.x, z: next.z }).toEqual(spot('fellTree', 2, 1));
+    expect(FELL_ORDER.length).toBeGreaterThan(1);
+  });
+
+  test('bandaging gets the hurt one up (a cut, now) with duty trust for Juno and for them; a patient who leaves ends it', () => {
+    const r = rig(2, [lying('bram')]);
+    const juno = r.people.trust.juno, bram = r.people.trust.bram;
+    r.stand('healerDoor');
+    r.frame({ interact: true }, 'duty', 'healerDoor');
+    expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
+    r.work();
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.toasts.at(-1)).toBe('Bram is bandaged.');
+    expect(r.cuts).toEqual([['bram', 2, cycleSeconds(r.tp())]]);
+    expect(r.people.trust.juno).toBe(juno + CONFIG.TRUST.duty);
+    expect(r.people.trust.bram).toBe(bram + CONFIG.TRUST.duty);
+    // Started, and then they get up and go (supper): the bandage stops, consuming nothing.
+    const poses = [lying('fen')];
+    const s = rig(2, poses);
+    const herbs = s.people.stores.herbs;
+    s.stand('healerDoor');
+    s.frame({ interact: true }, 'duty', 'healerDoor');
+    expect(s.sys.runner.run).not.toBeNull();
+    poses[0] = { ...poses[0], activity: 'eat', gait: 'walk' };
+    s.frame();
+    expect(s.sys.runner.run).toBeNull();
+    expect(s.toasts.at(-1)).toBe('Fen got up and went.');
+    expect(s.people.stores.herbs).toBe(herbs);
+    expect(s.cuts).toEqual([]);
+  });
+
+  test("the repair is the day's: the panel names where it goes, and once mended it is not offered again that day", () => {
+    const r = rig(2);
+    const { label } = repairToday(1, 2);
+    r.stand('workbench');
+    r.frame({ interact: true }, 'duty', 'workbench');
+    expect(r.sys.runner.run!.def.id).toBe('build.repair');
+    // Through the wood and the sawing to the carry: the panel says where the planks go.
+    r.work(() => r.sys.runner.run!.stepIndex === 2 && r.sys.runner.run!.carrying);
+    expect(r.panels.at(-1)).toMatchObject({ title: 'Making a repair', prompt: `Carry it to ${label}` });
+    r.work();
+    expect(r.toasts.at(-1)).toBe(`${label[0].toUpperCase()}${label.slice(1)} is mended.`);
+    for (let i = 0; i < 12; i++) r.frame({}, null);
+    expect(startAt(r, 'workbench')).toBeUndefined();
+    expect(startAt(r, 'hearth')).toBeDefined();
+  });
+
+  test('the goats join the scene and amble on', () => {
+    const r = rig(1);
+    const goats = r.scene.getObjectByName('goats') as THREE.InstancedMesh;
+    expect(goats).toBeInstanceOf(THREE.InstancedMesh);
+    const m = new THREE.Matrix4();
+    r.frame({}, null);
+    goats.getMatrixAt(0, m);
+    const before = m.elements.slice();
+    for (let i = 0; i < 20; i++) r.frame({}, null);
+    goats.getMatrixAt(0, m);
+    expect(m.elements).not.toEqual(before);
+    r.sys.dispose();
+    expect(r.scene.getObjectByName('goats')).toBeUndefined();
   });
 });

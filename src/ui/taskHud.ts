@@ -28,6 +28,8 @@ export interface TaskPanelState {
 
 const TITLE: Readonly<Record<TaskId, string>> = {
   'farm.till': 'Tilling a field', 'farm.plant': 'Planting a field', 'farm.water': 'Watering a field', 'farm.harvest': 'Harvesting a field',
+  'wood.fell': 'Felling a tree', 'wood.resin': 'Tapping resin', 'cook.meal': 'Cooking a meal', 'heal.herbs': 'Gathering herbs',
+  'heal.bandage': 'Bandaging the hurt', 'build.repair': 'Making a repair', 'herd.feed': 'Feeding the goats', 'herd.mend': 'Mending the pen fence',
 };
 
 /** Where a step is done, as the panel names it. */
@@ -38,13 +40,15 @@ const PLACE: Readonly<Record<StationId, string>> = {
   penFeed: 'the feed trough', penFence: 'the pen fence',
 };
 
-const placeName = (at: StepAt): string => (at === 'bed' ? 'the field' : PLACE[at]);
-
 /**
  * The panel for `run`, `sinceStart` seconds after it began (the beat grid starts there, as TaskRun's does), with
- * `flash` for a count that just landed or a press that missed.
+ * `flash` for a count that just landed or a press that missed. `names` names a station the day decides, such as the
+ * repair (`the pen gate`), over PLACE's word for it.
  */
-export function taskPanel(run: TaskRun, sinceStart: number, flash: TaskPanelState['flash'] = null): TaskPanelState {
+export function taskPanel(
+  run: TaskRun, sinceStart: number, flash: TaskPanelState['flash'] = null, names: Partial<Record<StationId, string>> = {},
+): TaskPanelState {
+  const placeName = (at: StepAt): string => (at === 'bed' ? 'the field' : names[at] ?? PLACE[at]);
   const steps = run.def.steps, s = steps[run.stepIndex], target = run.target;
   const carrying = s.gesture === 'carry' && run.carrying;
   const held = s.gesture === 'hold' ? Math.min(1, run.holding / D.hold) : 0;

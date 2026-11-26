@@ -1,6 +1,7 @@
-import { BASE_PROPS, doorStep, toWorld, type BaseProp } from '../core/baseLayout';
+import { BASE_PROPS, TREES, doorStep, toWorld, type BaseProp } from '../core/baseLayout';
 import { rngFor } from '../core/rng';
 import type { NpcId } from './cast';
+import { placeSpot } from './places';
 
 // The duties (spec §6.5): the six jobs the duty board offers the newcomer, who works each one beside, and the stations
 // where their tasks are done. Which duty the board gives is a pure function of seed and day. Pure.
@@ -12,8 +13,8 @@ export const DUTY_WITH: Readonly<Record<DutyId, NpcId>> = Object.freeze({
   farmer: 'bram', woodcutter: 'bram', cook: 'tamsin', healer: 'juno', builder: 'ewan', herder: 'fen',
 });
 
-/** The duties the board gives so far; the rest of the six follow with their tasks. */
-export const BOARD_DUTIES: readonly DutyId[] = ['farmer'];
+/** The duties the board gives: all six. */
+export const BOARD_DUTIES: readonly DutyId[] = Object.freeze(['farmer', 'woodcutter', 'cook', 'healer', 'builder', 'herder']);
 
 /**
  * The duty on the board on `day` out of `pool`: the farmer on day 1, then one picked by `rngFor(seed, 'board', day)` from
@@ -111,16 +112,88 @@ function layOut(): Readonly<Record<FixedStation, Pt>> {
 
 const FIXED = layOut();
 
+// The stations that move: the tree to fell next, the day's resin tree and the day's repair.
+
+const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
+const EDGE = placeSpot('forestEdge', 0);
+const MEET = placeSpot('meetForest', 0);
+/** The trees within this many metres of the forest meeting place are never felled: they are the whisperers' cover. */
+const MEET_KEEP = 8;
+/** A tree is worked this far off its bark. */
+const OFF_BARK = 1;
+const ALL_TREES = TREES.map((_, i) => i);
+
+/** The three trees nearest the forest's edge, where Bram works on his woodcutting days: they are tapped, never felled. */
+export const RESIN_TREES: readonly number[] = Object.freeze(
+  [...ALL_TREES].sort((a, b) => dist(TREES[a], EDGE) - dist(TREES[b], EDGE)).slice(0, 3));
+
+/** The trees in the order they are felled: every other tree, nearest the base centre first, but those by the meeting place. */
+export const FELL_ORDER: readonly number[] = Object.freeze(ALL_TREES
+  .filter((i) => !RESIN_TREES.includes(i) && dist(TREES[i], MEET) > MEET_KEEP)
+  .sort((a, b) => Math.hypot(TREES[a].x, TREES[a].z) - Math.hypot(TREES[b].x, TREES[b].z)));
+
+/** Where the next tree is felled, `felled` being down already: OFF_BARK m off its trunk, on the side toward the base centre. */
+function fellSpot(felled: number): Pt {
+  if (!Number.isInteger(felled) || felled < 0 || felled >= FELL_ORDER.length) throw new RangeError(`no tree is left to fell after ${felled}`);
+  const t = TREES[FELL_ORDER[felled]], k = 1 - (t.r + OFF_BARK) / Math.hypot(t.x, t.z);
+  return { x: t.x * k, z: t.z * k };
+}
+
+/** Where the resin is tapped on `day`: the resin trees take turns a day each, worked OFF_BARK m off the far side from the edge. */
+function resinSpot(day: number): Pt {
+  const t = TREES[RESIN_TREES[((day % RESIN_TREES.length) + RESIN_TREES.length) % RESIN_TREES.length]];
+  // The way the people at the forest's edge face: into the trees.
+  const k = t.r + OFF_BARK;
+  return { x: t.x + Math.sin(EDGE.yaw) * k, z: t.z - Math.cos(EDGE.yaw) * k };
+}
+
+/** A repair: where it is done and what is mended, as `Mend the pen gate.` names it. */
+export interface Repair {
+  readonly x: number;
+  readonly z: number;
+  readonly label: string;
+}
+
+/**
+ * A repair is done this far out from the middle of the front: past the door step, where people stand at a hut's door
+ * and the trough stands at the pen's gate, by more than 2.5 m (Review Focus 5).
+ */
+const REPAIR_OUT = 3.75;
+
+/** Every repair there can be: each hut's door, the Chart House door and the pen gate. */
+export const REPAIRS: readonly Repair[] = Object.freeze([
+  ...[1, 2, 3, 4, 5, 6].map((n) => [`hut${n}`, `the door of hut ${n}`] as const),
+  ['chartHouse', 'the Chart House door'] as const,
+  ['pen', 'the pen gate'] as const,
+].map(([id, label]) => {
+  const p = prop(id);
+  return Object.freeze({ ...toWorld(p, 0, p.d / 2 + REPAIR_OUT), label });
+}));
+
+/** The repair Ewan has on `day` of world `seed`: one of REPAIRS, picked by `rngFor(seed, 'repair', day)`. */
+export function repairToday(seed: number, day: number): Repair {
+  const r = rngFor(seed, 'repair', day).pick(REPAIRS);
+  return { x: r.x, z: r.z, label: r.label };
+}
+
 /**
  * Where station `id` is, in world metres from the base centre. The beds are each field's edge nearest the hatch; the
  * trough is the pen gate; the cookhouse has three (hearth, store, serve); the rest come from door steps and the new
- * props. Every one stands 2.5 m or more from the next and from every slot people stand in (Review Focus 5), so no
- * person stands on a station. `day`, `seed` and `felled` are for the stations that move with them, which are not laid
- * out yet: `fellTree`, `resin` and `repair` throw a RangeError.
+ * props. Three move: `fellTree` is by the next tree to fell once `felled` are down (a RangeError when none is left),
+ * `resin` by the resin tree of `day`, and `repair` at the repair of `day` in world `seed`. Every one stands 2.5 m or
+ * more from the next fixed one and from every slot people stand in (Review Focus 5), so no person stands on a station.
  */
 export function stationSpot(id: StationId, day: number, seed: number, felled: number): Pt {
-  void day; void seed; void felled;
-  if (!Object.hasOwn(FIXED, id)) throw new RangeError(`station ${id} is not laid out yet`);
-  const s = FIXED[id as FixedStation];
-  return { x: s.x, z: s.z };
+  switch (id) {
+    case 'fellTree': return fellSpot(felled);
+    case 'resin': return resinSpot(day);
+    case 'repair': {
+      const r = repairToday(seed, day);
+      return { x: r.x, z: r.z };
+    }
+    default: {
+      const s = FIXED[id];
+      return { x: s.x, z: s.z };
+    }
+  }
 }

@@ -147,21 +147,60 @@ const STOPS = new Map<string, readonly Stop[]>();
 /** The memo is emptied when it grows past this: a long game's days, never a frame's worth. */
 const STOPS_MAX = 4096;
 
-/**
- * `def`'s stops on `day`, in time order: each start but the fixed ones moved by up to ±PEOPLE.jitter s, the same for
- * a seed, a person and a day. `home` (debug) keeps the runners at their gates. Memoised on (id, day, seed, home);
- * the list is shared, so it is frozen.
- */
-export function stopsFor(def: NpcDef, day: number, seed: number, home = false): readonly Stop[] {
-  const key = `${def.id}|${day}|${seed}|${home ? 1 : 0}`;
+/** `make`'s stops kept under `key`, frozen, since the list is shared. */
+function kept(key: string, make: () => Stop[]): readonly Stop[] {
   const known = STOPS.get(key);
   if (known) return known;
-  const rng = rngFor(seed, 'routine', def.id, day);
-  const stops = Object.freeze(drafts(def, day, seed, home).map(({ fixed, ...s }) =>
-    Object.freeze({ ...s, from: fixed ? s.from : s.from + (rng.next() * 2 - 1) * CONFIG.PEOPLE.jitter })));
+  const stops = Object.freeze(make().map((s) => Object.freeze(s)));
   if (STOPS.size >= STOPS_MAX) STOPS.clear();
   STOPS.set(key, stops);
   return stops;
+}
+
+/**
+ * `def`'s day on `day` as planned, before anyone is hurt, in time order: each start but the fixed ones moved by up to
+ * ±PEOPLE.jitter s, the same for a seed, a person and a day. `home` (debug) keeps the runners at their gates.
+ * Memoised on (id, day, seed, home); the list is shared, so it is frozen.
+ */
+export function plannedStops(def: NpcDef, day: number, seed: number, home = false): readonly Stop[] {
+  return kept(`plan|${def.id}|${day}|${seed}|${home ? 1 : 0}`, () => {
+    const rng = rngFor(seed, 'routine', def.id, day);
+    return drafts(def, day, seed, home).map(({ fixed, ...s }) =>
+      ({ ...s, from: fixed ? s.from : s.from + (rng.next() * 2 - 1) * CONFIG.PEOPLE.jitter }));
+  });
+}
+
+/** Where the hurt lie at the healer's: its second slot, Juno at work at its first. */
+const HURT_SLOT = 1;
+
+/**
+ * Who is hurt on `day` of world `seed`, or null: on every third day from day 2 (day % 3 === 2), one person picked by
+ * `rngFor(seed, 'hurt', day)` from those at work in the base all day: not a runner, a whisperer or the healer, who
+ * bandages them, nor an arrival before the day after theirs; and on a supplies day not Rook or Ewan, who take the
+ * supplies off the cage then.
+ */
+export function hurtToday(seed: number, day: number): NpcId | null {
+  if (day % 3 !== 2) return null;
+  const supplies = cageEvent(day)?.kind === 'supplies';
+  const can = CAST.filter((d) => d.gate === undefined && !d.whisperer && d.duty !== 'healer'
+    && (d.arrivesOn === undefined || d.arrivesOn < day) && !(supplies && CAGE_HANDS[d.id] !== undefined));
+  return rngFor(seed, 'hurt', day).pick(can).id;
+}
+
+/**
+ * `def`'s stops on `day`, in time order: plannedStops, but for the one hurt that day (hurtToday), whose work stops
+ * become one `hurt` stop at the healer's from the first one's time until supper, where they lie until bandaged
+ * (PeopleSim.cut; poseAt says where they go then). Memoised and frozen as plannedStops is.
+ */
+export function stopsFor(def: NpcDef, day: number, seed: number, home = false): readonly Stop[] {
+  return kept(`${def.id}|${day}|${seed}|${home ? 1 : 0}`, () => {
+    const plan = plannedStops(def, day, seed, home);
+    const first = plan.findIndex((s) => s.activity === 'work');
+    if (hurtToday(seed, day) !== def.id || first < 0) return [...plan];
+    let end = first;
+    while (end < plan.length && plan[end].activity === 'work') end++;
+    return [...plan.slice(0, first), { from: plan[first].from, place: 'healer', slot: HURT_SLOT, activity: 'hurt' }, ...plan.slice(end)];
+  });
 }
 
 /** Where the whisperers meet on `day`: one of MEETING_PLACES. */
@@ -181,10 +220,14 @@ type At = { place: PlaceId; slot: number; activity: Activity };
 /** Asleep in their hut and out past the gate are off stage, once there. */
 const OFF_STAGE: ReadonlySet<Activity> = new Set(['sleep', 'away']);
 
-/** Standing at a stop's slot. */
+/**
+ * Standing at a stop's slot, facing the way it faces; the hurt face the other way, out from the place, since they lie
+ * along the way they face (render/characters 'lie') and the slot faces the building.
+ */
 function standing(id: NpcId, at: At, onStage = !OFF_STAGE.has(at.activity)): NpcPose {
   const s = placeSpot(at.place, at.slot);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: at.activity, place: at.place, onStage };
+  const yaw = at.activity === 'hurt' ? s.yaw + (s.yaw > 0 ? -Math.PI : Math.PI) : s.yaw;
+  return { id, x: s.x, z: s.z, yaw, gait: 'still', activity: at.activity, place: at.place, onStage };
 }
 
 /** `d` m along `path` toward `at`'s slot, or standing there once the path is walked. */
@@ -217,25 +260,50 @@ function backFrom(path: readonly Pt[], d: number): Pt[] {
   return [...path].reverse();
 }
 
+/** The stops a cut can end early: a meeting broken up, a sickbed left once bandaged. */
+const CUT_SHORT: ReadonlySet<Activity> = new Set(['meet', 'hurt']);
+/** Seconds a walk leaves before the next stop: the most the player can hold a walk up (people/sim HELD_MAX). */
+const SPARE = 2 * CONFIG.PEOPLE.yieldMax;
+
+/**
+ * `def`'s stops on `day` with a cut at `cutAt` (cycle seconds on the delayed count, or null for none): which stop it
+ * ends (-1 for none) and the stops from there on. A meet stop ends into the stop after it. A hurt stop ends into the
+ * planned day (plannedStops) at the work stop on at `cutAt`, Rook's whichever of his three; if there is no time to
+ * walk there before the stop after it, SPARE s to spare, into the first stop after it there is time to reach, so a
+ * walk from a cut ends in time as every other does.
+ */
+function cutDay(def: NpcDef, day: number, seed: number, home: boolean, start: At, cutAt: number | null): { stops: readonly Stop[]; cut: number } {
+  const stops = stopsFor(def, day, seed, home);
+  if (cutAt === null) return { stops, cut: -1 };
+  const cut = stops.findIndex((s, k) => CUT_SHORT.has(s.activity) && s.from <= cutAt && k + 1 < stops.length && cutAt < stops[k + 1].from);
+  if (cut < 0 || stops[cut].activity !== 'hurt') return { stops, cut };
+  const plan = plannedStops(def, day, seed, home);
+  const speed = def.gate !== undefined ? CONFIG.PEOPLE.jog : CONFIG.PEOPLE.walk;
+  const prev = cut > 0 ? stops[cut - 1] : start, there = routeBetween(prev, stops[cut]);
+  const walked = speed * (cutAt - stops[cut].from);
+  // The way poseAt walks them: from the sickbed, or, still on the way there, back where they came and on.
+  const walk = (to: Stop): number => (walked < there.length ? walked + routeBetween(prev, to).length : routeBetween(stops[cut], to).length) / speed;
+  let k = plan.findIndex((s) => s.activity === 'work');
+  while (k + 1 < plan.length && plan[k + 1].activity === 'work' && plan[k + 1].from <= cutAt) k++;
+  while (k + 1 < plan.length && cutAt + walk(plan[k]) > plan[k + 1].from - SPARE) k++;
+  return { stops: [...stops.slice(0, cut + 1), ...plan.slice(k)], cut };
+}
+
 /**
  * Where `def` is at `tp`. The current stop is the latest whose start is at or before cycleSeconds(tp) - delay (a
  * delay holds someone back along their own day). From its start they walk the route from the stop before (runners jog
  * every walk), then stand there doing its activity; before the day's first stop they stand at their hut, as at dawn,
  * or an arrival on their day in the cage. A meet or hurt stop current at `cutAt` (cycle seconds, on the same delayed
- * count) ends then and the next stop starts: if they were still on the way, they turn back where they stand, back the
- * way they came and on. `home` goes to stopsFor. An arrival not yet come up is off stage on the hatch rim.
+ * count) ends then (cutDay says into which stop): if they were still on the way, they turn back where they stand,
+ * back the way they came and on. `home` goes to stopsFor. An arrival not yet come up is off stage on the hatch rim.
  */
 export function poseAt(def: NpcDef, tp: TimePoint, seed: number, cutAt: number | null = null, delay = 0, home = false): NpcPose {
   if (!presentAt(def, tp)) return standing(def.id, { place: 'cage', slot: 0, activity: 'cage' }, false);
-  const stops = stopsFor(def, tp.day, seed, home);
   const t = cycleSeconds(tp) - delay;
-  const start: At = def.arrivesOn === tp.day ? stops[0] : { place: def.hut, slot: def.hutSlot, activity: 'idle' };
+  const start: At = def.arrivesOn === tp.day ? stopsFor(def, tp.day, seed, home)[0] : { place: def.hut, slot: def.hutSlot, activity: 'idle' };
+  const { stops, cut } = cutDay(def, tp.day, seed, home, start, cutAt);
   const prevOf = (k: number): At => (k > 0 ? stops[k - 1] : start);
-
-  const cutTime = cutAt ?? NaN;
-  const cut = stops.findIndex((s, k) =>
-    (s.activity === 'meet' || s.activity === 'hurt') && s.from <= cutTime && k + 1 < stops.length && cutTime < stops[k + 1].from);
-  const fromOf = (k: number): number => (cut >= 0 && k === cut + 1 ? cutTime : stops[k].from);
+  const fromOf = (k: number): number => (cut >= 0 && k === cut + 1 ? cutAt! : stops[k].from);
 
   let i = -1;
   while (i + 1 < stops.length && fromOf(i + 1) <= t) i++;
@@ -246,7 +314,7 @@ export function poseAt(def: NpcDef, tp: TimePoint, seed: number, cutAt: number |
   let path: readonly Pt[] = routeBetween(prevOf(i), stops[i]).points;
   if (cut >= 0 && i === cut + 1) {
     const there = routeBetween(prevOf(cut), stops[cut]);
-    const walked = speed * (cutTime - stops[cut].from);
+    const walked = speed * (cutAt! - stops[cut].from);
     if (walked < there.length) path = [...backFrom(there.points, walked), ...routeBetween(prevOf(cut), stops[i]).points.slice(1)];
   }
   return along(def.id, stops[i], path, speed * (t - fromOf(i)), gait);

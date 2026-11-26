@@ -91,10 +91,11 @@ export class PeopleSim {
   }
 
   /**
-   * Ends `id`'s current meet or hurt stop at `at` (cycle seconds of `day`), so the next stop starts then: on the way
-   * there they turn back where they stand. The cut is kept on their delayed count, `at` less the wait they are held
-   * by, so it lands at once on someone waiting for the player. Nothing happens unless that stop is current at `at`,
-   * so a second cut the same day changes nothing. A cut lasts for its day.
+   * Ends `id`'s current meet or hurt stop at `at` (cycle seconds of `day`): a meeting broken up goes on to the stop
+   * after it, and someone bandaged gets up and goes back to the work of that hour (routine poseAt). On the way there
+   * they turn back where they stand. The cut is kept on their delayed count, `at` less the wait they are held by, so
+   * it lands at once on someone waiting for the player. Nothing happens unless that stop is current at `at`, so a
+   * second cut the same day changes nothing. A cut lasts for its day.
    */
   cut(id: NpcId, day: number, at: number): void {
     const def = npcDef(id), tp = timeAt(day, at);

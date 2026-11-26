@@ -233,7 +233,7 @@ export class Game {
       }, journalOpen: () => this.ui.journal.isOpen,
     });
     this.duties = new DutySystem({
-      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, timeScale: () => this.timeScale,
+      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, trees: this.base, timeScale: () => this.timeScale,
       panel: this.ui.taskHud, dutyLine: (text) => (this.ui.duty = text), notify: (text) => this.ui.notify(text), audio: this.audio,
       journalOpen: () => this.ui.journal.isOpen,
     });
