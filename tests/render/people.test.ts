@@ -96,6 +96,9 @@ test('motionFor', () => {
   expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'forestEdge' }))).toBe('chop');
   expect(motionFor(standing('tamsin', 0, 0, { activity: 'work', place: 'cookhouse' }))).toBe('chop');
   expect(motionFor(standing('kit', 0, 0, { activity: 'watch', place: 'bellTower' }))).toBe('idle');
+  // A meeting is people talking: the talk clip, not the idle one.
+  expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire' }))).toBe('talk');
+  expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire', gait: 'walk' }))).toBe('walk');
   // On the way, the gait wins: walking to the fire is a walk, a runner's every walk a jog.
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire', gait: 'walk' }))).toBe('walk');
   const mara = npcDef('mara');

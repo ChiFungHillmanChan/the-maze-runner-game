@@ -290,6 +290,66 @@ test('a murmur says a phrase for each line shown: more lines, more syllables, fo
   expect(say(40).last).toBeLessThan(2 + 8);
 });
 
+test('a second murmur cuts off the first, and hush cuts off what is playing, each with a short fade', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  lastCtx.currentTime = 2;
+  /** The voice a murmur made: its throat, and its envelope (the gain that rises syllable by syllable). */
+  const say = () => {
+    const from = made.length;
+    a.murmur({ x: 1, z: 1 }, 7, 4);
+    const mine = made.slice(from);
+    const env = mine.find((n) => n.gain instanceof FakeParam && n.gain.events.some((e) => e[0] === 'linearRampToValueAtTime'))!.gain as FakeParam;
+    const throat = mine.find((n) => n.type === 'sawtooth')!;
+    return { env, throat, ends: () => throat.calls.filter(([m]) => m === 'stop').map(([, args]) => args[0] as number) };
+  };
+  /** Syllables still scheduled after `t`, and whether the envelope's last word is a fall to nothing from `t` on. */
+  const ahead = (env: FakeParam, t: number) => env.events.filter((e) => e[2] > t).length;
+  const fadesAt = (env: FakeParam, t: number) => {
+    const last = env.events[env.events.length - 1];
+    return last[0] === 'setTargetAtTime' && last[1] === 0 && last[2] === t && last[3]! <= 0.1;
+  };
+  const first = say();
+  expect(ahead(first.env, 2.4)).toBeGreaterThan(0); // its syllables are scheduled ahead
+  const wasEnding = Math.max(...first.ends());
+  expect(wasEnding).toBeGreaterThan(2.5);
+  lastCtx.currentTime = 2.4;
+  const second = say();
+  // The first is faded out from now, with none of its syllables left to come, and stops soon, well before its phrases would have ended.
+  expect(ahead(first.env, 2.4)).toBe(0);
+  expect(fadesAt(first.env, 2.4)).toBe(true);
+  expect(Math.min(...first.ends())).toBeLessThan(wasEnding);
+  expect(Math.min(...first.ends())).toBeLessThanOrEqual(2.4 + 0.5);
+  // The second is whole: it is not the one cut.
+  expect(ahead(second.env, 2.4)).toBeGreaterThan(0);
+  expect(fadesAt(second.env, 2.4)).toBe(false);
+  // hush() ends the one playing; a second hush, or one with nothing playing, does nothing.
+  lastCtx.currentTime = 2.6;
+  a.hush();
+  expect(ahead(second.env, 2.6)).toBe(0);
+  expect(fadesAt(second.env, 2.6)).toBe(true);
+  expect(Math.min(...second.ends())).toBeLessThanOrEqual(2.6 + 0.5);
+  const callsAfter = second.throat.calls.length;
+  a.hush();
+  expect(second.throat.calls.length).toBe(callsAfter);
+  // silence() hushes a murmur too.
+  const third = say();
+  expect(ahead(third.env, 2.6)).toBeGreaterThan(0);
+  a.silence();
+  expect(ahead(third.env, 2.6)).toBe(0);
+  expect(fadesAt(third.env, 2.6)).toBe(true);
+});
+
+test('hush with no AudioContext, or before any murmur, does nothing and never throws', () => {
+  const a = new AudioEngine();
+  expect(() => a.hush()).not.toThrow();
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const b = new AudioEngine();
+  b.unlock();
+  expect(() => b.hush()).not.toThrow();
+});
+
 test('nothing is built until unlock, which builds the graph once', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
