@@ -226,4 +226,17 @@ describe('the state and its save (spec §10)', () => {
     const mixed = { 'Bad name': 1, ...Object.fromEntries(Object.entries(many).slice(0, MAX_FLAGS)) };
     expect(Object.keys(readPeople({ ...newPeople(), story: { act: 1, flags: mixed } }).story.flags)).toHaveLength(MAX_FLAGS);
   });
+
+  test('the cap never drops a death (dead.<id>) or the cage, wherever they come: they keep their places first', () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_FLAGS + 500 }, (_, i) => [`seen.${i}`, 3]));
+    const late = { ...many, 'dead.ivo': 9, cage: 7, 'dead.bram': 12 };
+    const flags = readPeople({ ...newPeople(), story: { act: 1, flags: late } }).story.flags;
+    expect(Object.keys(flags)).toHaveLength(MAX_FLAGS);
+    expect(flags).toMatchObject({ 'dead.ivo': 9, cage: 7, 'dead.bram': 12 });
+    // The rest are the first the save gives, as before.
+    expect(Object.keys(flags).filter((n) => n.startsWith('seen.'))).toEqual(Object.keys(many).slice(0, MAX_FLAGS - 3));
+    // Under the cap nothing is dropped.
+    const few = { 'met.kit': 2, 'dead.ivo': 9 };
+    expect(readPeople({ ...newPeople(), story: { act: 1, flags: few } }).story.flags).toEqual(few);
+  });
 });
