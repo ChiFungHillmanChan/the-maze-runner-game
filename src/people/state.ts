@@ -121,6 +121,11 @@ export function snapshotPeople(s: PeopleState): PeopleSave {
   return copyPeople(s);
 }
 
+/** Whether `name` can name a flag: lower-case letters, digits and dots, 1 to 40 of them (setFlag throws on any other). */
+export function isFlagName(name: string): boolean {
+  return FLAG_NAME.test(name);
+}
+
 /**
  * Sets `flag` to `day` (the latest day it was set), within 1..LAST_DAY. A name that is not FLAG_NAME's, or a day that
  * is not a whole number, is a bug: it throws.

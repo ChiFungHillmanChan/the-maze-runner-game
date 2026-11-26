@@ -219,6 +219,13 @@ export const CONFIG = {
   TRUST: { max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10 },
 
   /**
+   * Conversations (spec §6.4; people/talk TalkSession). openGrace: real seconds after a talk opens in which a reply
+   * pick is ignored, so the E or Use press that opened it never also chooses one (Review Focus 3). Real seconds, since
+   * the talk pause holds the game clock.
+   */
+  TALK: { openGrace: 0.25 },
+
+  /**
    * The cage (spec §6.6): it comes up every `every` days with supplies, and on an arrival's day with them. It starts
    * up at `riseAt` s of the day, its hatch opens over `hatch` s and the lift takes `liftSeconds` s, so an arrival
    * stands on the rim from riseAt + hatch + liftSeconds (people/cage arriveAt).
