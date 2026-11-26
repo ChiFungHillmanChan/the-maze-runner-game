@@ -490,10 +490,11 @@ const FOOT_GRIME = 6;
 
 /**
  * A wall's vertex shade `y` m up a wall `height` m tall: darker over the foot's FOOT_GRIME m, lightest above it, and
- * fading to a touch darker (0.92) at the weathered top, whatever the height.
+ * fading to a touch darker (0.92) at the weathered top, whatever the height. A foot a hair under the floor (float32
+ * error, as in a lock slab's) shades as the floor line does, never NaN (black).
  */
 export function wallShade(y: number, height: number): number {
-  if (y < FOOT_GRIME) return 0.55 + 0.45 * Math.sqrt(y / FOOT_GRIME);
+  if (y < FOOT_GRIME) return 0.55 + 0.45 * Math.sqrt(Math.max(0, y) / FOOT_GRIME);
   return 1 - 0.08 * Math.min(1, (y - FOOT_GRIME) / Math.max(4, height - FOOT_GRIME));
 }
 
