@@ -106,7 +106,7 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('J')!.action).toMatch(/journal/i);
   expect(row('1–4 or click')!.action).toMatch(/reply/i);
   expect(row('E')!.action).toMatch(/talk to someone/);
-  expect(row('Q')!.action).toBe('Next journal tab: Map, then Pages, then Code, then People');
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });

@@ -1,0 +1,150 @@
+import type { TimePoint } from '../core/clock';
+import type { Layout } from '../core/layout';
+import { lockLabel, type NightView } from '../core/schedule';
+import type { BoardView } from '../people/board';
+import { npcDef } from '../people/cast';
+import type { RotaEntry } from '../people/rota';
+import { zoneLetter } from '../people/runnerTypes';
+
+// The Chart House board (C11): its lines, worded once for the board's own panel and the journal's Schedule tab, and
+// the panel the board is read on. Reading it holds nothing still: the walls and the clock run on.
+
+/** `a`, `a and b`, `a, b and c`. */
+function listed(items: readonly string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** `zone B`, `zones B, D and F`. */
+const zonesNamed = (zones: readonly number[]): string => `${zones.length === 1 ? 'zone' : 'zones'} ${listed(zones.map(zoneLetter))}`;
+
+/** What a night's moves read as: `zones B, D and F move`, `zone B moves`, or `no zone moves` (a night of fallbacks). */
+function moves(zones: readonly number[]): string {
+  if (zones.length === 0) return 'no zone moves';
+  return `${zonesNamed(zones)} ${zones.length === 1 ? 'moves' : 'move'}`;
+}
+
+/** The locks' names on the board, `; ` between them. */
+const lockNames = (world: Layout, edges: readonly number[]): string => edges.map((e) => lockLabel(world, e)).join('; ');
+
+/** `night 8`, `nights 8 and 10`. */
+const nightsNamed = (nights: readonly number[]): string => `${nights.length === 1 ? 'night' : 'nights'} ${listed(nights.map(String))}`;
+
+/**
+ * Who runs where today: `you in zone B, Mara in A, …`, the first zone named in full. Runners who share a zone (the
+ * player and Mara on a 'first' day) are named together, in the rota's order.
+ */
+function runnersLine(entries: readonly RotaEntry[], unrun: readonly number[]): string {
+  const byZone = new Map<number, string[]>();
+  for (const e of entries) {
+    const names = byZone.get(e.zone) ?? [];
+    names.push(e.who === 'player' ? 'you' : npcDef(e.who).name);
+    byZone.set(e.zone, names);
+  }
+  const groups = [...byZone].map(([zone, names], i) => `${listed(names)} in ${i === 0 ? 'zone ' : ''}${zoneLetter(zone)}`);
+  const runners = groups.length > 0 ? `Runners today: ${groups.join(', ')}.` : 'No runners today.';
+  if (unrun.length === 0) return runners;
+  const letters = listed(unrun.map(zoneLetter));
+  return `${runners} ${unrun.length === 1 ? `Zone ${letters} goes` : `Zones ${letters} go`} unrun.`;
+}
+
+/** A forecast night's line: `Night 8: zones A and C move. Locks: …. Unlocks: ….` */
+function forecastLine(world: Layout, n: NightView): string {
+  const locks = n.locks.length > 0 ? `Locks: ${lockNames(world, n.locks)}.` : 'No new locks.';
+  const unlocks = n.unlocks.length > 0 ? ` Unlocks: ${lockNames(world, n.unlocks)}.` : '';
+  return `Night ${n.night}: ${moves(n.zones)}. ${locks}${unlocks}`;
+}
+
+/**
+ * The board at `tp`, line by line: the coming night's moves (marked "tonight" by day and at dusk of its own day), its
+ * locks and unlocks, what is locked now, the vaults' next nights, today's runners and the unrun zones, the last dusk's
+ * charting when there is one, then a line for each forecast night.
+ */
+export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[] {
+  const { next } = v;
+  const tonight = (tp.phase === 'day' || tp.phase === 'dusk') && next.night === tp.day;
+  const lines = [
+    `Night ${next.night}${tonight ? ' (tonight)' : ''}: ${moves(next.zones)}.`,
+    next.locks.length > 0 ? `Locks at nightfall: ${lockNames(world, next.locks)}.` : 'No new locks.',
+  ];
+  if (next.unlocks.length > 0) lines.push(`Unlocks at nightfall: ${lockNames(world, next.unlocks)}.`);
+  lines.push(v.lockedNow.length > 0 ? `Locked now: ${lockNames(world, v.lockedNow)}.` : 'Nothing is locked now.');
+  if (v.vaults.length > 0) {
+    const vaults = v.vaults.map((x, i) => `zone ${zoneLetter(x.zone)}'s ${i === 0 ? 'opens ' : ''}on ${nightsNamed(x.nights)}`);
+    lines.push(`Vaults: ${vaults.join('; ')}.`);
+  }
+  lines.push(runnersLine(v.rota.entries, v.rota.unrun));
+  if (v.charted) {
+    const { day, zones } = v.charted;
+    lines.push(zones.length > 0 ? `Charted at dusk on day ${day}: ${zonesNamed(zones)}.` : `Nothing was charted at dusk on day ${day}.`);
+  }
+  for (const n of v.forecast) lines.push(forecastLine(world, n));
+  return lines;
+}
+
+/** The map's lock marks from the board: the passages locked now, and the ones the coming nightfall locks. */
+export const boardLocks = (v: BoardView): { now: readonly number[]; coming: readonly number[] } => ({
+  now: v.lockedNow,
+  coming: v.next.locks,
+});
+
+const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
+  Object.assign(doc.createElement('div'), { className, textContent: text });
+
+/** The sheet's text scale (CSS --board-fit): from whole, it shrinks in steps to its floor until every line fits. */
+const BOARD_FIT_MAX = 1;
+const BOARD_FIT_MIN = 0.6;
+const BOARD_FIT_STEP = 0.05;
+
+/**
+ * The board as it is read at the Chart House: a pinned sheet of its lines. It holds neither the player nor the clock;
+ * GameUi puts it away on E, Esc or a walk off, and in touch mode a tap on the sheet does (styles.css lets only touch
+ * mode's sheet take the pointer). Nothing on it scrolls, so its text shrinks until every line fits (a phone's height,
+ * a forecast's lines).
+ */
+export class ChartBoardPanel {
+  private readonly root: HTMLElement;
+  private readonly sheet: HTMLElement;
+  private readonly list: HTMLElement;
+  private shown = false;
+
+  constructor(parent: HTMLElement) {
+    const doc = parent.ownerDocument;
+    this.root = div(doc, 'chart-board');
+    this.root.hidden = true;
+    const sheet = (this.sheet = this.root.appendChild(div(doc, 'chart-board-sheet')));
+    sheet.append(div(doc, 'chart-board-title', 'The Chart House board'));
+    this.list = sheet.appendChild(div(doc, 'chart-board-lines'));
+    // One of the two shows: the keys on a desktop, the tap in touch mode.
+    sheet.append(
+      div(doc, 'chart-board-foot chart-board-keys', 'E or Esc to stop reading'),
+      div(doc, 'chart-board-foot chart-board-tap', 'Tap to stop reading'),
+    );
+    sheet.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.close();
+    });
+    parent.append(this.root);
+  }
+
+  get isOpen(): boolean {
+    return this.shown;
+  }
+
+  /** Shows `lines`, in place of any shown before, at the largest text that fits them all. */
+  open(lines: readonly string[]): void {
+    const doc = this.root.ownerDocument;
+    this.list.replaceChildren(...lines.map((l) => div(doc, 'chart-board-line', l)));
+    this.root.hidden = false;
+    this.shown = true;
+    const sheet = this.sheet;
+    for (let fit = BOARD_FIT_MAX; ; fit = Math.round((fit - BOARD_FIT_STEP) * 1e6) / 1e6) {
+      sheet.style.setProperty('--board-fit', String(Math.max(BOARD_FIT_MIN, fit)));
+      if (fit <= BOARD_FIT_MIN || sheet.scrollHeight <= sheet.clientHeight) return;
+    }
+  }
+
+  close(): void {
+    this.root.hidden = true;
+    this.shown = false;
+  }
+}

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { CELL_COUNT, N, cellCenter, cellIdx, toGrid, MID } from '../../src/core/grid';
+import { CELL_COUNT, N, cellCenter, cellIdx, edgeCells, toGrid, MID } from '../../src/core/grid';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
 import { inSealed, placeSealed } from '../../src/core/sealed';
@@ -11,7 +11,7 @@ import type { MapStage } from '../../src/people/runnerTypes';
 import { lockedTabs, nextTab, type JournalTab } from '../../src/ui/journal';
 import { ZONE_LABEL_RING, miniView, penRefusal, sketchMap, zoneLabelPoint, type SketchArgs, type SketchStyle } from '../../src/ui/mapSketch';
 import { miniMapShown, miniMapTapOpens } from '../../src/ui/miniMap';
-import { clampView, viewCells, type MapView } from '../../src/ui/pen';
+import { MAP_SPANS, clampView, viewCells, type MapView } from '../../src/ui/pen';
 
 const STAGES: readonly MapStage[] = [0, 1, 2, 3];
 
@@ -86,21 +86,22 @@ test('no map, no pen: penRefusal at stage 0 only', () => {
 });
 
 test('Q skips locked tabs, and a locked tab opens on Pages', () => {
-  // Stage 0 locks the Map tab, and only it; from stage 1 nothing is locked.
-  expect([...lockedTabs(0)]).toEqual(['map']);
+  // Stage 0 locks the Map tab and the Schedule tab after it, and only those; from stage 1 nothing is locked.
+  expect([...lockedTabs(0)]).toEqual(['map', 'schedule']);
   for (const s of STAGES.slice(1)) expect(lockedTabs(s).size).toBe(0);
 
   const none = lockedTabs(1);
   const ring: JournalTab[] = ['map'];
-  for (let i = 0; i < 4; i++) ring.push(nextTab(ring[ring.length - 1], none));
-  expect(ring).toEqual(['map', 'pages', 'code', 'people', 'map']);
+  for (let i = 0; i < 5; i++) ring.push(nextTab(ring[ring.length - 1], none));
+  expect(ring).toEqual(['map', 'schedule', 'pages', 'code', 'people', 'map']);
 
   const locked = lockedTabs(0);
-  expect(nextTab('people', locked)).toBe('pages'); // Q wraps round past the Map tab
+  expect(nextTab('people', locked)).toBe('pages'); // Q wraps round past the Map and Schedule tabs
   expect(nextTab('pages', locked)).toBe('code');
   expect(nextTab('code', locked)).toBe('people');
   // Opening on a locked tab turns on to the next tab that is not: Pages.
   expect(nextTab('map', locked)).toBe('pages');
+  expect(nextTab('schedule', locked)).toBe('pages');
 });
 
 test('the mini map shows from stage 1 while the journal is shut', () => {
@@ -158,4 +159,42 @@ test('a closed-journal mini map tick sketches its window in under 4 ms once warm
     return performance.now() - t0;
   }).sort((x, y) => x - y);
   expect(times[10]).toBeLessThan(4);
+});
+
+/** A 2D context that draws nothing and counts the path segments it is asked to add (lineTo). */
+function countingContext(size: number): { g: CanvasRenderingContext2D; lines: () => number } {
+  let n = 0;
+  const { g } = stubContext(size);
+  (g as unknown as { lineTo: () => void }).lineTo = () => void n++;
+  return { g, lines: () => n };
+}
+
+test("the board's locks are drawn on the map: a bar across a passage locked now, a cross on one the coming night locks", () => {
+  const a = busyArgs();
+  const edge = a.world.passages[0].edge;
+  const cells = edgeCells(edge);
+  const x = cells[0] % N, y = Math.floor(cells[0] / N);
+  const onIt = clampView({ cx: x + 0.5, cy: y + 0.5, span: MAP_SPANS[0] });
+  // The far corner of the grid from the passage, where its cells are out of view.
+  const far = clampView({ cx: x < N / 2 ? N : 0, cy: y < N / 2 ? N : 0, span: MAP_SPANS[0] });
+  const inView = (v: MapView, c: number): boolean => {
+    const r = viewCells(v);
+    return c % N >= r.x0 && c % N <= r.x1 && Math.floor(c / N) >= r.y0 && Math.floor(c / N) <= r.y1;
+  };
+  expect(cells.map((c) => inView(onIt, c))).toEqual([true, true]);
+  expect(cells.map((c) => inView(far, c))).toEqual([false, false]);
+  const lines = (view: MapView, locks?: SketchArgs['locks'], mini = false): number => {
+    const k = countingContext(600);
+    sketchMap(k.g, { ...a, locks }, view, { size: 600, dpr: 1, mini, sealedShown: false });
+    return k.lines();
+  };
+  for (const mini of [false, true]) {
+    const bare = lines(onIt, undefined, mini);
+    expect(lines(onIt, { now: [], coming: [] }, mini)).toBe(bare);
+    expect(lines(onIt, { now: [edge], coming: [] }, mini)).toBe(bare + 1); // one stroke along the edge
+    expect(lines(onIt, { now: [], coming: [edge] }, mini)).toBe(bare + 2); // two crossing strokes
+    expect(lines(onIt, { now: [edge], coming: [edge] }, mini)).toBe(bare + 3); // held over the nightfall: both
+    // Out of view, nothing is drawn for it.
+    expect(lines(far, { now: [edge], coming: [edge] }, mini)).toBe(lines(far, undefined, mini));
+  }
 });
