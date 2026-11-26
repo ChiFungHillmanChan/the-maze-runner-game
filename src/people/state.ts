@@ -57,6 +57,11 @@ export interface PeopleSave {
   felled: number;
   /** The day a meal's sprint bonus is for (the day after the meal), 0 for none. */
   fedFor: number;
+  /**
+   * A bonus day the newcomer ate on again (eat): the bonus the meal before earned still holds that day, while fedFor
+   * moves on to the next. 0 for none.
+   */
+  sprintOn: number;
   hands: Carry | null;
 }
 
@@ -96,6 +101,7 @@ export function newPeople(): PeopleSave {
     beds: START_BEDS.map((b) => ({ ...b })),
     felled: 0,
     fedFor: 0,
+    sprintOn: 0,
     hands: null,
   };
 }
@@ -109,6 +115,7 @@ function copyPeople(s: PeopleSave): PeopleSave {
     beds: s.beds.map((b) => ({ ...b })),
     felled: s.felled,
     fedFor: s.fedFor,
+    sprintOn: s.sprintOn,
     hands: s.hands,
   };
 }
@@ -148,13 +155,14 @@ export function hasFlag(s: PeopleSave, flag: string): boolean {
  * missing ones start at their trustStart; a store must be a whole number 0..MAX_STORE; the beds must be four sound
  * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY, the flags must be an object
  * (not an array) and only the first MAX_FLAGS good ones are kept; an act outside 1..4 is 1;
- * `felled` must be a whole number of TREES at most and `fedFor` a whole day 0..LAST_DAY, else 0; hands hold a meal or
- * nothing. Only named fields are read, so no stray key (`__proto__` either) reaches the state.
+ * `felled` must be a whole number of TREES at most and `fedFor` and `sprintOn` each a whole day 0..LAST_DAY, else 0 (a
+ * save from before `sprintOn` reads its bonus from fedFor alone, as it did); hands hold a meal or nothing. Only named
+ * fields are read, so no stray key (`__proto__` either) reaches the state.
  */
 export function readPeople(raw: unknown): PeopleSave {
   const out = newPeople();
   if (!isObject(raw)) return out;
-  const { trust, story, stores, beds, felled, fedFor, hands } = raw;
+  const { trust, story, stores, beds, felled, fedFor, sprintOn, hands } = raw;
   if (isObject(trust)) {
     for (const { id } of CAST) {
       const v = Object.hasOwn(trust, id) ? trust[id] : undefined;
@@ -184,6 +192,7 @@ export function readPeople(raw: unknown): PeopleSave {
   out.beds = readBeds(beds) ?? out.beds;
   if (isWhole(felled, 0, TREES.length)) out.felled = felled;
   if (isWhole(fedFor, 0, LAST_DAY)) out.fedFor = fedFor;
+  if (isWhole(sprintOn, 0, LAST_DAY)) out.sprintOn = sprintOn;
   if (hands === 'meal') out.hands = hands;
   return out;
 }
@@ -215,10 +224,14 @@ export function canEat(s: PeopleSave, day: number, ct: number): boolean {
   return s.stores.meals >= 1 && s.fedFor !== day + 1 && MEAL_TIMES.some(([from, to]) => ct >= from && ct <= to);
 }
 
-/** Eats a meal from the stores on `day`: tomorrow's sprint is the longer one (sprintScaleOn). Once a day; none without a meal. */
+/**
+ * Eats a meal from the stores on `day`: tomorrow's sprint is the longer one (sprintScaleOn). Once a day; none without a
+ * meal. On a bonus day (yesterday's meal) that bonus is kept aside (sprintOn), so it still holds today.
+ */
 export function eat(s: PeopleSave, day: number): void {
   if (s.stores.meals < 1 || s.fedFor === day + 1) return;
   s.stores.meals -= 1;
+  if (s.fedFor === day) s.sprintOn = day;
   s.fedFor = day + 1;
 }
 
@@ -234,9 +247,12 @@ export function takeBowl(s: PeopleSave): void {
   s.hands = 'meal';
 }
 
-/** The sprint's length on `day`, as a multiple of PLAYER.sprintSeconds: MEALS.sprintBonus the day after a meal, else 1. */
+/**
+ * The sprint's length on `day`, as a multiple of PLAYER.sprintSeconds: MEALS.sprintBonus the day after a meal (fedFor,
+ * or sprintOn once a meal that day has moved fedFor on), else 1.
+ */
 export function sprintScaleOn(s: PeopleSave, day: number): number {
-  return s.fedFor === day ? CONFIG.MEALS.sprintBonus : 1;
+  return s.fedFor === day || s.sprintOn === day ? CONFIG.MEALS.sprintBonus : 1;
 }
 
 /** A dawn after `cycle`, the day that is ending: the fields grow (people/crops). Game calls it on the `dawn` action. */
