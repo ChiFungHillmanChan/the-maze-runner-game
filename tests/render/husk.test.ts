@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cellIdx } from '../../src/core/grid';
+import { YARD_CENTRE } from '../../src/core/grid';
 import { newHusk } from '../../src/core/husk';
 import { CATCH_LAG, CLOSE_RANGE, MAX_LAG, SINK_SECONDS, animateHusk, buildHuskMesh, lagLimit } from '../../src/render/husk';
 
@@ -40,7 +40,7 @@ test('Husks share geometry and materials', () => {
 });
 
 test('the figure follows its Husk in stop-start bursts, never far behind', () => {
-  const g = buildHuskMesh(), h = newHusk(0, cellIdx(15, 15));
+  const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE);
   g.emerge(h);
   const dt = 1 / 60;
   let still = 0, fast = 0;
@@ -59,7 +59,7 @@ test('the figure follows its Husk in stop-start bursts, never far behind', () =>
 });
 
 test('it rises out of the ground when it emerges and sinks back over 2 s', () => {
-  const g = buildHuskMesh(), h = newHusk(0, cellIdx(15, 15));
+  const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE);
   g.emerge(h);
   expect(box(g.body).max.y).toBeLessThanOrEqual(0.01);
   for (let i = 0; i < 180; i++) animateHusk(g, h, 1 / 60);
@@ -86,7 +86,7 @@ test('the lag allowed shrinks from MAX_LAG at CLOSE_RANGE to CATCH_LAG at the ca
 });
 
 test('closing in at chase speed, the figure keeps up: at the catch it stands about a metre off, not 1.6', () => {
-  const g = buildHuskMesh(), h = newHusk(0, cellIdx(15, 15));
+  const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE);
   g.emerge(h);
   const dt = 1 / 60;
   for (let i = 0; i < 180; i++) animateHusk(g, h, dt); // out of the ground
@@ -103,7 +103,7 @@ test('closing in at chase speed, the figure keeps up: at the catch it stands abo
 test('the arms swing the same over the same time at any frame rate', () => {
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
   const armAfter = (fps: number) => {
-    const g = buildHuskMesh(), h = newHusk(0, cellIdx(15, 15));
+    const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE);
     g.emerge(h);
     for (let i = 0; i < Math.round(0.1 * fps); i++) animateHusk(g, h, 1 / fps);
     return g.body.children[2].rotation.x;

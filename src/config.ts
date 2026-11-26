@@ -1,20 +1,20 @@
 // Every tuning constant from the spec lives here. Per-night arrays are indexed by night - 1.
 export const CONFIG = {
   // Grid and walls
-  GRID: 31,
+  GRID: 155,
   CELL: 4,
-  WALL_H: 10,
+  WALL_H: 30,
   WALL_T: 0.6,
-  YARD_MIN: 12,
-  YARD_MAX: 18,
+  YARD_MIN: 60,
+  YARD_MAX: 94,
   BRAID: 0.35,
   SHIFT_WALL_FRACTION: 0.1,
   /** A night wave re-rolls its sectors' shift walls up to this many times to find a valid arrangement. */
   WAVE_ATTEMPTS: 50,
   /** Share of the shifting sectors' shift walls that must change for a wave candidate to count. */
   WAVE_MIN_CHANGE: 0.3,
-  /** Inclusive ring-distance band (from the Yard centre) where sector landmarks may stand. */
-  LANDMARK_RING: [6, 11],
+  /** Inclusive ring-distance bands (from the Yard centre) for each zone's landmarks: slot i of every zone stands in band i. */
+  LANDMARK_RINGS: [[22, 34], [38, 52], [56, 70]],
 
   // Clock (seconds)
   DAY: 240,
@@ -31,7 +31,7 @@ export const CONFIG = {
   VAULT_NIGHTS: [[2, 4, 6], [3, 5, 6]],
   VAULT_WARN: 15,
   /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
-  VAULT_MIN_RING: 11,
+  VAULT_MIN_RING: 55,
 
   HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
 

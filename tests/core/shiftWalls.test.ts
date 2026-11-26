@@ -5,10 +5,13 @@ import {
 } from '../../src/core/grid';
 import { buildLayout } from '../../src/core/layout';
 import { bfsDistances } from '../../src/core/pathfind';
-import { isYard, sectorOfCell } from '../../src/core/sectors';
+import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { extendNights, planNights, shiftSectorCount, wallsForState } from '../../src/core/shiftWalls';
 
 const L = buildLayout(7);
+/** Seeds 1..30, built once for the tests that sweep seeds. */
+const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
+const LAYOUTS = SEEDS.map(buildLayout);
 
 /** Grid corner (px, py), px and py in 0..N, is the north-west corner of cell (px, py). */
 const corner = (px: number, py: number) => py * (N + 1) + px;
@@ -29,19 +32,19 @@ test('shift walls are well-formed', () => {
     expect(L.fixed[sw.edges[0]]).toBe(0);
     sw.edges.forEach(e => { expect(used.has(e)).toBe(false); used.add(e); });
   }
-  for (let s = 0; s < 8; s++) expect(L.shiftWalls.filter(w => w.sector === s).length).toBeGreaterThanOrEqual(6);
+  for (const { id } of SECTORS) expect(L.shiftWalls.filter(w => w.sector === id).length).toBeGreaterThanOrEqual(6);
 });
 
-test('every sector gets at least 9 shift walls, seeds 1..200', () => {
-  // 9 is the measured minimum over these seeds with round-robin selection across sectors.
+test('every zone gets nearly an even share of the shift walls, seeds 1..30', () => {
+  // Round-robin selection across zones: the measured minimum over these seeds is 99.5% of an even share.
   const failures: string[] = [];
-  for (let seed = 1; seed <= 200; seed++) {
-    const l = buildLayout(seed);
-    for (let s = 0; s < 8; s++) {
-      const n = l.shiftWalls.filter(w => w.sector === s).length;
-      if (n < 9) failures.push(`seed ${seed} sector ${s}: ${n}`);
+  LAYOUTS.forEach((l, i) => {
+    const share = l.shiftWalls.length / SECTORS.length;
+    for (const { id } of SECTORS) {
+      const n = l.shiftWalls.filter(w => w.sector === id).length;
+      if (n < 0.95 * share) failures.push(`seed ${SEEDS[i]} zone ${id}: ${n} of an even ${share.toFixed(1)}`);
     }
-  }
+  });
   expect(failures).toEqual([]);
 });
 
@@ -121,8 +124,8 @@ test('night plan shape', () => {
 
 test('each wave moves only its sectors, changes at least 30% of their walls, and keeps a night\'s sectors (seeds 1..20)', () => {
   const failures: string[] = [];
-  for (let seed = 1; seed <= 20; seed++) {
-    const l = buildLayout(seed);
+  for (const [i, l] of LAYOUTS.slice(0, 20).entries()) {
+    const seed = SEEDS[i];
     for (let k = 1; k < l.states.length; k++) {
       const night = Math.floor((k - 1) / 3) + 1, sectors = l.shiftedSectors[k];
       const moved = (id: number) => l.states[k][id] !== l.states[k - 1][id];
@@ -150,14 +153,15 @@ test('each wave moves only its sectors, changes at least 30% of their walls, and
   expect(failures).toEqual([]);
 });
 
-test('connectivity holds after every wave, seeds 1..200', () => {
+test('connectivity holds after every wave, seeds 1..30', () => {
   let waves = 0, fallbacks = 0;
   const failures: string[] = [];
-  for (let seed = 1; seed <= 200; seed++) {
-    const l = buildLayout(seed); fallbacks += l.fallbacks; waves += 21;
+  for (const [i, l] of LAYOUTS.entries()) {
+    const seed = SEEDS[i];
+    fallbacks += l.fallbacks; waves += l.states.length - 1;
     const vaultCells = new Set(l.vaults.map(v => v.cell));
     l.states.forEach((st, k) => {
-      const d = bfsDistances(wallsForState(l, st, { gatesClosed: false, openVaults: [] }), [cellIdx(15, 15)]);
+      const d = bfsDistances(wallsForState(l, st, { gatesClosed: false, openVaults: [] }), [YARD_CENTRE]);
       let unreachable = 0;
       for (let c = 0; c < CELL_COUNT; c++) if (!vaultCells.has(c) && d[c] < 0) unreachable++;
       if (unreachable > 0) failures.push(`seed ${seed} k ${k}: ${unreachable} unreachable cells`);

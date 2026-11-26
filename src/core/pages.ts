@@ -2,7 +2,7 @@ import { CELL_COUNT, cellXY, type Dir } from './grid';
 import type { Layout } from './layout';
 import { permanentSides, type ExitPlacement, type HideSpot } from './placements';
 import { rngFor } from './rng';
-import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
+import { isYard, nearestLandmark, ringDist, sectorOfCell, SECTORS } from './sectors';
 
 export interface PagePlacement {
   page: number;
@@ -13,20 +13,10 @@ export interface PagePlacement {
   hint: string;
 }
 
-const PAGE1_RING: [number, number] = [4, 7];
-const FAR_PAGE_MIN_RING = 10;
+const PAGE1_RING: [number, number] = [20, 28];
+const FAR_PAGE_MIN_RING = 45;
 
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'] as const;
-
-/**
- * Where each sector lies, by its SECTORS `dir`. Nothing else in the game ties a sector's name to a place, so a hint
- * says it: the player reads it off the HUD compass.
- */
-const SECTOR_PLACE: Record<string, string> = {
-  N: 'the north side of the maze', NE: 'the north-east corner of the maze', E: 'the east side of the maze',
-  SE: 'the south-east corner of the maze', S: 'the south side of the maze', SW: 'the south-west corner of the maze',
-  W: 'the west side of the maze', NW: 'the north-west corner of the maze',
-};
 
 /** Where `to` lies as seen from `from`: one of 8 directions (north is y decreasing), or "right by" within 1 cell. */
 export function compassWord(from: number, to: number): string {
@@ -52,9 +42,11 @@ function formatNights(nights: readonly number[]): string {
 
 /** Text of the notes, filled from the real positions so every hint is true. */
 function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacement): string {
+  // The zone, where it lies (read off the HUD compass), and the nearest of its landmarks.
   const spot = (c: number) => {
     const s = SECTORS[sectorOfCell(c)];
-    return `${s.name}, ${SECTOR_PLACE[s.dir]}, ${relation(layout.landmarks[s.id], c)} the ${s.landmark.name}`;
+    const near = nearestLandmark(layout, c);
+    return `zone ${s.letter} (${s.name}), ${s.place}, ${relation(near.cell, c)} the ${near.name}`;
   };
   switch (page) {
     case 1:
@@ -71,14 +63,12 @@ function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacem
       const v = layout.vaults[1];
       return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens on ${formatNights(v.nights)}, then every night once the gates have failed. The last page is in there. Run when the wall starts to grind.`;
     }
-    default: {
-      const s = SECTORS[exit.sector];
-      return `The way out is set into the outer wall of ${s.name}, ${SECTOR_PLACE[s.dir]}, ${relation(layout.landmarks[s.id], exit.cell)} the ${s.landmark.name}. A great carved door with a dial of six glyphs. All six pages, in order. Please get out.`;
-    }
+    default:
+      return `The way out is set into the outer wall of ${spot(exit.cell)}. A great carved door with a dial of six glyphs. All six pages, in order. Please get out.`;
   }
 }
 
-/** Page 1 near the Yard, pages 2-4 in three distinct outer sectors, pages 5-6 in the two vaults. */
+/** Page 1 near the Yard, pages 2-4 in three distinct outer zones, pages 5-6 in the two vaults. */
 export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideSpot[]): PagePlacement[] {
   const rng = rngFor(layout.seed, 'pages');
   const vaultCells = new Set(layout.vaults.map((v) => v.cell));
@@ -96,7 +86,7 @@ export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideS
   }
   if (near.length === 0) throw new Error(`seed ${layout.seed}: no cell at ring ${PAGE1_RING[0]}..${PAGE1_RING[1]} for page 1`);
   const farSectors = rng.shuffle(farBySector.map((cells, s) => (cells.length > 0 ? s : -1)).filter((s) => s >= 0)).slice(0, 3);
-  if (farSectors.length < 3) throw new Error(`seed ${layout.seed}: fewer than 3 sectors with a page 2-4 cell at ring >= ${FAR_PAGE_MIN_RING}`);
+  if (farSectors.length < 3) throw new Error(`seed ${layout.seed}: fewer than 3 zones with a page 2-4 cell at ring >= ${FAR_PAGE_MIN_RING}`);
 
   const cells = [rng.pick(near), ...farSectors.map((s) => rng.pick(farBySector[s])), ...layout.vaults.map((v) => v.cell)];
   return cells.map((cell, i) => {

@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, DIRS, canPass, edgeOfSide, type Dir } from './grid';
+import { CELL_COUNT, DIRS, MID, canPass, edgeOfSide, type Dir } from './grid';
 import type { Layout } from './layout';
 import { rngFor } from './rng';
 import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
@@ -52,12 +52,13 @@ export interface HideSpot { id: number; cell: number; side: Dir }
 export interface ExitPlacement { cell: number; side: Dir; sector: number }
 
 /** Ring distance that splits the inner maze from the outer one for hide-spot density. */
-const OUTER_RING = 11;
+const OUTER_RING = 45;
 /** One hide spot per this many non-Yard cells: inside / outside OUTER_RING. */
 const HIDE_EVERY_INNER = 12;
 const HIDE_EVERY_OUTER = 7;
-const EXIT_RING = 15;
-const BURROW_MIN_RING = 13;
+/** The exit is cut into the outer boundary wall, the outermost ring. */
+const EXIT_RING = MID;
+const BURROW_MIN_RING = 24;
 
 /** The outer boundary, or a fixed wall that is not a gate or a vault door. */
 export function isPermanentWall(layout: Layout, c: number, d: Dir): boolean {
@@ -91,7 +92,7 @@ export function landmarkSpot(world: World, cell: number): LandmarkSpot {
   return CORNERS.reduce((best, c) => (walled(c) > walled(best) ? c : best));
 }
 
-/** Exit door on the outer boundary at ring 15, in a sector that holds neither vault. */
+/** Exit door in the outer boundary wall, in a zone that holds neither vault. */
 export function placeExit(layout: Layout): ExitPlacement {
   const vaultSectors = new Set(layout.vaults.map((v) => v.sector));
   const vaultCells = new Set(layout.vaults.map((v) => v.cell));
@@ -100,7 +101,7 @@ export function placeExit(layout: Layout): ExitPlacement {
     if (ringDist(c) !== EXIT_RING || vaultCells.has(c) || vaultSectors.has(sectorOfCell(c))) continue;
     candidates.push(c);
   }
-  if (candidates.length === 0) throw new Error(`seed ${layout.seed}: no exit cell at ring ${EXIT_RING} outside the vault sectors`);
+  if (candidates.length === 0) throw new Error(`seed ${layout.seed}: no exit cell at ring ${EXIT_RING} outside the vault zones`);
   const cell = rngFor(layout.seed, 'exit').pick(candidates);
   // A corner cell has two boundary sides; the first in DIRS order wins.
   const side = DIRS.find((d) => edgeOfSide(cell, d) === -1)!;
@@ -131,7 +132,7 @@ export function placeHideSpots(layout: Layout, exitCell: number): HideSpot[] {
   return cells.map((cell, id) => ({ id, cell, side: rng.pick(permanentSides(layout, cell)) }));
 }
 
-/** One burrow per sector, far from the Yard, never in a vault or the exit cell. */
+/** One burrow per zone, far from the Yard, never in a vault or the exit cell. */
 export function placeBurrows(layout: Layout, exitCell: number): number[] {
   const rng = rngFor(layout.seed, 'burrow');
   const vaultCells = new Set(layout.vaults.map((v) => v.cell));
@@ -141,7 +142,7 @@ export function placeBurrows(layout: Layout, exitCell: number): number[] {
     bySector[sectorOfCell(c)].push(c);
   }
   return bySector.map((cells, s) => {
-    if (cells.length === 0) throw new Error(`seed ${layout.seed}: no burrow cell in sector ${s} at ring >= ${BURROW_MIN_RING}`);
+    if (cells.length === 0) throw new Error(`seed ${layout.seed}: no burrow cell in zone ${SECTORS[s].letter} at ring >= ${BURROW_MIN_RING}`);
     return rng.pick(cells);
   });
 }

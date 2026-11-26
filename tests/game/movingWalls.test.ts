@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { DIRS, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
+import { DIRS, N, cellCenter, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
 import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
@@ -62,12 +62,36 @@ describe('liveBoxSource', () => {
     const fixed = staticBoxSource(W.fixed);
     const props = propBoxes(W);
     const key = (b: WallBox) => `${b.line},${b.minX.toFixed(3)},${b.minZ.toFixed(3)}`;
-    for (const [x, z] of [[0, 0], [-60, -60], [30, -22], [-18, 41]]) {
+    // The Yard centre (the campfire and crates), the grid's north-west corner (the boundary), a landmark and a hide spot.
+    const corner = -(N * CONFIG.CELL) / 2 + 2;
+    const lm = cellCenter(W.landmarks[0].cell), hide = cellCenter(W.hideSpots[0].cell);
+    for (const [x, z] of [[0, 0], [corner, corner], [lm.x + 1, lm.z - 0.5], [hide.x - 0.7, hide.z + 1.2]]) {
       const live = liveBoxSource(W, { day: 3, phase: 'day', t: 10 })(x, z);
       const near = props.filter((b) => x >= b.minX - 4 && x <= b.maxX + 4 && z >= b.minZ - 4 && z <= b.maxZ + 4);
       expect(live.filter((b) => !b.moving).map(key).sort()).toEqual([...fixed(x, z), ...near].map(key).sort());
     }
     expect(liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(0, 0).filter((b) => props.some((p) => key(p) === key(b)))).not.toEqual([]);
+  });
+
+  test('every moving piece in the maze is in the walls at each corner of its box', () => {
+    const { night, t0 } = firstSlide();
+    const tp: TimePoint = { day: night, phase: 'night', t: t0 + 4 }; // some walls mid-slide, the gates and vault doors shut
+    const src = liveBoxSource(W, tp);
+    const pose = shiftPoseAt(W, tp);
+    const centres = [
+      ...W.shiftWalls.map((sw) => shiftWallCenter(sw, pose[sw.id])),
+      ...DIRS.flatMap((d) => ([-1, 1] as const).map((s) => gateLeafCenter(W.base.gateEdges[d], s, gatePoseAt(tp)))),
+      ...W.vaults.map((v) => edgeCenter(v.door)),
+    ];
+    const key = (b: WallBox) => [b.minX, b.maxX, b.minZ, b.maxZ].map((v) => v.toFixed(4)).join();
+    for (const c of centres) {
+      const own = src(c.x, c.z).filter((b) => b.moving && Math.hypot(centreOf(b).x - c.x, centreOf(b).z - c.z) < 1e-6);
+      expect(own).toHaveLength(1);
+      const b = own[0];
+      for (const [x, z] of [[b.minX, b.minZ], [b.minX, b.maxZ], [b.maxX, b.minZ], [b.maxX, b.maxZ]]) {
+        expect(src(x, z).filter((o) => o.moving).map(key)).toContain(key(b));
+      }
+    }
   });
 
   test('a parked shift wall is a moving box on its current edge', () => {
@@ -195,7 +219,8 @@ describe('closing walls next to props (ruling R23)', () => {
       });
       if (starts.length === 0) continue;
       // Standing still, the player is resolved against the live boxes every step, as the game does.
-      let pos = starts.map((p) => resolveCircle(p.x, p.z, R, liveBoxSource(W, m.tps[0])(p.x, p.z)));
+      const first = liveBoxSource(W, m.tps[0]);
+      let pos = starts.map((p) => resolveCircle(p.x, p.z, R, first(p.x, p.z)));
       for (const tp of m.tps) {
         const src = liveBoxSource(W, tp);
         pos = pos.map((p, i) => {
@@ -243,7 +268,7 @@ describe('applyPoses', () => {
     }
   });
 
-  test('vault doors rise from the floor: height = pose * 10 m', () => {
+  test('vault doors rise from the floor: height = pose * WALL_H', () => {
     const v = W.vaults[0];
     const night = v.nights[0];
     for (const t of [70, 75.75, 76.5, 77.25, 80]) {

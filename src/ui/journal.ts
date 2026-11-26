@@ -3,7 +3,6 @@ import { CELL_COUNT, N, cellXY, edgeCells, toGrid, type Dir } from '../core/grid
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
-import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import { glyphCanvas } from './glyphs';
@@ -494,9 +493,8 @@ export class Journal {
     g.globalAlpha = 1;
 
     // Landmarks, vaults and the exit, each once the player has laid eyes on it.
-    SECTORS.forEach((s) => {
-      const c = world.landmarks[s.id];
-      if (memory.seen[c] < 0) return;
+    for (const { cell: c, name } of world.landmarks) {
+      if (memory.seen[c] < 0) continue;
       const x = cellX(c) + cell / 2, y = cellY(c) + cell / 2;
       g.strokeStyle = g.fillStyle = `rgb(${GRAPHITE})`;
       g.lineWidth = 1.2;
@@ -506,8 +504,8 @@ export class Journal {
       g.beginPath();
       g.arc(x, y, 1.6, 0, Math.PI * 2);
       g.fill();
-      label(g, s.landmark.name, x, y + cell * 0.8, 11, `rgb(${GRAPHITE})`);
-    });
+      label(g, name, x, y + cell * 0.8, 11, `rgb(${GRAPHITE})`);
+    }
     for (const v of world.vaults) {
       // The door is a wall of the cell in front of it, so seeing that cell is seeing the vault.
       const [a, b] = edgeCells(v.door);

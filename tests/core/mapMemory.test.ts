@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { CELL_COUNT, EDGE_COUNT, cellIdx, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
+import { CELL_COUNT, EDGE_COUNT, MID, cellIdx, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
 import type { Layout } from '../../src/core/layout';
 import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
 import { sectorOfCell } from '../../src/core/sectors';
@@ -8,6 +8,8 @@ import { createWorld } from '../../src/core/world';
 
 const W = createWorld(7);
 const ALL = [...Array(CELL_COUNT).keys()];
+/** A cell `dx` east and `dy` south of the grid's middle cell, whose centre is the origin. */
+const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
 
 /** Cells of both edges of every shift wall whose state changed at wave k (ruling R5's "touched" cells). */
 function touchedAt(L: Layout, k: number): Set<number> {
@@ -19,13 +21,13 @@ function touchedAt(L: Layout, k: number): Set<number> {
 }
 
 test('visibleCells respects walls and range', () => {
-  const w = new Uint8Array(EDGE_COUNT); w[edgeBetween(cellIdx(15, 15), cellIdx(16, 15))] = 1;
-  const v = visibleCells(w, 0, 0, 9); expect(v).toContain(cellIdx(15, 13)); expect(v).not.toContain(cellIdx(16, 15)); expect(v).not.toContain(cellIdx(15, 12));
+  const w = new Uint8Array(EDGE_COUNT); w[edgeBetween(at(0, 0), at(1, 0))] = 1;
+  const v = visibleCells(w, 0, 0, 9); expect(v).toContain(at(0, -2)); expect(v).not.toContain(at(1, 0)); expect(v).not.toContain(at(0, -3));
 });
 
 test('visibleCells measures from the viewer, not from the centre of their cell', () => {
   const v = visibleCells(new Uint8Array(EDGE_COUNT), 1.9, 0, 3);
-  expect(v).toContain(cellIdx(16, 15)); expect(v).not.toContain(cellIdx(14, 15));
+  expect(v).toContain(at(1, 0)); expect(v).not.toContain(at(-1, 0));
 });
 
 test('stale after own sector shifts, fresh after re-seen', () => {
@@ -53,7 +55,7 @@ test('only waves after the sighting count, and a never-seen cell is not stale', 
 });
 
 test('R5: a changed wall straddling a sector boundary makes the cells it touches stale', () => {
-  // A cell outside every sector shifted at wave k, touched by a wall that changed at k. Seed 7 has one at wave 4.
+  // A cell outside every sector shifted at wave k, touched by a wall that changed at k. Seed 7 has one.
   let hit: { k: number; c: number } | undefined;
   for (let k = 1; k < W.states.length && !hit; k++) {
     const c = [...touchedAt(W, k)].find(c => !W.shiftedSectors[k].includes(sectorOfCell(c)));

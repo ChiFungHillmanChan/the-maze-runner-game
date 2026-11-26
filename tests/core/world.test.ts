@@ -1,16 +1,21 @@
 import { describe, expect, test } from 'vitest';
-import { CELL_COUNT, cellIdx, edgeOfSide } from '../../src/core/grid';
+import { CELL_COUNT, MID, cellIdx, edgeOfSide } from '../../src/core/grid';
 import { compassWord } from '../../src/core/pages';
 import { isPermanentWall } from '../../src/core/placements';
-import { isYard, ringDist, sectorOfCell, SECTORS } from '../../src/core/sectors';
-import { createWorld } from '../../src/core/world';
+import { isYard, nearestLandmark, ringDist, sectorOfCell, SECTORS } from '../../src/core/sectors';
+import { createWorld, type World } from '../../src/core/world';
 
 const W = createWorld(7);
 const vaultCells = new Set(W.vaults.map((v) => v.cell));
+const OUTSIDE_YARD = [...Array(CELL_COUNT).keys()].filter((c) => !isYard(c)).length;
+/** Hide spots number between 6.5% and 15.5% of the cells outside the Yard. */
+const expectHideCount = (w: World) => {
+  expect(w.hideSpots.length).toBeGreaterThanOrEqual(0.065 * OUTSIDE_YARD);
+  expect(w.hideSpots.length).toBeLessThanOrEqual(0.155 * OUTSIDE_YARD);
+};
 
 test('hide spots', () => {
-  expect(W.hideSpots.length).toBeGreaterThanOrEqual(60);
-  expect(W.hideSpots.length).toBeLessThanOrEqual(140);
+  expectHideCount(W);
   const cells = new Set<number>();
   for (const h of W.hideSpots) {
     expect(isPermanentWall(W, h.cell, h.side)).toBe(true);
@@ -24,15 +29,15 @@ test('hide spots', () => {
     const all = [...Array(CELL_COUNT).keys()].filter((c) => !isYard(c) && pred(c));
     return W.hideSpots.filter((h) => pred(h.cell)).length / all.length;
   };
-  expect(density((c) => ringDist(c) >= 11)).toBeGreaterThan(density((c) => ringDist(c) < 11));
+  expect(density((c) => ringDist(c) >= 45)).toBeGreaterThan(density((c) => ringDist(c) < 45));
 });
 
 test('exit, burrows, code', () => {
-  expect(ringDist(W.exit.cell)).toBe(15);
+  expect(ringDist(W.exit.cell)).toBe(MID);
   expect(edgeOfSide(W.exit.cell, W.exit.side)).toBe(-1);
   W.vaults.forEach((v) => expect(W.exit.sector).not.toBe(v.sector));
-  expect(W.burrows.map(sectorOfCell).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-  W.burrows.forEach((b) => expect(ringDist(b)).toBeGreaterThanOrEqual(13));
+  expect(W.burrows.map(sectorOfCell).sort()).toEqual(SECTORS.map((s) => s.id));
+  W.burrows.forEach((b) => expect(ringDist(b)).toBeGreaterThanOrEqual(24));
   expect(new Set(W.code).size).toBe(6);
   W.code.forEach((g) => {
     expect(g).toBeGreaterThanOrEqual(0);
@@ -43,10 +48,10 @@ test('exit, burrows, code', () => {
 test('pages and hints', () => {
   const p = W.pages;
   expect(p.map((x) => x.page)).toEqual([1, 2, 3, 4, 5, 6]);
-  expect(ringDist(p[0].cell)).toBeGreaterThanOrEqual(4);
-  expect(ringDist(p[0].cell)).toBeLessThanOrEqual(7);
+  expect(ringDist(p[0].cell)).toBeGreaterThanOrEqual(20);
+  expect(ringDist(p[0].cell)).toBeLessThanOrEqual(28);
   expect(new Set(p.slice(1, 4).map((x) => sectorOfCell(x.cell))).size).toBe(3);
-  p.slice(1, 4).forEach((x) => expect(ringDist(x.cell)).toBeGreaterThanOrEqual(10));
+  p.slice(1, 4).forEach((x) => expect(ringDist(x.cell)).toBeGreaterThanOrEqual(45));
   expect(p[4].cell).toBe(W.vaults[0].cell);
   expect(p[5].cell).toBe(W.vaults[1].cell);
   p.forEach((x) => expect(isPermanentWall(W, x.cell, x.side)).toBe(true));
@@ -54,8 +59,8 @@ test('pages and hints', () => {
   expect(p[0].hint).toMatch(/walls/i);
   expect(p[0].hint).toMatch(/night/i);
   for (const i of [0, 1, 2]) {
-    expect(p[i].hint).toContain(sec(p[i + 1].cell).name);
-    expect(p[i].hint).toContain(sec(p[i + 1].cell).landmark.name);
+    expect(p[i].hint).toContain(`zone ${sec(p[i + 1].cell).letter} (${sec(p[i + 1].cell).name})`);
+    expect(p[i].hint).toContain(nearestLandmark(W, p[i + 1].cell).name);
   }
   expect(p[3].hint).toContain(sec(W.vaults[0].cell).name);
   expect(p[3].hint).toContain('nights 2, 4 and 6');
@@ -68,25 +73,24 @@ test('pages and hints', () => {
 test('deterministic', () => expect(JSON.stringify(createWorld(7).pages)).toBe(JSON.stringify(W.pages)));
 
 test('compassWord', () => {
-  const at = (x: number, y: number) => cellIdx(x, y);
-  const o = at(15, 15);
+  const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
+  const o = at(0, 0);
   expect(compassWord(o, o)).toBe('right by');
-  expect(compassWord(o, at(16, 14))).toBe('right by');
-  expect(compassWord(o, at(15, 10))).toBe('north');
-  expect(compassWord(o, at(20, 10))).toBe('north-east');
-  expect(compassWord(o, at(20, 15))).toBe('east');
-  expect(compassWord(o, at(20, 20))).toBe('south-east');
-  expect(compassWord(o, at(15, 20))).toBe('south');
-  expect(compassWord(o, at(10, 20))).toBe('south-west');
-  expect(compassWord(o, at(10, 15))).toBe('west');
-  expect(compassWord(o, at(10, 10))).toBe('north-west');
+  expect(compassWord(o, at(1, -1))).toBe('right by');
+  expect(compassWord(o, at(0, -5))).toBe('north');
+  expect(compassWord(o, at(5, -5))).toBe('north-east');
+  expect(compassWord(o, at(5, 0))).toBe('east');
+  expect(compassWord(o, at(5, 5))).toBe('south-east');
+  expect(compassWord(o, at(0, 5))).toBe('south');
+  expect(compassWord(o, at(-5, 5))).toBe('south-west');
+  expect(compassWord(o, at(-5, 0))).toBe('west');
+  expect(compassWord(o, at(-5, -5))).toBe('north-west');
 });
 
 describe('every seed places everything', () => {
   test.each(Array.from({ length: 50 }, (_, i) => i + 1))('seed %i', (seed) => {
     const w = createWorld(seed);
-    expect(w.hideSpots.length).toBeGreaterThanOrEqual(60);
-    expect(w.hideSpots.length).toBeLessThanOrEqual(140);
+    expectHideCount(w);
     expect(w.pages).toHaveLength(6);
     for (const pg of w.pages) {
       expect(w.hideSpots.some((h) => h.cell === pg.cell && h.side === pg.side)).toBe(false);
@@ -109,19 +113,17 @@ test('M15: page 1 is read on day 1, before any night: it warns of the moving wal
   expect(hint.length).toBeLessThanOrEqual(before.length + hint.length - hint.indexOf('Another page')); // no longer than it was: the journal fits every page
 });
 
-test('a hint sets its sector on the compass, so a player who has never been there knows which way to head', () => {
-  const place: Record<string, string> = {
-    N: 'the north side of the maze', NE: 'the north-east corner of the maze', E: 'the east side of the maze',
-    SE: 'the south-east corner of the maze', S: 'the south side of the maze', SW: 'the south-west corner of the maze',
-    W: 'the west side of the maze', NW: 'the north-west corner of the maze',
-  };
+test('a hint sets its zone on the compass, so a player who has never been there knows which way to head', () => {
+  const place = ['the north of the maze', 'the north-east of the maze', 'the south-east of the maze', 'the south of the maze', 'the south-west of the maze', 'the north-west of the maze'];
   for (let seed = 1; seed <= 30; seed++) {
     const w = createWorld(seed);
     const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.exit.cell];
     w.pages.forEach((p, i) => {
       const s = SECTORS[sectorOfCell(named[i])];
-      expect(p.hint).toContain(`${s.name}, ${place[s.dir]}, `);
+      expect(p.hint).toContain(`zone ${s.letter} (${s.name}), ${place[s.id]}, `);
     });
   }
-  expect(W.pages[0].hint).toContain('Rustvein, the south-east corner of the maze, south of the collapsed arch');
+  const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
+  const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
+  expect(W.pages[0].hint).toMatch(new RegExp(`lies in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Go by day`));
 });

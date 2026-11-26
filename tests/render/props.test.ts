@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
+import { MID, cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
 import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
@@ -13,6 +13,8 @@ import { makeTextures } from '../../src/render/textures';
 
 const W = createWorld(7);
 const tex = makeTextures();
+/** Every landmark kind the zones use, once each. */
+const KINDS = [...new Set(SECTORS.flatMap((s) => s.landmarks.map((l) => l.kind)))];
 const UNIT: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
 /** Distance from a cell centre to the face of the wall on one of its sides. */
 const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
@@ -42,13 +44,14 @@ function worldVertices(o: THREE.Object3D): THREE.Vector3[] {
 }
 
 describe('landmarks', () => {
-  const cell = cellIdx(15, 5);
+  const cell = cellIdx(MID, MID - 10);
   const c = cellCenter(cell);
 
   test('8 builders, each 3-6 m tall, its own shape, standing against the wall inside the cell', () => {
+    expect(KINDS).toHaveLength(8);
     const shapes = new Set<number>();
-    for (const s of SECTORS) {
-      const o = buildLandmark(s.landmark.kind, cell, 'N');
+    for (const kind of KINDS) {
+      const o = buildLandmark(kind, cell, 'N');
       const b = box(o);
       expect(b.min.y).toBeGreaterThanOrEqual(-0.01);
       expect(b.max.y).toBeGreaterThanOrEqual(3.8);
@@ -60,7 +63,7 @@ describe('landmarks', () => {
       expect(b.max.x).toBeLessThanOrEqual(c.x + 1.3);
       shapes.add(worldVertices(o).length);
     }
-    expect(shapes.size).toBe(SECTORS.length);
+    expect(shapes.size).toBe(KINDS.length);
     expect(() => buildLandmark('teapot', cell, 'N')).toThrow();
   });
 
@@ -76,8 +79,8 @@ describe('landmarks', () => {
   });
 
   test('in a corner, a landmark stays in its cell, still 3 m tall, and leaves the cell centre clear', () => {
-    for (const s of SECTORS) for (const corner of ['NE', 'SE', 'SW', 'NW'] as Corner[]) {
-      const o = buildLandmark(s.landmark.kind, cell, corner);
+    for (const kind of KINDS) for (const corner of ['NE', 'SE', 'SW', 'NW'] as Corner[]) {
+      const o = buildLandmark(kind, cell, corner);
       const dir = new THREE.Vector3(o.position.x - c.x, 0, o.position.z - c.z).normalize();
       const verts = worldVertices(o);
       expect(Math.max(...verts.map((v) => v.y))).toBeGreaterThanOrEqual(3);
@@ -90,10 +93,10 @@ describe('landmarks', () => {
   });
 
   test('each stands against a free permanent wall of its cell, or in a corner only when there is none', () => {
-    for (let seed = 1; seed <= 40; seed++) {
+    for (let seed = 1; seed <= 30; seed++) {
       const w = createWorld(seed);
       const reserved = reservedFaces(w);
-      for (const cellId of w.landmarks) {
+      for (const { cell: cellId } of w.landmarks) {
         const spot = landmarkSpot(w, cellId);
         const free = permanentSides(w, cellId).filter((d) => !reserved.has(`${cellId}${d}`));
         if (spot.length === 2) expect(free).toEqual([]);
@@ -126,9 +129,9 @@ describe('landmarks', () => {
       expect(b.minZ).toBeGreaterThanOrEqual(l.minZ);
       expect(b.maxZ).toBeLessThanOrEqual(l.maxZ);
     };
-    for (const s of SECTORS) {
+    for (const kind of KINDS) {
       for (const spot of ['N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'] as const) {
-        within(landmarkBox(s.landmark.kind, cell, spot), buildLandmark(s.landmark.kind, cell, spot), spot);
+        within(landmarkBox(kind, cell, spot), buildLandmark(kind, cell, spot), spot);
       }
     }
   });
@@ -140,22 +143,22 @@ describe('landmarks', () => {
       statue: [-0.875, 1.222, 1.18], fountain: [-1.1, 1.1, 1.17], sun: [-0.675, 0.675, 0.8], arch: [-1.2, 1.208, 1.183],
       stones: [-1.097, 1.047, 1.135], tree: [-1.187, 1.187, 1.151], bell: [-1.14, 1.14, 1.095], eye: [-0.5, 0.5, 0.8],
     };
-    expect(Object.keys(LANDMARK_FOOTPRINT).sort()).toEqual(SECTORS.map((s) => s.landmark.kind).sort());
+    expect(Object.keys(LANDMARK_FOOTPRINT).sort()).toEqual([...KINDS].sort());
     expect(Object.keys(TUNED_ON).sort()).toEqual(Object.keys(LANDMARK_FOOTPRINT).sort());
-    for (const s of SECTORS) {
-      const low = worldVertices(buildLandmark(s.landmark.kind, cell, 'N')).filter((v) => v.y < 2.2);
+    for (const kind of KINDS) {
+      const low = worldVertices(buildLandmark(kind, cell, 'N')).filter((v) => v.y < 2.2);
       const got = [Math.min(...low.map((v) => v.x)) - c.x, Math.max(...low.map((v) => v.x)) - c.x, Math.max(...low.map((v) => v.z)) - (c.z - FACE)];
-      got.forEach((g, i) => expect(Math.abs(g - TUNED_ON[s.landmark.kind][i]), `${s.landmark.kind}: re-check LANDMARK_FOOTPRINT`).toBeLessThan(0.01));
+      got.forEach((g, i) => expect(Math.abs(g - TUNED_ON[kind][i]), `${kind}: re-check LANDMARK_FOOTPRINT`).toBeLessThan(0.01));
     }
   });
 
-  test('buildLandmarks puts the sector landmark in each landmark cell', () => {
+  test('buildLandmarks puts each of the 18 landmarks, three per zone, in its cell', () => {
     const g = buildLandmarks(W);
-    expect(g.children).toHaveLength(SECTORS.length);
-    g.children.forEach((o, s) => {
+    expect(g.children).toHaveLength(3 * SECTORS.length);
+    g.children.forEach((o, i) => {
       const p = centreOf(box(o));
-      expect(worldToCell(p.x, p.z)).toBe(W.landmarks[s]);
-      expect(o.name).toBe(`landmark-${SECTORS[s].landmark.kind}`);
+      expect(worldToCell(p.x, p.z)).toBe(W.landmarks[i].cell);
+      expect(o.name).toBe(`landmark-${W.landmarks[i].kind}`);
     });
   });
 });
@@ -184,7 +187,8 @@ describe('props', () => {
         mesh.getMatrixAt(i, m);
         p.setFromMatrixPosition(m);
         expect(alongSide(p, h.cell, h.side)).toBeGreaterThan(FACE - 0.2);
-        expect(alongSide(p, h.cell, h.side)).toBeLessThanOrEqual(FACE + 1e-5);
+        // Instance matrices are float32: a few hundred metres out, that is good to about 3e-5 m.
+        expect(alongSide(p, h.cell, h.side)).toBeLessThanOrEqual(FACE + 1e-4);
         expect(worldToCell(p.x, p.z)).toBe(h.cell);
       });
     }

@@ -68,7 +68,7 @@ export const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
 /** The grid column (from x) or row (from z) a world coordinate lies in; outside 0..N-1 off the grid. */
 export const gridIndex = (m: number): number => Math.floor(m / CONFIG.CELL + 0.5) + MID;
 
-/** World centre of a cell in metres: cell (15,15) is the origin, north is -z. */
+/** World centre of a cell in metres: cell (MID, MID) is the origin, north is -z. */
 export function cellCenter(c: number): { x: number; z: number } {
   const [cx, cy] = cellXY(c);
   return { x: (cx - MID) * CONFIG.CELL, z: (cy - MID) * CONFIG.CELL };

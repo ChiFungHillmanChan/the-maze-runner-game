@@ -1,14 +1,14 @@
 import type { Walls } from './grid';
 import { generateBaseMaze, type BaseMaze } from './mazeGen';
-import { placeLandmarks } from './sectors';
+import { placeLandmarks, type Landmark } from './sectors';
 import { extendNights, pickShiftWalls, planNights, type ShiftWall } from './shiftWalls';
 import { placeVaults, type Vault } from './vaults';
 
 export interface Layout {
   seed: number;
   base: BaseMaze;
-  /** Landmark cell per sector, indexed by sector id. */
-  landmarks: number[];
+  /** Three landmarks per zone, zone-major then slot (placeLandmarks). */
+  landmarks: Landmark[];
   vaults: Vault[];
   /** Base walls minus every shift-wall edge. Gates and vault doors are 0 here; wallsForState applies them. */
   fixed: Walls;

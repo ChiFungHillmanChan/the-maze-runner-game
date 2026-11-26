@@ -26,7 +26,7 @@ const instancePos = (mesh: THREE.InstancedMesh, i: number) => {
 
 test('mesh counts match the world', () => {
   expect(m.fixed.count).toBe([...w.fixed].filter((v) => v === 1).length);
-  expect(m.boundary.count).toBe(124);
+  expect(m.boundary.count).toBe(4 * CONFIG.GRID); // one wall per cell side on the grid's outer edge
   expect(m.shift).toHaveLength(w.shiftWalls.length);
   expect(m.grooves).toHaveLength(w.shiftWalls.length);
   expect(m.gateLeaves).toHaveLength(8);
@@ -47,7 +47,7 @@ describe('maze meshes', () => {
     });
   });
 
-  test('walls tower 10 m', () => {
+  test('walls tower WALL_H', () => {
     const b = boxOf(m.fixed);
     expect(b.min.y).toBeCloseTo(0);
     expect(b.max.y).toBeCloseTo(CONFIG.WALL_H);

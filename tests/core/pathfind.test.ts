@@ -1,26 +1,29 @@
 import { expect, test } from 'vitest';
-import { CELL_COUNT, DIRS, EDGE_COUNT, cellIdx, edgeBetween, edgeOfSide } from '../../src/core/grid';
+import { CELL_COUNT, DIRS, EDGE_COUNT, MID, cellIdx, edgeBetween, edgeOfSide } from '../../src/core/grid';
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import { astar, bfsDistances } from '../../src/core/pathfind';
 import { rngFor } from '../../src/core/rng';
 
 const open = new Uint8Array(EDGE_COUNT);
+/** The cell `dx` east and `dy` south of the grid's middle cell. */
+const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
+const CORNER = cellIdx(0, 0);
 
-test('astar', () => { expect(astar(open, cellIdx(0, 0), cellIdx(3, 0))).toHaveLength(4); });
+test('astar', () => { expect(astar(open, at(0, 0), at(3, 0))).toHaveLength(4); });
 
 test('astar includes both ends; a cell to itself is a one-cell path', () => {
-  const p = astar(open, cellIdx(2, 5), cellIdx(4, 7))!;
-  expect(p[0]).toBe(cellIdx(2, 5));
-  expect(p[p.length - 1]).toBe(cellIdx(4, 7));
-  expect(astar(open, cellIdx(9, 9), cellIdx(9, 9))).toEqual([cellIdx(9, 9)]);
+  const p = astar(open, at(-3, 0), at(-1, 2))!;
+  expect(p[0]).toBe(at(-3, 0));
+  expect(p[p.length - 1]).toBe(at(-1, 2));
+  expect(astar(open, at(4, 4), at(4, 4))).toEqual([at(4, 4)]);
 });
 
 test('astar returns null for a walled-off target', () => {
   const w = new Uint8Array(EDGE_COUNT);
-  const t = cellIdx(20, 20);
+  const t = at(5, 5);
   for (const d of DIRS) w[edgeOfSide(t, d)] = 1;
-  expect(astar(w, cellIdx(0, 0), t)).toBeNull();
-  expect(astar(w, t, cellIdx(0, 0))).toBeNull();
+  expect(astar(w, CORNER, t)).toBeNull();
+  expect(astar(w, t, CORNER)).toBeNull();
 });
 
 test('astar on a real maze: shortest, and every step crosses an open edge', () => {

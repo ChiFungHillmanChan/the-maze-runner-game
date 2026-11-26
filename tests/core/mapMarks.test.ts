@@ -29,7 +29,7 @@ test('limits hold', () => {
 });
 
 test('points clamp to the map and round to 0.01', () => {
-  const s = startStroke([], -3, 99)!;
+  const s = startStroke([], -3, N + 3)!;
   expect(s).toEqual([0, N]);
   expect(startStroke([], 1.23456, 2.0049)).toEqual([1.23, 2]);
   expect(extendStroke(s, 3.14159, -4)).toBe(true);

@@ -39,7 +39,8 @@ describe('the Yard campfire (Husks ignore props)', () => {
         expect(fireToSegment(a.x, a.z, b.x, b.z)).toBeGreaterThan(HUSK_REACH);
       }
     }
-    expect(lines).toBeGreaterThan(50); // the whole 7 x 7 Yard was walked
+    const side = CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1;
+    expect(lines).toBe(2 * side * (side - 1)); // the whole Yard was walked
   });
 
   test('it stands inside the Yard and clear of the bedroll, the crates and the spawn point', () => {
@@ -50,7 +51,8 @@ describe('the Yard campfire (Husks ignore props)', () => {
       Math.max(0, Math.abs(x - CAMPFIRE.x) - CAMPFIRE.half), Math.max(0, Math.abs(z - CAMPFIRE.z) - CAMPFIRE.half));
     expect(gap(0, 0)).toBeGreaterThan(CONFIG.PLAYER.radius);
     expect(gap(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)).toBeGreaterThan(CONFIG.PLAYER.radius);
-    expect(cellCenter(cellIdx(CONFIG.YARD_MIN + 3, CONFIG.YARD_MIN + 3))).toEqual({ x: 0, z: 0 });
+    const mid = (CONFIG.YARD_MIN + CONFIG.YARD_MAX) / 2; // the spawn point (0, 0) is the Yard's centre
+    expect(cellCenter(cellIdx(mid, mid))).toEqual({ x: 0, z: 0 });
     for (const k of YARD_CRATES) expect(gap(k.x, k.z)).toBeGreaterThan(k.size / 2 * Math.SQRT2 + 0.2);
   });
 });

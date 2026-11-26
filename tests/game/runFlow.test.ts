@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { EDGE_COUNT, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import { EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import { continueSpot, continueTime, dawnCrossed, runFlow, type FlowState } from '../../src/game/runFlow';
 
-const OUTSIDE = cellIdx(2, 2);
+/** A maze cell, three diagonally out from the Yard's north-west corner. */
+const OUTSIDE = cellIdx(CONFIG.YARD_MIN - 3, CONFIG.YARD_MIN - 3);
+/** A maze cell standing in for a vault, and its neighbour to the south. */
+const VAULT = cellIdx(CONFIG.YARD_MIN - 6, CONFIG.YARD_MIN - 6);
+const BESIDE_VAULT = cellIdx(CONFIG.YARD_MIN - 6, CONFIG.YARD_MIN - 5);
 const state = (o: Partial<FlowState> = {}): FlowState => ({ status: 'playing', playerCell: OUTSIDE, caughtTonight: false, ...o });
 const night = (day: number, t = 140): TimePoint => ({ day, phase: 'night', t });
 
@@ -58,7 +62,7 @@ describe('caught', () => {
   });
 
   test('sealed in a vault on night 8: the shut door starts a catch, and that catch ends the run', () => {
-    const vaultCell = cellIdx(1, 1);
+    const vaultCell = VAULT;
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
     expect(runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell })).at(-1)).toEqual({ kind: 'end', won: false });
   });
@@ -66,9 +70,9 @@ describe('caught', () => {
 
 describe('sealed', () => {
   test('a vault shutting with the player inside starts a catch; outside it, or in god mode, nothing happens', () => {
-    const vaultCell = cellIdx(1, 1);
+    const vaultCell = VAULT;
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
-    expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: cellIdx(1, 2) }))).toEqual([]);
+    expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: BESIDE_VAULT }))).toEqual([]);
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: true }, state({ playerCell: vaultCell }))).toEqual([]);
   });
 });
@@ -142,7 +146,9 @@ describe('Continue (M9)', () => {
   });
 
   test('a spot still inside something after the push-out falls back to the Yard centre', () => {
-    const slab: BoxSource = () => [{ minX: -100, maxX: 100, minZ: -100, maxZ: 100, line: 'x', moving: false }];
+    // A slab over the whole grid: the push-out leaves the grid, so nothing is clear.
+    const big = N * CONFIG.CELL;
+    const slab: BoxSource = () => [{ minX: -big, maxX: big, minZ: -big, maxZ: big, line: 'x', moving: false }];
     expect(continueSpot({ x: 30, z: 30, yaw: 1 }, slab)).toEqual(yard);
   });
 

@@ -11,7 +11,7 @@ const L = buildLayout(7);
 test('vaults', () => {
   expect(L.vaults).toHaveLength(2); expect(L.vaults[0].sector).not.toBe(L.vaults[1].sector);
   L.vaults.forEach((v, i) => {
-    expect(ringDist(v.cell)).toBeGreaterThanOrEqual(11); expect(v.nights).toEqual(CONFIG.VAULT_NIGHTS[i]);
+    expect(ringDist(v.cell)).toBeGreaterThanOrEqual(CONFIG.VAULT_MIN_RING); expect(v.nights).toEqual(CONFIG.VAULT_NIGHTS[i]);
     const open = DIRS.filter(d => canPass(L.base.walls, v.cell, d)); expect(open).toHaveLength(1);
     expect(edgeOfSide(v.cell, open[0])).toBe(v.door);
   });
@@ -19,7 +19,7 @@ test('vaults', () => {
 
 test('vaults avoid landmarks and the Yard, and record their own sector', () => {
   for (const v of L.vaults) {
-    expect(L.landmarks).not.toContain(v.cell);
+    expect(L.landmarks.map(l => l.cell)).not.toContain(v.cell);
     expect(isYard(v.cell)).toBe(false);
     expect(v.sector).toBe(sectorOfCell(v.cell));
   }

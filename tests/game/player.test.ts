@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { EDGE_COUNT, cellCenter, cellIdx, edgeBetween } from '../../src/core/grid';
+import { EDGE_COUNT, MID, cellCenter, cellIdx, edgeBetween } from '../../src/core/grid';
 import { staticBoxSource, type BoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
 
 const r = CONFIG.PLAYER.radius;
+/** The cell `dx` east and `dy` south of the grid's middle cell, whose centre is the world origin. */
+const at = (dx: number, dy: number) => cellIdx(MID + dx, MID + dy);
 const open: BoxSource = () => [];
 const input = (o: Partial<MoveInput> = {}): MoveInput => ({
   forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, ...o,
@@ -12,7 +14,7 @@ const input = (o: Partial<MoveInput> = {}): MoveInput => ({
 
 describe('player', () => {
   test('newPlayer stands at the cell centre', () => {
-    const c = cellIdx(3, 20);
+    const c = at(-12, 5);
     const p = newPlayer(c);
     expect(p).toMatchObject({ yaw: 0, stamina: 1, noisy: false, winded: false });
     expect(p.x).toBeCloseTo(cellCenter(c).x);
@@ -20,7 +22,7 @@ describe('player', () => {
   });
 
   test('walk and sprint speeds, stamina', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     stepPlayer(p, input({ forward: 1 }), open, 1);
     expect(p.z).toBeCloseTo(-4);
     for (let i = 0; i < 65; i++) stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.1);
@@ -31,7 +33,7 @@ describe('player', () => {
   });
 
   test('sprinting moves at 7 m/s and is noisy; standing still with sprint held is not', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.5);
     expect(p.z).toBeCloseTo(-3.5);
     expect(p.noisy).toBe(true);
@@ -42,7 +44,7 @@ describe('player', () => {
   });
 
   test('Shift held from a full bar: one 6 s sprint, then quiet walking while the bar refills (I1)', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     const dt = 1 / 60;
     const noisyAt: number[] = [];
     for (let i = 0; i < 20 * 60; i++) {
@@ -58,7 +60,7 @@ describe('player', () => {
   test('winded: letting go of Shift ends it, and a new sprint needs sprintResume stamina (I1)', () => {
     const P = CONFIG.PLAYER;
     expect(P.sprintResume).toBe(0.15);
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     p.stamina = 0;
     stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.1);
     expect(p.winded).toBe(true);
@@ -73,7 +75,7 @@ describe('player', () => {
     expect(p.sinceSprint).toBe(0);
 
     // A tap of Shift on a near-empty bar makes no sprint, no noise and no regen reset.
-    const q = newPlayer(cellIdx(15, 15));
+    const q = newPlayer(at(0, 0));
     q.stamina = P.sprintResume - 0.01;
     q.sinceSprint = 5;
     stepPlayer(q, input({ forward: 1, sprint: true }), open, 0.1);
@@ -81,7 +83,7 @@ describe('player', () => {
     expect(q.sinceSprint).toBeCloseTo(5.1);
     expect(q.stamina).toBeGreaterThan(P.sprintResume - 0.01);
     // A sprint already going runs on below sprintResume, down to empty.
-    const r2 = newPlayer(cellIdx(15, 15));
+    const r2 = newPlayer(at(0, 0));
     r2.stamina = 0.2;
     stepPlayer(r2, input({ forward: 1, sprint: true }), open, 0.1);
     expect(r2.noisy).toBe(true);
@@ -90,7 +92,7 @@ describe('player', () => {
   });
 
   test('regen waits for the 1 s delay after sprinting', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     stepPlayer(p, input({ forward: 1, sprint: true }), open, 1);
     const s = p.stamina;
     stepPlayer(p, input(), open, 0.5);
@@ -101,7 +103,7 @@ describe('player', () => {
   });
 
   test('diagonal input is not faster than walking', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     stepPlayer(p, input({ forward: 1, strafe: 1 }), open, 1);
     expect(Math.hypot(p.x, p.z)).toBeCloseTo(4);
     expect(p.x).toBeGreaterThan(0);
@@ -109,19 +111,19 @@ describe('player', () => {
   });
 
   test('yaw turns movement; strafe goes right', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     p.yaw = Math.PI / 2; // facing east
     stepPlayer(p, input({ forward: 1 }), open, 1);
     expect(p.x).toBeCloseTo(4);
     expect(p.z).toBeCloseTo(0);
-    const q = newPlayer(cellIdx(15, 15));
+    const q = newPlayer(at(0, 0));
     stepPlayer(q, input({ strafe: 1 }), open, 1);
     expect(q.x).toBeCloseTo(4);
     expect(q.z).toBeCloseTo(0);
   });
 
   test('look updates yaw and clamps pitch', () => {
-    const p = newPlayer(cellIdx(15, 15));
+    const p = newPlayer(at(0, 0));
     stepPlayer(p, input({ lookDX: 100, lookDY: -100 }), open, 0.016);
     expect(p.yaw).toBeCloseTo(0.22);
     expect(p.pitch).toBeCloseTo(0.22);
@@ -135,8 +137,8 @@ describe('player', () => {
 
   test('no tunnelling at max dt (Review Focus 1)', () => {
     const walls = new Uint8Array(EDGE_COUNT);
-    walls[edgeBetween(cellIdx(15, 15), cellIdx(15, 14))] = 1;
-    const p = newPlayer(cellIdx(15, 15));
+    walls[edgeBetween(at(0, 0), at(0, -1))] = 1;
+    const p = newPlayer(at(0, 0));
     p.z = -1.2;
     for (let i = 0; i < 10; i++) stepPlayer(p, input({ forward: 1, sprint: true }), staticBoxSource(walls), 0.1);
     expect(p.z).toBeGreaterThan(-2 + 0.3 + r - 1e-6);
@@ -144,8 +146,8 @@ describe('player', () => {
 
   test('walls stop a long frame; sliding along a wall keeps moving', () => {
     const walls = new Uint8Array(EDGE_COUNT);
-    walls[edgeBetween(cellIdx(15, 15), cellIdx(15, 14))] = 1;
-    const p = newPlayer(cellIdx(15, 15));
+    walls[edgeBetween(at(0, 0), at(0, -1))] = 1;
+    const p = newPlayer(at(0, 0));
     p.yaw = Math.PI / 4; // north-east into the wall
     p.z = -1.3;
     stepPlayer(p, input({ forward: 1 }), staticBoxSource(walls), 0.5);

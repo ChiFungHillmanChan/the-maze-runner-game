@@ -1,45 +1,93 @@
 import { describe, expect, test } from 'vitest';
-import { CELL_COUNT, cellIdx } from '../../src/core/grid';
-import { SECTORS, isYard, placeLandmarks, ringDist, sectorOfCell } from '../../src/core/sectors';
+import { CONFIG } from '../../src/config';
+import { CELL_COUNT, MID, N, YARD_CENTRE, cellIdx, cellXY } from '../../src/core/grid';
+import { createWorld } from '../../src/core/world';
+import { SECTORS, isYard, nearestLandmark, placeLandmarks, ringDist, sectorOfCell } from '../../src/core/sectors';
 
-describe('sectors', () => {
-  test('sector compass', () => {
-    expect(sectorOfCell(cellIdx(15, 0))).toBe(0);
-    expect(sectorOfCell(cellIdx(30, 15))).toBe(2);
-    expect(sectorOfCell(cellIdx(15, 30))).toBe(4);
-    expect(sectorOfCell(cellIdx(0, 15))).toBe(6);
-    expect(sectorOfCell(cellIdx(30, 0))).toBe(1);
-    expect(sectorOfCell(cellIdx(30, 30))).toBe(3);
-    expect(sectorOfCell(cellIdx(0, 30))).toBe(5);
-    expect(sectorOfCell(cellIdx(0, 0))).toBe(7);
-    expect(sectorOfCell(cellIdx(15, 15))).toBe(-1);
-    const counts = Array(8).fill(0);
-    for (let c = 0; c < CELL_COUNT; c++) if (!isYard(c)) counts[sectorOfCell(c)]++;
-    counts.forEach((n) => expect(n).toBeGreaterThanOrEqual(80));
+/** The cell at compass bearing `deg` (0 = north = y decreasing, 90 = east) whose ring distance is `ring`. */
+function cellAtBearing(deg: number, ring: number): number {
+  const a = (deg * Math.PI) / 180;
+  const sx = Math.sin(a), sy = -Math.cos(a);
+  const k = ring / Math.max(Math.abs(sx), Math.abs(sy));
+  const c = cellIdx(MID + Math.round(sx * k), MID + Math.round(sy * k));
+  expect(ringDist(c)).toBe(ring);
+  return c;
+}
+
+describe('zones', () => {
+  test('six zones clockwise from north', () => {
+    [0, 60, 120, 180, 240, 300].forEach((deg, z) => expect(sectorOfCell(cellAtBearing(deg, 40))).toBe(z));
+    expect(sectorOfCell(cellAtBearing(29, 40))).toBe(0);
+    expect(sectorOfCell(cellAtBearing(31, 40))).toBe(1);
+    for (let c = 0; c < CELL_COUNT; c++) if (isYard(c)) expect(sectorOfCell(c)).toBe(-1);
+    // Every zone is a real share of the maze: a 60° wedge of a square is at least 4/5 of an even sixth.
+    const counts = Array(SECTORS.length).fill(0);
+    let outside = 0;
+    for (let c = 0; c < CELL_COUNT; c++) if (!isYard(c)) { counts[sectorOfCell(c)]++; outside++; }
+    counts.forEach((n) => expect(n).toBeGreaterThanOrEqual((0.75 * outside) / SECTORS.length));
   });
 
   test('ringDist', () => {
-    expect(ringDist(cellIdx(15, 15))).toBe(0);
-    expect(ringDist(cellIdx(0, 5))).toBe(15);
-    expect(ringDist(cellIdx(20, 11))).toBe(5);
+    expect(ringDist(YARD_CENTRE)).toBe(0);
+    expect(ringDist(cellIdx(0, MID - 3))).toBe(MID);
+    expect(ringDist(cellIdx(N - 1, N - 1))).toBe(MID);
+    expect(ringDist(cellIdx(MID + 5, MID - 4))).toBe(5);
   });
 
-  test('sector table is complete with distinct colours', () => {
-    expect(SECTORS.map((s) => s.id)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    expect(SECTORS.map((s) => s.dir)).toEqual(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']);
-    expect(new Set(SECTORS.map((s) => s.wallColor)).size).toBe(8);
-    expect(new Set(SECTORS.map((s) => s.name)).size).toBe(8);
+  test('zone table: A to F with their places, three landmarks each, distinct colours', () => {
+    expect(SECTORS.map((s) => s.id)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(SECTORS.map((s) => s.letter)).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
+    expect(SECTORS.map((s) => s.name)).toEqual(['Ashen Reach', 'Mossdeep', 'Sunscar', 'Chalkfield', 'Thornwall', 'Duskmere']);
+    expect(SECTORS.map((s) => s.place)).toEqual([
+      'the north of the maze', 'the north-east of the maze', 'the south-east of the maze',
+      'the south of the maze', 'the south-west of the maze', 'the north-west of the maze',
+    ]);
+    expect(SECTORS.map((s) => s.landmarks.map((l) => l.kind))).toEqual([
+      ['statue', 'bell', 'stones'], ['fountain', 'tree', 'eye'], ['sun', 'arch', 'statue'],
+      ['stones', 'fountain', 'sun'], ['tree', 'arch', 'bell'], ['eye', 'statue', 'fountain'],
+    ]);
+    const names: Record<string, string> = {
+      statue: 'fallen statue', fountain: 'dry fountain', sun: 'carved sun', arch: 'collapsed arch',
+      stones: 'standing stones', tree: 'dead tree', bell: 'broken bell', eye: 'stone eye',
+    };
+    for (const s of SECTORS) for (const l of s.landmarks) expect(l.name).toBe(names[l.kind]);
+    expect(new Set(SECTORS.map((s) => s.wallColor)).size).toBe(6);
+    expect(new Set(SECTORS.map((s) => s.mossColor)).size).toBe(6);
   });
 
-  test('landmarks', () => {
-    const lm = placeLandmarks(7);
-    expect(lm).toHaveLength(8);
-    lm.forEach((c, i) => {
-      expect(sectorOfCell(c)).toBe(i);
-      expect(ringDist(c)).toBeGreaterThanOrEqual(6);
-      expect(ringDist(c)).toBeLessThanOrEqual(11);
-    });
-    expect(placeLandmarks(7)).toEqual(lm);
-    expect(placeLandmarks(8)).not.toEqual(lm);
+  test('landmarks: 3 per zone, in band, distinct, seeded', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const lm = placeLandmarks(seed);
+      expect(lm).toHaveLength(18);
+      for (let z = 0; z < 6; z++) for (let s = 0; s < 3; s++) {
+        const l = lm[3 * z + s];
+        expect([l.zone, l.slot]).toEqual([z, s]);
+        expect(l.kind).toBe(SECTORS[z].landmarks[s].kind);
+        expect(l.name).toBe(SECTORS[z].landmarks[s].name);
+        expect(sectorOfCell(l.cell)).toBe(z);
+        const [lo, hi] = CONFIG.LANDMARK_RINGS[s];
+        expect(ringDist(l.cell)).toBeGreaterThanOrEqual(lo);
+        expect(ringDist(l.cell)).toBeLessThanOrEqual(hi);
+      }
+      expect(new Set(lm.map((l) => l.cell)).size).toBe(18);
+      expect(placeLandmarks(seed)).toEqual(lm);
+    }
+    expect(placeLandmarks(8)).not.toEqual(placeLandmarks(7));
+  });
+
+  test("nearestLandmark stays in the cell's zone", () => {
+    const w = createWorld(7);
+    const d2 = (a: number, b: number) => {
+      const [ax, ay] = cellXY(a), [bx, by] = cellXY(b);
+      return (ax - bx) ** 2 + (ay - by) ** 2;
+    };
+    for (let c = 0; c < CELL_COUNT; c++) {
+      if (isYard(c)) continue;
+      const z = sectorOfCell(c);
+      const near = nearestLandmark(w, c);
+      expect(near.zone).toBe(z);
+      // ... and is the nearest of that zone's three.
+      for (const l of w.landmarks) if (l.zone === z) expect(d2(near.cell, c)).toBeLessThanOrEqual(d2(l.cell, c));
+    }
   });
 });

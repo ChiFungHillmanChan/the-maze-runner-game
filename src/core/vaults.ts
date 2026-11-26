@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import { CELL_COUNT, DIRS, canPass, edgeOfSide } from './grid';
 import type { BaseMaze } from './mazeGen';
 import { rngFor } from './rng';
-import { isYard, ringDist, sectorOfCell } from './sectors';
+import { isYard, ringDist, sectorOfCell, type Landmark } from './sectors';
 
 export interface Vault {
   cell: number;
@@ -19,9 +19,9 @@ function soleOpenEdge(base: BaseMaze, c: number): number {
   return open.length === 1 ? edgeOfSide(c, open[0]) : -1;
 }
 
-/** One vault per entry of CONFIG.VAULT_NIGHTS, in outer dead ends of distinct sectors, never on a landmark. */
-export function placeVaults(seed: number, base: BaseMaze, landmarks: number[]): Vault[] {
-  const landmarkCells = new Set(landmarks);
+/** One vault per entry of CONFIG.VAULT_NIGHTS, in outer dead ends of distinct zones, never on a landmark. */
+export function placeVaults(seed: number, base: BaseMaze, landmarks: readonly Landmark[]): Vault[] {
+  const landmarkCells = new Set(landmarks.map((l) => l.cell));
   const candidates: number[] = [];
   for (let c = 0; c < CELL_COUNT; c++) {
     if (isYard(c) || ringDist(c) < CONFIG.VAULT_MIN_RING || landmarkCells.has(c)) continue;
