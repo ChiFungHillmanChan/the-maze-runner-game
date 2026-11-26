@@ -30,6 +30,9 @@ There are three save slots. The game saves at each dawn, and Continue picks up f
 | Tab | Journal | Open or close the journal (Map, Pages, Code). The game keeps running while it is open |
 | Q | Tap a tab | Next journal tab |
 | M | Draw (on the Map tab) | Draw on the map, with time stopped |
+| Wheel | Pinch, or + and − on the map | Zoom the map |
+| R | Centre on the map | Centre the map on you |
+| Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc | Pause | Pause |
 
 Settings lists every control, and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).

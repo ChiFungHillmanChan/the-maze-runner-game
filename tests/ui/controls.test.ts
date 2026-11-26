@@ -9,7 +9,7 @@ test('the one-line reminder under the menus is built from the full list and read
 
 test('the full list covers every key a player can press, each with a plain description', () => {
   const keys = GAME_CONTROLS.map((c) => c.keys);
-  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', 'F', 'Tab', 'Q', 'M', 'E (hidden)', 'Esc']) expect(keys).toContain(k);
+  for (const k of ['Click', 'Mouse', 'W A S D', 'Shift (hold)', 'E', 'F', 'Tab', 'Q', 'M', 'Wheel', 'R', 'E (hidden)', 'Esc']) expect(keys).toContain(k);
   expect(keys).not.toContain('Space (hold)');
   for (const c of [...GAME_CONTROLS, ...PANEL_CONTROLS, ...PEN_CONTROLS]) expect(c.action.length).toBeGreaterThan(8);
   expect(new Set(keys).size).toBe(keys.length);
@@ -44,4 +44,17 @@ test('every debug key the game registers is in the list the settings show, and n
   for (const [, key, label] of registered) expect(key).toBe(label);
   expect(registered.map((m) => m[1]).sort()).toEqual(Object.keys(DEBUG_CONTROLS).sort());
   expect(game).not.toMatch(/debug\.addKey\('[^']+', '/); // no label written outside the list
+});
+
+test('the journal map zooms with the wheel and R centres it', () => {
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map' });
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
+});
+
+test('no plain debug key takes a letter the game uses: the debug reveal is Alt+R, so R centres the map (ruling R12)', () => {
+  const letters = GAME_CONTROLS.flatMap((c) => c.keys.split(/[ /]+/)).filter((k) => /^[A-Z]$/.test(k));
+  expect(letters).toEqual(expect.arrayContaining(['W', 'E', 'F', 'Q', 'M', 'R']));
+  const plain = Object.keys(DEBUG_CONTROLS).filter((k) => !k.startsWith('Alt+'));
+  expect(plain.filter((k) => letters.includes(k))).toEqual([]);
+  expect(DEBUG_CONTROLS).toHaveProperty('Alt+R', 'reveal pages, exit, vaults');
 });

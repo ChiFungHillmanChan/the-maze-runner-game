@@ -309,9 +309,10 @@ input {
   transition: none;
 }
 
-/* The Tab journal: a notebook over the view; reading it never pauses the game. Only its tabs and tool buttons take
-   the mouse, so a click anywhere else still reaches the canvas and locks the pointer. In draw mode the map takes the
-   pen too, and a click outside it does nothing. */
+/* The Tab journal: a notebook over the view; reading it never pauses the game. Only its tabs, tool buttons and the map
+   take the mouse, so a click anywhere else still reaches the canvas and locks the pointer. The map takes every press:
+   a drag moves it, and in draw mode draws (under pointer lock no press reaches it, so walking with the journal open
+   still looks around). */
 .journal {
   /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. The map
      always leaves the pane room for the pen's toolbar (--bar, and a gap) beside it. */
@@ -422,17 +423,50 @@ input {
   display: none;
 }
 
-.journal-map {
+.journal-map-wrap {
+  position: relative;
   grid-column: 2;
+}
+
+.journal-map {
   display: block;
   width: var(--map);
   height: var(--map);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
 }
 
 .journal.drawing .journal-map {
-  pointer-events: auto;
   cursor: crosshair;
-  touch-action: none;
+}
+
+/* Zoom in, zoom out and Centre, in a row in the map's bottom-right corner, inside its margin. */
+.journal-zoom {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  gap: 4px;
+}
+
+.journal-zoom-button {
+  pointer-events: auto;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid rgba(42, 29, 18, 0.35);
+  border-radius: 3px;
+  background: rgba(233, 220, 188, 0.92);
+  color: #2a1d12;
+  cursor: pointer;
+  font: 16px/1 Georgia, 'Times New Roman', serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.journal-zoom-button:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
 
 /* No scrolling: under pointer lock nothing can scroll it. Journal.fitPages shrinks the hint text until all fits.
@@ -1479,9 +1513,21 @@ input {
     display: contents;
   }
 
-  .journal-map {
+  .journal-map-wrap {
     grid-area: 1 / 1 / -1 / 2;
     justify-self: center;
+  }
+
+  .journal-zoom {
+    right: 18px;
+    bottom: 18px;
+  }
+
+  .journal-zoom-button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 14px;
   }
 
   .journal-pen-bar {

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { CELL_COUNT, EDGE_COUNT, MID, cellIdx, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
+import { CELL_COUNT, EDGE_COUNT, MID, cellIdx, cellXY, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
 import { planThrough, type Layout } from '../../src/core/layout';
 import { MapMemory, viewRange, visibleCells } from '../../src/core/mapMemory';
 import { sectorOfCell } from '../../src/core/sectors';
@@ -145,4 +145,46 @@ test('on a late night (night 8 on) a wave that shifts a sector the player saw ma
   expect(m.knownWalls(w, k!).filter(x => x.cell === cell).every(x => x.stale)).toBe(true);
   m.markSeen([cell], k!);
   expect(m.isStale(w, cell, k!)).toBe(false);
+});
+
+test('the map draws the core door shut until the run opens it, then open; vault doors stay shut and gates open', () => {
+  const door = W.base.sealed.door;
+  const vault = W.vaults[0].door;
+  const gate = W.base.gateEdges.N;
+  const m = new MapMemory();
+  m.markSeen([door, vault, gate].flatMap((e) => edgeCells(e)), 0);
+  /** Whether the map draws a wall on edge e, with the run's core door open or not. */
+  const drawn = (e: number, coreDoorOpen: boolean): boolean => {
+    const [a, b] = edgeCells(e);
+    return m.knownWalls(W, 0, coreDoorOpen).some((w) => (w.cell === a && neighbor(a, w.side) === b) || (w.cell === b && neighbor(b, w.side) === a));
+  };
+  expect(drawn(door, false)).toBe(true);
+  expect(drawn(door, true)).toBe(false);
+  expect(drawn(door, false)).toBe(true); // each answer is cached apart: the open walls never leak into the shut ones
+  for (const open of [false, true]) {
+    expect(drawn(vault, open)).toBe(true);
+    expect(drawn(gate, open)).toBe(false);
+  }
+  const [a, b] = edgeCells(door);
+  const side = (['N', 'E', 'S', 'W'] as const).find((d) => neighbor(a, d) === b)!;
+  expect(m.wallsAsSeen(W, a, true)[side]).toBe(false);
+  expect(m.wallsAsSeen(W, a, false)[side]).toBe(true);
+  expect(m.wallsAsSeen(W, a)[side]).toBe(true); // shut unless the run says otherwise
+});
+
+test('knownWalls for an area of cells gives just the walls of those cells that the whole map would draw', () => {
+  const m = new MapMemory();
+  const k = W.shiftedSectors.findIndex(s => s.length > 0);
+  // Every cell seen, at mixed times, so ranks and staleness differ across the area's edge.
+  m.markSeen(ALL.filter(c => c % 3 !== 0), 0);
+  m.markSeen(ALL.filter(c => c % 3 === 0), k);
+  // East of the Yard, which has no walls of its own.
+  const area = { x0: CONFIG.YARD_MAX + 3, y0: MID - 4, x1: CONFIG.YARD_MAX + 24, y1: MID + 7 };
+  const within = (c: number) => {
+    const [x, y] = cellXY(c);
+    return x >= area.x0 && x <= area.x1 && y >= area.y0 && y <= area.y1;
+  };
+  const part = m.knownWalls(W, k, false, area);
+  expect(part.length).toBeGreaterThan(0);
+  expect(part).toEqual(m.knownWalls(W, k, false).filter(w => within(w.cell)));
 });

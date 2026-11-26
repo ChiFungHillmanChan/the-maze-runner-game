@@ -664,7 +664,7 @@ export class Game {
       this.ui.notify(`Page ${CONFIG.PAGES}/${CONFIG.PAGES} (debug)`);
     });
     debug.addKey('O', DEBUG_CONTROLS['O'], () => this.openCoreDoor());
-    debug.addKey('R', DEBUG_CONTROLS['R'], () => (debug.reveal = !debug.reveal));
+    debug.addKey('Alt+R', DEBUG_CONTROLS['Alt+R'], () => (debug.reveal = !debug.reveal)); // R centres the journal map (ruling R12)
     debug.addKey('Alt+M', DEBUG_CONTROLS['Alt+M'], () => this.ui.toggleMapReveal());
     debug.addKey('G', DEBUG_CONTROLS['G'], () => this.ui.notify(`God mode ${(this.night.god = !this.night.god) ? 'on' : 'off'}`));
     debug.addKey('H', DEBUG_CONTROLS['H'], () => this.ui.notify(this.night.debugSpawn(this.player, this.clock.timePoint())));

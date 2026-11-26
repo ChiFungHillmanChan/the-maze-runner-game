@@ -32,6 +32,16 @@ export function visibleCells(walls: Walls, x: number, z: number, range: number):
   return out;
 }
 
+/** A block of cells: columns x0..x1 and rows y0..y1, inclusive. */
+export interface CellArea {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const WHOLE_GRID: CellArea = { x0: 0, y0: 0, x1: N - 1, y1: N - 1 };
+
 /** One wall of a seen cell, as the map should draw it. */
 export interface KnownWall {
   cell: number;
@@ -63,14 +73,19 @@ function staleMasks(L: Layout): Uint8Array[] {
   return masks;
 }
 
-const wallsCache = new WeakMap<Layout, Walls[]>();
+/** Per layout, the map's walls of each state index: with the core door shut, and with it open. */
+const wallsCache = new WeakMap<Layout, { shut: Walls[]; open: Walls[] }>();
 
-/** The walls of state k as the map knows them: gates drawn open, vault doors and the core door drawn shut. */
-function mapWallsAt(L: Layout, k: number): Walls {
+/**
+ * The walls of state k as the map knows them: gates drawn open, vault doors drawn shut, and the core door drawn shut
+ * until the run has opened it (it never closes again, so an open door is drawn open at every state).
+ */
+function mapWallsAt(L: Layout, k: number, coreDoorOpen: boolean): Walls {
   planThrough(L, nightOfState(k));
-  let byState = wallsCache.get(L);
-  if (!byState) wallsCache.set(L, (byState = []));
-  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen: false }));
+  let cache = wallsCache.get(L);
+  if (!cache) wallsCache.set(L, (cache = { shut: [], open: [] }));
+  const byState = coreDoorOpen ? cache.open : cache.shut;
+  return (byState[k] ??= wallsForState(L, L.states[k], { gatesClosed: false, openVaults: [], coreDoorOpen }));
 }
 
 /** What the player has seen of the maze, and when: the state index each cell was last seen at. */
@@ -100,33 +115,46 @@ export class MapMemory {
     return false;
   }
 
-  /** The cell's walls as they stood when it was last seen (the outer boundary counts). Nothing for an unseen cell. */
-  wallsAsSeen(world: Layout, cell: number): Record<Dir, boolean> {
+  /**
+   * The cell's walls as they stood when it was last seen (the outer boundary counts). Nothing for an unseen cell.
+   * `coreDoorOpen`: the run has opened the core door, so it is drawn open.
+   */
+  wallsAsSeen(world: Layout, cell: number, coreDoorOpen = false): Record<Dir, boolean> {
     const k = this.seen[cell];
     if (k < 0) return { N: false, E: false, S: false, W: false };
-    const walls = mapWallsAt(world, k);
+    const walls = mapWallsAt(world, k, coreDoorOpen);
     return { N: !canPass(walls, cell, 'N'), E: !canPass(walls, cell, 'E'), S: !canPass(walls, cell, 'S'), W: !canPass(walls, cell, 'W') };
   }
 
   /**
    * Every wall the map should draw, each once. Only seen cells contribute. A wall between two seen cells comes
    * from the one seen more recently, then the fresh one, then the lower index, so newer knowledge wins.
+   * `coreDoorOpen`: the run has opened the core door, so it is drawn open. `area`: only the walls of the cells in it,
+   * each exactly as the whole map has it (the zoomed journal map asks for the cells in view, which costs far less).
    */
-  knownWalls(world: Layout, currentIndex: number): KnownWall[] {
+  knownWalls(world: Layout, currentIndex: number, coreDoorOpen = false, area: CellArea = WHOLE_GRID): KnownWall[] {
     planThrough(world, nightOfState(Math.max(currentIndex, ...this.seen)));
+    // Ranks for the area and a ring around it: a shared wall on the area's edge is settled by the cell beyond it.
     const rank = new Int32Array(CELL_COUNT).fill(-1);
-    for (let c = 0; c < CELL_COUNT; c++) {
-      if (this.seen[c] >= 0) rank[c] = this.seen[c] * 2 + (this.isStale(world, c, currentIndex) ? 0 : 1);
+    for (let y = Math.max(0, area.y0 - 1); y <= Math.min(N - 1, area.y1 + 1); y++) {
+      for (let x = Math.max(0, area.x0 - 1); x <= Math.min(N - 1, area.x1 + 1); x++) {
+        const c = cellIdx(x, y);
+        if (this.seen[c] >= 0) rank[c] = this.seen[c] * 2 + (this.isStale(world, c, currentIndex) ? 0 : 1);
+      }
     }
     const out: KnownWall[] = [];
-    for (let c = 0; c < CELL_COUNT; c++) {
-      if (rank[c] < 0) continue;
-      const walls = this.wallsAsSeen(world, c);
-      for (const d of DIRS) {
-        if (!walls[d]) continue;
-        const n = neighbor(c, d);
-        if (n >= 0 && (rank[n] > rank[c] || (rank[n] === rank[c] && n < c))) continue;
-        out.push({ cell: c, side: d, stale: rank[c] % 2 === 0 });
+    // Row by row, so the walls come in cell order whatever the area.
+    for (let y = Math.max(0, area.y0); y <= Math.min(N - 1, area.y1); y++) {
+      for (let x = Math.max(0, area.x0); x <= Math.min(N - 1, area.x1); x++) {
+        const c = cellIdx(x, y);
+        if (rank[c] < 0) continue;
+        const walls = this.wallsAsSeen(world, c, coreDoorOpen);
+        for (const d of DIRS) {
+          if (!walls[d]) continue;
+          const n = neighbor(c, d);
+          if (n >= 0 && (rank[n] > rank[c] || (rank[n] === rank[c] && n < c))) continue;
+          out.push({ cell: c, side: d, stale: rank[c] % 2 === 0 });
+        }
       }
     }
     return out;

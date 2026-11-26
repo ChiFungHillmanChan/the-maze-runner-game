@@ -1,12 +1,14 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, N, cellXY, edgeCells, toGrid, type Dir } from '../core/grid';
+import { cellIdx, cellXY, edgeCells, toGrid, type Dir } from '../core/grid';
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import { glyphCanvas } from './glyphs';
-import { PAD, PenState, canvasToGrid, gridToCanvas, penExit, type PenDone, type PenTool } from './pen';
+import {
+  MAP_SPANS, MapGestures, PAD, PenState, clampView, gridToCanvas, mapScale, penExit, viewCells, type MapView, type PenDone, type PenTool,
+} from './pen';
 
 export type JournalTab = 'map' | 'pages' | 'code';
 const TABS: readonly JournalTab[] = ['map', 'pages', 'code'];
@@ -58,7 +60,11 @@ function wobble(n: number, salt: number): number {
  * code slots. Reading it never pauses the game. Q (or a click while the pointer is free) turns to the next tab.
  *
  * Draw mode (M, or Draw on the Map tab) puts a pen on the map; Game counts it as a menu, so time stands still until
- * Done, M or Esc. The marks are kept in grid units, so they stay put when the walls move.
+ * Done, M or Esc. The marks are kept in grid units, so they stay put when the walls move and at every zoom.
+ *
+ * The map opens on its nearest zoom (MAP_SPANS) centred on the player, and draws only the cells in view. The wheel, a
+ * pinch or the + and − buttons zoom it a step; R or Centre re-centres it on the player; a drag moves it when the pen
+ * is off (with the pen on, two fingers or the right button do); MapGestures holds the rules.
  *
  * The ✕ in the corner closes it (while drawing, as Done does). In touch mode the pages pane scrolls by finger.
  */
@@ -79,12 +85,19 @@ export class Journal {
   private readonly foot: HTMLElement;
   private readonly penButtons: Record<'draw' | PenTool | 'undo' | 'clear' | 'done', HTMLButtonElement>;
   private readonly pen = new PenState();
+  /** The map's view, and what presses, pinches and the wheel do to it and to the pen. */
+  private readonly map = new MapGestures(this.pen);
+  /** The canvas and its zoom buttons: the wheel zooms over any of it. */
+  private readonly mapWrap: HTMLElement;
+  private readonly zoomButtons: Record<'in' | 'out' | 'centre', HTMLButtonElement>;
+  /** The journal opened: the next map drawn goes back to the nearest zoom, centred on the player. */
+  private recentre = true;
+  /** The view the sketch was drawn at. */
+  private sketchView: MapView | null = null;
   /** While drawing: the map sketch, drawn once, that each repaint copies before inking the marks over it. */
   private sketch: HTMLCanvasElement | null = null;
   /** The sketch needs drawing again: new render args, or a fresh cache. */
   private sketchStale = true;
-  /** The pointer drawing on the map, one at a time. */
-  private pointerId: number | null = null;
   /** A repaint queued for the next animation frame. */
   private paintRaf = 0;
   /** Puts the Clear button back once its second-tap window has passed. */
@@ -123,7 +136,24 @@ export class Journal {
     this.canvas.className = 'journal-map';
     this.ctx = this.canvas.getContext('2d')!;
     this.panes = { map: div(doc, 'journal-pane journal-map-pane'), pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code') };
-    this.panes.map.append(this.canvas);
+    this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
+    this.mapWrap.append(this.canvas);
+    const zoom = this.mapWrap.appendChild(div(doc, 'journal-zoom'));
+    const zoomButton = (text: string, label: string, fn: () => void): HTMLButtonElement => {
+      const b = Object.assign(doc.createElement('button'), { className: 'journal-zoom-button', textContent: text, type: 'button' });
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', () => {
+        fn();
+        b.blur();
+      });
+      zoom.append(b);
+      return b;
+    };
+    this.zoomButtons = {
+      in: zoomButton('+', 'Zoom in', () => this.zoom('in')),
+      out: zoomButton('−', 'Zoom out', () => this.zoom('out')),
+      centre: zoomButton('Centre', 'Centre the map on you', () => this.centre()),
+    };
     const bar = this.panes.map.appendChild(div(doc, 'journal-pen-bar'));
     const tool = (text: string, fn: () => void): HTMLButtonElement => {
       const b = Object.assign(doc.createElement('button'), { className: 'journal-tab journal-tool', textContent: text, type: 'button' });
@@ -149,16 +179,19 @@ export class Journal {
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('lostpointercapture', this.onPointerCancel);
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // the right button pans while drawing
     this.foot = div(doc, 'journal-foot');
     book.append(...TABS.map((t) => this.panes[t]), this.foot);
     this.syncPen();
     uiRoot.append(this.root);
     doc.addEventListener('keydown', this.onKeyDown);
+    doc.addEventListener('wheel', this.onWheel, { passive: false });
     doc.defaultView?.addEventListener('resize', this.onResize);
   }
 
   open(tab: JournalTab): void {
     this.isOpen = true;
+    this.recentre = true;
     this.root.hidden = false;
     this.show(tab);
   }
@@ -183,7 +216,7 @@ export class Journal {
   /** Leaves draw mode; the journal stays open. A stroke in progress is kept. */
   closePen(): void {
     if (!this.drawing) return;
-    this.endPress();
+    this.releaseAll();
     this.drawing = false;
     this.sketch = null;
     this.pen.clearArmedAt = -Infinity; // an armed Clear does not outlast the session
@@ -221,15 +254,23 @@ export class Journal {
 
   dispose(): void {
     this.doc.removeEventListener('keydown', this.onKeyDown);
+    this.doc.removeEventListener('wheel', this.onWheel);
     this.doc.defaultView?.removeEventListener('resize', this.onResize);
     this.doc.defaultView?.cancelAnimationFrame(this.paintRaf);
     this.doc.defaultView?.clearTimeout(this.clearTimer);
     this.root.remove();
   }
 
-  /** The game loop is paused while drawing, so M and Esc are heard here. Q turns no tab: the pen needs the map. */
+  /**
+   * The game loop is paused while drawing, so M and Esc are heard here. Q turns no tab: the pen needs the map. R
+   * re-centres the map, drawing or not (the debug reveal is Alt+R, ruling R12).
+   */
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.isOpen || e.repeat) return;
+    if (e.code === 'KeyR' && this.tab === 'map') {
+      this.centre();
+      return;
+    }
     if (this.drawing) {
       if (e.code === 'KeyM') this.finishPen('key');
       else if (e.code === 'Escape') this.finishPen('esc');
@@ -275,9 +316,10 @@ export class Journal {
     this.queuePaint();
   }
 
-  /** The toolbar, the canvas's pointer handling and the footer follow draw mode. */
+  /** The toolbar, the map's presses and the footer follow draw mode. */
   private syncPen(): void {
     const b = this.penButtons;
+    this.map.drawing = this.drawing;
     this.root.classList.toggle('drawing', this.drawing);
     b.draw.hidden = this.drawing;
     for (const k of ['pen', 'eraser', 'undo', 'clear', 'done'] as const) b[k].hidden = !this.drawing;
@@ -290,45 +332,76 @@ export class Journal {
     this.foot.textContent = journalFoot(this.drawing, this.touch);
   }
 
-  /** The pointer's spot on the map, in grid units. */
-  private gridPoint(e: PointerEvent): { x: number; y: number } {
-    return canvasToGrid(e.offsetX, e.offsetY, this.canvas.clientWidth);
+  /** The map canvas's size in CSS px: it is square. */
+  private size(): number {
+    return this.canvas.clientWidth;
   }
 
+  /** Every press on the map goes to MapGestures: it pans, pinches, zooms or draws. A third finger is ignored. */
   private readonly onPointerDown = (e: PointerEvent): void => {
-    if (!this.drawing || this.pointerId !== null || e.button !== 0) return;
+    if (e.button > 2) return; // the back and forward buttons
     e.preventDefault();
-    this.pointerId = e.pointerId;
+    if (this.map.down(e.pointerId, e.offsetX, e.offsetY, this.size(), e.button, performance.now())) this.marksChanged();
+    if (!this.map.pressing.includes(e.pointerId)) return;
     this.canvas.setPointerCapture(e.pointerId);
-    const p = this.gridPoint(e);
-    this.pen.down(p.x, p.y, performance.now());
-    this.syncPen(); // a press cancels an armed Clear
+    if (this.drawing) this.syncPen(); // a press cancels an armed Clear
     this.queuePaint();
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerId !== this.pointerId) return;
-    const p = this.gridPoint(e);
-    this.pen.move(p.x, p.y);
+    if (!this.map.pressing.includes(e.pointerId)) return;
+    this.map.move(e.pointerId, e.offsetX, e.offsetY, this.size());
     this.queuePaint();
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
-    if (e.pointerId !== this.pointerId) return;
+    if (!this.map.pressing.includes(e.pointerId)) return;
     this.onPointerMove(e);
-    this.endPress();
+    this.endPress(e.pointerId);
   };
 
   /** A finger the browser takes, or a lost capture, keeps the stroke drawn so far and frees the pen for the next press. */
   private readonly onPointerCancel = (e: PointerEvent): void => {
-    if (e.pointerId === this.pointerId) this.endPress();
+    if (this.map.pressing.includes(e.pointerId)) this.endPress(e.pointerId);
   };
 
-  /** Ends the press in progress, if any, keeping its stroke. */
-  private endPress(): void {
-    if (this.pointerId !== null && this.canvas.hasPointerCapture(this.pointerId)) this.canvas.releasePointerCapture(this.pointerId);
-    this.pointerId = null;
-    if (this.pen.up()) this.marksChanged();
+  /** Ends one press, keeping its stroke. */
+  private endPress(id: number): void {
+    if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+    if (this.map.up(id)) this.marksChanged();
+    this.queuePaint();
+  }
+
+  /** Lets go of every press on the map, keeping a stroke in progress. */
+  private releaseAll(): void {
+    for (const id of this.map.pressing) if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+    if (this.map.release()) this.marksChanged();
+  }
+
+  /**
+   * The wheel zooms the map one step a gesture: over the map, toward the pointer; under pointer lock, where the wheel
+   * reaches no element of the journal, about the map's centre. Anywhere else it is left alone.
+   */
+  private readonly onWheel = (e: WheelEvent): void => {
+    if (!this.isOpen || this.tab !== 'map') return;
+    const onMap = this.mapWrap.contains(e.target as Node | null);
+    if (!onMap && !this.doc.pointerLockElement) return;
+    e.preventDefault(); // no page zoom from a trackpad pinch
+    const at = e.target === this.canvas ? { x: e.offsetX, y: e.offsetY } : undefined;
+    if (this.map.wheel(e.deltaY, performance.now(), this.size(), at)) this.queuePaint();
+  };
+
+  /** + and −: one step about the map's centre. */
+  private zoom(dir: 'in' | 'out'): void {
+    if (this.map.zoom(dir, this.size())) this.queuePaint();
+  }
+
+  /** R and Centre: the map centred on the player, at its zoom. */
+  private centre(): void {
+    const p = this.args?.player;
+    if (!p) return;
+    this.map.centreOn(toGrid(p.x), toGrid(p.z));
+    this.queuePaint();
   }
 
   /** Repaints the map at most once per animation frame. */
@@ -412,52 +485,85 @@ export class Journal {
     );
   }
 
-  /** The sketch, then the marks over it. While drawing, time stands still, so the sketch comes from its cache. */
+  /**
+   * The sketch, then the marks over it, at the map's view. While drawing, time stands still, so the sketch comes from
+   * its cache until the view or the size changes.
+   */
   private drawMap(args: RenderArgs): void {
-    const size = this.canvas.clientWidth;
+    const size = this.size();
     if (size === 0) return;
+    if (this.recentre) {
+      this.recentre = false;
+      this.map.view = clampView({ cx: toGrid(args.player.x), cy: toGrid(args.player.z), span: MAP_SPANS[0] });
+    }
+    const view = this.map.view;
     const dpr = this.doc.defaultView?.devicePixelRatio ?? 1;
     const backing = Math.round(size * dpr);
     if (this.canvas.width !== backing) this.canvas.width = this.canvas.height = backing;
     const g = this.ctx;
     const sketch = this.sketch;
     if (sketch) {
-      if (this.sketchStale || sketch.width !== backing) {
+      if (this.sketchStale || sketch.width !== backing || this.sketchView !== view) {
         sketch.width = sketch.height = backing;
-        this.sketchMap(sketch.getContext('2d')!, args, size, dpr);
+        this.sketchMap(sketch.getContext('2d')!, args, size, dpr, view);
         this.sketchStale = false;
+        this.sketchView = view;
       }
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, backing, backing);
       g.drawImage(sketch, 0, 0);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    } else this.sketchMap(g, args, size, dpr);
-    inkMarks(g, this.pen.strokes, size);
+    } else this.sketchMap(g, args, size, dpr, view);
+    g.save();
+    clipToWindow(g, size);
+    inkMarks(g, this.pen.strokes, size, view);
+    g.restore();
+    this.zoomButtons.in.disabled = view.span <= MAP_SPANS[0];
+    this.zoomButtons.out.disabled = view.span >= MAP_SPANS[MAP_SPANS.length - 1];
   }
 
-  /** The pencil sketch of the maze as the player has seen it, onto a map canvas `size` CSS px square. */
-  private sketchMap(g: CanvasRenderingContext2D, { world, memory, player, stateIndex }: RenderArgs, size: number, dpr: number): void {
+  /**
+   * The pencil sketch of the maze as the player has seen it, onto a map canvas `size` CSS px square showing `view`.
+   * Only the cells in view are drawn (viewCells), clipped to the window, so the cost follows the zoom, not the grid.
+   */
+  private sketchMap(
+    g: CanvasRenderingContext2D, { world, memory, run, player, stateIndex }: RenderArgs, size: number, dpr: number, view: MapView,
+  ): void {
     const backing = g.canvas.width;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, backing, backing);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const cell = (size - 2 * PAD) / N;
-    const cellX = (c: number): number => PAD + cellXY(c)[0] * cell;
-    const cellY = (c: number): number => PAD + cellXY(c)[1] * cell;
+    /** CSS px per cell, and where grid (0, 0) falls on the canvas. */
+    const cell = mapScale(size, view);
+    const ox = size / 2 - view.cx * cell;
+    const oy = size / 2 - view.cy * cell;
+    const cellX = (c: number): number => ox + cellXY(c)[0] * cell;
+    const cellY = (c: number): number => oy + cellXY(c)[1] * cell;
     /** World metres to map px. North (-z) is up. */
-    const mx = (x: number): number => PAD + toGrid(x) * cell;
-    const mz = (z: number): number => PAD + toGrid(z) * cell;
+    const mx = (x: number): number => ox + toGrid(x) * cell;
+    const mz = (z: number): number => oy + toGrid(z) * cell;
+    const area = viewCells(view);
+    const { x0, y0, x1, y1 } = area;
+    const inView = (c: number): boolean => {
+      const [x, y] = cellXY(c);
+      return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    };
+    g.save();
+    clipToWindow(g, size);
 
     // Seen floor: a faint wash, fresh cells full strength, stale ones faded and hatched.
     const hatch = new Path2D();
     g.fillStyle = `rgba(${GRAPHITE}, 0.09)`;
-    for (let c = 0; c < CELL_COUNT; c++) {
-      if (memory.seen[c] < 0) continue;
-      const stale = memory.isStale(world, c, stateIndex);
-      g.globalAlpha = stale ? STALE_ALPHA : 1;
-      g.fillRect(cellX(c), cellY(c), cell, cell);
-      if (stale) hatchCell(hatch, cellX(c), cellY(c), cell);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const c = cellIdx(x, y);
+        if (memory.seen[c] < 0) continue;
+        const stale = memory.isStale(world, c, stateIndex);
+        g.globalAlpha = stale ? STALE_ALPHA : 1;
+        g.fillRect(cellX(c), cellY(c), cell, cell);
+        if (stale) hatchCell(hatch, cellX(c), cellY(c), cell);
+      }
     }
     g.globalAlpha = STALE_ALPHA;
     g.strokeStyle = `rgb(${GRAPHITE})`;
@@ -466,21 +572,25 @@ export class Journal {
     g.globalAlpha = 1;
 
     // Yard outline, always known: it is where every run starts. The Yard is square, so one span serves both axes.
-    const yard0 = PAD + CONFIG.YARD_MIN * cell, yard1 = PAD + (CONFIG.YARD_MAX + 1) * cell;
+    const yardX = ox + CONFIG.YARD_MIN * cell, yardY = oy + CONFIG.YARD_MIN * cell;
+    const yardW = (CONFIG.YARD_MAX + 1 - CONFIG.YARD_MIN) * cell;
     g.setLineDash([4, 4]);
     g.strokeStyle = `rgba(${GRAPHITE}, 0.55)`;
     g.lineWidth = 1;
-    g.strokeRect(yard0 - 3, yard0 - 3, yard1 - yard0 + 6, yard1 - yard0 + 6);
+    g.strokeRect(yardX - 3, yardY - 3, yardW + 6, yardW + 6);
     g.setLineDash([]);
-    label(g, 'the Yard', (yard0 + yard1) / 2, yard0 + cell * 0.6, 13, `rgba(${GRAPHITE}, 0.6)`);
+    label(g, 'the Yard', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, `rgba(${GRAPHITE}, 0.6)`);
 
     // Walls in pencil: a heavy stroke and a lighter second pass, both a little off true.
-    const walls = memory.knownWalls(world, stateIndex);
+    // The core door is drawn open once the run has opened it; vault doors stay drawn shut, the gates open.
+    const walls = memory.knownWalls(world, stateIndex, run.coreDoorOpen, area);
+    // Lines thin out as the cells shrink, or the whole-grid view is all graphite.
+    const heavy = Math.min(2, Math.max(0.9, cell * 0.16));
     for (const pass of [0, 1]) {
       for (const isStale of [false, true]) {
         g.globalAlpha = isStale ? STALE_ALPHA : 1;
         g.strokeStyle = `rgba(${GRAPHITE}, ${pass === 0 ? 0.85 : 0.35})`;
-        g.lineWidth = pass === 0 ? 2 : 1;
+        g.lineWidth = pass === 0 ? heavy : heavy / 2;
         g.lineCap = 'round';
         g.beginPath();
         for (const w of walls) {
@@ -492,31 +602,32 @@ export class Journal {
     }
     g.globalAlpha = 1;
 
-    // Landmarks, vaults and the exit, each once the player has laid eyes on it.
+    // Landmarks, vaults and the exit, each once the player has laid eyes on it. Labels keep clear of their marks
+    // however small the cells are drawn.
     for (const { cell: c, name } of world.landmarks) {
-      if (memory.seen[c] < 0) continue;
+      if (memory.seen[c] < 0 || !inView(c)) continue;
       const x = cellX(c) + cell / 2, y = cellY(c) + cell / 2;
       g.strokeStyle = g.fillStyle = `rgb(${GRAPHITE})`;
       g.lineWidth = 1.2;
       g.beginPath();
-      g.arc(x, y, cell * 0.28, 0, Math.PI * 2);
+      g.arc(x, y, Math.max(4, cell * 0.28), 0, Math.PI * 2);
       g.stroke();
       g.beginPath();
       g.arc(x, y, 1.6, 0, Math.PI * 2);
       g.fill();
-      label(g, name, x, y + cell * 0.8, 11, `rgb(${GRAPHITE})`);
+      label(g, name, x, y + Math.max(12, cell * 0.8), 11, `rgb(${GRAPHITE})`);
     }
     for (const v of world.vaults) {
       // The door is a wall of the cell in front of it, so seeing that cell is seeing the vault.
       const [a, b] = edgeCells(v.door);
-      if (memory.seen[a] < 0 && memory.seen[b] < 0) continue;
+      if ((memory.seen[a] < 0 && memory.seen[b] < 0) || !(inView(a) || inView(b))) continue;
       const x = (cellX(a) + cellX(b)) / 2 + cell / 2, y = (cellY(a) + cellY(b)) / 2 + cell / 2;
       g.fillStyle = RED_PENCIL;
       g.fillRect(x - 3.5, y - 3.5, 7, 7);
-      label(g, 'vault', x, y - cell * 0.55, 11, RED_PENCIL);
+      label(g, 'vault', x, y - Math.max(10, cell * 0.55), 11, RED_PENCIL);
     }
     const { cell: exitCell, side: exitSide } = world.exit;
-    if (memory.seen[exitCell] >= 0) {
+    if (memory.seen[exitCell] >= 0 && inView(exitCell)) {
       g.strokeStyle = RED_PENCIL;
       g.lineWidth = 4;
       g.beginPath();
@@ -542,22 +653,31 @@ export class Journal {
     g.closePath();
     g.fill();
     g.restore();
+    g.restore(); // the window's clip
 
     label(g, 'N', size - PAD, PAD / 2, 12, `rgba(${GRAPHITE}, 0.7)`);
   }
 }
 
+/** Clips what follows to the map's window: the canvas inside its margin. */
+function clipToWindow(g: CanvasRenderingContext2D, size: number): void {
+  g.beginPath();
+  g.rect(PAD, PAD, size - 2 * PAD, size - 2 * PAD);
+  g.clip();
+}
+
 /**
- * The player's marks in ink: round-ended lines, and a dot for a one-point stroke. The context is the map's own, which
- * the next sketch draws on: its ink, widths and round joins are put back after (or the Yard's dashed box rounds off).
+ * The player's marks in ink at `view`: round-ended lines, and a dot for a one-point stroke. The context is the map's
+ * own, which the next sketch draws on: its ink, widths and round joins are put back after (or the Yard's dashed box
+ * rounds off).
  */
-export function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[], size: number): void {
+export function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[], size: number, view: MapView): void {
   if (strokes.length === 0) return;
-  const w = Math.max(2, ((size - 2 * PAD) / N) * 0.14);
+  const w = Math.max(2, mapScale(size, view) * 0.14);
   const lines = new Path2D();
   const dots = new Path2D();
   for (const s of strokes) {
-    const a = gridToCanvas(s[0], s[1], size);
+    const a = gridToCanvas(s[0], s[1], size, view);
     if (s.length === 2) {
       dots.moveTo(a.x + w / 2, a.y);
       dots.arc(a.x, a.y, w / 2, 0, Math.PI * 2);
@@ -565,7 +685,7 @@ export function inkMarks(g: CanvasRenderingContext2D, strokes: readonly Stroke[]
     }
     lines.moveTo(a.x, a.y);
     for (let i = 2; i < s.length; i += 2) {
-      const p = gridToCanvas(s[i], s[i + 1], size);
+      const p = gridToCanvas(s[i], s[i + 1], size, view);
       lines.lineTo(p.x, p.y);
     }
   }

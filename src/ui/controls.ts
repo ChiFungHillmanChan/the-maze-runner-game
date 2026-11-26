@@ -23,6 +23,9 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'Q', action: 'Next journal tab: Map, then Pages, then Code' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
+  { keys: 'Wheel', action: 'Zoom the map' },
+  { keys: 'R', action: 'Centre the map' },
+  { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are on the map too)' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel', short: 'pause' },
 ];
@@ -57,6 +60,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },
   { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
   { keys: 'Journal', action: 'Open or close the journal, and tap a tab to turn to it. The game keeps running while it is open' },
+  { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. +, − and Centre are on the map too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
 ];
 
@@ -83,7 +87,7 @@ export const DEBUG_CONTROLS = {
   'Alt+D': 'next dawn',
   P: 'grant all pages',
   O: 'open the sealed door',
-  R: 'reveal pages, exit, vaults',
+  'Alt+R': 'reveal pages, exit, vaults',
   'Alt+M': 'reveal the journal map',
   G: 'god mode',
   H: 'spawn a Husk',
