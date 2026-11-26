@@ -1,6 +1,6 @@
 import type { TimePoint } from '../core/clock';
 import type { Layout } from '../core/layout';
-import { lockLabel, type NightView } from '../core/schedule';
+import { lockLabels, type NightView } from '../core/schedule';
 import type { BoardView } from '../people/board';
 import { npcDef } from '../people/cast';
 import type { RotaEntry } from '../people/rota';
@@ -23,8 +23,11 @@ function moves(zones: readonly number[]): string {
   return `${zonesNamed(zones)} ${zones.length === 1 ? 'moves' : 'move'}`;
 }
 
+/** A board's names for its passages: edge to name (boardLockNames). */
+type LockNames = ReadonlyMap<number, string>;
+
 /** The locks' names on the board, `; ` between them. */
-const lockNames = (world: Layout, edges: readonly number[]): string => edges.map((e) => lockLabel(world, e)).join('; ');
+const lockNames = (names: LockNames, edges: readonly number[]): string => edges.map((e) => names.get(e)).join('; ');
 
 /** `night 8`, `nights 8 and 10`. */
 const nightsNamed = (nights: readonly number[]): string => `${nights.length === 1 ? 'night' : 'nights'} ${listed(nights.map(String))}`;
@@ -59,12 +62,22 @@ function lockSplit(locks: readonly number[], before: readonly number[]): { fresh
  * A forecast night's line, against the night before's locks: `Night 8: zones A and C move. Locks: …. Still locked: ….
  * Unlocks: ….`, with `No new locks.` in the Locks sentence's place, and the other two left out when empty.
  */
-function forecastLine(world: Layout, n: NightView, before: readonly number[]): string {
+function forecastLine(names: LockNames, n: NightView, before: readonly number[]): string {
   const { fresh, held } = lockSplit(n.locks, before);
-  const locks = fresh.length > 0 ? `Locks: ${lockNames(world, fresh)}.` : 'No new locks.';
-  const still = held.length > 0 ? ` Still locked: ${lockNames(world, held)}.` : '';
-  const unlocks = n.unlocks.length > 0 ? ` Unlocks: ${lockNames(world, n.unlocks)}.` : '';
+  const locks = fresh.length > 0 ? `Locks: ${lockNames(names, fresh)}.` : 'No new locks.';
+  const still = held.length > 0 ? ` Still locked: ${lockNames(names, held)}.` : '';
+  const unlocks = n.unlocks.length > 0 ? ` Unlocks: ${lockNames(names, n.unlocks)}.` : '';
   return `Night ${n.night}: ${moves(n.zones)}. ${locks}${still}${unlocks}`;
+}
+
+/**
+ * The names one board gives the passages it names, in every line alike: what is locked now, and each night's locks and
+ * the ones it lets go. Each is its own on the board; a passage keeps its short name unless another on the board shares
+ * it (P3-X26, lockLabels).
+ */
+export function boardLockNames(v: BoardView, world: Layout): LockNames {
+  const nights = [v.next, ...v.forecast];
+  return lockLabels(world, [v.lockedNow, ...nights.flatMap((n) => [n.locks, n.unlocks])].flat());
 }
 
 /**
@@ -77,13 +90,14 @@ export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[]
   const { next } = v;
   const tonight = (tp.phase === 'day' || tp.phase === 'dusk') && next.night === tp.day;
   const { fresh, held } = lockSplit(next.locks, v.lockedNow);
+  const names = boardLockNames(v, world);
   const lines = [
     `Night ${next.night}${tonight ? ' (tonight)' : ''}: ${moves(next.zones)}.`,
-    fresh.length > 0 ? `Locks at nightfall: ${lockNames(world, fresh)}.` : 'No new locks.',
+    fresh.length > 0 ? `Locks at nightfall: ${lockNames(names, fresh)}.` : 'No new locks.',
   ];
-  if (held.length > 0) lines.push(`Still locked at nightfall: ${lockNames(world, held)}.`);
-  if (next.unlocks.length > 0) lines.push(`Unlocks at nightfall: ${lockNames(world, next.unlocks)}.`);
-  lines.push(v.lockedNow.length > 0 ? `Locked now: ${lockNames(world, v.lockedNow)}.` : 'Nothing is locked now.');
+  if (held.length > 0) lines.push(`Still locked at nightfall: ${lockNames(names, held)}.`);
+  if (next.unlocks.length > 0) lines.push(`Unlocks at nightfall: ${lockNames(names, next.unlocks)}.`);
+  lines.push(v.lockedNow.length > 0 ? `Locked now: ${lockNames(names, v.lockedNow)}.` : 'Nothing is locked now.');
   if (v.vaults.length > 0) {
     const vaults = v.vaults.map((x, i) => `zone ${zoneLetter(x.zone)}'s ${i === 0 ? 'opens ' : ''}on ${nightsNamed(x.nights)}`);
     lines.push(`Vaults: ${vaults.join('; ')}.`);
@@ -93,7 +107,7 @@ export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[]
     const { day, zones } = v.charted;
     lines.push(zones.length > 0 ? `Charted at dusk on day ${day}: ${zonesNamed(zones)}.` : `Nothing was charted at dusk on day ${day}.`);
   }
-  v.forecast.forEach((n, i) => lines.push(forecastLine(world, n, i === 0 ? next.locks : v.forecast[i - 1].locks)));
+  v.forecast.forEach((n, i) => lines.push(forecastLine(names, n, i === 0 ? next.locks : v.forecast[i - 1].locks)));
   return lines;
 }
 

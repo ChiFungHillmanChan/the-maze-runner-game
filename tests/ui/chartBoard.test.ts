@@ -12,7 +12,7 @@ import { killNpc } from '../../src/people/lives';
 import { movedLastNight, rotaFor, type Rota, type RotaEntry } from '../../src/people/rota';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
-import { ChartBoardPanel, boardLines, boardLocks } from '../../src/ui/chartBoard';
+import { ChartBoardPanel, boardLines, boardLockNames, boardLocks } from '../../src/ui/chartBoard';
 import { schedulePane } from '../../src/ui/journal';
 import { peopleRows } from '../../src/ui/peopleTab';
 
@@ -23,8 +23,12 @@ const tp = (day: number, phase: TimePoint['phase'] = 'day'): TimePoint => ({ day
 /** A zone's SECTORS index from its letter. */
 const z = (letter: string): number => SECTORS.findIndex((s) => s.letter === letter);
 const zones = (letters: string): number[] => [...letters].map(z);
-/** Three of the world's border passages, the edges a night may lock, and their names on the board. */
-const [e1, e2, e3] = W.passages.map((p) => p.edge);
+/** Three of the world's border passages that share no name, the edges a night may lock, and their names on the board. */
+const named = new Set<string>();
+const [e1, e2, e3] = W.passages
+  .map((p) => p.edge)
+  .filter((e) => !named.has(lockLabel(W, e)) && named.add(lockLabel(W, e)))
+  .slice(0, 3);
 const [L1, L2, L3] = [e1, e2, e3].map((e) => lockLabel(W, e));
 
 const rota = (day: number, entries: [RotaEntry['who'], string][], unrun: string): Rota => ({
@@ -119,17 +123,77 @@ test("a lock held across nightfall reads under 'Still locked', not under 'Locks'
   const n = Array.from({ length: 30 }, (_, i) => i + 2).find((night) => lockChanges(W, night).held.length > 0)!;
   expect(n).toBeDefined();
   const { rising, held: kept } = lockChanges(W, n);
-  const names = (edges: readonly number[]) => edges.map((e) => lockLabel(W, e));
+  const names = (v: BoardView, edges: readonly number[]) => edges.map((e) => boardLockNames(v, W).get(e));
   const today = boardView(W, tp(n), rotaOn(n), 0, null);
   const lines = boardLines(today, tp(n), W);
-  expect(listed(lines, 'Still locked at nightfall: ')).toEqual(names(kept));
-  expect(listed(lines, 'Locks at nightfall: ') ?? []).toEqual(names(rising));
+  expect(listed(lines, 'Still locked at nightfall: ')).toEqual(names(today, kept));
+  expect(listed(lines, 'Locks at nightfall: ') ?? []).toEqual(names(today, rising));
   expect(boardLocks(today)).toEqual({ now: today.lockedNow, coming: rising });
   const before = boardView(W, tp(n - 1), rotaOn(n - 1), 1, null);
   const forecast = boardLines(before, tp(n - 1), W).at(-1)!;
   expect(forecast.startsWith(`Night ${n}: `)).toBe(true);
-  expect(forecast).toContain(` Still locked: ${names(kept).join('; ')}.`);
-  for (const name of names(kept)) expect(forecast.split(' Still locked: ')[0]).not.toContain(name);
+  expect(forecast).toContain(` Still locked: ${names(before, kept).join('; ')}.`);
+  for (const name of names(before, kept)) expect(forecast.split(' Still locked: ')[0]).not.toContain(name);
+});
+
+/** Every passage one board names: what is locked now, and each night's locks and the ones it lets go. */
+const boardEdges = (v: BoardView): number[] =>
+  [...new Set([v.lockedNow, v.next.locks, v.next.unlocks, ...v.forecast.flatMap((n) => [n.locks, n.unlocks])].flat())];
+/** The lock names a board's lines read, wherever they stand in a line. */
+const LOCK_NAME = /the [A-F]–[A-F] passage (?:by|north of|east of|south of|west of) the [a-z ]+?(?:, \S+ from the (?:north|west))?(?=[;.])/g;
+const namesRead = (lines: readonly string[]): string[] => lines.flatMap((l) => l.match(LOCK_NAME) ?? []);
+/** The seed whose board, before P3-X26, named a passage it locked and one it let go alike. */
+const ROUND_ONE_SEED = 2026807346;
+/** The deepest forecast the map reads ahead: the board at stage 2 and after. */
+const FORECAST = Math.max(CONFIG.MAP.forecast.pell, CONFIG.MAP.forecast.rescue);
+
+test('one board never gives two passages one name, and leaves alone a name nothing else on it shares (P3-X26)', () => {
+  let toldApart = 0;
+  for (const seed of [1, 2, 3, ROUND_ONE_SEED]) {
+    const world = buildLayout(seed);
+    for (let day = 1; day <= 24; day++) {
+      for (const phase of ['day', 'night'] as const) {
+        const at = tp(day, phase);
+        const v = boardView(world, at, rota(day, RUNNERS, 'E'), FORECAST, null);
+        const lines = boardLines(v, at, world);
+        const edges = boardEdges(v);
+        const names = boardLockNames(v, world);
+        // As many names read as passages named: none shared, and each passage named alike in every line.
+        expect(new Set(namesRead(lines)), `seed ${seed} day ${day} ${phase}`).toEqual(new Set(names.values()));
+        expect(new Set(names.values()).size).toBe(edges.length);
+        expect(listed(lines, 'Locked now: ') ?? []).toEqual(v.lockedNow.map((e) => names.get(e)));
+        for (const e of edges) {
+          const base = lockLabel(world, e);
+          if (edges.some((f) => f !== e && lockLabel(world, f) === base)) {
+            expect(names.get(e)).not.toBe(base);
+            toldApart++;
+          } else expect(names.get(e)).toBe(base);
+        }
+      }
+    }
+  }
+  expect(toldApart).toBeGreaterThan(0); // the tie-break was needed somewhere
+});
+
+test('the round-1 case: a passage a nightfall locks and one it lets go, alike by their landmark, read two names (P3-X26)', () => {
+  const world = buildLayout(ROUND_ONE_SEED);
+  let seen = 0;
+  for (let day = 1; day <= 40; day++) {
+    const v = boardView(world, tp(day), rota(day, RUNNERS, 'E'), 0, null);
+    const fresh = v.next.locks.filter((e) => !v.lockedNow.includes(e));
+    for (const a of fresh) {
+      for (const b of v.next.unlocks.filter((f) => lockLabel(world, f) === lockLabel(world, a))) {
+        const names = boardLockNames(v, world);
+        expect(names.get(a)).not.toBe(names.get(b));
+        const lines = boardLines(v, tp(day), world);
+        expect(listed(lines, 'Locks at nightfall: ')).toContain(names.get(a));
+        expect(listed(lines, 'Unlocks at nightfall: ')).toContain(names.get(b));
+        expect(listed(lines, 'Unlocks at nightfall: ')).not.toContain(names.get(a));
+        seen++;
+      }
+    }
+  }
+  expect(seen).toBeGreaterThan(0);
 });
 
 test('at stage 1 the board names the coming night only', () => {
@@ -146,7 +210,10 @@ test('a forecast adds one line per night after the coming one', () => {
   const at = tp(8, 'night'); // the coming night is 9
   const none = boardLines(boardView(W, at, rotaOn(8), 0, null), at, W);
   const three = boardLines(boardView(W, at, rotaOn(8), 3, null), at, W);
-  expect(three.slice(0, none.length)).toEqual(none);
+  // The lines before are the same, but for any names the forecast's passages make the board tell apart (P3-X26).
+  const short = (l: string) =>
+    l.replace(/ passage (?:north|east|south|west) of the ([a-z ]+?)(?:, \S+ from the (?:north|west))?(?=[;.])/g, ' passage by the $1');
+  expect(three.slice(0, none.length).map(short)).toEqual(none.map(short));
   expect(three.slice(none.length).map((l) => l.match(/^Night \d+: /)?.[0])).toEqual(['Night 10: ', 'Night 11: ', 'Night 12: ']);
   expect(nightLines(three)).toHaveLength(4);
 });
