@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { GameClock, clockJumped, type Phase, type TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, YARD_CENTRE, canPass, cellCenter, worldToCell } from '../../src/core/grid';
@@ -17,6 +17,7 @@ import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { RunnerSystem, type RunnerHost } from '../../src/game/runner';
 import type { StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
+import { npcDef } from '../../src/people/cast';
 import { historyOf } from '../../src/people/history';
 import { aliveOn, keepOut, killNpc } from '../../src/people/lives';
 import { chartIndexes, zoneOf } from '../../src/people/rota';
@@ -25,8 +26,15 @@ import { CHART_BOARD, COURSE } from '../../src/people/runnerPlaces';
 import { mazePoseAt, runnerRoute } from '../../src/people/runnerRoute';
 import type { TestEvent } from '../../src/people/runnerTest';
 import { NPC_RUNNERS, zoneLetter } from '../../src/people/runnerTypes';
+import { stopsFor } from '../../src/people/routine';
 import { PeopleSim } from '../../src/people/sim';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
+
+// runnerRoute is the real one, wrapped so a test can count the routes made (the dawn makes the coming day's).
+vi.mock('../../src/people/runnerRoute', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/people/runnerRoute')>();
+  return { ...real, runnerRoute: vi.fn(real.runnerRoute) };
+});
 
 // The runner test in play: a RunnerSystem on seed 1, played the way Game plays it, a frame at a time: the clock
 // advances, the real player moves (stepPlayer against the live walls), the use target is found among its anchors, E
@@ -552,6 +560,17 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     alone.frame();
     expect(alone.line()).toBe('Run: zone A · landmarks 0/1');
 
+    // One rig over the days: none on the pass day, the first run the next, then the player's own zone.
+    const days = rig({ day: PASSED, runner: passed() });
+    days.frame();
+    expect(days.line()).toBeNull();
+    days.jumpTo(byDay(FIRST, 10));
+    days.frame();
+    expect(days.line()).toBe('Run: zone A with Mara · landmarks 0/1');
+    days.jumpTo(byDay(RUNS, 10));
+    days.frame();
+    expect(days.line()).toBe(`${head} 0/3`);
+
     // No run on the pass day, nor for a player who never passed.
     for (const none of [rig({ day: PASSED, runner: passed() }), rig({ day: RUNS })]) {
       none.frame();
@@ -637,6 +656,56 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     }
   });
 
+  test("a dawn makes the coming day's routes, so none is made in play; a load makes each as it is first wanted", () => {
+    const made = () => vi.mocked(runnerRoute).mock.calls.length;
+    const r = rig({ day: RUNS, phase: 'dawn', t: 1, runner: passed() });
+    r.frame();
+    let from = made();
+    r.sys.onDawn(RUNS);
+    expect(made() - from).toBe(NPC_RUNNERS.length);
+    // The day it begins: its first step and the runners' whole day out in the maze make none.
+    from = made();
+    r.jumpTo(byDay(RUNS + 1, 5));
+    r.frame();
+    let last = 0;
+    for (let cs = 10; cs < R.back; cs += 10) {
+      r.sim.step(byDay(RUNS + 1, cs), cs - last, FAR);
+      last = cs;
+    }
+    expect(made()).toBe(from);
+    r.sim.step(byDay(RUNS + 1, (R.leave + R.back) / 2), 0, FAR);
+    expect(r.sim.poses.filter((p) => NPC_RUNNERS.includes(p.id as never) && p.onStage)).toHaveLength(NPC_RUNNERS.length);
+    // A load in the middle of a day had no dawn: each route is made the first time its runner is out there.
+    const load = rig({ day: RUNS + 1, t: 200, runner: passed() });
+    from = made();
+    load.sim.step(byDay(RUNS + 1, 200), 0, FAR);
+    expect(made() - from).toBe(NPC_RUNNERS.length);
+    load.sim.step(byDay(RUNS + 1, 210), 10, FAR);
+    expect(made() - from).toBe(NPC_RUNNERS.length);
+  });
+
+  test("a loss after the dawn's work still reaches the day that dawn begins", () => {
+    // The dawn worked out the coming day with Ivo on it; then, still at that dawn, he is lost (a debug key can do it).
+    const r = rig({ day: RUNS, phase: 'dawn', t: 1, runner: passed() });
+    r.frame();
+    r.sys.onDawn(RUNS);
+    expect(zoneOf(r.sys.rotaOn(RUNS + 1), 'ivo')).not.toBeNull();
+    killNpc(r.people, 'ivo', RUNS);
+    r.jumpTo(byDay(RUNS + 1, 5));
+    r.frame();
+    expect(r.sys.rotaOn(RUNS + 1).entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(r.sys.knowledge(r.tp()).board.rota.entries.some((e) => e.who === 'ivo')).toBe(false);
+    // The others run the new rota's zones, on routes made for it.
+    const walls = wallsAt(WORLD, { day: RUNS + 1, phase: 'day', t: 300 }, newRun());
+    const cs = (R.leave + R.back) / 2;
+    r.sim.step(byDay(RUNS + 1, cs), 0, FAR);
+    for (const e of r.sys.rotaOn(RUNS + 1).entries) {
+      if (e.who === 'player') continue;
+      const want = mazePoseAt(runnerRoute(walls, WORLD, e.who, e.zone), cs);
+      expect(r.sim.poses.find((p) => p.id === e.who), e.who).toMatchObject({ x: want.x, z: want.z });
+    }
+  });
+
   test('a lost runner is not in the poses, the rota or the chart from the next day', () => {
     const people = livePeople(newPeople());
     killNpc(people, 'ivo', RUNS);
@@ -695,6 +764,50 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(r.sys.knowledge(dusk).board.charted).toEqual({ day: RUNS, zones: npcZones(r, RUNS) });
     const restless = chartIndexes(WORLD, dusk, { ...historyOf(r.runner, r.people), aliveOn: (id, d) => aliveOn(r.people, id, d) });
     expect([...restless].filter((k) => k === today)).toHaveLength(4);
+  });
+
+  test('a runner resting after a night out is out of the base until RUNNERS.back, then comes in with the others', () => {
+    const r = keptOutRig();
+    // No pose at all before the runners are due back: he is still being walked home.
+    let last = 0;
+    for (const cs of [0, 20, R.leave, (R.leave + R.back) / 2, R.back - 1]) {
+      r.sim.step(byDay(RUNS, cs), cs - last, FAR);
+      last = cs;
+      expect(r.sim.poses.some((p) => p.id === 'ivo'), `${cs}`).toBe(false);
+      expect(r.sim.poses.filter((p) => p.id !== 'ivo' && NPC_RUNNERS.includes(p.id as never)), `${cs}`).toHaveLength(3);
+    }
+    // From RUNNERS.back he is there, out past his gate as they are, and comes in through it when they do.
+    r.sim.step(byDay(RUNS, R.back), R.back - last, FAR);
+    expect(r.sim.poses.find((p) => p.id === 'ivo')).toMatchObject({ activity: 'away', gait: 'still', onStage: false });
+    const home = stopsFor(npcDef('ivo'), RUNS, 1).find((s) => s.activity === 'idle' && s.from >= R.back)!;
+    r.sim.step(byDay(RUNS, home.from + 1), home.from + 1 - R.back, FAR);
+    const coming = r.sim.poses.filter((p) => NPC_RUNNERS.includes(p.id as never));
+    expect(coming).toHaveLength(NPC_RUNNERS.length);
+    for (const p of coming) expect(p, p.id).toMatchObject({ activity: 'idle', onStage: true, place: `gate${npcDef(p.id).gate}` });
+    r.sim.step(byDay(RUNS, CONFIG.DAY - 50), CONFIG.DAY - 51 - home.from, FAR);
+    const ivo = r.sim.poses.find((p) => p.id === 'ivo')!;
+    expect(isYard(worldToCell(ivo.x, ivo.z))).toBe(true);
+    // The day after, he runs: out in the maze on his route.
+    r.sim.step(byDay(RUNS + 1, (R.leave + R.back) / 2), 0, FAR);
+    expect(zoneOf(r.sys.rotaOn(RUNS + 1), 'ivo')).not.toBeNull();
+    expect(r.sim.poses.find((p) => p.id === 'ivo')).toMatchObject({ activity: 'away', onStage: true });
+  });
+
+  test("who is kept from the base in the morning is who the rota and the chart rest: one rule", () => {
+    const people = livePeople(newPeople());
+    keepOut(people, 'ivo', RUNS - 1);
+    keepOut(people, 'cass', RUNS + 1);
+    killNpc(people, 'oren', RUNS + 2);
+    const r = rig({ day: RUNS, runner: passed(), people });
+    const h = historyOf(r.runner, people);
+    for (let day = RUNS - 1; day <= RUNS + 4; day++) {
+      for (const id of NPC_RUNNERS) {
+        r.sim.step(byDay(day, R.leave / 2), 0, FAR);
+        const gone = !r.sim.poses.some((p) => p.id === id), canRun = h.aliveOn(id, day);
+        expect(gone, `${id} on ${day}`).toBe(!canRun);
+        expect(zoneOf(r.sys.rotaOn(day), id) !== null, `${id} on ${day}`).toBe(canRun);
+      }
+    }
   });
 
   test('a jump over dusk gives the same chart as living through it', () => {

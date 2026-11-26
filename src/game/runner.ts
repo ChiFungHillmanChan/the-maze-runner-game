@@ -13,7 +13,7 @@ import type { World } from '../core/world';
 import { boardView, type BoardView } from '../people/board';
 import type { NpcId } from '../people/cast';
 import { historyOf } from '../people/history';
-import { absentAt } from '../people/lives';
+import { absentAt, aliveOn } from '../people/lives';
 import { chartIndexes, lastDusk, movedLastNight, rotaFor, zoneOf, type Rota, type RunnerHistory } from '../people/rota';
 import { becomeRunner, grantForecast, mapStage, pellForecastDue, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { CHART_BOARD, COURSE } from '../people/runnerPlaces';
@@ -46,8 +46,10 @@ const WAVES = CONFIG.WAVE_TIMES.length;
 const LANDMARKS_NEEDED: Readonly<Record<Exclude<PlayerRun, 'none'>, number>> = { first: 1, runs: 3 };
 /** The second of the day phase whose walls the NPC runners' routes are made on: the day's walls, the gates open. */
 const ROUTE_T = 300;
-/** Rotas kept by day: today's and the last dusk's are the ones asked for; past this many the memo starts again. */
+/** Rotas kept by day: today's, the last dusk's and the coming day's are the ones asked for; past this many, afresh. */
 const ROTAS_KEPT = 8;
+/** Days of routes kept: today's, and the coming day's that its dawn makes. */
+const ROUTE_DAYS_KEPT = 2;
 
 /** A number of nights in words, as the toasts say them. */
 const NIGHTS_IN_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'] as const;
@@ -73,12 +75,31 @@ export interface RunnerKnowledge {
   board: BoardView;
 }
 
-/** The player's run on a day: their zone, whether Mara runs it with them, and the landmarks it needs and has seen. */
-interface DayRun {
+/**
+ * The player's run on a day, worked out once for that day's rota and the player's status on it: their zone, whether Mara
+ * runs it with them, the landmarks it needs, and the cells of the zone's landmarks.
+ */
+interface RunPlan {
+  rota: Rota;
+  status: PlayerRun;
   zone: number;
   withMara: boolean;
   needed: number;
+  cells: readonly number[];
+}
+
+/** The run line last made: the plan and the landmarks seen it was made for. */
+interface KeptLine {
+  plan: RunPlan;
   seen: number;
+  text: string;
+}
+
+/** A day's routes: the rota they follow, that day's walls once made, and each NPC runner's route (null with no zone). */
+interface DayRoutes {
+  rota: Rota;
+  walls: Walls | null;
+  routes: Map<RunnerId, MazeRoute | null>;
 }
 
 /** The board view last handed out, and what it was made from. */
@@ -177,8 +198,10 @@ export interface RunnerHost {
  * player a runner (becomeRunner). A jump of the clock (StepFrame.jumped) or the end of the day drops a running test,
  * saying so. Every step, armed or not, a sprint slam into any wall is told to onSlam.
  *
- * The days: the people's sim leaves out whoever lives.ts absentAt says is out of the base, and stands each NPC runner on
- * the day's rota in the maze on their route through their zone (made once a day on the day's walls). On a runner day the
+ * The days: the people's sim leaves out whoever lives.ts absentAt says is out of the base, and a runner resting after a
+ * night out (off the rota by its own rule) until the runners are due back, when he comes in through his gate with them;
+ * it stands each NPC runner on the day's rota in the maze on their route through their zone, made once a day on the
+ * day's walls (by the dawn before it, or when first wanted after a load or a jump). On a runner day the
  * run line names the player's zone and counts its landmarks seen that day, by own sight only (ruling P3-PF13), until
  * the run is done; at dusk a run done with the player home in the Yard earns Pell's duty trust. The first step of each
  * day, and each dawn's work for the day it begins, give Pell's forecast once it is due. The Chart House board answers
@@ -205,10 +228,12 @@ export class RunnerSystem implements RunSystem {
   /** Per zone, its landmarks' cells. */
   private readonly landmarks: readonly (readonly number[])[];
   private readonly rotas = new Map<number, Rota>();
-  /** The day the routes are made for, its walls, and each NPC runner's route that day (null for none). */
-  private routesDay = 0;
-  private routeWalls: Walls | null = null;
-  private readonly routes = new Map<RunnerId, MazeRoute | null>();
+  /** The routes of the last ROUTE_DAYS_KEPT days, by day. */
+  private readonly routeDays = new Map<number, DayRoutes>();
+  /** The runners resting on a day (alive, but off its rota), worked out once for that day's rota. */
+  private resting: { rota: Rota; ids: readonly RunnerId[] } | null = null;
+  private plan: RunPlan | null = null;
+  private line: KeptLine | null = null;
   /** The charted map from stage 1 (never own sight itself), and the own-sight version and chart it was made from. */
   private readonly kept = new MapMemory();
   private keptVersion = -1;
@@ -225,7 +250,7 @@ export class RunnerSystem implements RunSystem {
     this.history = historyOf(host.runner, host.people);
     this.landmarks = SECTORS.map((_, z) => host.world.landmarks.filter((l) => l.zone === z).map((l) => l.cell));
     const sim = host.crowd.sim;
-    sim.absent = (id, day, cs) => absentAt(host.people, id, day, cs);
+    sim.absent = (id, day, cs) => absentAt(host.people, id, day, cs) || this.restingAt(id, day, cs);
     sim.mazePose = (id, day, cs) => {
       const route = this.routeOf(id, day);
       return route && mazePoseAt(route, cs);
@@ -235,7 +260,8 @@ export class RunnerSystem implements RunSystem {
   /**
    * Day `day`'s rota, memoised by day: who can run is read from the history (alive, and not kept out the dusk before),
    * and the player runs from the day after the pass. Each of those is settled before its day begins (a death or a
-   * keep-out counts from the next day), so today's rota and every one before it stand; nothing asks for a day to come.
+   * keep-out counts from the next day), so today's rota and every one before it stand. The coming day's, asked for by
+   * its dawn, is worked out again on that day's first step, which hands back the same rota when nothing changed.
    */
   rotaOn(day: number): Rota {
     let rota = this.rotas.get(day);
@@ -280,8 +306,10 @@ export class RunnerSystem implements RunSystem {
   step(f: StepFrame): void {
     const p = f.player;
     if (f.tp.day !== this.stepDay) {
-      // The day's first step: a dawn slept through, a load or a jump brings what that dawn's work would have.
+      // The day's first step: its rota is settled now the day has begun, and a dawn slept through, a load or a jump
+      // brings what that dawn's work would have.
       this.stepDay = f.tp.day;
+      this.rotas.delete(f.tp.day);
       this.dawnWork(f.tp.day);
     }
     if (f.jumped) {
@@ -303,15 +331,19 @@ export class RunnerSystem implements RunSystem {
   /** Dusk (the clock's own): a run done that day, with the player home in the Yard, is marked by Pell, for duty trust. */
   onClock(e: ClockEvent): void {
     if (e.type !== 'phase' || e.phase !== 'dusk') return;
-    const run = this.runOn(e.day), p = this.host.player, cell = worldToCell(p.x, p.z);
-    if (run === null || run.seen < run.needed || cell < 0 || !isYard(cell)) return;
+    const plan = this.planOn(e.day), p = this.host.player, cell = worldToCell(p.x, p.z);
+    if (plan === null || this.seenOn(plan, e.day) < plan.needed || cell < 0 || !isYard(cell)) return;
     const change = applyTrust(this.host.people, 'pell', 'duty', e.day);
     this.say([RUN_MARKED, ...specialNews([change])].join(' '));
   }
 
-  /** The dawn that ends `cycle` does the work of the day it begins, before the dawn's save. */
+  /**
+   * The dawn that ends `cycle` does the work of the day it begins, before the dawn's save, and makes that day's routes,
+   * so their cost falls at the dawn (under the black after a sleep) and not in play.
+   */
   onDawn(cycle: number): void {
     this.dawnWork(cycle + 1);
+    for (const id of NPC_RUNNERS) this.routeOf(id, cycle + 1);
   }
 
   dispose(): void {
@@ -331,26 +363,52 @@ export class RunnerSystem implements RunSystem {
     this.say(PELL_FORECAST);
   }
 
-  /** `id`'s route through their zone on `day`, made once a day; null for anyone not on that day's rota. */
+  /**
+   * Whether `id` is a runner resting at `cs` into `day` after a night out: alive, but not able to run by the rota's own
+   * rule (historyOf aliveOn), and so still out of the base, being walked home, until the runners are due back.
+   */
+  private restingAt(id: NpcId, day: number, cs: number): boolean {
+    return cs < CONFIG.RUNNERS.back && isRunner(id) && this.restingOn(day).includes(id);
+  }
+
+  /** The runners resting on `day`: alive at its start, but not able to run it (historyOf), so off its rota. */
+  private restingOn(day: number): readonly RunnerId[] {
+    const rota = this.rotaOn(day);
+    if (this.resting?.rota !== rota) {
+      const ids = NPC_RUNNERS.filter((id) => aliveOn(this.host.people, id, day) && !this.history.aliveOn(id, day));
+      this.resting = { rota, ids };
+    }
+    return this.resting.ids;
+  }
+
+  /** `id`'s route through their zone on `day`, made once for the day's rota; null for anyone not on it. */
   private routeOf(id: NpcId, day: number): MazeRoute | null {
     if (!isRunner(id)) return null;
-    if (day !== this.routesDay) {
-      this.routesDay = day;
-      this.routeWalls = null;
-      this.routes.clear();
-    }
-    let route = this.routes.get(id);
+    const d = this.routesOn(day);
+    let route = d.routes.get(id);
     if (route === undefined) {
-      const zone = zoneOf(this.rotaOn(day), id);
-      route = zone === null ? null : runnerRoute(this.wallsForRoutes(day), this.host.world, id, zone);
-      this.routes.set(id, route);
+      const zone = zoneOf(d.rota, id);
+      if (zone === null) route = null;
+      else {
+        d.walls ??= wallsAt(this.host.world, { day, phase: 'day', t: ROUTE_T }, this.host.run);
+        route = runnerRoute(d.walls, this.host.world, id, zone);
+      }
+      d.routes.set(id, route);
     }
     return route;
   }
 
-  /** The walls of `day` by day (ROUTE_T) that its routes are made on, worked out once for them all. */
-  private wallsForRoutes(day: number): Walls {
-    return (this.routeWalls ??= wallsAt(this.host.world, { day, phase: 'day', t: ROUTE_T }, this.host.run));
+  /** `day`'s routes so far, started afresh for a rota they were not made for; the last ROUTE_DAYS_KEPT days are kept. */
+  private routesOn(day: number): DayRoutes {
+    const rota = this.rotaOn(day);
+    let d = this.routeDays.get(day);
+    if (!d || d.rota !== rota) {
+      d = { rota, walls: null, routes: new Map() };
+      this.routeDays.delete(day);
+      if (this.routeDays.size >= ROUTE_DAYS_KEPT) this.routeDays.delete(this.routeDays.keys().next().value!);
+      this.routeDays.set(day, d);
+    }
+    return d;
   }
 
   /** The charted map at `tp`, worked out again into `kept` only when own sight or the chart has moved. */
@@ -383,28 +441,41 @@ export class RunnerSystem implements RunSystem {
       .filter((e) => e.who !== 'player' && this.history.homeAtDusk(e.who, day)).map((e) => e.zone).sort((a, b) => a - b);
   }
 
-  /** The player's run on `day`, or null on a day they do not run. Seen counts own sight that day, up to what it needs. */
-  private runOn(day: number): DayRun | null {
+  /** The player's run on `day`, or null on a day they do not run: the last plan while its rota and status hold. */
+  private planOn(day: number): RunPlan | null {
     const status = runnerStatusOn(this.host.runner, day);
     if (status === 'none') return null;
-    const rota = this.rotaOn(day), zone = zoneOf(rota, 'player');
+    const rota = this.rotaOn(day), p = this.plan;
+    if (p !== null && p.rota === rota && p.status === status) return p;
+    const zone = zoneOf(rota, 'player');
     if (zone === null) return null;
-    const since = (day - 1) * WAVES, seen = this.host.memory.seen, needed = LANDMARKS_NEEDED[status];
+    const withMara = status === 'first' && zoneOf(rota, 'mara') === zone;
+    return (this.plan = { rota, status, zone, withMara, needed: LANDMARKS_NEEDED[status], cells: this.landmarks[zone] });
+  }
+
+  /** The plan's landmarks seen with the player's own eyes on `day` (own sight only, P3-PF13), up to what it needs. */
+  private seenOn(plan: RunPlan, day: number): number {
+    const since = (day - 1) * WAVES, seen = this.host.memory.seen;
     let count = 0;
-    for (const c of this.landmarks[zone]) if (seen[c] >= since) count++;
-    return { zone, withMara: status === 'first' && zoneOf(rota, 'mara') === zone, needed, seen: Math.min(count, needed) };
+    for (const c of plan.cells) if (seen[c] >= since) count++;
+    return Math.min(count, plan.needed);
   }
 
   /**
    * The run line with no test running, by day and at dusk (as the duty line it stands in for): on a runner day
-   * `Run: zone C · landmarks 1/3` (`Run: zone A with Mara · landmarks 0/1` on the first), then `Run done`.
+   * `Run: zone C · landmarks 1/3` (`Run: zone A with Mara · landmarks 0/1` on the first), then `Run done`. It is made
+   * again only when the plan or the landmarks seen change.
    */
   private dayLine(tp: TimePoint): string | null {
     if (tp.phase !== 'day' && tp.phase !== 'dusk') return null;
-    const run = this.runOn(tp.day);
-    if (run === null) return null;
-    if (run.seen >= run.needed) return 'Run done';
-    return `Run: zone ${zoneLetter(run.zone)}${run.withMara ? ' with Mara' : ''} · landmarks ${run.seen}/${run.needed}`;
+    const plan = this.planOn(tp.day);
+    if (plan === null) return null;
+    const seen = this.seenOn(plan, tp.day), l = this.line;
+    if (l !== null && l.plan === plan && l.seen === seen) return l.text;
+    const text = seen >= plan.needed ? 'Run done'
+      : `Run: zone ${zoneLetter(plan.zone)}${plan.withMara ? ' with Mara' : ''} · landmarks ${seen}/${plan.needed}`;
+    this.line = { plan, seen, text };
+    return text;
   }
 
   /** A toast of this step's, told with the others at its end. */

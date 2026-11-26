@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { historyOf } from '../../src/people/history';
 import { keepOut, killNpc } from '../../src/people/lives';
-import { becomeRunner, newRunner } from '../../src/people/runner';
+import type { RunnerHistory } from '../../src/people/rota';
+import { becomeRunner, newRunner, readRunner } from '../../src/people/runner';
 import { NPC_RUNNERS } from '../../src/people/runnerTypes';
 import { MAX_FLAGS, newPeople, readPeople } from '../../src/people/state';
 
@@ -40,6 +41,23 @@ describe('historyOf (people/history)', () => {
     for (const id of NPC_RUNNERS.filter((n) => n !== 'ivo' && n !== 'cass')) {
       for (const d of days) expect(h.aliveOn(id, d) && h.homeAtDusk(id, d), `${id} ${d}`).toBe(true);
     }
+  });
+
+  test('the history reads the same after a save round trip: JSON, then readRunner and readPeople', () => {
+    const r = newRunner(), people = newPeople();
+    becomeRunner(r, T.day, T.limit - 1);
+    killNpc(people, 'ivo', 9);
+    keepOut(people, 'cass', 12);
+    keepOut(people, 'oren', 20);
+    const read = (h: RunnerHistory) => Array.from({ length: 40 }, (_, i) => i + 1).map((d) => [
+      h.player(d), ...NPC_RUNNERS.flatMap((id) => [h.aliveOn(id, d), h.homeAtDusk(id, d)]),
+    ]);
+    const saved = JSON.stringify({ runner: r, people });
+    const { runner, people: block } = JSON.parse(saved) as { runner: unknown; people: unknown };
+    const back = historyOf(readRunner(runner), readPeople(block));
+    expect(read(back)).toEqual(read(historyOf(r, people)));
+    // And it is a history worth the trip: the pass, the death and both keep-outs are in it.
+    expect(read(back)).not.toEqual(read(historyOf(newRunner(), newPeople())));
   });
 
   test('a save at the flag cap keeps the keep-outs the history reads back', () => {
