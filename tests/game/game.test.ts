@@ -1,0 +1,277 @@
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { CONFIG } from '../../src/config';
+import type { TimePoint } from '../../src/core/clock';
+import type { KV, Settings } from '../../src/core/save';
+import { Game, type GameOptions } from '../../src/game/Game';
+import type { InputFrame } from '../../src/game/input';
+import type { FlowEvent } from '../../src/game/runFlow';
+import type { RunSystem, StepFrame } from '../../src/game/system';
+
+// Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
+// layer (GameUi), the input and the pointer lock (Input, RunControl), the WebGL scene kit and the soundscape. A frame
+// is driven by hand through requestAnimationFrame.
+
+const fakes = vi.hoisted(() => {
+  /** The talk panel as Game's people drive it. */
+  class Panel {
+    isOpen = false;
+    onChoose: (shown: number) => void = () => {};
+    onClose: () => void = () => {};
+    open(): void {
+      this.isOpen = true;
+    }
+    close(): void {
+      this.isOpen = false;
+    }
+  }
+  /** The fade: it holds its callback until a test lets the black come (finish). */
+  class Blackout {
+    active = false;
+    private done: (() => void) | null = null;
+    start(_seconds: number, done: () => void): void {
+      this.active = true;
+      this.done = done;
+    }
+    step(): void {}
+    finish(): void {
+      const done = this.done;
+      this.done = null;
+      this.active = false;
+      done?.();
+    }
+  }
+  /** What Game's dispose frees, in the order it frees it. */
+  const freed: string[] = [];
+  class Ui {
+    static last: Ui;
+    readonly dialogue = new Panel();
+    readonly blackout = new Blackout();
+    readonly touchSource = { engaged: true, release() {}, show() {}, setUse() {}, setCrouched() {} };
+    readonly journal = {
+      isOpen: false, drawing: false, marks: [] as number[][], tab: 'map', setMarks() {}, onMarksChanged: (_s: unknown) => {}, close() {},
+      onPenDone: (_h: unknown) => {},
+    };
+    readonly taskHud = { show() {} };
+    readonly exitPanel = { isOpen: false, open() {}, close() {} };
+    readonly pageOverlay = { isOpen: false };
+    readonly root = {};
+    use: unknown = null;
+    duty: string | null = null;
+    readonly toasts: string[] = [];
+    constructor() {
+      Ui.last = this;
+    }
+    notify(text: string): void {
+      this.toasts.push(text);
+    }
+    overlayKeys(): boolean {
+      return true;
+    }
+    closeOverlays(): void {}
+    toggleJournal(): void {}
+    stepMap(): void {}
+    updateHud(): void {}
+    endRun(): void {}
+    openPage(): void {}
+    setTouch(): void {}
+    openPen(): void {}
+    dispose(): void {
+      freed.push('ui');
+    }
+  }
+  class Input {
+    locked = true;
+    next: Partial<InputFrame> = {};
+    poll(): InputFrame {
+      const f: InputFrame = {
+        forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false,
+        journal: false, pause: false, pen: false, ...this.next,
+      };
+      this.next = {};
+      return f;
+    }
+    flush(): void {}
+    requestLock(): void {}
+    dispose(): void {
+      freed.push('input');
+    }
+  }
+  class Control {
+    static last: Control;
+    /** What checkPause answers: null while the run plays. */
+    pause: string | null = null;
+    touch = false;
+    constructor() {
+      Control.last = this;
+    }
+    checkPause(): string | null {
+      return this.pause;
+    }
+    drawDue(): boolean {
+      return true;
+    }
+    freeLock(): void {}
+    requestLock(): void {}
+    disengage(): void {}
+    setTouch(): void {}
+    setUpright(): void {}
+    openPen(): void {}
+    dispose(): void {
+      freed.push('control');
+    }
+  }
+  return { Ui, Input, Control, freed };
+});
+
+vi.mock('../../src/game/gameUi', async (orig) => ({ ...(await orig<object>()), GameUi: fakes.Ui }));
+vi.mock('../../src/game/input', async (orig) => ({ ...(await orig<object>()), Input: fakes.Input }));
+vi.mock('../../src/game/runControl', () => ({ RunControl: fakes.Control }));
+vi.mock('../../src/audio/soundscape', async (orig) => ({
+  ...(await orig<object>()),
+  Soundscape: class { update(): void {} stop(): void {} },
+}));
+vi.mock('../../src/render/scene', async (orig) => {
+  const THREE = await import('three');
+  return {
+    ...(await orig<object>()),
+    createScene: (renderer: unknown, tier: string) => {
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.Fog(0xffffff, 10, 100);
+      scene.background = new THREE.Color();
+      const camera = new THREE.PerspectiveCamera();
+      scene.add(camera);
+      return {
+        renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
+        quality: { tier, scale: 1 }, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
+        placeEye() {}, dispose() {},
+      };
+    },
+  };
+});
+
+const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low' };
+
+/** A New Game on seed 5 in slot 3, driven a frame at a time; `writes` counts what went into storage. */
+function rig() {
+  const store = new Map<string, string>();
+  let writes = 0;
+  const kv: KV = {
+    getItem: (k) => store.get(k) ?? null, setItem: (k, v) => {
+      writes++;
+      store.set(k, v);
+    }, removeItem: (k) => void store.delete(k),
+  };
+  const renderer = {
+    capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
+    info: { render: { calls: 0, triangles: 0 } },
+  };
+  const audio = new Proxy({}, { get: () => () => {} });
+  const opts = {
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, settings: SETTINGS, touch: false, autoTier: 'low', characters: new Promise(() => {}),
+    hooks: { menuOpen: () => false, onPause() {}, onEnd() {}, onDeath() {} },
+  } as unknown as GameOptions;
+  const game = new Game(opts);
+  let now = 1000;
+  /** One frame `ms` real milliseconds after the last (the first frame of a run has none). */
+  const tick = (ms = 1000 / 60): void => {
+    now += ms;
+    frames.shift()?.(now);
+  };
+  game.start();
+  return { game, tick, writes: () => writes, ui: fakes.Ui.last, control: fakes.Control.last };
+}
+
+const frames: FrameRequestCallback[] = [];
+vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+vi.stubGlobal('cancelAnimationFrame', () => void frames.splice(0));
+vi.stubGlobal('location', { search: '' });
+
+afterEach(() => {
+  frames.splice(0);
+  fakes.freed.splice(0);
+});
+
+/** A run system that records the frames it steps on and the dawns it hears. */
+function probe(log: string[], name: string, writes: () => number) {
+  const steps: StepFrame[] = [];
+  const sys: RunSystem = {
+    step: (f) => void steps.push(f),
+    onDawn: (cycle) => void log.push(`${name} ${cycle}, ${writes()} writes`),
+    dispose: () => void fakes.freed.push(name),
+  };
+  return { sys, steps };
+}
+
+const night = (day: number, t: number): TimePoint => ({ day, phase: 'night', t });
+
+describe('the dawn (RunSystem.onDawn)', () => {
+  test("each system's onDawn, in order, inside the dawn flow and before the dawn's save, which holds what they did", () => {
+    const r = rig(), g = r.game, log: string[] = [];
+    r.tick(0);
+    const a = probe(log, 'a', r.writes), b = probe(log, 'b', r.writes);
+    g.systems.push(a.sys, b.sys);
+    // Field 2 sown and watered on cycle 3, a dawn short of ripe: the people's dawn work (PeopleSystem.onDawn) ripens it.
+    g.people.beds[1] = { stage: 'sown', growth: CONFIG.CROPS.growDays - 1, wateredOn: 3 };
+    g.clock.jumpTo(night(3, CONFIG.NIGHT - 0.05));
+    r.tick();
+    const before = r.writes();
+    r.tick(100); // the clock's own advance into the dawn of cycle 3
+    expect(g.clock.timePoint()).toMatchObject({ day: 3, phase: 'dawn' });
+    expect(log).toEqual([`a 3, ${before} writes`, `b 3, ${before} writes`]); // both, in order, before the save
+    expect(r.writes()).toBeGreaterThan(before);
+    expect(g.lastSave.cycle).toBe(3);
+    expect(g.lastSave.people.beds[1]).toMatchObject({ stage: 'ripe', growth: CONFIG.CROPS.growDays });
+  });
+
+  test('a sleep brings the dawn too: the wake, every onDawn, then the save', () => {
+    const r = rig(), g = r.game, log: string[] = [];
+    r.tick(0);
+    const a = probe(log, 'a', r.writes);
+    g.systems.push(a.sys);
+    g.clock.jumpTo(night(4, 30));
+    r.tick();
+    const before = r.writes();
+    (g as unknown as { flow(e: FlowEvent): void }).flow({ kind: 'sleep', night: 4 });
+    expect(log).toEqual([`a 4, ${before} writes`]);
+    expect(g.lastSave.cycle).toBe(4);
+  });
+});
+
+describe('the jump of the clock (StepFrame.jumped)', () => {
+  test('worked out once a step for every system: the first step, a debug jump, a sleep; not a step of play or a dawn in play', () => {
+    const r = rig(), g = r.game, log: string[] = [];
+    const a = probe(log, 'a', r.writes), b = probe(log, 'b', r.writes);
+    g.systems.push(a.sys, b.sys);
+    const jumped = () => a.steps.map((f) => f.jumped);
+    r.tick(0); // the run's first step
+    r.tick();
+    r.tick(100);
+    expect(jumped()).toEqual([true, false, false]);
+    g.timeScale = 30; // a fast clock is no jump either
+    r.tick(100);
+    expect(jumped().at(-1)).toBe(false);
+    g.timeScale = 1;
+    g.clock.jumpTo({ ...g.clock.timePoint(), t: g.clock.t + 200 }); // a debug jump
+    r.tick();
+    r.tick();
+    expect(jumped().slice(-2)).toEqual([true, false]);
+    // The dawn the clock runs into is no jump, nor the morning after it.
+    g.clock.jumpTo(night(2, CONFIG.NIGHT - 0.05));
+    r.tick();
+    for (let i = 0; i < 4; i++) r.tick(100);
+    g.clock.jumpTo({ day: 2, phase: 'dawn', t: CONFIG.DAWN - 0.05 });
+    r.tick();
+    r.tick(100);
+    expect(g.clock.timePoint()).toMatchObject({ day: 3, phase: 'day' });
+    expect(jumped().slice(-7)).toEqual([true, false, false, false, false, true, false]);
+    // A sleep: the wake under the black puts the clock at dawn, and the step after it is a jump.
+    g.clock.jumpTo(night(3, 30));
+    r.tick();
+    (g as unknown as { flow(e: FlowEvent): void }).flow({ kind: 'sleep', night: 3 });
+    r.tick();
+    r.tick();
+    expect(jumped().slice(-2)).toEqual([true, false]);
+    // Every system sees the same answer.
+    expect(b.steps.map((f) => f.jumped)).toEqual(jumped());
+  });
+});

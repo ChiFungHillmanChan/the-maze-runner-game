@@ -2,7 +2,7 @@ import type { Object3D, WebGLRenderer } from 'three';
 import type { AudioEngine } from '../audio/audio';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
-import { GameClock, type ClockEvent } from '../core/clock';
+import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
@@ -10,7 +10,7 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
-import { livePeople, peopleAtDawn, type PeopleState } from '../people/state';
+import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -156,6 +156,8 @@ export class Game {
   private readonly renderScale = new RenderScale();
   private raf = 0;
   private last = -1;
+  /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
+  private stepTp: TimePoint | null = null;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
   private viewSeconds = 0;
   /** The camera's height: down while crouched, easing (eyeHeight). */
@@ -235,8 +237,8 @@ export class Game {
     });
     const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
     this.duties = new DutySystem({
-      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, timeScale: () => this.timeScale,
-      panel: this.ui.taskHud, dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
+      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
+      dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
     });
     const life = new BaseLife({
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
@@ -407,7 +409,9 @@ export class Game {
     if (input.lantern) night.toggleLantern(tp.phase);
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     const target = hidden || busy ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
-    const f: StepFrame = { dt, tp, input, player: this.player, target };
+    // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
+    const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, dt * this.timeScale), input, player: this.player, target };
+    this.stepTp = tp;
     if (hidden) {
       this.ui.use = { kind: 'stepOut' };
       if (input.interact) night.stepOut(this.player, boxes);
@@ -500,9 +504,10 @@ export class Game {
       case 'dawn':
         this.night.dawn();
         if (a.nightOutside) this.run.nightsOutside++;
-        // The fields grow by the cycle this dawn ends, before the dawn's save (the next action) snapshots them: a
-        // reload right after it has the grown beds (Review Focus 2). Not on a system's onClock, which comes after.
-        peopleAtDawn(this.people, a.cycle);
+        // Every system's dawn work (the fields grow: PeopleSystem.onDawn), in order, before the dawn's save (the next
+        // action) snapshots it: a reload right after it has the grown beds (Review Focus 2). Not on a system's onClock,
+        // which comes after, and which a wake or a debug jump never brings.
+        for (const s of this.systems) s.onDawn?.(a.cycle);
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.

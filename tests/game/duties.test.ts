@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { TimePoint } from '../../src/core/clock';
+import { clockJumped, type TimePoint } from '../../src/core/clock';
 import { DutySystem, STEP_TOOLS, type DutyHost } from '../../src/game/duties';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
@@ -34,7 +34,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
   const host: DutyHost = {
-    seed: 1, scene, people, crowd, timeScale: () => 1, panel: { show: (s) => void panels.push(s) },
+    seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: {
       footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
@@ -53,11 +53,12 @@ function rig(day = 1, poses: NpcPose[] = []) {
    * would from this frame's anchors: a kind (the duty anchor at `at`), another system's target, or nothing.
    */
   const frame = (input: Partial<InputFrame> = {}, aim: Interaction['kind'] | Interaction | null = 'task', at?: StationId, skip = 0): StepFrame => {
+    const from = tp;
     tp = { ...tp, t: tp.t + DT + skip };
     const anchors = sys.anchors(tp);
     const target = aim === null || typeof aim === 'object' ? aim
       : anchors.find((a) => a.target.kind === aim && (at === undefined || (a.target.kind === 'duty' && a.target.station === at)))?.target ?? null;
-    const f: StepFrame = { dt: DT, tp, input: keys(input), player, target };
+    const f: StepFrame = { dt: DT, tp, jumped: clockJumped(from, tp, DT), input: keys(input), player, target };
     if (target && f.input.interact) sys.use(target, f);
     sys.step(f);
     sys.draw();

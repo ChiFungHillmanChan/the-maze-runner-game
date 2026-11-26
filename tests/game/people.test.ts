@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 const frame = (tp: TimePoint, dt: number, player = { x: 1e6, z: 1e6, crouched: false }): StepFrame =>
-  ({ dt, tp, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
+  ({ dt, tp, jumped: false, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const WHISPERERS = CAST.filter((d) => d.whisperer);

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { SoundPos } from '../../src/audio/audio';
 import { cookhouseLevel } from '../../src/audio/soundscape';
 import { CONFIG } from '../../src/config';
-import { PHASE_LENGTH, type TimePoint } from '../../src/core/clock';
+import { PHASE_LENGTH, clockJumped, type TimePoint } from '../../src/core/clock';
 import { BASE_PROPS } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
 import { BaseLife, bellSwing, cageAt, toolAt, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
@@ -60,6 +60,7 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
    * before the step); or, given `to`, it jumps there, which brings none (a sleep, a reload, a debug key).
    */
   const frame = (to?: TimePoint, input: Partial<InputFrame> = {}, aim: Interaction | null = null): StepFrame => {
+    const from = tp;
     if (to) tp = to;
     else {
       let { day, phase, t } = tp;
@@ -74,7 +75,7 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
       tp = { day, phase, t };
       for (const e of events) sys.onClock({ type: 'phase', phase: e.phase, day: e.day });
     }
-    const f: StepFrame = { dt: DT, tp, input: keys(input), player, target: aim };
+    const f: StepFrame = { dt: DT, tp, jumped: clockJumped(from, tp, DT), input: keys(input), player, target: aim };
     if (aim && f.input.interact) sys.use(aim, f);
     sys.step(f);
     sys.draw();

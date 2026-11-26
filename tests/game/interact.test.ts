@@ -261,7 +261,7 @@ describe('extra use anchors (run systems)', () => {
       forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact, useHeld: false, lantern: false, journal: false,
       pause: false, pen: false,
     };
-    expect(people.use(target!, { dt, tp: day, input, player: p, target })).toBe(false);
+    expect(people.use(target!, { dt, tp: day, jumped: false, input, player: p, target })).toBe(false);
     expect(opened).toBe(0);
     people.dispose();
   });

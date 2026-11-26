@@ -1,11 +1,11 @@
 import type * as THREE from 'three';
 import type { AudioEngine } from '../audio/audio';
-import type { TimePoint } from '../core/clock';
+import { clockJumped, type TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
 import { scriptFor } from '../people/lines';
 import { PeopleSim } from '../people/sim';
-import { applyTrust, hasFlag, setFlag, type PeopleState } from '../people/state';
+import { applyTrust, hasFlag, peopleAtDawn, setFlag, type PeopleState } from '../people/state';
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
 import type { CharacterKit } from '../render/characters';
 import { PeopleView } from '../render/people';
@@ -147,6 +147,11 @@ export class PeopleSystem implements RunSystem {
     return this.talk !== null;
   }
 
+  /** A dawn ends `cycle`: the base's own dawn work (people/state peopleAtDawn: the fields grow), before its save. */
+  onDawn(cycle: number): void {
+    peopleAtDawn(this.host.people, cycle);
+  }
+
   /**
    * The sim steps on game seconds; then, unless a talk is open (time stands still in one), the whisperers look up
    * (PeopleSim.watch) from behind the base's cover. What they say is one toast.
@@ -160,13 +165,14 @@ export class PeopleSystem implements RunSystem {
   }
 
   /**
-   * Draws with the frame's real seconds, so the figures move even while time stands still (C1). A clock that moved
-   * with no step since (a wake under the black, a debug jump while paused, the frames before the first step) is a jump
-   * for the sim, so the figures always stand where the clock says. The talk partner turns to the player and talks.
+   * Draws with the frame's real seconds, so the figures move even while time stands still (C1). A clock that jumped
+   * with no step since (clockJumped by no seconds: a wake under the black, a debug jump while paused, the frames before
+   * the first step) is a jump for the sim too, so the figures always stand where the clock says. The talk partner
+   * turns to the player and talks.
    */
   draw(_dt: number, realDt: number): void {
-    const tp = this.host.timePoint(), last = this.sim.time;
-    if (!last || last.day !== tp.day || last.phase !== tp.phase || last.t !== tp.t) this.sim.step(tp, 0, this.host.player);
+    const tp = this.host.timePoint();
+    if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
     this.view.update(this.sim.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z });
   }
