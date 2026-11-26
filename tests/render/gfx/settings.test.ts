@@ -38,9 +38,9 @@ const mem = (init: Record<string, string> = {}): KV & { data: Record<string, str
 
 test('presets match the design table', () => {
   expect(presetValues('low', desk)).toMatchObject({ pixelBudget: 1.0, dynamicRes: true, fpsLimit: 60, shadows: 'low', ao: false, grass: 'short', detail: 'near', glow: false, textures: 'low', smoothing: false, fx: 'low', faces: 8, autoSmooth: true });
-  expect(presetValues('medium', desk)).toMatchObject({ pixelBudget: 2.2, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, faces: 15 });
-  expect(presetValues('high', desk)).toMatchObject({ pixelBudget: 4.0, shadows: 'high', ao: true, detail: 'far', smoothing: true, faces: 25 });
-  expect(presetValues('ultra', desk)).toMatchObject({ pixelBudget: 8.0, dynamicRes: false, fpsLimit: 0, shadows: 'ultra', grass: 'dense', autoSmooth: false, faces: 40 });
+  expect(presetValues('medium', desk)).toMatchObject({ pixelBudget: 2.2, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'high', faces: 15 });
+  expect(presetValues('high', desk)).toMatchObject({ pixelBudget: 4.0, shadows: 'high', ao: true, detail: 'far', smoothing: true, fx: 'high', faces: 25 });
+  expect(presetValues('ultra', desk)).toMatchObject({ pixelBudget: 8.0, dynamicRes: false, fpsLimit: 0, shadows: 'ultra', grass: 'dense', autoSmooth: false, fx: 'high', faces: 40 });
 });
 
 test('Low on a phone: no shadows and a 30 fps limit', () => {
@@ -228,4 +228,28 @@ test('legacyTier maps shadows to the old tiers', () => {
 
 test('only stage 0 settings are shown', () => {
   expect([...AVAILABLE].sort()).toEqual(['autoSmooth', 'dynamicRes', 'fpsLimit', 'resScale', 'shadows', 'showFps', 'smoothing']);
+});
+
+test('Show frame rate is a display preference: it never makes the choice Custom', () => {
+  const high = choose(loadGraphics(mem(), desk, 'auto', 'medium'), 'high', desk, 'medium');
+  const on = setValue(high, 'showFps', true);
+  expect(on.choice).toBe('high');
+  expect(on.values).toEqual({ ...high.values, showFps: true });
+  // Other settings still do.
+  expect(setValue(high, 'shadows', 'low').choice).toBe('custom');
+});
+
+test('choose and Auto on load keep the saved showFps', () => {
+  const s0 = loadGraphics(mem(), desk, 'auto', 'medium');
+  const on = setValue(s0, 'showFps', true);
+  expect(on.choice).toBe('auto');
+  for (const c of ['low', 'medium', 'high', 'ultra', 'auto', 'custom'] as const)
+    expect(choose(on, c, desk, 'high').values.showFps).toBe(true);
+  expect(choose(on, 'low', desk, 'medium').values).toEqual({ ...presetValues('low', desk), showFps: true });
+
+  const kv = mem();
+  expect(saveGraphics(kv, on)).toBe(true);
+  const back = loadGraphics(kv, desk, 'auto', 'high');
+  expect(back.choice).toBe('auto');
+  expect(back.values).toEqual({ ...presetValues('high', desk), showFps: true });
 });

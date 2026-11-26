@@ -82,7 +82,7 @@ const SHADOWS: readonly ShadowLevel[] = ['off', 'low', 'medium', 'high', 'ultra'
 /** The design table: what each preset stands for, before the device trims it. */
 const TABLE: Record<Preset, GraphicsValues> = {
   low: { pixelBudget: 1.0, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'low', ao: false, grass: 'short', detail: 'near', glow: false, textures: 'low', smoothing: false, fx: 'low', faces: 8, autoSmooth: true, showFps: false },
-  medium: { pixelBudget: 2.2, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'low', faces: 15, autoSmooth: true, showFps: false },
+  medium: { pixelBudget: 2.2, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'high', faces: 15, autoSmooth: true, showFps: false },
   high: { pixelBudget: 4.0, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'high', ao: true, grass: 'normal', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 25, autoSmooth: true, showFps: false },
   ultra: { pixelBudget: 8.0, dynamicRes: false, resScale: 1, fpsLimit: 0, shadows: 'ultra', ao: true, grass: 'dense', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 40, autoSmooth: false, showFps: false },
 };
@@ -123,15 +123,15 @@ function isBool(x: unknown): x is boolean {
 const isPreset = (x: unknown): x is Preset => PRESETS.includes(x as Preset);
 const isChoice = (x: unknown): x is Choice => CHOICES.includes(x as Choice);
 
-/** `raw`'s fields where they are allowed, else `base`'s: one bad field never costs the others. */
-function readValues(raw: unknown, base: GraphicsValues): GraphicsValues {
+/** `raw`'s fields where they are allowed, else `base`'s: one bad field never costs the others. `only` limits which are read. */
+function readValues(raw: unknown, base: GraphicsValues, only?: (keyof GraphicsValues)[]): GraphicsValues {
   const out = { ...base };
   if (typeof raw !== 'object' || raw === null) return out;
   const r = raw as Record<string, unknown>;
   const set = <K extends keyof GraphicsValues>(k: K): void => {
     if (VALID[k](r[k])) out[k] = r[k] as GraphicsValues[K];
   };
-  (Object.keys(VALID) as (keyof GraphicsValues)[]).forEach(set);
+  (only ?? (Object.keys(VALID) as (keyof GraphicsValues)[])).forEach(set);
   return out;
 }
 
@@ -171,7 +171,8 @@ export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, a
   const whole = (x: unknown): number => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : 0);
   return {
     choice,
-    values: stored && choice !== 'auto' ? readValues(stored.values, base) : base,
+    // Show frame rate is a display preference, so Auto keeps the saved one though it takes the preset's other values.
+    values: stored ? readValues(stored.values, base, choice === 'auto' ? ['showFps'] : undefined) : base,
     auto: stored ? readAuto(stored.auto) : null,
     firstRunDone: stored?.firstRunDone === true,
     smoothStreak: whole(stored?.smoothStreak),
@@ -200,15 +201,18 @@ export function saveGraphics(kv: KV | null, s: GraphicsSettings): boolean {
   }
 }
 
-/** `c` as the choice: a preset (or Auto, by `autoPreset`) brings its values; Custom keeps the ones in hand. */
+/**
+ * `c` as the choice: a preset (or Auto, by `autoPreset`) brings its values, all but Show frame rate, which is the
+ * player's display preference and stays; Custom keeps the values in hand.
+ */
 export function choose(s: GraphicsSettings, c: Choice, d: Device, autoPreset: Preset): GraphicsSettings {
   if (c === 'custom') return { ...s, choice: c };
-  return { ...s, choice: c, values: presetValues(c === 'auto' ? autoPreset : c, d) };
+  return { ...s, choice: c, values: { ...presetValues(c === 'auto' ? autoPreset : c, d), showFps: s.values.showFps } };
 }
 
-/** One setting changed by hand: the choice becomes Custom and the other values stay. */
+/** One setting changed by hand: the choice becomes Custom and the other values stay. Show frame rate leaves the choice be. */
 export function setValue<K extends SettingKey>(s: GraphicsSettings, k: K, v: GraphicsValues[K]): GraphicsSettings {
-  return { ...s, choice: 'custom', values: { ...s.values, [k]: v } };
+  return { ...s, choice: k === 'showFps' ? s.choice : 'custom', values: { ...s.values, [k]: v } };
 }
 
 /** The old tier a set of values draws like: by its shadows, the part that cost the most. */
