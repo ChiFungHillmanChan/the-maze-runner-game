@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { DutySystem, type DutyHost } from '../../src/game/duties';
+import { DutySystem, STEP_TOOLS, type DutyHost } from '../../src/game/duties';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
@@ -12,7 +12,7 @@ import { FELL_ORDER, repairToday, stationSpot, type StationId } from '../../src/
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
-import { TASKS } from '../../src/people/tasks';
+import { TASKS, type TaskId } from '../../src/people/tasks';
 import type { TaskPanelState } from '../../src/ui/taskHud';
 
 const D = CONFIG.DUTIES;
@@ -381,5 +381,17 @@ describe('the other five duties in the base (Task 11)', () => {
     r.crowd.dutyNpc = null;
     r.sys.draw();
     expect(r.crowd.dutyNpc).toBeNull();
+  });
+});
+
+describe('STEP_TOOLS follows TASKS', () => {
+  const ids = Object.keys(TASKS) as TaskId[];
+  test('every task has one tool entry per step, and a carry step has none', () => {
+    expect(Object.keys(STEP_TOOLS).sort()).toEqual([...ids].sort());
+    for (const id of ids) {
+      const steps = TASKS[id].steps;
+      expect(STEP_TOOLS[id].length, id).toBe(steps.length);
+      steps.forEach((s, i) => { if (s.gesture === 'carry') expect(STEP_TOOLS[id][i], `${id} step ${i}`).toBeNull(); });
+    }
   });
 });
