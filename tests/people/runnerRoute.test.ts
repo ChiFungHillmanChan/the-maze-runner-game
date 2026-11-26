@@ -1,0 +1,185 @@
+import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { EDGE_COUNT, MID, cellCenter, cellIdx, edgeBetween, worldToCell, type Walls } from '../../src/core/grid';
+import { bfsDistances } from '../../src/core/pathfind';
+import { isYard, type Landmark } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
+import { createWorld, type World } from '../../src/core/world';
+import { npcDef } from '../../src/people/cast';
+import { placeSpot } from '../../src/people/places';
+import { mazePoseAt, runnerRoute, type MazeRoute } from '../../src/people/runnerRoute';
+import { GATE_ZONE, NPC_RUNNERS, type RunnerId } from '../../src/people/runnerTypes';
+
+// The NPC runners' routes through their zones (C4): out of a gate, past the zone's landmarks nearest-first, and home.
+
+const { leave, back, speed, maxSpeed } = CONFIG.RUNNERS;
+/** The seconds a runner is out, and the most they can cover in them, in metres. */
+const OUT_FOR = back - leave;
+const BUDGET = maxSpeed * OUT_FOR;
+const NOON = 300;
+const SHUT = { coreDoorOpen: false };
+
+const gateOf = (id: RunnerId) => npcDef(id).gate!;
+const outSpot = (id: RunnerId) => placeSpot(`out${gateOf(id)}`, npcDef(id).workSlot);
+/** Zones round the ring are 0..5, so two are `ringGap` apart going the shorter way. */
+const ringGap = (a: number, b: number) => Math.min(Math.abs(a - b), 6 - Math.abs(a - b));
+
+interface Case { seed: number; day: number; id: RunnerId; zone: number; world: World; walls: Walls; route: MazeRoute }
+
+/** Seeds 1-3, days 2-3, every runner, and the zones at most one place round the ring from their gate's own: 72 routes. */
+const CASES: Case[] = [];
+for (const seed of [1, 2, 3]) {
+  const world = createWorld(seed);
+  for (const day of [2, 3]) {
+    const walls = wallsAt(world, { day, phase: 'day', t: NOON }, SHUT);
+    for (const id of NPC_RUNNERS) {
+      for (let zone = 0; zone < 6; zone++) {
+        if (ringGap(zone, GATE_ZONE[gateOf(id)]) > 1) continue;
+        CASES.push({ seed, day, id, zone, world, walls, route: runnerRoute(walls, world, id, zone) });
+      }
+    }
+  }
+}
+
+/** `walls` with the four gates shut, which seals the Yard in. */
+function sealedYard(walls: Walls, world: World): Walls {
+  const sealed = walls.slice();
+  for (const e of Object.values(world.base.gateEdges)) sealed[e] = 1;
+  return sealed;
+}
+
+const where = (c: Case) => `seed ${c.seed} day ${c.day} ${c.id} zone ${c.zone}`;
+const near = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+describe("the runners' routes (C4)", () => {
+  test('the sample covers every runner, and both a route that fits and one that does not', () => {
+    expect(CASES).toHaveLength(72);
+    expect(new Set(CASES.map((c) => c.id)).size).toBe(4);
+    expect(CASES.some((c) => c.route.landmarks > 0)).toBe(true);
+    expect(CASES.some((c) => c.route.landmarks === 0)).toBe(true);
+  });
+
+  test("a route starts and ends on the runner's out spot, and stands there before RUNNERS.leave and after RUNNERS.back", () => {
+    for (const c of CASES) {
+      const spot = outSpot(c.id), outCell = worldToCell(spot.x, spot.z);
+      expect(c.route.cells[0], where(c)).toBe(outCell);
+      expect(c.route.cells[c.route.cells.length - 1], where(c)).toBe(outCell);
+      for (const cs of [0, leave - 1, leave, back, back + 1, 600]) {
+        const p = mazePoseAt(c.route, cs);
+        expect(near(p, spot), `${where(c)} at ${cs}`).toBeLessThan(1e-6);
+      }
+      for (const cs of [0, leave - 1, back + 1, 600]) {
+        const p = mazePoseAt(c.route, cs);
+        expect(p.moving).toBe(false);
+        expect(p.yaw).toBeCloseTo(spot.yaw, 9);
+      }
+      // Between the two they are somewhere else (a route that goes nowhere stands on the spot all day).
+      if (c.route.length > 0) expect(near(mazePoseAt(c.route, (leave + back) / 2), spot), where(c)).toBeGreaterThan(1);
+    }
+  });
+
+  test("every step of a route crosses an open edge of that day's walls", () => {
+    for (const c of CASES) {
+      const { cells } = c.route;
+      for (let k = 1; k < cells.length; k++) expect(c.walls[edgeBetween(cells[k - 1], cells[k])], `${where(c)} step ${k}`).toBe(0);
+    }
+  });
+
+  test('it keeps out of the Yard when the zone can be reached without it', () => {
+    for (const c of CASES) {
+      const sealed = bfsDistances(sealedYard(c.walls, c.world), [c.route.cells[0]]);
+      const mine = c.world.landmarks.filter((l) => l.zone === c.zone);
+      expect(mine.every((l) => sealed[l.cell] >= 0), `${where(c)}: a zone the sealed Yard shuts off`).toBe(true);
+      expect(c.route.cells.some(isYard), where(c)).toBe(false);
+    }
+  });
+
+  test('it lets the Yard in when there is no other way', () => {
+    // Open ground, but for a wall down the grid's middle column that only the Yard's rows leave a gap in.
+    const walls = new Uint8Array(EDGE_COUNT);
+    for (let y = 0; y < CONFIG.GRID; y++) if (y < CONFIG.YARD_MIN || y > CONFIG.YARD_MAX) walls[edgeBetween(cellIdx(MID, y), cellIdx(MID + 1, y))] = 1;
+    const id = NPC_RUNNERS.find((r) => gateOf(r) === 'N')!;
+    const outCell = worldToCell(outSpot(id).x, outSpot(id).z);
+    expect(isYard(outCell)).toBe(false);
+    const landmark: Landmark = { zone: GATE_ZONE.N, slot: 0, kind: 'statue', name: 'fallen statue', cell: cellIdx(MID + 8, CONFIG.YARD_MIN - 1) };
+    const route = runnerRoute(walls, { landmarks: [landmark] }, id, landmark.zone);
+    expect(route.landmarks).toBe(1);
+    expect(route.cells.some(isYard)).toBe(true);
+    for (let k = 1; k < route.cells.length; k++) expect(walls[edgeBetween(route.cells[k - 1], route.cells[k])]).toBe(0);
+  });
+
+  test("it stops by each landmark it reaches, nearest first, and its speed stays within RUNNERS.speed..maxSpeed", () => {
+    let held = 0;
+    for (const c of CASES) {
+      const { route } = c;
+      expect(route.speed, where(c)).toBeGreaterThanOrEqual(speed);
+      expect(route.speed, where(c)).toBeLessThanOrEqual(maxSpeed + 1e-9);
+      expect(route.landmarks, where(c)).toBeLessThanOrEqual(3);
+
+      // The landmarks it reaches are the zone's nearest by BFS distance from the out cell, in that order.
+      const from = bfsDistances(sealedYard(c.walls, c.world), [route.cells[0]]);
+      const nearest = c.world.landmarks.filter((l) => l.zone === c.zone).sort((a, b) => from[a.cell] - from[b.cell]);
+      const reached = route.stops.map((s) => s.cell);
+      expect(reached, where(c)).toEqual(nearest.slice(0, route.landmarks).map((l) => l.cell));
+      if (route.landmarks === 0) continue;
+
+      // It is still at each of them, for the same time at each, and visits them in the order of the route.
+      const holds = route.stops.map((s) => s.hold);
+      // A route that uses all its time has no spare to stop in.
+      if (holds[0] === 0) continue;
+      expect(new Set(holds.map((h) => h.toFixed(6))).size, where(c)).toBe(1);
+      let last = -Infinity;
+      for (const stop of route.stops) {
+        const mid = leave + stop.arrive + stop.hold / 2;
+        expect(stop.arrive, where(c)).toBeGreaterThan(last);
+        last = stop.arrive;
+        const p = mazePoseAt(route, mid);
+        const lm = cellCenter(stop.cell);
+        expect(near(p, lm), `${where(c)} at the stop`).toBeLessThan(1e-6);
+        expect(p.moving).toBe(false);
+        held++;
+      }
+    }
+    // A route with time to spare really stops, a stop at a time.
+    expect(held).toBeGreaterThan(0);
+  });
+
+  test('a zone too far for one run drops landmarks until the route fits', () => {
+    let dropped = 0, noFit = 0;
+    for (const c of CASES) {
+      expect(c.route.length, where(c)).toBeLessThanOrEqual(BUDGET + 1e-9);
+      // The nearest landmark's round trip, in metres, with a cell's width for each end's step to the spot.
+      const from = bfsDistances(sealedYard(c.walls, c.world), [c.route.cells[0]]);
+      const nearest = Math.min(...c.world.landmarks.filter((l) => l.zone === c.zone).map((l) => from[l.cell]));
+      const roundTrip = 2 * nearest * CONFIG.CELL + 2 * CONFIG.CELL;
+      if (roundTrip <= BUDGET) expect(c.route.landmarks, where(c)).toBeGreaterThanOrEqual(1);
+      if (c.route.landmarks < 3) dropped++;
+      if (c.route.landmarks === 0) {
+        noFit++;
+        // It heads for the nearest landmark and turns back at half the budget, going flat out.
+        expect(c.route.length, where(c)).toBeGreaterThan(BUDGET - 2 * CONFIG.CELL);
+        expect(c.route.speed, where(c)).toBeGreaterThan(maxSpeed - 0.1);
+      }
+    }
+    expect(dropped).toBeGreaterThan(0);
+    expect(noFit).toBeGreaterThan(0);
+  });
+
+  test('mazePoseAt is still at the stops and the ends, moving between, and the same on every call', () => {
+    for (const c of CASES.filter((q) => q.route.landmarks > 0).slice(0, 12)) {
+      const { route } = c;
+      let moving = 0, still = 0;
+      for (let cs = leave; cs <= back; cs += 0.5) {
+        const p = mazePoseAt(route, cs);
+        expect(mazePoseAt(route, cs)).toEqual(p);
+        expect(Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(p.yaw), where(c)).toBe(true);
+        if (p.moving) moving++; else still++;
+      }
+      expect(moving, where(c)).toBeGreaterThan(0);
+      expect(still, where(c)).toBeGreaterThan(0);
+      // Moving, they cover ground at the route's speed.
+      const a = mazePoseAt(route, leave + 0.25), b = mazePoseAt(route, leave + 0.75);
+      expect(near(a, b), where(c)).toBeLessThanOrEqual(0.5 * route.speed + 1e-9);
+    }
+  });
+});
