@@ -275,3 +275,24 @@ describe('the jump of the clock (StepFrame.jumped)', () => {
     expect(b.steps.map((f) => f.jumped)).toEqual(jumped());
   });
 });
+
+describe('Game.dispose', () => {
+  test('frees the input and the pointer control first, then the systems last-first, and a throw on the way leaks nothing', () => {
+    const r = rig(), g = r.game, log: string[] = [];
+    r.tick(0);
+    const a = probe(log, 'a', r.writes), b = probe(log, 'b', r.writes);
+    const broken: RunSystem = {
+      dispose: () => {
+        fakes.freed.push('broken');
+        throw new Error('broken dispose');
+      },
+    };
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties and base life
+    expect(own).toHaveLength(3);
+    g.systems.push(a.sys, broken, b.sys);
+    expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
+    expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
+    for (const d of own) expect(d).toHaveBeenCalledOnce(); // the systems before the broken one were freed too
+    expect(frames).toEqual([]); // and the frames stopped
+  });
+});

@@ -47,6 +47,22 @@ import type { RunSystem, StepFrame } from './system';
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
 
+/**
+ * Runs every one of `parts` in order, each in its own try, so one that throws still lets the rest free what they hold.
+ * The first throw is rethrown once all have run.
+ */
+function freeAll(parts: readonly (() => void)[]): void {
+  let thrown: { error: unknown } | null = null;
+  for (const free of parts) {
+    try {
+      free();
+    } catch (error) {
+      thrown ??= { error };
+    }
+  }
+  if (thrown) throw thrown.error;
+}
+
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
@@ -302,18 +318,24 @@ export class Game {
     this.control.requestLock();
   }
 
-  /** Stops the run and frees all it made: listeners, its UI layer, the scene's GPU resources and its sounds. */
+  /**
+   * Stops the run and frees all it made: listeners, its UI layer, the scene's GPU resources and its sounds. The input
+   * and the pointer control go first, so nothing reaches a half-freed run; then the systems, the last added first (one
+   * may lean on those before it); then the rest. Every part is freed even if one before it throws (freeAll).
+   */
   dispose(): void {
-    this.stop();
-    for (const s of this.systems) s.dispose();
-    this.input.dispose();
-    this.control.dispose();
-    this.night.reset();
-    this.soundscape.stop();
-    this.debug?.dispose();
-    this.ui.dispose();
-    this.view.dispose();
-    disposeObjects(...this.pageProps); // taken pages are no longer in the scene
+    freeAll([
+      () => this.stop(),
+      () => this.input.dispose(),
+      () => this.control.dispose(),
+      ...[...this.systems].reverse().map((s) => () => s.dispose()),
+      () => this.night.reset(),
+      () => this.soundscape.stop(),
+      () => this.debug?.dispose(),
+      () => this.ui.dispose(),
+      () => this.view.dispose(),
+      () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
+    ]);
   }
 
   private readonly frame = (now: number): void => {
