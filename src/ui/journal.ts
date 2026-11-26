@@ -176,6 +176,7 @@ export class Journal {
       clear: tool('Clear', () => this.tapClear()),
       done: tool('Done', () => this.finishPen('button')),
     };
+    this.map.onStrokeCut = () => this.marksChanged(); // R, Centre, + or − or the wheel mid-stroke: it is saved where it ended
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);

@@ -176,6 +176,72 @@ test('with the pen off a drag moves the map; with it on, a drag draws in grid un
   expect(pen.strokes).toHaveLength(1);
 });
 
+test('a view change mid-stroke ends the stroke where it is, saved, and the rest of that press inks nothing', () => {
+  const size = 600;
+  // R or Centre (centreOn), + or − (zoom), a wheel step, or the view set outright (the journal re-centring).
+  const changes: Record<string, (map: MapGestures) => void> = {
+    zoom: (map) => expect(map.zoom('out', size)).toBe(true),
+    wheel: (map) => expect(map.wheel(3, 1000, size)).toBe(true),
+    centre: (map) => map.centreOn(N / 2 + 20, N / 2 - 15),
+    set: (map) => (map.view = clampView({ cx: N / 2 - 30, cy: N / 2, span: MAP_SPANS[1] })),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const pen = new PenState();
+    const map = new MapGestures(pen);
+    let cuts = 0;
+    map.onStrokeCut = () => cuts++;
+    map.view = clampView({ cx: N / 2, cy: N / 2, span: MAP_SPANS[1] });
+    map.drawing = true;
+    map.down(1, 200, 200, size, 0, 0);
+    map.move(1, 240, 200, size);
+    const drawn = [...pen.strokes[0]];
+    const before = map.view;
+    change(map);
+    expect(map.view, name).not.toEqual(before);
+    expect(cuts, name).toBe(1); // the stroke so far is saved now
+    // The same canvas spot now falls elsewhere on the grid: no straight line is inked across to it.
+    map.move(1, 250, 210, size);
+    map.move(1, 260, 220, size);
+    expect(pen.strokes, name).toEqual([drawn]);
+    expect(map.up(1), name).toBe(false); // nothing more to save
+    expect(cuts, name).toBe(1);
+    // The next press draws as ever.
+    map.down(2, 100, 100, size, 0, 5000);
+    map.move(2, 140, 100, size);
+    expect(map.up(2), name).toBe(true);
+    expect(pen.strokes, name).toHaveLength(2);
+  }
+});
+
+test('the eraser\'s press ends likewise on a view change, keeping what it rubbed out; a step that moves nothing ends nothing', () => {
+  const size = 600;
+  const pen = new PenState();
+  const map = new MapGestures(pen);
+  let cuts = 0;
+  map.onStrokeCut = () => cuts++;
+  map.view = clampView({ cx: N / 2, cy: N / 2, span: MAP_SPANS[0] });
+  map.drawing = true;
+  // A wheel step in at the nearest zoom, or a re-centre on the centre already shown, changes nothing: drawing goes on.
+  map.down(1, 200, 200, size, 0, 0);
+  map.move(1, 240, 200, size);
+  expect(map.wheel(-3, 1000, size)).toBe(false);
+  expect(map.zoom('in', size)).toBe(false);
+  map.centreOn(map.view.cx, map.view.cy);
+  map.move(1, 280, 200, size);
+  expect(cuts).toBe(0);
+  expect(map.up(1)).toBe(true);
+  expect(pen.strokes).toHaveLength(1);
+  expect(pen.strokes[0].length).toBeGreaterThan(4);
+
+  pen.tool = 'eraser';
+  const at = gridToCanvas(pen.strokes[0][0], pen.strokes[0][1], size, map.view);
+  map.down(2, at.x, at.y, size, 0, 2000);
+  expect(pen.strokes).toEqual([]);
+  expect(map.zoom('out', size)).toBe(true);
+  expect(cuts).toBe(1);
+  expect(map.up(2)).toBe(false);
+});
+
 test('two fingers always move or zoom the map; a second finger takes back the stroke the first one just began', () => {
   const size = 600;
   const pen = new PenState();

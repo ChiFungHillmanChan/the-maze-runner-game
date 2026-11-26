@@ -207,14 +207,21 @@ const spread = (a: Press, b: Press): number => Math.hypot(a.x - b.x, a.y - b.y);
  * pan and zoom, never draw: a stroke the first finger began a moment before is taken back, and the finger left over
  * after a pinch pans. The wheel zooms one step a gesture. Methods that can finish a stroke or rub one out return true
  * when the marks changed and should be saved. The view is replaced, never changed in place, so a new object is a new view.
+ * A view change mid-stroke (R, Centre, + or −, the wheel) ends that stroke where it is, and onStrokeCut hears of it.
  */
 export class MapGestures {
-  view: MapView = clampView({ cx: N / 2, cy: N / 2, span: MAP_SPANS[0] });
   /** Draw mode: the pen is on the map. */
   drawing = false;
+  /**
+   * A view change ended the stroke (or eraser press) under way: the marks changed and should be saved. The rest of
+   * that press inks nothing, as the canvas spot under it now falls elsewhere on the grid.
+   */
+  onStrokeCut: () => void = () => {};
+  private shown: MapView = clampView({ cx: N / 2, cy: N / 2, span: MAP_SPANS[0] });
   /** The presses on the map, two at most; the first is the oldest. */
   private presses: Press[] = [];
-  private mode: 'none' | 'draw' | 'pan' | 'pinch' = 'none';
+  /** 'held': a draw press whose stroke a view change ended; it inks nothing more until it lifts. */
+  private mode: 'none' | 'draw' | 'held' | 'pan' | 'pinch' = 'none';
   /** When the draw press began. */
   private drawAt = 0;
   /** The pinch's spread at its last zoom step, in px. */
@@ -223,6 +230,25 @@ export class MapGestures {
   private wheelAt = -Infinity;
 
   constructor(readonly pen: PenState) {}
+
+  /** The window the map shows. */
+  get view(): MapView {
+    return this.shown;
+  }
+
+  /**
+   * Shows `next`; one with the same centre and span changes nothing. A change while a draw press is down ends its stroke
+   * there (kept, onStrokeCut), or the next move would ink a straight line from where the press was on the old view to
+   * the same canvas spot on the new one.
+   */
+  set view(next: MapView) {
+    const was = this.shown;
+    if (next.cx === was.cx && next.cy === was.cy && next.span === was.span) return;
+    this.shown = next;
+    if (this.mode !== 'draw') return;
+    this.mode = 'held';
+    if (this.pen.up()) this.onStrokeCut();
+  }
 
   /** The pointer ids pressed on the map now. */
   get pressing(): number[] {
