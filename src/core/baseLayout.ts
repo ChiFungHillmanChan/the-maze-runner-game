@@ -42,12 +42,15 @@ export interface Tree {
 
 /** Metres from the base centre to the middle of its walls. */
 const BASE_HALF = ((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) * CONFIG.CELL) / 2;
-/** Metres from the base centre to the inner face of its walls. */
-const WALL_FACE = BASE_HALF - CONFIG.WALL_T / 2;
+/**
+ * Metres from the base centre to the inner face of its walls (people/runnerPlaces lays the runner test's course out from
+ * it). Not grid's WALL_FACE, which is from a cell's centre to its own walls.
+ */
+export const BASE_WALL_FACE = BASE_HALF - CONFIG.WALL_T / 2;
 /** Everything stands this far in from the walls. */
 const MARGIN = 6;
 /** The outer limit of anything in the base, on either axis. */
-const INNER = WALL_FACE - MARGIN;
+const INNER = BASE_WALL_FACE - MARGIN;
 /** Half the width of the two cross paths, gate to gate along x = 0 and z = 0. */
 const PATH_HALF = 4;
 /** Nothing solid (nor a field) comes nearer the base's centre lines than this on either axis (ruling R2). */
@@ -211,7 +214,7 @@ function spur(p: BaseProp): BaseBox {
 
 /** The worn paths: the two cross paths, gate to gate (north-south first), then one from each building's door. */
 export const BASE_PATHS: readonly BaseBox[] = [
-  { minX: -PATH_HALF, maxX: PATH_HALF, minZ: -WALL_FACE, maxZ: WALL_FACE },
-  { minX: -WALL_FACE, maxX: WALL_FACE, minZ: -PATH_HALF, maxZ: PATH_HALF },
+  { minX: -PATH_HALF, maxX: PATH_HALF, minZ: -BASE_WALL_FACE, maxZ: BASE_WALL_FACE },
+  { minX: -BASE_WALL_FACE, maxX: BASE_WALL_FACE, minZ: -PATH_HALF, maxZ: PATH_HALF },
   ...BASE_PROPS.filter((p) => hasFront(p.kind)).map(spur),
 ];
