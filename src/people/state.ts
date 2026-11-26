@@ -23,8 +23,8 @@ export interface Stores {
 export type BedStage = 'bare' | 'tilled' | 'sown' | 'ripe';
 
 /**
- * One field's bed (field1..field4, in order): its stage, the dawns a sown crop has grown, and the day it was last
- * watered, 0 for never.
+ * One field's bed (field1..field4, in order): its stage, the dawns a sown crop has grown, and the day it was watered,
+ * until the dawn that ends that day grows it and takes the water up (people/crops growAtDawn); 0 for none since.
  */
 export interface Bed {
   stage: BedStage;
