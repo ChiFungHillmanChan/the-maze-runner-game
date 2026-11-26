@@ -55,6 +55,9 @@ export interface PeopleHost {
   journalOpen(): boolean;
 }
 
+/** What a try at talking to someone lying hurt says: the healer is with them, and no conversation opens. */
+export const hurtToast = (name: string): string => `${name} is hurt. Juno is seeing to them.`;
+
 /** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
 const realNow = (): number => performance.now() / 1000;
 
@@ -106,12 +109,17 @@ export class PeopleSystem implements RunSystem {
    * E or Use on someone. Their script opens in the panel: the pointer is freed (desktop), and opening counts as a talk
    * with them, once a day. `meeting` tells whether they stand at their meeting, though no script opens on it: walking
    * up, the whisperers see the player and break up first (ruling P2-R19). A silent line (Sol) is a toast that marks
-   * them met and opens nothing.
+   * them met and opens nothing. Someone lying hurt also gets only a toast (hurtToast): no talk, no trust, not met.
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
     const pose = this.sim.poses.find((p) => p.id === t.npc);
     if (!pose || this.talk) return true;
+    // Someone lying hurt (routine hurtToday) is not up to talking: no script opens, and the toast says why.
+    if (pose.activity === 'hurt' && pose.gait === 'still') {
+      this.host.notify(hurtToast(npcDef(t.npc).name));
+      return true;
+    }
     const st = this.host.people, script = scriptFor(t.npc), day = f.tp.day;
     const ctx: TalkCtx = {
       npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
