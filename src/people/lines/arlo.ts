@@ -7,7 +7,12 @@ import type { Effect, Reply, Script } from '../talk';
 const met: Effect[] = [{ flag: 'met.arlo' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.arlo.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
-const story: Reply = { text: 'Why do you write on your arm?', when: { notFlag: 'story.arlo.1' }, next: 'arm' };
+// Two days after you meet him, so there have been mornings to write the day on (ruling P2-R34).
+const story: Reply = {
+  text: 'Why do you write on your arm?',
+  when: { notFlag: 'story.arlo.1', since: { flag: 'met.arlo', days: 2 } },
+  next: 'arm',
+};
 
 export const ARLO: Script = {
   npc: 'arlo',
@@ -126,9 +131,9 @@ export const ARLO: Script = {
     arm: {
       lines: [
         "The day. Every morning, in charcoal from the fire. Look, there's today.",
-        'Rook told me the day I came up. I wrote it down before I could lose it, and I have every morning since.',
+        "The day I came up, someone told me what day it was, and it was gone before they'd finished. So I begged some charcoal and wrote it here.",
         "If I lose count, I think I'll lose the rest of me with it. Whatever's left.",
-        "It washes off, so I write it again. That's the whole plan. It isn't much of a plan.",
+        "It washes off, so I write it again every morning. That's the whole plan. It isn't much of a plan.",
       ],
       replies: [
         { text: "It's a good plan.", next: 'end', effects: step1 },
@@ -136,10 +141,11 @@ export const ARLO: Script = {
       ],
     },
   },
-  // From the day he comes up: four, in place of the six.
+  // From the day he comes up: four, in place of the six. In turn by day, day 34 takes the second of the first pair: the
+  // day he has just written on his arm for the first time (ruling P2-R34).
   everyday: [
-    { text: "What day is it? Don't tell me. I wrote it down. Somewhere. Here. Good.", when: { days: [34, 40] } },
     { text: 'The goats know me now. One does, anyway. It bit me, but I think kindly.', when: { days: [34, 40] } },
+    { text: "What day is it? Don't tell me. I wrote it down. Somewhere. Here. Good.", when: { days: [34, 40] } },
     { text: 'Fen let me feed the goats on my own today. She watched the whole time, but still.', when: { days: [41, Infinity] } },
     { text: "I've stopped asking the day quite so often. Every other hour now. That's progress.", when: { days: [41, Infinity] } },
   ],

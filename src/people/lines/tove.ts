@@ -8,7 +8,12 @@ import type { Effect, Reply, Script } from '../talk';
 const met: Effect[] = [{ flag: 'met.tove' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.tove.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
-const story: Reply = { text: 'How are you sleeping, with the noise at night?', when: { notFlag: 'story.tove.1' }, next: 'sleep' };
+// Two days after you meet her, so she has had nights here to tell of (ruling P2-R34).
+const story: Reply = {
+  text: 'How are you sleeping, with the noise at night?',
+  when: { notFlag: 'story.tove.1', since: { flag: 'met.tove', days: 2 } },
+  next: 'sleep',
+};
 
 export const TOVE: Script = {
   npc: 'tove',
@@ -40,7 +45,7 @@ export const TOVE: Script = {
       ],
     },
     evening: {
-      lines: ["I like the fire best. It's the one time of day nobody asks me if I'm all right."],
+      lines: ["I like the fire. It's the first time all day nobody's asked me if I'm all right."],
       replies: [
         { text: "Then I won't ask.", next: 'end' },
         { text: 'Mind if I sit?', next: 'end' },
@@ -90,7 +95,7 @@ export const TOVE: Script = {
       ],
     },
     huts: {
-      lines: ['Slowly. I keep getting lost between the huts. They all look the same in the dark.'],
+      lines: ['Slowly. I keep getting lost between the huts. They all look the same to me.'],
       replies: [
         { text: "You'll learn them.", next: 'end' },
         { text: 'Count them from the cookhouse.', next: 'end' },
@@ -123,10 +128,11 @@ export const TOVE: Script = {
       ],
     },
   },
-  // From the day she comes up: four, in place of the six.
+  // From the day she comes up: four, in place of the six. In turn by day, day 18 takes the second of the first pair,
+  // so that is the one that needs no night here behind it (ruling P2-R34).
   everyday: [
-    { text: "Tamsin's teaching me the pots. She talks the whole time. I know everyone's business now.", when: { days: [18, 24] } },
-    { text: 'I dreamed about the cage again. Going up and up, and never stopping. Silly.', when: { days: [18, 24] } },
+    { text: 'I dreamed about the cage last night. Going up and up, and never stopping. Silly.', when: { days: [18, 24] } },
+    { text: "Tamsin has me on the pots. She never stops talking. I can't keep anyone's name straight.", when: { days: [18, 24] } },
     { text: "I found my way to the healer's without asking today. It's the small things.", when: { days: [25, Infinity] } },
     { text: 'Kit counts us all in at dusk, out loud. I like being part of the count now.', when: { days: [25, Infinity] } },
   ],

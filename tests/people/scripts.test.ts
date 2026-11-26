@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { SCRIPTS, fallbackScript, scriptFor } from '../../src/people/lines';
+import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
 import { caughtLine, checkScript, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
@@ -78,7 +79,10 @@ test('each script has the common set', () => {
       expect(t.lines.length, `${id}: level ${level} lines`).toBeGreaterThanOrEqual(1);
       expect(t.lines.length, `${id}: level ${level} lines`).toBeLessThanOrEqual(2);
       const meal = t.replies.filter((r) => same(r.when, { carrying: 'meal' }));
-      const told = t.replies.filter((r) => same(r.when, { notFlag: story }));
+      // The story reply waits on the story flag. An arrival's also waits two days after you meet them, so their story
+      // never tells of nights they have not had here (ruling P2-R34); everyone else's is exactly { notFlag }.
+      const storyWhen: Cond = def.arrivesOn ? { notFlag: story, since: { flag: met, days: 2 } } : { notFlag: story };
+      const told = t.replies.filter((r) => same(r.when, storyWhen));
       expect(t.replies.length - meal.length - told.length, `${id}: level ${level}'s own replies`).toBe(2);
       expect(meal, `${id}: level ${level} meal reply`).toHaveLength(1);
       expect(meal[0].effects).toEqual([{ giveMeal: true }]);
@@ -155,13 +159,47 @@ describe('the runners', () => {
 
   test('Oren is sore about the newcomer while he trusts you least, and only then', () => {
     const oren = SCRIPTS.oren!;
-    const sore = oren.everyday.filter((l) => same(l.when, { trust: [0, 0] }));
+    // Ruling P2-R35: the soreness is his level-0 node's own two lines, after the day's line, not an everyday group
+    // that would hide his day lines while his trust is low.
+    expect(oren.everyday.every((l) => isBand(l.when)), 'no extras ahead of the bands').toBe(true);
+    const sore = oren.nodes[oren.openers[opener(oren, { trust: [0, 0] })].node].lines;
     expect(sore).toHaveLength(2);
-    expect(oren.everyday.slice(0, 2)).toEqual(sore); // ahead of the bands
     const flags = { 'met.oren': 1 };
-    expect([1, 2, 3].map((day) => leadOn(oren, { day, trust: 10, flags }))).toEqual([sore[0].text, sore[1].text, sore[0].text]);
-    const warmer = [1, 2, 3, 4, 9].map((day) => leadOn(oren, { day, trust: 30, flags }));
-    for (const l of warmer) expect(sore.map((x) => x.text)).not.toContain(l);
+    const days13 = oren.everyday.filter((l) => same(l.when, { days: [1, 3] })).map((l) => l.text);
+    for (const day of [1, 2, 3]) {
+      const t = openTalk(oren, ctx('oren', { day, trust: 10, flags }));
+      expect(t?.kind === 'talk' && t.view.lines, `day ${day}`).toEqual([days13[(day - 1) % 2], ...sore]);
+    }
+    for (const day of [1, 2, 4, 9]) {
+      const t = openTalk(oren, ctx('oren', { day, trust: 30, flags }));
+      expect(t?.kind === 'talk' && t.view.lines.some((l) => sore.includes(l)), `day ${day} at level 1`).toBe(false);
+    }
+  });
+
+  test("Oren's first days are heard at his real trust, fed every day or never (ruling P2-R35)", () => {
+    const oren = SCRIPTS.oren!;
+    const band = (days: [number, number]): string[] => oren.everyday.filter((l) => same(l.when, { days })).map((l) => l.text);
+    for (const fed of [true, false]) {
+      const st = livePeople(newPeople());
+      expect(st.trust.oren).toBe(npcDef('oren').trustStart);
+      // Day 1: you meet him, and that talk counts. Then a talk every day, and a bowl every day if fed: the most a player
+      // can do for him, since he has no duty to work beside. Each talk opens before its talk point (game/people.ts).
+      applyTrust(st, 'oren', 'intro', 1);
+      applyTrust(st, 'oren', 'talk', 1);
+      const leads: string[] = [];
+      const levels: number[] = [];
+      for (let day = 1; day <= 8; day++) {
+        levels.push(trustLevel(st.trust.oren));
+        const t = openTalk(oren, ctx('oren', { day, trust: st.trust.oren, flags: { 'met.oren': 1 } }));
+        if (t?.kind !== 'talk') throw new Error(`day ${day}: no talk`);
+        leads.push(t.view.lines[0]);
+        applyTrust(st, 'oren', 'talk', day);
+        if (fed) applyTrust(st, 'oren', 'meal', day);
+      }
+      expect(levels.slice(0, 3), `fed ${fed}: still level 0 on days 1-3`).toEqual([0, 0, 0]);
+      for (const l of band([1, 3])) expect(leads.slice(0, 3), `fed ${fed}: ${l}`).toContain(l);
+      for (const l of band([4, 8])) expect(leads.slice(3), `fed ${fed}: ${l}`).toContain(l);
+    }
   });
 });
 
@@ -202,6 +240,15 @@ test('the whisperers are curt when caught', () => {
   }
 });
 
+/**
+ * Each arrival's line for the day they come up (ruling P2-R34): in turn by day it is the one their arrival day lands
+ * on, and it assumes no night spent here yet.
+ */
+const FIRST_DAY: Readonly<Record<string, string>> = {
+  tove: "Tamsin has me on the pots. She never stops talking. I can't keep anyone's name straight.",
+  arlo: "What day is it? Don't tell me. I wrote it down. Somewhere. Here. Good.",
+};
+
 test('the arrivals speak only from their day', () => {
   const arrivals = CAST.filter((d) => d.arrivesOn !== undefined);
   expect(arrivals.map((d) => [d.id, d.arrivesOn])).toEqual([['tove', 18], ['arlo', 34]]);
@@ -219,6 +266,18 @@ test('the arrivals speak only from their day', () => {
         expect(t?.kind === 'talk' && t.view.lines.filter((l) => everyday.has(l)), `${id}: day ${d}`).toEqual([]);
       }
       expect(everyday.has(leadOn(s, { day, trust, flags: { [`met.${id}`]: day } }) ?? ''), `${id}: day ${day}`).toBe(true);
+    }
+    // On the day they come up, the lead-in is their first-day line.
+    for (const trust of [20, 30]) expect(leadOn(s, { day, trust, flags: { [`met.${id}`]: day } }), `${id}: day ${day}`).toBe(FIRST_DAY[id]);
+    // Their story waits two days after you meet them: never on the day they come up, nor the next.
+    const met = `met.${id}`;
+    const storyWhen: Cond = { notFlag: `story.${id}.1`, since: { flag: met, days: 2 } };
+    for (const [d, shown] of [[day, false], [day + 1, false], [day + 2, true], [day + 9, true]] as const) {
+      const t = openTalk(s, ctx(id, { day: d, trust: 30, flags: { [met]: day } }));
+      if (t?.kind !== 'talk') throw new Error(`${id}: day ${d}: no talk`);
+      const at = s.nodes[t.view.node].replies.findIndex((r) => same(r.when, storyWhen));
+      expect(at, `${id}: story reply on ${t.view.node}`).toBeGreaterThanOrEqual(0);
+      expect(t.view.replies.some((r) => r.index === at), `${id}: story on day ${d}`).toBe(shown);
     }
     // You greet them now: their intro notes you were new not long ago yourself.
     const intro = s.nodes[s.openers[opener(s, { notFlag: `met.${id}` })].node];
@@ -248,7 +307,8 @@ test('Ruling P2-R33: no keepsake to hand over, and nothing brought up in the cag
     }
   }
   const tove = SCRIPTS.tove!;
-  const toveStory = [...tove.nodes[tove.openers[opener(tove, { trust: [1, 1] })].node].replies.filter((r) => same(r.when, { notFlag: 'story.tove.1' }))
+  const toveStoryWhen: Cond = { notFlag: 'story.tove.1', since: { flag: 'met.tove', days: 2 } };
+  const toveStory = [...tove.nodes[tove.openers[opener(tove, { trust: [1, 1] })].node].replies.filter((r) => same(r.when, toveStoryWhen))
     .flatMap((r) => [r.text, ...tove.nodes[r.next].lines]), ...topics(tove)];
   for (const text of toveStory) expect(text, `tove: ${text}`).not.toMatch(/\bwords?\b/i);
 });

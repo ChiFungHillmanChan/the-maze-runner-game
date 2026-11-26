@@ -18,22 +18,32 @@ function allFiles(dir: string): string[] {
 /** The names, places, slang and job titles, and the books' and films' cast: whole words, in any case. */
 const WORDS = new RegExp(
   '\\b(' + [
-    'glade', 'gladers?', 'grievers?', 'wicked', 'wckd', 'greenie', 'greenbean', 'shuck(face)?', 'klunk', 'slinthead',
-    'shanks?', 'med-?jacks?', 'homestead', 'keepers?', 'cranks?', 'bloodhouse', 'sloppers?', 'baggers?', 'track-?hoes?',
-    'beetle ?blades?', 'thomas', 'minho', 'newt', 'alby', 'gally', 'chuck', 'teresa', 'frypan', 'winston', 'zart', 'ben',
+    'glade', 'gladers?', 'grievers?', 'wicked', 'wckd', 'greenies?', 'greenbean', 'shuck(face|ing|ed)?', 'klunks?',
+    'slintheads?', 'shanks?', 'med[- ]?jacks?', 'homestead', 'keepers?', 'cranks?', 'bloodhouse', 'sloppers?', 'baggers?',
+    'track[- ]?hoes?', 'beetle[- ]?blades?', 'thomas', 'minho', 'newt', 'alby', 'gally', 'chuck', 'teresa', 'frypan',
+    'winston', 'zart', 'ben',
     'clint', 'jeff', 'brenda', 'jorge', 'aris', 'janson', 'harriet', 'sonya', 'siggy', 'paige',
   ].join('|') + ')\\b',
   'i',
 );
-/** Its places and its event, as written there: case-sensitive phrases. */
-const PHRASES = /the Box|the Changing|Map Room|the Scorch/;
+/** Its places and its event, as written there: case-sensitive phrases, at the start of a sentence too (ruling P2-R36). */
+const PHRASES = /\b[Tt]he (Box|Changing|Scorch)|\bMap [Rr]oom/;
 
 test('no franchise names in src', () => {
   // The patterns catch what they name, and leave ordinary words that merely start the same alone.
-  for (const hit of ['the Glade', 'a Med-jack', 'medjacks', 'Keepers', 'track-hoe', 'beetle blade', 'Chuck']) expect(hit).toMatch(WORDS);
-  for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise']) expect(miss).not.toMatch(WORDS);
-  for (const hit of ['up in the Box', 'the Changing', 'the Map Room', 'out in the Scorch']) expect(hit).toMatch(PHRASES);
-  expect('the box of seeds').not.toMatch(PHRASES);
+  for (const hit of [
+    'the Glade', 'a Med-jack', 'medjacks', 'Keepers', 'track-hoe', 'beetle blade', 'Chuck',
+    // Ruling P2-R36: plurals, verb forms, and the hyphen or space spellings.
+    'greenies', 'klunks', 'slintheads', 'shucking', 'shucked', 'beetle-blade', 'med jack', 'track hoe',
+  ]) expect(hit, hit).toMatch(WORDS);
+  for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise', 'greenery', 'tracking', 'medical']) expect(miss, miss).not.toMatch(WORDS);
+  for (const hit of [
+    'up in the Box', 'the Changing', 'the Map Room', 'out in the Scorch',
+    'The Box', 'The Changing', 'The Scorch', 'Map room', // a sentence's first word, or a lower-case room
+  ]) expect(hit, hit).toMatch(PHRASES);
+  for (const miss of ['the box of seeds', 'The boxes are stacked.', 'the changing light', 'a scorched pot', 'mapping the room', 'theBox']) {
+    expect(miss, miss).not.toMatch(PHRASES);
+  }
 
   const files = allFiles('src');
   expect(files.length).toBeGreaterThan(0);

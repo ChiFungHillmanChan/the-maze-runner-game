@@ -1,7 +1,8 @@
 import type { Effect, Reply, Script } from '../talk';
 
 // Oren, a runner (spec §6.2): proud, competitive, and sore that a newcomer gets on so fast. While he trusts you least
-// he says so; he comes round. His story starts with the notches he cuts for his best times.
+// he says so after the day's line, in his level-0 node, so his day lines are heard from the first day (ruling P2-R35);
+// he comes round. His story starts with the notches he cuts for his best times.
 
 const met: Effect[] = [{ flag: 'met.oren' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.oren.1' }, { trust: 'storyStep' }];
@@ -54,9 +55,12 @@ export const OREN: Script = {
       ],
     },
     wary: {
-      lines: ['What.'],
+      lines: [
+        'Mara has her eye on you already. I carried water for forty days before she looked at me twice.',
+        'Rook gave you the tour himself. He never did that for me. Not that I keep count.',
+      ],
       replies: [
-        { text: 'Nothing. Sorry.', next: 'end' },
+        { text: "I'm not after your place.", next: 'place' },
         { text: "Can't I just say hello?", next: 'hello' },
         meal,
       ],
@@ -86,6 +90,13 @@ export const OREN: Script = {
         { text: 'What changed your mind?', next: 'mind' },
         story,
         meal,
+      ],
+    },
+    place: {
+      lines: ["Good. You couldn't have it if you were."],
+      replies: [
+        { text: "Then we've nothing to argue about.", next: 'end' },
+        { text: "We'll see about that.", next: 'end' },
       ],
     },
     hello: {
@@ -137,9 +148,6 @@ export const OREN: Script = {
     },
   },
   everyday: [
-    // Sore about the newcomer while he trusts you least: ahead of the bands, which wait until he comes round.
-    { text: 'Mara has her eye on you already. I carried water for forty days before she looked at me twice.', when: { trust: [0, 0] } },
-    { text: 'Rook gave you the tour himself. He never did that for me. Not that I keep count.', when: { trust: [0, 0] } },
     { text: "Keep clear of the gates in the morning. Runners don't stop for anyone.", when: { days: [1, 3] } },
     { text: "You look like you've never run in your life. Maybe you haven't. Who'd know?", when: { days: [1, 3] } },
     { text: "Mara's course along the wall? I still hold the best time on it. Just so you know.", when: { days: [4, 8] } },
