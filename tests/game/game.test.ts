@@ -143,7 +143,7 @@ vi.mock('../../src/render/scene', async (orig) => {
       scene.add(camera);
       return {
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
-        quality: { tier, scale: 1 }, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
+        quality: { tier, scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {}, dispose() {},
       };
     },

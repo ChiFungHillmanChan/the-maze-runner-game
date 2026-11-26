@@ -1,7 +1,10 @@
-import { describe, expect, test } from 'vitest';
+import * as THREE from 'three';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { skyView, viewFar } from '../../src/render/scene';
+import { applyGraphics, createScene, SHADOW_LEVELS, skyView, viewFar } from '../../src/render/scene';
+import { pixelRatioForBudget } from '../../src/render/gfx/budget';
+import { presetValues } from '../../src/render/gfx/settings';
 import { skyAt } from '../../src/render/sky';
 
 describe('the camera\'s far plane follows the fog', () => {
@@ -58,5 +61,161 @@ describe('no seam where the far plane cuts (R17)', () => {
     const sky = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
     expect(skyView(sky)).toEqual({ far: DAY_FAR, background: sky.background });
     expect(DAY_FAR).toBeCloseTo(130);
+  });
+});
+
+describe('graphics values on the renderer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const DEVICE = { touch: false, shortSide: 1080 };
+
+  test('shadow levels', () => {
+    expect(SHADOW_LEVELS).toEqual({
+      off: { size: 0, radius: 1 }, low: { size: 1024, radius: 1 }, medium: { size: 2048, radius: 1 },
+      high: { size: 2048, radius: 2 }, ultra: { size: 4096, radius: 2 },
+    });
+  });
+
+  test('applyGraphics: budget ratio, shadow size and radius; true only when shadows toggle', () => {
+    vi.stubGlobal('window', { devicePixelRatio: 2 });
+    let ratio = 1;
+    const sets: number[] = [];
+    const renderer = {
+      getPixelRatio: () => ratio,
+      setPixelRatio: (r: number) => { ratio = r; sets.push(r); },
+      shadowMap: { enabled: false },
+    } as unknown as THREE.WebGLRenderer;
+    const sun = new THREE.DirectionalLight();
+    const high = presetValues('high', DEVICE);
+    const medium = presetValues('medium', DEVICE);
+
+    expect(applyGraphics(renderer, sun, high, 1, 1920, 1080)).toBe(true); // off -> on
+    expect(ratio).toBeCloseTo(1.389, 3);
+    expect(sun.shadow.mapSize.x).toBe(2048);
+    expect(sun.shadow.radius).toBe(2);
+    expect(renderer.shadowMap.enabled).toBe(true);
+    expect(sun.castShadow).toBe(true);
+
+    const dispose = vi.fn();
+    sun.shadow.map = { width: 2048, dispose } as unknown as THREE.WebGLRenderTarget;
+    expect(applyGraphics(renderer, sun, medium, 1, 1920, 1080)).toBe(false);
+    expect(sun.shadow.radius).toBe(1);
+    expect(sun.shadow.mapSize.x).toBe(2048);
+    expect(dispose).not.toHaveBeenCalled(); // same size: the map stays
+
+    const off = { ...medium, shadows: 'off' as const };
+    expect(applyGraphics(renderer, sun, off, 1, 1920, 1080)).toBe(true); // on -> off
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(sun.shadow.map).toBeNull();
+    expect(renderer.shadowMap.enabled).toBe(false);
+    expect(sun.castShadow).toBe(false);
+  });
+
+  test('an unchanged ratio is not set again, as setting it clears the canvas', () => {
+    vi.stubGlobal('window', { devicePixelRatio: 2 });
+    let ratio = 1;
+    const setPixelRatio = vi.fn((r: number) => { ratio = r; });
+    const renderer = { getPixelRatio: () => ratio, setPixelRatio, shadowMap: { enabled: false } } as unknown as THREE.WebGLRenderer;
+    const sun = new THREE.DirectionalLight();
+    const v = presetValues('high', DEVICE);
+    applyGraphics(renderer, sun, v, 1, 1920, 1080);
+    applyGraphics(renderer, sun, v, 1, 1920, 1080);
+    expect(setPixelRatio).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the scene kit keeps the old Graphics row working', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const DEVICE = { touch: false, shortSide: 1080 };
+
+  /**
+   * The smallest fake createScene runs on: a renderer with a canvas whose parent is a sized container, and a window that
+   * records its resize listener. What createScene touches: domElement.parentElement (clientWidth/Height),
+   * get/setPixelRatio, setSize, shadowMap.enabled, and window.devicePixelRatio / innerWidth / innerHeight /
+   * add- and removeEventListener.
+   */
+  function rig(start: Parameters<typeof createScene>[1], w = 1920, h = 1080, dpr = 2) {
+    const size = { w, h, reads: 0 };
+    const container = {
+      get clientWidth() { size.reads++; return size.w; },
+      get clientHeight() { size.reads++; return size.h; },
+    };
+    const win = { devicePixelRatio: dpr, innerWidth: 800, innerHeight: 600, onResize: null as null | (() => void) };
+    vi.stubGlobal('window', {
+      get devicePixelRatio() { return win.devicePixelRatio; },
+      innerWidth: 800, innerHeight: 600,
+      addEventListener: (_: string, f: () => void) => { win.onResize = f; },
+      removeEventListener: () => {},
+    });
+    let ratio = 1;
+    const sets: number[] = [];
+    const renderer = {
+      domElement: { parentElement: container },
+      getPixelRatio: () => ratio,
+      setPixelRatio: (r: number) => { ratio = r; sets.push(r); },
+      setSize: () => {},
+      shadowMap: { enabled: false },
+    } as unknown as THREE.WebGLRenderer;
+    const kit = createScene(renderer, start);
+    return { kit, renderer, size, win, sets, ratio: () => ratio };
+  }
+  const ratioOf = (preset: 'low' | 'medium' | 'high', scale: number, w = 1920, h = 1080, dpr = 2) =>
+    pixelRatioForBudget(w, h, dpr, presetValues(preset, DEVICE).pixelBudget, scale);
+
+  test('createScene turns the shadows on before it returns', () => {
+    const { kit, renderer } = rig('high');
+    expect(renderer.shadowMap.enabled).toBe(true);
+    expect(kit.lights.sun.castShadow).toBe(true);
+    expect(kit.lights.sun.shadow.mapSize.x).toBe(2048);
+    expect(kit.lights.sun.shadow.radius).toBe(2);
+  });
+
+  test('setQuality to another tier applies that tier\'s preset', () => {
+    const { kit, renderer, ratio } = rig('high');
+    expect(kit.setQuality('low', 1)).toBe(false); // high -> low keeps shadows on (1024)
+    expect(kit.lights.sun.shadow.mapSize.x).toBe(1024);
+    expect(kit.lights.sun.shadow.radius).toBe(1);
+    expect(ratio()).toBeCloseTo(ratioOf('low', 1));
+    expect(renderer.shadowMap.enabled).toBe(true);
+    expect(kit.quality.tier).toBe('low');
+  });
+
+  test('the same tier and scale again does nothing: no ratio set, no size read', () => {
+    const { kit, sets, size } = rig('high');
+    expect(kit.setQuality('low', 1)).toBe(false);
+    const setsBefore = sets.length, readsBefore = size.reads;
+    expect(kit.setQuality('low', 1)).toBe(false);
+    expect(kit.setQuality('low', 1)).toBe(false);
+    expect(sets.length).toBe(setsBefore);
+    expect(size.reads).toBe(readsBefore);
+  });
+
+  test('a new scale reapplies the last values at that scale', () => {
+    const { kit, ratio } = rig('high');
+    kit.setQuality('high', 0.8);
+    expect(ratio()).toBeCloseTo(ratioOf('high', 0.8));
+    expect(kit.quality).toEqual({ tier: 'high', scale: 0.8 });
+    expect(kit.lights.sun.shadow.mapSize.x).toBe(2048);
+  });
+
+  test('custom values from applyGraphics survive a setQuality at the tier asked for', () => {
+    const { kit } = rig('high');
+    const custom = { ...presetValues('high', DEVICE), shadows: 'ultra' as const };
+    kit.applyGraphics(custom, 1);
+    expect(kit.lights.sun.shadow.mapSize.x).toBe(4096);
+    kit.setQuality('high', 0.9);
+    expect(kit.lights.sun.shadow.mapSize.x).toBe(4096);
+    expect(kit.lights.sun.shadow.radius).toBe(2);
+  });
+
+  test('resize works the ratio out afresh from the new size, screen ratio, last values and last scale', () => {
+    const { kit, size, win, ratio } = rig('high');
+    kit.setQuality('high', 0.9);
+    expect(ratio()).toBeCloseTo(ratioOf('high', 0.9));
+    size.w = 1280; size.h = 720; win.devicePixelRatio = 1; // a monitor change
+    kit.resize();
+    expect(ratio()).toBeCloseTo(ratioOf('high', 0.9, 1280, 720, 1));
+    expect(ratio()).toBeCloseTo(0.9);
+    win.onResize?.(); // and the window's own listener does the same
+    expect(ratio()).toBeCloseTo(0.9);
   });
 });

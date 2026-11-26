@@ -1,0 +1,735 @@
+import { describe, expect, test } from 'vitest';
+import type { KV } from '../../../src/core/save';
+import { GraphicsController } from '../../../src/render/gfx/controller';
+import type { GraphicsView } from '../../../src/render/gfx/controller';
+import { PRESET_LABEL, SETTING_LABEL, crashNotice, restoredNotice, stepNotice, streakNotice } from '../../../src/render/gfx/copy';
+import { GRAPHICS_KEY, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
+import type { AutoRecord, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from '../../../src/render/gfx/settings';
+
+const desk: Device = { touch: false, shortSide: 1080 };
+
+class FakeKV implements KV {
+  data = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.data.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.data.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.data.delete(k);
+  }
+  saved(): Record<string, unknown> {
+    return JSON.parse(this.data.get(GRAPHICS_KEY) as string) as Record<string, unknown>;
+  }
+}
+
+class FakeView implements GraphicsView {
+  calls: [GraphicsValues, number][] = [];
+  /** What applyGraphics answers: true when shadows turned on or off. */
+  answer = false;
+  applyGraphics(v: GraphicsValues, scale: number): boolean {
+    this.calls.push([v, scale]);
+    return this.answer;
+  }
+}
+
+interface Rig {
+  kv: FakeKV;
+  c: GraphicsController;
+  view: FakeView;
+  notices: string[];
+}
+
+function rig(opts: { kv?: FakeKV; legacy?: 'auto' | 'high' | 'low'; fallback?: Preset; available?: ReadonlySet<SettingKey>; settings?: GraphicsSettings; attach?: boolean } = {}): Rig {
+  const kv = opts.kv ?? new FakeKV();
+  const fallback = opts.fallback ?? 'high';
+  const settings = opts.settings ?? loadGraphics(kv, desk, opts.legacy ?? 'high', fallback);
+  const notices: string[] = [];
+  const view = new FakeView();
+  const c = new GraphicsController(kv, settings, desk, () => fallback, (t) => notices.push(t), opts.available);
+  if (opts.attach !== false) c.attach(view);
+  return { kv, c, view, notices };
+}
+
+const SHADOW_RANK = ['off', 'low', 'medium', 'high', 'ultra'];
+
+/**
+ * A device whose frame rate is `full` fps at full scale, falls with the scale squared, and rises 12% for each level
+ * the shadows have been stepped down. Like the smooth tests, so a flat cap is never mistaken for a slow device.
+ */
+function fpsOf(c: GraphicsController, full: number): number {
+  const stepped = SHADOW_RANK.indexOf(c.settings.values.shadows) - SHADOW_RANK.indexOf(c.effective().shadows);
+  return (full / (c.scale * c.scale)) * 1.12 ** stepped;
+}
+
+/** Plays frames of the modelled device until `until` is true or `limit` seconds pass. Returns the seconds played. */
+function play(c: GraphicsController, full: number, until: () => boolean, limit = 300): number {
+  let t = 0;
+  while (t < limit && !until()) {
+    const dt = 1 / fpsOf(c, full);
+    t += dt;
+    c.frame(dt);
+  }
+  return t;
+}
+
+/** Plays a flat frame rate (a cap) for `seconds`. */
+function playFlat(c: GraphicsController, fps: number, seconds: number): void {
+  for (let i = 0; i < Math.round(seconds * fps); i++) c.frame(1 / fps);
+}
+
+describe('copy', () => {
+  test('the strings are the design\'s', () => {
+    expect(SETTING_LABEL.ao).toBe('Soft corner shadows');
+    expect(SETTING_LABEL.shadows).toBe('Shadows');
+    expect(SETTING_LABEL.grass).toBe('Grass');
+    expect(SETTING_LABEL.detail).toBe('Detail distance');
+    expect(SETTING_LABEL.glow).toBe('Glow & colour');
+    expect(SETTING_LABEL.fx).toBe('Fog, smoke & fireflies');
+    expect(PRESET_LABEL).toEqual({ low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' });
+    expect(stepNotice('shadows')).toBe('Graphics: Shadows turned down to keep the game smooth. Undo it in Settings → Graphics.');
+    expect(streakNotice('medium')).toBe('The game has often needed lowering. The Medium preset may run better.');
+    expect(crashNotice('low')).toBe("Shiftwall didn't start properly last time, so graphics are now Low.");
+    expect(restoredNotice('high')).toBe('Graphics restarted at High.');
+  });
+
+  test('every setting has a label', () => {
+    for (const k of Object.keys(presetValues('high', desk))) if (k !== 'pixelBudget') expect(SETTING_LABEL[k as SettingKey].length).toBeGreaterThan(0);
+  });
+});
+
+describe('attach, choose, set', () => {
+  test('attach applies the effective values at once', () => {
+    const { c, view } = rig({ attach: false });
+    const v = new FakeView();
+    c.attach(v);
+    expect(v.calls).toHaveLength(1);
+    expect(v.calls[0][0]).toEqual(presetValues('high', desk));
+    expect(v.calls[0][1]).toBe(1);
+    expect(view.calls).toHaveLength(0);
+    c.attach(null); // no view: nothing to apply, nothing thrown
+    c.choose('low');
+  });
+
+  test('choosing a preset saves it and applies it', () => {
+    const { c, kv, view } = rig();
+    c.choose('medium');
+    expect(c.settings.choice).toBe('medium');
+    expect(kv.saved().choice).toBe('medium');
+    expect(kv.saved().values).toEqual(presetValues('medium', desk));
+    expect(view.calls.at(-1)?.[0]).toEqual(presetValues('medium', desk));
+    expect(c.effective()).toEqual(presetValues('medium', desk));
+  });
+
+  test('choose keeps Show frame rate, and set of showFps keeps the choice', () => {
+    const { c } = rig();
+    c.set('showFps', true);
+    expect(c.settings.choice).toBe('high');
+    c.choose('low');
+    expect(c.settings.values.showFps).toBe(true);
+  });
+
+  test('set saves the value and the choice becomes Custom', () => {
+    const { c, kv, view } = rig();
+    c.set('shadows', 'low');
+    expect(c.settings.choice).toBe('custom');
+    expect(kv.saved().choice).toBe('custom');
+    expect((kv.saved().values as GraphicsValues).shadows).toBe('low');
+    expect(view.calls.at(-1)?.[0].shadows).toBe('low');
+    expect(c.effective().shadows).toBe('low');
+  });
+
+  test('subscribers hear saved changes and can unsubscribe', () => {
+    const { c } = rig();
+    let n = 0;
+    const off = c.subscribe(() => n++);
+    c.choose('low');
+    c.set('showFps', true);
+    c.markFirstRunDone();
+    expect(n).toBe(3);
+    expect(c.settings.firstRunDone).toBe(true);
+    off();
+    c.choose('high');
+    expect(n).toBe(3);
+  });
+
+  test('a storage that refuses writes never throws', () => {
+    const bad: KV = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('full');
+      },
+      removeItem: () => undefined,
+    };
+    const c = new GraphicsController(bad, loadGraphics(bad, desk, 'high', 'high'), desk, () => 'high', () => undefined);
+    c.choose('low');
+    c.set('shadows', 'off');
+    expect(c.effective().shadows).toBe('off');
+    const none = new GraphicsController(null, loadGraphics(null, desk, 'high', 'high'), desk, () => 'high', () => undefined);
+    none.choose('low');
+    expect(none.settings.choice).toBe('low');
+  });
+});
+
+describe('read-only views', () => {
+  test('settings, effective() and applyGraphics values cannot be written (a type-level check)', () => {
+    // Never called: it only has to compile. Each line below must fail to compile, or typecheck fails on the unused directive.
+    const writes = (c: GraphicsController): void => {
+      const s = c.settings;
+      const e = c.effective();
+      // @ts-expect-error the choice is read-only
+      s.choice = 'low';
+      // @ts-expect-error the values are read-only all the way down
+      s.values.shadows = 'low';
+      // @ts-expect-error through the getter as well
+      c.settings.values.ao = false;
+      // @ts-expect-error the effective values are read-only
+      e.ao = false;
+      if (s.auto) {
+        // @ts-expect-error the auto record is read-only
+        s.auto.preset = 'low';
+        // @ts-expect-error its measurements too
+        s.auto.measured.push({ preset: 'low', ms: 1 });
+      }
+      const v: GraphicsView = {
+        applyGraphics: (x) => {
+          // @ts-expect-error the values handed to the view are read-only
+          x.ao = false;
+          return false;
+        },
+      };
+      v.applyGraphics(e, 1);
+    };
+    expect(writes).toBeTypeOf('function');
+    const { c } = rig();
+    expect(c.settings.values.ao).toBe(true); // reading is fine
+  });
+});
+
+describe('lowerOne', () => {
+  test('lowerOne saves the next preset down and returns it', () => {
+    const { c, kv, view } = rig();
+    expect(c.lowerOne()).toBe('medium');
+    expect(c.settings.choice).toBe('medium');
+    expect(kv.saved().choice).toBe('medium');
+    expect(view.calls.at(-1)?.[0]).toEqual(presetValues('medium', desk));
+    expect(c.lowerOne()).toBe('low');
+    expect(c.lowerOne()).toBe('low');
+  });
+
+  test('from Auto it lowers from the auto preset, and becomes that preset by name', () => {
+    const { c } = rig({ legacy: 'auto', fallback: 'ultra' });
+    expect(c.autoPreset()).toBe('ultra');
+    expect(c.lowerOne()).toBe('high');
+    expect(c.settings.choice).toBe('high');
+  });
+});
+
+describe('Auto', () => {
+  test('a saved Auto with a record at Medium gives the Medium values, though the fallback is High', () => {
+    const kv = new FakeKV();
+    const record: AutoRecord = { renderer: 'Test GPU', preset: 'medium', measured: [] };
+    const first = loadGraphics(kv, desk, 'auto', 'high'); // choice auto, values High
+    first.auto = record;
+    expect(first.values).toEqual(presetValues('high', desk));
+    const { c } = rig({ kv, settings: first, fallback: 'high' });
+    expect(c.autoPreset()).toBe('medium');
+    expect(c.settings.choice).toBe('auto');
+    expect(c.effective()).toEqual(presetValues('medium', desk));
+    expect(kv.saved().values).toEqual(presetValues('medium', desk));
+  });
+
+  test('with no record the fallback is the auto preset', () => {
+    const { c } = rig({ legacy: 'auto', fallback: 'low' });
+    expect(c.autoPreset()).toBe('low');
+    expect(c.effective()).toEqual(presetValues('low', desk));
+  });
+
+  test('setAuto saves the record and Auto\'s values follow it; another choice keeps its values', () => {
+    const { c, kv, view } = rig({ legacy: 'auto', fallback: 'high' });
+    c.setAuto({ renderer: 'GPU', preset: 'low', measured: [{ preset: 'low', ms: 12 }] });
+    expect(c.autoPreset()).toBe('low');
+    expect(kv.saved().auto).toEqual({ renderer: 'GPU', preset: 'low', measured: [{ preset: 'low', ms: 12 }] });
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    expect(view.calls.at(-1)?.[0]).toEqual(presetValues('low', desk));
+
+    c.choose('ultra');
+    const before = view.calls.length;
+    c.setAuto({ renderer: 'GPU', preset: 'medium', measured: [] });
+    expect(c.settings.choice).toBe('ultra');
+    expect(c.effective()).toEqual(presetValues('ultra', desk));
+    expect(c.autoPreset()).toBe('medium');
+    expect(view.calls.length).toBe(before); // nothing the player sees changed
+  });
+});
+
+describe('keeping it smooth', () => {
+  test('an automatic step is applied and announced, but never saved', () => {
+    const { c, kv, view, notices } = rig(); // High: shadows 'high'; in stage 0 only shadows steps
+    view.answer = true;
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.effective().shadows).toBe('medium');
+    expect(view.calls.at(-1)?.[0].shadows).toBe('medium');
+    expect(c.settings.values.shadows).toBe('high');
+    expect((kv.saved().values as GraphicsValues).shadows).toBe('high');
+    expect(kv.saved().choice).toBe('high');
+    expect(notices[0]).toBe(stepNotice('shadows'));
+    expect(notices).toHaveLength(1);
+    expect(c.scale).toBe(0.7); // resolution went first
+  });
+
+  test('every step is announced, so shadows going down two levels says so twice', () => {
+    const { c, notices } = rig();
+    play(c, 5, () => false, 400); // always slow; each shadow level gains 12%
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.effective().shadows).toBe('low');
+    expect(notices).toEqual([stepNotice('shadows'), stepNotice('shadows')]);
+  });
+
+  test('a wider available set lets other settings step first', () => {
+    const { c, notices } = rig({ available: new Set<SettingKey>(['ao', 'shadows', 'dynamicRes']) });
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.lowered()).toEqual(['ao']);
+    expect(c.effective().ao).toBe(false);
+    expect(c.settings.values.ao).toBe(true);
+    expect(notices[0]).toBe(stepNotice('ao'));
+  });
+
+  test('Undo restores the setting and stops stepping it this session', () => {
+    const { c, notices, view } = rig();
+    let heard = 0;
+    c.subscribe(() => heard++);
+    play(c, 16, () => c.lowered().length > 0);
+    const before = heard;
+    c.undo('shadows');
+    expect(c.lowered()).toEqual([]);
+    expect(c.effective().shadows).toBe('high');
+    expect(view.calls.at(-1)?.[0].shadows).toBe('high');
+    expect(heard).toBeGreaterThan(before);
+    // Still too slow for ten minutes: shadows is blocked, nothing else is shown, so nothing steps.
+    play(c, 16, () => false, 600);
+    expect(c.lowered()).toEqual([]);
+    expect(c.effective().shadows).toBe('high');
+    expect(notices).toEqual([stepNotice('shadows')]);
+  });
+
+  test('a step the game itself finds useless is dropped silently', () => {
+    const { c, notices, view } = rig();
+    c.set('dynamicRes', false); // nothing to probe: a 30 fps cap meets a step, then its undo
+    let heard = 0;
+    c.subscribe(() => heard++);
+    let sawStep = false;
+    for (let i = 0; i < 30 * 40; i++) {
+      c.frame(1 / 30);
+      if (c.lowered().length > 0) {
+        sawStep = true;
+        expect(heard).toBe(1);
+      }
+    }
+    expect(sawStep).toBe(true);
+    expect(c.lowered()).toEqual([]);
+    expect(c.effective().shadows).toBe('high');
+    expect(view.calls.at(-1)?.[0].shadows).toBe('high');
+    expect(notices).toEqual([stepNotice('shadows')]); // the step was announced; its undo says nothing
+    expect(heard).toBe(2); // the step and the undo
+  });
+
+  test('an Undo while the step settles stops that setting only: the next one still steps', () => {
+    const { c, notices } = rig({ available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.lowered()).toEqual(['shadows']);
+    c.undo('shadows'); // right after the step, in its settle window
+    play(c, 16, () => c.lowered().includes('grass'), 120);
+    expect(c.lowered()).toEqual(['grass']);
+    expect(c.effective().grass).toBe('short');
+    expect(c.effective().shadows).toBe('high');
+    expect(notices).toEqual([stepNotice('shadows'), stepNotice('grass')]);
+  });
+
+  test('a set() of the stepped setting while it settles does not stop the others either', () => {
+    const { c } = rig({ available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
+    play(c, 16, () => c.lowered().length > 0);
+    c.set('shadows', 'high');
+    play(c, 16, () => c.lowered().includes('shadows') || c.lowered().includes('grass'), 120);
+    expect(c.lowered().length).toBe(1); // it went on stepping
+  });
+
+  test('a KeepSmooth undo of a second step leaves the first step\'s level', () => {
+    const { c, notices } = rig();
+    // 12% faster for the first level of shadows given up, nothing for the second.
+    const fps = (): number => (16 / (c.scale * c.scale)) * (c.effective().shadows === 'high' ? 1 : 1.12);
+    let t = 0;
+    let lowest = 'high';
+    while (t < 300) {
+      const dt = 1 / fps();
+      t += dt;
+      c.frame(dt);
+      if (c.effective().shadows === 'low') lowest = 'low';
+    }
+    expect(lowest).toBe('low'); // it did take the second step
+    expect(c.effective().shadows).toBe('medium'); // and its undo went back to the first step's level, not the saved one
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.settings.values.shadows).toBe('high');
+    expect(notices).toEqual([stepNotice('shadows'), stepNotice('shadows')]); // both announced; the undo is silent
+  });
+
+  test('steps never outrank the saved values: setAuto to a lower preset drops a step that is no longer below', () => {
+    const { c, view, kv } = rig({ legacy: 'auto', fallback: 'high' });
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.effective().shadows).toBe('medium');
+    c.setAuto({ renderer: 'GPU', preset: 'low', measured: [] });
+    expect(c.settings.values.shadows).toBe('low');
+    expect(c.effective()).toEqual(c.settings.values);
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    expect(c.lowered()).toEqual([]);
+    expect(view.calls.at(-1)?.[0]).toEqual(presetValues('low', desk));
+    expect((kv.saved().values as GraphicsValues).shadows).toBe('low');
+  });
+
+  test('a step that is still below the new saved value stays', () => {
+    const { c } = rig({ legacy: 'auto', fallback: 'high' });
+    play(c, 16, () => c.lowered().length > 0);
+    c.setAuto({ renderer: 'GPU', preset: 'ultra', measured: [] });
+    expect(c.settings.values.shadows).toBe('ultra');
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.effective().shadows).toBe('medium');
+  });
+
+  test('a frame cap never steps when dynamic resolution is on', () => {
+    const { c, notices } = rig();
+    playFlat(c, 30, 120);
+    expect(c.lowered()).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  test('scale moves apply but are not heard by subscribers', () => {
+    const { c, view } = rig();
+    let heard = 0;
+    c.subscribe(() => heard++);
+    const before = view.calls.length;
+    play(c, 16, () => c.scale < 1);
+    expect(c.scale).toBeCloseTo(0.9);
+    expect(heard).toBe(0);
+    expect(view.calls.length).toBe(before + 1);
+    expect(view.calls.at(-1)?.[1]).toBeCloseTo(0.9);
+  });
+
+  test('choosing mid-session clears steps, blocks and the scale', () => {
+    const { c } = rig();
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.lowered()).toEqual(['shadows']);
+    c.choose('high');
+    expect(c.lowered()).toEqual([]);
+    expect(c.effective().shadows).toBe('high');
+    expect(c.scale).toBe(1);
+    // Blocks are cleared too: an Undo, then a choose, lets shadows step again.
+    play(c, 16, () => c.lowered().length > 0);
+    c.undo('shadows');
+    c.choose('high');
+    play(c, 16, () => c.lowered().length > 0);
+    expect(c.lowered()).toEqual(['shadows']);
+  });
+
+  test('lowerOne also clears steps', () => {
+    const { c } = rig();
+    play(c, 16, () => c.lowered().length > 0);
+    c.lowerOne();
+    expect(c.lowered()).toEqual([]);
+    expect(c.effective()).toEqual(presetValues('medium', desk));
+  });
+
+  test('set of a stepped setting drops its step; set of another setting keeps KeepSmooth', () => {
+    const { c } = rig();
+    play(c, 16, () => c.lowered().length > 0);
+    c.set('showFps', true);
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.scale).toBe(0.7);
+    c.set('shadows', 'ultra');
+    expect(c.lowered()).toEqual([]);
+    expect(c.effective().shadows).toBe('ultra');
+  });
+
+  test('set of dynamicRes, resScale or fpsLimit starts KeepSmooth afresh', () => {
+    for (const change of [
+      (c: GraphicsController) => c.set('resScale', 0.9),
+      (c: GraphicsController) => c.set('fpsLimit', 30),
+      (c: GraphicsController) => c.set('dynamicRes', true),
+    ]) {
+      const { c } = rig();
+      play(c, 16, () => c.scale < 0.8);
+      expect(c.scale).toBeLessThan(0.8);
+      change(c);
+      expect(c.scale).toBe(1); // dynamic resolution starts again from the top
+    }
+  });
+
+  test('the effective values are one cached object until something changes', () => {
+    const { c } = rig();
+    const e = c.effective();
+    expect(c.effective()).toBe(e);
+    playFlat(c, 60, 1);
+    expect(c.effective()).toBe(e);
+    c.set('showFps', true);
+    expect(c.effective()).not.toBe(e);
+    expect(e.showFps).toBe(false); // the old object was not changed under anyone
+  });
+});
+
+describe('the recompile flag', () => {
+  test('a true from applyGraphics shows on the next frame() only, once', () => {
+    const { c, view } = rig({ attach: false });
+    view.answer = true;
+    c.attach(view);
+    expect(c.frame(1 / 60)).toBe(true);
+    expect(c.frame(1 / 60)).toBe(false);
+    c.choose('low');
+    expect(c.frame(1 / 60)).toBe(true);
+    expect(c.frame(1 / 60)).toBe(false);
+    c.set('shadows', 'off');
+    expect(c.frame(1 / 60)).toBe(true);
+    c.undo('shadows');
+    expect(c.frame(1 / 60)).toBe(true);
+    c.lowerOne();
+    expect(c.frame(1 / 60)).toBe(true);
+    c.setAuto({ renderer: 'x', preset: 'low', measured: [] });
+    c.choose('auto');
+    expect(c.frame(1 / 60)).toBe(true);
+    expect(c.frame(1 / 60)).toBe(false);
+  });
+
+  test('a false from applyGraphics never raises it', () => {
+    const { c } = rig();
+    c.choose('low');
+    c.set('shadows', 'high');
+    expect(c.frame(1 / 60)).toBe(false);
+  });
+
+  test('a step inside frame() returns true on that very frame; so does a scale change', () => {
+    const { c, view } = rig();
+    view.answer = true;
+    c.frame(1 / 60); // takes the attach's flag
+    const seen: boolean[] = [];
+    let t = 0;
+    let stepped = false;
+    while (t < 100 && !stepped) {
+      const dt = 1 / fpsOf(c, 16);
+      t += dt;
+      const had = c.lowered().length;
+      const r = c.frame(dt);
+      if (r) seen.push(c.lowered().length > had);
+      stepped = c.lowered().length > 0;
+    }
+    // Three scale changes (0.9, 0.8, 0.7) each flagged, then the step.
+    expect(seen).toEqual([false, false, false, true]);
+  });
+
+  test('without a view there is nothing to recompile', () => {
+    const { c } = rig({ attach: false });
+    c.choose('low');
+    expect(c.frame(1 / 60)).toBe(false);
+  });
+});
+
+describe('the session streak', () => {
+  /** One session: a controller on the shared kv; plays to a first step if `step`. */
+  function session(kv: FakeKV, step: boolean): Rig {
+    const r = rig({ kv });
+    if (step) play(r.c, 16, () => r.c.settings.steppedLastSession); // until its step has been kept
+    return r;
+  }
+
+  test('three sessions running that needed a step suggest the lower preset once', () => {
+    const kv = new FakeKV();
+    const s1 = session(kv, true);
+    expect(s1.notices).toEqual([stepNotice('shadows')]);
+    expect(kv.saved().smoothStreak).toBe(1);
+    expect(kv.saved().steppedLastSession).toBe(true);
+
+    const s2 = session(kv, true);
+    expect(s2.notices).toEqual([stepNotice('shadows')]);
+    expect(kv.saved().smoothStreak).toBe(2);
+
+    const s3 = rig({ kv });
+    play(s3.c, 16, () => s3.c.lowered().length > 0);
+    expect(s3.notices).toEqual([stepNotice('shadows')]); // not yet: the step has to help first
+    expect(s3.c.settings.steppedLastSession).toBe(false);
+    expect(kv.saved().smoothStreak).toBe(2);
+    play(s3.c, 16, () => s3.c.settings.steppedLastSession);
+    expect(s3.notices).toEqual([stepNotice('shadows'), streakNotice('medium')]); // High's one below, once the check passed
+    expect(kv.saved().smoothStreak).toBe(0);
+    expect(kv.saved().steppedLastSession).toBe(true);
+    // More steps in the same session do not count again or repeat it.
+    play(s3.c, 16, () => false, 400); // the same device, so the second step gains too and is kept
+    expect(s3.notices.filter((n) => n === streakNotice('medium'))).toHaveLength(1); // the streak notice is not repeated
+    expect(kv.saved().smoothStreak).toBe(0);
+
+    // The next session starts the count again.
+    const s4 = session(kv, true);
+    expect(s4.notices).toEqual([stepNotice('shadows')]);
+    expect(kv.saved().smoothStreak).toBe(1);
+  });
+
+  test('a step that gained nothing (a cap) does not count toward the streak', () => {
+    const kv = new FakeKV();
+    // Three sessions pinned at 30 fps with nothing to probe: each takes one step and has it undone as useless.
+    for (let i = 0; i < 3; i++) {
+      const { c, notices } = rig({ kv });
+      if (i === 0) c.set('dynamicRes', false);
+      playFlat(c, 30, 40);
+      expect(c.lowered()).toEqual([]);
+      expect(notices).toEqual([stepNotice('shadows')]); // no streak notice
+      expect(kv.saved().smoothStreak).toBe(0);
+      expect(kv.saved().steppedLastSession).toBe(false);
+    }
+  });
+
+  test('a cap after a real step leaves the streak as it was', () => {
+    const kv = new FakeKV();
+    session(kv, true); // streak 1
+    expect(kv.saved().smoothStreak).toBe(1);
+    const { c, notices } = rig({ kv });
+    c.set('dynamicRes', false);
+    playFlat(c, 30, 40);
+    expect(c.lowered()).toEqual([]);
+    expect(kv.saved().smoothStreak).toBe(1);
+    expect(kv.saved().steppedLastSession).toBe(false);
+    expect(notices).toEqual([stepNotice('shadows')]);
+  });
+
+  test('a streak of two plus a capped step sends no streak notice at all', () => {
+    const kv = new FakeKV();
+    session(kv, true);
+    session(kv, true);
+    expect(kv.saved().smoothStreak).toBe(2);
+    const { c, notices } = rig({ kv });
+    c.set('dynamicRes', false);
+    playFlat(c, 30, 40);
+    expect(notices).toEqual([stepNotice('shadows')]); // the step, and no word of a streak
+    expect(kv.saved().smoothStreak).toBe(2);
+    expect(kv.saved().steppedLastSession).toBe(false);
+  });
+
+  test('a step the player undid before it was judged does not count; nor does a capped one after it', () => {
+    const kv = new FakeKV();
+    const { c } = rig({ kv, available: new Set<SettingKey>(['shadows', 'grass', 'dynamicRes']) });
+    c.set('dynamicRes', false);
+    playFlat(c, 30, 5); // the step comes at 4 s; its judgement not before 8 s
+    expect(c.lowered()).toEqual(['shadows']);
+    c.undo('shadows');
+    playFlat(c, 30, 40); // grass steps, then is undone as useless
+    expect(c.lowered()).toEqual([]);
+    expect(kv.saved().smoothStreak).toBe(0);
+    expect(kv.saved().steppedLastSession).toBe(false);
+  });
+
+  test('subscribers are told when a step is kept and the streak is saved', () => {
+    const { c, kv } = rig();
+    let heard = 0;
+    c.subscribe(() => heard++);
+    play(c, 16, () => c.lowered().length > 0);
+    const atStep = heard;
+    expect(c.settings.steppedLastSession).toBe(false);
+    play(c, 16, () => c.settings.steppedLastSession);
+    expect(heard).toBeGreaterThan(atStep);
+    expect(kv.saved().steppedLastSession).toBe(true);
+  });
+
+  test('a session with no step restarts the count', () => {
+    const kv = new FakeKV();
+    session(kv, true);
+    expect(kv.saved().smoothStreak).toBe(1);
+    const quiet = session(kv, false);
+    expect(kv.saved().steppedLastSession).toBe(false); // read at load, then saved as false
+    expect(quiet.notices).toEqual([]);
+    session(kv, true);
+    expect(kv.saved().smoothStreak).toBe(1);
+    expect(kv.saved().steppedLastSession).toBe(true);
+  });
+
+  test('at load steppedLastSession is read, then saved as false', () => {
+    const kv = new FakeKV();
+    session(kv, true);
+    expect(kv.saved().steppedLastSession).toBe(true);
+    const { c } = rig({ kv });
+    expect(kv.saved().steppedLastSession).toBe(false);
+    expect(kv.saved().smoothStreak).toBe(1);
+    expect(c.settings.steppedLastSession).toBe(false);
+  });
+
+  test('the streak notice names the preset below the one Auto stands on', () => {
+    const kv = new FakeKV();
+    const run = (): Rig => {
+      const r = rig({ kv, legacy: 'auto', fallback: 'high' });
+      r.c.setAuto({ renderer: 'GPU', preset: 'medium', measured: [] }); // Auto stands on Medium, not the fallback
+      play(r.c, 16, () => r.c.settings.steppedLastSession);
+      return r;
+    };
+    run();
+    run();
+    const s3 = run();
+    expect(s3.c.settings.choice).toBe('auto');
+    expect(s3.notices).toEqual([stepNotice('shadows'), streakNotice('low')]);
+  });
+});
+
+describe('drawDue, the frame-rate limit', () => {
+  const HZ60 = 1000 / 60;
+
+  test('30 draws every other 60 Hz frame; 60 draws every frame; no limit draws every frame', () => {
+    const { c } = rig();
+    c.set('fpsLimit', 30);
+    let drawn = 0;
+    const pattern: boolean[] = [];
+    for (let i = 0; i < 120; i++) {
+      const d = c.drawDue(i * HZ60);
+      pattern.push(d);
+      if (d) drawn++;
+    }
+    expect(drawn).toBe(60);
+    expect(pattern.slice(0, 6)).toEqual([true, false, true, false, true, false]);
+
+    c.set('fpsLimit', 60);
+    expect(Array.from({ length: 60 }, (_, i) => c.drawDue(10_000 + i * HZ60)).every(Boolean)).toBe(true);
+
+    c.set('fpsLimit', 0);
+    expect(Array.from({ length: 60 }, (_, i) => c.drawDue(20_000 + i * 3)).every(Boolean)).toBe(true);
+  });
+
+  test('the first call always draws, and a skipped frame is not made up', () => {
+    const { c } = rig();
+    c.set('fpsLimit', 30);
+    expect(c.drawDue(5000)).toBe(true);
+    expect(c.drawDue(5000 + 33)).toBe(true); // >= 1000/30 - 2 = 31.33
+    expect(c.drawDue(5000 + 33 + 20)).toBe(false);
+    expect(c.drawDue(5000 + 33 + 40)).toBe(true);
+    // A long pause draws once, and the next frame waits its turn: no catch-up.
+    expect(c.drawDue(9000)).toBe(true);
+    expect(c.drawDue(9000 + HZ60)).toBe(false);
+  });
+
+  test('changing fpsLimit through set or choose makes the next call draw', () => {
+    const { c } = rig();
+    c.set('fpsLimit', 30);
+    expect(c.drawDue(1000)).toBe(true);
+    expect(c.drawDue(1001)).toBe(false);
+    c.set('fpsLimit', 30);
+    expect(c.drawDue(1002)).toBe(true);
+    expect(c.drawDue(1003)).toBe(false);
+    c.choose('low'); // Low on a desktop is 60
+    expect(c.drawDue(1004)).toBe(true);
+    expect(c.drawDue(1005)).toBe(false);
+    c.set('showFps', true); // not the limit: no reset
+    expect(c.drawDue(1006)).toBe(false);
+  });
+
+  test('a 60 limit holds 60 fps when frames come faster', () => {
+    const { c } = rig();
+    expect(c.effective().fpsLimit).toBe(60);
+    let drawn = 0;
+    for (let i = 0; i < 240; i++) if (c.drawDue(i * (1000 / 240))) drawn++; // 240 Hz for one second
+    expect(drawn).toBeGreaterThanOrEqual(55);
+    expect(drawn).toBeLessThanOrEqual(64);
+  });
+});
