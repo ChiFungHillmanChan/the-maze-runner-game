@@ -199,6 +199,9 @@ export const CONFIG = {
     maxFrame: 0.25,
   },
 
+  /** The people. height: metres a figure stands in its bind pose (render/characters prepareBody). */
+  PEOPLE: { height: 1.75 },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */

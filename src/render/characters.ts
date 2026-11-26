@@ -1,0 +1,204 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { CONFIG } from '../config';
+import type { BodyId, Palette } from '../people/bodies';
+import { codeClip, type CodeClipName } from './clips';
+
+// The people's figures: the packed bodies (public/characters, scripts/pack-characters.mjs) made into one skinned draw
+// each, tinted per person by vertex colour, and the clips they move with.
+
+/** What a figure can be doing. Every animation goes through CLIP_NAMES. */
+export type Motion =
+  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'sit' | 'lie' | 'hurt' | 'pickUp';
+
+/**
+ * The one clip-name map: each motion's clip in anims.glb, or `code:<name>` for one built in code (render/clips). The
+ * pack has no lying, hurt or carrying clips as such: Death ends lying, RecieveHit (the pack's spelling) is a flinch,
+ * Walk_Carry carries.
+ */
+export const CLIP_NAMES: Record<Motion, string> = {
+  idle: 'Idle',
+  walk: 'Walk',
+  jog: 'Run',
+  crouchWalk: 'code:crouchWalk',
+  talk: 'code:talk',
+  chop: 'code:chop',
+  dig: 'code:dig',
+  carry: 'Walk_Carry',
+  sit: 'SitDown',
+  lie: 'Death',
+  hurt: 'RecieveHit',
+  pickUp: 'PickUp',
+};
+
+/** Motions played once and held on their last frame: sat down, lying. */
+export const HOLD_LAST = new Set<Motion>(['sit', 'lie']);
+
+const CODE_PREFIX = 'code:';
+
+/**
+ * Which palette colour each of the pack's part materials takes, by the material's name. Face, Eyes and any name not
+ * here keep the pack's own colour.
+ */
+export const PART_ROLE: Record<string, keyof Palette | 'keep'> = {
+  Skin: 'skin',
+  Hair: 'hair',
+  Eyebrows: 'hair',
+  Shirt: 'shirt',
+  Vest: 'shirt',
+  Coat: 'shirt',
+  Jacket: 'shirt',
+  Pants: 'trousers',
+  Belt: 'accent',
+  Hat: 'accent',
+  Shoes: 'accent',
+  Tie: 'accent',
+  Apron: 'accent',
+  Face: 'keep',
+  Eyes: 'keep',
+};
+
+function roleOf(part: string): keyof Palette | 'keep' {
+  return Object.hasOwn(PART_ROLE, part) ? PART_ROLE[part] : 'keep';
+}
+
+/** A body ready to copy: one skinned mesh under `root`, its vertices marked with their part (an index into `parts`). */
+export interface BodyTemplate {
+  root: THREE.Object3D;
+  mesh: THREE.SkinnedMesh;
+  /** The source part materials' names, in the order the `part` attribute indexes them. */
+  parts: readonly string[];
+}
+
+function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
+  const out: THREE.SkinnedMesh[] = [];
+  root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) out.push(o as THREE.SkinnedMesh); });
+  return out;
+}
+
+/** The attributes a figure draws with; anything else a primitive carries is dropped. */
+const KEPT = ['position', 'normal', 'skinIndex', 'skinWeight'] as const;
+
+/**
+ * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, merged into one
+ * SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's material name in `parts`) and a
+ * per-vertex `color` holding the part's source colour; one flat-shaded vertex-colour material. The root is scaled so
+ * the bind pose stands `height` m tall.
+ */
+export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height): BodyTemplate {
+  root.updateMatrixWorld(true);
+  const prims = skinnedMeshes(root);
+  if (prims.length === 0) throw new Error('prepareBody: the body has no skinned mesh');
+  const first = prims[0];
+  const parts: string[] = [];
+  const geometries = prims.map((m) => {
+    // GLTFLoader puts a mesh's primitives side by side on one skeleton, so they share one space.
+    if (m.skeleton !== first.skeleton || m.parent !== first.parent) throw new Error('prepareBody: the parts are not on one skeleton');
+    const mat = m.material as THREE.MeshStandardMaterial;
+    let part = parts.indexOf(mat.name);
+    if (part < 0) part = parts.push(mat.name) - 1;
+    const g = new THREE.BufferGeometry();
+    for (const name of KEPT) {
+      const a = m.geometry.getAttribute(name);
+      if (!a) throw new Error(`prepareBody: part ${mat.name} has no ${name}`);
+      g.setAttribute(name, a);
+    }
+    const n = g.getAttribute('position').count;
+    g.setIndex(m.geometry.index ?? [...Array(n).keys()]);
+    g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
+    const c = mat.color ?? new THREE.Color(1, 1, 1);
+    const color = new Float32Array(3 * n);
+    for (let v = 0; v < n; v++) color.set([c.r, c.g, c.b], 3 * v);
+    g.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    return g;
+  });
+  const merged = mergeGeometries(geometries, false);
+  if (!merged) throw new Error('prepareBody: the parts would not merge');
+
+  const mesh = new THREE.SkinnedMesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true }));
+  mesh.name = 'figure';
+  first.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+  const parent = first.parent!;
+  for (const m of prims) m.removeFromParent();
+  parent.add(mesh);
+  mesh.bind(first.skeleton, first.bindMatrix);
+
+  // The bind pose's height in the root's own space; its scale then makes it `height` m.
+  const toRoot = root.matrixWorld.clone().invert().multiply(first.matrixWorld);
+  const box = new THREE.Box3().setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute).applyMatrix4(toRoot);
+  root.scale.setScalar(height / (box.max.y - box.min.y));
+  root.updateMatrixWorld(true);
+  return { root, mesh, parts };
+}
+
+/**
+ * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,
+ * except a new per-vertex `color` that paints each part in the palette's colour for its role (PART_ROLE).
+ */
+export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
+  const root = cloneSkinned(t.root);
+  const [mesh] = skinnedMeshes(root);
+  const src = t.mesh.geometry;
+  const geo = new THREE.BufferGeometry();
+  geo.setIndex(src.index);
+  for (const [name, a] of Object.entries(src.attributes)) if (name !== 'color') geo.setAttribute(name, a);
+  if (src.boundingBox) geo.boundingBox = src.boundingBox.clone();
+  if (src.boundingSphere) geo.boundingSphere = src.boundingSphere.clone();
+
+  // THREE.Color takes sRGB hex into the linear working space vertex colours are in.
+  const tints = t.parts.map((name) => {
+    const role = roleOf(name);
+    return role === 'keep' ? null : new THREE.Color(p[role]);
+  });
+  const part = src.getAttribute('part');
+  const source = src.getAttribute('color');
+  const color = new Float32Array(3 * part.count);
+  for (let v = 0; v < part.count; v++) {
+    const c = tints[part.getX(v)];
+    if (c) color.set([c.r, c.g, c.b], 3 * v);
+    else color.set([source.getX(v), source.getY(v), source.getZ(v)], 3 * v);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  mesh.geometry = geo;
+  return root;
+}
+
+/** A figure's rotation.y for a facing `yaw` (the player's convention: yaw 0 faces −z). The model faces +z. */
+export function figureYaw(yaw: number): number {
+  return Math.PI - yaw;
+}
+
+export interface CharacterKit {
+  bodies: ReadonlyMap<BodyId, BodyTemplate>;
+  /** Only the motions whose clips exist: every pack clip CLIP_NAMES names, and the code clips built so far. */
+  clips: ReadonlyMap<Motion, THREE.AnimationClip>;
+}
+
+/** Each motion's clip, from the pack's clips (anims.glb) and render/clips; a motion with no clip yet is left out. */
+export function motionClips(pack: readonly THREE.AnimationClip[]): Map<Motion, THREE.AnimationClip> {
+  const byName = new Map(pack.map((c) => [c.name, c]));
+  const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
+  const out = new Map<Motion, THREE.AnimationClip>();
+  for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
+    const clip = name.startsWith(CODE_PREFIX)
+      ? walk && idle ? codeClip(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }) : null
+      : byName.get(name);
+    if (clip) out.set(motion, clip);
+  }
+  return out;
+}
+
+/** Loads `bodies` and the clips from `baseUrl` (ending in `/`): `<BodyId>.glb` each and `anims.glb`. */
+export async function loadCharacters(baseUrl: string, bodies: readonly BodyId[]): Promise<CharacterKit> {
+  const loader = new GLTFLoader();
+  const [anims, ...loaded] = await Promise.all([
+    loader.loadAsync(`${baseUrl}anims.glb`),
+    ...bodies.map((id) => loader.loadAsync(`${baseUrl}${id}.glb`)),
+  ]);
+  return {
+    bodies: new Map(bodies.map((id, i) => [id, prepareBody(loaded[i].scene)])),
+    clips: motionClips(anims.animations),
+  };
+}
