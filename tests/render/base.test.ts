@@ -5,6 +5,7 @@ import {
 } from '../../src/core/baseLayout';
 import { FELL_ORDER } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
+import { WALK_GRAPH } from '../../src/people/walkGraph';
 import { CONFIG } from '../../src/config';
 import { CageView, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
 import { SEAT } from '../../src/render/characters';
@@ -315,9 +316,45 @@ describe('the base, built (spec §5.3)', () => {
       const s = placeSpot('cage', i);
       expect(c.distanceToPoint(new THREE.Vector3(s.x, 0.5, s.z)), `rim slot ${i}`).toBeGreaterThan(0.6);
     }
-    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - one('cage').x, c.getCenter(new THREE.Vector3()).z - one('cage').z)).toBeLessThan(4);
+    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - one('cage').x, c.getCenter(new THREE.Vector3()).z - one('cage').z)).toBeLessThan(9);
     // Back to rest: shut again.
     expect(shown(null)).toEqual({ cover: opening, top: null, crates: false });
+    v.dispose();
+  });
+
+  test('the cage\'s crates are not solid, so they stand clear of every path and walk-graph edge by a person\'s radius', () => {
+    const R = CONFIG.PEOPLE.radius;
+    const v = new CageView();
+    const c = box(v.getObjectByName('cageCrates')!);
+    const crates = { minX: c.min.x, maxX: c.max.x, minZ: c.min.z, maxZ: c.max.z };
+    const pointGap = (x: number, z: number) => Math.hypot(Math.max(crates.minX - x, 0, x - crates.maxX), Math.max(crates.minZ - z, 0, z - crates.maxZ));
+    /** The nearest a segment comes to the crates' box: the gap is convex along it, so a ternary search finds its least. */
+    const segmentGap = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+      const at = (t: number) => pointGap(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 80; i++) {
+        const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+        if (at(m1) <= at(m2)) hi = m2; else lo = m1;
+      }
+      return Math.min(at(lo), at(0), at(1));
+    };
+    // Off every worn path (box to box), so nobody crossing the hatch's yard walks into them.
+    BASE_PATHS.forEach((b, i) => {
+      const gap = Math.hypot(Math.max(crates.minX - b.maxX, 0, b.minX - crates.maxX), Math.max(crates.minZ - b.maxZ, 0, b.minZ - crates.maxZ));
+      expect(gap, `path ${i}`).toBeGreaterThanOrEqual(R);
+    });
+    // Off every walk-graph edge, and every place spot.
+    WALK_GRAPH.adj.forEach((to, i) => {
+      for (const j of to) if (j > i) expect(segmentGap(WALK_GRAPH.nodes[i], WALK_GRAPH.nodes[j]), `edge ${i}-${j}`).toBeGreaterThanOrEqual(R);
+    });
+    for (const place of Object.keys(PLACE_SLOTS) as (keyof typeof PLACE_SLOTS)[]) {
+      for (let i = 0; i < PLACE_SLOTS[place]; i++) {
+        const s = placeSpot(place, i);
+        expect(pointGap(s.x, s.z), `${place} ${i}`).toBeGreaterThanOrEqual(R);
+      }
+    }
+    // And clear of every solid, so they never hide in a wall or a trunk.
+    for (const s of BASE_SOLIDS) expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(s.minX, 0, s.minZ), new THREE.Vector3(s.maxX, 3, s.maxZ)))).toBe(false);
     v.dispose();
   });
 
