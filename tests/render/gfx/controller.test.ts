@@ -451,17 +451,19 @@ describe('keeping it smooth', () => {
     expect(c.effective().shadows).toBe('ultra');
   });
 
-  test('set of dynamicRes, resScale or fpsLimit starts KeepSmooth afresh', () => {
-    for (const change of [
-      (c: GraphicsController) => c.set('resScale', 0.9),
-      (c: GraphicsController) => c.set('fpsLimit', 30),
-      (c: GraphicsController) => c.set('dynamicRes', true),
-    ]) {
-      const { c } = rig();
+  test('set of dynamicRes, resScale or fpsLimit starts KeepSmooth afresh, and the view draws at the new scale at once', () => {
+    for (const [change, top] of [
+      [(c: GraphicsController) => c.set('resScale', 0.9), 0.9],
+      [(c: GraphicsController) => c.set('fpsLimit', 30), 1],
+      [(c: GraphicsController) => c.set('dynamicRes', true), 1],
+      [(c: GraphicsController) => c.set('dynamicRes', false), 1],
+    ] as const) {
+      const { c, view } = rig();
       play(c, 16, () => c.scale < 0.8);
       expect(c.scale).toBeLessThan(0.8);
       change(c);
-      expect(c.scale).toBe(1); // dynamic resolution starts again from the top
+      expect(c.scale).toBe(top); // dynamic resolution starts again from the top: the slider's scale (R17a)
+      expect(view.calls.at(-1)?.[1]).toBe(top);
     }
   });
 

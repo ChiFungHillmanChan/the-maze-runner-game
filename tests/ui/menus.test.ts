@@ -4,8 +4,8 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { slotKey, slotSummaries, type KV, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, GRAPHICS_CHOICES, GRAPHICS_NOTE, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
-  endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, sensitivityLabel, slotLabel,
+  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
+  endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, sensitivityLabel, SETTINGS_TABS, slotLabel,
 } from '../../src/ui/menus';
 
 const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
@@ -127,10 +127,7 @@ test('M8: a confirm holds the action until Yes, drops it on Cancel, and lets it 
   expect(ran).toBe(2);
 });
 
-test('the Graphics row: Auto, High and Low, with the note under it', () => {
-  expect(GRAPHICS_CHOICES).toEqual([['auto', 'Auto'], ['high', 'High'], ['low', 'Low']]);
-  expect(GRAPHICS_NOTE).toBe('Auto picks by device. Smoothing changes on reload.');
-});
+test('the tabs', () => expect(SETTINGS_TABS.map(([, t]) => t)).toEqual(['Game', 'Controls', 'Graphics', 'Sound']));
 
 test('Settings on a desktop: "Mouse sensitivity" and the key lists, as before', () => {
   expect(sensitivityLabel(false)).toBe('Mouse sensitivity');

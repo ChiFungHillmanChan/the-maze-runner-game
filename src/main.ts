@@ -1,5 +1,4 @@
 import { AudioEngine } from './audio/audio';
-import { CONFIG } from './config';
 import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
@@ -9,10 +8,15 @@ import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { loadCharacters } from './render/characters';
-import { settingTier, tierFor } from './render/quality';
+import { chipName, classifyRenderer, fallbackPreset } from './render/gfx/auto';
+import { GraphicsController } from './render/gfx/controller';
+import { rendererString } from './render/gfx/probe';
+import { loadGraphics, type Device } from './render/gfx/settings';
+import { tierFor } from './render/quality';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { goFullscreenLandscape } from './ui/fullscreen';
+import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
 import './ui/styles.css';
@@ -44,12 +48,20 @@ const settings = loadSettings(kv);
 let touchMode = touchModeAtLoad(touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search }));
 const touchOn = (): boolean => touchMode !== 'off';
 /**
- * Auto graphics' tier, decided once from the device at load: touch mode then, and the screen's short side in CSS px
- * whichever way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
+ * The device as graphics sees it, decided once at load: touch mode then, and the screen's short side in CSS px whichever
+ * way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
-const autoTier = tierFor({ touch: touchOn(), shortSide: Math.min(screen.width, screen.height) }, 'auto');
-// Smoothing is fixed with the WebGL context, so it is the load-time tier's; the rest follows the Graphics settings.
-const renderer = createRenderer(app, CONFIG.QUALITY.tiers[settingTier(autoTier, settings.quality)].msaa);
+const device: Device = { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
+/** Auto's preset until the test has measured this computer: by the device alone, as the chip is not read yet. */
+const fallback = fallbackPreset(classifyRenderer(''), device);
+/** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
+const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => console.info(text));
+/** The old tier the run still asks for until Game moves to the GraphicsController; the controller overrides what it draws. */
+const autoTier = tierFor(device, 'auto');
+// Smoothing is fixed with the WebGL context (one renderer per session), so a change to it waits for a restart.
+const renderer = createRenderer(app, graphics.effective().smoothing);
+/** The graphics chip's name, read once: the browser does not change it within a session. */
+const chip = chipName(rendererString(renderer));
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
@@ -69,6 +81,13 @@ const settingsPanel = new SettingsPanel(
     saveSettings(kv, s);
     audio.setMaster(s.volume);
   },
+  graphics,
+  // The screen's size in device pixels, read each time the tab is drawn: the window may have moved to another screen.
+  () => ({
+    name: `${chip} · ${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)}`,
+    line: testedLine(graphics.settings.auto),
+  }),
+  null, // Test again comes with the test on load
   debugRequested(location.search),
 );
 const title = new TitleScreen(ui, {
@@ -186,6 +205,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
       },
     },
   });
+  graphics.attach(game.view); // Graphics changes apply to the run at once
   game.setUpright(gate.isOpen);
   game.start();
   game.requestLock();
@@ -196,6 +216,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 }
 
 function closeRun(): void {
+  graphics.attach(null);
   game?.dispose();
   game = null;
   pause.hide();

@@ -1,0 +1,351 @@
+import * as THREE from 'three';
+import { applyGraphics } from '../scene';
+import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, type Measured } from './auto';
+import { presetValues, type Device, type Preset } from './settings';
+
+// Auto's measuring half: draws a fixed test scene into the real canvas (behind the opaque title screen) at each preset and
+// times it. Browser only. The verdict is pure code in auto.ts.
+
+/** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
+export function rendererString(r: THREE.WebGLRenderer): string {
+  try {
+    const gl = r.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const unmasked: unknown = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+    const v: unknown = unmasked || gl.getParameter(gl.RENDERER);
+    return typeof v === 'string' ? v : '';
+  } catch (e) {
+    console.warn('[shiftwall] graphics test: the renderer name could not be read', e);
+    return '';
+  }
+}
+
+const WALK: readonly Preset[] = ['high', 'medium', 'low'];
+const WARMUP = 20;
+const MEASURE = 60;
+/** Fewest measured frames before one that averages over twice the limit ends its preset early. */
+const MIN_EARLY = 10;
+const DEADLINE_MS = 8000;
+const SLOTS = 6;
+
+/** A 512 px noise texture from an integer hash, so the same every time. */
+function noiseTexture(): THREE.DataTexture {
+  const n = 512;
+  const data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      const v = 90 + ((h ^ (h >>> 16)) & 0x7f);
+      const i = (y * n + x) * 4;
+      data[i] = v;
+      data[i + 1] = v - 10;
+      data[i + 2] = v - 20;
+      data[i + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * The time a preset is judged by: the trimmed mean of `samples` (frameMs). A preset that stopped early did so because the
+ * plain mean passed twice its limit, so it never gets a time the trim could pull under the limit: the larger of the two.
+ */
+export function presetVerdict(samples: readonly number[], stoppedEarly: boolean): number {
+  const ms = frameMs(samples);
+  if (!stoppedEarly || samples.length === 0) return ms;
+  return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
+}
+
+interface ProbeScene {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  sun: THREE.DirectionalLight;
+  dispose(): void;
+}
+
+/** 2,000 wall slabs (4 x 30 x 0.5 m) in a corridor grid on a 200 m ground, a shadowed sun, a sky light and fog. */
+function buildProbeScene(aspect: number): ProbeScene {
+  const sky = new THREE.Color(0xb4cbdc);
+  const scene = new THREE.Scene();
+  scene.background = sky;
+  scene.fog = new THREE.Fog(sky, 15, 150);
+  const tex = noiseTexture();
+  const slabGeo = new THREE.BoxGeometry(4, 30, 0.5);
+  const slabMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
+  const slabs = new THREE.InstancedMesh(slabGeo, slabMat, 2000);
+  slabs.castShadow = slabs.receiveShadow = true;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const p = new THREE.Vector3();
+  const one = new THREE.Vector3(1, 1, 1);
+  for (let i = 0; i < 2000; i++) {
+    const col = i % 40;
+    const row = Math.floor(i / 40);
+    p.set((col - 20) * 8, 15, 40 - row * 8);
+    slabs.setMatrixAt(i, m.compose(p, (col + row) % 3 === 0 ? q.copy(turn) : q.identity(), one));
+  }
+  scene.add(slabs);
+  // The ground is a one-instance InstancedMesh of the slabs' material, so the scene needs one program (and one shadow
+  // depth program) rather than two: every compile blocks the page for a while on a slow machine.
+  const groundGeo = new THREE.PlaneGeometry(200, 200);
+  const ground = new THREE.InstancedMesh(groundGeo, slabMat, 1);
+  ground.setMatrixAt(0, m.compose(p.set(4, 0, -60), q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), one));
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
+  sun.position.set(40, 70, 10);
+  sun.target.position.set(4, 0, -30);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -60;
+  sun.shadow.camera.right = sun.shadow.camera.top = 60;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 250;
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.0005;
+  scene.add(sun, sun.target, new THREE.HemisphereLight(0xb4cbdc, 0x554433, 0.8));
+  const camera = new THREE.PerspectiveCamera(70, aspect, 0.1, 250);
+  camera.position.set(4, 1.7, 30);
+  camera.lookAt(4, 1.7, -200);
+  return {
+    scene, camera, sun,
+    dispose() {
+      slabs.dispose();
+      slabGeo.dispose();
+      slabMat.dispose();
+      ground.dispose();
+      groundGeo.dispose();
+      tex.dispose();
+      sun.shadow.dispose(); // its map and map pass
+    },
+  };
+}
+
+/** EXT_disjoint_timer_query_webgl2's two constants, which the DOM types lack. */
+interface TimerExt {
+  TIME_ELAPSED_EXT: number;
+  GPU_DISJOINT_EXT: number;
+}
+
+interface GpuTimer {
+  /** Starts timing a render, tagged `tag`; false when every query is still waiting for its result (this render goes untimed). */
+  begin(tag: number): boolean;
+  end(): void;
+  /** Reads the results that are ready, calling `onSample(tag, ms)` for each that was not disjoint. */
+  poll(): void;
+  dispose(): void;
+}
+
+/** A GPU timer over a ring of queries, or null when this context cannot time (not WebGL2, or no extension). */
+function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number) => void): GpuTimer | null {
+  const gl = r.getContext();
+  if (typeof WebGL2RenderingContext === 'undefined' || !(gl instanceof WebGL2RenderingContext)) return null;
+  const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as unknown as TimerExt | null;
+  if (!ext) return null;
+  const queries = Array.from({ length: SLOTS }, () => gl.createQuery());
+  const busy: boolean[] = new Array<boolean>(SLOTS).fill(false);
+  const tags: number[] = new Array<number>(SLOTS).fill(-1);
+  let next = 0;
+  let open = -1;
+  return {
+    begin(tag) {
+      if (busy[next]) return false;
+      open = next;
+      tags[open] = tag;
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[open]);
+      return true;
+    },
+    end() {
+      gl.endQuery(ext.TIME_ELAPSED_EXT);
+      busy[open] = true;
+      next = (open + 1) % SLOTS;
+      open = -1;
+    },
+    poll() {
+      let disjoint: boolean | null = null;
+      for (let i = 0; i < SLOTS; i++) {
+        if (!busy[i] || !gl.getQueryParameter(queries[i], gl.QUERY_RESULT_AVAILABLE)) continue;
+        if (disjoint === null) {
+          disjoint = !!gl.getParameter(ext.GPU_DISJOINT_EXT);
+          // A disjoint event spoils every query still outstanding: their results will be read and thrown away.
+          if (disjoint) tags.fill(-1);
+        }
+        busy[i] = false;
+        if (!disjoint && tags[i] >= 0) onSample(tags[i], (gl.getQueryParameter(queries[i], gl.QUERY_RESULT) as number) / 1e6);
+      }
+    },
+    dispose() {
+      for (const q of queries) gl.deleteQuery(q);
+    },
+  };
+}
+
+/**
+ * Draws the test scene at High (or the chip's cap), Medium, then Low, stopping at the first preset that fits, and
+ * resolves what it measured. A software chip resolves [] without drawing. Stopped early (abort, hidden tab) before a
+ * preset fits it resolves []; at the 8 s deadline it resolves the presets measured so far. Always restores the renderer.
+ */
+export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal): Promise<Measured[]> {
+  const chip = classifyRenderer(rendererString(r));
+  if (chip === 'software' || signal.aborted || document.hidden) return Promise.resolve([]);
+  const presets = WALK.slice(WALK.indexOf(autoCap(chip)));
+  return new Promise<Measured[]>((resolve) => {
+    const size = r.getSize(new THREE.Vector2());
+    const saved = {
+      ratio: r.getPixelRatio(), w: size.x, h: size.y, shadowOn: r.shadowMap.enabled, shadowType: r.shadowMap.type,
+      target: r.getRenderTarget(), color: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha(),
+    };
+    const results: Measured[] = [];
+    const frameSamples: number[] = [];
+    const gpuSamples: number[] = [];
+    let frameSum = 0;
+    let gpuSum = 0;
+    let idx = 0;
+    let warm = 0;
+    let measuring = false;
+    let last = 0;
+    let raf = 0;
+    let done = false;
+    let kit: ProbeScene | undefined;
+    const timer = makeGpuTimer(r, (tag, ms) => {
+      if (tag === idx && measuring) {
+        gpuSamples.push(ms);
+        gpuSum += ms;
+      }
+    });
+    const limit = (gpu: boolean): number => (gpu ? GPU_FIT_MS : FRAME_FIT_MS);
+    const fitted = (): boolean => results.some((m) => m.ms <= limit(m.gpu));
+
+    const finish = (out: Measured[]): void => {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(deadline);
+      signal.removeEventListener('abort', onStop);
+      document.removeEventListener('visibilitychange', onStop);
+      try {
+        r.setRenderTarget(saved.target);
+        r.shadowMap.enabled = saved.shadowOn;
+        r.shadowMap.type = saved.shadowType;
+        r.setPixelRatio(saved.ratio);
+        r.setSize(saved.w, saved.h, false);
+        r.setClearColor(saved.color, saved.alpha);
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the renderer could not be put back as it was', e);
+      }
+      try {
+        timer?.dispose();
+        kit?.dispose();
+        r.renderLists.dispose();
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the test scene could not be freed', e);
+      } finally {
+        resolve(out);
+      }
+    };
+    const onStop = (): void => {
+      if (signal.aborted || document.hidden) finish(fitted() ? results : []);
+    };
+    const deadline = setTimeout(() => finish(results), DEADLINE_MS);
+    signal.addEventListener('abort', onStop);
+    document.addEventListener('visibilitychange', onStop);
+
+    /** Whether the test was stopped meanwhile (finish has run, or it was aborted or hidden, which then finishes it). */
+    const stopped = (): boolean => {
+      if (done) return true;
+      if (!signal.aborted && !document.hidden) return false;
+      onStop();
+      return true;
+    };
+    let preparing = false;
+    /**
+     * Starts a preset: applies it, lets the page breathe, and compiles the scene's programs for it without blocking
+     * (compileAsync), so the frames timed never include a compile; then the frame loop goes on.
+     */
+    const prepare = async (): Promise<void> => {
+      preparing = true;
+      try {
+        begin();
+        await new Promise<void>((go) => setTimeout(go, 0));
+        if (stopped()) return;
+        try {
+          await r.compileAsync(kit!.scene, kit!.camera);
+        } catch (e) {
+          console.warn('[shiftwall] graphics test: the shaders could not be compiled ahead; they compile as drawn', e);
+        }
+        if (stopped()) return;
+        raf = requestAnimationFrame(tick);
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the test scene could not be set up', e);
+        finish([]);
+      } finally {
+        preparing = false;
+      }
+    };
+    const begin = (): void => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      applyGraphics(r, kit!.sun, presetValues(presets[idx], d), 1, w, h);
+      r.setSize(w, h, false); // nothing has sized the renderer at first start (300 x 150): draw at the window's real size
+      kit!.camera.aspect = w / h;
+      kit!.camera.updateProjectionMatrix();
+      frameSamples.length = gpuSamples.length = 0;
+      frameSum = gpuSum = 0;
+      warm = 0;
+      measuring = false;
+    };
+    /** Ends the preset's measuring: records it, and goes on to the next unless it fitted or none is left. */
+    const endPreset = (stoppedEarly: boolean): void => {
+      const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
+      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly), gpu };
+      results.push(m);
+      if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
+      else void prepare();
+    };
+    const tick = (now: number): void => {
+      if (done) return;
+      if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
+      try {
+        timer?.poll();
+        const timed = measuring && timer !== null && timer.begin(idx);
+        try {
+          r.render(kit!.scene, kit!.camera);
+        } finally {
+          if (timed) timer!.end();
+        }
+        if (!measuring) {
+          if (++warm >= WARMUP) measuring = true;
+        } else {
+          const dt = now - last;
+          frameSamples.push(dt);
+          frameSum += dt;
+          const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
+          const n = gpu ? gpuSamples.length : frameSamples.length;
+          const mean = (gpu ? gpuSum : frameSum) / n;
+          const slow = n >= MIN_EARLY && mean > 2 * limit(gpu);
+          const full = frameSamples.length >= MEASURE && (!timer || gpuSamples.length >= MEASURE || frameSamples.length >= MEASURE + 30);
+          if (slow || full) endPreset(slow);
+        }
+        last = now;
+        if (!done && !preparing) raf = requestAnimationFrame(tick);
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: a frame failed; no measurement is used', e);
+        finish([]); // no measurement is better than a wrong one
+      }
+    };
+    try {
+      kit = buildProbeScene(window.innerWidth / window.innerHeight);
+      r.setRenderTarget(null);
+      void prepare();
+    } catch (e) {
+      console.warn('[shiftwall] graphics test: the test scene could not be set up', e);
+      finish([]);
+    }
+  });
+}

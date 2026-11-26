@@ -43,6 +43,21 @@ export function nextStep(
   return null;
 }
 
+/** How far dynamic resolution may lower the scale under the slider's: 0.3, so from 100 % it stops at 0.7 (design §6.5.1). */
+const ROOM = 1 - CONFIG.QUALITY.minScale;
+/** The slider's own bottom: no scale goes under 50 %. */
+const LOWEST = 0.5;
+
+/**
+ * The lowest render scale for `v` (R17b). With dynamic resolution on, ROOM under the slider's scale, in 0.05 steps and
+ * never under 50 %, so every slider setting but 50 % leaves it room; off, the slider's scale itself. The slider's scale
+ * is always the top (R17a).
+ */
+export function scaleFloor(v: Pick<GraphicsValues, 'dynamicRes' | 'resScale'>): number {
+  if (!v.dynamicRes) return v.resScale;
+  return Math.min(v.resScale, Math.max(LOWEST, Math.round((v.resScale - ROOM) * 20) / 20));
+}
+
 /** Slow windows in a row at the floor that call for a step. */
 const SLOW_WINDOWS = 2;
 
@@ -64,7 +79,7 @@ const HITCH = 4;
  */
 export class KeepSmooth {
   private readonly rs: RenderScale;
-  /** The scale at which no more resolution can be given up: 0.7, or the player's own when lower; with dynamic resolution off, the scale itself. */
+  /** The scale at which no more resolution can be given up: scaleFloor. */
   private readonly floor: number;
   /** Below this frame rate a window is slow: 45, or 25 at a 30 fps limit. */
   private readonly lowFps: number;
@@ -84,13 +99,12 @@ export class KeepSmooth {
   private stopped = false;
 
   constructor(v: GraphicsValues) {
-    const fixed = !v.dynamicRes;
     const limited = v.fpsLimit === 30;
-    this.floor = fixed ? v.resScale : Math.min(CONFIG.QUALITY.minScale, v.resScale);
+    this.floor = scaleFloor(v);
     this.lowFps = limited ? 25 : CONFIG.QUALITY.lowFps;
     this.rs = new RenderScale({
       minScale: this.floor,
-      maxScale: fixed ? v.resScale : 1,
+      maxScale: v.resScale, // the slider is the most it draws, with dynamic resolution on or off (R17a)
       lowFps: this.lowFps,
       highFps: limited ? 28 : CONFIG.QUALITY.highFps,
     });
