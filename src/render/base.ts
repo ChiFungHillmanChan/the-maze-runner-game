@@ -261,7 +261,9 @@ function pen(k: Kit): void {
     }
   }
   for (const y of [0.35, 0.7, 1.05]) k.add(box(GATE, 0.09, 0.06), TIMBER_LIGHT, [0, y, hz]);
-  k.add(box(0.08, 1.2, 0.06), TIMBER_LIGHT, [0, 0.7, hz + 0.01], [0, 0, Math.atan2(GATE, 0.7) - Math.PI / 2]);
+  // The brace runs from the bottom rail at one side to the top rail at the other.
+  const brace = Math.hypot(GATE - 0.1, 0.7);
+  k.add(box(brace, 0.08, 0.06), TIMBER_LIGHT, [0, 0.7, hz + 0.01], [0, 0, Math.atan2(0.7, GATE - 0.1)]);
   // A shed at the back left, a trough, two bales, three sheep.
   k.add(box(4, 1.9, 2.4), TIMBER, [-hx + 2.2, 0.95, -hz + 1.4]);
   k.add(box(4.4, 0.14, 2.9), SHINGLE, [-hx + 2.2, 2.0, -hz + 1.45], [0.12, 0, 0]);

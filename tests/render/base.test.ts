@@ -104,6 +104,20 @@ describe('the base, built (spec §5.3)', () => {
     }
   });
 
+  test("the pen's gate, in the middle of its front, is braced corner to corner", () => {
+    const pen = one('pen');
+    const front = toWorld(pen, 0, pen.d / 2);
+    const braces = propParts(pen).plain.map((q) => {
+      q.geo.computeBoundingBox();
+      return q.geo.boundingBox!;
+    }).filter((b) => {
+      const along = pen.turn === 0 ? b.max.x - b.min.x : b.max.z - b.min.z;
+      const mid = b.getCenter(new THREE.Vector3());
+      return along > 2.2 && b.max.y - b.min.y > 0.6 && Math.hypot(mid.x - front.x, mid.z - front.z) < 0.2;
+    });
+    expect(braces).toHaveLength(1);
+  });
+
   test('the bedroll lies by its anchor inside the shelter; the campfire burns where it stands, its light flickering and casting no shadow', () => {
     const g = buildBase(tex);
     const bed = box(g.getObjectByName('bedroll')!);
