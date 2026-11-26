@@ -128,10 +128,12 @@ export class RunControl {
     if (this.doc.pointerLockElement) this.doc.exitPointerLock();
   }
 
-  /** M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. */
+  /**
+   * M: the pen on the journal map. The mouse is freed to be the pen; drawing pauses the run as a menu does. With no
+   * map yet the pen is refused (GameUi.openPen toasts why), and the mouse stays where it is.
+   */
   openPen(): void {
-    this.h.ui.openPen();
-    this.freeLock();
+    if (this.h.ui.openPen()) this.freeLock();
   }
 
   /** Whether this frame draws (HeldRedraw): every frame of play; a held view only now and then. */
@@ -165,7 +167,7 @@ export class RunControl {
       if (soundOff) audio.suspend();
       else audio.resume();
     }
-    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing));
+    ui.showTouchControls(controlsShown(this.touch, reason, ui.journal.drawing));
     return reason;
   }
 

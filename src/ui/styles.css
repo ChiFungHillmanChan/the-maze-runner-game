@@ -222,6 +222,26 @@ input {
   letter-spacing: 0.04em;
 }
 
+/* The corner mini map (from stage 1), under the pages chip: the journal's sketch round the player on a scrap of the
+   journal's paper. It stacks with the HUD, and hides while the journal is open, so it never sits over the book. Its
+   size is CONFIG.MAP.mini's, set by MiniMap. On a desktop it takes no pointer, so a click there still reaches the
+   view and takes the lock. */
+.mini-map {
+  position: absolute;
+  z-index: 6;
+  top: calc(52px + var(--safe-top));
+  right: calc(10px + var(--safe-right));
+  display: block;
+  border-radius: 4px;
+  background: rgba(233, 220, 188, 0.88);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), inset 0 0 18px rgba(120, 90, 45, 0.3);
+  pointer-events: none;
+}
+
+.mini-map[hidden] {
+  display: none;
+}
+
 .hud-meter {
   left: 50%;
   width: 220px;
@@ -516,6 +536,27 @@ input {
 .journal-tab:disabled {
   cursor: default;
   opacity: 0.4;
+}
+
+/* A locked tab (the Map tab before the runner test): faint, though it still opens on the line that says why. */
+.journal-tab.locked {
+  color: rgba(42, 29, 18, 0.3);
+}
+
+/* The locked Map tab's line, in the map's place: the pane keeps its size, so the book does not jump. */
+.journal-no-map {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  height: var(--map);
+  text-align: center;
+}
+
+.journal-no-map[hidden],
+.journal-zoom[hidden] {
+  display: none;
 }
 
 .journal-pane {
@@ -1667,6 +1708,14 @@ input {
   right: calc(10px + 48px + 10px + var(--safe-right));
 }
 
+/* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
+.touch-mode .mini-map {
+  top: calc(52px + 48px + 10px + var(--safe-top));
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* A page closes on a tap anywhere. */
 .touch-mode .page-overlay {
   pointer-events: auto;
@@ -1858,6 +1907,18 @@ input {
     right: calc(8px + 44px + 8px + var(--safe-right));
   }
 
+  /* The mini map under the smaller pages chip. In touch mode it stands beside Journal and Pause, not under them,
+     which on a 360 px screen would reach down to Crouch. */
+  .mini-map {
+    top: calc(42px + var(--safe-top));
+    right: calc(8px + var(--safe-right));
+  }
+
+  .touch-mode .mini-map {
+    top: calc(42px + var(--safe-top));
+    right: calc(8px + 44px + 8px + 44px + 8px + var(--safe-right));
+  }
+
   /* The journal fills the height under the HUD row. The tabs, the ✕, the pen's tools and the footer stand in a column
      beside the pane, so the square map takes all the height there is. */
   .journal {
@@ -1918,6 +1979,10 @@ input {
   .journal-map-wrap {
     grid-area: 1 / 1 / -1 / 2;
     justify-self: center;
+  }
+
+  .journal-no-map {
+    grid-area: 1 / 1 / -1 / 2;
   }
 
   /* A stack in the pane's bottom-right corner, in the strip --map leaves beside the map. */
