@@ -320,10 +320,15 @@ describe('the eight of the duties and the watch', () => {
     const cooking = view(tamsin, { trust: 25, flags: met('tamsin'), dutyToday: true });
     expect(cooking.replies.map((r) => r.text)).not.toContain('Heard anything good?');
     expect(cooking.replies.map((r) => r.text)).toContain('Anything else going round?');
-    // Everyone eats in their own cast slot, so gossip says what people do at a meal, never where they stand.
-    for (const l of group(tamsin, { trust: [1, 3], dutyToday: true })) {
-      expect(l, l).not.toMatch(/\b(far end|as far|far from|end of the|next to|stands?|sits?|across from)\b/i);
-    }
+    // Everyone eats in their own cast slot, so gossip says what people do at a meal, never where they are: no word of
+    // place or position, including those the earlier lines used (far end, as far from, apart from everyone, stands).
+    const PLACE = new RegExp(`\\b(${[
+      'middle', 'among', 'amongst', 'next to', 'beside', 'behind', 'front', 'back row', 'rows?', 'corner', 'far', 'near',
+      'nearby', 'nearest', 'end of', 'ends?', 'edge', 'sides?', 'between', 'across', 'opposite', 'around', 'close to',
+      'close by', 'apart', 'away from', 'stands?', 'standing', 'stood', 'sits?', 'sitting', 'sat', 'seats?', 'seated',
+      'left', 'right', 'outer', 'inner',
+    ].join('|')})\\b`, 'i');
+    for (const l of group(tamsin, { trust: [1, 3], dutyToday: true })) expect(l, l).not.toMatch(PLACE);
   });
 
   test('Fen is curt until you help with the animals, then thaws once', () => {

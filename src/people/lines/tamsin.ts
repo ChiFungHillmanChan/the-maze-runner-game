@@ -156,7 +156,7 @@ export const TAMSIN: Script = {
     // Kitchen gossip, earned: who eats with whom.
     { text: 'Ivo eats twice and says the second bowl is for Cass. Cass has never once had seconds.', when: gossip },
     { text: "Oren won't lift his spoon until Mara has lifted hers. Then he has to finish first. Every meal. She has no idea it's a race.", when: gossip },
-    { text: "Dace, Lio and Wren eat in the middle of everyone and are still somehow apart. Not a word to anyone else, every meal. Don't ask me why.", when: gossip },
+    { text: "Dace, Lio and Wren keep to themselves at every meal. Not a word for anyone else, and only a low one for each other. Don't ask me why.", when: gossip },
     { text: "Sol eats without a word, and nobody tries to get one out of him any more. Nobody was ever told not to. They just stopped.", when: gossip },
     // A cook's day with her, before her gossip is earned.
     { text: "You're mine today. Wash your hands, then chop. Small pieces. Smaller than that.", when: { dutyToday: true } },
