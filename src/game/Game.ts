@@ -38,6 +38,7 @@ import { viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
 import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
+import { RunnerSystem } from './runner';
 import {
   DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
   type FlowEvent,
@@ -149,7 +150,10 @@ export class Game {
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
-  /** People, duties and base life (game/baseLife) plug in here (RunSystem); Game steps, draws and frees them in order. */
+  /**
+   * People, duties, base life (game/baseLife) and the runner test (game/runner) plug in here (RunSystem); Game steps, draws
+   * and frees them in order.
+   */
   readonly systems: RunSystem[] = [];
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
@@ -265,7 +269,13 @@ export class Game {
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
       timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
     });
-    this.systems.push(this.peopleSystem, this.duties, life); // the people step first: the others read where they stand
+    // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
+    const runnerSys = new RunnerSystem({
+      seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
+      people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
+      timeScale: () => this.timeScale, journalOpen, audio: this.audio,
+    });
+    this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).

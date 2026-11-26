@@ -292,8 +292,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties and base life
-    expect(own).toHaveLength(3);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life and the runner test
+    expect(own).toHaveLength(4);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
