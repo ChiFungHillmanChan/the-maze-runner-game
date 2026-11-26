@@ -970,7 +970,7 @@ input {
   padding: 8px 14px;
 }
 
-/* New Game over a filled slot, armed: the next tap within 3 s overwrites it. */
+/* New Game or Import over a filled slot, armed: the next tap within 3 s overwrites it. */
 .menu-button.armed,
 .menu-button.armed:hover {
   background: #7a2e22;

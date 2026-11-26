@@ -33,7 +33,7 @@ export function endStats(s: RunSummary): [string, string][] {
 }
 
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
-/** New Game on a filled slot asks for a second tap, in its own button. */
+/** New Game or Import on a filled slot asks for a second tap, in the button itself. */
 export const OVERWRITE_PROMPT = 'Tap again to overwrite';
 /** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
 export const LEGACY_NOTE = "A save from an older version of Shiftwall can't be continued.";
@@ -55,8 +55,9 @@ export function firstEmptySlot(slots: readonly (SlotSummary | null)[]): number |
 }
 
 /**
- * A second tap within CONFIG.SAVES.overwriteWindowMs of the first: the first only arms it (the overwrite confirm,
- * never a browser dialog). Times are ms on one clock. Pure, so it runs in Node.
+ * The overwrite confirm of New Game and Import (R9), never a browser dialog: over a filled slot a tap goes ahead only
+ * as the second within CONFIG.SAVES.overwriteWindowMs, the first only arms it; over an empty slot every tap goes at
+ * once. One per button. Times are ms on one clock. Pure, so it runs in Node.
  */
 export class TapAgain {
   /** When the first tap came; -Infinity while not armed. */
@@ -69,8 +70,12 @@ export class TapAgain {
     return now - this.armedAt < this.windowMs;
   }
 
-  /** True when this tap is the second, in time: go ahead. Otherwise it arms, and returns false. */
-  tap(now: number): boolean {
+  /**
+   * True when this tap goes ahead: at once when `needed` is false (nothing to overwrite), else only as the second tap
+   * in time. Otherwise it arms, and returns false.
+   */
+  tap(now: number, needed = true): boolean {
+    if (!needed) return true;
     if (this.armed(now)) {
       this.armedAt = -Infinity;
       return true;
@@ -219,9 +224,9 @@ interface SlotRow {
 
 /**
  * SHIFTWALL, a seed field, then one row per save slot and Settings. A filled slot offers Continue, New Game and
- * Import; an empty one New Game and Import. New Game over a filled slot needs a second tap within
- * CONFIG.SAVES.overwriteWindowMs. Import reads a file from a hidden file input; one that is refused leaves the slot as
- * it was and says so under its row. Enter in the seed field starts in the first empty slot.
+ * Import; an empty one New Game and Import. New Game and Import over a filled slot need a second tap within
+ * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
+ * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
  */
 export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
@@ -298,34 +303,53 @@ export class TitleScreen extends Layer {
 
   private slotRow(s: SlotSummary | null, slot: number): SlotRow {
     const doc = this.doc;
-    const win = doc.defaultView;
     const root = el(doc, 'div', 'menu-slot');
     const note = el(doc, 'p', 'menu-slot-note');
     note.hidden = true;
-    const overwrite = new TapAgain();
+    const filled = s !== null;
+    const start = this.overwriteButton('New Game', filled, () => this.a.newGame(slot, this.seed.value), filled ? 'menu-button' : 'menu-button menu-primary');
+    const load = this.overwriteButton('Import', filled, () => this.chooseFile(slot), 'menu-button');
+    const buttons = el(doc, 'div', 'menu-slot-buttons');
+    if (s) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), 'menu-button menu-primary'));
+    buttons.append(start.b, load.b);
+    root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
+    return {
+      root,
+      note,
+      disarm: () => {
+        start.disarm();
+        load.disarm();
+      },
+    };
+  }
+
+  /**
+   * A button that would replace the slot's run: over a filled slot (`filled`) the first tap only arms it, reading
+   * OVERWRITE_PROMPT until the window runs out, and a second in time does `act` (TapAgain decides). Over an empty
+   * slot it does `act` at once.
+   */
+  private overwriteButton(label: string, filled: boolean, act: () => void, className: string): { b: HTMLButtonElement; disarm(): void } {
+    const win = this.doc.defaultView;
+    const gate = new TapAgain();
     let timer = 0;
     const disarm = (): void => {
       win?.clearTimeout(timer);
-      overwrite.reset();
-      start.textContent = 'New Game';
-      start.classList.remove('armed');
+      gate.reset();
+      b.textContent = label;
+      b.classList.remove('armed');
     };
-    const start = button(doc, 'New Game', () => {
-      if (s && !overwrite.tap(performance.now())) {
-        start.textContent = OVERWRITE_PROMPT;
-        start.classList.add('armed');
+    const b = button(this.doc, label, () => {
+      if (!gate.tap(performance.now(), filled)) {
+        b.textContent = OVERWRITE_PROMPT;
+        b.classList.add('armed');
         win?.clearTimeout(timer);
         timer = win?.setTimeout(disarm, CONFIG.SAVES.overwriteWindowMs) ?? 0;
         return;
       }
       disarm();
-      this.a.newGame(slot, this.seed.value);
-    }, s ? 'menu-button' : 'menu-button menu-primary');
-    const buttons = el(doc, 'div', 'menu-slot-buttons');
-    if (s) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), 'menu-button menu-primary'));
-    buttons.append(start, button(doc, 'Import', () => this.chooseFile(slot)));
-    root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
-    return { root, note, disarm };
+      act();
+    }, className);
+    return { b, disarm };
   }
 
   /** Import: the picker opens for `slot`, inside the tap's gesture. */

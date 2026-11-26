@@ -112,7 +112,7 @@ export class Blackout {
     this.work = work;
     this.captioned = caption !== null;
     this.veil.caption(caption);
-    this.veil.set(0);
+    this.veil.set(fadeOut > 0 ? 0 : 1); // with no fade out it starts black: a reloaded run wakes under it
     return true;
   }
 

@@ -66,6 +66,27 @@ test('overwriting a slot: the first tap arms, a second within the window goes, a
   expect(t.tap(20_002)).toBe(false);
 });
 
+test('New Game and Import share the overwrite rule (R9): one tap on an empty slot, a second in time on a filled one', () => {
+  const w = CONFIG.SAVES.overwriteWindowMs;
+  // Empty slot (nothing to overwrite): every tap goes at once and nothing is armed.
+  const empty = new TapAgain();
+  expect(empty.tap(0, false)).toBe(true);
+  expect(empty.tap(1, false)).toBe(true);
+  expect(empty.armed(2)).toBe(false);
+  // Filled slot: the first tap only arms; the second within the window goes; a late second tap only arms again.
+  const filled = new TapAgain();
+  expect(filled.tap(100, true)).toBe(false);
+  expect(filled.tap(100 + w - 1, true)).toBe(true);
+  expect(filled.tap(5000, true)).toBe(false);
+  expect(filled.tap(5000 + w, true)).toBe(false);
+  // Each button keeps its own: New Game armed does not let a first Import tap through.
+  const newGame = new TapAgain();
+  const importFile = new TapAgain();
+  expect(newGame.tap(0, true)).toBe(false);
+  expect(importFile.tap(10, true)).toBe(false);
+  expect(importFile.tap(20, true)).toBe(true);
+});
+
 test('M8: a confirm holds the action until Yes, drops it on Cancel, and lets it straight through when not needed', () => {
   const shown: boolean[] = [];
   const gate = new ConfirmGate((asking) => shown.push(asking));

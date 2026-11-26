@@ -42,3 +42,27 @@ test('one long step still runs the work once and lands on the right level', () =
   expect(woke).toBe(1);
   expect(v.level).toBeCloseTo(0.5);
 });
+
+test('a reload wakes under the black (R10): no fade out starts black, holds the caption, then fades in at the wake\'s pace', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  let woke = 0;
+  expect(b.start(0, () => woke++, 'The maze took you.')).toBe(true);
+  expect(v.level).toBe(1); // black from the first frame, before any step: the reloaded scene never shows through
+  expect(v.text).toBe('The maze took you.');
+  b.step(0.3);
+  expect(woke).toBe(1);
+  expect(v.level).toBe(1); // the hold
+  expect(v.text).toBe('The maze took you.');
+  b.step(0.6); // 0.3 s into the 1.2 s fade back in
+  expect(v.level).toBeCloseTo(0.75);
+  expect(v.text).toBeNull();
+  b.step(0.91);
+  expect(v.level).toBe(0);
+  expect(b.active).toBe(false);
+  // The usual blackout still starts clear and fades out.
+  const u = veil();
+  u.level = 0.4;
+  new Blackout(u, 0.6, 1.2).start(1.5, () => {});
+  expect(u.level).toBe(0);
+});

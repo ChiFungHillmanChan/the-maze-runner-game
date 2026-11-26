@@ -73,6 +73,11 @@ export interface GameOptions {
   save?: SaveData | null;
   /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
   slot: number;
+  /**
+   * A reload after a death (R10): the run starts under the death fade's black, its caption still up, and fades in at
+   * the reloaded dawn with a wake's hold and fade back in. Time stands still until it has.
+   */
+  reloaded?: boolean;
   /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
   /** Read every frame, so a change applies at once. */
@@ -203,6 +208,7 @@ export class Game {
       else if (this.touch) this.disengage('pause');
     };
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
+    if (opts.reloaded) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
   }
 
   start(): void {
