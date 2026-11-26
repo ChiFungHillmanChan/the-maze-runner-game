@@ -103,6 +103,34 @@ test('every non-vault cell stays reachable from the gates in all three wave stat
   expect(failures).toEqual([]);
 });
 
+test('with the gates shut too, every non-vault cell outside the Yard is reachable from the gates\' maze side, the core door open or shut', () => {
+  // A player out at night cannot detour through the base: from the cells just outside the four gates, every cell must be reachable.
+  const failures: string[] = [];
+  let states = 0;
+  for (const seed of [1, 2, 3]) {
+    const l = buildLayout(seed);
+    planThrough(l, 10);
+    const outside = Object.values(l.base.gateEdges).map((e) => edgeCells(e).find((c) => !isYard(c))!);
+    const vaultCells = new Set(l.vaults.map((v) => v.cell));
+    for (let night = 1; night <= 10; night++) {
+      for (const st of waveStates(l, night)) {
+        for (const coreDoorOpen of [true, false]) {
+          states++;
+          const walls = wallsForState(l, st, { ...dayWalls(l.locks[night]), gatesClosed: true, coreDoorOpen });
+          const dist = bfsDistances(walls, outside);
+          for (let c = 0; c < dist.length; c++) {
+            if (dist[c] < 0 && !isYard(c) && !vaultCells.has(c) && (coreDoorOpen || !inSealed(l.base.sealed, c))) {
+              failures.push(`seed ${seed} night ${night} door ${coreDoorOpen ? 'open' : 'shut'}: cell ${c} cut off`);
+            }
+          }
+        }
+      }
+    }
+  }
+  expect(states).toBe(3 * 10 * WAVES * 2);
+  expect(failures).toEqual([]);
+});
+
 test('each lock forces a detour of at least LOCKS.minDetour cells in the state after the night', () => {
   const failures: string[] = [];
   let locks = 0;
