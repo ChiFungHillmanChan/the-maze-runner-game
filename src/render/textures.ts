@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { paintAll } from './gfx/painters';
+import { PAINT_FLAT, PAINT_SIZE, paintAll, type PaintName } from './gfx/painters';
+import { paceUpload, sessionBank } from './gfx/textureBank';
 
 export interface Textures {
   stone: THREE.Texture;
@@ -17,24 +18,37 @@ export const TEXTURE_METRES = { stone: 4, floor: 4, grass: 2, groove: 2 } as con
 
 /**
  * Every texture is painted procedurally into RGBA bytes (gfx/painters), so the same pixels come out in the browser
- * (as a CanvasTexture) and in Node, where there is no canvas (as a DataTexture).
+ * (as a CanvasTexture) and in Node, where there is no canvas (as a DataTexture). The page paints them from its start
+ * (gfx/textureBank), so a run that starts once they are in has them at once. With no bank (Node, the dev line-up) they
+ * are painted here and now. A run that starts sooner gets each texture in its stand-in colour, at its size, and the
+ * pixels when they come, a few textures a frame: a run's start never waits on painting.
  */
 export function makeTextures(): Textures {
   return {
-    stone: toTexture(paintAll('stone'), 512, 512, true),
-    floor: toTexture(paintAll('floor'), 512, 512, true),
-    grass: toTexture(paintAll('grass'), 256, 256, true),
-    groove: toTexture(paintAll('groove'), 128, 128, true),
-    burrow: toTexture(paintAll('burrow'), 256, 256, false),
-    vine: toTexture(paintAll('vine'), 256, 512, false),
-    paper: toTexture(paintAll('paper'), 256, 256, false),
+    stone: bankTexture('stone', true),
+    floor: bankTexture('floor', true),
+    grass: bankTexture('grass', true),
+    groove: bankTexture('groove', true),
+    burrow: bankTexture('burrow', false),
+    vine: bankTexture('vine', false),
+    paper: bankTexture('paper', false),
   };
 }
 
-function toTexture(data: Uint8Array<ArrayBuffer>, w: number, h: number, repeat: boolean): THREE.Texture {
+function bankTexture(name: PaintName, repeat: boolean): THREE.Texture {
+  const bank = sessionBank();
+  const data = bank ? bank.ready(name) : paintAll(name);
+  const tex = toTexture(data, name, repeat);
+  if (!data) bank?.whenReady(name, (painted) => paceUpload(() => takePixels(tex, painted)));
+  return tex;
+}
+
+/** A texture of `name`'s size holding `data`, or (null) its stand-in colour. */
+function toTexture(data: Uint8Array<ArrayBuffer> | null, name: PaintName, repeat: boolean): THREE.Texture {
+  const { w, h } = PAINT_SIZE[name];
   let tex: THREE.Texture;
   if (typeof document === 'undefined') {
-    tex = new THREE.DataTexture(data, w, h);
+    tex = new THREE.DataTexture(data ?? flatBytes(PAINT_FLAT[name], w * h), w, h);
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
@@ -42,11 +56,40 @@ function toTexture(data: Uint8Array<ArrayBuffer>, w: number, h: number, repeat: 
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
-    canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data.buffer), w, h), 0, 0);
+    const ctx = canvas.getContext('2d')!;
+    if (data) ctx.putImageData(new ImageData(new Uint8ClampedArray(data.buffer), w, h), 0, 0);
+    else {
+      const [r, g, b, a] = PAINT_FLAT[name];
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${a / 255})`;
+      ctx.fillRect(0, 0, w, h);
+    }
     tex = new THREE.CanvasTexture(canvas);
   }
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** A texture that started in its stand-in colour takes its painted bytes, for the next draw to upload. */
+function takePixels(tex: THREE.Texture, data: Uint8Array<ArrayBuffer>): void {
+  if (typeof document === 'undefined') {
+    (tex.image as { data: Uint8Array }).data.set(data);
+  } else {
+    const canvas = tex.image as HTMLCanvasElement;
+    canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data.buffer), canvas.width, canvas.height), 0, 0);
+  }
+  tex.needsUpdate = true;
+}
+
+/** `texels` RGBA texels of one colour. */
+function flatBytes([r, g, b, a]: readonly number[], texels: number): Uint8Array<ArrayBuffer> {
+  const data = new Uint8Array(texels * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = r;
+    data[i + 1] = g;
+    data[i + 2] = b;
+    data[i + 3] = a;
+  }
+  return data;
 }
