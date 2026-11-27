@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, test } from 'vitest';
+import * as THREE from 'three';
+import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase } from '../../src/core/clock';
-import { mixHex, skyAt, type Sky } from '../../src/render/sky';
+import { skyHooks } from '../../src/render/gfx/skyHook';
+import type { SceneLights } from '../../src/render/scene';
+import { applySky, mixHex, skyAt, type Sky } from '../../src/render/sky';
 
 const rgb = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 const at = (phase: Phase, t: number, day = 1): Sky => skyAt({ day, phase, t });
@@ -96,6 +99,41 @@ describe('sky', () => {
   test('skyAt stays a pure module: sky.ts imports three for types only', () => {
     const src = readFileSync('src/render/sky.ts', 'utf8');
     expect(src).not.toMatch(/^import (?!type )[^;]*from 'three'/m);
+  });
+
+  test('every keyframe carries an exposure, an environment level and a night amount, blended like the rest', () => {
+    const noon = at('day', CONFIG.DAY / 2), night = at('night', CONFIG.NIGHT / 2);
+    expect(noon).toMatchObject({ exposure: 0.78, env: 0.42, night: 0 });
+    expect(night).toMatchObject({ exposure: 1.6, env: 0.6, night: 1 });
+    // Between keyframes they blend as the other numbers do: a quarter of the way from MORNING to NOON.
+    expect(at('day', CONFIG.DAY / 8).exposure).toBeCloseTo(0.85 + (0.78 - 0.85) / 4, 10);
+    // The night comes in through dusk and goes out through dawn, and is 0 all day.
+    expect(at('dusk', CONFIG.DUSK / 3).night).toBe(0);
+    expect(at('dusk', CONFIG.DUSK).night).toBe(1);
+    expect(at('dawn', CONFIG.DAWN / 2)).toMatchObject({ exposure: 1.1, env: 0.5, night: 0.5 });
+    for (let t = 0; t <= CONFIG.DAY; t += 50) expect(at('day', t).night).toBe(0);
+    expect(at('night', 0)).toMatchObject({ exposure: 1.6, env: 0.15, night: 1 }); // MOONSET: the light hands over
+  });
+
+  test('applySky calls the scene\'s hook with the sky it was given, and does nothing more without one', () => {
+    const lights: SceneLights = { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() };
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0, 1, 2);
+    scene.background = new THREE.Color(0);
+    const sky = at('day', 120);
+    expect(() => applySky(sky, lights, scene)).not.toThrow(); // no hook: as before
+    expect(lights.sun.intensity).toBe(sky.sunIntensity);
+    const hook = vi.fn((s: Sky) => {
+      expect(lights.hemi.intensity).toBe(s.ambient); // the last thing applySky does
+      expect((scene.background as THREE.Color).getHex()).toBe(0x123456);
+    });
+    skyHooks.set(scene, hook);
+    applySky(sky, lights, scene, 0x123456);
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(hook.mock.calls[0][0]).toBe(sky);
+    applySky(sky, lights, new THREE.Scene()); // another scene's hook is not this one's
+    expect(hook).toHaveBeenCalledTimes(1);
+    skyHooks.delete(scene);
   });
 
   test('mixHex blends each channel', () => {
