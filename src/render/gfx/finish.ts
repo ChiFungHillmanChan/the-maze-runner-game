@@ -5,6 +5,7 @@ import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { FINISH_LOOK, VIGNETTE_LIGHT, combinePass, gradePass, numberDraws, vignetteFor, type QuadPass } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
+import { ShadowWarm } from './shadowWarm';
 
 // The frame's finish (ruling R1): our own pass runner, not EffectComposer, which multisamples both of its buffers. One
 // per renderer, for the session (R9): its pass materials compile once, and a run's end frees only its render targets.
@@ -52,6 +53,10 @@ export class Finish {
   private light: THREE.Light | null = null;
   /** What GTAO holds while no run is bound, so a run that ended is not kept. */
   private readonly standIn = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() };
+  /** The run's scene and camera, which compile's shadow warm draw draws (R3-15); null while unbound. */
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.PerspectiveCamera | null = null;
+  private readonly shadowWarm = new ShadowWarm();
   /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
   private readonly gtao: GTAOPass;
   /** The picture times the AO, NaN-guarded and held to 0..64: it runs whenever AO or bloom does. */
@@ -97,6 +102,8 @@ export class Finish {
    * the grade's vignette the hemisphere `light`'s intensity, which the Sky and dimLights set (R3-4).
    */
   bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: THREE.Light): void {
+    this.scene = scene;
+    this.camera = camera;
     this.gtao.scene = scene;
     this.gtao.camera = camera;
     this.light = light;
@@ -105,6 +112,9 @@ export class Finish {
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
   unbind(): void {
     this.free();
+    this.shadowWarm.free();
+    this.scene = null;
+    this.camera = null;
     this.gtao.scene = this.standIn.scene;
     this.gtao.camera = this.standIn.camera;
     this.light = null;
@@ -166,6 +176,7 @@ export class Finish {
     this.target = null;
     this.swap = null;
     this.scratch = null;
+    this.shadowWarm.drop();
   }
 
   /**
@@ -250,11 +261,18 @@ export class Finish {
    * its own buffers and the two swap targets, and the output pass draws once into a 1 x 1 scratch target: so each
    * pass's program is compiled before play, a later step turns a pass on without a stall, and nothing reaches the
    * canvas. The passes read only the scene target's depth and colour, so what the scene shows meanwhile does not matter
-   * to them. Its draws are numbered as one frame. All of it runs within the call, and what `plain()` returns comes back
-   * as it is: compileAsync's promise, say. A throw from it escapes, the render target put back.
+   * to them. Its draws are numbered as one frame. On either route, while the shadows are on, `plain()` is followed by
+   * the shadow pass's warm draw (gfx/shadowWarm, R3-15): one offscreen draw with every mesh casting, so each kind's
+   * depth program is built here, not mid-play; it counts a frame, as the passes' warm-up does. All of it runs within
+   * the call, and what `plain()` returns comes back as it is: compileAsync's promise, say. A throw from it escapes, the
+   * render target put back.
    */
   compile<T>(plain: () => T): T {
-    if (this.current.route === 'direct') return plain();
+    if (this.current.route === 'direct') {
+      const compiled = plain();
+      this.warmShadows();
+      return compiled;
+    }
     if (this.target === null) this.make();
     const r = this.renderer;
     const target = this.target!;
@@ -263,6 +281,7 @@ export class Finish {
     r.setRenderTarget(target);
     try {
       const compiled = plain();
+      this.warmShadows(); // it draws into a target of its own, and puts the scene target back
       this.frame = r.info.render.frame + 1;
       const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
       const output = this.output!;
@@ -272,6 +291,11 @@ export class Finish {
     } finally {
       r.setRenderTarget(before);
     }
+  }
+
+  /** The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15). */
+  private warmShadows(): void {
+    if (this.scene !== null && this.camera !== null) this.shadowWarm.warm(this.renderer, this.scene, this.camera);
   }
 
   /**

@@ -358,7 +358,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.applyGraphics(presetValues('low', DEVICE), 1);
     void kit.compile();
     expect(fake.compiles.at(-1)).toBeNull(); // Low: for the canvas
-    expect(fake.draws).toHaveLength(warmed); // and no pass
+    // and no pass: only the shadow pass's warm draw (Low's shadows are on), offscreen (R3-15)
+    expect(fake.draws.slice(warmed).map((d) => [d.scene === kit.scene, d.target?.width, d.target?.height])).toEqual([[true, 1, 1]]);
   });
 
   test('kit.compile falls back to a plain compile through the Finish should compileAsync reject; a throw from the compile escapes', async () => {
@@ -447,6 +448,20 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.draw();
     const vignettes = fake.draws.filter((d) => d.uniforms?.vignette !== undefined).map((d) => d.uniforms?.vignette);
     expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0]);
+  });
+
+  test('R3-15: shadows turned on later ask for a compile, and that compile warms the shadow pass, offscreen', () => {
+    const off = { ...presetValues('high', DEVICE), shadows: 'off' as const };
+    const { kit, fake } = rig(off);
+    expect(fake.renderer.shadowMap.enabled).toBe(false);
+    void kit.compile();
+    expect(fake.draws.some((d) => d.scene === kit.scene)).toBe(false); // shadows off: no warm draw
+    expect(kit.applyGraphics(presetValues('high', DEVICE), 1)).toBe(true); // on: the caller compiles again
+    void kit.compile();
+    const warm = fake.draws.filter((d) => d.scene === kit.scene);
+    expect(warm).toHaveLength(1);
+    expect(warm[0].target).not.toBeNull();
+    expect([warm[0].target!.width, warm[0].target!.height]).toEqual([1, 1]);
   });
 
   test('R3-7: a registered source of the chosen values picks the start\'s route, so attaching them later recompiles nothing', () => {

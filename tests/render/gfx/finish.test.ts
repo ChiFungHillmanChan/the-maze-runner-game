@@ -26,8 +26,9 @@ function rig(float = true) {
   const fr = fakeRenderer({ float });
   const f = Finish.for(fr.renderer);
   const light = new THREE.HemisphereLight(0xffffff, 0x000000, 1.3);
-  f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
-  return { f, fr, r: fr.renderer, light };
+  const scene = new THREE.Scene();
+  f.bind(scene, new THREE.PerspectiveCamera(), light);
+  return { f, fr, r: fr.renderer, light, scene };
 }
 
 describe('the Finish', () => {
@@ -141,6 +142,26 @@ describe('the Finish', () => {
     const waiting = Promise.resolve(materials); // compileAsync's promise comes back as it is, after plain() ran inside
     expect(f.compile(() => { into.push(r.getRenderTarget()); return waiting; })).toBe(waiting);
     expect(into).toEqual([f.sceneTarget, f.sceneTarget]);
+  });
+
+  test('R3-15: compile ends with the shadow pass\'s warm draw of the bound scene while the shadows are on, on both routes, never on the canvas', () => {
+    for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
+      const { f, fr, r, scene } = rig();
+      f.apply(plan);
+      f.setSize(1920, 1080);
+      r.shadowMap.enabled = true;
+      f.compile(() => new Set<THREE.Material>());
+      const warm = fr.draws.filter((d) => d.scene === scene);
+      expect(warm).toHaveLength(1);
+      expect(warm[0].target).not.toBeNull();
+      expect([warm[0].target!.width, warm[0].target!.height]).toEqual([1, 1]);
+      expect(fr.draws.some((d) => d.target === null)).toBe(false);
+      expect(r.getRenderTarget()).toBeNull(); // as it was
+      r.shadowMap.enabled = false;
+      const drawn = fr.draws.length;
+      f.compile(() => new Set<THREE.Material>());
+      expect(fr.draws.slice(drawn).some((d) => d.scene === scene)).toBe(false); // no shadows, no warm draw
+    }
   });
 
   test('a frame: one reset, every draw numbered as it; one that throws still leaves the canvas, autoReset and the count right', () => {
