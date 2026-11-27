@@ -100,6 +100,20 @@ function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
 const KEPT = ['position', 'normal', 'skinIndex', 'skinWeight'] as const;
 
 /**
+ * The bounds of the merged bind pose. GLTFLoader gives each part the box of its POSITION accessor's min and max, and
+ * the union of those is the box of every vertex, so the pass over the merged vertices is only the fallback, for a part
+ * built without one.
+ */
+function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeometry): THREE.Box3 {
+  const box = new THREE.Box3();
+  for (const m of prims) {
+    if (!m.geometry.boundingBox) return box.setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute);
+    box.union(m.geometry.boundingBox);
+  }
+  return box;
+}
+
+/**
  * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, merged into one
  * SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's material name in `parts`) and a
  * per-vertex `color` holding the part's source colour; one flat-shaded vertex-colour material. The root is scaled so
@@ -128,7 +142,11 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
     g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
     const c = mat.color ?? new THREE.Color(1, 1, 1);
     const color = new Float32Array(3 * n);
-    for (let v = 0; v < n; v++) color.set([c.r, c.g, c.b], 3 * v);
+    for (let v = 0, i = 0; v < n; v++) {
+      color[i++] = c.r;
+      color[i++] = c.g;
+      color[i++] = c.b;
+    }
     g.setAttribute('color', new THREE.BufferAttribute(color, 3));
     return g;
   });
@@ -145,7 +163,7 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
 
   // The bind pose's height in the root's own space; its scale then makes it `height` m.
   const toRoot = root.matrixWorld.clone().invert().multiply(first.matrixWorld);
-  const box = new THREE.Box3().setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute).applyMatrix4(toRoot);
+  const box = bindBounds(prims, merged).applyMatrix4(toRoot);
   root.scale.setScalar(height / (box.max.y - box.min.y));
   root.updateMatrixWorld(true);
   return { root, mesh, parts };
