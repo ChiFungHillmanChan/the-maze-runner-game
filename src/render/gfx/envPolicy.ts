@@ -12,6 +12,11 @@ import type { Route } from './finishPlan';
 
 /** A timed bake this long or less (in ms, to the end of the graphics chip's work) runs live; a dearer one is held. */
 export const ENV_LIVE_MS = 8;
+/**
+ * A timed bake under this (ms) is not trusted, so the run holds (R5-15): no bake of six cube faces and their blur takes
+ * so little, so the read synced nothing and the clock saw only the calls.
+ */
+export const ENV_TRUST_MS = 0.5;
 /** The least time between two live bakes for a small move, in ms. */
 export const ENV_MIN_GAP_MS = 4000;
 /** The thresholds a move is measured in: degrees of the light's direction, and the night amount or a sun colour channel. */
@@ -47,10 +52,11 @@ export type EnvMode = 'live' | 'held' | 'off';
 
 /**
  * The mode for a timed bake of `bakeMs` on `route`: held on the direct route (Low, and every device without half-float
- * targets, R5-3), so a weak machine never bakes in play; otherwise live when the bake took ENV_LIVE_MS or less.
+ * targets, R5-3), so a weak machine never bakes in play; otherwise live when the bake took ENV_TRUST_MS to ENV_LIVE_MS.
+ * Every doubt holds (R5-15): no route given is the direct one, and a time too short to trust, or none (NaN), is held.
  */
-export function envMode(bakeMs: number, route: Route = 'passes'): EnvMode {
-  return route === 'passes' && bakeMs <= ENV_LIVE_MS ? 'live' : 'held';
+export function envMode(bakeMs: number, route: Route = 'direct'): EnvMode {
+  return route === 'passes' && bakeMs >= ENV_TRUST_MS && bakeMs <= ENV_LIVE_MS ? 'live' : 'held';
 }
 
 /** What a bake is of: the light's direction (a unit vector), the night amount, and the sun's colour, each channel 0..1. */

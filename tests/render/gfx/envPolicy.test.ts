@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import {
-  ENV_HEMI, ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, SKY_LIGHT_MS, envDue, envForced, envKey, envMode,
+  ENV_HEMI, ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, ENV_TRUST_MS, SKY_LIGHT_MS, envDue, envForced, envKey, envMode,
   envMoved, envMovedSince, heldIntensity, heldMap, type EnvKey,
 } from '../../../src/render/gfx/envPolicy';
 import { skyAt, type Sky } from '../../../src/render/sky';
@@ -23,8 +23,18 @@ test('the numbers', () => {
   expect([ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, ENV_LEVEL, ENV_JUMP]).toEqual([8, 4000, 3, 0.04, 4]);
 });
 
-test('a bake of 8 ms or less runs live; a dearer one is held', () => {
-  expect(envMode(6)).toBe('live'); expect(envMode(8)).toBe('live'); expect(envMode(8.1)).toBe('held'); expect(envMode(Infinity)).toBe('held');
+test('on passes, a bake of 8 ms or less runs live; a dearer one is held', () => {
+  expect(envMode(6, 'passes')).toBe('live'); expect(envMode(8, 'passes')).toBe('live');
+  expect(envMode(8.1, 'passes')).toBe('held'); expect(envMode(Infinity, 'passes')).toBe('held');
+});
+
+test('R5-15: the fail-safe defaults: no route given is the direct one, and a median under 0.5 ms is not trusted', () => {
+  expect(envMode(6)).toBe('held'); // the route defaults to 'direct'
+  expect(ENV_TRUST_MS).toBe(0.5);
+  expect(envMode(0.49, 'passes')).toBe('held'); // a read that synced nothing: the bake was not timed at all
+  expect(envMode(0, 'passes')).toBe('held');
+  expect(envMode(0.5, 'passes')).toBe('live');
+  expect(envMode(NaN, 'passes')).toBe('held');
 });
 
 test('R5-13: envMovedSince reads the Sky as envMoved reads its key, with no key written; the throttle is 100 ms', () => {

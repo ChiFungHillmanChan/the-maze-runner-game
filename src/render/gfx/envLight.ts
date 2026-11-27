@@ -269,6 +269,9 @@ export class EnvLight {
       this.show(night ? this.held!.night : this.held!.day, night ? this.nightKey : this.dayKey);
       this.scene.environmentIntensity = heldIntensity(sky.env, this.lightOf(sky, nowMs), night ? this.nightLight : this.dayLight);
     } else if (this.restored || envDue(this.last, envKey(sky, this.now), nowMs - this.lastAt)) {
+      // A restored context lost the held maps too: baked again in this frame, so a later direct plan (Low chosen, or
+      // keep-smooth stepping down) holds with no bake in play (R5-15).
+      if (this.held === null) this.bakeHeld();
       this.dome.set(sky);
       const next = this.baker.bake(this.dome.envScene);
       this.scene.environment = next.texture;
@@ -284,7 +287,7 @@ export class EnvLight {
 
   /**
    * The graphics context came back: every map went with it. They are dropped, not disposed (their GL objects are gone),
-   * and the next update bakes again, in either mode.
+   * and the next update bakes again, in either mode; live bakes the held maps with its own, in that one frame (R5-15).
    */
   contextRestored(): void {
     this.held = null;

@@ -411,6 +411,32 @@ test('R5-14: warmEnv keeps its dome until the first build on that renderer, whic
   }
 });
 
+test('R5-15: a timed median under 0.5 ms is not trusted (a read that synced nothing): held', () => {
+  const quick = rig({ ms: 0.3 });
+  build(quick.env);
+  expect(quick.env.mode).toBe('held');
+  const fair = rig({ ms: 0.5 });
+  build(fair.env);
+  expect(fair.env.mode).toBe('live');
+});
+
+test('R5-15: after a restored context in live, the restore frame bakes the held maps too, so a later direct plan holds with no bake in play', () => {
+  const { env, scene, made } = rig({ mode: undefined, ms: 5 });
+  build(env);
+  expect(env.mode).toBe('live');
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 30 }), 0);
+  env.contextRestored();
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 31 }), 100); // the restore frame
+  const restoredMaps = made.slice(-3);
+  expect(restoredMaps.map((m) => m.night)).toEqual([0, 1, skyAt({ day: 1, phase: 'dusk', t: 31 }).night]); // day, night, then the live map
+  const bakes = env.bakes;
+  env.setRoute('direct'); // Low chosen, or keep-smooth stepping down
+  expect(env.mode).toBe('held');
+  for (const { sky, nowMs } of wholeDay(1)) env.update(sky, 1e6 + nowMs);
+  expect(env.bakes).toBe(bakes);
+  expect([restoredMaps[0].texture, restoredMaps[1].texture]).toContain(scene.environment);
+});
+
 test('Review Focus 2: after a restored context the next update bakes again, in both modes', () => {
   for (const mode of ['live', 'held'] as const) {
     const { env, scene, made } = rig({ mode });
