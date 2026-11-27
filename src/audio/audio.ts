@@ -1,4 +1,6 @@
 import { CONFIG } from '../config';
+import type { StorySound } from '../story/ids';
+import { STORY_ENGINE, playStorySound } from './storySounds';
 
 // Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
 // when to make them is soundscape.ts's job (ruling R16).
@@ -90,6 +92,8 @@ const BELL_FALLOFF: Falloff = { ref: 14, rolloff: 0.5 };
 const TOOL_FALLOFF: Falloff = { ref: 3, rolloff: 1.2 };
 /** The cage's winch, from the hatch. */
 const LIFT_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
+/** A story sound carries about a scene: full level within 6 m, and a steady fall beyond (40 m away is about a seventh). */
+const STORY_FALLOFF: Falloff = { ref: 6, rolloff: 1 };
 
 /**
  * A toll of the dusk bell: [ratio to its strike note `note` Hz, level, seconds to die away] for each partial (the hum
@@ -220,6 +224,8 @@ export class AudioEngine {
   private nextClink = 0;
   /** The murmur now playing, if any: the next one, or hush(), cuts it off. */
   private talk: { env: GainNode; throat: OscillatorNode } | null = null;
+  /** The story sounds still sounding, each with the gain it plays through, so hushStory() can fade them. */
+  private storyVoices: { fade: GainNode; end: number }[] = [];
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
 
@@ -281,6 +287,7 @@ export class AudioEngine {
     }
     this.windAt = this.cookAt = 0;
     this.hush();
+    this.hushStory();
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
     glide(h.env.gain, 0, t, GLIDE_FAST);
     h.last = -Infinity;
@@ -775,6 +782,39 @@ export class AudioEngine {
     voice.env.gain.cancelScheduledValues(t); // the syllables still to come
     glide(voice.env.gain, 0, t, MURMUR.cut);
     voice.throat.stop(t + MURMUR.cutStop);
+  }
+
+  /**
+   * A sound of the story, at `at` if it has a place (it fades with distance as everything placed does), or in the head
+   * if not. The story's own sounds are made by storySounds.ts; the engine's own ids go to the methods it already has,
+   * with fixed options (STORY_ENGINE), the spatial ones sounding where the listener stands when no place is given.
+   */
+  story(id: StorySound, at?: SoundPos): void {
+    const here = (): SoundPos => (Number.isFinite(this.lis.x) ? { x: this.lis.x, z: this.lis.z } : { x: 0, z: 0 });
+    switch (id) {
+      case 'scream': return this.scream(at ?? here(), STORY_ENGINE.scream);
+      case 'bell': return this.bell(at ?? here());
+      case 'cageLift': return this.cageLift(at ?? here(), STORY_ENGINE.cageLiftSeconds);
+      case 'murmur': return this.murmur(at ?? here(), STORY_ENGINE.murmur.voice, STORY_ENGINE.murmur.lines);
+      case 'horn': return this.horn();
+      case 'doorOpen': return this.doorOpen();
+    }
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const fade = gain(ctx, 1, at ? panner(ctx, STORY_FALLOFF, at, g.master) : g.master);
+    const end = t + playStorySound(ctx, fade, id, t);
+    this.storyVoices = this.storyVoices.filter((v) => v.end > t);
+    this.storyVoices.push({ fade, end });
+  }
+
+  /** Cuts off the story sounds still sounding (a skipped scene's chains and breath), with the same short fade a talk's murmur gets. */
+  hushStory(): void {
+    const g = this.g, voices = this.storyVoices;
+    this.storyVoices = [];
+    if (!g) return;
+    const t = g.ctx.currentTime;
+    for (const v of voices) if (v.end > t) glide(v.fade.gain, 0, t, MURMUR.cut);
   }
 
   /** Taking a page: a crinkle of paper and a soft two-note chime. */
