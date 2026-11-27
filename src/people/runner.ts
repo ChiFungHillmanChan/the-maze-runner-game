@@ -70,11 +70,12 @@ export function grantForecast(r: RunnerSave, from: 'pell' | 'rescue'): void {
 }
 
 /**
- * The flags the story's rescue sets when it ends without Ivo home (`rescue.left`, `rescue.lost`: story/ids' F.left and
- * F.lost, named here because people code does not import the story; a test pins the two together). Pell's forecast
- * waits on one of them (C15).
+ * The flags the story's rescue sets when it ends without the player bringing Ivo home (`rescue.left`, `rescue.lost`:
+ * story/ids' F.left and F.lost, and `rescue.alone`, set when a freed Ivo nobody fetched made his own way back; named
+ * here because people code does not import the story, and a test pins them together). Pell's forecast waits on one of
+ * them (C15).
  */
-const RESCUE_ENDED_WITHOUT_HIM: readonly string[] = ['rescue.left', 'rescue.lost'];
+const RESCUE_ENDED_WITHOUT_HIM: readonly string[] = ['rescue.left', 'rescue.lost', 'rescue.alone'];
 
 /**
  * Whether Pell gives her forecast on `day`: the player has a map and no forecast as deep as hers, it is day MAP.pellDay

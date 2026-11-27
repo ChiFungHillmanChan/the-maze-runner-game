@@ -127,6 +127,7 @@ export class PeopleSystem implements RunSystem {
     const ctxNow = (): TalkCtx => ({
       npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
       meeting: this.sim.atMeeting(t.npc), dutyToday: this.dutyNpc === t.npc,
+      name: null, rescue: 'none', stores: st.stores, // the story's wiring (Phase 4) fills the name and the rescue's outcome
     });
     const before = new TalkSession(script, ctxNow(), realNow());
     if (!before.view) {

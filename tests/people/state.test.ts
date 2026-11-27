@@ -58,7 +58,7 @@ describe('trust (spec §6.5)', () => {
       expect(applyTrust(s, 'bram', e, 5)).toMatchObject({ from: bram + gain, to: bram + 2 * gain });
       expect(s.today.day).toBe(5); // a new day reset the once-a-day log
     }
-    // talk and spied are once a day too; storyStep is not.
+    // talk, spied and rule are once a day too; storyStep, rescue, abandon and confront are not.
     const s = fresh();
     expect(applyTrust(s, 'dace', 'talk', 2)).not.toBeNull();
     expect(applyTrust(s, 'dace', 'talk', 2)).toBeNull();
@@ -66,6 +66,29 @@ describe('trust (spec §6.5)', () => {
     expect(applyTrust(s, 'dace', 'spied', 2)).toBeNull();
     expect(applyTrust(s, 'dace', 'storyStep', 2)).not.toBeNull();
     expect(applyTrust(s, 'dace', 'storyStep', 2)).not.toBeNull();
+  });
+
+  test('rule trust drops once a day with each NPC', () => {
+    const s = fresh();
+    const bram = npcDef('bram').trustStart, juno = npcDef('juno').trustStart;
+    expect(applyTrust(s, 'bram', 'rule', 4)).toMatchObject({ npc: 'bram', from: bram, to: bram + CONFIG.TRUST.rule });
+    expect(CONFIG.TRUST.rule).toBeLessThan(0);
+    expect(applyTrust(s, 'bram', 'rule', 4)).toBeNull();
+    expect(s.trust.bram).toBe(bram + CONFIG.TRUST.rule);
+    expect(applyTrust(s, 'juno', 'rule', 4)).toMatchObject({ from: juno, to: juno + CONFIG.TRUST.rule }); // each NPC has their own
+    expect(applyTrust(s, 'bram', 'rule', 5)).toMatchObject({ from: bram + CONFIG.TRUST.rule, to: bram + 2 * CONFIG.TRUST.rule });
+  });
+
+  test('rescue, abandon and confront move trust by their CONFIG value, every time', () => {
+    for (const e of ['rescue', 'abandon', 'confront'] as const) {
+      const s = fresh();
+      const start = npcDef('rook').trustStart;
+      const gain = CONFIG.TRUST[e];
+      expect(applyTrust(s, 'rook', e, 3)).toMatchObject({ from: start, to: Math.max(0, Math.min(MAX, start + gain)) });
+      const once = s.trust.rook;
+      applyTrust(s, 'rook', e, 3);
+      expect(s.trust.rook).toBe(Math.max(0, Math.min(MAX, once + gain)));
+    }
   });
 
   test('intro counts once ever, across a save and a reload', () => {
@@ -108,19 +131,27 @@ describe('trust (spec §6.5)', () => {
     expect(hasFlag(sol, 'special.sol')).toBe(false);
   });
 
-  test('the specials: two act in Phase 2, the rest are labelled hooks', () => {
+  test('the specials: six act, the rest are labelled hooks', () => {
     const live = IDS.filter((id) => SPECIALS[id]?.live);
-    expect(live).toEqual(['tamsin', 'ewan']);
+    expect(live.sort()).toEqual(['bram', 'ewan', 'ivo', 'mara', 'pell', 'tamsin']);
     expect(SPECIALS.ewan).toEqual({ level: 2, id: 'sharpTools', label: 'Ewan sharpens your tools: fewer strokes for every job.', live: true });
     expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true, on: 'duty' });
+    // The four Phase 4 brings live name a deed done, not a promise.
+    const deeds: [NpcId, number, string][] = [['ivo', 2, 'cache'], ['mara', 2, 'route'], ['bram', 2, 'resin'], ['pell', 2, 'schedule']];
+    for (const [id, level, sp] of deeds) {
+      expect(SPECIALS[id], id).toMatchObject({ level, id: sp, live: true });
+      expect(SPECIALS[id]!.label, id).not.toMatch(/\bonce\b|\bsays? (he|she)('ll| will)\b|\bsays\b/);
+    }
+    expect(SPECIALS.pell!.label).toMatch(/forecast/i);
     const hooks: [NpcId, number, string][] = [
-      ['juno', 1, 'remedy'], ['kit', 1, 'lateList'], ['pell', 2, 'schedule'], ['mara', 2, 'route'], ['bram', 2, 'resin'],
-      ['fen', 2, 'wool'], ['rook', 2, 'ear'], ['ivo', 2, 'cache'], ['cass', 2, 'rhythm'], ['oren', 3, 'rival'],
+      ['juno', 1, 'remedy'], ['kit', 1, 'lateList'], ['fen', 2, 'wool'], ['rook', 2, 'ear'], ['cass', 2, 'rhythm'], ['oren', 3, 'rival'],
     ];
     for (const [id, level, sp] of hooks) {
       expect(SPECIALS[id]).toMatchObject({ level, id: sp, live: false });
       expect(SPECIALS[id]!.label.length).toBeGreaterThan(10);
     }
+    // Duty-only juno keeps its `on`.
+    expect(SPECIALS.juno!.on).toBe('duty');
     for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) expect(SPECIALS[id]).toBeNull();
     // Every special is above where its NPC starts: each is earned.
     for (const def of CAST) {

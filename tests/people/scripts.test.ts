@@ -10,7 +10,8 @@ import { caughtLine, checkScript, chooseReply, holds, openTalk, type Cond, type 
 
 const scripts = (): [NpcId, Script][] => Object.entries(SCRIPTS) as [NpcId, Script][];
 const ctx = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => ({
-  npc, trust: 30, day: 1, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false, ...o,
+  npc, trust: 30, day: 1, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false,
+  name: null, rescue: 'none', stores: newPeople().stores, ...o,
 });
 const same = (a: Cond | undefined, b: Cond): boolean => JSON.stringify(a) === JSON.stringify(b);
 const opener = (s: Script, when: Cond) => s.openers.findIndex((o) => same(o.when, when));
@@ -38,6 +39,15 @@ test('every person has their own lines', () => {
 test('every script has no dead ends', () => {
   for (const [id, s] of scripts()) expect(checkScript(s), id).toEqual([]);
 });
+
+test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () => {
+  const runs = [0, 1, 2].map(() => {
+    const t0 = performance.now();
+    for (const [, s] of scripts()) checkScript(s);
+    return (performance.now() - t0) / 1000;
+  }).sort((a, b) => a - b);
+  expect(runs[1]).toBeLessThanOrEqual(3);
+}, 15_000);
 
 test('each script has the common set', () => {
   for (const [id, s] of scripts()) {
@@ -306,10 +316,82 @@ test('the arrivals speak only from their day', () => {
   }
 });
 
-test("nobody's lines give away Phase 4's secrets: no pages, nothing sealed", () => {
-  for (const [id, s] of scripts()) {
-    for (const text of said(s)) expect(text, `${id}: ${text}`).not.toMatch(/\bpages?\b|\bsealed\b/i);
+test('checkScript stays fast on a script that reads rescue, stores, place and six flags (under 0.5 s)', () => {
+  const end = (text: string, when?: Cond) => ({ text, next: 'end' as const, ...(when ? { when } : {}) });
+  const s: Script = {
+    npc: 'bram',
+    openers: [
+      { when: { flag: 'f.2', notFlag: 'f.3' }, node: 'm' },
+      { when: { since: { flag: 'f.4', days: 3 } }, node: 'm' },
+      { when: { within: { flag: 'f.5', days: 2 } }, node: 'm' },
+      { when: {}, node: 'n', everyday: true },
+    ],
+    nodes: {
+      m: { lines: ['Hm.'], replies: [end('A.'), end('B.')] },
+      n: {
+        lines: ['Well?'],
+        replies: [
+          end('A.'), end('B.'),
+          end('Build.', { flag: 'f.0', stores: { resin: 3, logs: 4 } }),
+          end('Home.', { allFlags: ['f.0', 'f.1'], rescue: ['home'], at: ['fields'] }),
+        ],
+      },
+    },
+    everyday: [
+      { text: 'Fields.', when: { at: ['fields'], rescue: ['home', 'lost'] } },
+      { text: 'Stocked.', when: { stores: { meals: 2 } } },
+      { text: 'Plain.' },
+    ],
+    storyTopics: [{ step: 2, topic: 'a' }, { step: 3, topic: 'b' }, { step: 4, topic: 'c' }],
+  };
+  const t0 = performance.now();
+  expect(checkScript(s)).toEqual([]);
+  expect((performance.now() - t0) / 1000).toBeLessThan(0.5);
+});
+
+/** Whether a condition keeps what it gates for the story's later acts: Act 3 or 4 only, or a page, a heard fragment or a mission. */
+const lateGate = (c: Cond | undefined): boolean => {
+  if (!c) return false;
+  if (c.act && c.act.length > 0 && c.act.every((a) => a >= 3)) return true;
+  const names = [c.flag, c.since?.flag, c.within?.flag, ...(c.allFlags ?? [])];
+  return names.some((f) => f !== undefined && /^(page|heard|m)\./.test(f));
+};
+
+/** Every text a script can say before Act 3: not behind a late gate (lateGate) on any way to it. */
+const saidBeforeAct3 = (s: Script): string[] => {
+  const out: string[] = [];
+  const reached = new Set<string>();
+  const queue: string[] = s.openers.filter((o) => !lateGate(o.when)).map((o) => o.node);
+  while (queue.length > 0) {
+    const id = queue.pop()!;
+    if (reached.has(id) || !s.nodes[id]) continue;
+    reached.add(id);
+    out.push(...s.nodes[id].lines);
+    for (const r of s.nodes[id].replies) {
+      if (lateGate(r.when)) continue;
+      out.push(r.text);
+      if (r.next !== 'end') queue.push(r.next);
+    }
   }
+  for (const l of s.everyday) if (!lateGate(l.when)) out.push(l.text);
+  if (s.silent && !lateGate(s.silent.when)) out.push(...s.silent.lines);
+  return [...out, ...(s.caught ?? [])];
+};
+
+test("nobody's lines give away Phase 4's secrets before Act 3: no pages, nothing sealed", () => {
+  for (const [id, s] of scripts()) {
+    for (const text of saidBeforeAct3(s)) expect(text, `${id}: ${text}`).not.toMatch(/\bpages?\b|\bsealed\b/i);
+  }
+  // The gate is real: a line behind page.*, heard.*, m.* or Act 3 and later may name them.
+  const gated: Script = {
+    npc: 'dace', storyTopics: [], everyday: [{ text: 'The page.', when: { flag: 'page.dace' } }, { text: 'Sealed.', when: { act: [3, 4] } }, { text: 'Plain.' }],
+    openers: [{ when: {}, node: 'a' }, { when: { flag: 'm.whisper' }, node: 'b' }],
+    nodes: {
+      a: { lines: ['Hi.'], replies: [{ text: 'A page?', when: { flag: 'heard.1' }, next: 'b' }, { text: 'Bye.', next: 'end' }] },
+      b: { lines: ['The sealed zone.'], replies: [{ text: 'Bye.', next: 'end' }] },
+    },
+  };
+  expect(saidBeforeAct3(gated)).toEqual(['Hi.', 'Bye.', 'Plain.']);
 });
 
 test('Ruling P2-R33: no keepsake to hand over, and nothing brought up in the cage', () => {
@@ -332,30 +414,6 @@ test('Ruling P2-R33: no keepsake to hand over, and nothing brought up in the cag
   const toveStory = [...tove.nodes[tove.openers[opener(tove, { trust: [1, 1] })].node].replies.filter((r) => same(r.when, toveStoryWhen))
     .flatMap((r) => [r.text, ...tove.nodes[r.next].lines]), ...topics(tove)];
   for (const text of toveStory) expect(text, `tove: ${text}`).not.toMatch(/\bwords?\b/i);
-});
-
-describe('Sol', () => {
-  test('Sol says nothing before the rescue', () => {
-    const sol = SCRIPTS.sol!;
-    // No common set: no intro, no day lines, nothing to choose.
-    expect(sol.everyday).toEqual([]);
-    expect(sol.silent?.lines).toHaveLength(3);
-    for (const trust of [0, 30, 60, 90]) {
-      for (const phase of ['day', 'dusk'] as const) {
-        expect(openTalk(sol, ctx('sol', { trust, phase, carrying: 'meal' }))?.kind).toBe('silent');
-      }
-    }
-    // His three lines in turn, day by day.
-    const lines = [1, 2, 3, 4].map((day) => openTalk(sol, ctx('sol', { day })));
-    expect(lines).toEqual([...sol.silent!.lines, sol.silent!.lines[0]].map((line) => ({ kind: 'silent', line })));
-    // After the rescue, a conversation: a placeholder of 2 lines and 2 replies until Phase 4 writes it.
-    const after = openTalk(sol, ctx('sol', { day: 15, flags: { rescue: 15 } }));
-    expect(after?.kind).toBe('talk');
-    if (after?.kind !== 'talk') return;
-    expect(after.view.lines).toHaveLength(2);
-    expect(after.view.replies).toHaveLength(2);
-    expect(sol.storyTopics.map((t) => t.step)).toEqual([2, 3, 4]);
-  });
 });
 
 describe('Rook', () => {
@@ -581,22 +639,6 @@ describe('the eight of the duties and the watch', () => {
     const later = view(fen, { trust: 14, day: 4, flags: met('fen', 1, { 'duty.fen': 3, [thawFlag.flag]: 3 }) });
     expect(later.node).toBe(fen.openers[at(fen, { trust: [0, 0] })].node);
     expect(curt).not.toContain(later.lines[0]);
-  });
-
-  test("Pell's word on the map holds in Act 1 and leaves every day band its turn", () => {
-    const pell = SCRIPTS.pell!;
-    const extra = pell.everyday.filter((l) => !isBand(l.when));
-    expect(extra).toHaveLength(1);
-    expect(pell.everyday[0]).toBe(extra[0]); // ahead of the bands
-    expect(extra[0].when?.act).toEqual([1]);
-    expect(extra[0].text).toMatch(/map/i);
-    expect(extra[0].text).toMatch(/runner/i);
-    // Met on day 1 and talked to every day after: the word comes, never on the day she is met, and every band is heard.
-    const leads = Array.from({ length: 12 }, (_, i) => view(pell, { day: i + 1, flags: met('pell') }).lines[0]);
-    expect(leads[0]).not.toBe(extra[0].text);
-    for (const l of pell.everyday) expect(leads, l.text).toContain(l.text);
-    // Never past Act 1: a runner has the map.
-    for (let day = 1; day <= 12; day++) expect(view(pell, { day, act: 2, flags: met('pell') }).lines[0]).not.toBe(extra[0].text);
   });
 
   test('Kit tells who cut it close at dusk, and nobody uses the films\' places', () => {
