@@ -93,7 +93,7 @@ const rendererName = rendererString(renderer);
 const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
-graphics.refreshAuto(); // Auto with nothing measured follows the better guess (an integrated chip: Medium, not High)
+graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Medium, not High), and a record from another chip stands no higher
 const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';

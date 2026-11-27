@@ -1070,7 +1070,7 @@ describe('drawDue, the frame-rate limit', () => {
   });
 });
 
-describe('refreshAuto: the guess follows the real chip once it is read (R18i)', () => {
+describe('chipRead: the guess follows the real chip once it is read (R18i)', () => {
   /** A controller made while the chip was unread (the '' guess, High on a desktop), and the guess it reads now. */
   function guessRig(): { kv: FakeKV; c: GraphicsController; view: FakeView; emits: number[]; setGuess(p: Preset): void } {
     const kv = new FakeKV();
@@ -1089,7 +1089,7 @@ describe('refreshAuto: the guess follows the real chip once it is read (R18i)', 
     expect(r.c.effective()).toEqual(presetValues('high', desk));
     r.setGuess('medium'); // fallbackPreset('integrated', desk)
     const before = r.view.calls.length;
-    r.c.refreshAuto();
+    r.c.chipRead('Test GPU');
     expect(r.c.autoPreset()).toBe('medium');
     expect(r.c.effective()).toEqual(presetValues('medium', desk));
     expect(r.c.settings.auto).toBeNull(); // the test still runs
@@ -1101,7 +1101,7 @@ describe('refreshAuto: the guess follows the real chip once it is read (R18i)', 
 
   test('nothing to do when the guess is the same, Auto has measured, or Auto is not the choice', () => {
     const same = guessRig();
-    same.c.refreshAuto();
+    same.c.chipRead('Test GPU');
     expect(same.emits[0]).toBe(0);
 
     const measured = guessRig();
@@ -1109,7 +1109,7 @@ describe('refreshAuto: the guess follows the real chip once it is read (R18i)', 
     measured.c.setAuto(record);
     const emits = measured.emits[0];
     measured.setGuess('low');
-    measured.c.refreshAuto();
+    measured.c.chipRead('x');
     expect(measured.c.autoPreset()).toBe('high');
     expect(measured.emits[0]).toBe(emits);
 
@@ -1117,7 +1117,7 @@ describe('refreshAuto: the guess follows the real chip once it is read (R18i)', 
     chosen.c.choose('ultra');
     const emitsChosen = chosen.emits[0];
     chosen.setGuess('low');
-    chosen.c.refreshAuto();
+    chosen.c.chipRead('Test GPU');
     expect(chosen.c.effective()).toEqual(presetValues('ultra', desk));
     expect(chosen.emits[0]).toBe(emitsChosen);
   });
@@ -1126,8 +1126,66 @@ describe('refreshAuto: the guess follows the real chip once it is read (R18i)', 
     const r = guessRig();
     r.c.set('showFps', true);
     r.setGuess('medium');
-    r.c.refreshAuto();
+    r.c.chipRead('Test GPU');
     expect(r.c.effective().showFps).toBe(true);
     expect(r.c.settings.choice).toBe('auto');
+  });
+});
+
+describe('chipRead: a record measured on another graphics chip draws no higher than today\'s guess', () => {
+  const RTX = 'NVIDIA GeForce RTX 3060';
+  const UHD = 'Intel(R) UHD Graphics 620';
+  const record = (preset: Preset, renderer = RTX): AutoRecord => ({ renderer, preset, measured: [{ preset, ms: 9 }] });
+  /** A controller loaded with a saved Auto record and `fallback` as today's guess, the chip still unread. */
+  function recordRig(rec: AutoRecord, fallback: Preset, choice: 'auto' | 'high' = 'auto'): Rig {
+    const kv = new FakeKV();
+    const loaded = loadGraphics(kv, desk, choice, fallback);
+    return rig({ kv, fallback, settings: { ...loaded, auto: rec } });
+  }
+
+  test('a High record from a discrete card, today an integrated chip (guess Medium): Medium is drawn, the record stays', () => {
+    const r = recordRig(record('high'), 'medium');
+    expect(r.c.autoPreset()).toBe('high'); // the chip is not read yet: the record stands as it is
+    r.c.chipRead(UHD);
+    expect(r.c.autoPreset()).toBe('medium');
+    expect(r.c.effective()).toEqual(presetValues('medium', desk));
+    expect(r.c.presetInForce()).toBe('medium');
+    expect(r.view.calls.at(-1)![0]).toEqual(presetValues('medium', desk));
+    expect(r.c.settings.auto).toEqual(record('high')); // untouched: the test still runs
+    expect((r.kv.saved().auto as AutoRecord).renderer).toBe(RTX);
+    expect((r.kv.saved().values as GraphicsValues).shadows).toBe(presetValues('medium', desk).shadows);
+  });
+
+  test('the same chip as the record: the record\'s High stands', () => {
+    const r = recordRig(record('high'), 'medium'); // the guess is lower than the record, which names this very chip
+    r.c.chipRead(RTX);
+    expect(r.c.autoPreset()).toBe('high');
+    expect(r.c.effective()).toEqual(presetValues('high', desk));
+  });
+
+  test('a Low record from another chip stays Low, the lower of the two, on a discrete card (guess High)', () => {
+    const r = recordRig(record('low', UHD), 'high');
+    r.c.chipRead(RTX);
+    expect(r.c.autoPreset()).toBe('low');
+    expect(r.c.effective()).toEqual(presetValues('low', desk));
+  });
+
+  test('once the test saves a record for today\'s chip, Auto follows it', () => {
+    const r = recordRig(record('high'), 'medium');
+    r.c.chipRead(UHD);
+    expect(r.c.autoPreset()).toBe('medium');
+    r.c.setAuto(record('high', UHD)); // the load test's own path: its record names today's chip
+    expect(r.c.autoPreset()).toBe('high');
+    expect(r.c.effective()).toEqual(presetValues('high', desk));
+  });
+
+  test('Auto not the choice: chipRead changes nothing drawn', () => {
+    const r = recordRig(record('high'), 'medium', 'high');
+    expect(r.c.settings.choice).toBe('high');
+    const before = r.c.effective();
+    const calls = r.view.calls.length;
+    r.c.chipRead(UHD);
+    expect(r.c.effective()).toBe(before);
+    expect(r.view.calls.length).toBe(calls);
   });
 });

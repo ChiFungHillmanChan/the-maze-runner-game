@@ -63,6 +63,8 @@ export class GraphicsController {
   /** The base with the steps on top; replaced (never changed) when either changes. */
   private eff: GraphicsValues;
   private readonly subs = new Set<() => void>();
+  /** The graphics chip as the browser names it, once chipRead has it; null before. */
+  private chip: string | null = null;
   /** Whether a view asked for a recompile that frame() has not yet reported. */
   private pending = false;
   /** The frame-rate limit's pacing, and the display's frame period it learns (R22p). */
@@ -146,9 +148,17 @@ export class GraphicsController {
     return this.smooth.scale;
   }
 
-  /** The preset Auto stands on: what Auto measured on this device, or the device's own guess. */
+  /**
+   * The preset Auto stands on: what Auto measured, or the device's own guess. A record measured on another graphics
+   * chip than today's (a laptop's graphics switch, a profile copied to another machine) is trusted no higher than that
+   * guess until the test has measured this chip. Before chipRead the chip is unknown, and the record stands as it is.
+   */
   autoPreset(): Preset {
-    return this.s.auto?.preset ?? this.fallback();
+    const record = this.s.auto;
+    if (record === null) return this.fallback();
+    if (this.chip === null || this.chip === record.renderer) return record.preset;
+    const guess = this.fallback();
+    return presetRank(guess) < presetRank(record.preset) ? guess : record.preset;
   }
 
   /**
@@ -267,12 +277,14 @@ export class GraphicsController {
   }
 
   /**
-   * Auto with nothing measured stands on the device's guess, which can change once the graphics chip is read (the
-   * fallback closure): its values follow it. Saves no record, so the test still runs; does nothing when the guess
-   * gives the same values, Auto has measured, or Auto is not the choice.
+   * The graphics chip has been read (`renderer`, as the browser names it). Auto's preset can change with it: the
+   * device's guess follows the chip (the fallback closure), and a record measured on another chip no longer stands above
+   * that guess (autoPreset). Auto's values follow. Saves no record, so the test still runs and writes the real one; does
+   * nothing when the preset gives the same values or Auto is not the choice.
    */
-  refreshAuto(): void {
-    if (this.s.choice !== 'auto' || this.s.auto !== null) return;
+  chipRead(renderer: string): void {
+    this.chip = renderer;
+    if (this.s.choice !== 'auto') return;
     const next = choose(this.s, 'auto', this.d, this.autoPreset());
     if (sameValues(next.values, this.s.values)) return;
     this.s = next;
