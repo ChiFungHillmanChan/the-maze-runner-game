@@ -5,7 +5,7 @@ import type { NpcId } from '../../people/cast';
 import { isAlive, keepOut, killNpc } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import { grantForecast, runnerStatusOn } from '../../people/runner';
-import { applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
+import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
 import type { Beat, PropView, Pt, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import { F } from '../ids';
 import { completeMission, missionStatus } from '../missions';
@@ -29,6 +29,8 @@ export const NOISE_LURE_EVERY = 10;
 const TRIED = 'rescue.tried';
 /** The flag, holding the day, that a free Ivo came out of his cache to you and now follows: only then can he be brought home. */
 const WITH_YOU = 'rescue.with';
+/** Ivo's special, `cache`: brought home with you, it is his whatever his trust (P4-X22), as Mara's route is for the first run. */
+const SPECIAL_IVO = 'special.ivo';
 /** The flag, holding the dawn's day, that he was freed from the cache: a free Ivo waits there through one more full day. */
 const FREED = 'rescue.freed';
 /** The flag, holding the day, that a free Ivo never fetched made his own way home: the rescue closed without the player (Pell's gate reads it). */
@@ -173,7 +175,7 @@ function ivoWith(c: StoryCtx): boolean {
   return (cell >= 0 && isYard(cell)) || dist(c.player, ivo) <= ESCORT_RANGE;
 }
 
-/** He is home with you: the crowd, the trust, the forecast. */
+/** He is home with you: the crowd, the trust, his cache, the forecast. */
 function home(c: StoryCtx, out: StoryCue[]): void {
   // He is in the base now, so today's keep-out ends: Phase 3 must not count him out of it for the rest of the day.
   delete c.people.story.flags[`out.ivo.${c.tp.day}`];
@@ -182,6 +184,11 @@ function home(c: StoryCtx, out: StoryCue[]): void {
   setFlag(c.people, F.helped, c.tp.day);
   setFlag(c.people, F.home, c.tp.day);
   trustAll(c, [...crowd, 'ivo'], 'rescue', out);
+  // His cache is the deed's reward whatever his trust (P4-X22). The rescue's trust may just have unlocked and told it: only a still-locked one is told here.
+  if (!hasFlag(c.people, SPECIAL_IVO)) {
+    setFlag(c.people, SPECIAL_IVO, c.tp.day);
+    out.push({ kind: 'toast', text: SPECIALS.ivo!.label });
+  }
   grantForecast(c.runner, 'rescue');
   completeMission(c.people, 'rescue', c.tp.day);
   finish(c, out);
