@@ -169,6 +169,93 @@ describe('the Finish', () => {
     }
   });
 
+  test('fix 2: a run\'s first compile warms the shadow pass within the call; a later one only once compileAsync has resolved', async () => {
+    for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
+      const { f, fr, r, scene, light } = rig();
+      const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+      scene.add(mesh());
+      f.apply(plan);
+      f.setSize(1920, 1080);
+      r.shadowMap.enabled = true;
+      const warms = (s: THREE.Scene = scene): Drawn[] => fr.draws.filter((d) => d.scene === s);
+      let release = (): void => {};
+      const waiting = (): Promise<void> => new Promise<void>((done) => { release = done; });
+      void f.compile(waiting); // the run's first (NightFlow.warmUp's window): within the call, though not yet resolved
+      expect(warms()).toHaveLength(1);
+      release();
+      scene.add(mesh()); // the people's kit comes in during play
+      const late = f.compile(waiting);
+      expect(warms()).toHaveLength(1); // not while compileAsync's programs may still be compiling
+      release();
+      await late;
+      expect(warms()).toHaveLength(2); // then, at once
+      const warm = warms().at(-1)!;
+      expect([warm.target!.width, warm.target!.height]).toEqual([1, 1]); // offscreen, as ever
+      expect(r.getRenderTarget()).toBeNull(); // and the target in use put back
+      scene.add(mesh());
+      f.compile(() => new Set<THREE.Material>()); // compileAsync's fallback, plain: no promise, so within the call
+      expect(warms()).toHaveLength(3);
+      scene.add(mesh());
+      const lost = f.compile(() => Promise.reject(new Error('lost')));
+      await expect(lost).rejects.toThrow('lost'); // the caller alone hears of it (its fallback compiles again)
+      expect(warms()).toHaveLength(3); // a rejected compileAsync: no warm draw
+      const ended = f.compile(waiting);
+      f.unbind(); // the run ends before compileAsync resolves
+      release();
+      await ended;
+      expect(warms()).toHaveLength(3); // a run that ended is not drawn
+      const next = new THREE.Scene();
+      next.add(mesh());
+      f.bind(next, new THREE.PerspectiveCamera(), light);
+      f.apply(plan);
+      void f.compile(waiting); // the next run's first: within the call again
+      expect(warms(next)).toHaveLength(1);
+      release();
+    }
+  });
+
+  test('fix 2: the passes warm only at a run\'s first compile, the first after a restored context or after the passes are made; a later compile draws no pass and leaves AO\'s buffers be', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(medium, medium, true));
+    f.setSize(1920, 1080);
+    const ao = f.passes!.ao as GTAOPass;
+    const freed: string[] = [];
+    ao.gtaoRenderTarget.addEventListener('dispose', () => freed.push('gtao'));
+    ao.pdRenderTarget.addEventListener('dispose', () => freed.push('denoise'));
+    /** The pass and output draws a compile made: a pass quad has a material, a scene none. */
+    const passDraws = (compile: () => void): Drawn[] => {
+      const from = fr.draws.length;
+      compile();
+      return fr.draws.slice(from).filter((d) => materialOf(d) !== undefined);
+    };
+    const plain = (): Set<THREE.Material> => new Set<THREE.Material>();
+    const first = passDraws(() => f.compile(plain));
+    expect(first.some((d) => materialOf(d) === ao.gtaoMaterial)).toBe(true); // the run's first: every pass, once
+    expect(freed).toEqual(['gtao', 'denoise']); // and Medium's AO buffers freed after
+    const into: (THREE.WebGLRenderTarget | null)[] = [];
+    expect(passDraws(() => f.compile(() => { into.push(r.getRenderTarget()); return plain(); }))).toEqual([]); // later: none
+    expect(into).toEqual([f.sceneTarget]); // still compiled for the scene target
+    expect(freed).toHaveLength(2); // Medium's AO buffers neither made nor freed again
+    expect(r.getRenderTarget()).toBeNull();
+    f.contextRestored();
+    f.setSize(1920, 1080);
+    expect(passDraws(() => f.compile(plain)).length).toBeGreaterThan(0); // after a restored context: all again
+    expect(passDraws(() => f.compile(plain))).toEqual([]);
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the next run
+    expect(passDraws(() => f.compile(plain)).length).toBeGreaterThan(0);
+    expect(passDraws(() => f.compile(plain))).toEqual([]);
+    const lowFirst = rig(); // a run started on Low, then High chosen: the passes are new, so their first compile warms them
+    lowFirst.f.apply(finishPlan(low, low, true));
+    lowFirst.f.compile(plain);
+    lowFirst.f.apply(finishPlan(high, high, true));
+    const made = lowFirst.fr.draws.length;
+    lowFirst.f.compile(plain);
+    expect(lowFirst.fr.draws.slice(made).some((d) => materialOf(d) === (lowFirst.f.passes!.ao as GTAOPass).gtaoMaterial)).toBe(true);
+    const warmed = lowFirst.fr.draws.length;
+    lowFirst.f.compile(plain);
+    expect(lowFirst.fr.draws.slice(warmed).filter((d) => materialOf(d) !== undefined)).toEqual([]);
+  });
+
   test('a frame: one reset, every draw numbered as it; one that throws still leaves the canvas, autoReset and the count right', () => {
     const { f, fr, r } = rig();
     f.apply(finishPlan(high, high, true));

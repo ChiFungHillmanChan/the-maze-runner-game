@@ -28,6 +28,11 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
 
+/** Whether `v` is a promise: compileAsync's, as against the plain compile's set of materials. */
+function isPromise(v: unknown): v is PromiseLike<unknown> {
+  return typeof (v as { then?: unknown } | null)?.then === 'function';
+}
+
 /** The finishing passes, made together the first time a half-float passes plan is applied, and kept for the session. */
 interface Chain {
   /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
@@ -78,6 +83,13 @@ export class Finish {
   private chain: Chain | null = null;
   /** Whether GTAO has drawn into its buffers since they were last freed: they are freed while AO is off (R3-18). */
   private aoHeld = false;
+  /** Whether the bound run has compiled yet: its first compile warms the shadow pass within the call (fix 2). */
+  private runCompiled = false;
+  /**
+   * Whether compile warms the passes: at a run's first compile, the first after a restored context and the first after
+   * the passes or the output pass are made. Their programs are built then, so later compiles skip the warm-up (fix 2).
+   */
+  private passesDue = true;
 
   private constructor(private readonly renderer: THREE.WebGLRenderer) {}
 
@@ -111,6 +123,8 @@ export class Finish {
       this.chain.gtao.camera = camera;
     }
     this.light = light;
+    this.runCompiled = false;
+    this.passesDue = true;
   }
 
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
@@ -199,6 +213,7 @@ export class Finish {
     this.scratch = null;
     this.aoHeld = false; // the passes' own buffers went with the context too
     this.shadowWarm.drop();
+    this.passesDue = true; // and the programs: the next compile builds them again
   }
 
   /**
@@ -297,46 +312,73 @@ export class Finish {
 
   /**
    * Compiles for the target the scene is drawn into: `plain()` compiles the scene's materials for wherever the renderer
-   * points now (the scene target on the passes route). Then every finishing pass runs once, whatever the plan, into
-   * its own buffers and the two swap targets, and the output pass draws once into a 1 x 1 scratch target: so each
-   * pass's program is compiled before play, a later step turns a pass on without a stall, and nothing reaches the
-   * canvas. The passes read only the scene target's depth and colour, so what the scene shows meanwhile does not matter
-   * to them. With AO off, its buffers are freed again after (R3-18). Its draws are numbered as one frame. On either route, while the shadows are on, `plain()` is followed by
-   * the shadow pass's warm draw (gfx/shadowWarm, R3-15): one offscreen draw with every mesh casting, so each kind's
-   * depth program is built here, not mid-play; it counts a frame, as the passes' warm-up does. All of it runs within
-   * the call, and what `plain()` returns comes back as it is: compileAsync's promise, say. A throw from it escapes, the
-   * render target put back.
+   * points now (the scene target on the passes route), within the call, and what it returns comes back as it is
+   * (compileAsync's promise, say). A throw from it escapes, the render target put back.
+   *
+   * The passes' warm-up, on the passes route, at a run's first compile, the first after a restored context and the
+   * first after the passes are made (passesDue): every finishing pass runs once, whatever the plan, into its own
+   * buffers and the two swap targets, and the output pass draws once into a 1 x 1 scratch target. So each pass's
+   * program is built before play, a later step turns a pass on without a stall, and nothing reaches the canvas; with
+   * AO off, its buffers are freed again after (R3-18). Its draws are numbered as one frame. A later compile skips it:
+   * the programs are built, and Medium's AO buffers are neither made nor freed again (fix 2).
+   *
+   * The shadow pass's warm draw (gfx/shadowWarm, R3-15), on either route while the shadows are on: one offscreen draw
+   * of the meshes not warmed before, each casting, so each kind's depth program is built here, not mid-play. At a run's
+   * first compile it runs within the call, in NightFlow.warmUp's window. A later compile (the people's kit, a menu
+   * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
+   * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame.
    */
   compile<T>(plain: () => T): T {
+    const first = !this.runCompiled;
     if (this.current.route === 'direct') {
       const compiled = plain();
-      this.warmShadows();
+      this.runCompiled = true;
+      this.warmShadowsAfter(compiled, first);
       return compiled;
     }
     if (this.target === null) this.make();
     const r = this.renderer;
     const target = this.target!;
     const before = r.getRenderTarget();
-    this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     r.setRenderTarget(target);
     try {
       const compiled = plain();
-      this.warmShadows(); // it draws into a target of its own, and puts the scene target back
-      this.frame = r.info.render.frame + 1;
-      const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
-      const output = this.output!;
-      output.renderToScreen = false;
-      output.render(r, this.scratch, shown, 0, false);
-      if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
+      this.runCompiled = true;
+      this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
+      if (this.passesDue) this.warmPasses(target);
       return compiled;
     } finally {
       r.setRenderTarget(before);
     }
   }
 
-  /** The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15). */
-  private warmShadows(): void {
-    if (this.scene !== null && this.camera !== null) this.shadowWarm.warm(this.renderer, this.scene, this.camera);
+  /** compile's warm-up of the passes and the output pass, into targets of their own (see compile). */
+  private warmPasses(target: THREE.WebGLRenderTarget): void {
+    const r = this.renderer;
+    this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    this.frame = r.info.render.frame + 1;
+    const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
+    const output = this.output!;
+    output.renderToScreen = false;
+    output.render(r, this.scratch, shown, 0, false);
+    if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
+    this.passesDue = false;
+  }
+
+  /**
+   * The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15): `now` (a run's first compile) or
+   * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2).
+   */
+  private warmShadowsAfter(compiled: unknown, now: boolean): void {
+    const scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null) return;
+    if (now || !isPromise(compiled)) {
+      this.shadowWarm.warm(this.renderer, scene, camera);
+      return;
+    }
+    compiled.then(() => {
+      if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+    }, () => {}); // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
   }
 
   /**
@@ -345,7 +387,10 @@ export class Finish {
    */
   private make(): void {
     const { samples, float } = this.current;
-    if (float) this.chain ??= this.makeChain();
+    if (float && this.chain === null) {
+      this.chain = this.makeChain();
+      this.passesDue = true; // new programs: the next compile builds them
+    }
     const type = float ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const t = this.target;
     if (t === null || t.samples !== samples || t.texture.type !== type) {
@@ -365,7 +410,10 @@ export class Finish {
       this.sizePasses();
     }
     if (!float && this.swap !== null) this.freeSwap();
-    this.output ??= numberDraws(new OutputPass(), () => this.numbered());
+    if (this.output === null) {
+      this.output = numberDraws(new OutputPass(), () => this.numbered());
+      this.passesDue = true;
+    }
   }
 
   /**

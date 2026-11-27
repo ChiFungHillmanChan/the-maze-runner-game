@@ -3,12 +3,13 @@ import * as THREE from 'three';
 // The shadow pass's warm draw (ruling R3-15). three builds a shadow-casting object's depth program (MeshDepthMaterial,
 // one per kind: plain, skinned, instanced) the first time the object casts, and compileAsync builds main-pass programs
 // only. The people's figures and the crops are hidden, or cast nothing, until play shows them, so their depth
-// programs were built mid-play: a one-off hitch, the base-noon stall. So every compile ends with one real draw of the
-// scene, offscreen, that the shadow pass alone sees: every mesh not yet warmed shown and casting, unculled, with the
-// shadow map due. The main pass draws nothing in it (its camera sees only the lights' layer), so no main-pass program is
-// built for a target it never draws to, and the lights are the frame's own, so the lights' state, and with it every
-// program's key, stays as it is. Everything it changes is put back exactly as it was. The draw is a renderer.render, so
-// it counts a frame (info.render.frame), as compile's own warm-up does (2b's known minor).
+// programs were built mid-play: a one-off hitch, the base-noon stall. So every compile brings one real draw of the
+// scene (within a run's first compile, after compileAsync resolves at a later one: gfx/finish), offscreen, that the
+// shadow pass alone sees: every mesh not yet warmed shown and casting, unculled, with the shadow map due. The main pass
+// draws nothing in it (its camera sees only the lights' layer), so no main-pass program is built for a target it never
+// draws to, and the lights are the frame's own, so the lights' state, and with it every program's key, stays as it is.
+// Everything it changes is put back exactly as it was. The draw is a renderer.render, so it counts a frame
+// (info.render.frame), as compile's own warm-up does (2b's known minor).
 //
 // A mesh once drawn by a warm draw has its depth program, so a later compile (the people's figures arriving mid-run,
 // R3-20) draws only what is new since: meshes not yet warmed, or warmed with another material. With nothing new, no

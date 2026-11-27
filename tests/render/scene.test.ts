@@ -507,14 +507,17 @@ describe('the scene kit keeps the old Graphics row working', () => {
     });
   });
 
-  test('R3-15: shadows turned on later ask for a compile, and that compile warms the shadow pass, offscreen', () => {
+  test('R3-15: shadows turned on later ask for a compile, and that compile warms the shadow pass, offscreen, once compileAsync resolves', async () => {
     const off = { ...presetValues('high', DEVICE), shadows: 'off' as const };
     const { kit, fake } = rig(off);
     expect(fake.renderer.shadowMap.enabled).toBe(false);
     void kit.compile();
     expect(fake.draws.some((d) => d.scene === kit.scene)).toBe(false); // shadows off: no warm draw
     expect(kit.applyGraphics(presetValues('high', DEVICE), 1)).toBe(true); // on: the caller compiles again
-    void kit.compile();
+    const passes = fake.draws.length;
+    const later = kit.compile();
+    expect(fake.draws).toHaveLength(passes); // fix 2: not the run's first, so no pass warm-up, and the warm draw waits
+    await later;
     const warm = fake.draws.filter((d) => d.scene === kit.scene);
     expect(warm).toHaveLength(1);
     expect(warm[0].target).not.toBeNull();
