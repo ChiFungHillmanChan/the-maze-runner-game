@@ -1,4 +1,4 @@
-import type { Effect, Reply, Script } from '../talk';
+import { metLate, type Effect, type Reply, type Script } from '../talk';
 
 // Wren, the farmer's hand and one of the whisperers (spec §6.2; §7, beats 9 and 12): dry, watchful, and kinder than
 // she sounds; she notices more than she says. Caught at a meeting she sends you off with one dry line (ruling P2-R19);
@@ -14,6 +14,11 @@ import type { Effect, Reply, Script } from '../talk';
 // opener of its own.
 
 const met: Effect[] = [{ flag: 'met.wren' }, { trust: 'intro' }];
+const introReplies: Reply[] = [
+  { text: 'Thank you, Wren.', next: 'end', effects: met },
+  { text: 'Have you been here long?', next: 'long', effects: met },
+  { text: 'Can I help in the fields?', next: 'fields', effects: met },
+];
 const step1: Effect[] = [{ flag: 'story.wren.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
 const story: Reply = { text: 'Someone said you keep a jar of buttons. Is that true?', when: { notFlag: 'story.wren.1' }, next: 'buttons' };
@@ -30,6 +35,7 @@ const withEars: Reply = { text: 'I heard every word out there. All of it.', when
 export const WREN: Script = {
   npc: 'wren',
   openers: [
+    { when: metLate('wren'), node: 'lateIntro' },
     { when: { notFlag: 'met.wren' }, node: 'intro' },
     { when: { within: { flag: 'spied.wren', days: 2 } }, node: 'cold' },
     { when: { act: [3, 4], trust: [2, 3], notFlag: 'page.wren' }, node: 'handOver' },
@@ -49,11 +55,15 @@ export const WREN: Script = {
         'Bram does enough talking for the both of us. And for the beans.',
         "Welcome. I do mean it, even if I don't sound it.",
       ],
-      replies: [
-        { text: 'Thank you, Wren.', next: 'end', effects: met },
-        { text: 'Have you been here long?', next: 'long', effects: met },
-        { text: 'Can I help in the fields?', next: 'fields', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "You're the one from the cage. We've not spoken, have we? I'm Wren. I work the fields with Bram, and I don't talk while I'm sowing.",
+        'Bram does enough talking for the both of us. And for the beans.',
+        "Welcome, late as it is. I do mean it, even if I don't sound it.",
       ],
+      replies: introReplies,
     },
     long: {
       lines: ['Long enough to lose track of the days. I keep other things instead.'],

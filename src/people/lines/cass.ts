@@ -1,12 +1,12 @@
 import { CONFIG } from '../../config';
-import type { Cond, Effect, Reply, Script } from '../talk';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Cass, a runner (spec §6.2): quiet, steady, the best at reading the walls; she runs the far zones. Few words, and she
 // listens more than she talks. Her story starts with the tune she hums, which is the walls'. Phase 4 finishes it: why
 // she hums, the rhythm she teaches you once you run, and what the tune is to her now. She greets you by name, and she
 // cares about the rescue's outcome, since Ivo is her friend: warm when he is brought in, quiet when he is not.
-// scripts.test.ts keeps her everyday lines to the one word on the walls and the six day bands, so her act lines are
-// dusk talks, and each later step of her story is offered by a talk of its own once the one before is told.
+// Her act lines lead her talk by day and have an evening each at the fire, and each later step of her story is offered
+// by a talk of its own once the one before is told.
 
 const met: Effect[] = [{ flag: 'met.cass' }, { trust: 'intro' }];
 const step = (n: number): Effect[] => [{ flag: `story.cass.${n}` }, { trust: 'storyStep' }];
@@ -15,6 +15,11 @@ const [step2, step3, step4] = [step(2), step(3), step(4)];
 /** The greeting by name, said once: the story chain's step 0 (the walk counts a chain as one flag). */
 const greeted: Effect[] = [{ flag: 'story.cass.0' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
+const introReplies: Reply[] = [
+  { text: "What's the far side like?", next: 'far', effects: met },
+  { text: 'Why are you so quiet?', next: 'quiet', effects: met },
+  { text: "I'll leave you be.", next: 'end', effects: met },
+];
 const story: Reply = { text: "What's that tune you hum on your way to the gate?", when: { notFlag: 'story.cass.1' }, next: 'hum' };
 /** What offers step `n`: step n-1 told, and her trusting you enough to say more (the third waits for you to run). */
 const asks = (n: number, extra: Cond = {}): Cond => ({ flag: `story.cass.${n - 1}`, notFlag: `story.cass.${n}`, trust: [2, 3], ...extra });
@@ -24,6 +29,7 @@ const after = (flag: string, days: number): Cond => ({ flag, within: { flag, day
 export const CASS: Script = {
   npc: 'cass',
   openers: [
+    { when: metLate('cass'), node: 'lateIntro' },
     { when: { notFlag: 'met.cass' }, node: 'intro' },
     // The rescue's ending, while it is fresh: an Ivo left, one who came back alone, one brought in. (An Ivo lost in the
     // night has nothing of hers to say: the walk allows too few flags for a fourth ending.)
@@ -50,11 +56,15 @@ export const CASS: Script = {
         "I'm Cass. I run the far side, out past where the others like to go.",
         "You'll have a lot of questions. Ask them slowly. I'm not going anywhere till morning.",
       ],
-      replies: [
-        { text: "What's the far side like?", next: 'far', effects: met },
-        { text: 'Why are you so quiet?', next: 'quiet', effects: met },
-        { text: "I'll leave you be.", next: 'end', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "We haven't spoken. I've heard you about the place, though. I hear most things.",
+        "I'm Cass. I run the far side, out past where the others like to go.",
+        "If you've questions, ask them slowly. I'm not going anywhere till morning.",
       ],
+      replies: introReplies,
     },
     far: {
       lines: ['Long. The walls out there are older, I think. They move slower, and they grumble about it.'],
@@ -298,6 +308,13 @@ export const CASS: Script = {
       text: 'Stand by the gate as dusk ends. The stone gives a little tick, like ice on a pond, as the gates shut. Then the walls start to grind.',
       when: { trust: [1, 3], since: { flag: 'met.cass', days: 2 }, within: { flag: 'met.cass', days: 3 } },
     },
+    // The acts, by day, ahead of the bands (which are Act 1's).
+    { text: 'You run now. Listen before a corner, not after it. After is too late to be any use.', when: { act: [2] } },
+    { text: 'The walls sound different from outside the gates. Listen for it. Most people never do.', when: { act: [2] } },
+    { text: "The nights are louder than they were. Or I'm listening harder. I can't tell which, and I don't like that.", when: { act: [3] } },
+    { text: 'People have stopped humming at their work. I notice when a sound goes.', when: { act: [3] } },
+    { text: "Whatever's decided at the fire, I want to hear the far side once more first.", when: { act: [4] } },
+    { text: "I've been humming louder lately. So anyone who needs to can find me.", when: { act: [4] } },
     { text: "Sit in the shade when you can. Nobody's legs work properly, the first few days.", when: { days: [1, 3] } },
     { text: "You're still finding your bearings. That's all right. We all had to, once.", when: { days: [1, 3] } },
     { text: 'You walk quieter now. I noticed.', when: { days: [4, 8] } },

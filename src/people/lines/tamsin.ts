@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import type { Cond, Effect, Script } from '../talk';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Tamsin, the cook (spec §6.2): she trades gossip for help in the kitchen, and knows who eats with whom. Her gossip is
 // earned (rulings P2-R10, P2-R13, P2-R43): it comes only once her special has unlocked (special.tamsin, which a cook
@@ -13,6 +13,11 @@ import type { Cond, Effect, Script } from '../talk';
 // says what people do, never where they are.
 
 const met: Effect[] = [{ flag: 'met.tamsin' }, { trust: 'intro' }];
+const introReplies: Reply[] = [
+  { text: 'What do you hear?', next: 'hear', effects: met },
+  { text: "What's for supper?", next: 'supper', effects: met },
+  { text: "I'll stay out of your way.", next: 'end', effects: met },
+];
 const greeted: Effect[] = [{ flag: 'tamsin.greeted' }];
 const step = (n: 1 | 2 | 3 | 4): Effect[] => [{ flag: `story.tamsin.${n}` }, { trust: 'storyStep' }];
 /** The step after the one before it, at this trust level or above: the later the step, the more trust it takes. */
@@ -28,6 +33,7 @@ const meetings: Cond = { ...gossip, act: [3, 4] };
 export const TAMSIN: Script = {
   npc: 'tamsin',
   openers: [
+    { when: metLate('tamsin'), node: 'lateIntro' },
     { when: { notFlag: 'met.tamsin' }, node: 'intro' },
     // Her greeting by name, once, in the first days after the newcomer has one.
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'tamsin.greeted' }, node: 'named' },
@@ -48,11 +54,15 @@ export const TAMSIN: Script = {
         "I'm Tamsin. I cook. Everyone eats what I make, and everyone talks while they eat, so I hear everything.",
         'Everything. Remember that.',
       ],
-      replies: [
-        { text: 'What do you hear?', next: 'hear', effects: met },
-        { text: "What's for supper?", next: 'supper', effects: met },
-        { text: "I'll stay out of your way.", next: 'end', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "Don't touch the pot. Who are you? Oh, the one from the cage. You've eaten my cooking for days and never once said hello.",
+        "I'm Tamsin. I cook. Everyone eats what I make, and everyone talks while they eat, so I hear everything.",
+        'Everything. Remember that.',
       ],
+      replies: introReplies,
     },
     hear: {
       lines: ["Oh, no. Nothing's free in my kitchen. Help me with a pot or two first, and then we'll see what I've heard."],

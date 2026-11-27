@@ -17,8 +17,9 @@ import {
  * When a line, reply or opener holds: every field present must hold. Ranges include both ends; `trust` is in levels
  * (state trustLevel). `since` holds when the flag was set at least `days` days ago, `within` at most `days` ago (a flag
  * holds the day it was last set). `carrying: null` asks for empty hands. `allFlags` holds when every one of its flags is
- * set. `rescue` holds in any of the outcomes listed. `stores` holds when each store named has at least that much.
- * `at` holds while the partner stands at one of the places (the walk checks it free: both ways, at no flag's cost).
+ * set, `noFlags` when none of them is. `rescue` holds in any of the outcomes listed. `stores` holds when each store
+ * named has at least that much. `at` holds while the partner stands at one of the places (the walk checks it free: both
+ * ways, at no flag's cost).
  */
 export interface Cond {
   trust?: [TrustLevel, TrustLevel];
@@ -27,6 +28,7 @@ export interface Cond {
   flag?: string;
   allFlags?: string[];
   notFlag?: string;
+  noFlags?: string[];
   since?: { flag: string; days: number };
   within?: { flag: string; days: number };
   phase?: Phase[];
@@ -118,6 +120,15 @@ export interface TalkView {
 /** What a script may hold (checkScript): line and reply lengths, replies a node shows, and flags a script names. */
 export const TALK_LIMITS = Object.freeze({ line: 200, reply: 80, minReplies: 2, maxReplies: 4, flags: 8 });
 
+/**
+ * The first day a first meeting is late (P4-PF13): by then the newcomer has been here a while, and an intro that greets
+ * "the new one" is no longer true. A script with a second intro for it puts that opener, `metLate(id)`, ahead of the first.
+ */
+export const LATE_MEETING_DAY = 4;
+
+/** When a late intro holds: `id` not met yet, on LATE_MEETING_DAY or later. */
+export const metLate = (id: NpcId): Cond => ({ notFlag: `met.${id}`, days: [LATE_MEETING_DAY, Infinity] });
+
 /** Whether every field of `c` holds in `ctx`; no condition always holds. */
 export function holds(c: Cond | undefined, ctx: TalkCtx): boolean {
   if (!c) return true;
@@ -132,6 +143,7 @@ export function holds(c: Cond | undefined, ctx: TalkCtx): boolean {
   if (c.flag !== undefined && !has(c.flag)) return false;
   if (c.allFlags && !c.allFlags.every(has)) return false;
   if (c.notFlag !== undefined && has(c.notFlag)) return false;
+  if (c.noFlags && c.noFlags.some(has)) return false;
   if (c.since && !(has(c.since.flag) && day - flags[c.since.flag] >= c.since.days)) return false;
   if (c.within && !(has(c.within.flag) && day - flags[c.within.flag] <= c.within.days)) return false;
   if (c.phase && !c.phase.includes(ctx.phase)) return false;
@@ -366,7 +378,7 @@ function conditions(s: Script, everyday = true): Cond[] {
 
 /** The flags a condition reads. */
 const flagsRead = (c: Cond): string[] =>
-  [c.flag, c.notFlag, c.since?.flag, c.within?.flag, ...(c.allFlags ?? [])].filter((f): f is string => f !== undefined);
+  [c.flag, c.notFlag, c.since?.flag, c.within?.flag, ...(c.allFlags ?? []), ...(c.noFlags ?? [])].filter((f): f is string => f !== undefined);
 
 /** Every flag a script names, in its conditions and its replies' effects, sorted. */
 function flagsNamed(s: Script): string[] {
@@ -381,8 +393,8 @@ function flagsNamed(s: Script): string[] {
  * the rest (`fixed`), which nothing in a talk changes. Every field of Cond is in one of them.
  */
 function partsOf(c: Cond): { fixed: Cond; flags: Cond; hands: Cond } {
-  const { flag, notFlag, allFlags, since, within, carrying, ...fixed } = c;
-  return { fixed, flags: { flag, notFlag, allFlags, since, within }, hands: { carrying } };
+  const { flag, notFlag, allFlags, noFlags, since, within, carrying, ...fixed } = c;
+  return { fixed, flags: { flag, notFlag, allFlags, noFlags, since, within }, hands: { carrying } };
 }
 
 /** The conditions on the replies of every node a talk at `node` can reach, by any of its replies. */
@@ -557,7 +569,7 @@ const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
  * First what can be read off the page: an opener or a reply leading to no node; an empty line or reply; a line over 200
  * characters or a reply over 80, measured with a longest name in place of `{name}`; a storyTopics step (2, 3, 4)
  * missing or repeated; a flag name setFlag would refuse; more than 8 flags named. A chain (`story.<id>.N`, or the
- * `m.<id>` missions) counts as one flag, and `allFlags` names count too.
+ * `m.<id>` missions) counts as one flag, and `allFlags` and `noFlags` names count too.
  *
  * Then, unless there are too many flags, a walk under every combination of: trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9,
  * 18 and 34, and either side of each end of the script's own day ranges (daysFor); the four phases; every subset of the
@@ -621,14 +633,29 @@ export function checkScript(s: Script): string[] {
   const conds = conditions(s);
   const named = (k: 'meeting' | 'dutyToday'): boolean[] => (conds.some((c) => c[k] !== undefined) ? [false, true] : [false]);
   const meetings = named('meeting'), duties = named('dutyToday');
-  const days = daysFor(deciding);
-  // A field no condition reads walks alike at every value, so only its first is walked.
-  const read = (k: 'trust' | 'phase' | 'act' | 'carrying'): boolean => deciding.some((c) => c[k] !== undefined);
-  const trusts = read('trust') ? CHECK_TRUST : CHECK_TRUST.slice(0, 1);
-  const phases = read('phase') ? CHECK_PHASES : CHECK_PHASES.slice(0, 1);
-  const acts = read('act') ? CHECK_ACTS : CHECK_ACTS.slice(0, 1);
-  const hands = read('carrying') ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
+  const hands = deciding.some((c) => c.carrying !== undefined) ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
   const extras = extrasFor(conds);
+  const blank: TalkCtx = { npc: s.npc, trust: 0, day: 0, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false, name: null, ...extras[0] };
+  /**
+   * The values in `values` that read some condition's `field` unlike every value before them (`put` sets one in a
+   * context). Two values every condition reads alike walk alike, and the first is walked first, so only it is kept: a
+   * field no condition reads keeps its first value alone.
+   */
+  const telling = <T>(values: readonly T[], field: 'trust' | 'days' | 'phase' | 'act', put: (v: T) => Partial<TalkCtx>): T[] => {
+    const readers = deciding.filter((c) => c[field] !== undefined).map((c): Cond => ({ [field]: c[field] }));
+    const readings = new Set<string>();
+    return values.filter((v) => {
+      const c = { ...blank, ...put(v) };
+      const reading = readers.map((r) => (holds(r, c) ? 1 : 0)).join('');
+      if (readings.has(reading)) return false;
+      readings.add(reading);
+      return true;
+    });
+  };
+  const trusts = telling(CHECK_TRUST, 'trust', (trust) => ({ trust }));
+  const days = telling(daysFor(deciding), 'days', (day) => ({ day }));
+  const phases = telling(CHECK_PHASES, 'phase', (phase) => ({ phase }));
+  const acts = telling(CHECK_ACTS, 'act', (act) => ({ act }));
   // Each variable's states, counted through like digits, the first fastest.
   const combos = variables.reduce((n, v) => n * v.length, 1);
 
@@ -698,7 +725,6 @@ export function checkScript(s: Script): string[] {
     if (id === undefined) ids.set(key, (id = ids.size));
     return id;
   };
-  const blank: TalkCtx = { npc: s.npc, trust: 0, day: 0, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false, name: null, ...extras[0] };
   // The hands each opener (and the silent line) holds with.
   const handsHold = hands.map((carrying) => {
     const c = { ...blank, carrying };

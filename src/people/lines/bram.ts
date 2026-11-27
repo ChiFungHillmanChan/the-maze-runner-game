@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config';
 import { mission } from '../../story/ids';
-import type { Cond, Effect, Script } from '../talk';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Bram, the farmer and woodcutter (spec §6.2): friendly, and he talks while he works; his trust comes from working
 // beside him. The common set, with three lines of work chatter for a day the board puts you with him, in place of the
@@ -11,6 +11,11 @@ import type { Cond, Effect, Script } from '../talk';
 // that and no more; once the whispers are heard (m.whisper), he asks you to tap for Ewan.
 
 const met: Effect[] = [{ flag: 'met.bram' }, { trust: 'intro' }];
+const introReplies: Reply[] = [
+  { text: 'What do you grow?', next: 'grow', effects: met },
+  { text: 'Do you need a hand?', next: 'hand', effects: met },
+  { text: 'Good to meet you, Bram.', next: 'end', effects: met },
+];
 const greeted: Effect[] = [{ flag: 'bram.greeted' }];
 const step = (n: 1 | 2 | 3 | 4): Effect[] => [{ flag: `story.bram.${n}` }, { trust: 'storyStep' }];
 /** The step after the one before it, at this trust level or above: the later the step, the more trust it takes. */
@@ -21,6 +26,7 @@ const story = { text: "What's that you keep in your pocket?", when: { notFlag: '
 export const BRAM: Script = {
   npc: 'bram',
   openers: [
+    { when: metLate('bram'), node: 'lateIntro' },
     { when: { notFlag: 'met.bram' }, node: 'intro' },
     // His greeting by name, once, in the first days after the newcomer has one.
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'bram.greeted' }, node: 'named' },
@@ -40,11 +46,14 @@ export const BRAM: Script = {
         "So you're the new one! Word goes round this place faster than smoke. Come here, let me have a look at you.",
         "Bram. I grow what we eat and I cut what we burn. If you've a strong back, you'll be seeing a lot of me.",
       ],
-      replies: [
-        { text: 'What do you grow?', next: 'grow', effects: met },
-        { text: 'Do you need a hand?', next: 'hand', effects: met },
-        { text: 'Good to meet you, Bram.', next: 'end', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "There you are! I was starting to think you'd been avoiding me. Come here, let me have a look at you.",
+        "Bram. I grow what we eat and I cut what we burn. If you've a strong back, you'll be seeing a lot of me.",
       ],
+      replies: introReplies,
     },
     grow: {
       lines: ["Whatever comes up in the cage as seed. Beans, roots, a grain I've no name for. It all grows, if you're patient with it."],

@@ -3,7 +3,9 @@ import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import * as lines from '../../src/people/lines';
 import { SCRIPTS, scriptFor } from '../../src/people/lines';
 import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
-import { caughtLine, checkScript, chooseReply, holds, openTalk, type Cond, type Script, type TalkCtx, type TalkNode } from '../../src/people/talk';
+import {
+  caughtLine, checkScript, chooseReply, holds, LATE_MEETING_DAY, metLate, openTalk, type Cond, type Script, type TalkCtx, type TalkNode,
+} from '../../src/people/talk';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
 // and for the common set (Task 6's table); then each person's own lines.
@@ -17,6 +19,8 @@ const same = (a: Cond | undefined, b: Cond): boolean => JSON.stringify(a) === JS
 const opener = (s: Script, when: Cond) => s.openers.findIndex((o) => same(o.when, when));
 /** A day band: an everyday line whose only condition is its days. */
 const isBand = (when: Cond | undefined): boolean => !!when && Object.keys(when).length === 1 && !!when.days;
+/** An act line: an everyday line whose only condition is an act after the first, so Act 1 hears the bands as before. */
+const isActLine = (when: Cond | undefined): boolean => !!when && Object.keys(when).length === 1 && !!when.act && !when.act.includes(1);
 const BANDS: [number, number][] = [[1, 3], [4, 8], [9, Infinity]];
 /** The people whose duty puts a duty line ahead of their bands. */
 const DUTY_LINE: readonly NpcId[] = ['bram', 'tamsin', 'juno', 'ewan', 'fen'];
@@ -78,10 +82,10 @@ const digest = (faults: readonly string[]): string => {
  * without the memo gives the same faults.
  */
 const SEEDED: Record<NpcId, [number, string]> = {
-  rook: [39, '21f86a69'], mara: [23, '4cf5aa88'], ivo: [34, 'd4842a22'], cass: [30, '28069585'], oren: [32, 'a0b06dd4'],
-  pell: [49, '4dcc5a67'], juno: [25, '806760bb'], bram: [18, '230d7ded'], tamsin: [20, '14dcd640'], ewan: [24, '6b85dc1a'],
-  fen: [19, 'df0d846d'], kit: [21, 'c3bf0c9b'], sol: [8, 'cf91cfce'], dace: [27, '301474de'], lio: [19, '94d9b22c'],
-  wren: [27, '5ec4108d'], tove: [18, '37cf1872'], arlo: [18, '83290784'],
+  rook: [39, '21f86a69'], mara: [23, '4cf5aa88'], ivo: [36, '36442064'], cass: [31, '91e55afa'], oren: [33, '4cecf316'],
+  pell: [50, 'd397dd44'], juno: [25, '806760bb'], bram: [19, '0ae97a70'], tamsin: [21, 'b84acedf'], ewan: [24, '6b85dc1a'],
+  fen: [20, 'ff4230f1'], kit: [21, 'c3bf0c9b'], sol: [8, 'cf91cfce'], dace: [27, '301474de'], lio: [19, '94d9b22c'],
+  wren: [28, 'd8045497'], tove: [18, '37cf1872'], arlo: [18, '83290784'],
 };
 
 test('a cheaper walk checks no less: every seeded fault is found, at the combination it was found at before', () => {
@@ -105,14 +109,18 @@ test('each script has the common set', () => {
       return s.nodes[name];
     };
     const met = `met.${id}`, story = `story.${id}.1`;
-    // The intro: 2–4 lines, 3 replies, each meeting them and their trust's intro gain.
+    // The intro: 2–4 lines, 3 replies, each meeting them and their trust's intro gain. So is every intro for a first
+    // meeting that comes later (a late day, or at the rescue), which may stand ahead of it (a new game's first talk is
+    // the intro all the same: see the test below).
     const introAt = opener(s, { notFlag: met });
     expect(introAt, `${id}: intro`).toBeGreaterThanOrEqual(0);
-    const intro = node(s.openers[introAt].node);
-    expect(intro.lines.length, `${id}: intro lines`).toBeGreaterThanOrEqual(2);
-    expect(intro.lines.length, `${id}: intro lines`).toBeLessThanOrEqual(4);
-    expect(intro.replies, `${id}: intro replies`).toHaveLength(3);
-    for (const r of intro.replies) expect(r.effects, `${id}: ${r.text}`).toEqual(expect.arrayContaining([{ flag: met }, { trust: 'intro' }]));
+    for (const o of s.openers.slice(0, introAt + 1).filter((o) => o.when.notFlag === met)) {
+      const intro = node(o.node);
+      expect(intro.lines.length, `${id}: ${o.node} lines`).toBeGreaterThanOrEqual(2);
+      expect(intro.lines.length, `${id}: ${o.node} lines`).toBeLessThanOrEqual(4);
+      expect(intro.replies, `${id}: ${o.node} replies`).toHaveLength(3);
+      for (const r of intro.replies) expect(r.effects, `${id}: ${r.text}`).toEqual(expect.arrayContaining([{ flag: met }, { trust: 'intro' }]));
+    }
     // The evening, at the fire: 1 line (Kit, the lookout, has 2: who cut it close coming home), 2 replies of its own,
     // and the meal reply, so a bowl taken at supper can be handed over there (ruling P2-R12).
     const eveningAt = opener(s, { phase: ['dusk'] });
@@ -128,9 +136,8 @@ test('each script has the common set', () => {
     const levels = ([0, 1, 2, 3] as const).map((l) => opener(s, { trust: [l, l] }));
     const n = s.openers.length;
     expect(levels, `${id}: trust openers`).toEqual([n - 4, n - 3, n - 2, n - 1]);
-    // In order: the intro, the extras, the evening, the trust openers. No opener waits on a meeting, the whisperers'
-    // included: walking up to one, they see you and break up first (ruling P2-R19).
-    expect(introAt, `${id}: order`).toBe(0);
+    // In order: the intro (after any for a later first meeting), the extras, the evening, the trust openers. No opener
+    // waits on a meeting, the whisperers' included: walking up to one, they see you and break up first (ruling P2-R19).
     expect(s.openers.filter((o) => o.when.meeting !== undefined), `${id}: no meeting opener`).toEqual([]);
     expect(eveningAt, `${id}: order`).toBe(n - 5);
     const storyNodes = new Set<string>();
@@ -195,6 +202,61 @@ test('each script has the common set', () => {
   }
 });
 
+/** What a new game may have set by the first days, whoever is met first: Act 1's start, a name, everyone else met. */
+const EARLY_FLAGS: Record<string, number> = {
+  ...Object.fromEntries(CAST.map((d) => [`met.${d.id}`, 1])),
+  'm.trailer': 1, 'm.arrival': 1, 'm.night1': 1, 'm.place': 1, 'rook.rules': 1, 'rook.tour': 1, name: 1,
+};
+
+test("a new game's first talk with anyone is their intro; a later first meeting may be greeted as one", () => {
+  for (const [id, s] of scripts()) {
+    if (id === 'sol') continue; // silent until the rescue: no intro
+    const met = `met.${id}`;
+    const intro = s.openers[opener(s, { notFlag: met })];
+    // Ahead of the intro, only an opener a story flag, an act after the first or a later day gates.
+    for (const o of s.openers.slice(0, s.openers.indexOf(intro))) {
+      const late = !!o.when.flag || !!o.when.allFlags?.length || (!!o.when.act && !o.when.act.includes(1)) || (o.when.days?.[0] ?? 0) >= LATE_MEETING_DAY;
+      expect(late, `${id}: ${o.node} ahead of the intro`).toBe(true);
+    }
+    // The first days (an arrival's, from the day they come up), whatever has happened by then: the intro.
+    const first = npcDef(id).arrivesOn ?? 1;
+    const { [met]: _self, ...early } = EARLY_FLAGS;
+    for (const day of [first, first + 1, first + 2].filter((d) => d < LATE_MEETING_DAY || d === first)) {
+      for (const flags of [{}, early]) {
+        for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
+          for (const trust of [0, 30, 60, 90]) {
+            const t = openTalk(s, ctx(id, { day, phase, trust, flags }));
+            expect(t?.kind === 'talk' && t.view.node, `${id}: day ${day}, ${phase}, trust ${trust}`).toBe(intro.node);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("from the fourth day, nobody greets a first meeting as the newcomer's: their late intro does not", () => {
+  const NEW = /\bnew one\b|\bnewcomer\b|\byou're new\b/i;
+  const late: NpcId[] = [];
+  for (const [id, s] of scripts()) {
+    if (id === 'sol' || npcDef(id).arrivesOn) continue; // an arrival is met from the day they come up
+    const met = `met.${id}`;
+    const intro = s.openers[opener(s, { notFlag: met })].node;
+    const lateAt = opener(s, metLate(id));
+    if (lateAt < 0) {
+      // Without a late intro, the one intro must be true on any day.
+      expect(s.nodes[intro].lines.join(' '), `${id}: intro`).not.toMatch(NEW);
+      continue;
+    }
+    late.push(id);
+    const lateNode = s.openers[lateAt].node;
+    expect(s.nodes[lateNode].lines.join(' '), `${id}: late intro`).not.toMatch(NEW);
+    expect(s.nodes[lateNode].replies, `${id}: the same replies as the intro`).toEqual(s.nodes[intro].replies);
+    for (const day of [1, LATE_MEETING_DAY - 1]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: intro } });
+    for (const day of [LATE_MEETING_DAY, 20, 40]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: lateNode } });
+  }
+  expect(late.sort()).toEqual(['bram', 'cass', 'fen', 'ivo', 'oren', 'pell', 'tamsin', 'wren']);
+});
+
 /** The spoken text of a script: its nodes' lines and replies, its everyday, silent and caught lines. */
 const said = (s: Script): string[] => [
   ...Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
@@ -211,13 +273,16 @@ const leadOn = (s: Script, o: Partial<TalkCtx>): string | null => {
 describe('the runners', () => {
   test('Ivo jokes his way through every day band, once about the cookhouse', () => {
     const ivo = SCRIPTS.ivo!;
-    expect(ivo.everyday.every((l) => isBand(l.when)), 'no extras ahead of the bands').toBe(true);
+    // Ahead of the bands, only his lines for the later acts, so Act 1 hears every band.
+    expect(ivo.everyday.every((l) => isBand(l.when) || isActLine(l.when)), 'no other extras ahead of the bands').toBe(true);
+    const leads = Array.from({ length: 12 }, (_, i) => leadOn(ivo, { day: i + 1, flags: { 'met.ivo': 1 } }));
+    for (const l of ivo.everyday.filter((x) => isBand(x.when))) expect(leads, l.text).toContain(l.text);
     expect(ivo.everyday.filter((l) => /cookhouse/i.test(l.text)).length).toBeGreaterThanOrEqual(1);
   });
 
   test("Cass's word on the walls comes once she trusts you a little, and leaves every day band its turn", () => {
     const cass = SCRIPTS.cass!;
-    const extra = cass.everyday.filter((l) => !isBand(l.when));
+    const extra = cass.everyday.filter((l) => !isBand(l.when) && !isActLine(l.when));
     expect(extra).toHaveLength(1);
     const walls = extra[0].text;
     expect(cass.everyday[0].text).toBe(walls); // ahead of the bands
@@ -229,7 +294,7 @@ describe('the runners', () => {
     const leads = Array.from({ length: 12 }, (_, i) => leadOn(cass, { day: i + 1, trust: 30, flags }));
     expect(leads[0]).not.toBe(walls);
     expect(leads).toContain(walls);
-    for (const l of cass.everyday) expect(leads, l.text).toContain(l.text);
+    for (const l of cass.everyday.filter((x) => !isActLine(x.when))) expect(leads, l.text).toContain(l.text);
     // At level 0 she keeps it to herself.
     const cold = Array.from({ length: 12 }, (_, i) => leadOn(cass, { day: i + 1, trust: 10, flags }));
     expect(cold).not.toContain(walls);
@@ -238,8 +303,8 @@ describe('the runners', () => {
   test('Oren is sore about the newcomer while he trusts you least, and only then', () => {
     const oren = SCRIPTS.oren!;
     // Ruling P2-R35: the soreness is his level-0 node's own two lines, after the day's line, not an everyday group
-    // that would hide his day lines while his trust is low.
-    expect(oren.everyday.every((l) => isBand(l.when)), 'no extras ahead of the bands').toBe(true);
+    // that would hide his day lines while his trust is low. Ahead of the bands are only his lines for the later acts.
+    expect(oren.everyday.every((l) => isBand(l.when) || isActLine(l.when)), 'no other extras ahead of the bands').toBe(true);
     const sore = oren.nodes[oren.openers[opener(oren, { trust: [0, 0] })].node].lines;
     expect(sore).toHaveLength(2);
     const flags = { 'met.oren': 1 };
@@ -299,7 +364,7 @@ test('the whisperers are curt when caught', () => {
     // and every trust level, with no small talk.
     const spied = `spied.${id}`;
     const coldAt = opener(s, { within: { flag: spied, days: 2 } });
-    expect(coldAt, `${id}: cold opener`).toBe(1);
+    expect(coldAt, `${id}: cold opener`).toBe(opener(s, { notFlag: `met.${id}` }) + 1);
     expect(s.openers[coldAt].everyday, `${id}: cold small talk`).toBeFalsy();
     const cold = s.openers[coldAt].node;
     const met = { [`met.${id}`]: 1 };

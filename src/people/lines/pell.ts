@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import type { Effect, Reply, Script } from '../talk';
+import { metLate, type Effect, type Reply, type Script } from '../talk';
 
 // Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the runners' map in the Chart House and hands it,
 // with its schedule, to a newcomer only once they are a runner (§8). The common set, plus her word, in Act 1, that the
@@ -8,6 +8,11 @@ import type { Effect, Reply, Script } from '../talk';
 // is Phase 3's grant, so she has no reply of her own for it), how she speaks of the rescue, and the rest of her story.
 
 const met: Effect[] = [{ flag: 'met.pell' }, { trust: 'intro' }];
+const introReplies: Reply[] = [
+  { text: 'Can I see the chart?', next: 'notYet', effects: met },
+  { text: 'What happens if the chart is wrong?', next: 'ifWrong', effects: met },
+  { text: "I'll let you work.", next: 'end', effects: met },
+];
 const step1: Effect[] = [{ flag: 'story.pell.1' }, { trust: 'storyStep' }];
 const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.pell.${n}` }, { trust: 'storyStep' }];
 const greeted: Effect[] = [{ flag: 'greeted.pell' }];
@@ -28,6 +33,7 @@ const story = { text: 'Why start the chart again when nothing has changed?', whe
 export const PELL: Script = {
   npc: 'pell',
   openers: [
+    { when: metLate('pell'), node: 'lateIntro' },
     { when: { notFlag: 'met.pell' }, node: 'intro' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'greeted.pell' }, node: 'greeting' },
     // The personal story, in turn: offered at her next talk until it is taken up.
@@ -55,11 +61,14 @@ export const PELL: Script = {
         "Oh. You're the new one. Sorry, I wasn't expecting anyone. I'm Pell. I keep the chart.",
         "The runners tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
       ],
-      replies: [
-        { text: 'Can I see the chart?', next: 'notYet', effects: met },
-        { text: 'What happens if the chart is wrong?', next: 'ifWrong', effects: met },
-        { text: "I'll let you work.", next: 'end', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "Oh. Hello. Sorry, I've been meaning to come and say so for days, and then there's always the chart. I'm Pell. I keep it.",
+        "The runners tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
       ],
+      replies: introReplies,
     },
     notYet: {
       lines: ["No. Sorry. Not yet. Only the runners see it. It isn't me being difficult. It's just how it's done."],
