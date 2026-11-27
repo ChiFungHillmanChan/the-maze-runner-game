@@ -71,7 +71,7 @@ function hintFor(page: number, layout: Layout, cells: number[]): string {
     }
     case 3: {
       const v = layout.vaults[1];
-      return `Read this before dark. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. Another page of mine lies in a second sealed dead end, in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}. Run when the wall starts to grind.`;
+      return `You found this in the dark, so listen. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. Another page of mine lies in a second sealed dead end, in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}. Run when the wall starts to grind.`;
     }
     case 4:
       // Named from the maze cell outside the core door: the sealed zone lies beyond it.

@@ -552,22 +552,3 @@ export class SceneQueue {
 export function sceneMayStart(s: { talking: boolean; menuOpen: boolean; blackout: boolean; hidden: boolean; tabHidden: boolean }): boolean {
   return !(s.talking || s.menuOpen || s.blackout || s.hidden || s.tabHidden);
 }
-
-// --- Stand-ins -----------------------------------------------------------------------------------------------------
-
-const PLACEHOLDER_LENGTH = 3;
-
-/** A scene nobody has written yet: 3 s of a card naming the moment, filmed from the player's eye. */
-export function placeholderScene(id: SceneId): Scene {
-  const eye: At = { ref: 'player' };
-  return {
-    id,
-    length: PLACEHOLDER_LENGTH,
-    letterbox: true,
-    cast: [],
-    camera: [{ t: 0, eye, look: { ref: 'player', fwd: 5 } }],
-    marks: [],
-    lines: [],
-    cues: [{ t: 0, kind: 'card', text: id, for: PLACEHOLDER_LENGTH }],
-  };
-}

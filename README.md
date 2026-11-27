@@ -30,8 +30,8 @@ Once the Husks have screamed you can sleep on your bedroll in the shelter, and w
 
 Sixteen people live in the base when you arrive, and two more come up in the cage later. Each has a name, a face and a job of their own, and keeps to a daily routine on the base's worn paths: work at their place, meals at the cookhouse, the evening fire, sleep in their hut. The runners head out through the gates in the morning and are back before dusk (see [The runners and the map](#the-runners-and-the-map)).
 
-- **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, the first part of a personal story (the rest of each is still being written), and everyday things to say that change with the days. Not everyone wants to talk.
-- **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them. Enough trust earns a promise from some people. Three already keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, Ewan sharpens your tools so every job takes fewer strokes, and Pell, once you carry a map and from day 22, hands you her forecast, the moves for the nights ahead. The rest are still to come.
+- **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, a personal story of their own, and everyday things to say that change with the days. Not everyone wants to talk.
+- **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them. Enough trust earns a promise from some people. Six keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, Ewan sharpens your tools so every job takes fewer strokes, Bram shows you the day's resin tree, Mara shows you how she runs her zone, Ivo shows you a trick or two for out in the maze, and Pell hands you her forecast, the moves for the nights ahead. Pell's comes only from day 22, once you carry a map, and only after a matter out in the maze has been settled (see [The story](#the-story)). The others, such as Juno's remedy, are promises so far.
 - **Duties.** Until you become a runner, the duty board names your job each morning: farming or woodcutting with Bram, cooking, healing, building, or herding the goats. A duty is a few short, hands-on tasks, each one to three minutes long, shown on a task panel: hold to pick a crop or chop a trunk, press in time to dig or hammer, carry seed, water, logs and herbs from one place to another. Work near the person whose job it is and they come to trust you. The fields grow over the days: till a bed, sow it, water it, and after three watered dawns it is ready to pick. Some days someone gets hurt at work and lies at the healer's until a bandage gets them up.
 - **Meals.** Cooking at the cookhouse turns crops into meals. Eat at the serving table at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and give it to someone.
 - **Crouching.** Press C (or Crouch) to crouch. You move slowly and quietly, a Husk behind you senses you only up close, and in the base the crops, fences and trees hide you from people.
@@ -39,7 +39,7 @@ Sixteen people live in the base when you arrive, and two more come up in the cag
 - **The cage.** Every seventh day it comes up with seeds, cloth and herbs for the stores. Twice in a long game it brings someone new, and this time you are the one who greets them.
 - **The People tab** in the journal lists everyone you have met: what they do, how far they trust you, and what that trust has unlocked.
 
-The base's own story is still being written.
+The story that runs through the base is told in [The story](#the-story).
 
 ## The runners and the map
 
@@ -57,7 +57,7 @@ Four of the people are runners: Mara, Ivo, Cass and Oren. Each has a gate of the
 |---|---|---|
 | 0 | Before you pass the test | No map. The journal's Map and Schedule tabs are locked, the pen is refused and there is no mini map. The Chart House board can still be read. |
 | 1 | After you pass the test | The journal's Map tab with the runners' chart, the Schedule tab, the mini map, and the locks drawn on the map. The pen works. |
-| 2 | Once you hold a forecast | The board and the Schedule tab read ahead: the coming night and three more after it. Pell gives it from day 22, once you carry a map and she trusts you enough. |
+| 2 | Once you hold a forecast | The board and the Schedule tab read ahead: the coming night and three more after it. Pell gives it from day 22, once you carry a map, she trusts you enough and a matter out in the maze has been settled; the story can also hand you one earlier. |
 | 3 | Once the sealed door is open | The map outlines the sealed block. Nothing inside it is charted. |
 
 ### The schedule and its locks
@@ -81,6 +81,12 @@ The journal's Schedule tab shows the same lines.
 
 From stage 1, with the journal shut, a small map sits in the top-right corner under the pages count: 24 cells across, north up, round you, drawn as the journal's map is. On touch it is smaller and takes a tap, which opens the journal on the map. On a desktop it takes no click.
 
+## The story
+
+You wake in a cage, rising through a shaft in the dark, with no name and no memory. The hatch above you opens on empty sky, and you climb out alone onto the grass. People stand watching from across the base, tools in their hands, until Rook puts his down and walks over to show you round and tell you the three rules: be friendly to each other, everyone has a duty, and never go out into the maze. At the first nightfall you hear the Husks scream, and Mara tells you why that last rule matters. The days that follow are work and trust. Try to walk out of a gate and two of the people step in front of you and turn you back, in words that change each time.
+
+Then comes Mara's course, and with it a name: at full sprint you hit a wall, a memory flashes, and your own name comes back. You type it yourself, with a suggestion filled in, and everyone in the base welcomes you by it. From there on the story goes further, out into the maze and into the secrets the base keeps, and this page leaves it there. Every short movie can be skipped by holding Space or Esc (or the Skip button on touch). The journal's Missions tab, beside People, lists what to do next, and its Pages tab keeps what you have overheard.
+
 ## How to play
 
 - **Explore by day.** Once you carry a runner's map, your journal's map sketches every cell you have seen, with the runners' chart laid over it. Zoom out to see the whole maze. Pages give hints toward the next page and, later, toward the way out.
@@ -92,7 +98,7 @@ From stage 1, with the journal shut, a small map sits in the top-right corner un
 
 ## Saving
 
-There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields. Continue picks up from that slot's last save, and a death reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
+There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields, and it keeps the story: your name and which missions are done. Continue picks up from that slot's last save, and a death reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
 
 Export save, in the pause menu, downloads the run as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. Escaping empties the slot. A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the runner test, your best time and your forecast; the runners' chart is worked out again from the seed and the days, never stored. A save from before the runners still loads, with no map until you pass the test. Saves from before the bigger maze can't be continued.
 
@@ -105,13 +111,14 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | W A S D | Thumb on the left half | Move |
 | Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
-| E | Use | Talk to someone, read the duty board or the Chart House board, start the runner test at its post, work at your duty, eat or take a bowl at the cookhouse, take a page, hide or step out, sleep, open the sealed door or the exit panel |
+| E | Use | Use what you face: talk, read a board, work at your duty, eat or take a bowl, start the runner test, take a page, hide or step out, sleep, open a door or the exit panel. Also carry and set things down, and swing what you hold |
+| Space or Esc (hold) | Hold the Skip button | Skip a short movie. Hold for half a second, so a stray press does not skip it |
 | E (hold) | Use (hold) | A duty step that asks you to hold, such as picking a crop |
 | E (to the beat) | Use (to the beat) | A duty step that asks for a beat, such as digging: press as the dot on the task panel lights |
 | 1–4 or click | Tap a reply | Pick a reply in a talk |
 | Esc (in a talk) | × on the talk panel | Walk away from a talk with nothing said |
 | F | Lantern | Lantern on or off (dusk and night). You see further, but Husks see you from further too |
-| Tab or J | Journal | Open or close the journal (Map, Schedule, Pages, Code, People). The game keeps running while it is open. Map and Schedule open once you have passed the runner test |
+| Tab or J | Journal | Open or close the journal (Map, Schedule, Pages, Code, People, Missions). The game keeps running while it is open. Map and Schedule open once you have passed the runner test |
 | Q | Tap a tab | Next journal tab |
 | none | Tap the mini map | Open the journal on the map (touch only) |
 | M | Draw (on the Map tab) | Draw on the map, with time stopped. Needs a map |
@@ -151,7 +158,7 @@ npm run build      # production build into dist/
 
 Add these to the address:
 
-- `?debug=1` turns on the debug overlay and its keys: Alt+1, Alt+2 and Alt+3 set time to ×1, ×10 or ×60 (the plain digits pick replies), N jumps to the next wall wave, Alt+D to the next dawn, P grants every page, O opens the sealed door, Alt+R shows the pages, the exit and the vaults on the overlay, Alt+M reveals the journal map, G is god mode, Alt+P keeps everyone in the base all day, H brings a Husk out of the nearest burrow, K plays a Husk scream, and Alt+V mutes the sound. For the runners: Alt+T passes the runner test today (the map now, a runner from tomorrow), Alt+Y gives the full forecast, and Alt+L takes one runner out for good (Ivo; off the rota from tomorrow). Settings lists them too.
+- `?debug=1` turns on the debug overlay and its keys: Alt+1, Alt+2 and Alt+3 set time to ×1, ×10 or ×60 (the plain digits pick replies), N jumps to the next wall wave, Alt+D to the next dawn, P grants every page, O opens the sealed door, Alt+R shows the pages, the exit and the vaults on the overlay, Alt+M reveals the journal map, G is god mode, Alt+P keeps everyone in the base all day, H brings a Husk out of the nearest burrow, K plays a Husk scream, and Alt+V mutes the sound. For the runners: Alt+T passes the runner test today (the map now, a runner from tomorrow), Alt+Y gives the full forecast, and Alt+L takes one runner out for good (Ivo; off the rota from tomorrow). For the story: Alt+C plays the next scene and Alt+X marks the next open mission done, which steps the story along. Settings lists them too.
 - `?touch=1` uses the touch controls on a desktop.
 
 ### Testing notes
@@ -175,7 +182,7 @@ Some checks need a person and a real device. These are still open:
 - Which zone each runner takes, and what the map has charted, are worked out from the seed, the day and the save rather than stored, so a sleep, a Continue or a jump of the clock gives the map that living through the days would have.
 - Where a person stands is worked out from the seed and the time, so sleeping, a reload or a jump of the clock always finds everyone where they should be.
 - The maze is drawn in chunks, so walls out of view cost nothing, and only the Husks near you are simulated. Only people near you and in view are animated every frame.
-- The rules that can be tested without a browser live in `src/core`, `src/people` and `src/game`, and are covered by `tests/`. Rendering is in `src/render`, sound in `src/audio`, and menus, the HUD, the talk panel and the journal in `src/ui`.
+- The rules that can be tested without a browser live in `src/core`, `src/people`, `src/story` (the missions, the beats and the scenes, which are data) and `src/game`, and are covered by `tests/`. Rendering is in `src/render`, sound in `src/audio`, and menus, the HUD, the talk panel and the journal in `src/ui`.
 - Phones and tablets get lighter graphics: no shadows from the people, and fewer of them animated at a time. The game also lowers the picture sharpness a little if the frame rate drops.
 - `docs/superpowers` holds the design notes and build plans for each feature.
 

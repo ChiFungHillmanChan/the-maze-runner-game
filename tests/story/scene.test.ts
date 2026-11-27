@@ -9,7 +9,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { TALK_LIMITS } from '../../src/people/talk';
 import { SCENE_IDS } from '../../src/story/ids';
 import {
-  checkScene, cuesBetween, placeholderScene, propYawFromScene, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, SceneQueue, SkipHold,
+  checkScene, cuesBetween, propYawFromScene, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, SceneQueue, SkipHold,
   type AnchorCtx, type Scene, type SceneProbe,
 } from '../../src/story/scene';
 import { sceneFor, SCENES } from '../../src/story/scenes';
@@ -448,20 +448,16 @@ test('sceneMayStart waits for talk, menu, blackout, hiding and a hidden tab', ()
   for (const key of Object.keys(free) as (keyof typeof free)[]) expect(sceneMayStart({ ...free, [key]: true }), key).toBe(false);
 });
 
-test('every placeholder passes checkScene, and sceneFor gives one for a scene nobody has written', () => {
+test('every SceneId has a written scene, and sceneFor refuses an id with none', () => {
   for (const id of SCENE_IDS) {
-    const s = placeholderScene(id);
-    expect(s.id).toBe(id);
-    expect(checkScene(s, [probe()]), id).toEqual([]);
+    const s = SCENES[id];
+    expect(s, id).toBeDefined();
+    expect(s!.id).toBe(id);
+    expect(sceneFor(id), id).toBe(s);
   }
-  const p = placeholderScene('ending');
-  expect(p.length).toBe(3);
-  expect(sceneFrame(p, 1, A).card).toBe('ending');
-  expect(sceneFrame(p, 3, A).card).toBeNull();
-  const eye = resolveAt({ ref: 'player' }, A);
-  const cam = sceneFrame(p, 2, A).cam;
-  expect([cam.x, cam.y, cam.z]).toEqual([eye.x, eye.y, eye.z]);
-  for (const id of SCENE_IDS) expect(sceneFor(id)).toEqual(SCENES[id] ?? placeholderScene(id));
+  // (Each scene's own file checks it with checkScene against its own anchors.)
+  expect(Object.keys(SCENES).sort()).toEqual([...SCENE_IDS].sort());
+  expect(() => sceneFor('nowhere' as never)).toThrow(/nowhere/);
 });
 
 test('scene.ts never imports the scenes, and the table is whole whichever act file loads first', async () => {
