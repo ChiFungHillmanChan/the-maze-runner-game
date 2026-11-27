@@ -9,11 +9,18 @@ import {
   wakeHusk, type Husk, type HuskEnv, type PlayerView,
 } from '../../src/core/husk';
 import { segmentClear } from '../../src/core/los';
+import { bfsDistances } from '../../src/core/pathfind';
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import type { HideSpot } from '../../src/core/placements';
 import { rngFor } from '../../src/core/rng';
 import { inSealed, placeSealed } from '../../src/core/sealed';
 import { isYard } from '../../src/core/sectors';
+
+// The real bfsDistances, watched: a flee must pick its goal once, not on every step.
+vi.mock('../../src/core/pathfind', async (original) => {
+  const m = await original<typeof import('../../src/core/pathfind')>();
+  return { ...m, bfsDistances: vi.fn(m.bfsDistances) };
+});
 
 const open = new Uint8Array(EDGE_COUNT);
 const env = (spots: HideSpot[] = []) => ({ walls: open, hideSpots: spots, rng: rngFor(1, 'h') });
@@ -595,4 +602,25 @@ test('a chasing Husk stops at the gate line', () => {
     expect(worldToCell(h.x, h.z)).toBe(outside);
     expect(Math.hypot(h.x - inCentre.x, h.z - inCentre.z)).toBeGreaterThan(CONFIG.HUSK.catchDist);
   }
+});
+
+test('a flee picks its goal once, whether it arrives, is cornered or runs out of time', () => {
+  const calls = () => vi.mocked(bfsDistances).mock.calls.length;
+  // Runs to its goal and then waits there for the rest of the 10 s.
+  const runner = newHusk(0, at(0, 0));
+  repelHusk(runner, runner.x - 1, runner.z, 10);
+  vi.mocked(bfsDistances).mockClear();
+  const e = envOn(open);
+  runUntil(runner, e, () => runner.mode !== 'flee', 200);
+  expect(calls()).toBe(1);
+  expect(runner.mode).toBe('search');
+  // Cornered in a shut cell: nowhere to go, so it waits, and the search follows when the time is up.
+  const cornered = newHusk(1, at(0, 0));
+  repelHusk(cornered, cornered.x - 1, cornered.z, 2);
+  vi.mocked(bfsDistances).mockClear();
+  const x0 = cornered.x, z0 = cornered.z;
+  runUntil(cornered, envOn(new Uint8Array(EDGE_COUNT).fill(1)), () => cornered.mode !== 'flee', 200);
+  expect(calls()).toBe(1);
+  expect([cornered.x, cornered.z]).toEqual([x0, z0]);
+  expect(cornered.mode).toBe('search');
 });

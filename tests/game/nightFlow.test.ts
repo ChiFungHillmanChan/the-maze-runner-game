@@ -640,6 +640,15 @@ test('a lure draws the Husks within its radius, or only the nearest', () => {
   flow.lure(near.x, near.z, reach, true);
   expect(flow.husks.filter((h) => h.mode === 'investigate')).toHaveLength(1);
 });
+test('a nearest lure picks the nearest patrolling Husk, not a nearer one that is searching', () => {
+  const { flow, p } = storyNight();
+  const [a, b] = hasLegs(flow, p);
+  Object.assign(a, { mode: 'search' });
+  Object.assign(b, { x: a.x + 3, z: a.z, mode: 'patrol' });
+  flow.lure(a.x, a.z, 5, true);
+  expect(b.mode).toBe('investigate');
+  expect(a.mode).toBe('search');
+});
 test('a lure leaves a chasing Husk and one out of range alone', () => {
   const { flow, p } = storyNight();
   const [a] = hasLegs(flow, p);
@@ -744,4 +753,30 @@ test('with the gates held open a chasing Husk stops at the gate line', () => {
     expect(isYard(worldToCell(h.x, h.z))).toBe(false);
   }
   expect(h.mode).toBe('chase');
+});
+
+/** A fixed night's Husk steps with none of the story's hooks on, folded into one number (FNV-1a over rounded values). */
+const nightHash = (): number => {
+  const { flow } = make();
+  flow.god = true;
+  flow.sync(night(2));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(2), SHUT_POSE);
+  risen(flow, p, boxes);
+  const lead = flow.husks.find((h) => isActive(h, p.x, p.z))!;
+  // Stands the player a few metres from a Husk with the lantern lit and sprinting: it hears, sees, chases and searches.
+  Object.assign(p, { x: lead.x, z: lead.z + 6 });
+  flow.toggleLantern('night');
+  let hash = 2166136261;
+  const mix = (v: string) => { for (let i = 0; i < v.length; i++) hash = Math.imul(hash ^ v.charCodeAt(i), 16777619) >>> 0; };
+  for (let i = 0; i < 400; i++) {
+    p.noisy = i % 40 < 10;
+    if (i === 200) Object.assign(p, cellCenter(OUT));
+    flow.step(0.1, false, p, boxes);
+    if (i % 10 === 9) for (const h of flow.husks) mix(`${h.id}:${h.mode}:${h.x.toFixed(3)}:${h.z.toFixed(3)};`);
+  }
+  return hash;
+};
+
+test('with no story hook on, a night\'s Husk steps are what they were before Phase 4', () => {
+  expect(nightHash()).toBe(646516516);
 });

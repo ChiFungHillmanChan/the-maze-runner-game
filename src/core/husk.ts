@@ -39,6 +39,8 @@ export interface Husk {
   spot: number;
   /** A point a lure sent it to (lureHusk): investigate walks there before it searches. null for none. */
   lure: { x: number; z: number } | null;
+  /** A flee has picked its goal: it picks one once, then runs there, or waits where it is when it cannot. */
+  fled: boolean;
 }
 
 /** What a Husk can know about the player this step. `hiddenIn` is a hide spot id, -1 when not hidden. */
@@ -72,7 +74,7 @@ export interface HuskEnv {
 
 export function newHusk(id: number, cell: number): Husk {
   const c = cellCenter(cell);
-  return { id, x: c.x, z: c.z, heading: 0, mode: 'patrol', path: [], timer: 0, repath: 0, lastSeen: null, unseen: 0, checkSpots: [], spot: -1, lure: null };
+  return { id, x: c.x, z: c.z, heading: 0, mode: 'patrol', path: [], timer: 0, repath: 0, lastSeen: null, unseen: 0, checkSpots: [], spot: -1, lure: null, fled: false };
 }
 
 /** True while h is within CONFIG.HUSKS.activeRadius cells (Chebyshev) of the player at (px, pz): only then it steps. */
@@ -116,6 +118,7 @@ export function lureHusk(h: Husk, x: number, z: number): void {
 export function repelHusk(h: Husk, fromX: number, fromZ: number, seconds: number): void {
   startPatrol(h);
   h.mode = 'flee';
+  h.fled = false;
   h.timer = seconds;
   h.unseen = 0;
   setLastSeen(h, fromX, fromZ); // the point it flees from
@@ -538,14 +541,16 @@ function farthestFrom(h: Husk, env: HuskEnv, fx: number, fz: number): number {
   return best;
 }
 
-/** Driven back from the point in lastSeen: runs to the farthest cell near it, blind to the player, then searches. */
+/** Driven back from the point in lastSeen: runs to the farthest cell near it, blind to the player, then searches. One goal pick per flee. */
 function flee(h: Husk, env: HuskEnv, dt: number, move: number): HuskEvent {
   h.timer -= dt;
   if (h.timer <= 0) {
     startSearch(h, env, h.x, h.z);
     return 'none';
   }
-  if (h.path.length === 0 && move > 0 && h.lastSeen) {
+  if (!h.fled && move > 0 && h.lastSeen) {
+    // The goal is picked once, on the first step it can walk: at the end of its path, or cornered, it waits.
+    h.fled = true;
     const here = worldToCell(h.x, h.z), goal = farthestFrom(h, env, h.lastSeen.x, h.lastSeen.z);
     if (goal !== here) h.path = route(plan(env), here, goal) ?? [];
   }

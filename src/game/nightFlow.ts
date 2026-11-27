@@ -187,14 +187,15 @@ export class NightFlow {
   }
 
   /**
-   * Draws the Husks within `radius` m of (x, z) to the point to investigate it: only the nearest one when `nearest`.
-   * One already on the player, flushing or driven back is not drawn, and nor is one still in its burrow or out of range.
+   * Draws the Husks within `radius` m of (x, z) to the point to investigate it: only the nearest patrolling one when
+   * `nearest`. One already on the player, flushing or driven back is not drawn, and nor is one still in its burrow or
+   * out of range.
    */
   lure(x: number, z: number, radius: number, nearest: boolean): void {
     const near: Husk[] = [];
     this.husks.forEach((h, i) => {
       if (!this.out(i) || LURE_DEAF.has(h.mode) || Math.hypot(h.x - x, h.z - z) > radius) return;
-      near.push(h);
+      if (!nearest || h.mode === 'patrol') near.push(h);
     });
     if (nearest) near.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z) || a.id - b.id);
     for (const h of nearest ? near.slice(0, 1) : near) lureHusk(h, x, z);
