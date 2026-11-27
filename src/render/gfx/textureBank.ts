@@ -20,6 +20,11 @@ export interface BankDeps {
   now(): number;
   /** Resolves at the page's next idle moment: a slice painted on this thread runs after each. */
   rest(): Promise<void>;
+  /**
+   * The renderer's draws so far (main.ts: renderer.info.render.frame, one a frame however many passes it takes), which
+   * the uploads are paced by. Without it (Node) each animation frame counts as a draw.
+   */
+  draws?(): number;
 }
 
 /**
@@ -54,9 +59,13 @@ export class TextureBank {
   readonly from = { cache: 0, worker: 0, slices: 0 };
   private readonly bytes = new Map<PaintName, Uint8Array<ArrayBuffer>>();
   private readonly waiting = new Map<PaintName, ((data: Uint8Array<ArrayBuffer>) => void)[]>();
+  /** Textures that started in their stand-in colour take their pixels through this, a pair to a draw (UploadPacer). */
+  readonly uploads: UploadPacer;
   private tookMs = 0;
 
-  constructor(private readonly deps: BankDeps) {}
+  constructor(private readonly deps: BankDeps) {
+    this.uploads = new UploadPacer(deps.draws ? () => deps.draws!() : null);
+  }
 
   /** Gets each texture ready, one at a time: the cache, then the worker, then slices on this thread. Never rejects. */
   async prepare(names: readonly PaintName[]): Promise<void> {
@@ -203,39 +212,87 @@ function browserIdb(): IDBFactory | undefined {
 }
 
 /**
- * The page's bank deps: the browser's IndexedDB and a module worker, where it has them. `devSearch`, the dev server's
- * query string ('' in a build), can turn either off to try the ways round them: ?nocache=1, ?noworker=1.
+ * The page's bank deps: the browser's IndexedDB and a module worker, where it has them, with the page's `rest` and the
+ * renderer's `draws`. `devSearch`, the dev server's query string ('' in a build), can turn either off to try the ways
+ * round them: ?nocache=1, ?noworker=1.
  */
-export function pageBankDeps(rest: () => Promise<void>, devSearch: string): BankDeps {
+export function pageBankDeps(rest: () => Promise<void>, draws: () => number, devSearch: string): BankDeps {
   const q = new URLSearchParams(devSearch);
   return {
     cache: openPaintCache(q.get('nocache') === '1' ? undefined : browserIdb()),
     worker: typeof Worker === 'function' && q.get('noworker') !== '1' ? startPaintWorker : null,
     now: () => performance.now(),
     rest,
+    draws,
   };
 }
 
-/** At most this many textures take their pixels in one animation frame (§5.3): each is an upload on the next draw. */
-export const UPLOADS_PER_FRAME = 2;
-const uploads: (() => void)[] = [];
-let uploadFrameAsked = false;
+/** At most this many of the bank's late textures are uploaded on one draw (§5.3). */
+export const UPLOADS_PER_DRAW = 2;
+/**
+ * Draws a released texture may go without being uploaded before the next ones go ahead of it: nothing draws it (the
+ * paper before any page is in view, the burrow's mark with no burrows), and it uploads on the draw that first shows it,
+ * as every texture always has.
+ */
+export const UPLOAD_WAIT_DRAWS = 3;
 
-/** Runs `fn` (a texture taking its pixels) in a coming animation frame, at most UPLOADS_PER_FRAME to a frame, in order. */
-export function paceUpload(fn: () => void): void {
-  uploads.push(fn);
-  if (uploadFrameAsked) return;
-  uploadFrameAsked = true;
-  nextFrame(runUploads);
-}
+/**
+ * Lets textures take their pixels a pair at a time, in order: the next pair only once the last pair has been uploaded
+ * (three calls Texture.onUpdate as the renderer uploads one, on a draw that shows it) or UPLOAD_WAIT_DRAWS draws have
+ * gone without it. It counts draws, not animation frames: a capped frame rate draws on some frames only, and a held view
+ * now and then, so a texture released on a frame with no draw waits for the next draw with no more than one other.
+ * Checked once an animation frame while textures wait; nothing is allocated per frame.
+ */
+export class UploadPacer {
+  private readonly queue: ((uploaded: () => void) => void)[] = [];
+  /** Released and not uploaded yet. */
+  private waiting = 0;
+  /** Which release the waiting ones belong to: an upload heard after its pair was given up on counts for nothing. */
+  private batch = 0;
+  private releasedAt = 0;
+  private ticks = 0;
+  private asked = false;
 
-function runUploads(): void {
-  try {
-    for (let n = 0; n < UPLOADS_PER_FRAME && uploads.length > 0; n++) uploads.shift()!();
-  } finally {
-    if (uploads.length > 0) nextFrame(runUploads);
-    else uploadFrameAsked = false;
+  /** `draws`: the renderer's draws so far; null counts each frame as one. `frame`: runs a function on the next frame. */
+  constructor(
+    private readonly draws: (() => number) | null,
+    private readonly frame: (fn: () => void) => void = nextFrame,
+  ) {}
+
+  /** Queues `take`, which puts a texture's pixels in, marks it for upload, and calls `uploaded` once it is uploaded. */
+  add(take: (uploaded: () => void) => void): void {
+    this.queue.push(take);
+    if (this.asked) return;
+    this.asked = true;
+    this.frame(this.tick);
   }
+
+  private drawn(): number {
+    return this.draws ? this.draws() : this.ticks;
+  }
+
+  private readonly tick = (): void => {
+    this.ticks++;
+    let failed: { e: unknown } | null = null;
+    if (this.waiting === 0 || this.drawn() - this.releasedAt >= UPLOAD_WAIT_DRAWS) {
+      this.waiting = 0;
+      const batch = ++this.batch;
+      this.releasedAt = this.drawn();
+      for (let n = 0; n < UPLOADS_PER_DRAW && this.queue.length > 0; n++) {
+        this.waiting++;
+        try {
+          this.queue.shift()!(() => {
+            if (batch === this.batch && this.waiting > 0) this.waiting--;
+          });
+        } catch (e) {
+          failed = { e }; // thrown once the next frame is asked for, so the rest still go
+        }
+      }
+    }
+    if (this.queue.length > 0 || this.waiting > 0) this.frame(this.tick);
+    else this.asked = false;
+    if (failed) throw failed.e;
+  };
 }
 
 function nextFrame(fn: () => void): void {

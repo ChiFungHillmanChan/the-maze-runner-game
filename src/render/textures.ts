@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PAINT_FLAT, PAINT_SIZE, paintAll, type PaintName } from './gfx/painters';
-import { paceUpload, sessionBank } from './gfx/textureBank';
+import { sessionBank } from './gfx/textureBank';
 
 export interface Textures {
   stone: THREE.Texture;
@@ -21,7 +21,7 @@ export const TEXTURE_METRES = { stone: 4, floor: 4, grass: 2, groove: 2 } as con
  * (as a CanvasTexture) and in Node, where there is no canvas (as a DataTexture). The page paints them from its start
  * (gfx/textureBank), so a run that starts once they are in has them at once. With no bank (Node, the dev line-up) they
  * are painted here and now. A run that starts sooner gets each texture in its stand-in colour, at its size, and the
- * pixels when they come, a few textures a frame: a run's start never waits on painting.
+ * pixels when they come, two textures a draw (the bank's UploadPacer): a run's start never waits on painting.
  */
 export function makeTextures(): Textures {
   return {
@@ -39,7 +39,7 @@ function bankTexture(name: PaintName, repeat: boolean): THREE.Texture {
   const bank = sessionBank();
   const data = bank ? bank.ready(name) : paintAll(name);
   const tex = toTexture(data, name, repeat);
-  if (!data) bank?.whenReady(name, (painted) => paceUpload(() => takePixels(tex, painted)));
+  if (!data && bank) bank.whenReady(name, (painted) => bank.uploads.add((uploaded) => takePixels(tex, painted, uploaded)));
   return tex;
 }
 
@@ -71,14 +71,21 @@ function toTexture(data: Uint8Array<ArrayBuffer> | null, name: PaintName, repeat
   return tex;
 }
 
-/** A texture that started in its stand-in colour takes its painted bytes, for the next draw to upload. */
-function takePixels(tex: THREE.Texture, data: Uint8Array<ArrayBuffer>): void {
+/**
+ * A texture that started in its stand-in colour takes its painted bytes, for the next draw that shows it to upload;
+ * `uploaded` is called once that upload is done (three calls onUpdate after it uploads a texture).
+ */
+function takePixels(tex: THREE.Texture, data: Uint8Array<ArrayBuffer>, uploaded: () => void): void {
   if (typeof document === 'undefined') {
     (tex.image as { data: Uint8Array }).data.set(data);
   } else {
     const canvas = tex.image as HTMLCanvasElement;
     canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data.buffer), canvas.width, canvas.height), 0, 0);
   }
+  tex.onUpdate = () => {
+    tex.onUpdate = null;
+    uploaded();
+  };
   tex.needsUpdate = true;
 }
 

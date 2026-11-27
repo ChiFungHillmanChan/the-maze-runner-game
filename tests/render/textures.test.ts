@@ -67,11 +67,28 @@ test('with a bank not ready yet, a texture starts as its flat colour and takes i
     const painted = () => PAINT_NAMES.filter((name) => fnv((tex[name].image as { data: Uint8Array }).data) === PINNED[name]);
     const bumped = () => PAINT_NAMES.filter((name) => tex[name].version > versions.get(name)!);
     expect(painted()).toEqual([]); // the bytes are in, but no texture takes them before a frame
+    /** A draw, as the renderer does it: each texture marked for upload is uploaded, and three calls its onUpdate. */
+    const draw = (): number => {
+      let uploads = 0;
+      for (const name of PAINT_NAMES) {
+        const t = tex[name];
+        if (t.onUpdate) {
+          t.onUpdate(t);
+          uploads++;
+        }
+      }
+      return uploads;
+    };
+    const perDraw: number[] = [];
     for (const count of [2, 4, 6, 7]) {
       frames.shift()!(0);
       expect(painted().length).toBe(count);
       expect(bumped()).toEqual(painted());
+      perDraw.push(draw());
     }
+    expect(perDraw).toEqual([2, 2, 2, 1]);
+    expect(PAINT_NAMES.filter((name) => tex[name].onUpdate !== null)).toEqual([]); // each heard its upload, once
+    frames.shift()!(0); // the last pair is up: no frame asked for after it
     expect(frames).toEqual([]);
     // A run started now gets the bytes at once.
     const next = makeTextures();

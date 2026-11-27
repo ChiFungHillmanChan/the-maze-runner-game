@@ -3,7 +3,8 @@ import type { PaintCache } from '../../../src/render/gfx/paintCache';
 import { PAINT_NAMES, paintAll, type PaintName } from '../../../src/render/gfx/painters';
 import { SLICE_MS } from '../../../src/render/gfx/paintSlices';
 import {
-  TextureBank, UPLOADS_PER_FRAME, WORKER_PAINT_MS, pageBankDeps, paceUpload, sessionBank, startPaintWorker, startSessionBank, type PaintWorker,
+  TextureBank, UPLOAD_WAIT_DRAWS, UPLOADS_PER_DRAW, UploadPacer, WORKER_PAINT_MS, pageBankDeps, sessionBank, startPaintWorker, startSessionBank,
+  type PaintWorker,
 } from '../../../src/render/gfx/textureBank';
 import { PINNED, fnv } from '../texturePins';
 
@@ -215,31 +216,113 @@ test("the session's bank: none until one is started", () => {
   expect(sessionBank()).toBe(bank);
 });
 
-test('at most two textures take their pixels in one animation frame', () => {
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
-  expect(UPLOADS_PER_FRAME).toBe(2);
-  const done: number[] = [];
-  for (let i = 0; i < 5; i++) paceUpload(() => done.push(i));
-  expect(done).toEqual([]);
-  expect(frames.length).toBe(1); // one frame asked for, however many wait
-  frames.shift()!(0);
-  expect(done).toEqual([0, 1]);
-  frames.shift()!(16);
-  expect(done).toEqual([0, 1, 2, 3]);
-  paceUpload(() => done.push(5));
-  expect(frames.length).toBe(1);
-  frames.shift()!(32);
-  expect(done).toEqual([0, 1, 2, 3, 4, 5]);
-  expect(frames.length).toBe(0); // none asked for once none wait
-  // One that throws does not hold up the rest.
-  paceUpload(() => { throw new Error('upload'); });
-  paceUpload(() => done.push(6));
-  paceUpload(() => done.push(7));
-  expect(() => frames.shift()!(48)).toThrow('upload');
-  expect(frames.length).toBe(1);
-  frames.shift()!(64);
-  expect(done).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+/**
+ * A renderer in miniature for the pacer: textures released to it wait for a draw, and a draw uploads every waiting one
+ * the scene shows (three calls Texture.onUpdate as it uploads one). Frames come only when `frame()` runs them; a draw
+ * comes only when `draw()` is called, as the game's frame-rate limit or a held view decides.
+ */
+function stage() {
+  const frames: (() => void)[] = [];
+  let draws = 0;
+  const waiting: { name: string; uploaded: () => void }[] = [];
+  const hidden = new Set<string>(), released: string[] = [], uploads: number[] = [];
+  const pacer = new UploadPacer(() => draws, (fn) => frames.push(fn));
+  return {
+    pacer, hidden, released, uploads, frames,
+    add(name: string) {
+      pacer.add((uploaded) => {
+        released.push(name);
+        waiting.push({ name, uploaded });
+      });
+    },
+    frame() {
+      for (const fn of frames.splice(0)) fn();
+    },
+    draw() {
+      draws++;
+      let n = 0;
+      for (let i = waiting.length - 1; i >= 0; i--) {
+        if (hidden.has(waiting[i].name)) continue;
+        waiting[i].uploaded();
+        waiting.splice(i, 1);
+        n++;
+      }
+      uploads.push(n);
+    },
+  };
+}
+
+test('the constants of the pacing', () => {
+  expect(UPLOADS_PER_DRAW).toBe(2);
+  expect(UPLOAD_WAIT_DRAWS).toBe(3);
+});
+
+test('uploads are paced by draws, not frames: at most two on any draw when the game draws every other frame', () => {
+  for (const drawFirst of [false, true]) {
+    const s = stage();
+    for (const name of PAINT_NAMES) s.add(name);
+    expect(s.released).toEqual([]); // nothing before a frame
+    for (let f = 1; f <= 40; f++) {
+      const draws = f % 2 === 0; // a 30 fps limit on a 60 Hz display
+      if (draws && drawFirst) s.draw();
+      s.frame();
+      if (draws && !drawFirst) s.draw();
+    }
+    expect(s.released).toEqual(PAINT_NAMES);
+    expect(Math.max(...s.uploads)).toBe(UPLOADS_PER_DRAW);
+    expect(s.uploads.reduce((a, b) => a + b, 0)).toBe(7);
+    expect(s.frames).toEqual([]); // no frame asked for once all are up
+  }
+});
+
+test('a texture nothing draws holds the ones after it back for UPLOAD_WAIT_DRAWS draws, no more', () => {
+  const s = stage();
+  s.hidden.add('paper').add('burrow'); // no page in view, no burrows
+  for (const name of PAINT_NAMES) s.add(name);
+  let f = 0;
+  while (s.frames.length > 0 && f < 100) {
+    s.frame();
+    s.draw();
+    f++;
+  }
+  expect(s.released).toEqual(PAINT_NAMES);
+  expect(Math.max(...s.uploads)).toBeLessThanOrEqual(UPLOADS_PER_DRAW);
+  expect(s.uploads.reduce((a, b) => a + b, 0)).toBe(5); // the two nothing draws are still waiting for a draw to show them
+  // Pairs: stone+floor, grass+groove, burrow+vine (burrow unseen: 3 draws), paper (unseen: 3 draws).
+  expect(f).toBeLessThanOrEqual(4 + UPLOAD_WAIT_DRAWS * 2);
+});
+
+test('a held view that does not draw gets no more than the first pair until it draws again', () => {
+  const s = stage();
+  for (const name of PAINT_NAMES) s.add(name);
+  for (let f = 0; f < 50; f++) s.frame(); // paused: frames, no draws
+  expect(s.released).toEqual(['stone', 'floor']);
+  for (let f = 0; f < 20; f++) {
+    s.draw(); // now and then a redraw
+    for (let k = 0; k < 5; k++) s.frame();
+  }
+  expect(s.released).toEqual(PAINT_NAMES);
+  expect(Math.max(...s.uploads)).toBe(UPLOADS_PER_DRAW);
+  expect(s.frames).toEqual([]);
+});
+
+test('without a draw count (Node), each frame counts as a draw; one that throws does not hold up the rest', () => {
+  const frames: (() => void)[] = [];
+  const pacer = new UploadPacer(null, (fn) => frames.push(fn));
+  const taken: number[] = [];
+  pacer.add(() => {
+    throw new Error('upload');
+  });
+  for (let i = 1; i <= 3; i++) pacer.add(() => taken.push(i));
+  expect(() => frames.shift()!()).toThrow('upload');
+  expect(taken).toEqual([1]);
+  let f = 0;
+  while (frames.length > 0 && f < 20) {
+    frames.shift()!();
+    f++;
+  }
+  expect(taken).toEqual([1, 2, 3]); // nothing uploaded them: each pair went ahead after UPLOAD_WAIT_DRAWS frames
+  expect(f).toBe(2 * UPLOAD_WAIT_DRAWS);
 });
 
 /** A stand-in for the browser's Worker: answers each message as the paint worker would, or fails as told. */
@@ -329,12 +412,14 @@ test("the page's deps: IndexedDB and a worker where there are; the dev server's 
   vi.stubGlobal('indexedDB', { open: (name: string) => (opened.push(name), {}) });
   vi.stubGlobal('Worker', FakeWorker);
   const rest = async () => {};
-  const on = pageBankDeps(rest, '');
+  const draws = () => 7;
+  const on = pageBankDeps(rest, draws, '');
   expect(on.worker).toBe(startPaintWorker);
   expect(on.rest).toBe(rest);
+  expect(on.draws).toBe(draws);
   expect(typeof on.now()).toBe('number');
   expect(opened).toEqual(['shiftwall-textures']);
-  const off = pageBankDeps(rest, '?nocache=1&noworker=1');
+  const off = pageBankDeps(rest, draws, '?nocache=1&noworker=1');
   expect(off.worker).toBeNull();
   await expect(off.cache).resolves.toBeNull();
   expect(opened.length).toBe(1);
@@ -342,14 +427,14 @@ test("the page's deps: IndexedDB and a worker where there are; the dev server's 
   vi.unstubAllGlobals();
   vi.stubGlobal('Worker', undefined);
   vi.stubGlobal('indexedDB', undefined);
-  const none = pageBankDeps(rest, '');
+  const none = pageBankDeps(rest, draws, '');
   expect(none.worker).toBeNull();
   await expect(none.cache).resolves.toBeNull();
   // One where even asking for IndexedDB throws (storage blocked).
   vi.unstubAllGlobals();
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get: () => { throw new DOMException('denied', 'SecurityError'); } });
   try {
-    await expect(pageBankDeps(rest, '').cache).resolves.toBeNull();
+    await expect(pageBankDeps(rest, draws, '').cache).resolves.toBeNull();
   } finally {
     delete (globalThis as { indexedDB?: unknown }).indexedDB;
   }
