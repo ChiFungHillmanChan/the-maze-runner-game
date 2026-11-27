@@ -440,17 +440,30 @@ input {
   display: none;
 }
 
-/* Above the overlays and clear of the page sheet, so a pickup toast shows over the page being read. */
+/* Above the overlays and clear of the page sheet, so a pickup toast shows over the page being read. It is as wide as its
+   words, up to --toast-max, and then wraps (centred), so a long toast never reaches what stands to either side of it:
+   in touch mode that is the mini map (--toast-gutter). While the Chart House board is read it stands in the strip above
+   the board's sheet, which leaves that room (.chart-board's padding), so it never covers the sheet's title. */
 .toast {
+  --toast-gutter: 12px;
   z-index: 15;
   left: 50%;
   top: 16%;
   transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: min(560px, calc(100% - 2 * var(--toast-gutter)));
+  box-sizing: border-box;
   padding: 0.4em 1.1em;
   font-size: 22px;
   letter-spacing: 0.06em;
+  text-align: center;
   opacity: 0;
   transition: opacity 0.5s ease-out;
+}
+
+.game-ui:has(.chart-board:not([hidden])) .toast {
+  top: calc(56px + var(--safe-top));
+  transform: translateX(-50%);
 }
 
 .toast.show {
@@ -1048,7 +1061,8 @@ input {
 
 /* The Chart House board, read where it hangs: a pinned sheet over the view, clear of the HUD's top row. It holds nobody
    still, so on a desktop it takes no pointer. Over the touch layer (z 4); the journal, later in the layer at the same
-   z, opens over it. ChartBoardPanel shrinks its text (--board-fit) until every line fits the sheet. */
+   z, opens over it. ChartBoardPanel shrinks its text (--board-fit) until every line fits the sheet; on a phone or a
+   short screen it stops at a 12px floor and the sheet scrolls instead (the touch rule and the short-screen rule). */
 .chart-board {
   position: absolute;
   inset: 0;
@@ -1056,7 +1070,8 @@ input {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: calc(64px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+  /* The top is the HUD row (to 56px) and the strip a two-line toast stands in over the sheet (about 72px). */
+  padding: calc(128px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
   box-sizing: border-box;
 }
 
@@ -1806,6 +1821,16 @@ input {
 
 .touch-mode .chart-board-sheet {
   pointer-events: auto;
+  /* Never smaller than 12px: what does not fit scrolls, and a drag to scroll never closes it (ChartBoardPanel). */
+  font-size: max(12px, calc(15px * var(--fit)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+/* A toast keeps clear of the mini map (104px square, 114px in from the edge) on either side of the middle. */
+.touch-mode .toast {
+  --toast-gutter: calc(114px + 8px + var(--safe-right));
 }
 
 .touch-mode .chart-board-keys {
@@ -1987,16 +2012,41 @@ input {
     font-size: 18px;
   }
 
-  /* The board's sheet under the smaller HUD row, a size smaller. */
+  .game-ui:has(.chart-board:not([hidden])) .toast {
+    top: calc(46px + var(--safe-top));
+  }
+
+  /* The board's sheet under the smaller HUD row and the toast's strip, a size smaller. Its text stops at 12px and the
+     sheet scrolls past that (a short desktop's sheet takes the pointer too, so its wheel and a click reach it). */
   .chart-board {
-    padding-top: calc(46px + var(--safe-top));
+    padding-top: calc(108px + var(--safe-top));
     padding-bottom: calc(6px + var(--safe-bottom));
   }
 
   .chart-board-sheet {
     padding: 10px 16px 8px;
-    font-size: calc(13px * var(--fit));
+    font-size: max(12px, calc(13px * var(--fit)));
     line-height: 1.3;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
+
+  .touch-mode .chart-board-sheet {
+    font-size: max(12px, calc(13px * var(--fit)));
+  }
+
+  /* The mini map stands beside Journal and Pause here, 112px in from the edge and 104px wide. So the toast stands at the
+     left, from the edge to 8px short of it, rather than in the middle, where a phone's width leaves it a few words a line. */
+  .touch-mode .toast {
+    left: calc(8px + var(--safe-left));
+    max-width: calc(100% - 232px - var(--safe-left) - var(--safe-right));
+    transform: translateY(-50%);
+  }
+
+  .game-ui.touch-mode:has(.chart-board:not([hidden])) .toast {
+    transform: none;
   }
 
   .chart-board-title {

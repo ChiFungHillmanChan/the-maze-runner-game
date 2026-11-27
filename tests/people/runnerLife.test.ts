@@ -14,7 +14,7 @@ import {
 } from '../../src/people/rota';
 import { becomeRunner, grantForecast, mapStage, newRunner, pellForecastDue, runnerStatusOn } from '../../src/people/runner';
 import type { MapStage, PlayerRun } from '../../src/people/runnerTypes';
-import { newPeople } from '../../src/people/state';
+import { SPECIALS, newPeople, trustLevel } from '../../src/people/state';
 
 // A runner's life, day by day (spec §7 beat 5, §8), pure: the player's pass on the runner test, the runners' rotas, the
 // Chart House map's stages and its chart, and a dawn save read back at each morning. One run of 30 days is lived once
@@ -24,7 +24,8 @@ const W = buildLayout(3);
 const LAST = 30;
 const PASS_DAY = CONFIG.RUNNER_TEST.day;
 const PASS_SECONDS = 24;
-const PELL_TRUST = 50;
+/** Just enough trust for Pell's special, from the level it unlocks at. */
+const PELL_TRUST = CONFIG.TRUST.levels[SPECIALS.pell!.level - 1];
 const IVO_DIES = 15;
 const ZONE_A = SECTORS.findIndex((s) => s.letter === 'A');
 const WAVES = CONFIG.WAVE_TIMES.length;
@@ -78,6 +79,7 @@ describe("a runner's life, day by day", () => {
   beforeAll(() => {
     const runner = newRunner();
     const people = newPeople();
+    expect(trustLevel(PELL_TRUST)).toBe(SPECIALS.pell!.level);
     people.trust.pell = PELL_TRUST;
     const own = new MapMemory();
     const kv = mem();
@@ -85,7 +87,8 @@ describe("a runner's life, day by day", () => {
       // The dawn's work (Game.dawnWork): Pell hands over his forecast once it is due.
       if (pellForecastDue(runner, people, day)) grantForecast(runner, 'pell');
       // The player's own sight, at that dawn's state, so the charted map has something of the player's to lay over.
-      own.markSeen([day, day + 1], (day - 1) * WAVES);
+      const first = (day - 1) % W.landmarks.length;
+      own.markSeen([W.landmarks[first].cell, W.landmarks[(first + 1) % W.landmarks.length].cell], (day - 1) * WAVES);
       const coreDoorOpen = day === LAST;
       const save: SaveData = {
         v: 4, seed: W.seed, cycle: day - 1, pages: Array(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
@@ -123,7 +126,7 @@ describe("a runner's life, day by day", () => {
     expect(mapStage(newRunner(), true)).toBe(0); // the core door open gives no map to a player who has not passed
   });
 
-  test("the player passes on day 6: the map is theirs by day 7's dawn, the runner from day 8", () => {
+  test("the player passes on day 6: the map is theirs by day 7's dawn, first run on day 7, running from day 8", () => {
     expect(morning(PASS_DAY).status).toBe('none'); // the morning of the pass day: not passed yet
     expect(saveBy[PASS_DAY - 1].runner.passedOn).toBeNull();
     expect(saveBy[PASS_DAY].runner).toEqual({ passedOn: PASS_DAY, best: PASS_SECONDS, forecast: 0 });

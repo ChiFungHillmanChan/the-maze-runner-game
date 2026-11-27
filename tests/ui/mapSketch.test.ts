@@ -198,3 +198,46 @@ test("the board's locks are drawn on the map: a bar across a passage locked now,
     expect(lines(far, { now: [edge], coming: [edge] }, mini)).toBe(lines(far, undefined, mini));
   }
 });
+
+/** The world metres of cell `c`'s centre. */
+const cellCenterX = (edge: number): number => cellCenter(edgeCells(edge)[0]).x;
+const cellCenterZ = (edge: number): number => cellCenter(edgeCells(edge)[0]).z;
+
+/** A 2D context that draws nothing and records the text written and the 7 px squares filled in the vault red. */
+function vaultContext(size: number): { g: CanvasRenderingContext2D; texts: string[]; squares: () => number } {
+  const { g, texts } = stubContext(size);
+  const ctx = g as unknown as { fillStyle: string; fillRect: (x: number, y: number, w: number, h: number) => void };
+  let n = 0;
+  ctx.fillRect = (_x, _y, w, h) => {
+    if (w === 7 && h === 7 && ctx.fillStyle.startsWith('#a3')) n++;
+  };
+  return { g, texts, squares: () => n };
+}
+
+test("a vault is marked from the player's own sight, never from the runners' chart (C3)", () => {
+  const a = busyArgs(); // every cell charted
+  const door = a.world.vaults[0].door;
+  const unseen = (): MapMemory => new MapMemory(new Array<number>(CELL_COUNT).fill(-1));
+  const whole = clampView({ cx: N / 2, cy: N / 2, span: N });
+  const draw = (args: SketchArgs, mini: boolean): ReturnType<typeof vaultContext> => {
+    const v = vaultContext(600);
+    sketchMap(v.g, args, mini ? miniView(cellCenterX(door), cellCenterZ(door)) : whole, { size: 600, dpr: 1, mini, sealedShown: false });
+    return v;
+  };
+  // The chart has seen everything and the player nothing: no vault, in the journal or the mini map.
+  const charted = draw({ ...a, own: unseen() }, false);
+  expect(charted.texts).not.toContain('vault');
+  expect(charted.squares()).toBe(0);
+  expect(draw({ ...a, own: unseen() }, true).squares()).toBe(0);
+  // The player has seen a cell of a door: that vault is marked, with its name on the journal and the square alone on the mini map.
+  const own = unseen();
+  own.seen[edgeCells(door)[0]] = 0;
+  const seen = draw({ ...a, own }, false);
+  expect(seen.texts.filter((t) => t === 'vault')).toHaveLength(1);
+  expect(seen.squares()).toBe(1);
+  const mini = draw({ ...a, own }, true);
+  expect(mini.texts).toEqual([]);
+  expect(mini.squares()).toBe(1);
+  // With no own memory given, the memory stands for it, as before.
+  expect(draw(a, false).squares()).toBe(a.world.vaults.length);
+});
