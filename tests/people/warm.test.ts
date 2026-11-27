@@ -59,7 +59,7 @@ test('a walk graph stopped part-way and then read is the graph built at once, an
   const all = JSON.stringify([whole.WALK_GRAPH.nodes, whole.WALK_GRAPH.adj]);
   const { WALK_GRAPH_SLICES: slices } = whole;
 
-  for (const stop of [1, 2, 5, slices - 1]) {
+  for (const stop of [1, 2, 3, 4, 5, 16, 17, slices - 1]) {
     vi.resetModules();
     const part = await import('../../src/people/walkGraph');
     for (let i = 0; i < stop; i++) part.advanceWalkGraph();
