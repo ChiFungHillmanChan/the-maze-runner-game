@@ -597,6 +597,25 @@ test('silence stops every grind voice, the wind and the heartbeat; each starts a
   expect(() => new AudioEngine().silence()).not.toThrow(); // before unlock
 });
 
+test('the scream\'s distortion curve is pinned, and shared by every scream', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.unlock();
+  const curves = (): Float32Array[] => made.filter((n) => n.curve instanceof Float32Array).map((n) => n.curve as Float32Array);
+  expect(curves()).toHaveLength(0); // nothing builds it before the first scream
+  a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1 });
+  a.scream({ x: 2, z: 2 }, { delay: 0, pitch: 1, length: 1 });
+  const [first, second] = curves();
+  expect(second).toBe(first);
+  // FNV-1a 32-bit over the curve's float bits.
+  let h = 0x811c9dc5;
+  for (const word of new Uint32Array(first.buffer, first.byteOffset, first.length)) {
+    for (let shift = 0; shift < 32; shift += 8) h = Math.imul(h ^ ((word >>> shift) & 0xff), 0x01000193) >>> 0;
+  }
+  expect(first).toHaveLength(1024);
+  expect(h).toBe(2460770781);
+});
+
 test('a scream is placed at its spot and fades out within its length', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();

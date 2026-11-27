@@ -56,6 +56,18 @@ describe('zones', () => {
     expect(new Set(SECTORS.map((s) => s.mossColor)).size).toBe(6);
   });
 
+  test('the landmarks are pinned: every seed\'s eighteen cells, bit for bit', () => {
+    // FNV-1a 32-bit over the 30 seeds' landmark cells. A lazier build of the candidate lists must give these same cells.
+    let h = 0x811c9dc5;
+    for (let seed = 1; seed <= 30; seed++) {
+      for (const l of placeLandmarks(seed, placeSealed(seed))) {
+        const text = `${seed}:${l.zone}:${l.slot}:${l.cell};`;
+        for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      }
+    }
+    expect(h).toBe(546379854);
+  });
+
   test('landmarks: 3 per zone, in band, distinct, seeded', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const sealed = placeSealed(seed);
