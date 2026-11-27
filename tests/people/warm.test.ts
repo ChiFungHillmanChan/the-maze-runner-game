@@ -28,19 +28,25 @@ test('the warm steps do the same builds in pieces: one slice of the walk graph a
   const graph = await import('../../src/people/walkGraph');
   const sectors = await import('../../src/core/sectors');
   const { WARM_STEPS } = await import('../../src/people/warm');
-  expect(WARM_STEPS).toHaveLength(1 + graph.WALK_GRAPH_SLICES + sectors.SECTORS.length);
+  const placeSteps = WARM_STEPS.length - graph.WALK_GRAPH_SLICES - sectors.SECTORS.length;
+  expect(placeSteps).toBeGreaterThan(1); // the places take a few steps, not one
 
-  expect([places.placesBuilds(), graph.walkGraphBuilds(), sectors.landmarkZoneBuilds()]).toEqual([0, 0, 0]);
+  expect([places.placeBuilds(), graph.walkGraphBuilds(), sectors.landmarkZoneBuilds()]).toEqual([0, 0, 0]);
   const seen: string[] = [];
   WARM_STEPS.forEach((step) => {
     step();
-    seen.push(`${places.placesBuilds()}${graph.walkGraphReady() ? 'R' : graph.walkGraphBuilds()}${sectors.landmarkZoneBuilds()}`);
+    seen.push(`${places.placeBuilds()}/${graph.walkGraphReady() ? 'R' : graph.walkGraphBuilds()}/${sectors.landmarkZoneBuilds()}`);
   });
-  // Places first, then the graph slice by slice (ready only at the last), then a zone per step.
-  expect(seen[0]).toBe('100');
-  expect(seen.slice(1, 1 + graph.WALK_GRAPH_SLICES - 1).every((t) => t === '110')).toBe(true);
-  expect(seen[graph.WALK_GRAPH_SLICES]).toBe('1R0');
-  expect(seen.slice(1 + graph.WALK_GRAPH_SLICES)).toEqual(sectors.SECTORS.map((_, z) => `1R${z + 1}`));
+  // The places a few at a time (more and more built, all of them at the last of these steps), then the graph slice by
+  // slice (ready only at the last), then a zone per step.
+  const built = seen.slice(0, placeSteps).map((t) => Number(t.split('/')[0]));
+  expect(built.every((n, i) => n > (built[i - 1] ?? 0))).toBe(true);
+  expect(built.at(-1)).toBe(places.PLACE_IDS.length);
+  expect(seen.slice(0, placeSteps).every((t) => t.endsWith('/0/0'))).toBe(true);
+  const all = places.PLACE_IDS.length;
+  expect(seen.slice(placeSteps, placeSteps + graph.WALK_GRAPH_SLICES - 1).every((t) => t === `${all}/1/0`)).toBe(true);
+  expect(seen[placeSteps + graph.WALK_GRAPH_SLICES - 1]).toBe(`${all}/R/0`);
+  expect(seen.slice(placeSteps + graph.WALK_GRAPH_SLICES)).toEqual(sectors.SECTORS.map((_, z) => `${all}/R/${z + 1}`));
 
   // Running them all again does nothing.
   WARM_STEPS.forEach((step) => step());

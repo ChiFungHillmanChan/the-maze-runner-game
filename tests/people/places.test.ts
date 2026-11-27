@@ -22,15 +22,34 @@ test('the places are pinned: every spot of every place, bit for bit', () => {
   expect(fnv(text)).toBe(PINNED_SPOTS);
 });
 
-test('the spots are built on first use, once, and not when the module loads', async () => {
+test('the spots are built a place at a time on first use, each once, and not when the module loads', async () => {
   vi.resetModules();
   const places = await import('../../src/people/places');
-  expect(places.placesBuilds()).toBe(0);
+  expect(places.placeBuilds()).toBe(0);
   expect(places.PLACE_SLOTS.campfire).toBeGreaterThan(0);
+  expect(places.placeBuilds()).toBe(1); // that place only
+  places.placeSpot('campfire', 1);
+  places.warmPlace('campfire');
+  expect(places.placeBuilds()).toBe(1);
+  expect(places.placesBuilds()).toBe(0); // not every place yet
+  for (const id of Object.keys(places.PLACE_SLOTS) as PlaceId[]) places.warmPlace(id);
+  expect(places.placeBuilds()).toBe(Object.keys(places.PLACE_SLOTS).length);
   expect(places.placesBuilds()).toBe(1);
-  places.placeSpot('cookhouse', 0);
   void Object.keys(places.PLACE_SLOTS);
   expect(places.placesBuilds()).toBe(1);
+  expect(() => places.warmPlace('nowhere' as PlaceId)).toThrow(RangeError);
+});
+
+test('loading the modules that read places builds none, and the duties\' tree lists build the two they stand on, once', async () => {
+  vi.resetModules();
+  const places = await import('../../src/people/places');
+  const duties = await import('../../src/people/duties');
+  for (const m of ['tasks', 'routine', 'runnerRoute', 'cover', 'state']) await import(`../../src/people/${m}`);
+  await import('../../src/render/base');
+  expect(places.placeBuilds()).toBe(0);
+  expect(duties.FELL_ORDER.length).toBeGreaterThan(0);
+  expect(duties.RESIN_TREES).toHaveLength(3);
+  expect(places.placeBuilds()).toBe(2); // forestEdge and meetForest, and no other
 });
 
 test('PLACE_SLOTS reads as a plain table: every place once, whole numbers, copied by JSON', () => {
