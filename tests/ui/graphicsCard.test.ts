@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { LOST_LINE, PRESET_LINE, SOFTWARE_NOTICE, TESTING_LINE, cardLine, type CardFacts } from '../../src/ui/graphicsCard';
 
-const facts = (more: Partial<CardFacts> = {}): CardFacts => ({ testing: false, measured: true, chip: 'Intel(R) UHD Graphics 620', preset: 'medium', source: 'auto', ...more });
+const facts = (more: Partial<CardFacts> = {}): CardFacts => ({ testing: false, measured: true, chip: 'Intel(R) UHD Graphics 620', preset: 'medium', inForce: null, source: 'auto', ...more });
 
 test('the card', () => expect(cardLine(facts())).toBe('We tested this computer: Intel(R) UHD Graphics 620. We picked Medium.'));
 
@@ -42,4 +42,12 @@ test('R22g: one short line per preset (spec §6.3.2)', () => {
     high: 'Best look at 60 fps on a good computer.',
     ultra: 'Highest detail, for strong graphics cards.',
   });
+});
+
+test('the card says what is drawn when it is not the choice (hand-off: the software chip)', () => {
+  expect(cardLine(facts({ source: 'kept', preset: 'high', inForce: 'low', measured: false })))
+    .toBe("We couldn't test this computer yet. We kept your earlier choice: High. Right now it runs at Low.");
+  expect(cardLine(facts({ preset: 'high', inForce: 'medium' })))
+    .toBe('We tested this computer: Intel(R) UHD Graphics 620. We picked High. Right now it runs at Medium.');
+  expect(cardLine(facts({ testing: true, inForce: 'low' }))).toBe(TESTING_LINE);
 });

@@ -486,6 +486,21 @@ test('a build that throws lowers one preset, clears the mark and returns the bui
   expect(r.mark()).toBeNull();
 });
 
+test("a software chip with the old row's High: the card keeps High and says it runs at Low", async () => {
+  const r = rig('high');
+  r.graphics.capSession('low'); // main.ts does this on a software chip (R22k)
+  r.flow.firstStart(() => {});
+  expect(r.card.text).toBe(TESTING_LINE);
+  r.flow.armLoadTest(true);
+  r.settleQuiet();
+  await flush();
+  r.idle();
+  r.probes[0].answer([]); // a software chip is never measured
+  await flush();
+  expect(r.graphics.settings.choice).toBe('high');
+  expect(r.card.text).toBe("We couldn't test this computer yet. We kept your earlier choice: High. Right now it runs at Low.");
+});
+
 /** The flow's one wait for quiet, which gives up after QUIET_TIMEOUT_MS: its first timer, set as it was built. */
 const quietTimer = (r: ReturnType<typeof rig>) => (r.timers[0]?.ms === 10_000 && !r.timers[0].cancelled ? r.timers[0] : undefined);
 

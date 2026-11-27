@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { FRAME_FIT_MS, GPU_FIT_MS } from '../../src/render/gfx/auto';
 import { AVAILABLE, type SettingKey } from '../../src/render/gfx/settings';
 import {
-  ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, expectedLine, optionAction, presetAction, presetButtonLabel, presetLine, sliderDrag, testedLine, visibleRows,
+  ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, expectedLine, focusAfterUndo, optionAction, presetAction, presetButtonLabel, presetLine, sliderDrag, testedLine, visibleRows,
 } from '../../src/ui/graphicsMenu';
 
 test('rows follow the design, and stage 0 shows only what exists', () => {
@@ -130,4 +130,10 @@ test('M9: a drag of the resolution slider ends on change, pointerup, pointercanc
   expect(commits).toBe(0);
   slider.dispatchEvent(new Event('change'));
   expect(commits).toBe(1);
+});
+
+test('after a keyboard Undo, focus goes to the next Undo, else the last, else none', () => {
+  expect(focusAfterUndo(0, 2)).toBe(0);
+  expect(focusAfterUndo(2, 2)).toBe(1);
+  expect(focusAfterUndo(0, 0)).toBeNull();
 });

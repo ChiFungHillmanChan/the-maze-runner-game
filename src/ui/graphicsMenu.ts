@@ -1,7 +1,7 @@
 import { FRAME_FIT_MS, GPU_FIT_MS } from '../render/gfx/auto';
 import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL } from '../render/gfx/copy';
-import { AVAILABLE, presetOf, type Choice, type GraphicsValues, type Preset, type SettingKey } from '../render/gfx/settings';
+import { AVAILABLE, type Choice, type GraphicsValues, type Preset, type SettingKey } from '../render/gfx/settings';
 import { scaleFloor } from '../render/gfx/smooth';
 import { button, el } from './menus';
 
@@ -251,7 +251,7 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
     line.textContent = presetLine(s.choice, auto, (s.auto?.measured.length ?? 0) > 0);
   });
 
-  root.append(device, presets, line, loweredLine(doc, g, draws), loadBar(doc, g, draws));
+  root.append(device, presets, line, loweredLine(doc, g, draws, presets), loadBar(doc, g, draws));
   const rows = el(doc, 'div', 'gfx-rows');
   for (const spec of visibleRows(AVAILABLE)) rows.append(settingRow(doc, g, spec, draws));
   root.append(rows);
@@ -264,26 +264,41 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   return { root, render };
 }
 
-/** "Lowered this session to keep the game smooth:" and each setting stepped down, with an Undo; hidden when none is. */
-function loweredLine(doc: Document, g: GraphicsController, draws: (() => void)[]): HTMLElement {
+/** Which Undo takes the focus after the pressed one (index `at`) is gone and `left` are left: the next, else the last, else none. */
+export function focusAfterUndo(at: number, left: number): number | null {
+  if (left === 0) return null;
+  return Math.min(at, left - 1);
+}
+
+/**
+ * "Lowered this session to keep the game smooth:" and each setting stepped down, with an Undo; hidden when none is.
+ * The render replaces the buttons, so an Undo that had the focus hands it on (focusAfterUndo), to the lit preset when
+ * none is left: a keyboard player is not dropped onto the page.
+ */
+function loweredLine(doc: Document, g: GraphicsController, draws: (() => void)[], presets: HTMLElement): HTMLElement {
   const box = el(doc, 'div', 'gfx-lowered');
   draws.push(() => {
     const keys = g.lowered();
+    const at = [...box.querySelectorAll('.gfx-undo')].indexOf(doc.activeElement as Element); // -1: no Undo had it
     box.hidden = keys.length === 0;
     if (box.hidden) {
       box.replaceChildren();
-      return;
+    } else {
+      box.replaceChildren(
+        el(doc, 'span', '', 'Lowered this session to keep the game smooth:'),
+        ...keys.map((k) => {
+          const item = el(doc, 'span', 'gfx-lowered-item', SETTING_LABEL[k]);
+          const undo = button(doc, 'Undo', () => g.undo(k), 'gfx-undo');
+          undo.setAttribute('aria-label', `Undo ${SETTING_LABEL[k]}`);
+          item.append(undo);
+          return item;
+        }),
+      );
     }
-    box.replaceChildren(
-      el(doc, 'span', '', 'Lowered this session to keep the game smooth:'),
-      ...keys.map((k) => {
-        const item = el(doc, 'span', 'gfx-lowered-item', SETTING_LABEL[k]);
-        const undo = button(doc, 'Undo', () => g.undo(k), 'gfx-undo');
-        undo.setAttribute('aria-label', `Undo ${SETTING_LABEL[k]}`);
-        item.append(undo);
-        return item;
-      }),
-    );
+    if (at < 0) return;
+    const next = focusAfterUndo(at, keys.length);
+    const target = next === null ? presets.querySelector('[aria-pressed="true"]') : box.querySelectorAll('.gfx-undo')[next];
+    (target as HTMLElement | null)?.focus();
   });
   return box;
 }
@@ -306,7 +321,7 @@ function loadBar(doc: Document, g: GraphicsController, draws: (() => void)[]): H
   box.append(top, bar, ends);
   draws.push(() => {
     const s = g.settings;
-    const est = estimate(s.auto, presetOf(s, g.autoPreset()));
+    const est = estimate(s.auto, g.presetInForce());
     box.hidden = est === null;
     if (est === null) return;
     const v = g.effective();

@@ -30,17 +30,25 @@ export interface CardFacts {
   chip: string;
   /** The preset the choice stands on, or Custom. */
   preset: Preset | 'custom';
+  /** The preset drawn this session when it is not the one the choice stands on (a session drop, a software chip's cap); else null. */
+  inForce: Preset | null;
   /** Who chose: Auto, the old Graphics row's High or Low carried over, or the player on this card (Change settings). */
   source: 'auto' | 'kept' | 'yours';
 }
 
 /**
  * What the card says: TESTING_LINE until the test's answer comes (R22c); then whether it measured this computer (R22f)
- * and the preset, as Auto's pick, the player's earlier choice kept, or the player's own (R22g). For example 'We tested
- * this computer: Intel(R) UHD Graphics 620. We picked Medium.'
+ * and the preset, as Auto's pick, the player's earlier choice kept, or the player's own (R22g), then, when this session draws
+ * another preset, which ('Right now it runs at Low.'). For example 'We tested this computer: Intel(R) UHD Graphics 620. We
+ * picked Medium.'
  */
 export function cardLine(f: CardFacts): string {
   if (f.testing) return TESTING_LINE;
+  return choiceLine(f) + (f.inForce ? ` Right now it runs at ${PRESET_LABEL[f.inForce]}.` : '');
+}
+
+/** The sentence on who chose what, before any "Right now" (cardLine). */
+function choiceLine(f: CardFacts): string {
   const name = f.preset === 'custom' ? 'Custom' : PRESET_LABEL[f.preset];
   if (f.source === 'auto') {
     return f.measured ? `We tested this computer: ${f.chip}. We picked ${name}.` : `We couldn't test this computer yet, so we picked ${name} for now.`;

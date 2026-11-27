@@ -149,11 +149,14 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
   function cardFacts(): CardFacts {
     const s = graphics.settings;
     const auto = s.auto;
+    const chosen = presetOf(s, graphics.autoPreset());
+    const drawn = graphics.presetInForce();
     return {
       testing: loadTest.pending || testing !== null,
       measured: auto !== null && auto.renderer === rendererName && auto.measured.length > 0,
       chip,
-      preset: s.choice === 'custom' ? 'custom' : presetOf(s, graphics.autoPreset()),
+      preset: s.choice === 'custom' ? 'custom' : chosen,
+      inForce: drawn === chosen ? null : drawn,
       source: s.choice === 'auto' ? 'auto' : s.choice === deps.legacyQuality ? 'kept' : 'yours', // the old row's High or Low, as it was
     };
   }
