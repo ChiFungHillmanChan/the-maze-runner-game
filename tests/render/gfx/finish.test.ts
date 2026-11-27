@@ -59,11 +59,11 @@ describe('the Finish', () => {
     expect(f.sceneTarget).toBeNull();
   });
 
-  test('R2-2: with an 8-bit plan, the scene target is 8-bit and multisampled', () => {
+  test('R4-A2: without half-float targets, High draws straight to the screen: no scene target is made', () => {
     const { f } = rig(false);
-    expect(f.apply(finishPlan(high, high, false))).toBe(true);
-    expect(f.sceneTarget!.texture.type).toBe(THREE.UnsignedByteType);
-    expect(f.sceneTarget!.samples).toBe(4);
+    expect(f.apply(finishPlan(high, high, false))).toBe(false); // it starts direct, and stays there
+    expect(f.plan.route).toBe('direct');
+    expect(f.sceneTarget).toBeNull();
   });
 
   test('passes: draw draws the scene into the scene target, then the output pass from it to the canvas', () => {
