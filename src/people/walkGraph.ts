@@ -143,9 +143,9 @@ interface Built {
 
 /**
  * Up to `k` of the first `ways` nodes with a walkable line to p, nearest first (a tie to the lower index); none of them at
- * p itself. Picks the nearest unpicked node `k` or so times, rather than sorting every node by distance for the few it takes.
+ * p itself (`clear` says whether a line is walkable). Picks the nearest unpicked node `k` or so times, rather than sorting every node by distance for the few it takes.
  */
-function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number): number[] {
+export function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number, clear: (a: Pt, b: Pt) => boolean = walkable): number[] {
   const d = new Float64Array(ways);
   for (let i = 0; i < ways; i++) d[i] = Math.hypot(nodes[i].x - p.x, nodes[i].z - p.z);
   const out: number[] = [];
@@ -155,7 +155,7 @@ function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number): numb
     if (best < 0) break;
     const gap = d[best];
     d[best] = Infinity;
-    if (gap > 0 && walkable(p, nodes[best])) out.push(best);
+    if (gap > 0 && clear(p, nodes[best])) out.push(best);
   }
   return out;
 }

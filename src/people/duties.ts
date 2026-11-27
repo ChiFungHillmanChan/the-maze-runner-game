@@ -134,8 +134,10 @@ function lazyList(build: () => number[]): readonly number[] {
   let filled = false;
   const fill = (): number[] => {
     if (!filled) {
+      // Filled only once the build has succeeded: a build that throws throws again on the next read, never an empty list.
+      const list = build();
       filled = true;
-      target.push(...build());
+      target.push(...list);
       Object.freeze(target);
     }
     return target;

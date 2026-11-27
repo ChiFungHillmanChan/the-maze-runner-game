@@ -296,5 +296,29 @@ describe('the tree lists, pinned', () => {
   });
 });
 
+describe('a tree list whose build fails', () => {
+  test('throws on the read that fails and on every read until the cause is gone, never an empty list, then fills', async () => {
+    const { vi } = await import('vitest');
+    vi.resetModules();
+    let failing = true;
+    vi.doMock('../../src/people/places', async (original) => {
+      const real = await original<typeof import('../../src/people/places')>();
+      return { ...real, placeSpot: (...a: Parameters<typeof real.placeSpot>) => { if (failing) throw new Error('no spot yet'); return real.placeSpot(...a); } };
+    });
+    try {
+      const fresh = await import('../../src/people/duties');
+      expect(() => fresh.FELL_ORDER.length).toThrow('no spot yet');
+      expect(() => fresh.FELL_ORDER.length).toThrow('no spot yet'); // not 0
+      expect(() => [...fresh.RESIN_TREES]).toThrow('no spot yet');
+      failing = false;
+      expect(fresh.FELL_ORDER.length).toBe(FELL_ORDER.length);
+      expect([...fresh.RESIN_TREES]).toEqual([...RESIN_TREES]);
+    } finally {
+      vi.doUnmock('../../src/people/places');
+      vi.resetModules();
+    }
+  });
+});
+
 /** The pinned hash of the tree lists and their spots (see its test). */
 const PINNED_TREES = 2131634989;

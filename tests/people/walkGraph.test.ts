@@ -5,7 +5,7 @@ import { DIRS, SIDE_UNIT, edgeOfSide, worldToCell, type Dir } from '../../src/co
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import { isYard } from '../../src/core/sectors';
 import { MEETING_PLACES, PLACE_SLOTS, placeSpot, type PlaceId, type Spot } from '../../src/people/places';
-import { WALK_GRAPH, buildWalkGraph, nodeNear, routeBetween, segmentClear, splitByWeight } from '../../src/people/walkGraph';
+import { WALK_GRAPH, buildWalkGraph, nodeNear, routeBetween, nearestWays, segmentClear, splitByWeight } from '../../src/people/walkGraph';
 
 // Places and the walk graph are in world metres from the base centre, where the hatch is; north is -z. Nothing here
 // names a cell or a metre of the layout: positions come from BASE_PROPS, TREES, placeSpot, SPAWN and CONFIG.
@@ -369,5 +369,32 @@ describe('the walk graph (spec §6)', () => {
       expect(run).toBeLessThanOrEqual(total / n + 11); // no more than a row over its share
     }
     expect(splitByWeight([], 4)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  test('nearestWays gives what sorting every node by distance gave: nearest first, a tie to the lower index, none at the point', () => {
+    // The old build: every way node by (distance, index), the first `k` that are not at the point and have a clear line.
+    const sorted = (nodes: Pt[], ways: number, p: Pt, k: number, clear: (a: Pt, b: Pt) => boolean): number[] => {
+      const order = Array.from({ length: ways }, (_, i) => ({ i, d: Math.hypot(nodes[i].x - p.x, nodes[i].z - p.z) })).sort((a, b) => a.d - b.d || a.i - b.i);
+      const out: number[] = [];
+      for (const { i, d } of order) {
+        if (out.length === k) break;
+        if (d > 0 && clear(p, nodes[i])) out.push(i);
+      }
+      return out;
+    };
+    const nodes: Pt[] = [
+      { x: 3, z: 0 }, { x: -3, z: 0 }, { x: 0, z: 3 }, { x: 0, z: 0 }, { x: 5, z: 5 }, { x: 0, z: -3 }, { x: 1, z: 1 }, { x: 9, z: 0 }, { x: 99, z: 99 },
+    ];
+    const ways = nodes.length - 1; // the last is a place spot, not a way node
+    const all = () => true;
+    const noEast = (_: Pt, b: Pt) => b.x <= 0;
+    const evens = (_: Pt, b: Pt) => nodes.indexOf(b) % 2 === 0;
+    for (const p of [{ x: 0, z: 0 }, { x: 0.5, z: -0.5 }, { x: 2, z: 2 }, { x: 100, z: 0 }]) {
+      for (const clear of [all, noEast, evens, () => false]) {
+        for (const k of [0, 1, 3, 12]) expect(nearestWays(nodes, ways, p, k, clear), `${JSON.stringify(p)} k=${k}`).toEqual(sorted(nodes, ways, p, k, clear));
+      }
+    }
+    // The tie: from the origin, nodes 0, 1, 2 and 5 are all 3 m away: the lower indices come first; node 3 is at the origin.
+    expect(nearestWays(nodes, ways, { x: 0, z: 0 }, 4, all)).toEqual([6, 0, 1, 2]);
   });
 });

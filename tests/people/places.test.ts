@@ -44,7 +44,10 @@ test('loading the modules that read places builds none, and the duties\' tree li
   vi.resetModules();
   const places = await import('../../src/people/places');
   const duties = await import('../../src/people/duties');
-  for (const m of ['tasks', 'routine', 'runnerRoute', 'cover', 'state']) await import(`../../src/people/${m}`);
+  await Promise.all([
+    import('../../src/people/tasks'), import('../../src/people/routine'), import('../../src/people/runnerRoute'),
+    import('../../src/people/cover'), import('../../src/people/state'),
+  ]);
   await import('../../src/render/base');
   expect(places.placeBuilds()).toBe(0);
   expect(duties.FELL_ORDER.length).toBeGreaterThan(0);
