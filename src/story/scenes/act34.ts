@@ -193,13 +193,15 @@ const finalStart: Scene = {
     handBack(START_LENGTH, 'gate'),
   ],
   marks: [],
+  // The column may be none, one or two (columnFor), and a crowd line nobody stands to say is dropped: so the player's own
+  // lines read true alone and answer no one, and a question is only ever answered by someone further down the column.
   lines: [
     { t: 1.0, who: 'you', text: 'Dusk. And nobody is shutting the gates.' },
-    { t: 8.0, who: { crowd: 1 }, text: 'Four gates, four beams. Nothing swings shut.' },
-    { t: 18.5, who: { crowd: 1 }, text: "That's all of them held, then." },
-    { t: 21.0, who: 'you', text: 'Stay close. Walk where I walk.' },
-    { t: 23.6, who: { crowd: 2 }, text: "And if the door doesn't open?" },
-    { t: 26.1, who: 'you', text: 'Then we find out together.' },
+    { t: 8.0, who: { crowd: 0 }, text: 'Four gates, four beams. Nothing swings shut.' },
+    { t: 18.5, who: { crowd: 2 }, text: "That's all of them held, then." },
+    { t: 21.0, who: 'you', text: 'No turning back tonight.' },
+    { t: 23.6, who: { crowd: 1 }, text: "And if the door doesn't open?" },
+    { t: 26.1, who: { crowd: 2 }, text: 'Then we find out together.' },
   ],
   cues: [
     { t: 0.4, kind: 'sound', id: 'crowd', at: { ref: 'gate', fwd: 2.2 } },

@@ -457,6 +457,50 @@ describe('ending', () => {
   });
 });
 
+// --- A small column ----------------------------------------------------------------------------------------------------
+
+describe('a column of none, one or two', () => {
+  // columnFor takes only those present, alive and trusting enough, so a player may walk out alone or with one or two.
+  const small: NpcId[][] = [[], ['rook'], ['mara', 'kit']];
+  const withColumn = (id: 'finalStart' | 'ending', crowd: readonly NpcId[], seed = 1): AnchorCtx => {
+    const site = { ...bySeed.get(seed)![id], crowd };
+    return anchorsOf(site, playerFor(id, seed, site));
+  };
+
+  test('no line is ever shown with nobody to say it, and each crowd line that plays is said by someone walking out', () => {
+    for (const id of ['finalStart', 'ending'] as const) {
+      const s = scene(id);
+      for (const crowd of small) {
+        const a = withColumn(id, crowd);
+        const said = new Set<string>();
+        for (let t = 0; t <= s.length; t += 0.1) {
+          const line = sceneFrame(s, t, a).line;
+          if (!line) continue;
+          expect(line.who, `${id}, a column of ${crowd.length}, at ${t.toFixed(1)} s: "${line.text}"`).not.toBeNull();
+          if (line.who !== 'you') expect(crowd, `${id}: ${line.who} speaks`).toContain(line.who);
+          said.add(line.text);
+        }
+        // The player's own lines still play, whoever is there.
+        for (const l of s.lines) if (l.who === 'you') expect(said, `${id}, a column of ${crowd.length}`).toContain(l.text);
+      }
+    }
+  });
+
+  test("the player's own lines read true alone: none speaks to a column or for it, and none answers a crowd line", () => {
+    for (const id of ['finalStart', 'ending'] as const) {
+      const lines = scene(id).lines;
+      lines.forEach((l, i) => {
+        if (l.who !== 'you') return;
+        expect(l.text, `${id}: ${l.text}`).not.toMatch(/\b(we|us|our|together|stay close|walk where|follow me|everyone)\b/i);
+        // A reply to a crowd line would answer nobody when that line is dropped.
+        const before = lines[i - 1];
+        const asked = before !== undefined && typeof before.who === 'object' && before.who !== null && /\?$/.test(before.text);
+        expect(asked, `${id}: "${l.text}" answers a crowd question`).toBe(false);
+      });
+    }
+  });
+});
+
 // --- The words -------------------------------------------------------------------------------------------------------
 
 const words = (s: Scene): string => [...s.lines.map((l) => l.text), ...s.cues.flatMap((c) => (c.kind === 'card' ? [c.text] : []))].join('\n');

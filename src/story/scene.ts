@@ -343,11 +343,18 @@ function propsAt(s: Scene, t: number, a: AnchorCtx): PropView[] {
   });
 }
 
+/**
+ * The line up at `t`. A crowd line is said by whoever stands at its place in `site.crowd`; when nobody does (a crowd of
+ * none, one or two), it is dropped, so a small crowd never leaves a line on screen with no one to say it.
+ */
 function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
   const l = byTime(s.lines).find((x) => t >= x.t && t < lineEnd(x));
   if (!l) return null;
-  const who = typeof l.who === 'object' && l.who !== null ? (a.site.crowd?.[l.who.crowd] ?? null) : l.who;
-  return { who, text: l.text };
+  if (typeof l.who === 'object' && l.who !== null) {
+    const who = a.site.crowd?.[l.who.crowd];
+    return who === undefined ? null : { who, text: l.text };
+  }
+  return { who: l.who, text: l.text };
 }
 
 /** The scene at time `t` (clamped to 0..length), pure: the same scene, time and anchors always give the same frame. */
