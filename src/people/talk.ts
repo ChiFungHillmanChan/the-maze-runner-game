@@ -1,8 +1,11 @@
 import { CONFIG } from '../config';
 import type { Phase } from '../core/clock';
+import { MISSION_IDS, type MissionId, type RescueOutcome, type SceneId, type StorySignal } from '../story/ids';
+import { withName } from '../story/names';
 import type { NpcId } from './cast';
+import type { PlaceId } from './places';
 import {
-  applyTrust, hasFlag, isFlagName, setFlag, trustLevel, type Carry, type PeopleState, type TrustChange, type TrustEvent, type TrustLevel,
+  applyTrust, hasFlag, isFlagName, setFlag, trustLevel, type Carry, type PeopleState, type Stores, type TrustChange, type TrustEvent, type TrustLevel,
 } from './state';
 
 // Conversations (spec §6.4): written lines and two to four replies, gated on trust, the act, the day, the story's flags
@@ -13,13 +16,16 @@ import {
 /**
  * When a line, reply or opener holds: every field present must hold. Ranges include both ends; `trust` is in levels
  * (state trustLevel). `since` holds when the flag was set at least `days` days ago, `within` at most `days` ago (a flag
- * holds the day it was last set). `carrying: null` asks for empty hands.
+ * holds the day it was last set). `carrying: null` asks for empty hands. `allFlags` holds when every one of its flags is
+ * set. `rescue` holds in any of the outcomes listed. `stores` holds when each store named has at least that much.
+ * `at` holds while the partner stands at one of the places (the walk checks it free: both ways, at no flag's cost).
  */
 export interface Cond {
   trust?: [TrustLevel, TrustLevel];
   act?: number[];
   days?: [number, number];
   flag?: string;
+  allFlags?: string[];
   notFlag?: string;
   since?: { flag: string; days: number };
   within?: { flag: string; days: number };
@@ -27,13 +33,18 @@ export interface Cond {
   carrying?: Carry | null;
   meeting?: boolean;
   dutyToday?: boolean;
+  rescue?: RescueOutcome[];
+  stores?: Partial<Stores>;
+  at?: PlaceId[];
 }
 
 /**
  * What choosing a reply does: set a story flag (kept at the day it was first set), a trust event with the partner,
- * hand over the meal in the player's hands (a `meal` trust event), or break up the meeting the partner was in.
+ * hand over the meal in the player's hands (a `meal` trust event), break up the meeting the partner was in, play a
+ * scene, or send the story a signal (a choice that can be made again). Scenes and signals are for the caller to act on.
  */
-export type Effect = { flag: string } | { trust: TrustEvent } | { giveMeal: true } | { breakMeeting: true };
+export type Effect =
+  | { flag: string } | { trust: TrustEvent } | { giveMeal: true } | { breakMeeting: true } | { scene: SceneId } | { signal: StorySignal };
 
 /** A reply the player can choose, while `when` holds; it leads to the node `next`, or ends the talk. */
 export interface Reply {
@@ -76,7 +87,9 @@ export interface Script {
 /**
  * What a talk is gated on: the partner's trust (0..100), the day (the clock's tp.day), the act, the phase, the story's
  * flags (each the day it was set), what the player carries, whether the partner is in a meeting and whether the
- * player has a duty with them today.
+ * player has a duty with them today; and the story: the name the player gave (null before one), how the rescue ended,
+ * the base's stores and, where the caller knows it, the place the partner is at. Lines and replies say `{name}` for
+ * the name ("newcomer" before one).
  */
 export interface TalkCtx {
   npc: NpcId;
@@ -88,6 +101,10 @@ export interface TalkCtx {
   carrying: Carry | null;
   meeting: boolean;
   dutyToday: boolean;
+  name: string | null;
+  rescue: RescueOutcome;
+  stores: Stores;
+  at?: PlaceId;
 }
 
 /** What a talk shows: the node's lines, and only the replies that hold, each with `index`, its place in the node. */
@@ -113,6 +130,7 @@ export function holds(c: Cond | undefined, ctx: TalkCtx): boolean {
   if (c.act && !c.act.includes(ctx.act)) return false;
   if (c.days && (day < c.days[0] || day > c.days[1])) return false;
   if (c.flag !== undefined && !has(c.flag)) return false;
+  if (c.allFlags && !c.allFlags.every(has)) return false;
   if (c.notFlag !== undefined && has(c.notFlag)) return false;
   if (c.since && !(has(c.since.flag) && day - flags[c.since.flag] >= c.since.days)) return false;
   if (c.within && !(has(c.within.flag) && day - flags[c.within.flag] <= c.within.days)) return false;
@@ -120,6 +138,9 @@ export function holds(c: Cond | undefined, ctx: TalkCtx): boolean {
   if (c.carrying !== undefined && c.carrying !== ctx.carrying) return false;
   if (c.meeting !== undefined && c.meeting !== ctx.meeting) return false;
   if (c.dutyToday !== undefined && c.dutyToday !== ctx.dutyToday) return false;
+  if (c.rescue && !c.rescue.includes(ctx.rescue)) return false;
+  if (c.stores && !(Object.entries(c.stores) as [keyof Stores, number][]).every(([k, n]) => ctx.stores[k] >= n)) return false;
+  if (c.at && !(ctx.at !== undefined && c.at.includes(ctx.at))) return false;
   return true;
 }
 
@@ -157,8 +178,8 @@ function viewOf(s: Script, node: string, ctx: TalkCtx, lead: string | null): Tal
   return {
     npc: s.npc,
     node,
-    lines: lead === null ? [...n.lines] : [lead, ...n.lines],
-    replies: n.replies.flatMap((r, index) => (holds(r.when, ctx) ? [{ text: r.text, index }] : [])),
+    lines: (lead === null ? [...n.lines] : [lead, ...n.lines]).map((l) => withName(l, ctx.name)),
+    replies: n.replies.flatMap((r, index) => (holds(r.when, ctx) ? [{ text: withName(r.text, ctx.name), index }] : [])),
   };
 }
 
@@ -177,14 +198,17 @@ function afterEffects(ctx: TalkCtx, effects: readonly Effect[]): TalkCtx {
 
 /** A silent script's line while its `silent` holds, else whether some opener holds, and which. */
 function opening(s: Script, ctx: TalkCtx): { silent: string } | { opener: Script['openers'][number] } | null {
-  if (s.silent && s.silent.lines.length > 0 && holds(s.silent.when, ctx)) return { silent: inTurn(s.silent.lines, ctx.day) };
+  if (s.silent && s.silent.lines.length > 0 && holds(s.silent.when, ctx)) return { silent: withName(inTurn(s.silent.lines, ctx.day), ctx.name) };
   const opener = s.openers.find((o) => holds(o.when, ctx));
   return opener ? { opener } : null;
 }
 
-/** The words a whisperer caught mid-meeting says as they break up: their `caught` lines in turn by day, or none written. */
-export function caughtLine(s: Script, day: number): string {
-  return s.caught && s.caught.length > 0 ? inTurn(s.caught, day) : 'Not now.';
+/**
+ * The words a whisperer caught mid-meeting says as they break up: their `caught` lines in turn by day, or none written,
+ * with `{name}` filled in ("newcomer" before the player has a name).
+ */
+export function caughtLine(s: Script, day: number, name: string | null = null): string {
+  return withName(s.caught && s.caught.length > 0 ? inTurn(s.caught, day) : 'Not now.', name);
 }
 
 /**
@@ -212,12 +236,47 @@ export function chooseReply(s: Script, view: TalkView, index: number, ctx: TalkC
 }
 
 /**
+ * The replies that lead from the opener `ctx` opens to one that sets `want` (a flag, or a signal): each reply's place
+ * in its node (the `index` chooseReply takes), first to last, by the fewest replies. The walk follows only replies that
+ * show, with the flags and hands the replies before them leave. Null when no path does, or when nothing opens a talk
+ * (a silent line opens none).
+ */
+export function offers(s: Script, ctx: TalkCtx, want: { flag: string } | { signal: StorySignal }): number[] | null {
+  const o = opening(s, ctx);
+  if (!o || 'silent' in o || !isNode(s, o.opener.node)) return null;
+  const sets = (e: Effect): boolean => ('flag' in want ? 'flag' in e && e.flag === want.flag : 'signal' in e && e.signal === want.signal);
+  const seen = new Set<string>();
+  let level = [{ node: o.opener.node, ctx, path: [] as number[] }];
+  while (level.length > 0) {
+    const next: typeof level = [];
+    for (const at of level) {
+      const key = `${at.node}|${Object.keys(at.ctx.flags).sort().join(' ')}|${at.ctx.carrying}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      for (const [index, r] of s.nodes[at.node].replies.entries()) {
+        if (!holds(r.when, at.ctx)) continue;
+        const path = [...at.path, index];
+        if (r.effects?.some(sets)) return path;
+        if (r.next !== 'end' && isNode(s, r.next)) next.push({ node: r.next, ctx: afterEffects(at.ctx, r.effects ?? []), path });
+      }
+    }
+    level = next;
+  }
+  return null;
+}
+
+/**
  * Applies a chosen reply's `effects` on `day` (the clock's tp.day) with `npc`. A flag keeps the day it was first set
  * (a reply marks something said), trust events go through applyTrust, and `giveMeal` hands over the meal only from
- * full hands, emptying them, as a `meal` trust event. What trust did, and whether the partner's meeting is to break up.
+ * full hands, emptying them, as a `meal` trust event. What trust did, whether the partner's meeting is to break up, and
+ * the scenes and signals the reply asks for, in order, for the caller to play and send.
  */
-export function applyEffects(st: PeopleState, npc: NpcId, effects: readonly Effect[], day: number): { changes: TrustChange[]; breakMeeting: boolean } {
+export function applyEffects(
+  st: PeopleState, npc: NpcId, effects: readonly Effect[], day: number,
+): { changes: TrustChange[]; breakMeeting: boolean; scenes: SceneId[]; signals: StorySignal[] } {
   const changes: TrustChange[] = [];
+  const scenes: SceneId[] = [];
+  const signals: StorySignal[] = [];
   let breakMeeting = false;
   const count = (c: TrustChange | null): void => {
     if (c) changes.push(c);
@@ -231,11 +290,15 @@ export function applyEffects(st: PeopleState, npc: NpcId, effects: readonly Effe
       if (st.hands !== 'meal') continue;
       st.hands = null;
       count(applyTrust(st, npc, 'meal', day));
-    } else {
+    } else if ('breakMeeting' in e) {
       breakMeeting = true;
+    } else if ('scene' in e) {
+      scenes.push(e.scene);
+    } else if ('signal' in e) {
+      signals.push(e.signal);
     }
   }
-  return { changes, breakMeeting };
+  return { changes, breakMeeting, scenes, signals };
 }
 
 /**
@@ -302,7 +365,7 @@ function conditions(s: Script, everyday = true): Cond[] {
 function flagsNamed(s: Script): string[] {
   const names = new Set<string>();
   for (const c of conditions(s)) {
-    for (const f of [c.flag, c.notFlag, c.since?.flag, c.within?.flag]) if (f !== undefined) names.add(f);
+    for (const f of [c.flag, c.notFlag, c.since?.flag, c.within?.flag, ...(c.allFlags ?? [])]) if (f !== undefined) names.add(f);
   }
   for (const n of Object.values(s.nodes)) for (const r of n.replies) for (const e of r.effects ?? []) if ('flag' in e) names.add(e.flag);
   return [...names].sort();
@@ -345,6 +408,7 @@ function agesFor(flag: string, conds: readonly Cond[]): number[] {
  * openers, silent line and replies, so a range between the sampled days is opened too.
  */
 function daysFor(conds: readonly Cond[]): number[] {
+  if (!conds.some((c) => c.days)) return CHECK_DAYS.slice(0, 1); // no range to read: every day walks alike
   const days = new Set(CHECK_DAYS);
   for (const c of conds) {
     if (!c.days) continue;
@@ -352,6 +416,88 @@ function daysFor(conds: readonly Cond[]): number[] {
     for (const d of [a - 1, a, b, b + 1]) if (Number.isInteger(d) && d >= 1) days.add(d);
   }
   return [...days].sort((x, y) => x - y);
+}
+
+/** The rescue's four outcomes, as the walk tries them for a script that reads them. */
+const CHECK_RESCUES: readonly RescueOutcome[] = ['none', 'home', 'lost', 'left'];
+/** A name as long as one can be (CONFIG.NAME.max letters), for measuring a line or reply that says `{name}` (P4-PF18). */
+const LONGEST_NAME = 'N'.repeat(CONFIG.NAME.max);
+/** The personal story's chain: `story.<id>.N`, N the step. */
+const STORY_CHAIN = /^(story\.[a-z0-9]+)\.(\d+)$/;
+
+/**
+ * Where a flag stands in a chain the story sets in order: `story.<id>.N` by its step, or `m.<id>` by its place in
+ * MISSION_IDS. Null for any other flag.
+ */
+function chainOf(flag: string): { key: string; order: number } | null {
+  const step = STORY_CHAIN.exec(flag);
+  if (step) return { key: step[1], order: Number(step[2]) };
+  const mission = flag.startsWith('m.') ? MISSION_IDS.indexOf(flag.slice(2) as MissionId) : -1;
+  return mission >= 0 ? { key: 'm', order: mission } : null;
+}
+
+/** One state of a flag the walk varies: each flag then set, with its age (days since it was set). */
+type FlagState = Record<string, number>;
+
+/**
+ * What the walk varies for the flags `names`: each flag alone (not set, or set at each of its ages, agesFor), and each
+ * chain (chainOf) as one, which is never set out of order: not set, or its first flags set together, up to each one in
+ * turn, at each age any of them reads another way. So a chain is one flag to the walk, and to the flag count.
+ */
+function flagVariables(names: readonly string[], conds: readonly Cond[]): FlagState[][] {
+  const out: FlagState[][] = [];
+  const chains = new Map<string, { flag: string; order: number }[]>();
+  for (const flag of names) {
+    const c = chainOf(flag);
+    if (c) chains.set(c.key, [...(chains.get(c.key) ?? []), { flag, order: c.order }]);
+    else out.push([{}, ...agesFor(flag, conds).map((age) => ({ [flag]: age }))]);
+  }
+  for (const list of chains.values()) {
+    list.sort((a, b) => a.order - b.order);
+    const states: FlagState[] = [{}];
+    for (let n = 1; n <= list.length; n++) {
+      const set = list.slice(0, n).map((c) => c.flag);
+      for (const age of new Set(set.flatMap((f) => agesFor(f, conds)))) states.push(Object.fromEntries(set.map((f) => [f, age])));
+    }
+    out.push(states);
+  }
+  return out;
+}
+
+/** What else the walk varies, for the conditions a script has: the rescue's outcome, the stores and the partner's place. */
+type Extra = { rescue: RescueOutcome; stores: Stores; at: PlaceId | undefined };
+
+/**
+ * What else the walk tries, kept small because every one multiplies the rest of the walk. The defaults first: the
+ * rescue 'none', every store empty, the partner nowhere. Then each new axis alone against the defaults of the others
+ * (the rescue's other outcomes; the stores as each `stores` condition asks, alone, and all of them together at the
+ * largest amounts; the partner at each place `at` names), then every pair of different axes and then the one triple of
+ * them, each axis at one of its non-default states. Three axes is every axis there is, so every combination of
+ * non-default states is walked. What is not: two `stores` conditions held at once without a third, apart from all of
+ * them together. An axis no condition reads has only its default.
+ */
+function extrasFor(conds: readonly Cond[]): Extra[] {
+  const none = { seeds: 0, crops: 0, meals: 0, logs: 0, resin: 0, herbs: 0, cloth: 0 };
+  const asked = conds.flatMap((c) => (c.stores ? [{ ...none, ...c.stores }] : []));
+  const all = asked.reduce<Stores>((m, st) => Object.fromEntries(Object.entries(m).map(([k, n]) => [k, Math.max(n, st[k as keyof Stores])])) as unknown as Stores, none);
+  const rescues = conds.some((c) => c.rescue) ? CHECK_RESCUES.slice(1) : [];
+  const storeSets = asked.length > 1 ? [...asked, all] : asked;
+  const places = [...new Set(conds.flatMap((c) => c.at ?? []))];
+  const alone: Partial<Extra>[] = [
+    ...rescues.map((rescue) => ({ rescue })),
+    ...storeSets.map((stores) => ({ stores })),
+    ...places.map((at) => ({ at })),
+  ];
+  const axis = (x: Partial<Extra>): string => Object.keys(x)[0];
+  const out: Partial<Extra>[] = [{}, ...alone];
+  alone.forEach((x, i) => {
+    for (const [j, y] of alone.entries()) {
+      if (j <= i || axis(x) === axis(y)) continue;
+      out.push({ ...x, ...y });
+      for (const z of alone.slice(j + 1)) if (axis(z) !== axis(x) && axis(z) !== axis(y)) out.push({ ...x, ...y, ...z });
+    }
+  });
+  return out.map((x) => ({ rescue: 'none', stores: none, at: undefined, ...x }));
 }
 
 /** A context, as a fault names it: a flag set before yesterday says how long ago. */
@@ -364,23 +510,35 @@ function describe(c: TalkCtx): string {
   if (c.act !== 1) parts.push(`act ${c.act}`);
   if (c.meeting) parts.push('in a meeting');
   if (c.dutyToday) parts.push('a duty today');
+  if (c.rescue !== 'none') parts.push(`rescue ${c.rescue}`);
+  const stores = (Object.entries(c.stores) as [string, number][]).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
+  if (stores.length > 0) parts.push(`stores ${stores.join(' ')}`);
+  if (c.at !== undefined) parts.push(`at ${c.at}`);
   return parts.join(', ');
 }
 
 const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
 
 /**
- * A script's faults, one message each, or [] for a sound one. First what can be read off the page: an opener or a
- * reply leading to no node; an empty line or reply; a line over 200 characters or a reply over 80; a storyTopics step
- * (2, 3, 4) missing or repeated; a flag name setFlag would refuse; more than 8 flags named. Then, unless there are too
- * many flags, a walk under every combination of trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9, 18 and 34, and either side
- * of each end of the script's own day ranges (daysFor); the four phases; every subset of the flags the script names,
- * each set flag dated the day before, and a flag a `since` or `within` asks about also at each age that reads it
- * another way (agesFor); empty hands or a meal; each of the four acts; and a meeting and a duty today where the script
- * names them. Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and
- * follows every reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no
- * opener and no silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path
- * reaches 'end'. A walk's fault names the first combination it was found in.
+ * A script's faults, one message each, or [] for a sound one.
+ *
+ * First what can be read off the page: an opener or a reply leading to no node; an empty line or reply; a line over 200
+ * characters or a reply over 80, measured with a longest name in place of `{name}`; a storyTopics step (2, 3, 4)
+ * missing or repeated; a flag name setFlag would refuse; more than 8 flags named. A chain (`story.<id>.N`, or the
+ * `m.<id>` missions) counts as one flag, and `allFlags` names count too.
+ *
+ * Then, unless there are too many flags, a walk under every combination of: trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9,
+ * 18 and 34, and either side of each end of the script's own day ranges (daysFor); the four phases; every subset of the
+ * flags the script names, each set flag dated the day before (a chain is set only in order), and a flag a `since` or
+ * `within` asks about also at each age that reads it another way (agesFor); empty hands or a meal; each of the four
+ * acts; and a meeting and a duty today where the script names them. On top of those, where the script reads them, the
+ * rescue's outcomes, the stores and the partner's place are tried one axis at a time and in pairs (extrasFor), not
+ * every combination, since each would multiply the whole walk.
+ *
+ * Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and follows every
+ * reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no opener and no
+ * silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path reaches 'end'. A
+ * walk's fault names the first combination it was found in.
  */
 export function checkScript(s: Script): string[] {
   const faults: string[] = [];
@@ -393,7 +551,7 @@ export function checkScript(s: Script): string[] {
   const lines = (list: readonly string[], where: string): void => {
     for (const text of list) {
       if (text.trim() === '') fault(`empty ${where}`, `an empty line in ${where}`);
-      else if (text.length > TALK_LIMITS.line) fault(`long ${where} ${text}`, `a line over ${TALK_LIMITS.line} characters in ${where}: ${clip(text)}`);
+      else if (withName(text, LONGEST_NAME).length > TALK_LIMITS.line) fault(`long ${where} ${text}`, `a line over ${TALK_LIMITS.line} characters in ${where}: ${clip(text)}`);
     }
   };
 
@@ -405,7 +563,7 @@ export function checkScript(s: Script): string[] {
     lines(n.lines, where);
     n.replies.forEach((r, i) => {
       if (r.text.trim() === '') fault(`empty reply ${id}`, `an empty reply in ${where}`);
-      else if (r.text.length > TALK_LIMITS.reply) fault(`long reply ${id} ${r.text}`, `a reply over ${TALK_LIMITS.reply} characters in ${where}: ${clip(r.text)}`);
+      else if (withName(r.text, LONGEST_NAME).length > TALK_LIMITS.reply) fault(`long reply ${id} ${r.text}`, `a reply over ${TALK_LIMITS.reply} characters in ${where}: ${clip(r.text)}`);
       if (r.next !== 'end' && !isNode(s, r.next)) fault(`next ${id} ${i}`, `${where} reply ${i} leads to "${r.next}", which is no node`);
     });
   }
@@ -419,19 +577,33 @@ export function checkScript(s: Script): string[] {
   }
   const names = flagsNamed(s);
   for (const f of names) if (!isFlagName(f)) fault(`name ${f}`, `not a flag name: ${JSON.stringify(f)}`);
-  if (names.length > TALK_LIMITS.flags) {
-    fault('flags', `${names.length} flags, more than ${TALK_LIMITS.flags}: ${names.join(' ')}`);
+  const deciding = conditions(s, false);
+  const variables = flagVariables(names, deciding);
+  if (variables.length > TALK_LIMITS.flags) {
+    fault('flags', `${variables.length} flags, more than ${TALK_LIMITS.flags}: ${names.join(' ')}`);
     return faults;
   }
 
   const conds = conditions(s);
   const named = (k: 'meeting' | 'dutyToday'): boolean[] => (conds.some((c) => c[k] !== undefined) ? [false, true] : [false]);
   const meetings = named('meeting'), duties = named('dutyToday');
-  const deciding = conditions(s, false);
   const days = daysFor(deciding);
-  // Each flag's states: not set, or set at each of its ages (agesFor). Counted through like digits, the first flag fastest.
-  const ages = names.map((f) => agesFor(f, deciding));
-  const combos = ages.reduce((n, a) => n * (a.length + 1), 1);
+  // A field no condition reads walks alike at every value, so only its first is walked.
+  const read = (k: 'trust' | 'phase' | 'act' | 'carrying'): boolean => deciding.some((c) => c[k] !== undefined);
+  const trusts = read('trust') ? CHECK_TRUST : CHECK_TRUST.slice(0, 1);
+  const phases = read('phase') ? CHECK_PHASES : CHECK_PHASES.slice(0, 1);
+  const acts = read('act') ? CHECK_ACTS : CHECK_ACTS.slice(0, 1);
+  const hands = read('carrying') ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
+  const [defaults, ...others] = extrasFor(conds);
+  // The conditions that read the rescue, the stores or the place, as they stand once the flags and hands are set aside
+  // (a talk's replies change those): an extra that leaves all of them as the defaults had them walks as the defaults did.
+  const readers = deciding.filter((c) => c.rescue || c.stores || c.at).map((c): Cond => {
+    const { flag, notFlag, allFlags, since, within, carrying, ...fixed } = c;
+    void [flag, notFlag, allFlags, since, within, carrying];
+    return fixed;
+  });
+  // Each variable's states, counted through like digits, the first fastest.
+  const combos = variables.reduce((n, v) => n * v.length, 1);
 
   /** One walk: the talk opened under `start`, and every node its replies reach. */
   const walk = (start: TalkCtx): void => {
@@ -473,21 +645,29 @@ export function checkScript(s: Script): string[] {
     for (const [k, st] of states) if (!out.has(k)) fault(`end ${st.node}`, `node "${st.node}" cannot reach the end at ${describe(st.ctx)}`);
   };
 
-  for (const trust of CHECK_TRUST) {
+  for (const trust of trusts) {
     for (const day of days) {
-      for (const phase of CHECK_PHASES) {
+      for (const phase of phases) {
         for (let combo = 0; combo < combos; combo++) {
           const flags: Record<string, number> = {};
           let rest = combo;
-          names.forEach((f, i) => {
-            const state = rest % (ages[i].length + 1);
-            rest = (rest - state) / (ages[i].length + 1);
-            if (state > 0) flags[f] = day - ages[i][state - 1];
-          });
-          for (const carrying of CHECK_CARRY) {
+          for (const states of variables) {
+            const state = states[rest % states.length];
+            rest = Math.floor(rest / states.length);
+            for (const [f, age] of Object.entries(state)) flags[f] = day - age;
+          }
+          for (const carrying of hands) {
             for (const meeting of meetings) {
               for (const dutyToday of duties) {
-                for (const act of CHECK_ACTS) walk({ npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday });
+                for (const act of acts) {
+                  const base: TalkCtx = { npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday, name: null, ...defaults };
+                  walk(base);
+                  const reading = readers.map((c) => holds(c, base));
+                  for (const x of others) {
+                    const ctx = { ...base, ...x };
+                    if (readers.some((c, i) => holds(c, ctx) !== reading[i])) walk(ctx);
+                  }
+                }
               }
             }
           }
