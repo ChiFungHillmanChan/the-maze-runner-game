@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -103,6 +104,25 @@ test('page 4 says nobody got past the sealed door, never that anyone came back f
     expect(w.pages[3].hint).not.toMatch(/came back|beyond it/i);
     expect(w.pages[3].hint).toMatch(/Nobody I knew ever got past it\./);
   }
+});
+
+test('the public README says of the pages and the doors only what is true, and nothing past Act 1', () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  const bullet = (head: string) => readme.split('\n').find((l) => l.startsWith(`- **${head}`))!;
+  // Two of the pages are held by people, not hidden: the README says only that there are six, and what they spell.
+  expect(readme).not.toMatch(/hidden in the maze/i);
+  expect(readme).toMatch(/six pages/);
+  // No page opens the sealed door (pages 5 and 6 lie behind it, and it opens another way), and the way out's place is the
+  // story's: the README states no rule for either.
+  const sealed = bullet('The sealed zone');
+  expect(sealed).toMatch(/No runner has ever been inside/);
+  expect(sealed).not.toMatch(/pages?|way out|exit|answers|once you/i);
+  const escape = bullet('Escape.');
+  expect(escape).toMatch(/six pages/);
+  expect(escape).not.toMatch(/sealed|all six pages|with all six|who comes/i);
+  expect(readme).not.toMatch(/once you hold all six pages|all six pages/i);
+  // Nothing that only a later act shows: overhearing, the Act 3 tools, the final run.
+  expect(readme).not.toMatch(/overheard|firebrand|\btrap\b|final run|\bcolumn\b|Husk's core|\bsocket\b|\bcache\b|pinned/i);
 });
 
 test('page 3 says the second vault opens every third night, and keeps the groove warning', () => {
