@@ -188,7 +188,7 @@ export const LIO: Script = {
     // Step 2: what was under the boards.
     boards: {
       lines: [
-        'There was somebody here before Mara\'s time who never came home. After, we were sent to clear their hut. I am the one who lifted the board. I wish I had not.',
+        "There was somebody here before Mara's time who never came home. After, we were sent to clear their hut. I'm the one who lifted the board. Sorry. I wish I hadn't.",
         'Under it, by the bed, a bundle tied with string. Sheets, mostly written in a hurry, some torn. One of the others read the first aloud, very quietly, and then nobody said anything for a long time.',
         'I think about the string. It was tied so carefully. Whoever tied it thought somebody would find it.',
         "I haven't slept right since. You know that. It's why I'm up at all hours.",

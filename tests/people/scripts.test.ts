@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import * as lines from '../../src/people/lines';
 import { SCRIPTS, scriptFor } from '../../src/people/lines';
+import { presentAt } from '../../src/people/routine';
 import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
 import {
-  caughtLine, checkScript, chooseReply, holds, LATE_MEETING_DAY, metLate, openTalk, type Cond, type Script, type TalkCtx, type TalkNode,
+  caughtLine, checkScript, chooseReply, holds, LATE_MEETING_DAY, metLate, offers, openTalk, type Cond, type Script, type TalkCtx,
+  type TalkNode, type TalkView,
 } from '../../src/people/talk';
+import { F, MISSION_IDS, TALK_SETS, heard, mission, type MissionId, type StorySignal } from '../../src/story/ids';
+import { actFor } from '../../src/story/missions';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
 // and for the common set (Task 6's table); then each person's own lines.
@@ -82,9 +87,9 @@ const digest = (faults: readonly string[]): string => {
  * without the memo gives the same faults.
  */
 const SEEDED: Record<NpcId, [number, string]> = {
-  rook: [39, '21f86a69'], mara: [23, '4cf5aa88'], ivo: [36, '36442064'], cass: [31, '91e55afa'], oren: [33, '4cecf316'],
+  rook: [39, '3dbd00e3'], mara: [23, '4cf5aa88'], ivo: [36, 'b10d4d7c'], cass: [32, 'd70a77a6'], oren: [33, '4cecf316'],
   pell: [50, 'd397dd44'], juno: [25, '806760bb'], bram: [19, '0ae97a70'], tamsin: [21, 'b84acedf'], ewan: [24, '6b85dc1a'],
-  fen: [20, 'ff4230f1'], kit: [21, 'c3bf0c9b'], sol: [8, 'cf91cfce'], dace: [27, '301474de'], lio: [19, '94d9b22c'],
+  fen: [20, 'ff4230f1'], kit: [21, 'c3bf0c9b'], sol: [9, '13e06e95'], dace: [27, '301474de'], lio: [19, '94d9b22c'],
   wren: [28, 'd8045497'], tove: [18, '37cf1872'], arlo: [18, '83290784'],
 };
 
@@ -255,6 +260,90 @@ test("from the fourth day, nobody greets a first meeting as the newcomer's: thei
     for (const day of [LATE_MEETING_DAY, 20, 40]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: lateNode } });
   }
   expect(late.sort()).toEqual(['bram', 'cass', 'fen', 'ivo', 'oren', 'pell', 'tamsin', 'wren']);
+});
+
+type Want = { flag: string } | { signal: StorySignal };
+const W = CONFIG.STORY.windows;
+/** The missions done up to and including `id`, each on `day`. */
+const doneTo = (id: MissionId, day: number): Record<string, number> =>
+  Object.fromEntries(MISSION_IDS.slice(0, MISSION_IDS.indexOf(id) + 1).map((m) => [mission(m), day]));
+/** Everyone met on day 1, and Rook's rules and walk round given: what a game past its first day has. */
+const MET: Record<string, number> = { ...Object.fromEntries(CAST.map((d) => [`met.${d.id}`, 1])), [F.rules]: 1, [F.tour]: 1 };
+/** Act 3's first day, with Ivo brought home. */
+const ACT3: Record<string, number> = { ...MET, ...doneTo('forecast', 16), name: 6, [F.help]: 15, [F.helped]: 16, [F.home]: 16 };
+/** Then the whisperers' talk under way: Kit's tip, Sol's story to its third step, four fragments heard. */
+const LISTENING: Record<string, number> = {
+  ...ACT3, [F.tip]: 20, 'story.sol.2': 17, 'story.sol.3': 18, ...Object.fromEntries([1, 2, 3, 4].map((n) => [heard(n), 20 + n])),
+};
+
+/**
+ * When each beat waits on a talk set (story/beats): the day, the act it falls in, the flags and stores the story has by
+ * then, and the sets that end the wait (any one of them). Every TALK_SETS entry is here, and the test below says so.
+ */
+const WAITS: { why: string; npc: NpcId; wants: Want[]; act: 1 | 2 | 3 | 4; day: number; flags: Record<string, number>; rescue?: 'home'; stores?: Partial<TalkCtx['stores']>; phases?: TalkCtx['phase'][] }[] = [
+  { why: 'the arrival: the rules', npc: 'rook', wants: [{ flag: F.rules }], act: 1, day: 1, flags: doneTo('trailer', 1) },
+  { why: 'the arrival: the walk round, by day', npc: 'rook', wants: [{ flag: F.tour }], act: 1, day: 1, flags: doneTo('trailer', 1), phases: ['day'] },
+  { why: 'the test, once a place is earned', npc: 'mara', wants: [{ flag: F.test }], act: 1, day: CONFIG.RUNNER_TEST.day, flags: { ...MET, ...doneTo('place', 1) } },
+  { why: 'the first run, the day after the pass', npc: 'mara', wants: [{ signal: 'firstRun' }], act: 2, day: 9, flags: { ...MET, ...doneTo('test', 8), [F.test]: 6, name: 8 }, phases: ['day'] },
+  { why: 'the board, once out and back', npc: 'pell', wants: [{ signal: 'board' }], act: 2, day: 10, flags: { ...MET, ...doneTo('firstrun', 9), name: 8 }, phases: ['day'] },
+  { why: 'the rescue: help him', npc: 'ivo', wants: [{ flag: F.help }], act: 2, day: W.rescue, flags: { ...MET, ...doneTo('firstrun', 9), name: 8, [F.found]: W.rescue } },
+  { why: 'the rescue: leave him', npc: 'ivo', wants: [{ flag: F.leave }], act: 2, day: W.rescue, flags: { ...MET, ...doneTo('firstrun', 9), name: 8, [F.found]: W.rescue } },
+  { why: 'the rescue, never met: help him', npc: 'ivo', wants: [{ flag: F.help }], act: 2, day: W.rescue, flags: { ...doneTo('firstrun', 9), name: 8, [F.found]: W.rescue } },
+  { why: 'the rescue, never met: leave him', npc: 'ivo', wants: [{ flag: F.leave }], act: 2, day: W.rescue, flags: { ...doneTo('firstrun', 9), name: 8, [F.found]: W.rescue } },
+  { why: 'the whisperers: the tip', npc: 'kit', wants: [{ flag: F.tip }], act: 3, day: W.whisper, flags: ACT3, rescue: 'home' },
+  { why: 'the whisperers: what Sol saw', npc: 'sol', wants: [{ flag: F.told }], act: 3, day: 25, flags: LISTENING, rescue: 'home' },
+  { why: "the pages: Dace's", npc: 'dace', wants: [{ flag: F.pageDace }, { flag: F.confrontDace }], act: 3, day: 26, flags: { ...LISTENING, [F.told]: 25 }, rescue: 'home' },
+  { why: "the pages: Wren's", npc: 'wren', wants: [{ flag: F.pageWren }, { flag: F.confrontWren }], act: 3, day: 26, flags: { ...LISTENING, [F.told]: 25 }, rescue: 'home' },
+  { why: 'the fire: what Ewan needs', npc: 'ewan', wants: [{ flag: F.fire }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27) }, rescue: 'home' },
+  {
+    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'buildTrap' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
+    rescue: 'home', stores: { resin: CONFIG.FIRE.resin, logs: CONFIG.FIRE.logs },
+  },
+  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39) }, rescue: 'home' },
+  { why: 'the council: tonight', npc: 'rook', wants: [{ flag: F.tonight }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
+  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
+];
+
+/**
+ * Whether one of `wants` is on offer within a few talks in a row under `c`: a talk that offers none is talked through by
+ * its first reply each time, as a player who keeps coming back would, and its flags kept for the next.
+ */
+function reachable(s: Script, c: TalkCtx, wants: Want[]): boolean {
+  let cur = c;
+  for (let talk = 0; talk < 3; talk++) {
+    if (wants.some((w) => offers(s, cur, w) !== null)) return true;
+    const t = openTalk(s, cur);
+    if (t?.kind !== 'talk') return false;
+    for (let v: TalkView | null = t.view; v && v.replies.length > 0;) {
+      const r = chooseReply(s, v, v.replies[0].index, cur);
+      const set = r.effects.flatMap((e) => ('flag' in e ? [[e.flag, cur.day] as const] : []));
+      cur = { ...cur, flags: { ...cur.flags, ...Object.fromEntries(set) } };
+      v = r.view;
+    }
+  }
+  return false;
+}
+
+test('every talk set a beat waits on can be reached while it waits: in its act, with the person there, at any trust', () => {
+  // Every set in TALK_SETS has its wait.
+  for (const [npc, sets] of Object.entries(TALK_SETS) as [NpcId, readonly (string | { signal: StorySignal })[]][]) {
+    for (const set of sets) {
+      const want = typeof set === 'string' ? { flag: set } : set;
+      expect(WAITS.some((w) => w.npc === npc && w.wants.some((x) => same(x as Cond, want as Cond))), `${npc}: ${JSON.stringify(set)}`).toBe(true);
+    }
+  }
+  for (const w of WAITS) {
+    const flags = w.flags;
+    const act = actFor(flags, w.day, Object.hasOwn(flags, mission('test')));
+    expect(act, `${w.why}: the act`).toBe(w.act);
+    expect(presentAt(npcDef(w.npc), { day: w.day, phase: 'day', t: 200 }), `${w.why}: ${w.npc} there`).toBe(true);
+    const stores = { ...newPeople().stores, ...w.stores };
+    for (const trust of [0, 30, 60, 90]) {
+      const ok = (w.phases ?? ['day', 'dusk']).some((phase) =>
+        reachable(SCRIPTS[w.npc], ctx(w.npc, { day: w.day, act, phase, trust, flags, rescue: w.rescue ?? 'none', stores }), w.wants));
+      expect(ok, `${w.why}: trust ${trust}`).toBe(true);
+    }
+  }
 });
 
 /** The spoken text of a script: its nodes' lines and replies, its everyday, silent and caught lines. */

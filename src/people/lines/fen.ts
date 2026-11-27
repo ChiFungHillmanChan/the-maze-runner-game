@@ -213,7 +213,7 @@ export const FEN: Script = {
     // Acts 2 and 3, after the rescue: Ivo, as the herder hears it. She cares for the goats, and a little for the rest.
     { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: { act: [2, 3], rescue: ['home'] } },
     { text: "They say you went out after him. I won't say well done. The grey one might.", when: { act: [2, 3], rescue: ['home'] } },
-    { text: 'They say you stayed out all night for him. Wipe your boots before you come near the pen.', when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "They say you found him out there. More than most would. Wipe your boots before you come near the pen.", when: { act: [2, 3], rescue: ['lost'] } },
     { text: "The goats were off their feed all that morning, and I couldn't tell you why. Don't look at me like that.", when: { act: [2, 3], rescue: ['lost'] } },
     { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: { act: [2, 3], rescue: ['left'] } },
     { text: "Whatever you did out there, the pen's been quiet since. I'd rather not stir it.", when: { act: [2, 3], rescue: ['left'] } },

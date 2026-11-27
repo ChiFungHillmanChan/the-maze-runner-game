@@ -3,8 +3,9 @@ import type { Effect, Script } from '../talk';
 // Rook, the leader (spec §6.2): fair, tired, and carrying the base. He meets the newcomer out of the cage and gives
 // the three rules (§7, beat 2), then offers the walk round. The common set, plus the rules, his word on the maze, the
 // story's acts (how the rescue ended; the nights turning bad), the council once the way out is found, and the choice of
-// when to go. His flags are at the script's cap (the chains count once), so he has no greeting by name of his own: the
-// cap leaves no room for the name and a once-flag beside the tour and the three council flags.
+// when to go. His flags are at the script's cap (the chains count once; the last is the once-mark on his word about
+// the nights in Act 3, so it does not stand in front of his own talk for the whole act), so he has no greeting by name
+// of his own.
 
 const met: Effect[] = [{ flag: 'met.rook' }, { trust: 'intro' }];
 const rules: Effect[] = [{ flag: 'rook.rules' }];
@@ -14,6 +15,8 @@ const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal'
 /** The walk round, offered again from the questions asked about the rules, while there is daylight for it. */
 const tour = { text: 'Show me round, then.', when: { phase: ['day' as const] }, next: 'end', effects: [{ flag: 'rook.tour' }] };
 const story = { text: 'What are the marks scratched on the cage rim?', when: { notFlag: 'story.rook.1' }, next: 'marks' };
+/** His word on the nights in Act 3, said once: every reply to it marks it. */
+const watched: Effect[] = [{ flag: 'rook.watch' }];
 
 export const ROOK: Script = {
   npc: 'rook',
@@ -37,7 +40,7 @@ export const ROOK: Script = {
     { when: { act: [2], rescue: ['home'], trust: [1, 3] }, node: 'ivoBack', everyday: true },
     { when: { act: [2], rescue: ['lost'], trust: [1, 3] }, node: 'ivoLost', everyday: true },
     { when: { act: [2], rescue: ['left'], trust: [1, 3] }, node: 'ivoLeft', everyday: true },
-    { when: { act: [3], trust: [1, 3] }, node: 'watch', everyday: true },
+    { when: { act: [3], trust: [1, 3], notFlag: 'rook.watch' }, node: 'watch', everyday: true },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -237,10 +240,10 @@ export const ROOK: Script = {
     watch: {
       lines: ["The nights have gone wrong. Nobody says it. They just sleep badly and talk less. A base that is afraid starts to keep things from me."],
       replies: [
-        { text: 'What do you want me to do?', next: 'watchDo' },
-        { text: "I've noticed it too.", next: 'noticed' },
-        story,
-        meal,
+        { text: 'What do you want me to do?', next: 'watchDo', effects: watched },
+        { text: "I've noticed it too.", next: 'noticed', effects: watched },
+        { ...story, effects: watched },
+        { ...meal, effects: [...meal.effects, ...watched] },
       ],
     },
     watchDo: {
@@ -267,7 +270,7 @@ export const ROOK: Script = {
     },
     lost: {
       lines: [
-        "Wick. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
+        "Nell. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
         "She went to look at a wall that had moved, near dusk. She said she'd be back before the gates shut. I said fine.",
         "I heard them shut from the cookhouse, and I didn't run. I stood there with a bowl in my hands.",
         "I've told myself ten ways that running wouldn't have helped. I've never believed one of them.",

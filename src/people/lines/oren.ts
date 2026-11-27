@@ -34,8 +34,9 @@ export const OREN: Script = {
     // Ivo left behind, while it is fresh. (He has nothing to say of a rescue that went well: the walk allows too few
     // flags for more endings, and a bringing home already moves his trust.)
     { when: after('rescue.left', 2), node: 'left' },
-    // A fast pass on the course turns him round: the greeting he gives you for your name, which you get with the pass,
-    // says so, he stays round at his lowest trust, and he is ready to race you a level sooner.
+    // A fast pass on the course turns him round: his greeting by name says so when it comes after the pass (a name can
+    // come before it, so the greeting needs both), he stays round at his lowest trust, and he is ready to race you a
+    // level sooner.
     { when: { flag: 'test.fast', within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.oren.0' }, node: 'greetFast' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.oren.0' }, node: 'greet' },
     { when: { flag: 'test.fast', trust: [0, 0] }, node: 'soreFast', everyday: true },

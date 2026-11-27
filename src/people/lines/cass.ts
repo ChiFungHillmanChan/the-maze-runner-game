@@ -4,7 +4,8 @@ import { metLate, type Cond, type Effect, type Reply, type Script } from '../tal
 // Cass, a runner (spec §6.2): quiet, steady, the best at reading the walls; she runs the far zones. Few words, and she
 // listens more than she talks. Her story starts with the tune she hums, which is the walls'. Phase 4 finishes it: why
 // she hums, the rhythm she teaches you once you run, and what the tune is to her now. She greets you by name, and she
-// cares about the rescue's outcome, since Ivo is her friend: warm when he is brought in, quiet when he is not.
+// cares about the rescue's outcome, since Ivo is her friend: warm when he is brought in, quiet when he is not, and
+// holding on to the one thing she can when he is lost: that somebody found him.
 // Her act lines lead her talk by day and have an evening each at the fire, and each later step of her story is offered
 // by a talk of its own once the one before is told.
 
@@ -31,11 +32,11 @@ export const CASS: Script = {
   openers: [
     { when: metLate('cass'), node: 'lateIntro' },
     { when: { notFlag: 'met.cass' }, node: 'intro' },
-    // The rescue's ending, while it is fresh: an Ivo left, one who came back alone, one brought in. (An Ivo lost in the
-    // night has nothing of hers to say: the walk allows too few flags for a fourth ending.)
+    // The rescue's ending, while it is fresh: an Ivo left, one lost in the night, one who came back alone, one brought in.
     { when: after('rescue.left', 2), node: 'left' },
+    { when: after('rescue.lost', 2), node: 'lost' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
-    { when: after('rescue.home', 1), node: 'brought' },
+    { when: { ...after('rescue.home', 1), notFlag: 'rescue.alone' }, node: 'brought' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.cass.0' }, node: 'greet' },
     { when: asks(4), node: 'askMeaning' },
     { when: asks(3, { act: [2, 3, 4] }), node: 'askRhythm' },
@@ -184,6 +185,17 @@ export const CASS: Script = {
       replies: [
         { text: 'I should have gone back sooner.', next: 'end' },
         { text: "He's tougher than he looks.", next: 'end' },
+      ],
+    },
+    // Lost in the night: found, by day, and gone by morning, whether you stayed out or came in. All she holds is the first.
+    lost: {
+      lines: [
+        'You found him. I keep coming back to that. Somebody found him.',
+        "One day I'll want to know what he said to you out there. Not yet.",
+      ],
+      replies: [
+        { text: "I'm sorry, Cass.", next: 'end' },
+        { text: "I'll tell you whenever you ask.", next: 'end' },
       ],
     },
     left: {

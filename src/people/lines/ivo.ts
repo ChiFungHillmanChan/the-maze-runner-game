@@ -27,8 +27,8 @@ const introReplies: Reply[] = [
   { text: 'Good to meet you, Ivo.', next: 'end', effects: met },
 ];
 const story: Reply = { text: 'Do you really talk to the walls out there?', when: { notFlag: 'story.ivo.1' }, next: 'names' };
-/** What offers step `n`: step n-1 told, and him warm enough to tell more. */
-const asks = (n: number): Cond => ({ flag: `story.ivo.${n - 1}`, notFlag: `story.ivo.${n}`, trust: [2, 3] });
+/** What offers step `n`: step n-1 told, him warm enough to tell more, and you a runner (both steps speak of running). */
+const asks = (n: number): Cond => ({ flag: `story.ivo.${n - 1}`, notFlag: `story.ivo.${n}`, trust: [2, 3], act: [2, 3, 4] });
 /** Step 4 waits on the rescue: past the day or two he spends thanking you, and told by how it ended. */
 const afterRescue = (flag: string): Cond => ({ allFlags: ['story.ivo.3', flag], notFlag: 'story.ivo.4', trust: [2, 3] });
 
@@ -46,10 +46,10 @@ export const IVO: Script = {
     { when: { flag: 'rescue.found', notFlag: 'ivo.help' }, node: 'pinned' },
     { when: { flag: 'ivo.help', notFlag: 'rescue.home' }, node: 'onTheWay' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
-    { when: { flag: 'rescue.home', within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
+    { when: { flag: 'rescue.home', notFlag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.ivo.0' }, node: 'greet' },
     { when: afterRescue('rescue.alone'), node: 'askPlaceAlone' },
-    { when: afterRescue('rescue.home'), node: 'askPlace' },
+    { when: { ...afterRescue('rescue.home'), noFlags: ['rescue.alone'] }, node: 'askPlace' },
     { when: asks(3), node: 'askNamed' },
     { when: asks(2), node: 'askFirst' },
     { when: { act: [4], phase: ['dusk'] }, node: 'duskFour' },

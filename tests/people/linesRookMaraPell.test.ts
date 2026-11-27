@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { NpcId } from '../../src/people/cast';
+import { CAST, type NpcId } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import {
@@ -416,5 +416,32 @@ describe('the three together', () => {
 
   test('each keeps to at most 8 flags in all, the chains counting once (checkScript is the guard)', () => {
     for (const [, s] of THREE) expect(checkScript(s).filter((f) => /flags, more than/.test(f))).toEqual([]);
+  });
+});
+
+describe('the follow-up lane (Task 27-31b)', () => {
+  test("Rook's word on the nights in Act 3 is said once, whatever you answer, and then his own talk comes back", () => {
+    const act3 = (more: Record<string, number> = {}) =>
+      ctx('rook', { trust: 30, day: 25, act: 3, carrying: 'meal', flags: { ...met('rook'), [F.rules]: 1, [F.tour]: 1, ...done('forecast'), ...more } });
+    const v = view(ROOK, act3());
+    expect(v.node).toBe('watch');
+    for (const r of v.replies) expect(chooseReply(ROOK, v, r.index, act3()).effects, r.text).toContainEqual({ flag: 'rook.watch' });
+    for (const day of [26, 30, 39]) expect(view(ROOK, { ...act3({ 'rook.watch': 25 }), day }).node, `day ${day}`).not.toBe('watch');
+    expect(view(ROOK, act3({ 'rook.watch': 25 })).node).toBe('known');
+  });
+
+  test('Mara speaks of an Ivo home as true whether you brought him in or he walked back alone', () => {
+    const home = MARA.everyday.filter((l) => l.when?.rescue?.includes('home')).map((l) => l.text).join(' ');
+    expect(home).not.toMatch(/you're the reason|you brought|carried/i);
+  });
+
+  test('the people Rook and Mara speak of from before are nobody in the cast, and nobody the player is sent to find', () => {
+    const all = [ROOK, MARA].flatMap((s) => Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)])).join(' ');
+    expect(all).not.toMatch(/\bHale\b|\bWick\b/);
+    for (const name of ['Bryn', 'Nell']) {
+      expect(all, name).toMatch(new RegExp(`\\b${name}\\b`));
+      expect(CAST.map((d) => d.name), name).not.toContain(name);
+    }
+    expect(all).not.toMatch(/(look in on|go and see|find|visit) (Bryn|Nell)/i);
   });
 });

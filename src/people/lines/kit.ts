@@ -216,7 +216,7 @@ export const KIT: Script = {
     storyExtra: {
       lines: [
         "You never asked who the extra was. I'm going to tell you anyway.",
-        'I stood at the rail and looked for the person I had counted and could not find. Then I looked down at the yard: all of you, and nobody up here but me.',
+        'I stood at the rail and looked for the person I had counted and could not find. Then I looked down at the yard: all of you, and nobody up there but me.',
         "The extra was me. I counted myself in the yard, because I count everyone, and forgot I was in the tower.",
         "If I ever went missing, the number I said would still come out right. I think about that most nights.",
       ],
@@ -256,19 +256,19 @@ export const KIT: Script = {
     // Acts 2 and 3, after the rescue: she watched the gate. Each ending is its own; none is said before the rescue.
     { text: "He came home. I counted him in with the rest, and for once the number didn't feel like a held breath.", when: { act: [2, 3], rescue: ['home'] } },
     { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: { act: [2, 3], rescue: ['home'] } },
-    { text: "You stayed out all night for him. I watched the gate, and the dark where you were. I'll remember that.", when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "You found him out there. I watched the gate all that night and hoped. I'll remember that you went.", when: { act: [2, 3], rescue: ['lost'] } },
     { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: { act: [2, 3], rescue: ['lost'] } },
     { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: { act: [2, 3], rescue: ['left'] } },
     { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: { act: [2, 3], rescue: ['left'] } },
     // The acts.
     { text: "The gates are the easy part. It's what's between the gate and the bell that I watch.", when: { act: [2] } },
     { text: "A runner is a long way from the tower. I keep my eye on the gate you went out of until you're back.", when: { act: [2] } },
-    { text: "Anything you hear out by the forest edge, tell me. Anything. I can't hear a thing from up here.", when: { act: [3] } },
+    { text: "Anything you hear out by the forest edge, tell me. Anything. I can't hear a thing from the tower.", when: { act: [3] } },
     { text: "Keep low out there. I can see you from the tower, and so could they.", when: { act: [3] } },
     { text: "Everyone comes in quicker at dusk now. Closer together. I like it, and I don't.", when: { act: [4] } },
-    { text: "Rook's been up here twice, asking how long the gates take to shut. He didn't say why.", when: { act: [4] } },
+    { text: "Rook's come to find me twice, asking how long the gates take to shut. He didn't say why.", when: { act: [4] } },
     { text: "When the bell goes, get away from the gates. Don't stand there and watch them close.", when: { days: [1, 3] } },
-    { text: 'You keep looking up at the tower. I can see you looking, you know.', when: { days: [1, 3] } },
+    { text: "You keep looking up at the tower. I've seen you looking, you know.", when: { days: [1, 3] } },
     { text: 'You take the same path to the cookhouse every day. I like people who keep to habits.', when: { days: [4, 8] } },
     { text: "From up there the walls look like they're breathing. Down here you'd never know.", when: { days: [4, 8] } },
     { text: 'I know your walk now. I could pick you out from the tower in the dark.', when: { days: [9, Infinity] } },

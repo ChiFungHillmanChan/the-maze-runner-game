@@ -8,9 +8,8 @@ import type { Effect, Reply, Script } from '../talk';
 // Act 3 (C17): he holds page 1. At trust level 2 he hands it over when you next come to him (the `page` opener);
 // confronting him, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in
 // the branch each level's second reply leads to), and `page.dace` marks it handed over either way. His steps 2 to 4 come
-// to him, one a day, in Act 3. He names nobody but himself. Writing to the walk's flag limit: with `met`, `spied`, the
-// story's chain and these, a script of his is at its eight, so he greets you by name in the lines (`{name}`), not by an
-// opener of its own.
+// to him, one a day, in Act 3. He names nobody but himself. At the walk's eight flags, he greets you by name in his lines
+// (`{name}`), with no opener of its own.
 
 const met: Effect[] = [{ flag: 'met.dace' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.dace.1' }, { trust: 'storyStep' }];

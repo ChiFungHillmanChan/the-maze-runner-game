@@ -9,9 +9,8 @@ import { metLate, type Effect, type Reply, type Script } from '../talk';
 // Act 3 (C17): she holds page 2. At trust level 2 she hands it over when you next come to her (the `page` opener);
 // confronting her, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in the
 // branch each level's second reply leads to), and `page.wren` marks it handed over either way. Her steps 2 to 4 come to
-// her, one a day, in Act 3. She names nobody but herself. Writing to the walk's flag limit: with `met`, `spied`, the
-// story's chain and these, a script of hers is at its eight, so she greets you by name in the lines (`{name}`), not by an
-// opener of its own.
+// her, one a day, in Act 3. She names nobody but herself. At the walk's eight flags, she greets you by name in her lines
+// (`{name}`), with no opener of its own.
 
 const met: Effect[] = [{ flag: 'met.wren' }, { trust: 'intro' }];
 const introReplies: Reply[] = [
@@ -234,7 +233,7 @@ export const WREN: Script = {
       lines: [
         "I'll tell you what was under those boards. Not all of it. Enough.",
         'Sheets, torn at the edges, written in a hurry. Half a map of what has been charted, and beyond it the drawing of a door, and under that: the walls do not move past here.',
-        'At the bottom, six glyphs in order, and the words please get out. I read that last part three times. Then I put the sheet back as though I had never seen it.',
+        'At the bottom, six glyphs in order, and the words please get out. I read that last part three times. Then I folded the sheet into my coat as though I had never seen it.',
         'I say it to myself when I sow. Please get out. It sounds like a prayer, and a prayer is a good thing to sow to.',
       ],
       replies: [

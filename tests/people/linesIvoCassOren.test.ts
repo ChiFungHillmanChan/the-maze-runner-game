@@ -319,3 +319,38 @@ describe('the copy', () => {
     }
   });
 });
+
+describe('the follow-up lane (Task 27-31b)', () => {
+  const ivo = SCRIPTS.ivo, cass = SCRIPTS.cass;
+  const whenOf = (s: Script, node: string) => s.openers.find((o) => o.node === node)!.when;
+
+  test("Ivo's steps 2 and 3 speak of running, so they wait for you to be a runner", () => {
+    const steps: [Record<string, number>, string][] = [
+      [{ 'story.ivo.0': 9, 'story.ivo.1': 9 }, 'askFirst'],
+      [{ 'story.ivo.0': 9, 'story.ivo.1': 9, 'story.ivo.2': 5 }, 'askNamed'],
+    ];
+    for (const [told, ask] of steps) {
+      const flags = flagsOf('ivo', told);
+      expect(node(ivo, { act: 1, trust: 90, flags }), `${ask} in act 1`).not.toBe(ask);
+      for (const act of [2, 3, 4]) expect(node(ivo, { act, trust: 90, phase: 'day', flags }), `${ask} in act ${act}`).toBe(ask);
+    }
+  });
+
+  test('the warm lines for an Ivo brought in hold off one who came back alone by their own gate, not by order', () => {
+    const alone = ctx('ivo', { flags: flagsOf('ivo', { 'rescue.found': 0, 'ivo.help': 0, 'rescue.home': 0, 'rescue.alone': 0, 'story.ivo.3': 6 }) });
+    expect(holds(whenOf(ivo, 'homeSecret'), alone)).toBe(false);
+    expect(holds(whenOf(ivo, 'askPlace'), alone)).toBe(false);
+    expect(holds(whenOf(cass, 'brought'), { ...alone, npc: 'cass', flags: { ...alone.flags, 'met.cass': 1 } })).toBe(false);
+    const home = { ...alone, flags: Object.fromEntries(Object.entries(alone.flags).filter(([f]) => f !== 'rescue.alone')) };
+    expect(holds(whenOf(ivo, 'homeSecret'), home)).toBe(true);
+    expect(holds(whenOf(cass, 'brought'), { ...home, npc: 'cass' })).toBe(true);
+  });
+
+  test('Cass has a word for an Ivo lost in the night: that he was found, for two days, and nothing she cannot know', () => {
+    for (const ago of [0, 1, 2]) expect(node(cass, { flags: flagsOf('cass', { 'rescue.found': ago + 1, 'rescue.lost': ago }) }), `${ago}`).toBe('lost');
+    expect(node(cass, { flags: flagsOf('cass', { 'rescue.found': 4, 'rescue.lost': 3 }) })).not.toBe('lost');
+    // Lost from the cache, he may have died with you asleep at home: nothing about where you were that night.
+    expect(lines(cass, { flags: flagsOf('cass', { 'rescue.lost': 0 }) }).join(' ')).not.toMatch(/stayed out|all night|came in|carried/i);
+    expect(lines(cass, { flags: flagsOf('cass', { 'rescue.lost': 0 }) }).join(' ')).toMatch(/found him/);
+  });
+});

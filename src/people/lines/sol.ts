@@ -1,8 +1,8 @@
 import type { Effect, Reply, Script } from '../talk';
 
 // Sol (spec §6.2, §6.4): he never talks to anyone, and gives the newcomer no reply at all until the rescue (§7, beat 8).
-// Until then, walking up to him gives one line of what he does instead. After it (Ivo brought in, or lost with you out
-// there all night; never when Ivo was left, which sets no `rescue`), he tells his story in three steps, a day apart: his
+// Until then, walking up to him gives one line of what he does instead. After it (Ivo brought in, or found and lost in
+// the night; never when Ivo was left, which sets no `rescue`), he tells his story in three steps, a day apart: his
 // first words; what he saw of the one who ran before and wrote everything down; and, in Act 3 once the newcomer has
 // overheard something of them, where that writing went, which sets `sol.told` and plays his scene. The last is the one
 // place he names the three who keep it, so it waits on `heard.1`. No common set, and no everyday lines: he has no small
@@ -28,7 +28,9 @@ export const SOL: Script = {
     { when: { allFlags: ['story.sol.3', 'heard.1'], notFlag: 'story.sol.4', act: [3, 4], since: { flag: 'story.sol.3', days: 1 } }, node: 'told' },
     { when: { flag: 'story.sol.2', notFlag: 'story.sol.3', since: { flag: 'story.sol.2', days: 1 } }, node: 'saw' },
     { when: { flag: 'rescue', act: [1, 2] }, node: 'sitting' },
-    { when: { flag: 'rescue', act: [3, 4], notFlag: 'sol.told' }, node: 'waiting' },
+    // Acts 3 and 4: once Kit has set you listening, he waits to be asked; before it, he sits with you as before.
+    { when: { allFlags: ['rescue', 'kit.tip'], act: [3, 4], notFlag: 'sol.told' }, node: 'waiting' },
+    { when: { flag: 'rescue', act: [3, 4], notFlag: 'sol.told' }, node: 'sitting' },
     { when: { flag: 'rescue', act: [3] }, node: 'afterTelling' },
     { when: { flag: 'rescue' }, node: 'close' },
   ],
@@ -47,7 +49,7 @@ export const SOL: Script = {
     },
     firstLost: {
       lines: [
-        "You stayed out there all night for him, {name}, and still couldn't keep him. I saw your face when you came in.",
+        "You went out there for him, {name}, and still couldn't keep him. I've seen it on your face since.",
         "Nobody here says anything about it. I've had practice at saying nothing. It doesn't make it any lighter.",
         "I'll tell you why I stopped talking, if you'll sit with me for it. Not today. But I will.",
       ],
@@ -86,7 +88,14 @@ export const SOL: Script = {
       ],
       replies: [
         { text: 'Thank you for telling me.', next: 'end', effects: told },
-        { text: 'What do I do with it?', next: 'end', effects: told },
+        { text: 'What do I do with it?', next: 'toldWhat', effects: told },
+      ],
+    },
+    toldWhat: {
+      lines: ["I don't know. That's why I'm giving it to you and not keeping it.", "Go and talk to them, if you can. Just don't let it sit in you the way it sat in me."],
+      replies: [
+        { text: 'I will.', next: 'end' },
+        { text: "I'll think about it.", next: 'end' },
       ],
     },
     // Between the steps in Acts 1 and 2.
@@ -97,9 +106,9 @@ export const SOL: Script = {
         leave,
       ],
     },
-    // Act 3, before he has told it: he asks for nothing, and waits.
+    // Act 3, after Kit's tip and before he has told it: he asks for nothing, and waits.
     waiting: {
-      lines: ["There's a thing I said I would tell you. I haven't forgotten.", "Come back when you've heard enough to know what to ask. I'll say it plain then."],
+      lines: ["There's more I could tell you about that hut. I haven't forgotten it.", "Come back when you've heard enough to know what to ask. I'll say it plain then."],
       replies: [
         { text: "I'll come back.", next: 'end' },
         { text: 'Tell me now.', next: 'notNow' },

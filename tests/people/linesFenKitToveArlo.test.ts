@@ -319,3 +319,23 @@ describe('act lines and the rescue', () => {
 });
 
 const same = (a: Cond | undefined, b: Cond): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+describe('the follow-up lane (Task 27-31b)', () => {
+  test("Kit's lines are true wherever she is standing: nothing is said to be up here", () => {
+    for (const text of said(SCRIPTS.kit)) expect(text, text).not.toMatch(/\bup here\b|\bI can see you looking\b/i);
+  });
+
+  test('Fen and Kit speak of a lost Ivo as found, not of a night you spent out there (he can be lost with you home)', () => {
+    for (const id of ['fen', 'kit'] as const) {
+      const lost = SCRIPTS[id].everyday.filter((l) => l.when?.rescue?.includes('lost')).map((l) => l.text);
+      expect(lost.length, id).toBeGreaterThan(0);
+      for (const text of lost) expect(text, `${id}: ${text}`).not.toMatch(/stayed out|all night for him|the dark where you were/i);
+    }
+  });
+
+  test("Arlo's first lost name is true however late you first met him", () => {
+    const first = SCRIPTS.arlo.nodes.storyFirst.lines.join(' ');
+    expect(first).not.toMatch(/you told me|you were there when I came up/i);
+    expect(first).toMatch(/It was yours/);
+  });
+});
