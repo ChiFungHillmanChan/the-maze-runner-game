@@ -2,32 +2,50 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { YARD_CENTRE, cellCenter, worldToCell } from '../../src/core/grid';
+import type { AudioEngine } from '../../src/audio/audio';
+import { CELL_COUNT, YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
+import { segmentClear } from '../../src/core/los';
+import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
+import { coreDoorSide } from '../../src/core/sealed';
 import { isYard } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
-import type { CutscenePlayer } from '../../src/game/cutscene';
+import { CutscenePlayer } from '../../src/game/cutscene';
+import { Doors } from '../../src/game/doors';
+import { findInteraction, talkAnchors } from '../../src/game/interact';
+import type { NightFlow } from '../../src/game/nightFlow';
 import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/people';
 import { newPlayer } from '../../src/game/player';
 import { StorySystem, mergeProps } from '../../src/game/story';
 import type { StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
+import { boardView, type BoardView } from '../../src/people/board';
 import type { NpcId } from '../../src/people/cast';
 import { placeSpot } from '../../src/people/places';
-import { becomeRunner, newRunner, type RunnerSave } from '../../src/people/runner';
+import { movedLastNight, rotaFor } from '../../src/people/rota';
+import { becomeRunner, mapStage, newRunner, type RunnerSave } from '../../src/people/runner';
+import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { TalkView } from '../../src/people/talk';
-import type { Beat, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
+import type { ExitProp } from '../../src/render/props';
+import type { Beat, Ending, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
+import { makeAct1Beats } from '../../src/story/beats/act1';
+import { makeFireBeats } from '../../src/story/beats/fire';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
 import { F, mission, type SceneId } from '../../src/story/ids';
 import { rescueOutcome } from '../../src/story/missions';
-import type { SceneCall, SceneFrame } from '../../src/story/scene';
+import { suggestName } from '../../src/story/names';
+import { sceneMayStart, type SceneCall, type SceneFrame } from '../../src/story/scene';
+import { trapCellOk } from '../../src/story/sites';
 import { newStory, type StorySave } from '../../src/story/state';
 import { TOUR_STOPS } from '../../src/story/tour';
+import { boardLines } from '../../src/ui/chartBoard';
 
-// The story system (Task 12) on a real world and a real crowd (PeopleSystem, its figures never loaded), with the rest of
-// the run stood in for: the cutscene player, the night, Phase 3's runner system, the UI and the name entry.
+// The story system (Tasks 12 and 34) on a real world, a real crowd (PeopleSystem, its figures never loaded) and the real
+// doors, with the rest of the run stood in for: the cutscene player (or the real one, on fakes), the night, Phase 3's
+// runner system, the UI and the name entry.
 
 const SEED = 5;
 const WORLD = createWorld(SEED);
@@ -109,12 +127,18 @@ class Names {
   }
 }
 
+/** The Chart House board as Phase 3's runner system reads it at `at` (RunnerSystem.knowledge's board), with no forecast. */
+const boardAt = (at: TimePoint): BoardView =>
+  boardView(WORLD, at, rotaFor(SEED, at.day, movedLastNight(WORLD, at.day), 'none', () => true), 0, null);
+
 interface RigOptions {
   tp?: TimePoint;
   beats?: Beat[];
   story?: StorySave;
   people?: PeopleState;
   runner?: RunnerSave;
+  /** The real cutscene player, on fakes, whose scenes wait on the story's name entry and the crowd's talk (Game's gate). */
+  realCutscene?: boolean;
 }
 
 /** A run on SEED at `tp` (day 2's morning by default), its crowd and its story; `step` is one step of play. */
@@ -134,18 +158,56 @@ function rig(o: RigOptions = {}) {
   const runnerSys = {
     onSlam: (_inBase: boolean) => {}, onTestResult: (_e: unknown) => {}, canOfferTest: (_tp: TimePoint) => true,
     rotaOn: (day: number) => ({ day, entries: [], unrun: [] }),
+    knowledge: (at: TimePoint) => ({ stage: mapStage(runner, run.coreDoorOpen), memory: new MapMemory(), board: boardAt(at) }),
   };
-  const night = { hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), remove: vi.fn() };
+  const night = {
+    hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(), lure: vi.fn(),
+    watch: vi.fn(), setWalls: vi.fn(),
+  };
   const cutscene = new Cutscene();
-  const ui = { notify: vi.fn(), storyView: null as unknown };
+  /** The Chart House board's panel (GameUi.board): the lines it was last opened on, and how often it was opened. */
+  const board = {
+    isOpen: false, lines: [] as readonly string[], opened: 0,
+    open(lines: readonly string[]) {
+      Object.assign(board, { isOpen: true, lines, opened: board.opened + 1 });
+    },
+    close() {
+      board.isOpen = false;
+    },
+  };
+  const journal = { isOpen: false, close: vi.fn(() => void (journal.isOpen = false)) };
+  const ui = {
+    notify: vi.fn(), storyView: null as unknown, board, journal, pageOverlay: { isOpen: false }, exitPanel: { isOpen: false }, blackout: { active: false },
+    /** GameUi.openBoard: Phase 3's panel, on Phase 3's lines for the board's view at `at`. */
+    openBoard: vi.fn((view: BoardView, at: TimePoint) => board.open(boardLines(view, at, WORLD))),
+  };
+  const run = newRun();
+  const clock = { timePoint: () => ({ ...tp }) };
+  const doors = new Doors({
+    world: WORLD, run, night: night as unknown as NightFlow, exitProp: {} as ExitProp, audio: {} as AudioEngine, viewSeconds: () => 0,
+    timePoint: clock.timePoint, notify: (text) => ui.notify(text), won: vi.fn(),
+  });
+  const kit = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130) };
   const props = { apply: vi.fn(), dispose: vi.fn() };
   const names = new Names();
+  const built: { system: StorySystem | null } = { system: null }; // the story system, for the real player's gate
+  const real = o.realCutscene
+    ? new CutscenePlayer({
+      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn() },
+      cage: Object.assign(new THREE.Object3D(), { storyPose: vi.fn() }), player, input: () => ({ skipHeld: false }), name: () => story.name,
+      anchors: () => ({
+        player: { x: player.x, z: player.z, yaw: player.yaw }, npc: (id) => { throw new Error(`${id} is not placed here`); }, place: placeSpot, site: {},
+      }),
+      // Game's gate: a run system holding time (a talk, the name entry) holds every scene.
+      gate: () => ({ talking: crowd.holding() || (built.system?.holding() ?? false), menuOpen: false, blackout: false, hidden: false, tabHidden: false }),
+    })
+    : null;
   const parts = {
-    seed: SEED, world: WORLD, clock: { timePoint: () => ({ ...tp }) }, run: newRun(), player, people: crowd, runner, runnerSys, night, doors: {},
-    ui, audio: { story: vi.fn() }, cutscene, kit: {}, props, names, touch: () => false, writeFinal: vi.fn(), endRun: vi.fn(),
+    seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
+    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, writeFinal: vi.fn(), endRun: vi.fn(),
     rewriteStart: vi.fn(), takePage: vi.fn(),
   } as unknown as StoryParts;
-  const system = new StorySystem(parts, story, o.beats);
+  const system = (built.system = new StorySystem(parts, story, o.beats));
   const frame = (dt: number, jumped: boolean): StepFrame =>
     ({ dt, tp: { ...tp }, jumped, input: {} as StepFrame['input'], player, target: null });
   /** One step of play as Game runs it: the people first, then the story (and the systems between, none here). */
@@ -154,7 +216,7 @@ function rig(o: RigOptions = {}) {
     crowd.step(f);
     system.step(f);
   };
-  return { tp, people, runner, story, player, panel, crowd, runnerSys, night, cutscene, ui, props, names, parts, system, step };
+  return { tp, people, runner, story, player, panel, crowd, runnerSys, night, cutscene, real, ui, run, kit, props, names, parts, system, step };
 }
 
 /** A point `m` metres west of the Yard's edge, on the row through its centre: out in the maze. */
@@ -222,14 +284,17 @@ test("story inputs from a frame, Phase 3's slams and test results among them, re
   expect(r.runnerSys.canOfferTest(r.tp)).toBe(true);
 });
 
-test('a dawn runs the beats at once, on the dawn alone, before anything else in the queue', () => {
+test('a dawn runs the beats at once on what was already queued, then the dawn, in one batch: nothing is lost or put after it', () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });
-  r.runnerSys.onSlam(false);
-  r.system.onDawn(4);
-  expect(p.heard.at(-1)).toEqual([{ kind: 'dawn', cycle: 4 }]);
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'slam', inBase: false }]);
+  // The night's last second: a slam, and a talk that closed on a signal, both still waiting for the next step.
+  r.runnerSys.onSlam(false);
+  r.crowd.onStory!('pell', [], ['board']);
+  r.system.onDawn(4);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'slam', inBase: false }, { kind: 'signal', signal: 'board', npc: 'pell' }, { kind: 'dawn', cycle: 4 }]);
+  r.step();
+  expect(p.heard.at(-1)).toEqual([]); // heard once, with the old day's inputs ahead of the new day
 });
 
 test('the act follows actFor after a mission completes, and turns 2 the day after the pass, not on it', () => {
@@ -377,7 +442,7 @@ test('a wake clears the trail: a follower waits on a fresh one rather than walk 
   expect(walked.after.z).toBeLessThan(walked.before.z);
 });
 
-test("the Husk in the trap is hidden from the burn's first frame until its scene is over (P4-X36)", () => {
+test("the Husk the burn names is hidden from its scene's first frame until the scene is over (P4-X36)", () => {
   const trap = placeSpot('campfire', 0);
   const p = probe();
   const r = rig({ beats: [p.beat], tp: { day: 22, phase: 'night', t: 40 } });
@@ -385,13 +450,14 @@ test("the Husk in the trap is hidden from the burn's first frame until its scene
     { id: 3, x: trap.x + CONFIG.FIRE.burnRadius * 2, z: trap.z, mode: 'chase' },
     { id: 7, x: trap.x + 0.4, z: trap.z, mode: 'chase' },
   ];
-  p.cues.push([], [{ kind: 'scene', id: 'huskBurns', site: { trap } }]);
+  // The cue's own Husk, whichever stands nearest the trap: the beat's pick is the one rule (Task 12 review, Minor 1).
+  p.cues.push([], [{ kind: 'scene', id: 'huskBurns', site: { trap }, husk: 3 }]);
   r.step();
   r.step();
   expect(r.cutscene.played.at(-1)).toEqual({ id: 'huskBurns', site: { trap } });
   expect(r.night.hideHusk).not.toHaveBeenCalled(); // visible until the scene starts
   r.cutscene.start('huskBurns');
-  expect(r.night.hideHusk).toHaveBeenLastCalledWith(7);
+  expect(r.night.hideHusk).toHaveBeenLastCalledWith(3);
   r.cutscene.end();
   r.step(); // the beat's removeHusk comes with this step; the hide is let go of
   expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);
@@ -485,4 +551,308 @@ test('Alt+X marks the first open mission done and says which; the act follows at
   expect(r.system.nextMission()).toBe('Mission done: trailer (debug)');
   expect(hasFlag(r.people, mission('trailer'))).toBe(true);
   expect(r.system.nextMission()).toBe('Mission done: arrival (debug)');
+});
+
+// --- The story acting on the world (Task 34) -------------------------------------------------------------------------
+
+/** No pause but what the story's own system holds: Game's scene gate with nothing else up. */
+const gateWith = (talking: boolean) => ({ talking, menuOpen: false, blackout: false, hidden: false, tabHidden: false });
+
+test('a page cue sets the page and toasts once: the run takes it once, with its own count toast, and nothing else says it', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  p.cues.push([{ kind: 'page', page: 5 }]);
+  r.step();
+  r.step();
+  // Game.takePage marks the page held, opens it on the overlay and toasts "Page n/6" (null: no story toast of its own).
+  expect(r.parts.takePage).toHaveBeenCalledExactlyOnceWith(5, null);
+  expect(r.ui.notify).not.toHaveBeenCalled();
+});
+
+test("a board cue opens Phase 3's board with today's lines, only within reach of it (P4-PF11): Pell's walk there, end to end", () => {
+  const r = rig({ beats: makeAct1Beats().filter((b) => b.id === 'act1.board') });
+  Object.assign(r.player, westOfYard(5)); // nowhere near it
+  r.crowd.onStory!('pell', [], ['board']); // her reply asks for the board
+  r.step();
+  r.step();
+  expect(r.ui.board.opened).toBe(0);
+  // At the board, with the journal open: the journal is put away, as an E press puts it, and the board opens.
+  r.ui.journal.isOpen = true;
+  Object.assign(r.player, { x: CHART_BOARD.x, z: CHART_BOARD.z });
+  r.step();
+  const today = { ...r.tp };
+  expect(r.ui.journal.isOpen).toBe(false);
+  expect(r.ui.openBoard).toHaveBeenCalledExactlyOnceWith(boardAt(today), today);
+  expect(r.ui.board.lines).toEqual(boardLines(boardAt(today), today, WORLD));
+  expect(r.ui.board.lines[0]).toMatch(new RegExp(`^Night ${today.day} \\(tonight\\): `));
+  r.step();
+  expect(r.ui.board.opened).toBe(1); // once
+  // A board cue that comes with the player away from the board opens nothing.
+  const p = probe();
+  const away = rig({ beats: [p.beat] });
+  Object.assign(away.player, westOfYard(5));
+  p.cues.push([{ kind: 'board' }]);
+  away.step();
+  expect(away.ui.board.opened).toBe(0);
+});
+
+test('a name entry blocks scenes until named: a scene asked for with it waits, and plays once the name is given', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat], realCutscene: true });
+  const cut = r.real!;
+  p.cues.push([{ kind: 'nameEntry', suggestion: 'Ash' }, { kind: 'scene', id: 'nameFlash' }]);
+  r.step();
+  expect(r.names.isOpen).toBe(true);
+  expect(sceneMayStart(gateWith(r.system.holding()))).toBe(false);
+  for (let i = 0; i < 3; i++) cut.startNext(); // the end of each step: the scene waits its turn
+  expect(cut.filming()).toBe(false);
+  r.names.type('Sable');
+  cut.startNext();
+  expect(cut.playingId).toBe('nameFlash');
+});
+
+test('a name entry asked for during a talk or a scene waits, and opens once neither is up (P4-X17)', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  r.step();
+  expect(r.crowd.talkTo('rook')).toBe(true);
+  p.cues.push([{ kind: 'nameEntry', suggestion: 'Ash' }]);
+  r.step();
+  r.step();
+  expect(r.names.opened).toBe(0);
+  r.crowd.endTalk();
+  r.step();
+  expect(r.names.opened).toBe(1);
+  expect(r.names.suggestion).toBe('Ash');
+  r.names.type('Sable');
+  // A talk the same step opened (a talk cue ahead of it) holds it too.
+  p.cues.push([{ kind: 'talk', npc: 'rook' }, { kind: 'nameEntry', suggestion: 'Robin' }]);
+  r.step();
+  expect(r.crowd.talkingTo).toBe('rook');
+  expect(r.names.opened).toBe(1);
+  r.crowd.endTalk();
+  r.step();
+  expect(r.names.opened).toBe(2);
+  expect(r.names.suggestion).toBe('Robin');
+  r.names.type('Sable');
+  // A scene up.
+  r.cutscene.playing = 'arrival';
+  p.cues.push([{ kind: 'nameEntry', suggestion: 'Sam' }]);
+  r.step();
+  expect(r.names.opened).toBe(2);
+  r.cutscene.end();
+  r.step();
+  expect(r.names.opened).toBe(3);
+  expect(r.names.suggestion).toBe('Sam');
+  // One already open is not opened again.
+  p.cues.push([{ kind: 'nameEntry', suggestion: 'Jo' }]);
+  r.step();
+  r.step();
+  expect(r.names.opened).toBe(3);
+});
+
+test('an old save that passed the test unnamed is asked for a name once, at the first safe moment: by day, in the base, nothing up (P4-X17)', () => {
+  const people = livePeople(newPeople());
+  for (const id of ['trailer', 'arrival', 'place', 'test'] as const) setFlag(people, mission(id), 2);
+  const p = probe();
+  const nameBeat = makeAct1Beats().find((b) => b.id === 'act1.name')!; // the beat the name goes to
+  const r = rig({ beats: [p.beat, nameBeat], people, tp: { day: 3, phase: 'night', t: 40 } });
+  r.step();
+  expect(r.names.opened).toBe(0); // at night
+  r.tp.phase = 'day';
+  Object.assign(r.player, westOfYard(5));
+  r.step();
+  expect(r.names.opened).toBe(0); // out of the base
+  Object.assign(r.player, cellCenter(YARD_CENTRE));
+  for (const up of [r.ui.journal, r.ui.board, r.ui.pageOverlay, r.ui.exitPanel]) {
+    up.isOpen = true;
+    r.step();
+    up.isOpen = false;
+  }
+  r.ui.blackout.active = true;
+  r.step();
+  r.ui.blackout.active = false;
+  expect(r.names.opened).toBe(0); // a menu or a fade up
+  r.cutscene.playing = 'arrival';
+  r.step();
+  r.cutscene.end();
+  expect(r.crowd.talkTo('rook')).toBe(true);
+  r.step();
+  r.crowd.endTalk();
+  expect(r.names.opened).toBe(0); // a scene, then a talk
+  r.step();
+  expect(r.names.opened).toBe(1);
+  expect(r.names.suggestion).toBe(suggestName(SEED));
+  r.names.type('Sable');
+  r.step();
+  expect(p.heard.at(-1)).toContainEqual({ kind: 'named', name: 'Sable' });
+  expect(r.story.name).toBe('Sable');
+  expect(hasFlag(r.people, F.named)).toBe(true);
+  for (let i = 0; i < 5; i++) r.step();
+  expect(r.names.opened).toBe(1); // once
+  // A save with a name, or one short of the test, is never asked.
+  const named = rig({ beats: [], people, story: { ...newStory(), name: 'Ash' } });
+  const fresh = rig({ beats: [] });
+  for (const s of [named, fresh]) for (let i = 0; i < 3; i++) s.step();
+  expect(named.names.opened + fresh.names.opened).toBe(0);
+});
+
+test("the Husk, final save and end cues reach the night, the final run's save and the run's end with the cue's own values", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const fire = placeSpot('campfire', 0), gate = placeSpot('gateN', 0);
+  const ending: Ending = { out: ['rook', 'mara'], stayed: ['sol'], lost: ['ivo'] };
+  p.cues.push([
+    { kind: 'repel', x: fire.x, z: fire.z, yaw: fire.yaw, reach: CONFIG.FIRE.repelReach, seconds: CONFIG.FIRE.repelSeconds },
+    { kind: 'lure', x: gate.x, z: gate.z, radius: CONFIG.FIRE.hear, nearest: false },
+    { kind: 'watch', at: { x: gate.x, z: gate.z } },
+    { kind: 'removeHusk', id: 9 },
+    { kind: 'finalSave', spot: gate },
+    { kind: 'end', ending },
+  ]);
+  r.step();
+  expect(r.night.repel).toHaveBeenCalledExactlyOnceWith(fire.x, fire.z, fire.yaw, CONFIG.FIRE.repelReach, CONFIG.FIRE.repelSeconds);
+  expect(r.night.lure).toHaveBeenCalledExactlyOnceWith(gate.x, gate.z, CONFIG.FIRE.hear, false);
+  expect(r.night.watch).toHaveBeenCalledExactlyOnceWith({ x: gate.x, z: gate.z });
+  expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(9);
+  expect(r.parts.writeFinal).toHaveBeenCalledExactlyOnceWith(gate);
+  expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(ending);
+});
+
+test("the core door's cue opens it through the doors, for Phase 3's map stage: the fire beat's socket, end to end", () => {
+  const runner = newRunner();
+  becomeRunner(runner, 3, 25);
+  const r = rig({ beats: makeFireBeats(), runner, tp: { day: CONFIG.STORY.windows.whisper, phase: 'day', t: 300 } });
+  r.story.core = 'carried';
+  const { sealed } = WORLD.base;
+  Object.assign(r.player, anchorOf(sealed.outside, coreDoorSide(sealed))); // at the socket
+  r.step();
+  expect(mapStage(runner, r.run.coreDoorOpen)).toBe(1);
+  const socket = r.system.anchors(r.tp).find((a) => a.target.kind === 'story' && a.target.use === 'socket');
+  expect(r.system.use(socket!.target)).toBe(true);
+  r.step();
+  expect(r.cutscene.played.at(-1)?.id).toBe('coreDoor');
+  expect(r.run.coreDoorOpen).toBe(false); // its scene plays first
+  r.cutscene.start('coreDoor');
+  r.cutscene.end();
+  r.step();
+  expect(r.run.coreDoorOpen).toBe(true);
+  expect(r.night.setWalls).toHaveBeenCalledOnce(); // the Husks path through it at once
+  expect(r.ui.notify).toHaveBeenCalledWith('The sealed door grinds open.');
+  expect(mapStage(runner, r.run.coreDoorOpen)).toBe(3);
+});
+
+test("the fire beat's lit trap lures and keeps watch, and the Husk its burn hides is the very one it removes", () => {
+  const tp: TimePoint = { day: CONFIG.STORY.windows.whisper, phase: 'night', t: 40 };
+  const r = rig({ beats: makeFireBeats(), tp });
+  const walls = wallsAt(WORLD, tp, r.run);
+  const cell = Array.from({ length: CELL_COUNT }, (_, i) => i).find((i) => trapCellOk(WORLD, walls, i))!;
+  const at = cellCenter(cell);
+  r.story.trap = { cell, lit: true };
+  r.step();
+  expect(r.night.watch).toHaveBeenCalledExactlyOnceWith({ x: at.x, z: at.z });
+  expect(r.night.lure).toHaveBeenCalledExactlyOnceWith(at.x, at.z, CONFIG.FIRE.hear, true);
+  // Two Husks drawn in, both in the fire's reach: the nearer burns, and it is the one hidden and then removed.
+  r.night.husks = [{ id: 3, x: at.x + 1.2, z: at.z, mode: 'investigate' }, { id: 8, x: at.x, z: at.z + 0.3, mode: 'investigate' }];
+  r.step();
+  expect(r.cutscene.played.at(-1)?.id).toBe('huskBurns');
+  r.cutscene.start('huskBurns');
+  const hidden = r.night.hideHusk.mock.lastCall?.[0];
+  expect(hidden).toBe(8);
+  r.cutscene.end();
+  r.step();
+  expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(hidden);
+  expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);
+  expect(r.night.watch).toHaveBeenLastCalledWith(null); // the trap is spent: the night watches the player alone again
+});
+
+test('the swing outranks hiding and talking only while a Husk is within reach, and its anchor sits at the nearest Husk', () => {
+  const { swingReach, repelReach, repelSeconds } = CONFIG.FIRE;
+  const r = rig({ beats: makeFireBeats(), tp: { day: CONFIG.STORY.windows.whisper, phase: 'day', t: 300 } });
+  r.story.items.swings = 3;
+  const target = (extra: ReturnType<typeof talkAnchors> = []) => findInteraction(r.player, WORLD, r.run, r.tp, [...r.system.anchors(r.tp), ...extra]);
+  const swings = () => r.system.anchors(r.tp).filter((a) => a.target.kind === 'story' && a.target.use === 'swing');
+  const husk = (id: number, at: { x: number; z: number }): HuskView => ({ id, x: at.x, z: at.z, mode: 'chase' });
+
+  // A hiding spot: the player in its cell, a metre short of its wall and facing it.
+  const spot = WORLD.hideSpots[0];
+  const wall = anchorOf(spot.cell, spot.side), mid = cellCenter(spot.cell);
+  const len = Math.hypot(wall.x - mid.x, wall.z - mid.z);
+  const ux = (wall.x - mid.x) / len, uz = (wall.z - mid.z) / len;
+  Object.assign(r.player, { x: wall.x - ux, z: wall.z - uz, yaw: Math.atan2(ux, -uz) });
+  r.step();
+  expect(target()).toEqual({ kind: 'hide', spot: spot.id });
+  // A Husk between the player and the wall: E swings, and the swing's anchor is where the Husk stands.
+  r.night.husks = [husk(4, { x: r.player.x + ux * 0.5, z: r.player.z + uz * 0.5 })];
+  r.step();
+  expect(target()).toMatchObject({ kind: 'story', use: 'swing' });
+  expect(swings()).toEqual([expect.objectContaining({ x: r.night.husks[0].x, z: r.night.husks[0].z, reach: swingReach })]);
+  // It backs off past the swing's reach: E hides again.
+  r.night.husks = [husk(4, { x: r.player.x - ux * (swingReach + 0.5), z: r.player.z - uz * (swingReach + 0.5) })];
+  r.step();
+  expect(swings()).toEqual([]);
+  expect(target()).toEqual({ kind: 'hide', spot: spot.id });
+
+  // Someone in the base: the player a metre short of them and facing them, with Husks on that line, in view and clear.
+  const who = r.crowd.poses.find((q) => q.onStage && q.activity !== 'away' && isYard(worldToCell(q.x, q.z)))!;
+  Object.assign(r.player, { x: who.x - 1, z: who.z, yaw: Math.PI / 2 }); // looking along +x, at them
+  const ahead = (m: number) => ({ x: r.player.x + m, z: r.player.z });
+  for (const m of [swingReach - 0.2, swingReach + 0.5]) {
+    expect(segmentClear(wallsAt(WORLD, r.tp, r.run), r.player.x, r.player.z, ahead(m).x, ahead(m).z)).toBe(true);
+  }
+  r.night.husks = [];
+  r.step();
+  expect(target(talkAnchors(r.crowd.poses))).toMatchObject({ kind: 'talk' });
+  r.night.husks = [husk(5, ahead(swingReach + 0.5))]; // in view and on a clear line, but out of reach
+  r.step();
+  expect(target(talkAnchors(r.crowd.poses))).toMatchObject({ kind: 'talk' });
+  r.night.husks = [husk(6, ahead(swingReach - 0.1)), husk(5, ahead(swingReach - 0.2))];
+  r.step();
+  const press = target(talkAnchors(r.crowd.poses));
+  expect(press).toMatchObject({ kind: 'story', use: 'swing' });
+  expect(swings()).toEqual([expect.objectContaining({ x: r.night.husks[1].x, z: r.night.husks[1].z })]); // at the nearer
+  // The press is the swing's alone: the night drives back what is ahead for the fire's seconds, and one swing is spent.
+  expect(r.system.use(press!)).toBe(true);
+  r.step();
+  expect(r.night.repel).toHaveBeenCalledExactlyOnceWith(r.player.x, r.player.z, r.player.yaw, repelReach, repelSeconds);
+  expect(r.story.items.swings).toBe(2);
+});
+
+test('the slope beyond the exit is in the scene from the start, hidden; the ending shows it, and it stays for the run that ends there', () => {
+  const r = rig({ beats: [] });
+  const beyond = r.kit.scene.getObjectByName('beyond');
+  expect(beyond?.visible).toBe(false);
+  r.step();
+  r.system.draw();
+  expect(beyond?.visible).toBe(false);
+  // The ending's frame names it: it shows, and the story's props view (which draws no slope) gets the frame as ever.
+  const shown: PropView = { id: 'beyond', state: 'on', ...placeSpot('gateN', 0) };
+  r.cutscene.playing = 'ending';
+  r.cutscene.props!.apply([shown]);
+  expect(beyond?.visible).toBe(true);
+  expect(r.props.apply).toHaveBeenLastCalledWith([shown]);
+  // Over: the scene's props are cleared, but the run is won out on the grass, so the slope stays to its end.
+  r.cutscene.end();
+  r.cutscene.props!.apply([]);
+  r.system.draw();
+  expect(beyond?.visible).toBe(true);
+  r.system.dispose();
+  expect(beyond?.parent).toBeNull();
+});
+
+test("a talk the story cues that cannot open is logged with the person's id, and one that opens says nothing", () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  r.step();
+  expect(r.crowd.talkTo('rook')).toBe(true); // a talk already open: no other opens
+  p.cues.push([{ kind: 'talk', npc: 'mara' }]);
+  r.step();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(String(warn.mock.calls[0][0])).toContain('"mara"');
+  r.crowd.endTalk();
+  p.cues.push([{ kind: 'talk', npc: 'mara' }]);
+  r.step();
+  expect(r.crowd.talkingTo).toBe('mara');
+  expect(warn).toHaveBeenCalledOnce();
 });

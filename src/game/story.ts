@@ -1,13 +1,14 @@
-import { CONFIG } from '../config';
 import type { ClockEvent, TimePoint } from '../core/clock';
 import { runnerStatusOn } from '../people/runner';
 import { hasFlag } from '../people/state';
-import { FREE_RULES, type Beat, type PropView, type SceneSite, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
+import { createBeyond } from '../render/beyond';
+import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { mission } from '../story/ids';
 import { actFor, completeMission, missionRows, openMissions } from '../story/missions';
+import { suggestName } from '../story/names';
 import type { SceneFrame } from '../story/scene';
 import type { StorySave } from '../story/state';
 import { offerTest } from '../story/testHooks';
@@ -19,7 +20,11 @@ import type { RunSystem, StepFrame } from './system';
 // context from the run, hands them every input the run raised since the last step in one batch, writes the act the
 // talks read, carries out their cues, stages the people their roles name (story/director) and gives the UI the story's
 // lines and missions. A dawn runs the beats at once, so the dawn's save holds what it did. Phase 3's runner test and
-// days are heard through their hooks, set once here.
+// days are heard through their hooks, set once here. It draws the story's props and owns the slope beyond the exit door,
+// and opens the name entry when it is asked for and nothing is in its way (Task 34).
+
+/** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
+const BEYOND_SHOWN = 'on';
 
 /** A step's beat props with a scene's frame laid over them: the scene's win for each id it names, and the rest stay. */
 export function mergeProps(beats: readonly PropView[], scene: readonly PropView[]): PropView[] {
@@ -39,6 +44,12 @@ export class StorySystem implements RunSystem {
   private burning: { id: number; started: boolean } | null = null;
   /** The New Game's start save already holds the arrival (P4-PF12), or the run started past it. */
   private arrivalSaved: boolean;
+  /** The grass slope and dawn sky beyond the exit door (render/beyond), in the scene from the start and hidden until the ending. */
+  private readonly beyond: ReturnType<typeof createBeyond>;
+  /** The name entry a beat asked for (its suggestion), waiting while a scene or a talk is up (P4-X17); null with none. */
+  private nameAsked: string | null = null;
+  /** An old save that passed the test unnamed is owed one name entry, at the first safe moment (P4-X17). */
+  private nameOwed: boolean;
 
   /**
    * `story` is the run's live story block (Game.story). The beats are made for this run alone (makeBeats), since some keep
@@ -58,7 +69,7 @@ export class StorySystem implements RunSystem {
     };
     people.storyName = () => this.story.name;
     cutscene.onStart = (id) => {
-      if (id !== 'huskBurns' || !this.burning) return;
+      if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
       p.night.hideHusk(this.burning.id);
     };
@@ -67,8 +78,11 @@ export class StorySystem implements RunSystem {
       this.sceneEnded(ended);
     };
     // A scene's props lie over the beats' (Task 26): one it does not name stays, a core on the ground among them.
-    cutscene.setProps({ apply: (scene) => p.props.apply(mergeProps(this.out?.props ?? [], scene)) });
+    cutscene.setProps({ apply: (scene) => this.show(mergeProps(this.out?.props ?? [], scene)) });
+    this.beyond = createBeyond(p.world.exit);
+    p.kit.scene.add(this.beyond.group);
     this.arrivalSaved = hasFlag(people.state, mission('arrival'));
+    this.nameOwed = story.name === null && hasFlag(people.state, mission('test'));
     this.setAct();
   }
 
@@ -97,17 +111,20 @@ export class StorySystem implements RunSystem {
     this.queue({ kind: 'clock', e });
   }
 
-  /** A dawn ends `cycle`: the beats run at once on it, so the dawn's save (which comes next) holds what they did (P4-PF4). */
+  /**
+   * A dawn ends `cycle`: the beats run at once on it, so the dawn's save (which comes next) holds what they did (P4-PF4).
+   * What the run raised before it and the beats have not heard yet (a talk that closed in the night's last second) goes
+   * first in the same batch, so nothing of the old day is heard after the new one.
+   */
   onDawn(cycle: number): void {
-    this.run(0, [{ kind: 'dawn', cycle }]);
+    this.run(0, [...this.take(), { kind: 'dawn', cycle }]);
   }
 
   step(f: StepFrame): void {
     if (f.jumped) this.director.jump(); // a wake, a Continue or a debug jump: no follower walks the jump
-    const inputs = this.queued;
-    this.queued = [];
-    this.run(f.dt, inputs);
+    this.run(f.dt, this.take());
     this.stage(this.p.cutscene.actors(), f.dt);
+    this.askName(this.ctx!);
     const { flags } = this.p.people.state.story, out = this.out!;
     this.p.ui.storyView = { hud: out.hud, missions: missionRows(flags, this.ctx!.tp.day), overheard: overheard(flags) };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
@@ -124,11 +141,13 @@ export class StorySystem implements RunSystem {
 
   /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
   draw(): void {
-    if (!this.p.cutscene.filming()) this.p.props.apply(this.props());
+    if (!this.p.cutscene.filming()) this.show(this.props());
   }
 
   dispose(): void {
     this.p.props.dispose();
+    this.beyond.group.removeFromParent();
+    this.beyond.dispose();
   }
 
   /** Debug Alt+X: the first open mission is marked done now, and the toast says which. */
@@ -142,6 +161,46 @@ export class StorySystem implements RunSystem {
 
   private queue(i: StoryInput): void {
     this.queued.push(i);
+  }
+
+  /** What the run raised since the beats last ran, taken: their next batch. */
+  private take(): StoryInput[] {
+    const inputs = this.queued;
+    this.queued = [];
+    return inputs;
+  }
+
+  /**
+   * The story's props drawn (render/storyProps), and the slope beyond the exit door shown once a frame names it (the
+   * ending's `beyond` prop). The run is won out on that grass, so from then on it stays, to the run's last frame.
+   */
+  private show(props: readonly PropView[]): void {
+    this.p.props.apply(props);
+    if (props.some((v) => v.id === 'beyond' && v.state === BEYOND_SHOWN)) this.beyond.group.visible = true;
+  }
+
+  /**
+   * The name entry opens once it is asked for and no scene or talk is up (P4-X17): a beat's ask waits for them, and an
+   * old save that passed the test unnamed is asked once, by day in the base with no panel or fade up. It answers with a
+   * `named` input, which the name beat takes.
+   */
+  private askName(c: StoryCtx): void {
+    const { names, cutscene, people } = this.p;
+    if (names.isOpen || cutscene.filming() || people.talkingTo !== null) return;
+    if (this.nameAsked === null && this.nameOwed && this.story.name === null && c.tp.phase === 'day' && c.player.inBase && !this.panelUp()) {
+      this.nameAsked = suggestName(c.seed);
+    }
+    const suggestion = this.nameAsked;
+    if (suggestion === null) return;
+    this.nameAsked = null;
+    this.nameOwed = false;
+    names.open(suggestion, (name) => this.queue({ kind: 'named', name }));
+  }
+
+  /** A panel the player reads, or a fade, is up: the journal, a board, a page, the exit panel or the blackout. */
+  private panelUp(): boolean {
+    const ui = this.p.ui;
+    return ui.journal.isOpen || ui.board.isOpen || ui.pageOverlay.isOpen || ui.exitPanel.isOpen || ui.blackout.active;
   }
 
   private holdsIvo(): boolean {
@@ -160,7 +219,7 @@ export class StorySystem implements RunSystem {
     const c = (this.ctx = buildCtx(this.p, this.story, dt));
     const out = (this.out = runBeats(this.beats, c, inputs));
     this.setAct();
-    this.carryOut(out.cues, c);
+    this.carryOut(out.cues);
     if (!this.arrivalSaved && hasFlag(c.people, mission('arrival'))) {
       this.arrivalSaved = true;
       this.p.rewriteStart();
@@ -168,15 +227,15 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * The cues, in order (runCue). The name entry answers with a `named` input; a page handed over with the story's own
-   * toast shows that toast alone, the count folded in (Game.takePage); a placing is a jump for the trail; and the Husk in
-   * the trap as its burn is cued is the one its scene hides.
+   * The cues, in order (runCue). The name entry waits its moment (askName); a page handed over with the story's own toast
+   * shows that toast alone, the count folded in (Game.takePage); a placing is a jump for the trail; and the Husk a burn's
+   * cue names is the one its scene hides.
    */
-  private carryOut(cues: readonly StoryCue[], c: StoryCtx): void {
+  private carryOut(cues: readonly StoryCue[]): void {
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i];
       if (cue.kind === 'nameEntry') {
-        if (!this.p.names.isOpen) this.p.names.open(cue.suggestion, (name) => this.queue({ kind: 'named', name }));
+        if (!this.p.names.isOpen) this.nameAsked = cue.suggestion;
         continue;
       }
       const next = cues[i + 1];
@@ -185,10 +244,7 @@ export class StorySystem implements RunSystem {
         i++;
         continue;
       }
-      if (cue.kind === 'scene' && cue.id === 'huskBurns') {
-        const id = huskAt(c, cue.site);
-        this.burning = id === null ? null : { id, started: false };
-      }
+      if (cue.kind === 'scene' && cue.id === 'huskBurns') this.burning = cue.husk === undefined ? null : { id: cue.husk, started: false };
       runCue(this.p, cue);
       if (cue.kind === 'place') this.director.jump();
     }
@@ -213,16 +269,4 @@ export class StorySystem implements RunSystem {
     if (!before || Math.hypot(now.x - before.x, now.z - before.z) > 1e-3) this.director.jump();
     this.stage(ended, 0);
   }
-}
-
-/** The Husk the trap's burn takes: the nearest within FIRE.burnRadius of the trap (the fire beat's own pick), or null. */
-function huskAt(c: StoryCtx, site: SceneSite | undefined): number | null {
-  const at = site?.trap;
-  if (!at) return null;
-  let best: number | null = null, bestD = Infinity;
-  for (const h of c.husks) {
-    const d = Math.hypot(h.x - at.x, h.z - at.z);
-    if (d <= CONFIG.FIRE.burnRadius && d < bestD) [best, bestD] = [h.id, d];
-  }
-  return best;
 }
