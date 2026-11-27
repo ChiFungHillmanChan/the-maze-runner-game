@@ -1925,6 +1925,20 @@ input {
   100% { transform: rotate(0deg); }
 }
 
+@media (max-height: 560px) {
+  /* The board's sheet scrolls from here down, a little above the compact layout: the strip a toast stands in takes 64 px
+     of its height (.chart-board's padding), so at 1280x520 the worst board would otherwise shrink to 9 px text and clip.
+     The text stops at 12px, as it does under 500 px (which sets its own, later), and a window this short lets the
+     sheet take the pointer so its wheel reaches it. */
+  .chart-board-sheet {
+    font-size: max(12px, calc(15px * var(--fit)));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
+}
+
 /* Compact: screens up to 500 px tall (phones held sideways, short windows). Everything fits from 640x360 up, inside
    the safe areas. */
 @media (max-height: 500px) {

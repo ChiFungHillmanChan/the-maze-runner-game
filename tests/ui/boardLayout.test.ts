@@ -9,6 +9,11 @@ import { CONFIG } from '../../src/config';
 // Comments out, so a colon in one is no declaration.
 const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const SHORT = css.indexOf('@media (max-height: 500px)');
+// The board's own, taller breakpoint: its sheet is 64 px shorter than the HUD alone would leave it (a toast's strip), so
+// it scrolls from a little higher up than the rest of the short-screen layout does.
+const BOARD_MEDIA = /@media \(max-height: (\d+)px\) \{\s*\.chart-board-sheet \{/; // the only media block that opens on the sheet
+const BOARD_SHORT = css.search(BOARD_MEDIA);
+const BOARD_SHORT_PX = parseInt(css.match(BOARD_MEDIA)?.[1] ?? '0', 10);
 
 /** The declarations of the rules with exactly this selector inside `from`..`to` (later over earlier). */
 function rule(selector: string, from = 0, to = css.length): Record<string, string> {
@@ -42,7 +47,18 @@ test('on a phone or a short screen the sheet keeps its text at 12px or more and 
   // A short desktop's sheet takes the pointer too, or its wheel could not reach it.
   expect(short['pointer-events']).toBe('auto');
   // Desktop at a normal height is as it was: whole text, no scroll.
-  expect(rule('.chart-board-sheet', 0, SHORT).overflow).toBe('hidden');
+  expect(rule('.chart-board-sheet', 0, BOARD_SHORT).overflow).toBe('hidden');
+});
+
+test("the sheet's floor and scroll start above the 500 px short layout, where the toast's strip takes 64 px of it (1280x520)", () => {
+  expect(BOARD_SHORT).toBeGreaterThan(0);
+  expect(BOARD_SHORT).toBeLessThan(SHORT); // the short layout's rules come later and win under 500 px
+  expect(BOARD_SHORT_PX).toBeGreaterThanOrEqual(560);
+  const sheet = rule('.chart-board-sheet', BOARD_SHORT, SHORT);
+  expect(sheet['font-size']).toMatch(/^max\(12px, /);
+  expect(sheet['overflow-y']).toBe('auto');
+  expect(sheet['touch-action']).toBe('pan-y');
+  expect(sheet['pointer-events']).toBe('auto'); // its wheel reaches it
 });
 
 test('the toast is as wide as its words up to a cap, wraps centred, and in touch mode clears the mini map', () => {
@@ -75,7 +91,7 @@ test('while the board is read a toast stands above the sheet, which leaves it th
     // The top is `padding-top`, or the first length of the `padding` shorthand.
     return { top: bottom, room: parseFloat(board['padding-top']?.match(/\d+(?:\.\d+)?/)?.[0] ?? board.padding.match(/\d+(?:\.\d+)?/)![0]) };
   };
-  const desktop = standing(0, SHORT);
+  const desktop = standing(0, BOARD_SHORT);
   expect(desktop.room).toBeGreaterThanOrEqual(desktop.top);
   const short = standing(SHORT, css.length);
   expect(short.room).toBeGreaterThanOrEqual(short.top);
