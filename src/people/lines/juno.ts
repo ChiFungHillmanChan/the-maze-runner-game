@@ -208,7 +208,7 @@ export const JUNO: Script = {
     named: {
       lines: [
         "{name}. It suits you. I'd been calling you 'the new one' in my head, and it never felt kind.",
-        'How is your head? You hit that wall hard. Come here and let me look.',
+        'How is your head? A name coming back can bring a headache with it. Come here and let me look.',
       ],
       replies: [
         { text: "It's fine. Mostly.", next: 'end', effects: greeted },

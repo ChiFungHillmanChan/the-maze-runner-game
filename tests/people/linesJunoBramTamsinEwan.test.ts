@@ -380,3 +380,20 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     expect(dusk({ day: 17, rescue: 'home', flags: { [F.found]: 16, [F.home]: 17, [mission('rescue')]: 17 } })).toMatch(ALL_IN);
   });
 });
+
+describe("the final review (lane W): the deferred lines (Juno's head, Bram on Ewan's plan)", () => {
+  test("Juno's greeting by name asks after your head without saying you hit a wall: the name can come back without one", () => {
+    const named = script('juno').nodes.named.lines.join(' ');
+    expect(named).toMatch(/head/i);
+    expect(named).not.toMatch(/\bwall\b|\byou hit\b|\byou fell\b|\bwent down\b/i);
+  });
+
+  test("Bram stops saying Ewan will tell you his plan once Ewan has told you", () => {
+    const heard = (flags: Record<string, number>) =>
+      [0, 1, 2, 3].map((d) => nodeOf('bram', ctx('bram', { act: 3, day: DAY + d, flags: { 'met.bram': 1, ...through('whisper'), ...flags } })).lines[0]).join(' ');
+    expect(heard({})).toMatch(/He'll tell you/);
+    const told = heard({ [F.fire]: DAY - 2 });
+    expect(told).not.toMatch(/He'll tell you|when he's ready/);
+    expect(told).toMatch(/resin/i);
+  });
+});
