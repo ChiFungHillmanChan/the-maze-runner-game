@@ -1,11 +1,15 @@
 import type { Effect, Script } from '../talk';
 
 // Rook, the leader (spec §6.2): fair, tired, and carrying the base. He meets the newcomer out of the cage and gives
-// the three rules (§7, beat 2). The common set, plus the rules and his word on the maze.
+// the three rules (§7, beat 2), then offers the walk round. The common set, plus the rules, his word on the maze, the
+// story's acts (how the rescue ended; the nights turning bad), the council once the way out is found, and the choice of
+// when to go. His flags are at the script's cap (the chains count once), so he has no greeting by name of his own: the
+// cap leaves no room for the name and a once-flag beside the tour and the three council flags.
 
 const met: Effect[] = [{ flag: 'met.rook' }, { trust: 'intro' }];
 const rules: Effect[] = [{ flag: 'rook.rules' }];
 const step1: Effect[] = [{ flag: 'story.rook.1' }, { trust: 'storyStep' }];
+const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.rook.${n}` }, { trust: 'storyStep' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'What are the marks scratched on the cage rim?', when: { notFlag: 'story.rook.1' }, next: 'marks' };
 
@@ -14,6 +18,24 @@ export const ROOK: Script = {
   openers: [
     { when: { notFlag: 'met.rook' }, node: 'intro' },
     { when: { notFlag: 'rook.rules' }, node: 'rules' },
+    // The council, once the code and the way out are found and the day is 40 or later: Act 4, which is exactly when the
+    // council's mission opens (actFor), at any hour, since the fire is at dusk. Read as the act rather than as the two
+    // missions and a day: a day range makes the script's walk ten times longer, and two more flags are no room it has.
+    { when: { act: [4], notFlag: 'rook.council' }, node: 'councilOffer' },
+    // Once it has been called: the choice of when, then the word that it is set. Said the same whichever night was chosen,
+    // and on whichever day, since tomorrow night is, a day later, tonight.
+    { when: { flag: 'council.tonight' }, node: 'settled' },
+    { when: { flag: 'council.tomorrow' }, node: 'settled' },
+    { when: { flag: 'rook.council' }, node: 'choice' },
+    // The personal story, in turn: each is offered at his next talk until it is taken up.
+    { when: { trust: [2, 3], flag: 'story.rook.1', notFlag: 'story.rook.2' }, node: 'lostOffer', everyday: true },
+    { when: { trust: [2, 3], flag: 'story.rook.2', notFlag: 'story.rook.3' }, node: 'changeOffer', everyday: true },
+    { when: { trust: [3, 3], act: [3, 4], flag: 'story.rook.3', notFlag: 'story.rook.4' }, node: 'standOffer', everyday: true },
+    // The acts: how the rescue ended, in Act 2; the nights turning, in Act 3. Level 0 keeps his wary node.
+    { when: { act: [2], rescue: ['home'], trust: [1, 3] }, node: 'ivoBack', everyday: true },
+    { when: { act: [2], rescue: ['lost'], trust: [1, 3] }, node: 'ivoLost', everyday: true },
+    { when: { act: [2], rescue: ['left'], trust: [1, 3] }, node: 'ivoLeft', everyday: true },
+    { when: { act: [3], trust: [1, 3] }, node: 'watch', everyday: true },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -39,11 +61,14 @@ export const ROOK: Script = {
         'Be friendly to each other.',
         'Everyone has a duty. Be part of the team and work.',
         'Never go out into the maze.',
+        "That's all of them. If there's light left, I'll walk you round the place: cookhouse, fields, the healer, the Chart House, the fire.",
       ],
       replies: [
         { text: "I'll keep them.", next: 'end', effects: rules },
         { text: 'Why never the maze?', next: 'whyMaze', effects: rules },
         { text: 'Who made them?', next: 'whoMade', effects: rules },
+        // The walk round, offered with the rules and only while there is daylight for it: the tour runs in the day.
+        { text: 'Yes. Show me round.', when: { phase: ['day'] }, next: 'end', effects: [...rules, { flag: 'rook.tour' }] },
       ],
     },
     whyMaze: {
@@ -146,6 +171,191 @@ export const ROOK: Script = {
       replies: [
         { text: "Eat it while it's warm.", next: 'end' },
         { text: 'Someone has to remind you.', next: 'end' },
+      ],
+    },
+    // The story's acts. Each stands in for his trust's node, with its own two replies, the story and the meal.
+    ivoBack: {
+      lines: ["Ivo's home. Up, complaining, and eating everything he's given. I've never been so glad to hear someone grumble."],
+      replies: [
+        { text: 'Is he all right?', next: 'ivoWell' },
+        { text: 'Anyone would have done it.', next: 'anyone' },
+        story,
+        meal,
+      ],
+    },
+    ivoWell: {
+      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno has him by the fire where she can watch him."],
+      replies: [
+        { text: "That's a relief.", next: 'end' },
+        { text: "I'll look in on him.", next: 'end' },
+      ],
+    },
+    anyone: {
+      lines: ["No. They wouldn't. Most would have stayed in and told themselves it was too late. You went. I won't forget it."],
+      replies: [
+        { text: 'I was frightened the whole way.', next: 'end' },
+        { text: "I'd do it again.", next: 'end' },
+      ],
+    },
+    ivoLost: {
+      lines: ["We didn't get Ivo back. I've said his name at the fire, and I'll say it again tomorrow. It's all there is to do, and I do it."],
+      replies: [
+        { text: "I'm sorry, Rook.", next: 'sorry' },
+        { text: 'Could I have done more?', next: 'more' },
+        story,
+        meal,
+      ],
+    },
+    ivoLeft: {
+      lines: ["You left Ivo out there. I'm not going to pretend I know what I'd have done. I'd like to think I'd have stayed. I don't know."],
+      replies: [
+        { text: "I couldn't carry him.", next: 'sorry' },
+        { text: "I've thought of nothing else.", next: 'more' },
+        story,
+        meal,
+      ],
+    },
+    sorry: {
+      lines: ["Thank you. He'd have said it was nobody's fault, and then complained about the cold for a week."],
+      replies: [
+        { text: 'He would have.', next: 'end' },
+        { text: 'I keep hearing him.', next: 'end' },
+      ],
+    },
+    more: {
+      lines: ["Don't go through it again. It won't change anything. I've tried it with every day I've lost, and it never has."],
+      replies: [
+        { text: "I'll try to stop.", next: 'end' },
+        { text: "I don't think I can yet.", next: 'end' },
+      ],
+    },
+    watch: {
+      lines: ["The nights have gone wrong. Nobody says it. They just sleep badly and talk less. A base that is afraid starts to keep things from me."],
+      replies: [
+        { text: 'What do you want me to do?', next: 'watchDo' },
+        { text: "I've noticed it too.", next: 'noticed' },
+        story,
+        meal,
+      ],
+    },
+    watchDo: {
+      lines: ["Nothing rash. Watch, and tell me what you're sure of. Not what you suspect. A suspicion spreads faster than anything out there."],
+      replies: [
+        { text: 'Understood.', next: 'end' },
+        { text: "And if I'm only half sure?", next: 'end' },
+      ],
+    },
+    noticed: {
+      lines: ["Good. Then there are two of us worried, and that's one more than I had last week."],
+      replies: [
+        { text: 'Worry is not a plan.', next: 'end' },
+        { text: "I'll keep my eyes open.", next: 'end' },
+      ],
+    },
+    // The personal story's later steps.
+    lostOffer: {
+      lines: ["Sit a moment. You asked about the marks once. There's a name that goes with them, and I never gave it you."],
+      replies: [
+        { text: "I'm listening.", next: 'lost' },
+        { text: 'Another time.', next: 'end' },
+      ],
+    },
+    lost: {
+      lines: [
+        "Wick. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
+        "She went to look at a wall that had moved, near dusk. She said she'd be back before the gates shut. I said fine.",
+        "I heard them shut from the cookhouse, and I didn't run. I stood there with a bowl in my hands.",
+        "I've told myself ten ways that running wouldn't have helped. I've never believed one of them.",
+      ],
+      replies: [
+        { text: "It wasn't yours to stop.", next: 'end', effects: step(2) },
+        { text: 'Did you tell anyone?', next: 'end', effects: step(2) },
+      ],
+    },
+    changeOffer: {
+      lines: ["I want to ask you something. Not as the one who gives out the duties. As someone who's heard you talk."],
+      replies: [
+        { text: 'Ask.', next: 'change' },
+        { text: 'Not now.', next: 'end' },
+      ],
+    },
+    change: {
+      lines: [
+        'Three rules. They keep people alive, and I would say them again tomorrow. The third is the one I never let anyone reword.',
+        "So: if you could change one thing about how this place is run, what would it be? Say it straight. I'd rather be told than obeyed.",
+      ],
+      replies: [
+        { text: 'Let the runners say what they see before you decide.', next: 'changeHeard', effects: step(3) },
+        { text: 'Let people say out loud what they are afraid of.', next: 'changeHeard', effects: step(3) },
+      ],
+    },
+    changeHeard: {
+      lines: ["Hm. I've heard worse from people who've been here years. I'll think on it. I won't promise you anything, so don't wait on one."],
+      replies: [
+        { text: "That's all I ask.", next: 'end' },
+        { text: "Don't think too long.", next: 'end' },
+      ],
+    },
+    standOffer: {
+      lines: ["Come and sit with me. This one is heavier, and I'd rather say it once."],
+      replies: [
+        { text: 'Go on.', next: 'stand' },
+        { text: 'Not today.', next: 'end' },
+      ],
+    },
+    stand: {
+      lines: [
+        "A day will come when I have to put something in front of everyone and ask them to choose. Something that can't be undone.",
+        "They'll look at me first. They always do. And I'll be tired, and I'll want to give an order and have it over.",
+        "When it comes, stand next to me. Not in front, not behind. Where they can see you. If I'm wrong, say so out loud.",
+      ],
+      replies: [
+        { text: "I'll stand there.", next: 'end', effects: step(4) },
+        { text: "If you're wrong, I'll say so.", next: 'end', effects: step(4) },
+      ],
+    },
+    // Act 4: the council, and when to go.
+    councilOffer: {
+      lines: [
+        "You've been carrying something, {name}. It's in how you walk. Whatever it is, I want it said at the fire, to everyone at once.",
+        "I won't decide this alone. Not this. Shall I call them?",
+      ],
+      replies: [
+        { text: 'Yes. Call them.', next: 'end', effects: [{ flag: 'rook.council' }] },
+        { text: 'Why everyone?', next: 'whyAll' },
+        { text: 'Not yet.', next: 'end' },
+      ],
+    },
+    whyAll: {
+      lines: ["Because it's all of us who would go, or all of us who would stay. One person shouldn't hold that. Not even me."],
+      replies: [
+        { text: 'Then call them.', next: 'end', effects: [{ flag: 'rook.council' }] },
+        { text: 'Give me a little longer.', next: 'end' },
+      ],
+    },
+    choice: {
+      lines: [
+        "They've heard it all, and the fire's gone quiet. So that's what we know. What's left is when.",
+        "Tonight if you can. Tomorrow night if you need the day. Not yet is allowed, too. I'll ask again.",
+      ],
+      replies: [
+        { text: 'Tonight.', when: { phase: ['day'] }, next: 'end', effects: [{ flag: 'council.tonight' }] },
+        { text: 'Tomorrow night.', next: 'end', effects: [{ flag: 'council.tomorrow' }] },
+        { text: 'Not yet.', next: 'end' },
+      ],
+    },
+    settled: {
+      lines: ["It's settled. We go together, on the night we chose, when the light goes. Eat, rest, and see Ewan about the firebrands."],
+      replies: [
+        { text: "I'll be ready.", next: 'end' },
+        { text: 'Is everyone coming?', next: 'everyone' },
+      ],
+    },
+    everyone: {
+      lines: ["Everyone who will. I won't drag anyone, and I won't leave anyone who asks to come."],
+      replies: [
+        { text: "That's right.", next: 'end' },
+        { text: "I'm afraid too.", next: 'end' },
       ],
     },
     marks: {
