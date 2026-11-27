@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CLIP_NAMES, buildKit, motionClips, prepareBody, yieldToBrowser } from '../../src/render/characters';
+import { CLIP_NAMES, buildKit, loadCharacters, motionClips, prepareBody, yieldToBrowser } from '../../src/render/characters';
 
 // The title waits on the kit, so building it hands the browser a turn between pieces of work, and the kit is the same.
 
@@ -63,4 +63,54 @@ test('the browser yield resolves, with or without animation frames', async () =>
   } finally {
     delete g.requestAnimationFrame;
   }
+});
+
+// The parses take turns: every file downloads at once, but each GLB is parsed in a task of its own.
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+test('loadCharacters downloads every file at once, then parses them one at a time with a yield before each', async () => {
+  const events: string[] = [];
+  let downloading = 0, mostDownloading = 0, parsing = 0, mostParsing = 0;
+  vi.stubGlobal('ProgressEvent', class { constructor(readonly type: string) {} }); // node has none, and FileLoader reports progress with it
+  vi.stubGlobal('fetch', async (req: Request | string) => {
+    const url = typeof req === 'string' ? req : req.url;
+    const file = url.slice(url.lastIndexOf('/') + 1);
+    mostDownloading = Math.max(mostDownloading, ++downloading);
+    await new Promise((r) => setTimeout(r, 5)); // every request is in flight before any answers
+    downloading--;
+    events.push(`got ${file}`);
+    return new Response(readFileSync(`public/characters/${file}`));
+  });
+  const realParse = GLTFLoader.prototype.parse;
+  vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation(function (this: GLTFLoader, data, path, onLoad, onError) {
+    mostParsing = Math.max(mostParsing, ++parsing);
+    events.push('parse');
+    realParse.call(this, data, path, (g) => { parsing--; events.push('parsed'); onLoad(g); }, onError);
+  });
+
+  const kit = await loadCharacters('http://test/characters/', BODY_IDS, async () => {
+    events.push('yield');
+  });
+
+  expect(mostDownloading).toBe(BODY_IDS.length + 1);
+  expect(mostParsing).toBe(1);
+  const parses = events.flatMap((e, i) => (e === 'parse' ? [i] : []));
+  expect(parses).toHaveLength(BODY_IDS.length + 1);
+  for (const i of parses) expect(events.slice(i - 1, i + 2), `parse at ${i}`).toEqual(['yield', 'parse', 'parsed']);
+
+  // The kit is the one the old path built: the same bodies, clips and tracks in the same order.
+  vi.restoreAllMocks();
+  const [a, ...ab] = await Promise.all([parseGlb('anims.glb'), ...BODY_IDS.map((id) => parseGlb(`${id}.glb`))]);
+  const old = await buildKit(BODY_IDS, ab.map((g) => g.scene), a.animations, () => Promise.resolve());
+  expect([...kit.bodies.keys()]).toEqual([...old.bodies.keys()]);
+  for (const id of BODY_IDS) {
+    expect(shape(kit.bodies.get(id)!.mesh.geometry), id).toEqual(shape(old.bodies.get(id)!.mesh.geometry));
+    expect(kit.bodies.get(id)!.parts, id).toEqual(old.bodies.get(id)!.parts);
+  }
+  expect([...kit.clips.keys()]).toEqual([...old.clips.keys()]);
+  for (const [motion, clip] of old.clips) expect(clipShape(kit.clips.get(motion)!), motion).toEqual(clipShape(clip));
 });

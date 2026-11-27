@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
@@ -317,13 +317,19 @@ export async function buildKit(
 
 /**
  * Loads `bodies` and the clips from `baseUrl` (ending in `/`): `<BodyId>.glb` each and `anims.glb`. The title waits on
- * this, so it hands the browser a turn (`yieldNow`) between the pieces of work after the download.
+ * this, so the downloads run at once but the parses take turns: each GLB is parsed in a task of its own, after
+ * `yieldNow`, rather than all seventeen piling up in a few long ones. Then it hands the browser a turn between the
+ * pieces of work that follow (buildKit).
  */
 export async function loadCharacters(baseUrl: string, bodies: readonly BodyId[], yieldNow: YieldNow = yieldToBrowser): Promise<CharacterKit> {
-  const loader = new GLTFLoader();
-  const [anims, ...loaded] = await Promise.all([
-    loader.loadAsync(`${baseUrl}anims.glb`),
-    ...bodies.map((id) => loader.loadAsync(`${baseUrl}${id}.glb`)),
-  ]);
+  const files = new THREE.FileLoader().setResponseType('arraybuffer');
+  const bytes = await Promise.all(['anims', ...bodies].map((name) => files.loadAsync(`${baseUrl}${name}.glb`) as Promise<ArrayBuffer>));
+  const gltf = new GLTFLoader();
+  const parsed: GLTF[] = [];
+  for (const data of bytes) {
+    await yieldNow();
+    parsed.push(await gltf.parseAsync(data, baseUrl));
+  }
+  const [anims, ...loaded] = parsed;
   return buildKit(bodies, loaded.map((g) => g.scene), anims.animations, yieldNow);
 }
