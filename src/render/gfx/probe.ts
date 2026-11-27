@@ -25,7 +25,10 @@ const WARMUP = 20;
 const MEASURE = 60;
 /** Fewest measured frames before one that averages over twice the limit ends its preset early. */
 const MIN_EARLY = 10;
+/** How long the test may measure, from the first frame it draws: building and compiling the first preset are not counted. */
 const DEADLINE_MS = 8000;
+/** How long the test may take in all, from the call, however slow its compiles. */
+const WALL_CAP_MS = 20_000;
 const SLOTS = 6;
 
 /** A 512 px noise texture from an integer hash, so the same every time. */
@@ -188,8 +191,14 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
 
 /**
  * Draws the test scene at High (or the chip's cap), Medium, then Low, stopping at the first preset that fits, and
- * resolves what it measured. A software chip resolves [] without drawing. Stopped early (abort, hidden tab) before a
- * preset fits it resolves []; at the 8 s deadline it resolves the presets measured so far. Always restores the renderer.
+ * resolves what it measured. Always restores the renderer. What it resolves:
+ * - The presets measured, ending at the first that fits or at Low.
+ * - Cut short, by DEADLINE_MS of measuring (counted from its first frame) or WALL_CAP_MS from the call: the presets
+ *   measured, then the one in progress as not fitting, with a finite time over its limit (R15h). Never [], so a computer
+ *   too slow to finish gets an answer (Low) and is not tested again on every load.
+ * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
+ * - [] for a software chip, without drawing (Auto's answer there is Low, unmeasured).
+ * - [] when the test scene could not be set up or a frame failed: no measurement is better than a wrong one.
  */
 export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal): Promise<Measured[]> {
   const chip = classifyRenderer(rendererString(r));
@@ -227,6 +236,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       done = true;
       cancelAnimationFrame(raf);
       clearTimeout(deadline);
+      clearTimeout(wallCap);
       signal.removeEventListener('abort', onStop);
       document.removeEventListener('visibilitychange', onStop);
       try {
@@ -252,7 +262,21 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const onStop = (): void => {
       if (signal.aborted || document.hidden) finish(fitted() ? results : []);
     };
-    const deadline = setTimeout(() => finish(results), DEADLINE_MS);
+    /**
+     * Time is up (R15h): the preset in progress, measuring or still being prepared, does not fit. Its time is what it
+     * measured so far, but at least twice its limit, and finite, so the record it goes into is kept.
+     */
+    const cutShort = (): void => {
+      if (done) return;
+      const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
+      const n = gpu ? gpuSamples.length : frameSamples.length;
+      const mean = n > 0 ? (gpu ? gpuSum : frameSum) / n : 0;
+      results.push({ preset: presets[idx], ms: Math.max(mean, 2 * limit(gpu)), gpu });
+      finish(results);
+    };
+    /** Started by the first frame drawn (R15i). */
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const wallCap = setTimeout(cutShort, WALL_CAP_MS);
     signal.addEventListener('abort', onStop);
     document.addEventListener('visibilitychange', onStop);
 
@@ -311,6 +335,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const tick = (now: number): void => {
       if (done) return;
       if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
+      deadline ??= setTimeout(cutShort, DEADLINE_MS); // the first warm-up frame of the first preset
       try {
         timer?.poll();
         const timed = measuring && timer !== null && timer.begin(idx);

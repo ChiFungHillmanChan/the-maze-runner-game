@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Measured } from '../../../src/render/gfx/auto';
 import type { Device } from '../../../src/render/gfx/settings';
-import { StartOnce, loadPlan, testRecord, warmWhenIdle } from '../../../src/render/gfx/startup';
+import { StartOnce, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
@@ -117,4 +117,10 @@ test('a graphics test measuring when the page goes idle is waited out; the warm-
   await new Promise((resolve) => setTimeout(resolve, 0));
   r.goIdle();
   expect(r.log).toEqual(['warm']);
+});
+
+test('a context lost while the load test is marked counts as the test failing: Auto is Low, unmeasured (R18j)', () => {
+  expect(lostDuringTest(true, INTEL)).toEqual({ renderer: INTEL, preset: 'low', measured: [] });
+  expect(lostDuringTest(false, INTEL)).toBeNull(); // Test again, or no test: nothing is saved
+  expect(testRecord(INTEL, desktop, [])).toBeNull(); // and the aborted test's own [] saves nothing after it
 });

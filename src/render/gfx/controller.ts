@@ -35,6 +35,11 @@ export type ReadonlySettings = Readonly<Omit<GraphicsSettings, 'values' | 'auto'
   readonly auto: ReadonlyAutoRecord | null;
 };
 
+/** Whether two sets of values are the same, field by field. */
+function sameValues(a: Readonly<GraphicsValues>, b: Readonly<GraphicsValues>): boolean {
+  return (Object.keys(a) as (keyof GraphicsValues)[]).every((k) => a[k] === b[k]);
+}
+
 /** The levels of each setting a step can lower, lowest first: a step must be strictly below the saved level. */
 const LEVELS: Partial<Record<SettingKey, readonly unknown[]>> = {
   shadows: ['off', 'low', 'medium', 'high', 'ultra'],
@@ -170,6 +175,23 @@ export class GraphicsController {
     }
     this.save();
     this.emit();
+  }
+
+  /**
+   * Auto with nothing measured stands on the device's guess, which can change once the graphics chip is read (the
+   * fallback closure): its values follow it. Saves no record, so the test still runs; does nothing when the guess
+   * gives the same values, Auto has measured, or Auto is not the choice.
+   */
+  refreshAuto(): void {
+    if (this.s.choice !== 'auto' || this.s.auto !== null) return;
+    const next = choose(this.s, 'auto', this.d, this.autoPreset());
+    if (sameValues(next.values, this.s.values)) return;
+    this.s = next;
+    this.refresh();
+    this.rebuildSmooth();
+    this.lastStep = null;
+    this.last = -Infinity;
+    this.saveApplyNotify();
   }
 
   markFirstRunDone(): void {

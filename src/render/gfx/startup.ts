@@ -41,6 +41,15 @@ export function testRecord(renderer: string, d: Device, measured: readonly Measu
 }
 
 /**
+ * The graphics context was lost (R18j). While the load test is marked (`testMarked`), that counts as the test failing,
+ * as a crash would: Auto is saved as Low, unmeasured, for `renderer`, so the next load does not test (and fault)
+ * again. Otherwise (Test again, or no test) null: nothing is saved.
+ */
+export function lostDuringTest(testMarked: boolean, renderer: string): AutoRecord | null {
+  return testMarked ? { renderer, preset: 'low', measured: [] } : null;
+}
+
+/**
  * Runs `start` once, at the first go(), unless cancel() came first. The load's test starts when the people have loaded
  * or the first-start card opens, whichever comes first, and never once a run has begun (R18h).
  */

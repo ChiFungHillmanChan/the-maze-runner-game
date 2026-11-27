@@ -16,7 +16,7 @@ import { crashNotice, restoredNotice } from './render/gfx/copy';
 import { START_OK_MS, crashedLastStart, markStarted, markStarting } from './render/gfx/crashGuard';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, presetOf, type Device, type Preset } from './render/gfx/settings';
-import { StartOnce, loadPlan, testRecord, warmWhenIdle } from './render/gfx/startup';
+import { StartOnce, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
@@ -60,8 +60,11 @@ const touchOn = (): boolean => touchMode !== 'off';
  * way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
 const device: Device = { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
-/** Auto's preset until the test has measured this computer: by the device alone, as the chip is not read yet. */
-const fallback = fallbackPreset(classifyRenderer(''), device);
+/**
+ * Auto's preset until the test has measured this computer: by the device alone until the renderer exists, then by the
+ * graphics chip too (R18i).
+ */
+let fallback = fallbackPreset(classifyRenderer(''), device);
 let game: Game | null = null;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
 const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
@@ -74,6 +77,8 @@ const renderer = createRenderer(app, graphics.effective().smoothing && !crashed)
 const rendererName = rendererString(renderer);
 const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
+fallback = fallbackPreset(chipClass, device);
+graphics.refreshAuto(); // Auto with nothing measured follows the better guess (an integrated chip: Medium, not High)
 const plan = loadPlan(crashed, chipClass, needsTest(graphics.settings.auto, rendererName));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
@@ -194,7 +199,15 @@ function notify(text: string): void {
 guardContext(renderer.domElement, {
   lost: () => {
     contextLost = true;
-    abort.abort(); // a test measuring a lost context could find a preset fits that does not (R18c)
+    // Lost during the load test: the test failed, as a crash would count it (R18j). Auto is Low, unmeasured, and the
+    // mark is cleared with it, so the next load neither tests (and faults) again nor lowers again for a crash.
+    const failed = lostDuringTest(testMarked, rendererName);
+    if (failed) {
+      graphics.setAuto(failed);
+      markStarted(kv);
+      testMarked = false;
+    }
+    abort.abort(); // a test measuring a lost context could find a preset fits that does not (R18c); it saves nothing
     game?.stop();
     document.exitPointerLock(); // the mouse comes back, for Reload; the run sees it go and pauses
     overlay.lost();
@@ -252,6 +265,12 @@ const loadTest = new StartOnce(() => {
 });
 if (!plan.test) loadTest.cancel();
 void quiet.then(() => loadTest.go());
+// A reload or a closed tab while the load test runs is no crash (R18k). A hang or a crashed tab never gets here.
+addEventListener('pagehide', () => {
+  if (!testMarked) return;
+  markStarted(kv);
+  testMarked = false;
+});
 
 /**
  * Test again in Settings (R18d): once the page is quiet, runs the test, or joins the one running. A run stops drawing

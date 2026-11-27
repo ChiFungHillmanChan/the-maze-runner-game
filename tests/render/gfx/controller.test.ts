@@ -764,3 +764,65 @@ describe('drawDue, the frame-rate limit', () => {
     expect(drawn).toBeLessThanOrEqual(64);
   });
 });
+
+describe('refreshAuto: the guess follows the real chip once it is read (R18i)', () => {
+  /** A controller made while the chip was unread (the '' guess, High on a desktop), and the guess it reads now. */
+  function guessRig(): { kv: FakeKV; c: GraphicsController; view: FakeView; emits: number[]; setGuess(p: Preset): void } {
+    const kv = new FakeKV();
+    let guess: Preset = 'high';
+    const view = new FakeView();
+    const c = new GraphicsController(kv, loadGraphics(kv, desk, 'auto', guess), desk, () => guess, () => {});
+    c.attach(view);
+    const emits = [0];
+    c.subscribe(() => emits[0]++);
+    return { kv, c, view, emits, setGuess: (p) => (guess = p) };
+  }
+
+  test('integrated chip, Auto, nothing measured: High from the first guess, then Medium; no record is saved', () => {
+    const r = guessRig();
+    expect(r.c.autoPreset()).toBe('high');
+    expect(r.c.effective()).toEqual(presetValues('high', desk));
+    r.setGuess('medium'); // fallbackPreset('integrated', desk)
+    const before = r.view.calls.length;
+    r.c.refreshAuto();
+    expect(r.c.autoPreset()).toBe('medium');
+    expect(r.c.effective()).toEqual(presetValues('medium', desk));
+    expect(r.c.settings.auto).toBeNull(); // the test still runs
+    expect(r.kv.saved().auto).toBeNull();
+    expect((r.kv.saved().values as GraphicsValues).shadows).toBe('medium');
+    expect(r.view.calls.length).toBe(before + 1);
+    expect(r.emits[0]).toBe(1);
+  });
+
+  test('nothing to do when the guess is the same, Auto has measured, or Auto is not the choice', () => {
+    const same = guessRig();
+    same.c.refreshAuto();
+    expect(same.emits[0]).toBe(0);
+
+    const measured = guessRig();
+    const record: AutoRecord = { renderer: 'x', preset: 'high', measured: [{ preset: 'high', ms: 9 }] };
+    measured.c.setAuto(record);
+    const emits = measured.emits[0];
+    measured.setGuess('low');
+    measured.c.refreshAuto();
+    expect(measured.c.autoPreset()).toBe('high');
+    expect(measured.emits[0]).toBe(emits);
+
+    const chosen = guessRig();
+    chosen.c.choose('ultra');
+    const emitsChosen = chosen.emits[0];
+    chosen.setGuess('low');
+    chosen.c.refreshAuto();
+    expect(chosen.c.effective()).toEqual(presetValues('ultra', desk));
+    expect(chosen.emits[0]).toBe(emitsChosen);
+  });
+
+  test('Show frame rate stays as the player set it', () => {
+    const r = guessRig();
+    r.c.set('showFps', true);
+    r.setGuess('medium');
+    r.c.refreshAuto();
+    expect(r.c.effective().showFps).toBe(true);
+    expect(r.c.settings.choice).toBe('auto');
+  });
+});
