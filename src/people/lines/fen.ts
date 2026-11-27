@@ -35,7 +35,8 @@ export const FEN: Script = {
     // Her story, a step a day at the soonest.
     { when: { trust: [2, 3], flag: 'story.fen.1', notFlag: 'story.fen.2', since: { flag: 'story.fen.1', days: 1 } }, node: 'storyName' },
     { when: { trust: [2, 3], flag: 'story.fen.2', notFlag: 'story.fen.3', since: { flag: 'story.fen.2', days: 1 } }, node: 'storyLoss' },
-    { when: { trust: [3, 3], flag: 'story.fen.3', notFlag: 'story.fen.4', since: { flag: 'story.fen.3', days: 2 } }, node: 'storyKid' },
+    // The last at the pen, where she works some part of every day: its scene is her in the straw with the kid.
+    { when: { trust: [3, 3], flag: 'story.fen.3', notFlag: 'story.fen.4', since: { flag: 'story.fen.3', days: 2 }, at: ['pen'] }, node: 'storyKid' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },

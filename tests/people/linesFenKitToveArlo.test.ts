@@ -7,6 +7,8 @@ import { CONFIG } from '../../src/config';
 import { F, MISSION_IDS, TALK_SETS, mission, type MissionId } from '../../src/story/ids';
 import { actFor } from '../../src/story/missions';
 import { npcDef } from '../../src/people/cast';
+import type { PlaceId } from '../../src/people/places';
+import { plannedStops, stopsFor } from '../../src/people/routine';
 
 // The writing for Fen, Kit, Tove and Arlo (Phase 4, Task 31): their personal stories, the act lines, the greeting by
 // name, the reactions to the rescue and what the story's beats ask their talks to offer.
@@ -92,8 +94,12 @@ describe('the story runs three or four steps', () => {
   /** Step `n`'s flag, and the flags of the steps before it, each set three days back. */
   const before = (id: NpcId, n: number): Record<string, number> =>
     Object.fromEntries(Array.from({ length: n - 1 }, (_, i) => [`story.${id}.${i + 1}`, 37]));
+  // Fen's last step waits for her to be at the pen (its scene is filmed there), so her talks are had at the pen.
   const base = (id: NpcId, n: number, o: Partial<TalkCtx> = {}) =>
-    ctx(id, { day: 40, act: 3, trust: 90, rescue: 'home', flags: { ...met(id, 1), ...(id === 'kit' ? { [F.tip]: 30 } : {}), ...before(id, n) }, ...o });
+    ctx(id, {
+      day: 40, act: 3, trust: 90, rescue: 'home', ...(id === 'fen' ? { at: 'pen' as const } : {}),
+      flags: { ...met(id, 1), ...(id === 'kit' ? { [F.tip]: 30 } : {}), ...before(id, n) }, ...o,
+    });
 
   for (const id of GROUP) {
     test(`${id}: steps 1 to 4, each offered in turn`, () => {
@@ -490,6 +496,27 @@ describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
     // Nobody's Act 4 line opens "Whatever's coming" or "Whatever comes".
     for (const [id, s] of Object.entries(SCRIPTS)) {
       for (const l of s.everyday.filter((x) => x.when?.act?.includes(4))) expect(l.text, `${id}: ${l.text}`).not.toMatch(/^Whatever(?:'s)? com/);
+    }
+  });
+});
+
+describe('the final review (lane W): the story scenes play where they are set (B2-I5)', () => {
+  test("Fen's last step, and her scene in the straw, wait until she is at the pen, where she works every day", () => {
+    const fen = SCRIPTS.fen;
+    const c = (at?: PlaceId) =>
+      ctx('fen', { day: 40, trust: 90, act: 3, rescue: 'home', at, flags: { ...met('fen'), 'story.fen.1': 30, 'story.fen.2': 32, 'story.fen.3': 34 } });
+    expect(offers(fen, c('pen'), { flag: 'story.fen.4' })).not.toBeNull();
+    for (const at of [undefined, 'cookhouse', 'campfire', 'fields', 'healer'] as const) {
+      expect(offers(fen, c(at), { flag: 'story.fen.4' }), String(at)).toBeNull();
+    }
+    // She is at the pen some part of every day as planned, and a day hurt at the healer's is never followed by
+    // another, so the gate never strands the step for more than a day.
+    for (const seed of [1, 2, 3]) {
+      const atPen = (day: number, stops: typeof plannedStops) => stops(npcDef('fen'), day, seed).some((s) => s.place === 'pen');
+      for (let day = 1; day <= 60; day++) {
+        expect(atPen(day, plannedStops), `seed ${seed}, day ${day}`).toBe(true);
+        if (!atPen(day, stopsFor)) expect(atPen(day + 1, stopsFor), `seed ${seed}, days ${day} and ${day + 1}`).toBe(true);
+      }
     }
   });
 });

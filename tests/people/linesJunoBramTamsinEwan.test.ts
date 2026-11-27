@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { NpcId } from '../../src/people/cast';
+import { npcDef, type NpcId } from '../../src/people/cast';
+import { plannedStops, stopsFor } from '../../src/people/routine';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import { TALK_LIMITS, checkScript, chooseReply, offers, openTalk, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
@@ -29,6 +30,8 @@ const known = (npc: NpcId): Record<string, number> => ({
 });
 const story = (npc: NpcId, upTo: number, day = DAY - 3): Record<string, number> =>
   Object.fromEntries(Array.from({ length: upTo }, (_, i) => [`story.${npc}.${i + 1}`, day]));
+/** `ctx`, with Ewan at his workshop (where his last step waits for him). */
+const atWork = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => ctx(npc, { ...(npc === 'ewan' ? { at: 'workshop' as const } : {}), ...o });
 const script = (npc: NpcId): Script => SCRIPTS[npc]!;
 const nodeOf = (npc: NpcId, c: TalkCtx) => {
   const t = openTalk(script(npc), c);
@@ -80,6 +83,8 @@ describe('the personal stories run three or four steps', () => {
         const trust = [0, 0, 30, 60, 80][step];
         const below = [0, 0, 5, 30, 60][step];
         const flags = { ...known(npc), ...story(npc, step - 1) };
+        // Ewan's last step is filmed at his bench, so it waits for him to be at the workshop: his talks here are had there.
+        const ctx = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => atWork(npc, o);
         const path = offers(s, ctx(npc, { trust, flags }), want);
         expect(path, `step ${step} is told at trust ${trust}`).not.toBeNull();
         // Not before the step before it, not too soon after it, not without the trust, and only the once.
@@ -108,7 +113,7 @@ describe('the personal stories run three or four steps', () => {
 
   test("Ewan's last step plays his scene, whichever way it ends", () => {
     const flags = { ...known('ewan'), ...story('ewan', 3) };
-    const c = ctx('ewan', { trust: 80, flags });
+    const c = ctx('ewan', { trust: 80, flags, at: 'workshop' });
     const view = nodeOf('ewan', c);
     const ending = view.replies.map((r) => chooseReply(script('ewan'), view, r.index, c).effects).filter((e) => e.some((x) => 'flag' in x && x.flag === 'story.ewan.4'));
     expect(ending.length).toBeGreaterThanOrEqual(2);
@@ -395,5 +400,25 @@ describe("the final review (lane W): the deferred lines (Juno's head, Bram on Ew
     const told = heard({ [F.fire]: DAY - 2 });
     expect(told).not.toMatch(/He'll tell you|when he's ready/);
     expect(told).toMatch(/resin/i);
+  });
+});
+
+describe('the final review (lane W): the story scenes play where they are set (B2-I5)', () => {
+  test("Ewan's last step, and his scene at the bench, wait until he is at the workshop, where he works every day", () => {
+    const flags = { ...known('ewan'), ...story('ewan', 3) };
+    const want = { flag: 'story.ewan.4' };
+    expect(offers(script('ewan'), ctx('ewan', { trust: 80, flags, at: 'workshop' }), want)).not.toBeNull();
+    for (const at of [undefined, 'campfire', 'fields', 'cookhouse', 'cage'] as const) {
+      expect(offers(script('ewan'), ctx('ewan', { trust: 80, flags, at }), want), String(at)).toBeNull();
+    }
+    // He is at the workshop some part of every day as planned, a supplies day at the cage included, and a day hurt at
+    // the healer's is never followed by another, so the gate never strands the step for more than a day.
+    for (const seed of [1, 2, 3]) {
+      const atBench = (day: number, stops: typeof plannedStops) => stops(npcDef('ewan'), day, seed).some((s) => s.place === 'workshop');
+      for (let day = 1; day <= 60; day++) {
+        expect(atBench(day, plannedStops), `seed ${seed}, day ${day}`).toBe(true);
+        if (!atBench(day, stopsFor)) expect(atBench(day + 1, stopsFor), `seed ${seed}, days ${day} and ${day + 1}`).toBe(true);
+      }
+    }
   });
 });
