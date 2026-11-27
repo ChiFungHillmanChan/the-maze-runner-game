@@ -16,7 +16,10 @@ import { livePeople, newPeople } from '../../src/people/state';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { VIEW_FOV } from '../../src/render/scene';
 import { SCENE_IDS, type SceneId } from '../../src/story/ids';
+import { withName } from '../../src/story/names';
 import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
+import { ACT1_SCENES } from '../../src/story/scenes/act1';
+import { ACT2_SCENES } from '../../src/story/scenes/act2';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
 import { cssDepth } from '../ui/css';
@@ -477,6 +480,40 @@ test("a scene tells the story it started, and as it ends where its actors stand,
     expect(rook).toMatchObject({ who: 'rook', motion: 'talk' });
     expect(Math.hypot(rook.x - from.x, rook.z - from.z)).toBeCloseTo(3, 1);
   }
+});
+
+test("`{name}` is filled in every subtitle the overlay shows, in the real welcome and Ivo's homecoming", () => {
+  const CROWD: NpcId[] = ['tamsin', 'kit', 'fen', 'bram', 'juno'];
+  const site = { site: { x: SPAWN.x, z: SPAWN.z - 6, yaw: Math.PI / 2 }, crowd: CROWD };
+  for (const real of [ACT1_SCENES.welcome!, ACT2_SCENES.rescueHome!]) {
+    const r = rig();
+    written.set(real.id, real);
+    const named = real.lines.map((l) => l.text).filter((t) => t.includes('{name}'));
+    expect(named.length, `${real.id} says the name`).toBeGreaterThan(0);
+    r.cut.play({ id: real.id, site });
+    r.run(real.length + 0.5);
+    expect(r.done, real.id).toEqual([[real.id, false]]); // watched to its end
+    const texts = new Set(r.shown.flatMap((f) => [f.line?.text, f.live?.text, f.card ?? undefined]).filter((t) => t !== undefined));
+    for (const t of named) expect([...texts], real.id).toContain(withName(t, 'Ash'));
+    expect([...texts].filter((t) => t.includes('{')), real.id).toEqual([]);
+  }
+});
+
+test('a card and a say line are filled too, and before a name is set the fallback stands in', () => {
+  const r = rig();
+  scene('gate1', { length: 3, lines: [{ t: 0, who: 'rook', text: 'Over here, {name}.' }], cues: [{ t: 0, kind: 'card', text: 'The day {name} came', for: 3 }] });
+  r.cut.play({ id: 'gate1' });
+  r.run(0.5);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Over here, Ash.' }, card: 'The day Ash came' });
+  r.cut.say('mara', 'Morning, {name}.');
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).toEqual({ who: 'Mara', text: 'Morning, Ash.' });
+  r.name.now = null; // no name yet: the fallback, never the braces
+  r.cut.say('mara', 'Morning, {name}.');
+  r.frame();
+  expect(r.shown.at(-1)).toMatchObject({ line: { text: withName('Over here, {name}.', null) }, card: withName('The day {name} came', null) });
+  expect(r.shown.at(-1)!.live!.text).toBe(withName('Morning, {name}.', null));
+  expect(JSON.stringify(r.shown.at(-1))).not.toContain('{name}');
 });
 
 test("the story's say line goes up on its own strip, for as long as it takes to read, beside a scene or without one", () => {

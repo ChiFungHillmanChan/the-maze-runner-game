@@ -5,6 +5,7 @@ import { CAST, type NpcId } from '../people/cast';
 import type { Spot } from '../people/places';
 import type { PropView } from '../story/beat';
 import type { SceneId } from '../story/ids';
+import { withName } from '../story/names';
 import {
   SceneQueue, SkipHold, cuesBetween, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall,
   type SceneFrame,
@@ -109,7 +110,7 @@ export interface CutsceneHost {
   input(): Pick<InputFrame, 'skipHeld'>;
   /** What a scene waits for, now. */
   gate(): SceneGate;
-  /** The player's name, once they have one: the subtitles name "you" by it. */
+  /** The player's name, once they have one: the subtitles name "you" by it, and fill `{name}` with it (story/names withName). */
   name(): string | null;
 }
 
@@ -180,7 +181,8 @@ export class CutscenePlayer implements RunSystem {
    * takes to read (readFor), on real seconds. It shows beside a scene's subtitle too, and a newer line replaces it.
    */
   say(who: NpcId | null, text: string): void {
-    this.live = { line: { who: speakerName(who, this.host.name()), text }, left: readFor(text) };
+    const name = this.host.name(), line = withName(text, name);
+    this.live = { line: { who: speakerName(who, name), text: line }, left: readFor(line) };
   }
 
   /** Where the scene's props other than the shaft and the cage are drawn (render/storyProps), or none. */
@@ -260,8 +262,11 @@ export class CutscenePlayer implements RunSystem {
       shaft.setLamp(f.lights); // the scene's lights cues are the lamps' flicker down the shaft
     }
     this.props?.apply(f.props.filter((v) => v.id !== 'shaft' && v.id !== 'cage'));
-    const line = f.line && { who: speakerName(f.line.who, this.host.name()), text: f.line.text };
-    this.host.overlay.show({ letterbox: f.letterbox, line, fade: f.fade, flash: f.flash, card: f.card, skip: this.skip.progress, live: live ?? null, filming: true });
+    // The scene's words say `{name}` for the player's name (the welcome, Ivo's thanks): filled, with the stand-in before one.
+    const name = this.host.name();
+    const line = f.line && { who: speakerName(f.line.who, name), text: withName(f.line.text, name) };
+    const card = f.card === null ? null : withName(f.card, name);
+    this.host.overlay.show({ letterbox: f.letterbox, line, fade: f.fade, flash: f.flash, card, skip: this.skip.progress, live: live ?? null, filming: true });
   }
 
   /** The `say` line still up after `realDt` more seconds: the line, null for none, or undefined on the frame it goes. */
