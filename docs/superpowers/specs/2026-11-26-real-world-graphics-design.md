@@ -209,13 +209,13 @@ On the very first start, and again whenever the graphics chip or the browser's r
 This extends today's `RenderScale`:
 
 1. **Resolution first.** As today, slow windows step the render scale down and fast windows raise it. The Render resolution slider is the ceiling: the scale starts there and is never raised above it. With Dynamic on, it goes at most 0.3 below the slider and never under 50 % (from 100 %, down to 0.7; at 50 % it has no room). The hold rules are unchanged.
-2. **Then effects, one step at a time,** when the scale is already at its floor and the game is still below about 45 fps (25 on a 30 fps limit) for two windows. The order is Soft corner shadows → Shadows one step → Grass one step → Detail distance one step → Glow & colour → Fog, smoke & fireflies. Each step shows a short message: "Graphics: Grass turned down to keep the game smooth · Undo". Undo puts it back and stops the automatic steps for that setting.
+2. **Then effects, one step at a time,** when the scale is already at its floor and the game is still below about 45 fps (25 on a 30 fps limit) for two windows. The order is Soft corner shadows → Shadows one step → Grass one step → Detail distance one step → Glow & colour → Fog, smoke & fireflies. Each step shows a short message: "Graphics: Grass turned down to keep the game smooth. Undo it in Settings → Graphics." Undo puts it back and stops the automatic steps for that setting.
    *Where Undo lives:* Undo for an automatic step lives in Settings → Graphics, because the pointer is locked during play. The notice still names the setting.
 3. **Effects are never raised automatically** (only resolution is), so the game never flips back and forth. The player raises them in the menu.
 4. A **frame cap the game can't beat** (iOS Low Power Mode, or Chrome's Energy Saver at 30 fps) is detected the way today's hold works: a step down that gains nothing is undone, and nothing more is lowered.
 5. "Keep it smooth automatically" off turns off step 2 only. Dynamic resolution has its own switch.
 6. **Steps last for the session only.** Nothing they lower is saved, and the menu shows the preset as "High (lowered this session)". Undo's "stop lowering this setting" also lasts for the session. A new session starts at the chosen preset again, so one bad session (a background download, a hot laptop) never quietly lowers a player's graphics for good. If the same step is needed at the start of three sessions running, the game suggests the lower preset once, and the player decides.
-6. The stepping order and rules are pure, unit-tested logic beside `RenderScale`.
+7. The stepping order and rules are pure, unit-tested logic beside `RenderScale`.
 
 ### 6.6 Never freezing
 

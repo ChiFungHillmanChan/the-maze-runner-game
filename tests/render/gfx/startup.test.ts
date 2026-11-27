@@ -234,6 +234,46 @@ test('the warm-up runs its steps one per idle callback, in order, and then ends'
   expect(times).toEqual(r.ran); // each step's time is reported once
 });
 
+test("#21: the report of a step's time is outside the step's try: a report that throws is not called the step's failure", () => {
+  const r = idleRig(3);
+  const warned: unknown[] = [];
+  const warn = console.warn;
+  console.warn = (...a: unknown[]) => void warned.push(a);
+  const reported: number[] = [];
+  try {
+    warmWhenIdle(r.idle, r.testing, r.steps, (i) => {
+      reported.push(i);
+      if (i === 0) throw new Error('the logger broke');
+    });
+    expect(() => r.goIdle(50)).toThrow('the logger broke'); // it reaches the idle callback, as any bug would
+    expect(warned).toEqual([]); // not "warm-up step 0 failed": the step ran
+    expect(r.pending()).toBe(1); // and the next step was already asked for
+    r.goIdle(50);
+    r.goIdle(50);
+    expect(r.ran).toEqual([0, 1, 2]);
+    expect(reported).toEqual([0, 1, 2]);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('a step that throws is warned of, its time is not reported, and the rest go on', () => {
+  const r = idleRig(3, 1);
+  const warn = console.warn;
+  const warned: unknown[] = [];
+  console.warn = (...a: unknown[]) => void warned.push(a);
+  const reported: number[] = [];
+  try {
+    warmWhenIdle(r.idle, r.testing, r.steps, (i) => reported.push(i));
+    for (let i = 0; i < 3; i++) r.goIdle(50);
+  } finally {
+    console.warn = warn;
+  }
+  expect(r.ran).toEqual([0, 1, 2]);
+  expect(reported).toEqual([0, 2]);
+  expect(warned).toHaveLength(1);
+});
+
 test('a slice with under WARM_STEP_MIN_IDLE_MS left starts no step; the next slice does', () => {
   expect(WARM_STEP_MIN_IDLE_MS).toBe(4);
   const r = idleRig(3);

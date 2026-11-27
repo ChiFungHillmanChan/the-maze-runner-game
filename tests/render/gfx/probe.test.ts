@@ -213,10 +213,15 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(ms).toBeLessThan(20_200);
   });
 
-  test('an abort, or the page hidden, still ends with nothing measured', async () => {
+  test('an abort, or the page hidden, still ends with nothing measured, and the renderer as it was found (M12)', async () => {
     const stop = new AbortController();
-    const aborted = await probeFor(rigProbe(), stop.signal, { ms: 1000, act: () => stop.abort() });
+    const first = rigProbe();
+    const aborted = await probeFor(first, stop.signal, { ms: 1000, act: () => stop.abort() });
     expect(aborted.out).toEqual([]);
+    // The test drew at the window's size (1280 x 720, at the preset's ratio); it puts back the ratio of 2 and the
+    // 300 x 150 it found, last of all.
+    expect(first.sizes).toContain('size 1280x720');
+    expect(first.sizes.slice(-2)).toEqual(['ratio 2', 'size 300x150']);
     vi.unstubAllGlobals();
     const rig = rigProbe();
     rig.setFrameMs(34);
@@ -228,6 +233,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
       },
     });
     expect(hidden.out).toEqual([]);
+    expect(rig.sizes.slice(-2)).toEqual(['ratio 2', 'size 300x150']);
   });
 
   test('a slow compile of the second preset is not counted: it still measures, and fits', async () => {

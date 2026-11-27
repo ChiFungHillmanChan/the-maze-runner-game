@@ -136,7 +136,8 @@ const warming = new WeakSet<readonly (() => void)[]>();
  *   setTimeout fallback) one step runs per callback.
  * - A step that throws is warned of once, and the rest go on: the game builds what it skipped when first used.
  * - It ends after the last step, and a second call with the same steps does nothing, so no step runs twice.
- * `stepped` hears each step that finished and its ms (the dev server logs them).
+ * `stepped` hears each step that finished and its ms (the dev server logs them), outside the step's try, once the next
+ * step is asked for.
  */
 export function warmWhenIdle(
   idle: Idle,
@@ -157,13 +158,17 @@ export function warmWhenIdle(
     if (slice && slice.timeRemaining() < WARM_STEP_MIN_IDLE_MS) return idle(attempt);
     const i = next++;
     const start = performance.now();
+    let ok = false;
     try {
       steps[i]();
-      stepped?.(i, performance.now() - start);
+      ok = true;
     } catch (e) {
       console.warn(`[shiftwall] warm-up step ${i} failed; the game builds it when first used`, e);
     }
+    const ms = performance.now() - start;
     if (next < steps.length) idle(attempt);
+    // Outside the try (#21): a report that throws is its own bug, never called the step's failure.
+    if (ok) stepped?.(i, ms);
   };
   if (steps.length > 0) idle(attempt);
 }

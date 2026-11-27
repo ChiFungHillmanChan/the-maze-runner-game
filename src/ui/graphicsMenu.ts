@@ -62,6 +62,30 @@ export function presetButtonLabel(choice: Choice, autoPreset: Preset, lowered: b
   return lowered ? `${name} (lowered this session)` : name;
 }
 
+/**
+ * Whether a drag of `slider` is under way, from its first input until it ends, so a redraw meanwhile leaves it where the
+ * finger is. A drag ends on change, and also on a pointer let go or lost, or the slider losing focus (M9), so a drag cut
+ * short never leaves the slider deaf to redraws; what it reached is set then (`commit`), before any redraw. A change
+ * always sets what it says (the arrow keys).
+ */
+export function sliderDrag(slider: EventTarget, commit: () => void): { readonly dragging: boolean } {
+  const state = { dragging: false };
+  slider.addEventListener('input', () => {
+    state.dragging = true;
+  });
+  slider.addEventListener('change', () => {
+    state.dragging = false;
+    commit();
+  });
+  const cut = (): void => {
+    if (!state.dragging) return;
+    state.dragging = false;
+    commit();
+  };
+  for (const type of ['pointerup', 'pointercancel', 'blur']) slider.addEventListener(type, cut);
+  return state;
+}
+
 /** The line under the presets: what the one in use is. `tested`: Auto has measured this computer. */
 export function presetLine(choice: Choice, autoPreset: Preset, tested: boolean): string {
   const auto = PRESET_LABEL[autoPreset];
@@ -342,14 +366,10 @@ function resolution(doc: Document, g: GraphicsController, draws: (() => void)[])
   const slider = Object.assign(el(doc, 'input', ''), { type: 'range', min: '50', max: '100', step: '5' });
   slider.setAttribute('aria-label', 'Render resolution');
   const pct = el(doc, 'span', 'gfx-pct');
-  /** Whether a drag is under way: a redraw meanwhile leaves the slider where the finger is. */
-  let dragging = false;
   slider.addEventListener('input', () => {
-    dragging = true;
     pct.textContent = `${slider.value}%`;
   });
-  slider.addEventListener('change', () => {
-    dragging = false;
+  const drag = sliderDrag(slider, () => {
     const scale = Number(slider.value) / 100;
     if (scale !== g.settings.values.resScale) g.set('resScale', scale);
   });
@@ -357,7 +377,7 @@ function resolution(doc: Document, g: GraphicsController, draws: (() => void)[])
   draws.push(() => {
     const v = g.settings.values;
     dynamic.checked = v.dynamicRes;
-    if (dragging) return;
+    if (drag.dragging) return;
     slider.value = String(Math.round(v.resScale * 100));
     pct.textContent = `${slider.value}%`;
   });
