@@ -8,7 +8,7 @@ import type { SceneId } from '../ids';
 // They import from `../scene` only, never from `./index`.
 //
 // The cage's story states, for the game that plays the scenes: `cage` is `shut` (the car 40 m down, the hatch closed),
-// `rising` (the car lifts, easing to the ground by the next cage cue) and `open` (at the ground, the hatch slid open on sky).
+// `rising` (the car lifts, easing to the ground by the next cage cue, or over the cue's own `over` seconds) and `open` (the hatch slides open on sky; at the ground once the rise is done).
 // The `lights` cues are the lamp's flicker down the shaft, and the sky's light once the hatch is open.
 
 const EYE = CONFIG.PLAYER.eye;
@@ -38,10 +38,10 @@ const watcherAt = (across = 0, ahead = 0, up?: number): At => ({ ref: WEST_RIM, 
 
 // --- The trailer -------------------------------------------------------------------------------------------------------
 
-/** The lamp's flicker down the shaft: a level, and when it takes it. Short and uneven, never a pulse. */
+/** The lamp's flicker down the shaft: a level, and when it takes it. Short and uneven, never a pulse; it stops before the sky's light comes (HATCH_OPEN). */
 const FLICKER: readonly (readonly [number, number])[] = [
   [1.5, 0.55], [1.62, 0.12], [1.74, 0.6], [2.9, 0.5], [3.0, 0.1], [3.1, 0.45], [3.18, 0.08], [3.3, 0.6],
-  [4.6, 0.55], [4.72, 0.14], [4.84, 0.62], [5.9, 0.48], [6.02, 0.1], [6.12, 0.55], [6.9, 0.5], [7.02, 0.12], [7.14, 0.5],
+  [4.6, 0.55], [4.72, 0.14], [4.84, 0.62], [5.9, 0.48], [6.02, 0.1], [6.12, 0.55],
 ];
 
 const TRAILER_LENGTH = 9.6;
@@ -50,6 +50,14 @@ const LIGHT_UP = 1.0;
 /** The car starts to rise as the eye is up (the camera's own rise starts here too, so the two ease over the same span and the eye stays EYE above the floor). */
 const LIFT_FROM = 2;
 const LIFT_TO = 7.4;
+/**
+ * The hatch starts to slide open here, while the car is still rising, so its leaves are fully apart before the car's top
+ * reaches them (storyCage eases the lift on to LIFT_TO through the `open` cue). The car's top meets the leaves at about
+ * lift 0.94, at 6.6 s; a test pins that the hatch is open by then.
+ */
+const HATCH_OPENS = 4.4;
+/** The sky's light comes as the leaves finish parting. */
+const HATCH_OPEN = HATCH_OPENS + CONFIG.CAGE.hatch;
 /** The trailer goes to black for its hand-back (the player is stood at the rim, outside the hatch), this long before its end. */
 const BLACK_BY = 0.55;
 
@@ -79,13 +87,13 @@ const trailer: Scene = {
     { t: LIGHT_UP, kind: 'fade', to: 0, over: 1.4 },
     { t: LIGHT_UP, kind: 'lights', level: 0.45, over: 0.5 },
     { t: LIFT_FROM, kind: 'sound', id: 'cageLift' },
-    { t: LIFT_FROM, kind: 'prop', id: 'cage', state: 'rising', at: inCar() },
+    { t: LIFT_FROM, kind: 'prop', id: 'cage', state: 'rising', at: inCar(), over: LIFT_TO - LIFT_FROM },
     ...FLICKER.map(([t, level]): SceneCue => ({ t, kind: 'lights', level, over: 0.05 })),
-    // The car stops, and the hatch above slides open on the sky.
-    { t: LIFT_TO, kind: 'prop', id: 'cage', state: 'open', at: inCar() },
-    { t: LIFT_TO, kind: 'sound', id: 'hatch' },
-    { t: LIFT_TO + 0.3, kind: 'lights', level: 1, over: 1.6 },
-    { t: LIFT_TO + 0.6, kind: 'flash', over: 1.0 },
+    // The hatch above slides open on the sky while the car is still rising, and the car comes up through it and stops at the ground.
+    { t: HATCH_OPENS, kind: 'prop', id: 'cage', state: 'open', at: inCar() },
+    { t: HATCH_OPENS, kind: 'sound', id: 'hatch' },
+    { t: HATCH_OPEN, kind: 'lights', level: 1, over: 1.6 },
+    { t: HATCH_OPEN + 0.3, kind: 'flash', over: 1.0 },
     // Black again, so the hand-back (a step outside the hatch, never inside its solid box) is not seen: the arrival comes up from it.
     { t: TRAILER_LENGTH - BLACK_BY, kind: 'fade', to: 1, over: BLACK_BY * 0.9 },
   ],

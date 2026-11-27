@@ -50,9 +50,11 @@ const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 /**
  * The cage as a scene's `cage` cues have it at `t`, for CageView.storyPose: `lift` 0 down the shaft to 1 at the ground,
  * `hatch` 0 shut to 1 open. `shut` is down and shut; `rising` eases up from its cue to the ground by the next cage cue
- * (the scene's end if none comes); `open` is up, its leaves sliding apart over CAGE.hatch s after a cue before it, or
- * open from the first frame when the scene starts with it open. Null before the first cage cue, or for a state it does
- * not know: the cage is left as base life has it.
+ * (the scene's end if none comes), or over its own `over` seconds when it has them; `open` is up, its leaves sliding
+ * apart over CAGE.hatch s after a cue before it, or open from the first frame when the scene starts with it open. An
+ * `open` cue that comes while a rising cue's `over` is still running does not snap the car to the top: the ease goes on
+ * to its end, while the hatch slides from the open cue, so a scene can have the leaves parted before the car reaches
+ * them. Null before the first cage cue, or for a state it does not know: the cage is left as base life has it.
  */
 export function storyCage(s: Scene, t: number): { lift: number; hatch: number } | null {
   const cues = s.cues.flatMap((c) => (c.kind === 'prop' && c.id === 'cage' ? [c] : [])).sort((a, b) => a.t - b.t);
@@ -64,11 +66,14 @@ export function storyCage(s: Scene, t: number): { lift: number; hatch: number } 
     case 'shut':
       return { lift: 0, hatch: 0 };
     case 'rising': {
-      const until = cues[i + 1]?.t ?? s.length;
+      const until = c.over !== undefined ? c.t + c.over : (cues[i + 1]?.t ?? s.length);
       return { lift: until > c.t ? smoothstep(clamp01((t - c.t) / (until - c.t))) : 1, hatch: 0 };
     }
-    case 'open':
-      return { lift: 1, hatch: i === 0 ? 1 : smoothstep(clamp01((t - c.t) / CONFIG.CAGE.hatch)) };
+    case 'open': {
+      const rise = cues[i - 1];
+      const riding = rise?.state === 'rising' && rise.over !== undefined && rise.over > 0;
+      return { lift: riding ? smoothstep(clamp01((t - rise.t) / rise.over!)) : 1, hatch: i === 0 ? 1 : smoothstep(clamp01((t - c.t) / CONFIG.CAGE.hatch)) };
+    }
     default:
       return null;
   }

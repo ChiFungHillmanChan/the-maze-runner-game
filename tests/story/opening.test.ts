@@ -191,6 +191,39 @@ test('the trailer\'s eye rides up with the car: from the moment it starts to ris
   for (let t = 0; t < rise; t += 0.05) expect(storyCage(trailer, t)!.lift).toBe(0);
 });
 
+test('the trailer\'s car never rises into leaves that are not fully open: its top stays under them until the hatch has finished sliding', () => {
+  const v = new CageView();
+  const car = v.getObjectByName('cageCar')!, leaves = v.getObjectByName('cageLeaves')!;
+  // The leaves' underside, read with them shut.
+  v.storyPose(1, 0);
+  v.updateMatrixWorld(true);
+  const underside = new THREE.Box3().setFromObject(leaves, true).min.y;
+  const carTop = (lift: number): number => {
+    v.storyPose(lift, 0);
+    v.updateMatrixWorld(true);
+    return new THREE.Box3().setFromObject(car).max.y;
+  };
+  const openCue = trailer.cues.find((c) => c.kind === 'prop' && c.id === 'cage' && c.state === 'open')!;
+  let reached = Infinity, parted = Infinity;
+  for (let t = 0; t <= trailer.length; t += 0.05) {
+    const { lift, hatch } = storyCage(trailer, t)!;
+    if (carTop(lift) > underside) {
+      reached = Math.min(reached, t);
+      expect(hatch, `the car's top is above the leaves at t ${t.toFixed(2)} s with the hatch ${hatch.toFixed(2)} open`).toBe(1);
+    }
+    if (hatch >= 1) parted = Math.min(parted, t);
+  }
+  // The car does reach them in the trailer, and by then the hatch is open: that is not a vacuous pass.
+  expect(reached).toBeLessThan(trailer.length);
+  expect(parted).toBeLessThanOrEqual(reached);
+  // The lamp's flicker never dims the sky once its light has come: no level below 1 is set after the leaves are apart.
+  const apart = openCue.t + CONFIG.CAGE.hatch;
+  expect(trailer.cues.filter((c) => c.kind === 'lights' && c.t > apart && c.level < 1)).toEqual([]);
+  // And the hatch's open cue slides from its own time, the car still rising.
+  expect(storyCage(trailer, openCue.t)!.lift).toBeLessThan(1);
+  expect(storyCage(trailer, apart)!.hatch).toBe(1);
+});
+
 test('the arrival is about 25 s, with no one at the rim: the hatch is open and the player is handed back south of it', () => {
   expect(arrival.length).toBeGreaterThanOrEqual(22);
   expect(arrival.length).toBeLessThanOrEqual(28);
