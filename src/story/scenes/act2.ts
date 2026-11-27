@@ -53,7 +53,7 @@ const backToPlayer = (t: number): CamKey => ({ t, eye: { ref: 'player' }, look: 
 
 // --- Ivo under the stone ----------------------------------------------------------------------------------------------
 
-const FOUND_LENGTH = 25;
+const FOUND_LENGTH = 27.2;
 /** The player's eye drops this low to look at him (a kneel), from the second key to the one before the last. */
 const KNEEL = 1.15;
 
@@ -67,17 +67,20 @@ const rescueFound: Scene = {
   camera: [
     { t: 0, eye: { ref: 'player' }, look: { ref: 'site', up: 0.7 } },
     { t: 3, eye: { ref: 'player', up: KNEEL }, look: { ref: 'site', up: 0.45 }, fov: 62 },
-    { t: 21, eye: { ref: 'player', up: KNEEL }, look: { ref: 'site', up: 0.45 }, fov: 62 },
+    { t: 23.2, eye: { ref: 'player', up: KNEEL }, look: { ref: 'site', up: 0.45 }, fov: 62 },
     { t: FOUND_LENGTH, eye: { ref: 'player' }, look: { ref: 'site', up: 1 } },
   ],
   marks: [{ who: 'ivo', t: 0, face: { ref: 'player' } }],
+  // The board had him running another zone, and he is found in the player's (P4-X71): he says he went off his own line,
+  // which is true whichever zone this is, his or theirs.
   lines: [
     { t: 0.8, who: 'you', text: "Ivo. It's me, I'm here." },
     { t: 3.2, who: 'ivo', text: "Of course it's you. Nobody else is daft enough to be out this late." },
-    { t: 8.2, who: 'ivo', text: "A wall let go right behind me. Don't bother with the stone. I tried it all afternoon." },
-    { t: 14.2, who: 'you', text: 'How long have you been down here?' },
-    { t: 16.8, who: 'ivo', text: 'Long enough to learn every crack in this wall. It is a short list.' },
-    { t: 21.4, who: 'ivo', text: 'Listen. Before you decide anything, listen to me.' },
+    { t: 8.2, who: 'ivo', text: 'I went off my line. Stupid.' },
+    { t: 10.3, who: 'ivo', text: "A wall let go right behind me. Don't bother with the stone. I tried it all afternoon." },
+    { t: 16.3, who: 'you', text: 'How long have you been down here?' },
+    { t: 18.9, who: 'ivo', text: 'Long enough to learn every crack in this wall. It is a short list.' },
+    { t: 23.6, who: 'ivo', text: 'Listen. Before you decide anything, listen to me.' },
   ],
   cues: [
     { t: 0, kind: 'prop', id: 'stone', state: 'fallen', at: { ref: 'site' } },

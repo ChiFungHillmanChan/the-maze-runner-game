@@ -249,6 +249,11 @@ describe('rescueFound', () => {
     expect(sceneEnd(s, A)).toEqual(player);
   });
 
+  test('he says he went off his own line, in words that name no zone: the board had him elsewhere, and it may be the player\'s zone or his own (P4-X71)', () => {
+    expect(s.lines.some((l) => l.who === 'ivo' && /\bwent off my line\b/i.test(l.text))).toBe(true);
+    for (const l of s.lines) expect(l.text, l.text).not.toMatch(/\bzones?\b|\bin [A-F]\b|\byour (run|patch|line)\b|\bmy zone\b/i);
+  });
+
   test('he calls out as it opens, and the talk that follows is not pre-empted: it ends on him asking to be heard, and mentions no cache or slab', () => {
     expect(s.cues.some((c) => c.kind === 'sound' && c.id === 'cry' && c.t === 0)).toBe(true);
     expect(s.lines[s.lines.length - 1]).toMatchObject({ who: 'ivo' });
