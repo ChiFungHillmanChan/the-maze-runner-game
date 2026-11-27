@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
+import { EnvLight, pmremBaker } from './gfx/envLight';
+import { HELD_DAY, HELD_NIGHT, envForced } from './gfx/envPolicy';
 import { Finish, floatTargets } from './gfx/finish';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
@@ -12,7 +14,7 @@ import { skyHooks } from './gfx/skyHook';
 import { fogDensity } from './gfx/skyLook';
 import { holdDisplaySets } from './gfx/unlit';
 import type { Tier } from './quality';
-import { mixHex, type Sky } from './sky';
+import { mixHex, skyAt, type Sky } from './sky';
 
 export interface SceneLights {
   hemi: THREE.HemisphereLight;
@@ -66,7 +68,8 @@ export interface SceneKit {
    * escapes; the promise resolves once the shaders are ready. Should it ever reject, the scene is compiled again
    * plainly (renderer.compile), through the Finish as well. The compile fallback runs only after compileAsync rejects,
    * outside warmUp's window, so it compiles only what is shown then. In three 0.187 it never rejects; recheck on a
-   * three upgrade.
+   * three upgrade. The first compile builds the light from the sky first (gfx/envLight), so its map is on the scene
+   * before the lit materials compile: behind the loading, as Game compiles before the first frame.
    */
   compile(): Promise<unknown>;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
@@ -89,8 +92,8 @@ export interface SceneKit {
   placeCamera(c: StoryCam): void;
   /**
    * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
-   * STORY_DARK_FLOOR of them. The fog's colour and the sky dome go by the same share, written from the frame's Sky.
-   * Call it after applySky, which sets them all afresh each frame.
+   * STORY_DARK_FLOOR of them. The fog's colour, the sky dome and the light from the sky go by the same share, written
+   * from the frame's Sky. Call it after applySky, which sets them all afresh each frame.
    */
   dimLights(level: number): void;
   /**
@@ -243,6 +246,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation).
   const sky = new SkyDome();
   scene.add(sky.group);
+  // The light from the sky (gfx/envLight): baked at the first compile, live or held; the dev server's ?env= forces it.
+  const devPage = import.meta.env.DEV && typeof location !== 'undefined';
+  const env = new EnvLight(scene, sky, pmremBaker(renderer), devPage ? envForced(location.search) : undefined);
+  if (devPage) env.report = (line) => console.log(`ENV ${JSON.stringify(line)}`);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
   skyHooks.set(scene, (s: Sky): void => {
@@ -252,6 +259,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     fog.density = fogDensity(s.fogFar);
     sky.set(s);
     pageGlows.set(s);
+    env.update(s, performance.now()); // after the dome: a live bake is of this frame's sky
   });
   // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold), and the pages' glows take
   // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.
@@ -333,6 +341,9 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     // in, so they cannot compound; the story's held pieces (gfx/unlit) are not dimmed, the shaft's lamps go by setLamp.
     fog.color.setHex(fogHex).multiplyScalar(k);
     sky.dim(k);
+    // The light from the sky by the same k. Multiplied in, as the lights are, and as safely: the sky hook's env.update
+    // sets it from the Sky every frame, and Game calls applySky, then dimLights, so it cannot compound (R5-2).
+    scene.environmentIntensity *= k;
   };
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();
@@ -365,6 +376,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const compile = (): Promise<unknown> => {
     holdDisplaySets(scene); // DisplayHold and the page glows' gain first, so their programs compile here, before play
     pageGlows.attach(scene);
+    // Then the light from the sky, once (R5-4): its map is on the scene before the lit materials compile for it.
+    if (!env.built) env.build(skyAt(HELD_DAY), skyAt(HELD_NIGHT));
     return finish.compile(compileWaiting).catch(compileAgain);
   };
   const buffer = new THREE.Vector2();
@@ -373,7 +386,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     renderer.getDrawingBufferSize(buffer);
     finish.setSize(buffer.x, buffer.y);
   };
-  const onRestored = (): void => finish.contextRestored();
+  const onRestored = (): void => {
+    finish.contextRestored();
+    env.contextRestored();
+  };
   renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
   let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
@@ -396,6 +412,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     const toggled = applyGraphics(renderer, sun, v, scale, w, h);
     fitFinish();
     const rerouted = finish.apply(finishPlan(v, chosen, floatTargets(renderer)));
+    env.setRoute(finish.plan.route); // the direct route never bakes in play (R5-3)
     return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {
@@ -428,6 +445,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     finish.unbind();
     skyHooks.delete(scene);
     scene.removeEventListener('childadded', onChildAdded);
+    env.dispose();
     sky.dispose();
     disposeObjects(scene);
   };

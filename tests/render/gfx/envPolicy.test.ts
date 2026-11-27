@@ -1,0 +1,91 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+import {
+  ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, envDue, envForced, envKey, envMode, envMoved, heldMap, type EnvKey,
+} from '../../../src/render/gfx/envPolicy';
+import { skyAt, type Sky } from '../../../src/render/sky';
+
+/** A key toward `d` (a unit vector), no night, a white sun. */
+const key = (d: { x: number; y: number; z: number } | Sky): EnvKey => {
+  if ('sunDir' in d) return envKey(d, blank());
+  return { x: d.x, y: d.y, z: d.z, night: 0, r: 1, g: 1, b: 1 };
+};
+const blank = (): EnvKey => ({ x: 0, y: 0, z: 0, night: 0, r: 0, g: 0, b: 0 });
+/** `a`'s direction turned `deg` degrees about the up axis. */
+const rotate = (a: EnvKey, deg: number): { x: number; y: number; z: number } => {
+  const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return { x: a.x * c - a.z * s, y: a.y, z: a.x * s + a.z * c };
+};
+const a = key({ x: 1, y: 0, z: 0 }), turned = key(rotate(a, 3)), barely = key(rotate(a, 1));
+
+test('the numbers', () => {
+  expect([ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, ENV_LEVEL, ENV_JUMP]).toEqual([8, 4000, 3, 0.04, 4]);
+});
+
+test('a bake of 8 ms or less runs live; a dearer one is held', () => {
+  expect(envMode(6)).toBe('live'); expect(envMode(8)).toBe('live'); expect(envMode(8.1)).toBe('held'); expect(envMode(Infinity)).toBe('held');
+});
+
+test('R5-3: the direct route (Low, or no half-float targets) is held however cheap the bake; the passes route by the bake', () => {
+  expect(envMode(1, 'direct')).toBe('held');
+  expect(envMode(0, 'direct')).toBe('held');
+  expect(envMode(6, 'passes')).toBe('live');
+  expect(envMode(9, 'passes')).toBe('held');
+});
+
+test('the sky has moved enough to show after 3° of sun, or 0.04 of night or colour', () => {
+  expect(envMoved(a, turned)).toBeGreaterThanOrEqual(1); expect(envMoved(a, barely)).toBeLessThan(1);
+  expect(envMoved(a, { ...a, night: a.night + 0.04 })).toBeGreaterThanOrEqual(1);
+  expect(envMoved(a, a)).toBe(0);
+  // Each colour channel on its own, and the largest of the measures is the one that counts.
+  for (const c of ['r', 'g', 'b'] as const) {
+    expect(envMoved(a, { ...a, [c]: a[c] - 0.04 })).toBeCloseTo(1, 9);
+    expect(envMoved(a, { ...a, [c]: a[c] - 0.02 })).toBeCloseTo(0.5, 9);
+  }
+  expect(envMoved(a, { ...key(rotate(a, 1.5)), night: 0.08 })).toBeCloseTo(2, 9);
+  expect(envMoved(a, key(rotate(a, 6)))).toBeCloseTo(2, 9);
+  expect(envMoved(a, key(rotate(a, 180)))).toBeCloseTo(60, 6); // the far side: no NaN from a dot of -1
+});
+
+test('a small move waits out the gap; nothing moves, nothing bakes', () => {
+  expect(envDue(a, turned, 1000)).toBe(false); expect(envDue(a, turned, 4000)).toBe(true); expect(envDue(a, a, 1e9)).toBe(false);
+  expect(envDue(a, barely, 1e9)).toBe(false); // under a threshold, however long it waits
+  expect(envDue(a, key(rotate(a, 3 * ENV_JUMP)), 0)).toBe(true); // a jump goes at once
+  expect(envDue(a, key(rotate(a, 3 * ENV_JUMP - 0.3)), 0)).toBe(false);
+});
+
+test('Review Focus 3: a jump (a debug time key, sleeping to dawn, the ending\'s light) bakes at once', () =>
+  expect(envDue(key(skyAt({ day: 1, phase: 'night', t: 60 })), key(skyAt({ day: 1, phase: 'day', t: 0 })), 0)).toBe(true));
+
+test('held: the day map by sun, the night map by moon', () => {
+  expect(heldMap(skyAt({ day: 1, phase: 'dusk', t: 50 }))).toBe('day'); expect(heldMap(skyAt({ day: 1, phase: 'night', t: 1 }))).toBe('night');
+  expect(heldMap(skyAt({ day: 1, phase: 'dawn', t: 0 }))).toBe('day');
+});
+
+test('the held maps swap where the light is least: env 0.15 at the sun and moon hand-over', () => {
+  for (const tp of [{ day: 1, phase: 'dusk', t: 60 }, { day: 1, phase: 'night', t: 0 }, { day: 1, phase: 'night', t: 150 }, { day: 2, phase: 'dawn', t: 0 }] as const) {
+    expect(skyAt(tp).env).toBeCloseTo(0.15, 9);
+  }
+});
+
+test('envKey: the light\'s direction, the night amount and the sun\'s colour 0..1, written into `out`', () => {
+  const sky = skyAt({ day: 1, phase: 'dusk', t: 20 }), out = blank();
+  expect(envKey(sky, out)).toBe(out);
+  expect(out).toEqual({
+    x: sky.sunDir.x, y: sky.sunDir.y, z: sky.sunDir.z, night: sky.night,
+    r: ((sky.sunColor >> 16) & 255) / 255, g: ((sky.sunColor >> 8) & 255) / 255, b: (sky.sunColor & 255) / 255,
+  });
+});
+
+test('the dev server\'s ?env=live|held, and nothing else', () => {
+  expect(envForced('?env=live')).toBe('live');
+  expect(envForced('?shots=1&env=held')).toBe('held');
+  expect(envForced('?env=off')).toBeUndefined();
+  expect(envForced('')).toBeUndefined();
+});
+
+test('envPolicy stays pure: no three, no DOM', () => {
+  const src = readFileSync('src/render/gfx/envPolicy.ts', 'utf8');
+  expect(src).not.toMatch(/from 'three'/);
+  expect(src).not.toMatch(/\b(document|window|performance)\./);
+});

@@ -1,0 +1,97 @@
+import { CONFIG } from '../../config';
+import type { TimePoint } from '../../core/clock';
+import type { Sky } from '../sky';
+import type { Route } from './finishPlan';
+
+// When the light from the sky is baked again (pure: no three, no DOM), for gfx/envLight. The sky is baked into an
+// environment map, live where a bake is cheap, or held where it is not: two maps baked once, at the start, a day's and
+// a night's. Live, a bake is due once the sky has moved enough to show, and not more often than every ENV_MIN_GAP_MS
+// unless it jumped. Nothing here reads a clock: the time since the last bake comes in.
+
+/** A timed bake this long or less (in ms, to the end of the graphics chip's work) runs live; a dearer one is held. */
+export const ENV_LIVE_MS = 8;
+/** The least time between two live bakes for a small move, in ms. */
+export const ENV_MIN_GAP_MS = 4000;
+/** The thresholds a move is measured in: degrees of the light's direction, and the night amount or a sun colour channel. */
+export const ENV_SUN_DEG = 3;
+export const ENV_LEVEL = 0.04;
+/** A move of this many thresholds is a jump (a debug time key, sleeping to dawn, the ending's light): baked at once. */
+export const ENV_JUMP = 4;
+
+/** The moments the held maps are baked at: noon, and the middle of the night. */
+export const HELD_DAY: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
+export const HELD_NIGHT: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHT / 2 };
+
+/** 'live': baked again as the sky moves. 'held': the day map or the night map, baked once. */
+export type EnvMode = 'live' | 'held';
+
+/**
+ * The mode for a timed bake of `bakeMs` on `route`: held on the direct route (Low, and every device without half-float
+ * targets, R5-3), so a weak machine never bakes in play; otherwise live when the bake took ENV_LIVE_MS or less.
+ */
+export function envMode(bakeMs: number, route: Route = 'passes'): EnvMode {
+  return route === 'passes' && bakeMs <= ENV_LIVE_MS ? 'live' : 'held';
+}
+
+/** What a bake is of: the light's direction (a unit vector), the night amount, and the sun's colour, each channel 0..1. */
+export interface EnvKey {
+  x: number;
+  y: number;
+  z: number;
+  night: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+/** `sky`'s key, written into `out` (no allocation), which comes back. */
+export function envKey(sky: Sky, out: EnvKey): EnvKey {
+  out.x = sky.sunDir.x;
+  out.y = sky.sunDir.y;
+  out.z = sky.sunDir.z;
+  out.night = sky.night;
+  out.r = ((sky.sunColor >> 16) & 255) / 255;
+  out.g = ((sky.sunColor >> 8) & 255) / 255;
+  out.b = (sky.sunColor & 255) / 255;
+  return out;
+}
+
+const DEG = 180 / Math.PI;
+
+/**
+ * How far the sky has moved, in thresholds: 1 is enough to show. The largest of the angle between the two directions
+ * over ENV_SUN_DEG, and the night's difference and each sun colour channel's over ENV_LEVEL.
+ */
+export function envMoved(last: EnvKey, now: EnvKey): number {
+  // The angle as atan2(|a × b|, a · b): exact for small angles and at the far side alike.
+  const cx = last.y * now.z - last.z * now.y, cy = last.z * now.x - last.x * now.z, cz = last.x * now.y - last.y * now.x;
+  const dot = last.x * now.x + last.y * now.y + last.z * now.z;
+  const degrees = Math.atan2(Math.hypot(cx, cy, cz), dot) * DEG;
+  return Math.max(
+    degrees / ENV_SUN_DEG,
+    Math.abs(now.night - last.night) / ENV_LEVEL,
+    Math.abs(now.r - last.r) / ENV_LEVEL,
+    Math.abs(now.g - last.g) / ENV_LEVEL,
+    Math.abs(now.b - last.b) / ENV_LEVEL,
+  );
+}
+
+/** Whether a live bake is due, `sinceMs` after the last: a jump at once, a move enough to show once the gap is out. */
+export function envDue(last: EnvKey, now: EnvKey, sinceMs: number): boolean {
+  const moved = envMoved(last, now);
+  return moved >= ENV_JUMP || (moved >= 1 && sinceMs >= ENV_MIN_GAP_MS);
+}
+
+/**
+ * The held map for `sky`: the day's by the sun, the night's by the moon. The swap falls on the sun and moon hand-over,
+ * where env is 0.15 and the light almost nothing.
+ */
+export function heldMap(sky: Sky): 'day' | 'night' {
+  return sky.isMoon ? 'night' : 'day';
+}
+
+/** The dev server's ?env=live|held: the mode forced for the run, or undefined to let the run decide. */
+export function envForced(search: string): EnvMode | undefined {
+  const v = new URLSearchParams(search).get('env');
+  return v === 'live' || v === 'held' ? v : undefined;
+}

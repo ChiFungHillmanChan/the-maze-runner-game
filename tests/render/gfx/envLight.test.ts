@@ -1,0 +1,337 @@
+import * as THREE from 'three';
+import { expect, test, vi } from 'vitest';
+import { CONFIG } from '../../../src/config';
+import type { Phase, TimePoint } from '../../../src/core/clock';
+import { EnvLight, pmremBaker, warmEnv, type EnvBaker, type EnvReport } from '../../../src/render/gfx/envLight';
+import {
+  ENV_JUMP, ENV_MIN_GAP_MS, HELD_DAY, HELD_NIGHT, envKey, envMoved, heldMap, type EnvKey, type EnvMode,
+} from '../../../src/render/gfx/envPolicy';
+import { SkyDome } from '../../../src/render/gfx/skyDome';
+import { skyAt, type Sky } from '../../../src/render/sky';
+
+/**
+ * three's PMREMGenerator, as pmremBaker drives it: Node has no WebGL, so each one made is recorded, and fromScene draws
+ * a cube's six faces as frames on its renderer, as three's does, and hands back a target that counts its disposes.
+ */
+const pmrem = vi.hoisted(() => ({ made: [] as { renderer: unknown; scenes: unknown[] }[], targets: [] as { disposed: number }[] }));
+vi.mock('three', async (orig) => {
+  const real = await orig<typeof import('three')>();
+  class PMREMGenerator {
+    private readonly record: { renderer: unknown; scenes: unknown[] };
+    constructor(private readonly renderer: { info: { render: { frame: number } } }) {
+      this.record = { renderer, scenes: [] };
+      pmrem.made.push(this.record);
+    }
+    fromScene(scene: unknown, sigma: number, near: number, far: number) {
+      expect([sigma, near, far]).toEqual([0, 0.1, 1000]);
+      this.record.scenes.push(scene);
+      this.renderer.info.render.frame += 6;
+      const target = { texture: new real.Texture(), disposed: 0, dispose() { this.disposed++; } };
+      pmrem.targets.push(target);
+      return target;
+    }
+  }
+  return { ...real, PMREMGenerator };
+});
+
+/** The least renderer pmremBaker runs on: its frame count, and its 1 x 1 reads. */
+function fakeRenderer() {
+  const reads: unknown[][] = [];
+  const renderer = {
+    info: { render: { frame: 40 } },
+    readRenderTargetPixels: (...args: unknown[]) => void reads.push(args),
+  };
+  return { renderer: renderer as unknown as THREE.WebGLRenderer, reads, info: renderer.info };
+}
+
+test('pmremBaker: one PMREMGenerator per renderer for the session; a bake is no frame; a timed bake waits out the bake before, reads one pixel of its own, then frees it', () => {
+  const a = fakeRenderer(), b = fakeRenderer();
+  const made = pmrem.made.length;
+  const bakerA = pmremBaker(a.renderer), envScene = new THREE.Scene();
+  pmremBaker(a.renderer);
+  pmremBaker(b.renderer);
+  expect(pmrem.made.slice(made).map((m) => m.renderer)).toEqual([a.renderer, b.renderer]);
+  const map = bakerA.bake(envScene) as unknown as { texture: THREE.Texture; disposed: number };
+  expect(pmrem.made[made].scenes).toEqual([envScene]);
+  expect(a.info.render.frame).toBe(40); // its six draws are not frames
+  expect(map.texture).toBeInstanceOf(THREE.Texture);
+  const targets = pmrem.targets.length;
+  const ms = bakerA.timeBake(envScene);
+  expect(ms).toBeGreaterThanOrEqual(0);
+  // First the map baked before (the chip done with it before the clock starts), then the timed one's.
+  expect(a.reads.map((r) => r[0])).toEqual([map, pmrem.targets[targets]]);
+  const [, x, y, w, h, buffer, face] = a.reads[1];
+  expect([x, y, w, h, face]).toEqual([0, 0, 1, 1, 0]);
+  expect(buffer).toBeInstanceOf(Uint16Array); // the map is half-float
+  expect(pmrem.targets[targets].disposed).toBe(1);
+  expect(map.disposed).toBe(0); // the map read first is the caller's still
+  expect(a.info.render.frame).toBe(40);
+  bakerA.timeBake(envScene); // with no bake since: one read, its own
+  expect(a.reads).toHaveLength(3);
+  expect(a.reads[2][0]).toBe(pmrem.targets[targets + 1]);
+});
+
+test('warmEnv: one throwaway bake of the day sky, freed; nothing once the renderer has baked', () => {
+  const fresh = fakeRenderer();
+  const targets = pmrem.targets.length;
+  warmEnv(fresh.renderer);
+  expect(pmrem.targets.length).toBe(targets + 1);
+  expect(pmrem.targets.at(-1)!.disposed).toBe(1);
+  warmEnv(fresh.renderer);
+  expect(pmrem.targets.length).toBe(targets + 1);
+  const baked = fakeRenderer();
+  pmremBaker(baked.renderer).bake(new THREE.Scene()); // a run built first
+  warmEnv(baked.renderer);
+  expect(pmrem.targets.length).toBe(targets + 2);
+});
+
+/** One map a counting baker made: its texture, how often it was disposed, and the night the dome held as it was baked. */
+interface Made {
+  texture: THREE.Texture;
+  disposed: number;
+  night: number;
+  dispose(): void;
+}
+
+/** An EnvBaker that counts: every map it makes, and each timed bake, which takes `ms`. */
+function countingBaker(ms = 5) {
+  const made: Made[] = [];
+  let timed = 0;
+  const bake = (envScene: THREE.Scene): Made => {
+    const dome = envScene.getObjectByName('skyDomeEnv') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const m: Made = { texture: new THREE.Texture(), disposed: 0, night: dome.material.uniforms.night.value as number, dispose() { this.disposed++; } };
+    made.push(m);
+    return m;
+  };
+  const baker: EnvBaker = {
+    bake,
+    timeBake: () => {
+      timed++;
+      return ms;
+    },
+  };
+  return { baker, made, timed: () => timed };
+}
+
+function rig(opts: { ms?: number; mode?: EnvMode } = {}) {
+  const scene = new THREE.Scene(), dome = new SkyDome(), counting = countingBaker(opts.ms);
+  const env = new EnvLight(scene, dome, counting.baker, opts.mode);
+  return { scene, dome, env, ...counting };
+}
+
+const LENGTH: Record<Phase, number> = { dawn: CONFIG.DAWN, day: CONFIG.DAY, dusk: CONFIG.DUSK, night: CONFIG.NIGHT };
+/** A whole day from dawn, a frame every `step` s of it: each moment and the real time it falls at, in ms. */
+function* wholeDay(step = 0.25): Generator<{ tp: TimePoint; sky: Sky; nowMs: number }> {
+  let nowMs = 0;
+  for (const phase of ['dawn', 'day', 'dusk', 'night'] as const) {
+    for (let t = 0; t < LENGTH[phase]; t += step) {
+      const tp: TimePoint = { day: 2, phase, t };
+      yield { tp, sky: skyAt(tp), nowMs };
+      nowMs += step * 1000;
+    }
+  }
+}
+
+const build = (env: EnvLight): void => env.build(skyAt(HELD_DAY), skyAt(HELD_NIGHT));
+
+test('build bakes the day map from the day sky and the night map from the night sky, times a third, and sets the day map', () => {
+  const { env, made, timed, scene } = rig();
+  expect(env.built).toBe(false);
+  build(env);
+  expect(env.built).toBe(true);
+  expect(made.map((m) => m.night)).toEqual([0, 1]);
+  expect(timed()).toBe(1);
+  expect(env.bakes).toBe(2);
+  expect(scene.environment).toBe(made[0].texture); // on the scene before the lit materials compile
+  build(env); // once only
+  expect([made.length, timed(), env.bakes]).toEqual([2, 1, 2]);
+});
+
+test('held never bakes after build; live bakes when due and frees the map it replaces', () => {
+  const held = rig({ mode: 'held' });
+  build(held.env);
+  for (const { sky, nowMs } of wholeDay()) {
+    held.env.update(sky, nowMs);
+    const want = held.made[heldMap(sky) === 'day' ? 0 : 1].texture;
+    expect(held.scene.environment).toBe(want);
+  }
+  expect(held.env.bakes).toBe(2);
+  expect(held.made).toHaveLength(2);
+  expect(held.made.map((m) => m.disposed)).toEqual([0, 0]);
+
+  const live = rig({ mode: 'live' });
+  build(live.env);
+  let never = 0;
+  const baked: { sky: Sky; nowMs: number }[] = [{ sky: skyAt(HELD_DAY), nowMs: -Infinity }];
+  for (const { sky, nowMs } of wholeDay()) {
+    const before = live.env.bakes;
+    live.env.update(sky, nowMs);
+    if (live.scene.environment === null) never++;
+    if (live.env.bakes > before) baked.push({ sky, nowMs });
+  }
+  expect(never).toBe(0);
+  // Each bake was due: since the one before, a jump, or a move enough to show and the gap out.
+  const k = (s: Sky): EnvKey => envKey(s, { x: 0, y: 0, z: 0, night: 0, r: 0, g: 0, b: 0 });
+  for (let i = 1; i < baked.length; i++) {
+    const moved = envMoved(k(baked[i - 1].sky), k(baked[i].sky)), since = baked[i].nowMs - baked[i - 1].nowMs;
+    expect(moved >= ENV_JUMP || (moved >= 1 && since >= ENV_MIN_GAP_MS), `bake ${i}`).toBe(true);
+  }
+  expect(live.env.bakes).toBeGreaterThan(2);
+  expect(live.made).toHaveLength(live.env.bakes);
+  const bakedLive = live.made.slice(2);
+  expect(live.scene.environment).toBe(bakedLive.at(-1)!.texture);
+  expect(bakedLive.slice(0, -1).every((m) => m.disposed === 1)).toBe(true); // each replaced map freed once
+  expect(bakedLive.at(-1)!.disposed).toBe(0); // the one on the scene is not
+  expect(live.made.slice(0, 2).map((m) => m.disposed)).toEqual([0, 0]); // the held maps are kept for a plan change
+  // A day of 825 s: fewer bakes than one every ENV_MIN_GAP_MS, for all of dusk and dawn's quick changes.
+  expect(live.env.bakes - 2).toBeLessThan((825 * 1000) / ENV_MIN_GAP_MS);
+});
+
+test('live: nothing moves, nothing bakes; a held still moment after the build bakes nothing at noon', () => {
+  const { env } = rig({ mode: 'live' });
+  build(env);
+  const noon = skyAt(HELD_DAY);
+  for (let i = 0; i < 100; i++) env.update(noon, i * 1000);
+  expect(env.bakes).toBe(2); // the day map is noon's
+  const dusk = skyAt({ day: 1, phase: 'dusk', t: 20 });
+  env.update(dusk, 200_000);
+  expect(env.bakes).toBe(3); // a jump: at once
+  for (let i = 1; i < 100; i++) env.update(dusk, 200_000 + i * 1000);
+  expect(env.bakes).toBe(3);
+});
+
+test('live bakes the sky it is given: the dome is set from it first', () => {
+  const { env, made } = rig({ mode: 'live' });
+  build(env);
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 50 }), 0);
+  expect(made.at(-1)!.night).toBeCloseTo(skyAt({ day: 1, phase: 'dusk', t: 50 }).night, 9);
+});
+
+test('the intensity is the Sky\'s, every frame, in both modes, built or not; before build nothing is baked', () => {
+  for (const mode of ['live', 'held', undefined] as const) {
+    const { env, scene, made } = rig({ mode });
+    for (const { sky, nowMs } of wholeDay(5)) {
+      env.update(sky, nowMs);
+      expect(scene.environmentIntensity).toBe(sky.env);
+    }
+    expect(made).toHaveLength(0);
+    expect(env.bakes).toBe(0);
+    expect(scene.environment).toBeNull();
+    build(env);
+    for (const { sky, nowMs } of wholeDay(5)) {
+      env.update(sky, nowMs + 1e7);
+      expect(scene.environmentIntensity).toBe(sky.env);
+    }
+  }
+});
+
+test('Review Focus 2: after a restored context the next update bakes again, in both modes', () => {
+  for (const mode of ['live', 'held'] as const) {
+    const { env, scene, made } = rig({ mode });
+    build(env);
+    const sky = skyAt({ day: 1, phase: 'day', t: 400 });
+    env.update(sky, 0);
+    env.update(sky, 100);
+    const before = env.bakes, shown = scene.environment;
+    env.contextRestored();
+    expect(env.bakes).toBe(before); // not in the listener: at the next update
+    env.update(sky, 200);
+    expect(env.bakes, mode).toBeGreaterThan(before);
+    expect(scene.environment).not.toBe(shown);
+    expect(scene.environment).toBe(made.at(-1 - (mode === 'held' ? 1 : 0))!.texture); // held: the day map, baked again
+    // The maps the lost context took are dropped, not disposed: their GL objects went with it.
+    expect(made.slice(0, -1 - (mode === 'held' ? 1 : 0)).every((m) => m.disposed === 0)).toBe(true);
+    const after = env.bakes;
+    env.update(sky, 300);
+    expect(env.bakes).toBe(after); // once
+  }
+});
+
+test('held after a restored context: both maps again, the dome back on the frame\'s sky', () => {
+  const { env, dome, made } = rig({ mode: 'held' });
+  build(env);
+  env.contextRestored();
+  const sky = skyAt({ day: 1, phase: 'dusk', t: 50 }); // a night amount neither map's
+  expect(sky.night).toBeGreaterThan(0.35);
+  expect(sky.night).toBeLessThan(0.8);
+  dome.set(sky); // as the sky hook does, before env.update
+  env.update(sky, 0);
+  expect(made.slice(2).map((m) => m.night)).toEqual([0, 1]);
+  expect(dome.dayMaterial.uniforms.night.value).toBe(sky.night); // the frame's sky again, not the night map's
+  expect(env.bakes).toBe(4);
+});
+
+test('R5-3: the mode: a direct plan holds whatever the timed bake; the passes route by it; a plan change re-decides without a bake', () => {
+  const direct = rig({ ms: 1 });
+  direct.env.setRoute('direct');
+  build(direct.env);
+  expect(direct.env.mode).toBe('held');
+
+  const cheap = rig({ ms: 6 });
+  cheap.env.setRoute('passes');
+  build(cheap.env);
+  expect(cheap.env.mode).toBe('live');
+  const dear = rig({ ms: 9 });
+  build(dear.env);
+  expect(dear.env.mode).toBe('held');
+
+  const { env, timed, scene, made } = cheap;
+  const bakes = env.bakes;
+  env.setRoute('direct'); // Low chosen mid-run
+  expect(env.mode).toBe('held');
+  env.setRoute('passes');
+  expect(env.mode).toBe('live');
+  expect([env.bakes, timed(), made.length]).toEqual([bakes, 1, bakes]); // decided again from the bake already timed
+  // live -> held keeps the build's maps; held -> live bakes when due; never a null environment.
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 30 }), 0);
+  const liveMap = made.at(-1)!;
+  expect(scene.environment).toBe(liveMap.texture);
+  env.setRoute('direct');
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 31 }), 1000);
+  expect(scene.environment).toBe(made[0].texture);
+  expect(liveMap.disposed).toBe(1); // replaced by the held day map, so freed
+  env.update(skyAt({ day: 1, phase: 'night', t: 31 }), 2000);
+  expect(scene.environment).toBe(made[1].texture);
+  env.setRoute('passes');
+  const n = env.bakes;
+  env.update(skyAt({ day: 1, phase: 'night', t: 31 }), 3000); // the night map is the moon at mid-night: it has moved
+  expect(env.bakes).toBe(n + 1);
+  expect(made.slice(0, 2).map((m) => m.disposed)).toEqual([0, 0]);
+});
+
+test('the constructor\'s mode (the dev server\'s ?env=) wins over the route and the timing', () => {
+  const live = rig({ ms: 50, mode: 'live' });
+  live.env.setRoute('direct');
+  build(live.env);
+  expect(live.env.mode).toBe('live');
+  const held = rig({ ms: 1, mode: 'held' });
+  build(held.env);
+  held.env.setRoute('passes');
+  expect(held.env.mode).toBe('held');
+});
+
+test('the report: the build\'s cost and mode, then at the frame after each bake its mode and the baking frame\'s interval', () => {
+  const { env } = rig({ ms: 6.04 });
+  env.setRoute('passes');
+  const heard: EnvReport[] = [];
+  env.report = (line) => heard.push(line);
+  build(env);
+  expect(heard).toEqual([{ build: expect.any(Number), timed: 6, mode: 'live' }]);
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 30 }), 1000);
+  expect(heard).toHaveLength(1);
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 30 }), 1017.54);
+  expect(heard[1]).toEqual({ mode: 'live', ms: 17.5 });
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 30 }), 1034);
+  expect(heard).toHaveLength(2);
+});
+
+test('dispose frees every map once and leaves the scene without one', () => {
+  const { env, made, scene } = rig({ mode: 'live' });
+  build(env);
+  env.update(skyAt({ day: 1, phase: 'dusk', t: 30 }), 0);
+  env.dispose();
+  expect(made.map((m) => m.disposed)).toEqual([1, 1, 1]);
+  expect(scene.environment).toBeNull();
+  env.dispose();
+  expect(made.map((m) => m.disposed)).toEqual([1, 1, 1]);
+});

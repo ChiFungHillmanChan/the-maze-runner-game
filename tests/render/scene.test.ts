@@ -16,7 +16,7 @@ import { buildPage } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 import { createWorld } from '../../src/core/world';
 import { createShaft } from '../../src/render/shaft';
-import { applySky, skyAt } from '../../src/render/sky';
+import { applySky, skyAt, type Sky } from '../../src/render/sky';
 import { fakeRenderer } from './fakeRenderer';
 
 /** What createRenderer asked of the WebGL context: Node has none, so the renderer is a stand-in that records it. */
@@ -34,6 +34,38 @@ vi.mock('three', async (orig) => {
     }
   }
   return { ...real, WebGLRenderer };
+});
+
+/**
+ * The light from the sky's baker (gfx/envLight's pmremBaker): Node has no WebGL to bake with, so each scene's baker
+ * counts instead. Each bake is one map, with how often it was disposed; each timed bake takes `ms`.
+ */
+const envBakes = vi.hoisted(() => ({
+  ms: 1,
+  bakers: [] as { maps: { texture: unknown; disposed: number }[]; timed: number; during: (() => void) | null }[],
+}));
+vi.mock('../../src/render/gfx/envLight', async (orig) => {
+  const real = await orig<typeof import('../../src/render/gfx/envLight')>();
+  const THREE = await import('three');
+  return {
+    ...real,
+    pmremBaker: () => {
+      const baker = { maps: [] as { texture: unknown; disposed: number; dispose(): void }[], timed: 0, during: null as (() => void) | null };
+      envBakes.bakers.push(baker);
+      return {
+        bake: () => {
+          baker.during?.();
+          const map = { texture: new THREE.Texture(), disposed: 0, dispose() { this.disposed++; } };
+          baker.maps.push(map);
+          return map;
+        },
+        timeBake: () => {
+          baker.timed++;
+          return envBakes.ms;
+        },
+      };
+    },
+  };
 });
 
 describe('the camera\'s far plane follows the fog', () => {
@@ -672,5 +704,135 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(update).toHaveBeenCalledTimes(2);
     kit.placeEye(eye, 0, 0, 1.7);
     expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  describe('the light from the sky (Task 5)', () => {
+    afterEach(() => {
+      envBakes.ms = 1;
+    });
+    const latest = () => envBakes.bakers.at(-1)!;
+    const NOON = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+    const frame = (kit: ReturnType<typeof rig>['kit'], sky: Sky, level: number | null = null): void => {
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      if (level !== null) kit.dimLights(level);
+    };
+
+    test('createScene bakes nothing; the kit\'s compile builds the light once, after DisplayHold and before the lit materials compile', () => {
+      const { kit, fake } = rig('high');
+      const baker = latest();
+      expect(baker.maps).toHaveLength(0);
+      expect(kit.scene.environment).toBeNull();
+      const holder = new THREE.Group();
+      kit.scene.add(holder);
+      const shaft = createShaft();
+      holder.add(shaft.group); // deeper than the scene hears: held at the compile's head
+      const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
+      const heldAtBake: boolean[] = [];
+      baker.during = () => heldAtBake.push(isHeld(walls));
+      const atCompile: unknown[] = [];
+      const own = fake.renderer.compile.bind(fake.renderer);
+      (fake.renderer as unknown as { compile: typeof own }).compile = (s, c) => {
+        atCompile.push(kit.scene.environment);
+        return own(s, c);
+      };
+      void kit.compile();
+      expect(baker.maps).toHaveLength(2); // the day map and the night map
+      expect(baker.timed).toBe(1);
+      expect(heldAtBake).toEqual([true, true]);
+      expect(atCompile).toEqual([baker.maps[0].texture]); // on the scene before the lit materials compile
+      void kit.compile(); // the people's late compile, a menu change's: no build again
+      expect([baker.maps.length, baker.timed]).toEqual([2, 1]);
+    });
+
+    test('the sky hook ends with the light: the environment\'s intensity is the Sky\'s, built or not', () => {
+      const { kit } = rig('high');
+      for (const [phase, t] of [['day', 300], ['dusk', 30], ['night', 75]] as const) {
+        const sky = skyAt({ day: 2, phase, t });
+        frame(kit, sky);
+        expect(kit.scene.environmentIntensity).toBe(sky.env);
+      }
+      void kit.compile();
+      frame(kit, NOON);
+      expect(kit.scene.environmentIntensity).toBe(NOON.env);
+    });
+
+    test('R5-2: a story scene\'s dark dims the sky\'s light too, by the lights\' own k, with no compounding', () => {
+      const { kit } = rig('high');
+      void kit.compile();
+      const sky = skyAt({ day: 2, phase: 'day', t: 300 });
+      frame(kit, sky, 0);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(sky.env * 0.05, 6); // STORY_DARK_FLOOR
+      frame(kit, sky, 0.3);
+      const once = kit.scene.environmentIntensity;
+      expect(once).toBeCloseTo(sky.env * (0.05 + 0.95 * 0.3), 12);
+      expect(once / sky.env).toBeCloseTo(kit.lights.sun.intensity / sky.sunIntensity, 12);
+      frame(kit, sky, 0.3);
+      expect(kit.scene.environmentIntensity).toBe(once); // two frames at 0.3 give what one gave
+      frame(kit, sky, 1);
+      expect(kit.scene.environmentIntensity).toBe(sky.env); // level 1: exactly the Sky's
+    });
+
+    test('R5-3: High bakes live as the sky moves, Low holds; a change of route decides again without a bake', () => {
+      const { kit } = rig('high');
+      void kit.compile();
+      const baker = latest();
+      frame(kit, NOON);
+      expect(baker.maps).toHaveLength(2); // the day map is noon's: nothing has moved
+      frame(kit, skyAt({ day: 1, phase: 'dusk', t: 30 }));
+      expect(baker.maps).toHaveLength(3); // a jump: baked at once
+      expect(kit.scene.environment).toBe(baker.maps[2].texture);
+      kit.applyGraphics(presetValues('low', DEVICE), 1); // the direct route
+      frame(kit, skyAt({ day: 1, phase: 'night', t: 30 }));
+      expect(baker.maps).toHaveLength(3);
+      expect(kit.scene.environment).toBe(baker.maps[1].texture); // the night map
+      expect(baker.maps[2].disposed).toBe(1);
+      kit.applyGraphics(presetValues('high', DEVICE), 1);
+      frame(kit, skyAt({ day: 1, phase: 'night', t: 30 }));
+      expect(baker.maps).toHaveLength(4);
+      expect(baker.timed).toBe(1); // never timed again
+    });
+
+    test('R5-3: Low, and a device without half-float targets, never bake in play however cheap the bake', () => {
+      const low = rig('low');
+      void low.kit.compile();
+      for (const t of [0, 20, 40, 59]) frame(low.kit, skyAt({ day: 1, phase: 'dusk', t }));
+      expect(latest().maps).toHaveLength(2);
+      const fake = fakeRenderer({ parent: { clientWidth: 1920, clientHeight: 1080 }, float: false });
+      const kit = createScene(fake.renderer, 'high');
+      void kit.compile();
+      for (const t of [0, 20, 40, 59]) applySky(skyAt({ day: 1, phase: 'dusk', t }), kit.lights, kit.scene);
+      expect(latest().maps).toHaveLength(2);
+      kit.dispose();
+    });
+
+    test('a timed bake dearer than ENV_LIVE_MS holds on High too', () => {
+      envBakes.ms = 9;
+      const { kit } = rig('high');
+      void kit.compile();
+      for (const t of [0, 20, 40, 59]) frame(kit, skyAt({ day: 1, phase: 'dusk', t }));
+      expect(latest().maps).toHaveLength(2);
+    });
+
+    test('Review Focus 2: the context-restored listener tells the light, and the next frame bakes again', () => {
+      const { kit, fake } = rig('low');
+      void kit.compile();
+      frame(kit, NOON);
+      const baker = latest(), shown = kit.scene.environment;
+      expect(fake.fire('webglcontextrestored')).toBe(1); // the one listener, the Finish's and the light's
+      frame(kit, NOON);
+      expect(baker.maps).toHaveLength(4); // held: both maps again
+      expect(kit.scene.environment).not.toBe(shown);
+      expect(kit.scene.environment).toBe(baker.maps[2].texture);
+    });
+
+    test('dispose frees the light\'s maps, once each', () => {
+      const { kit } = rig('high');
+      void kit.compile();
+      frame(kit, skyAt({ day: 1, phase: 'dusk', t: 30 }));
+      const baker = latest();
+      kit.dispose();
+      expect(baker.maps.map((m) => m.disposed)).toEqual([1, 1, 1]);
+      expect(kit.scene.environment).toBeNull();
+    });
   });
 });
