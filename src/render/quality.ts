@@ -1,35 +1,12 @@
 import { CONFIG } from '../config';
-import type { QualitySetting } from '../core/save';
 
-// How much the GPU draws: the graphics tier by device and setting, and the render scale that trims the resolution to
-// hold the frame rate. Pure, so it runs in Node; scene.ts applies the result to the renderer.
+// The old graphics tiers, and the render scale that trims the resolution to hold the frame rate (keep-smooth's,
+// gfx/smooth.ts). Pure, so it runs in Node.
 
 export type Tier = keyof typeof CONFIG.QUALITY.tiers;
 
 /** Slack on the window's length, so frame times that sum to a hair under it (1/60 s × 120) still close it. */
 const WINDOW_SLACK = 1e-6;
-
-/**
- * The tier for a device and setting. High and Low override; Auto gives high without touch mode (a desktop, as before),
- * medium on a touch screen whose short side is 700 CSS px or more (a tablet), and low on a smaller one (a phone).
- */
-export function tierFor(env: { touch: boolean; shortSide: number }, setting: QualitySetting): Tier {
-  if (!env.touch) return settingTier('high', setting);
-  return settingTier(env.shortSide >= CONFIG.QUALITY.tabletShortSide ? 'medium' : 'low', setting);
-}
-
-/**
- * The tier a run draws at: High and Low as set, and Auto the tier this device got at load (`auto`, tierFor's Auto
- * then). Touch mode coming on later turns on the touch controls but is no input here, so it never moves the tier.
- */
-export function settingTier(auto: Tier, setting: QualitySetting): Tier {
-  return setting === 'auto' ? auto : setting;
-}
-
-/** Device pixels per CSS pixel to draw: the screen's own (`dpr`) up to the tier's cap, times the render scale. */
-export function pixelRatioFor(dpr: number, tier: Tier, scale: number): number {
-  return Math.min(dpr, CONFIG.QUALITY.tiers[tier].cap) * scale;
-}
 
 /** A scale in whole hundredths (0.8 - 0.1 is 0.7, not 0.7000000000000001). */
 const hundredths = (x: number): number => Math.round(x * 100) / 100;

@@ -12,6 +12,7 @@ import type { BoardView } from '../../src/people/board';
 import { diedOn, isAlive } from '../../src/people/lives';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
+import { presetValues } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
@@ -130,14 +131,19 @@ const fakes = vi.hoisted(() => {
     /** What checkPause answers: null while the run plays. */
     pause: string | null = null;
     touch = false;
-    constructor() {
+    /** What Game gave it to read (ControlHost). */
+    readonly host: { drawGate?: (now: number) => boolean };
+    constructor(host: { drawGate?: (now: number) => boolean }) {
+      this.host = host;
       Control.last = this;
     }
     checkPause(): string | null {
       return this.pause;
     }
-    drawDue(): boolean {
-      return true;
+    /** Whether a frame draws: every frame, unless a test says otherwise. */
+    due: (now: number) => boolean = () => true;
+    drawDue(now: number): boolean {
+      return this.due(now);
     }
     freeLock(): void {}
     requestLock(): void {}
@@ -177,7 +183,7 @@ vi.mock('../../src/render/scene', async (orig) => {
   const THREE = await import('three');
   return {
     ...(await orig<object>()),
-    createScene: (renderer: unknown, tier: string) => {
+    createScene: (renderer: unknown, start: unknown) => {
       const scene = new THREE.Scene();
       scene.fog = new THREE.Fog(0xffffff, 10, 100);
       scene.background = new THREE.Color();
@@ -185,7 +191,7 @@ vi.mock('../../src/render/scene', async (orig) => {
       scene.add(camera);
       return {
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
-        quality: { tier, scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
+        start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {}, dispose() {},
       };
     },
@@ -193,6 +199,31 @@ vi.mock('../../src/render/scene', async (orig) => {
 });
 
 const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low' };
+const LOW = presetValues('low', { touch: false, shortSide: 1080 });
+
+/**
+ * The session's GraphicsController as a run uses it: the Low preset's values, the frames of play it hears, whether its
+ * next frame() asks for a recompile, and the frame-rate limit's answers (every frame, unless `limit` says otherwise).
+ */
+function fakeGraphics() {
+  return {
+    played: [] as number[],
+    recompile: false,
+    asked: [] as number[],
+    limit: (_now: number) => true,
+    effective: () => LOW,
+    frame(played: number): boolean {
+      this.played.push(played);
+      const r = this.recompile;
+      this.recompile = false;
+      return r;
+    },
+    drawDue(now: number): boolean {
+      this.asked.push(now);
+      return this.limit(now);
+    },
+  };
+}
 
 /** A New Game on seed 5 in slot 3, driven a frame at a time; `writes` counts what went into storage. */
 function rig() {
@@ -206,11 +237,16 @@ function rig() {
   };
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
-    info: { render: { calls: 0, triangles: 0 } },
+    info: { render: { calls: 0, triangles: 0 } }, compiled: 0,
+    compileAsync(): Promise<void> {
+      this.compiled++;
+      return Promise.resolve();
+    },
   };
+  const graphics = fakeGraphics();
   const audio = new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, settings: SETTINGS, touch: false, autoTier: 'low', characters: new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, settings: SETTINGS, touch: false, graphics, characters: new Promise(() => {}),
     hooks: { menuOpen: () => false, onPause() {}, onEnd() {}, onDeath() {} },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -221,7 +257,7 @@ function rig() {
     frames.shift()?.(now);
   };
   game.start();
-  return { game, tick, writes: () => writes, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last };
+  return { game, tick, writes: () => writes, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer };
 }
 
 const frames: FrameRequestCallback[] = [];
@@ -381,6 +417,70 @@ describe('the figures under a pause', () => {
     expect(seen('talk')).toEqual([0, 0.05]); // time stands still, but the partner talks
     for (const held of ['focus', 'menu', 'locking']) expect(seen(held), held).toEqual([0, 0]); // the view holds still
     expect(seen(null)).toEqual([0.05, 0.05]);
+  });
+});
+
+describe('the run follows the GraphicsController', () => {
+  test('the scene starts at its values, keep-smooth hears each frame drawn, and a recompile it asks for compiles', () => {
+    const r = rig(), g = r.game;
+    expect((g.view as unknown as { start: unknown }).start).toBe(LOW);
+    expect(r.renderer.compiled).toBe(1); // the build's own warm-up
+    r.tick(0);
+    r.tick(50);
+    r.control.pause = 'focus';
+    r.tick(50); // paused: no time played
+    r.control.pause = null;
+    r.graphics.recompile = true; // shadows turned on or off
+    r.tick(20);
+    expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 50, 0, 20]);
+    expect(r.renderer.compiled).toBe(2);
+  });
+
+  test('keep-smooth hears only the frames drawn, each with the play since the last one drawn', () => {
+    const r = rig(), g = r.game;
+    const draw = vi.spyOn(g as unknown as { draw(): void }, 'draw');
+    r.tick(0); // the first frame draws, with no time before it
+    let n = 0;
+    r.control.due = () => n++ % 2 === 1; // every other frame
+    for (const ms of [10, 20, 30, 40, 15, 25]) r.tick(ms);
+    expect(draw).toHaveBeenCalledTimes(4);
+    expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 30, 70, 40]);
+    r.control.pause = 'focus'; // paused frames add no play
+    r.tick(50);
+    r.tick(50);
+    r.control.pause = null;
+    r.tick(10);
+    r.tick(20);
+    expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 30, 70, 40, 0, 30]);
+  });
+
+  test('a frame drawn animates by the time since the last one drawn, at most one frame\'s, and a held view by none', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const draw = vi.spyOn(g as unknown as { draw(dt: number, realDt: number, paused: boolean): void }, 'draw');
+    let n = 0;
+    r.control.due = () => n++ % 2 === 1; // every other frame
+    const ticks = (pause: string | null, ...ms: number[]): void => {
+      r.control.pause = pause;
+      for (const t of ms) r.tick(t);
+    };
+    ticks(null, 10, 20, 30, 40); // play: the skipped frame's time goes with the next one drawn
+    ticks('talk', 15, 25); // a talk: time stands still, but the partner's real seconds add up the same
+    ticks(null, 60, 70); // 130 ms between draws: held to clampDt's 100, as one slow frame is
+    ticks(null, 10); // skipped, then the view holds: what it had is dropped
+    ticks('focus', 50); // a held view draws with no time
+    ticks(null, 20, 30); // so the first frame drawn after does not jump
+    const drawn = draw.mock.calls.map(([dt, realDt]) => [Math.round(dt * 1000), Math.round(realDt * 1000)]);
+    expect(drawn).toEqual([[30, 30], [70, 70], [0, 40], [100, 100], [0, 0], [50, 50]]);
+  });
+
+  test("the run's draw gate is the frame-rate limit", () => {
+    const r = rig();
+    const gate = r.control.host.drawGate!;
+    r.graphics.limit = (now) => now !== 2000;
+    expect(gate(1000)).toBe(true);
+    expect(gate(2000)).toBe(false);
+    expect(r.graphics.asked).toEqual([1000, 2000]);
   });
 });
 
