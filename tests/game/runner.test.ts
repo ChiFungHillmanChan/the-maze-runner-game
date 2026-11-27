@@ -14,7 +14,7 @@ import { liveBoxSource } from '../../src/game/collision';
 import type { InputFrame } from '../../src/game/input';
 import { findInteraction } from '../../src/game/interact';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
-import { RunnerSystem, type RunnerHost } from '../../src/game/runner';
+import { FAIL_LINE_AWAY, RunnerSystem, type RunnerHost } from '../../src/game/runner';
 import type { StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
 import { npcDef } from '../../src/people/cast';
@@ -53,6 +53,9 @@ const BEYOND = { x: COURSE.wallX + 1, z: COURSE.line };
 const RULES = "Mara's course: along the south wall, between each pair of posts, then into the east wall at a sprint. " +
   `Under ${T.limit} seconds. The clock starts at the line.`;
 const DROPPED = 'The course will keep.';
+const NEVER_STARTED = 'You never crossed the start line. The clock starts there.';
+const ARMED_LINE = 'Runner test · between the posts, then into the east wall at a sprint';
+const NEVER_SPRINTED = 'You never sprinted. Sprint, and save a burst for the end.';
 const SLOW_TAIL = 'Save a sprint for the end; let go of Shift to get your breath back.';
 const WINDED = 'You ran out of breath before the finish.';
 const LINE = /^Runner test (\d+\.\d) s · posts (\d)\/(\d)$/;
@@ -229,6 +232,20 @@ describe('RunnerSystem (game/runner)', () => {
     expect(r.offered().map((a) => a.target)).toEqual([{ kind: 'runnerTest', again: true }]);
   });
 
+  test('the anchors are made once: the same frozen list every frame, by whether the course was passed before', () => {
+    const r = rig(), tp = r.tp();
+    const first = r.sys.anchors(tp);
+    expect(r.sys.anchors(tp)).toBe(first);
+    expect(Object.isFrozen(first)).toBe(true);
+    becomeRunner(r.runner, T.day, T.limit - 1);
+    const again = r.sys.anchors(tp);
+    expect(again).not.toBe(first);
+    expect(r.sys.anchors(tp)).toBe(again);
+    expect(again.map((a) => a.target)).toEqual([{ kind: 'chartBoard' }, { kind: 'runnerTest', again: true }]);
+    r.setJournal(true); // nothing but the board offered, always the one list
+    expect(r.sys.anchors(tp)).toBe(r.sys.anchors(tp));
+  });
+
   test('the course and the board join the run\'s scene, and leave it, freed, at dispose', () => {
     const r = rig();
     expect(r.scene.children).toEqual([r.sys.props]);
@@ -249,15 +266,18 @@ describe('RunnerSystem (game/runner)', () => {
     r.press();
     expect(r.toasts).toEqual([RULES]);
     expect(r.offered()).toEqual([]); // one test at a time
-    expect(r.line()).toBe(`Runner test 0.0 s · posts 0/${COURSE.flags.length}`);
-    // Waiting short of the line, the clock stands at 0.
+    // Armed, the line carries the rule, in short, for as long as the player needs it.
+    expect(r.line()).toBe(ARMED_LINE);
+    // Waiting short of the line, the clock stands at 0, and the rule stays up.
     r.walkTo(COURSE.startX - 1, COURSE.line);
     for (let i = 0; i < 60; i++) r.frame();
-    expect(r.line()).toBe(`Runner test 0.0 s · posts 0/${COURSE.flags.length}`);
+    expect(r.line()).toBe(ARMED_LINE);
+    expect(r.line()!.length).toBeLessThanOrEqual(70);
     expect(r.events).toEqual([]);
     // Over the line: Go!, and the clock runs from there.
     while (r.player.x < COURSE.startX) r.steer({ ...BEYOND, sprint: false });
     expect(r.events).toEqual([{ kind: 'go' }]);
+    expect(r.line()).toMatch(LINE);
     expect(r.toasts.at(-1)).toBe('Go!');
     let frames = 0;
     while (r.events.length === 1) {
@@ -353,7 +373,7 @@ describe('RunnerSystem (game/runner)', () => {
     r.steer({ ...BEYOND, sprint: false });
     expect(r.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'dropped' });
     expect(r.toasts.at(-1)).toBe(DROPPED);
-    expect(r.line()).toBeNull();
+    expect(r.line()).toBe('Runner test · the course will keep'); // held, a jump having ended a run that was under way
     for (let i = 0; i < 60; i++) r.steer({ ...BEYOND, sprint: false });
     expect(r.events).toHaveLength(2); // dropped, and over: the run walks on as nobody's
     r.place(COURSE.post.x, COURSE.post.z);
@@ -366,7 +386,7 @@ describe('RunnerSystem (game/runner)', () => {
     while (late.tp().phase === 'day') late.steer({ ...BEYOND, sprint: false });
     expect(late.events.map(outcome)).toEqual(['go', 'fail:dropped']);
     expect(late.toasts.at(-1)).toBe(DROPPED);
-    expect(late.line()).toBeNull();
+    expect(late.line()).toBeNull(); // the day is over: nothing is held into dusk
     late.place(COURSE.post.x, COURSE.post.z);
     late.frame();
     expect(late.offered()).toEqual([]); // not at dusk
@@ -379,7 +399,7 @@ describe('RunnerSystem (game/runner)', () => {
     first.press();
     expect(first.toasts).toEqual([RULES]);
     for (let i = 0; i < 30; i++) first.frame();
-    expect(first.line()).toBe(`Runner test 0.0 s · posts 0/${COURSE.flags.length}`);
+    expect(first.line()).toBe(ARMED_LINE);
     expect(first.events).toEqual([]);
   });
 
@@ -424,7 +444,7 @@ describe('RunnerSystem (game/runner)', () => {
       r.fly((p) => ({ x: BEYOND.x, z: p.x > from ? COURSE.line - off : COURSE.line, sprint: false }));
       expect(r.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'flag', flag: i + 1 });
       expect(r.toasts.at(-1)).toBe(`You missed the ${nth} pair of posts.`);
-      expect(r.line()).toBeNull();
+      expect(r.line()).toBe(`Runner test · you missed the ${nth} pair of posts`);
     });
 
     // Off the course altogether.
@@ -433,6 +453,7 @@ describe('RunnerSystem (game/runner)', () => {
     strayed.fly((p) => (p.x > COURSE.flags[0] ? { x: p.x, z: COURSE.line - T.stray - 2, sprint: false } : { ...BEYOND, sprint: false }));
     expect(strayed.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'strayed' });
     expect(strayed.toasts.at(-1)).toBe('You left the course.');
+    expect(strayed.line()).toBe('Runner test · you left the course');
 
     // Walked all the way: the time, over the limit, to hundredths cut up, and how to make it.
     const walked = rig();
@@ -440,11 +461,12 @@ describe('RunnerSystem (game/runner)', () => {
     walked.fly(walk);
     expect(walked.events.map(outcome)).toEqual(['go', 'flag', 'flag', 'flag', 'fail:slow']);
     const slow = walked.events.at(-1)!;
-    const shown = secondsIn(walked.toasts.at(-1), new RegExp(`^Too slow: (\\d+\\.\\d\\d) s\\. ${SLOW_TAIL.replace(/[.;]/g, '\\$&')}$`));
+    const shown = secondsIn(walked.toasts.at(-1), new RegExp(`^Too slow: (\\d+\\.\\d\\d) s\\. ${NEVER_SPRINTED.replace(/[.;]/g, '\\$&')}$`));
     expect(shown).toBeGreaterThan(T.limit);
     expect(shown).toBeGreaterThanOrEqual((slow.kind === 'fail' ? slow.seconds : NaN) - 1e-9);
     expect(shown).toBeLessThan((slow.kind === 'fail' ? slow.seconds : NaN) + 0.01);
     expect(walked.player.winded).toBe(false);
+    expect(walked.line()).toBe('Runner test · too slow. Sprint, and save a burst for the end');
 
     // Shift held all the way: winded before the wall, and told so (Review Focus 4).
     const held = rig();
@@ -456,6 +478,16 @@ describe('RunnerSystem (game/runner)', () => {
     const heldText = held.toasts.at(-1)!;
     expect(secondsIn(heldText, /^Too slow: (\d+\.\d\d) s\. /)).toBeGreaterThan(T.limit);
     expect(heldText.endsWith(` s. ${WINDED} ${SLOW_TAIL}`)).toBe(true);
+    expect(held.line()).toBe('Runner test · too slow, out of breath. Save a sprint for the end');
+
+    // A burst early, then walked: sprinted, so not told to start sprinting, nor winded, so the breath clause stays out.
+    const burst = rig();
+    ready(burst);
+    burst.fly((p) => ({ ...BEYOND, sprint: p.x < COURSE.startX + 4 }));
+    expect(burst.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'slow' });
+    expect(burst.player.winded).toBe(false);
+    expect(burst.toasts.at(-1)).toMatch(new RegExp(`^Too slow: \\d+\\.\\d\\d s\\. ${SLOW_TAIL.replace(/[.;]/g, '\\$&')}$`));
+    expect(burst.line()).toBe('Runner test · too slow. Save a sprint for the end');
 
     // A second burst gone too early runs dry: at the wall without a sprint, said at once, then winded and slow.
     const early = rig();
@@ -472,8 +504,104 @@ describe('RunnerSystem (game/runner)', () => {
     idle.press();
     for (let i = 0; i < Math.round((T.armFor + 1) / DT); i++) idle.frame();
     expect(idle.events).toEqual([{ kind: 'fail', reason: 'dropped', seconds: 0 }]);
-    expect(idle.toasts).toEqual([RULES, DROPPED]);
+    expect(idle.toasts).toEqual([RULES, NEVER_STARTED]);
+    expect(idle.line()).toBe('Runner test · never crossed the start line; the clock starts there');
     expect(idle.offered()).toHaveLength(1);
+  });
+});
+
+describe('the run line teaches the test (game/runner)', () => {
+  /** A rig armed at the post with the clock not yet started, and a way to take the player well away from the course. */
+  const away = (r: ReturnType<typeof rig>) => {
+    r.place(COURSE.post.x, COURSE.line - T.stray - FAIL_LINE_AWAY - 1);
+    r.frame();
+  };
+  /** Fails a test each way it can, handing the rig after, with the line it should hold. */
+  const fails: [string, () => ReturnType<typeof rig>, string][] = [
+    ['slow, walked', () => {
+      const r = rig();
+      ready(r);
+      r.fly(walk);
+      return r;
+    }, 'Runner test · too slow. Sprint, and save a burst for the end'],
+    ['slow, winded', () => {
+      const r = rig();
+      ready(r);
+      r.fly(holdShift);
+      return r;
+    }, 'Runner test · too slow, out of breath. Save a sprint for the end'],
+    ['a pair of posts missed', () => {
+      const r = rig();
+      ready(r);
+      r.fly((p) => ({ x: BEYOND.x, z: p.x > COURSE.startX ? COURSE.line - T.halfWidth - 1 : COURSE.line, sprint: false }));
+      return r;
+    }, 'Runner test · you missed the first pair of posts'],
+    ['strayed', () => {
+      const r = rig();
+      ready(r);
+      r.fly((p) => (p.x > COURSE.flags[0] ? { x: p.x, z: COURSE.line - T.stray - 2, sprint: false } : { ...BEYOND, sprint: false }));
+      return r;
+    }, 'Runner test · you left the course'],
+    ['dropped on a jump', () => {
+      const r = rig();
+      ready(r);
+      for (let i = 0; i < 120; i++) r.steer({ ...BEYOND, sprint: false });
+      r.jumpTo({ ...r.tp(), t: r.tp().t + 90 });
+      r.steer({ ...BEYOND, sprint: false });
+      return r;
+    }, 'Runner test · the course will keep'],
+    ['armed and never started', () => {
+      const r = rig();
+      r.frame();
+      r.press();
+      for (let i = 0; i < Math.round((T.armFor + 1) / DT); i++) r.frame();
+      return r;
+    }, 'Runner test · never crossed the start line; the clock starts there'],
+  ];
+
+  test('while armed the line holds the rule in short, until the clock starts', () => {
+    const r = rig();
+    r.frame();
+    expect(r.line()).toBeNull();
+    r.press();
+    expect(r.line()).toBe(ARMED_LINE);
+    expect(ARMED_LINE.length).toBeLessThanOrEqual(70);
+    for (let i = 0; i < 5 * 60; i++) r.frame(); // well past a toast's time on screen
+    expect(r.line()).toBe(ARMED_LINE);
+    r.walkTo(COURSE.startX - 0.5, COURSE.line);
+    expect(r.line()).toBe(ARMED_LINE);
+  });
+
+  test.each(fails)('after a fail (%s) the line holds the reason, as long as the player stays by the course', (_, makeFail, text) => {
+    const r = makeFail();
+    expect(r.line()).toBe(text);
+    expect(text.length).toBeLessThanOrEqual(70);
+    for (let i = 0; i < 6 * 60; i++) r.frame(); // the toast is long gone
+    expect(r.line()).toBe(text);
+  });
+
+  test.each(fails)('the held reason (%s) clears on a walk away from the course', (_, makeFail, text) => {
+    const r = makeFail();
+    expect(r.line()).toBe(text);
+    away(r);
+    expect(r.line()).toBeNull();
+    // And it stays gone back at the course.
+    r.place(COURSE.post.x, COURSE.post.z);
+    r.frame();
+    expect(r.line()).toBeNull();
+  });
+
+  test.each(fails)('the held reason (%s) clears when the test is armed again, and a pass leaves none', (_, makeFail, text) => {
+    const r = makeFail();
+    expect(r.line()).toBe(text);
+    r.place(COURSE.post.x, COURSE.post.z);
+    r.frame();
+    r.press();
+    expect(r.line()).toBe(ARMED_LINE);
+    r.walkTo(COURSE.startX - 1, COURSE.line);
+    r.fly(twoBursts());
+    expect(r.events.at(-1)?.kind).toBe('pass');
+    expect(r.line()).toBeNull();
   });
 });
 
@@ -489,7 +617,7 @@ const passed = (forecast = 0): RunnerSave => ({ passedOn: PASSED, best: T.limit 
 /** A day the player runs as one of the runners ('runs'), and the day of their first run ('first'). */
 const RUNS = PASSED + 3, FIRST = PASSED + 1;
 const DUSK_TOAST = 'Pell marks your run on the board.';
-const PELL_TOAST = 'Pell hands you a copy of the rota: the moves for the next three nights, written down.';
+const PELL_TOAST = 'Pell hands you a copy of the rota: the moves for the three nights after tonight, written down.';
 /** Somewhere nobody walks: the player kept out of every walker's way. */
 const FAR = { x: 1e6, z: 1e6 };
 /** The cells of zone `zone`'s landmarks. */
@@ -532,7 +660,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(r.line()).toBe('Run done');
     // A running test's line wins.
     r.press();
-    expect(r.line()).toMatch(LINE);
+    expect(r.line()).toBe(ARMED_LINE);
     // The line is the day's and the dusk's: at night and at dawn there is none, as there is no duty line.
     r.jumpTo({ day: RUNS, phase: 'dusk', t: 5 });
     r.frame();
