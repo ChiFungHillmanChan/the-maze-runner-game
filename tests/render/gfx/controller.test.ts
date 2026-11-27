@@ -7,6 +7,9 @@ import { GRAPHICS_KEY, loadGraphics, presetValues } from '../../../src/render/gf
 import type { AutoRecord, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from '../../../src/render/gfx/settings';
 
 const desk: Device = { touch: false, shortSide: 1080 };
+const phone: Device = { touch: true, shortSide: 390 };
+/** The graphics chip's name, as main.ts hands it to lowerOne and contextRestored. */
+const CHIP = 'Test GPU';
 
 class FakeKV implements KV {
   data = new Map<string, string>();
@@ -41,13 +44,16 @@ interface Rig {
   notices: string[];
 }
 
-function rig(opts: { kv?: FakeKV; legacy?: 'auto' | 'high' | 'low'; fallback?: Preset; available?: ReadonlySet<SettingKey>; settings?: GraphicsSettings; attach?: boolean } = {}): Rig {
+function rig(
+  opts: { kv?: FakeKV; legacy?: 'auto' | 'high' | 'low'; fallback?: Preset; available?: ReadonlySet<SettingKey>; settings?: GraphicsSettings; attach?: boolean; device?: Device } = {},
+): Rig {
   const kv = opts.kv ?? new FakeKV();
   const fallback = opts.fallback ?? 'high';
-  const settings = opts.settings ?? loadGraphics(kv, desk, opts.legacy ?? 'high', fallback);
+  const d = opts.device ?? desk;
+  const settings = opts.settings ?? loadGraphics(kv, d, opts.legacy ?? 'high', fallback);
   const notices: string[] = [];
   const view = new FakeView();
-  const c = new GraphicsController(kv, settings, desk, () => fallback, (t) => notices.push(t), opts.available);
+  const c = new GraphicsController(kv, settings, d, () => fallback, (t) => notices.push(t), opts.available);
   if (opts.attach !== false) c.attach(view);
   return { kv, c, view, notices };
 }
@@ -92,6 +98,12 @@ describe('copy', () => {
     expect(streakNotice('medium')).toBe('The game has often needed lowering. The Medium preset may run better.');
     expect(crashNotice('low')).toBe("Shiftwall didn't start properly last time, so graphics are now Low.");
     expect(restoredNotice('high')).toBe('Graphics restarted at High.');
+    // A Custom mix has no preset to name (R22i): it came down, or could go no lower.
+    expect(crashNotice('custom')).toBe("Shiftwall didn't start properly last time, so your Custom graphics are now turned down.");
+    expect(crashNotice('lowest')).toBe("Shiftwall didn't start properly last time. Graphics are already at their lowest.");
+    expect(restoredNotice('custom')).toBe('Graphics restarted, with your Custom graphics turned down.');
+    expect(restoredNotice('lowest')).toBe('Graphics restarted. They are already at their lowest.');
+    expect(restoredNotice(null)).toBe('Graphics restarted.');
   });
 
   test('every setting has a label', () => {
@@ -210,19 +222,168 @@ describe('read-only views', () => {
 describe('lowerOne', () => {
   test('lowerOne saves the next preset down and returns it', () => {
     const { c, kv, view } = rig();
-    expect(c.lowerOne()).toBe('medium');
+    expect(c.lowerOne(CHIP)).toBe('medium');
     expect(c.settings.choice).toBe('medium');
     expect(kv.saved().choice).toBe('medium');
     expect(view.calls.at(-1)?.[0]).toEqual(presetValues('medium', desk));
-    expect(c.lowerOne()).toBe('low');
-    expect(c.lowerOne()).toBe('low');
+    expect(c.lowerOne(CHIP)).toBe('low');
+    expect(c.lowerOne(CHIP)).toBe('low');
   });
 
-  test('from Auto it lowers from the auto preset, and becomes that preset by name', () => {
-    const { c } = rig({ legacy: 'auto', fallback: 'ultra' });
+  test('R22j: from Auto it lowers the Auto record and stays Auto, never a named preset', () => {
+    const { c, kv } = rig({ legacy: 'auto', fallback: 'ultra' });
     expect(c.autoPreset()).toBe('ultra');
-    expect(c.lowerOne()).toBe('high');
+    expect(c.lowerOne(CHIP)).toBe('high');
+    expect(c.settings.choice).toBe('auto');
+    expect(c.autoPreset()).toBe('high');
+    expect(c.settings.auto).toEqual({ renderer: CHIP, preset: 'high', measured: [] });
+    expect(kv.saved().choice).toBe('auto');
+    expect(c.effective()).toEqual(presetValues('high', desk));
+  });
+
+  test('R22i: on Custom it never raises a setting, stays Custom, and says when nothing can go lower', () => {
+    const { c, kv } = rig(); // High
+    c.set('shadows', 'off');
+    c.set('resScale', 0.5);
+    c.set('fpsLimit', 30);
+    expect(c.lowerOne(CHIP)).toBe('custom');
+    expect(c.settings.choice).toBe('custom');
+    const low = presetValues('low', desk);
+    expect(c.effective()).toEqual({ ...low, shadows: 'off', resScale: 0.5, fpsLimit: 30 });
+    expect(kv.saved().values).toEqual(c.effective());
+    expect(c.lowerOne(CHIP)).toBe('lowest');
+    expect(c.effective()).toEqual({ ...low, shadows: 'off', resScale: 0.5, fpsLimit: 30 });
+  });
+});
+
+describe('a graphics context lost and restored (R22j)', () => {
+  test('the first restore in a session draws one preset lower for the session only', () => {
+    const { c, kv, notices, view } = rig(); // High
+    let heard = 0;
+    c.subscribe(() => heard++);
+    c.contextRestored(CHIP, false);
+    expect(c.effective()).toEqual(presetValues('medium', desk));
+    expect(view.calls.at(-1)?.[0]).toEqual(presetValues('medium', desk));
+    expect(c.loweredThisSession()).toBe(true);
+    expect(c.presetInForce()).toBe('medium');
+    expect(heard).toBeGreaterThan(0);
+    expect(notices).toEqual([restoredNotice('medium')]);
+    // Nothing is saved: the next session starts at High again.
     expect(c.settings.choice).toBe('high');
+    expect(kv.saved().choice).toBe('high');
+    expect(kv.saved().values).toEqual(presetValues('high', desk));
+    expect(rig({ kv }).c.effective()).toEqual(presetValues('high', desk));
+  });
+
+  test('a second loss in the same session saves the lower choice, and again draws one lower', () => {
+    const { c, kv, notices } = rig(); // High
+    c.contextRestored(CHIP, false);
+    c.contextRestored(CHIP, false);
+    expect(kv.saved().choice).toBe('medium');
+    expect(c.settings.choice).toBe('medium');
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    expect(notices).toEqual([restoredNotice('medium'), restoredNotice('low')]);
+    expect(rig({ kv }).c.effective()).toEqual(presetValues('medium', desk)); // the next session: the saved one
+  });
+
+  test('Auto: the second loss lowers the Auto record and keeps the choice Auto', () => {
+    const { c, kv } = rig({ legacy: 'auto', fallback: 'high' });
+    c.setAuto({ renderer: CHIP, preset: 'high', measured: [{ preset: 'high', ms: 12 }] });
+    c.contextRestored(CHIP, false);
+    expect(c.settings.auto?.preset).toBe('high'); // the first: the session only
+    c.contextRestored(CHIP, false);
+    expect(c.settings.choice).toBe('auto');
+    expect(kv.saved().choice).toBe('auto');
+    expect(c.settings.auto).toEqual({ renderer: CHIP, preset: 'medium', measured: [{ preset: 'high', ms: 12 }] });
+    expect(c.effective()).toEqual(presetValues('low', desk));
+  });
+
+  test('a loss already charged to the test (R18j) lowers nothing more, and the notice names what is drawn', () => {
+    const { c, kv, notices } = rig({ legacy: 'auto', fallback: 'high' });
+    c.setAuto({ renderer: CHIP, preset: 'low', measured: [] }); // lostDuringTest's record, saved when the context went
+    c.contextRestored(CHIP, true);
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    expect(c.loweredThisSession()).toBe(false);
+    expect(notices).toEqual([restoredNotice('low')]);
+    // It does not count as this session's first loss either: the next one is only for the session.
+    c.choose('high');
+    c.contextRestored(CHIP, false);
+    expect(kv.saved().choice).toBe('high');
+    expect(c.effective()).toEqual(presetValues('medium', desk));
+  });
+
+  test('the player choosing a preset or a setting ends the session lowering; Show frame rate does not', () => {
+    const a = rig();
+    a.c.contextRestored(CHIP, false);
+    a.c.set('showFps', true);
+    expect(a.c.effective().shadows).toBe('medium');
+    a.c.choose('high'); // a tap on the chosen preset while lowered puts it back (R17c)
+    expect(a.c.effective()).toEqual({ ...presetValues('high', desk), showFps: true });
+    expect(a.c.loweredThisSession()).toBe(false);
+    const b = rig();
+    b.c.contextRestored(CHIP, false);
+    b.c.set('shadows', 'ultra');
+    expect(b.c.effective()).toEqual({ ...presetValues('high', desk), shadows: 'ultra' });
+  });
+
+  test("a setting row's saved level, tapped while the session is lowered, puts the saved values back", () => {
+    const { c } = rig(); // High
+    c.contextRestored(CHIP, false);
+    expect(c.effective().shadows).toBe('medium');
+    c.undo('shadows'); // the Shadows row's High: optionAction says undo, as High is the saved level
+    expect(c.effective()).toEqual(presetValues('high', desk));
+    expect(c.loweredThisSession()).toBe(false);
+    expect(c.settings.choice).toBe('high');
+  });
+
+  test('Custom: the session lowering never raises a setting', () => {
+    const { c, notices } = rig();
+    c.set('shadows', 'off');
+    c.set('fpsLimit', 30);
+    c.contextRestored(CHIP, false);
+    expect(c.effective()).toEqual({ ...presetValues('low', desk), shadows: 'off', fpsLimit: 30 });
+    expect(c.settings.values).toEqual({ ...presetValues('high', desk), shadows: 'off', fpsLimit: 30 });
+    expect(notices).toEqual([restoredNotice('custom')]);
+  });
+});
+
+test('R22o: framesDrawn counts every frame the run drew, paused or not', () => {
+  const { c } = rig();
+  expect(c.framesDrawn).toBe(0);
+  for (let i = 0; i < 20; i++) c.frame(1 / 60);
+  for (let i = 0; i < 12; i++) c.frame(0); // paused: the held redraws still count as drawn
+  expect(c.framesDrawn).toBe(32);
+});
+
+describe('a software chip draws Low for the session (R22k)', () => {
+  test('whatever the choice, and nothing is saved', () => {
+    const { c, kv } = rig(); // High
+    c.capSession('low');
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    expect(c.presetInForce()).toBe('low');
+    expect(c.loweredThisSession()).toBe(true);
+    expect(kv.saved().choice).toBe('high');
+    c.choose('ultra'); // the player's choice is saved, and is still drawn at Low here
+    expect(kv.saved().choice).toBe('ultra');
+    expect(c.effective()).toEqual(presetValues('low', desk));
+    c.set('shadows', 'ultra');
+    expect(c.effective().shadows).toBe('low');
+    // On a real graphics card (no cap) the choice comes back.
+    expect(rig({ kv }).c.effective()).toEqual({ ...presetValues('ultra', desk), shadows: 'ultra' });
+  });
+});
+
+describe('a phone never gets 4096 shadows (R22l)', () => {
+  test("the Shadows row's Ultra gives High on a phone", () => {
+    const { c, kv } = rig({ device: phone });
+    c.set('shadows', 'ultra');
+    expect(c.effective().shadows).toBe('high');
+    expect((kv.saved().values as GraphicsValues).shadows).toBe('high');
+    c.choose('ultra');
+    expect(c.effective().shadows).toBe('high');
+    const desktop = rig();
+    desktop.c.set('shadows', 'ultra');
+    expect(desktop.c.effective().shadows).toBe('ultra');
   });
 });
 
@@ -435,7 +596,7 @@ describe('keeping it smooth', () => {
   test('lowerOne also clears steps', () => {
     const { c } = rig();
     play(c, 16, () => c.lowered().length > 0);
-    c.lowerOne();
+    c.lowerOne(CHIP);
     expect(c.lowered()).toEqual([]);
     expect(c.effective()).toEqual(presetValues('medium', desk));
   });
@@ -479,6 +640,26 @@ describe('keeping it smooth', () => {
   });
 });
 
+describe('R22r: a new run starts keeping-it-smooth afresh', () => {
+  test('a hold found in one run clears when the next run attaches; the steps stay for the session', () => {
+    const { c } = rig();
+    playFlat(c, 30, 120); // a cap: the scale steps down, gains nothing, steps back up and holds there
+    expect(c.scale).toBe(1);
+    play(c, 16, () => c.lowered().length > 0 || c.scale < 1, 60); // slow now, but held: nothing moves
+    expect(c.lowered()).toEqual([]);
+    expect(c.scale).toBe(1);
+    const next = new FakeView();
+    c.attach(next); // the next run
+    expect(c.scale).toBe(1);
+    expect(next.calls.at(-1)?.[1]).toBe(1);
+    play(c, 16, () => c.lowered().length > 0, 60);
+    expect(c.lowered()).toEqual(['shadows']);
+    c.attach(new FakeView()); // and the run after keeps this session's step
+    expect(c.lowered()).toEqual(['shadows']);
+    expect(c.effective().shadows).toBe('medium');
+  });
+});
+
 describe('the recompile flag', () => {
   test('a true from applyGraphics shows on the next frame() only, once', () => {
     const { c, view } = rig({ attach: false });
@@ -493,7 +674,7 @@ describe('the recompile flag', () => {
     expect(c.frame(1 / 60)).toBe(true);
     c.undo('shadows');
     expect(c.frame(1 / 60)).toBe(true);
-    c.lowerOne();
+    c.lowerOne(CHIP);
     expect(c.frame(1 / 60)).toBe(true);
     c.setAuto({ renderer: 'x', preset: 'low', measured: [] });
     c.choose('auto');
@@ -650,11 +831,29 @@ describe('the session streak', () => {
     expect(kv.saved().steppedLastSession).toBe(true);
   });
 
+  test('M17: a visit that never plays keeps the streak: it is saved as false only once a run attaches', () => {
+    const kv = new FakeKV();
+    session(kv, true);
+    expect(kv.saved().smoothStreak).toBe(1);
+    const title = rig({ kv, attach: false }); // the title only
+    expect(kv.saved().steppedLastSession).toBe(true);
+    title.c.choose('high'); // even with settings changed
+    expect(kv.saved().steppedLastSession).toBe(true);
+    session(kv, true);
+    expect(kv.saved().smoothStreak).toBe(2); // the streak goes on
+    const quiet = rig({ kv, attach: false });
+    quiet.c.attach(new FakeView()); // played, with no step
+    expect(kv.saved().steppedLastSession).toBe(false);
+    quiet.c.attach(null);
+    quiet.c.attach(new FakeView());
+    expect(kv.saved().steppedLastSession).toBe(false);
+  });
+
   test('at load steppedLastSession is read, then saved as false', () => {
     const kv = new FakeKV();
     session(kv, true);
     expect(kv.saved().steppedLastSession).toBe(true);
-    const { c } = rig({ kv });
+    const { c } = rig({ kv }); // attaches a run
     expect(kv.saved().steppedLastSession).toBe(false);
     expect(kv.saved().smoothStreak).toBe(1);
     expect(c.settings.steppedLastSession).toBe(false);

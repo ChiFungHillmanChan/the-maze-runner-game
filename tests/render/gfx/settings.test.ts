@@ -3,9 +3,11 @@ import type { KV } from '../../../src/core/save';
 import {
   AVAILABLE,
   GRAPHICS_KEY,
+  capValues,
   choose,
   isPhone,
   legacyTier,
+  lighter,
   loadGraphics,
   lowerOne,
   presetBelow,
@@ -228,29 +230,96 @@ test('presetBelow: Ultra→High→Medium→Low→Low', () => {
   expect(presetBelow('low')).toBe('low');
 });
 
-test('lowerOne: Ultra→High→Medium→Low→Low; Auto lowers from the auto preset; Custom from its tier', () => {
+test('lowerOne: a named preset goes to the one below: Ultra→High→Medium→Low→Low', () => {
   const base = loadGraphics(mem(), desk, 'auto', 'medium');
   let s = choose(base, 'ultra', desk, 'medium');
   const seen: string[] = [];
   for (let i = 0; i < 4; i++) {
-    s = lowerOne(s, desk, 'medium');
+    s = lowerOne(s, desk, 'medium', 'R');
     seen.push(s.choice);
   }
   expect(seen).toEqual(['high', 'medium', 'low', 'low']);
   expect(s.values).toEqual(presetValues('low', desk));
+});
 
-  // Auto at High lowers to Medium, named.
-  const auto = choose(base, 'auto', desk, 'high');
-  expect(lowerOne(auto, desk, 'high').choice).toBe('medium');
-  expect(presetOf(auto, 'high')).toBe('high');
+test('R22j: lowerOne on Auto lowers the Auto record and keeps the choice Auto', () => {
+  const base = loadGraphics(mem(), desk, 'auto', 'high');
+  // No record yet (nothing measured): one below the device's guess, unmeasured, for this chip.
+  const fresh = lowerOne(base, desk, 'high', 'R');
+  expect(fresh.choice).toBe('auto');
+  expect(fresh.auto).toEqual({ renderer: 'R', preset: 'medium', measured: [] });
+  expect(fresh.values).toEqual(presetValues('medium', desk));
+  // A measured record keeps what it measured, at one preset lower, and asks no more to be confirmed.
+  const measured = { ...base, auto: { renderer: 'R', preset: 'high' as const, measured: [{ preset: 'high' as const, ms: 9, gpu: true }], confirm: true as const } };
+  const lower = lowerOne(measured, desk, 'high', 'R');
+  expect(lower.choice).toBe('auto');
+  expect(lower.auto).toEqual({ renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 9, gpu: true }] });
+  // Another chip's record is not this one's: a record for this chip takes its place.
+  expect(lowerOne({ ...measured, auto: { ...measured.auto, renderer: 'old' } }, desk, 'high', 'R').auto).toEqual({ renderer: 'R', preset: 'medium', measured: [] });
+  expect(lowerOne(lower, desk, 'medium', 'R').auto?.preset).toBe('low');
+  expect(lowerOne(lowerOne(lower, desk, 'medium', 'R'), desk, 'low', 'R').auto?.preset).toBe('low');
+});
 
-  // Custom with high shadows counts as High; with off shadows as Low.
-  const customHigh = setValue(choose(base, 'low', desk, 'medium'), 'shadows', 'ultra');
-  expect(presetOf(customHigh, 'low')).toBe('high');
-  expect(lowerOne(customHigh, desk, 'low').choice).toBe('medium');
-  const customLow = setValue(choose(base, 'ultra', desk, 'medium'), 'shadows', 'off');
-  expect(presetOf(customLow, 'high')).toBe('low');
-  expect(lowerOne(customLow, desk, 'high').choice).toBe('low');
+test('R22i: lowerOne on Custom never raises a setting, and stays Custom', () => {
+  const base = loadGraphics(mem(), desk, 'auto', 'medium');
+  // A weak computer's own mix (the review's I3): shadows off, 50 %, a 30 limit. It stands on Low, the floor.
+  let weak = choose(base, 'medium', desk, 'medium');
+  for (const [k, v] of [['shadows', 'off'], ['resScale', 0.5], ['fpsLimit', 30]] as const) weak = setValue(weak, k, v);
+  const lowered = lowerOne(weak, desk, 'medium', 'R');
+  expect(lowered.choice).toBe('custom');
+  // Each setting at most Low's, and its own where that is lower already.
+  expect(lowered.values).toEqual({ ...presetValues('low', desk), shadows: 'off', resScale: 0.5, fpsLimit: 30 });
+  // Nothing can go lower now: lowering again changes nothing.
+  expect(lowerOne(lowered, desk, 'medium', 'R').values).toEqual(lowered.values);
+  // A heavy mix with one light setting: Ultra's shadows stand on the High tier, so it comes down to Medium's values,
+  // and keeps the setting already lighter than those.
+  const heavy = setValue(choose(base, 'ultra', desk, 'medium'), 'fpsLimit', 30);
+  const down = lowerOne(heavy, desk, 'medium', 'R');
+  expect(down.choice).toBe('custom');
+  expect(down.values).toEqual({ ...presetValues('medium', desk), fpsLimit: 30 });
+  // Dynamic resolution and Keep it smooth on are the lighter, so they turn on; no limit comes down to the preset's 60.
+  const ultraMix = setValue(choose(base, 'ultra', desk, 'medium'), 'smoothing', false);
+  expect(ultraMix.values).toMatchObject({ dynamicRes: false, autoSmooth: false, fpsLimit: 0 });
+  expect(lowerOne(ultraMix, desk, 'medium', 'R').values).toMatchObject({ dynamicRes: true, autoSmooth: true, fpsLimit: 60 });
+  // Show frame rate is a display preference: never touched.
+  expect(lowerOne(setValue(weak, 'showFps', true), desk, 'medium', 'R').values.showFps).toBe(true);
+});
+
+test("R22i: each setting's order, lightest first, in one place", () => {
+  const order: [keyof GraphicsValues, readonly unknown[]][] = [
+    ['shadows', ['off', 'low', 'medium', 'high', 'ultra']],
+    ['fpsLimit', [30, 60, 0]],
+    ['resScale', [0.5, 0.75, 1]],
+    ['dynamicRes', [true, false]],
+    ['smoothing', [false, true]],
+    ['grass', ['short', 'normal', 'dense']],
+    ['pixelBudget', [1, 2.2, 8]],
+    ['ao', [false, true]],
+    ['detail', ['near', 'medium', 'far']],
+    ['glow', [false, true]],
+    ['textures', ['low', 'high']],
+    ['fx', ['low', 'high']],
+    ['faces', [8, 15, 40]],
+    ['autoSmooth', [true, false]],
+  ];
+  for (const [k, levels] of order) {
+    for (let i = 0; i < levels.length; i++)
+      for (let j = 0; j < levels.length; j++) expect(lighter(k, levels[i] as never, levels[j] as never), `${k}: ${String(levels[i])} < ${String(levels[j])}`).toBe(i < j);
+  }
+  expect(lighter('showFps', false, true)).toBe(false);
+  expect(lighter('showFps', true, false)).toBe(false);
+  // capValues takes, setting by setting, the lighter of the two.
+  const capped = capValues({ ...presetValues('ultra', desk), shadows: 'off', showFps: true }, presetValues('medium', desk));
+  expect(capped).toEqual({ ...presetValues('medium', desk), shadows: 'off', showFps: true });
+});
+
+test('R22l: a phone never gets 4096 shadows: Ultra shadows are High there, in the presets and in a saved mix', () => {
+  expect(presetValues('ultra', phone).shadows).toBe('high');
+  expect(presetValues('ultra', tablet).shadows).toBe('ultra');
+  expect(presetValues('ultra', desk).shadows).toBe('ultra');
+  const raw = JSON.stringify({ choice: 'custom', values: { shadows: 'ultra' } });
+  expect(loadGraphics(mem({ [GRAPHICS_KEY]: raw }), phone, 'auto', 'high').values.shadows).toBe('high');
+  expect(loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'high').values.shadows).toBe('ultra');
 });
 
 test('legacyTier maps shadows to the old tiers', () => {

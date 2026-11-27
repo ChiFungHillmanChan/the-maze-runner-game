@@ -14,8 +14,8 @@ import { loadCharacters } from './render/characters';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController, type ReadonlyAutoRecord } from './render/gfx/controller';
-import { crashNotice, restoredNotice } from './render/gfx/copy';
-import { START_OK_MS, crashedLastStart, markStarted, markStarting } from './render/gfx/crashGuard';
+import { crashNotice } from './render/gfx/copy';
+import { START_OK_MS, lastStartLabel, markStarted, markStarting } from './render/gfx/crashGuard';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, presetOf, type Device } from './render/gfx/settings';
 import { LoadTest, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
@@ -80,8 +80,9 @@ let game: Game | null = null;
 let drillOnce = true;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
 const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
-/** Whether the last start crashed or hung: read before anything marks this one. */
-const crashed = crashedLastStart(kv);
+/** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
+const crashLabel = lastStartLabel(kv);
+const crashed = crashLabel !== null;
 // Smoothing is fixed with the WebGL context (one renderer per session), so a change to it waits for a restart. After a
 // crash this session draws without it: the context is the one part a lower preset cannot change until the next load.
 const renderer = createRenderer(app, graphics.effective().smoothing && !crashed);
@@ -91,16 +92,19 @@ const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
 graphics.refreshAuto(); // Auto with nothing measured follows the better guess (an integrated chip: Medium, not High)
-const plan = loadPlan(crashed, chipClass, needsTest(graphics.settings.auto, rendererName));
+const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
-if (plan.lower) loadNotice = crashNotice(graphics.lowerOne());
+if (plan.lower) loadNotice = crashNotice(graphics.lowerOne(rendererName)); // a run's start: that choice, once (R22n)
 if (plan.autoLow) {
   graphics.setAuto({ renderer: rendererName, preset: 'low', measured: [] });
-  if (crashed && graphics.settings.choice === 'auto') loadNotice = crashNotice('low'); // otherwise nothing it draws changed
+  if (crashLabel === 'test' && graphics.settings.choice === 'auto') loadNotice = crashNotice('low'); // otherwise nothing it draws changed
 }
 if (crashed) markStarted(kv); // dealt with: the next load does not lower again (R18a)
-if (chipClass === 'software') loadNotice = SOFTWARE_NOTICE;
+if (chipClass === 'software') {
+  graphics.capSession('low'); // whatever the choice, for this session only: a real graphics card gets the choice back (R22k)
+  loadNotice = SOFTWARE_NOTICE;
+}
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
@@ -131,6 +135,12 @@ let testMarked = false;
 let testFromSettings = false;
 /** The timer that clears a run's start mark after START_OK_MS of it; 0 when none is pending. */
 let startOk = 0;
+/** The session's frames drawn when the run now open was built: a run that has drawn some is not hung (R22o). */
+let runFrom = 0;
+/** A run that has drawn this many frames and then sees the page hide (a reload, a closed tab) did not hang (R22o). */
+const RUN_ALIVE_FRAMES = 30;
+/** Whether the context loss now under way was charged to the load's test (R18j), so its restore lowers nothing more. */
+let lossCharged = false;
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -210,7 +220,8 @@ function notify(text: string): void {
 }
 
 // A lost graphics context (a driver reset, the GPU out of memory, Chrome restarting its GPU process) pauses everything
-// under a cover. three.js rebuilds what it draws with once the context is back; the settings go one preset lower.
+// under a cover. three.js rebuilds what it draws with once the context is back, one preset lower: for this session the
+// first time, saved from the second (R22j).
 guardContext(renderer.domElement, {
   lost: () => {
     contextLost = true;
@@ -221,6 +232,7 @@ guardContext(renderer.domElement, {
       graphics.setAuto(failed);
       markStarted(kv);
       testMarked = false;
+      lossCharged = true;
     }
     abort.abort(); // a test measuring a lost context could find a preset fits that does not (R18c); it saves nothing
     game?.stop();
@@ -229,7 +241,8 @@ guardContext(renderer.domElement, {
   },
   restored: () => {
     contextLost = false;
-    notify(restoredNotice(graphics.lowerOne()));
+    graphics.contextRestored(rendererName, lossCharged); // lowers, and says where it restarted
+    lossCharged = false;
     overlay.restored();
     game?.start();
   },
@@ -306,11 +319,18 @@ const loadTest = new LoadTest(() => {
 if (!plan.test || benchPage) loadTest.cancel(); // the benchmark starts its own run, and times nothing the test would load
 void quiet.then(() => onIdle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
 document.addEventListener('visibilitychange', () => loadTest.shown());
-// A reload or a closed tab while the load test runs is no crash (R18k). A hang or a crashed tab never gets here.
+// A reload or a closed tab while the load test runs is no crash (R18k), nor one under a run that has drawn frames
+// (R22o): a page that reaches pagehide was not hung. A hang or a crashed tab never gets here.
 addEventListener('pagehide', () => {
-  if (!testMarked) return;
-  markStarted(kv);
-  testMarked = false;
+  if (testMarked) {
+    markStarted(kv);
+    testMarked = false;
+  }
+  if (startOk && graphics.framesDrawn - runFrom >= RUN_ALIVE_FRAMES) {
+    window.clearTimeout(startOk);
+    startOk = 0;
+    markStarted(kv);
+  }
 });
 
 /**
@@ -421,13 +441,37 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   end.hide();
   settingsPanel.hide();
   slot = runSlot;
-  // The start is marked before the run builds its scene, and cleared after START_OK_MS of it: a mark still there on
-  // the next load means it crashed or hung.
+  // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
+  // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   markStarting(kv, graphics.settings.choice);
+  try {
+    buildRun(runSlot, seed, save, reload);
+  } catch (e) {
+    startFailed(e);
+    return;
+  }
+  const run = game!;
+  runFrom = graphics.framesDrawn;
   startOk = window.setTimeout(() => {
     startOk = 0;
     markStarted(kv);
   }, START_OK_MS);
+  run.setUpright(gate.isOpen);
+  run.start();
+  run.requestLock();
+  if (import.meta.env.DEV) {
+    console.log(`[shiftwall] seed ${seed}`);
+    (window as unknown as { game: Game | null }).game = run;
+    // ?drill=lose-context: the first run's context is lost 5 s in and given back 2 s later (once per page load).
+    if (drillOnce && drill.drillRequested(location.search) === 'lose-context') {
+      drillOnce = false;
+      drill.loseContextSoon(renderer.getContext());
+    }
+  }
+}
+
+/** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
   game = new Game({
     uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters,
     hooks: {
@@ -444,18 +488,24 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
     },
   });
   graphics.attach(game.view); // Graphics changes apply to the run at once
-  game.setUpright(gate.isOpen);
-  game.start();
-  game.requestLock();
-  if (import.meta.env.DEV) {
-    console.log(`[shiftwall] seed ${seed}`);
-    (window as unknown as { game: Game | null }).game = game;
-    // ?drill=lose-context: the first run's context is lost 5 s in and given back 2 s later (once per page load).
-    if (drillOnce && drill.drillRequested(location.search) === 'lose-context') {
-      drillOnce = false;
-      drill.loseContextSoon(renderer.getContext());
-    }
+}
+
+/**
+ * A run's build threw (R22m): as a crash would count it, but now, and never a blank page. What was built goes, the
+ * settings go one preset lower (never heavier in any setting), the mark is cleared as dealt with, and the title says so.
+ */
+function startFailed(e: unknown): void {
+  console.error('[shiftwall] the run could not be built; graphics go one preset lower', e);
+  try {
+    closeRun();
+  } catch (err) {
+    console.warn('[shiftwall] what was built of the run could not be freed', err);
+    game = null;
   }
+  const notice = crashNotice(graphics.lowerOne(rendererName));
+  markStarted(kv); // dealt with: the next load does not lower again
+  toTitle();
+  notify(notice);
 }
 
 function closeRun(): void {

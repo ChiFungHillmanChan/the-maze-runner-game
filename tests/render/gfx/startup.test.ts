@@ -10,24 +10,26 @@ const NVIDIA = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 v
 const SWIFT = 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)';
 
 test('a normal load tests only when Auto has to measure', () => {
-  expect(loadPlan(false, 'integrated', true)).toEqual({ lower: false, autoLow: false, test: true });
-  expect(loadPlan(false, 'integrated', false)).toEqual({ lower: false, autoLow: false, test: false });
+  expect(loadPlan(null, 'integrated', true)).toEqual({ lower: false, autoLow: false, test: true });
+  expect(loadPlan(null, 'integrated', false)).toEqual({ lower: false, autoLow: false, test: false });
 });
 
 test('a software chip is never tested: Auto is Low, saved once (R18b)', () => {
-  expect(loadPlan(false, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
-  expect(loadPlan(false, 'software', false)).toEqual({ lower: false, autoLow: false, test: false });
+  expect(loadPlan(null, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan(null, 'software', false)).toEqual({ lower: false, autoLow: false, test: false });
 });
 
-test('a run that crashed lowers the preset one step; nothing is tested', () => {
-  expect(loadPlan(true, 'discrete', false)).toEqual({ lower: true, autoLow: false, test: false });
-  expect(loadPlan(true, 'software', false)).toEqual({ lower: true, autoLow: false, test: false });
+test("R22n: a run's start that crashed lowers that choice once, whether or not Auto has measured; nothing is tested", () => {
+  for (const label of ['high', 'auto', 'custom', 'low'])
+    for (const mustTest of [true, false]) expect(loadPlan(label, 'discrete', mustTest)).toEqual({ lower: true, autoLow: false, test: false });
+  expect(loadPlan('ultra', 'software', false)).toEqual({ lower: true, autoLow: false, test: false });
+  expect(loadPlan('high', 'software', true)).toEqual({ lower: true, autoLow: true, test: false });
 });
 
-test('a crash while Auto still has to measure: Low, no lowering and no test, so a test that crashes never loops (R18f)', () => {
-  expect(loadPlan(true, 'integrated', true)).toEqual({ lower: false, autoLow: true, test: false });
-  expect(loadPlan(true, 'unknown', true)).toEqual({ lower: false, autoLow: true, test: false });
-  expect(loadPlan(true, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
+test("R22n: the test's own crash: Auto's record goes Low, and the test does not run by itself again (R18f)", () => {
+  expect(loadPlan('test', 'integrated', true)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan('test', 'unknown', true)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan('test', 'discrete', false)).toEqual({ lower: false, autoLow: true, test: false });
 });
 
 test('what a test saves: the pick and what it measured, with which were the graphics chip\'s own time (R18b, R22e)', () => {
@@ -71,7 +73,7 @@ test('R22d: a record that asks to be confirmed is tested again on the next load,
   const rec: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true };
   expect(needsTest(rec, NVIDIA)).toBe(true);
   expect(needsTest({ ...rec, confirm: undefined }, NVIDIA)).toBe(false);
-  expect(loadPlan(false, 'discrete', needsTest(rec, NVIDIA)).test).toBe(true);
+  expect(loadPlan(null, 'discrete', needsTest(rec, NVIDIA)).test).toBe(true);
 });
 
 test('R22d: the confirming test keeps the higher of the two answers, and clears confirm', () => {

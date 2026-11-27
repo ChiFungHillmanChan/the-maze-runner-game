@@ -210,7 +210,7 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   presets.setAttribute('aria-label', 'Preset');
   const presetButtons = CHOICES.map((c) => {
     const b = button(doc, '', () => {
-      if (presetAction(c, g.settings.choice, g.lowered().length > 0) === 'choose') g.choose(c);
+      if (presetAction(c, g.settings.choice, g.loweredThisSession()) === 'choose') g.choose(c);
     });
     presets.append(b);
     return { c, b };
@@ -219,7 +219,7 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   draws.push(() => {
     const s = g.settings;
     const auto = g.autoPreset();
-    const lowered = g.lowered().length > 0;
+    const lowered = g.loweredThisSession(); // a step, a lost context or a software chip (R22j, R22k)
     for (const { c, b } of presetButtons) {
       b.textContent = presetButtonLabel(c, auto, lowered && c === s.choice);
       b.setAttribute('aria-pressed', String(c === s.choice));

@@ -8,23 +8,24 @@ import type { AutoRecord, Device, ReadonlyAutoRecord } from './settings';
 export interface LoadPlan {
   /** A run's start crashed or hung last time: the settings go one preset lower, and the player is told. */
   lower: boolean;
-  /** Auto is saved as Low without measuring: the chip draws in software, or the last start crashed before Auto measured. */
+  /** Auto is saved as Low without measuring: the chip draws in software, or the load's test crashed last time. */
   autoLow: boolean;
   /** Auto measures this computer (once the title is quiet). */
   test: boolean;
 }
 
 /**
- * `crashed`: the last start left its mark (crashedLastStart). `mustTest`: Auto has to measure (needsTest). A crash while
- * Auto still has to measure was the test's own, or a run's that began before the test had measured: Auto takes Low and
- * the test does not run by itself, so a test that brings the browser down cannot do it again on every load (R18f).
- * Test again stays. A software chip is never tested (R18b).
+ * `crash`: what the last start's mark names when it was left (lastStartLabel), null when none (R22n). The test's own
+ * crash ('test') takes Auto's record to Low, and the test does not run by itself, so a test that brings the browser
+ * down cannot do it again on every load (R18f); Test again stays. Any other is a run's start, at the choice it names:
+ * that lowers the settings once, whether Auto had measured or not, so an explicit preset never crashes twice. A crash
+ * load tests nothing. `mustTest`: Auto has to measure (needsTest). A software chip is never tested (R18b).
  */
-export function loadPlan(crashed: boolean, chip: ChipClass, mustTest: boolean): LoadPlan {
+export function loadPlan(crash: string | null, chip: ChipClass, mustTest: boolean): LoadPlan {
   return {
-    lower: crashed && !mustTest,
-    autoLow: mustTest && (crashed || chip === 'software'),
-    test: mustTest && !crashed && chip !== 'software',
+    lower: crash !== null && crash !== 'test',
+    autoLow: crash === 'test' || (mustTest && chip === 'software'),
+    test: mustTest && crash === null && chip !== 'software',
   };
 }
 

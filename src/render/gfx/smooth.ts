@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config';
 import { RenderScale } from '../quality';
-import type { GraphicsValues, SettingKey } from './settings';
+import { levelsOf, type GraphicsValues, type SettingKey } from './settings';
 
 // Keeping it smooth while playing (design 6.5). Resolution goes first, by RenderScale; once it is at its floor and the
 // game is still slow, effects come down one step at a time. Pure, so it runs in Node. The controller owns an instance,
@@ -9,24 +9,15 @@ import type { GraphicsValues, SettingKey } from './settings';
 /** The order effects come down: soft corner shadows, shadows, grass, detail distance, glow and colour, fog and smoke. */
 export const STEP_ORDER: readonly SettingKey[] = ['ao', 'shadows', 'grass', 'detail', 'glow', 'fx'];
 
-/** The level one below `key`'s now, or undefined when it has none to give (shadows stop at low: off is the player's to choose). */
+/**
+ * The level one below `key`'s now, by the settings' own order (settings.ts levelsOf), or undefined when it has none to
+ * give: shadows stop at low (off is the player's to choose).
+ */
 function lowered(v: GraphicsValues, key: SettingKey): GraphicsValues[SettingKey] | undefined {
-  switch (key) {
-    case 'ao':
-      return v.ao ? false : undefined;
-    case 'glow':
-      return v.glow ? false : undefined;
-    case 'fx':
-      return v.fx === 'high' ? 'low' : undefined;
-    case 'shadows':
-      return v.shadows === 'ultra' ? 'high' : v.shadows === 'high' ? 'medium' : v.shadows === 'medium' ? 'low' : undefined;
-    case 'grass':
-      return v.grass === 'dense' ? 'normal' : v.grass === 'normal' ? 'short' : undefined;
-    case 'detail':
-      return v.detail === 'far' ? 'medium' : v.detail === 'medium' ? 'near' : undefined;
-    default:
-      return undefined;
-  }
+  const levels = levelsOf(key);
+  if (levels === undefined) return undefined;
+  const i = levels.indexOf(v[key]);
+  return i > (key === 'shadows' ? 1 : 0) ? levels[i - 1] : undefined;
 }
 
 /** The next step down: the first setting in STEP_ORDER that is shown, not blocked and has a level below, one level. Null when none. */

@@ -101,14 +101,77 @@ const TABLE: Record<Preset, GraphicsValues> = {
   ultra: { pixelBudget: 8.0, dynamicRes: false, resScale: 1, fpsLimit: 0, shadows: 'ultra', ao: true, grass: 'dense', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 40, autoSmooth: false, showFps: false },
 };
 
-/** A fresh copy of `p`'s values for `d`: Low on a phone draws no shadows and holds 30 fps, to spare the battery. */
+/**
+ * A setting's value as device `d` may have it: a phone never draws 4096 px shadows (spec §6.6, R22l), so Ultra shadows
+ * are High there. Everything else as given.
+ */
+export function forDevice<K extends keyof GraphicsValues>(k: K, v: GraphicsValues[K], d: Device): GraphicsValues[K] {
+  return k === 'shadows' && v === 'ultra' && isPhone(d) ? ('high' as GraphicsValues[K]) : v;
+}
+
+/**
+ * A fresh copy of `p`'s values for `d`: Low on a phone draws no shadows and holds 30 fps, to spare the battery, and a
+ * phone's Ultra shadows are High (forDevice).
+ */
 export function presetValues(p: Preset, d: Device): GraphicsValues {
   const v = { ...TABLE[p] };
   if (p === 'low' && isPhone(d)) {
     v.shadows = 'off';
     v.fpsLimit = 30;
   }
+  v.shadows = forDevice('shadows', v.shadows, d);
   return v;
+}
+
+/**
+ * Each setting's levels, lightest first: what "lower" means for it (R22i), for lowering a Custom mix and for checking a
+ * keep-smooth step. Dynamic resolution and Keep it smooth on are the lighter, as each lets the game lower itself; a
+ * frame rate limit of 0 is none, the heaviest. The pixel budget, the scale and the faces go by value. Show frame rate is
+ * a display preference and has no order: lowering never touches it.
+ */
+const LIGHTEST_FIRST: { readonly [K in Exclude<keyof GraphicsValues, 'pixelBudget' | 'resScale' | 'faces' | 'showFps'>]: readonly GraphicsValues[K][] } = {
+  dynamicRes: [true, false],
+  fpsLimit: [30, 60, 0],
+  shadows: SHADOWS,
+  ao: [false, true],
+  grass: ['short', 'normal', 'dense'],
+  detail: ['near', 'medium', 'far'],
+  glow: [false, true],
+  textures: ['low', 'high'],
+  smoothing: [false, true],
+  fx: ['low', 'high'],
+  autoSmooth: [true, false],
+};
+
+/** A setting's levels, lightest first; undefined for one that goes by value or has no order. */
+export function levelsOf<K extends keyof GraphicsValues>(k: K): readonly GraphicsValues[K][] | undefined {
+  return (LIGHTEST_FIRST as Partial<Record<keyof GraphicsValues, readonly unknown[]>>)[k] as readonly GraphicsValues[K][] | undefined;
+}
+
+/** How heavy `v` is for setting `k`, to compare with another of its levels; null when it has no place (Show frame rate). */
+function weight<K extends keyof GraphicsValues>(k: K, v: GraphicsValues[K]): number | null {
+  if (k === 'showFps') return null;
+  const levels = levelsOf(k);
+  if (levels === undefined) return typeof v === 'number' ? v : null;
+  const i = levels.indexOf(v);
+  return i < 0 ? null : i;
+}
+
+/** Whether `a` is strictly lighter than `b` for setting `k`; never for a level with no place. */
+export function lighter<K extends keyof GraphicsValues>(k: K, a: GraphicsValues[K], b: GraphicsValues[K]): boolean {
+  const wa = weight(k, a);
+  const wb = weight(k, b);
+  return wa !== null && wb !== null && wa < wb;
+}
+
+/** `v` with each setting no heavier than `cap`'s: `cap`'s level where it is lighter, else `v`'s own (R22i). A fresh object. */
+export function capValues(v: Readonly<GraphicsValues>, cap: Readonly<GraphicsValues>): GraphicsValues {
+  const out = { ...v };
+  const take = <K extends keyof GraphicsValues>(k: K): void => {
+    if (lighter(k, cap[k], v[k])) out[k] = cap[k];
+  };
+  (Object.keys(out) as (keyof GraphicsValues)[]).forEach(take);
+  return out;
 }
 
 /** One check per field: whether a stored value is one the setting allows. */
@@ -185,11 +248,13 @@ export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, a
   const choice: Choice = stored ? (stored.choice as Choice) : legacy;
   const base = presetValues(choice === 'auto' ? autoPreset : choice === 'custom' ? 'medium' : choice, d);
   const whole = (x: unknown): number => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : 0);
+  const values = stored ? readValues(stored.values, base, choice === 'custom' ? undefined : ['showFps']) : base;
+  values.shadows = forDevice('shadows', values.shadows, d); // a mix saved on a desktop and read on a phone (R22l)
   return {
     choice,
     // Only Custom keeps its stored values, so a saved preset follows the table when later stages retune it. Show frame
     // rate is a display preference and is kept in every case.
-    values: stored ? readValues(stored.values, base, choice === 'custom' ? undefined : ['showFps']) : base,
+    values,
     auto: stored ? readAuto(stored.auto) : null,
     firstRunDone: stored?.firstRunDone === true,
     smoothStreak: whole(stored?.smoothStreak),
@@ -249,7 +314,20 @@ export function presetBelow(p: Preset): Preset {
   return p === 'ultra' ? 'high' : p === 'high' ? 'medium' : 'low';
 }
 
-/** One preset lower than where the settings stand, chosen by name (so Auto and Custom become that preset). */
-export function lowerOne(s: GraphicsSettings, d: Device, autoPreset: Preset): GraphicsSettings {
-  return choose(s, presetBelow(presetOf(s, autoPreset)), d, autoPreset);
+/**
+ * One preset lower than where the settings stand, never heavier in any setting:
+ * - a named preset: the one below, by name;
+ * - Auto (R22j): Auto's record for `renderer` goes one preset lower (a record of what it measured keeps that, and asks
+ *   no more to be confirmed; with none, or another chip's, an unmeasured one below the guess), and the choice stays Auto,
+ *   so later tests still reach the player;
+ * - Custom (R22i): each setting takes the lower preset's level only where that is lighter, and keeps its own otherwise.
+ *   It stays Custom. At the floor nothing changes.
+ */
+export function lowerOne(s: GraphicsSettings, d: Device, autoPreset: Preset, renderer: string): GraphicsSettings {
+  const to = presetBelow(presetOf(s, autoPreset));
+  if (s.choice === 'custom') return { ...s, values: capValues(s.values, presetValues(to, d)) };
+  if (s.choice !== 'auto') return choose(s, to, d, autoPreset);
+  const r = s.auto;
+  const auto: AutoRecord = r !== null && r.renderer === renderer ? { renderer, preset: to, measured: r.measured.map((m) => ({ ...m })) } : { renderer, preset: to, measured: [] };
+  return choose({ ...s, auto }, 'auto', d, to);
 }
