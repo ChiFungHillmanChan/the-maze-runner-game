@@ -3222,3 +3222,121 @@ html.touch-input .gfx-res input[type='range'] {
     width: 190px;
   }
 }
+
+/* Task 32: the name entry (ui/nameEntry.ts) and the end screen's roll call. The name entry is a menu layer (z 50: over the
+   cutscene, the touch controls and the HUD), so nothing covers it; it scrolls if the screen is ever too short for it. */
+.name-entry {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.name-entry-box {
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  gap: 8px;
+}
+
+.name-entry-title {
+  margin: 0;
+}
+
+.name-entry-hint {
+  margin: 0;
+  font: 14px system-ui, sans-serif;
+  color: #b9ae94;
+}
+
+.name-entry-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+}
+
+.name-entry-field {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  box-sizing: border-box;
+  text-align: left;
+  /* 16 px or more, so iOS does not zoom the page when the field takes focus. */
+  font-size: 16px;
+}
+
+.name-entry-ok {
+  flex: none;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The reason keeps its line even when empty, so a refusal does not move the field. */
+.name-entry-reason {
+  margin: 0;
+  min-height: 1.4em;
+  font: 14px/1.4 system-ui, sans-serif;
+  color: #e6a98a;
+}
+
+.menu-roll[hidden] {
+  display: none;
+}
+
+.menu-roll {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.menu-roll-line {
+  margin: 0;
+  font: 16px/1.4 Georgia, 'Times New Roman', serif;
+  color: #f2e8cc;
+}
+
+/* Short screens (a phone held sideways, 568 x 320 and up): the entry packs tight and sits at the top, so a soft keyboard
+   that takes the lower half still leaves the field and its button in view; the end screen scrolls rather than lose a line. */
+@media (max-height: 500px) {
+  .name-entry {
+    align-items: flex-start;
+  }
+
+  .name-entry-box {
+    gap: 4px;
+    padding: 8px 14px 8px;
+  }
+
+  .name-entry-title {
+    font-size: 18px;
+  }
+
+  .name-entry-hint {
+    font-size: 13px;
+  }
+
+  /* A finger's height (44 px) for the field and its button, even packed tight. */
+  .name-entry-field {
+    min-height: 44px;
+    padding: 4px 10px;
+  }
+
+  .name-entry-ok {
+    min-height: 44px;
+    padding: 4px 14px;
+  }
+
+  .name-entry-reason {
+    font-size: 13px;
+  }
+
+  .menu-end .menu-box {
+    max-height: calc(100% - 4px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .menu-roll-line {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+}

@@ -19,6 +19,12 @@ test('cleanName trims and collapses spaces', () => {
   expect(NAME_PATTERN.test('Ash')).toBe(true);
 });
 
+test("cleanName turns a curly apostrophe into a straight one, and still refuses letters outside ASCII", () => {
+  expect(cleanName('O\u2019Neil')).toBe("O'Neil");
+  expect(cleanName('O\u2018Neil')).toBe("O'Neil");
+  expect(cleanName('Zo\u00eb')).toBeNull();
+});
+
 test('withName says newcomer before a name', () => {
   expect(withName('Welcome, {name}.', null)).toBe('Welcome, newcomer.');
   expect(withName('Welcome, {name}.', 'Ash')).toBe('Welcome, Ash.');
