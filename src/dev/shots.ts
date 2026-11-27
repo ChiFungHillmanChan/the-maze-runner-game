@@ -488,8 +488,10 @@ export interface StepGraphics {
  * at base-dusk, Soft corner shadows off, then Glow & colour off, then both back on, then the Low preset. The first three
  * keep the route (Smoothing stays on), so nothing recompiles; Low changes it, as only a menu choice can. After each
  * change it times the next STEP_FRAMES frames (longestFrame), then lets the view settle and logs `SHOT step-<change>`
- * for the script to take its picture, so each picture shows the change took (`step-before` first). Logs
- * `STEP {"ao":ms,"glow":ms,"undo":ms,"route":ms}`, then `SHOTS done`; `SHOTS failed <why>` if it cannot finish.
+ * for the script to take its picture, so each picture shows the change took (`step-before` first). First it times as
+ * many frames with no change at all (`still`), the yardstick for the rest: on a busy GPU the frames run long anyway.
+ * Logs `STEP {"still":ms,"ao":ms,"glow":ms,"undo":ms,"route":ms}`, then `SHOTS done`; `SHOTS failed <why>` if it
+ * cannot finish.
  */
 export async function stepDrill(game: Game, graphics: StepGraphics): Promise<void> {
   try {
@@ -507,14 +509,18 @@ export async function stepDrill(game: Game, graphics: StepGraphics): Promise<voi
       }],
       ['route', () => graphics.choose('low')],
     ];
-    const ms: Record<string, number> = {};
-    for (const [name, change] of changes) {
+    /** The longest of the STEP_FRAMES frames after `change` is made, the change's own time in the first. */
+    const timed = async (change: () => void): Promise<number> => {
       await nextFrame();
       const t0 = performance.now();
       change();
       const stamps: number[] = [];
       for (let i = 0; i < STEP_FRAMES; i++) stamps.push(await nextFrame());
-      ms[name] = longestFrame(t0, stamps);
+      return longestFrame(t0, stamps);
+    };
+    const ms: Record<string, number> = { still: await timed(() => {}) };
+    for (const [name, change] of changes) {
+      ms[name] = await timed(change);
       await taken(`step-${name}`, await settle(read));
     }
     console.log(`STEP ${JSON.stringify(ms)}`);
