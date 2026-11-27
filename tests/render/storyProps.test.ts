@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { MID, cellCenter, cellIdx } from '../../src/core/grid';
+import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
 import type { PropView } from '../../src/story/beat';
 import { StoryPropsView } from '../../src/render/storyProps';
 
@@ -88,6 +88,12 @@ describe('StoryPropsView', () => {
       expect(Math.abs(c.z - at.z), p.id).toBeLessThan(CONFIG.CELL);
       expect(b.min.y, p.id).toBeGreaterThanOrEqual(-0.05);
     }
+    // Dragged aside, the slab stands on the floor along its length and rests on the +x wall without going into it.
+    const aside = box('slab', 'open');
+    expect(aside.min.y).toBeGreaterThanOrEqual(-0.05);
+    expect(aside.min.y).toBeLessThanOrEqual(0.001);
+    expect(aside.max.x - at.x).toBeLessThanOrEqual(WALL_FACE + 1e-3);
+    expect(aside.max.x - at.x).toBeGreaterThanOrEqual(WALL_FACE - 0.05);
     const shut = box('slab', 'shut').getCenter(new THREE.Vector3());
     const open = box('slab', 'open').getCenter(new THREE.Vector3());
     expect(shut.distanceTo(open)).toBeGreaterThan(0.5);
@@ -106,26 +112,35 @@ describe('StoryPropsView', () => {
     expect(turned.z).toBeCloseTo(flat.x, 1);
   });
 
-  test('the trap burns with an orange light only while lit', () => {
+  test('the trap burns with an orange light only while lit, and the scene always holds the same lights', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
+    // three.js collects only visible lights: a count that moves recompiles every lit material.
     const lights = (): THREE.PointLight[] => {
       const out: THREE.PointLight[] = [];
-      scene.traverse((o) => { if (o instanceof THREE.PointLight) out.push(o); });
+      scene.traverse((o) => {
+        if (!(o instanceof THREE.PointLight)) return;
+        for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return;
+        out.push(o);
+      });
       return out;
     };
-    const glowing = (): number => lights().filter((l) => l.visible && l.intensity > 0).length;
-    v.apply([view('trap', 'set')]);
+    const glowing = (): number => lights().filter((l) => l.intensity > 0).length;
+    const count = lights().length;
+    expect(count).toBe(1);
     expect(glowing()).toBe(0);
-    v.apply([view('trap', 'lit')]);
-    expect(glowing()).toBe(1);
-    const l = lights().find((x) => x.intensity > 0)!;
+    for (const [states, burning] of [
+      [[view('trap', 'set')], 0], [[view('trap', 'lit')], 1], [[view('trap', 'burnt')], 0],
+      [[view('trap', 'lit')], 1], [[], 0], [[view('slab', 'shut')], 0], [[view('trap', 'lit', 4)], 1],
+    ] as const) {
+      v.apply(states);
+      expect(lights().length).toBe(count);
+      expect(glowing()).toBe(burning);
+    }
+    v.apply([view('trap', 'lit', 8)]);
+    const l = lights()[0];
     expect(l.color.r).toBeGreaterThan(l.color.b * 2); // orange, not white
-    v.apply([view('trap', 'burnt')]);
-    expect(glowing()).toBe(0);
-    v.apply([view('trap', 'lit')]);
-    v.apply([]);
-    expect(glowing()).toBe(0); // gone from the world, gone from its light
+    expect(l.position.x).toBeCloseTo(at.x + 8, 5); // over the trap
   });
 
   test('the core glows in every state, and sits higher carried and socketed than loose', () => {
@@ -167,6 +182,13 @@ describe('StoryPropsView', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
     v.apply([view('shaft', 'up'), view('cage', 'down'), view('beyond', 'open'), view('slab', 'no-such-state'), view('core', 'no-such-state')]);
+    expect(meshes(scene)).toHaveLength(0);
+  });
+
+  test('a state named like an Object method is not a state', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([view('slab', 'constructor'), view('trap', 'toString'), view('core', '__proto__')]);
     expect(meshes(scene)).toHaveLength(0);
   });
 

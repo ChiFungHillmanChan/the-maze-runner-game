@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { WALL_FACE } from '../core/grid';
 import type { PropView } from '../story/beat';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
@@ -56,6 +57,7 @@ const BEAM_DARK = 0x56402a;
 /** The trap's light: orange, and how far it reaches. */
 const TRAP_LIGHT_COLOR = 0xff8a3a;
 const TRAP_LIGHT_RANGE = 10;
+const TRAP_LIGHT_Y = 1.0;
 /** Where the core sits: on the floor, held at the chest, and in the socket (up the wall, a little proud of it). */
 const CORE_Y = { loose: 0.24, carried: 1.0, socketed: 1.35 } as const;
 const CORE_SOCKET_PROUD = 0.14;
@@ -69,10 +71,10 @@ const rock = (r: number): THREE.BufferGeometry => new THREE.IcosahedronGeometry(
 const log = (len: number, r: number, color: number, x: number, y: number, z: number, alongZ = false): Part =>
   part(new THREE.CylinderGeometry(r, r, len, 7), color, [x, y, z], alongZ ? [Math.PI / 2, 0, 0] : [0, 0, Math.PI / 2]);
 
-/** `parts` turned about y by `yaw`, tilted about z by `lean`, and moved by (x, z). */
+/** `parts` tilted about the x axis by `lean` (the top toward +z), turned about y by `yaw`, and moved by (x, z). */
 function moved(parts: Part[], x: number, z: number, yaw: number, lean = 0): Part[] {
   const m = new THREE.Matrix4().compose(
-    new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, lean, 'YXZ')), new THREE.Vector3(1, 1, 1),
+    new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, yaw, 0, 'YXZ')), new THREE.Vector3(1, 1, 1),
   );
   for (const p of parts) p.geo.applyMatrix4(m);
   return parts;
@@ -94,8 +96,13 @@ const slabShut = (): Part[] => [
   part(box(SLAB_W - 0.3, 0.05, SLAB_D + 0.04), STONE_DARK, [0, SLAB_H * 0.25, 0]),
   part(new THREE.TorusGeometry(0.16, 0.03, 5, 12), CHAR, [0, SLAB_H * 0.55, SLAB_D / 2 + 0.03]),
 ];
-/** Dragged aside: standing along the corridor's side, leaning on the wall, so the way in is clear. */
-const slabOpen = (): Part[] => moved(slabShut(), SLAB_W / 2 - 0.35, 0, Math.PI / 2, -0.1);
+/**
+ * Dragged aside: standing along the corridor's +x side with its top rear edge resting on that wall, so the way in is
+ * clear. It leans about its own width axis, so it stands on its foot and the whole length touches the floor.
+ */
+const SLAB_LEAN = 0.18;
+const slabOpen = (): Part[] =>
+  moved(slabShut(), WALL_FACE - (SLAB_D / 2) * Math.cos(SLAB_LEAN) - SLAB_H * Math.sin(SLAB_LEAN), 0, Math.PI / 2, SLAB_LEAN);
 
 /** Six logs cross-stacked, in two shades of wood. */
 const trapStack = (light: number, dark: number): Part[] => [
@@ -176,7 +183,7 @@ const LOOKS: Record<Kind, Record<string, Look>> = {
 };
 
 const KINDS = Object.keys(LOOKS) as Kind[];
-const isKind = (id: string): id is Kind => id in LOOKS;
+const isKind = (id: string): id is Kind => Object.hasOwn(LOOKS, id);
 
 /** Two light planes crossed at right angles, so a glow reads from any side without turning to the camera. */
 function crossedPlanes(): THREE.BufferGeometry {
@@ -200,12 +207,17 @@ interface Entry {
   /** One geometry per look, built the first time that look is shown. */
   geometries: Map<Look, THREE.BufferGeometry>;
   glow: THREE.Mesh | null;
-  light: THREE.PointLight | null;
 }
 
 /** Draws the story's props, a mesh or two each, in `scene`. */
 export class StoryPropsView {
   private readonly entries = new Map<Kind, Entry>();
+  private readonly shown = new Set<Kind>();
+  /**
+   * The trap's light: made with the view, kept visible and at intensity 0 when nothing burns. three.js skips invisible
+   * lights, so a light that came and went would change the light count, and every lit material would recompile.
+   */
+  private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
   private readonly coreMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true, flatShading: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: 1.3, side: THREE.DoubleSide,
@@ -213,21 +225,31 @@ export class StoryPropsView {
   private readonly glowPlanes = crossedPlanes();
   private readonly glowMaterials = new Map<Glow, THREE.MeshBasicMaterial>();
 
-  constructor(private readonly scene: THREE.Scene) {}
+  constructor(private readonly scene: THREE.Scene) {
+    this.burnLight.name = 'storyLight';
+    scene.add(this.burnLight);
+  }
 
   /** Shows exactly `props` (a prop the story names more than once shows its last), and hides every other story prop. */
   apply(props: readonly PropView[]): void {
-    const shown = new Set<Kind>();
+    this.shown.clear();
+    let burn = 0;
     for (const p of props) {
       if (!isKind(p.id)) continue; // the shaft, cage and beyond are drawn elsewhere
-      const look = LOOKS[p.id][p.state] ?? LOOKS[p.id]['*'];
+      const looks = LOOKS[p.id];
+      const look = Object.hasOwn(looks, p.state) ? looks[p.state] : looks['*'];
       if (!look) continue;
-      shown.add(p.id);
+      this.shown.add(p.id);
       this.show(this.entry(p.id), look, p);
+      if (look.light !== undefined) {
+        burn = look.light;
+        this.burnLight.position.set(p.x, TRAP_LIGHT_Y, p.z);
+      }
     }
+    this.burnLight.intensity = burn;
     for (const kind of KINDS) {
       const e = this.entries.get(kind);
-      if (e && !shown.has(kind)) this.hide(e);
+      if (e && !this.shown.has(kind)) e.group.visible = false;
     }
   }
 
@@ -237,7 +259,7 @@ export class StoryPropsView {
     const body = new THREE.Mesh(new THREE.BufferGeometry(), kind === 'core' ? this.coreMaterial : this.plain);
     body.name = `story-${kind}`;
     body.castShadow = body.receiveShadow = true;
-    e = { group: new THREE.Group(), body, geometries: new Map(), glow: null, light: null };
+    e = { group: new THREE.Group(), body, geometries: new Map(), glow: null };
     e.group.name = `storyProp-${kind}`;
     e.group.add(body);
     this.scene.add(e.group);
@@ -257,7 +279,6 @@ export class StoryPropsView {
     e.group.rotation.y = p.yaw;
     e.group.visible = true;
     this.setGlow(e, look);
-    this.setLight(e, look);
   }
 
   private setGlow(e: Entry, look: Look): void {
@@ -281,35 +302,16 @@ export class StoryPropsView {
     e.glow.visible = true;
   }
 
-  /** The point light is made once the prop first burns and stays, its intensity 0 when it is out, so the scene's light count never changes after that. */
-  private setLight(e: Entry, look: Look): void {
-    if (look.light === undefined) {
-      if (e.light) e.light.intensity = 0;
-      return;
-    }
-    if (!e.light) {
-      e.light = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
-      e.light.name = 'storyLight';
-      e.light.position.set(0, 1.0, 0);
-      e.group.add(e.light);
-    }
-    e.light.intensity = look.light;
-  }
-
-  private hide(e: Entry): void {
-    e.group.visible = false;
-    if (e.light) e.light.intensity = 0;
-  }
-
   /** Takes every story prop out of the scene and frees what they hold. */
   dispose(): void {
     for (const e of this.entries.values()) {
       e.group.removeFromParent();
       for (const g of e.geometries.values()) g.dispose();
       e.body.geometry.dispose();
-      e.light?.dispose();
     }
     this.entries.clear();
+    this.burnLight.removeFromParent();
+    this.burnLight.dispose();
     this.plain.dispose();
     this.coreMaterial.dispose();
     this.glowPlanes.dispose();

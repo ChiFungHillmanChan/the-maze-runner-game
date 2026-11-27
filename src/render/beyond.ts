@@ -35,6 +35,7 @@ const SUN_SIZE = 55;
 const SUN_AT = [-22, 12, SKY_RADIUS * 0.9] as const;
 
 const hazeColor = new THREE.Color(HAZE);
+const grassLight = new THREE.Color(GRASS_LIGHT);
 
 /** A repeatable 0..1 scatter from a grid position, for the patchiness of the grass. */
 const scatter = (i: number, j: number): number => {
@@ -55,7 +56,7 @@ function slopeGeometry(): THREE.BufferGeometry {
       const ramp = Math.min(1, z / ROLL_RAMP);
       const y = -z * FALL + ROLL_HEIGHT * ramp * Math.sin(z / ROLL_Z * 2 + x / ROLL_X);
       pos.push(x, y, z + CONFIG.CELL / 2);
-      c.set(GRASS_DARK).lerp(new THREE.Color(GRASS_LIGHT), scatter(i, j)).lerp(hazeColor, (z / SLOPE_LENGTH) ** 2 * 0.8);
+      c.set(GRASS_DARK).lerp(grassLight, scatter(i, j)).lerp(hazeColor, (z / SLOPE_LENGTH) ** 2 * 0.8);
       col.push(c.r, c.g, c.b);
     }
   }
