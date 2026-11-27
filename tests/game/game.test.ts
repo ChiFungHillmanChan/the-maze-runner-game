@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -24,6 +25,7 @@ import { anchorOf, cellCenter } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
+import { WallDust } from '../../src/render/maze';
 import type { RunSummary } from '../../src/ui/menus';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
@@ -903,6 +905,64 @@ describe('the story wired in (Task 12)', () => {
     r.tick();
     expect(r.ui.mapHeld).toBe(false); // the first frame after: the mini map back on its next step
     expect(r.ui.holds).toEqual([true, true, false]); // the start, the test's reset under it, the end
+  });
+
+  describe('the wall dust takes the fog colour as it is drawn', () => {
+    /** The wall dust's fog colour on each frame, and the Sky each frame was drawn under (read off the clock's time point). */
+    function watch(g: Game) {
+      const dust: number[] = [], skies: ReturnType<typeof skyAt>[] = [];
+      vi.spyOn(WallDust.prototype, 'update').mockImplementation((_dt, _moving, fogColor) => void dust.push(fogColor));
+      const timePoint = g.clock.timePoint.bind(g.clock);
+      vi.spyOn(g.clock, 'timePoint').mockImplementation(() => {
+        const tp = timePoint();
+        skies.push(skyAt(tp));
+        return tp;
+      });
+      return { dust, skies };
+    }
+
+    test('with no scene playing it is exactly the Sky\'s fog colour', () => {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      r.tick();
+      const w = watch(g);
+      r.tick();
+      expect(w.dust.length).toBe(1);
+      expect(w.dust[0]).toBe(w.skies[w.skies.length - 1].fogColor);
+      expect(w.dust[0]).toBe((g.view.scene.fog as { color: { getHex(): number } }).color.getHex());
+    });
+
+    test('in a scene at a light level below 1 it is the dimmed fog colour dimLights wrote', () => {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      r.tick();
+      const w = watch(g);
+      const levels: number[] = [];
+      // dimLights as the kit's does it: the fog's colour from this frame's Sky times k, never multiplied into (STORY_DARK_FLOOR is 0.05).
+      Object.assign(g.view, {
+        placeCamera() {},
+        dimLights(level: number) {
+          levels.push(level);
+          const k = 0.05 + 0.95 * Math.min(1, Math.max(0, level));
+          (g.view.scene.fog as THREE.Fog).color.setHex(w.skies[w.skies.length - 1].fogColor).multiplyScalar(k);
+        },
+      });
+      vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+      const advance = g.cutscene.advance.bind(g.cutscene);
+      vi.spyOn(g.cutscene, 'advance').mockImplementation((dt) => {
+        const shot = advance(dt);
+        return shot && { ...shot, lights: 0.4 };
+      });
+      g.cutscene.play({ id: 'nameFlash' });
+      r.tick();
+      expect(g.cutscene.filming()).toBe(true);
+      expect(levels).toEqual([0.4]);
+      const fogHex = (g.view.scene.fog as THREE.Fog).color.getHex();
+      expect(w.dust[w.dust.length - 1]).toBe(fogHex);
+      expect(fogHex).not.toBe(w.skies[w.skies.length - 1].fogColor); // dimmed: not the undimmed Sky's
+      r.tick(); // the next frame: dimLights writes the fog afresh from that frame's Sky, and the dust follows it
+      expect(w.dust[w.dust.length - 1]).toBe((g.view.scene.fog as THREE.Fog).color.getHex());
+    });
   });
 
   test('a scene a talk reply cues waits for the talk to close, and the talk is not cut off by it', () => {
