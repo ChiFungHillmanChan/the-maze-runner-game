@@ -25,6 +25,17 @@ test('prepareBody scales a body the same from its parts\' own boxes as from a pa
   expect(fast.mesh.geometry.boundingBox).toBeNull(); // the template is as it was: no box added
 });
 
+test('prepareBody ignores a part box widened by morph targets, and scales from the bind pose\'s vertices', () => {
+  const walked = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
+  const morphed = synthBody(['Skin', 'Shirt', 'Pants']);
+  for (const m of skinnedMeshes(morphed)) {
+    m.geometry.computeBoundingBox();
+    m.geometry.boundingBox!.max.y += 5; // what a morph target that reaches higher does to GLTFLoader's box
+    m.geometry.morphAttributes.position = [m.geometry.getAttribute('position')];
+  }
+  expect(prepareBody(morphed).root.scale.y).toBeCloseTo(walked.root.scale.y, 9);
+});
+
 test('prepareBody merges a body into one skinned draw', () => {
   const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
   const meshes = skinnedMeshes(t.root);

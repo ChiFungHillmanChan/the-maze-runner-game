@@ -32,6 +32,7 @@ test('building the kit yields before every body and every code clip, and counts 
   });
   expect(CODE_CLIPS).toBeGreaterThan(0);
   expect(yields).toBeGreaterThanOrEqual(BODY_IDS.length + CODE_CLIPS);
+  expect(yields).toBeGreaterThan(BODY_IDS.length + 5 * CODE_CLIPS); // and at least five turns inside each code clip
   expect(kit.bodies.size).toBe(BODY_IDS.length);
 });
 
@@ -113,4 +114,35 @@ test('loadCharacters downloads every file at once, then parses them one at a tim
   }
   expect([...kit.clips.keys()]).toEqual([...old.clips.keys()]);
   for (const [motion, clip] of old.clips) expect(clipShape(kit.clips.get(motion)!), motion).toEqual(clipShape(clip));
+});
+
+// A load that fails rejects, and never hangs the title.
+
+/** A fetch answering with the real files, except `bad`, which `fail` says how to answer. */
+function stubFetch(bad: string, fail: () => Response | Promise<Response>) {
+  vi.stubGlobal('ProgressEvent', class { constructor(readonly type: string) {} });
+  vi.stubGlobal('fetch', async (req: Request | string) => {
+    const url = typeof req === 'string' ? req : req.url;
+    const file = url.slice(url.lastIndexOf('/') + 1);
+    return file === bad ? fail() : new Response(readFileSync(`public/characters/${file}`));
+  });
+}
+
+test('a body that fails to download rejects the load, and no parse starts', async () => {
+  stubFetch(`${BODY_IDS[3]}.glb`, () => new Response('missing', { status: 404 }));
+  const parse = vi.spyOn(GLTFLoader.prototype, 'parse');
+  let yields = 0;
+  await expect(loadCharacters('http://test/characters/', BODY_IDS, async () => { yields++; })).rejects.toThrow();
+  expect(parse).not.toHaveBeenCalled();
+  expect(yields).toBe(0);
+});
+
+test('a download that errors outright rejects the load', async () => {
+  stubFetch(`${BODY_IDS[0]}.glb`, () => Promise.reject(new TypeError('network down')));
+  await expect(loadCharacters('http://test/characters/', BODY_IDS, () => Promise.resolve())).rejects.toThrow('network down');
+});
+
+test('a file that downloads but is not a glTF rejects the load at its parse', async () => {
+  stubFetch(`${BODY_IDS[5]}.glb`, () => new Response(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])));
+  await expect(loadCharacters('http://test/characters/', BODY_IDS, () => Promise.resolve())).rejects.toThrow();
 });

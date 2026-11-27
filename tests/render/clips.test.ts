@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { motionClips, prepareBody } from '../../src/render/characters';
-import { codeClip } from '../../src/render/clips';
+import { codeClip, codeClipYielding } from '../../src/render/clips';
 
 const q = (x: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), x).toArray();
 
@@ -303,4 +303,35 @@ test('the code clips on the pack\'s Walk and Idle are the tracks they always wer
     };
   }
   expect(got).toEqual(PINNED_CLIPS);
+});
+
+test('the yielding build is the sync clip, track for track, and hands the browser a turn inside a clip', async () => {
+  const anims = (await parseGlb('anims.glb')).animations;
+  const rig = { walk: anims.find((c) => c.name === 'Walk')!, idle: anims.find((c) => c.name === 'Idle')! };
+  for (const name of ['crouchWalk', 'talk', 'chop', 'dig'] as const) {
+    let yields = 0;
+    const slow = await codeClipYielding(name, rig, async () => { yields++; });
+    const sync = codeClip(name, rig);
+    expect(slow.name, name).toBe(sync.name);
+    expect(slow.duration, name).toBe(sync.duration);
+    expect(slow.tracks.map((t) => t.name), name).toEqual(sync.tracks.map((t) => t.name));
+    expect(slow.tracks.map((t) => t.constructor), name).toEqual(sync.tracks.map((t) => t.constructor));
+    slow.tracks.forEach((t, i) => {
+      expect(Array.from(t.times), `${name} ${t.name} times`).toEqual(Array.from(sync.tracks[i].times));
+      expect(Array.from(t.values), `${name} ${t.name} values`).toEqual(Array.from(sync.tracks[i].values));
+    });
+    // Each batch is at most about a fifth of the clip: five or more turns, and not one per key.
+    expect(yields, name).toBeGreaterThanOrEqual(5);
+    expect(yields, name).toBeLessThan(40);
+  }
+});
+
+test('the yielding build also matches on a rig with no legs to bend, and every turn it takes is awaited', async () => {
+  const rig = { walk: synthWalk(), idle: synthIdle() };
+  const order: string[] = [];
+  const slow = await codeClipYielding('crouchWalk', rig, async () => { order.push('turn'); });
+  order.push('done');
+  expect(order.at(-1)).toBe('done');
+  const sync = codeClip('crouchWalk', rig);
+  expect(slow.tracks.map((t) => [t.name, Array.from(t.times), Array.from(t.values)])).toEqual(sync.tracks.map((t) => [t.name, Array.from(t.times), Array.from(t.values)]));
 });

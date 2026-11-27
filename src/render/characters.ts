@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
-import { codeClip, type CodeClipName } from './clips';
+import { codeClip, codeClipYielding, type CodeClipName } from './clips';
 
 // The people's figures: the packed bodies (public/characters, scripts/pack-characters.mjs) made into one skinned draw
 // each, tinted per person by vertex colour, and the clips they move with.
@@ -102,12 +102,13 @@ const KEPT = ['position', 'normal', 'skinIndex', 'skinWeight'] as const;
 /**
  * The bounds of the merged bind pose. GLTFLoader gives each part the box of its POSITION accessor's min and max, and
  * the union of those is the box of every vertex, so the pass over the merged vertices is only the fallback, for a part
- * built without one.
+ * built without one or one with morph targets (GLTFLoader widens its box by them).
  */
 function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeometry): THREE.Box3 {
   const box = new THREE.Box3();
   for (const m of prims) {
-    if (!m.geometry.boundingBox) return box.setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute);
+    // A part with morph targets has a box GLTFLoader widened by them, which is not its bind pose's.
+    if (!m.geometry.boundingBox || m.geometry.morphAttributes.position) return box.setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute);
     box.union(m.geometry.boundingBox);
   }
   return box;
@@ -286,16 +287,21 @@ export function motionClips(pack: readonly THREE.AnimationClip[]): Map<Motion, T
 }
 
 /**
- * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip, the work that costs
- * (the pack's own clips are only looked up).
+ * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip and inside it (every
+ * batch of its tracks or keys, render/clips), the work that costs (the pack's own clips are only looked up).
  */
 export async function motionClipsYielding(pack: readonly THREE.AnimationClip[], yieldNow: YieldNow): Promise<Map<Motion, THREE.AnimationClip>> {
   const byName = new Map(pack.map((c) => [c.name, c]));
   const out = new Map<Motion, THREE.AnimationClip>();
   for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
-    if (name.startsWith(CODE_PREFIX)) await yieldNow();
-    const clip = motionClip(name, byName);
-    if (clip) out.set(motion, clip);
+    if (!name.startsWith(CODE_PREFIX)) {
+      const clip = byName.get(name);
+      if (clip) out.set(motion, clip);
+      continue;
+    }
+    await yieldNow();
+    const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
+    if (walk && idle) out.set(motion, await codeClipYielding(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }, yieldNow));
   }
   return out;
 }
