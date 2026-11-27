@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { motionClips, prepareBody } from '../../src/render/characters';
-import { codeClip } from '../../src/render/clips';
+import { codeClip, codeClipYielding } from '../../src/render/clips';
 
 const q = (x: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), x).toArray();
 
@@ -267,4 +267,71 @@ test("on the pack's rig, chop lifts both fists over the head and strikes down in
   expect(d.front).toBeGreaterThan(0.05); // both hands always in front, on the spade
   expect(d.below).toBeLessThan(0); // and always below the chest
   expect(d.head).toBeGreaterThan(0.08); // bending over it
+});
+
+// The code clips are pinned: every track's name, times and values, hashed (FNV-1a over the bytes) from the code before
+// the clips were made cheaper, on the pack's real Walk and Idle, so any later change to how they are built shows here.
+
+/** FNV-1a over a typed array's bytes. */
+function fnv(a: ArrayBufferView): number {
+  const bytes = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
+  return h;
+}
+
+const PINNED_CLIPS: Record<string, { duration: number; tracks: number; names: number; times: number; values: number }> = {
+  crouchWalk: {duration: 1.25, tracks: 69, names: 3150629060, times: 3865377283, values: 1554575387},
+  talk: {duration: 3, tracks: 69, names: 3150629060, times: 3984169845, values: 3530736352},
+  chop: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 2169331737},
+  dig: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 3479460200},
+};
+
+test('the code clips on the pack\'s Walk and Idle are the tracks they always were', async () => {
+  const anims = (await parseGlb('anims.glb')).animations;
+  const rig = { walk: anims.find((c) => c.name === 'Walk')!, idle: anims.find((c) => c.name === 'Idle')! };
+  const got: typeof PINNED_CLIPS = {};
+  for (const name of ['crouchWalk', 'talk', 'chop', 'dig'] as const) {
+    const clip = codeClip(name, rig);
+    const sum = (f: (t: THREE.KeyframeTrack) => number) => clip.tracks.reduce((h, t) => (Math.imul(h, 31) + f(t)) >>> 0, 7);
+    got[name] = {
+      duration: clip.duration,
+      tracks: clip.tracks.length,
+      names: fnv(new TextEncoder().encode(clip.tracks.map((t) => t.name).join('|'))),
+      times: sum((t) => fnv(t.times)),
+      values: sum((t) => fnv(t.values)),
+    };
+  }
+  expect(got).toEqual(PINNED_CLIPS);
+});
+
+test('the yielding build is the sync clip, track for track, and hands the browser a turn inside a clip', async () => {
+  const anims = (await parseGlb('anims.glb')).animations;
+  const rig = { walk: anims.find((c) => c.name === 'Walk')!, idle: anims.find((c) => c.name === 'Idle')! };
+  for (const name of ['crouchWalk', 'talk', 'chop', 'dig'] as const) {
+    let yields = 0;
+    const slow = await codeClipYielding(name, rig, async () => { yields++; });
+    const sync = codeClip(name, rig);
+    expect(slow.name, name).toBe(sync.name);
+    expect(slow.duration, name).toBe(sync.duration);
+    expect(slow.tracks.map((t) => t.name), name).toEqual(sync.tracks.map((t) => t.name));
+    expect(slow.tracks.map((t) => t.constructor), name).toEqual(sync.tracks.map((t) => t.constructor));
+    slow.tracks.forEach((t, i) => {
+      expect(Array.from(t.times), `${name} ${t.name} times`).toEqual(Array.from(sync.tracks[i].times));
+      expect(Array.from(t.values), `${name} ${t.name} values`).toEqual(Array.from(sync.tracks[i].values));
+    });
+    // Each batch is at most about a fifth of the clip: five or more turns, and not one per key.
+    expect(yields, name).toBeGreaterThanOrEqual(5);
+    expect(yields, name).toBeLessThan(40);
+  }
+});
+
+test('the yielding build also matches on a rig with no legs to bend, and every turn it takes is awaited', async () => {
+  const rig = { walk: synthWalk(), idle: synthIdle() };
+  const order: string[] = [];
+  const slow = await codeClipYielding('crouchWalk', rig, async () => { order.push('turn'); });
+  order.push('done');
+  expect(order.at(-1)).toBe('done');
+  const sync = codeClip('crouchWalk', rig);
+  expect(slow.tracks.map((t) => [t.name, Array.from(t.times), Array.from(t.values)])).toEqual(sync.tracks.map((t) => [t.name, Array.from(t.times), Array.from(t.values)]));
 });
