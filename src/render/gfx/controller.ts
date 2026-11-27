@@ -2,7 +2,9 @@ import type { KV } from '../../core/save';
 import { stepNotice, streakNotice } from './copy';
 import { KeepSmooth } from './smooth';
 import { AVAILABLE, choose, lowerOne, presetBelow, presetOf, saveGraphics, setValue } from './settings';
-import type { AutoRecord, Choice, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from './settings';
+import type { AutoRecord, Choice, Device, GraphicsSettings, GraphicsValues, Preset, ReadonlyAutoRecord, SettingKey } from './settings';
+
+export type { ReadonlyAutoRecord } from './settings';
 
 // The graphics controller: the player's saved settings, and this session's automatic "keep it smooth" steps on top of
 // them. It applies both to the scene through a small view, hands the frame-rate limit to the loop, and tells the player
@@ -21,13 +23,6 @@ const DUE_SLACK_MS = 2;
 
 /** A streak of this many sessions in a row that needed a step suggests the preset below. */
 const STREAK = 3;
-
-/** An auto record, read-only all the way down. */
-export interface ReadonlyAutoRecord {
-  readonly renderer: string;
-  readonly preset: Preset;
-  readonly measured: readonly Readonly<AutoRecord['measured'][number]>[];
-}
 
 /** What a caller may read: the saved settings, read-only all the way down, so a caller cannot corrupt what is saved. */
 export type ReadonlySettings = Readonly<Omit<GraphicsSettings, 'values' | 'auto'>> & {

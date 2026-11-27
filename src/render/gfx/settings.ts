@@ -36,11 +36,25 @@ export interface GraphicsValues {
 /** A setting the player can change: all of them but the budget, which only a preset sets. */
 export type SettingKey = Exclude<keyof GraphicsValues, 'pixelBudget'>;
 
-/** What Auto learned about this device: the renderer it saw, the preset it settled on, and what it measured. */
+/**
+ * What Auto learned about this device: the renderer it saw, the preset it settled on, and what it measured. The flags
+ * are optional and only ever true, so a record saved before them loads as it was.
+ */
 export interface AutoRecord {
   renderer: string;
   preset: Preset;
-  measured: { preset: Preset; ms: number }[];
+  /** Each preset's time; `gpu` when it is the graphics chip's own time rather than the whole frame's (R22e), saved only when true. */
+  measured: { preset: Preset; ms: number; gpu?: boolean }[];
+  /** The answer is in doubt (far under the cap, or cut short): the next load tests once more (R22d). */
+  confirm?: true;
+}
+
+/** An auto record, read-only all the way down. */
+export interface ReadonlyAutoRecord {
+  readonly renderer: string;
+  readonly preset: Preset;
+  readonly measured: readonly Readonly<AutoRecord['measured'][number]>[];
+  readonly confirm?: true;
 }
 
 export interface GraphicsSettings {
@@ -141,11 +155,13 @@ function readAuto(raw: unknown): AutoRecord | null {
   if (typeof a.renderer !== 'string' || !isPreset(a.preset) || !Array.isArray(a.measured)) return null;
   const measured: AutoRecord['measured'] = [];
   for (const m of a.measured) {
-    const e = m as { preset?: unknown; ms?: unknown } | null;
+    const e = m as { preset?: unknown; ms?: unknown; gpu?: unknown } | null;
     if (typeof e !== 'object' || e === null || !isPreset(e.preset) || typeof e.ms !== 'number' || !Number.isFinite(e.ms)) return null;
-    measured.push({ preset: e.preset, ms: e.ms });
+    measured.push(e.gpu === true ? { preset: e.preset, ms: e.ms, gpu: true } : { preset: e.preset, ms: e.ms });
   }
-  return { renderer: a.renderer, preset: a.preset, measured };
+  const record: AutoRecord = { renderer: a.renderer, preset: a.preset, measured };
+  if (a.confirm === true) record.confirm = true;
+  return record;
 }
 
 function readStored(kv: KV | null): unknown {

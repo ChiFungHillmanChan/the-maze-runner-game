@@ -27,6 +27,14 @@ test.each([
   ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', 'software', 'SwiftShader'],
   ['Mali-G78', 'integrated', 'Mali-G78'],
   ['', 'unknown', 'Unknown graphics'],
+  // R22h: an Intel or AMD Mac names its chip after "Metal Renderer:", and Intel's Arc without a model number is built in.
+  ['ANGLE (Apple, ANGLE Metal Renderer: Intel(R) UHD Graphics 630, Unspecified Version)', 'integrated', 'Intel(R) UHD Graphics 630'],
+  ['ANGLE (Apple, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 655, Unspecified Version)', 'integrated', 'Intel(R) Iris(TM) Plus Graphics 655'],
+  ['ANGLE (Apple, ANGLE Metal Renderer: AMD Radeon Pro 5500M, Unspecified Version)', 'discrete', 'AMD Radeon Pro 5500M'],
+  ['ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'Intel(R) Arc(TM) Graphics'],
+  ['ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (16GB) (0x000064A0) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'Intel(R) Arc(TM) 140V GPU (16GB)'],
+  ['ANGLE (Intel, Intel(R) Arc(TM) A380 Graphics (0x000056A5) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'Intel(R) Arc(TM) A380 Graphics'],
+  ['ANGLE (Intel, Intel(R) Arc(TM) B580 Graphics (0x0000E20B) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'Intel(R) Arc(TM) B580 Graphics'],
 ])('%s', (s, cls, name) => {
   expect(classifyRenderer(s)).toBe(cls);
   expect(chipName(s)).toBe(name);
@@ -45,17 +53,43 @@ test('other chips fall in the class their family says', () => {
 });
 
 test('what each chip class means for the choice', () => {
-  expect(autoCap('software')).toBe('low');
-  expect(autoCap('integrated')).toBe('medium');
-  expect(autoCap('apple')).toBe('high');
-  expect(autoCap('discrete')).toBe('high');
-  expect(autoCap('unknown')).toBe('high');
+  expect(autoCap('software', desk)).toBe('low');
+  expect(autoCap('integrated', desk)).toBe('medium');
+  expect(autoCap('apple', desk)).toBe('high');
+  expect(autoCap('discrete', desk)).toBe('high');
+  expect(autoCap('unknown', desk)).toBe('high');
   expect(fallbackPreset('software', desk)).toBe('low');
   expect(fallbackPreset('discrete', phone)).toBe('low');
   expect(fallbackPreset('integrated', desk)).toBe('medium');
   expect(fallbackPreset('discrete', tablet)).toBe('medium');
   expect(fallbackPreset('apple', desk)).toBe('high');
   expect(fallbackPreset('unknown', desk)).toBe('high');
+});
+
+test('R22a: a phone caps Auto at Low and a tablet at Medium, whatever the chip; a desktop keeps the chip rule', () => {
+  for (const chip of ['software', 'integrated', 'apple', 'discrete', 'unknown'] as const) {
+    expect(autoCap(chip, phone)).toBe('low');
+    expect(fallbackPreset(chip, phone)).toBe('low');
+  }
+  expect(autoCap('apple', tablet)).toBe('medium');
+  expect(autoCap('discrete', tablet)).toBe('medium');
+  expect(autoCap('integrated', tablet)).toBe('medium');
+  expect(autoCap('software', tablet)).toBe('low');
+  // With nothing measured, the same caps.
+  for (const chip of ['software', 'integrated', 'apple', 'discrete', 'unknown'] as const)
+    for (const d of [desk, phone, tablet]) expect(fallbackPreset(chip, d)).toBe(autoCap(chip, d));
+});
+
+test('R22a: an iPhone never gets above Low, and an iPad never above Medium, whatever the test measures', () => {
+  const iPhone: Device = { touch: true, shortSide: 390 };
+  const iPad: Device = { touch: true, shortSide: 820 };
+  const chip = classifyRenderer('Apple GPU');
+  const fast = (['high', 'medium', 'low'] as const).map((preset): Measured => ({ preset, ms: 4, gpu: false }));
+  const fastGpu = fast.map((m): Measured => ({ ...m, gpu: true }));
+  for (const measured of [fast, fastGpu, fast.slice(0, 2), []]) {
+    expect(pickPreset(chip, iPhone, measured)).toBe('low');
+    expect(pickPreset(chip, iPad, measured)).toBe('medium');
+  }
 });
 
 test('the fit limits: 55 fps for the frame, 12 ms for the graphics chip', () => {

@@ -1,23 +1,31 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { FRAME_FIT_MS, frameMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
+import { FRAME_FIT_MS, GPU_FIT_MS, frameMs, medianMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
 import { presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import type { Device } from '../../../src/render/gfx/settings';
 
-test('a preset stopped early by one huge hitch never gets a time under the limit', () => {
-  const samples = [...Array<number>(9).fill(16.7), 220]; // mean 37 ms: over twice the limit
-  expect(frameMs(samples)).toBeLessThan(FRAME_FIT_MS); // the trim alone would call it fitting
-  expect(presetVerdict(samples, true)).toBeGreaterThan(FRAME_FIT_MS);
+test("the graphics chip's times: a preset stopped early by one huge time never gets a time under the limit", () => {
+  const samples = [...Array<number>(9).fill(9), 220]; // mean 30 ms: over twice the 12 ms limit
+  expect(frameMs(samples)).toBeLessThan(GPU_FIT_MS); // the trim alone would call it fitting
+  expect(presetVerdict(samples, true, true)).toBeGreaterThan(GPU_FIT_MS);
+  expect(presetVerdict(samples, false, true)).toBe(frameMs(samples)); // run to its end: the trimmed mean
 });
 
-test('a preset that ran its frames is judged by the trimmed mean', () => {
-  const samples = [...Array<number>(59).fill(16.7), 220];
-  expect(presetVerdict(samples, false)).toBe(frameMs(samples));
-  expect(presetVerdict(samples, false)).toBeLessThan(FRAME_FIT_MS);
+test('R22b: frame times are judged by their median, so one hitch is not the pace', () => {
+  const hitch = [...Array<number>(59).fill(16.7), 214];
+  expect(presetVerdict(hitch, false, false)).toBe(16.7);
+  expect(presetVerdict(hitch, true, false)).toBe(16.7);
+  expect(medianMs([3, 1, 2])).toBe(2);
+  expect(medianMs([4, 1, 3, 2])).toBe(2.5);
+  expect(medianMs([...Array<number>(5).fill(17), ...Array<number>(5).fill(214)])).toBeCloseTo(115.5, 5); // half slow is slow
 });
 
 test('no samples never fit', () => {
-  expect(presetVerdict([], true)).toBe(Infinity);
-  expect(presetVerdict([], false)).toBe(Infinity);
+  for (const gpu of [true, false]) {
+    expect(presetVerdict([], true, gpu)).toBe(Infinity);
+    expect(presetVerdict([], false, gpu)).toBe(Infinity);
+  }
+  expect(medianMs([])).toBe(Infinity);
 });
 
 // runProbe end to end in Node: a stand-in renderer (it draws nothing, and has no GPU timer, so frames are timed by the
@@ -34,6 +42,10 @@ interface Rigged {
   setFirstFrameMs(ms: number): void;
   /** Runs inside each preset's first frame. */
   onFirstDraw(act: () => void): void;
+  /** The frame after the first preset's `afterDraws`-th draw comes `ms` later, once: a long task on the main thread. */
+  setHitch(afterDraws: number, ms: number): void;
+  /** The pixel ratio and size calls, in order. */
+  sizes: string[];
   /** What happened, in order: 'compile', 'first' (a preset's first frame drawn), 'draw' (any other), 'ask' (a frame asked for). */
   log: string[];
   /** The scene last drawn. */
@@ -42,8 +54,15 @@ interface Rigged {
 
 const APPLE = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)';
 
-function rigProbe(): Rigged {
+/**
+ * `gpuMs`: the context is WebGL2 with a GPU timer whose every query reads `gpuMs`, its results ready two looks after the
+ * frame ends (they lag, as a real timer's do). Without it the context has no timer.
+ */
+function rigProbe(opts: { gpuMs?: number } = {}): Rigged {
   let frames = [16];
+  let hitch: { after: number; ms: number } | null = null;
+  const sizes: string[] = [];
+  let ratio = 2;
   let compiles = [0];
   let firstMs: number | null = null;
   let firstAct: (() => void) | null = null;
@@ -51,13 +70,46 @@ function rigProbe(): Rigged {
   let drawnSince = 0; // frames drawn since the last compile
   let scene: THREE.Object3D | null = null;
   const log: string[] = [];
-  const gl = { RENDERER: 0x1f01, getExtension: () => null, getParameter: () => APPLE };
+  const TIMER = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
+  /** Each query: how many looks (getQueryParameter for availability) it has had since it ended; -1 while open. */
+  const looks = new Map<object, number>();
+  const timerGl = {
+    QUERY_RESULT_AVAILABLE: 0x8867,
+    QUERY_RESULT: 0x8866,
+    createQuery: () => ({}),
+    deleteQuery: () => {},
+    beginQuery: (_t: number, q: object) => void looks.set(q, -1),
+    endQuery: () => {
+      for (const [q, n] of looks) if (n === -1) looks.set(q, 0);
+    },
+    getQueryParameter: (q: object, p: number) => {
+      if (p === 0x8866) return (opts.gpuMs as number) * 1e6;
+      const n = looks.get(q) ?? -1;
+      if (n < 0) return false;
+      looks.set(q, n + 1);
+      return n + 1 > 2;
+    },
+  };
+  const gl: Record<string, unknown> = {
+    RENDERER: 0x1f01,
+    getExtension: (name: string) => (opts.gpuMs !== undefined && name === 'EXT_disjoint_timer_query_webgl2' ? TIMER : null),
+    getParameter: (p: number) => (p === TIMER.GPU_DISJOINT_EXT ? false : APPLE),
+  };
+  if (opts.gpuMs !== undefined) {
+    class WebGL2RenderingContext {}
+    vi.stubGlobal('WebGL2RenderingContext', WebGL2RenderingContext);
+    Object.setPrototypeOf(gl, WebGL2RenderingContext.prototype);
+    Object.assign(gl, timerGl);
+  }
   const r = {
     getContext: () => gl,
     getSize: (v: THREE.Vector2) => v.set(300, 150),
-    getPixelRatio: () => 1,
-    setPixelRatio: () => {},
-    setSize: () => {},
+    getPixelRatio: () => ratio,
+    setPixelRatio: (x: number) => {
+      ratio = x;
+      sizes.push(`ratio ${x}`);
+    },
+    setSize: (w: number, h: number) => void sizes.push(`size ${w}x${h}`),
     shadowMap: { enabled: false, type: THREE.PCFShadowMap },
     getRenderTarget: () => null,
     setRenderTarget: () => {},
@@ -81,7 +133,11 @@ function rigProbe(): Rigged {
   vi.stubGlobal('document', doc);
   vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
     log.push('ask');
-    const ms = drawnSince === 1 && firstMs !== null ? firstMs : frames[Math.min(Math.max(compiled - 1, 0), frames.length - 1)];
+    let ms = drawnSince === 1 && firstMs !== null ? firstMs : frames[Math.min(Math.max(compiled - 1, 0), frames.length - 1)];
+    if (hitch && compiled === 1 && drawnSince === hitch.after) {
+      ms = hitch.ms;
+      hitch = null;
+    }
     return setTimeout(() => cb(Date.now()), ms);
   });
   vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
@@ -92,16 +148,20 @@ function rigProbe(): Rigged {
     setCompileMs: (ms) => (compiles = ms),
     setFirstFrameMs: (ms) => (firstMs = ms),
     onFirstDraw: (act) => (firstAct = act),
+    setHitch: (after, ms) => (hitch = { after, ms }),
+    sizes,
     log,
     scene: () => scene,
   };
 }
 
 /** Runs the test to its end on the fake clock; `after` lets something happen at `at` ms. */
-async function probeFor(rig: Rigged, signal: AbortSignal = new AbortController().signal, at?: { ms: number; act: () => void }): Promise<{ out: Measured[]; ms: number }> {
+async function probeFor(
+  rig: Rigged, signal: AbortSignal = new AbortController().signal, at?: { ms: number; act: () => void }, d: Device = { touch: false, shortSide: 900 },
+): Promise<{ out: Measured[]; ms: number }> {
   const start = Date.now();
   let out: Measured[] | null = null;
-  void runProbe(rig.r, { touch: false, shortSide: 900 }, signal).then((m) => (out = m));
+  void runProbe(rig.r, d, signal).then((m) => (out = m));
   if (at) {
     await vi.advanceTimersByTimeAsync(at.ms);
     at.act();
@@ -138,6 +198,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(Number.isFinite(low.ms)).toBe(true);
     expect(low.ms).toBeGreaterThan(FRAME_FIT_MS);
     expect(low.ms).toBeCloseTo(2 * FRAME_FIT_MS, 5);
+    expect(low.cut).toBe(true); // so the answer is confirmed on the next load (R22d)
+    expect(out[0]).not.toHaveProperty('cut');
     expect(ms).toBeLessThan(8500); // ended by the measuring deadline, not by running Low to its end
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
@@ -146,7 +208,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const rig = rigProbe();
     rig.setCompileMs([25_000]);
     const { out, ms } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 2 * FRAME_FIT_MS, gpu: false }]);
+    expect(out).toEqual([{ preset: 'high', ms: 2 * FRAME_FIT_MS, gpu: false, cut: true }]);
     expect(ms).toBeGreaterThanOrEqual(20_000);
     expect(ms).toBeLessThan(20_200);
   });
@@ -199,7 +261,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
     expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
-    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false }); // cut during its warm-up
+    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false, cut: true }); // cut during its warm-up
     expect(Number.isFinite(out[0].ms)).toBe(true);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low'); // as when 34 ms frames trip it
   });
@@ -231,5 +293,50 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     });
     expect(meshes).toHaveLength(2); // the slabs and the ground
     expect(meshes.map((m) => m.frustumCulled)).toEqual([false, false]);
+  });
+
+  test('R22b: one 214 ms hitch among fast frames no longer fails a preset', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(17); // fits: 17 ms is under 18.2
+    rig.setHitch(25, 214); // the fifth measured frame: a long task on the main thread, in the first ten
+    const { out } = await probeFor(rig);
+    expect(out).toEqual([{ preset: 'high', ms: 17, gpu: false }]);
+  });
+
+  test('R22b: uniformly slow frames still fail, and stop their preset early', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(40, 40, 17); // over twice the limit at High and Medium
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
+    expect(out[0].ms).toBe(40);
+    expect(out[1].ms).toBe(40);
+    expect(out[2].ms).toBe(17);
+    expect(rig.log.filter((e) => e === 'draw')).toHaveLength(2 * (20 + 10) + 20 + 60); // ten measured frames each, then Low's sixty
+  });
+
+  test("R22b: with a GPU timer, the early stop waits for the chip's own times, so a hitch in the frame times before they come in fails nothing", async () => {
+    const rig = rigProbe({ gpuMs: 5 });
+    rig.setFrameMs(17);
+    rig.setHitch(23, 214); // the second measured frame, while no GPU result has come in yet
+    const { out } = await probeFor(rig);
+    expect(out).toEqual([{ preset: 'high', ms: 5, gpu: true }]);
+  });
+
+  test("R22b: with a GPU timer, a chip that is slow on its own times still stops early", async () => {
+    const rig = rigProbe({ gpuMs: 30 }); // over twice the 12 ms limit
+    rig.setFrameMs(17);
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => [m.preset, m.ms, m.gpu])).toEqual([['high', 30, true], ['medium', 30, true], ['low', 30, true]]);
+    expect(rig.log.filter((e) => e === 'draw').length).toBeLessThan(3 * (20 + 20)); // each stopped near its tenth GPU time
+  });
+
+  test('R22a: on a phone the test measures Low only, and on a tablet it starts at Medium', async () => {
+    const phone = await probeFor(rigProbe(), undefined, undefined, { touch: true, shortSide: 390 });
+    expect(phone.out.map((m) => m.preset)).toEqual(['low']);
+    vi.unstubAllGlobals();
+    const rig = rigProbe();
+    rig.setFrameMs(40, 17);
+    const tablet = await probeFor(rig, undefined, undefined, { touch: true, shortSide: 820 });
+    expect(tablet.out.map((m) => m.preset)).toEqual(['medium', 'low']);
   });
 });

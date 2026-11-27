@@ -1,11 +1,12 @@
 import { expect, test, vi } from 'vitest';
-import type { Measured } from '../../../src/render/gfx/auto';
-import type { Device } from '../../../src/render/gfx/settings';
-import { StartOnce, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
+import { FRAME_FIT_MS, needsTest, type Measured } from '../../../src/render/gfx/auto';
+import type { AutoRecord, Device } from '../../../src/render/gfx/settings';
+import { LoadTest, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
 const INTEL = 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+const NVIDIA = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)';
 const SWIFT = 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)';
 
 test('a normal load tests only when Auto has to measure', () => {
@@ -29,42 +30,156 @@ test('a crash while Auto still has to measure: Low, no lowering and no test, so 
   expect(loadPlan(true, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
 });
 
-test('what a test saves: the pick and what it measured (R18b)', () => {
+test('what a test saves: the pick and what it measured, with which were the graphics chip\'s own time (R18b, R22e)', () => {
   const measured: Measured[] = [
     { preset: 'medium', ms: 9, gpu: true },
     { preset: 'low', ms: 5, gpu: true },
   ];
-  expect(testRecord(INTEL, desktop, measured)).toEqual({ renderer: INTEL, preset: 'medium', measured: [{ preset: 'medium', ms: 9 }, { preset: 'low', ms: 5 }] });
+  expect(testRecord(INTEL, desktop, measured, null)).toEqual({
+    renderer: INTEL, preset: 'medium', measured: [{ preset: 'medium', ms: 9, gpu: true }, { preset: 'low', ms: 5, gpu: true }],
+  });
   const slow: Measured[] = [{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 25, gpu: false }, { preset: 'low', ms: 21, gpu: false }];
-  expect(testRecord('Apple M5', desktop, slow)?.preset).toBe('low');
+  const rec = testRecord('Apple M5', desktop, slow, null);
+  expect(rec?.preset).toBe('low');
+  expect(rec?.measured).toEqual([{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 25 }, { preset: 'low', ms: 21 }]); // frame times: no flag
+});
+
+const at = (preset: Measured['preset'], ms: number, more: Partial<Measured> = {}): Measured => ({ preset, ms, gpu: false, ...more });
+
+test('R22d: an answer two or more presets under the cap asks to be confirmed on the next load', () => {
+  // A discrete desktop (cap High) that measured Low: two under.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 25), at('low', 15)], null)?.confirm).toBe(true);
+  // One under, or at the cap: no.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 15)], null)).not.toHaveProperty('confirm');
+  expect(testRecord(NVIDIA, desktop, [at('high', 15)], null)).not.toHaveProperty('confirm');
+  // An integrated chip (cap Medium) at Low is only one under.
+  expect(testRecord(INTEL, desktop, [at('medium', 25), at('low', 15)], null)).not.toHaveProperty('confirm');
+  // A phone is capped at Low, so it is never under.
+  expect(testRecord(NVIDIA, phone, [at('low', 30)], null)).not.toHaveProperty('confirm');
+});
+
+test('R22d: a preset the deadline cut short asks to be confirmed on the next load', () => {
+  const cut = at('medium', 2 * FRAME_FIT_MS, { cut: true });
+  const rec = testRecord(NVIDIA, desktop, [at('high', 30), cut], null);
+  expect(rec?.preset).toBe('low');
+  expect(rec?.confirm).toBe(true);
+  expect(rec?.measured).toEqual([{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 2 * FRAME_FIT_MS }]);
+  expect(testRecord(INTEL, desktop, [at('medium', 2 * FRAME_FIT_MS, { cut: true })], null)?.confirm).toBe(true);
+});
+
+test('R22d: a record that asks to be confirmed is tested again on the next load, through the load\'s own test', () => {
+  const rec: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true };
+  expect(needsTest(rec, NVIDIA)).toBe(true);
+  expect(needsTest({ ...rec, confirm: undefined }, NVIDIA)).toBe(false);
+  expect(loadPlan(false, 'discrete', needsTest(rec, NVIDIA)).test).toBe(true);
+});
+
+test('R22d: the confirming test keeps the higher of the two answers, and clears confirm', () => {
+  const low: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 25 }, { preset: 'low', ms: 15 }], confirm: true };
+  // Higher this time: the new answer, and no confirm (even had it been cut short or far under the cap).
+  expect(testRecord(NVIDIA, desktop, [at('high', 15)], low)).toEqual({ renderer: NVIDIA, preset: 'high', measured: [{ preset: 'high', ms: 15 }] });
+  // Lower or the same this time: the earlier answer, and no confirm.
+  const medium: AutoRecord = { ...low, preset: 'medium' };
+  expect(testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 30), at('low', 15)], medium)).toEqual({
+    renderer: NVIDIA, preset: 'medium', measured: low.measured,
+  });
+  const again = testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 30, { cut: true })], low);
+  expect(again?.preset).toBe('low');
+  expect(again).not.toHaveProperty('confirm'); // re-tested once only
+  // A stopped confirming test saves nothing: it is tried again on the next load.
+  expect(testRecord(NVIDIA, desktop, [], low)).toBeNull();
+  // A record that did not ask (or was another chip's) is replaced as before.
+  expect(testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 15)], { ...medium, confirm: undefined })?.preset).toBe('medium');
+  expect(testRecord(INTEL, desktop, [at('medium', 30), at('low', 15)], { ...medium, renderer: 'other' })?.preset).toBe('low');
 });
 
 test('a test stopped before it measured anything saves nothing: it tests again next load (R18b)', () => {
-  expect(testRecord(INTEL, desktop, [])).toBeNull();
-  expect(testRecord('Apple M5', phone, [])).toBeNull();
+  expect(testRecord(INTEL, desktop, [], null)).toBeNull();
+  expect(testRecord('Apple M5', phone, [], null)).toBeNull();
 });
 
 test('a software chip is saved as Low without measuring, even from Test again', () => {
-  expect(testRecord(SWIFT, desktop, [])).toEqual({ renderer: SWIFT, preset: 'low', measured: [] });
+  expect(testRecord(SWIFT, desktop, [], null)).toEqual({ renderer: SWIFT, preset: 'low', measured: [] });
 });
 
-test('the load test starts once, at the first of its triggers (R18h)', () => {
-  let runs = 0;
-  const once = new StartOnce(() => runs++);
-  expect(once.waiting).toBe(true);
-  once.go(); // the people loaded
-  once.go(); // then the card opened
-  expect(runs).toBe(1);
-  expect(once.waiting).toBe(false);
+/** A LoadTest on a page whose shown state the test sets, counting the tests it starts. */
+function loadRig() {
+  let hidden = false;
+  let starts = 0;
+  const t = new LoadTest(() => starts++, () => hidden);
+  return { t, starts: () => starts, hide: (h: boolean) => (hidden = h) };
+}
+
+test('the load test starts once the page is quiet, once (R22c)', () => {
+  const r = loadRig();
+  expect(r.t.pending).toBe(true); // the card says Testing… until the answer comes
+  expect(r.starts()).toBe(0); // nothing starts it but go(): not the card
+  r.t.go(); // the people loaded, and the page went idle
+  r.t.go();
+  expect(r.starts()).toBe(1);
+  expect(r.t.pending).toBe(true); // running
+  r.t.ended(false);
+  expect(r.t.pending).toBe(false);
+  r.t.go();
+  r.t.shown();
+  expect(r.starts()).toBe(1);
 });
 
-test('a run begun before the trigger means no load test this session', () => {
-  let runs = 0;
-  const once = new StartOnce(() => runs++);
-  once.cancel(); // New Game before the people loaded
-  once.go();
-  expect(runs).toBe(0);
-  expect(once.waiting).toBe(false);
+test('a run begun first means no load test this session (R22c)', () => {
+  const r = loadRig();
+  r.t.cancel(); // Play before the page was quiet: the run starts on the current guess
+  r.t.go();
+  r.t.shown();
+  expect(r.starts()).toBe(0);
+  expect(r.t.pending).toBe(false);
+});
+
+test('R22f: a page hidden when it is time to test waits until it is shown', () => {
+  const r = loadRig();
+  r.hide(true);
+  r.t.go();
+  expect(r.starts()).toBe(0);
+  expect(r.t.pending).toBe(true);
+  r.t.shown(); // a visibilitychange that leaves it hidden (the guard reads the page, not the event)
+  expect(r.starts()).toBe(0);
+  r.hide(false);
+  r.t.shown();
+  expect(r.starts()).toBe(1);
+  r.t.shown();
+  expect(r.starts()).toBe(1);
+});
+
+test('R22f: a test the hidden page stopped is not counted: it runs again once the page is shown, unless a run began', () => {
+  const r = loadRig();
+  r.t.go();
+  r.hide(true);
+  r.t.ended(true); // stopped by the hidden page
+  expect(r.t.pending).toBe(true);
+  r.hide(false);
+  r.t.shown();
+  expect(r.starts()).toBe(2);
+  r.t.ended(false);
+  expect(r.t.pending).toBe(false);
+
+  const run = loadRig();
+  run.t.go();
+  run.hide(true);
+  run.t.ended(true);
+  run.t.cancel(); // a run began (from the hidden page's notice, say) before it was shown again
+  run.hide(false);
+  run.t.shown();
+  expect(run.starts()).toBe(1);
+  expect(run.t.pending).toBe(false);
+});
+
+test('a cancel while the test runs: its end changes nothing, and nothing starts it again', () => {
+  const r = loadRig();
+  r.t.go();
+  r.t.cancel(); // a run began, which stops the test
+  r.t.ended(true);
+  r.t.shown();
+  expect(r.starts()).toBe(1);
+  expect(r.t.pending).toBe(false);
 });
 
 /**
@@ -190,5 +305,5 @@ test('never twice: a second call with the same steps, during the warm-up or afte
 test('a context lost while the load test is marked counts as the test failing: Auto is Low, unmeasured (R18j)', () => {
   expect(lostDuringTest(true, INTEL)).toEqual({ renderer: INTEL, preset: 'low', measured: [] });
   expect(lostDuringTest(false, INTEL)).toBeNull(); // Test again, or no test: nothing is saved
-  expect(testRecord(INTEL, desktop, [])).toBeNull(); // and the aborted test's own [] saves nothing after it
+  expect(testRecord(INTEL, desktop, [], null)).toBeNull(); // and the aborted test's own [] saves nothing after it
 });

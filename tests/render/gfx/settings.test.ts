@@ -112,6 +112,23 @@ test('save and load round-trip; Auto follows the current auto preset on load', (
   expect(loadGraphics(kv, desk, 'auto', 'low')).toEqual(custom);
 });
 
+test("R22d, R22e: the record's confirm and each measurement's graphics-chip flag round-trip; old records load unchanged", () => {
+  const kv = mem();
+  const s = loadGraphics(kv, desk, 'auto', 'medium');
+  const rec = { renderer: 'R', preset: 'low' as const, measured: [{ preset: 'high' as const, ms: 13, gpu: true }, { preset: 'medium' as const, ms: 30 }], confirm: true as const };
+  expect(saveGraphics(kv, { ...s, auto: rec })).toBe(true);
+  expect(loadGraphics(kv, desk, 'auto', 'medium').auto).toEqual(rec);
+  // A record from before the flags: as it was, its times read as frame times.
+  const old = JSON.stringify({ choice: 'auto', auto: { renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 21 }] } });
+  const back = loadGraphics(mem({ [GRAPHICS_KEY]: old }), desk, 'auto', 'medium').auto;
+  expect(back).toEqual({ renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 21 }] });
+  expect(back).not.toHaveProperty('confirm');
+  expect(back?.measured[0]).not.toHaveProperty('gpu');
+  // Flags of the wrong shape read as absent; the record is kept.
+  const odd = JSON.stringify({ choice: 'auto', auto: { renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 21, gpu: 'yes' }], confirm: 1 } });
+  expect(loadGraphics(mem({ [GRAPHICS_KEY]: odd }), desk, 'auto', 'medium').auto).toEqual({ renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 21 }] });
+});
+
 test('Review Focus 1: corrupt, partial or foreign JSON never throws', () => {
   for (const raw of ['{', 'null', '[]', '"x"', '{"choice":"turbo"}', '{"choice":"custom","values":{"shadows":"giant","resScale":7}}'])
     expect(() => loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'medium')).not.toThrow();

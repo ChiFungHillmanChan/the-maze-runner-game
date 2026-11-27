@@ -13,17 +13,17 @@ import { WARM_STEPS } from './people/warm';
 import { loadCharacters } from './render/characters';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
-import { GraphicsController } from './render/gfx/controller';
+import { GraphicsController, type ReadonlyAutoRecord } from './render/gfx/controller';
 import { crashNotice, restoredNotice } from './render/gfx/copy';
 import { START_OK_MS, crashedLastStart, markStarted, markStarting } from './render/gfx/crashGuard';
 import { rendererString, runProbe } from './render/gfx/probe';
-import { loadGraphics, presetOf, type Device, type Preset } from './render/gfx/settings';
-import { StartOnce, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
+import { loadGraphics, presetOf, type Device } from './render/gfx/settings';
+import { LoadTest, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
-import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE, TESTING_LINE, cardLine } from './ui/graphicsCard';
+import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE, TESTING_LINE, cardLine, type CardFacts } from './ui/graphicsCard';
 import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
@@ -109,7 +109,7 @@ audio.setMaster(settings.volume);
  */
 const characters = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS);
 characters.catch((e: unknown) => console.warn('[shiftwall] the people could not be loaded; runs go on without them', e));
-/** Settles once the people have loaded, or failed to: loading them holds the page for seconds, so nothing measures before (R18h). */
+/** Settles once the people have loaded, or failed to: loading them holds the page for seconds, so nothing measures before (R22c). */
 const quiet = characters.then(
   () => {},
   () => {},
@@ -119,8 +119,10 @@ let slot = 1;
 
 /** Stops the test running now: a run starting, the context lost, or Settings closing on its Test again. Each test makes a new one. */
 let abort = new AbortController();
-/** The test running now; null when none is. */
-let testing: Promise<void> | null = null;
+/** The test running now (it settles true when the page being hidden stopped it); null when none is. */
+let testing: Promise<boolean> | null = null;
+/** How long the load's test waits at most for an idle moment once the people have loaded (R22c). */
+const LOAD_TEST_IDLE_MS = 2000;
 /** While the graphics context is lost nothing is measured, and no run draws, until it comes back. */
 let contextLost = false;
 /** Whether the start mark is the load test's own, which the test clears when it ends; a run's start replaces it. */
@@ -147,6 +149,7 @@ const settingsPanel = new SettingsPanel(
   debugRequested(location.search),
   () => {
     if (testFromSettings) abort.abort(); // closing Settings stops its Test again (R18d)
+    refreshCard(); // the first-start card under it names what the player chose there (R22g)
   },
 );
 const title = new TitleScreen(ui, {
@@ -233,50 +236,76 @@ guardContext(renderer.domElement, {
   gaveUp: () => overlay.gaveUp(() => location.reload()),
 });
 
-/** The preset the settings stand on now, as the first-start card names it. */
-const shownPreset = (): Preset => presetOf(graphics.settings, graphics.autoPreset());
+/** What the first-start card says now (R22c, R22f, R22g). */
+function cardFacts(): CardFacts {
+  const s = graphics.settings;
+  const auto = s.auto;
+  return {
+    testing: loadTest.pending || testing !== null,
+    measured: auto !== null && auto.renderer === rendererName && auto.measured.length > 0,
+    chip,
+    preset: s.choice === 'custom' ? 'custom' : presetOf(s, graphics.autoPreset()),
+    source: s.choice === 'auto' ? 'auto' : s.choice === settings.quality ? 'kept' : 'yours', // the old row's High or Low, as it was
+  };
+}
+
+/** The first-start card, if it is up, says what is so now. */
+function refreshCard(): void {
+  if (card.isOpen) card.setText(cardLine(cardFacts()));
+}
 
 /**
  * Runs Auto's test, or joins the one running, and saves what it found (R18b); the card, if it is up, then names the
- * pick. It never starts while the context is lost.
+ * pick. `prior`: the record the load's test starts from, which may ask to be confirmed (R22d). It never starts while
+ * the context is lost. Settles true when the page being hidden stopped it before it measured anything (R22f).
  */
-function runTest(): Promise<void> {
+function runTest(prior: ReadonlyAutoRecord | null = null): Promise<boolean> {
   if (testing) return testing;
-  if (contextLost) return Promise.resolve();
+  if (contextLost) return Promise.resolve(false);
   abort = new AbortController();
-  testing = runProbe(renderer, device, abort.signal)
+  const signal = abort.signal;
+  testing = runProbe(renderer, device, signal)
     .then((measured) => {
       if (import.meta.env.DEV) {
-        const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}`);
+        const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.cut ? ' (cut short)' : ''}`);
         console.info(`[shiftwall] graphics test measured: ${each.join(', ') || 'nothing (stopped)'}`);
       }
-      const record = testRecord(rendererName, device, measured);
+      const record = testRecord(rendererName, device, measured, prior);
       if (record) graphics.setAuto(record);
+      return measured.length === 0 && !signal.aborted && document.hidden;
     })
-    .catch((e: unknown) => console.warn('[shiftwall] the graphics test failed; Auto keeps what it had', e))
+    .catch((e: unknown) => {
+      console.warn('[shiftwall] the graphics test failed; Auto keeps what it had', e);
+      return false;
+    })
     .finally(() => {
       testing = null;
-      if (card.isOpen) card.setText(cardLine(false, chip, shownPreset()));
+      refreshCard();
     });
   return testing;
 }
 
 /**
- * The load's test, once: when the people have loaded, or the first-start card opens first (R18h); never once a run has
- * begun. Its start is marked like a run's, so a test that brings the browser down is not run again by itself (R18f).
+ * The load's test (R22c, R22f): once the people have loaded and the page has had an idle moment; never once a run has
+ * begun, and only while the page is shown. A test the hidden page stopped runs again once it is shown. Its start is
+ * marked like a run's, so a test that brings the browser down is not run again by itself (R18f). A record asking to be
+ * confirmed is the prior it confirms (R22d).
  */
-const loadTest = new StartOnce(() => {
+const loadTest = new LoadTest(() => {
   markStarting(kv, 'test');
   testMarked = true;
   title.setStatus(TESTING_LINE);
-  void runTest().then(() => {
+  void runTest(graphics.settings.auto).then((byHiding) => {
     if (testMarked) markStarted(kv);
     testMarked = false;
-    title.clearStatus(TESTING_LINE);
+    loadTest.ended(byHiding);
+    if (!loadTest.pending) title.clearStatus(TESTING_LINE);
+    refreshCard();
   });
-});
+}, () => document.hidden);
 if (!plan.test || benchPage) loadTest.cancel(); // the benchmark starts its own run, and times nothing the test would load
-void quiet.then(() => loadTest.go());
+void quiet.then(() => onIdle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
+document.addEventListener('visibilitychange', () => loadTest.shown());
 // A reload or a closed tab while the load test runs is no crash (R18k). A hang or a crashed tab never gets here.
 addEventListener('pagehide', () => {
   if (!testMarked) return;
@@ -309,12 +338,14 @@ async function testAgain(): Promise<void> {
   }
 }
 
-/** New Game and Continue on the title: on the very first start the Graphics card comes first (design §6.3). */
+/**
+ * New Game and Continue on the title: on the very first start the Graphics card comes first (design §6.3). It does not
+ * start the test (R22c): it says "Testing your graphics…" until the load's test answers.
+ */
 function firstStart(go: () => void): void {
   if (graphics.settings.firstRunDone) return go();
-  loadTest.go(); // the card needs the test's answer, so it starts now if the page is not yet quiet
   card.show(
-    cardLine(testing !== null, chip, shownPreset()),
+    cardLine(cardFacts()),
     () => {
       graphics.markFirstRunDone();
       card.hide();
@@ -451,9 +482,12 @@ function toTitle(): void {
 toTitle();
 if (loadNotice) notify(loadNotice);
 
-/** The page's next idle moment, or the next task where the browser has no idle callback (Safari). */
-function onIdle(fn: () => void): void {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn());
+/**
+ * The page's next idle moment, or the next task where the browser has no idle callback (Safari). `timeout`: at the
+ * latest after that many ms, idle or not.
+ */
+function onIdle(fn: () => void, timeout?: number): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), timeout === undefined ? undefined : { timeout });
   else setTimeout(fn, 0);
 }
 // Once the title has painted, the builds a run's first click would pay for are done while it sits idle, one step per

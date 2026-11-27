@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { applyGraphics } from '../scene';
-import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, type Measured } from './auto';
+import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, medianMs, type Measured } from './auto';
 import { presetValues, type Device, type Preset } from './settings';
 
 // Auto's measuring half: draws a fixed test scene into the real canvas (behind the opaque title screen) at each preset and
@@ -23,7 +23,7 @@ export function rendererString(r: THREE.WebGLRenderer): string {
 const WALK: readonly Preset[] = ['high', 'medium', 'low'];
 const WARMUP = 20;
 const MEASURE = 60;
-/** Fewest measured frames before one that averages over twice the limit ends its preset early. */
+/** Fewest measured times before a preset whose times run over twice the limit is ended early. */
 const MIN_EARLY = 10;
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
@@ -61,10 +61,14 @@ function noiseTexture(): THREE.DataTexture {
 }
 
 /**
- * The time a preset is judged by: the trimmed mean of `samples` (frameMs). A preset that stopped early did so because the
- * plain mean passed twice its limit, so it never gets a time the trim could pull under the limit: the larger of the two.
+ * The time a preset is judged by.
+ * - Frame times (`gpu` false): their median (R22b), so one long task on the main thread is not the pace. A preset stops
+ *   early on them only when the median itself passed twice the limit.
+ * - The graphics chip's own times: their trimmed mean (frameMs). A preset that stopped early did so because the plain
+ *   mean passed twice its limit, so it never gets a time the trim could pull under the limit: the larger of the two.
  */
-export function presetVerdict(samples: readonly number[], stoppedEarly: boolean): number {
+export function presetVerdict(samples: readonly number[], stoppedEarly: boolean, gpu: boolean): number {
+  if (!gpu) return medianMs(samples);
   const ms = frameMs(samples);
   if (!stoppedEarly || samples.length === 0) return ms;
   return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
@@ -88,7 +92,10 @@ function buildProbeScene(aspect: number): ProbeScene {
   const slabMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
   const slabs = new THREE.InstancedMesh(slabGeo, slabMat, 2000);
   slabs.castShadow = slabs.receiveShadow = true;
-  slabs.frustumCulled = false; // one draw, always in view: no bounding sphere over 2,000 instances (camera or sun)
+  // One draw, always in view: no culling test against the camera or the sun. The camera pass still sorts by the bounding
+  // sphere's centre, which would otherwise be computed over all 2,000 instances, so it is given the grid's.
+  slabs.frustumCulled = false;
+  slabs.boundingSphere = new THREE.Sphere(new THREE.Vector3(-4, 15, -156), 254);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
@@ -196,12 +203,14 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
 }
 
 /**
- * Draws the test scene at High (or the chip's cap), Medium, then Low, stopping at the first preset that fits, and
- * resolves what it measured. Always restores the renderer. What it resolves:
+ * Draws the test scene at High (or the cap for the chip and the device, R22a), Medium, then Low, stopping at the first
+ * preset that fits, and resolves what it measured. Always restores the renderer. What it resolves:
  * - The presets measured, ending at the first that fits or at Low.
- * - Cut short, by DEADLINE_MS of frames that measure or WALL_CAP_MS from the call: the presets
- *   measured, then the one in progress as not fitting, with a finite time over its limit (R15h). Never [], so a computer
- *   too slow to finish gets an answer (Low) and is not tested again on every load.
+ * - Cut short, by DEADLINE_MS of frames that measure or WALL_CAP_MS from the call: the presets measured, then the one in
+ *   progress as not fitting (`cut`), with a finite time over its limit (R15h). Never [], so a computer too slow to
+ *   finish gets an answer (Low) and is not tested again on every load.
+ * - A preset is judged by the graphics chip's own times where the context can read them (they come in a few frames
+ *   late), else by the frame times (R22b). It stops early only on times of the kind it is judged by.
  * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
  * - [] for a software chip, without drawing (Auto's answer there is Low, unmeasured).
  * - [] when the test scene could not be set up or a frame failed: no measurement is better than a wrong one.
@@ -209,7 +218,7 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
 export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal): Promise<Measured[]> {
   const chip = classifyRenderer(rendererString(r));
   if (chip === 'software' || signal.aborted || document.hidden) return Promise.resolve([]);
-  const presets = WALK.slice(WALK.indexOf(autoCap(chip)));
+  const presets = WALK.slice(WALK.indexOf(autoCap(chip, d)));
   return new Promise<Measured[]>((resolve) => {
     const size = r.getSize(new THREE.Vector2());
     const saved = {
@@ -219,7 +228,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const results: Measured[] = [];
     const frameSamples: number[] = [];
     const gpuSamples: number[] = [];
-    let frameSum = 0;
+    /** medianMs's sorting space, one array for the whole test. */
+    const sorted: number[] = [];
     let gpuSum = 0;
     let idx = 0;
     /** Frames of the preset drawn so far; the first compiles what compileAsync missed. */
@@ -282,8 +292,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       if (done) return;
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
       const n = gpu ? gpuSamples.length : frameSamples.length;
-      const mean = n > 0 ? (gpu ? gpuSum : frameSum) / n : 0;
-      results.push({ preset: presets[idx], ms: Math.max(mean, 2 * limit(gpu)), gpu });
+      const sofar = n === 0 ? 0 : gpu ? gpuSum / n : medianMs(frameSamples, sorted);
+      results.push({ preset: presets[idx], ms: Math.max(sofar, 2 * limit(gpu)), gpu, cut: true });
       finish(results);
     };
     const wallCap = setTimeout(cutShort, WALL_CAP_MS);
@@ -330,7 +340,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       kit!.camera.aspect = w / h;
       kit!.camera.updateProjectionMatrix();
       frameSamples.length = gpuSamples.length = 0;
-      frameSum = gpuSum = 0;
+      gpuSum = 0;
       drawn = 0;
       warm = 0;
       measuring = false;
@@ -338,7 +348,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     /** Ends the preset's measuring: records it, and goes on to the next unless it fitted or none is left. */
     const endPreset = (stoppedEarly: boolean): void => {
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly), gpu };
+      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly, gpu), gpu };
       results.push(m);
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
       else void prepare();
@@ -370,11 +380,11 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         } else {
           const dt = now - last;
           frameSamples.push(dt);
-          frameSum += dt;
-          const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-          const n = gpu ? gpuSamples.length : frameSamples.length;
-          const mean = (gpu ? gpuSum : frameSum) / n;
-          const slow = n >= MIN_EARLY && mean > 2 * limit(gpu);
+          // With a timer, only the chip's own times can stop the preset early: the frame times before they come in are
+          // not the kind it is judged by. Without one, the frame times' median does (R22b).
+          const slow = timer !== null
+            ? gpuSamples.length >= MIN_EARLY && gpuSum / gpuSamples.length > 2 * GPU_FIT_MS
+            : frameSamples.length >= MIN_EARLY && medianMs(frameSamples, sorted) > 2 * FRAME_FIT_MS;
           const full = frameSamples.length >= MEASURE && (!timer || gpuSamples.length >= MEASURE || frameSamples.length >= MEASURE + 30);
           if (slow || full) endPreset(slow);
         }

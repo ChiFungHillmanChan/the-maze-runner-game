@@ -1549,6 +1549,22 @@ input {
   color: #f2e8cc;
 }
 
+/* A line on each preset under the card's own (spec §6.3.2). */
+.menu-card-presets {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  font-size: 14px;
+  color: #cfc6b2;
+}
+
+.menu-card-presets b {
+  color: #f2e8cc;
+}
+
 /* The cover while the graphics context is lost: over every menu, under only the rotate card. */
 .menu-lost {
   z-index: 95;
