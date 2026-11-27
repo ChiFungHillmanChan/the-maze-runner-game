@@ -413,3 +413,13 @@ describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
     expect(oren.nodes.wary.lines.join(' ')).not.toMatch(/\btour\b|walk(ed)? you round/i);
   });
 });
+
+describe("the final review (lane W): the rescue's hint", () => {
+  const cass = SCRIPTS.cass;
+  test("Cass, in Act 2, tells a runner that staying out late on their own run finds what the day missed, and names nobody", () => {
+    const act2 = cass.everyday.filter((l) => JSON.stringify(l.when) === JSON.stringify({ act: [2] })).map((l) => l.text);
+    const hint = act2.filter((l) => /\blate\b/i.test(l) && /\bown run\b/i.test(l));
+    expect(hint).toHaveLength(1);
+    expect(hint[0]).not.toMatch(/\b(Ivo|Mara|Oren|missing|lost|doesn't come back|won't come back|didn't come back)\b/i);
+  });
+});

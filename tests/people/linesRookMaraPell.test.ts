@@ -570,3 +570,15 @@ describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
     for (const l of before) expect(l, l).not.toMatch(/with me|I showed you|I taught you/i);
   });
 });
+
+describe("the final review (lane W): the rescue's hint", () => {
+  test("Mara, before the rescue, tells a runner to stay out late in their own zone now and then, and names nobody", () => {
+    const before = MARA.everyday.filter((l) => JSON.stringify(l.when) === JSON.stringify({ act: [2], rescue: ['none'] })).map((l) => l.text);
+    const hint = before.filter((l) => /\blate\b/i.test(l) && /\bown zone\b/i.test(l));
+    expect(hint).toHaveLength(1);
+    expect(hint[0]).not.toMatch(/\b(Ivo|Cass|Oren|missing|lost|doesn't come back|won't come back|didn't come back)\b/i);
+    // Heard in Act 2 before the rescue, in turn with her other lines there.
+    const heard = new Set([8, 9, 10, 11, 12, 13].map((day) => view(MARA, { act: 2, day, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('firstrun') } }).lines[0]));
+    expect(heard.has(hint[0])).toBe(true);
+  });
+});

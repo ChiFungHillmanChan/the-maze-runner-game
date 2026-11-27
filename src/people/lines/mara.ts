@@ -331,6 +331,8 @@ export const MARA: Script = {
     { text: "Nobody's blaming you for Ivo. If they do, send them to me, and I'll ask them where they were.", when: { act: [2], rescue: ['left'] } },
     { text: "You run on your own now. Wall on your left, eyes up, turn when you have to. That's all the teaching I've got.", when: { act: [2], rescue: ['none'] } },
     { text: "Learn a route, then change it. A route nobody changes is how people get found.", when: { act: [2], rescue: ['none'] } },
+    // The rescue's hint, before it: it names nobody, and says nobody will go missing.
+    { text: "Don't always come in with the others. Stay out in your own zone till late, now and then. The morning runs miss things.", when: { act: [2], rescue: ['none'] } },
     { text: "Nobody's sleeping. I can tell by who's slow at the gate in the morning.", when: { act: [3] } },
     { text: 'The runners are jumpy. Jumpy is fine. Sloppy is what gets people hurt.', when: { act: [3] } },
     { text: "The last runs are never the hard ones. It's the ones you've stopped being afraid on.", when: { act: [4] } },

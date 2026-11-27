@@ -338,7 +338,8 @@ export const CASS: Script = {
     },
     // The acts, by day, ahead of the bands (which are Act 1's).
     { text: 'You run now. Listen before a corner, not after it. After is too late to be any use.', when: { act: [2] } },
-    { text: 'The walls sound different from outside the gates. Listen for it. Most people never do.', when: { act: [2] } },
+    // The rescue's hint, before it: it names nobody, and says nobody will go missing.
+    { text: 'The maze sounds different near the bell. Runners who stay out late on their own run sometimes find what the day missed.', when: { act: [2] } },
     { text: "The nights are louder than they were. Or I'm listening harder. I can't tell which, and I don't like that.", when: { act: [3] } },
     { text: 'People have stopped humming at their work. I notice when a sound goes.', when: { act: [3] } },
     { text: 'Before we go anywhere, I want to hear the far side once more.', when: { act: [4] } },
