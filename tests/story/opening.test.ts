@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest';
+import * as THREE from 'three';
 import { CONFIG } from '../../src/config';
+import { storyCage } from '../../src/game/cutscene';
+import { CageView } from '../../src/render/base';
 import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
 import { edgeBox } from '../../src/core/wallBoxes';
@@ -153,6 +156,30 @@ test('the trailer is at most 10 s and its cage hatch is open at its end', () => 
   expect(start).toBeLessThan(-SHAFT_DEPTH + CONFIG.PLAYER.eye);
   const levels = Array.from({ length: 80 }, (_, i) => sceneFrame(trailer, 1.8 + i * 0.07, A).lights);
   expect(Math.max(...levels) - Math.min(...levels)).toBeGreaterThan(0.3);
+});
+
+/** The height of the cage's floor at lift `lift`, from CageView itself (the hatch shut, as the trailer has it while the car rises). */
+const carFloor = (() => {
+  const v = new CageView();
+  const car = v.getObjectByName('cageCar')!;
+  return (lift: number): number => {
+    v.storyPose(lift, 0);
+    v.updateMatrixWorld(true);
+    return new THREE.Box3().setFromObject(car).min.y;
+  };
+})();
+
+test('the trailer\'s eye rides up with the car: from the moment it starts to rise it stays at least 1 m above the car\'s floor', () => {
+  const A = anchorsOf();
+  const rise = trailer.cues.find((c) => c.kind === 'prop' && c.id === 'cage' && c.state === 'rising')!.t;
+  let lowest = Infinity;
+  for (let t = rise; t <= trailer.length; t += 0.05) {
+    const lift = storyCage(trailer, t)!.lift;
+    lowest = Math.min(lowest, sceneFrame(trailer, t, A).cam.y - carFloor(lift));
+  }
+  expect(lowest).toBeGreaterThanOrEqual(1);
+  // And the car is still while the eye stands up from the floor before it, so the eye never sinks under it.
+  for (let t = 0; t < rise; t += 0.05) expect(storyCage(trailer, t)!.lift).toBe(0);
 });
 
 test('the arrival is about 25 s, with no one at the rim: the hatch is open and the player is handed back south of it', () => {
