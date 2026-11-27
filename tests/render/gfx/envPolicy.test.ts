@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import {
-  ENV_HEMI, ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, envDue, envForced, envKey, envMode, envMoved, heldIntensity, heldMap,
-  type EnvKey,
+  ENV_HEMI, ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, SKY_LIGHT_MS, envDue, envForced, envKey, envMode,
+  envMoved, envMovedSince, heldIntensity, heldMap, type EnvKey,
 } from '../../../src/render/gfx/envPolicy';
 import { skyAt, type Sky } from '../../../src/render/sky';
 
@@ -25,6 +25,17 @@ test('the numbers', () => {
 
 test('a bake of 8 ms or less runs live; a dearer one is held', () => {
   expect(envMode(6)).toBe('live'); expect(envMode(8)).toBe('live'); expect(envMode(8.1)).toBe('held'); expect(envMode(Infinity)).toBe('held');
+});
+
+test('R5-13: envMovedSince reads the Sky as envMoved reads its key, with no key written; the throttle is 100 ms', () => {
+  expect(SKY_LIGHT_MS).toBe(100);
+  const out = blank();
+  const phases = [['dawn', 15], ['day', 600], ['dusk', 60], ['night', 150]] as const;
+  const skies = phases.flatMap(([phase, len]) => Array.from({ length: 12 }, (_, i) => skyAt({ day: 1, phase, t: (len * i) / 12 })));
+  for (const from of skies.filter((_, i) => i % 5 === 0)) {
+    const last = envKey(from, blank());
+    for (const sky of skies) expect(envMovedSince(last, sky)).toBeCloseTo(envMoved(last, envKey(sky, out)), 12);
+  }
 });
 
 test('R5-3: the direct route (Low, or no half-float targets) is held however cheap the bake; the passes route by the bake', () => {

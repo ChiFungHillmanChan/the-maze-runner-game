@@ -19,6 +19,13 @@ export const ENV_SUN_DEG = 3;
 export const ENV_LEVEL = 0.04;
 /** A move of this many thresholds is a jump (a debug time key, sleeping to dawn, the ending's light): baked at once. */
 export const ENV_JUMP = 4;
+/**
+ * Held and off work out the sky's light (gfx/skyLight, 256 directions) again once this many ms of the clock the sky
+ * hook passes (real time) are out, and at once on a jump (R5-13). Over a day of 60 Hz frames, 47 in 49,500 are then
+ * more than 5 % off, all in dawn's first seconds and at dusk's end, where the Sky's 8-bit fog colour steps up to 5.7 %
+ * of the light a frame; the worst, 11 %, is 0.11 % of all the light (the sun's and the ambient's with it).
+ */
+export const SKY_LIGHT_MS = 100;
 
 /** The moments the held maps are baked at: noon, and the middle of the night. */
 export const HELD_DAY: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
@@ -76,16 +83,26 @@ const DEG = 180 / Math.PI;
  * over ENV_SUN_DEG, and the night's difference and each sun colour channel's over ENV_LEVEL.
  */
 export function envMoved(last: EnvKey, now: EnvKey): number {
+  return moved(last, now.x, now.y, now.z, now.night, now.r, now.g, now.b);
+}
+
+/** envMoved from `last` to `sky`'s key, read off the Sky with no key written (R5-13: held and off write none a frame). */
+export function envMovedSince(last: EnvKey, sky: Sky): number {
+  const c = sky.sunColor, d = sky.sunDir;
+  return moved(last, d.x, d.y, d.z, sky.night, ((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255);
+}
+
+function moved(last: EnvKey, x: number, y: number, z: number, night: number, r: number, g: number, b: number): number {
   // The angle as atan2(|a × b|, a · b): exact for small angles and at the far side alike.
-  const cx = last.y * now.z - last.z * now.y, cy = last.z * now.x - last.x * now.z, cz = last.x * now.y - last.y * now.x;
-  const dot = last.x * now.x + last.y * now.y + last.z * now.z;
+  const cx = last.y * z - last.z * y, cy = last.z * x - last.x * z, cz = last.x * y - last.y * x;
+  const dot = last.x * x + last.y * y + last.z * z;
   const degrees = Math.atan2(Math.hypot(cx, cy, cz), dot) * DEG;
   return Math.max(
     degrees / ENV_SUN_DEG,
-    Math.abs(now.night - last.night) / ENV_LEVEL,
-    Math.abs(now.r - last.r) / ENV_LEVEL,
-    Math.abs(now.g - last.g) / ENV_LEVEL,
-    Math.abs(now.b - last.b) / ENV_LEVEL,
+    Math.abs(night - last.night) / ENV_LEVEL,
+    Math.abs(r - last.r) / ENV_LEVEL,
+    Math.abs(g - last.g) / ENV_LEVEL,
+    Math.abs(b - last.b) / ENV_LEVEL,
   );
 }
 

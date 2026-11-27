@@ -11,6 +11,17 @@ import { SkyDome } from '../../../src/render/gfx/skyDome';
 import { skyLight } from '../../../src/render/gfx/skyLight';
 import { skyAt, type Sky } from '../../../src/render/sky';
 
+/** skyLight and envKey, counted (R5-13): each still the real one. */
+const counts = vi.hoisted(() => ({ skyLight: 0, envKey: 0 }));
+vi.mock('../../../src/render/gfx/skyLight', async (orig) => {
+  const real = await orig<typeof import('../../../src/render/gfx/skyLight')>();
+  return { ...real, skyLight: (sky: Sky) => (counts.skyLight++, real.skyLight(sky)) };
+});
+vi.mock('../../../src/render/gfx/envPolicy', async (orig) => {
+  const real = await orig<typeof import('../../../src/render/gfx/envPolicy')>();
+  return { ...real, envKey: (sky: Sky, out: EnvKey) => (counts.envKey++, real.envKey(sky, out)) };
+});
+
 /**
  * three's PMREMGenerator, as pmremBaker drives it: Node has no WebGL, so each one made is recorded, and fromScene draws
  * a cube's six faces as frames on its renderer, as three's does, and hands back a target that counts its disposes.
@@ -314,6 +325,62 @@ test('R5-8: held\'s light (its intensity times the light of the sky its map is o
     expect(Math.abs(b / a - 1)).toBeLessThan(0.005);
     expect(a).toBeCloseTo(skyAt(before).env * skyLight(skyAt(before)), 12);
   }
+});
+
+test('R5-13: held and off work out the sky\'s light at most every 100 ms (11 in 1 s of 60 Hz), and at once on a jump; envKey only when live reads it', () => {
+  for (const mode of ['held', 'off'] as const) {
+    const { env, scene } = rig({ mode });
+    build(env);
+    const frame = (tp: TimePoint, nowMs: number): void => env.update(skyAt(tp), nowMs);
+    frame({ day: 1, phase: 'dusk', t: 10 }, 0);
+    const light = counts.skyLight, keys = counts.envKey;
+    for (let i = 1; i <= 60; i++) frame({ day: 1, phase: 'dusk', t: 10 + i / 60 }, (i * 1000) / 60);
+    expect(counts.skyLight - light, mode).toBeLessThanOrEqual(11);
+    expect(counts.skyLight - light, mode).toBeGreaterThanOrEqual(9);
+    expect(counts.envKey - keys, mode).toBeLessThanOrEqual(counts.skyLight - light); // only to note what it was worked out for
+    // A hard cut (a jump, envDue's test): worked out on its own frame, 17 ms after the last.
+    const cut = skyAt({ day: 1, phase: 'night', t: 40 }), light2 = skyLight(cut);
+    const before = counts.skyLight;
+    env.update(cut, 1017);
+    expect(counts.skyLight, mode).toBe(before + 1);
+    if (mode === 'off') expect(env.hemi).toBeCloseTo(ENV_HEMI * cut.env * light2, 12);
+    else expect(scene.environmentIntensity).toBeCloseTo(heldIntensity(cut.env, light2, skyLight(skyAt(HELD_NIGHT))), 12);
+    const after = counts.skyLight;
+    frame({ day: 1, phase: 'night', t: 40.01 }, 1034);
+    expect(counts.skyLight, mode).toBe(after); // no jump, 17 ms on: the light worked out at the cut
+  }
+  const live = rig({ mode: 'live' });
+  build(live.env);
+  const keys = counts.envKey, light = counts.skyLight;
+  for (let i = 0; i < 30; i++) live.env.update(skyAt({ day: 1, phase: 'dusk', t: 10 + i / 60 }), (i * 1000) / 60);
+  expect(counts.envKey - keys).toBe(30); // live reads its key every frame
+  expect(counts.skyLight - light).toBe(0); // and never needs the sky's light
+});
+
+test('R5-13: through a whole day of 60 Hz held frames, the light worked out last stays near the exact one, and the total light within 0.5 %', () => {
+  const { env, scene } = rig({ mode: 'held' });
+  build(env);
+  const dayLight = skyLight(skyAt(HELD_DAY)), nightLight = skyLight(skyAt(HELD_NIGHT));
+  let worst = 0, worstTotal = 0, over = 0, frames = 0;
+  for (const phase of ['dawn', 'day', 'dusk', 'night'] as const) {
+    for (let i = 0; i < LENGTH[phase] * 60; i++, frames++) {
+      const sky = skyAt({ day: 2, phase, t: i / 60 });
+      env.update(sky, (frames * 1000) / 60);
+      if (sky.env === 0) continue;
+      const light = skyLight(sky), bakedFrom = heldMap(sky) === 'night' ? nightLight : dayLight;
+      const exact = heldIntensity(sky.env, light, bakedFrom), used = scene.environmentIntensity;
+      const off = Math.abs(used / exact - 1);
+      worst = Math.max(worst, off);
+      if (off > 0.05) over++;
+      // The light's error (held's light is intensity × bakedFrom), over all the light: the sun's, the ambient's and its own.
+      worstTotal = Math.max(worstTotal, (Math.abs(used - exact) * bakedFrom) / (sky.sunIntensity + sky.ambient + sky.env * light));
+    }
+  }
+  // The Sky's fog colour steps in 8 bits, up to 5.7 % of the light a frame in dawn's first seconds: there, and only
+  // there and at dusk's end, a frame can be some 11 % off for at most 100 ms. Of all the light, never 0.5 %.
+  expect(worst).toBeLessThan(0.12);
+  expect(over / frames).toBeLessThan(0.002);
+  expect(worstTotal).toBeLessThan(0.005);
 });
 
 test('Review Focus 2: after a restored context the next update bakes again, in both modes', () => {

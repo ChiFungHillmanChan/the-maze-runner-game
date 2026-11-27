@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { skyAt, type Sky } from '../sky';
-import { ENV_HEMI, HELD_DAY, envDue, envForced, envKey, envMode, heldIntensity, heldMap, type EnvKey, type EnvMode } from './envPolicy';
+import {
+  ENV_HEMI, ENV_JUMP, HELD_DAY, SKY_LIGHT_MS, envDue, envForced, envKey, envMode, envMovedSince, heldIntensity, heldMap,
+  type EnvKey, type EnvMode,
+} from './envPolicy';
 import { floatTargets } from './finish';
 import type { Route } from './finishPlan';
 import { SkyDome } from './skyDome';
@@ -132,6 +135,10 @@ export class EnvLight {
   private dayLight = 0;
   private nightLight = 0;
   private _hemi = 0;
+  /** Held and off: the sky's light, the key of the sky it is of, and when (nowMs) it was worked out (R5-13). */
+  private light = 0;
+  private readonly lightKey = key();
+  private lightAt = -Infinity;
   private readonly dayKey = key();
   private readonly nightKey = key();
   /** Live, the last map baked, while it is the one on the scene. */
@@ -226,7 +233,8 @@ export class EnvLight {
   /**
    * Each frame, from the sky hook: the environment's intensity is the Sky's (before build, and live); once built, the
    * map: in held, the day's or the night's (heldMap), its intensity scaled to the sky's light (R5-8), in live, a bake
-   * when one is due. Off, the hemisphere's share. Allocates nothing unless it bakes.
+   * when one is due. Off, the hemisphere's share. Held and off work the sky's light out at most every SKY_LIGHT_MS,
+   * and at once on a jump (R5-13). Allocates nothing unless it bakes.
    */
   update(sky: Sky, nowMs: number): void {
     this.scene.environmentIntensity = sky.env;
@@ -236,11 +244,10 @@ export class EnvLight {
       this.bakedAt = null;
     }
     if (this._mode === 'off') {
-      this._hemi = ENV_HEMI * sky.env * skyLight(sky);
+      this._hemi = ENV_HEMI * sky.env * this.lightOf(sky, nowMs);
       return;
     }
     if (!this._built) return;
-    envKey(sky, this.now);
     if (this._mode === 'held') {
       if (this.held === null) {
         this.bakeHeld();
@@ -249,8 +256,8 @@ export class EnvLight {
       }
       const night = heldMap(sky) === 'night';
       this.show(night ? this.held!.night : this.held!.day, night ? this.nightKey : this.dayKey);
-      this.scene.environmentIntensity = heldIntensity(sky.env, skyLight(sky), night ? this.nightLight : this.dayLight);
-    } else if (this.restored || envDue(this.last, this.now, nowMs - this.lastAt)) {
+      this.scene.environmentIntensity = heldIntensity(sky.env, this.lightOf(sky, nowMs), night ? this.nightLight : this.dayLight);
+    } else if (this.restored || envDue(this.last, envKey(sky, this.now), nowMs - this.lastAt)) {
       this.dome.set(sky);
       const next = this.baker.bake(this.dome.envScene);
       this.scene.environment = next.texture;
@@ -281,6 +288,19 @@ export class EnvLight {
     this.held = null;
     this.live = null;
     this.scene.environment = null;
+  }
+
+  /**
+   * skyLight(sky), worked out again once SKY_LIGHT_MS has passed since the last, at once if the sky jumped, and if
+   * the clock went back (a clock that is not the sky hook's).
+   */
+  private lightOf(sky: Sky, nowMs: number): number {
+    if (nowMs - this.lightAt >= SKY_LIGHT_MS || nowMs < this.lightAt || envMovedSince(this.lightKey, sky) >= ENV_JUMP) {
+      this.light = skyLight(sky);
+      envKey(sky, this.lightKey);
+      this.lightAt = nowMs;
+    }
+    return this.light;
   }
 
   private decide(): void {
