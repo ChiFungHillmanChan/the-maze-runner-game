@@ -499,12 +499,10 @@ export class Game {
 
   /**
    * Compiles every material in the scene, the Husks' and the veil's too, so nightfall and the first hide never stall
-   * on a shader compile, without waiting on each shader where the browser can (compileAsync). The `.catch` below never
-   * runs in three 0.187: compileAsync's promise only resolves, and a throw from its synchronous compile escapes first.
+   * on a shader compile, without waiting on each shader where the browser can (compileAsync).
    */
   private compileAll(): void {
-    const { renderer, scene, camera } = this.view;
-    void this.night.warmUp(() => renderer.compileAsync(scene, camera)).catch(() => this.night.warmUp(() => renderer.compile(scene, camera)));
+    void this.night.warmUp(() => this.view.compile());
   }
 
   private update(dt: number, paused: PauseReason | null): void {
@@ -864,7 +862,7 @@ export class Game {
    * while the view is held (pause viewHeld: every pause but a talk).
    */
   private draw(dt: number, realDt: number, paused: boolean): void {
-    const { camera, renderer, scene } = this.view;
+    const { scene } = this.view;
     const tp = this.clock.timePoint();
     const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
     applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held);
@@ -895,7 +893,7 @@ export class Game {
       this.view.followShadow(p.x, p.z);
     }
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
-    renderer.render(scene, camera);
+    this.view.draw();
   }
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {

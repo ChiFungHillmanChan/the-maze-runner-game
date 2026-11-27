@@ -166,8 +166,10 @@ describe('the scene kit keeps the old Graphics row working', () => {
     });
     const fake = fakeRenderer({ parent: container });
     const { renderer, sets } = fake;
+    /** The renderer's own draw and compile, before createScene. */
+    const own = { render: renderer.render, compile: renderer.compile, compileAsync: renderer.compileAsync };
     const kit = createScene(renderer, start);
-    return { kit, renderer, size, win, sets, ratio: fake.ratio, fake };
+    return { kit, renderer, size, win, sets, ratio: fake.ratio, fake, own };
   }
   const ratioOf = (preset: 'low' | 'medium' | 'high', scale: number, w = 1920, h = 1080, dpr = 2) =>
     pixelRatioForBudget(w, h, dpr, presetValues(preset, DEVICE).pixelBudget, scale);
@@ -279,18 +281,104 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(appended).toHaveLength(1);
   });
 
-  test('the scene is drawn through the Finish: Low straight to the canvas, High into the scene target', () => {
-    const { kit, fake } = rig('low');
-    kit.renderer.render(kit.scene, kit.camera);
-    expect(fake.draws).toEqual([{ scene: kit.scene, target: null }]);
+  test('kit.draw draws the scene with its camera through the Finish, Low straight to the canvas, High into the scene target; the renderer is its own', () => {
+    const { kit, fake, own } = rig('low');
+    expect([fake.renderer.render, fake.renderer.compile, fake.renderer.compileAsync]).toEqual([own.render, own.compile, own.compileAsync]);
+    kit.draw();
+    expect(fake.draws).toHaveLength(1);
+    expect(fake.draws[0].scene).toBe(kit.scene);
+    expect(fake.draws[0].camera).toBe(kit.camera); // the very camera placeEye and placeCamera place
+    expect(fake.draws[0].target).toBeNull();
     expect(Finish.for(fake.renderer).sceneTarget).toBeNull(); // Low never makes a render target
     kit.applyGraphics(presetValues('high', DEVICE), 1);
-    kit.renderer.render(kit.scene, kit.camera);
-    expect(fake.draws.at(-2)).toEqual({ scene: kit.scene, target: Finish.for(fake.renderer).sceneTarget });
-    expect(fake.draws.at(-1)?.target).toBeNull(); // the output pass, on the canvas
+    kit.draw();
+    const [drawn, output] = fake.draws.slice(-2);
+    expect([drawn.scene, drawn.camera, drawn.target]).toEqual([kit.scene, kit.camera, Finish.for(fake.renderer).sceneTarget]);
+    expect(output.target).toBeNull(); // the output pass, on the canvas
+    expect(fake.renderer.getRenderTarget()).toBeNull();
     expect(fake.compiles).toHaveLength(0);
-    kit.renderer.compile(kit.scene, kit.camera);
-    expect(fake.compiles).toEqual([Finish.for(fake.renderer).sceneTarget]); // compiled for the target it is drawn into
+    expect([fake.renderer.render, fake.renderer.compile]).toEqual([own.render, own.compile]); // still nothing wraps them
+    fake.renderer.render(kit.scene, kit.camera); // the renderer's own draw is its own: to the canvas, no output pass
+    expect(fake.draws.at(-1)?.target).toBeNull();
+    expect(fake.draws).toHaveLength(4);
+  });
+
+  test('kit.compile compiles within the call, through the Finish, for the target the scene is drawn into, and resolves', async () => {
+    const { kit, fake } = rig('high');
+    const finish = Finish.for(fake.renderer);
+    const done = kit.compile();
+    // All of it before compile returns: NightFlow.warmUp shows the hidden pool and the veil only meanwhile.
+    expect(fake.compileAsyncs).toEqual([finish.sceneTarget]);
+    expect(fake.compiles).toEqual([finish.sceneTarget]);
+    expect(fake.draws).toHaveLength(1); // the output pass's program, into the 1 x 1 scratch
+    expect(fake.draws[0].target).not.toBeNull();
+    expect(fake.draws[0].target).not.toBe(finish.sceneTarget);
+    expect(fake.renderer.getRenderTarget()).toBeNull(); // as it was
+    await expect(done).resolves.toBe(kit.scene); // what three's compileAsync resolves with
+    kit.applyGraphics(presetValues('low', DEVICE), 1);
+    void kit.compile();
+    expect(fake.compiles.at(-1)).toBeNull(); // Low: for the canvas
+    expect(fake.draws).toHaveLength(1); // and no output pass
+  });
+
+  test('kit.compile falls back to a plain compile through the Finish should compileAsync reject; a throw from the compile escapes', async () => {
+    const { kit, fake } = rig('high');
+    const finish = Finish.for(fake.renderer);
+    const r = fake.renderer as unknown as {
+      compileAsync(s: THREE.Object3D, c: THREE.Camera): Promise<unknown>;
+      compile(s: THREE.Object3D, c: THREE.Camera): Set<THREE.Material>;
+    };
+    const ownAsync = r.compileAsync;
+    r.compileAsync = function (this: typeof r, s, c) {
+      this.compile(s, c);
+      return Promise.reject(new Error('compile lost'));
+    };
+    await expect(kit.compile()).resolves.toBeInstanceOf(Set); // the plain compile's materials
+    expect(fake.compiles).toEqual([finish.sceneTarget, finish.sceneTarget]);
+    expect(fake.renderer.getRenderTarget()).toBeNull();
+
+    r.compileAsync = ownAsync; // the fake's own, which compiles through this.compile at once
+    r.compile = () => { throw new Error('bad shader'); };
+    expect(() => kit.compile()).toThrow('bad shader'); // not swallowed, as before: it escapes compileAsync first
+    expect(fake.renderer.getRenderTarget()).toBeNull();
+  });
+
+  test('R12-5: after a resize or a new scale, kit.draw draws into a scene target of the new drawing buffer\'s size', () => {
+    const { kit, fake, size } = rig('high');
+    const buffer = new THREE.Vector2();
+    const drawnInto = (): number[] => {
+      kit.draw();
+      const t = fake.draws.at(-2)!.target!;
+      expect(t).toBe(Finish.for(fake.renderer).sceneTarget);
+      return [t.width, t.height];
+    };
+    expect(drawnInto()).toEqual(fake.renderer.getDrawingBufferSize(buffer).toArray());
+    size.w = 1280; size.h = 720;
+    kit.resize();
+    fake.renderer.getDrawingBufferSize(buffer);
+    expect(buffer.x).toBe(Math.floor(1280 * fake.ratio()));
+    expect(drawnInto()).toEqual(buffer.toArray());
+    kit.applyGraphics(presetValues('high', DEVICE), 0.8); // dynamic resolution: a new ratio, a new drawing buffer
+    expect(drawnInto()).toEqual(fake.renderer.getDrawingBufferSize(buffer).toArray());
+  });
+
+  test('R12-8: every draw in a kit.draw has one frame number, the counts reset once, and each kit.draw is one frame more', () => {
+    const { kit, fake } = rig('high');
+    const info = fake.renderer.info as unknown as { autoReset: boolean; resets: number; render: { frame: number } };
+    const start = info.render.frame, resets = info.resets;
+    kit.draw();
+    expect(fake.draws.map((d) => d.frame)).toEqual([start + 1, start + 1]); // the scene, then the output pass
+    expect(info.resets).toBe(resets + 1);
+    expect(info.render.frame).toBe(start + 1);
+    expect(info.autoReset).toBe(true); // as it was, between frames
+    kit.draw();
+    expect(fake.draws.slice(2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
+    expect(info.resets).toBe(resets + 2);
+    kit.applyGraphics(presetValues('low', DEVICE), 1); // one draw a frame, counted the same
+    kit.draw();
+    expect(fake.draws.slice(4).map((d) => d.frame)).toEqual([start + 3]);
+    expect(info.render.frame).toBe(start + 3);
+    expect(info.resets).toBe(resets + 3);
   });
 
   test('the scene target follows the drawing buffer through applyGraphics, resize and a restored context', () => {
@@ -309,17 +397,18 @@ describe('the scene kit keeps the old Graphics row working', () => {
     const old = finish.sceneTarget;
     expect(fake.fire('webglcontextrestored')).toBe(1);
     expect(finish.sceneTarget).toBeNull();
-    kit.renderer.render(kit.scene, kit.camera); // the next frame makes it again
+    kit.draw(); // the next frame makes it again
     expect(finish.sceneTarget).not.toBeNull();
     expect(finish.sceneTarget).not.toBe(old);
+    expect(fake.draws.at(-2)?.target).toBe(finish.sceneTarget);
   });
 
-  test('dispose undoes the route, stops listening for the context and frees the scene target', () => {
+  test('dispose stops listening for the context and frees the scene target; the renderer was never wrapped', () => {
     vi.stubGlobal('window', { devicePixelRatio: 2, innerWidth: 800, innerHeight: 600, addEventListener: () => {}, removeEventListener: () => {} });
     const fake = fakeRenderer({ parent: { clientWidth: 1920, clientHeight: 1080 } });
     const own = fake.renderer.render, ownCompile = fake.renderer.compile;
     const kit = createScene(fake.renderer, 'high');
-    expect(fake.renderer.render).not.toBe(own);
+    expect(fake.renderer.render).toBe(own);
     expect(Finish.for(fake.renderer).sceneTarget).not.toBeNull();
     kit.dispose();
     expect(fake.renderer.render).toBe(own);

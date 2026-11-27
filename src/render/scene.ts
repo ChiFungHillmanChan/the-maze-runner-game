@@ -5,7 +5,6 @@ import { Finish, floatTargets } from './gfx/finish';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogParity } from './gfx/fogParity';
 import { watchPixelRatio } from './gfx/pixelRatio';
-import { routeRenderer } from './gfx/route';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
 import type { Tier } from './quality';
 import { FOG_NEAR_SHARE, mixHex, type Sky } from './sky';
@@ -49,6 +48,22 @@ export interface SceneKit {
    */
   setQuality(tier: Tier, scale: number): boolean;
   resize(): void;
+  /**
+   * Draws the frame: `scene` with `camera` (where placeEye or placeCamera put it), through the renderer's Finish
+   * (gfx/finish), straight to the screen or into the scene target, sized to the drawing buffer, and its passes. However
+   * many draws that takes, it counts as one frame: one more in renderer.info.render.frame.
+   */
+  draw(): void;
+  /**
+   * Compiles every visible material in the scene for the target it is drawn into, and the Finish's passes, without
+   * waiting on each shader where the browser can (renderer.compileAsync, through the Finish). The compile itself runs
+   * within the call, so whatever is shown only meanwhile (NightFlow.warmUp) is compiled too, and a throw from it
+   * escapes; the promise resolves once the shaders are ready. Should it ever reject, the scene is compiled again
+   * plainly (renderer.compile), through the Finish as well. The compile fallback runs only after compileAsync rejects,
+   * outside warmUp's window, so it compiles only what is shown then. In three 0.187 it never rejects; recheck on a
+   * three upgrade.
+   */
+  compile(): Promise<unknown>;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
   followShadow(x: number, z: number): void;
   /** Lights or darkens the hand lantern on the camera. */
@@ -73,8 +88,8 @@ export interface SceneKit {
    */
   dimLights(level: number): void;
   /**
-   * Stops following the window size, gives the renderer back its own draw and compile, and frees every geometry,
-   * material, texture and shadow map in the scene, and the Finish's render targets.
+   * Stops following the window size, and frees every geometry, material, texture and shadow map in the scene, and the
+   * Finish's render targets.
    */
   dispose(): void;
 }
@@ -200,8 +215,8 @@ const DESKTOP = { touch: false, shortSide: 1080 } as const;
 
 /**
  * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
- * values `start`, or for a Tier the same-named preset on a desktop device. Until dispose, the renderer's draws and
- * compiles of the scene go through the renderer's Finish (gfx/route).
+ * values `start`, or for a Tier the same-named preset on a desktop device. draw and compile go through the renderer's
+ * Finish (gfx/finish); the renderer itself is left as it is.
  */
 export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
   const container = renderer.domElement.parentElement;
@@ -300,7 +315,13 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
   finish.bind(scene, camera);
-  const unroute = routeRenderer(renderer, scene, finish);
+  // Made once: a frame allocates nothing.
+  const drawScene = (): void => renderer.render(scene, camera);
+  const draw = (): void => finish.draw(drawScene);
+  const compileWaiting = (): Promise<unknown> => renderer.compileAsync(scene, camera);
+  const compilePlain = (): Set<THREE.Material> => renderer.compile(scene, camera);
+  const compileAgain = (): Set<THREE.Material> => finish.compile(compilePlain);
+  const compile = (): Promise<unknown> => finish.compile(compileWaiting).catch(compileAgain);
   const buffer = new THREE.Vector2();
   /** Sizes the Finish's targets to the drawing buffer, which the container's size and the pixel ratio make. */
   const fitFinish = (): void => {
@@ -358,7 +379,6 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const dispose = (): void => {
     window.removeEventListener('resize', resize);
     stopRatio();
-    unroute();
     renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
     finish.unbind();
     disposeObjects(scene);
@@ -366,6 +386,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   return {
     renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern,
+    draw, compile,
     fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };
 }

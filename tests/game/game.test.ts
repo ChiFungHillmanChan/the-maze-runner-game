@@ -252,7 +252,7 @@ vi.mock('../../src/render/scene', async (orig) => {
   const THREE = await import('three');
   return {
     ...(await orig<object>()),
-    createScene: (renderer: unknown, start: unknown) => {
+    createScene: (renderer: { render(s: unknown, c: unknown): void; compileAsync(s: unknown, c: unknown): Promise<unknown> }, start: unknown) => {
       const scene = new THREE.Scene();
       scene.fog = new THREE.Fog(0xffffff, 10, 100);
       scene.background = new THREE.Color();
@@ -262,6 +262,8 @@ vi.mock('../../src/render/scene', async (orig) => {
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {}, dispose() {},
+        draw: () => renderer.render(scene, camera),
+        compile: () => renderer.compileAsync(scene, camera),
       };
     },
   };

@@ -146,7 +146,7 @@ renderer.setAnimationLoop((now) => {
   timer.update(now);
   const dt = Math.min(timer.getDelta(), 0.1);
   for (const f of figures) f.mixer.update(dt);
-  renderer.render(scene, camera);
+  view.draw();
   shown += dt;
   if (shown > 0.5 && kit) {
     shown = 0;

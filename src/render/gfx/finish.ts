@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
-import type { RouteTarget } from './route';
 
 // The frame's finish (ruling R1): our own pass runner, not EffectComposer, which multisamples both of its buffers. One
 // per renderer, for the session (R9): its pass materials compile once, and a run's end frees only its render targets.
-// On the direct route (Low) it makes no render target at all, and the scene is drawn straight to the canvas. On the
-// passes route the scene is drawn into the scene target, which alone is multisampled, with Smoothing's samples (R6: the
-// WebGL context never is), and OutputPass then draws it to the canvas. Task 3's passes run between the two, on two
-// single-sample targets made here. Nothing is made in a frame but a target that is missing (after a restored context).
+// The scene kit draws and compiles its scene through it (SceneKit.draw and compile). On the direct route (Low) it makes
+// no render target at all, and the scene is drawn straight to the canvas. On the passes route the scene is drawn into
+// the scene target, which alone is multisampled, with Smoothing's samples (R6: the WebGL context never is), and
+// OutputPass then draws it to the canvas. Task 3's passes run between the two, on two single-sample targets made here.
+// Nothing is made in a frame but a target that is missing (after a restored context).
 
 /** Whether the device can draw into half-float targets: EXT_color_buffer_float or EXT_color_buffer_half_float. */
 export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
@@ -17,7 +17,7 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
 
-export class Finish implements RouteTarget {
+export class Finish {
   /** The renderer's Finish: one per renderer, for the session. */
   static for(renderer: THREE.WebGLRenderer): Finish {
     let f = finishes.get(renderer);
@@ -42,6 +42,8 @@ export class Finish implements RouteTarget {
   /** The run's scene and camera, for the passes that draw the scene again (Task 3); null while unbound. */
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
+  /** The frame being drawn's number (info.render.frame), which every draw in it is numbered as: see draw. */
+  private frame = 0;
 
   private constructor(private readonly renderer: THREE.WebGLRenderer) {}
 
@@ -100,9 +102,33 @@ export class Finish implements RouteTarget {
     this.scratch = null;
   }
 
-  draw(direct: () => void): void {
+  /**
+   * Draws one frame: `drawScene()` draws the scene to wherever the renderer points now, the canvas on the direct route
+   * and the scene target on the passes route, and the output pass follows. However many draws it takes, it is one frame
+   * (R12-8): the counts are reset once at its start (info.autoReset is off meanwhile), and every draw in it, the scene's,
+   * the output pass's and any later pass's, is numbered as the same frame, one more than the last. three updates
+   * geometry, instance matrices and skeletons once per number, so a pass that draws the scene again sees this frame's
+   * figures, not the last one's. FrameStats and the bench count frames as before. Nothing carries over from frame to
+   * frame (story rule 1).
+   */
+  draw(drawScene: () => void): void {
+    const info = this.renderer.info; // read each frame: a restored context makes a new one
+    const autoReset = info.autoReset;
+    this.frame = info.render.frame + 1;
+    info.autoReset = false;
+    info.reset();
+    try {
+      this.drawFrame(drawScene);
+    } finally {
+      info.render.frame = this.frame;
+      info.autoReset = autoReset;
+    }
+  }
+
+  private drawFrame(drawScene: () => void): void {
     if (this.current.route === 'direct') {
-      direct();
+      this.numbered();
+      drawScene();
       return;
     }
     if (this.target === null) this.make();
@@ -110,17 +136,30 @@ export class Finish implements RouteTarget {
     const target = this.target!;
     r.setRenderTarget(target);
     try {
-      direct();
+      this.numbered();
+      drawScene();
     } catch (e) {
-      r.setRenderTarget(null); // or the route would see a target set, and route no frame again
+      r.setRenderTarget(null); // or whatever draws next would draw into the scene target unawares
       throw e;
     }
     const output = this.output!;
     output.renderToScreen = true;
+    this.numbered();
     output.render(r, target, target, 0, false); // to the screen: the write buffer is not used
   }
 
-  compile(plain: () => Set<THREE.Material>): Set<THREE.Material> {
+  /** The next draw is numbered as this frame: three counts one more at each render, before it updates anything. */
+  private numbered(): void {
+    this.renderer.info.render.frame = this.frame - 1;
+  }
+
+  /**
+   * Compiles for the target the scene is drawn into: `plain()` compiles the scene's materials for wherever the renderer
+   * points now (the scene target on the passes route), and the output pass's program is then compiled by drawing it
+   * once into a 1 x 1 scratch target, so nothing reaches the canvas. All of it runs within the call, and what `plain()`
+   * returns comes back as it is: compileAsync's promise, say. A throw from it escapes, the render target put back.
+   */
+  compile<T>(plain: () => T): T {
     if (this.current.route === 'direct') return plain();
     if (this.target === null) this.make();
     const r = this.renderer;
@@ -129,12 +168,12 @@ export class Finish implements RouteTarget {
     this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     r.setRenderTarget(target);
     try {
-      const materials = plain();
+      const compiled = plain();
       // The output pass's program, compiled by drawing it once into the scratch target: nothing reaches the canvas.
       const output = this.output!;
       output.renderToScreen = false;
       output.render(r, this.scratch, target, 0, false);
-      return materials;
+      return compiled;
     } finally {
       r.setRenderTarget(before);
     }

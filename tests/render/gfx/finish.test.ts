@@ -96,6 +96,28 @@ describe('the Finish', () => {
     expect(scratch).not.toBe(f.sceneTarget);
     expect([scratch.width, scratch.height]).toEqual([1, 1]);
     expect(r.getRenderTarget()).toBeNull(); // as it was
+    const waiting = Promise.resolve(materials); // compileAsync's promise comes back as it is, after plain() ran inside
+    expect(f.compile(() => { into.push(r.getRenderTarget()); return waiting; })).toBe(waiting);
+    expect(into).toEqual([f.sceneTarget, f.sceneTarget]);
+  });
+
+  test('a frame: one reset, every draw numbered as it; one that throws still leaves the canvas, autoReset and the count right', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(high, high, true));
+    const info = r.info as unknown as { autoReset: boolean; resets: number; render: { frame: number } };
+    const start = info.render.frame;
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(fr.draws.map((d) => d.frame)).toEqual([start + 1, start + 1]);
+    expect(info.resets).toBe(1);
+    expect(() => f.draw(() => { throw new Error('lost'); })).toThrow('lost');
+    expect(r.getRenderTarget()).toBeNull();
+    expect(info.autoReset).toBe(true);
+    expect(info.render.frame).toBe(start + 2);
+    f.apply(finishPlan(low, low, true)); // direct: the same count
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(fr.draws.at(-1)?.frame).toBe(start + 3);
+    expect(info.render.frame).toBe(start + 3);
+    expect(info.resets).toBe(3);
   });
 
   test('Review Focus 1: setSize follows the drawing buffer and never makes a 0 x 0 target', () => {

@@ -176,7 +176,7 @@ export const CONFIG = {
   TOUCH: { stickRadius: 56, sprintAt: 0.95, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 },
 
   /**
-   * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, fixed when the game loads), the
+   * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, applied at once), the
    * sharpness cap (the most device pixels per CSS pixel it draws) and the sun's shadow map size (0: no shadows). The
    * render scale multiplies the cap between minScale and 1, by `step`: after each `window` s of play, an average below
    * lowFps lowers it, and two windows in a row above highFps raise it. A step down whose next window is not at least
