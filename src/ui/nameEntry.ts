@@ -56,19 +56,24 @@ export class NameEntry {
     this.root = uiRoot.appendChild(el(doc, 'div', 'menu name-entry'));
     this.root.hidden = true;
     const box = el(doc, 'div', 'menu-box name-entry-box');
+    // A modal dialog, named by its own heading; the hint and the reason describe the field.
+    const title = Object.assign(el(doc, 'h2', 'menu-heading name-entry-title', 'Your name'), { id: 'name-entry-title' });
+    const hint = Object.assign(el(doc, 'p', 'name-entry-hint', 'Keep this one, or type your own.'), { id: 'name-entry-hint' });
     box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Your name');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', title.id);
     this.input = Object.assign(el(doc, 'input', 'menu-seed name-entry-field'), { type: 'text' });
     this.input.setAttribute('aria-label', 'Your name');
     // The browser guesses nothing: no autofill, no corrections, no capital letter put in for you.
     for (const [k, v] of [['autocomplete', 'off'], ['autocorrect', 'off'], ['autocapitalize', 'off'], ['spellcheck', 'false']]) this.input.setAttribute(k, v);
     this.input.addEventListener('input', () => this.showReason(null));
-    this.reason = el(doc, 'p', 'name-entry-reason');
+    this.reason = Object.assign(el(doc, 'p', 'name-entry-reason'), { id: 'name-entry-reason' });
     this.reason.setAttribute('role', 'alert');
+    this.input.setAttribute('aria-describedby', `${hint.id} ${this.reason.id}`);
     const row = el(doc, 'div', 'name-entry-row');
     this.ok = button(doc, "That's me", () => this.attempt(this.input.value), 'menu-button menu-primary name-entry-ok');
     row.append(this.input, this.ok);
-    box.append(el(doc, 'h2', 'menu-heading name-entry-title', 'Your name'), el(doc, 'p', 'name-entry-hint', 'Keep this one, or type your own.'), row, this.reason);
+    box.append(title, hint, row, this.reason);
     this.root.append(box);
     // A press on the dim backdrop must not take focus out of the field (a button or the field itself keeps its own).
     this.root.addEventListener('mousedown', (e) => {
@@ -121,6 +126,7 @@ export class NameEntry {
    * Enter submits unless it is the button's own press, which the browser turns into the button's click.
    * A key still held down from before the panel opened (the Space or Esc held to skip the scene before it) auto-repeats
    * into it: those repeats type nothing and submit nothing, until the key has been let go of and pressed here.
+   * Tab (or Shift+Tab: there are two stops) moves focus between the field and the button, never out to the page.
    */
   private readonly onKey = (e: KeyboardEvent): void => {
     const k = nameKey(e.key, this.input.value);
@@ -136,6 +142,11 @@ export class NameEntry {
       return;
     }
     this.pressed.add(id);
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      (this.doc.activeElement === this.input ? this.ok : this.input).focus();
+      return;
+    }
     if (k.submit !== null && e.target !== this.ok) {
       e.preventDefault();
       this.attempt(k.submit);

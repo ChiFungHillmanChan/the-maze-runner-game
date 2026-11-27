@@ -83,11 +83,16 @@ class El {
     this.listeners.set(type, (this.listeners.get(type) ?? []).filter((l) => l.fn !== fn || l.capture !== capture));
   }
   focus(): void {
+    const doc = this.ownerDocument as { activeElement?: El | null } | null;
+    if (doc?.activeElement) doc.activeElement.focused = false;
     this.focused = true;
+    if (doc) doc.activeElement = this;
   }
   select(): void {}
   blur(): void {
+    const doc = this.ownerDocument as { activeElement?: El | null } | null;
     this.focused = false;
+    if (doc?.activeElement === this) doc.activeElement = null;
   }
   contains(o: El | null): boolean {
     return o === this || this.kids.some((k) => k.contains(o));
@@ -118,8 +123,11 @@ class El {
   }
 }
 
-function build(): { doc: El; ui: El; root: El; entry: NameEntry; input: El; button: El; reason: El; reached: string[]; body: El } {
-  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), { createElement: (tag: string): El => new El(doc, tag) });
+function build(): { doc: El & { activeElement: El | null }; ui: El; root: El; entry: NameEntry; input: El; button: El; reason: El; reached: string[]; body: El } {
+  const doc: El & { createElement(tag: string): El; activeElement: El | null } = Object.assign(new El(null, 'document'), {
+    createElement: (tag: string): El => new El(doc, tag),
+    activeElement: null as El | null,
+  });
   const body = doc.appendChild(new El(doc, 'body'));
   const ui = body.appendChild(new El(doc));
   const reached: string[] = [];
@@ -144,6 +152,40 @@ test('open shows the field with the suggestion in it, and the button says "That\
   entry.open('Robin', () => {});
   expect([entry.isOpen, root.hidden, input.value, input.focused]).toEqual([true, false, 'Robin', true]);
   expect(button.textContent).toBe("That's me");
+});
+
+test('it is a modal dialog, named by its heading, with the hint and the reason describing the field', () => {
+  const { root, input } = build();
+  const box = root.find((e) => e.attrs.role === 'dialog');
+  const title = root.find((e) => e.tag === 'h2'), hint = root.find((e) => e.has('name-entry-hint')), reason = root.find((e) => e.has('name-entry-reason'));
+  expect(box.attrs['aria-modal']).toBe('true');
+  for (const e of [title, hint, reason]) expect(e.id).not.toBe('');
+  expect(box.attrs['aria-labelledby']).toBe(title.id);
+  expect(box.attrs['aria-label']).toBeUndefined(); // the visible heading names it, not a copy of it
+  expect(input.attrs['aria-describedby']).toBe(`${hint.id} ${reason.id}`);
+});
+
+test('Tab keeps focus inside the panel: it moves between the field and the button, either way, and back from the page', () => {
+  const { doc, body, entry, input, button, reached } = build();
+  entry.open('Robin', () => {});
+  expect(doc.activeElement).toBe(input);
+  const tab = input.fire('keydown', { key: 'Tab', code: 'Tab' });
+  expect(tab.defaultPrevented).toBe(true); // the browser's own Tab would walk out to the page
+  expect(doc.activeElement).toBe(button);
+  input.fire('keyup', { key: 'Tab', code: 'Tab' });
+  expect(button.fire('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(true);
+  expect(doc.activeElement).toBe(input);
+  input.fire('keyup', { key: 'Tab', code: 'Tab' });
+  // Two stops, so Shift+Tab goes the same way round.
+  input.fire('keydown', { key: 'Tab', code: 'Tab' });
+  expect(doc.activeElement).toBe(button);
+  input.fire('keyup', { key: 'Tab', code: 'Tab' });
+  // With focus out on the page (a blur, a tap on it), Tab brings it back to the field.
+  button.blur();
+  expect(doc.activeElement).toBeNull();
+  expect(body.fire('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(true);
+  expect(doc.activeElement).toBe(input);
+  expect(reached).toEqual([]);
 });
 
 test('the field turns off autocorrect and autocapitalise, and the browser guesses nothing', () => {
