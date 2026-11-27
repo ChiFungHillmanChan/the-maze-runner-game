@@ -202,7 +202,8 @@ function amongPoles(): Spot[] {
   return huddle(toWorld(p, 0, rows % 2 === 0 ? 0 : 0.5), frame(p).right, 0.65, 0.2);
 }
 
-const SPOTS: Readonly<Record<PlaceId, readonly Spot[]>> = {
+let spotsBuilds = 0;
+const buildSpots = (): Readonly<Record<PlaceId, readonly Spot[]>> => (spotsBuilds++, {
   cookhouse: eatingArc(),
   campfire: fireRing(),
   hut1: atDoor('hut1', HUT_ALONG), hut2: atDoor('hut2', HUT_ALONG), hut3: atDoor('hut3', HUT_ALONG),
@@ -220,20 +221,41 @@ const SPOTS: Readonly<Record<PlaceId, readonly Spot[]>> = {
   meetForest: huddle(forestClearing(), { x: 1, z: 0 }),
   meetWorkshop: behindWorkshop(),
   meetCrops: amongPoles(),
-};
+});
 
-/** How many slots each place has. */
-export const PLACE_SLOTS: Readonly<Record<PlaceId, number>> =
-  Object.fromEntries(Object.entries(SPOTS).map(([id, spots]) => [id, spots.length])) as Record<PlaceId, number>;
+/**
+ * The spots, built on first use: the title's first paint waits for every module's top-level code, and no one needs a
+ * spot until a world is on screen. Warmed while the title idles (people/warm.ts), so the click that starts a run doesn't.
+ */
+let spots: Readonly<Record<PlaceId, readonly Spot[]>> | undefined;
+const SPOTS = (): Readonly<Record<PlaceId, readonly Spot[]>> => (spots ??= buildSpots());
+
+/** Every place, as buildSpots lists them (a test holds the two together). */
+const PLACE_IDS: readonly PlaceId[] = [
+  'cookhouse', 'campfire', 'hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6',
+  'gateN', 'gateE', 'gateS', 'gateW', 'outN', 'outE', 'outS', 'outW',
+  'chartHouse', 'bellTower', 'healer', 'workshop', 'pen', 'fields', 'forestEdge', 'cage',
+  'meetForest', 'meetWorkshop', 'meetCrops',
+];
+
+/** How many slots each place has: a plain table to read, whose numbers are worked out on first read. */
+export const PLACE_SLOTS: Readonly<Record<PlaceId, number>> = Object.defineProperties(
+  {} as Record<PlaceId, number>,
+  Object.fromEntries(PLACE_IDS.map((id) => [id, { enumerable: true, get: () => SPOTS()[id].length }])),
+);
+
+/** How many times the spots have been built: 1 once anything has read a place, 0 before. */
+export const placesBuilds = (): number => spotsBuilds;
 
 /** Where the whisperers meet (routine meetingPlace picks one a day): three huddled slots each, near cover. */
 export const MEETING_PLACES: readonly PlaceId[] = ['meetForest', 'meetWorkshop', 'meetCrops'];
 
 /** Slot `slot` of `place`, a fresh copy; throws for a slot the place does not have. */
 export function placeSpot(place: PlaceId, slot: number): Spot {
-  if (!Object.hasOwn(SPOTS, place) || !Number.isInteger(slot) || slot < 0 || slot >= SPOTS[place].length) {
+  const all = SPOTS();
+  if (!Object.hasOwn(all, place) || !Number.isInteger(slot) || slot < 0 || slot >= all[place].length) {
     throw new RangeError(`${place} has no slot ${slot}`);
   }
-  const s = SPOTS[place][slot];
+  const s = all[place][slot];
   return { x: s.x, z: s.z, yaw: s.yaw };
 }

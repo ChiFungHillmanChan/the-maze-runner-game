@@ -68,6 +68,20 @@ describe('zones', () => {
     expect(h).toBe(546379854);
   });
 
+  test('the landmark candidates are built on first use, once, and not when the module loads', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/core/sectors');
+    const { placeSealed: sealOf } = await import('../../src/core/sealed');
+    expect(fresh.landmarkBuilds()).toBe(0);
+    fresh.sectorOfCell(5);
+    expect(fresh.landmarkBuilds()).toBe(0); // reading a zone never builds them
+    fresh.placeLandmarks(1, sealOf(1));
+    expect(fresh.landmarkBuilds()).toBe(1);
+    fresh.placeLandmarks(2, sealOf(2));
+    fresh.warmLandmarks();
+    expect(fresh.landmarkBuilds()).toBe(1);
+  });
+
   test('landmarks: 3 per zone, in band, distinct, seeded', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const sealed = placeSealed(seed);

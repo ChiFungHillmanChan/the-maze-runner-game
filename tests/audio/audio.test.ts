@@ -616,6 +616,25 @@ test('the scream\'s distortion curve is pinned, and shared by every scream', () 
   expect(h).toBe(2460770781);
 });
 
+test('the scream\'s curve is worked out at the first scream, once, and not when the module loads', async () => {
+  vi.resetModules();
+  const tanh = vi.spyOn(Math, 'tanh');
+  try {
+    const fresh = await import('../../src/audio/audio');
+    expect(tanh).not.toHaveBeenCalled();
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const a = new fresh.AudioEngine();
+    a.unlock();
+    a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1 });
+    const worked = tanh.mock.calls.length;
+    expect(worked).toBeGreaterThan(0);
+    a.scream({ x: 2, z: 2 }, { delay: 0, pitch: 1, length: 1 });
+    expect(tanh.mock.calls.length).toBe(worked);
+  } finally {
+    tanh.mockRestore();
+  }
+});
+
 test('a scream is placed at its spot and fades out within its length', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();

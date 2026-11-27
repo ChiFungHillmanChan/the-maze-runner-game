@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { PLACE_SLOTS, placeSpot, type PlaceId } from '../../src/people/places';
 
 /** FNV-1a 32-bit over a text. */
@@ -20,4 +20,28 @@ test('the places are pinned: every spot of every place, bit for bit', () => {
     }
   }
   expect(fnv(text)).toBe(PINNED_SPOTS);
+});
+
+test('the spots are built on first use, once, and not when the module loads', async () => {
+  vi.resetModules();
+  const places = await import('../../src/people/places');
+  expect(places.placesBuilds()).toBe(0);
+  expect(places.PLACE_SLOTS.campfire).toBeGreaterThan(0);
+  expect(places.placesBuilds()).toBe(1);
+  places.placeSpot('cookhouse', 0);
+  void Object.keys(places.PLACE_SLOTS);
+  expect(places.placesBuilds()).toBe(1);
+});
+
+test('PLACE_SLOTS reads as a plain table: every place once, whole numbers, copied by JSON', () => {
+  const ids = Object.keys(PLACE_SLOTS) as PlaceId[];
+  expect(ids).toHaveLength(27);
+  expect(new Set(ids).size).toBe(27);
+  for (const id of ids) {
+    expect(Number.isInteger(PLACE_SLOTS[id])).toBe(true);
+    expect(() => placeSpot(id, PLACE_SLOTS[id] - 1)).not.toThrow();
+    expect(() => placeSpot(id, PLACE_SLOTS[id])).toThrow(RangeError);
+  }
+  expect(Object.entries(PLACE_SLOTS)).toHaveLength(27);
+  expect(JSON.parse(JSON.stringify(PLACE_SLOTS))).toEqual(PLACE_SLOTS);
 });
