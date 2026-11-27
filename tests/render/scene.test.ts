@@ -218,6 +218,46 @@ describe('the scene kit keeps the old Graphics row working', () => {
     win.onResize?.(); // and the window's own listener does the same
     expect(ratio()).toBeCloseTo(0.9);
   });
+  test('a change of screen ratio re-sizes the view and leaves the fov alone; dispose stops the watch (M11)', () => {
+    const handlers: Array<{ fn: () => void; removed: boolean }> = [];
+    let dpr = 2;
+    vi.stubGlobal('window', {
+      get devicePixelRatio() { return dpr; },
+      innerWidth: 800, innerHeight: 600,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      matchMedia: () => ({
+        addEventListener: (_t: string, fn: () => void) => { handlers.push({ fn, removed: false }); },
+        removeEventListener: (_t: string, fn: () => void) => { for (const h of handlers) if (h.fn === fn) h.removed = true; },
+      }),
+    });
+    let ratio = 1;
+    const sizes: Array<[number, number]> = [];
+    const renderer = {
+      domElement: { parentElement: { clientWidth: 1920, clientHeight: 1080 } },
+      getPixelRatio: () => ratio,
+      setPixelRatio: (r: number) => { ratio = r; },
+      setSize: (w: number, h: number) => { sizes.push([w, h]); },
+      shadowMap: { enabled: false },
+    } as unknown as THREE.WebGLRenderer;
+    const kit = createScene(renderer, 'high');
+    kit.camera.fov = 35; // a cutscene's own
+    expect(ratio).toBeCloseTo(ratioOf('high', 1));
+    const sizesBefore = sizes.length;
+
+    dpr = 1;
+    const first = handlers[handlers.length - 1]!;
+    first.removed = true;
+    first.fn();
+    expect(ratio).toBeCloseTo(ratioOf('high', 1, 1920, 1080, 1));
+    expect(sizes.length).toBe(sizesBefore + 1);
+    expect(kit.camera.fov).toBe(35);
+    expect(handlers).toHaveLength(2); // re-armed for the new ratio
+
+    kit.dispose();
+    expect(handlers[1]!.removed).toBe(true);
+  });
+
   const SHOT = { x: 3, y: 1.7, z: -4, lookX: 3, lookY: 1.7, lookZ: -10, fov: 70 };
 
   test('placeCamera puts the camera at the eye looking at the target', () => {

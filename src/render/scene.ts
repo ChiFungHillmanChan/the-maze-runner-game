@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
+import { watchPixelRatio } from './gfx/pixelRatio';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
 import type { Tier } from './quality';
 import { FOG_NEAR_SHARE, mixHex, type Sky } from './sky';
@@ -322,8 +323,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   };
   resize();
   window.addEventListener('resize', resize);
+  const stopRatio = watchPixelRatio(window, resize);
   const dispose = (): void => {
     window.removeEventListener('resize', resize);
+    stopRatio();
     disposeObjects(scene);
   };
 

@@ -52,6 +52,7 @@ Use Chrome, and plug the laptop in. If you also want to know how it does on batt
 - How hot the laptop gets (cool, warm or hot), and whether the fan gets loud.
 - Network shows `kit-<hash>.bin` and no `.glb`.
 - Once, on `npm run dev:lan`, copy the console's `kit:` line (F12 → Console).
+- Mid-run, move the window to the other screen: the picture stays sharp, and Settings → Graphics names the new screen size.
 
 ---
 
