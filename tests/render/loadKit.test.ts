@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, expect, test, vi } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CLIP_NAMES, buildKit, loadCharacters, motionClips, paced, prepareBody, yieldToBrowser } from '../../src/render/characters';
+import { CLIP_NAMES, buildKit, loadCharacters, motionClips, paced, prepareBody, prepareBodyYielding, yieldToBrowser } from '../../src/render/characters';
 
 // The title waits on the kit, so building it hands the browser a turn between pieces of work, and the kit is the same.
 
@@ -35,7 +35,7 @@ test('building the kit yields before every body and every code clip, and counts 
   expect(kit.bodies.size).toBe(BODY_IDS.length);
 });
 
-test('inside a body or a code clip a code clip yields only once a slice has run its budget, and then at the next stop', async () => {
+test('inside a body or a code clip it yields only once a slice has run its budget, and then at the next stop', async () => {
   // Each build takes its bodies apart, so each has its own parse.
   const run = async (sliceMs: number) => {
     const [anims, ...bodies] = await Promise.all([parseGlb('anims.glb'), ...BODY_IDS.map((id) => parseGlb(`${id}.glb`))]);
@@ -45,7 +45,7 @@ test('inside a body or a code clip a code clip yields only once a slice has run 
   };
   const outer = BODY_IDS.length + CODE_CLIPS;
   expect(await run(1e9)).toBe(outer); // a budget nothing reaches: only the turns before each body and each clip
-  expect(await run(0)).toBeGreaterThan(outer + 20 * CODE_CLIPS); // none: at every stop
+  expect(await run(0)).toBeGreaterThan(outer + 20 * CODE_CLIPS + 2 * BODY_IDS.length); // none: at every stop
 });
 
 test('paced yields when the budget has run, not before, and starts its count again after each yield', async () => {
@@ -59,6 +59,22 @@ test('paced yields when the budget has run, not before, and starts its count aga
   expect(yields).toBe(1);
   clock = 20; await turn();
   expect(yields).toBe(2);
+});
+
+test('the body made in steps is the body made at once, and takes a turn between its parts, its merge and its bind', async () => {
+  for (const id of ['Casual_Female', 'Suit_Male'] as const) {
+    const a = prepareBody((await parseGlb(`${id}.glb`)).scene);
+    let turns = 0;
+    const b = await prepareBodyYielding((await parseGlb(`${id}.glb`)).scene, undefined, async () => { turns++; });
+    expect(turns, id).toBeGreaterThanOrEqual(a.parts.length + 1);
+    expect(b.parts, id).toEqual(a.parts);
+    expect(b.root.scale.toArray(), id).toEqual(a.root.scale.toArray());
+    expect(shape(b.mesh.geometry), id).toEqual(shape(a.mesh.geometry));
+    for (const [name, attr] of Object.entries(a.mesh.geometry.attributes)) {
+      expect(Array.from(b.mesh.geometry.getAttribute(name).array), `${id} ${name}`).toEqual(Array.from(attr.array));
+    }
+    expect(Array.from(b.mesh.geometry.index!.array), id).toEqual(Array.from(a.mesh.geometry.index!.array));
+  }
 });
 
 test('the kit is the one made without yielding: same bodies, same clips, same tracks', async () => {

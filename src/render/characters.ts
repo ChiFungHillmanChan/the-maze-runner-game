@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
-import { codeClip, codeClipYielding, type CodeClipName, type Turn } from './clips';
+import { codeClip, codeClipYielding, finish, type CodeClipName, type Steps, type Turn } from './clips';
 
 // The people's figures: the packed bodies (public/characters, scripts/pack-characters.mjs) made into one skinned draw
 // each, tinted per person by vertex colour, and the clips they move with.
@@ -121,38 +121,63 @@ function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeo
  * the bind pose stands `height` m tall.
  */
 export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height): BodyTemplate {
+  return finish(prepareBodySteps(root, height));
+}
+
+/**
+ * The same body as prepareBody (the very same build), but `turn` is awaited inside it: after each part's geometry, after
+ * the merge, and before the bind, so a body is made in several short stretches rather than one.
+ */
+export async function prepareBodyYielding(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height, turn: Turn): Promise<BodyTemplate> {
+  const steps = prepareBodySteps(root, height);
+  let r = steps.next();
+  while (!r.done) {
+    await turn();
+    r = steps.next();
+  }
+  return r.value;
+}
+
+/** One part's geometry: the attributes a figure draws with, a `part` and a `color` of its material's colour on every vertex. */
+function partGeometry(m: THREE.SkinnedMesh, part: number): THREE.BufferGeometry {
+  const mat = m.material as THREE.MeshStandardMaterial;
+  const g = new THREE.BufferGeometry();
+  for (const name of KEPT) {
+    const a = m.geometry.getAttribute(name);
+    if (!a) throw new Error(`prepareBody: part ${mat.name} has no ${name}`);
+    g.setAttribute(name, a);
+  }
+  const n = g.getAttribute('position').count;
+  g.setIndex(m.geometry.index ?? [...Array(n).keys()]);
+  g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
+  const c = mat.color ?? new THREE.Color(1, 1, 1);
+  const color = new Float32Array(3 * n);
+  color.set([c.r, c.g, c.b]);
+  // Repeated by doubling, each copy a native move: a loop over every vertex is slow to run the first time.
+  for (let filled = 3; filled < color.length; filled *= 2) color.copyWithin(filled, 0, Math.min(filled, color.length - filled));
+  g.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  return g;
+}
+
+function* prepareBodySteps(root: THREE.Object3D, height: number): Steps<BodyTemplate> {
   root.updateMatrixWorld(true);
   const prims = skinnedMeshes(root);
   if (prims.length === 0) throw new Error('prepareBody: the body has no skinned mesh');
   const first = prims[0];
   const parts: string[] = [];
-  const geometries = prims.map((m) => {
+  const geometries: THREE.BufferGeometry[] = [];
+  for (const m of prims) {
     // GLTFLoader puts a mesh's primitives side by side on one skeleton, so they share one space.
     if (m.skeleton !== first.skeleton || m.parent !== first.parent) throw new Error('prepareBody: the parts are not on one skeleton');
-    const mat = m.material as THREE.MeshStandardMaterial;
-    let part = parts.indexOf(mat.name);
-    if (part < 0) part = parts.push(mat.name) - 1;
-    const g = new THREE.BufferGeometry();
-    for (const name of KEPT) {
-      const a = m.geometry.getAttribute(name);
-      if (!a) throw new Error(`prepareBody: part ${mat.name} has no ${name}`);
-      g.setAttribute(name, a);
-    }
-    const n = g.getAttribute('position').count;
-    g.setIndex(m.geometry.index ?? [...Array(n).keys()]);
-    g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
-    const c = mat.color ?? new THREE.Color(1, 1, 1);
-    const color = new Float32Array(3 * n);
-    for (let v = 0, i = 0; v < n; v++) {
-      color[i++] = c.r;
-      color[i++] = c.g;
-      color[i++] = c.b;
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(color, 3));
-    return g;
-  });
+    const name = (m.material as THREE.MeshStandardMaterial).name;
+    let part = parts.indexOf(name);
+    if (part < 0) part = parts.push(name) - 1;
+    geometries.push(partGeometry(m, part));
+    yield;
+  }
   const merged = mergeGeometries(geometries, false);
   if (!merged) throw new Error('prepareBody: the parts would not merge');
+  yield;
 
   const mesh = new THREE.SkinnedMesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true }));
   mesh.name = 'figure';
@@ -327,8 +352,8 @@ export async function motionClipsYielding(
 
 /**
  * Makes the kit from what was loaded: a template from each body's scene, and the clips. The same kit as doing it all at
- * once, but `yieldNow` is awaited before each body and each code clip, and inside a code clip once a slice has run
- * `sliceMs`, so no one task holds the page for long.
+ * once, but `yieldNow` is awaited before each body and each code clip, and inside them once a slice has run `sliceMs`,
+ * so no one task holds the page for long.
  */
 export async function buildKit(
   bodies: readonly BodyId[], scenes: readonly THREE.Object3D[], pack: readonly THREE.AnimationClip[], yieldNow: YieldNow,
@@ -337,7 +362,7 @@ export async function buildKit(
   const templates = new Map<BodyId, BodyTemplate>();
   for (let i = 0; i < bodies.length; i++) {
     await yieldNow();
-    templates.set(bodies[i], prepareBody(scenes[i]));
+    templates.set(bodies[i], await prepareBodyYielding(scenes[i], undefined, paced(yieldNow, sliceMs)));
   }
   return { bodies: templates, clips: await motionClipsYielding(pack, yieldNow, sliceMs) };
 }
