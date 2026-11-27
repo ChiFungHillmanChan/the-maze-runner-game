@@ -75,8 +75,9 @@ export class GraphicsController {
   private watching: SettingKey | null = null;
   /** Whether a run has attached this session: only a session that played saves that it took no step (M17). */
   private played = false;
-  /** Frames drawn this session (frame() calls). */
+  /** Frames drawn this session (frame() calls), and of them the frames of play (time passed). */
   private drawnCount = 0;
+  private playedCount = 0;
 
   constructor(
     private readonly kv: KV | null,
@@ -123,6 +124,11 @@ export class GraphicsController {
   /** Frames drawn this session: every frame() call. */
   get framesDrawn(): number {
     return this.drawnCount;
+  }
+
+  /** Frames of play this session: the frames frame() saw with time passing, a pause's held redraws not among them (R22q). */
+  get framesPlayed(): number {
+    return this.playedCount;
   }
 
   /** The render scale to draw at now. */
@@ -298,6 +304,7 @@ export class GraphicsController {
    */
   frame(played: number): boolean {
     this.drawnCount++;
+    if (played > 0) this.playedCount++;
     const r = this.smooth.frame(played, this.eff, this.blocked, this.available);
     const watched = this.watching;
     if (watched !== null && this.smooth.pending !== watched) this.judged(watched, r);

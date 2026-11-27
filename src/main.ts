@@ -207,7 +207,7 @@ const end = new EndScreen(ui, {
 const gate = new RotateGate(ui, touchOn, (up) => game?.setUpright(up));
 
 /** Show frame rate: the frames the renderer draws, whatever draws them. */
-const fps = new FpsCounter(ui, () => renderer.info.render.frame);
+const fps = new FpsCounter(ui, () => graphics.framesPlayed); // frames of play, not the renderer's (R22q)
 const showFps = (): void => fps.setVisible(graphics.effective().showFps);
 graphics.subscribe(showFps);
 showFps();
@@ -518,6 +518,7 @@ function closeRun(): void {
   graphics.attach(null);
   game?.dispose();
   game = null;
+  fps.clear(); // the next reading is of the next run's play
   pause.hide();
   if (import.meta.env.DEV) (window as unknown as { game: Game | null }).game = null;
 }

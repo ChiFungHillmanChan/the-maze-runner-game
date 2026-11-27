@@ -347,12 +347,14 @@ describe('a graphics context lost and restored (R22j)', () => {
   });
 });
 
-test('R22o: framesDrawn counts every frame the run drew, paused or not', () => {
+test('R22o, R22q: framesDrawn counts every frame the run drew; framesPlayed only the frames of play', () => {
   const { c } = rig();
   expect(c.framesDrawn).toBe(0);
+  expect(c.framesPlayed).toBe(0);
   for (let i = 0; i < 20; i++) c.frame(1 / 60);
-  for (let i = 0; i < 12; i++) c.frame(0); // paused: the held redraws still count as drawn
+  for (let i = 0; i < 12; i++) c.frame(0); // paused: the held redraws count as drawn, not as play
   expect(c.framesDrawn).toBe(32);
+  expect(c.framesPlayed).toBe(20);
 });
 
 describe('a software chip draws Low for the session (R22k)', () => {
