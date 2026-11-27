@@ -249,6 +249,7 @@ export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
   private readonly hint: HTMLElement;
   private readonly legacy: HTMLElement;
+  private readonly status: HTMLElement;
   private readonly slotList: HTMLElement;
   private readonly file: HTMLInputElement;
   private summaries: SlotState[] = [];
@@ -270,11 +271,14 @@ export class TitleScreen extends Layer {
     seedRow.append(this.seed);
     this.legacy = el(doc, 'p', 'menu-legacy', LEGACY_NOTE);
     this.legacy.hidden = true;
+    this.status = el(doc, 'p', 'menu-status');
+    this.status.setAttribute('role', 'status');
     this.slotList = el(doc, 'div', 'menu-slots');
     this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
     form.append(
       el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
+      this.status,
       seedRow,
       this.legacy,
       this.slotList,
@@ -296,6 +300,16 @@ export class TitleScreen extends Layer {
   /** Touch mode: the reminder line names the thumbs and buttons, not the keys. */
   setTouch(on: boolean): void {
     this.hint.textContent = menuHint(on);
+  }
+
+  /** The line under the tag: the graphics test, or a notice. It replaces what was there; '' clears it. */
+  setStatus(text: string): void {
+    this.status.textContent = text;
+  }
+
+  /** Clears the line if it still says `text`, so a later notice stays. */
+  clearStatus(text: string): void {
+    if (this.status.textContent === text) this.setStatus('');
   }
 
   /** Up with the slots as stored now; `legacy` adds the line about a v1 save. */
@@ -517,7 +531,7 @@ export class SettingsPanel extends Layer {
 
   /**
    * `graphics` drives the Graphics tab; `chipInfo` fills its "This computer" box, read afresh each time it is drawn;
-   * `onTest` runs Test again (null hides the button).
+   * `onTest` runs Test again, settling when the test has (null hides the button). `onClose` hears the panel close.
    */
   constructor(
     uiRoot: HTMLElement,
@@ -525,8 +539,9 @@ export class SettingsPanel extends Layer {
     onChange: (s: Settings) => void,
     graphics: GraphicsController,
     chipInfo: () => ChipInfo,
-    onTest: (() => void) | null,
+    onTest: (() => Promise<void>) | null,
     private readonly debug = false,
+    private readonly onClose: () => void = () => {},
   ) {
     super(uiRoot, 'menu-settings');
     const doc = this.doc;
@@ -627,6 +642,12 @@ export class SettingsPanel extends Layer {
     this.graphicsTab.render();
     this.select(tab);
     this.reveal();
+  }
+
+  override hide(): void {
+    if (!this.isOpen) return;
+    super.hide();
+    this.onClose();
   }
 }
 

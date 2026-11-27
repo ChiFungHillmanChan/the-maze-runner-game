@@ -90,6 +90,6 @@ export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measur
 }
 
 /** Whether Auto has to measure again: it has not yet, or the graphics chip is not the one it measured. */
-export function needsTest(record: AutoRecord | null, renderer: string): boolean {
+export function needsTest(record: Pick<AutoRecord, 'renderer'> | null, renderer: string): boolean {
   return record === null || record.renderer !== renderer;
 }

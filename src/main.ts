@@ -8,14 +8,19 @@ import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { loadCharacters } from './render/characters';
-import { chipName, classifyRenderer, fallbackPreset } from './render/gfx/auto';
+import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
+import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
-import { rendererString } from './render/gfx/probe';
-import { loadGraphics, type Device } from './render/gfx/settings';
-import { tierFor } from './render/quality';
+import { crashNotice, restoredNotice } from './render/gfx/copy';
+import { START_OK_MS, crashedLastStart, markStarted, markStarting } from './render/gfx/crashGuard';
+import { rendererString, runProbe } from './render/gfx/probe';
+import { legacyTier, loadGraphics, presetOf, type Device, type Preset } from './render/gfx/settings';
+import { StartOnce, loadPlan, testRecord } from './render/gfx/startup';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
+import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
+import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE, TESTING_LINE, cardLine } from './ui/graphicsCard';
 import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
@@ -23,7 +28,9 @@ import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
 // title; a death starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
-// a page only gets so many WebGL contexts (ruling R19).
+// a page only gets so many WebGL contexts (ruling R19). Around them, graphics: a start that crashed last time comes back
+// a preset lower, Auto tests this computer once the title is quiet, the very first start shows what it picked, and a
+// lost graphics context pauses everything under a cover until it returns.
 
 /** localStorage, or null where the browser blocks it: even reading the property can throw. */
 function storage(): KV | null {
@@ -54,14 +61,28 @@ const touchOn = (): boolean => touchMode !== 'off';
 const device: Device = { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
 /** Auto's preset until the test has measured this computer: by the device alone, as the chip is not read yet. */
 const fallback = fallbackPreset(classifyRenderer(''), device);
+let game: Game | null = null;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
-const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => console.info(text));
-/** The old tier the run still asks for until Game moves to the GraphicsController; the controller overrides what it draws. */
-const autoTier = tierFor(device, 'auto');
-// Smoothing is fixed with the WebGL context (one renderer per session), so a change to it waits for a restart.
-const renderer = createRenderer(app, graphics.effective().smoothing);
-/** The graphics chip's name, read once: the browser does not change it within a session. */
-const chip = chipName(rendererString(renderer));
+const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
+/** Whether the last start crashed or hung: read before anything marks this one. */
+const crashed = crashedLastStart(kv);
+// Smoothing is fixed with the WebGL context (one renderer per session), so a change to it waits for a restart. After a
+// crash this session draws without it: the context is the one part a lower preset cannot change until the next load.
+const renderer = createRenderer(app, graphics.effective().smoothing && !crashed);
+/** The graphics chip as the browser names it, read once: the browser does not change it within a session. */
+const rendererName = rendererString(renderer);
+const chipClass = classifyRenderer(rendererName);
+const chip = chipName(rendererName);
+const plan = loadPlan(crashed, chipClass, needsTest(graphics.settings.auto, rendererName));
+/** What the title says first: why the graphics went down, or how to give the game the graphics card. */
+let loadNotice = '';
+if (plan.lower) loadNotice = crashNotice(graphics.lowerOne());
+if (plan.autoLow) {
+  graphics.setAuto({ renderer: rendererName, preset: 'low', measured: [] });
+  if (crashed && graphics.settings.choice === 'auto') loadNotice = crashNotice('low'); // otherwise nothing it draws changed
+}
+if (crashed) markStarted(kv); // dealt with: the next load does not lower again (R18a)
+if (chipClass === 'software') loadNotice = SOFTWARE_NOTICE;
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
@@ -70,9 +91,26 @@ audio.setMaster(settings.volume);
  */
 const characters = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS);
 characters.catch((e: unknown) => console.warn('[shiftwall] the people could not be loaded; runs go on without them', e));
-let game: Game | null = null;
+/** Settles once the people have loaded, or failed to: loading them holds the page for seconds, so nothing measures before (R18h). */
+const quiet = characters.then(
+  () => {},
+  () => {},
+);
 /** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
 let slot = 1;
+
+/** Stops the test running now: a run starting, the context lost, or Settings closing on its Test again. Each test makes a new one. */
+let abort = new AbortController();
+/** The test running now; null when none is. */
+let testing: Promise<void> | null = null;
+/** While the graphics context is lost nothing is measured, and no run draws, until it comes back. */
+let contextLost = false;
+/** Whether the start mark is the load test's own, which the test clears when it ends; a run's start replaces it. */
+let testMarked = false;
+/** Whether Test again is waiting on the test now running: closing Settings stops it (R18d). */
+let testFromSettings = false;
+/** The timer that clears a run's start mark after START_OK_MS of it; 0 when none is pending. */
+let startOk = 0;
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -87,16 +125,20 @@ const settingsPanel = new SettingsPanel(
     name: `${chip} · ${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)}`,
     line: testedLine(graphics.settings.auto),
   }),
-  null, // Test again comes with the test on load
+  testAgain,
   debugRequested(location.search),
+  () => {
+    if (testFromSettings) abort.abort(); // closing Settings stops its Test again (R18d)
+  },
 );
 const title = new TitleScreen(ui, {
-  newGame: (s, text) => startRun(s, seedFromText(text) ?? randomSeed()),
-  continueGame: (s) => {
-    const save = loadSlot(kv, s);
-    if (save) startRun(s, save.seed, save);
-    else title.show(hasLegacySave(kv)); // the save went bad since the title came up
-  },
+  newGame: (s, text) => firstStart(() => startRun(s, seedFromText(text) ?? randomSeed())),
+  continueGame: (s) =>
+    firstStart(() => {
+      const save = loadSlot(kv, s);
+      if (save) startRun(s, save.seed, save);
+      else title.show(hasLegacySave(kv)); // the save went bad since the title came up
+    }),
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
@@ -105,6 +147,8 @@ const title = new TitleScreen(ui, {
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
 });
+const card = new GraphicsCard(ui);
+const overlay = new GraphicsOverlay(ui);
 const pause = new PauseMenu(ui, {
   resume: () => {
     audio.unlock(); // first: iOS can leave the sound 'interrupted' after an app switch, and full screen may use the tap up
@@ -130,6 +174,123 @@ const end = new EndScreen(ui, {
 
 /** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */
 const gate = new RotateGate(ui, touchOn, (up) => game?.setUpright(up));
+
+/** Show frame rate: the frames the renderer draws, whatever draws them. */
+const fps = new FpsCounter(ui, () => renderer.info.render.frame);
+const showFps = (): void => fps.setVisible(graphics.effective().showFps);
+graphics.subscribe(showFps);
+showFps();
+
+/** A word to the player (R18e): a toast during a run, else the title's status line, which it replaces. */
+function notify(text: string): void {
+  if (import.meta.env.DEV) console.info(`[shiftwall] ${text}`);
+  if (game) game.ui.notify(text);
+  else title.setStatus(text);
+}
+
+// A lost graphics context (a driver reset, the GPU out of memory, Chrome restarting its GPU process) pauses everything
+// under a cover. three.js rebuilds what it draws with once the context is back; the settings go one preset lower.
+guardContext(renderer.domElement, {
+  lost: () => {
+    contextLost = true;
+    abort.abort(); // a test measuring a lost context could find a preset fits that does not (R18c)
+    game?.stop();
+    document.exitPointerLock(); // the mouse comes back, for Reload; the run sees it go and pauses
+    overlay.lost();
+  },
+  restored: () => {
+    contextLost = false;
+    notify(restoredNotice(graphics.lowerOne()));
+    overlay.restored();
+    game?.start();
+  },
+  gaveUp: () => overlay.gaveUp(() => location.reload()),
+});
+
+/** The preset the settings stand on now, as the first-start card names it. */
+const shownPreset = (): Preset => presetOf(graphics.settings, graphics.autoPreset());
+
+/**
+ * Runs Auto's test, or joins the one running, and saves what it found (R18b); the card, if it is up, then names the
+ * pick. It never starts while the context is lost.
+ */
+function runTest(): Promise<void> {
+  if (testing) return testing;
+  if (contextLost) return Promise.resolve();
+  abort = new AbortController();
+  testing = runProbe(renderer, device, abort.signal)
+    .then((measured) => {
+      if (import.meta.env.DEV) {
+        const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}`);
+        console.info(`[shiftwall] graphics test measured: ${each.join(', ') || 'nothing (stopped)'}`);
+      }
+      const record = testRecord(rendererName, device, measured);
+      if (record) graphics.setAuto(record);
+    })
+    .catch((e: unknown) => console.warn('[shiftwall] the graphics test failed; Auto keeps what it had', e))
+    .finally(() => {
+      testing = null;
+      if (card.isOpen) card.setText(cardLine(false, chip, shownPreset()));
+    });
+  return testing;
+}
+
+/**
+ * The load's test, once: when the people have loaded, or the first-start card opens first (R18h); never once a run has
+ * begun. Its start is marked like a run's, so a test that brings the browser down is not run again by itself (R18f).
+ */
+const loadTest = new StartOnce(() => {
+  markStarting(kv, 'test');
+  testMarked = true;
+  title.setStatus(TESTING_LINE);
+  void runTest().then(() => {
+    if (testMarked) markStarted(kv);
+    testMarked = false;
+    title.clearStatus(TESTING_LINE);
+  });
+});
+if (!plan.test) loadTest.cancel();
+void quiet.then(() => loadTest.go());
+
+/**
+ * Test again in Settings (R18d): once the page is quiet, runs the test, or joins the one running. A run stops drawing
+ * while it measures, as both draw with the one renderer; after, the same run if still open takes its size afresh (the
+ * test puts back the size it found, undoing a resize meanwhile) and draws again.
+ */
+async function testAgain(): Promise<void> {
+  testFromSettings = true;
+  try {
+    await quiet;
+    if (!settingsPanel.isOpen) return; // closed while the people loaded
+    const run = game;
+    run?.stop();
+    try {
+      await runTest();
+    } finally {
+      if (run && run === game) {
+        run.view.resize();
+        if (!contextLost) run.start(); // else it draws again once the context is back
+      }
+    }
+  } finally {
+    testFromSettings = false;
+  }
+}
+
+/** New Game and Continue on the title: on the very first start the Graphics card comes first (design §6.3). */
+function firstStart(go: () => void): void {
+  if (graphics.settings.firstRunDone) return go();
+  loadTest.go(); // the card needs the test's answer, so it starts now if the page is not yet quiet
+  card.show(
+    cardLine(testing !== null, chip, shownPreset()),
+    () => {
+      graphics.markFirstRunDone();
+      card.hide();
+      go(); // a test still running stops there: the run takes the device's preset
+    },
+    () => settingsPanel.open('graphics'),
+  );
+}
 
 /**
  * Everything follows touch mode: the menus, the run and <html>'s touch-input class (text selection and the long-press
@@ -183,15 +344,30 @@ function fullscreenOnTouch(): void {
  * rotate card is up.
  */
 function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
+  // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests
+  // no more by itself, and Auto stays on the device's preset until the next load.
+  abort.abort();
+  loadTest.cancel();
+  testMarked = false; // the run's start mark replaces the test's
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
   title.hide();
+  title.setStatus('');
+  card.hide();
   end.hide();
   settingsPanel.hide();
   slot = runSlot;
+  // The start is marked before the run builds its scene, and cleared after START_OK_MS of it: a mark still there on
+  // the next load means it crashed or hung.
+  markStarting(kv, graphics.settings.choice);
+  startOk = window.setTimeout(() => {
+    startOk = 0;
+    markStarted(kv);
+  }, START_OK_MS);
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), autoTier, characters,
+    // Until Game moves to the GraphicsController (Task 11) it takes the old tier its values draw like.
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), autoTier: legacyTier(graphics.effective()), characters,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -216,6 +392,12 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 }
 
 function closeRun(): void {
+  // A run closed before its START_OK_MS ended as it should, which is no crash.
+  if (startOk) {
+    window.clearTimeout(startOk);
+    startOk = 0;
+    markStarted(kv);
+  }
   graphics.attach(null);
   game?.dispose();
   game = null;
@@ -231,3 +413,4 @@ function toTitle(): void {
 }
 
 toTitle();
+if (loadNotice) notify(loadNotice);

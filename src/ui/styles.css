@@ -1346,6 +1346,19 @@ input {
   color: #b9ae94;
 }
 
+/* The title's status line under the tag: the graphics test, or a notice. Empty, it takes no room. */
+.menu-status {
+  max-width: 34em;
+  margin: -8px 0 4px;
+  font: 13px/1.4 system-ui, sans-serif;
+  text-wrap: balance;
+  color: #d4b67c;
+}
+
+.menu-status:empty {
+  display: none;
+}
+
 .menu-heading {
   margin: 0;
   font: 400 30px Georgia, 'Times New Roman', serif;
@@ -1523,6 +1536,53 @@ input {
   margin: 0;
   font: 13px/1.4 system-ui, sans-serif;
   color: #d4b67c;
+}
+
+/* The first start's Graphics card: over the title, under Settings (which Change settings opens over it). */
+.menu-card {
+  z-index: 58;
+}
+
+.menu-card-text {
+  margin: 0;
+  max-width: 30em;
+  color: #f2e8cc;
+}
+
+/* The cover while the graphics context is lost: over every menu, under only the rotate card. */
+.menu-lost {
+  z-index: 95;
+  background: rgba(6, 5, 4, 0.88);
+}
+
+.menu-lost-text {
+  margin: 0;
+  font: italic 22px Georgia, 'Times New Roman', serif;
+  color: #f2e8cc;
+}
+
+/* Show frame rate: top right under the pages count, over the run but under the menus; in touch mode under the
+   Journal and Pause buttons. */
+.fps-counter {
+  position: absolute;
+  z-index: 45;
+  top: calc(52px + var(--safe-top));
+  right: calc(10px + var(--safe-right));
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.6);
+  font: 12px/1.35 ui-monospace, Menlo, monospace;
+  color: #e8e0cc;
+  pointer-events: none;
+}
+
+.fps-counter[hidden],
+.fps-counter:empty {
+  display: none;
+}
+
+html.touch-input .fps-counter {
+  top: calc(52px + 48px + 8px + var(--safe-top));
 }
 
 /* Import's file input: out of sight, but not display:none, which some mobile browsers will not open a picker for. */
