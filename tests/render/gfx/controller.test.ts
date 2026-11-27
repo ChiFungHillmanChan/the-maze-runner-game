@@ -3,7 +3,7 @@ import type { KV } from '../../../src/core/save';
 import { GraphicsController } from '../../../src/render/gfx/controller';
 import type { GraphicsView } from '../../../src/render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL, buildFailedNotice, crashNotice, restoredNotice, stepNotice, streakNotice } from '../../../src/render/gfx/copy';
-import { GRAPHICS_KEY, levelsOf, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
+import { AVAILABLE, GRAPHICS_KEY, levelsOf, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
 import type { AutoRecord, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from '../../../src/render/gfx/settings';
 
 const desk: Device = { touch: false, shortSide: 1080 };
@@ -38,6 +38,12 @@ class FakeView implements GraphicsView {
   }
 }
 
+/**
+ * The settings stage 0 showed (R3-1): the default the tests below run on, so they keep testing what they tested when
+ * AVAILABLE grows. A test that wants the settings shown today passes AVAILABLE itself.
+ */
+const STAGE0: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
+
 interface Rig {
   kv: FakeKV;
   c: GraphicsController;
@@ -54,7 +60,7 @@ function rig(
   const settings = opts.settings ?? loadGraphics(kv, d, opts.legacy ?? 'high', fallback);
   const notices: string[] = [];
   const view = new FakeView();
-  const c = new GraphicsController(kv, settings, d, () => fallback, (t) => notices.push(t), opts.available);
+  const c = new GraphicsController(kv, settings, d, () => fallback, (t) => notices.push(t), opts.available ?? STAGE0);
   if (opts.attach !== false) c.attach(view);
   return { kv, c, view, notices };
 }
@@ -81,7 +87,7 @@ function play(c: GraphicsController, full: number, until: () => boolean, limit =
   return t;
 }
 
-/** Soft corner shadows and grass shown too, which AVAILABLE does not yet show, so a test can step past shadows (F-A2). */
+/** Soft corner shadows and grass shown too, which STAGE0 does not show, so a test can step past shadows (F-A2). */
 const STEPPED: ReadonlySet<SettingKey> = new Set<SettingKey>(['ao', 'shadows', 'grass', 'detail', 'dynamicRes']);
 
 /**
@@ -545,6 +551,23 @@ describe('keeping it smooth', () => {
     expect(c.effective().ao).toBe(false);
     expect(c.settings.values.ao).toBe(true);
     expect(notices[0]).toBe(stepNotice('ao'));
+  });
+
+  test('with the settings shown now, Soft corner shadows step first and Glow & colour after shadows; the chosen values keep both, so the route never changes', () => {
+    const { c, notices, view } = rig({ available: AVAILABLE }); // High: Smoothing keeps the passes route whatever steps
+    const routes = new Set<string>();
+    playSlow(c, () => {
+      const [, , chosen] = view.calls.at(-1)!;
+      routes.add(`${chosen.ao}/${chosen.glow}/${chosen.smoothing}`);
+      return c.lowered().includes('glow');
+    });
+    expect(c.lowered()).toEqual(['ao', 'shadows', 'glow']);
+    expect(notices.slice(0, 2)).toEqual([stepNotice('ao'), stepNotice('shadows')]);
+    expect(notices.at(-1)).toBe(stepNotice('glow'));
+    expect(c.effective()).toMatchObject({ ao: false, glow: false, shadows: 'low' });
+    expect([...routes]).toEqual(['true/true/true']); // every apply handed the saved values as chosen
+    expect(c.chosen()).toBe(view.calls.at(-1)![2]); // R3-7: what a run's scene starts on (scene.setChosenSource)
+    expect(c.chosen()).toMatchObject({ ao: true, glow: true, shadows: 'high' });
   });
 
   test('the view is handed the chosen values beside the drawn ones', () => {

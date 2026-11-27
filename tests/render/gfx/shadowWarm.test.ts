@@ -1,0 +1,209 @@
+import * as THREE from 'three';
+import { describe, expect, test } from 'vitest';
+import { MID, cellCenter, cellIdx } from '../../../src/core/grid';
+import { createWorld } from '../../../src/core/world';
+import { createBeyond } from '../../../src/render/beyond';
+import { ShadowWarm, WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { HuskPool } from '../../../src/render/husk';
+import { buildHideVeil } from '../../../src/render/props';
+import { createShaft } from '../../../src/render/shaft';
+import { StoryPropsView } from '../../../src/render/storyProps';
+import { makeTextures } from '../../../src/render/textures';
+import type { PropView } from '../../../src/story/beat';
+
+/** Whether `o` and every ancestor of it are shown. */
+const shown = (o: THREE.Object3D): boolean => {
+  for (let p: THREE.Object3D | null = o; p !== null; p = p.parent) if (!p.visible) return false;
+  return true;
+};
+
+/** Every object's flags the warm draw may touch, and its layers, in traversal order. */
+function flags(root: THREE.Object3D): { name: string; visible: boolean; castShadow: boolean; receiveShadow: boolean; frustumCulled: boolean; mask: number }[] {
+  const out: ReturnType<typeof flags> = [];
+  root.traverse((o) => out.push({ name: o.name || o.type, visible: o.visible, castShadow: o.castShadow, receiveShadow: o.receiveShadow, frustumCulled: o.frustumCulled, mask: o.layers.mask }));
+  return out;
+}
+
+/** A renderer stub: the shadow map's switch, the render target in use, and each render's view of the scene as it was drawn. */
+function stub(enabled = true) {
+  let target: THREE.WebGLRenderTarget | null = null;
+  const shadowMap = { enabled, needsUpdate: false };
+  const drawn: { target: THREE.WebGLRenderTarget | null; due: boolean; cameraMask: number; meshes: { o: THREE.Mesh; shown: boolean; casts: boolean; culled: boolean; seen: boolean }[]; lights: { o: THREE.Light; shown: boolean; seen: boolean; shadowMask: number | null }[] }[] = [];
+  let fail = false;
+  const renderer = {
+    shadowMap,
+    getRenderTarget: () => target,
+    setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t; },
+    render(scene: THREE.Scene, camera: THREE.Camera) {
+      const meshes: (typeof drawn)[number]['meshes'] = [];
+      const lights: (typeof drawn)[number]['lights'] = [];
+      scene.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) meshes.push({ o: o as THREE.Mesh, shown: shown(o), casts: o.castShadow, culled: o.frustumCulled, seen: o.layers.test(camera.layers) });
+        else if ((o as THREE.Light).isLight) {
+          const shadow = (o as THREE.Light & { shadow?: THREE.LightShadow }).shadow;
+          lights.push({ o: o as THREE.Light, shown: shown(o), seen: o.layers.test(camera.layers), shadowMask: shadow ? shadow.camera.layers.mask : null });
+        }
+      });
+      drawn.push({ target, due: shadowMap.needsUpdate, cameraMask: camera.layers.mask, meshes, lights });
+      if (fail) throw new Error('the draw failed');
+    },
+  };
+  return { renderer: renderer as unknown as THREE.WebGLRenderer, drawn, shadowMap, failNext: () => { fail = true; } };
+}
+
+/** A small scene: a wall, a hidden page, a hidden pool holding a skinned figure, a crowd and a light, the sun and the sky's light. */
+function smallScene() {
+  const scene = new THREE.Scene();
+  const box = new THREE.BoxGeometry(), mat = new THREE.MeshStandardMaterial();
+  const wall = new THREE.Mesh(box, mat);
+  wall.name = 'wall';
+  wall.receiveShadow = true;
+  const page = new THREE.Mesh(box, mat);
+  page.name = 'page';
+  page.visible = false;
+  const pool = new THREE.Group();
+  pool.name = 'pool';
+  pool.visible = false;
+  const figure = new THREE.SkinnedMesh(box, mat);
+  figure.name = 'figure';
+  const crowd = new THREE.InstancedMesh(box, mat, 4);
+  crowd.name = 'crowd';
+  crowd.castShadow = true;
+  const core = new THREE.PointLight(0xff0000, 0);
+  core.name = 'core';
+  pool.add(figure, crowd, core);
+  const sun = new THREE.DirectionalLight(0xffffff, 3);
+  sun.name = 'sun';
+  sun.castShadow = true;
+  const hemi = new THREE.HemisphereLight();
+  hemi.name = 'hemi';
+  const camera = new THREE.PerspectiveCamera();
+  scene.add(wall, page, pool, sun, sun.target, hemi, camera);
+  return { scene, camera, wall, page, pool, figure, crowd, core, sun, hemi };
+}
+
+describe('the shadow pass\'s warm draw (R3-15)', () => {
+  test('one draw, offscreen, with every mesh shown, casting and unculled, and the shadow map due; the main pass sees none of them', () => {
+    const { scene, camera, sun, hemi, core } = smallScene();
+    const { renderer, drawn } = stub();
+    expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(true);
+    expect(drawn).toHaveLength(1);
+    const [d] = drawn;
+    expect(d.target).not.toBeNull(); // never the canvas
+    expect([d.target!.width, d.target!.height]).toEqual([1, 1]);
+    expect(d.due).toBe(true);
+    expect(d.meshes.map((m) => m.o.name)).toEqual(['wall', 'page', 'figure', 'crowd']);
+    for (const m of d.meshes) expect([m.o.name, m.shown, m.casts, m.culled, m.seen]).toEqual([m.o.name, true, true, false, false]);
+    expect(d.cameraMask).toBe(1 << WARM_LAYER);
+    const light = (l: THREE.Light) => d.lights.find((x) => x.o === l)!;
+    expect([light(sun).shown, light(sun).seen, light(hemi).shown, light(hemi).seen]).toEqual([true, true, true, true]); // the frame's lights
+    expect(light(core).shown).toBe(false); // a light hidden with its pool stays out: the lights' count, and every program's key, stay
+    expect(light(sun).shadowMask).toBe(1 | (1 << WARM_LAYER)); // the casters are tested against the frame camera's own layers
+  });
+
+  test('everything is put back exactly, a mesh hidden by an ancestor too, and the render target in use', () => {
+    const { scene, camera, figure, pool } = smallScene();
+    const { renderer } = stub();
+    const before = flags(scene);
+    const mine = new THREE.WebGLRenderTarget(4, 4);
+    renderer.setRenderTarget(mine);
+    const cameraMask = camera.layers.mask;
+    new ShadowWarm().warm(renderer, scene, camera);
+    expect(flags(scene)).toEqual(before);
+    expect([pool.visible, figure.visible, shown(figure)]).toEqual([false, true, false]);
+    expect(camera.layers.mask).toBe(cameraMask);
+    expect(renderer.getRenderTarget()).toBe(mine);
+  });
+
+  test('a draw that throws still puts everything back', () => {
+    const { scene, camera } = smallScene();
+    const { renderer, failNext } = stub();
+    const before = flags(scene);
+    failNext();
+    expect(() => new ShadowWarm().warm(renderer, scene, camera)).toThrow('the draw failed');
+    expect(flags(scene)).toEqual(before);
+    expect(renderer.getRenderTarget()).toBeNull();
+  });
+
+  test('no warm draw while the shadows are off', () => {
+    const { scene, camera } = smallScene();
+    const { renderer, drawn, shadowMap } = stub(false);
+    expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(false);
+    expect(drawn).toHaveLength(0);
+    expect(shadowMap.needsUpdate).toBe(false);
+  });
+
+  test('R3-20: a later warm draw draws only what is new since: a mesh not yet warmed, or warmed with another material', () => {
+    const { scene, camera, wall, page, pool } = smallScene();
+    const { renderer, drawn } = stub();
+    const warm = new ShadowWarm();
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect(warm.warm(renderer, scene, camera)).toBe(false); // nothing new: no draw at all
+    expect(drawn).toHaveLength(1);
+    const kit = new THREE.Group(); // the people's figures, arriving mid-run in a hidden group
+    kit.visible = false;
+    const body = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    body.name = 'body';
+    kit.add(body);
+    pool.add(kit);
+    const before = flags(scene);
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    const late = drawn[1];
+    const at = (o: THREE.Object3D) => late.meshes.find((m) => m.o === o)!;
+    expect([at(body).shown, at(body).casts, at(body).culled]).toEqual([true, true, false]); // the new one, cast and unculled
+    expect([at(page).shown, at(wall).casts]).toEqual([false, false]); // the warmed ones as they are
+    expect(flags(scene)).toEqual(before);
+    wall.material = new THREE.MeshStandardMaterial({ alphaTest: 0.5 }); // another material: another depth variant
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect([drawn[2].meshes.find((m) => m.o === wall)!.casts, drawn[2].meshes.find((m) => m.o === body)!.casts]).toEqual([true, false]);
+    warm.drop(); // a restored context: every program went with the lost one
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect(drawn[3].meshes.every((m) => m.shown && m.casts && !m.culled)).toBe(true);
+  });
+
+  test('a draw that throws warms nothing: the next draws it all again', () => {
+    const { scene, camera } = smallScene();
+    const { renderer, drawn, failNext } = stub();
+    const warm = new ShadowWarm();
+    failNext();
+    expect(() => warm.warm(renderer, scene, camera)).toThrow();
+    const ok = stub();
+    expect(warm.warm(ok.renderer, scene, camera)).toBe(true);
+    expect(ok.drawn[0].meshes.every((m) => m.casts)).toBe(true);
+    expect(drawn).toHaveLength(1);
+  });
+
+  test('R3-20: the story\'s hidden things are left exactly as they were: beyond, the shaft, the story props in every trap state, the Husk pool and the veil', () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    scene.add(camera);
+    const world = createWorld(7);
+    const beyond = createBeyond(world.exit);
+    beyond.group.visible = false; // as before the ending
+    const shaft = createShaft();
+    shaft.group.visible = false; // as after the opening
+    scene.add(beyond.group, shaft.group);
+    const props = new StoryPropsView(scene);
+    const at = cellCenter(cellIdx(MID, MID - 12));
+    const prop = (id: PropView['id'], state: string, key: string, dx: number): PropView => ({ id, state, key, x: at.x + dx, z: at.z, yaw: 0 });
+    props.apply([
+      prop('trap', 'set', 'trap-set', 0), prop('trap', 'lit', 'trap-lit', 4), prop('trap', 'burnt', 'trap-burnt', 8),
+      prop('stone', 'down', 'stone', 12), prop('slab', 'shut', 'slab', 16), prop('core', 'loose', 'core', 20),
+      prop('socket', 'empty', 'socket', 24), prop('timber', 'wedged', 'timber', 28),
+    ]);
+    props.apply([]); // every story prop hidden, each look built once
+    const pool = new HuskPool(scene, 4); // idle: every figure hidden, its lights dark
+    const veil = buildHideVeil(makeTextures());
+    camera.add(veil); // hidden until a hide
+    const sun = new THREE.DirectionalLight();
+    sun.castShadow = true;
+    scene.add(sun, sun.target, new THREE.HemisphereLight());
+    const before = flags(scene);
+    const { renderer, drawn } = stub();
+    new ShadowWarm().warm(renderer, scene, camera);
+    expect(drawn[0].meshes.every((m) => m.shown && m.casts && !m.culled)).toBe(true); // they were all drawn casting
+    expect(drawn[0].meshes.length).toBeGreaterThan(20);
+    expect(flags(scene)).toEqual(before); // and are all exactly as they were
+    expect(pool.size).toBe(4);
+  });
+});

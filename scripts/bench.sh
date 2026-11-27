@@ -3,11 +3,15 @@
 #
 # Starts the dev server on port 5199 if it is not up, then for each preset opens src/dev/bench.ts's page
 # (?bench=1&preset=<p>) in headless Chrome and prints one row per scene from the BENCH line the page logs, then the
-# page's kit line (the people's decode steps: how many, the longest, all of them together).
+# page's kit line (the people's decode steps: how many, the longest, all of them together). Each scene's row has its
+# draw calls per frame, the mean and the most, every pass counted.
 # Chrome gets a fresh temporary profile each time (removed after), so the real profile and its save slots are never
 # opened; the run plays in slot 3. Frames are uncapped (no vsync) and the browser is kept from throttling, so the
-# intervals measure what a frame costs. Overrides: PORT, CHROME, SIZE (CSS px, default 1512,945), DPR (default 2),
-# TIMEOUT (seconds per preset, default 240).
+# intervals measure what a frame costs: the averages and p95 are read from these runs. VSYNC=1 keeps vsync and the
+# frame-rate limit instead, as a player has them: an uncapped run queues frames ahead, so one slow frame reads as a
+# second-long stall; the stall rule (no frame over 50 ms after the start settles) is judged from VSYNC=1 runs.
+# Overrides: PORT, CHROME, SIZE (CSS px, default 1512,945), DPR (default 2), TIMEOUT (seconds per preset, default 240),
+# VSYNC (1: vsync on).
 set -u
 
 PORT="${PORT:-5199}"
@@ -15,6 +19,9 @@ CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 SIZE="${SIZE:-1512,945}"
 DPR="${DPR:-2}"
 TIMEOUT="${TIMEOUT:-240}"
+VSYNC="${VSYNC:-0}"
+UNCAP=(--disable-gpu-vsync --disable-frame-rate-limit)
+[ "$VSYNC" = 1 ] && UNCAP=()
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PRESETS=("$@")
 [ ${#PRESETS[@]} -gt 0 ] || PRESETS=(high medium low)
@@ -54,6 +61,7 @@ else
 fi
 
 echo "load averages: $(uptime | sed 's/.*load averages*: //')"
+if [ "$VSYNC" = 1 ]; then echo "frames: vsync on (VSYNC=1)"; else echo "frames: uncapped"; fi
 
 for preset in "${PRESETS[@]}"; do
   PROFILE="$(mktemp -d)"
@@ -63,7 +71,7 @@ for preset in "${PRESETS[@]}"; do
     --headless=new --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check \
     --use-angle=metal --enable-gpu --enable-logging=stderr --v=0 \
     --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
-    --disable-gpu-vsync --disable-frame-rate-limit \
+    ${UNCAP[@]+"${UNCAP[@]}"} \
     --window-size="$SIZE" --force-device-scale-factor="$DPR" \
     "http://localhost:$PORT/?bench=1&preset=$preset" >"$LOG" 2>&1 &
   CHROME_PID=$!
@@ -98,7 +106,7 @@ for preset in "${PRESETS[@]}"; do
     r.phases.forEach((p, i) => {
       const c = r.checks[i];
       const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : "-";
-      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`);
+      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : "-"} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`);
     });
   '
   # ... CONSOLE(n)] "[shiftwall] kit: 29 steps, longest 1.2 ms, 31 ms in all", source: ... (n)

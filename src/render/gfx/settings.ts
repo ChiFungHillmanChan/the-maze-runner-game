@@ -73,12 +73,17 @@ export interface Device {
 
 export const GRAPHICS_KEY = 'shiftwall.graphics.v1';
 
-/** The settings that do something yet and so are shown (stage 0); the rest wait for their stages. */
+/**
+ * The settings that do something yet and so are shown: stage 0's, and since stage 1b Soft corner shadows and Glow &
+ * colour (gfx/finish). The rest wait for their stages.
+ */
 export const AVAILABLE: ReadonlySet<SettingKey> = new Set<SettingKey>([
   'dynamicRes',
   'resScale',
   'fpsLimit',
   'shadows',
+  'ao',
+  'glow',
   'smoothing',
   'autoSmooth',
   'showFps',

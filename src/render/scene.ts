@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
 import { Finish, floatTargets } from './gfx/finish';
+import type { LightShare } from './gfx/finishPasses';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
 import { PageGlows } from './gfx/pageGlow';
@@ -228,9 +229,25 @@ export function applyGraphics(
 /** What a Tier means to the scene for now: its same-named preset on a desktop. */
 const DESKTOP = { touch: false, shortSide: 1080 } as const;
 
+/** Where createScene reads the chosen values from, once registered (R3-7); null: the values it is given are chosen. */
+let chosenSource: (() => Readonly<GraphicsValues>) | null = null;
+
+/**
+ * Registers where the values chosen (before this session's keep-smooth steps: GraphicsController.chosen) are read: a
+ * run's scene then starts on their draw route, though it is built with the values drawn, so attaching the controller
+ * later recompiles nothing (R3-7). Returns the call that unregisters it.
+ */
+export function setChosenSource(source: () => Readonly<GraphicsValues>): () => void {
+  chosenSource = source;
+  return () => {
+    if (chosenSource === source) chosenSource = null;
+  };
+}
+
 /**
  * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
- * values `start`, or for a Tier the same-named preset on a desktop device. draw and compile go through the renderer's
+ * values `start`, or for a Tier the same-named preset on a desktop device, on the draw route of the values chosen when a
+ * source of them is registered (setChosenSource), and of `start` when none is. draw and compile go through the renderer's
  * Finish (gfx/finish); the renderer itself is left as it is.
  */
 export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
@@ -245,7 +262,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   scene.add(sky.group);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
+  const lightShare: LightShare = { night: 0, dim: 1, sun: 1 }; // the grade's vignette's light, this frame's (R3-17)
   skyHooks.set(scene, (s: Sky): void => {
+    lightShare.night = s.night;
+    lightShare.sun = s.sunDir.y;
+    lightShare.dim = 1; // until a scene's dimLights, after applySky
     renderer.toneMappingExposure = s.exposure;
     fogHex = s.fogColor;
     fog.color.setHex(fogHex);
@@ -326,7 +347,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   };
 
   const dimLights = (level: number): void => {
-    const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * Math.min(1, Math.max(0, level));
+    lightShare.dim = Math.min(1, Math.max(0, level)); // written, not multiplied in: two calls never compound
+    const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * lightShare.dim;
     hemi.intensity *= k;
     sun.intensity *= k;
     // The fog's colour and the sky dome by the same k (ruling R4-A3), written from this frame's Sky, never multiplied
@@ -355,7 +377,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
-  finish.bind(scene, camera);
+  finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
   const draw = (): void => finish.draw(drawScene);
@@ -377,7 +399,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
   let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
-  let lastChosen = lastValues;
+  let lastChosen = chosenSource?.() ?? lastValues;
   let lastScale = 1;
   /** The tier the old Graphics row last asked for, as setQuality compares against it. */
   let asked: Tier = typeof start === 'string' ? start : legacyTier(lastValues);
@@ -406,7 +428,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     if (scale === lastScale) return false;
     return applyGraphicsNow(lastValues, scale, lastChosen);
   };
-  applyGraphicsNow(lastValues, 1);
+  applyGraphicsNow(lastValues, 1, lastChosen);
 
   const resize = (): void => {
     const { w, h } = cssSize();

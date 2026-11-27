@@ -23,7 +23,7 @@ import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
-import { createRenderer } from './render/scene';
+import { createRenderer, setChosenSource } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
@@ -86,6 +86,9 @@ let game: Game | null = null;
 let drillOnce = true;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
 const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
+// A run's scene starts on the chosen values' draw route, not the stepped ones', so attaching recompiles nothing (R3-7).
+// The controller lives as long as the page, so this is never unregistered.
+setChosenSource(() => graphics.chosen());
 /** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
 const crashLabel = lastStartLabel(kv);
 const crashed = crashLabel !== null;
@@ -421,6 +424,7 @@ requestAnimationFrame(() =>
 async function runBenchPage(): Promise<void> {
   const preset = bench.benchPreset(location.search);
   if (!preset) return console.error('[shiftwall] bench: preset must be low, medium, high or ultra');
+  bench.asPlayed(renderer); // what a player gets: no shader-error check (R3-16)
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
@@ -432,18 +436,22 @@ async function runBenchPage(): Promise<void> {
 /**
  * ?shots=1&preset=<p> (dev server only): the benchmark page's New Game (slot 3, its seed, that preset, once the people are
  * in and the page idle), put by dev/shots in each of its views in turn (?only=<a,b> for some of them), logging a SHOT line
- * as each settles for scripts/shots.mjs to take the picture. The same throwaway-profile rule holds. Never in a production
- * build.
+ * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, and ?step=1
+ * runs dev/shots' step drill instead. The same throwaway-profile rule holds. Never in a production build.
  */
 async function runShotsPage(): Promise<void> {
   const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
   if (!preset) return shots.fail('preset must be low, medium, high or ultra');
   if (!views) return shots.fail(`?only= must name views from ${shots.SHOTS.join(', ')}`);
+  bench.asPlayed(renderer); // as the bench: no shader-error check (R3-16)
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
   if (!game) return shots.fail('the run could not be built');
+  // ?bare=1: the preset's route with no finishing pass on it (R3-11); ?step=1: the step drill instead of the views.
+  if (shots.bareRequested(location.search)) graphics.attach(shots.bareView(game.view));
+  if (shots.stepRequested(location.search)) return shots.stepDrill(game, graphics);
   await shots.runShots(game, renderer.domElement, views);
 }
 if (import.meta.env.DEV && harnessPage) void (bench.benchRequested(location.search) ? runBenchPage() : runShotsPage());

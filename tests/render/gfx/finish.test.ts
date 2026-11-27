@@ -1,20 +1,34 @@
 import * as THREE from 'three';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
 import { Finish, floatTargets } from '../../../src/render/gfx/finish';
+import { FINISH_LOOK, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { fakeRenderer } from '../fakeRenderer';
 
 const desk = { touch: false, shortSide: 1080 };
 const low = presetValues('low', desk);
+const medium = presetValues('medium', desk);
 const high = presetValues('high', desk);
+/** High with Smoothing alone: the passes route with no finishing pass, the scene target straight to the output pass. */
+const bare = { ...high, ao: false, glow: false };
 
-/** A Finish on a fresh fake renderer, bound to a scene. */
+type Drawn = ReturnType<typeof fakeRenderer>['draws'][number];
+/** The material a draw drew with: a pass's full-screen quad's (undefined for a scene). */
+const materialOf = (d: Drawn): THREE.Material | undefined => d.material;
+/** A uniform's value at the draw, in the material it drew with, by its name: undefined where it has none. */
+const input = (d: Drawn, name: string): unknown => d.uniforms?.[name];
+
+/** A Finish on a fresh fake renderer, bound to a scene and its light share (a day's: no night, no dimming). */
 function rig(float = true) {
   const fr = fakeRenderer({ float });
   const f = Finish.for(fr.renderer);
-  f.bind(new THREE.Scene(), new THREE.PerspectiveCamera());
-  return { f, fr, r: fr.renderer };
+  const light: LightShare = { night: 0, dim: 1, sun: 1 };
+  const scene = new THREE.Scene();
+  f.bind(scene, new THREE.PerspectiveCamera(), light);
+  return { f, fr, r: fr.renderer, light, scene };
 }
 
 describe('the Finish', () => {
@@ -43,20 +57,49 @@ describe('the Finish', () => {
     expect(fr.draws).toHaveLength(0); // nothing but what direct() itself draws
   });
 
-  test('passes: a half-float scene target with the plan\'s samples and a depth buffer', () => {
+  test('passes: a half-float scene target with the plan\'s samples and a depth texture, which GTAO reads (R3-2)', () => {
     const { f } = rig();
     expect(f.apply(finishPlan(high, high, true))).toBe(true);
     expect(f.sceneTarget!.texture.type).toBe(THREE.HalfFloatType);
     expect(f.sceneTarget!.samples).toBe(4);
     expect(f.sceneTarget!.depthBuffer).toBe(true);
-    expect(f.sceneTarget!.depthTexture).toBeNull(); // GTAO draws its own
+    expect(f.sceneTarget!.depthTexture).toBeInstanceOf(THREE.DepthTexture); // GTAO's depth: no second scene draw
+    expect((f.passes!.ao as GTAOPass).depthTexture).toBe(f.sceneTarget!.depthTexture);
     expect(f.apply(finishPlan({ ...high, smoothing: false }, high, true))).toBe(false); // same route
     expect(f.sceneTarget!.samples).toBe(0);
+    expect((f.passes!.ao as GTAOPass).depthTexture).toBe(f.sceneTarget!.depthTexture); // a new target's depth is GTAO's
     const t = f.sceneTarget;
     expect(f.apply(finishPlan({ ...high, smoothing: false, ao: false }, high, true))).toBe(false);
     expect(f.sceneTarget).toBe(t); // nothing the target holds changed: it stays
     expect(f.apply(finishPlan(low, low, true))).toBe(true); // back to direct: the target goes
     expect(f.sceneTarget).toBeNull();
+  });
+
+  test('the plan turns passes on and off without remaking anything', () => {
+    const { f } = rig();
+    f.apply(finishPlan(high, high, true));
+    const t = f.sceneTarget;
+    f.apply(finishPlan({ ...high, ao: false }, high, true));
+    expect(f.passes!.ao.enabled).toBe(false);
+    expect(f.passes!.bloom.enabled).toBe(true);
+    f.apply(finishPlan({ ...high, glow: false }, high, true));
+    expect(f.passes!.bloom.enabled).toBe(false);
+    expect(f.passes!.grade.enabled).toBe(false);
+    expect(f.sceneTarget).toBe(t);
+  });
+
+  test('R3-2: the scene target\'s depth is resolved while AO runs, and not otherwise, on the same target', () => {
+    const { f } = rig();
+    f.apply(finishPlan(high, high, true));
+    const t = f.sceneTarget!;
+    expect(t.resolveDepthBuffer).toBe(true);
+    f.apply(finishPlan({ ...high, ao: false }, high, true));
+    expect(f.sceneTarget).toBe(t);
+    expect(t.resolveDepthBuffer).toBe(false); // three reads it at each resolve: no remake to stop the depth blit
+    f.apply(finishPlan(high, high, true));
+    expect(t.resolveDepthBuffer).toBe(true);
+    f.apply(finishPlan({ ...high, smoothing: false }, high, true)); // a target made anew takes the plan's
+    expect(f.sceneTarget!.resolveDepthBuffer).toBe(true);
   });
 
   test('R4-A2: without half-float targets, High draws straight to the screen: no scene target is made', () => {
@@ -68,7 +111,7 @@ describe('the Finish', () => {
 
   test('passes: draw draws the scene into the scene target, then the output pass from it to the canvas', () => {
     const { f, fr, r } = rig();
-    f.apply(finishPlan(high, high, true));
+    f.apply(finishPlan(bare, high, true));
     f.setSize(1920, 1080);
     const into: (THREE.WebGLRenderTarget | null)[] = [];
     f.draw(() => into.push(r.getRenderTarget()));
@@ -90,8 +133,8 @@ describe('the Finish', () => {
     const into: (THREE.WebGLRenderTarget | null)[] = [];
     expect(f.compile(() => { into.push(r.getRenderTarget()); return materials; })).toBe(materials);
     expect(into).toEqual([f.sceneTarget]);
-    expect(fr.draws).toHaveLength(1);
-    const scratch = fr.draws[0].target!;
+    expect(fr.draws.some((d) => d.target === null)).toBe(false); // the passes warm into targets of their own (see below)
+    const scratch = fr.draws.at(-1)!.target!; // and the output pass comes last
     expect(scratch).not.toBeNull();
     expect(scratch).not.toBe(f.sceneTarget);
     expect([scratch.width, scratch.height]).toEqual([1, 1]);
@@ -101,23 +144,412 @@ describe('the Finish', () => {
     expect(into).toEqual([f.sceneTarget, f.sceneTarget]);
   });
 
+  test('R3-15: compile ends with the shadow pass\'s warm draw of the bound scene while the shadows are on, on both routes, never on the canvas', () => {
+    for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
+      const { f, fr, r, scene } = rig();
+      scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+      f.apply(plan);
+      f.setSize(1920, 1080);
+      r.shadowMap.enabled = true;
+      f.compile(() => new Set<THREE.Material>());
+      const warm = fr.draws.filter((d) => d.scene === scene);
+      expect(warm).toHaveLength(1);
+      expect(warm[0].target).not.toBeNull();
+      expect([warm[0].target!.width, warm[0].target!.height]).toEqual([1, 1]);
+      expect(fr.draws.some((d) => d.target === null)).toBe(false);
+      expect(r.getRenderTarget()).toBeNull(); // as it was
+      let drawn = fr.draws.length;
+      f.compile(() => new Set<THREE.Material>());
+      expect(fr.draws.slice(drawn).some((d) => d.scene === scene)).toBe(false); // nothing new: no warm draw
+      scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+      r.shadowMap.enabled = false;
+      drawn = fr.draws.length;
+      f.compile(() => new Set<THREE.Material>());
+      expect(fr.draws.slice(drawn).some((d) => d.scene === scene)).toBe(false); // no shadows, no warm draw
+    }
+  });
+
+  test('fix 2: a run\'s first compile warms the shadow pass within the call; a later one only once compileAsync has resolved', async () => {
+    for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
+      const { f, fr, r, scene, light } = rig();
+      const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+      scene.add(mesh());
+      f.apply(plan);
+      f.setSize(1920, 1080);
+      r.shadowMap.enabled = true;
+      const warms = (s: THREE.Scene = scene): Drawn[] => fr.draws.filter((d) => d.scene === s);
+      let release = (): void => {};
+      const waiting = (): Promise<void> => new Promise<void>((done) => { release = done; });
+      void f.compile(waiting); // the run's first (NightFlow.warmUp's window): within the call, though not yet resolved
+      expect(warms()).toHaveLength(1);
+      release();
+      scene.add(mesh()); // the people's kit comes in during play
+      const late = f.compile(waiting);
+      expect(warms()).toHaveLength(1); // not while compileAsync's programs may still be compiling
+      release();
+      await late;
+      expect(warms()).toHaveLength(2); // then, at once
+      const warm = warms().at(-1)!;
+      expect([warm.target!.width, warm.target!.height]).toEqual([1, 1]); // offscreen, as ever
+      expect(r.getRenderTarget()).toBeNull(); // and the target in use put back
+      scene.add(mesh());
+      f.compile(() => new Set<THREE.Material>()); // compileAsync's fallback, plain: no promise, so within the call
+      expect(warms()).toHaveLength(3);
+      scene.add(mesh());
+      const lost = f.compile(() => Promise.reject(new Error('lost')));
+      await expect(lost).rejects.toThrow('lost'); // the caller alone hears of it (its fallback compiles again)
+      expect(warms()).toHaveLength(3); // a rejected compileAsync: no warm draw
+      const ended = f.compile(waiting);
+      f.unbind(); // the run ends before compileAsync resolves
+      release();
+      await ended;
+      expect(warms()).toHaveLength(3); // a run that ended is not drawn
+      const next = new THREE.Scene();
+      next.add(mesh());
+      f.bind(next, new THREE.PerspectiveCamera(), light);
+      f.apply(plan);
+      void f.compile(waiting); // the next run's first: within the call again
+      expect(warms(next)).toHaveLength(1);
+      release();
+    }
+  });
+
+  test('fix 2: the passes warm only at a run\'s first compile, the first after a restored context or after the passes are made; a later compile draws no pass and leaves AO\'s buffers be', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(medium, medium, true));
+    f.setSize(1920, 1080);
+    const ao = f.passes!.ao as GTAOPass;
+    const freed: string[] = [];
+    ao.gtaoRenderTarget.addEventListener('dispose', () => freed.push('gtao'));
+    ao.pdRenderTarget.addEventListener('dispose', () => freed.push('denoise'));
+    /** The pass and output draws a compile made: a pass quad has a material, a scene none. */
+    const passDraws = (compile: () => void): Drawn[] => {
+      const from = fr.draws.length;
+      compile();
+      return fr.draws.slice(from).filter((d) => materialOf(d) !== undefined);
+    };
+    const plain = (): Set<THREE.Material> => new Set<THREE.Material>();
+    const first = passDraws(() => f.compile(plain));
+    expect(first.some((d) => materialOf(d) === ao.gtaoMaterial)).toBe(true); // the run's first: every pass, once
+    expect(freed).toEqual(['gtao', 'denoise']); // and Medium's AO buffers freed after
+    const into: (THREE.WebGLRenderTarget | null)[] = [];
+    expect(passDraws(() => f.compile(() => { into.push(r.getRenderTarget()); return plain(); }))).toEqual([]); // later: none
+    expect(into).toEqual([f.sceneTarget]); // still compiled for the scene target
+    expect(freed).toHaveLength(2); // Medium's AO buffers neither made nor freed again
+    expect(r.getRenderTarget()).toBeNull();
+    f.contextRestored();
+    f.setSize(1920, 1080);
+    expect(passDraws(() => f.compile(plain)).length).toBeGreaterThan(0); // after a restored context: all again
+    expect(passDraws(() => f.compile(plain))).toEqual([]);
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the next run
+    expect(passDraws(() => f.compile(plain)).length).toBeGreaterThan(0);
+    expect(passDraws(() => f.compile(plain))).toEqual([]);
+    const lowFirst = rig(); // a run started on Low, then High chosen: the passes are new, so their first compile warms them
+    lowFirst.f.apply(finishPlan(low, low, true));
+    lowFirst.f.compile(plain);
+    lowFirst.f.apply(finishPlan(high, high, true));
+    const made = lowFirst.fr.draws.length;
+    lowFirst.f.compile(plain);
+    expect(lowFirst.fr.draws.slice(made).some((d) => materialOf(d) === (lowFirst.f.passes!.ao as GTAOPass).gtaoMaterial)).toBe(true);
+    const warmed = lowFirst.fr.draws.length;
+    lowFirst.f.compile(plain);
+    expect(lowFirst.fr.draws.slice(warmed).filter((d) => materialOf(d) !== undefined)).toEqual([]);
+  });
+
   test('a frame: one reset, every draw numbered as it; one that throws still leaves the canvas, autoReset and the count right', () => {
     const { f, fr, r } = rig();
     f.apply(finishPlan(high, high, true));
-    const info = r.info as unknown as { autoReset: boolean; resets: number; render: { frame: number } };
+    const info = r.info as unknown as { autoReset: boolean; resets: number; render: { frame: number; calls: number } };
     const start = info.render.frame;
     f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
-    expect(fr.draws.map((d) => d.frame)).toEqual([start + 1, start + 1]);
+    // R3-12: the scene, GTAO's two, the combine, bloom's mips, the grade and the output pass, all one frame
+    expect(fr.draws.length).toBeGreaterThan(10);
+    expect(new Set(fr.draws.map((d) => d.frame))).toEqual(new Set([start + 1]));
     expect(info.resets).toBe(1);
+    expect(info.render.calls).toBe(fr.draws.length); // the whole frame's draw calls, every pass counted (R3-2)
+    const perFrame = fr.draws.length;
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(new Set(fr.draws.slice(perFrame).map((d) => d.frame))).toEqual(new Set([start + 2]));
+    expect(fr.draws.length).toBe(2 * perFrame); // a steady frame draws the same
     expect(() => f.draw(() => { throw new Error('lost'); })).toThrow('lost');
     expect(r.getRenderTarget()).toBeNull();
     expect(info.autoReset).toBe(true);
-    expect(info.render.frame).toBe(start + 2);
+    expect(info.render.frame).toBe(start + 3);
     f.apply(finishPlan(low, low, true)); // direct: the same count
     f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
-    expect(fr.draws.at(-1)?.frame).toBe(start + 3);
-    expect(info.render.frame).toBe(start + 3);
-    expect(info.resets).toBe(3);
+    expect(fr.draws.at(-1)?.frame).toBe(start + 4);
+    expect(info.render.frame).toBe(start + 4);
+    expect(info.resets).toBe(4);
+  });
+
+  test('High: the scene, then AO from its depth, the combine, bloom, the grade, and the output pass alone on the canvas', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    const scene = new THREE.Scene();
+    f.draw(() => r.render(scene, new THREE.PerspectiveCamera()));
+    const ao = f.passes!.ao as GTAOPass, grade = f.passes!.grade;
+    const target = f.sceneTarget!;
+    expect(fr.draws[0]).toMatchObject({ scene, target }); // the scene once, into the scene target
+    expect(fr.draws.slice(1).every((d) => d.scene !== scene)).toBe(true); // R3-2: GTAO never draws the scene again
+    expect(fr.draws.filter((d) => d.target === null)).toEqual([fr.draws.at(-1)]); // only the output pass on the canvas
+    const at = (m: THREE.Material): number => fr.draws.findIndex((d) => materialOf(d) === m);
+    const gtao = at(ao.gtaoMaterial), denoise = at(ao.pdMaterial);
+    const combine = fr.draws.findIndex((d) => input(d, 'tAO') !== undefined);
+    const bloomFirst = fr.draws.findIndex((d) => input(d, 'luminosityThreshold') !== undefined);
+    const graded = fr.draws.findIndex((d) => input(d, 'vignette') !== undefined);
+    expect([0, gtao, denoise, combine, bloomFirst, graded, fr.draws.length - 1]).toEqual([...[0, gtao, denoise, combine, bloomFirst, graded, fr.draws.length - 1]].sort((a, b) => a - b));
+    expect(gtao).toBeGreaterThan(0);
+    expect(input(fr.draws[combine], 'tBeauty')).toBe(target.texture); // the picture ...
+    expect(input(fr.draws[combine], 'tAO')).toBe(ao.gtaoMap); // ... times the denoised AO
+    expect(input(fr.draws[combine], 'intensity')).toBe(FINISH_LOOK.aoBlend);
+    const combined = fr.draws[combine].target!;
+    expect(combined).not.toBe(target);
+    expect(input(fr.draws[bloomFirst], 'tDiffuse')).toBe(combined.texture); // bloom reads the combined picture
+    expect(fr.draws[graded - 1].target).toBe(combined); // and adds itself back onto it
+    expect(input(fr.draws[graded], 'tDiffuse')).toBe(combined.texture);
+    expect(fr.draws[graded].target).not.toBe(combined);
+    expect(input(fr.draws.at(-1)!, 'tDiffuse')).toBe(fr.draws[graded].target!.texture); // the output shows the grade
+    expect(grade.enabled).toBe(true);
+    expect(r.getRenderTarget()).toBeNull();
+  });
+
+  test('R3-17: the grade\'s vignette follows the bound light share, read afresh at each draw', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    const drawAt = (night: number, dim: number, sun = 1): void => {
+      light.night = night;
+      light.dim = dim;
+      light.sun = sun;
+      f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    };
+    drawAt(0, 1); // day
+    drawAt(1, 1); // night
+    drawAt(0, 0); // a story scene's dark
+    drawAt(0.35, 1); // a night share of 0.35, under a high sun
+    drawAt(0, 1, 0.2); // a low sun: dusk
+    const vignettes = fr.draws.filter((d) => input(d, 'vignette') !== undefined).map((d) => input(d, 'vignette'));
+    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, 0, vignetteFor({ night: 0.35, dim: 1, sun: 1 }), 0]);
+  });
+
+  test('R3-19: the combine takes the AO as the bound light share asks, read afresh at each draw', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    const ao = f.passes!.ao as GTAOPass;
+    const drawAt = (night: number, dim: number, sun = 1): void => {
+      Object.assign(light, { night, dim, sun });
+      f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    };
+    drawAt(0, 1); // day
+    drawAt(1, 1); // night
+    drawAt(0, 1, 0.2); // dusk
+    drawAt(0, 0); // a story scene's dark
+    drawAt(0.5, 1);
+    const combines = fr.draws.filter((d) => input(d, 'tAO') !== undefined);
+    expect(combines.map((d) => input(d, 'intensity'))).toEqual([FINISH_LOOK.aoBlend, 0, 0, 0, FINISH_LOOK.aoBlend / 4]);
+    expect(combines.map((d) => input(d, 'tAO') === ao.gtaoMap)).toEqual([true, false, false, false, true]); // the white at none
+    expect(fr.draws.filter((d) => materialOf(d) === ao.gtaoMaterial)).toHaveLength(2); // GTAO only where it adds some (fix 2)
+    f.apply(finishPlan(medium, medium, true));
+    drawAt(0, 1);
+    expect(input(fr.draws.filter((d) => input(d, 'tAO') !== undefined).at(-1)!, 'intensity')).toBe(0); // AO off: none by day either
+  });
+
+  test('fix 2: a frame whose light share asks no AO runs neither GTAO nor the depth resolve, and the combine samples the white; the next that asks some runs both again, on the same target', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    const ao = f.passes!.ao as GTAOPass;
+    const target = f.sceneTarget!;
+    const buffers = [ao.gtaoRenderTarget, ao.pdRenderTarget];
+    const freed: string[] = [];
+    ao.gtaoRenderTarget.addEventListener('dispose', () => freed.push('gtao'));
+    ao.pdRenderTarget.addEventListener('dispose', () => freed.push('denoise'));
+    const resolving: boolean[] = [];
+    const drawAt = (share: Partial<LightShare>): Drawn[] => {
+      Object.assign(light, { night: 0, dim: 1, sun: 1 }, share);
+      const from = fr.draws.length;
+      f.draw(() => {
+        resolving.push(r.getRenderTarget()!.resolveDepthBuffer); // as three reads it, at the scene's resolve
+        r.render(new THREE.Scene(), new THREE.PerspectiveCamera());
+      });
+      return fr.draws.slice(from);
+    };
+    const aoDraws = (ds: Drawn[]): number => ds.filter((d) => materialOf(d) === ao.gtaoMaterial || materialOf(d) === ao.pdMaterial).length;
+    const combine = (ds: Drawn[]): Drawn => ds.find((d) => input(d, 'tAO') !== undefined)!;
+    const day = drawAt({});
+    expect(aoDraws(day)).toBe(2);
+    expect(input(combine(day), 'tAO')).toBe(ao.gtaoMap);
+    for (const share of [{ night: 1 }, { sun: 0.2 }, { dim: 0 }]) { // night, dusk below 15 degrees, a story's dark
+      const none = drawAt(share);
+      expect(aoDraws(none)).toBe(0); // GTAO's draws and the denoise: none
+      const white = input(combine(none), 'tAO') as THREE.DataTexture;
+      expect(white).toBeInstanceOf(THREE.DataTexture);
+      expect(white).not.toBe(ao.gtaoMap);
+      expect(input(combine(none), 'intensity')).toBe(0);
+      expect(none.filter((d) => input(d, 'vignette') !== undefined)).toHaveLength(1); // glow and the grade run on
+    }
+    const again = drawAt({ night: 0.5 });
+    expect(aoDraws(again)).toBe(2);
+    expect(input(combine(again), 'tAO')).toBe(ao.gtaoMap);
+    expect(resolving).toEqual([true, false, false, false, true]); // the scene target's depth only where GTAO reads it
+    expect(f.sceneTarget).toBe(target); // the same plan: no remake
+    expect([ao.gtaoRenderTarget, ao.pdRenderTarget]).toEqual(buffers); // and nothing made ...
+    expect(freed).toEqual([]); // ... or freed: flag flips only
+    expect(f.passes!.ao.enabled).toBe(true); // GTAO is still the plan's
+    expect(f.plan.ao).toBe(true);
+  });
+
+  test('fix 2: AO and no Glow & colour, at a share asking none: no pass runs, and the output shows the scene target', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan({ ...high, glow: false }, high, true));
+    light.night = 1;
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(fr.draws).toHaveLength(2); // the scene, then the output pass
+    expect(input(fr.draws[1], 'tDiffuse')).toBe(f.sceneTarget!.texture);
+    expect(fr.draws[1].target).toBeNull();
+  });
+
+  test('Medium: no AO, but the combine still guards the picture for bloom; the grade follows', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(medium, medium, true));
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    const ao = f.passes!.ao as GTAOPass;
+    expect(fr.draws.some((d) => materialOf(d) === ao.gtaoMaterial || materialOf(d) === ao.pdMaterial)).toBe(false);
+    const combine = fr.draws.find((d) => input(d, 'tAO') !== undefined)!;
+    expect(input(combine, 'intensity')).toBe(0); // no AO: the guard and the clamp alone
+    expect(fr.draws.some((d) => input(d, 'vignette') !== undefined)).toBe(true);
+    expect(f.sceneTarget!.resolveDepthBuffer).toBe(false);
+  });
+
+  test('R3-18: after compile\'s warm-up, AO\'s buffers are freed while AO is off; turning it on makes them again, with no recompile', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(medium, medium, true));
+    f.setSize(1920, 1080);
+    const ao = f.passes!.ao as GTAOPass;
+    const freed: string[] = [];
+    ao.gtaoRenderTarget.addEventListener('dispose', () => freed.push('gtao'));
+    ao.pdRenderTarget.addEventListener('dispose', () => freed.push('denoise'));
+    const aoDraws = (): (THREE.WebGLRenderTarget | null)[] =>
+      fr.draws.filter((d) => materialOf(d) === ao.gtaoMaterial || materialOf(d) === ao.pdMaterial).map((d) => d.target);
+    expect(freed).toEqual([]); // nothing drawn into them yet: nothing to free
+    f.compile(() => new Set<THREE.Material>());
+    expect(aoDraws()).toEqual([ao.gtaoRenderTarget, ao.pdRenderTarget]); // warmed: GTAO's programs are built
+    expect(freed).toEqual(['gtao', 'denoise']); // then freed: Medium never draws AO
+    const materials = [ao.gtaoMaterial, ao.pdMaterial];
+    expect(f.apply(finishPlan({ ...medium, ao: true }, medium, true))).toBe(false); // AO on: the same route, no recompile
+    fr.draws.length = 0;
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(aoDraws()).toEqual([ao.gtaoRenderTarget, ao.pdRenderTarget]); // drawn into again: three makes them again
+    expect([ao.gtaoMaterial, ao.pdMaterial]).toEqual(materials); // the same materials, so the same programs
+    f.compile(() => new Set<THREE.Material>());
+    expect(freed).toHaveLength(2); // AO on: a compile keeps them
+    f.apply(finishPlan(medium, medium, true));
+    expect(freed).toEqual(['gtao', 'denoise', 'gtao', 'denoise']); // AO off again: freed at once
+    f.apply(finishPlan(medium, medium, true));
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(freed).toHaveLength(4); // and only once: nothing has drawn into them since
+  });
+
+  test('R3-18: while AO is off the combine samples a 1 x 1 white, never a freed map; with AO on, the denoised AO', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(medium, medium, true));
+    const ao = f.passes!.ao as GTAOPass;
+    const sampled = (): unknown => input(fr.draws.filter((d) => input(d, 'tAO') !== undefined).at(-1)!, 'tAO');
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    const white = sampled() as THREE.DataTexture;
+    expect(white).toBeInstanceOf(THREE.DataTexture);
+    expect([white.image.width, white.image.height, [...(white.image.data as Uint8Array)]]).toEqual([1, 1, [255, 255, 255, 255]]);
+    expect(white).not.toBe(ao.gtaoMap);
+    f.compile(() => new Set<THREE.Material>()); // the warm-up runs AO, but the combine still takes none of it
+    expect(sampled()).toBe(white);
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera())); // and after it, AO's buffers freed
+    expect(sampled()).toBe(white);
+    f.apply(finishPlan(high, high, true));
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(sampled()).toBe(ao.gtaoMap);
+  });
+
+  test('R3-18: the passes are made the first time a half-float passes plan is applied, so Low and an 8-bit device make none', () => {
+    const lowOnly = rig();
+    expect(lowOnly.f.passes).toBeNull(); // a Finish makes none of its own
+    lowOnly.f.apply(finishPlan(low, low, true));
+    lowOnly.f.setSize(1920, 1080);
+    lowOnly.f.draw(() => {});
+    lowOnly.r.shadowMap.enabled = true;
+    lowOnly.f.compile(() => new Set<THREE.Material>());
+    expect(lowOnly.f.passes).toBeNull(); // Low: no GTAO, bloom or grade
+    const eightBit = rig(false);
+    eightBit.f.apply(finishPlan(high, high, false));
+    eightBit.f.setSize(1920, 1080);
+    eightBit.f.compile(() => new Set<THREE.Material>());
+    expect(eightBit.f.passes).toBeNull(); // no half-float targets: none either
+    const { f } = rig();
+    f.apply(finishPlan(bare, high, true));
+    const passes = f.passes!;
+    expect([passes.ao, passes.bloom, passes.grade].map((p) => p.constructor.name)).toEqual(['GTAOPass', 'UnrealBloomPass', 'QuadPass']);
+    f.apply(finishPlan(low, low, true));
+    f.apply(finishPlan(high, high, true));
+    expect(f.passes).toBe(passes); // kept for the session: made once
+  });
+
+  test('AO without Glow & colour: the output shows the combined picture, ungraded', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan({ ...high, glow: false }, high, true));
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    const combine = fr.draws.find((d) => input(d, 'tAO') !== undefined)!;
+    expect(fr.draws.some((d) => input(d, 'vignette') !== undefined || input(d, 'luminosityThreshold') !== undefined)).toBe(false);
+    expect(input(fr.draws.at(-1)!, 'tDiffuse')).toBe(combine.target!.texture);
+  });
+
+  test('compile warms every pass once, whatever the plan, into targets of its own: nothing reaches the canvas', () => {
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(bare, high, true)); // the passes route with every pass off
+    f.setSize(1920, 1080);
+    const materials = new Set<THREE.Material>();
+    expect(f.compile(() => materials)).toBe(materials);
+    const ao = f.passes!.ao as GTAOPass;
+    const drawn = new Set(fr.draws.map(materialOf));
+    expect(drawn.has(ao.gtaoMaterial)).toBe(true);
+    expect(drawn.has(ao.pdMaterial)).toBe(true);
+    expect(fr.draws.some((d) => input(d, 'tAO') !== undefined)).toBe(true); // the combine
+    expect(fr.draws.some((d) => input(d, 'luminosityThreshold') !== undefined)).toBe(true); // bloom
+    expect(fr.draws.some((d) => input(d, 'vignette') !== undefined)).toBe(true); // the grade
+    expect(fr.draws.every((d) => d.target !== null)).toBe(true);
+    const out = fr.draws.at(-1)!.target!;
+    expect([out.width, out.height]).toEqual([1, 1]); // the output pass, into the scratch
+    expect([f.passes!.ao.enabled, f.passes!.bloom.enabled, f.passes!.grade.enabled]).toEqual([false, false, false]); // as planned
+    expect(r.getRenderTarget()).toBeNull();
+    fr.draws.length = 0;
+    f.draw(() => {});
+    expect(fr.draws).toHaveLength(1); // and a frame on that plan runs none of them
+  });
+
+  test('setSize: AO\'s buffers at aoScale of the drawing buffer, bloom\'s following it', () => {
+    const { f } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    const ao = f.passes!.ao as GTAOPass;
+    expect([ao.width, ao.height]).toEqual([1920 * FINISH_LOOK.aoScale, 1080 * FINISH_LOOK.aoScale]);
+    expect([ao.gtaoRenderTarget.width, ao.pdRenderTarget.height]).toEqual([1920 * FINISH_LOOK.aoScale, 1080 * FINISH_LOOK.aoScale]);
+    const bloom = f.passes!.bloom as UnrealBloomPass & { renderTargetBright: THREE.WebGLRenderTarget };
+    expect([bloom.renderTargetBright.width, bloom.renderTargetBright.height]).toEqual([960, 540]);
+  });
+
+  test('unbind frees the passes\' buffers too, and keeps the passes; GTAO follows the next run\'s camera', () => {
+    const { f } = rig();
+    f.apply(finishPlan(high, high, true));
+    const ao = f.passes!.ao as GTAOPass;
+    const runScene = new THREE.Scene(), runCamera = new THREE.PerspectiveCamera();
+    f.bind(runScene, runCamera, { night: 0, dim: 1, sun: 1 });
+    const freed = vi.fn();
+    ao.pdRenderTarget.addEventListener('dispose', freed);
+    f.unbind();
+    expect(freed).toHaveBeenCalled();
+    expect([ao.scene === runScene, ao.camera === runCamera]).toEqual([false, false]); // the run that ended is let go
+    const camera = new THREE.PerspectiveCamera();
+    f.bind(new THREE.Scene(), camera, { night: 0, dim: 1, sun: 1 });
+    expect(f.passes!.ao).toBe(ao);
+    expect(ao.camera).toBe(camera);
   });
 
   test('Review Focus 1: setSize follows the drawing buffer and never makes a 0 x 0 target', () => {
@@ -141,7 +573,7 @@ describe('the Finish', () => {
     f.unbind();
     expect(f.sceneTarget).toBeNull();
     expect(freed).toHaveBeenCalled();
-    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera());
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), { night: 0, dim: 1, sun: 1 });
     f.apply(finishPlan(high, high, true));
     expect(f.sceneTarget).not.toBeNull();
     expect(f.sceneTarget).not.toBe(old);
@@ -174,5 +606,6 @@ describe('the Finish', () => {
     expect(f.sceneTarget!.samples).toBe(4);
     expect([f.sceneTarget!.width, f.sceneTarget!.height]).toEqual([1920, 1080]);
     expect(fr.draws.at(-1)?.target).toBeNull(); // and the frame reached the canvas
+    expect((f.passes!.ao as GTAOPass).depthTexture).toBe(f.sceneTarget!.depthTexture); // the new target's depth
   });
 });

@@ -1,14 +1,25 @@
 import * as THREE from 'three';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
+import { ShadowWarm } from './shadowWarm';
 
 // The frame's finish (ruling R1): our own pass runner, not EffectComposer, which multisamples both of its buffers. One
 // per renderer, for the session (R9): its pass materials compile once, and a run's end frees only its render targets.
 // The scene kit draws and compiles its scene through it (SceneKit.draw and compile). On the direct route (Low) it makes
 // no render target at all, and the scene is drawn straight to the canvas. On the passes route the scene is drawn into
 // the scene target, which alone is multisampled, with Smoothing's samples (R6: the WebGL context never is), and
-// OutputPass then draws it to the canvas. Task 3's passes run between the two, on two single-sample targets made here.
-// Nothing is made in a frame but a target that is missing (after a restored context).
+// OutputPass then draws it to the canvas. Between the two, on half-float plans, the finishing passes (gfx/finishPasses)
+// run on two single-sample targets made here: soft corner shadows (GTAO, from the scene target's own depth: no second
+// scene draw, R3-2) multiplied in by the combine pass, then Glow & colour (bloom, then the grade). The passes are made the
+// first time a half-float passes plan is applied (R3-18), so Low and an 8-bit device make none. The plan turns each on
+// or off without remaking anything (R5); while AO is off its buffers are freed, and made again (an allocation, no
+// recompile) when it runs once more. A frame whose light share asks no AO (night, dusk, a story's dark) runs neither
+// GTAO nor the depth resolve, flags only. Nothing is made in a frame but a target that is missing (after a restored
+// context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1).
 
 /** Whether the device can draw into half-float targets: EXT_color_buffer_float or EXT_color_buffer_half_float. */
 export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
@@ -16,6 +27,25 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 }
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
+
+/** Whether `v` is a promise: compileAsync's, as against the plain compile's set of materials. */
+function isPromise(v: unknown): v is PromiseLike<unknown> {
+  return typeof (v as { then?: unknown } | null)?.then === 'function';
+}
+
+/** The finishing passes, made together the first time a half-float passes plan is applied, and kept for the session. */
+interface Chain {
+  /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
+  readonly gtao: GTAOPass;
+  /** The picture times the AO, NaN-guarded and held to 0..64: it runs whenever AO or bloom does. */
+  readonly combine: QuadPass;
+  readonly bloom: UnrealBloomPass;
+  readonly grade: QuadPass;
+  /** 1 x 1 white: what the combine samples for the AO while AO is off, never a freed map (R3-18). */
+  readonly white: THREE.DataTexture;
+  /** The passes as `passes` shows them. */
+  readonly shown: { readonly ao: Pass; readonly bloom: Pass; readonly grade: Pass };
+}
 
 export class Finish {
   /** The renderer's Finish: one per renderer, for the session. */
@@ -30,7 +60,7 @@ export class Finish {
 
   private current: FinishPlan = { ...DIRECT_PLAN };
   private target: THREE.WebGLRenderTarget | null = null;
-  /** The passes' two single-sample half-float targets to ping-pong on (Task 3): on the passes route, half-float only. */
+  /** The passes' two single-sample half-float targets to ping-pong on: on the passes route, half-float only. */
   private swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
   /** 1 x 1: compile draws the output pass into it, so a compile never touches the canvas. */
   private scratch: THREE.WebGLRenderTarget | null = null;
@@ -39,13 +69,37 @@ export class Finish {
   /** The drawing buffer's size in pixels, never under 1 x 1. */
   private width = 1;
   private height = 1;
-  /** The run's scene and camera, for the passes that draw the scene again (Task 3); null while unbound. */
-  private scene: THREE.Scene | null = null;
-  private camera: THREE.PerspectiveCamera | null = null;
   /** The frame being drawn's number (info.render.frame), which every draw in it is numbered as: see draw. */
   private frame = 0;
+  /** The run's light share, which the grade's vignette follows (vignetteFor, R3-17); null while unbound. */
+  private light: Readonly<LightShare> | null = null;
+  /** What GTAO holds while no run is bound, so a run that ended is not kept. */
+  private readonly standIn = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() };
+  /** The run's scene and camera, which compile's shadow warm draw draws (R3-15); null while unbound. */
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.PerspectiveCamera | null = null;
+  private readonly shadowWarm = new ShadowWarm();
+  /** The finishing passes: null until a half-float passes plan is first applied (make), then kept for the session. */
+  private chain: Chain | null = null;
+  /** Whether GTAO has drawn into its buffers since they were last freed: they are freed while AO is off (R3-18). */
+  private aoHeld = false;
+  /** Whether the bound run has compiled yet: its first compile warms the shadow pass within the call (fix 2). */
+  private runCompiled = false;
+  /**
+   * Whether compile warms the passes: at a run's first compile, the first after a restored context and the first after
+   * the passes or the output pass are made. Their programs are built then, so later compiles skip the warm-up (fix 2).
+   */
+  private passesDue = true;
 
   private constructor(private readonly renderer: THREE.WebGLRenderer) {}
+
+  /**
+   * The finishing passes, `enabled` as the plan says (apply); Glow & colour is bloom and the grade together. Null until
+   * a half-float passes plan is first applied: Low and an 8-bit device never make them (R3-18).
+   */
+  get passes(): Chain['shown'] | null {
+    return this.chain?.shown ?? null;
+  }
 
   /** The plan in force: what apply was last handed. */
   get plan(): FinishPlan {
@@ -57,26 +111,72 @@ export class Finish {
     return this.target;
   }
 
-  /** A run's scene and camera are drawn from now on (createScene). */
-  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /**
+   * A run's scene and camera are drawn from now on (createScene): GTAO reads the camera's projection at each draw, and
+   * the grade's vignette `light`, the light share the scene's sky hook and dimLights write each frame (R3-17).
+   */
+  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>): void {
     this.scene = scene;
     this.camera = camera;
+    if (this.chain !== null) {
+      this.chain.gtao.scene = scene;
+      this.chain.gtao.camera = camera;
+    }
+    this.light = light;
+    this.runCompiled = false;
+    this.passesDue = true;
   }
 
-  /** The run is over: frees every render target, and keeps the pass materials and the plan for the next run. */
+  /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
   unbind(): void {
     this.free();
+    this.shadowWarm.free();
     this.scene = null;
     this.camera = null;
+    if (this.chain !== null) {
+      this.chain.gtao.scene = this.standIn.scene;
+      this.chain.gtao.camera = this.standIn.camera;
+    }
+    this.light = null;
   }
 
-  /** Takes `plan` from now on, making or freeing what it needs. True when the route changed, so the shaders must be recompiled. */
+  /**
+   * Takes `plan` from now on, making or freeing what it needs, and turning each pass on or off as it says, which remakes
+   * nothing. True when the route changed, so the shaders must be recompiled.
+   */
   apply(plan: FinishPlan): boolean {
     const rerouted = plan.route !== this.current.route;
     this.current = plan;
     if (plan.route === 'direct') this.free();
     else this.make();
+    this.switchPasses();
     return rerouted;
+  }
+
+  /**
+   * The plan's passes on and the rest off. The scene target's depth is resolved only while AO reads it: three reads
+   * resolveDepthBuffer at each resolve, so no remake is needed. With AO off the combine multiplies in none of it, and
+   * samples the 1 x 1 white for it, and AO's buffers are freed; GTAO's next draw makes them again (R3-18).
+   */
+  private switchPasses(): void {
+    const { ao, glow } = this.current;
+    if (this.target !== null) this.target.resolveDepthBuffer = ao;
+    const c = this.chain;
+    if (c === null) return;
+    c.gtao.enabled = ao;
+    c.bloom.enabled = glow;
+    c.grade.enabled = glow;
+    c.combine.material.uniforms.intensity.value = ao ? FINISH_LOOK.aoBlend : 0;
+    c.combine.material.uniforms.tAO.value = ao ? c.gtao.gtaoMap : c.white;
+    if (!ao) this.freeAo();
+  }
+
+  /** Frees GTAO's and the denoise's buffers, when it has drawn into them since they were last freed. */
+  private freeAo(): void {
+    if (!this.aoHeld || this.chain === null) return;
+    this.chain.gtao.gtaoRenderTarget.dispose();
+    this.chain.gtao.pdRenderTarget.dispose();
+    this.aoHeld = false;
   }
 
   /** The drawing buffer is `width` x `height` pixels now: every target follows it, at 1 x 1 at the least. */
@@ -89,27 +189,41 @@ export class Finish {
     if (this.swap !== null) {
       this.swap[0].setSize(this.width, this.height);
       this.swap[1].setSize(this.width, this.height);
+      this.sizePasses();
     }
+  }
+
+  /** AO's buffers at FINISH_LOOK.aoScale of the drawing buffer, bloom's following it. */
+  private sizePasses(): void {
+    const c = this.chain;
+    if (c === null) return;
+    const scale = FINISH_LOOK.aoScale;
+    c.gtao.setSize(Math.max(1, Math.round(this.width * scale)), Math.max(1, Math.round(this.height * scale)));
+    c.bloom.setSize(this.width, this.height);
   }
 
   /**
    * The graphics context came back: every target is dropped, not disposed, as its GL objects went with the lost context.
-   * The next setSize or draw makes them again, on the same route. The pass materials compile again as three finds them new.
+   * The next setSize or draw makes them again, on the same route. The passes stay: three makes their buffers again and
+   * compiles their materials as it finds them new.
    */
   contextRestored(): void {
     this.target = null;
     this.swap = null;
     this.scratch = null;
+    this.aoHeld = false; // the passes' own buffers went with the context too
+    this.shadowWarm.drop();
+    this.passesDue = true; // and the programs: the next compile builds them again
   }
 
   /**
    * Draws one frame: `drawScene()` draws the scene to wherever the renderer points now, the canvas on the direct route
-   * and the scene target on the passes route, and the output pass follows. However many draws it takes, it is one frame
-   * (R12-8): the counts are reset once at its start (info.autoReset is off meanwhile), and every draw in it, the scene's,
-   * the output pass's and any later pass's, is numbered as the same frame, one more than the last. three updates
-   * geometry, instance matrices and skeletons once per number, so a pass that draws the scene again sees this frame's
-   * figures, not the last one's. FrameStats and the bench count frames as before. Nothing carries over from frame to
-   * frame (story rule 1).
+   * and the scene target on the passes route, and the plan's passes and the output pass follow. However many draws it
+   * takes, it is one frame (R12-8): the counts are reset once at its start (info.autoReset is off meanwhile), so
+   * info.render.calls is the whole frame's afterwards, and every draw in it, the scene's and every pass's, is numbered
+   * as the same frame, one more than the last (R3-12: each pass draws through a NumberedQuad). three updates geometry,
+   * instance matrices and skeletons once per number. FrameStats and the bench count frames as before. Nothing carries
+   * over from frame to frame (story rule 1).
    */
   draw(drawScene: () => void): void {
     const info = this.renderer.info; // read each frame: a restored context makes a new one
@@ -134,18 +248,61 @@ export class Finish {
     if (this.target === null) this.make();
     const r = this.renderer;
     const target = this.target!;
+    const ao = this.aoShare();
+    target.resolveDepthBuffer = ao > 0; // three reads it at the scene's resolve: no depth blit where GTAO reads none
     r.setRenderTarget(target);
+    let shown = target;
     try {
       this.numbered();
       drawScene();
+      if (this.swap !== null) shown = this.finishOn(target, this.swap, false, ao);
     } catch (e) {
-      r.setRenderTarget(null); // or whatever draws next would draw into the scene target unawares
+      r.setRenderTarget(null); // or whatever draws next would draw into a target unawares
       throw e;
     }
     const output = this.output!;
     output.renderToScreen = true;
-    this.numbered();
-    output.render(r, target, target, 0, false); // to the screen: the write buffer is not used
+    output.render(r, shown, shown, 0, false); // to the screen: the write buffer is not used
+  }
+
+  /** The AO this frame takes: as much as the bound light share asks (aoFor, R3-19) while the plan has AO, else none. */
+  private aoShare(): number {
+    return this.chain !== null && this.chain.gtao.enabled ? aoFor(this.light ?? FULL_LIGHT) : 0;
+  }
+
+  /**
+   * Runs the finishing passes on the scene drawn into `target`, and returns the target holding the finished picture:
+   * GTAO from the scene target's depth (only where the frame takes some AO, `ao` from aoShare), the combine into `a`
+   * (whenever AO or bloom runs: bloom must not read the multisampled scene target, nor add itself into it), `ao` of
+   * the AO multiplied in, or the 1 x 1 white at none, bloom added onto `a`, then the grade from `a` into `b`, its
+   * vignette from the light share as it is now. With none to run, `target` itself. `all` runs every pass whatever the
+   * plan and the light, with the combine's AO as the plan left it (compile's warm-up).
+   */
+  private finishOn(
+    target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean, ao = 0,
+  ): THREE.WebGLRenderTarget {
+    const r = this.renderer;
+    const c = this.chain!; // made with the swap targets
+    const a = swap[0], b = swap[1]; // indexed, not destructured: no iterator made each frame
+    const gtao = all || ao > 0, bloom = all || c.bloom.enabled, grade = all || c.grade.enabled;
+    if (!gtao && !bloom && !grade) return target;
+    if (gtao) {
+      c.gtao.render(r, a, target, 0, false); // into its own buffers: the write and read buffers are not used
+      this.aoHeld = true;
+    }
+    if (!all) { // a frame: none at night, at dusk or in a story's dark, and the white then, not a skipped map (fix 2)
+      c.combine.material.uniforms.intensity.value = ao;
+      c.combine.material.uniforms.tAO.value = ao > 0 ? c.gtao.gtaoMap : c.white;
+    }
+    c.combine.render(r, a, target);
+    let shown = a;
+    if (bloom) c.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
+    if (grade) {
+      c.grade.material.uniforms.vignette.value = vignetteFor(this.light ?? FULL_LIGHT);
+      c.grade.render(r, b, a);
+      shown = b;
+    }
+    return shown;
   }
 
   /** The next draw is numbered as this frame: three counts one more at each render, before it updates anything. */
@@ -155,28 +312,73 @@ export class Finish {
 
   /**
    * Compiles for the target the scene is drawn into: `plain()` compiles the scene's materials for wherever the renderer
-   * points now (the scene target on the passes route), and the output pass's program is then compiled by drawing it
-   * once into a 1 x 1 scratch target, so nothing reaches the canvas. All of it runs within the call, and what `plain()`
-   * returns comes back as it is: compileAsync's promise, say. A throw from it escapes, the render target put back.
+   * points now (the scene target on the passes route), within the call, and what it returns comes back as it is
+   * (compileAsync's promise, say). A throw from it escapes, the render target put back.
+   *
+   * The passes' warm-up, on the passes route, at a run's first compile, the first after a restored context and the
+   * first after the passes are made (passesDue): every finishing pass runs once, whatever the plan, into its own
+   * buffers and the two swap targets, and the output pass draws once into a 1 x 1 scratch target. So each pass's
+   * program is built before play, a later step turns a pass on without a stall, and nothing reaches the canvas; with
+   * AO off, its buffers are freed again after (R3-18). Its draws are numbered as one frame. A later compile skips it:
+   * the programs are built, and Medium's AO buffers are neither made nor freed again (fix 2).
+   *
+   * The shadow pass's warm draw (gfx/shadowWarm, R3-15), on either route while the shadows are on: one offscreen draw
+   * of the meshes not warmed before, each casting, so each kind's depth program is built here, not mid-play. At a run's
+   * first compile it runs within the call, in NightFlow.warmUp's window. A later compile (the people's kit, a menu
+   * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
+   * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame.
    */
   compile<T>(plain: () => T): T {
-    if (this.current.route === 'direct') return plain();
+    const first = !this.runCompiled;
+    if (this.current.route === 'direct') {
+      const compiled = plain();
+      this.runCompiled = true;
+      this.warmShadowsAfter(compiled, first);
+      return compiled;
+    }
     if (this.target === null) this.make();
     const r = this.renderer;
     const target = this.target!;
     const before = r.getRenderTarget();
-    this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     r.setRenderTarget(target);
     try {
       const compiled = plain();
-      // The output pass's program, compiled by drawing it once into the scratch target: nothing reaches the canvas.
-      const output = this.output!;
-      output.renderToScreen = false;
-      output.render(r, this.scratch, target, 0, false);
+      this.runCompiled = true;
+      this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
+      if (this.passesDue) this.warmPasses(target);
       return compiled;
     } finally {
       r.setRenderTarget(before);
     }
+  }
+
+  /** compile's warm-up of the passes and the output pass, into targets of their own (see compile). */
+  private warmPasses(target: THREE.WebGLRenderTarget): void {
+    const r = this.renderer;
+    this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    this.frame = r.info.render.frame + 1;
+    const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
+    const output = this.output!;
+    output.renderToScreen = false;
+    output.render(r, this.scratch, shown, 0, false);
+    if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
+    this.passesDue = false;
+  }
+
+  /**
+   * The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15): `now` (a run's first compile) or
+   * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2).
+   */
+  private warmShadowsAfter(compiled: unknown, now: boolean): void {
+    const scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null) return;
+    if (now || !isPromise(compiled)) {
+      this.shadowWarm.warm(this.renderer, scene, camera);
+      return;
+    }
+    compiled.then(() => {
+      if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+    }, () => {}); // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
   }
 
   /**
@@ -185,26 +387,62 @@ export class Finish {
    */
   private make(): void {
     const { samples, float } = this.current;
+    if (float && this.chain === null) {
+      this.chain = this.makeChain();
+      this.passesDue = true; // new programs: the next compile builds them
+    }
     const type = float ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const t = this.target;
     if (t === null || t.samples !== samples || t.texture.type !== type) {
-      t?.dispose();
-      // A depth buffer, but no depth texture and no depth resolve: nothing reads it, and GTAO draws its own. 8-bit is
-      // stored as sRGB, so the night's darks keep their steps (no banding).
+      t?.dispose(); // its depth texture too: three frees the one a target owns
+      // Half-float: a depth texture, which GTAO reads (R3-2), resolved from the samples only while AO runs
+      // (switchPasses). 8-bit has no passes, so no depth texture, and is stored as sRGB, so the night's darks keep their
+      // steps (no banding).
       this.target = new THREE.WebGLRenderTarget(this.width, this.height, {
-        type, samples, depthBuffer: true, resolveDepthBuffer: false, colorSpace: float ? THREE.NoColorSpace : THREE.SRGBColorSpace,
+        type, samples, depthBuffer: true, depthTexture: float ? new THREE.DepthTexture(this.width, this.height) : null,
+        resolveDepthBuffer: float && this.current.ao, colorSpace: float ? THREE.NoColorSpace : THREE.SRGBColorSpace,
       });
+      // GTAO rebuilds the normals from the depth (no normal texture): it never draws the scene itself (R3-2).
+      if (float) this.chain!.gtao.setGBuffer(this.target.depthTexture!);
     }
-    if (float && this.swap === null) this.swap = [this.single(), this.single()];
+    if (float && this.swap === null) {
+      this.swap = [this.single(), this.single()];
+      this.sizePasses();
+    }
     if (!float && this.swap !== null) this.freeSwap();
-    this.output ??= new OutputPass();
+    if (this.output === null) {
+      this.output = numberDraws(new OutputPass(), () => this.numbered());
+      this.passesDue = true;
+    }
+  }
+
+  /**
+   * The finishing passes, each drawing through a NumberedQuad (R3-12). GTAO holds the bound run's scene and camera, or
+   * else a stand-in (unbind puts it back): it reads only the camera, at each draw. It is made reading a depth texture (a
+   * stand-in until make() hands it the scene target's), so it never makes buffers to draw the scene's normals and depth
+   * into.
+   */
+  private makeChain(): Chain {
+    const number = (): void => this.numbered();
+    const depth = { depthTexture: new THREE.DepthTexture(1, 1) };
+    const gtao = numberDraws(new GTAOPass(this.scene ?? this.standIn.scene, this.camera ?? this.standIn.camera, 1, 1, depth), number);
+    gtao.output = GTAOPass.OUTPUT.Off; // the combine pass multiplies it in
+    gtao.updateGtaoMaterial(FINISH_LOOK.ao);
+    gtao.updatePdMaterial(FINISH_LOOK.denoise);
+    const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    white.needsUpdate = true;
+    const combine = combinePass(white, number);
+    const { strength, radius, threshold } = FINISH_LOOK.bloom;
+    const bloom = numberDraws(new UnrealBloomPass(new THREE.Vector2(1, 1), strength, radius, threshold), number);
+    const grade = gradePass(number);
+    return { gtao, combine, bloom, grade, white, shown: { ao: gtao, bloom, grade } };
   }
 
   private single(): THREE.WebGLRenderTarget {
     return new THREE.WebGLRenderTarget(this.width, this.height, { type: THREE.HalfFloatType, depthBuffer: false });
   }
 
-  /** Frees every render target; the output pass stays. */
+  /** Frees every render target; the passes and the output pass stay. */
   private free(): void {
     this.target?.dispose();
     this.target = null;
@@ -213,9 +451,17 @@ export class Finish {
     this.scratch = null;
   }
 
+  /** Frees the swap targets and the passes' own buffers (three makes those again if a pass runs once more). */
   private freeSwap(): void {
     this.swap?.[0].dispose();
     this.swap?.[1].dispose();
     this.swap = null;
+    const c = this.chain;
+    if (c === null) return;
+    c.gtao.gtaoRenderTarget.dispose();
+    c.gtao.pdRenderTarget.dispose();
+    this.aoHeld = false;
+    const bloom = c.bloom;
+    for (const t of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) t.dispose();
   }
 }
