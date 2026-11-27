@@ -1,7 +1,8 @@
 import { CONFIG } from '../config';
+import { rngFor } from '../core/rng';
 
 /** What a name may be: a letter, then letters, apostrophes, hyphens and spaces, up to CONFIG.NAME.max in all. */
-export const NAME_PATTERN = /^[A-Za-z][A-Za-z' -]{0,15}$/;
+export const NAME_PATTERN = new RegExp(`^[A-Za-z][A-Za-z' -]{0,${CONFIG.NAME.max - 1}}$`);
 
 /** The name as written, trimmed and with runs of spaces made one, or null if it is not a name. */
 export function cleanName(raw: string): string | null {
@@ -12,4 +13,15 @@ export function cleanName(raw: string): string | null {
 /** Text with `{name}` filled in: "newcomer" until there is a name. */
 export function withName(text: string, name: string | null): string {
   return text.replaceAll('{name}', name ?? 'newcomer');
+}
+
+/** The names the entry suggests: original, and none a cast name or one the film and book refusals (tests/ip-names) catch. */
+export const NAME_SUGGESTIONS: readonly string[] = Object.freeze([
+  'Ash', 'Robin', 'Sam', 'Jo', 'Alex', 'Morgan', 'Rae', 'Kai', 'Noor', 'Eli', 'Bo', 'Cal',
+  'Dev', 'Hal', 'Iris', 'Jem', 'Lark', 'Milo', 'Nell', 'Pip', 'Quinn', 'Remy', 'Sasha', 'Teo',
+]);
+
+/** The name the entry starts with for this run's seed: always the same one for a seed. */
+export function suggestName(seed: number): string {
+  return rngFor(seed, 'name').pick(NAME_SUGGESTIONS);
 }
