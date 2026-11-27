@@ -11,6 +11,8 @@ import { isAlive } from '../people/lives';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { MapStage } from '../people/runnerTypes';
 import type { PeopleSave, PeopleState } from '../people/state';
+import type { StoryHud } from '../story/beat';
+import type { MissionRow } from '../story/missions';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
@@ -116,6 +118,13 @@ export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): Peop
   return rows.filter((r) => isAlive(people, r.id));
 }
 
+/** What the story gives the UI each step: see GameUi.storyView. */
+export interface StoryView {
+  hud: StoryHud | null;
+  missions: readonly MissionRow[];
+  overheard: readonly string[];
+}
+
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
 export interface UiRun {
   world: World;
@@ -153,6 +162,8 @@ export class GameUi {
   readonly touchSource: TouchSource;
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
   use: UseTarget | null = null;
+  /** What the story shows the player, set by the story system each step: the HUD's lines, the Missions tab and Overheard. */
+  storyView: StoryView = { hud: null, missions: [], overheard: [] };
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
   /**
@@ -309,7 +320,7 @@ export class GameUi {
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
     // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
     const own = this.mapReveal ? seen : memory;
-    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own);
+    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
     const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen);
     this.miniMap.show(mini);
     if (mini) {
@@ -337,6 +348,7 @@ export class GameUi {
       crouched: player.crouched,
       fed: player.sprintScale > 1,
       duty: this.runLine ?? this.duty,
+      story: this.storyView.hud,
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));
