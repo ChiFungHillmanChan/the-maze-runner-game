@@ -22,6 +22,30 @@ export interface BankDeps {
   rest(): Promise<void>;
 }
 
+/**
+ * How long one paint may take in the worker, its script's download included, before the worker is given up for the
+ * session and the textures are painted in slices here: a worker that never answers (a fetch stalled on a poor network)
+ * would otherwise hold every texture at its stand-in colour.
+ */
+export const WORKER_PAINT_MS = 3000;
+
+/** `p`'s answer, or a rejection once `ms` have gone without one. */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(new Error(`no answer in ${ms} ms`)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        done(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        fail(e);
+      },
+    );
+  });
+}
+
 /** Whether bytes are a whole texture of `name`'s size. */
 const fits = (data: Uint8Array, name: PaintName): boolean => data.length === PAINT_SIZE[name].w * PAINT_SIZE[name].h * 4;
 
@@ -49,7 +73,8 @@ export class TextureBank {
           data = null;
           if (worker === undefined) worker = this.startWorker();
           if (worker) {
-            data = await worker.paint(name).then((d) => (fits(d, name) ? d : null), () => null);
+            // A failure, an answer of the wrong length or none in WORKER_PAINT_MS: the worker is closed, not asked again.
+            data = await within(worker.paint(name), WORKER_PAINT_MS).then((d) => (fits(d, name) ? d : null), () => null);
             if (data) this.from.worker++;
             else {
               worker.close();

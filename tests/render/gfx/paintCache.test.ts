@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { CACHE_OPEN_MS, TEXTURE_DB, TEXTURE_STORE, cacheKey, openPaintCache } from '../../../src/render/gfx/paintCache';
-import { paintAll } from '../../../src/render/gfx/painters';
+import { PAINT_NAMES, paintAll } from '../../../src/render/gfx/painters';
 import { PINNED, fnv } from '../texturePins';
 
 afterEach(() => {
@@ -221,4 +221,23 @@ test('a read that never answers reads as none after CACHE_OPEN_MS', async () => 
   void cache.get('groove').then((d) => (answer = d));
   await vi.advanceTimersByTimeAsync(CACHE_OPEN_MS);
   expect(answer).toBeNull();
+});
+
+test('after one read has timed out, the cache is gone: the next reads give none at once, and puts store nothing', async () => {
+  const { idb, store } = fakeIdb({ 'groove@128x128@v1': paintAll('groove').buffer }, { hangReads: true });
+  const cache = (await openPaintCache(idb))!;
+  vi.useFakeTimers();
+  // As prepare() would: a read, then the put of what was painted instead, for each of the seven in turn.
+  let finished = false;
+  void (async () => {
+    for (const name of PAINT_NAMES) {
+      expect(await cache.get(name)).toBeNull();
+      await cache.put(name, paintAll(name));
+    }
+    finished = true;
+  })();
+  await vi.advanceTimersByTimeAsync(CACHE_OPEN_MS);
+  expect(finished).toBe(true); // one wait of CACHE_OPEN_MS in all, not one a texture (about 10.5 s of stand-ins)
+  expect([...store.keys()]).toEqual(['groove@128x128@v1']); // nothing put after it went
+  expect(vi.getTimerCount()).toBe(0);
 });

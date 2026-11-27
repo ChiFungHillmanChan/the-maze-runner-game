@@ -15,7 +15,10 @@ export const cacheKey = (name: PaintName): string => `${name}@${PAINT_SIZE[name]
 export interface PaintCache {
   /** The texture's bytes, or null when there is no good record of them (none, the wrong length, or unreadable). */
   get(name: PaintName): Promise<Uint8Array<ArrayBuffer> | null>;
-  /** Keeps the bytes for the next start. Resolves when stored, or when the browser would not store them. */
+  /**
+   * Keeps the bytes for the next start. Resolves when stored, or when the browser would not store them. Once a read has
+   * gone unanswered, reads give null at once and puts store nothing.
+   */
   put(name: PaintName, data: Uint8Array): Promise<void>;
 }
 
@@ -73,10 +76,16 @@ function dropOtherVersions(db: IDBDatabase): Promise<void> {
 }
 
 function cacheOn(db: IDBDatabase): PaintCache {
+  /** A read went CACHE_OPEN_MS without an answer: the cache is taken as gone, so no other texture waits on it. */
+  let gone = false;
   return {
     get: (name) => new Promise((done) => {
+      if (gone) return done(null);
       // A read that never answers is no record: the texture is painted instead.
-      const timer = setTimeout(() => done(null), CACHE_OPEN_MS);
+      const timer = setTimeout(() => {
+        gone = true;
+        done(null);
+      }, CACHE_OPEN_MS);
       const answer = (data: Uint8Array<ArrayBuffer> | null) => {
         clearTimeout(timer);
         done(data);
@@ -90,6 +99,7 @@ function cacheOn(db: IDBDatabase): PaintCache {
       }
     }),
     put: (name, data) => new Promise((done) => {
+      if (gone) return done();
       try {
         const tx = db.transaction(TEXTURE_STORE, 'readwrite');
         tx.objectStore(TEXTURE_STORE).put(ownBuffer(data), cacheKey(name));
