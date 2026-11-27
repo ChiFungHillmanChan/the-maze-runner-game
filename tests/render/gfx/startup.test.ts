@@ -1,7 +1,7 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { Measured } from '../../../src/render/gfx/auto';
 import type { Device } from '../../../src/render/gfx/settings';
-import { StartOnce, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from '../../../src/render/gfx/startup';
+import { StartOnce, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
@@ -67,19 +67,26 @@ test('a run begun before the trigger means no load test this session', () => {
   expect(once.waiting).toBe(false);
 });
 
-/** An idle queue run by hand, a graphics test that settles when told, and a log of what ran. */
-function idleRig() {
-  const queue: (() => void)[] = [];
-  const log: string[] = [];
+/**
+ * An idle queue run by hand, a graphics test that settles when told, and `count` warm-up steps that log their index
+ * (`fail` names one that throws).
+ */
+function idleRig(count = 20, fail = -1) {
+  const queue: ((slice?: IdleSlice) => void)[] = [];
+  const ran: number[] = [];
   let testing: Promise<void> | null = null;
   let settle = (): void => {};
+  const steps = Array.from({ length: count }, (_, i) => () => {
+    ran.push(i);
+    if (i === fail) throw new Error(`step ${i} broke`);
+  });
   return {
-    log,
-    idle: (fn: () => void) => void queue.push(fn),
+    ran,
+    steps,
+    idle: (fn: (slice?: IdleSlice) => void) => void queue.push(fn),
     testing: () => testing,
-    warm: () => void log.push('warm'),
-    /** The page goes idle once: the callbacks waiting then run. */
-    goIdle: () => queue.splice(0).forEach((fn) => fn()),
+    /** The page goes idle once, with `msLeft` of the slice (none: the setTimeout fallback): the callbacks waiting then run. */
+    goIdle: (msLeft?: number) => queue.splice(0).forEach((fn) => fn(msLeft === undefined ? undefined : { timeRemaining: () => msLeft })),
     pending: () => queue.length,
     startTest: () => {
       testing = new Promise<void>((resolve) => (settle = resolve)).then(() => void (testing = null));
@@ -88,35 +95,96 @@ function idleRig() {
   };
 }
 
-test('the start-up warm-up runs once, on idle, with no graphics test measuring', () => {
+/** Lets a settled test's callbacks run. */
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('the warm-up runs its steps one per idle callback, in order, and then ends', () => {
   const r = idleRig();
-  warmWhenIdle(r.idle, r.testing, r.warm);
-  expect(r.log).toEqual([]); // nothing before the page is idle
-  r.goIdle();
-  expect(r.log).toEqual(['warm']);
-  r.goIdle();
-  expect(r.log).toEqual(['warm']); // once
+  const times: number[] = [];
+  warmWhenIdle(r.idle, r.testing, r.steps, (i, ms) => {
+    times.push(i);
+    expect(ms).toBeGreaterThanOrEqual(0);
+  });
+  expect(r.ran).toEqual([]); // nothing before the page is idle
+  r.goIdle(50);
+  expect(r.ran).toEqual([0]); // one step, however much of the slice is left
+  for (let i = 1; i < 20; i++) {
+    expect(r.pending()).toBe(1);
+    r.goIdle(i % 2 ? 50 : undefined); // the setTimeout fallback has no slice: one step a tick
+    expect(r.ran).toEqual(Array.from({ length: i + 1 }, (_, k) => k));
+  }
+  expect(r.pending()).toBe(0); // done: it asks for no more idle
+  expect(times).toEqual(r.ran); // each step's time is reported once
 });
 
-test('a graphics test measuring when the page goes idle is waited out; the warm-up comes on the idle after it', async () => {
-  const r = idleRig();
-  warmWhenIdle(r.idle, r.testing, r.warm);
+test('a slice with under WARM_STEP_MIN_IDLE_MS left starts no step; the next slice does', () => {
+  expect(WARM_STEP_MIN_IDLE_MS).toBe(4);
+  const r = idleRig(3);
+  warmWhenIdle(r.idle, r.testing, r.steps);
+  r.goIdle(3.9);
+  expect(r.ran).toEqual([]);
+  expect(r.pending()).toBe(1); // it asks again
+  r.goIdle(4);
+  expect(r.ran).toEqual([0]);
+  r.goIdle(1);
+  r.goIdle(0);
+  expect(r.ran).toEqual([0]);
+  r.goIdle(12);
+  expect(r.ran).toEqual([0, 1]);
+});
+
+test('no step runs while the graphics test measures; the steps go on at the idle after it settles', async () => {
+  const r = idleRig(5);
+  warmWhenIdle(r.idle, r.testing, r.steps);
+  r.goIdle(50);
+  r.goIdle(50);
+  expect(r.ran).toEqual([0, 1]);
   r.startTest();
-  r.goIdle();
-  expect(r.log).toEqual([]);
+  r.goIdle(50);
+  expect(r.ran).toEqual([0, 1]);
   expect(r.pending()).toBe(0); // it waits on the test, not on idle
   r.endTest();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(r.log).toEqual([]); // not inside the test's settling either
+  await settled();
+  expect(r.ran).toEqual([0, 1]); // not inside the test's settling either
   expect(r.pending()).toBe(1);
   r.startTest(); // another (Test again) began before the page was idle
-  r.goIdle();
-  expect(r.log).toEqual([]);
+  r.goIdle(50);
+  expect(r.ran).toEqual([0, 1]);
   r.endTest();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  r.goIdle();
-  expect(r.log).toEqual(['warm']);
+  await settled();
+  for (let i = 0; i < 3; i++) r.goIdle(50);
+  expect(r.ran).toEqual([0, 1, 2, 3, 4]);
+  expect(r.pending()).toBe(0);
+});
+
+test('a step that throws is warned of once, and the rest still run', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const r = idleRig(6, 2);
+    warmWhenIdle(r.idle, r.testing, r.steps);
+    for (let i = 0; i < 10; i++) r.goIdle(50);
+    expect(r.ran).toEqual([0, 1, 2, 3, 4, 5]); // step 2 ran once, threw, and the rest went on
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toContain('warm-up step 2');
+    expect(r.pending()).toBe(0);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('never twice: a second call with the same steps, during the warm-up or after it, runs nothing more', () => {
+  // (A run starting calls nothing here: its build reads what it needs and finishes that at once, and the steps left
+  // find their work done.)
+  const r = idleRig(4);
+  warmWhenIdle(r.idle, r.testing, r.steps);
+  r.goIdle(50);
+  warmWhenIdle(r.idle, r.testing, r.steps); // mid-way: no second chain
+  expect(r.pending()).toBe(1);
+  for (let i = 0; i < 5; i++) r.goIdle(50);
+  warmWhenIdle(r.idle, r.testing, r.steps); // after the last step
+  for (let i = 0; i < 5; i++) r.goIdle(50);
+  expect(r.ran).toEqual([0, 1, 2, 3]);
+  expect(r.pending()).toBe(0);
 });
 
 test('a context lost while the load test is marked counts as the test failing: Auto is Low, unmeasured (R18j)', () => {

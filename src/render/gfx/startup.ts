@@ -74,17 +74,57 @@ export class StartOnce {
   }
 }
 
+/** A warm-up step starts only with at least this many ms of the idle slice left; with less it waits for the next slice. */
+export const WARM_STEP_MIN_IDLE_MS = 4;
+
+/** What an idle callback is handed: how many ms of the browser's idle slice are left (requestIdleCallback's deadline). */
+export interface IdleSlice {
+  timeRemaining(): number;
+}
+
+/** Calls `fn` when the page is next idle, with the slice where the browser has one (a setTimeout fallback has none). */
+export type Idle = (fn: (slice?: IdleSlice) => void) => void;
+
+/** The step lists already warming or warmed: a second call with one starts nothing, so no step runs twice. */
+const warming = new WeakSet<readonly (() => void)[]>();
+
 /**
- * Runs `warm` (the start-up builds put off until first use) once, when the page is next idle (`idle`), but never while
- * the graphics test is measuring: a test running then (`testing`) is waited out, and the warm-up comes at the first idle
- * after it settles, with no test running then either. So the test never times a frame that holds the warm-up.
+ * Runs `steps` (the start-up builds put off until first use: WARM_STEPS) in order, one per idle callback (`idle`), so
+ * no one step holds the page for long:
+ * - Never while the graphics test is measuring: a test running then (`testing`) is waited out, and the steps go on at
+ *   the first idle after it settles, with no test running then either.
+ * - A slice with under WARM_STEP_MIN_IDLE_MS left starts no step: it waits for the next one. With no slice (the
+ *   setTimeout fallback) one step runs per callback.
+ * - A step that throws is warned of once, and the rest go on: the game builds what it skipped when first used.
+ * - It ends after the last step, and a second call with the same steps does nothing, so no step runs twice.
+ * `stepped` hears each step that finished and its ms (the dev server logs them).
  */
-export function warmWhenIdle(idle: (fn: () => void) => void, testing: () => Promise<unknown> | null, warm: () => void): void {
-  const attempt = (): void => {
+export function warmWhenIdle(
+  idle: Idle,
+  testing: () => Promise<unknown> | null,
+  steps: readonly (() => void)[],
+  stepped?: (index: number, ms: number) => void,
+): void {
+  if (warming.has(steps)) return;
+  warming.add(steps);
+  let next = 0;
+  const attempt = (slice?: IdleSlice): void => {
     const test = testing();
-    if (test === null) return warm();
-    const again = (): void => idle(attempt);
-    void test.then(again, again);
+    if (test !== null) {
+      const again = (): void => idle(attempt);
+      void test.then(again, again);
+      return;
+    }
+    if (slice && slice.timeRemaining() < WARM_STEP_MIN_IDLE_MS) return idle(attempt);
+    const i = next++;
+    const start = performance.now();
+    try {
+      steps[i]();
+      stepped?.(i, performance.now() - start);
+    } catch (e) {
+      console.warn(`[shiftwall] warm-up step ${i} failed; the game builds it when first used`, e);
+    }
+    if (next < steps.length) idle(attempt);
   };
-  idle(attempt);
+  if (steps.length > 0) idle(attempt);
 }

@@ -7,7 +7,7 @@ import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
-import { warmStartup } from './people/warm';
+import { WARM_STEPS } from './people/warm';
 import { loadCharacters } from './render/characters';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
@@ -443,9 +443,16 @@ function onIdle(fn: () => void): void {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn());
   else setTimeout(fn, 0);
 }
-// Once the title has painted, the builds a run's first click would pay for are done while it sits idle (warmStartup),
-// never while the graphics test measures.
-requestAnimationFrame(() => warmWhenIdle(onIdle, () => testing, warmStartup));
+// Once the title has painted, the builds a run's first click would pay for are done while it sits idle, one step per
+// idle slice (WARM_STEPS), never while the graphics test measures. The dev server logs each step's time.
+requestAnimationFrame(() =>
+  warmWhenIdle(
+    (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn) : setTimeout(fn, 0)),
+    () => testing,
+    WARM_STEPS,
+    import.meta.env.DEV ? (i, ms) => console.debug('[shiftwall] warm step', i, ms) : undefined,
+  ),
+);
 
 /**
  * ?bench=1&preset=<p> (dev server only): once the people are in view and the page idle, a New Game in slot 3 on the
