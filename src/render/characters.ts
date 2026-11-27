@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
-import { codeClip, codeClipYielding, type CodeClipName } from './clips';
+import { codeClip, codeClipYielding, type CodeClipName, type Turn } from './clips';
 
 // The people's figures: the packed bodies (public/characters, scripts/pack-characters.mjs) made into one skinned draw
 // each, tinted per person by vertex colour, and the clips they move with.
@@ -268,6 +268,23 @@ export const yieldToBrowser: YieldNow = () =>
     });
   });
 
+/** How long a body or a code clip may run between two turns, in ms: a frame is 16.7, so a stretch well inside it costs nothing visible. */
+export const SLICE_MS = 8;
+
+/**
+ * A turn for the stops inside a build: it hands the browser a turn (`yieldNow`) only once `sliceMs` have gone by since
+ * the last, or since it was made, and otherwise returns at once. The build stops at every twentieth of its work or so,
+ * but a frame is waited for only when a slice has really run long: a fast machine takes none and a slow one many.
+ */
+export function paced(yieldNow: YieldNow, sliceMs: number = SLICE_MS, now: () => number = () => performance.now()): Turn {
+  let last = now();
+  return async () => {
+    if (now() - last < sliceMs) return;
+    await yieldNow();
+    last = now();
+  };
+}
+
 /** One motion's clip, or null: a pack clip it names (`byName`), or the code clip built over the pack's Walk and Idle. */
 function motionClip(name: string, byName: ReadonlyMap<string, THREE.AnimationClip>): THREE.AnimationClip | null {
   if (!name.startsWith(CODE_PREFIX)) return byName.get(name) ?? null;
@@ -287,10 +304,12 @@ export function motionClips(pack: readonly THREE.AnimationClip[]): Map<Motion, T
 }
 
 /**
- * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip and inside it (every
- * batch of its tracks or keys, render/clips), the work that costs (the pack's own clips are only looked up).
+ * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip, and inside it once a
+ * slice has run `sliceMs` (paced, at the stops render/clips makes every twentieth of the clip or so).
  */
-export async function motionClipsYielding(pack: readonly THREE.AnimationClip[], yieldNow: YieldNow): Promise<Map<Motion, THREE.AnimationClip>> {
+export async function motionClipsYielding(
+  pack: readonly THREE.AnimationClip[], yieldNow: YieldNow, sliceMs: number = SLICE_MS,
+): Promise<Map<Motion, THREE.AnimationClip>> {
   const byName = new Map(pack.map((c) => [c.name, c]));
   const out = new Map<Motion, THREE.AnimationClip>();
   for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
@@ -301,24 +320,26 @@ export async function motionClipsYielding(pack: readonly THREE.AnimationClip[], 
     }
     await yieldNow();
     const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
-    if (walk && idle) out.set(motion, await codeClipYielding(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }, yieldNow));
+    if (walk && idle) out.set(motion, await codeClipYielding(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }, paced(yieldNow, sliceMs)));
   }
   return out;
 }
 
 /**
  * Makes the kit from what was loaded: a template from each body's scene, and the clips. The same kit as doing it all at
- * once, but `yieldNow` is awaited before each body and each code clip, so no one task holds the page for long.
+ * once, but `yieldNow` is awaited before each body and each code clip, and inside a code clip once a slice has run
+ * `sliceMs`, so no one task holds the page for long.
  */
 export async function buildKit(
   bodies: readonly BodyId[], scenes: readonly THREE.Object3D[], pack: readonly THREE.AnimationClip[], yieldNow: YieldNow,
+  sliceMs: number = SLICE_MS,
 ): Promise<CharacterKit> {
   const templates = new Map<BodyId, BodyTemplate>();
   for (let i = 0; i < bodies.length; i++) {
     await yieldNow();
     templates.set(bodies[i], prepareBody(scenes[i]));
   }
-  return { bodies: templates, clips: await motionClipsYielding(pack, yieldNow) };
+  return { bodies: templates, clips: await motionClipsYielding(pack, yieldNow, sliceMs) };
 }
 
 /**

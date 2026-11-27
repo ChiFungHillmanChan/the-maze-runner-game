@@ -320,9 +320,9 @@ test('the yielding build is the sync clip, track for track, and hands the browse
       expect(Array.from(t.times), `${name} ${t.name} times`).toEqual(Array.from(sync.tracks[i].times));
       expect(Array.from(t.values), `${name} ${t.name} values`).toEqual(Array.from(sync.tracks[i].values));
     });
-    // Each batch is at most about a fifth of the clip: five or more turns, and not one per key.
-    expect(yields, name).toBeGreaterThanOrEqual(5);
-    expect(yields, name).toBeLessThan(40);
+    // No stop's batch is more than about a twentieth of the clip: twenty or more turns in all.
+    expect(yields, name).toBeGreaterThanOrEqual(20);
+    expect(yields, name).toBeLessThan(100);
   }
 });
 

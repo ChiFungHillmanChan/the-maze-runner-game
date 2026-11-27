@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, expect, test, vi } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CLIP_NAMES, buildKit, loadCharacters, motionClips, prepareBody, yieldToBrowser } from '../../src/render/characters';
+import { CLIP_NAMES, buildKit, loadCharacters, motionClips, paced, prepareBody, yieldToBrowser } from '../../src/render/characters';
 
 // The title waits on the kit, so building it hands the browser a turn between pieces of work, and the kit is the same.
 
@@ -32,8 +32,33 @@ test('building the kit yields before every body and every code clip, and counts 
   });
   expect(CODE_CLIPS).toBeGreaterThan(0);
   expect(yields).toBeGreaterThanOrEqual(BODY_IDS.length + CODE_CLIPS);
-  expect(yields).toBeGreaterThan(BODY_IDS.length + 5 * CODE_CLIPS); // and at least five turns inside each code clip
   expect(kit.bodies.size).toBe(BODY_IDS.length);
+});
+
+test('inside a body or a code clip a code clip yields only once a slice has run its budget, and then at the next stop', async () => {
+  // Each build takes its bodies apart, so each has its own parse.
+  const run = async (sliceMs: number) => {
+    const [anims, ...bodies] = await Promise.all([parseGlb('anims.glb'), ...BODY_IDS.map((id) => parseGlb(`${id}.glb`))]);
+    let yields = 0;
+    await buildKit(BODY_IDS, bodies.map((g) => g.scene), anims.animations, async () => { yields++; }, sliceMs);
+    return yields;
+  };
+  const outer = BODY_IDS.length + CODE_CLIPS;
+  expect(await run(1e9)).toBe(outer); // a budget nothing reaches: only the turns before each body and each clip
+  expect(await run(0)).toBeGreaterThan(outer + 20 * CODE_CLIPS); // none: at every stop
+});
+
+test('paced yields when the budget has run, not before, and starts its count again after each yield', async () => {
+  let clock = 0, yields = 0;
+  const turn = paced(async () => { yields++; }, 10, () => clock);
+  clock = 9; await turn();
+  expect(yields).toBe(0);
+  clock = 10; await turn();
+  expect(yields).toBe(1);
+  clock = 19; await turn();
+  expect(yields).toBe(1);
+  clock = 20; await turn();
+  expect(yields).toBe(2);
 });
 
 test('the kit is the one made without yielding: same bodies, same clips, same tracks', async () => {
