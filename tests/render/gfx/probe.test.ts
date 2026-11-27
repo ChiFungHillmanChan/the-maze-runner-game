@@ -1,8 +1,34 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { FRAME_FIT_MS, GPU_FIT_MS, frameMs, medianMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
-import { presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import type { Device } from '../../../src/render/gfx/settings';
+
+test('A9: the slabs and the ground come with bounding spheres that hold every instance, so three never computes them', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    const meshes = kit.scene.children.filter((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh);
+    expect(meshes.map((m) => m.count)).toEqual([2000, 1]); // the slabs, then the ground
+    const m = new THREE.Matrix4();
+    const at = new THREE.Vector3();
+    const part = new THREE.Sphere();
+    for (const mesh of meshes) {
+      // Set before the first render: three's sort (projectObject) computes a missing one over every instance.
+      const sphere = mesh.boundingSphere;
+      expect(sphere).not.toBeNull();
+      mesh.geometry.computeBoundingSphere();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        expect(sphere!.containsPoint(at.setFromMatrixPosition(m)), `instance ${i}'s position`).toBe(true);
+        // The whole instance too, not only its centre: the geometry's own sphere, where the instance puts it.
+        part.copy(mesh.geometry.boundingSphere!).applyMatrix4(m);
+        expect(part.center.distanceTo(sphere!.center) + part.radius).toBeLessThanOrEqual(sphere!.radius + 1e-6);
+      }
+    }
+  } finally {
+    kit.dispose();
+  }
+});
 
 test("the graphics chip's times: a preset stopped early by one huge time never gets a time under the limit", () => {
   const samples = [...Array<number>(9).fill(9), 220]; // mean 30 ms: over twice the 12 ms limit

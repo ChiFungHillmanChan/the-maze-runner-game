@@ -74,15 +74,26 @@ export function presetVerdict(samples: readonly number[], stoppedEarly: boolean,
   return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
 }
 
-interface ProbeScene {
+export interface ProbeScene {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   sun: THREE.DirectionalLight;
   dispose(): void;
 }
 
-/** 2,000 wall slabs (4 x 30 x 0.5 m) in a corridor grid on a 200 m ground, a shadowed sun, a sky light and fog. */
-function buildProbeScene(aspect: number): ProbeScene {
+/** The slabs' grid: COLS across by ROWS deep, PITCH m apart, the first column at x = -160 and the first row at z = 40. */
+const COLS = 40;
+const ROWS = 50;
+const PITCH = 8;
+const SLAB_Y = 15;
+const slabX = (col: number): number => (col - COLS / 2) * PITCH;
+const slabZ = (row: number): number => 40 - row * PITCH;
+
+/**
+ * 2,000 wall slabs (4 x 30 x 0.5 m) in a corridor grid on a 200 m ground, a shadowed sun, a sky light and fog. Exported
+ * for its test.
+ */
+export function buildProbeScene(aspect: number): ProbeScene {
   const sky = new THREE.Color(0xb4cbdc);
   const scene = new THREE.Scene();
   scene.background = sky;
@@ -90,21 +101,26 @@ function buildProbeScene(aspect: number): ProbeScene {
   const tex = noiseTexture();
   const slabGeo = new THREE.BoxGeometry(4, 30, 0.5);
   const slabMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
-  const slabs = new THREE.InstancedMesh(slabGeo, slabMat, 2000);
+  const slabs = new THREE.InstancedMesh(slabGeo, slabMat, COLS * ROWS);
   slabs.castShadow = slabs.receiveShadow = true;
-  // One draw, always in view: no culling test against the camera or the sun. The camera pass still sorts by the bounding
-  // sphere's centre, which would otherwise be computed over all 2,000 instances, so it is given the grid's.
+  // One draw, always in view: no culling test against the camera or the sun. The camera pass still sorts opaque objects
+  // by their bounding sphere's centre, and three computes a missing sphere over every instance on the first render (a
+  // third of a second on a slow machine, in the test's own frame), so each mesh is given one from the grid's extent:
+  // the sphere round the slabs' centres, grown by one slab's own sphere (a slab turned or not).
   slabs.frustumCulled = false;
-  slabs.boundingSphere = new THREE.Sphere(new THREE.Vector3(-4, 15, -156), 254);
+  slabGeo.computeBoundingSphere();
+  const grid = new THREE.Box3(new THREE.Vector3(slabX(0), SLAB_Y, slabZ(ROWS - 1)), new THREE.Vector3(slabX(COLS - 1), SLAB_Y, slabZ(0)));
+  slabs.boundingSphere = grid.getBoundingSphere(new THREE.Sphere());
+  slabs.boundingSphere.radius += slabGeo.boundingSphere!.radius;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
   const p = new THREE.Vector3();
   const one = new THREE.Vector3(1, 1, 1);
-  for (let i = 0; i < 2000; i++) {
-    const col = i % 40;
-    const row = Math.floor(i / 40);
-    p.set((col - 20) * 8, 15, 40 - row * 8);
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const col = i % COLS;
+    const row = Math.floor(i / COLS);
+    p.set(slabX(col), SLAB_Y, slabZ(row));
     slabs.setMatrixAt(i, m.compose(p, (col + row) % 3 === 0 ? q.copy(turn) : q.identity(), one));
   }
   scene.add(slabs);
@@ -115,6 +131,8 @@ function buildProbeScene(aspect: number): ProbeScene {
   ground.setMatrixAt(0, m.compose(p.set(4, 0, -60), q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), one));
   ground.receiveShadow = true;
   ground.frustumCulled = false;
+  groundGeo.computeBoundingSphere();
+  ground.boundingSphere = groundGeo.boundingSphere!.clone().applyMatrix4(m); // the plane's sphere where it lies
   scene.add(ground);
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   sun.position.set(40, 70, 10);
