@@ -93,7 +93,7 @@ const renderer = createRenderer(app);
 // The painted textures, got ready from here for every run: from this browser's cache, else painted in a worker, else in
 // short slices in the page's idle moments (gfx/textureBank). A run that starts before they are in shows stand-in colours.
 const textureBank = startSessionBank(pageBankDeps(
-  () => new Promise<void>((done) => onIdle(done)),
+  () => new Promise<void>((done) => onIdle(done, 100)), // at the latest 100 ms on: a page never idle still paints its slices
   () => renderer.info.render.frame, // the draws so far, one a frame however many passes (gfx/route): uploads are paced by them
   import.meta.env.DEV ? location.search : '',
 ));
