@@ -6,7 +6,7 @@ import type { CamKey, Scene } from '../scene';
 // Fen's grey goat has her kid, and Sol, who has not spoken to anyone, tells where the old pages went. Each plays at the
 // last step of its person's story, wherever they stand when it is told, so each is placed from the person (`{ npc }`)
 // and the player and from nothing else. The person stays where they are; the camera is beside the player and never
-// further, and ends on the player's own eye. They import from `../scene` only, never from `./index`.
+// further, and ends on the player's own eye. They never import from `./index` (the scene format is `../scene`).
 //
 // Each person keeps their own voice (their scripts' tone): Ewan's lines are 60 characters at most, Fen is curt and then
 // is not, Sol has not used his voice in a long time. The player says very little.
@@ -59,17 +59,19 @@ const storyEwan: Scene = {
   cues: [],
 };
 
-// --- Fen: the grey goat's kid (step 4: letting you name the next kid) --------------------------------------------------
+// --- Fen: the kid's naming (step 4: letting you name the next kid) ---------------------------------------------------------
 
-const FEN_LENGTH = 26.5;
-/** She gets up once the kid is on its feet, before she says it has a name. */
-const FEN_STANDS = 14.9;
+const FEN_LENGTH = 27.1;
+/** She gets up once the name is said, and turns to the player. */
+const FEN_STANDS = 14.5;
 
+// The kid came in the night and is on her feet: the scene is the naming, not the birth. The player's own line names nothing
+// (the player has no fixed name to say); Fen says the old name never, and the kid has one when the scene ends.
 const storyFen: Scene = {
   id: 'storyFen',
   length: FEN_LENGTH,
   letterbox: true,
-  // Down in the straw beside the goat, which is out of the shot: the scene is her face, and what she says to it.
+  // Down in the straw beside the kid, which is out of the shot: the scene is her face, and what she says to it.
   cast: [{ who: 'fen', at: { ref: { npc: 'fen' } }, motion: 'sit' }],
   camera: [
     beside(0, 'fen', 0.7, 0.9),
@@ -80,14 +82,14 @@ const storyFen: Scene = {
   ],
   marks: [facing('fen'), { who: 'fen', t: FEN_STANDS, motion: 'idle', face: { ref: 'player' } }],
   lines: [
-    { t: 1.2, who: 'fen', text: "Quietly. She doesn't like a crowd." },
-    { t: 4.0, who: 'you', text: 'Is she all right?' },
-    { t: 6.0, who: 'fen', text: 'Better than all right. Look. There it is.' },
-    { t: 9.3, who: 'you', text: "It's so small." },
-    { t: 11.3, who: 'fen', text: 'They always are, the first hour. Then they get ideas.' },
-    { t: 15.4, who: 'fen', text: 'It has a name now. Say it to the kid every morning.' },
-    { t: 19.3, who: 'fen', text: "That's how you keep one. I should know." },
-    { t: 22.5, who: 'fen', text: "Don't tell anyone I let you do this." },
+    { t: 1.2, who: 'fen', text: 'There she is. Steady on her feet already.' },
+    { t: 4.5, who: 'fen', text: "Go on. Say what you'd call her. Quietly." },
+    { t: 8.0, who: 'you', text: "I know what she's called." },
+    { t: 10.3, who: 'fen', text: "Don't tell me. Tell her." },
+    { t: 14.5, who: 'fen', text: 'There. Now she has a name.' },
+    { t: 17.0, who: 'fen', text: "Say it to her every morning. That's how you keep one." },
+    { t: 21.1, who: 'fen', text: 'I should know.' },
+    { t: 23.2, who: 'fen', text: "Don't tell anyone I let you do this." },
   ],
   cues: [],
 };

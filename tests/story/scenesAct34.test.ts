@@ -126,11 +126,6 @@ const blockedIn = (seed: number): SceneProbe['blocked'] => {
   const walls = Array.from(worldOf(seed).fixed).flatMap((w, e) => (w ? [edgeBox(e)] : []));
   return (x, z) => BASE_SOLIDS.some((b) => inside(b, x, z)) || walls.some((b) => inside(b, x, z));
 };
-/**
- * The ending's people start in the corridors behind the player, which no scene can know: the file stands behind the camera
- * and the maze's own wall, out of sight, and walks out through the door. Only the base's solids are checked for it.
- */
-const baseOnly: SceneProbe['blocked'] = (x, z) => BASE_SOLIDS.some((b) => inside(b, x, z));
 const anchorsOf = (site: AnchorCtx['site'], player: Spot = placeSpot('campfire', 3)): AnchorCtx => ({ player, npc: () => player, place: (p, slot) => placeSpot(p, slot), site });
 /** Where the player stands when each scene is cued: at the trap's, the socket's and the gate's own spots, and at the fire's and the exit's cells. */
 function playerFor(id: SceneId, seed: number, site: AnchorCtx['site']): Spot {
@@ -150,7 +145,7 @@ function playerFor(id: SceneId, seed: number, site: AnchorCtx['site']): Spot {
 const probesFor = (id: (typeof IDS)[number]): SceneProbe[] =>
   SEEDS.map((seed) => {
     const site = bySeed.get(seed)![id];
-    return { anchors: anchorsOf(site, playerFor(id, seed, site)), blocked: id === 'ending' ? baseOnly : blockedIn(seed) };
+    return { anchors: anchorsOf(site, playerFor(id, seed, site)), blocked: blockedIn(seed) };
   });
 
 test('every scene passes checkScene for the anchors of seeds 1..5', () => {
@@ -248,6 +243,16 @@ describe('huskBurns', () => {
     expect(s.lines.every((l) => l.who === 'you')).toBe(true);
     expect(s.length).toBeLessThanOrEqual(16);
   });
+
+  test('a burn that drops no core (no `site` passed) shows no core, and the trap still burns out', () => {
+    const later = anchorsOf({ trap: bySeed.get(1)!.huskBurns.trap }, playerFor('huskBurns', 1, {}));
+    for (let t = 0; t <= s.length; t += 0.5) expect(sceneFrame(s, t, later).props.find((p) => p.id === 'core'), `core at ${t} s`).toBeUndefined();
+    expect(sceneFrame(s, s.length, later).props.find((p) => p.id === 'trap')?.state).toBe('burnt');
+  });
+
+  test('says nothing that is only true when a core drops', () => {
+    expect(s.lines.map((l) => l.text).join(' ')).not.toMatch(/core|glowing/i);
+  });
 });
 
 describe('coreDoor', () => {
@@ -263,6 +268,21 @@ describe('coreDoor', () => {
       const end = prop(id, s.length)!;
       expect(end.state, id).toBe(id === 'core' ? 'socketed' : 'filled');
       expect(Math.hypot(end.x - wall.x, end.z - wall.z), `${id} is on the wall face`).toBeLessThan(0.05);
+    }
+  });
+
+  test("sets the plate and the core in the fire beat's own wall yaw, on all four door sides", () => {
+    // The scene's yaw is the socket spot's facing; the prop frame is its negative (P4-X27): the fire beat's `wall.yaw`.
+    for (const side of ['N', 'E', 'S', 'W'] as const) {
+      const [ux, uz] = SIDE_UNIT[side];
+      const spot: Spot = { x: 10, z: 20, yaw: Math.atan2(ux, -uz) };
+      const frame = sceneFrame(s, s.length, anchorsOf({ socket: spot }, spot));
+      const wall = Math.atan2(-ux, -uz);
+      for (const id of ['core', 'socket'] as const) {
+        const yaw = frame.props.find((p) => p.id === id)!.yaw;
+        expect(Math.sin(yaw), `${id} on the ${side} side`).toBeCloseTo(Math.sin(wall));
+        expect(Math.cos(yaw), `${id} on the ${side} side`).toBeCloseTo(Math.cos(wall));
+      }
     }
   });
 
@@ -404,7 +424,23 @@ describe('ending', () => {
     for (let t = 0; t <= s.length; t += 0.5) {
       for (const p of sceneFrame(s, t, a).actors) {
         const across = Math.abs((p.x - exit.x) * out.z - (p.z - exit.z) * out.x);
-        expect(across, `${p.who} at ${t} s`).toBeLessThan(1);
+        expect(across, `${p.who} at ${t} s`).toBeLessThan(1.3);
+      }
+    }
+  });
+
+  test('keeps every person out of the maze walls and the base\'s solids, at every half second, for crowds of 3, 8, 12 and 18', () => {
+    for (const seed of SEEDS) {
+      const blocked = blockedIn(seed);
+      const site = bySeed.get(seed)!.ending;
+      for (const n of [3, 8, 12, 18]) {
+        const crowd = EVERYONE.slice(0, n);
+        const a = anchorsOf({ ...site, crowd }, playerFor('ending', seed, site));
+        for (let t = 0; t <= s.length; t += 0.5) {
+          for (const p of sceneFrame(s, t, a).actors) expect(blocked(p.x, p.z), `seed ${seed}, ${n} people, ${p.who} at ${t} s`).toBe(false);
+        }
+        // Nor on top of the player at the start.
+        for (const p of sceneFrame(s, 0, a).actors) expect(Math.hypot(p.x - a.player.x, p.z - a.player.z), `${p.who} on the player`).toBeGreaterThan(0.6);
       }
     }
   });

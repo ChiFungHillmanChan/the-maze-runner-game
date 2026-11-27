@@ -219,7 +219,10 @@ export function makeFireBeats(): Beat[] {
         const caught = huskInTrap(c, at);
         if (caught) {
           scene = { id: 'huskBurns', husk: caught.id };
-          out.push({ kind: 'scene', id: 'huskBurns', site: { trap: trapSpot(c, c.story.trap!.cell) } });
+          // `site` is where a core falls, passed only on the burn that drops one (the door shut, no core about).
+          const trap = trapSpot(c, c.story.trap!.cell);
+          const drops = c.story.core === null && !c.run.coreDoorOpen;
+          out.push({ kind: 'scene', id: 'huskBurns', site: drops ? { trap, site: trap } : { trap } });
         } else if (c.tp.phase === 'night' && lureIn <= 0) {
           lureIn = FIRE.lureEvery;
           out.push({ kind: 'lure', x: at.x, z: at.z, radius: FIRE.hear, nearest: true });

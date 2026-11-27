@@ -100,6 +100,7 @@ describe('storyEwan', () => {
 
   test('is the chair under the cloth: a child\'s chair he cannot say whose it is, finished with the player\'s help', () => {
     const text = s.lines.map((l) => l.text).join(' ');
+    expect(text).not.toMatch(/bench|fire\b|carry/i);
     expect(text).toMatch(/chair/i);
     expect(text).toMatch(/child/i);
     expect(text).toMatch(/don't know whose/i);
@@ -111,18 +112,26 @@ describe('storyEwan', () => {
 
 describe('storyFen', () => {
   const s = scene('storyFen');
+  const text = s.lines.map((l) => l.text).join(' ');
 
-  test('is the grey goat\'s kid and the name kept for it: the old name is never said aloud', () => {
-    const text = s.lines.map((l) => l.text).join(' ');
-    expect(text).toMatch(/kid|goat|she/i);
-    expect(text).toMatch(/name/i);
-    // She keeps one name from before and will not give it out; the player's name for the kid is the player's own.
+  test('is the naming of a kid that is already up: no birth, and no name announced before it is said', () => {
+    expect(text).not.toMatch(/first hour|there it is|born|it has a name now/i);
+    expect(text).toMatch(/steady on her feet/i);
+    // Fen asks, the player answers in words that name nothing, and only then does she say the kid has a name.
+    const at = (re: RegExp) => s.lines.findIndex((l) => re.test(l.text));
+    expect(at(/say what you'd call her/i)).toBeGreaterThanOrEqual(0);
+    expect(s.lines[at(/call her/i) + 1].who).toBe('you');
+    expect(at(/she has a name/i)).toBeGreaterThan(at(/call her/i));
+    expect(s.lines.find((l) => l.who === 'you' && /\bname\b/i.test(l.text))).toBeUndefined();
+    // The old name is kept: she says to say it every morning, as at step one, and never says one.
     expect(text).toMatch(/every morning/i);
   });
 
-  test('starts with her down by the goat, and stands her up to face the player at the end', () => {
+  test('starts with her down by the kid, and stands her up to face the player once the name is said', () => {
     const a = talk('pen', 1);
     expect(sceneFrame(s, 0, a).actors[0].motion).toBe('sit');
+    const said = s.lines.find((l) => /she has a name/i.test(l.text))!.t;
+    expect(sceneFrame(s, said - 0.1, a).actors[0].motion).toBe('sit');
     expect(sceneFrame(s, s.length, a).actors[0].motion).not.toBe('sit');
   });
 });

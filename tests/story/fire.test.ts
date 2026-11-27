@@ -233,7 +233,7 @@ describe('lighting and burning', () => {
     r.husks(husk(4, at, burnRadius - 0.001));
     const cues = r.step();
     expect(burnRadius).toBe(1.5);
-    expect(cues.filter((c) => c.kind === 'scene')).toEqual([{ kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: OUT_YAW } } }]);
+    expect(cues.filter((c) => c.kind === 'scene')).toEqual([{ kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: OUT_YAW }, site: { x: at.x, z: at.z, yaw: OUT_YAW } } }]);
     // The scene is on: it is asked for once, and nothing is burnt yet.
     expect(r.step().filter((c) => c.kind === 'scene')).toEqual([]);
     expect(r.story.core).toBeNull();
@@ -252,6 +252,26 @@ describe('lighting and burning', () => {
     const after = r.step([{ kind: 'sceneDone', id: 'huskBurns', skipped: true }]);
     expect(after.filter((c) => c.kind === 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 2 }]);
     expect(r.story.core).toEqual({ cell: OK_CELL });
+  });
+
+  test('the burn scene names where a core falls (`site`) only on a burn that drops one', () => {
+    const burn = (rr: Rig) => {
+      lit(rr);
+      const here = cellCenter(OK_CELL);
+      rr.husks(husk(1, here, 0.5));
+      return rr.step().find((c) => c.kind === 'scene') as Extract<StoryCue, { kind: 'scene' }>;
+    };
+    expect(burn(rig()).site).toHaveProperty('site');
+    // A core already about, a core in hand, or the door already open: a later burn drops nothing, so it names no site.
+    const about = rig();
+    about.story.core = { cell: OK_CELL };
+    expect(burn(about).site).toEqual({ trap: expect.anything() });
+    const carried = rig();
+    carried.story.core = 'carried';
+    expect(burn(carried).site).not.toHaveProperty('site');
+    const open = rig();
+    open.run.coreDoorOpen = true;
+    expect(burn(open).site).not.toHaveProperty('site');
   });
 
   test('a lit trap lures every 10 s at night and burns out at dawn', () => {

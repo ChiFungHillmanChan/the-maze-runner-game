@@ -7,7 +7,7 @@ import type { At, CamKey, Scene, SceneCue } from '../scene';
 // Acts 3 and 4 (spec §7 beats 11, 13, 14 and 15): the Husk burning in the trap, the core going into the door, the
 // council, the gates jammed open, and the column walking out into the morning. Each is placed from the site its beat
 // hands it (`trap`, `socket`, `campfire`, `gate`, `exit` and `beyond`) and from the base's own places, never from a
-// world coordinate. They import from `../scene` only, never from `./index`.
+// world coordinate. They never import from `./index` (the scene format is `../scene`).
 //
 // The council and the ending are for people, not for a leader: short exchanges, a doubt or two, no speech and no
 // charge. Rook is in the council's crowd (the beat stands everyone present there), so nobody is cast; the ending's only
@@ -45,7 +45,7 @@ const huskBurns: Scene = {
   lines: [
     { t: 0.6, who: 'you', text: "It followed the smoke. It's right there." },
     { t: 4.4, who: 'you', text: 'Root and stone. Burn, then.' },
-    { t: 7.0, who: 'you', text: 'In the ash. Still glowing. That is the core.' },
+    { t: 7.0, who: 'you', text: 'The fire is dying down. Look in the ash.' },
   ],
   cues: [
     { t: 0, kind: 'prop', id: 'trap', state: 'lit' },
@@ -57,7 +57,9 @@ const huskBurns: Scene = {
     ...flicker(3.3, 0.55, 1, 0.5, 1),
     // The fire dies down on a glowing core in the ash.
     { t: 6.4, kind: 'prop', id: 'trap', state: 'burnt' },
-    { t: 6.6, kind: 'prop', id: 'core', state: 'loose', at: { ref: 'trap' } },
+    // The core drops only on the burn that gives one: the beat passes `site` then (where it falls) and not on a later burn, so
+    // a burn with no `site` places no core.
+    { t: 6.6, kind: 'prop', id: 'core', state: 'loose', at: { ref: 'site' } },
     { t: 6.6, kind: 'sound', id: 'coreHum', at: { ref: 'trap' } },
     // A blink for the cut back to the player.
     { t: BURN_CUT_BACK - 0.6, kind: 'fade', to: 1, over: 0.5 },
@@ -220,8 +222,14 @@ const finalStart: Scene = {
 const ON_THE_GRASS = 1.5;
 const END_SPOT: At['ref'] = 'beyond';
 const grass = (fwd = 0, up?: number): At => ({ ref: END_SPOT, fwd, up });
-/** The people start this far inside the door, in a narrow file that fits through it, and walk out to the grass. */
-const FILE_BEHIND_DOOR = 3;
+/**
+ * The people start in a compact block inside the exit cell, 4 m deep and about 3.4 m across, behind the player: its front
+ * row this far inside the door, FILE_ROWS rows of FILE_GAP m, so 18 people are 5 abreast (2.2 m) and 4 deep (1.65 m) and the
+ * last row is still short of the cell's back wall. They walk out through the door's line to the grass.
+ */
+const FILE_BEHIND_DOOR = 1.8;
+const FILE_ROWS = 4;
+const FILE_GAP = 0.55;
 const FILE_SETS_OFF = 7;
 const ENDING_LENGTH = 24;
 
@@ -230,9 +238,8 @@ const ending: Scene = {
   length: ENDING_LENGTH,
   letterbox: true,
   cast: [],
-  // Two or three abreast, so the file goes through the door's width and not the wall beside it; the rows stand behind the
-  // player, in the corridor, out of the camera's view.
-  crowd: { at: { ref: 'exit', fwd: -FILE_BEHIND_DOOR }, to: grass(), t: FILE_SETS_OFF, rows: 8, gap: 0.8, motion: 'walk' },
+  // A block that fits the exit cell and the door's width, behind the player and out of the camera's view until it walks out.
+  crowd: { at: { ref: 'exit', fwd: -FILE_BEHIND_DOOR }, to: grass(), t: FILE_SETS_OFF, rows: FILE_ROWS, gap: FILE_GAP, motion: 'walk' },
   camera: [
     { t: 0, eye: player(), look: { ref: 'exit', up: 1.4 } },
     // The door is open: the camera looks out, and goes out through it.
