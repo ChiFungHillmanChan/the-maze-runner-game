@@ -139,23 +139,32 @@ test('the trailer is at most 10 s and its cage hatch is open at its end', () => 
   const hatch = (t: number) => sceneFrame(trailer, t, A).props.find((p) => p.id === 'cage')?.state;
   expect(hatch(0)).toBe('shut');
   expect(hatch(trailer.length)).toBe('open');
-  // It starts black and ends in light, with the breathing and the chains heard on the way.
+  // It starts black, with the breathing and the chains heard on the way, and ends on black: the hand-back is under it.
   expect(sceneFrame(trailer, 0, A).fade).toBe(1);
-  expect(sceneFrame(trailer, trailer.length, A).fade).toBe(0);
+  expect(sceneFrame(trailer, trailer.length, A).fade).toBe(1);
   const sounds = trailer.cues.flatMap((c) => (c.kind === 'sound' ? [c.id] : []));
   expect(sounds).toEqual(expect.arrayContaining(['chains', 'breath', 'cageLift']));
-  // It ends at the player's eye in the cage: inside the hatch's footprint, at the standing eye.
-  const end = sceneEnd(trailer, A), cam = sceneFrame(trailer, trailer.length, A).cam;
-  expect(Math.abs(end.x - HATCH.x)).toBeLessThan(HATCH.w / 2);
-  expect(Math.abs(end.z - HATCH.z)).toBeLessThan(HATCH.d / 2);
+  // The camera's last frame is at the standing eye in the cage, in the light, before the black comes down.
+  const cam = sceneFrame(trailer, trailer.length, A).cam;
   expect(cam.y).toBeCloseTo(CONFIG.PLAYER.eye);
-  expect(Math.hypot(cam.x - end.x, cam.z - end.z)).toBeLessThan(0.05);
+  expect(Math.abs(cam.x - HATCH.x)).toBeLessThan(HATCH.w / 2);
+  expect(Math.abs(cam.z - HATCH.z)).toBeLessThan(HATCH.d / 2);
+  const dark = trailer.cues.filter((c) => c.kind === 'fade' && c.to === 1 && c.t > 0).map((c) => c.t);
+  expect(dark.length).toBeGreaterThan(0);
+  expect(sceneFrame(trailer, Math.min(...dark) - 0.1, A).fade).toBe(0);
   // The camera looks up from the cage floor, at the bottom of the shaft (render's depth), and the light flickers as it rises.
   const start = sceneFrame(trailer, 0, A).cam.y;
   expect(start).toBeGreaterThan(-SHAFT_DEPTH);
   expect(start).toBeLessThan(-SHAFT_DEPTH + CONFIG.PLAYER.eye);
   const levels = Array.from({ length: 80 }, (_, i) => sceneFrame(trailer, 1.8 + i * 0.07, A).lights);
   expect(Math.max(...levels) - Math.min(...levels)).toBeGreaterThan(0.3);
+});
+
+test('the trailer hands the player back outside every solid, the hatch\'s own box included', () => {
+  const end = sceneEnd(trailer, anchorsOf());
+  expect(BASE_SOLIDS.filter((b) => inside(b, end.x, end.z))).toEqual([]);
+  // And not inside a wall of any of the first seeds' mazes either.
+  for (const seed of [1, 2, 3, 4, 5]) expect(probeFor(seed, {}).blocked(end.x, end.z), `seed ${seed}`).toBe(false);
 });
 
 /** The height of the cage's floor at lift `lift`, from CageView itself (the hatch shut, as the trailer has it while the car rises). */

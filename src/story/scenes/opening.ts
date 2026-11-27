@@ -50,6 +50,8 @@ const LIGHT_UP = 1.0;
 /** The car starts to rise as the eye is up (the camera's own rise starts here too, so the two ease over the same span and the eye stays EYE above the floor). */
 const LIFT_FROM = 2;
 const LIFT_TO = 7.4;
+/** The trailer goes to black for its hand-back (the player is stood at the rim, outside the hatch), this long before its end. */
+const BLACK_BY = 0.55;
 
 const trailer: Scene = {
   id: 'trailer',
@@ -84,8 +86,10 @@ const trailer: Scene = {
     { t: LIFT_TO, kind: 'sound', id: 'hatch' },
     { t: LIFT_TO + 0.3, kind: 'lights', level: 1, over: 1.6 },
     { t: LIFT_TO + 0.6, kind: 'flash', over: 1.0 },
+    // Black again, so the hand-back (a step outside the hatch, never inside its solid box) is not seen: the arrival comes up from it.
+    { t: TRAILER_LENGTH - BLACK_BY, kind: 'fade', to: 1, over: BLACK_BY * 0.9 },
   ],
-  endAt: inCar(),
+  endAt: { ref: RIM },
 };
 
 // --- The arrival -------------------------------------------------------------------------------------------------------
