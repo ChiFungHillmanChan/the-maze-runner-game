@@ -664,6 +664,52 @@ describe('home and leaving', () => {
     }
   });
 
+  describe("Ivo's cache on a home rescue (P4-X22)", () => {
+    const label = SPECIALS.ivo!.label;
+    /** Brings a carried Ivo home with the player, his trust set first; the toasts the step told. */
+    function bringHome(ivoTrust: number, held = false): { toasts: string[]; r: Rig } {
+      const r = rig({ rescue: rescueIn('carried') });
+      r.people.trust.ivo = ivoTrust;
+      if (held) setFlag(r.people, 'special.ivo', 3);
+      const yard = cellCenter(YARD_CENTRE);
+      const out = r.step(r.ctx(day(DAY, 100), yard, { poses: [pose('ivo', yard)] }));
+      expect(scenes(out.cues)).toEqual(['rescueHome']);
+      return { toasts: out.cues.flatMap((q) => (q.kind === 'toast' ? [q.text] : [])), r };
+    }
+
+    test('a low-trust Ivo brought home unlocks his cache, with one toast', () => {
+      const { toasts, r } = bringHome(0);
+      expect(trustLevel(r.people.trust.ivo)).toBeLessThan(SPECIALS.ivo!.level);
+      expect(hasFlag(r.people, 'special.ivo')).toBe(true);
+      expect(toasts.filter((t) => t === label)).toHaveLength(1);
+    });
+
+    test('an Ivo whose rescue trust reaches level 2 still toasts his cache once', () => {
+      const { toasts, r } = bringHome(CONFIG.TRUST.levels[1]);
+      expect(trustLevel(r.people.trust.ivo)).toBeGreaterThanOrEqual(SPECIALS.ivo!.level);
+      expect(hasFlag(r.people, 'special.ivo')).toBe(true);
+      expect(toasts.filter((t) => t === label)).toHaveLength(1);
+    });
+
+    test('an Ivo who already had his cache gets no second toast', () => {
+      for (const trust of [0, CONFIG.TRUST.levels[1]]) {
+        const { toasts, r } = bringHome(trust, true);
+        expect(hasFlag(r.people, 'special.ivo'), `trust ${trust}`).toBe(true);
+        expect(toasts, `trust ${trust}`).not.toContain(label);
+      }
+    });
+
+    test('his own way home unlocks nothing', () => {
+      const r = rig({ rescue: rescueIn('cached') });
+      const yard = cellCenter(YARD_CENTRE);
+      r.step(r.ctx({ day: DAY, phase: 'dawn', t: 1 }, yard), [{ kind: 'dawn', cycle: DAY }]);
+      const out = r.step(r.ctx({ day: DAY + 2, phase: 'dawn', t: 1 }, yard), [{ kind: 'dawn', cycle: DAY + 2 }]);
+      expect(hasFlag(r.people, F.home)).toBe(true);
+      expect(hasFlag(r.people, 'special.ivo')).toBe(false);
+      expect(kinds(out.cues, 'toast').map((q) => (q as { text: string }).text)).not.toContain(label);
+    });
+  });
+
   test('carried, not yet in the base: nothing is settled', () => {
     const r = rig({ rescue: rescueIn('carried') });
     r.step(r.ctx(day(DAY, LATE), cellCenter(r.story.rescue!.ivo)));
