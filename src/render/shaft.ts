@@ -1,0 +1,111 @@
+import * as THREE from 'three';
+import { mergeParts, part, type Part } from './props';
+
+// The lift shaft under the base's hatch, drawn for the story's cutscenes (the cage rising from the dark). It is a
+// separate group, hidden until a scene shows it, in the hatch's own frame: its middle on the cage's axis, y = 0 at the
+// ground and the shaft going down from there. Two merged meshes and two for the lamps: four draws.
+
+/** The shaft is SHAFT_SIDE m square inside its ribs and SHAFT_DEPTH m deep. */
+export const SHAFT_SIDE = 4;
+export const SHAFT_DEPTH = 40;
+
+const HALF = SHAFT_SIDE / 2;
+const PANEL = 0x4a4c4f;
+const RIB = 0x2a2b2d;
+const IRON = 0x3a3c3e;
+const BULB = 0xffd58a;
+/** Gap between the ribs running round the walls, in metres. */
+const RIB_GAP = 1.25;
+/**
+ * The lamps' heights above the cage's floor, one on each of two opposite walls. They ride up with the cage but stop
+ * short of the ground (the highest comes to rest LAMP_TOP_GAP m under it), so none ever shows above the shaft's top.
+ */
+const LAMP_LOW = 0.9;
+const LAMP_HIGH = 2.6;
+const LAMP_TOP_GAP = 0.3;
+/** How bright the walls are with the lamps out: the shaft is never quite lost. */
+const WALL_UNLIT = 0.08;
+
+const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
+
+/** The four walls and the floor: plain panels with a rib every RIB_GAP m and a post in each corner. */
+function wallParts(): Part[] {
+  const out: Part[] = [];
+  const t = 0.1; // panel thickness, behind the face at ±HALF
+  out.push(part(box(SHAFT_SIDE + 2 * t, t, SHAFT_SIDE + 2 * t), PANEL, [0, -SHAFT_DEPTH - t / 2, 0]));
+  for (const s of [-1, 1]) {
+    out.push(part(box(SHAFT_SIDE + 2 * t, SHAFT_DEPTH, t), PANEL, [0, -SHAFT_DEPTH / 2, s * (HALF + t / 2)]));
+    out.push(part(box(t, SHAFT_DEPTH, SHAFT_SIDE), PANEL, [s * (HALF + t / 2), -SHAFT_DEPTH / 2, 0]));
+    for (const u of [-1, 1]) out.push(part(box(0.2, SHAFT_DEPTH, 0.2), RIB, [s * (HALF - 0.1), -SHAFT_DEPTH / 2, u * (HALF - 0.1)]));
+  }
+  for (let y = -RIB_GAP / 2; y > -SHAFT_DEPTH; y -= RIB_GAP) {
+    for (const s of [-1, 1]) {
+      out.push(part(box(SHAFT_SIDE, 0.12, 0.1), RIB, [0, y, s * (HALF - 0.05)]));
+      out.push(part(box(0.1, 0.12, SHAFT_SIDE), RIB, [s * (HALF - 0.05), y, 0]));
+    }
+  }
+  return out;
+}
+
+/** One caged lamp on the wall at ±z, in the lamps' own frame (y = the cage's floor): an iron cage round a bulb. */
+function lampParts(side: -1 | 1, y: number): { cage: Part[]; bulb: Part[] } {
+  const z = side * (HALF - 0.18), cage: Part[] = [];
+  cage.push(part(box(0.3, 0.05, 0.3), IRON, [0, y + 0.19, z]), part(box(0.3, 0.05, 0.3), IRON, [0, y - 0.19, z]));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) cage.push(part(box(0.03, 0.38, 0.03), IRON, [sx * 0.135, y, z + sz * 0.135]));
+  return { cage, bulb: [part(new THREE.SphereGeometry(0.12, 8, 6), BULB, [0, y, z])] };
+}
+
+/** A flicker between 0 and 1 for a lamp (`seed` tells lamps apart) at `t` s: pure, so the same t always gives the same. */
+export function flickerAt(t: number, seed: number): number {
+  const a = Math.sin(t * 13.1 + seed * 7.7);
+  const b = Math.sin(t * 5.3 + seed * 3.1) * Math.sin(t * 29 + seed * 1.9);
+  const sag = Math.sin(t * 2.3 + seed * 1.7) > 0.96 ? 0.35 : 1; // now and then the lamp nearly goes out
+  return Math.min(1, Math.max(0, (0.8 + 0.12 * a + 0.08 * b) * sag));
+}
+
+/**
+ * The shaft: hidden by default. setLift(lift) (0 at the bottom, 1 at the ground, as CageView.storyPose) carries the two
+ * lamps up the walls with the cage (to just under the ground), so the ribs slide past as it rises. setLamp(level) is how bright they burn, 0..1
+ * (a scene multiplies it by flickerAt); the walls take their light from it, as nothing else lights the shaft.
+ */
+export function createShaft(): { group: THREE.Group; setLift(lift: number): void; setLamp(level: number): void; dispose(): void } {
+  const group = new THREE.Group();
+  group.name = 'shaft';
+  group.visible = false;
+  const wallMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const cageMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const bulbMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const walls = new THREE.Mesh(mergeParts(wallParts()), wallMat);
+  walls.name = 'shaftWalls';
+  const lamps = new THREE.Group();
+  lamps.name = 'shaftLamps';
+  const high = lampParts(-1, LAMP_HIGH), low = lampParts(1, LAMP_LOW);
+  const cages = new THREE.Mesh(mergeParts([...high.cage, ...low.cage]), cageMat);
+  cages.name = 'shaftLampCages';
+  const bulbs = new THREE.Mesh(mergeParts([...high.bulb, ...low.bulb]), bulbMat);
+  bulbs.name = 'shaftBulbs';
+  lamps.add(cages, bulbs);
+  group.add(walls, lamps);
+  for (const m of [walls, cages, bulbs]) m.frustumCulled = false; // the shaft is one long box: its bounds say little
+
+  const setLift = (lift: number): void => {
+    const k = Math.min(1, Math.max(0, lift));
+    lamps.position.y = -SHAFT_DEPTH + (SHAFT_DEPTH - LAMP_HIGH - LAMP_TOP_GAP) * k;
+  };
+  const setLamp = (level: number): void => {
+    const l = Math.min(1, Math.max(0, level));
+    const wall = WALL_UNLIT + (1 - WALL_UNLIT) * l;
+    wallMat.color.setScalar(wall);
+    bulbMat.color.setScalar(0.1 + 0.9 * l);
+  };
+  setLift(0);
+  setLamp(1);
+
+  const dispose = (): void => {
+    for (const m of [walls, cages, bulbs]) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+  };
+  return { group, setLift, setLamp, dispose };
+}
