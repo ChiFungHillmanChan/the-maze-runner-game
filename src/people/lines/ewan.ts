@@ -4,12 +4,14 @@ import type { Cond, Effect, Script } from '../talk';
 
 // Ewan, the builder (spec §6.2): practical, few words; every line he says is 60 characters at most. He makes your
 // tools. The common set, plus the once he tells you he has sharpened them (from level 2, when his special does it:
-// ruling C11). His story starts with something under a cloth in the workshop that he won't show you yet: a bench for
-// the fire, built a plank at a time, long enough for whoever comes up next; its last step plays his scene (storyEwan).
+// ruling C11). His story starts with something under a cloth in the workshop that he won't show you yet: a small seat,
+// the child's chair he is making by hand for someone he cannot remember; its last step plays his scene (storyEwan), where
+// the player holds a leg for the last joint. Before that scene no line of his says chair or child, and none carries it.
 // Phase 4 adds his greeting by name, a line or two for every act, and the fire: once the whispers are heard (m.whisper)
 // he tells you what a trap and a firebrand take (CONFIG.FIRE) and builds them when the stores hold it, and again later,
-// at the same cost. Once told, a talk by day with the stores in hand opens on the offer; until then he says what he
-// needs and the ordinary talk goes on.
+// at the same cost. Once told, a talk with the stores in hand opens on the offer, in any phase, after the one-shot
+// talks (his sharpening, the greeting, a story step); until then the ordinary talk goes on. Both the telling and the
+// offer take a meal too.
 
 const met: Effect[] = [{ flag: 'met.ewan' }, { trust: 'intro' }];
 const tools: Effect[] = [{ flag: 'ewan.tools' }];
@@ -29,9 +31,8 @@ export const EWAN: Script = {
   npc: 'ewan',
   openers: [
     { when: { notFlag: 'met.ewan' }, node: 'intro' },
-    // The fire (Act 3, once the whispers are heard): what it takes; then, whenever the stores hold it, to build, by day.
+    // The fire (Act 3, once the whispers are heard): what it takes.
     { when: { flag: mission('whisper'), notFlag: F.fire }, node: 'fire' },
-    { when: { flag: F.fire, phase: ['day'], ...stocked }, node: 'ready' },
     { when: { trust: [2, 3], notFlag: 'ewan.tools' }, node: 'sharpened' },
     // His greeting by name, once, in the first days after the newcomer has one.
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'ewan.greeted' }, node: 'named' },
@@ -39,6 +40,8 @@ export const EWAN: Script = {
     { when: after(2), node: 'whatItIs' },
     { when: after(3), node: 'whoFor' },
     { when: after(4), node: 'finished' },
+    // Once told, whenever the stores hold the cost (fire.ts builds in any phase), after everything said only once.
+    { when: { flag: F.fire, ...stocked }, node: 'ready' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -189,42 +192,42 @@ export const EWAN: Script = {
         { text: 'It still feels odd.', next: 'end', effects: greeted },
       ],
     },
-    // Step 2: what is under the cloth.
+    // Step 2: what is under the cloth. He says only that it is small, made by hand, and not for him.
     whatItIs: {
       lines: [
-        'You waited. Good. It is a bench.',
-        'For the fire. A long one. A plank at a time.',
-        'Everyone sits on the ground there. Damp. Cold.',
-        "It's not much. But it's off the ground.",
+        'You waited. Good. A little, then.',
+        "It's small. Cut and jointed by hand.",
+        'A seat. Not for me.',
+        "It isn't finished. Not yet.",
       ],
       replies: [
-        { text: "It's a good thing to build.", next: 'end', effects: step(2) },
-        { text: 'Can I carry a plank?', next: 'end', effects: step(2) },
+        { text: 'Small work is slow work.', next: 'end', effects: step(2) },
+        { text: 'Can I see it when it is done?', next: 'end', effects: step(2) },
       ],
     },
-    // Step 3: who it is for.
+    // Step 3: who it was for, which he does not know.
     whoFor: {
       lines: [
-        'I made it long. Longer than we need.',
-        'Room for one more. Always.',
-        "Somebody comes up in the cage, and the fire's full.",
-        "They shouldn't have to stand. That's all.",
+        "Don't ask whose. I couldn't tell you.",
+        'I never measured. My hands just knew.',
+        'Somebody waited for one like it. I am sure.',
+        'So I keep going. Joint by joint.',
       ],
       replies: [
-        { text: "That's not nothing.", next: 'end', effects: step(3) },
-        { text: 'Someone made room for me.', next: 'end', effects: step(3) },
+        { text: 'Someone will be glad of it.', next: 'end', effects: step(3) },
+        { text: 'Your hands remember more than you.', next: 'end', effects: step(3) },
       ],
     },
-    // Step 4: it is finished, and his scene plays.
+    // Step 4: the last joint, and his scene plays. He stays where he is; the player holds a leg.
     finished: {
       lines: [
-        "It's done. Last plank went on this morning.",
-        'Help me carry it? Heavy end is mine.',
-        "Come on. I'll show you where it goes.",
+        'Last joint left. Hold the leg for me?',
+        "Steady hands. That's all it needs.",
+        'Then it is finished.',
       ],
       replies: [
-        { text: 'Lead on.', next: 'end', effects: step(4, { scene: 'storyEwan' }) },
-        { text: 'Careful with that corner.', next: 'end', effects: step(4, { scene: 'storyEwan' }) },
+        { text: 'Of course.', next: 'end', effects: step(4, { scene: 'storyEwan' }) },
+        { text: "I'll hold it steady.", next: 'end', effects: step(4, { scene: 'storyEwan' }) },
       ],
     },
     // The fire: root and stone, a trap and a brand, and what they take.
@@ -238,6 +241,7 @@ export const EWAN: Script = {
         { text: 'Here. Build it.', when: stocked, next: 'built', effects: build },
         { text: "I'll bring them.", next: 'end', effects: told },
         { text: 'How do they work?', next: 'works', effects: told },
+        meal,
       ],
     },
     // The stores hold it: build it, or leave it for now.
@@ -247,6 +251,7 @@ export const EWAN: Script = {
         { text: 'Yes. Build it.', next: 'built', effects: build },
         { text: 'Not now.', next: 'end' },
         { text: 'How do they work?', next: 'works' },
+        meal,
       ],
     },
     built: {

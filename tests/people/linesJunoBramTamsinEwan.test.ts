@@ -4,6 +4,7 @@ import type { NpcId } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import { TALK_LIMITS, checkScript, chooseReply, offers, openTalk, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
+import { canBuildTrap } from '../../src/story/beats/fire';
 import { F, MISSION_IDS, TALK_SETS, mission, type MissionId } from '../../src/story/ids';
 
 // Task 30: Juno, Bram, Tamsin and Ewan, with their personal stories, the greeting by name, their lines for the acts,
@@ -95,6 +96,16 @@ describe('the personal stories run three or four steps', () => {
     });
   }
 
+  test("Ewan's story before the scene never says chair or child, and nothing in it is carried", () => {
+    const s = script('ewan');
+    const pre = ['cloth', 'whatItIs', 'whoFor', 'finished'].flatMap((id) => [...s.nodes[id].lines, ...s.nodes[id].replies.map((r) => r.text)]);
+    expect(pre.length).toBeGreaterThan(10);
+    for (const text of pre) {
+      expect(text, text).not.toMatch(/\bchairs?\b|\bchild|\bbench|\bfire\b|\bcarry|\bcarried|where it goes/i);
+    }
+    expect(s.nodes.finished.lines.join(' ')).toMatch(/Last joint left\. Hold the leg/);
+  });
+
   test("Ewan's last step plays his scene, whichever way it ends", () => {
     const flags = { ...known('ewan'), ...story('ewan', 3) };
     const c = ctx('ewan', { trust: 80, flags });
@@ -105,8 +116,9 @@ describe('the personal stories run three or four steps', () => {
   });
 });
 
+const FIRE = CONFIG.FIRE;
+
 describe('each TALK_SETS entry is offered under its beat context', () => {
-  const FIRE = CONFIG.FIRE;
   const stocked = { ...newPeople().stores, resin: FIRE.resin, logs: FIRE.logs };
   const short = { ...newPeople().stores, resin: FIRE.resin - 1, logs: FIRE.logs };
   /** The fire's beat: the whispers heard (m.whisper), Act 3, and a talk with Ewan. */
@@ -141,15 +153,46 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
     expect(offers(s, early, { signal: 'buildTrap' })).toBeNull();
   });
 
-  test('Ewan: once told, he offers to build by day whenever the stores hold it, and not otherwise', () => {
+  test('Ewan: once told, he offers to build whenever the stores hold it, in every phase, and not otherwise', () => {
     const s = script('ewan');
     const told = fire({ flags: { ...known('ewan'), ...through('whisper'), [F.fire]: DAY - 4 } });
-    expect(offers(s, told, { signal: 'buildTrap' }), 'stocked, told before').not.toBeNull();
-    expect(offers(s, { ...told, stores: short }, { signal: 'buildTrap' }), 'short, told before').toBeNull();
-    // The offer is for the day: at the fire in the evening he leaves it.
-    expect(offers(s, { ...told, phase: 'dusk' }, { signal: 'buildTrap' })).toBeNull();
-    // And it is the same cost again and again: it does not depend on a first build.
+    for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
+      expect(offers(s, { ...told, phase }, { signal: 'buildTrap' }), `stocked, ${phase}`).not.toBeNull();
+      expect(offers(s, { ...told, phase, stores: short }, { signal: 'buildTrap' }), `short, ${phase}`).toBeNull();
+    }
+    // The same cost again and again: it does not depend on a first build.
     expect(offers(s, { ...told, flags: { ...told.flags, [F.built]: DAY - 3 } }, { signal: 'buildTrap' })).not.toBeNull();
+    // Exactly the beat's condition, resin and logs each short in turn.
+    for (let r = 0; r <= FIRE.resin + 1; r++) {
+      for (let l = 0; l <= FIRE.logs + 1; l++) {
+        const stores = { ...newPeople().stores, resin: r, logs: l };
+        const can = canBuildTrap(stores);
+        expect(offers(s, { ...told, stores }, { signal: 'buildTrap' }) !== null, `told, ${r} resin ${l} logs`).toBe(can);
+        expect(offers(s, { ...fire(), stores }, { signal: 'buildTrap' }) !== null, `first telling, ${r} resin ${l} logs`).toBe(can);
+      }
+    }
+  });
+
+  test('Ewan: a stocked Ewan still gives his one-shot talks first, and takes a meal', () => {
+    const s = script('ewan');
+    const told: Record<string, number> = { ...known('ewan'), ...through('whisper'), [F.fire]: DAY - 4 };
+    const node = (o: Partial<TalkCtx>) => nodeOf('ewan', fire({ flags: told, ...o })).node;
+    // His sharpening (level 2, tools not yet), the greeting by name, and a story step come before the offer.
+    const { 'ewan.tools': _done, ...untooled } = told;
+    expect(node({ trust: 60, flags: untooled })).not.toBe(node({ trust: 60 }));
+    expect(node({ trust: 60, flags: untooled })).toBe(s.openers.find((o) => o.when.notFlag === 'ewan.tools')!.node);
+    expect(node({ name: 'Robin', flags: { ...told, name: DAY - 1 } })).not.toBe(node({}));
+    expect(node({ trust: 30, flags: { ...told, ...story('ewan', 1) } })).not.toBe(node({ trust: 30 }));
+    // With nothing pending, the offer is what opens, and it takes a meal by day, at dusk and at night.
+    for (const phase of ['day', 'dusk', 'night'] as const) {
+      const c = fire({ flags: told, phase, carrying: 'meal' });
+      const view = nodeOf('ewan', c);
+      expect(view.replies.map((r) => r.text), phase).toContain('I brought you something to eat.');
+      expect(offers(s, c, { signal: 'buildTrap' }), phase).not.toBeNull();
+    }
+    // The first telling takes a meal too.
+    const first = fire({ carrying: 'meal' });
+    expect(nodeOf('ewan', first).replies.map((r) => r.text)).toContain('I brought you something to eat.');
   });
 
   test('Ewan: told about the fire once, then it is not told again', () => {
