@@ -140,8 +140,10 @@ const fakes = vi.hoisted(() => {
     checkPause(): string | null {
       return this.pause;
     }
-    drawDue(): boolean {
-      return true;
+    /** Whether a frame draws: every frame, unless a test says otherwise. */
+    due: (now: number) => boolean = () => true;
+    drawDue(now: number): boolean {
+      return this.due(now);
     }
     freeLock(): void {}
     requestLock(): void {}
@@ -432,6 +434,24 @@ describe('the run follows the GraphicsController', () => {
     r.tick(20);
     expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 50, 0, 20]);
     expect(r.renderer.compiled).toBe(2);
+  });
+
+  test('keep-smooth hears only the frames drawn, each with the play since the last one drawn', () => {
+    const r = rig(), g = r.game;
+    const draw = vi.spyOn(g as unknown as { draw(): void }, 'draw');
+    r.tick(0); // the first frame draws, with no time before it
+    let n = 0;
+    r.control.due = () => n++ % 2 === 1; // every other frame
+    for (const ms of [10, 20, 30, 40, 15, 25]) r.tick(ms);
+    expect(draw).toHaveBeenCalledTimes(4);
+    expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 30, 70, 40]);
+    r.control.pause = 'focus'; // paused frames add no play
+    r.tick(50);
+    r.tick(50);
+    r.control.pause = null;
+    r.tick(10);
+    r.tick(20);
+    expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 30, 70, 40, 0, 30]);
   });
 
   test("the run's draw gate is the frame-rate limit", () => {

@@ -16,6 +16,9 @@ export interface GraphicsView {
 /** Changing one of these starts keeping-it-smooth afresh: it sets the scale's floor, top or the frame rate it aims for. */
 const RESTARTS: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit']);
 
+/** How early (ms) a frame may come and still be due under the frame-rate limit: frame times jitter a little. */
+const DUE_SLACK_MS = 2;
+
 /** A streak of this many sessions in a row that needed a step suggests the preset below. */
 const STREAK = 3;
 
@@ -65,7 +68,7 @@ export class GraphicsController {
   private readonly subs = new Set<() => void>();
   /** Whether a view asked for a recompile that frame() has not yet reported. */
   private pending = false;
-  /** When the frame-rate limit last let a frame through; -Infinity before the first. */
+  /** When the last frame let through was due (the limit's phase); -Infinity before the first. */
   private last = -Infinity;
   /** Whether the session before this one took a step, as saved at load. */
   private readonly steppedLastSession: boolean;
@@ -200,11 +203,22 @@ export class GraphicsController {
     return true;
   }
 
-  /** Whether a frame is due at `now` (ms) under the frame-rate limit. A frame skipped is not made up. */
+  /**
+   * Whether a frame is due at `now` (ms) under the frame-rate limit. The limit keeps its phase: each frame let through
+   * moves the time it was due by one interval, not to `now`, so 30 holds 30 a second on a 75, 100 or 144 Hz display
+   * too. After a stall of two intervals or more (and at the first frame) it starts again from `now`: a frame skipped is
+   * not made up.
+   */
   drawDue(now: number): boolean {
     const limit = this.eff.fpsLimit;
-    if (limit !== 0 && now - this.last < 1000 / limit - 2) return false;
-    this.last = now;
+    if (limit === 0) {
+      this.last = now;
+      return true;
+    }
+    const interval = 1000 / limit;
+    const since = now - this.last;
+    if (since < interval - DUE_SLACK_MS) return false;
+    this.last = since >= 2 * interval ? now : this.last + interval;
     return true;
   }
 

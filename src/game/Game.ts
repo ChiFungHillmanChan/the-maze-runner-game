@@ -185,6 +185,8 @@ export class Game {
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
   private raf = 0;
   private last = -1;
+  /** Seconds of play since the last frame drawn: keep-smooth hears them with the next frame drawn (keepQuality). */
+  private played = 0;
   /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
   private stepTp: TimePoint | null = null;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
@@ -375,12 +377,16 @@ export class Game {
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
     const dt = paused ? 0 : clampDt(elapsed);
     this.viewSeconds += dt;
-    this.keepQuality(paused ? 0 : elapsed);
+    this.played += paused ? 0 : elapsed;
     this.update(dt, paused);
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
     // The frame's real seconds, which a talk's partner animates by, unless the view holds still (the pause menu).
     const held = viewHeld(paused), realDt = held ? 0 : clampDt(elapsed);
-    if (this.control.drawDue(now, held)) this.draw(dt, realDt, paused !== null);
+    if (this.control.drawDue(now, held)) {
+      this.keepQuality(this.played); // keep-smooth judges the frames drawn, not those the frame-rate limit skips
+      this.played = 0;
+      this.draw(dt, realDt, paused !== null);
+    }
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
@@ -402,8 +408,9 @@ export class Game {
   }
 
   /**
-   * Feeds keep-smooth (GraphicsController.frame) a frame of play, `played` seconds long (0 while paused, which it does
-   * not count); the controller applies what it decides to the view. Shadows turned on or off change every lit shader.
+   * Feeds keep-smooth (GraphicsController.frame) a frame drawn, `played` seconds of play after the one drawn before it
+   * (0 while paused, which it does not count); the controller applies what it decides to the view. Shadows turned on or
+   * off change every lit shader.
    */
   private keepQuality(played: number): void {
     if (this.opts.graphics.frame(played)) this.compileAll();

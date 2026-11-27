@@ -699,6 +699,35 @@ describe('drawDue, the frame-rate limit', () => {
     expect(Array.from({ length: 60 }, (_, i) => c.drawDue(20_000 + i * 3)).every(Boolean)).toBe(true);
   });
 
+  test('a limit keeps its phase: 30 draws 30 a second whatever the display, 60 at 60 Hz every frame, none every frame', () => {
+    /** Frames per second drawn over `seconds` of frames at `hz`, starting mid-session at `from` ms. */
+    const rate = (limit: 30 | 60 | 0, hz: number, seconds = 5, from = 7_000): number => {
+      const { c } = rig();
+      c.set('fpsLimit', limit);
+      let drawn = 0;
+      for (let i = 0; i < hz * seconds; i++) if (c.drawDue(from + (i * 1000) / hz)) drawn++;
+      return drawn / seconds;
+    };
+    for (const hz of [60, 75, 100, 120, 144]) {
+      const r = rate(30, hz);
+      expect(Math.abs(r - 30), `${hz} Hz drew ${r} a second`).toBeLessThanOrEqual(1);
+    }
+    expect(rate(60, 60)).toBe(60);
+    expect(rate(60, 144)).toBeCloseTo(60, -0.5); // within ±1.5
+    expect(rate(0, 144)).toBe(144);
+    expect(rate(0, 37)).toBe(37);
+  });
+
+  test('a display a hair faster than the limit skips only now and then, and a slower one never', () => {
+    const { c } = rig();
+    c.set('fpsLimit', 60);
+    let skipped = 0;
+    for (let i = 0; i < 60.06 * 20; i++) if (!c.drawDue(3000 + (i * 1000) / 60.06)) skipped++;
+    expect(skipped).toBeLessThanOrEqual(2); // 20 s at 60.06 Hz under a 60 limit: about one frame over
+    c.set('fpsLimit', 60);
+    expect(Array.from({ length: 1200 }, (_, i) => c.drawDue(60_000 + (i * 1000) / 59.94)).every(Boolean)).toBe(true);
+  });
+
   test('the first call always draws, and a skipped frame is not made up', () => {
     const { c } = rig();
     c.set('fpsLimit', 30);
