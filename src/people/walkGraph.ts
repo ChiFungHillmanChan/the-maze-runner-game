@@ -151,7 +151,20 @@ function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number): numb
   return out;
 }
 
-function build(): Built {
+/**
+ * The build's slices, each a run of work with a stop after it (WARM_STEPS takes a turn at each): the way nodes; the
+ * joins between them, JOIN_SLICES runs of rows (each run about the same number of pairs); the place spots, SPOT_SLICES
+ * runs of slots. The stops are the same on every layout, so the number of slices is a constant.
+ */
+const JOIN_SLICES = 4;
+const SPOT_SLICES = 8;
+export const WALK_GRAPH_SLICES = 1 + JOIN_SLICES + SPOT_SLICES;
+
+/** The row where run `k` of `n` begins, over `rows` rows whose k-th has `rows - k` pairs to test: each run has about the same pairs. */
+const joinRowAt = (k: number, n: number, rows: number): number => Math.round(rows * (1 - Math.sqrt(1 - k / n)));
+
+/** The build, in WALK_GRAPH_SLICES slices: the generator stops after each but the last, and returns the graph. */
+function* buildSteps(): Generator<void, Built> {
   const nodes: Pt[] = [];
   const index = new Map<string, number>();
   /** The node standing at p, made if there is none yet. */
@@ -172,39 +185,82 @@ function build(): Built {
 
   for (const p of wayPoints()) nodeAt(p);
   const ways = nodes.length;
-  for (let i = 0; i < ways; i++) {
-    for (let j = i + 1; j < ways; j++) {
-      if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH && walkable(nodes[i], nodes[j])) join(i, j);
+  yield;
+  for (let k = 0; k < JOIN_SLICES; k++) {
+    for (let i = joinRowAt(k, JOIN_SLICES, ways); i < joinRowAt(k + 1, JOIN_SLICES, ways); i++) {
+      for (let j = i + 1; j < ways; j++) {
+        if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH && walkable(nodes[i], nodes[j])) join(i, j);
+      }
     }
+    yield;
   }
 
   const spots = {} as Record<PlaceId, number[]>;
+  const slots: { place: PlaceId; slot: number }[] = [];
   for (const place of Object.keys(PLACE_SLOTS) as PlaceId[]) {
-    spots[place] = Array.from({ length: PLACE_SLOTS[place] }, (_, slot) => {
+    spots[place] = [];
+    for (let slot = 0; slot < PLACE_SLOTS[place]; slot++) slots.push({ place, slot });
+  }
+  for (let k = 0; k < SPOT_SLICES; k++) {
+    for (const { place, slot } of slots.slice(Math.floor((k * slots.length) / SPOT_SLICES), Math.floor(((k + 1) * slots.length) / SPOT_SLICES))) {
       const s = placeSpot(place, slot), i = nodeAt(s);
       const links = nearestWays(nodes, ways, s, SPOT_LINKS);
       if (links.length === 0 && i >= ways) throw new Error(`${place} slot ${slot} has no clear line to the walk graph`);
       for (const j of links) join(i, j);
-      return i;
-    });
+      spots[place].push(i);
+    }
+    if (k < SPOT_SLICES - 1) yield;
   }
   return { graph: { nodes, adj: nodes.map((_, i) => [...(adj[i] ?? [])].sort((a, b) => a - b)) }, ways, spots };
 }
 
-/** Builds the walk graph from the layout. WALK_GRAPH is built once, on first use; another build is the same graph. */
+/** Builds the walk graph from the layout, at once. WALK_GRAPH is built once, on first use; another build is the same graph. */
 export function buildWalkGraph(): WalkGraph {
-  return build().graph;
+  const steps = buildSteps();
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value.graph;
 }
 
 /**
  * The built layout, made on first use: nothing at module load pays for it, so the title's first second is free of it.
- * (Measured on the production bundle in node: about 5 ms cold, 185 nodes; nearestWays is not the cost to chase.)
+ * It can be made a slice at a time (advanceWalkGraph, which the title's idle turns call); a read in the middle of that
+ * finishes the build from where it stopped, so the result is the same however it was reached.
  */
 let built: Built | undefined;
+let building: Generator<void, Built> | undefined;
 let builds = 0;
-const BUILT = (): Built => (built ??= (builds++, build()));
 
-/** How many times the walk graph has been built for WALK_GRAPH and the routes: 1 once anything has read it, 0 before. */
+/** Runs the build's next slice; true once the graph is built. */
+function stepBuild(): boolean {
+  if (built) return true;
+  building ??= (builds++, buildSteps());
+  let r: IteratorResult<void, Built>;
+  try {
+    r = building.next();
+  } catch (e) {
+    building = undefined; // a failed build starts over on the next read
+    throw e;
+  }
+  if (!r.done) return false;
+  built = r.value;
+  building = undefined;
+  return true;
+}
+const BUILT = (): Built => {
+  while (!stepBuild());
+  return built!;
+};
+
+/** Builds the next slice of the walk graph, if it is not all built yet: WALK_GRAPH_SLICES of these build it. */
+export function advanceWalkGraph(): void {
+  stepBuild();
+}
+
+/** True once the walk graph is all built. */
+export const walkGraphReady = (): boolean => built !== undefined;
+
+/** How many times the walk graph has been started for WALK_GRAPH and the routes: 1 once anything has read it or advanced it, 0 before. */
 export const walkGraphBuilds = (): number => builds;
 
 /** The walk graph, built on first read of `nodes` or `adj`. */
