@@ -25,7 +25,7 @@ import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } f
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
 import { debugRequested } from '../ui/controls';
-import { CutsceneOverlay } from '../ui/cutscene';
+import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
@@ -172,6 +172,8 @@ export class Game {
   private sceneOverlay: CutsceneOverlay | null = null;
   /** The black a scene that ended faded leaves over the world as it clears (CutsceneHost.fade), built when first needed. */
   private handBack: HTMLElement | null = null;
+  /** The bar and the subtitles' reach last set on the run's UI for the skip ring and the touch Skip target (showScene). */
+  private sceneLayout = { bar: -1, subs: '' };
   /** This frame's input (update polls it): a scene's skip hold reads it as the frame is drawn. */
   private frameInput: Pick<InputFrame, 'skipHeld'> = {};
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
@@ -301,7 +303,7 @@ export class Game {
     // The cutscenes, last: a scene's pose of the cage is drawn over base life's, and it starts on a step of play.
     this.cutscene = new CutscenePlayer({
       kit: this.view, people: this.peopleSystem, audio: this.audio, cage: life.cage, player: this.player,
-      overlay: { show: (f) => (this.sceneOverlay ??= new CutsceneOverlay(this.ui.root)).show(f), hide: () => this.sceneOverlay?.hide() },
+      overlay: { show: (f) => this.showScene(f), hide: () => this.hideScene() },
       fade: (level) => this.handBackFade(level),
       anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
       input: () => this.frameInput, gate: () => this.sceneGate(), name: () => null, // the story's name for the player comes with the story (Task 12)
@@ -510,6 +512,9 @@ export class Game {
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });
+    // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
+    // (the scene's gate waits for it), so the fade is never held under a scene.
+    this.cutscene.startNext();
   }
 
   /** Where `id` is now, for a scene's anchors: someone the people leave out cannot anchor a scene, which then cannot be placed. */
@@ -517,6 +522,39 @@ export class Game {
     const pose = this.peopleSystem.poses.find((p) => p.id === id);
     if (!pose) throw new Error(`${id} is not in the base`);
     return { x: pose.x, z: pose.z, yaw: pose.yaw };
+  }
+
+  /**
+   * Draws a scene's overlay frame, and keeps two lengths on the run's UI for what sits by it (styles.css): the bar's
+   * height as the overlay draws it (`--cutscene-bar`, which the touch layer cannot read from the overlay's own), and how
+   * far up from the bottom the subtitle rows reach (`--cutscene-subs`). The skip ring and the touch Skip target both
+   * sit over the higher of the two, so they always coincide and no subtitle row ever runs under them. The rows are
+   * measured only when what they say, or the window's size, changes.
+   */
+  private showScene(f: OverlayFrame): void {
+    const root = this.ui.root, win = root.ownerDocument.defaultView, layout = this.sceneLayout;
+    (this.sceneOverlay ??= new CutsceneOverlay(root)).show(f);
+    const height = win?.innerHeight ?? 0;
+    const bar = letterboxPx(height, Math.min(1, Math.max(0, f.letterbox)));
+    if (bar !== layout.bar) {
+      layout.bar = bar;
+      root.style.setProperty('--cutscene-bar', `${bar}px`);
+    }
+    const said = `${f.line?.who}:${f.line?.text}|${f.live?.who}:${f.live?.text}|${win?.innerWidth}x${height}`;
+    if (said !== layout.subs) {
+      layout.subs = said;
+      let top = height;
+      for (const row of root.querySelectorAll('.cutscene-row:not([hidden])')) top = Math.min(top, row.getBoundingClientRect().top);
+      root.style.setProperty('--cutscene-subs', `${Math.ceil(height - top)}px`);
+    }
+  }
+
+  /** Takes a scene's overlay down, and the lengths it kept with it. */
+  private hideScene(): void {
+    this.sceneOverlay?.hide();
+    if (this.sceneLayout.bar < 0) return;
+    this.sceneLayout = { bar: -1, subs: '' };
+    for (const name of ['--cutscene-bar', '--cutscene-subs']) this.ui.root.style.removeProperty(name);
   }
 
   /** The black left over the world after a scene that ended faded, `level` 0 (clear) to 1 (black). */

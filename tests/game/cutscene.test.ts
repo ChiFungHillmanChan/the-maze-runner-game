@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -16,7 +17,7 @@ import { prepareBody, type CharacterKit, type Motion } from '../../src/render/ch
 import { VIEW_FOV } from '../../src/render/scene';
 import { SCENE_IDS, type SceneId } from '../../src/story/ids';
 import { ACTOR_SPEED, resolveAt, sceneFrame, type Scene } from '../../src/story/scene';
-import type { OverlayFrame } from '../../src/ui/cutscene';
+import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
 
 // The cutscene player (Task 9): it plays a scene's frames on real seconds while time stands still, films the shaft and
@@ -82,7 +83,7 @@ function rig() {
   cut.onDone = (id, skipped) => void done.push([id, skipped]);
   /** One frame of the game: a step of play (only while nothing pauses it), then the draw. */
   const frame = (dt = FRAME) => {
-    if (!cut.filming()) cut.step();
+    if (!cut.filming()) cut.startNext();
     const f = cut.advance(dt);
     cut.draw();
     return f;
@@ -257,6 +258,102 @@ test('a scene that ends faded hands back under its black, which clears over HAND
   q.run(HANDBACK_FADE + 2 * FRAME);
   expect(q.fades.at(-1)).toBe(0);
   expect(q.fades.length).toBeGreaterThan(HANDBACK_FADE / FRAME - 2);
+});
+
+test("a throw from the story's onDone is the story's: the scene ends once, the player is handed back, and the frames draw on", () => {
+  const r = rig();
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const end = { ref: 'player' as const, fwd: 2 };
+  scene('testPass', { length: 1, endAt: end });
+  scene('welcome', { length: 1 });
+  const want = resolveAt(end, r.anchors());
+  let calls = 0;
+  r.cut.onDone = () => {
+    calls++;
+    throw new Error('the story broke');
+  };
+  r.cut.play({ id: 'testPass' });
+  r.cut.play({ id: 'welcome' });
+  expect(() => r.run(1.2)).not.toThrow(); // watched to its end
+  expect(calls).toBe(1); // once: never run again as a scene that "could not be placed"
+  expect(error).toHaveBeenCalledOnce();
+  expect(warn).not.toHaveBeenCalled();
+  expect(r.audio.hushStory).not.toHaveBeenCalled(); // a watched end, not a skip
+  expect(r.player).toMatchObject({ x: want.x, z: want.z, yaw: want.yaw });
+  expect(r.overlay.hidden).toBe(1);
+  expect(r.cut.filming()).toBe(true); // the next scene still comes
+  expect(() => r.frame()).not.toThrow();
+  r.held.skip = true;
+  expect(() => r.run(0.6)).not.toThrow(); // and a skip that throws the same way
+  expect(calls).toBe(2);
+  expect(r.audio.hushStory).toHaveBeenCalledOnce();
+  expect(r.cut.filming()).toBe(false);
+  expect(r.cut.advance(FRAME)).toBeNull();
+});
+
+// --- The layout by the skip ring (styles.css; Node has no layout engine, so the rules' own lengths are worked out at
+// the sizes that matter, and the real rects were checked in headless Chromium: task report, fix round 1) ---------------
+
+const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+
+/** The declarations of every top-level rule with exactly this selector, later ones over earlier (as tests/ui/dialogueLayout). */
+function rule(selector: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const head = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{`, 'gm');
+  let found = 0;
+  for (const m of css.matchAll(head)) {
+    found++;
+    const body = css.slice(m.index + m[0].length, css.indexOf('}', m.index));
+    for (const d of body.split(';')) {
+      const [k, v] = d.split(/:(.+)/).map((x) => x?.trim());
+      if (k && v) out[k] = v;
+    }
+  }
+  expect(found, `a rule for ${selector}`).toBeGreaterThan(0);
+  return out;
+}
+
+/** A length in px: calc(), max() and var() worked out with `vars` (a var it is not given takes its fallback; the safe areas are 0). */
+function px(value: string, vars: Record<string, number>): number {
+  const js = value
+    .replace(/var\((--[\w-]+)(?:,\s*([^)]*))?\)/g, (_, name: string, fallback?: string) => `${vars[name] ?? (name.startsWith('--safe-') ? 0 : parseFloat(fallback ?? 'NaN'))}px`)
+    .replace(/calc\(/g, '(')
+    .replace(/max\(/g, 'Math.max(')
+    .replace(/(-?\d+(?:\.\d+)?)px/g, '$1');
+  expect(js.replaceAll('Math.max', ''), value).toMatch(/^[\d\s.+\-*(),]*$/); // nothing but numbers and sums left
+  return Function(`return ${js}`)() as number;
+}
+
+/** The phones and tablets a scene must work on, landscape, in CSS px. */
+const SIZES = [[568, 320], [667, 375], [1024, 768], [1366, 1024]] as const;
+/** How far up the subtitle rows reach, px from the bottom (Game measures it): none, one row, a long line, a long line and a live row, and more. */
+const REACH = [0, 24, 52, 70, 125, 200, 320];
+
+test('the touch Skip target always covers the skip ring, and no subtitle row ever runs under the ring, at every size', () => {
+  const ring = rule('.cutscene-skip'), dot = rule('.cutscene-skip-ring'), target = rule('.touch.touch-filming > .touch-skip');
+  const ringH = parseFloat(dot.height), ringW = parseFloat(dot.width), gap = parseFloat(ring.gap);
+  /** Room the target leaves left of the ring for the touch label ("Hold Skip", about 60px at 11px; measured in Chromium). */
+  const LABEL_ROOM = 100;
+  for (const [w, h] of SIZES) {
+    const bar = letterboxPx(h, CONFIG.SCENES.letterbox);
+    for (const reach of REACH) {
+      const vars = { '--cutscene-bar': bar, '--cutscene-subs': reach };
+      const at = `${w}x${h}, rows reaching ${reach}px`;
+      // The ring's box (its label beside it) and the target's, as px from the bottom and from the right.
+      const r = { bottom: px(ring.bottom, vars), right: px(ring.right, vars) };
+      const t = { bottom: px(target.bottom, vars), right: px(target.right, vars), height: parseFloat(target.height), width: parseFloat(target.width) };
+      expect(t.bottom, at).toBeLessThanOrEqual(r.bottom);
+      expect(t.bottom + t.height, at).toBeGreaterThanOrEqual(r.bottom + ringH);
+      expect(t.right, at).toBeLessThanOrEqual(r.right);
+      expect(t.right + t.width, at).toBeGreaterThanOrEqual(r.right + ringW + gap + LABEL_ROOM);
+      // The rows end below the ring, whatever they say: it rises over them.
+      expect(r.bottom, at).toBeGreaterThanOrEqual(reach + 6);
+      if (reach <= h / 2) expect(r.bottom + ringH, at).toBeLessThan(h); // on screen for rows up to half its height
+      // With short rows it keeps the overlay's own place, just over the lower bar.
+      if (reach <= Math.max(bar, 52)) expect(r.bottom, at).toBe(Math.max(bar, 52) + 6);
+    }
+  }
 });
 
 test('a skip hold never carries into the next scene, nor a hold begun before a scene starts', () => {

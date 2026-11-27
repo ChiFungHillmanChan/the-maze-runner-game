@@ -116,9 +116,10 @@ interface Playing {
 }
 
 /**
- * Plays the story's scenes, one at a time, in the order they were asked for (play). A scene starts only on a step of
- * play (no pause, no blackout, no escape) with nothing in the way (SceneGate), so one asked for during a talk plays
- * when the talk closes. Game calls advance() once a drawn frame before it places the camera, films the frame it
+ * Plays the story's scenes, one at a time, in the order they were asked for (play). A scene starts only at the end of
+ * a step of play (startNext: no pause, no blackout, no escape, and nothing in the step that caught the player) with
+ * nothing in the way (SceneGate), so one asked for during a talk plays when the talk closes. Game calls advance() once
+ * a drawn frame before it places the camera, films the frame it
  * returns (placeCamera, followShadow, dimLights), and draw() (as a run system, after base life) poses the cage and the
  * shaft, the props and the overlay. The shaft, cage and lights cues are its own; the other props go to setProps' view.
  */
@@ -156,8 +157,12 @@ export class CutscenePlayer implements RunSystem {
     this.props = v;
   }
 
-  /** On a step of play, the next scene waiting starts if nothing is in its way. */
-  step(): void {
+  /**
+   * At the end of a step of play, once the step has settled (Game calls it after the Husks: a catch in that very step
+   * has started the death fade, and no scene starts over it), the next scene waiting starts if nothing is in its way.
+   * Not RunSystem.step, which runs before the Husks.
+   */
+  startNext(): void {
     if (this.playing || this.queue.size === 0) return;
     const next = this.queue.next(sceneMayStart(this.host.gate()));
     if (next) this.start(next);
@@ -174,22 +179,26 @@ export class CutscenePlayer implements RunSystem {
     const p = this.playing;
     if (!p) return null;
     const { t, done } = cutsceneStep(p.t, realDt, p.scene.length, skipped, this.host.gate().tabHidden);
+    let f: SceneFrame | null = null;
     try {
+      // Only the placing is guarded: the sounds' spots, the frame and the actors.
       if (done !== 'skip') this.sound(p, t);
       p.t = t;
-      if (done) {
-        this.finish(done === 'skip');
-        return null;
+      if (!done) {
+        f = sceneFrame(p.scene, t, p.anchors);
+        this.host.people.stage('scene', f.actors.map((a) => ({ id: a.who, x: a.x, z: a.z, yaw: a.yaw, motion: a.motion })));
       }
-      const f = sceneFrame(p.scene, t, p.anchors);
-      this.host.people.stage('scene', f.actors.map((a) => ({ id: a.who, x: a.x, z: a.z, yaw: a.yaw, motion: a.motion })));
-      this.shot = f;
-      return f;
     } catch (e) {
       console.warn(`[shiftwall] the scene "${p.scene.id}" could not be placed, so it is skipped`, e);
       this.finish(true);
       return null;
     }
+    if (!f) {
+      this.finish(done === 'skip');
+      return null;
+    }
+    this.shot = f;
+    return f;
   }
 
   /** The frame on show: the cage and the shaft, the other props, and the overlay; and the black of a hand-back clearing. */
@@ -270,7 +279,8 @@ export class CutscenePlayer implements RunSystem {
    * leaves its black over the world to clear (HANDBACK_FADE). Then the story hears it.
    */
   private finish(skipped: boolean): void {
-    const p = this.playing!;
+    const p = this.playing;
+    if (!p) return; // once per scene
     const black = this.shot?.fade ?? 0; // the frame on screen as it ends
     if (black > this.black) [this.black, this.clearing] = [black, true];
     this.playing = this.shot = null;
@@ -291,6 +301,11 @@ export class CutscenePlayer implements RunSystem {
       camera.fov = VIEW_FOV;
       camera.updateProjectionMatrix();
     }
-    this.onDone?.(p.scene.id, skipped);
+    try {
+      this.onDone?.(p.scene.id, skipped);
+    } catch (e) {
+      // The story's own fault: the scene is over all the same, and the frame draws on.
+      console.error(`[shiftwall] the story failed on the end of the scene "${p.scene.id}"`, e);
+    }
   }
 }

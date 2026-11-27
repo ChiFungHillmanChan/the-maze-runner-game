@@ -3166,8 +3166,15 @@ html.touch-input .gfx-res input[type='range'] {
 /* Phase 4, the cutscene player (game/cutscene): the touch layer while a scene plays (ui/touchControls, `touch-filming`).
    Only the Skip button is up: a clear target over the scene's own skip hint and ring (ui/cutscene, which takes no
    touches, so a finger there lands on it). The stick, the look and every other button are gone, so nothing under the
-   ring can be pressed by mistake. The ring sits max(bar, 52px) + 6px up, right 14px in, 30px tall, its label to its
-   left; the button covers both. Out of a scene Skip is not there at all. */
+   ring can be pressed by mistake. Out of a scene Skip is not there at all.
+   The ring and the target sit on one line, at every size: `max(bar, subs, 52px) + 6px` up from the bottom, where the
+   bar is the letterbox's height as the overlay draws it and subs how far up the subtitle rows reach (Game showScene
+   keeps both on the run's UI). So the ring rises over a long subtitle rather than sit on it, and the target follows it.
+   The ring is 30px tall, right 14px in, its label to its left; the target runs 18px past it above and below. */
+.cutscene-skip {
+  bottom: calc(max(var(--cutscene-bar, 0px), var(--cutscene-subs, 0px), 52px) + 6px);
+}
+
 .touch-skip {
   display: none;
 }
@@ -3179,7 +3186,7 @@ html.touch-input .gfx-res input[type='range'] {
 .touch.touch-filming > .touch-skip {
   display: block;
   right: calc(2px + var(--safe-right));
-  bottom: 40px;
+  bottom: calc(max(var(--cutscene-bar, 0px), var(--cutscene-subs, 0px), 52px) + 6px - 18px);
   width: 168px;
   height: 66px;
   border-radius: 33px;

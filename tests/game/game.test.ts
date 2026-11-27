@@ -364,6 +364,37 @@ describe('a catch', () => {
     expect(g.people.trust).toEqual(taken); // ending it applied nothing more
     expect(g.people.trust[pose!.id]).toBe(Math.min(CONFIG.TRUST.max, trust + CONFIG.TRUST.talk)); // the opening counted, as ever
   });
+
+  test('in the step a waiting scene would start: the catch wins, so the death fade is not held under a scene', () => {
+    /** A run whose scene kit and cutscene overlay are stood in for (the fakes film nothing and have no DOM). */
+    const filmable = () => {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      r.tick();
+      Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+      vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+      return { r, g };
+    };
+    // With no catch, a scene asked for starts at the end of the next step.
+    const calm = filmable();
+    calm.g.cutscene.play({ id: 'gate1' });
+    calm.r.tick();
+    expect(calm.g.cutscene.filming()).toBe(true);
+    calm.g.stop(); // its frames off the shared queue
+    // A Husk catches the player in that very step: the death fade starts and the scene waits.
+    const { r, g } = filmable();
+    vi.spyOn(g.night, 'step').mockReturnValueOnce('caught');
+    g.cutscene.play({ id: 'gate1' });
+    r.tick();
+    expect(r.ui.blackout.active).toBe(true);
+    expect(g.cutscene.filming()).toBe(false);
+    r.tick(); // under the fade nothing starts it either
+    expect(g.cutscene.filming()).toBe(false);
+    // It was never lost: once the fade is done, the next step of play starts it (in the game a death has reloaded by then).
+    r.ui.blackout.finish();
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true);
+  });
 });
 
 describe('the figures under a pause', () => {
