@@ -11,6 +11,7 @@ import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
+import { copyStory, newStory, type StorySave } from '../story/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -149,8 +150,12 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
 /** Metres of overlap that still count as only touching. */
 const TOUCH = 1e-6;
 
-/** Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the morning of day 1. */
-export function continueTime(cycle: number): TimePoint {
+/**
+ * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the morning of day 1. The final
+ * run's save (`resume` 'dusk', finalSave) resumes at the dusk of day `cycle`.
+ */
+export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
+  if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
   return cycle === 0 ? { day: 1, phase: 'day', t: 0 } : { day: cycle, phase: 'dawn', t: 0 };
 }
 
@@ -162,24 +167,38 @@ export function continueTime(cycle: number): TimePoint {
 export function startSave(seed: number): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
   const seen = new Array<number>(CELL_COUNT).fill(-1);
-  return { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner() };
+  return { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story: newStory() };
 }
 
 /**
  * The dawn autosave (FlowAction 'save'): the run's pages (copied), counts and core door, the map as seen (`seen`,
  * MapMemory.toJSON()), where the player stands and faces, a snapshot of the run's people (snapshotPeople) and a copy of
- * its runner block (copyRunner), so the live state is never held by a save, resuming at the dawn of `cycle`.
+ * its runner block (copyRunner) and, when the run has one, a copy of its story (copyStory), so the live state is never
+ * held by a save, resuming at the dawn of `cycle`.
  */
 export function dawnSave(
   seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[], people: PeopleState,
-  runner: RunnerSave,
+  runner: RunnerSave, story?: StorySave,
 ): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = run;
   const { x, z, yaw } = player;
-  return {
+  const save: SaveData = {
     v: 4, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen, people: snapshotPeople(people),
     runner: copyRunner(runner),
   };
+  if (story) save.story = copyStory(story);
+  return save;
+}
+
+/**
+ * The final run's save, taken at its start: the run as it stands, where the player stands (`spot`), and a copy of the
+ * story, resuming at the dusk of day `day` (`cycle` is `day`, `resume` 'dusk': continueTime). A death in the final run
+ * reloads it, so the column is whole again.
+ */
+export function finalSave(
+  seed: number, day: number, run: RunState, spot: SavedSpot, memory: number[], people: PeopleState, runner: RunnerSave, story: StorySave,
+): SaveData {
+  return { ...dawnSave(seed, day, run, spot, memory, people, runner, story), resume: 'dusk' };
 }
 
 /**

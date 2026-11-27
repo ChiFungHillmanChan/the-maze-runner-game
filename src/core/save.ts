@@ -3,14 +3,15 @@ import { CONFIG } from '../config';
 // people/runner (both are pure layers).
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
+import { readStory, type StorySave } from '../story/state';
 import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
 import type { Stroke } from './mapMarks';
 
 // The dawn autosaves, three slots of them, and the player's settings, kept in a key-value store (localStorage in the
 // browser), plus a slot's save as a file to export and import. Nothing here throws: blocked or throwing storage, bad
-// JSON and saves of the wrong shape all read as "nothing saved". A save is v4: the run, its people (people/state) and
-// the player's running (people/runner). A v3 save, from before the runner block, still loads, as a v4 save with the
+// JSON and saves of the wrong shape all read as "nothing saved". A save is v4: the run, its people (people/state), the
+// player's running (people/runner) and, optionally, the story (story/state) and a dusk resume. A v3 save, from before the runner block, still loads, as a v4 save with the
 // runner block a new run starts with, so it has no map until its player passes the runner test; a v2 save, from before
 // there were people, gets a new run's people as well (ruling C7). The slot keys keep their v2 names, and writes and
 // exports are always v4.
@@ -67,6 +68,13 @@ export interface SaveData {
   people: PeopleSave;
   /** The runner test's pass and best time, and the map's forecast (people/runner copyRunner). */
   runner: RunnerSave;
+  /**
+   * The story: its name, the rescue, the trap, the core and the final run (story/state). Absent in a save from before
+   * Phase 4, which the game gives migrateStory's marks (C26); no version bump.
+   */
+  story?: StorySave;
+  /** 'dusk' for the final run's save, which resumes at the dusk of day `cycle` (a save at cycle 0 has no such dusk, so it reads without it); absent resumes at the dawn of `cycle`. */
+  resume?: 'dusk';
 }
 
 export interface SavedSpot {
@@ -180,6 +188,8 @@ function readSave(raw: unknown): SaveData | null {
   const people = s.v === 2 ? newPeople() : readPeople(s.people);
   const runner = s.v === 4 ? readRunner(s.runner) : newRunner();
   const out: SaveData = { v: 4, seed, cycle, pages: [...pages], caught, nightsOutside, seen, coreDoorOpen, people, runner };
+  if (s.story !== undefined) out.story = readStory(s.story);
+  if (s.resume === 'dusk' && cycle > 0) out.resume = 'dusk';
   if (pos === undefined) return out;
   const spot = readSpot(pos);
   return spot && { ...out, pos: spot };
@@ -221,11 +231,15 @@ export function clearSlot(kv: KV | null, slot: number): void {
   }
 }
 
-/** What the title shows of a slot. `day` is the day its run resumes in: cycle + 1. */
+/**
+ * What the title shows of a slot. `day` is the day its run resumes in: cycle + 1 at a dawn, and `cycle` itself at the
+ * dusk of the final run's save, where `evening` is true (it is absent at a dawn).
+ */
 export interface SlotSummary {
   slot: number;
   day: number;
   seed: number;
+  evening?: boolean;
 }
 
 /**
@@ -241,7 +255,8 @@ export interface UnreadableSlot {
 export type SlotState = SlotSummary | UnreadableSlot | null;
 
 /** What the title (or an export's name) shows of `save` in `slot`. */
-export const slotSummary = (slot: number, save: SaveData): SlotSummary => ({ slot, day: save.cycle + 1, seed: save.seed });
+export const slotSummary = (slot: number, save: SaveData): SlotSummary =>
+  save.resume === 'dusk' ? { slot, day: save.cycle, seed: save.seed, evening: true } : { slot, day: save.cycle + 1, seed: save.seed };
 
 /** Whether anything at all is stored under `key`; storage that can't be read holds nothing. */
 function holds(kv: KV | null, key: string): boolean {
