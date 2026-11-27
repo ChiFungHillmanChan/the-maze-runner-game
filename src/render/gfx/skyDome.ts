@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/examples/jsm/objects/Sky.js';
 import { mulberry32 } from '../../core/rng';
 import type { Sky } from '../sky';
-import { HAZE_FULL, HAZE_GONE, LOW_BAND, hazeOf, skyParams, type SkyParams } from './skyLook';
+import {
+  CLOUD_COVERAGE, CLOUD_DENSITY, HAZE_FULL, HAZE_GONE, LOW_BAND, NIGHT_BELOW, NIGHT_CLOUD, NIGHT_COVER, NIGHT_HORIZON, NIGHT_TOP, SKY_MAX,
+  hazeOf, skyParams, type SkyParams,
+} from './skyLook';
 
 // The physical sky (Task 4): one dome whose one shader sums three's Preetham sky (Sky.js, with its clouds), scaled down
 // and gone at night, and the mockup's painted night dome, then mixes in the haze, which is the fog's own colour toward
@@ -13,18 +16,7 @@ import { HAZE_FULL, HAZE_GONE, LOW_BAND, hazeOf, skyParams, type SkyParams } fro
 // still sky. envScene holds a second dome on the same uniforms with no sun disc, moon or stars, for the environment
 // light (Task 5).
 
-/** The sky's linear colour is capped here: keeps the half-float scene target and bloom's mips finite (white either way). */
-export const SKY_MAX = 64;
-
-/** The mockup's night dome (look C): zenith, horizon, below the horizon and cloud colours, and its cloud cover. */
-const NIGHT_TOP = 0x040a1c;
-const NIGHT_HORIZON = 0x121c34;
-const NIGHT_BELOW = 0x080a12;
-const NIGHT_CLOUD = 0x1a2236;
-const NIGHT_COVER = 0.25;
-/** The day dome's clouds (three's Sky). */
-const CLOUD_COVERAGE = 0.4;
-const CLOUD_DENSITY = 0.5;
+export { SKY_MAX };
 
 const STAR_COUNT = 2400;
 const STAR_SEED = 17;

@@ -5,8 +5,10 @@ import type { Route } from './finishPlan';
 
 // When the light from the sky is baked again (pure: no three, no DOM), for gfx/envLight. The sky is baked into an
 // environment map, live where a bake is cheap, or held where it is not: two maps baked once, at the start, a day's and
-// a night's. Live, a bake is due once the sky has moved enough to show, and not more often than every ENV_MIN_GAP_MS
-// unless it jumped. Nothing here reads a clock: the time since the last bake comes in.
+// a night's, each scaled to the sky's brightness (gfx/skyLight). Live, a bake is due once the sky has moved enough to
+// show, and not more often than every ENV_MIN_GAP_MS unless it jumped. Off, on a device that cannot draw into
+// half-float targets, nothing is baked and the hemisphere light carries the sky's share. Nothing here reads a clock:
+// the time since the last bake comes in.
 
 /** A timed bake this long or less (in ms, to the end of the graphics chip's work) runs live; a dearer one is held. */
 export const ENV_LIVE_MS = 8;
@@ -22,8 +24,18 @@ export const ENV_JUMP = 4;
 export const HELD_DAY: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
 export const HELD_NIGHT: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHT / 2 };
 
-/** 'live': baked again as the sky moves. 'held': the day map or the night map, baked once. */
-export type EnvMode = 'live' | 'held';
+/**
+ * The hemisphere light's intensity, off, for each unit of the sky's light that held would give (its intensity times
+ * skyLight of the sky its map is of: sky.env × skyLight(sky)). Set on the M5 with ?env=off, so Low's afternoon and dusk
+ * views come within 5 % of Low held's (R5-10).
+ */
+export const ENV_HEMI = 3.2;
+
+/**
+ * 'live': baked again as the sky moves. 'held': the day map or the night map, baked once, scaled to the sky. 'off': no
+ * environment at all (no half-float targets, R5-10, or the dev server's ?env=off); the hemisphere light carries it.
+ */
+export type EnvMode = 'live' | 'held' | 'off';
 
 /**
  * The mode for a timed bake of `bakeMs` on `route`: held on the direct route (Low, and every device without half-float
@@ -83,15 +95,24 @@ export function envDue(last: EnvKey, now: EnvKey, sinceMs: number): boolean {
 }
 
 /**
- * The held map for `sky`: the day's by the sun, the night's by the moon. The swap falls on the sun and moon hand-over,
- * where env is 0.15 and the light almost nothing.
+ * The held map for `sky`: the day's by the sun, the night's by the moon. The swap falls on the sun and moon hand-over;
+ * each map is scaled to the sky's light (heldIntensity), so the light does not jump there.
  */
 export function heldMap(sky: Sky): 'day' | 'night' {
   return sky.isMoon ? 'night' : 'day';
 }
 
-/** The dev server's ?env=live|held: the mode forced for the run, or undefined to let the run decide. */
+/**
+ * Held's intensity: the Sky's env, times the sky's light now over the light of the sky the held map is of (`bakedFrom`,
+ * skyLight of each), so the map gives about what a map of `sky` would (R5-8). Its light, intensity × bakedFrom, is
+ * env × skyLight(sky) whichever map is held: no jump at the swap.
+ */
+export function heldIntensity(env: number, light: number, bakedFrom: number): number {
+  return bakedFrom > 0 ? (env * light) / bakedFrom : 0;
+}
+
+/** The dev server's ?env=live|held|off: the mode forced for the run, or undefined to let the run decide. */
 export function envForced(search: string): EnvMode | undefined {
   const v = new URLSearchParams(search).get('env');
-  return v === 'live' || v === 'held' ? v : undefined;
+  return v === 'live' || v === 'held' || v === 'off' ? v : undefined;
 }

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
-import { EnvLight, pmremBaker } from './gfx/envLight';
-import { HELD_DAY, HELD_NIGHT, envForced } from './gfx/envPolicy';
+import { EnvLight, envFixed, pmremBaker } from './gfx/envLight';
+import { HELD_DAY, HELD_NIGHT } from './gfx/envPolicy';
 import { Finish, floatTargets } from './gfx/finish';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
@@ -246,10 +246,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation).
   const sky = new SkyDome();
   scene.add(sky.group);
-  // The light from the sky (gfx/envLight): baked at the first compile, live or held; the dev server's ?env= forces it.
-  const devPage = import.meta.env.DEV && typeof location !== 'undefined';
-  const env = new EnvLight(scene, sky, pmremBaker(renderer), devPage ? envForced(location.search) : undefined);
-  if (devPage) env.report = (line) => console.log(`ENV ${JSON.stringify(line)}`);
+  // The light from the sky (gfx/envLight): baked at the first compile, live or held; off without half-float targets
+  // (R5-10); the dev server's ?env= forces it.
+  const env = new EnvLight(scene, sky, pmremBaker(renderer), envFixed(renderer));
+  if (import.meta.env.DEV && typeof location !== 'undefined') env.report = (line) => console.log(`ENV ${JSON.stringify(line)}`);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
   skyHooks.set(scene, (s: Sky): void => {
@@ -260,6 +260,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     sky.set(s);
     pageGlows.set(s);
     env.update(s, performance.now()); // after the dome: a live bake is of this frame's sky
+    hemi.intensity += env.hemi; // off, the hemisphere carries the sky's light: on applySky's ambient, before dimLights
   });
   // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold), and the pages' glows take
   // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.

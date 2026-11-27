@@ -4,9 +4,10 @@ import { CONFIG } from '../../../src/config';
 import type { Phase, TimePoint } from '../../../src/core/clock';
 import { EnvLight, pmremBaker, warmEnv, type EnvBaker, type EnvReport } from '../../../src/render/gfx/envLight';
 import {
-  ENV_JUMP, ENV_MIN_GAP_MS, HELD_DAY, HELD_NIGHT, envKey, envMoved, heldMap, type EnvKey, type EnvMode,
+  ENV_HEMI, ENV_JUMP, ENV_MIN_GAP_MS, HELD_DAY, HELD_NIGHT, envKey, envMoved, heldIntensity, heldMap, type EnvKey, type EnvMode,
 } from '../../../src/render/gfx/envPolicy';
 import { SkyDome } from '../../../src/render/gfx/skyDome';
+import { skyLight } from '../../../src/render/gfx/skyLight';
 import { skyAt, type Sky } from '../../../src/render/sky';
 
 /**
@@ -34,17 +35,18 @@ vi.mock('three', async (orig) => {
   return { ...real, PMREMGenerator };
 });
 
-/** The least renderer pmremBaker runs on: its frame count, and its 1 x 1 reads. */
-function fakeRenderer() {
+/** The least renderer pmremBaker runs on: its frame count, its 1 x 1 reads, and whether it can draw into half-float targets. */
+function fakeRenderer(float = true) {
   const reads: unknown[][] = [];
   const renderer = {
     info: { render: { frame: 40 } },
     readRenderTargetPixels: (...args: unknown[]) => void reads.push(args),
+    extensions: { has: (name: string) => float && name === 'EXT_color_buffer_float' },
   };
   return { renderer: renderer as unknown as THREE.WebGLRenderer, reads, info: renderer.info };
 }
 
-test('pmremBaker: one PMREMGenerator per renderer for the session; a bake is no frame; a timed bake waits out the bake before, reads one pixel of its own, then frees it', () => {
+test('pmremBaker: one PMREMGenerator per renderer for the session; a bake is no frame; the timing warms with one bake, read, then takes the median of three, each read, all freed (R5-9)', () => {
   const a = fakeRenderer(), b = fakeRenderer();
   const made = pmrem.made.length;
   const bakerA = pmremBaker(a.renderer), envScene = new THREE.Scene();
@@ -56,19 +58,24 @@ test('pmremBaker: one PMREMGenerator per renderer for the session; a bake is no 
   expect(a.info.render.frame).toBe(40); // its six draws are not frames
   expect(map.texture).toBeInstanceOf(THREE.Texture);
   const targets = pmrem.targets.length;
+  // The clock: the three timed bakes take 10, 3 and 7 ms; their median is 7.
+  const clock = [0, 10, 10, 13, 13, 20];
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock.shift() ?? 99);
   const ms = bakerA.timeBake(envScene);
-  expect(ms).toBeGreaterThanOrEqual(0);
-  // First the map baked before (the chip done with it before the clock starts), then the timed one's.
-  expect(a.reads.map((r) => r[0])).toEqual([map, pmrem.targets[targets]]);
-  const [, x, y, w, h, buffer, face] = a.reads[1];
-  expect([x, y, w, h, face]).toEqual([0, 0, 1, 1, 0]);
-  expect(buffer).toBeInstanceOf(Uint16Array); // the map is half-float
-  expect(pmrem.targets[targets].disposed).toBe(1);
-  expect(map.disposed).toBe(0); // the map read first is the caller's still
+  now.mockRestore();
+  expect(ms).toBe(7);
+  expect(clock).toEqual([]); // the clock ran round the timed bakes only
+  // The warm bake (its read waits out every bake before it, the build's two), then the three timed ones, each read.
+  const own = pmrem.targets.slice(targets);
+  expect(own).toHaveLength(4);
+  expect(a.reads.map((r) => r[0])).toEqual(own);
+  for (const [, x, y, w, h, buffer, face] of a.reads) {
+    expect([x, y, w, h, face]).toEqual([0, 0, 1, 1, 0]);
+    expect(buffer).toBeInstanceOf(Uint16Array); // the map is half-float
+  }
+  expect(own.map((t) => t.disposed)).toEqual([1, 1, 1, 1]);
+  expect(map.disposed).toBe(0); // the caller's map is not touched
   expect(a.info.render.frame).toBe(40);
-  bakerA.timeBake(envScene); // with no bake since: one read, its own
-  expect(a.reads).toHaveLength(3);
-  expect(a.reads[2][0]).toBe(pmrem.targets[targets + 1]);
 });
 
 test('warmEnv: one throwaway bake of the day sky, freed; nothing once the renderer has baked', () => {
@@ -83,6 +90,18 @@ test('warmEnv: one throwaway bake of the day sky, freed; nothing once the render
   pmremBaker(baked.renderer).bake(new THREE.Scene()); // a run built first
   warmEnv(baked.renderer);
   expect(pmrem.targets.length).toBe(targets + 2);
+});
+
+test('R5-10: warmEnv bakes nothing on a device without half-float targets, nor under the dev server\'s ?env=off', () => {
+  const made = pmrem.made.length, targets = pmrem.targets.length;
+  warmEnv(fakeRenderer(false).renderer);
+  vi.stubGlobal('location', { search: '?shots=1&env=off' });
+  try {
+    warmEnv(fakeRenderer().renderer);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect([pmrem.made.length, pmrem.targets.length]).toEqual([made, targets]);
 });
 
 /** One map a counting baker made: its texture, how often it was disposed, and the night the dome held as it was baked. */
@@ -113,9 +132,11 @@ function countingBaker(ms = 5) {
   return { baker, made, timed: () => timed };
 }
 
-function rig(opts: { ms?: number; mode?: EnvMode } = {}) {
+/** An EnvLight on a counting baker, on the passes route unless `route` says otherwise (applyGraphics sets it first). */
+function rig(opts: { ms?: number; mode?: EnvMode; route?: 'direct' | 'passes' } = {}) {
   const scene = new THREE.Scene(), dome = new SkyDome(), counting = countingBaker(opts.ms);
   const env = new EnvLight(scene, dome, counting.baker, opts.mode);
+  env.setRoute(opts.route ?? 'passes');
   return { scene, dome, env, ...counting };
 }
 
@@ -134,7 +155,7 @@ function* wholeDay(step = 0.25): Generator<{ tp: TimePoint; sky: Sky; nowMs: num
 
 const build = (env: EnvLight): void => env.build(skyAt(HELD_DAY), skyAt(HELD_NIGHT));
 
-test('build bakes the day map from the day sky and the night map from the night sky, times a third, and sets the day map', () => {
+test('build bakes the day map from the day sky and the night map from the night sky, times the bake, and sets the day map', () => {
   const { env, made, timed, scene } = rig();
   expect(env.built).toBe(false);
   build(env);
@@ -145,6 +166,29 @@ test('build bakes the day map from the day sky and the night map from the night 
   expect(scene.environment).toBe(made[0].texture); // on the scene before the lit materials compile
   build(env); // once only
   expect([made.length, timed(), env.bakes]).toEqual([2, 1, 2]);
+});
+
+test('R5-9: a direct plan times no bake (held is decided without one); a passes plan does', () => {
+  const direct = rig({ route: 'direct', ms: 1 });
+  const heard: EnvReport[] = [];
+  direct.env.report = (line) => heard.push(line);
+  build(direct.env);
+  expect([direct.timed(), direct.made.length, direct.env.mode]).toEqual([0, 2, 'held']);
+  expect(heard).toEqual([{ build: expect.any(Number), timed: null, mode: 'held' }]);
+  const passes = rig({ route: 'passes', ms: 6 });
+  build(passes.env);
+  expect([passes.timed(), passes.env.mode]).toEqual([1, 'live']);
+});
+
+test('R5-9: a plan that turns to passes mid-run with no timing taken stays held for the run, and never times a bake', () => {
+  const { env, timed, made } = rig({ route: 'direct', ms: 1 });
+  build(env);
+  env.setRoute('passes'); // a menu change to High, or keep-smooth stepping up
+  expect(env.mode).toBe('held');
+  for (const { sky, nowMs } of wholeDay(1)) env.update(sky, nowMs);
+  env.setRoute('direct');
+  env.setRoute('passes');
+  expect([env.mode, timed(), made.length, env.bakes]).toEqual(['held', 0, 2, 2]);
 });
 
 test('held never bakes after build; live bakes when due and frees the map it replaces', () => {
@@ -207,7 +251,8 @@ test('live bakes the sky it is given: the dome is set from it first', () => {
   expect(made.at(-1)!.night).toBeCloseTo(skyAt({ day: 1, phase: 'dusk', t: 50 }).night, 9);
 });
 
-test('the intensity is the Sky\'s, every frame, in both modes, built or not; before build nothing is baked', () => {
+test('the intensity: the Sky\'s every frame before build and live; held, the Sky\'s scaled to the sky\'s light (R5-8); before build nothing is baked', () => {
+  const dayLight = skyLight(skyAt(HELD_DAY)), nightLight = skyLight(skyAt(HELD_NIGHT));
   for (const mode of ['live', 'held', undefined] as const) {
     const { env, scene, made } = rig({ mode });
     for (const { sky, nowMs } of wholeDay(5)) {
@@ -220,8 +265,35 @@ test('the intensity is the Sky\'s, every frame, in both modes, built or not; bef
     build(env);
     for (const { sky, nowMs } of wholeDay(5)) {
       env.update(sky, nowMs + 1e7);
-      expect(scene.environmentIntensity).toBe(sky.env);
+      const want = env.mode === 'held' ? heldIntensity(sky.env, skyLight(sky), heldMap(sky) === 'day' ? dayLight : nightLight) : sky.env;
+      expect(scene.environmentIntensity, `${mode}`).toBeCloseTo(want, 12);
+      expect(env.hemi).toBe(0);
     }
+  }
+  const noon = rig({ mode: 'held' });
+  build(noon.env);
+  noon.env.update(skyAt(HELD_DAY), 0);
+  expect(noon.scene.environmentIntensity).toBeCloseTo(skyAt(HELD_DAY).env, 12); // the day map's own sky: as it was
+});
+
+test('R5-8: held\'s light (its intensity times the light of the sky its map is of) is the sky\'s own, so the swap moves nothing', () => {
+  const { env, scene } = rig({ mode: 'held' });
+  build(env);
+  const ofMap = (): number => (scene.environment === null ? NaN : scene.environment === env['held']!.day.texture ? skyLight(skyAt(HELD_DAY)) : skyLight(skyAt(HELD_NIGHT)));
+  const light = (tp: TimePoint, nowMs: number): number => {
+    env.update(skyAt(tp), nowMs);
+    return scene.environmentIntensity * ofMap();
+  };
+  // Each hand-over, a millisecond either side (the sky itself moves some 3 % in a tenth of a second there): the map
+  // changes, its light does not jump.
+  for (const [before, after] of [
+    [{ day: 1, phase: 'dusk', t: CONFIG.DUSK - 0.001 }, { day: 1, phase: 'night', t: 0.001 }],
+    [{ day: 1, phase: 'night', t: CONFIG.NIGHT - 0.001 }, { day: 2, phase: 'dawn', t: 0.001 }],
+  ] as [TimePoint, TimePoint][]) {
+    const a = light(before, 0), shownA = scene.environment, b = light(after, 100), shownB = scene.environment;
+    expect(shownA).not.toBe(shownB); // the swap
+    expect(Math.abs(b / a - 1)).toBeLessThan(0.005);
+    expect(a).toBeCloseTo(skyAt(before).env * skyLight(skyAt(before)), 12);
   }
 });
 
@@ -262,13 +334,11 @@ test('held after a restored context: both maps again, the dome back on the frame
 });
 
 test('R5-3: the mode: a direct plan holds whatever the timed bake; the passes route by it; a plan change re-decides without a bake', () => {
-  const direct = rig({ ms: 1 });
-  direct.env.setRoute('direct');
+  const direct = rig({ ms: 1, route: 'direct' });
   build(direct.env);
   expect(direct.env.mode).toBe('held');
 
   const cheap = rig({ ms: 6 });
-  cheap.env.setRoute('passes');
   build(cheap.env);
   expect(cheap.env.mode).toBe('live');
   const dear = rig({ ms: 9 });
@@ -300,8 +370,7 @@ test('R5-3: the mode: a direct plan holds whatever the timed bake; the passes ro
 });
 
 test('the constructor\'s mode (the dev server\'s ?env=) wins over the route and the timing', () => {
-  const live = rig({ ms: 50, mode: 'live' });
-  live.env.setRoute('direct');
+  const live = rig({ ms: 50, mode: 'live', route: 'direct' });
   build(live.env);
   expect(live.env.mode).toBe('live');
   const held = rig({ ms: 1, mode: 'held' });
@@ -310,9 +379,32 @@ test('the constructor\'s mode (the dev server\'s ?env=) wins over the route and 
   expect(held.env.mode).toBe('held');
 });
 
+test('R5-10: off (no half-float targets, or ?env=off): nothing bakes, no environment ever, and the hemisphere carries held\'s light', () => {
+  const { env, scene, made, timed } = rig({ mode: 'off' });
+  const heard: EnvReport[] = [];
+  env.report = (line) => heard.push(line);
+  build(env);
+  expect(env.built).toBe(true);
+  expect(env.mode).toBe('off');
+  expect(heard).toEqual([{ build: expect.any(Number), timed: null, mode: 'off' }]);
+  env.setRoute('direct');
+  env.setRoute('passes');
+  for (const { sky, nowMs } of wholeDay(2)) {
+    env.update(sky, nowMs);
+    expect(scene.environment).toBeNull();
+    // held's light: its intensity times the light of its map's sky, which is the sky's own (R5-8)
+    expect(env.hemi).toBeCloseTo(ENV_HEMI * sky.env * skyLight(sky), 12);
+  }
+  env.contextRestored();
+  env.update(skyAt(HELD_DAY), 1e9);
+  expect([made.length, timed(), env.bakes]).toEqual([0, 0, 0]);
+  expect(scene.environment).toBeNull();
+  env.dispose();
+  expect(scene.environment).toBeNull();
+});
+
 test('the report: the build\'s cost and mode, then at the frame after each bake its mode and the baking frame\'s interval', () => {
   const { env } = rig({ ms: 6.04 });
-  env.setRoute('passes');
   const heard: EnvReport[] = [];
   env.report = (line) => heard.push(line);
   build(env);

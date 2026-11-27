@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import { skyAt, type Sky } from '../sky';
-import { HELD_DAY, envDue, envKey, envMode, heldMap, type EnvKey, type EnvMode } from './envPolicy';
+import { ENV_HEMI, HELD_DAY, envDue, envForced, envKey, envMode, heldIntensity, heldMap, type EnvKey, type EnvMode } from './envPolicy';
+import { floatTargets } from './finish';
 import type { Route } from './finishPlan';
 import { SkyDome } from './skyDome';
+import { skyLight } from './skyLight';
 
 // The light from the sky (Task 5): the sky dome's env scene (SkyDome.envScene: the dome on the same uniforms, with no sun
 // disc, moon or stars) baked into an environment map (three's PMREM), which lights every MeshStandardMaterial through
 // scene.environment, at the Sky's env. Live where a bake is cheap, held where it is not (gfx/envPolicy): the day map and
-// the night map are baked once, behind the loading, and a third bake is timed; live, the sky is baked again as it moves.
-// Weak machines never bake in play (R5-3). MeshBasicMaterial takes no environment, so the story's held pieces
-// (gfx/unlit) are as they were.
+// the night map are baked once, behind the loading, and on the passes route the bake is timed; live, the sky is baked
+// again as it moves; held, the map is scaled to the sky's light (gfx/skyLight, R5-8). Weak machines never bake in play
+// (R5-3), and a device that cannot draw into half-float targets never bakes at all: off, the hemisphere light carries
+// the sky's share (R5-10). MeshBasicMaterial takes no environment, so the story's held pieces (gfx/unlit) are as they
+// were.
 
 /** The near and far planes of the cube camera a bake renders with: the dome is at infinity, so any will do. */
 const BAKE_NEAR = 0.1;
@@ -23,9 +27,12 @@ export interface EnvMap {
 
 export interface EnvBaker {
   bake(envScene: THREE.Scene): EnvMap;
-  /** One more bake, timed to the end of the graphics chip's work, in ms. */
+  /** What a bake costs, in ms, each timed to the end of the graphics chip's work: build only, on the passes route. */
   timeBake(envScene: THREE.Scene): number;
 }
+
+/** The timed bakes timeBake takes the median of, after its warm one (R5-9). */
+const TIMED_BAKES = 3;
 
 const generators = new WeakMap<THREE.WebGLRenderer, THREE.PMREMGenerator>();
 /** The renderers whose PMREM shaders have run once (a bake or warmEnv): warmEnv does nothing more on them. */
@@ -44,15 +51,12 @@ export function pmremBaker(renderer: THREE.WebGLRenderer): EnvBaker {
   }
   const generator = pmrem;
   const pixel = new Uint16Array(4);
-  /** The last map baked: timeBake reads it first, so the chip is done with it before the clock starts. */
-  let last: THREE.WebGLCubeRenderTarget | null = null;
   /** A 1 x 1 read of a map, which comes back only once the chip has drawn all of it: build only, never in play (R5-4). */
   const read = (target: THREE.WebGLCubeRenderTarget): void => renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel, 0);
   const bake = (envScene: THREE.Scene): THREE.WebGLCubeRenderTarget => {
     const render = renderer.info.render, frame = render.frame;
     try {
-      last = generator.fromScene(envScene, 0, BAKE_NEAR, BAKE_FAR);
-      return last;
+      return generator.fromScene(envScene, 0, BAKE_NEAR, BAKE_FAR);
     } finally {
       render.frame = frame;
       warmed.add(renderer);
@@ -61,34 +65,51 @@ export function pmremBaker(renderer: THREE.WebGLRenderer): EnvBaker {
   return {
     bake,
     timeBake(envScene) {
-      // The bakes before it are done first (the build's day and night maps, some 3 x a bake's time on a busy chip), or
-      // their work would be timed as this one's.
-      if (last !== null) read(last);
-      const t0 = performance.now();
-      const target = bake(envScene);
-      read(target);
-      const ms = performance.now() - t0;
-      target.dispose();
-      last = null;
-      return ms;
+      // One warm bake, read: the chip is done with it and every bake before it (the build's day and night maps, some
+      // 3 x a bake's time on a busy chip) before the clock starts. Then the median of three, each read (R5-9).
+      const warm = bake(envScene);
+      read(warm);
+      warm.dispose();
+      const times: number[] = [];
+      for (let i = 0; i < TIMED_BAKES; i++) {
+        const t0 = performance.now();
+        const target = bake(envScene);
+        read(target);
+        times.push(performance.now() - t0);
+        target.dispose();
+      }
+      return times.sort((a, b) => a - b)[TIMED_BAKES >> 1];
     },
   };
 }
 
 /**
+ * The mode a run is held to whatever its route and timing: off on a device that cannot draw into half-float targets
+ * (R5-10), else the dev server's ?env=live|held|off; undefined to let the run decide.
+ */
+export function envFixed(renderer: THREE.WebGLRenderer): EnvMode | undefined {
+  if (!floatTargets(renderer)) return 'off';
+  return import.meta.env.DEV && typeof location !== 'undefined' ? envForced(location.search) : undefined;
+}
+
+/**
  * One throwaway bake of a noon sky, for the idle warm steps (main.ts), so the first run does not pay the PMREM
- * shaders' compile. Nothing once the renderer has baked: a run started first has paid it already.
+ * shaders' compile. Nothing once the renderer has baked: a run started first has paid it already; nothing off, where
+ * nothing ever bakes.
  */
 export function warmEnv(renderer: THREE.WebGLRenderer): void {
-  if (warmed.has(renderer)) return;
+  if (warmed.has(renderer) || envFixed(renderer) === 'off') return;
   const dome = new SkyDome();
   dome.set(skyAt(HELD_DAY));
   pmremBaker(renderer).bake(dome.envScene).dispose();
   dome.dispose();
 }
 
-/** What the light tells the dev server (its ENV lines): each bake's mode and frame interval, and the build's cost. */
-export type EnvReport = { mode: EnvMode; ms: number } | { build: number; timed: number; mode: EnvMode };
+/**
+ * What the light tells the dev server (its ENV lines): each bake's mode and frame interval, and the build's cost, with
+ * the timed bake's (null where none was timed: the direct route, or off).
+ */
+export type EnvReport = { mode: EnvMode; ms: number } | { build: number; timed: number | null; mode: EnvMode };
 
 const tenths = (ms: number): number => Math.round(ms * 10) / 10;
 const key = (): EnvKey => ({ x: 0, y: 0, z: 0, night: 0, r: 0, g: 0, b: 0 });
@@ -105,9 +126,12 @@ const copyKey = (from: EnvKey, to: EnvKey): void => {
 export class EnvLight {
   /** The day map and the night map: baked at build, kept until dispose; null before build, and after a lost context. */
   private held: { day: EnvMap; night: EnvMap } | null = null;
-  /** The skies the held maps are of, and their keys. */
+  /** The skies the held maps are of, their keys, and their light (skyLight). */
   private daySky: Sky | null = null;
   private nightSky: Sky | null = null;
+  private dayLight = 0;
+  private nightLight = 0;
+  private _hemi = 0;
   private readonly dayKey = key();
   private readonly nightKey = key();
   /** Live, the last map baked, while it is the one on the scene. */
@@ -116,7 +140,7 @@ export class EnvLight {
   private readonly last = key();
   private lastAt = -Infinity;
   private readonly now = key();
-  /** The timed bake (ms), and the draw route in force. */
+  /** The timed bake (ms; Infinity until one is timed, so passes holds), and the draw route in force. */
   private timed = Infinity;
   private route: Route = 'direct';
   /** The context came back: live, the next update bakes whatever the sky. */
@@ -132,7 +156,7 @@ export class EnvLight {
    */
   report: ((line: EnvReport) => void) | null = null;
 
-  /** `mode`, when given, is the run's whatever the route and the timing (the dev server's ?env=live|held). */
+  /** `mode`, when given, is the run's whatever the route and the timing (envFixed: off, or the dev server's ?env=). */
   constructor(
     private readonly scene: THREE.Scene,
     private readonly dome: SkyDome,
@@ -156,25 +180,41 @@ export class EnvLight {
   }
 
   /**
+   * What the hemisphere light adds this frame (the sky hook adds it to the Sky's ambient, before dimLights): off,
+   * ENV_HEMI for each unit of the light held would give, its intensity times its map's sky's light, which is
+   * sky.env × skyLight(sky) for either map, so it does not jump at the swap (R5-10); 0 in the other modes.
+   */
+  get hemi(): number {
+    return this._hemi;
+  }
+
+  /**
    * Once, behind the loading (the kit's compile, before the lit materials compile): bakes the day map from `day` and
-   * the night map from `night`, times a third bake, and picks the mode. The day map goes on the scene, which is never
-   * without one again: a null would change every lit material's program. The dome is left at `night`; the next frame's
-   * sky sets it.
+   * the night map from `night`, on the passes route times the bake (R5-9), and picks the mode. The day map goes on the
+   * scene, which is never without one again: a null would change every lit material's program. The dome is left at
+   * `night`; the next frame's sky sets it. Off, nothing is baked and the scene never has a map.
    */
   build(day: Sky, night: Sky): void {
     if (this._built) return;
     const t0 = performance.now();
     this.daySky = day;
     this.nightSky = night;
+    this.dayLight = skyLight(day);
+    this.nightLight = skyLight(night);
     envKey(day, this.dayKey);
     envKey(night, this.nightKey);
-    this.bakeHeld();
-    this.timed = this.baker.timeBake(this.dome.envScene);
     this._built = true;
-    this.decide();
-    this.scene.environment = this.held!.day.texture;
-    copyKey(this.dayKey, this.last);
-    this.report?.({ build: tenths(performance.now() - t0), timed: tenths(this.timed), mode: this._mode });
+    if (this._mode !== 'off') {
+      this.bakeHeld();
+      // A direct plan holds whatever a bake costs, so it times none: no readback (R5-9). A plan that turns to passes
+      // later has no timing, so it holds for the run.
+      if (this.route === 'passes') this.timed = this.baker.timeBake(this.dome.envScene);
+      this.decide();
+      this.scene.environment = this.held!.day.texture;
+      copyKey(this.dayKey, this.last);
+    }
+    const timed = Number.isFinite(this.timed) ? tenths(this.timed) : null;
+    this.report?.({ build: tenths(performance.now() - t0), timed, mode: this._mode });
   }
 
   /** The draw route in force (applyGraphics): the mode is decided again from the bake already timed, with no new bake. */
@@ -184,14 +224,20 @@ export class EnvLight {
   }
 
   /**
-   * Each frame, from the sky hook: the environment's intensity is the Sky's, always; once built, the map: in held, the
-   * day's or the night's (heldMap), in live, a bake when one is due. Allocates nothing unless it bakes.
+   * Each frame, from the sky hook: the environment's intensity is the Sky's (before build, and live); once built, the
+   * map: in held, the day's or the night's (heldMap), its intensity scaled to the sky's light (R5-8), in live, a bake
+   * when one is due. Off, the hemisphere's share. Allocates nothing unless it bakes.
    */
   update(sky: Sky, nowMs: number): void {
     this.scene.environmentIntensity = sky.env;
+    this._hemi = 0;
     if (this.bakedAt !== null) {
       this.report?.({ mode: this._mode, ms: tenths(nowMs - this.bakedAt) });
       this.bakedAt = null;
+    }
+    if (this._mode === 'off') {
+      this._hemi = ENV_HEMI * sky.env * skyLight(sky);
+      return;
     }
     if (!this._built) return;
     envKey(sky, this.now);
@@ -203,6 +249,7 @@ export class EnvLight {
       }
       const night = heldMap(sky) === 'night';
       this.show(night ? this.held!.night : this.held!.day, night ? this.nightKey : this.dayKey);
+      this.scene.environmentIntensity = heldIntensity(sky.env, skyLight(sky), night ? this.nightLight : this.dayLight);
     } else if (this.restored || envDue(this.last, this.now, nowMs - this.lastAt)) {
       this.dome.set(sky);
       const next = this.baker.bake(this.dome.envScene);

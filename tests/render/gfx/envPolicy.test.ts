@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import {
-  ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, envDue, envForced, envKey, envMode, envMoved, heldMap, type EnvKey,
+  ENV_HEMI, ENV_JUMP, ENV_LEVEL, ENV_LIVE_MS, ENV_MIN_GAP_MS, ENV_SUN_DEG, envDue, envForced, envKey, envMode, envMoved, heldIntensity, heldMap,
+  type EnvKey,
 } from '../../../src/render/gfx/envPolicy';
 import { skyAt, type Sky } from '../../../src/render/sky';
 
@@ -77,11 +78,26 @@ test('envKey: the light\'s direction, the night amount and the sun\'s colour 0..
   });
 });
 
-test('the dev server\'s ?env=live|held, and nothing else', () => {
+test('the dev server\'s ?env=live|held|off, and nothing else', () => {
   expect(envForced('?env=live')).toBe('live');
   expect(envForced('?shots=1&env=held')).toBe('held');
-  expect(envForced('?env=off')).toBeUndefined();
+  expect(envForced('?env=off')).toBe('off');
+  expect(envForced('?env=none')).toBeUndefined();
   expect(envForced('')).toBeUndefined();
+});
+
+test('R5-8: held\'s intensity is the Sky\'s env times the sky\'s light over its map\'s; its light is env x the sky\'s light', () => {
+  expect(heldIntensity(0.15, 1, 1)).toBe(0.15);
+  expect(heldIntensity(0.05, 0.3, 1.2)).toBeCloseTo(0.0125, 15);
+  for (const [env, light, from] of [[0.6, 0.007, 0.007], [0.15, 0.007, 1.13], [0.05, 0.2, 0.007]]) {
+    expect(heldIntensity(env, light, from) * from).toBeCloseTo(env * light, 15);
+  }
+  expect(heldIntensity(0.15, 1, 0)).toBe(0); // a black map's sky: nothing, not Infinity
+});
+
+test('R5-10: ENV_HEMI is a positive, finite share', () => {
+  expect(ENV_HEMI).toBeGreaterThan(0);
+  expect(Number.isFinite(ENV_HEMI)).toBe(true);
 });
 
 test('envPolicy stays pure: no three, no DOM', () => {
