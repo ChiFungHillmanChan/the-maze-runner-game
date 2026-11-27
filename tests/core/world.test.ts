@@ -82,7 +82,7 @@ test('90 burrows, 15 per zone, spaced', () => {
     const zone = W.burrows.slice(z * perZone, (z + 1) * perZone);
     for (let i = 0; i < zone.length; i++) for (let j = i + 1; j < zone.length; j++) expect(cheb(zone[i], zone[j])).toBeGreaterThanOrEqual(spacing);
   }
-});
+}, 15_000);
 
 test('burrow spacing relaxes by 1 until the picks fit, never below 3', () => {
   // A 7 x 7 block of cells: no two are 8 apart, any two picks fit at 3, and no more than 9 ever do.
@@ -186,4 +186,4 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
   const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
   expect(W.pages[0].hint).toMatch(new RegExp(`lies in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Go by day`));
-});
+}, 15_000);

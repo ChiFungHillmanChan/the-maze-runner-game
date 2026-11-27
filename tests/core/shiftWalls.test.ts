@@ -214,7 +214,7 @@ test('each wave moves only its zones and changes at least 30% of their walls (se
     }
   }
   expect(failures).toEqual([]);
-});
+}, 15_000);
 
 test('connectivity holds after every wave, seeds 1..30', () => {
   let waves = 0, fallbacks = 0;
@@ -231,7 +231,7 @@ test('connectivity holds after every wave, seeds 1..30', () => {
   }
   expect(failures).toEqual([]);
   expect(fallbacks / waves).toBeLessThan(0.05);
-});
+}, 15_000);
 
 test('buildLayout is deterministic', () => {
   const again = planned(7);

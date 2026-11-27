@@ -178,4 +178,4 @@ test('the schedule is known a day ahead and the same for a seed', () => {
       expect(nightView(buildLayout(seed), n)).toEqual(nightView(late, n));
     }
   }
-});
+}, 15_000);

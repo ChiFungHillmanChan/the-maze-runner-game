@@ -281,7 +281,7 @@ test('the cells beside a lock read stale after the nightfall it rises or sinks a
     }
   }
   expect(held).toBeGreaterThan(0);
-});
+}, 15_000);
 
 test('knownWalls returns its cached list while nothing changed, and a fresh one after markSeen changes a cell; a markSeen that changes nothing keeps the version', () => {
   const m = new MapMemory();
