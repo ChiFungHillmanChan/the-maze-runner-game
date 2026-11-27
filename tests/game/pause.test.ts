@@ -183,8 +183,28 @@ test('drawDue: a frame of play draws when the draw gate (the frame-rate limit) l
   });
   expect(at(alternate, false)).toEqual([true, false, true, false, true, false]);
   expect(asked).toEqual([1000, 1016, 1032, 1048, 1064, 1080]); // asked with the frame's own time
-  // A held view the held redraw skips never asks the gate, so a skipped frame does not count against the limit.
+  // A held view never asks the gate (M7): its redraw comes only now and then, and a skipped frame does not count
+  // against the limit.
   asked.length = 0;
   expect(at(alternate, true)).toEqual([true, false, false, false, false, false]);
-  expect(asked).toEqual([1000]);
+  expect(asked).toEqual([]);
+});
+
+test('M7: a held redraw that is due draws even when the gate says no; frames of play still obey the gate', () => {
+  const asked: number[] = [];
+  const never = control((now) => {
+    asked.push(now);
+    return false;
+  });
+  // The pause menu's view: the first held frame and each one HELD_REDRAW_MS after draw, whatever the limit says.
+  expect(never.drawDue(1000, true)).toBe(true);
+  expect(never.drawDue(1016, true)).toBe(false); // not due yet: the held redraw's own spacing
+  expect(never.drawDue(1000 + 250, true)).toBe(true);
+  expect(asked).toEqual([]);
+  // Back to play: the gate decides again.
+  expect(never.drawDue(1300, false)).toBe(false);
+  expect(never.drawDue(1316, false)).toBe(false);
+  expect(asked).toEqual([1300, 1316]);
+  const always = control(() => true);
+  expect(always.drawDue(2000, false)).toBe(true);
 });

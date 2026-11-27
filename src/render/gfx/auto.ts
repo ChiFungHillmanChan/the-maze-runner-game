@@ -7,17 +7,24 @@ export type ChipClass = 'software' | 'integrated' | 'apple' | 'discrete' | 'unkn
 
 const SOFTWARE = /swiftshader|llvmpipe|softpipe|basic render|software/i;
 const APPLE = /apple/i;
-// Tested before `INTEGRATED`, so Intel Arc and Radeon RX/Pro count as discrete although their names say Intel or AMD.
-const DISCRETE = /nvidia|geforce|quadro|\barc\b|radeon(\(tm\))?\s+(rx|pro)\b/i;
+// Tested before `INTEGRATED`, so Intel's Arc cards (a model number: A770, B580) and Radeon RX/Pro count as discrete
+// although their names say Intel or AMD. Arc without a card's model number ("Arc Graphics", "Arc 140V") is built in.
+const DISCRETE = /nvidia|geforce|quadro|\barc(\(tm\))?\s+[ab]\d{3}|radeon(\(tm\))?\s+(rx|pro)\b/i;
 const INTEGRATED = /intel|\buhd\b|iris|radeon|\bamd\b|mali|adreno|powervr/i;
+/** Chrome on a Mac: "ANGLE (Apple, ANGLE Metal Renderer: <the chip>, …)", whatever made the chip (R22h). */
+const METAL = /Metal Renderer:\s*(.*)$/i;
 
-/** What kind of chip a WebGL renderer string names. Unreadable or unknown names are 'unknown'. */
+/**
+ * What kind of chip a WebGL renderer string names. Unreadable or unknown names are 'unknown'. Behind Apple's Metal it
+ * reads the chip's own name, so an Intel or AMD Mac is not taken for Apple silicon.
+ */
 export function classifyRenderer(s: string): ChipClass {
   if (!s.trim()) return 'unknown';
-  if (SOFTWARE.test(s)) return 'software';
-  if (APPLE.test(s)) return 'apple';
-  if (DISCRETE.test(s)) return 'discrete';
-  if (INTEGRATED.test(s)) return 'integrated';
+  const name = METAL.exec(s)?.[1] ?? s;
+  if (SOFTWARE.test(name)) return 'software';
+  if (APPLE.test(name)) return 'apple';
+  if (DISCRETE.test(name)) return 'discrete';
+  if (INTEGRATED.test(name)) return 'integrated';
   return 'unknown';
 }
 
@@ -38,16 +45,19 @@ export function chipName(s: string): string {
 /** A touch screen that is not a phone. */
 const isTablet = (d: Device): boolean => d.touch && !isPhone(d);
 
-/** The preset to use when nothing was measured: by the chip and the device. */
-export function fallbackPreset(chip: ChipClass, d: Device): Preset {
+/**
+ * The highest preset Auto may pick (R22a): Low on a phone or a software chip, Medium on a tablet or an integrated chip,
+ * else High. It never picks Ultra. The test walks down from here.
+ */
+export function autoCap(chip: ChipClass, d: Device): Preset {
   if (chip === 'software' || isPhone(d)) return 'low';
   if (chip === 'integrated' || isTablet(d)) return 'medium';
   return 'high';
 }
 
-/** The highest preset Auto may pick for the chip; it never picks Ultra. */
-export function autoCap(chip: ChipClass): Preset {
-  return chip === 'software' ? 'low' : chip === 'integrated' ? 'medium' : 'high';
+/** The preset to use when nothing was measured: the cap itself (spec §6.3.4: today's device rules, made more cautious). */
+export function fallbackPreset(chip: ChipClass, d: Device): Preset {
+  return autoCap(chip, d);
 }
 
 /** A frame time that holds 55 fps. */
@@ -64,23 +74,43 @@ export function frameMs(samples: readonly number[]): number {
   return kept.reduce((sum, x) => sum + x, 0) / kept.length;
 }
 
+const ascending = (a: number, b: number): number => a - b;
+
+/**
+ * The median of `samples` (R22b: one hitch is not the pace); Infinity for none, so it never fits. `scratch` is sorted in
+ * place of a copy, so a caller that judges every frame can reuse one array.
+ */
+export function medianMs(samples: readonly number[], scratch: number[] = []): number {
+  const n = samples.length;
+  if (n === 0) return Infinity;
+  scratch.length = 0;
+  for (let i = 0; i < n; i++) scratch.push(samples[i]);
+  scratch.sort(ascending);
+  const mid = n >> 1;
+  return n % 2 ? scratch[mid] : (scratch[mid - 1] + scratch[mid]) / 2;
+}
+
 export interface Measured {
   preset: Preset;
   ms: number;
   /** Whether `ms` is the graphics chip's own time rather than the whole frame's. */
   gpu: boolean;
+  /** The test's time ran out while this preset was being measured: it did not fit (R15h), and the answer is confirmed later (R22d). */
+  cut?: boolean;
 }
 
 const ORDER: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
-const rank = (p: Preset): number => ORDER.indexOf(p);
+/** A preset's place, Low first. */
+export const presetRank = (p: Preset): number => ORDER.indexOf(p);
+const rank = presetRank;
 
 /**
- * The highest measured preset, at or below the chip's cap, that fits; Low if none does. With nothing measured (the
- * test was stopped or never ran) the device fallback.
+ * The highest measured preset, at or below the cap for the chip and the device, that fits; Low if none does. With
+ * nothing measured (the test was stopped or never ran) the device fallback.
  */
 export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measured[]): Preset {
   if (measured.length === 0) return fallbackPreset(chip, d);
-  const cap = rank(autoCap(chip));
+  const cap = rank(autoCap(chip, d));
   for (const p of ['high', 'medium', 'low'] as const) {
     if (rank(p) > cap) continue;
     const m = measured.find((x) => x.preset === p);
@@ -89,7 +119,10 @@ export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measur
   return 'low';
 }
 
-/** Whether Auto has to measure again: it has not yet, or the graphics chip is not the one it measured. */
-export function needsTest(record: Pick<AutoRecord, 'renderer'> | null, renderer: string): boolean {
-  return record === null || record.renderer !== renderer;
+/**
+ * Whether Auto has to measure again: it has not yet, the graphics chip is not the one it measured, or its answer asked
+ * to be confirmed (R22d).
+ */
+export function needsTest(record: Pick<AutoRecord, 'renderer' | 'confirm'> | null, renderer: string): boolean {
+  return record === null || record.renderer !== renderer || record.confirm === true;
 }

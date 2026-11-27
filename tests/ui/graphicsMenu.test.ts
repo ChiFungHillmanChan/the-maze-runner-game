@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
-import { FRAME_FIT_MS } from '../../src/render/gfx/auto';
+import { FRAME_FIT_MS, GPU_FIT_MS } from '../../src/render/gfx/auto';
 import { AVAILABLE, type SettingKey } from '../../src/render/gfx/settings';
-import { ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, optionAction, presetAction, presetButtonLabel, presetLine, testedLine, visibleRows } from '../../src/ui/graphicsMenu';
+import {
+  ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, expectedLine, optionAction, presetAction, presetButtonLabel, presetLine, sliderDrag, testedLine, visibleRows,
+} from '../../src/ui/graphicsMenu';
 
 test('rows follow the design, and stage 0 shows only what exists', () => {
   expect(ROWS.map((r) => r.label)).toEqual(['Render resolution', 'Frame rate limit', 'Shadows', 'Soft corner shadows', 'Grass', 'Detail distance', 'Glow & colour', 'Texture quality', 'Smoothing', 'Fog, smoke & fireflies', 'Keep it smooth automatically', 'Show frame rate']);
@@ -51,8 +53,35 @@ test('the estimate comes from the test, or is absent', () => {
   expect(estimate({ ...r, measured: [{ preset: 'high', ms: 1000 / 20 }] }, 'high')).toEqual({ fps: 20, load: 1 });
 });
 
+test("R22e: the graphics chip's own time is never shown as a frame rate, and loads the bar against its own limit", () => {
+  const r = { renderer: 'x', preset: 'medium' as const, measured: [{ preset: 'high' as const, ms: 13, gpu: true }, { preset: 'medium' as const, ms: 6, gpu: true }] };
+  expect(estimate(r, 'medium')).toEqual({ fps: null, load: expect.closeTo(6 / GPU_FIT_MS, 5) });
+  expect(estimate(r, 'high')).toEqual({ fps: null, load: 1 }); // 13 ms is over the 12 ms limit: the bar is full
+  expect(estimate({ ...r, measured: [{ preset: 'medium', ms: 11.9, gpu: true }] }, 'medium')?.load).toBeLessThan(1);
+});
+
+test('the load bar says what to expect', () => {
+  expect(expectedLine({ fps: 63, load: 0.9 }, 60, false)).toBe('~60 fps'); // held to the limit
+  expect(expectedLine({ fps: 63, load: 0.9 }, 0, false)).toBe('~63 fps');
+  expect(expectedLine({ fps: 41, load: 1 }, 60, true)).toBe('~41 fps (resolution drops to keep up)');
+  expect(expectedLine({ fps: null, load: 0.5 }, 60, false)).toBe('smooth');
+  expect(expectedLine({ fps: null, load: 1 }, 60, false)).toBe('may stutter');
+  expect(expectedLine({ fps: null, load: 1 }, 60, true)).toBe('smooth (resolution drops to keep up)');
+});
+
 test('the tested line', () => expect(testedLine({ renderer: 'x', preset: 'medium', measured: [{ preset: 'high', ms: 1000 / 41 }, { preset: 'medium', ms: 1000 / 63 }] }))
   .toBe('Tested at first start: 41 fps on High, 63 fps on Medium. Auto chose Medium.'));
+
+test("R22e: a time the graphics chip measured names its preset and whether it ran smoothly, with no frame rate", () => {
+  expect(testedLine({ renderer: 'x', preset: 'medium', measured: [{ preset: 'high', ms: 13, gpu: true }, { preset: 'medium', ms: 6, gpu: true }] }))
+    .toBe('Tested at first start: too slow on High, smooth on Medium. Auto chose Medium.');
+  // A test can mix the two kinds (a preset cut short before the chip's times came in).
+  expect(testedLine({ renderer: 'x', preset: 'low', measured: [{ preset: 'high', ms: 24, gpu: true }, { preset: 'medium', ms: 1000 / 27 }] }))
+    .toBe('Tested at first start: too slow on High, 27 fps on Medium. Auto chose Low.');
+  // Exactly at the limit is smooth, as the pick reads it.
+  expect(testedLine({ renderer: 'x', preset: 'high', measured: [{ preset: 'high', ms: GPU_FIT_MS, gpu: true }] }))
+    .toBe('Tested at first start: smooth on High. Auto chose High.');
+});
 
 test('the tested line before a test, and after one that measured nothing', () => {
   expect(testedLine(null)).toBe('Not tested on this computer yet.');
@@ -78,4 +107,27 @@ test('R17c: a tap on the preset already chosen does nothing, unless this session
 test('Test again reads Testing… while its test runs (R18d)', () => {
   expect(TEST_AGAIN).toBe('Test again');
   expect(TESTING_BUTTON).toBe('Testing…');
+});
+
+test('M9: a drag of the resolution slider ends on change, pointerup, pointercancel or blur, and its value is kept', () => {
+  for (const ending of ['change', 'pointerup', 'pointercancel', 'blur']) {
+    const slider = new EventTarget();
+    let commits = 0;
+    const drag = sliderDrag(slider, () => commits++);
+    expect(drag.dragging).toBe(false);
+    slider.dispatchEvent(new Event('input'));
+    slider.dispatchEvent(new Event('input'));
+    expect(drag.dragging).toBe(true); // a redraw now leaves the slider where the finger is
+    slider.dispatchEvent(new Event(ending));
+    expect(drag.dragging, ending).toBe(false); // and a redraw after puts it where the settings are
+    expect(commits, ending).toBe(1); // what the drag reached is set first, so the redraw shows it
+  }
+  // A pointer let go or a blur with no drag under way sets nothing; a change always sets what it says (the arrow keys).
+  const slider = new EventTarget();
+  let commits = 0;
+  sliderDrag(slider, () => commits++);
+  for (const e of ['pointerup', 'pointercancel', 'blur']) slider.dispatchEvent(new Event(e));
+  expect(commits).toBe(0);
+  slider.dispatchEvent(new Event('change'));
+  expect(commits).toBe(1);
 });

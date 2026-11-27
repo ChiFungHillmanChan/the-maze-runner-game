@@ -3,25 +3,27 @@ import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
 } from './core/save';
+import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
+import * as drill from './dev/drill'; // dev only, the same way
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
-import { warmStartup } from './people/warm';
+import { WARM_STEPS } from './people/warm';
 import { loadCharacters } from './render/characters';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
-import { GraphicsController } from './render/gfx/controller';
-import { crashNotice, restoredNotice } from './render/gfx/copy';
-import { START_OK_MS, crashedLastStart, markStarted, markStarting } from './render/gfx/crashGuard';
+import { GraphicsController, type ReadonlyAutoRecord } from './render/gfx/controller';
+import { crashNotice } from './render/gfx/copy';
+import { START_OK_MS, lastStartLabel, markStarted, markStarting } from './render/gfx/crashGuard';
 import { rendererString, runProbe } from './render/gfx/probe';
-import { loadGraphics, presetOf, type Device, type Preset } from './render/gfx/settings';
-import { StartOnce, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
+import { loadGraphics, presetOf, type Device } from './render/gfx/settings';
+import { LoadTest, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
-import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE, TESTING_LINE, cardLine } from './ui/graphicsCard';
+import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE, TESTING_LINE, cardLine, type CardFacts } from './ui/graphicsCard';
 import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
@@ -53,23 +55,34 @@ const settings = loadSettings(kv);
  * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
  * mouse press turns them off again (touch.ts pressEndsTouch).
  */
-let touchMode = touchModeAtLoad(touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search }));
+// The dev benchmark (?bench=1, dev server only) plays with touch mode's engagement, for want of a pointer lock in a headless
+// browser; graphics still sees a desktop (device below). It overwrites this profile's graphics settings and save slot 3,
+// never slots 1 and 2: run it only on a throwaway profile, as scripts/bench.sh does.
+const benchPage = import.meta.env.DEV && /[?&]bench=1\b/.test(location.search);
+let touchMode = touchModeAtLoad(
+  touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: benchPage ? '?touch=1' : location.search }),
+);
 const touchOn = (): boolean => touchMode !== 'off';
 /**
  * The device as graphics sees it, decided once at load: touch mode then, and the screen's short side in CSS px whichever
  * way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
-const device: Device = { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
+const device: Device = benchPage
+  ? bench.benchDevice(Math.min(screen.width, screen.height), Math.min(innerWidth, innerHeight)) // never touch, never a phone's size
+  : { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
 /**
  * Auto's preset until the test has measured this computer: by the device alone until the renderer exists, then by the
  * graphics chip too (R18i).
  */
 let fallback = fallbackPreset(classifyRenderer(''), device);
 let game: Game | null = null;
+/** Dev only: the context-loss drill (?drill=lose-context) runs once, in the first run of the page. */
+let drillOnce = true;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
 const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
-/** Whether the last start crashed or hung: read before anything marks this one. */
-const crashed = crashedLastStart(kv);
+/** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
+const crashLabel = lastStartLabel(kv);
+const crashed = crashLabel !== null;
 // Smoothing is fixed with the WebGL context (one renderer per session), so a change to it waits for a restart. After a
 // crash this session draws without it: the context is the one part a lower preset cannot change until the next load.
 const renderer = createRenderer(app, graphics.effective().smoothing && !crashed);
@@ -79,16 +92,19 @@ const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
 graphics.refreshAuto(); // Auto with nothing measured follows the better guess (an integrated chip: Medium, not High)
-const plan = loadPlan(crashed, chipClass, needsTest(graphics.settings.auto, rendererName));
+const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
-if (plan.lower) loadNotice = crashNotice(graphics.lowerOne());
+if (plan.lower) loadNotice = crashNotice(graphics.lowerOne(rendererName)); // a run's start: that choice, once (R22n)
 if (plan.autoLow) {
   graphics.setAuto({ renderer: rendererName, preset: 'low', measured: [] });
-  if (crashed && graphics.settings.choice === 'auto') loadNotice = crashNotice('low'); // otherwise nothing it draws changed
+  if (crashLabel === 'test' && graphics.settings.choice === 'auto') loadNotice = crashNotice('low'); // otherwise nothing it draws changed
 }
 if (crashed) markStarted(kv); // dealt with: the next load does not lower again (R18a)
-if (chipClass === 'software') loadNotice = SOFTWARE_NOTICE;
+if (chipClass === 'software') {
+  graphics.capSession('low'); // whatever the choice, for this session only: a real graphics card gets the choice back (R22k)
+  loadNotice = SOFTWARE_NOTICE;
+}
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
@@ -97,7 +113,7 @@ audio.setMaster(settings.volume);
  */
 const characters = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS);
 characters.catch((e: unknown) => console.warn('[shiftwall] the people could not be loaded; runs go on without them', e));
-/** Settles once the people have loaded, or failed to: loading them holds the page for seconds, so nothing measures before (R18h). */
+/** Settles once the people have loaded, or failed to: loading them holds the page for seconds, so nothing measures before (R22c). */
 const quiet = characters.then(
   () => {},
   () => {},
@@ -107,8 +123,10 @@ let slot = 1;
 
 /** Stops the test running now: a run starting, the context lost, or Settings closing on its Test again. Each test makes a new one. */
 let abort = new AbortController();
-/** The test running now; null when none is. */
-let testing: Promise<void> | null = null;
+/** The test running now (it settles true when the page being hidden stopped it); null when none is. */
+let testing: Promise<boolean> | null = null;
+/** How long the load's test waits at most for an idle moment once the people have loaded (R22c). */
+const LOAD_TEST_IDLE_MS = 2000;
 /** While the graphics context is lost nothing is measured, and no run draws, until it comes back. */
 let contextLost = false;
 /** Whether the start mark is the load test's own, which the test clears when it ends; a run's start replaces it. */
@@ -117,6 +135,12 @@ let testMarked = false;
 let testFromSettings = false;
 /** The timer that clears a run's start mark after START_OK_MS of it; 0 when none is pending. */
 let startOk = 0;
+/** The session's frames drawn when the run now open was built: a run that has drawn some is not hung (R22o). */
+let runFrom = 0;
+/** A run that has drawn this many frames and then sees the page hide (a reload, a closed tab) did not hang (R22o). */
+const RUN_ALIVE_FRAMES = 30;
+/** Whether the context loss now under way was charged to the load's test (R18j), so its restore lowers nothing more. */
+let lossCharged = false;
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -135,6 +159,7 @@ const settingsPanel = new SettingsPanel(
   debugRequested(location.search),
   () => {
     if (testFromSettings) abort.abort(); // closing Settings stops its Test again (R18d)
+    refreshCard(); // the first-start card under it names what the player chose there (R22g)
   },
 );
 const title = new TitleScreen(ui, {
@@ -182,7 +207,7 @@ const end = new EndScreen(ui, {
 const gate = new RotateGate(ui, touchOn, (up) => game?.setUpright(up));
 
 /** Show frame rate: the frames the renderer draws, whatever draws them. */
-const fps = new FpsCounter(ui, () => renderer.info.render.frame);
+const fps = new FpsCounter(ui, () => graphics.framesPlayed); // frames of play, not the renderer's (R22q)
 const showFps = (): void => fps.setVisible(graphics.effective().showFps);
 graphics.subscribe(showFps);
 showFps();
@@ -195,7 +220,8 @@ function notify(text: string): void {
 }
 
 // A lost graphics context (a driver reset, the GPU out of memory, Chrome restarting its GPU process) pauses everything
-// under a cover. three.js rebuilds what it draws with once the context is back; the settings go one preset lower.
+// under a cover. three.js rebuilds what it draws with once the context is back, one preset lower: for this session the
+// first time, saved from the second (R22j).
 guardContext(renderer.domElement, {
   lost: () => {
     contextLost = true;
@@ -206,6 +232,7 @@ guardContext(renderer.domElement, {
       graphics.setAuto(failed);
       markStarted(kv);
       testMarked = false;
+      lossCharged = true;
     }
     abort.abort(); // a test measuring a lost context could find a preset fits that does not (R18c); it saves nothing
     game?.stop();
@@ -214,62 +241,96 @@ guardContext(renderer.domElement, {
   },
   restored: () => {
     contextLost = false;
-    notify(restoredNotice(graphics.lowerOne()));
+    graphics.contextRestored(rendererName, lossCharged); // lowers, and says where it restarted
+    lossCharged = false;
     overlay.restored();
     game?.start();
   },
   gaveUp: () => overlay.gaveUp(() => location.reload()),
 });
 
-/** The preset the settings stand on now, as the first-start card names it. */
-const shownPreset = (): Preset => presetOf(graphics.settings, graphics.autoPreset());
+/** What the first-start card says now (R22c, R22f, R22g). */
+function cardFacts(): CardFacts {
+  const s = graphics.settings;
+  const auto = s.auto;
+  return {
+    testing: loadTest.pending || testing !== null,
+    measured: auto !== null && auto.renderer === rendererName && auto.measured.length > 0,
+    chip,
+    preset: s.choice === 'custom' ? 'custom' : presetOf(s, graphics.autoPreset()),
+    source: s.choice === 'auto' ? 'auto' : s.choice === settings.quality ? 'kept' : 'yours', // the old row's High or Low, as it was
+  };
+}
+
+/** The first-start card, if it is up, says what is so now. */
+function refreshCard(): void {
+  if (card.isOpen) card.setText(cardLine(cardFacts()));
+}
 
 /**
  * Runs Auto's test, or joins the one running, and saves what it found (R18b); the card, if it is up, then names the
- * pick. It never starts while the context is lost.
+ * pick. `prior`: the record the load's test starts from, which may ask to be confirmed (R22d). It never starts while
+ * the context is lost. Settles true when the page being hidden stopped it before it measured anything (R22f).
  */
-function runTest(): Promise<void> {
+function runTest(prior: ReadonlyAutoRecord | null = null): Promise<boolean> {
   if (testing) return testing;
-  if (contextLost) return Promise.resolve();
+  if (contextLost) return Promise.resolve(false);
   abort = new AbortController();
-  testing = runProbe(renderer, device, abort.signal)
+  const signal = abort.signal;
+  testing = runProbe(renderer, device, signal)
     .then((measured) => {
       if (import.meta.env.DEV) {
-        const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}`);
+        const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.cut ? ' (cut short)' : ''}`);
         console.info(`[shiftwall] graphics test measured: ${each.join(', ') || 'nothing (stopped)'}`);
       }
-      const record = testRecord(rendererName, device, measured);
+      const record = testRecord(rendererName, device, measured, prior);
       if (record) graphics.setAuto(record);
+      return measured.length === 0 && !signal.aborted && document.hidden;
     })
-    .catch((e: unknown) => console.warn('[shiftwall] the graphics test failed; Auto keeps what it had', e))
+    .catch((e: unknown) => {
+      console.warn('[shiftwall] the graphics test failed; Auto keeps what it had', e);
+      return false;
+    })
     .finally(() => {
       testing = null;
-      if (card.isOpen) card.setText(cardLine(false, chip, shownPreset()));
+      refreshCard();
     });
   return testing;
 }
 
 /**
- * The load's test, once: when the people have loaded, or the first-start card opens first (R18h); never once a run has
- * begun. Its start is marked like a run's, so a test that brings the browser down is not run again by itself (R18f).
+ * The load's test (R22c, R22f): once the people have loaded and the page has had an idle moment; never once a run has
+ * begun, and only while the page is shown. A test the hidden page stopped runs again once it is shown. Its start is
+ * marked like a run's, so a test that brings the browser down is not run again by itself (R18f). A record asking to be
+ * confirmed is the prior it confirms (R22d).
  */
-const loadTest = new StartOnce(() => {
+const loadTest = new LoadTest(() => {
   markStarting(kv, 'test');
   testMarked = true;
   title.setStatus(TESTING_LINE);
-  void runTest().then(() => {
+  void runTest(graphics.settings.auto).then((byHiding) => {
     if (testMarked) markStarted(kv);
     testMarked = false;
-    title.clearStatus(TESTING_LINE);
+    loadTest.ended(byHiding);
+    if (!loadTest.pending) title.clearStatus(TESTING_LINE);
+    refreshCard();
   });
-});
-if (!plan.test) loadTest.cancel();
-void quiet.then(() => loadTest.go());
-// A reload or a closed tab while the load test runs is no crash (R18k). A hang or a crashed tab never gets here.
+}, () => document.hidden);
+if (!plan.test || benchPage) loadTest.cancel(); // the benchmark starts its own run, and times nothing the test would load
+void quiet.then(() => onIdle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
+document.addEventListener('visibilitychange', () => loadTest.shown());
+// A reload or a closed tab while the load test runs is no crash (R18k), nor one under a run that has drawn frames
+// (R22o): a page that reaches pagehide was not hung. A hang or a crashed tab never gets here.
 addEventListener('pagehide', () => {
-  if (!testMarked) return;
-  markStarted(kv);
-  testMarked = false;
+  if (testMarked) {
+    markStarted(kv);
+    testMarked = false;
+  }
+  if (startOk && graphics.framesDrawn - runFrom >= RUN_ALIVE_FRAMES) {
+    window.clearTimeout(startOk);
+    startOk = 0;
+    markStarted(kv);
+  }
 });
 
 /**
@@ -297,12 +358,14 @@ async function testAgain(): Promise<void> {
   }
 }
 
-/** New Game and Continue on the title: on the very first start the Graphics card comes first (design §6.3). */
+/**
+ * New Game and Continue on the title: on the very first start the Graphics card comes first (design §6.3). It does not
+ * start the test (R22c): it says "Testing your graphics…" until the load's test answers.
+ */
 function firstStart(go: () => void): void {
   if (graphics.settings.firstRunDone) return go();
-  loadTest.go(); // the card needs the test's answer, so it starts now if the page is not yet quiet
   card.show(
-    cardLine(testing !== null, chip, shownPreset()),
+    cardLine(cardFacts()),
     () => {
       graphics.markFirstRunDone();
       card.hide();
@@ -378,13 +441,37 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   end.hide();
   settingsPanel.hide();
   slot = runSlot;
-  // The start is marked before the run builds its scene, and cleared after START_OK_MS of it: a mark still there on
-  // the next load means it crashed or hung.
+  // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
+  // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   markStarting(kv, graphics.settings.choice);
+  try {
+    buildRun(runSlot, seed, save, reload);
+  } catch (e) {
+    startFailed(e);
+    return;
+  }
+  const run = game!;
+  runFrom = graphics.framesDrawn;
   startOk = window.setTimeout(() => {
     startOk = 0;
     markStarted(kv);
   }, START_OK_MS);
+  run.setUpright(gate.isOpen);
+  run.start();
+  run.requestLock();
+  if (import.meta.env.DEV) {
+    console.log(`[shiftwall] seed ${seed}`);
+    (window as unknown as { game: Game | null }).game = run;
+    // ?drill=lose-context: the first run's context is lost 5 s in and given back 2 s later (once per page load).
+    if (drillOnce && drill.drillRequested(location.search) === 'lose-context') {
+      drillOnce = false;
+      drill.loseContextSoon(renderer.getContext());
+    }
+  }
+}
+
+/** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
   game = new Game({
     uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters,
     hooks: {
@@ -401,13 +488,24 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
     },
   });
   graphics.attach(game.view); // Graphics changes apply to the run at once
-  game.setUpright(gate.isOpen);
-  game.start();
-  game.requestLock();
-  if (import.meta.env.DEV) {
-    console.log(`[shiftwall] seed ${seed}`);
-    (window as unknown as { game: Game | null }).game = game;
+}
+
+/**
+ * A run's build threw (R22m): as a crash would count it, but now, and never a blank page. What was built goes, the
+ * settings go one preset lower (never heavier in any setting), the mark is cleared as dealt with, and the title says so.
+ */
+function startFailed(e: unknown): void {
+  console.error('[shiftwall] the run could not be built; graphics go one preset lower', e);
+  try {
+    closeRun();
+  } catch (err) {
+    console.warn('[shiftwall] what was built of the run could not be freed', err);
+    game = null;
   }
+  const notice = crashNotice(graphics.lowerOne(rendererName));
+  markStarted(kv); // dealt with: the next load does not lower again
+  toTitle();
+  notify(notice);
 }
 
 function closeRun(): void {
@@ -420,6 +518,7 @@ function closeRun(): void {
   graphics.attach(null);
   game?.dispose();
   game = null;
+  fps.clear(); // the next reading is of the next run's play
   pause.hide();
   if (import.meta.env.DEV) (window as unknown as { game: Game | null }).game = null;
 }
@@ -434,11 +533,39 @@ function toTitle(): void {
 toTitle();
 if (loadNotice) notify(loadNotice);
 
-/** The page's next idle moment, or the next task where the browser has no idle callback (Safari). */
-function onIdle(fn: () => void): void {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn());
+/**
+ * The page's next idle moment, or the next task where the browser has no idle callback (Safari). `timeout`: at the
+ * latest after that many ms, idle or not.
+ */
+function onIdle(fn: () => void, timeout?: number): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), timeout === undefined ? undefined : { timeout });
   else setTimeout(fn, 0);
 }
-// Once the title has painted, the builds a run's first click would pay for are done while it sits idle (warmStartup),
-// never while the graphics test measures.
-requestAnimationFrame(() => warmWhenIdle(onIdle, () => testing, warmStartup));
+// Once the title has painted, the builds a run's first click would pay for are done while it sits idle, one step per
+// idle slice (WARM_STEPS), never while the graphics test measures. The dev server logs each step's time.
+requestAnimationFrame(() =>
+  warmWhenIdle(
+    (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn) : setTimeout(fn, 0)),
+    () => testing,
+    WARM_STEPS,
+    import.meta.env.DEV ? (i, ms) => console.debug('[shiftwall] warm step', i, ms) : undefined,
+  ),
+);
+
+/**
+ * ?bench=1&preset=<p> (dev server only): once the people are in view and the page idle, a New Game in slot 3 on the
+ * benchmark's seed at that preset, with no first-start card and no load test, then dev/bench times it and logs a BENCH
+ * line. It overwrites this profile's graphics settings and save slot 3 (never slots 1 and 2): scripts/bench.sh runs it
+ * on a throwaway profile, and so should anything else. Never in a production build.
+ */
+async function runBenchPage(): Promise<void> {
+  const preset = bench.benchPreset(location.search);
+  if (!preset) return console.error('[shiftwall] bench: preset must be low, medium, high or ultra');
+  await quiet;
+  await new Promise<void>((done) => onIdle(done));
+  bench.fixPreset(graphics, preset);
+  const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
+  startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  if (game) await bench.runBench(game, { preset, watch, effective: () => graphics.effective() });
+}
+if (import.meta.env.DEV && benchPage) void runBenchPage();

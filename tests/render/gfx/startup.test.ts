@@ -1,85 +1,209 @@
-import { expect, test } from 'vitest';
-import type { Measured } from '../../../src/render/gfx/auto';
-import type { Device } from '../../../src/render/gfx/settings';
-import { StartOnce, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from '../../../src/render/gfx/startup';
+import { expect, test, vi } from 'vitest';
+import { FRAME_FIT_MS, needsTest, type Measured } from '../../../src/render/gfx/auto';
+import type { AutoRecord, Device } from '../../../src/render/gfx/settings';
+import { LoadTest, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
 const INTEL = 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+const NVIDIA = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)';
 const SWIFT = 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)';
 
 test('a normal load tests only when Auto has to measure', () => {
-  expect(loadPlan(false, 'integrated', true)).toEqual({ lower: false, autoLow: false, test: true });
-  expect(loadPlan(false, 'integrated', false)).toEqual({ lower: false, autoLow: false, test: false });
+  expect(loadPlan(null, 'integrated', true)).toEqual({ lower: false, autoLow: false, test: true });
+  expect(loadPlan(null, 'integrated', false)).toEqual({ lower: false, autoLow: false, test: false });
 });
 
 test('a software chip is never tested: Auto is Low, saved once (R18b)', () => {
-  expect(loadPlan(false, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
-  expect(loadPlan(false, 'software', false)).toEqual({ lower: false, autoLow: false, test: false });
+  expect(loadPlan(null, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan(null, 'software', false)).toEqual({ lower: false, autoLow: false, test: false });
 });
 
-test('a run that crashed lowers the preset one step; nothing is tested', () => {
-  expect(loadPlan(true, 'discrete', false)).toEqual({ lower: true, autoLow: false, test: false });
-  expect(loadPlan(true, 'software', false)).toEqual({ lower: true, autoLow: false, test: false });
+test("R22n: a run's start that crashed lowers that choice once, whether or not Auto has measured; nothing is tested", () => {
+  for (const label of ['high', 'auto', 'custom', 'low'])
+    for (const mustTest of [true, false]) expect(loadPlan(label, 'discrete', mustTest)).toEqual({ lower: true, autoLow: false, test: false });
+  expect(loadPlan('ultra', 'software', false)).toEqual({ lower: true, autoLow: false, test: false });
+  expect(loadPlan('high', 'software', true)).toEqual({ lower: true, autoLow: true, test: false });
 });
 
-test('a crash while Auto still has to measure: Low, no lowering and no test, so a test that crashes never loops (R18f)', () => {
-  expect(loadPlan(true, 'integrated', true)).toEqual({ lower: false, autoLow: true, test: false });
-  expect(loadPlan(true, 'unknown', true)).toEqual({ lower: false, autoLow: true, test: false });
-  expect(loadPlan(true, 'software', true)).toEqual({ lower: false, autoLow: true, test: false });
+test("R22n: the test's own crash: Auto's record goes Low, and the test does not run by itself again (R18f)", () => {
+  expect(loadPlan('test', 'integrated', true)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan('test', 'unknown', true)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan('test', 'discrete', false)).toEqual({ lower: false, autoLow: true, test: false });
 });
 
-test('what a test saves: the pick and what it measured (R18b)', () => {
+test('what a test saves: the pick and what it measured, with which were the graphics chip\'s own time (R18b, R22e)', () => {
   const measured: Measured[] = [
     { preset: 'medium', ms: 9, gpu: true },
     { preset: 'low', ms: 5, gpu: true },
   ];
-  expect(testRecord(INTEL, desktop, measured)).toEqual({ renderer: INTEL, preset: 'medium', measured: [{ preset: 'medium', ms: 9 }, { preset: 'low', ms: 5 }] });
+  expect(testRecord(INTEL, desktop, measured, null)).toEqual({
+    renderer: INTEL, preset: 'medium', measured: [{ preset: 'medium', ms: 9, gpu: true }, { preset: 'low', ms: 5, gpu: true }],
+  });
   const slow: Measured[] = [{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 25, gpu: false }, { preset: 'low', ms: 21, gpu: false }];
-  expect(testRecord('Apple M5', desktop, slow)?.preset).toBe('low');
+  const rec = testRecord('Apple M5', desktop, slow, null);
+  expect(rec?.preset).toBe('low');
+  expect(rec?.measured).toEqual([{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 25 }, { preset: 'low', ms: 21 }]); // frame times: no flag
+});
+
+const at = (preset: Measured['preset'], ms: number, more: Partial<Measured> = {}): Measured => ({ preset, ms, gpu: false, ...more });
+
+test('R22d: an answer two or more presets under the cap asks to be confirmed on the next load', () => {
+  // A discrete desktop (cap High) that measured Low: two under.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 25), at('low', 15)], null)?.confirm).toBe(true);
+  // One under, or at the cap: no.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 15)], null)).not.toHaveProperty('confirm');
+  expect(testRecord(NVIDIA, desktop, [at('high', 15)], null)).not.toHaveProperty('confirm');
+  // An integrated chip (cap Medium) at Low is only one under.
+  expect(testRecord(INTEL, desktop, [at('medium', 25), at('low', 15)], null)).not.toHaveProperty('confirm');
+  // A phone is capped at Low, so it is never under.
+  expect(testRecord(NVIDIA, phone, [at('low', 30)], null)).not.toHaveProperty('confirm');
+});
+
+test('R22d: a preset the deadline cut short asks to be confirmed on the next load', () => {
+  const cut = at('medium', 2 * FRAME_FIT_MS, { cut: true });
+  const rec = testRecord(NVIDIA, desktop, [at('high', 30), cut], null);
+  expect(rec?.preset).toBe('low');
+  expect(rec?.confirm).toBe(true);
+  expect(rec?.measured).toEqual([{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 2 * FRAME_FIT_MS }]);
+  expect(testRecord(INTEL, desktop, [at('medium', 2 * FRAME_FIT_MS, { cut: true })], null)?.confirm).toBe(true);
+});
+
+test('R22d: a record that asks to be confirmed is tested again on the next load, through the load\'s own test', () => {
+  const rec: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true };
+  expect(needsTest(rec, NVIDIA)).toBe(true);
+  expect(needsTest({ ...rec, confirm: undefined }, NVIDIA)).toBe(false);
+  expect(loadPlan(null, 'discrete', needsTest(rec, NVIDIA)).test).toBe(true);
+});
+
+test('R22d: the confirming test keeps the higher of the two answers, and clears confirm', () => {
+  const low: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 25 }, { preset: 'low', ms: 15 }], confirm: true };
+  // Higher this time: the new answer, and no confirm (even had it been cut short or far under the cap).
+  expect(testRecord(NVIDIA, desktop, [at('high', 15)], low)).toEqual({ renderer: NVIDIA, preset: 'high', measured: [{ preset: 'high', ms: 15 }] });
+  // Lower or the same this time: the earlier answer, and no confirm.
+  const medium: AutoRecord = { ...low, preset: 'medium' };
+  expect(testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 30), at('low', 15)], medium)).toEqual({
+    renderer: NVIDIA, preset: 'medium', measured: low.measured,
+  });
+  const again = testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 30, { cut: true })], low);
+  expect(again?.preset).toBe('low');
+  expect(again).not.toHaveProperty('confirm'); // re-tested once only
+  // A stopped confirming test saves nothing: it is tried again on the next load.
+  expect(testRecord(NVIDIA, desktop, [], low)).toBeNull();
+  // A record that did not ask (or was another chip's) is replaced as before.
+  expect(testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 15)], { ...medium, confirm: undefined })?.preset).toBe('medium');
+  expect(testRecord(INTEL, desktop, [at('medium', 30), at('low', 15)], { ...medium, renderer: 'other' })?.preset).toBe('low');
 });
 
 test('a test stopped before it measured anything saves nothing: it tests again next load (R18b)', () => {
-  expect(testRecord(INTEL, desktop, [])).toBeNull();
-  expect(testRecord('Apple M5', phone, [])).toBeNull();
+  expect(testRecord(INTEL, desktop, [], null)).toBeNull();
+  expect(testRecord('Apple M5', phone, [], null)).toBeNull();
 });
 
 test('a software chip is saved as Low without measuring, even from Test again', () => {
-  expect(testRecord(SWIFT, desktop, [])).toEqual({ renderer: SWIFT, preset: 'low', measured: [] });
+  expect(testRecord(SWIFT, desktop, [], null)).toEqual({ renderer: SWIFT, preset: 'low', measured: [] });
 });
 
-test('the load test starts once, at the first of its triggers (R18h)', () => {
-  let runs = 0;
-  const once = new StartOnce(() => runs++);
-  expect(once.waiting).toBe(true);
-  once.go(); // the people loaded
-  once.go(); // then the card opened
-  expect(runs).toBe(1);
-  expect(once.waiting).toBe(false);
+/** A LoadTest on a page whose shown state the test sets, counting the tests it starts. */
+function loadRig() {
+  let hidden = false;
+  let starts = 0;
+  const t = new LoadTest(() => starts++, () => hidden);
+  return { t, starts: () => starts, hide: (h: boolean) => (hidden = h) };
+}
+
+test('the load test starts once the page is quiet, once (R22c)', () => {
+  const r = loadRig();
+  expect(r.t.pending).toBe(true); // the card says Testing… until the answer comes
+  expect(r.starts()).toBe(0); // nothing starts it but go(): not the card
+  r.t.go(); // the people loaded, and the page went idle
+  r.t.go();
+  expect(r.starts()).toBe(1);
+  expect(r.t.pending).toBe(true); // running
+  r.t.ended(false);
+  expect(r.t.pending).toBe(false);
+  r.t.go();
+  r.t.shown();
+  expect(r.starts()).toBe(1);
 });
 
-test('a run begun before the trigger means no load test this session', () => {
-  let runs = 0;
-  const once = new StartOnce(() => runs++);
-  once.cancel(); // New Game before the people loaded
-  once.go();
-  expect(runs).toBe(0);
-  expect(once.waiting).toBe(false);
+test('a run begun first means no load test this session (R22c)', () => {
+  const r = loadRig();
+  r.t.cancel(); // Play before the page was quiet: the run starts on the current guess
+  r.t.go();
+  r.t.shown();
+  expect(r.starts()).toBe(0);
+  expect(r.t.pending).toBe(false);
 });
 
-/** An idle queue run by hand, a graphics test that settles when told, and a log of what ran. */
-function idleRig() {
-  const queue: (() => void)[] = [];
-  const log: string[] = [];
+test('R22f: a page hidden when it is time to test waits until it is shown', () => {
+  const r = loadRig();
+  r.hide(true);
+  r.t.go();
+  expect(r.starts()).toBe(0);
+  expect(r.t.pending).toBe(true);
+  r.t.shown(); // a visibilitychange that leaves it hidden (the guard reads the page, not the event)
+  expect(r.starts()).toBe(0);
+  r.hide(false);
+  r.t.shown();
+  expect(r.starts()).toBe(1);
+  r.t.shown();
+  expect(r.starts()).toBe(1);
+});
+
+test('R22f: a test the hidden page stopped is not counted: it runs again once the page is shown, unless a run began', () => {
+  const r = loadRig();
+  r.t.go();
+  r.hide(true);
+  r.t.ended(true); // stopped by the hidden page
+  expect(r.t.pending).toBe(true);
+  r.hide(false);
+  r.t.shown();
+  expect(r.starts()).toBe(2);
+  r.t.ended(false);
+  expect(r.t.pending).toBe(false);
+
+  const run = loadRig();
+  run.t.go();
+  run.hide(true);
+  run.t.ended(true);
+  run.t.cancel(); // a run began (from the hidden page's notice, say) before it was shown again
+  run.hide(false);
+  run.t.shown();
+  expect(run.starts()).toBe(1);
+  expect(run.t.pending).toBe(false);
+});
+
+test('a cancel while the test runs: its end changes nothing, and nothing starts it again', () => {
+  const r = loadRig();
+  r.t.go();
+  r.t.cancel(); // a run began, which stops the test
+  r.t.ended(true);
+  r.t.shown();
+  expect(r.starts()).toBe(1);
+  expect(r.t.pending).toBe(false);
+});
+
+/**
+ * An idle queue run by hand, a graphics test that settles when told, and `count` warm-up steps that log their index
+ * (`fail` names one that throws).
+ */
+function idleRig(count = 20, fail = -1) {
+  const queue: ((slice?: IdleSlice) => void)[] = [];
+  const ran: number[] = [];
   let testing: Promise<void> | null = null;
   let settle = (): void => {};
+  const steps = Array.from({ length: count }, (_, i) => () => {
+    ran.push(i);
+    if (i === fail) throw new Error(`step ${i} broke`);
+  });
   return {
-    log,
-    idle: (fn: () => void) => void queue.push(fn),
+    ran,
+    steps,
+    idle: (fn: (slice?: IdleSlice) => void) => void queue.push(fn),
     testing: () => testing,
-    warm: () => void log.push('warm'),
-    /** The page goes idle once: the callbacks waiting then run. */
-    goIdle: () => queue.splice(0).forEach((fn) => fn()),
+    /** The page goes idle once, with `msLeft` of the slice (none: the setTimeout fallback): the callbacks waiting then run. */
+    goIdle: (msLeft?: number) => queue.splice(0).forEach((fn) => fn(msLeft === undefined ? undefined : { timeRemaining: () => msLeft })),
     pending: () => queue.length,
     startTest: () => {
       testing = new Promise<void>((resolve) => (settle = resolve)).then(() => void (testing = null));
@@ -88,39 +212,140 @@ function idleRig() {
   };
 }
 
-test('the start-up warm-up runs once, on idle, with no graphics test measuring', () => {
+/** Lets a settled test's callbacks run. */
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('the warm-up runs its steps one per idle callback, in order, and then ends', () => {
   const r = idleRig();
-  warmWhenIdle(r.idle, r.testing, r.warm);
-  expect(r.log).toEqual([]); // nothing before the page is idle
-  r.goIdle();
-  expect(r.log).toEqual(['warm']);
-  r.goIdle();
-  expect(r.log).toEqual(['warm']); // once
+  const times: number[] = [];
+  warmWhenIdle(r.idle, r.testing, r.steps, (i, ms) => {
+    times.push(i);
+    expect(ms).toBeGreaterThanOrEqual(0);
+  });
+  expect(r.ran).toEqual([]); // nothing before the page is idle
+  r.goIdle(50);
+  expect(r.ran).toEqual([0]); // one step, however much of the slice is left
+  for (let i = 1; i < 20; i++) {
+    expect(r.pending()).toBe(1);
+    r.goIdle(i % 2 ? 50 : undefined); // the setTimeout fallback has no slice: one step a tick
+    expect(r.ran).toEqual(Array.from({ length: i + 1 }, (_, k) => k));
+  }
+  expect(r.pending()).toBe(0); // done: it asks for no more idle
+  expect(times).toEqual(r.ran); // each step's time is reported once
 });
 
-test('a graphics test measuring when the page goes idle is waited out; the warm-up comes on the idle after it', async () => {
-  const r = idleRig();
-  warmWhenIdle(r.idle, r.testing, r.warm);
+test("#21: the report of a step's time is outside the step's try: a report that throws is not called the step's failure", () => {
+  const r = idleRig(3);
+  const warned: unknown[] = [];
+  const warn = console.warn;
+  console.warn = (...a: unknown[]) => void warned.push(a);
+  const reported: number[] = [];
+  try {
+    warmWhenIdle(r.idle, r.testing, r.steps, (i) => {
+      reported.push(i);
+      if (i === 0) throw new Error('the logger broke');
+    });
+    expect(() => r.goIdle(50)).toThrow('the logger broke'); // it reaches the idle callback, as any bug would
+    expect(warned).toEqual([]); // not "warm-up step 0 failed": the step ran
+    expect(r.pending()).toBe(1); // and the next step was already asked for
+    r.goIdle(50);
+    r.goIdle(50);
+    expect(r.ran).toEqual([0, 1, 2]);
+    expect(reported).toEqual([0, 1, 2]);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('a step that throws is warned of, its time is not reported, and the rest go on', () => {
+  const r = idleRig(3, 1);
+  const warn = console.warn;
+  const warned: unknown[] = [];
+  console.warn = (...a: unknown[]) => void warned.push(a);
+  const reported: number[] = [];
+  try {
+    warmWhenIdle(r.idle, r.testing, r.steps, (i) => reported.push(i));
+    for (let i = 0; i < 3; i++) r.goIdle(50);
+  } finally {
+    console.warn = warn;
+  }
+  expect(r.ran).toEqual([0, 1, 2]);
+  expect(reported).toEqual([0, 2]);
+  expect(warned).toHaveLength(1);
+});
+
+test('a slice with under WARM_STEP_MIN_IDLE_MS left starts no step; the next slice does', () => {
+  expect(WARM_STEP_MIN_IDLE_MS).toBe(4);
+  const r = idleRig(3);
+  warmWhenIdle(r.idle, r.testing, r.steps);
+  r.goIdle(3.9);
+  expect(r.ran).toEqual([]);
+  expect(r.pending()).toBe(1); // it asks again
+  r.goIdle(4);
+  expect(r.ran).toEqual([0]);
+  r.goIdle(1);
+  r.goIdle(0);
+  expect(r.ran).toEqual([0]);
+  r.goIdle(12);
+  expect(r.ran).toEqual([0, 1]);
+});
+
+test('no step runs while the graphics test measures; the steps go on at the idle after it settles', async () => {
+  const r = idleRig(5);
+  warmWhenIdle(r.idle, r.testing, r.steps);
+  r.goIdle(50);
+  r.goIdle(50);
+  expect(r.ran).toEqual([0, 1]);
   r.startTest();
-  r.goIdle();
-  expect(r.log).toEqual([]);
+  r.goIdle(50);
+  expect(r.ran).toEqual([0, 1]);
   expect(r.pending()).toBe(0); // it waits on the test, not on idle
   r.endTest();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(r.log).toEqual([]); // not inside the test's settling either
+  await settled();
+  expect(r.ran).toEqual([0, 1]); // not inside the test's settling either
   expect(r.pending()).toBe(1);
   r.startTest(); // another (Test again) began before the page was idle
-  r.goIdle();
-  expect(r.log).toEqual([]);
+  r.goIdle(50);
+  expect(r.ran).toEqual([0, 1]);
   r.endTest();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  r.goIdle();
-  expect(r.log).toEqual(['warm']);
+  await settled();
+  for (let i = 0; i < 3; i++) r.goIdle(50);
+  expect(r.ran).toEqual([0, 1, 2, 3, 4]);
+  expect(r.pending()).toBe(0);
+});
+
+test('a step that throws is warned of once, and the rest still run', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const r = idleRig(6, 2);
+    warmWhenIdle(r.idle, r.testing, r.steps);
+    for (let i = 0; i < 10; i++) r.goIdle(50);
+    expect(r.ran).toEqual([0, 1, 2, 3, 4, 5]); // step 2 ran once, threw, and the rest went on
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toContain('warm-up step 2');
+    expect(r.pending()).toBe(0);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('never twice: a second call with the same steps, during the warm-up or after it, runs nothing more', () => {
+  // (A run starting calls nothing here: its build reads what it needs and finishes that at once, and the steps left
+  // find their work done.)
+  const r = idleRig(4);
+  warmWhenIdle(r.idle, r.testing, r.steps);
+  r.goIdle(50);
+  warmWhenIdle(r.idle, r.testing, r.steps); // mid-way: no second chain
+  expect(r.pending()).toBe(1);
+  for (let i = 0; i < 5; i++) r.goIdle(50);
+  warmWhenIdle(r.idle, r.testing, r.steps); // after the last step
+  for (let i = 0; i < 5; i++) r.goIdle(50);
+  expect(r.ran).toEqual([0, 1, 2, 3]);
+  expect(r.pending()).toBe(0);
 });
 
 test('a context lost while the load test is marked counts as the test failing: Auto is Low, unmeasured (R18j)', () => {
   expect(lostDuringTest(true, INTEL)).toEqual({ renderer: INTEL, preset: 'low', measured: [] });
   expect(lostDuringTest(false, INTEL)).toBeNull(); // Test again, or no test: nothing is saved
-  expect(testRecord(INTEL, desktop, [])).toBeNull(); // and the aborted test's own [] saves nothing after it
+  expect(testRecord(INTEL, desktop, [], null)).toBeNull(); // and the aborted test's own [] saves nothing after it
 });
