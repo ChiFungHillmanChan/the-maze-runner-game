@@ -277,6 +277,29 @@ async function filmScene(game: Game, call: SceneCall, at: number, lights: number
   };
 }
 
+/** Whether the page asked for the dusk run (?dusk=1, Task 5) instead of the views. */
+export function duskRequested(search: string): boolean {
+  return new URLSearchParams(search).get('dusk') === '1';
+}
+
+/**
+ * The dusk run (?dusk=1): once the start has settled (SETTLE_MS at the run's morning), at the fire from dusk's first
+ * second, the clock left running through the whole of it (CONFIG.DUSK s), every frame timed. Logs
+ * `DUSK {frames, worstMs, over25, over50, from, to}`; the dev server's ENV line for each bake of the light falls within.
+ */
+async function duskRun(game: Game): Promise<void> {
+  for (const from = performance.now(); performance.now() - from < SETTLE_MS;) await nextFrame();
+  await base({ day: DAY, phase: 'dusk', t: 0 })(game);
+  const from = game.clock.timePoint(), t0 = performance.now(), ms: number[] = [];
+  for (let prev = t0; prev - t0 < CONFIG.DUSK * 1000;) {
+    const now = await nextFrame();
+    ms.push(now - prev);
+    prev = now;
+  }
+  const worstMs = Math.round(Math.max(...ms) * 10) / 10, over = (limit: number): number => ms.filter((m) => m > limit).length;
+  console.log(`DUSK ${JSON.stringify({ frames: ms.length, worstMs, over25: over(25), over50: over(50), from, to: game.clock.timePoint() })}`);
+}
+
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
  * keeps none of its reads of CONFIG.
@@ -377,7 +400,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
         });
       }
     };
-    await shootEach(wanted, shoot, skip);
+    if (duskRequested(location.search)) await duskRun(game); else await shootEach(wanted, shoot, skip);
   } catch (e) {
     return fail(oneLine(e));
   }

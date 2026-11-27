@@ -273,6 +273,7 @@ async function shootPreset(preset, record) {
         if (msg.method !== 'Runtime.consoleAPICalled') return;
         const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
         log.push(`console.${msg.params.type}: ${text}`);
+        if (/^(ENV|DUSK) \{/.test(text)) console.log(`${preset.padEnd(7)} ${text}`); // the light's bakes and the dusk run (?dusk=1)
         const m = /^SHOT (\S+) (\{.*\})$/.exec(text), s = /^SHOT-SKIPPED (\S+) (.*)$/.exec(text);
         if (m) queue = queue.then(() => take(m[1], JSON.parse(m[2]))).catch(failed);
         else if (s) queue = queue.then(() => skip(s[1], s[2])).catch(failed);
