@@ -202,62 +202,67 @@ function amongPoles(): Spot[] {
   return huddle(toWorld(p, 0, rows % 2 === 0 ? 0 : 0.5), frame(p).right, 0.65, 0.2);
 }
 
-let spotsBuilds = 0;
-const buildSpots = (): Readonly<Record<PlaceId, readonly Spot[]>> => (spotsBuilds++, {
-  cookhouse: eatingArc(),
-  campfire: fireRing(),
-  hut1: atDoor('hut1', HUT_ALONG), hut2: atDoor('hut2', HUT_ALONG), hut3: atDoor('hut3', HUT_ALONG),
-  hut4: atDoor('hut4', HUT_ALONG), hut5: atDoor('hut5', HUT_ALONG), hut6: atDoor('hut6', HUT_ALONG),
-  gateN: byGate('N', true), gateE: byGate('E', true), gateS: byGate('S', true), gateW: byGate('W', true),
-  outN: byGate('N', false), outE: byGate('E', false), outS: byGate('S', false), outW: byGate('W', false),
-  chartHouse: atDoor('chartHouse', frontAlong(3)),
-  bellTower: atDoor('bellTower', [0]),
-  healer: atDoor('healer', frontAlong(3)),
-  workshop: atDoor('workshop', frontAlong(4)),
-  pen: atDoor('pen', frontAlong(3)),
-  fields: fieldEdge(4),
-  forestEdge: forestEdge(),
-  cage: hatchRim(),
-  meetForest: huddle(forestClearing(), { x: 1, z: 0 }),
-  meetWorkshop: behindWorkshop(),
-  meetCrops: amongPoles(),
-});
+/** Each place's spots, built by its own function on first use: a place's build touches no other's. */
+const BUILDERS: Readonly<Record<PlaceId, () => readonly Spot[]>> = {
+  cookhouse: eatingArc,
+  campfire: fireRing,
+  hut1: () => atDoor('hut1', HUT_ALONG), hut2: () => atDoor('hut2', HUT_ALONG), hut3: () => atDoor('hut3', HUT_ALONG),
+  hut4: () => atDoor('hut4', HUT_ALONG), hut5: () => atDoor('hut5', HUT_ALONG), hut6: () => atDoor('hut6', HUT_ALONG),
+  gateN: () => byGate('N', true), gateE: () => byGate('E', true), gateS: () => byGate('S', true), gateW: () => byGate('W', true),
+  outN: () => byGate('N', false), outE: () => byGate('E', false), outS: () => byGate('S', false), outW: () => byGate('W', false),
+  chartHouse: () => atDoor('chartHouse', frontAlong(3)),
+  bellTower: () => atDoor('bellTower', [0]),
+  healer: () => atDoor('healer', frontAlong(3)),
+  workshop: () => atDoor('workshop', frontAlong(4)),
+  pen: () => atDoor('pen', frontAlong(3)),
+  fields: () => fieldEdge(4),
+  forestEdge,
+  cage: hatchRim,
+  meetForest: () => huddle(forestClearing(), { x: 1, z: 0 }),
+  meetWorkshop: behindWorkshop,
+  meetCrops: amongPoles,
+};
+
+/** Every place, as BUILDERS lists them (reading this builds nothing: PLACE_SLOTS' keys are the same, but reading a count builds that place). */
+export const PLACE_IDS: readonly PlaceId[] = Object.keys(BUILDERS) as PlaceId[];
 
 /**
- * The spots, built on first use: the title's first paint waits for every module's top-level code, and no one needs a
- * spot until a world is on screen. Warmed while the title idles (people/warm.ts), so the click that starts a run doesn't.
- * Note: people/duties.ts calls placeSpot at its own module load (its FIXED stations and EDGE/MEET spots), so the places
- * are built as soon as it is imported; this laziness pays off only if that changes.
+ * The spots, a place at a time on first use: the title's first paint waits for every module's top-level code, and no one
+ * needs a spot until a world is on screen. A module that reads a place when it loads builds that place and no other
+ * (people/duties reads two); the rest are warmed while the title idles (people/warm.ts), a few places a step, so the
+ * click that starts a run doesn't pay for them.
  */
-let spots: Readonly<Record<PlaceId, readonly Spot[]>> | undefined;
-const SPOTS = (): Readonly<Record<PlaceId, readonly Spot[]>> => (spots ??= buildSpots());
+const SPOTS = new Map<PlaceId, readonly Spot[]>();
+const spotsOf = (id: PlaceId): readonly Spot[] => {
+  let spots = SPOTS.get(id);
+  if (!spots) SPOTS.set(id, (spots = BUILDERS[id]()));
+  return spots;
+};
 
-/** Every place, as buildSpots lists them (a test holds the two together). */
-const PLACE_IDS: readonly PlaceId[] = [
-  'cookhouse', 'campfire', 'hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6',
-  'gateN', 'gateE', 'gateS', 'gateW', 'outN', 'outE', 'outS', 'outW',
-  'chartHouse', 'bellTower', 'healer', 'workshop', 'pen', 'fields', 'forestEdge', 'cage',
-  'meetForest', 'meetWorkshop', 'meetCrops',
-];
+/** Builds place `id`'s spots now if they are not built yet. Throws for a place there is not. */
+export function warmPlace(id: PlaceId): void {
+  if (!Object.hasOwn(BUILDERS, id)) throw new RangeError(`there is no place ${id}`);
+  spotsOf(id);
+}
 
-/** How many slots each place has: a plain table to read, whose numbers are worked out on first read. */
+/** How many places have had their spots built: every place once anything has read all of them, 0 before any. */
+export const placeBuilds = (): number => SPOTS.size;
+/** How many times every place's spots have been built: 1 once they all are, 0 before. */
+export const placesBuilds = (): number => Math.floor(SPOTS.size / PLACE_IDS.length);
+
+/** How many slots each place has: a plain table to read, whose numbers are worked out on first read of each. */
 export const PLACE_SLOTS: Readonly<Record<PlaceId, number>> = Object.defineProperties(
   {} as Record<PlaceId, number>,
-  Object.fromEntries(PLACE_IDS.map((id) => [id, { enumerable: true, get: () => SPOTS()[id].length }])),
+  Object.fromEntries(PLACE_IDS.map((id) => [id, { enumerable: true, get: () => spotsOf(id).length }])),
 );
-
-/** How many times the spots have been built: 1 once anything has read a place, 0 before. */
-export const placesBuilds = (): number => spotsBuilds;
 
 /** Where the whisperers meet (routine meetingPlace picks one a day): three huddled slots each, near cover. */
 export const MEETING_PLACES: readonly PlaceId[] = ['meetForest', 'meetWorkshop', 'meetCrops'];
 
 /** Slot `slot` of `place`, a fresh copy; throws for a slot the place does not have. */
 export function placeSpot(place: PlaceId, slot: number): Spot {
-  const all = SPOTS();
-  if (!Object.hasOwn(all, place) || !Number.isInteger(slot) || slot < 0 || slot >= all[place].length) {
-    throw new RangeError(`${place} has no slot ${slot}`);
-  }
-  const s = all[place][slot];
+  const all = Object.hasOwn(BUILDERS, place) ? spotsOf(place) : [];
+  if (!Number.isInteger(slot) || slot < 0 || slot >= all.length) throw new RangeError(`${place} has no slot ${slot}`);
+  const s = all[slot];
   return { x: s.x, z: s.z, yaw: s.yaw };
 }

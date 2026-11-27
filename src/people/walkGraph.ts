@@ -112,9 +112,9 @@ function along(a: Pt, b: Pt): Pt[] {
 /**
  * The way nodes: out along each arm of the cross paths from the hatch, every STEP m to the gate (the node at the hatch
  * itself is inside the cage, so the four ring nodes stand in for it); the hatch ring; and each spur's centre line, from
- * its door step to where it meets the centre line of the cross path it faces.
+ * its door step to where it meets the centre line of the cross path it faces. It stops twice on the way (WAY_SLICES).
  */
-function wayPoints(): Pt[] {
+function* wayPoints(): Generator<void, Pt[]> {
   const out: Pt[] = [];
   for (const d of DIRS) {
     const [ux, uz] = SIDE_UNIT[d];
@@ -122,8 +122,11 @@ function wayPoints(): Pt[] {
     out.push({ x: HATCH.x + ux * GATE_LINE, z: HATCH.z + uz * GATE_LINE });
   }
   for (const [sx, sz] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) out.push({ x: HATCH.x + sx * RING, z: HATCH.z + sz * RING });
-  for (const p of BASE_PROPS) {
-    if (!hasFront(p.kind)) continue;
+  yield;
+  const spurred = BASE_PROPS.filter((p) => hasFront(p.kind));
+  const half = Math.ceil(spurred.length / 2);
+  for (const [n, p] of spurred.entries()) {
+    if (n === half) yield;
     const from = doorStep(p), f = frontOf(p);
     out.push(...along(from, f === 'N' || f === 'S' ? { x: from.x, z: HATCH.z } : { x: HATCH.x, z: from.z }));
   }
@@ -138,30 +141,51 @@ interface Built {
   spots: Readonly<Record<PlaceId, readonly number[]>>;
 }
 
-/** Up to `k` of the first `ways` nodes with a walkable line to p, nearest first; none of them at p itself. */
-function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number): number[] {
-  const order = Array.from({ length: ways }, (_, i) => i)
-    .map((i) => ({ i, d: Math.hypot(nodes[i].x - p.x, nodes[i].z - p.z) }))
-    .sort((a, b) => a.d - b.d || a.i - b.i);
+/**
+ * Up to `k` of the first `ways` nodes with a walkable line to p, nearest first (a tie to the lower index); none of them at
+ * p itself (`clear` says whether a line is walkable). Picks the nearest unpicked node `k` or so times, rather than sorting every node by distance for the few it takes.
+ */
+export function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number, clear: (a: Pt, b: Pt) => boolean = walkable): number[] {
+  const d = new Float64Array(ways);
+  for (let i = 0; i < ways; i++) d[i] = Math.hypot(nodes[i].x - p.x, nodes[i].z - p.z);
   const out: number[] = [];
-  for (const { i, d } of order) {
-    if (out.length === k) break;
-    if (d > 0 && walkable(p, nodes[i])) out.push(i);
+  while (out.length < k) {
+    let best = -1;
+    for (let i = 0; i < ways; i++) if (d[i] !== Infinity && (best < 0 || d[i] < d[best])) best = i;
+    if (best < 0) break;
+    const gap = d[best];
+    d[best] = Infinity;
+    if (gap > 0 && clear(p, nodes[best])) out.push(best);
   }
   return out;
 }
 
 /**
- * The build's slices, each a run of work with a stop after it (WARM_STEPS takes a turn at each): the way nodes; the
- * joins between them, JOIN_SLICES runs of rows (each run about the same number of pairs); the place spots, SPOT_SLICES
- * runs of slots. The stops are the same on every layout, so the number of slices is a constant.
+ * The build's slices, each a run of work with a stop after it (WARM_STEPS takes a turn at each): the way nodes (WAY_SLICES
+ * of them: the arms and ring, then the spurs in two halves); the pairs of way nodes near enough to join (one); the joins,
+ * JOIN_SLICES runs of rows cut to hold about the same number of line tests; the place spots, SPOT_SLICES runs of slots,
+ * each a few. The stops are the same on every layout, so the number of slices is a constant.
  */
-const JOIN_SLICES = 4;
-const SPOT_SLICES = 8;
-export const WALK_GRAPH_SLICES = 1 + JOIN_SLICES + SPOT_SLICES;
+const WAY_SLICES = 3;
+const JOIN_SLICES = 12;
+const SPOT_SLICES = 24;
+export const WALK_GRAPH_SLICES = WAY_SLICES + 1 + JOIN_SLICES + SPOT_SLICES;
 
-/** The row where run `k` of `n` begins, over `rows` rows whose k-th has `rows - k` pairs to test: each run has about the same pairs. */
-const joinRowAt = (k: number, n: number, rows: number): number => Math.round(rows * (1 - Math.sqrt(1 - k / n)));
+/**
+ * Where each of `n` runs of rows begins (and, last, `rows.length`): the runs hold about the same total weight, a row's
+ * weight being what its work costs. A run may be empty.
+ */
+export function splitByWeight(weights: readonly number[], n: number): number[] {
+  const total = weights.reduce((a, b) => a + b, 0);
+  const bounds = [0];
+  let row = 0, sum = 0;
+  for (let k = 1; k < n; k++) {
+    while (row < weights.length && sum < (total * k) / n) sum += weights[row++];
+    bounds.push(row);
+  }
+  bounds.push(weights.length);
+  return bounds;
+}
 
 /** The build, in WALK_GRAPH_SLICES slices: the generator stops after each but the last, and returns the graph. */
 function* buildSteps(): Generator<void, Built> {
@@ -183,15 +207,20 @@ function* buildSteps(): Generator<void, Built> {
     (adj[j] ??= new Set()).add(i);
   };
 
-  for (const p of wayPoints()) nodeAt(p);
+  for (const p of yield* wayPoints()) nodeAt(p);
   const ways = nodes.length;
   yield;
+
+  // The way nodes within REACH of each, later in the list: the only pairs worth a line test.
+  const near: number[][] = [];
+  for (let i = 0; i < ways; i++) {
+    near.push([]);
+    for (let j = i + 1; j < ways; j++) if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH) near[i].push(j);
+  }
+  yield;
+  const rows = splitByWeight(near.map((row) => 1 + row.length), JOIN_SLICES);
   for (let k = 0; k < JOIN_SLICES; k++) {
-    for (let i = joinRowAt(k, JOIN_SLICES, ways); i < joinRowAt(k + 1, JOIN_SLICES, ways); i++) {
-      for (let j = i + 1; j < ways; j++) {
-        if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH && walkable(nodes[i], nodes[j])) join(i, j);
-      }
-    }
+    for (let i = rows[k]; i < rows[k + 1]; i++) for (const j of near[i]) if (walkable(nodes[i], nodes[j])) join(i, j);
     yield;
   }
 

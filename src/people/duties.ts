@@ -115,22 +115,55 @@ const FIXED = layOut();
 // The stations that move: the tree to fell next, the day's resin tree and the day's repair.
 
 const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
-const EDGE = placeSpot('forestEdge', 0);
-const MEET = placeSpot('meetForest', 0);
+/** The forest's edge and its meeting place, where the lists below are measured from: read on first use, not when the module loads. */
+const edge = () => placeSpot('forestEdge', 0);
+const meet = () => placeSpot('meetForest', 0);
 /** The trees within this many metres of the forest meeting place are never felled: they are the whisperers' cover. */
 const MEET_KEEP = 8;
 /** A tree is worked this far off its bark. */
 const OFF_BARK = 1;
 const ALL_TREES = TREES.map((_, i) => i);
 
+/**
+ * A frozen list of numbers that is worked out when it is first read, not when the module loads: the lists below stand on
+ * the forest's spots, which the title's first task would have to build for them. It is an ordinary array to its readers
+ * (the proxy fills its own target on the first thing done to it, then leaves everything to the array).
+ */
+function lazyList(build: () => number[]): readonly number[] {
+  const target: number[] = [];
+  let filled = false;
+  const fill = (): number[] => {
+    if (!filled) {
+      // Filled only once the build has succeeded: a build that throws throws again on the next read, never an empty list.
+      const list = build();
+      filled = true;
+      target.push(...list);
+      Object.freeze(target);
+    }
+    return target;
+  };
+  return new Proxy(target, {
+    get: (t, k, r) => Reflect.get(fill(), k, r),
+    has: (t, k) => Reflect.has(fill(), k),
+    ownKeys: () => Reflect.ownKeys(fill()),
+    isExtensible: (t) => (fill(), Reflect.isExtensible(t)),
+    getOwnPropertyDescriptor: (t, k) => Reflect.getOwnPropertyDescriptor(fill(), k),
+  });
+}
+
 /** The three trees nearest the forest's edge, where Bram works on his woodcutting days: they are tapped, never felled. */
-export const RESIN_TREES: readonly number[] = Object.freeze(
-  [...ALL_TREES].sort((a, b) => dist(TREES[a], EDGE) - dist(TREES[b], EDGE)).slice(0, 3));
+export const RESIN_TREES: readonly number[] = lazyList(() => {
+  const at = edge();
+  return [...ALL_TREES].sort((a, b) => dist(TREES[a], at) - dist(TREES[b], at)).slice(0, 3);
+});
 
 /** The trees in the order they are felled: every other tree, nearest the base centre first, but those by the meeting place. */
-export const FELL_ORDER: readonly number[] = Object.freeze(ALL_TREES
-  .filter((i) => !RESIN_TREES.includes(i) && dist(TREES[i], MEET) > MEET_KEEP)
-  .sort((a, b) => Math.hypot(TREES[a].x, TREES[a].z) - Math.hypot(TREES[b].x, TREES[b].z)));
+export const FELL_ORDER: readonly number[] = lazyList(() => {
+  const at = meet();
+  return ALL_TREES
+    .filter((i) => !RESIN_TREES.includes(i) && dist(TREES[i], at) > MEET_KEEP)
+    .sort((a, b) => Math.hypot(TREES[a].x, TREES[a].z) - Math.hypot(TREES[b].x, TREES[b].z));
+});
 
 /** Where the next tree is felled, `felled` being down already: OFF_BARK m off its trunk, on the side toward the base centre. */
 function fellSpot(felled: number): Pt {
@@ -144,7 +177,8 @@ function resinSpot(day: number): Pt {
   const t = TREES[RESIN_TREES[((day % RESIN_TREES.length) + RESIN_TREES.length) % RESIN_TREES.length]];
   // The way the people at the forest's edge face: into the trees.
   const k = t.r + OFF_BARK;
-  return { x: t.x + Math.sin(EDGE.yaw) * k, z: t.z - Math.cos(EDGE.yaw) * k };
+  const { yaw } = edge();
+  return { x: t.x + Math.sin(yaw) * k, z: t.z - Math.cos(yaw) * k };
 }
 
 /** A repair: where it is done and what is mended, as `Mend the pen gate.` names it. */
