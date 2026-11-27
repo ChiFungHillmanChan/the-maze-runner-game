@@ -590,7 +590,8 @@ export function cagePose(s: number | null): { open: number; lift: number } {
 
 /** One leaf, in its own frame: an iron plate running in from its outer edge at x = 0, with a lip along its inner one. */
 function leafParts(): Part[] {
-  const len = SHAFT_HALF - 0.01, deep = 2 * SHAFT_HALF;
+  // Each leaf runs a hair past the shaft's middle, so the shut pair overlap and no seam of sky shows between them from below.
+  const len = SHAFT_HALF + 0.005, deep = 2 * SHAFT_HALF;
   return [
     part(box(len, 0.06, deep), IRON, [-len / 2, 0, 0]),
     part(box(0.07, 0.08, deep), 0x2a2b2c, [-len + 0.035, 0.01, 0]),

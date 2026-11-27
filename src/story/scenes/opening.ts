@@ -45,8 +45,13 @@ const FLICKER: readonly (readonly [number, number])[] = [
 ];
 
 const TRAILER_LENGTH = 9.6;
-const LIFT_FROM = 1.0;
+/** The shaft comes up out of the black here, and the eye stands up from the floor over the next second. */
+const LIGHT_UP = 1.0;
+/** The car starts to rise as the eye is up (the camera's own rise starts here too, so the two ease over the same span and the eye stays EYE above the floor). */
+const LIFT_FROM = 2;
 const LIFT_TO = 7.4;
+/** The trailer goes to black for its hand-back (the player is stood at the rim, outside the hatch), this long before its end. */
+const BLACK_BY = 0.55;
 
 const trailer: Scene = {
   id: 'trailer',
@@ -56,8 +61,8 @@ const trailer: Scene = {
   // From the car's floor, 40 m down, looking up the shaft; the car stands you up, rises, and stops at the ground.
   camera: [
     { t: 0, eye: inCar(0.35 - SHAFT_DEPTH), look: inCar(7 - SHAFT_DEPTH, 0.5) },
-    { t: LIFT_FROM, eye: inCar(0.35 - SHAFT_DEPTH), look: inCar(7 - SHAFT_DEPTH, 0.5) },
-    { t: 2, eye: inCar(EYE - SHAFT_DEPTH), look: inCar(EYE + 7 - SHAFT_DEPTH, 0.4) },
+    { t: LIGHT_UP, eye: inCar(0.35 - SHAFT_DEPTH), look: inCar(7 - SHAFT_DEPTH, 0.5) },
+    { t: LIFT_FROM, eye: inCar(EYE - SHAFT_DEPTH), look: inCar(EYE + 7 - SHAFT_DEPTH, 0.4) },
     { t: LIFT_TO, eye: inCar(), look: inCar(EYE + 7, 0.4) },
     { t: TRAILER_LENGTH, eye: inCar(), look: inCar(EYE + 14, 1) },
   ],
@@ -71,9 +76,9 @@ const trailer: Scene = {
     { t: 0, kind: 'prop', id: 'cage', state: 'shut', at: inCar() },
     { t: 0, kind: 'sound', id: 'chains' },
     { t: 0.8, kind: 'sound', id: 'breath' },
+    { t: LIGHT_UP, kind: 'fade', to: 0, over: 1.4 },
+    { t: LIGHT_UP, kind: 'lights', level: 0.45, over: 0.5 },
     { t: LIFT_FROM, kind: 'sound', id: 'cageLift' },
-    { t: LIFT_FROM, kind: 'fade', to: 0, over: 1.4 },
-    { t: LIFT_FROM, kind: 'lights', level: 0.45, over: 0.5 },
     { t: LIFT_FROM, kind: 'prop', id: 'cage', state: 'rising', at: inCar() },
     ...FLICKER.map(([t, level]): SceneCue => ({ t, kind: 'lights', level, over: 0.05 })),
     // The car stops, and the hatch above slides open on the sky.
@@ -81,8 +86,10 @@ const trailer: Scene = {
     { t: LIFT_TO, kind: 'sound', id: 'hatch' },
     { t: LIFT_TO + 0.3, kind: 'lights', level: 1, over: 1.6 },
     { t: LIFT_TO + 0.6, kind: 'flash', over: 1.0 },
+    // Black again, so the hand-back (a step outside the hatch, never inside its solid box) is not seen: the arrival comes up from it.
+    { t: TRAILER_LENGTH - BLACK_BY, kind: 'fade', to: 1, over: BLACK_BY * 0.9 },
   ],
-  endAt: inCar(),
+  endAt: { ref: RIM },
 };
 
 // --- The arrival -------------------------------------------------------------------------------------------------------
