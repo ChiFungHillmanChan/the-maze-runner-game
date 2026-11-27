@@ -10,7 +10,7 @@ import { skyAt } from '../../src/render/sky';
 import { fakeRenderer } from './fakeRenderer';
 
 /** What createRenderer asked of the WebGL context: Node has none, so the renderer is a stand-in that records it. */
-const made = vi.hoisted(() => ({ params: [] as unknown[] }));
+const made = vi.hoisted(() => ({ params: [] as unknown[], fogPatched: [] as boolean[] }));
 vi.mock('three', async (orig) => {
   const real = await orig<typeof import('three')>();
   class WebGLRenderer {
@@ -18,7 +18,10 @@ vi.mock('three', async (orig) => {
     debug = { checkShaderErrors: false };
     shadowMap = { enabled: true, type: 0 };
     outputColorSpace = '';
-    constructor(params: unknown) { made.params.push(params); }
+    constructor(params: unknown) {
+      made.params.push(params);
+      made.fogPatched.push(real.ShaderChunk.fog_fragment.includes('Fog parity'));
+    }
   }
   return { ...real, WebGLRenderer };
 });
@@ -268,9 +271,11 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
 
     made.params.length = 0;
+    made.fogPatched.length = 0;
     const appended: unknown[] = [];
     createRenderer({ appendChild: (c: unknown) => appended.push(c) } as unknown as HTMLElement);
     expect(made.params).toEqual([expect.objectContaining({ antialias: false })]);
+    expect(made.fogPatched).toEqual([true]); // fog parity is in before the renderer exists, so before any compile
     expect(appended).toHaveLength(1);
   });
 

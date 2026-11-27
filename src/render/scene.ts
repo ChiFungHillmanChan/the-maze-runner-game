@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
 import { Finish, floatTargets } from './gfx/finish';
 import { finishPlan } from './gfx/finishPlan';
+import { installFogParity } from './gfx/fogParity';
 import { watchPixelRatio } from './gfx/pixelRatio';
 import { routeRenderer } from './gfx/route';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
@@ -144,9 +145,10 @@ export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: n
  * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
  * Its canvas goes into `container`, which createScene sizes it to. The context is never multisampled: Smoothing (MSAA)
  * is the scene target's (gfx/finish), so it applies at once (ruling R6). Shadows start off; createScene turns them on
- * through applyGraphics.
+ * through applyGraphics. Fog parity (gfx/fogParity) is installed first, before any program can compile.
  */
 export function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
+  installFogParity();
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
