@@ -50,6 +50,8 @@ export class Finish {
   private frame = 0;
   /** The run's hemisphere light, whose intensity the grade's vignette follows (vignetteFor); null while unbound. */
   private light: THREE.Light | null = null;
+  /** What GTAO holds while no run is bound, so a run that ended is not kept. */
+  private readonly standIn = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() };
   /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
   private readonly gtao: GTAOPass;
   /** The picture times the AO, NaN-guarded and held to 0..64: it runs whenever AO or bloom does. */
@@ -64,11 +66,11 @@ export class Finish {
 
   private constructor(private readonly renderer: THREE.WebGLRenderer) {
     const number = (): void => this.numbered(); // every pass draws through a NumberedQuad (R3-12)
-    // Until a run binds its own, GTAO holds a stand-in scene and camera: it reads only the camera, at each draw. It is
-    // made reading a depth texture (a stand-in until make() hands it the scene target's), so it never makes buffers to
-    // draw the scene's normals and depth into.
+    // Until a run binds its own, GTAO holds a stand-in scene and camera (unbind puts them back): it reads only the
+    // camera, at each draw. It is made reading a depth texture (a stand-in until make() hands it the scene target's), so
+    // it never makes buffers to draw the scene's normals and depth into.
     const depth = { depthTexture: new THREE.DepthTexture(1, 1) };
-    this.gtao = numberDraws(new GTAOPass(new THREE.Scene(), new THREE.PerspectiveCamera(), 1, 1, depth), number);
+    this.gtao = numberDraws(new GTAOPass(this.standIn.scene, this.standIn.camera, 1, 1, depth), number);
     this.gtao.output = GTAOPass.OUTPUT.Off; // the combine pass multiplies it in
     this.gtao.updateGtaoMaterial(FINISH_LOOK.ao);
     this.gtao.updatePdMaterial(FINISH_LOOK.denoise);
@@ -103,6 +105,8 @@ export class Finish {
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
   unbind(): void {
     this.free();
+    this.gtao.scene = this.standIn.scene;
+    this.gtao.camera = this.standIn.camera;
     this.light = null;
   }
 

@@ -277,10 +277,13 @@ describe('the Finish', () => {
     const { f } = rig();
     f.apply(finishPlan(high, high, true));
     const ao = f.passes.ao as GTAOPass;
+    const runScene = new THREE.Scene(), runCamera = new THREE.PerspectiveCamera();
+    f.bind(runScene, runCamera, new THREE.HemisphereLight());
     const freed = vi.fn();
     ao.pdRenderTarget.addEventListener('dispose', freed);
     f.unbind();
     expect(freed).toHaveBeenCalled();
+    expect([ao.scene === runScene, ao.camera === runCamera]).toEqual([false, false]); // the run that ended is let go
     const camera = new THREE.PerspectiveCamera();
     f.bind(new THREE.Scene(), camera, new THREE.HemisphereLight());
     expect(f.passes.ao).toBe(ao);
