@@ -30,10 +30,11 @@ const liveOf = (c: StoryCtx): Final | null => (c.story.final?.live ? c.story.fin
 const following = (f: Final): NpcId[] => f.column.filter((id) => !f.taken.includes(id));
 
 /**
- * Whether the dusk of `day` has come, by the clock's own point and not by an event that a jump, a wake or a reload may
- * have skipped (P4-PF4): this cycle at dusk or later, or any later cycle.
+ * Whether the final's night may start (P4-PF4): by the clock's own point and not by an event that a jump, a wake or a
+ * reload may have skipped, on or after the final's day and at dusk or later. Never in daylight: a later day waits for
+ * its own dusk.
  */
-const dueAt = (tp: TimePoint, day: number): boolean => tp.day > day || (tp.day === day && tp.phase !== 'day');
+const dueAt = (tp: TimePoint, day: number): boolean => tp.day >= day && tp.phase !== 'day';
 
 const yawAlong = (x: number, z: number): number => Math.atan2(x, -z);
 
@@ -91,10 +92,9 @@ export function makeFinalBeats(): Beat[] {
       // A finished run is not started again: its dusk is past, and the mission says it was run.
       if (!f || f.live || hasFlag(c.people, mission('final')) || !dueAt(c.tp, f.day)) return;
       if (!c.player.inBase) {
-        // Out in the maze when the night came (or a day after it): Rook keeps the run for the next dusk.
-        const duskPast = c.tp.phase !== 'day';
-        f.day = duskPast ? c.tp.day + 1 : c.tp.day;
-        if (duskPast) out.push({ kind: 'toast', text: MISSED_TOAST });
+        // Out in the maze when the night came: Rook keeps the run for the next dusk.
+        f.day = c.tp.day + 1;
+        out.push({ kind: 'toast', text: MISSED_TOAST });
         return;
       }
       f.live = true;

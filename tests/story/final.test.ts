@@ -223,24 +223,42 @@ describe('the start', () => {
     expect(kinds(r.step(), 'finalSave')).toEqual([]);
   });
 
-  test('a save restored on a day after the final day starts it', () => {
-    for (const phase of ['dusk', 'night', 'day'] as const) {
-      const x = rig();
-      x.story.final = { day: DAY, live: false, column: [], taken: [] };
-      x.ctx.tp = { day: DAY + 3, phase, t: 1 };
-      expect(scenes(x.step()), phase).toEqual(['finalStart']);
-      expect(x.story.final?.live).toBe(true);
+  test('a save restored on a day after the final day waits for that day\'s dusk, and starts then', () => {
+    const x = rig();
+    x.story.final = { day: DAY, live: false, column: [], taken: [] };
+    x.ctx.tp = { day: DAY + 3, phase: 'day', t: 1 };
+    // In the base, in daylight: nothing, and the final is left as it was.
+    expect(x.step()).toEqual([]);
+    expect(x.story.final).toEqual({ day: DAY, live: false, column: [], taken: [] });
+    x.ctx.tp = { day: DAY + 3, phase: 'day', t: CONFIG.DAY };
+    expect(x.step()).toEqual([]);
+    for (const phase of ['dusk', 'night'] as const) {
+      const y = rig();
+      y.story.final = { day: DAY, live: false, column: [], taken: [] };
+      y.ctx.tp = { day: DAY + 3, phase, t: 1 };
+      expect(scenes(y.step()), phase).toEqual(['finalStart']);
+      expect(y.story.final?.live).toBe(true);
     }
+    x.ctx.tp = { day: DAY + 3, phase: 'dusk', t: 0 };
+    expect(scenes(x.step())).toEqual(['finalStart']);
   });
 
-  test('out in the maze on a day after the final day, the final waits for that day\'s dusk, with no toast in daylight', () => {
+  test('out in the maze at the dusk of a day after the final day, it rolls to the next dusk', () => {
     r.story.final = { day: DAY, live: false, column: [], taken: [] };
     r.ctx.player.inBase = false;
     r.ctx.tp = { day: DAY + 3, phase: 'day', t: 1 };
     expect(r.step()).toEqual([]);
-    expect(r.story.final?.day).toBe(DAY + 3);
+    expect(r.story.final?.day).toBe(DAY);
     r.ctx.tp = { day: DAY + 3, phase: 'dusk', t: 0 };
+    const cues = r.step();
+    expect(kinds(cues, 'toast').length).toBe(1);
+    expect(kinds(cues, 'finalSave')).toEqual([]);
+    expect(r.story.final).toEqual({ day: DAY + 4, live: false, column: [], taken: [] });
+    // Home by the next dusk, it begins; in daylight before it, nothing.
     r.ctx.player.inBase = true;
+    r.ctx.tp = { day: DAY + 4, phase: 'day', t: 5 };
+    expect(r.step()).toEqual([]);
+    r.ctx.tp = { day: DAY + 4, phase: 'dusk', t: 0 };
     expect(scenes(r.step())).toEqual(['finalStart']);
   });
 
