@@ -5,9 +5,9 @@ import {
   ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, expectedLine, focusAfterUndo, optionAction, presetAction, presetButtonLabel, presetLine, sliderDrag, testedLine, visibleRows,
 } from '../../src/ui/graphicsMenu';
 
-test('rows follow the design, and stage 0 shows only what exists', () => {
+test('rows follow the design, and only what exists is shown: Soft corner shadows and Glow & colour since stage 1b', () => {
   expect(ROWS.map((r) => r.label)).toEqual(['Render resolution', 'Frame rate limit', 'Shadows', 'Soft corner shadows', 'Grass', 'Detail distance', 'Glow & colour', 'Texture quality', 'Smoothing', 'Fog, smoke & fireflies', 'Keep it smooth automatically', 'Show frame rate']);
-  expect(visibleRows(AVAILABLE).map((r) => r.key)).toEqual(['resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
+  expect(visibleRows(AVAILABLE).map((r) => r.key)).toEqual(['resScale', 'fpsLimit', 'shadows', 'ao', 'glow', 'smoothing', 'autoSmooth', 'showFps']);
 });
 
 test('each row: its cost tag and a one-line hint; Smoothing applies at once, so its hint says no more than what it does', () => {

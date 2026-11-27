@@ -1,5 +1,14 @@
 import { expect, test } from 'vitest';
-import { RunSpoilt, SHOTS, centreLuma, lumaOf, oneLine, shootEach, shotPreset, shotsRequested, shotsWanted } from '../../src/dev/shots';
+import { drillRequested } from '../../src/dev/drill';
+import {
+  RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, shootEach, shotPreset, shotsRequested, shotsWanted,
+  stepRequested,
+} from '../../src/dev/shots';
+import type { GraphicsView } from '../../src/render/gfx/controller';
+import { finishPlan } from '../../src/render/gfx/finishPlan';
+import { presetValues, type GraphicsValues } from '../../src/render/gfx/settings';
+
+const desk = { touch: false, shortSide: 1080 };
 
 test('shotPreset reads ?shots=1&preset=, High by default, null for a bad preset or no shots', () => {
   expect(shotPreset('?shots=1&preset=low')).toBe('low');
@@ -108,4 +117,36 @@ test('oneLine: a message on one line, whatever was thrown', () => {
   expect(oneLine(new Error('a\n  b\tc '))).toBe('a b c');
   expect(oneLine(42)).toBe('42');
   expect(oneLine(new Error(''))).toBe('no reason given');
+});
+
+test('R3-11: bare=1 draws with AO and Glow & colour off, the chosen values and so the route as chosen', () => {
+  expect(bareRequested('?shots=1&preset=high&bare=1')).toBe(true);
+  expect(bareRequested('?shots=1&preset=high')).toBe(false);
+  const seen: [GraphicsValues, number, GraphicsValues][] = [];
+  const inner: GraphicsView = { applyGraphics: (v, scale, chosen) => (seen.push([v, scale, chosen]), true) };
+  const view = bareView(inner);
+  const high = presetValues('high', desk), medium = presetValues('medium', desk);
+  expect(view.applyGraphics(high, 0.9, high)).toBe(true); // what the scene answers comes back
+  const [drawn, scale, chosen] = seen[0];
+  expect(drawn).toEqual({ ...high, ao: false, glow: false });
+  expect(scale).toBe(0.9);
+  expect(chosen).toBe(high);
+  expect(finishPlan(drawn, chosen, true)).toEqual({ route: 'passes', samples: 4, ao: false, glow: false, float: true });
+  view.applyGraphics(medium, 1, medium); // Medium: the passes route, with no finishing pass
+  expect(finishPlan(seen[1][0], seen[1][2], true)).toEqual({ route: 'passes', samples: 0, ao: false, glow: false, float: true });
+  expect(high.ao && high.glow).toBe(true); // the values handed in are left as they were
+});
+
+test('R3-8: the step drill is step=1, apart from drill.ts\'s ?drill=', () => {
+  expect(stepRequested('?shots=1&preset=high&step=1')).toBe(true);
+  expect(stepRequested('?shots=1&preset=high')).toBe(false);
+  expect(stepRequested('?shots=1&drill=1')).toBe(false);
+  expect(drillRequested('?shots=1&preset=high&step=1')).toBeNull();
+});
+
+test('longestFrame: the longest frame of those after a change, the first counted from the change itself', () => {
+  expect(STEP_FRAMES).toBe(30);
+  expect(longestFrame(100, [105, 121, 138, 154])).toBe(17);
+  expect(longestFrame(100, [190, 206])).toBe(90); // the change's own stall, before the first frame after it
+  expect(longestFrame(100, [])).toBe(0);
 });

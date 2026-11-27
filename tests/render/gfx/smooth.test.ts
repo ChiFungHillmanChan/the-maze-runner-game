@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { presetValues } from '../../../src/render/gfx/settings';
+import { AVAILABLE, presetValues } from '../../../src/render/gfx/settings';
 import type { Device, GraphicsValues, SettingKey } from '../../../src/render/gfx/settings';
 import { KeepSmooth, STEP_ORDER, nextStep, scaleFloor } from '../../../src/render/gfx/smooth';
 
@@ -72,6 +72,15 @@ test('unavailable or blocked settings are skipped', () => {
   expect(nextStep(v, NONE, NONE)).toBeNull();
   // In stage 0 only shadows was both a step and shown.
   expect(nextStep(v, NONE, STAGE0)).toEqual({ key: 'shadows', to: 'medium' });
+});
+
+test('stage 1b shows Soft corner shadows and Glow & colour: AO steps first, glow after shadows, as STEP_ORDER says', () => {
+  const v = presetValues('high', desk);
+  expect(nextStep(v, NONE, AVAILABLE)).toEqual({ key: 'ao', to: false });
+  expect(nextStep({ ...v, ao: false }, NONE, AVAILABLE)).toEqual({ key: 'shadows', to: 'medium' });
+  // grass and detail are not shown yet, so once shadows reach low, Glow & colour is next
+  expect(nextStep({ ...v, ao: false, shadows: 'low' }, NONE, AVAILABLE)).toEqual({ key: 'glow', to: false });
+  expect(nextStep({ ...v, ao: false, shadows: 'low', glow: false }, NONE, AVAILABLE)).toBeNull();
 });
 
 /** A device whose frame rate rises with each effect step taken, as 1 / scale² for resolution. */

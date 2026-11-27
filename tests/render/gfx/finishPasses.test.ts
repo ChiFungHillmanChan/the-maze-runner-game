@@ -1,0 +1,50 @@
+import { describe, expect, test } from 'vitest';
+import { COMBINE_FRAGMENT, CONTRAST_PIVOT, FINISH_LOOK, GRADE_FRAGMENT, contrastCurve } from '../../../src/render/gfx/finishPasses';
+
+describe('the finishing passes', () => {
+  test('the look is the mockup\'s (look C), the bloom threshold at 2.5 (R3-3)', () => {
+    expect(FINISH_LOOK.ao).toEqual({ radius: 0.7, distanceExponent: 1, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1 });
+    expect(FINISH_LOOK.denoise).toEqual({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+    expect([FINISH_LOOK.aoBlend, FINISH_LOOK.aoScale]).toEqual([1, 1]);
+    expect(FINISH_LOOK.bloom).toEqual({ strength: 0.3, radius: 0.5, threshold: 2.5 });
+    expect(FINISH_LOOK.grade).toMatchObject({ saturation: 1.12, contrast: 1.1, gain: [1.04, 1.0, 0.95] });
+  });
+
+  test('the combine pass guards NaN and huge values; the grade clamps before pow (§5.2)', () => {
+    expect(COMBINE_FRAGMENT).toMatch(/isnan/);
+    expect(COMBINE_FRAGMENT).toMatch(/min\(\s*c\.rgb\s*,\s*vec3\(\s*64\.0\s*\)\s*\)/);
+    const pow = GRADE_FRAGMENT.indexOf('pow(');
+    expect(pow).toBeGreaterThan(0);
+    expect(GRADE_FRAGMENT.slice(0, pow)).toMatch(/max\([^;]*0\.0\s*\)/);
+  });
+
+  test('the combine pass leaves what glows alone: the AO fades out between luminance 3 and 8', () => {
+    expect(COMBINE_FRAGMENT).toMatch(/smoothstep\(\s*3\.0\s*,\s*8\.0\s*,/);
+  });
+
+  test('R3-4: the contrast lifts only above the pivot, and is continuous there', () => {
+    expect(CONTRAST_PIVOT).toBe(0.18);
+    for (const c of [0, 0.001, 0.05, 0.1, 0.179, 0.18]) expect(contrastCurve(c, 1.1)).toBe(c); // the dark is left as it is
+    for (const c of [0.2, 0.5, 1, 4]) expect(contrastCurve(c, 1.1)).toBeCloseTo(0.18 * Math.pow(c / 0.18, 1.1), 12);
+    expect(contrastCurve(0.5, 1.1)).toBeGreaterThan(0.5); // above it, lifted
+    const e = 1e-9;
+    expect(Math.abs(contrastCurve(0.18 + e, 1.1) - contrastCurve(0.18 - e, 1.1))).toBeLessThan(1e-8);
+    expect(contrastCurve(0.7, 1)).toBeCloseTo(0.7, 12); // contrast 1 is the identity everywhere
+  });
+
+  test('R3-4: GRADE_FRAGMENT branches on the pivot, as contrastCurve does', () => {
+    expect(GRADE_FRAGMENT).toMatch(/PIVOT\s*=\s*0\.18/);
+    expect(GRADE_FRAGMENT).toMatch(/greaterThan\(\s*col\s*,\s*vec3\(\s*PIVOT\s*\)\s*\)/);
+    expect(GRADE_FRAGMENT).toMatch(/PIVOT\s*\*\s*pow\(\s*col\s*\/\s*PIVOT\s*,\s*vec3\(\s*contrast\s*\)\s*\)/);
+  });
+
+  test('R3-4: saturation keeps luma, a mix with the colour\'s own; the warm gain and the vignette are there', () => {
+    expect(GRADE_FRAGMENT).toMatch(/mix\(\s*vec3\(\s*l\s*\)\s*,\s*col\s*,\s*saturation\s*\)/);
+    expect(GRADE_FRAGMENT).toMatch(/\*\s*gain/);
+    expect(GRADE_FRAGMENT).toMatch(/vignette/);
+  });
+
+  test('nothing carries a frame into the next (story rule 1): no history texture in either pass', () => {
+    for (const glsl of [COMBINE_FRAGMENT, GRADE_FRAGMENT]) expect(glsl).not.toMatch(/history|previous|tLast/i);
+  });
+});

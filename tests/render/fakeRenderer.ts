@@ -4,8 +4,9 @@ import * as THREE from 'three';
  * The smallest stand-in for a WebGLRenderer that createScene and the Finish run on in Node: a canvas (domElement) with
  * a `parent` container and its event listeners, the pixel ratio and size (and the drawing buffer they make), the shadow
  * map's switch, the render target in use, and a render, compile and compileAsync that record what they were asked. A
- * render counts a frame and, with autoReset on, resets the counts, as three's does; compileAsync compiles at once
- * through `this.compile` and resolves with the scene, as three 0.187's does. `float`: whether the device can draw into
+ * render counts a frame and, with autoReset on, resets the counts (and counts one draw call), as three's does; compileAsync compiles at once
+ * through `this.compile` and resolves with the scene, as three 0.187's does. The clear colour, alpha and autoClear are
+ * kept for three's passes (gfx/finish), and each clear is recorded. `float`: whether the device can draw into
  * half-float targets (EXT_color_buffer_float).
  */
 export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
@@ -16,14 +17,24 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   /** Each setPixelRatio, and each setSize as [width, height] in CSS px. */
   const sets: number[] = [];
   const sizes: Array<[number, number]> = [];
-  /** Each render: what was drawn with which camera, into which target (null: the canvas), as which info.render.frame. */
-  const draws: { scene: THREE.Object3D; camera: THREE.Camera; target: THREE.WebGLRenderTarget | null; frame: number }[] = [];
+  /**
+   * Each render: what was drawn with which camera, into which target (null: the canvas), as which info.render.frame;
+   * and for a mesh (a pass's full-screen quad), its material and its uniforms' values as they were at that draw.
+   */
+  const draws: {
+    scene: THREE.Object3D; camera: THREE.Camera; target: THREE.WebGLRenderTarget | null; frame: number;
+    material?: THREE.Material; uniforms?: Record<string, unknown>;
+  }[] = [];
   /** Each compile: the target in use while it ran. */
   const compiles: (THREE.WebGLRenderTarget | null)[] = [];
   /** Each compileAsync: the target in use when it was called. */
   const compileAsyncs: (THREE.WebGLRenderTarget | null)[] = [];
+  /** Each clear: the target in use (null: the canvas). */
+  const clears: (THREE.WebGLRenderTarget | null)[] = [];
+  const clearColor = new THREE.Color(0x000000);
+  let clearAlpha = 1;
   const listeners = new Map<string, Set<() => void>>();
-  const info = { autoReset: true, resets: 0, reset() { info.resets++; }, render: { frame: 0, calls: 0, triangles: 0 } };
+  const info = { autoReset: true, resets: 0, reset() { info.resets++; info.render.calls = 0; }, render: { frame: 0, calls: 0, triangles: 0 } };
   const renderer = {
     domElement: {
       parentElement: opts.parent ?? null,
@@ -45,7 +56,11 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
     render(scene: THREE.Object3D, camera: THREE.Camera) {
       info.render.frame++;
       if (info.autoReset) info.reset();
-      draws.push({ scene, camera, target, frame: info.render.frame });
+      info.render.calls++; // one draw call a render: the counts a frame's reset starts again
+      const material = (scene as Partial<THREE.Mesh>).material as THREE.Material | undefined;
+      const own = (material as Partial<THREE.ShaderMaterial> | undefined)?.uniforms;
+      const uniforms = own && Object.fromEntries(Object.entries(own).map(([k, u]) => [k, u.value]));
+      draws.push({ scene, camera, target, frame: info.render.frame, material, uniforms });
     },
     compile(_scene: THREE.Object3D, _camera: THREE.Camera) {
       compiles.push(target);
@@ -56,7 +71,16 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
       this.compile(scene, camera); // at once, before the promise: a throw escapes, as from three's
       return Promise.resolve(scene);
     },
-    clear() {},
+    clear() { clears.push(target); },
+    /** The clear colour and alpha, and autoClear: three's passes save and put them back around their draws. */
+    autoClear: true,
+    getClearColor: (c: THREE.Color) => c.copy(clearColor),
+    setClearColor: (c: THREE.ColorRepresentation, a?: number) => {
+      clearColor.set(c);
+      if (a !== undefined) clearAlpha = a;
+    },
+    getClearAlpha: () => clearAlpha,
+    setClearAlpha: (a: number) => { clearAlpha = a; },
     outputColorSpace: THREE.SRGBColorSpace,
     toneMapping: THREE.NoToneMapping,
     toneMappingExposure: 1,
@@ -64,7 +88,7 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   return {
     renderer: renderer as unknown as THREE.WebGLRenderer,
     ratio: () => ratio,
-    sets, sizes, draws, compiles, compileAsyncs,
+    sets, sizes, draws, compiles, compileAsyncs, clears,
     /** Fires the canvas's listeners for `type` (webglcontextrestored, say); how many are listening. */
     fire: (type: string): number => {
       const fns = listeners.get(type) ?? new Set();

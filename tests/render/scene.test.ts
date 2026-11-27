@@ -291,16 +291,20 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(fake.draws[0].target).toBeNull();
     expect(Finish.for(fake.renderer).sceneTarget).toBeNull(); // Low never makes a render target
     kit.applyGraphics(presetValues('high', DEVICE), 1);
+    const before = fake.draws.length;
     kit.draw();
-    const [drawn, output] = fake.draws.slice(-2);
+    const frame = fake.draws.slice(before);
+    const drawn = frame[0], output = frame.at(-1)!;
     expect([drawn.scene, drawn.camera, drawn.target]).toEqual([kit.scene, kit.camera, Finish.for(fake.renderer).sceneTarget]);
+    expect(frame.filter((d) => d.scene === kit.scene)).toEqual([drawn]); // the scene once: AO reads its depth (R3-2)
     expect(output.target).toBeNull(); // the output pass, on the canvas
+    expect(frame.filter((d) => d.target === null)).toEqual([output]);
     expect(fake.renderer.getRenderTarget()).toBeNull();
     expect(fake.compiles).toHaveLength(0);
     expect([fake.renderer.render, fake.renderer.compile]).toEqual([own.render, own.compile]); // still nothing wraps them
     fake.renderer.render(kit.scene, kit.camera); // the renderer's own draw is its own: to the canvas, no output pass
     expect(fake.draws.at(-1)?.target).toBeNull();
-    expect(fake.draws).toHaveLength(4);
+    expect(fake.draws).toHaveLength(before + frame.length + 1);
   });
 
   test('kit.compile compiles within the call, through the Finish, for the target the scene is drawn into, and resolves', async () => {
@@ -310,15 +314,18 @@ describe('the scene kit keeps the old Graphics row working', () => {
     // All of it before compile returns: NightFlow.warmUp shows the hidden pool and the veil only meanwhile.
     expect(fake.compileAsyncs).toEqual([finish.sceneTarget]);
     expect(fake.compiles).toEqual([finish.sceneTarget]);
-    expect(fake.draws).toHaveLength(1); // the output pass's program, into the 1 x 1 scratch
-    expect(fake.draws[0].target).not.toBeNull();
-    expect(fake.draws[0].target).not.toBe(finish.sceneTarget);
+    // The finishing passes' programs, then the output pass's into the 1 x 1 scratch: nothing on the canvas
+    expect(fake.draws.length).toBeGreaterThan(1);
+    expect(fake.draws.every((d) => d.target !== null)).toBe(true);
+    const scratch = fake.draws.at(-1)!.target!;
+    expect([scratch.width, scratch.height]).toEqual([1, 1]);
     expect(fake.renderer.getRenderTarget()).toBeNull(); // as it was
     await expect(done).resolves.toBe(kit.scene); // what three's compileAsync resolves with
+    const warmed = fake.draws.length;
     kit.applyGraphics(presetValues('low', DEVICE), 1);
     void kit.compile();
     expect(fake.compiles.at(-1)).toBeNull(); // Low: for the canvas
-    expect(fake.draws).toHaveLength(1); // and no output pass
+    expect(fake.draws).toHaveLength(warmed); // and no pass
   });
 
   test('kit.compile falls back to a plain compile through the Finish should compileAsync reject; a throw from the compile escapes', async () => {
@@ -348,7 +355,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
     const buffer = new THREE.Vector2();
     const drawnInto = (): number[] => {
       kit.draw();
-      const t = fake.draws.at(-2)!.target!;
+      const t = [...fake.draws].reverse().find((d) => d.scene === kit.scene)!.target!;
       expect(t).toBe(Finish.for(fake.renderer).sceneTarget);
       return [t.width, t.height];
     };
@@ -365,6 +372,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
   test('R12-8: every draw in a kit.draw has one frame number, the counts reset once, and each kit.draw is one frame more', () => {
     const { kit, fake } = rig('high');
     const info = fake.renderer.info as unknown as { autoReset: boolean; resets: number; render: { frame: number } };
+    kit.applyGraphics({ ...presetValues('high', DEVICE), ao: false, glow: false }, 1, presetValues('high', DEVICE)); // Smoothing alone
     const start = info.render.frame, resets = info.resets;
     kit.draw();
     expect(fake.draws.map((d) => d.frame)).toEqual([start + 1, start + 1]); // the scene, then the output pass
@@ -379,6 +387,23 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(fake.draws.slice(4).map((d) => d.frame)).toEqual([start + 3]);
     expect(info.render.frame).toBe(start + 3);
     expect(info.resets).toBe(resets + 3);
+  });
+
+  test('R3-12: with AO and Glow & colour on, GTAO\'s draws, the combine, bloom\'s mips and the grade share the frame\'s number too', () => {
+    const { kit, fake } = rig('high'); // High: ao and glow on
+    const info = fake.renderer.info as unknown as { resets: number; render: { frame: number } };
+    const start = info.render.frame, resets = info.resets;
+    kit.draw();
+    const first = fake.draws.slice();
+    expect(first.length).toBeGreaterThan(10); // the scene, GTAO's two, the combine, bloom's 13, the grade, the output
+    expect(new Set(first.map((d) => d.frame))).toEqual(new Set([start + 1]));
+    expect(info.resets).toBe(resets + 1);
+    expect(info.render.frame).toBe(start + 1);
+    kit.draw();
+    const second = fake.draws.slice(first.length);
+    expect(second).toHaveLength(first.length);
+    expect(new Set(second.map((d) => d.frame))).toEqual(new Set([start + 2])); // the next kit.draw is one more
+    expect(info.render.frame).toBe(start + 2);
   });
 
   test('the scene target follows the drawing buffer through applyGraphics, resize and a restored context', () => {
@@ -400,7 +425,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.draw(); // the next frame makes it again
     expect(finish.sceneTarget).not.toBeNull();
     expect(finish.sceneTarget).not.toBe(old);
-    expect(fake.draws.at(-2)?.target).toBe(finish.sceneTarget);
+    expect([...fake.draws].reverse().find((d) => d.scene === kit.scene)?.target).toBe(finish.sceneTarget);
   });
 
   test('dispose stops listening for the context and frees the scene target; the renderer was never wrapped', () => {

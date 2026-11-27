@@ -4,6 +4,7 @@ import { MID, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, type Dir } from
 import type { ExitPlacement } from '../core/placements';
 import { wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
+import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
 import type { ExitProp } from '../render/props';
 import type { SceneSite } from '../story/beat';
@@ -18,9 +19,11 @@ import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from '
 // luma, its centre half's, and its draw calls) and waits for `window.__shotTaken()` (the script calls it once
 // it has the picture) before the next. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
 // next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
-// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. The
-// parsing and the luma maths are pure and tested (tests/dev/shots.test.ts); the rest needs a browser. Run it only on a
-// throwaway browser profile (scripts/shots.mjs makes one): it overwrites the graphics settings and save slot 3.
+// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. Two flags
+// change what it does: bare=1 draws without the finishing passes on the route the preset chose (R3-11), and step=1
+// runs the step drill instead of the views (stepDrill, R3-8). The parsing and the maths are pure and tested
+// (tests/dev/shots.test.ts); the rest needs a browser. Run it only on a throwaway browser profile (scripts/shots.mjs
+// makes one): it overwrites the graphics settings and save slot 3.
 
 export type ShotName =
   | 'base-breakfast'
@@ -61,6 +64,41 @@ export function shotsWanted(search: string): ShotName[] | null {
   const names = only.split(',').map((s) => s.trim());
   if (names.some((n) => !SHOTS.some((s) => s === n))) return null;
   return SHOTS.filter((s) => names.includes(s));
+}
+
+/** Whether the page asked to draw bare (?bare=1, R3-11): the preset's route, but no finishing pass on it. */
+export function bareRequested(search: string): boolean {
+  return new URLSearchParams(search).get('bare') === '1';
+}
+
+/**
+ * `view`, drawing with Soft corner shadows and Glow & colour off in the values drawn, while the values chosen, and so
+ * the draw route, stay as chosen (R3-11): on Medium and up, the passes route with no finishing pass, to set the route
+ * alone beside Low. What the scene answers comes back.
+ */
+export function bareView(view: GraphicsView): GraphicsView {
+  return { applyGraphics: (v, scale, chosen) => view.applyGraphics({ ...v, ao: false, glow: false }, scale, chosen) };
+}
+
+/** Whether the page asked for the step drill (?step=1, R3-8): its own flag, apart from drill.ts's ?drill=. */
+export function stepRequested(search: string): boolean {
+  return new URLSearchParams(search).get('step') === '1';
+}
+
+/** The frames the step drill watches after each change: the longest of them is what the change cost. */
+export const STEP_FRAMES = 30;
+
+/**
+ * The longest frame of those that ended at `stamps` (rAF timestamps, ms), after a change made at `t0`: the first frame
+ * is counted from the change itself, so a stall in the change shows. To a tenth of a ms; 0 for none.
+ */
+export function longestFrame(t0: number, stamps: readonly number[]): number {
+  let prev = t0, longest = 0;
+  for (const t of stamps) {
+    longest = Math.max(longest, t - prev);
+    prev = t;
+  }
+  return Math.round(longest * 10) / 10;
 }
 
 /** A frame's brightness, 0..1: the mean of its pixels' sRGB luma, and the 10th and 90th percentiles (nearest rank). */
@@ -399,19 +437,27 @@ function taken(name: string, luma: ShotReading): Promise<void> {
 }
 
 /**
+ * Readies a run that has just been started for pictures: the opening and the first night's scene are marked seen, so
+ * no story scene films over the views; God mode is on, so no Husk ends the run; and the touch controls the page plays
+ * with (for want of a pointer lock) are hidden.
+ */
+function prepare(game: Game, canvas: HTMLCanvasElement): void {
+  for (const id of ['trailer', 'night1'] as const) completeMission(game.people, id, DAY);
+  game.night.god = true;
+  const style = canvas.ownerDocument.createElement('style');
+  style.textContent = '.touch { display: none !important; }';
+  canvas.ownerDocument.head.append(style);
+}
+
+/**
  * Shoots the `wanted` views on a run that has just been started (call it straight after `startRun`, before the run's
- * first frame): the opening and the first night's scene are marked seen, so no story scene films over the views; God
- * mode is on, so no Husk ends the run; and the touch controls the page plays with (for want of a pointer lock) are
- * hidden. A view that cannot be reached is skipped (`SHOT-SKIPPED <name> <why>`) and the rest are shot; it ends with
- * `SHOTS done`, or `SHOTS failed <why>` when the run cannot be set up or a view cannot be undone once shot.
+ * first frame), readied by prepare. A view that cannot be reached is skipped (`SHOT-SKIPPED <name> <why>`) and the
+ * rest are shot; it ends with `SHOTS done`, or `SHOTS failed <why>` when the run cannot be set up or a view cannot be
+ * undone once shot.
  */
 export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: readonly ShotName[] = SHOTS): Promise<void> {
   try {
-    for (const id of ['trailer', 'night1'] as const) completeMission(game.people, id, DAY);
-    game.night.god = true;
-    const style = canvas.ownerDocument.createElement('style');
-    style.textContent = '.touch { display: none !important; }';
-    canvas.ownerDocument.head.append(style);
+    prepare(game, canvas);
     const read = frameReader(game, canvas), all = views();
     const shoot = async (name: ShotName): Promise<void> => {
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
@@ -425,6 +471,53 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       }
     };
     await shootEach(wanted, shoot, skip);
+  } catch (e) {
+    return fail(oneLine(e));
+  }
+  console.log('SHOTS done');
+}
+
+/** The part of the graphics controller the step drill drives. */
+export interface StepGraphics {
+  set(k: 'ao' | 'glow', v: boolean): void;
+  choose(c: Preset): void;
+}
+
+/**
+ * The step drill (?shots=1&preset=high&step=1, R3-8), on a run that has just been started, readied as for the views:
+ * at base-dusk, Soft corner shadows off, then Glow & colour off, then both back on, then the Low preset. The first three
+ * keep the route (Smoothing stays on), so nothing recompiles; Low changes it, as only a menu choice can. After each
+ * change it times the next STEP_FRAMES frames (longestFrame), then lets the view settle and logs `SHOT step-<change>`
+ * for the script to take its picture, so each picture shows the change took (`step-before` first). Logs
+ * `STEP {"ao":ms,"glow":ms,"undo":ms,"route":ms}`, then `SHOTS done`; `SHOTS failed <why>` if it cannot finish.
+ */
+export async function stepDrill(game: Game, graphics: StepGraphics): Promise<void> {
+  try {
+    const canvas = game.view.renderer.domElement;
+    prepare(game, canvas);
+    await views()['base-dusk'](game);
+    const read = frameReader(game, canvas);
+    await taken('step-before', await settle(read));
+    const changes: readonly (readonly ['ao' | 'glow' | 'undo' | 'route', () => void])[] = [
+      ['ao', () => graphics.set('ao', false)],
+      ['glow', () => graphics.set('glow', false)],
+      ['undo', () => {
+        graphics.set('ao', true);
+        graphics.set('glow', true);
+      }],
+      ['route', () => graphics.choose('low')],
+    ];
+    const ms: Record<string, number> = {};
+    for (const [name, change] of changes) {
+      await nextFrame();
+      const t0 = performance.now();
+      change();
+      const stamps: number[] = [];
+      for (let i = 0; i < STEP_FRAMES; i++) stamps.push(await nextFrame());
+      ms[name] = longestFrame(t0, stamps);
+      await taken(`step-${name}`, await settle(read));
+    }
+    console.log(`STEP ${JSON.stringify(ms)}`);
   } catch (e) {
     return fail(oneLine(e));
   }

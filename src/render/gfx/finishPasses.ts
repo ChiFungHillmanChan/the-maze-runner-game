@@ -1,0 +1,162 @@
+import * as THREE from 'three';
+import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+
+// The finishing passes' look and their own two shaders (gfx/finish runs them): soft corner shadows (three's GTAOPass,
+// multiplied in by the combine pass), then Glow & colour (three's UnrealBloomPass, then the grade). The values are the
+// mockup's look C (docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html), with the contrast lifting
+// only above its pivot (ruling R3-4, story rule 2: the dark is left as it is). Nothing here keeps anything from one
+// frame to the next (story rule 1).
+
+export const FINISH_LOOK = {
+  /** GTAOPass.updateGtaoMaterial's: radius and thickness in metres. */
+  ao: { radius: 0.7, distanceExponent: 1, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1 },
+  /** GTAOPass.updatePdMaterial's: the denoise. */
+  denoise: { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 },
+  /** How much of the AO the combine pass multiplies in. */
+  aoBlend: 1,
+  /** The AO buffers' share of the drawing buffer, each way. */
+  aoScale: 1,
+  /** UnrealBloomPass's: only what is brighter than the threshold (linear) glows. */
+  bloom: { strength: 0.3, radius: 0.5, threshold: 2.5 },
+  /** The grade: saturation round each colour's own luma, contrast round CONTRAST_PIVOT, the vignette, a warm gain. */
+  grade: { saturation: 1.12, contrast: 1.1, vignette: 0.32, gain: [1.04, 1.0, 0.95] },
+} as const;
+
+/** The grade's contrast pivots on this linear value: below it, nothing changes (R3-4). */
+export const CONTRAST_PIVOT = 0.18;
+
+/**
+ * The grade's contrast on one linear channel value `c` (GRADE_FRAGMENT's twin): `c` itself at and below the pivot, so a
+ * night is no darker on Medium and up than on Low; above it, 0.18 x (c / 0.18)^contrast. Continuous at the pivot.
+ */
+export function contrastCurve(c: number, contrast: number): number {
+  return c <= CONTRAST_PIVOT ? c : CONTRAST_PIVOT * Math.pow(c / CONTRAST_PIVOT, contrast);
+}
+
+const VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+/**
+ * The picture times the denoised AO. A NaN in the AO reads as none, and a NaN in the picture as black; the colour is
+ * held to 0..64 (§5.2), so nothing the bloom blurs can spread. The AO fades out where the picture's luminance goes from 3
+ * to 8, so what glows is never darkened. `intensity` is FINISH_LOOK.aoBlend, or 0 with AO off: then this is the guard
+ * alone, which bloom still needs.
+ */
+export const COMBINE_FRAGMENT = /* glsl */ `
+uniform sampler2D tBeauty;
+uniform sampler2D tAO;
+uniform float intensity;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(tBeauty, vUv);
+  float ao = texture2D(tAO, vUv).r;
+  if (isnan(ao)) ao = 1.0;
+  c.rgb = any(isnan(c.rgb)) ? vec3(0.0) : max(min(c.rgb, vec3(64.0)), vec3(0.0));
+  float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float k = intensity * (1.0 - smoothstep(3.0, 8.0, l));
+  gl_FragColor = vec4(c.rgb * mix(1.0, clamp(ao, 0.0, 1.0), k), c.a);
+}`;
+
+/**
+ * The grade, on max(colour, 0) in linear light: the warm gain and the saturation (a mix with the colour's own luma, so
+ * the luma stays), clamped at 0 again; then the contrast, which lifts only above the pivot (contrastCurve, R3-4); then
+ * the vignette, darkening toward the corners by `vignette` x 1.1 at most.
+ */
+export const GRADE_FRAGMENT = /* glsl */ `
+uniform sampler2D tDiffuse;
+uniform float saturation;
+uniform float contrast;
+uniform float vignette;
+uniform vec3 gain;
+varying vec2 vUv;
+const float PIVOT = 0.18;
+void main() {
+  vec4 c = texture2D(tDiffuse, vUv);
+  vec3 col = max(c.rgb, 0.0);
+  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3(l), col, saturation) * gain, 0.0);
+  vec3 lifted = PIVOT * pow(col / PIVOT, vec3(contrast));
+  col = mix(col, lifted, vec3(greaterThan(col, vec3(PIVOT))));
+  vec2 d = vUv - 0.5;
+  col *= 1.0 - vignette * dot(d, d) * 2.2;
+  gl_FragColor = vec4(col, c.a);
+}`;
+
+/**
+ * A full-screen quad that numbers each draw as the Finish's frame before it (R3-12): `number` sets
+ * info.render.frame one short of the frame, and three counts one more as the draw begins. Every pass the Finish runs
+ * draws through one, three's own too (numberDraws), so no draw of a frame can see another number.
+ */
+export class NumberedQuad extends FullScreenQuad {
+  constructor(material: THREE.Material | null, private readonly number: () => void) {
+    super(material ?? undefined);
+  }
+
+  override render(renderer: THREE.WebGLRenderer): void {
+    this.number();
+    super.render(renderer);
+  }
+}
+
+/**
+ * Gives one of three.js's passes a NumberedQuad in place of its own: GTAOPass, UnrealBloomPass and OutputPass of three
+ * 0.187 draw only through their `_fsQuad`. Throws when a pass has none, so a three upgrade that renames it fails the
+ * Finish's tests rather than leave a draw unnumbered.
+ */
+export function numberDraws<P extends Pass>(pass: P, number: () => void): P {
+  const holder = pass as unknown as { _fsQuad?: unknown };
+  const own = holder._fsQuad;
+  if (!(own instanceof FullScreenQuad)) throw new Error(`${pass.constructor.name} has no _fsQuad to number its draws through (R3-12)`);
+  holder._fsQuad = new NumberedQuad(own.material, number); // the old quad holds only the shared geometry: nothing to free
+  return pass;
+}
+
+/**
+ * A pass of one full-screen quad with `material`, reading the previous pass's picture as `input` and drawing into the
+ * write buffer, numbered as the frame (NumberedQuad). It never clears: the quad covers the target.
+ */
+export class QuadPass extends Pass {
+  private readonly quad: NumberedQuad;
+
+  constructor(readonly material: THREE.ShaderMaterial, private readonly input: string, number: () => void) {
+    super();
+    this.quad = new NumberedQuad(material, number);
+  }
+
+  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
+    this.material.uniforms[this.input].value = readBuffer.texture;
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(writeBuffer);
+    this.quad.render(renderer);
+    renderer.autoClear = autoClear;
+  }
+
+  override dispose(): void {
+    this.material.dispose();
+  }
+}
+
+const quadMaterial = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
+
+/** The combine pass: the picture (its read buffer) times `ao`, the denoised AO (COMBINE_FRAGMENT). */
+export function combinePass(ao: THREE.Texture, number: () => void): QuadPass {
+  return new QuadPass(quadMaterial(COMBINE_FRAGMENT, { tBeauty: { value: null }, tAO: { value: ao }, intensity: { value: FINISH_LOOK.aoBlend } }), 'tBeauty', number);
+}
+
+/** The grade pass (GRADE_FRAGMENT), at FINISH_LOOK.grade. */
+export function gradePass(number: () => void): QuadPass {
+  const { saturation, contrast, vignette, gain } = FINISH_LOOK.grade;
+  return new QuadPass(quadMaterial(GRADE_FRAGMENT, {
+    tDiffuse: { value: null },
+    saturation: { value: saturation },
+    contrast: { value: contrast },
+    vignette: { value: vignette },
+    gain: { value: new THREE.Vector3(...gain) },
+  }), 'tDiffuse', number);
+}
