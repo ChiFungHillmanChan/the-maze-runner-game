@@ -115,6 +115,19 @@ describe('sky', () => {
     expect(at('night', 0)).toMatchObject({ exposure: 1.6, env: 0.15, night: 1 }); // MOONSET: the light hands over
   });
 
+  test('look C\'s light at its three anchors: noon, dusk and night, for the physical sky and ACES', () => {
+    const pick = (s: Sky) => [s.sunColor, s.sunIntensity, s.fogColor];
+    expect(pick(at('day', CONFIG.DAY / 2))).toEqual([0xfff1dc, 4.2, 0xb4c2cc]);
+    expect(pick(at('dusk', CONFIG.DUSK / 3))).toEqual([0xff9050, 3.2, 0xc08a70]);
+    expect(pick(at('night', CONFIG.NIGHT / 2))).toEqual([0x9fb6ff, 1.0, 0x0c1424]);
+    // The ambient is Task 5's: as it was.
+    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([1.3, 0.8, 0.36]);
+    // ACES at these exposures takes the sun up: it is brighter at every keyframe than it was under no tone mapping.
+    for (const [phase, t, before] of [['day', 0, 2.1], ['day', CONFIG.DAY, 2.3], ['dawn', CONFIG.DAWN / 2, 1.0], ['night', CONFIG.NIGHT / 2, 0.62]] as const) {
+      expect(at(phase, t).sunIntensity, `${phase} ${t}`).toBeGreaterThan(before);
+    }
+  });
+
   test('applySky calls the scene\'s hook with the sky it was given, and does nothing more without one', () => {
     const lights: SceneLights = { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() };
     const scene = new THREE.Scene();

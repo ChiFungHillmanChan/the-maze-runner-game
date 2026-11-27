@@ -29,18 +29,18 @@ export interface Sky {
 /** The blendable part of a sky. */
 type Look = Omit<Sky, 'sunDir' | 'isMoon'>;
 
-const MORNING: Look = { sunColor: 0xffd4a6, sunIntensity: 2.1, ambient: 1.15, fogColor: 0xc6d0d8, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.42, night: 0 };
-const NOON: Look = { sunColor: 0xfff0dc, sunIntensity: 2.6, ambient: 1.3, fogColor: 0xb4cbdc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY, exposure: 0.78, env: 0.42, night: 0 };
-const EVENING: Look = { sunColor: 0xffc690, sunIntensity: 2.3, ambient: 1.15, fogColor: 0xd0c6b0, background: 0xb4c2cc, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.45, night: 0 };
-const DUSK: Look = { sunColor: 0xff6a2c, sunIntensity: 1.8, ambient: 0.8, fogColor: 0xcc7048, background: 0xb85e46, fogFar: 48, exposure: 1.0, env: 0.6, night: 0 };
+const MORNING: Look = { sunColor: 0xffd8ae, sunIntensity: 3.4, ambient: 1.15, fogColor: 0xc4c8ca, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.42, night: 0 };
+const NOON: Look = { sunColor: 0xfff1dc, sunIntensity: 4.2, ambient: 1.3, fogColor: 0xb4c2cc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY, exposure: 0.78, env: 0.42, night: 0 };
+const EVENING: Look = { sunColor: 0xffc690, sunIntensity: 3.7, ambient: 1.15, fogColor: 0xc8b49c, background: 0xb4c2cc, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.45, night: 0 };
+const DUSK: Look = { sunColor: 0xff9050, sunIntensity: 3.2, ambient: 0.8, fogColor: 0xc08a70, background: 0xb85e46, fogFar: 48, exposure: 1.0, env: 0.6, night: 0 };
 /** The last red light, as the gates start to close. */
-const EMBER: Look = { sunColor: 0xe8482a, sunIntensity: 1.0, ambient: 0.6, fogColor: 0x7a3434, background: 0x5a2838, fogFar: 36, exposure: 1.15, env: 0.5, night: 0.35 };
+const EMBER: Look = { sunColor: 0xe8582e, sunIntensity: 1.7, ambient: 0.6, fogColor: 0x7a3c38, background: 0x5a2838, fogFar: 36, exposure: 1.15, env: 0.5, night: 0.35 };
 /** Violet afterglow while the gates finish closing. */
-const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.45, ambient: 0.45, fogColor: 0x2c2238, background: 0x201a32, fogFar: 28, exposure: 1.35, env: 0.4, night: 0.8 };
-const NIGHT: Look = { sunColor: 0x9ab6f2, sunIntensity: 0.62, ambient: 0.36, fogColor: 0x0e1a30, background: 0x0a1428, fogFar: CONFIG.FOG_NIGHT, exposure: 1.6, env: 0.6, night: 1 };
+const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.75, ambient: 0.45, fogColor: 0x2a2236, background: 0x201a32, fogFar: 28, exposure: 1.35, env: 0.4, night: 0.8 };
+const NIGHT: Look = { sunColor: 0x9fb6ff, sunIntensity: 1.0, ambient: 0.36, fogColor: 0x0c1424, background: 0x0a1428, fogFar: CONFIG.FOG_NIGHT, exposure: 1.6, env: 0.6, night: 1 };
 /** Night's colours with almost no light: the sun hands over to the moon (and back) here, so the shadow flip goes unseen. */
 const MOONSET: Look = { ...NIGHT, sunIntensity: 0.08, env: 0.15 };
-const DAWN: Look = { sunColor: 0xffa47e, sunIntensity: 1.0, ambient: 0.7, fogColor: 0x8c7c92, background: 0x7c7496, fogFar: 40, exposure: 1.1, env: 0.5, night: 0.5 };
+const DAWN: Look = { sunColor: 0xffa47e, sunIntensity: 1.6, ambient: 0.7, fogColor: 0x8c7c92, background: 0x7c7496, fogFar: 40, exposure: 1.1, env: 0.5, night: 0.5 };
 
 /** Keyframes per phase as (share of the phase, look). */
 const TRACKS: Record<Phase, readonly (readonly [number, Look])[]> = {
