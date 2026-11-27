@@ -32,6 +32,10 @@ const openSides = (cell: number): number => DIRS.filter((d) => canPass(walls, ce
 const ALL_CELLS = Array.from({ length: CELL_COUNT }, (_, i) => i);
 const OK_CELL = ALL_CELLS.find((c) => trapCellOk(world, walls, c))!;
 
+/** A dead end's one open side, and the yaw that faces out through it (forward is (sin yaw, -cos yaw)). */
+const OPEN_SIDE = DIRS.find((d) => canPass(walls, OK_CELL, d))!;
+const OUT_YAW = Math.atan2(SIDE_UNIT[OPEN_SIDE][0], -SIDE_UNIT[OPEN_SIDE][1]);
+
 const done = (people: PeopleState, ids: readonly MissionId[]): void => {
   for (const id of ids) setFlag(people, mission(id), 1);
 };
@@ -229,7 +233,7 @@ describe('lighting and burning', () => {
     r.husks(husk(4, at, burnRadius - 0.001));
     const cues = r.step();
     expect(burnRadius).toBe(1.5);
-    expect(cues.filter((c) => c.kind === 'scene')).toEqual([{ kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: 0 } } }]);
+    expect(cues.filter((c) => c.kind === 'scene')).toEqual([{ kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: OUT_YAW } } }]);
     // The scene is on: it is asked for once, and nothing is burnt yet.
     expect(r.step().filter((c) => c.kind === 'scene')).toEqual([]);
     expect(r.story.core).toBeNull();
@@ -275,6 +279,44 @@ describe('lighting and burning', () => {
     expect(lures(day.step())).toEqual([]);
   });
 
+  test('the game is told to watch the trap once when it is lit, and to stop once when it ends', () => {
+    const watches = (cues: StoryCue[]) => cues.filter((c) => c.kind === 'watch');
+    r.story.items.traps = 1;
+    expect(watches(r.use('trapSet'))).toEqual([]);
+    const at = cellCenter(OK_CELL);
+    expect(watches(r.use('trapLight'))).toEqual([{ kind: 'watch', at: { x: at.x, z: at.z } }]);
+    for (let i = 0; i < 5; i++) expect(watches(r.step([], 4))).toEqual([]);
+    // Burns out at dawn: stop watching, once.
+    expect(watches(r.step([{ kind: 'dawn', cycle: DAY }]))).toEqual([{ kind: 'watch', at: null }]);
+    expect(watches(r.step([], 1))).toEqual([]);
+
+    // Lit again, then the Husk burns and the trap goes: stop watching once, when it is gone and not when the scene starts.
+    expect(watches(r.use('trapLight'))).toHaveLength(1);
+    r.husks(husk(5, at));
+    expect(watches(r.step())).toEqual([]);
+    expect(watches(r.step([{ kind: 'sceneDone', id: 'huskBurns', skipped: false }]))).toEqual([{ kind: 'watch', at: null }]);
+    expect(watches(r.step())).toEqual([]);
+  });
+
+  test('a trap cleared out of a lit state by a reload stops the watch too', () => {
+    lit(r);
+    r.story.trap = null;
+    expect(r.step().filter((c) => c.kind === 'watch')).toEqual([{ kind: 'watch', at: null }]);
+  });
+
+  test('the trap is filmed from its cell centre, facing out of the dead end', () => {
+    r.story.items.traps = 1;
+    r.use('trapSet');
+    const at = cellCenter(OK_CELL);
+    r.use('trapLight');
+    r.husks(husk(4, at, 0.5));
+    const scene = r.step().find((c) => c.kind === 'scene');
+    expect(scene).toMatchObject({ site: { trap: { x: at.x, z: at.z, yaw: OUT_YAW } } });
+    // Facing out means along the way the dead end is open, never into one of its walls.
+    expect(canPass(walls, OK_CELL, OPEN_SIDE)).toBe(true);
+    expect(DIRS.filter((d) => canPass(walls, OK_CELL, d))).toEqual([OPEN_SIDE]);
+  });
+
   test('a second Husk burnt in a trap leaves no second core', () => {
     lit(r);
     r.story.core = 'carried';
@@ -284,6 +326,40 @@ describe('lighting and burning', () => {
     r.step([{ kind: 'sceneDone', id: 'huskBurns', skipped: false }]);
     expect(r.story.core).toBe('carried');
     expect(r.story.trap).toBeNull();
+  });
+});
+
+describe('a scene that never ends', () => {
+  const SOCKET = anchorOf(world.base.sealed.outside, coreDoorSide(world.base.sealed));
+
+  test('a burn scene lost to a reload frees the beat once the trap is no longer lit', () => {
+    lit(r);
+    r.story.items.swings = 3;
+    r.husks(husk(2, cellCenter(OK_CELL)));
+    expect(r.step().some((c) => c.kind === 'scene')).toBe(true);
+    // A reload or Continue: the story comes back from a save with the trap set, unlit, and the queue is gone.
+    r.story.trap = { cell: OK_CELL, lit: false };
+    r.husks();
+    r.step();
+    r.use('trapLight');
+    expect(r.story.trap.lit).toBe(true);
+    // The uses are back, and a new burn asks for its scene again.
+    r.husks(husk(3, cellCenter(OK_CELL)));
+    expect(r.step().filter((c) => c.kind === 'scene')).toHaveLength(1);
+  });
+
+  test('a core-door scene lost to a reload frees the socket once the core is carried again', () => {
+    r.story.core = 'carried';
+    done(r.people, ['ready']);
+    Object.assign(r.c.player, { x: SOCKET.x, z: SOCKET.z });
+    expect(r.use('socket').filter((c) => c.kind === 'scene')).toHaveLength(1);
+    expect(usesOf(r, 'socket')).toEqual([]);
+    // The save has the core on the ground again; it is taken, and the socket answers a second time.
+    r.story.core = { cell: OK_CELL };
+    r.step();
+    r.story.core = 'carried';
+    expect(usesOf(r, 'socket')).toHaveLength(1);
+    expect(r.use('socket').filter((c) => c.kind === 'scene')).toHaveLength(1);
   });
 });
 
@@ -446,6 +522,28 @@ describe('the firebrand', () => {
     check(near(swingReach - 0.1), true);
     s.story.items.swings = 0;
     check(near(1), false);
+  });
+
+  test('a swing is offered only inside the repel\'s 60 degree arc, and not at a Husk already fleeing', () => {
+    const s = armed();
+    const at = (deg: number, m = 2) => FRONT(s.c, m * Math.cos((deg * Math.PI) / 180), m * Math.sin((deg * Math.PI) / 180));
+    const offered = (h: { x: number; z: number }, mode: HuskView['mode'] = 'chase'): boolean => {
+      s.husks({ id: 1, x: h.x, z: h.z, mode });
+      return usesOf(s, 'swing').length > 0;
+    };
+    expect(offered(at(45))).toBe(true);
+    expect(offered(at(-45))).toBe(true);
+    expect(offered(at(75))).toBe(false);
+    expect(offered(at(-75))).toBe(false);
+    expect(offered(at(0))).toBe(true);
+    // On top of the player: the repel takes it whichever way they look.
+    expect(offered({ x: s.c.player.x, z: s.c.player.z })).toBe(true);
+    // A Husk fleeing already gains nothing from another swing.
+    expect(offered(at(0), 'flee' as HuskView['mode'])).toBe(false);
+    s.husks({ id: 1, ...at(0), mode: 'flee' as HuskView['mode'] }, { id: 2, ...at(40), mode: 'chase' });
+    expect(usesOf(s, 'swing')).toEqual([expect.objectContaining(at(40))]);
+    const cues = s.use('swing');
+    expect(cues.some((c) => c.kind === 'repel')).toBe(true);
   });
 
   test('a Husk behind a wall is not in view', () => {

@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import { SIDE_UNIT, WALL_FACE, anchorOf, cellCenter } from '../../core/grid';
+import { DIRS, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter } from '../../core/grid';
 import { segmentClear } from '../../core/los';
 import { coreDoorSide } from '../../core/sealed';
 import { hasFlag, setFlag, type Stores } from '../../people/state';
@@ -17,6 +17,13 @@ const FIRE = CONFIG.FIRE;
 /** The use priority of setting, lighting, taking and the socket; the swing's is above it (C21: one priority). */
 const USE_PRIORITY = 2;
 const SWING_PRIORITY = 3;
+/**
+ * How far off the look a Husk can be and still be driven back: a mirror of REPEL_HALF_ARC (60 degrees) in game/nightFlow,
+ * which pure code cannot import. A swing is offered only for a Husk the game's repel will move.
+ */
+const REPEL_HALF_ARC = Math.PI / 3;
+/** The mode of a Husk already driven back (core/husk's 'flee'): another swing at it is wasted. */
+const FLEEING: string = 'flee';
 
 /** Whether the stores hold what one build costs. */
 export const canBuildTrap = (stores: Pick<Stores, 'resin' | 'logs'>): boolean => stores.resin >= FIRE.resin && stores.logs >= FIRE.logs;
@@ -40,6 +47,14 @@ function socketSite(c: StoryCtx): { at: { x: number; z: number }; spot: Spot; wa
   };
 }
 
+/** The trap's centre, facing out of the dead end through its one open side (a scene filmed from there looks along the way out). */
+function trapSpot(c: StoryCtx, cell: number): Spot {
+  const at = cellCenter(cell);
+  const open = DIRS.find((d) => canPass(c.walls, cell, d));
+  const [ux, uz] = open ? SIDE_UNIT[open] : [0, -1];
+  return { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) };
+}
+
 const trapCentre = (c: StoryCtx): { x: number; z: number } | null => (c.story.trap ? cellCenter(c.story.trap.cell) : null);
 
 const canSet = (c: StoryCtx): boolean =>
@@ -58,7 +73,10 @@ function canTake(c: StoryCtx): boolean {
 const canSocket = (c: StoryCtx): boolean =>
   c.story.core === 'carried' && !c.run.coreDoorOpen && dist(c.player, socketSite(c).at) <= FIRE.useReach;
 
-/** The nearest Husk within a swing's reach and ahead of the player on a clear line, or null. The player's forward is (sin yaw, -cos yaw). */
+/**
+ * The nearest Husk within a swing's reach, inside the repel's 60 degree half arc of the player's look (or on top of the
+ * player), not already fleeing, on a clear line; or null. The player's forward is (sin yaw, -cos yaw).
+ */
 function swingTarget(c: StoryCtx): HuskView | null {
   if (c.story.items.swings < 1) return null;
   const fx = Math.sin(c.player.yaw), fz = -Math.cos(c.player.yaw);
@@ -66,7 +84,8 @@ function swingTarget(c: StoryCtx): HuskView | null {
   for (const h of c.husks) {
     const d = dist(c.player, h);
     if (d > FIRE.swingReach || d >= bestD) continue;
-    if ((h.x - c.player.x) * fx + (h.z - c.player.z) * fz <= 0) continue;
+    if (h.mode === FLEEING) continue;
+    if (d > 1e-6 && ((h.x - c.player.x) * fx + (h.z - c.player.z) * fz) / d < Math.cos(REPEL_HALF_ARC)) continue;
     if (!segmentClear(c.walls, c.player.x, c.player.z, h.x, h.z)) continue;
     best = h;
     bestD = d;
@@ -103,6 +122,8 @@ export function makeFireBeats(): Beat[] {
   let scene: { id: 'huskBurns'; husk: number } | { id: 'coreDoor' } | null = null;
   let lureIn = 0;
   let swingIn = 0;
+  // Whether the game has been told to keep Husks stepping round the trap (the `watch` cue), so it is cued on change only.
+  let watching = false;
 
   const build = (c: StoryCtx, out: StoryCue[]): void => {
     if (!canBuildTrap(c.people.stores)) return;
@@ -129,13 +150,16 @@ export function makeFireBeats(): Beat[] {
       swingIn = Math.max(0, swingIn - c.dt);
       lureIn = Math.max(0, lureIn - c.dt);
       const day = c.tp.day;
+      // A scene the story no longer stands in (a reload or Continue: the queue is gone, the beat is not) never ends.
+      if (scene?.id === 'huskBurns' && !c.story.trap?.lit) scene = null;
+      if (scene?.id === 'coreDoor' && c.story.core !== 'carried') scene = null;
       for (const input of inputs) {
         if (input.kind === 'signal') {
           if (input.signal === 'buildTrap' && input.npc === 'ewan') build(c, out);
         } else if (input.kind === 'dawn') {
           if (c.story.trap?.lit) {
             c.story.trap.lit = false;
-            out.push({ kind: 'toast', text: 'The trap has burnt out. It can be lit again after dark.' });
+            out.push({ kind: 'toast', text: "The trap's fire has gone out. It can be lit again after dark." });
           }
         } else if (input.kind === 'sceneDone') {
           if (input.id === 'huskBurns' && scene?.id === 'huskBurns') {
@@ -195,11 +219,18 @@ export function makeFireBeats(): Beat[] {
         const caught = huskInTrap(c, at);
         if (caught) {
           scene = { id: 'huskBurns', husk: caught.id };
-          out.push({ kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: 0 } } });
+          out.push({ kind: 'scene', id: 'huskBurns', site: { trap: trapSpot(c, c.story.trap!.cell) } });
         } else if (c.tp.phase === 'night' && lureIn <= 0) {
           lureIn = FIRE.lureEvery;
           out.push({ kind: 'lure', x: at.x, z: at.z, radius: FIRE.hear, nearest: true });
         }
+      }
+
+      // The game keeps Husks round a lit trap stepping, so a Husk lured from far off still arrives; told on change only.
+      const burning = c.story.trap?.lit === true;
+      if (burning !== watching) {
+        watching = burning;
+        out.push({ kind: 'watch', at: burning ? trapCentre(c) : null });
       }
 
       // The exit door answers to the one who has burnt a Husk and opened the way.
