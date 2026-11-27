@@ -23,6 +23,16 @@ export interface PlayerState {
    * sprintScaleOn; base life sets it each step).
    */
   sprintScale: number;
+  /** What the story's rules let the walk be (StoryRules.pace, followRules): 1, or RESCUE.pace while Ivo is carried. Every speed is times this. */
+  paceScale: number;
+  /** Whether the story's rules let the player sprint at all (StoryRules.sprint): Shift is a walk while it says no. */
+  sprintAllowed: boolean;
+}
+
+/** The story's rules (StoryRules, from StorySystem.rules()) for the walk: Game sets them on the player each step. */
+export function followRules(p: PlayerState, rules: { readonly pace: number; readonly sprint: boolean }): void {
+  p.paceScale = rules.pace;
+  p.sprintAllowed = rules.sprint;
 }
 
 export interface MoveInput {
@@ -46,7 +56,9 @@ const MAX_SUBSTEP = 0.25;
 
 export function newPlayer(c: number): PlayerState {
   const ctr = cellCenter(c);
-  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false, crouched: false, sprintScale: 1 };
+  return { x: ctr.x, z: ctr.z, yaw: 0, pitch: 0, stamina: 1, sinceSprint: 0, noisy: false, winded: false, crouched: false, sprintScale: 1,
+    paceScale: 1, sprintAllowed: true,
+  };
 }
 
 /**
@@ -74,8 +86,8 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
   else if (p.stamina <= 0) p.winded = true;
   // A sprint under way runs on to an empty bar; a new one needs sprintResume, so a tap on a near-empty bar is quiet.
   const enough = p.noisy ? p.stamina > 0 : p.stamina >= P.sprintResume;
-  const sprinting = input.sprint && !p.winded && enough && moving;
-  const speed = sprinting ? P.sprint : p.crouched ? CONFIG.CROUCH.walk : P.walk;
+  const sprinting = input.sprint && p.sprintAllowed && !p.winded && enough && moving;
+  const speed = (sprinting ? P.sprint : p.crouched ? CONFIG.CROUCH.walk : P.walk) * p.paceScale;
   const dx = dirX * speed * dt, dz = dirZ * speed * dt;
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
   for (let i = 0; i < n; i++) {

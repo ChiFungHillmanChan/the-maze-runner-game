@@ -182,7 +182,6 @@ const LOOKS: Record<Kind, Record<string, Look>> = {
   timber: { '*': { parts: timberParts } },
 };
 
-const KINDS = Object.keys(LOOKS) as Kind[];
 const isKind = (id: string): id is Kind => Object.hasOwn(LOOKS, id);
 
 /** Two light planes crossed at right angles, so a glow reads from any side without turning to the camera. */
@@ -204,15 +203,20 @@ function crossedPlanes(): THREE.BufferGeometry {
 interface Entry {
   group: THREE.Group;
   body: THREE.Mesh;
-  /** One geometry per look, built the first time that look is shown. */
-  geometries: Map<Look, THREE.BufferGeometry>;
   glow: THREE.Mesh | null;
 }
 
-/** Draws the story's props, a mesh or two each, in `scene`. */
+/**
+ * Draws the story's props, a mesh or two each, in `scene`. A prop is one entry per PropView.key, or per id when it has
+ * no key: the final run's four beams are four timbers at once (P4-X35).
+ */
 export class StoryPropsView {
-  private readonly entries = new Map<Kind, Entry>();
-  private readonly shown = new Set<Kind>();
+  private readonly entries = new Map<string, Entry>();
+  private readonly shown = new Set<string>();
+  /** One geometry per look, built the first time that look is shown, and shared by every entry that shows it. */
+  private readonly geometries = new Map<Look, THREE.BufferGeometry>();
+  /** The empty geometry an entry starts on, before its first look. */
+  private readonly blank = new THREE.BufferGeometry();
   /**
    * The trap's light: made with the view, kept visible and at intensity 0 when nothing burns. three.js skips invisible
    * lights, so a light that came and went would change the light count, and every lit material would recompile.
@@ -230,7 +234,10 @@ export class StoryPropsView {
     scene.add(this.burnLight);
   }
 
-  /** Shows exactly `props` (a prop the story names more than once shows its last), and hides every other story prop. */
+  /**
+   * Shows exactly `props` (a prop the story names more than once, by its key or else its id, shows its last), and hides
+   * every other story prop.
+   */
   apply(props: readonly PropView[]): void {
     this.shown.clear();
     let burn = 0;
@@ -239,39 +246,37 @@ export class StoryPropsView {
       const looks = LOOKS[p.id];
       const look = Object.hasOwn(looks, p.state) ? looks[p.state] : looks['*'];
       if (!look) continue;
-      this.shown.add(p.id);
-      this.show(this.entry(p.id), look, p);
+      const key = p.key ?? p.id;
+      this.shown.add(key);
+      this.show(this.entry(key, p.id), look, p);
       if (look.light !== undefined) {
         burn = look.light;
         this.burnLight.position.set(p.x, TRAP_LIGHT_Y, p.z);
       }
     }
     this.burnLight.intensity = burn;
-    for (const kind of KINDS) {
-      const e = this.entries.get(kind);
-      if (e && !this.shown.has(kind)) e.group.visible = false;
-    }
+    for (const [key, e] of this.entries) if (!this.shown.has(key)) e.group.visible = false;
   }
 
-  private entry(kind: Kind): Entry {
-    let e = this.entries.get(kind);
+  private entry(key: string, kind: Kind): Entry {
+    let e = this.entries.get(key);
     if (e) return e;
-    const body = new THREE.Mesh(new THREE.BufferGeometry(), kind === 'core' ? this.coreMaterial : this.plain);
+    const body = new THREE.Mesh(this.blank, kind === 'core' ? this.coreMaterial : this.plain);
     body.name = `story-${kind}`;
     body.castShadow = body.receiveShadow = true;
-    e = { group: new THREE.Group(), body, geometries: new Map(), glow: null };
-    e.group.name = `storyProp-${kind}`;
+    e = { group: new THREE.Group(), body, glow: null };
+    e.group.name = key === kind ? `storyProp-${kind}` : `storyProp-${kind}-${key}`;
     e.group.add(body);
     this.scene.add(e.group);
-    this.entries.set(kind, e);
+    this.entries.set(key, e);
     return e;
   }
 
   private show(e: Entry, look: Look, p: PropView): void {
-    let geo = e.geometries.get(look);
+    let geo = this.geometries.get(look);
     if (!geo) {
       geo = mergeParts(look.parts());
-      e.geometries.set(look, geo);
+      this.geometries.set(look, geo);
     }
     e.body.geometry = geo;
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
@@ -304,12 +309,11 @@ export class StoryPropsView {
 
   /** Takes every story prop out of the scene and frees what they hold. */
   dispose(): void {
-    for (const e of this.entries.values()) {
-      e.group.removeFromParent();
-      for (const g of e.geometries.values()) g.dispose();
-      e.body.geometry.dispose();
-    }
+    for (const e of this.entries.values()) e.group.removeFromParent();
     this.entries.clear();
+    for (const g of this.geometries.values()) g.dispose();
+    this.geometries.clear();
+    this.blank.dispose();
     this.burnLight.removeFromParent();
     this.burnLight.dispose();
     this.plain.dispose();

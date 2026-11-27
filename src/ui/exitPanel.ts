@@ -1,29 +1,77 @@
 import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
 import { codeMatches } from '../core/rules';
 import { glyphCanvas } from './glyphs';
 
 export type SubmitResult = 'win' | 'wrong' | 'incomplete';
 
-/** The glyphs entered on the exit panel. Pure, so it runs in Node. */
+/** The exit's line by day or at dawn (C22): it answers only after dark. */
+const COLD_BY_DAY = 'The dial is cold. It wakes only after dark.';
+/** The exit's line at dusk or night before the final run (C22): it opens for the column, not for one. */
+const NOT_ALONE = 'Not without the others.';
+
+/**
+ * What the exit says when it will not answer (C22), or null when its panel is there to use: only in the final run
+ * (`live`, StoryRules.exitLive), at dusk or night. By day and at dawn it is cold; after dark before the run, it waits
+ * for the others.
+ */
+export function exitPrompt(tp: TimePoint, live: boolean): string | null {
+  if (tp.phase === 'day' || tp.phase === 'dawn') return COLD_BY_DAY;
+  return live ? null : NOT_ALONE;
+}
+
+/**
+ * Whether the open panel pauses the run, as a menu does. In the final run (`live`) it does not: the night goes on round
+ * the player at the dial, the Husks with it (C24).
+ */
+export function exitPanelPauses(live: boolean): boolean {
+  return !live;
+}
+
+/** Seconds now, as the panel's lock counts them. */
+const SECONDS = (): number => performance.now() / 1000;
+
+/**
+ * The glyphs entered on the exit panel, and its lock after a wrong code (CONFIG.FINAL.wrongLock s, C24). Pure, so it
+ * runs in Node; `now` is its clock in seconds.
+ */
 export class ExitPanelModel {
   entered: number[] = [];
+  /** The `now` the lock lets go at; the dial takes no glyph before it. */
+  private lockedUntil = -Infinity;
 
-  constructor(readonly code: readonly number[]) {}
+  constructor(readonly code: readonly number[], private readonly now: () => number = SECONDS) {}
 
-  /** Adds a glyph; presses past a full entry are ignored. */
+  /** The dial is locked: a wrong code went in less than its lock ago. */
+  get locked(): boolean {
+    return this.now() < this.lockedUntil;
+  }
+
+  /** Seconds of the lock still to run: 0 once it has let go. */
+  lockLeft(): number {
+    return Math.max(0, this.lockedUntil - this.now());
+  }
+
+  /** Locks the dial for `seconds` from now. */
+  lockFor(seconds: number): void {
+    this.lockedUntil = this.now() + seconds;
+  }
+
+  /** Adds a glyph; presses past a full entry, or while the dial is locked, are ignored. */
   press(glyph: number): void {
-    if (this.entered.length < this.code.length) this.entered.push(glyph);
+    if (!this.locked && this.entered.length < this.code.length) this.entered.push(glyph);
   }
 
   clear(): void {
     this.entered = [];
   }
 
-  /** 'incomplete' keeps the entry; 'wrong' clears it for a retry with no penalty. */
+  /** 'incomplete' keeps the entry; 'wrong' clears it and locks the dial for CONFIG.FINAL.wrongLock s before a retry. */
   submit(): SubmitResult {
     if (this.entered.length < this.code.length) return 'incomplete';
     if (codeMatches(this.code, this.entered)) return 'win';
     this.clear();
+    this.lockFor(CONFIG.FINAL.wrongLock);
     return 'wrong';
   }
 }
@@ -59,7 +107,7 @@ export class ExitPanel {
   private strip: HTMLElement[] = [];
   private busy = false;
   /** Set once the right code is in: nothing may close the panel during the win glow. */
-  private winning = false;
+  private won = false;
   private timer = 0;
 
   constructor(
@@ -69,9 +117,15 @@ export class ExitPanel {
     private readonly onWrong: () => void,
   ) {}
 
-  /** Opens on a fresh entry, with the strip showing the glyphs of the `pages` held. */
+  /** The right code is in and the panel glows before it closes: the run holds still under it (RunControl). */
+  get winning(): boolean {
+    return this.won;
+  }
+
+  /** Opens on a fresh entry, with the strip showing the glyphs of the `pages` held; a dial still locked shows its lock. */
   open(pages: readonly boolean[]): void {
     const root = (this.root ??= this.build());
+    clearTimeout(this.timer);
     this.model.clear();
     this.busy = false;
     root.classList.remove('buzz', 'won');
@@ -83,11 +137,12 @@ export class ExitPanel {
     this.renderSlots();
     root.hidden = false;
     this.isOpen = true;
+    if (this.model.locked) this.showLock();
     this.uiRoot.ownerDocument.exitPointerLock?.();
   }
 
   close(): void {
-    if (!this.root || !this.isOpen || this.winning) return;
+    if (!this.root || !this.isOpen || this.won) return;
     clearTimeout(this.timer);
     this.root.hidden = true;
     this.isOpen = false;
@@ -102,34 +157,45 @@ export class ExitPanel {
   }
 
   private press(glyph: number): void {
-    if (this.busy || !this.isOpen) return;
+    if (this.busy || !this.isOpen || this.model.locked) return;
     this.model.press(glyph);
     this.renderSlots();
     const result = this.model.submit();
     if (result === 'incomplete') return;
-    this.busy = true;
     const root = this.root!;
     if (result === 'wrong') {
       this.onWrong();
       // Restart the shake even when the previous one has only just finished.
       root.classList.remove('buzz');
       void root.offsetWidth;
-      root.classList.add('buzz');
-      this.timer = window.setTimeout(() => {
-        root.classList.remove('buzz');
-        this.busy = false;
-        this.renderSlots(); // the model has already cleared
-      }, BUZZ_MS);
+      this.showLock();
     } else {
+      this.busy = true;
       root.classList.add('won');
-      this.winning = true;
-      // onWin at once, not after the glow: the escape stops the clock, so nothing can end the run under the glow.
+      this.won = true;
+      // onWin at once, not after the glow: the escape (or the ending) holds the run still, so nothing can end it under the glow.
       this.onWin();
       this.timer = window.setTimeout(() => {
-        this.winning = false;
+        this.won = false;
         this.close();
       }, WIN_MS);
     }
+  }
+
+  /**
+   * The dial's lock after a wrong code: the slots stay red, and the panel takes no glyph, until the lock lets go
+   * (at least the shake's BUZZ_MS), then the slots clear.
+   */
+  private showLock(): void {
+    const root = this.root!;
+    this.busy = true;
+    root.classList.add('buzz');
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      root.classList.remove('buzz');
+      this.busy = false;
+      this.renderSlots(); // the model has already cleared
+    }, Math.max(BUZZ_MS, this.model.lockLeft() * 1000));
   }
 
   private renderSlots(): void {
@@ -172,7 +238,7 @@ export class ExitPanel {
     const clear = el('button', 'exit-action', 'Clear');
     clear.type = 'button';
     clear.addEventListener('click', () => {
-      if (this.busy) return;
+      if (this.busy || this.model.locked) return;
       this.model.clear();
       this.renderSlots();
     });

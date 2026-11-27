@@ -1,7 +1,7 @@
 import type { Object3D } from 'three';
 import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
-import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/grid';
+import { SIDE_UNIT, anchorOf, cellCenter, worldToCell, type Dir, type Walls } from '../core/grid';
 import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
 import {
   isActiveNear, lureHusk, newHusk, offLimits, repelHusk, shutGates, stepHusk, wakeHusk,
@@ -9,7 +9,7 @@ import {
 } from '../core/husk';
 import type { HideSpot } from '../core/placements';
 import { rngFor } from '../core/rng';
-import { SECTORS } from '../core/sectors';
+import { SECTORS, isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
@@ -328,7 +328,8 @@ export class NightFlow {
    * range of the player (isActive) steps with the same clamped dt as the player; one still rising only counts down.
    * One out of range freezes where it stands, its figure hidden; back in range, it stands up on that step and patrols
    * from the next, its chase forgotten (wakeHusk). A flush throws the player out at once and ends the air cycle;
-   * 'caught' is returned for Game to act on. God mode ignores both.
+   * 'caught' is returned for Game to act on. God mode ignores both. While the gates are held (the final run), a Husk
+   * waiting at a gate's line (it never crosses into the Yard) never takes a player on the Yard side of it (Task 17).
    */
   step(dt: number, moving: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
     this.airEvent = 'none';
@@ -359,6 +360,7 @@ export class NightFlow {
       }
       const e = stepHusk(this.husks[i], v, this.env, dt);
       if (e === 'none' || this.god) continue;
+      if (e === 'caught' && this.run.gatesHeld === true && isYard(worldToCell(p.x, p.z))) continue;
       if (e === 'caught') return e;
       if (this.hiddenIn >= 0) this.leave(p, boxes, true);
       this.restartAir();

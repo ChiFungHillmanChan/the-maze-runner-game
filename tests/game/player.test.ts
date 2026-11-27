@@ -2,7 +2,10 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, edgeBetween } from '../../src/core/grid';
 import { staticBoxSource, type BoxSource } from '../../src/game/collision';
-import { eyeHeight, newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
+import { eyeHeight, followRules, newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
+import { FREE_RULES, type StoryCtx } from '../../src/story/beat';
+import { makeRescueBeats } from '../../src/story/beats/rescue';
+import { newStory, type RescueState } from '../../src/story/state';
 
 const r = CONFIG.PLAYER.radius;
 /** The cell `dx` east and `dy` south of the grid's middle cell, whose centre is the world origin. */
@@ -199,6 +202,40 @@ describe('player', () => {
     expect(p.pitch).toBe(-1.4);
     stepPlayer(p, input({ lookDX: 100 }), open, 0.016, 0.01);
     expect(p.yaw).toBeCloseTo(0.22 + 1);
+  });
+
+  test('half pace and no sprint while helping Ivo', () => {
+    // The rescue's own rules while Ivo is carried (C14), as the story hands them to Game, which hands them on here.
+    const rescue = makeRescueBeats().find((b) => b.id === 'rescue')!;
+    const rulesWith = (phase: RescueState['phase']) => ({
+      ...FREE_RULES,
+      ...rescue.rules!({ story: { ...newStory(), rescue: { day: 15, ivo: 0, cache: 0, slab: 0, phase } } } as unknown as StoryCtx),
+    });
+    expect(CONFIG.RESCUE.pace).toBe(0.5);
+    const p = newPlayer(at(0, 0));
+    expect(p).toMatchObject({ paceScale: 1, sprintAllowed: true });
+    followRules(p, rulesWith('carried'));
+    expect(p).toMatchObject({ paceScale: 0.5, sprintAllowed: false });
+    stepPlayer(p, input({ forward: 1 }), open, 1);
+    expect(p.z).toBeCloseTo(-CONFIG.PLAYER.walk * 0.5);
+    // Shift held: still half a walk, quiet, and the bar keeps its stamina.
+    const z = p.z;
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.5);
+    expect(p.z).toBeCloseTo(z - CONFIG.PLAYER.walk * 0.5 * 0.5);
+    expect(p.noisy).toBe(false);
+    expect(p.stamina).toBe(1);
+    // Crouched, the crouch's walk at half pace.
+    const crouched = newPlayer(at(0, 0));
+    followRules(crouched, rulesWith('carried'));
+    stepPlayer(crouched, input({ forward: 1, crouch: true }), open, 1);
+    expect(crouched.z).toBeCloseTo(-CONFIG.CROUCH.walk * 0.5);
+    // Settled in the cache, the rules let go: a full walk and a sprint again.
+    followRules(p, rulesWith('cached'));
+    expect(p).toMatchObject({ paceScale: 1, sprintAllowed: true });
+    const before = p.z;
+    stepPlayer(p, input({ forward: 1, sprint: true }), open, 0.5);
+    expect(p.z).toBeCloseTo(before - CONFIG.PLAYER.sprint * 0.5);
+    expect(p.noisy).toBe(true);
   });
 
   test('no tunnelling at max dt (Review Focus 1)', () => {

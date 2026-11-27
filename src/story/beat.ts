@@ -147,6 +147,8 @@ export interface StoryHud {
 
 export interface PropView {
   id: StoryPropId;
+  /** Tells apart two props of one id shown at once (the final run's four beams); without it the id is the prop. */
+  key?: string;
   state: string;
   x: number;
   z: number;

@@ -258,6 +258,12 @@ export function buildHideVeil(tex: Textures): THREE.Mesh {
 
 const DOOR_W = 2.4;
 const DOOR_H = 7;
+/** The exit door's opening, which the outer wall behind it opens on while the ending shows the world beyond (render/maze openExitWall). */
+export const EXIT_DOOR = Object.freeze({ w: DOOR_W, h: DOOR_H });
+/** The wash of light spilling in at the open door, at its fullest. */
+const FLOOD = 0.9;
+/** The wash's share while the world beyond is shown: the light still spills in, and the slope and the sky read through it. */
+const BEYOND_WASH = 1 / 3;
 const DOOR_STONE = 0x7a6a56;
 const DOOR_CARVING = 0x9a8a70;
 const FRAME_STONE = 0x5e5850;
@@ -274,6 +280,9 @@ export class ExitProp extends THREE.Group {
   readonly dials: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly daylight: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly flood: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  /** How far the door is down (setOpen, 0..1), and whether the world beyond it is shown (showBeyond). */
+  private sunk = 0;
+  private beyond = false;
 
   constructor(exit: ExitPlacement) {
     super();
@@ -314,7 +323,9 @@ export class ExitProp extends THREE.Group {
     // What shows through as the door goes down: open sky, and a wash of light spilling into the corridor.
     this.daylight = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), new THREE.MeshBasicMaterial({ color: 0xfff3d6, fog: false }));
     this.daylight.position.set(0, DOOR_H / 2, 0.012);
+    this.daylight.name = 'exitDaylight';
     this.flood = new THREE.Mesh(new THREE.PlaneGeometry(2 * WALL_FACE, 8.5), glowMaterial(0xfff0c8, 0));
+    this.flood.name = 'exitFlood';
     this.flood.position.set(0, DOOR_H / 2, 0.7);
     this.daylight.visible = this.flood.visible = false;
 
@@ -330,10 +341,27 @@ export class ExitProp extends THREE.Group {
   /** 0 = shut, 1 = sunk fully into the floor. */
   setOpen(u: number): void {
     const k = Math.min(1, Math.max(0, u));
+    this.sunk = k;
     this.door.position.y = -k * DOOR_H;
     this.door.visible = k < 1;
-    this.daylight.visible = this.flood.visible = k > 0;
-    this.flood.material.opacity = 0.9 * k;
+    this.showLight();
+  }
+
+  /**
+   * The ending's world beyond the door (render/beyond, the story's `beyond` prop) is shown, or not. While it is, the sky-white
+   * plane in the doorway makes way, so the slope and the sky are seen through the opening (Task 18); the wash of light
+   * into the corridor stays, thinner (BEYOND_WASH), as at full it would white the view out.
+   */
+  showBeyond(on: boolean): void {
+    if (on === this.beyond) return;
+    this.beyond = on;
+    this.showLight();
+  }
+
+  private showLight(): void {
+    this.flood.visible = this.sunk > 0;
+    this.flood.material.opacity = FLOOD * this.sunk * (this.beyond ? BEYOND_WASH : 1);
+    this.daylight.visible = this.sunk > 0 && !this.beyond;
   }
 }
 

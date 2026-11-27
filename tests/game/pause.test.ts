@@ -172,6 +172,61 @@ function control(drawGate?: (now: number) => boolean): RunControl {
   return new RunControl(host, canvas, false);
 }
 
+/**
+ * A RunControl on a stand-in page and run, enough for checkPause: the exit panel (open, and in its win's glow), the
+ * pointer lock and whether the panel is live (the final run's). `asked` counts the lock requests.
+ */
+function panelControl() {
+  const target = { addEventListener() {}, removeEventListener() {}, hidden: false, exitPointerLock() {}, pointerLockElement: null };
+  const canvas = { ...target, ownerDocument: target } as unknown as HTMLCanvasElement;
+  const s = { live: false, asked: 0 };
+  const exitPanel = { isOpen: false, winning: false };
+  const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
+  const ui = {
+    journal: { drawing: false }, exitPanel, setTouch() {}, touchSource: { engaged: false, show() {}, release() {} }, pageOverlay: { isOpen: false },
+  };
+  const host = {
+    input, ui, audio: { suspend() {}, resume() {} }, hooks: { menuOpen: () => false, onPause() {} }, status: () => 'playing', escaping: () => false,
+    holding: () => false, filming: () => false, exitLive: () => s.live,
+  } as unknown as ControlHost;
+  return { c: new RunControl(host, canvas, false), s, exitPanel, input };
+}
+
+test('the final run\'s exit panel holds no time still: the mouse it frees is no pause, its win glows over a held run, and shut it asks for the mouse back', () => {
+  const { c, s, exitPanel, input } = panelControl();
+  expect(c.checkPause()).toBeNull();
+  // Before the run the panel is a menu: time stands still under it.
+  exitPanel.isOpen = true;
+  input.locked = false; // opening it frees the mouse
+  expect(c.checkPause()).toBe('menu');
+  exitPanel.isOpen = false;
+  input.locked = true;
+  c.checkPause();
+  expect(s.asked).toBe(0); // a menu's close leaves the lock to the click that resumes
+  // Live, it pauses nothing, with the mouse free.
+  s.live = true;
+  exitPanel.isOpen = true;
+  input.locked = false;
+  expect(c.checkPause()).toBeNull();
+  expect(c.checkPause()).toBeNull();
+  // Shut in play: the mouse is asked for at once, and the run waits for the answer without the pause menu.
+  exitPanel.isOpen = false;
+  expect(c.checkPause()).toBe('locking');
+  expect(s.asked).toBe(1);
+  input.locked = true;
+  expect(c.checkPause()).toBeNull();
+  // The right code: the glow holds the run still, as a menu; once it shuts the panel, the mouse is asked for again.
+  exitPanel.isOpen = true;
+  input.locked = false;
+  expect(c.checkPause()).toBeNull();
+  exitPanel.winning = true;
+  expect(c.checkPause()).toBe('menu');
+  exitPanel.winning = false;
+  exitPanel.isOpen = false;
+  c.checkPause();
+  expect(s.asked).toBe(2);
+});
+
 test('drawDue: a frame of play draws when the draw gate (the frame-rate limit) lets it, and every frame with no gate', () => {
   const at = (c: RunControl, held: boolean) => Array.from({ length: 6 }, (_, i) => c.drawDue(1000 + i * 16, held));
   expect(at(control(), false)).toEqual([true, true, true, true, true, true]);

@@ -92,6 +92,11 @@ export class StorySystem implements RunSystem {
     return true;
   }
 
+  /** What a code on the live exit panel came to (the final run), for the next batch (P4-PF8). */
+  panel(result: 'win' | 'wrong' | 'incomplete'): void {
+    this.queue({ kind: 'panel', result });
+  }
+
   /** The clock's own events, for the next batch. A dawn's work is onDawn's: a sleep, a wake or a jump brings no events. */
   onClock(e: ClockEvent): void {
     this.queue({ kind: 'clock', e });

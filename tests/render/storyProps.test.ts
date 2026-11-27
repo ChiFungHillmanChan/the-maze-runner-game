@@ -199,6 +199,32 @@ describe('StoryPropsView', () => {
     expect(meshes(scene)).toHaveLength(3);
   });
 
+  test('one timber mesh per key: the four beams of the final run show at once, each where it is put (P4-X35)', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const beam = (key: string | undefined, dx: number): PropView => ({ ...view('timber', 'jammed', dx), ...(key === undefined ? {} : { key }) });
+    const four = ['N', 'E', 'S', 'W'].map((g, i) => beam(`timber.${g}`, i * 4));
+    v.apply(four);
+    scene.updateMatrixWorld(true);
+    const shown = meshes(scene);
+    expect(shown).toHaveLength(4);
+    const centres = shown.map((m) => new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()).x - at.x).sort((a, b) => a - b);
+    centres.forEach((x, i) => expect(x).toBeCloseTo(i * 4, 0));
+    // The same meshes again; one key left out hides only its own; a keyless timber (a scene's) is one more of its own.
+    const first = everyMesh(scene);
+    v.apply([four[0], four[2], four[3]]);
+    expect(meshes(scene)).toHaveLength(3);
+    v.apply([...four, beam(undefined, 20)]);
+    expect(meshes(scene)).toHaveLength(5);
+    v.apply(four);
+    expect(meshes(scene)).toHaveLength(4);
+    everyMesh(scene).slice(0, first.length).forEach((m, i) => expect(m).toBe(first[i]));
+    // One geometry for all four: the beams share their look's.
+    expect(new Set(shown.map((m) => m.geometry)).size).toBe(1);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
+  });
+
   test('dispose removes everything it added', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
