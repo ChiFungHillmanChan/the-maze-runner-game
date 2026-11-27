@@ -16,7 +16,7 @@ import { runBeats } from '../../src/story/beats';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type SceneId } from '../../src/story/ids';
 import {
-  cuesBetween, checkScene, resolveAt, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe,
+  cuesBetween, checkScene, readFor, resolveAt, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe,
 } from '../../src/story/scene';
 import { ACT1_SCENES } from '../../src/story/scenes/act1';
 import { gateLines, insideGate, type GateLine } from '../../src/story/sites';
@@ -146,7 +146,64 @@ test('no line is shared between two Act 1 scenes, and the gates share none, so n
   }
 });
 
+/**
+ * How far a speaker may stand off the camera's look and still be whole in frame on a 4:3 screen, the narrowest the game
+ * plays on: half the view's width at the frame's field of view (a vertical one), less a margin for the body's own width.
+ */
+const halfWidth = (fovDeg: number): number => Math.atan(Math.tan((fovDeg * Math.PI) / 360) * (4 / 3));
+const BODY_MARGIN = (4 * Math.PI) / 180;
+/** Every speaker the camera leaves out of the frame while they speak: sampled at each line's start, middle and end. */
+function unframed(s: Scene, a: AnchorCtx): string[] {
+  const out: string[] = [];
+  for (const l of s.lines) {
+    const end = l.t + (l.for ?? readFor(l.text));
+    for (const t of [l.t + 0.2, (l.t + end) / 2, end - 0.2]) {
+      const f = sceneFrame(s, t, a);
+      const who = f.line?.who;
+      if (!who || who === 'you') continue;
+      const p = f.actors.find((x) => x.who === who);
+      if (!p) {
+        out.push(`${s.id}: ${who} speaks at ${t.toFixed(1)} s and is not there`);
+        continue;
+      }
+      const look = Math.atan2(f.cam.lookX - f.cam.x, -(f.cam.lookZ - f.cam.z));
+      const to = Math.atan2(p.x - f.cam.x, -(p.z - f.cam.z));
+      const off = Math.abs(Math.atan2(Math.sin(to - look), Math.cos(to - look)));
+      if (off > halfWidth(f.cam.fov) - BODY_MARGIN) out.push(`${s.id}: ${who} at ${t.toFixed(1)} s is ${((off * 180) / Math.PI).toFixed(0)} degrees off the look`);
+    }
+  }
+  return out;
+}
+
+test('a speaker is in frame for the whole of each line: the welcome\'s Mara and crowd, and the first night\'s Mara, Kit and Rook', () => {
+  const off: string[] = [];
+  for (const id of ['welcome', 'firstNight'] as const) for (const r of rigsOf(id)) off.push(...unframed(scene(id), anchorsOf(r)));
+  // The first night finds people wherever they are: round the fire from the player, each in a different direction.
+  const player = placeSpot('campfire', 3);
+  for (const [mara, kit, rook] of [[0, 9, 14], [12, 6, 0], [7, 16, 10]]) {
+    const at: Partial<Record<NpcId, Spot>> = { mara: placeSpot('campfire', mara), kit: placeSpot('campfire', kit), rook: placeSpot('campfire', rook) };
+    off.push(...unframed(scene('firstNight'), { ...anchorsOf({ player, site: {} }), npc: (id) => at[id] ?? player }));
+  }
+  expect([...new Set(off)]).toEqual([]);
+});
+
+test('the first night ends on the player\'s own eye, looking ahead, once Rook has had the last word', () => {
+  const s = scene('firstNight');
+  const last = s.camera[s.camera.length - 1];
+  const rook = s.lines[s.lines.length - 1];
+  expect(rook.who).toBe('rook');
+  expect(last.eye).toEqual({ ref: 'player' });
+  expect(last.t).toBeGreaterThanOrEqual(rook.t + (rook.for ?? readFor(rook.text)));
+  expect(last.t).toBeLessThan(s.length);
+});
+
 describe('the gate blocks', () => {
+  test('say nothing tied to an hour or a night: a block plays at any time of the day or dusk, from day 1, before any night', () => {
+    for (const id of GATE_SCENES) {
+      for (const l of scene(id).lines) expect(l.text, `${id}: ${l.text}`).not.toMatch(/\b(night|dark|heard them|remember|supper|breakfast|dinner|lunch|morning|tonight)\b/i);
+    }
+  });
+
   test('each is at most gateMax seconds and holds exactly its pair', () => {
     GATE_SCENES.forEach((id, i) => {
       const s = scene(id);

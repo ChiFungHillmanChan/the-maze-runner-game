@@ -58,18 +58,24 @@ const NIGHT_LINES = say(2.4, [
   ['rook', "The gates are shut and the walls hold. We're safe in here."],
 ]);
 const MARA_FROM = NIGHT_LINES[1].t;
+/** A cut, from the player's eye a hand's width to the side, to whoever speaks next, just before they do. */
+const cutTo = (who: NpcId, line: SubLine): CamKey => ({ t: line.t - 0.2, eye: player({ right: 0.4 }), look: { ref: { npc: who } }, cut: true });
 
 const firstNight: Scene = {
   id: 'firstNight',
   length: NIGHT_LENGTH,
   letterbox: true,
   cast: [{ who: 'mara', at: { ref: { npc: 'mara' } } }, { who: 'rook', at: { ref: { npc: 'rook' } } }, { who: 'kit', at: { ref: { npc: 'kit' } } }],
-  // The camera stays on the player's eye (a hand's width to the side while Mara talks): ahead as it screams, cutting to Mara
-  // while she explains and back ahead at the end. It cuts rather than turns, since where Mara stands is anywhere in the base.
+  // The camera stays on the player's eye (a hand's width to the side while someone talks): ahead as it screams, then cutting
+  // to whoever speaks (Mara, Kit, Mara again for the player's question, and Rook for the last word), and back ahead once he
+  // has said it, to hand back on the eye. It cuts rather than turns, since where each of them stands is anywhere in the base.
   camera: [
     { t: 0, eye: player(), look: player({ fwd: 6 }) },
-    { t: MARA_FROM - 0.2, eye: player({ right: 0.4 }), look: { ref: { npc: 'mara' } }, cut: true },
-    { t: NIGHT_LINES[8].t - 0.2, eye: player(), look: player({ fwd: 6 }), cut: true },
+    cutTo('mara', NIGHT_LINES[1]),
+    cutTo('kit', NIGHT_LINES[5]),
+    cutTo('mara', NIGHT_LINES[6]),
+    cutTo('rook', NIGHT_LINES[8]),
+    { t: endOf(NIGHT_LINES[8]) + 0.2, eye: player(), look: player({ fwd: 6 }), cut: true },
   ],
   // Everyone is still from the scream; Mara turns to the newcomer to speak.
   marks: [{ who: 'mara', t: MARA_FROM, face: player() }, ...talking(NIGHT_LINES, ['mara', 'kit', 'rook'])],
@@ -138,14 +144,15 @@ const gate2 = gateScene(GATE_SCENES[1], pair2, [
   ['kit', "We're not cross. We're scared for you."],
   ['fen', 'Go and eat something.'],
 ]);
+// A block plays at any hour of the day or the dusk, from day 1 and before any night: no line names a meal, an hour or a night.
 const gate3 = gateScene(GATE_SCENES[2], pair3, [
   ['tamsin', 'Not that way, love.'],
   ['ewan', "That wall's there for a reason."],
-  ['tamsin', 'Supper soon. Come away.'],
+  ['tamsin', 'Stay in with us. Come away.'],
 ]);
 const gate4 = gateScene(GATE_SCENES[3], pair4, [
   ['juno', "I'd rather not patch you up."],
-  ['rook', 'Remember the night you heard them?'],
+  ['rook', 'You know the rule by now.'],
   ['juno', 'Walk back in with us.'],
 ]);
 
@@ -278,11 +285,15 @@ const CROWD_TO = -3.2;
 const CROWD_STARTS = 0.3;
 /** The middle of the crowd where it stands: its three rows run from `CROWD_TO` back. */
 const CROWD_MIDDLE = -4.3;
-/** Mara comes up from further back and stops beside the crowd's front, on the side away from the wall (north). */
-const MARA_WELCOME_FROM = post(-9, -3.4);
-const MARA_WELCOME_TO = post(-2.8, -3.4);
+/**
+ * Mara comes up from further back and stops a step in front of the crowd's front row, a little to its side away from the
+ * wall (north): near the camera's line from the finish to the crowd, so she is in frame on a 4:3 screen while she speaks,
+ * and between the crowd's columns, whatever its size.
+ */
+const MARA_WELCOME_FROM = post(-9, -2.6);
+const MARA_WELCOME_TO = post(-2.0, -1.1);
 const MARA_WELCOME_STARTS = 3;
-const MARA_WELCOME_SPEED = 2;
+const MARA_WELCOME_SPEED = 2.2;
 /** A spot west of the finish, along the lane; whoever stands there faces east, toward it. */
 const behind = (fwd: number): At => post(fwd);
 /** The finish itself, where the player is handed back. */

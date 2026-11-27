@@ -3,6 +3,7 @@ import { CONFIG } from '../../src/config';
 import { BASE_SOLIDS } from '../../src/core/baseLayout';
 import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, SIDE_UNIT, WALL_FACE, anchorOf, cellCenter } from '../../src/core/grid';
+import { REACH } from '../../src/game/interact';
 import { newRun } from '../../src/core/rules';
 import { coreDoorSide } from '../../src/core/sealed';
 import { wallsAt } from '../../src/core/timeline';
@@ -328,6 +329,14 @@ describe('council', () => {
     expect(Math.hypot(centre.x - end.x, centre.z - end.z)).toBeGreaterThan(5);
   });
 
+  test('no crowd voice says it will stay: whoever stands there may yet walk out in the column', () => {
+    // A crowd voice is whoever is present at that place in the cast's order (often Mara), and the column is drawn from the same people.
+    for (const l of s.lines) {
+      if (typeof l.who !== 'object' || l.who === null) continue;
+      expect(l.text, l.text).not.toMatch(/\bI won't\b|\bI'm (staying|not)\b|\bnot me\b|\bI'll stay\b/i);
+    }
+  });
+
   test('ends before Rook asks when, so the talk that follows it asks the question', () => {
     const text = s.lines.map((l) => l.text).join(' ');
     expect(text).not.toMatch(/\bwhen\b|tonight|tomorrow/i);
@@ -445,6 +454,59 @@ describe('ending', () => {
     }
   });
 
+  /**
+   * Where the player can stand when the panel takes the code (B2-I8): within the game's REACH of the panel's use point,
+   * inside the exit cell, facing the door. The nearest is a step inside the door and the farthest REACH behind the use
+   * point, on the door's axis and a metre to either side.
+   */
+  function atThePanel(seed: number): Spot[] {
+    const world = worldOf(seed);
+    const [ux, uz] = SIDE_UNIT[world.exit.side];
+    const centre = cellCenter(world.exit.cell);
+    const half = CONFIG.CELL / 2;
+    const panel = anchorOf(world.exit.cell, world.exit.side);
+    const panelIn = half - Math.hypot(panel.x - centre.x, panel.z - centre.z);
+    const yaw = Math.atan2(ux, -uz);
+    const at = (inside: number, right: number): Spot => ({
+      x: centre.x + ux * (half - inside) - uz * right, z: centre.z + uz * (half - inside) + ux * right, yaw,
+    });
+    const spots = [at(0.2, 0), at(panelIn + REACH, 0), at(panelIn + REACH / 2, -1), at(panelIn + REACH / 2, 1), at(0.2, -1), at(0.2, 1)];
+    for (const s of spots) expect(Math.hypot(s.x - panel.x, s.z - panel.z)).toBeLessThanOrEqual(REACH + 1e-9);
+    return spots;
+  }
+
+  test("no one comes within a metre of the camera, all through it, from the panel's nearest and farthest reach, for any column", () => {
+    for (const seed of SEEDS) {
+      const site = bySeed.get(seed)!.ending;
+      for (const player of atThePanel(seed)) {
+        for (const n of [1, 2, 3, 8, 18]) {
+          const a = anchorsOf({ ...site, crowd: EVERYONE.slice(0, n) }, player);
+          for (let t = 0; t <= s.length + 1e-9; t += 0.1) {
+            const f = sceneFrame(s, t, a);
+            for (const p of f.actors) {
+              const near = Math.hypot(p.x - f.cam.x, p.z - f.cam.z);
+              expect(near, `seed ${seed}, ${n} people, ${p.who} at ${t.toFixed(1)} s, the player ${Math.hypot(player.x - site.exit!.x, player.z - site.exit!.z).toFixed(2)} m from the door`).toBeGreaterThanOrEqual(1);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test('the camera never looks at a point near its own eye, so it never snaps round, and never stands in a wall', () => {
+    for (const seed of SEEDS) {
+      const blocked = blockedIn(seed);
+      for (const player of atThePanel(seed)) {
+        const a = anchorsOf(bySeed.get(seed)!.ending, player);
+        for (let t = 0; t <= s.length + 1e-9; t += 0.1) {
+          const c = sceneFrame(s, t, a).cam;
+          expect(Math.hypot(c.lookX - c.x, c.lookZ - c.z), `seed ${seed} at ${t.toFixed(1)} s`).toBeGreaterThan(1);
+          expect(blocked(c.x, c.z), `seed ${seed} at ${t.toFixed(1)} s`).toBe(false);
+        }
+      }
+    }
+  });
+
   test('shows the slope at dawn once the door is down: the beyond comes on in a flash of light', () => {
     expect(sceneFrame(s, 0, A('ending')).props.find((p) => p.id === 'beyond')).toBeUndefined();
     expect(lastFrame('ending').props.find((p) => p.id === 'beyond')?.state).toBe('on');
@@ -454,6 +516,50 @@ describe('ending', () => {
     const end = sceneEnd(s, A('ending'));
     const out = { x: Math.sin(site.exit!.yaw), z: -Math.cos(site.exit!.yaw) };
     expect((end.x - site.beyond!.x) * out.x + (end.z - site.beyond!.z) * out.z).toBeGreaterThan(0);
+  });
+});
+
+// --- A small column ----------------------------------------------------------------------------------------------------
+
+describe('a column of none, one or two', () => {
+  // columnFor takes only those present, alive and trusting enough, so a player may walk out alone or with one or two.
+  const small: NpcId[][] = [[], ['rook'], ['mara', 'kit']];
+  const withColumn = (id: 'finalStart' | 'ending', crowd: readonly NpcId[], seed = 1): AnchorCtx => {
+    const site = { ...bySeed.get(seed)![id], crowd };
+    return anchorsOf(site, playerFor(id, seed, site));
+  };
+
+  test('no line is ever shown with nobody to say it, and each crowd line that plays is said by someone walking out', () => {
+    for (const id of ['finalStart', 'ending'] as const) {
+      const s = scene(id);
+      for (const crowd of small) {
+        const a = withColumn(id, crowd);
+        const said = new Set<string>();
+        for (let t = 0; t <= s.length; t += 0.1) {
+          const line = sceneFrame(s, t, a).line;
+          if (!line) continue;
+          expect(line.who, `${id}, a column of ${crowd.length}, at ${t.toFixed(1)} s: "${line.text}"`).not.toBeNull();
+          if (line.who !== 'you') expect(crowd, `${id}: ${line.who} speaks`).toContain(line.who);
+          said.add(line.text);
+        }
+        // The player's own lines still play, whoever is there.
+        for (const l of s.lines) if (l.who === 'you') expect(said, `${id}, a column of ${crowd.length}`).toContain(l.text);
+      }
+    }
+  });
+
+  test("the player's own lines read true alone: none speaks to a column or for it, and none answers a crowd line", () => {
+    for (const id of ['finalStart', 'ending'] as const) {
+      const lines = scene(id).lines;
+      lines.forEach((l, i) => {
+        if (l.who !== 'you') return;
+        expect(l.text, `${id}: ${l.text}`).not.toMatch(/\b(we|us|our|together|stay close|walk where|follow me|everyone)\b/i);
+        // A reply to a crowd line would answer nobody when that line is dropped.
+        const before = lines[i - 1];
+        const asked = before !== undefined && typeof before.who === 'object' && before.who !== null && /\?$/.test(before.text);
+        expect(asked, `${id}: "${l.text}" answers a crowd question`).toBe(false);
+      });
+    }
   });
 });
 

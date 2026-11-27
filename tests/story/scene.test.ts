@@ -201,8 +201,28 @@ test('a line shows from its t for readFor and not after', () => {
   expect(line(5 + readFor(long) - 0.01)).not.toBeNull();
   expect(line(5 + readFor(long))).toBeNull();
   expect(line(13, anchors({ crowd: ['bram', 'kit'] }))?.who).toBe('kit');
-  expect(line(13.5)?.who).toBeNull(); // no crowd member there
-  expect(line(14)).toBeNull(); // `for` overrides
+  expect(line(13.5)).toBeNull(); // nobody stands at crowd 1, so nobody says it: the line is dropped, never shown unspoken
+  expect(line(14, anchors({ crowd: ['bram', 'kit'] }))).toBeNull(); // `for` overrides
+});
+
+test('a crowd line is said only by someone standing there: with a crowd of 0, 1 or 2, the lines past it are dropped', () => {
+  const s = scene({
+    crowd: { at: { ref: 'player', fwd: 6 }, rows: 1, gap: 1, motion: 'idle' },
+    lines: [
+      { t: 0, who: { crowd: 0 }, text: 'First.', for: 1 },
+      { t: 1, who: { crowd: 1 }, text: 'Second.', for: 1 },
+      { t: 2, who: { crowd: 2 }, text: 'Third.', for: 1 },
+      { t: 3, who: 'you', text: 'Mine.', for: 1 },
+    ],
+  });
+  const people: NpcId[] = ['bram', 'kit', 'fen'];
+  for (let n = 0; n <= 3; n++) {
+    const a = anchors({ crowd: people.slice(0, n) });
+    const shown = [0.5, 1.5, 2.5].map((t) => sceneFrame(s, t, a).line);
+    shown.forEach((l, i) => expect(l, `crowd of ${n}, line ${i}`).toEqual(i < n ? { who: people[i], text: ['First.', 'Second.', 'Third.'][i] } : null));
+    // The player's own line never depends on who is there.
+    expect(sceneFrame(s, 3.5, a).line).toEqual({ who: 'you', text: 'Mine.' });
+  }
 });
 
 test('fade, flash, lights, letterbox, card and props follow their cues', () => {

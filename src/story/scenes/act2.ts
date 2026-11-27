@@ -7,7 +7,10 @@ import type { At, CamKey, Scene, SceneCue } from '../scene';
 // the walk home through the gate. Each is placed from the anchors the rescue's beats give it (src/story/beats/rescue.ts):
 //   rescueFound  `site` (the stone's cell) and `cache`, the player within RESCUE.reach of him;
 //   cacheSettle  `site` and `cache`, the player at the slab;
-//   dawnSafe, dawnLost  `cache` only: they are cut-aways to the cache, wherever the player is (often asleep in the base);
+//   dawnSafe     `cache` only: a cut-away to the cache, wherever the player is (awake: no bed is offered while he is in it);
+//   dawnLost     `site`, the place he spent the night, read from its way out as the cache is (his cache, or his own cell if
+//                he was lost where he lay), and `cache` only when it was his cache: a cut-away there, wherever the player is
+//                (asleep, perhaps, since the loss), with the slab standing only at a cache;
 //   rescueHome   a crowd only, the player just through the gate, walking inward.
 // They import from `../scene` only, never from `./index`.
 //
@@ -43,14 +46,14 @@ const slabAt = (up?: number): At => cache(SLAB_FWD, 0, up);
 const intoCache = HALF_TURN;
 
 const slab = (t: number, state: 'open' | 'shut'): SceneCue => ({ t, kind: 'prop', id: 'slab', state, at: slabAt() });
-const dawnCard = (t: number): SceneCue => ({ t, kind: 'card', text: 'Dawn, at the cache.', for: 3 });
+const dawnCard = (t: number, text = 'Dawn, at the cache.'): SceneCue => ({ t, kind: 'card', text, for: 3 });
 
 /** The last key of a cut-away: back at the player's eye, wherever that is, cut to under the fade. */
 const backToPlayer = (t: number): CamKey => ({ t, eye: { ref: 'player' }, look: { ref: 'player', fwd: 5 }, cut: true });
 
 // --- Ivo under the stone ----------------------------------------------------------------------------------------------
 
-const FOUND_LENGTH = 25;
+const FOUND_LENGTH = 27.2;
 /** The player's eye drops this low to look at him (a kneel), from the second key to the one before the last. */
 const KNEEL = 1.15;
 
@@ -64,17 +67,20 @@ const rescueFound: Scene = {
   camera: [
     { t: 0, eye: { ref: 'player' }, look: { ref: 'site', up: 0.7 } },
     { t: 3, eye: { ref: 'player', up: KNEEL }, look: { ref: 'site', up: 0.45 }, fov: 62 },
-    { t: 21, eye: { ref: 'player', up: KNEEL }, look: { ref: 'site', up: 0.45 }, fov: 62 },
+    { t: 23.2, eye: { ref: 'player', up: KNEEL }, look: { ref: 'site', up: 0.45 }, fov: 62 },
     { t: FOUND_LENGTH, eye: { ref: 'player' }, look: { ref: 'site', up: 1 } },
   ],
   marks: [{ who: 'ivo', t: 0, face: { ref: 'player' } }],
+  // The board had him running another zone, and he is found in the player's (P4-X71): he says he went off his own line,
+  // which is true whichever zone this is, his or theirs.
   lines: [
     { t: 0.8, who: 'you', text: "Ivo. It's me, I'm here." },
     { t: 3.2, who: 'ivo', text: "Of course it's you. Nobody else is daft enough to be out this late." },
-    { t: 8.2, who: 'ivo', text: "A wall let go right behind me. Don't bother with the stone. I tried it all afternoon." },
-    { t: 14.2, who: 'you', text: 'How long have you been down here?' },
-    { t: 16.8, who: 'ivo', text: 'Long enough to learn every crack in this wall. It is a short list.' },
-    { t: 21.4, who: 'ivo', text: 'Listen. Before you decide anything, listen to me.' },
+    { t: 8.2, who: 'ivo', text: 'I went off my line. Stupid.' },
+    { t: 10.3, who: 'ivo', text: "A wall let go right behind me. Don't bother with the stone. I tried it all afternoon." },
+    { t: 16.3, who: 'you', text: 'How long have you been down here?' },
+    { t: 18.9, who: 'ivo', text: 'Long enough to learn every crack in this wall. It is a short list.' },
+    { t: 23.6, who: 'ivo', text: 'Listen. Before you decide anything, listen to me.' },
   ],
   cues: [
     { t: 0, kind: 'prop', id: 'stone', state: 'fallen', at: { ref: 'site' } },
@@ -155,7 +161,8 @@ const dawnSafe: Scene = {
   id: 'dawnSafe',
   length: DAWN_SAFE_CUT + FADE_BACK,
   letterbox: true,
-  // He has sat the night out behind the slab. The player is not in view: they may be asleep in the base.
+  // He has sat the night out behind the slab. The player is not in view: they may be at the cache, elsewhere in the maze, or
+  // awake in the base (no bed is offered while he is in the cache, so nobody slept through his night).
   cast: [{ who: 'ivo', at: cache(), motion: 'sit' }],
   camera: [
     { t: 0, eye: outsideEye(OUTSIDE_FAR), look: slabAt(1) },
@@ -187,35 +194,42 @@ const dawnSafe: Scene = {
 };
 
 const DAWN_LOST_CUT = 17;
+/**
+ * Where he spent the night, measured as the cache is (its `site` faces out of the way in): his cache, or his own cell when
+ * he was lost where he lay. The same shots fit both: from the corridor outside, in through the way in, to where he was.
+ */
+const held = (fwd = 0, right = 0, up?: number): At => ({ ref: 'site', fwd, right, up });
 
 const dawnLost: Scene = {
   id: 'dawnLost',
   length: DAWN_LOST_CUT + FADE_BACK,
   letterbox: true,
-  // Nobody: the slab is open, the cell is empty, and that is the whole scene.
+  // Nobody: where he spent the night is empty (the slab open, if it was his cache), and that is the whole scene.
   cast: [],
   camera: [
-    { t: 0, eye: outsideEye(OUTSIDE_FAR), look: slabAt(1) },
-    { t: 5, eye: outsideEye(OUTSIDE_NEAR), look: cache(MOUTH - 1.15, 0, 0.8) },
-    // Slowly in through the mouth to the bare floor where he sat.
-    { t: DAWN_LOST_CUT - DAWN_FADE_OUT - 2, eye: cache(MOUTH - 0.95, 0, EYE - 0.2), look: cache(-0.2, 0, 0.1) },
-    { t: DAWN_LOST_CUT - DAWN_FADE_OUT, eye: cache(MOUTH - 0.95, 0, EYE - 0.2), look: cache(-0.2, 0, 0.1) },
+    { t: 0, eye: held(OUTSIDE_FAR), look: held(SLAB_FWD, 0, 1) },
+    { t: 5, eye: held(OUTSIDE_NEAR), look: held(MOUTH - 1.15, 0, 0.8) },
+    // Slowly in through the way in to the bare floor where he was.
+    { t: DAWN_LOST_CUT - DAWN_FADE_OUT - 2, eye: held(MOUTH - 0.95, 0, EYE - 0.2), look: held(-0.2, 0, 0.1) },
+    { t: DAWN_LOST_CUT - DAWN_FADE_OUT, eye: held(MOUTH - 0.95, 0, EYE - 0.2), look: held(-0.2, 0, 0.1) },
     backToPlayer(DAWN_LOST_CUT),
   ],
   marks: [],
+  // True wherever the player is (a cut-away, not their eye) and wherever he was lost: they name no slab, no cache, no "here".
   lines: [
-    { t: 5.2, who: 'you', text: 'The slab is open.' },
-    { t: 8, who: 'you', text: 'Nobody here.' },
+    { t: 5.2, who: 'you', text: 'Nobody there.' },
+    { t: 8, who: 'you', text: "He's gone." },
     { t: 10.6, who: 'you', text: "I wasn't close enough." },
   ],
   cues: [
     { t: 0, kind: 'fade', to: 1, over: 0 },
     { t: 0, kind: 'lights', level: 0.25, over: 0 },
+    // The slab stands only at a cache the beat gives: a loss where he lay has none.
     slab(0, 'open'),
     { t: 0.4, kind: 'fade', to: 0, over: DAWN_FADE_IN },
     // The light never comes fully up.
     { t: 0.4, kind: 'lights', level: 0.55, over: 12 },
-    dawnCard(1),
+    dawnCard(1, 'Dawn, where Ivo was.'),
     ...cutBack(DAWN_LOST_CUT),
   ],
 };

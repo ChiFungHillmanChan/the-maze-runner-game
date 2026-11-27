@@ -2,7 +2,7 @@
 
 An original first-person maze game that runs in the browser. You climb out of a cage hatch into the base, a walled clearing in the middle of a huge stone maze, where sixteen people already live. None of them remembers how they got there either. By day you work beside them and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
 
-Find the six pages hidden in the maze. Together they spell the code that opens the way out.
+Find the six pages. Together they spell the code for the way out.
 
 Shiftwall plays on a desktop with keyboard and mouse, and on phones and iPads with touch, held sideways.
 
@@ -11,7 +11,7 @@ Shiftwall plays on a desktop with keyboard and mouse, and on phones and iPads wi
 - **The maze** is 155 cells across, 620 m from side to side, and its walls stand 30 m high. Sunlight reaches the corridor floors only around midday, so mornings and evenings out there are dim. From a base gate to the outer wall is about three minutes at a walk.
 - **The base** sits in the middle, 140 m across, with a gate in each of its four walls. It holds the cage hatch, four fields, an animal pen with goats, a forest in one corner, the cookhouse, the healer's house, the workshop, the Chart House, sleeping huts, a bell tower, a campfire, the duty board, and the shelter where your bedroll lies. Husks never come into the base.
 - **Six zones, A to F,** divide the maze around the base. Each is a wedge of the compass, clockwise from zone A in the north, with its own stone colour, its own moss and three landmarks. The pages use the zones and landmarks to say where things are.
-- **The sealed zone** is a block of 20 × 20 cells in one corner of the maze, behind a single door, the sealed door. No runner has ever been inside. The way out is in there, and the door answers only once you hold all six pages.
+- **The sealed zone** is a block of 20 × 20 cells in one corner of the maze, behind a single door, the sealed door. No runner has ever been inside, and nobody knows what opens its door.
 
 ## Days and nights
 
@@ -85,7 +85,7 @@ From stage 1, with the journal shut, a small map sits in the top-right corner un
 
 You wake in a cage, rising through a shaft in the dark, with no name and no memory. The hatch above you opens on empty sky, and you climb out alone onto the grass. People stand watching from across the base, tools in their hands, until Rook puts his down and walks over to show you round and tell you the three rules: be friendly to each other, everyone has a duty, and never go out into the maze. At the first nightfall you hear the Husks scream, and Mara tells you why that last rule matters. The days that follow are work and trust. Try to walk out of a gate and two of the people step in front of you and turn you back, in words that change each time.
 
-Then comes Mara's course, and with it a name: at full sprint you hit a wall, a memory flashes, and your own name comes back. You type it yourself, with a suggestion filled in, and everyone in the base welcomes you by it. From there on the story goes further, out into the maze and into the secrets the base keeps, and this page leaves it there. Every short movie can be skipped by holding Space or Esc (or the Skip button on touch). The journal's Missions tab, beside People, lists what to do next, and its Pages tab keeps what you have overheard.
+Then comes Mara's course, and with it a name: at full sprint you hit a wall, a memory flashes, and your own name comes back. You type it yourself, with a suggestion filled in, and everyone in the base welcomes you by it. From there on the story goes further, out into the maze and into the secrets the base keeps, and this page leaves it there. Every short movie can be skipped by holding Space or Esc (or the Skip button on touch). The journal's Missions tab, beside People, lists what to do next, and its Pages tab keeps each page you collect.
 
 ## How to play
 
@@ -94,7 +94,7 @@ Then comes Mara's course, and with it a name: at full sprint you hit a wall, a m
 - **Vaults.** Two vaults, dead ends behind doors, each hold a page. Each one opens only on certain nights, so going in means staying out after dark.
 - **Mark your map.** Once you have a map, press M, or tap Draw on the map, to draw on the journal map. Time stands still while you draw. Your marks stay where you put them when the walls move.
 - **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, kills you. You wake at your last dawn save, so you lose at most a day.
-- **Escape.** With all six pages, open the sealed door, find the exit door inside the sealed zone, and enter the six glyphs on its panel, in page order.
+- **Escape.** The six pages spell the code for the panel on the way out, one glyph each, in page order. How you get there is left to the story.
 
 ## Saving
 
@@ -175,9 +175,9 @@ Some checks need a person and a real device. These are still open:
 - **How the long tasks feel.** Bandaging someone is about 80 seconds of beats and tilling a bed about 83 seconds. Check that both feel like work rather than a chore.
 - **Skipping a scene on touch.** On a real phone or iPad, hold the Skip button through a scene (the arrival is the first long one). It should skip once held for about half a second, and a quick tap should not skip it.
 - **Your name on a phone keyboard.** Pass the runner test on a real phone and type a name of your own when the name entry comes up. The field and "That's me" should stay in view above the keyboard, and the scene after it should call you by that name.
-- **The swing on Use.** At night with a firebrand (Ewan makes one with the trap), face a Husk close by. The Use button should read "swing", and a tap should swing the firebrand at the Husk and drive it back.
-- **Low graphics with the story, on a phone.** With Graphics set to Low, a scene playing and the final run's column at nightfall in the maze should each hold a steady 30 fps.
-- **Draw calls with the story, on a recent Mac.** On High, at noon in the base and at nightfall in the maze with the final run's column behind you, a frame should stay under 250 draw calls at 60 fps. The headless check counted the draw calls on a software renderer, so its frame times say nothing about a real graphics card.
+- **The swing on Use.** On a real phone or iPad, at night, holding something the story gives you to swing, face a Husk close by. The Use button should read "swing", and a tap should swing it at the Husk and drive it back.
+- **Low graphics with the story, on a phone.** With Graphics set to Low, a scene playing, and each night the story takes you out into the maze, should hold a steady 30 fps.
+- **Draw calls with the story, on a recent Mac.** On High, at noon in the base and at nightfall on each night the story takes you out into the maze, a frame should stay under 250 draw calls at 60 fps. The headless check counted the draw calls on a software renderer, so its frame times say nothing about a real graphics card.
 
 ## How it is built
 

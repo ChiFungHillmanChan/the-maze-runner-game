@@ -147,6 +147,17 @@ describe('storySol', () => {
     expect(text).toMatch(/camp/i);
   });
 
+  test('is true on every path that plays it: Ivo home, lost or back alone, any number of pages held, the sealed door shut or open', () => {
+    // His story opens on `rescue` or `rescue.lost`: Ivo carried straight home (no night), cached and freed, lost in the
+    // night, or back on his own. So he credits no vigil, only that the player went out for him.
+    expect(text).not.toMatch(/all night|stayed out|kept watch/i);
+    expect(text).toMatch(/went out there for one of ours/i);
+    // The vault pages are optional and he may be told before any page is held, or after all six.
+    expect(text).not.toMatch(/\byou(?: have|'ve)? found\b|\bnot all\b/i);
+    // Where they went, told as where they went: true whether or not the player has them now, and once the door is open.
+    expect(text).not.toMatch(/\bhas ever\b|\bare (?:still )?in the camp\b|\bare shut away\b/i);
+  });
+
   test('is where he finally speaks: he sits, turns to the player and stays turned', () => {
     const a = talk('campfire', 12);
     for (const t of [0, s.length / 2, s.length]) {

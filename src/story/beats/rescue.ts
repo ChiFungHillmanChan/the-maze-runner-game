@@ -6,7 +6,7 @@ import { isAlive, keepOut, killNpc } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import { grantForecast, runnerStatusOn } from '../../people/runner';
 import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
-import type { Beat, PropView, Pt, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
+import type { Beat, PropView, Pt, SceneSite, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import { F } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../sites';
@@ -200,9 +200,21 @@ function leave(c: StoryCtx, out: StoryCue[]): void {
   finish(c, out);
 }
 
-/** The morning he is not there to see: the open slab. Sol still talks, because you stayed out. */
+/**
+ * Where the morning after a loss looks (A-M4): `site` is the place he spent the night, read from its way out as a cache
+ * is read (cacheSpot), and `cache` is given only when that place was his cache, so the scene's open slab stands only then.
+ * He can only have been in the cache if you chose to help him: every way from pinned to cached goes through `ivo.help`,
+ * so a loss without it was a loss where he lay, under the stone.
+ */
+function lostSite(c: StoryCtx, r: RescueState): SceneSite {
+  if (!hasFlag(c.people, F.help)) return { site: cacheSpot(c.walls, r.ivo) };
+  const cache = cacheSpot(c.walls, r.cache);
+  return { site: cache, cache };
+}
+
+/** The morning he is not there to see: where he spent the night, empty. Sol still talks, because you went out for him. */
 function dawnLost(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
-  out.push({ kind: 'scene', id: 'dawnLost', site: { cache: cacheSpot(c.walls, r.cache) } });
+  out.push({ kind: 'scene', id: 'dawnLost', site: lostSite(c, r) });
   killNpc(c.people, 'ivo', c.tp.day);
   setFlag(c.people, F.helped, c.tp.day);
   setFlag(c.people, F.lost, c.tp.day);
@@ -233,8 +245,9 @@ function dawnSafe(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
 }
 
 /**
- * What a dawn does, wherever you are (a bed skips the night): a rescue never reached is forgotten, a loss is told, and
- * a night in the cache is over. If you slept in the base he waits, free, at the cache until you come to him (`free`).
+ * What a dawn does, wherever you are (a bed skips the night, but none is offered while he is pinned or cached): a rescue
+ * never reached is forgotten, a loss is told where it happened, and a night in the cache is over. Then he waits, free, at
+ * the cache until you come to him (`free`).
  */
 function dawn(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   if (r.phase === 'calling') finish(c, out);

@@ -64,10 +64,11 @@ function hintFor(page: number, layout: Layout, cells: number[]): string {
   const fromDoor = (c: number) => `${relation(layout.base.sealed.inside, c)} the sealed door`;
   switch (page) {
     case 1:
-      return 'I tore my notes in two. The other half is kept by someone who does not keep it alone: they talk after dark, quietly, where they think nobody listens. Listen first, then ask. Go by day. I could not.';
+      // The whisperers meet in the middle of the day (people/routine), as Kit's tip says: the page sends the player then.
+      return 'I tore my notes in two. The other half is kept by someone who does not keep it alone: they talk in the middle of the day, quietly, where they think nobody listens. Listen first, then ask.';
     case 2: {
       const v = layout.vaults[0];
-      return `They meet when the dark is deepest, and I only ever saw their lamps. There is a sealed dead end in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`;
+      return `They meet while the rest of us are at work, and I only ever saw them from far off. There is a sealed dead end in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`;
     }
     case 3: {
       const v = layout.vaults[1];
@@ -75,7 +76,7 @@ function hintFor(page: number, layout: Layout, cells: number[]): string {
     }
     case 4:
       // Named from the maze cell outside the core door: the sealed zone lies beyond it.
-      return `Past the sealed door in ${spot(layout.base.sealed.outside)} the walls stop moving. Nobody I knew came back from beyond it. A page is in there, ${fromDoor(cells[4])}, if the door ever opens for you.`;
+      return `Past the sealed door in ${spot(layout.base.sealed.outside)} the walls stop moving. Nobody I knew ever got past it. A page is in there, ${fromDoor(cells[4])}, if the door ever opens for you.`;
     case 5:
       return `Keep going. Another page is ${fromDoor(cells[5])}. Mind your breath. Nothing here is as quiet as it looks.`;
     default:

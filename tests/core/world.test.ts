@@ -108,7 +108,7 @@ test('pages and hints', () => {
   p.slice(2).forEach((x) => expect(isPermanentWall(W, x.cell, x.side)).toBe(true));
   const sec = (c: number) => SECTORS[sectorOfCell(c)];
   expect(p[0].hint).toMatch(/other half/i);
-  expect(p[0].hint).toMatch(/dark/i);
+  expect(p[0].hint).toMatch(/middle of the day/);
   const next = [W.vaults[0].cell, W.vaults[1].cell, W.base.sealed.outside];
   next.forEach((c, i) => {
     expect(p[i + 1].hint).toContain(`zone ${sec(c).letter} (${sec(c).name})`);
