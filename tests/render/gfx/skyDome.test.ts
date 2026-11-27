@@ -134,18 +134,45 @@ test('set takes every number from the Sky: the Preetham sky, the night, the haze
   expect(moon.visible).toBe(false);
 });
 
-test('the env dome shares every uniform but shows no sun disc, and holds neither moon nor stars', () => {
+test('the env dome shares every uniform but shows no sun disc and is never dimmed, and holds neither moon nor stars', () => {
   const d = new SkyDome();
   expect(d.envScene.children).toHaveLength(1);
   const env = d.envScene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   expect(env.material).not.toBe(d.dayMaterial);
   expect(env.material.fragmentShader).toBe(d.dayMaterial.fragmentShader);
   for (const [k, v] of Object.entries(d.dayMaterial.uniforms)) {
-    if (k === 'showSunDisc') continue;
+    if (k === 'showSunDisc' || k === 'skyDim') continue;
     expect(env.material.uniforms[k]).toBe(v); // the same uniform object: set once, both see it
   }
   expect(d.dayMaterial.uniforms.showSunDisc.value).toBe(1);
   expect(env.material.uniforms.showSunDisc.value).toBe(0);
+  d.dim(0.2);
+  expect(env.material.uniforms.skyDim.value).toBe(1); // the environment light dims through its own intensity (Task 5)
+});
+
+test('R4-A3: dim(k) scales the dome (sky and haze), the moon and the stars by k; set() gives the Sky\'s values back', () => {
+  const d = new SkyDome();
+  const night = skyAt({ day: 1, phase: 'night', t: 30 });
+  const stars = parts(d).get('skyStars') as THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  const moon = parts(d).get('skyMoon') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  d.set(night);
+  const undimmed = snapshot(d);
+  expect(d.dayMaterial.uniforms.skyDim.value).toBe(1);
+  const full = stars.material.opacity;
+  d.dim(0.3);
+  d.dim(0.3); // twice in a frame: the same as once
+  expect(d.dayMaterial.uniforms.skyDim.value).toBe(0.3);
+  expect(moon.material.uniforms.skyDim).toBe(d.dayMaterial.uniforms.skyDim); // one number for the dome and the moon
+  expect(stars.material.opacity).toBeCloseTo(full * 0.3, 12);
+  expect((d.dayMaterial.uniforms.hazeColor.value as THREE.Color).getHex()).toBe(night.fogColor); // the dim is the shader's
+  d.set(night);
+  expect(snapshot(d)).toEqual(undimmed);
+  // In the shader: the haze mixed in first, then the dim over sky and haze alike, then the cap; the moon by the same.
+  const f = d.dayMaterial.fragmentShader;
+  const at = (x: string): number => f.indexOf(x);
+  expect(at('texColor *= skyDim;')).toBeGreaterThan(at('texColor = mix( texColor, hazeColor'));
+  expect(at('texColor *= skyDim;')).toBeLessThan(at('texColor = min( texColor, vec3( SKY_MAX ) );'));
+  expect(moon.material.fragmentShader).toContain('moonColor * skyDim');
 });
 
 test('Review Focus 3: set() is the Sky value and nothing else: the ending\'s morning light after a night', () => {

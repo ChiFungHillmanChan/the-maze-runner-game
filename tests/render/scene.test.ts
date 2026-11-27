@@ -512,6 +512,58 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(hemi.intensity).toBeLessThan(1.3);
   });
 
+  test('R4-A3: dimLights dims the fog colour and the dome by the lights\' own k, written from the Sky: no compounding', () => {
+    const { kit } = rig('high');
+    const fog = kit.scene.fog as THREE.FogExp2;
+    const dome = kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const sky = skyAt({ day: 2, phase: 'dusk', t: 30 }), bg = skyView(sky).background;
+    const frame = (level: number | null): void => {
+      applySky(sky, kit.lights, kit.scene, bg);
+      if (level !== null) kit.dimLights(level);
+    };
+    // No scene playing, or a scene at level 1: exactly the Sky's.
+    for (const level of [null, 1]) {
+      frame(level);
+      expect(fog.color.equals(new THREE.Color(sky.fogColor)), String(level)).toBe(true);
+      expect(dome.material.uniforms.skyDim.value).toBe(1);
+      expect(kit.lights.sun.intensity).toBe(sky.sunIntensity);
+    }
+    // Level 0.3: the fog, the dome and the lights by one k (STORY_DARK_FLOOR in it).
+    frame(0.3);
+    const k = kit.lights.sun.intensity / sky.sunIntensity;
+    expect(k).toBeCloseTo(0.05 + 0.95 * 0.3, 12);
+    expect(kit.lights.hemi.intensity / sky.ambient).toBeCloseTo(k, 12);
+    const once = fog.color.clone();
+    expect(once.r).toBeCloseTo(new THREE.Color(sky.fogColor).r * k, 12);
+    expect(dome.material.uniforms.skyDim.value).toBeCloseTo(k, 12);
+    // Two frames at 0.3 give what one gave; so does a second call in the one frame.
+    frame(0.3);
+    expect(fog.color.equals(once)).toBe(true);
+    kit.dimLights(0.3);
+    expect(fog.color.equals(once)).toBe(true);
+    expect(dome.material.uniforms.skyDim.value).toBeCloseTo(k, 12);
+    // And the next frame with no scene is the Sky's again.
+    frame(null);
+    expect(fog.color.equals(new THREE.Color(sky.fogColor))).toBe(true);
+    expect(dome.material.uniforms.skyDim.value).toBe(1);
+  });
+
+  test('R4-A3: the held pieces are not dimmed: the shaft\'s colours move only with setLamp', () => {
+    const { kit } = rig('high');
+    const shaft = createShaft();
+    kit.scene.add(shaft.group);
+    const sky = skyAt({ day: 2, phase: 'day', t: 300 });
+    const colours = (): number[] => ['shaftWalls', 'shaftLampCages', 'shaftBulbs'].map(
+      (n) => ((shaft.group.getObjectByName(n) as THREE.Mesh).material as THREE.MeshBasicMaterial).color.getHex(),
+    );
+    shaft.setLamp(0.6);
+    const lit = colours();
+    applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+    kit.dimLights(0.2);
+    expect(colours()).toEqual(lit);
+    expect(isHeld((shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material)).toBe(true);
+  });
+
   test('placeEye restores the player\'s fov after a scene, updating the projection once and only then', () => {
     const { kit } = rig('high');
     const eye = { x: 1, z: 2, yaw: 0.3, pitch: 0 };

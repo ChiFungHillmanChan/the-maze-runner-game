@@ -88,7 +88,8 @@ export interface SceneKit {
   placeCamera(c: StoryCam): void;
   /**
    * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
-   * STORY_DARK_FLOOR of them. Call it after applySky, which sets them afresh each frame.
+   * STORY_DARK_FLOOR of them. The fog's colour and the sky dome go by the same share, written from the frame's Sky.
+   * Call it after applySky, which sets them all afresh each frame.
    */
   dimLights(level: number): void;
   /**
@@ -234,9 +235,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation).
   const sky = new SkyDome();
   scene.add(sky.group);
+  let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   skyHooks.set(scene, (s: Sky): void => {
     renderer.toneMappingExposure = s.exposure;
-    fog.color.setHex(s.fogColor);
+    fogHex = s.fogColor;
+    fog.color.setHex(fogHex);
     fog.density = fogDensity(s.fogFar);
     sky.set(s);
   });
@@ -315,6 +318,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * Math.min(1, Math.max(0, level));
     hemi.intensity *= k;
     sun.intensity *= k;
+    // The fog's colour and the sky dome by the same k (ruling R4-A3), written from this frame's Sky, never multiplied
+    // in, so they cannot compound; the story's held pieces (gfx/unlit) are not dimmed, the shaft's lamps go by setLamp.
+    fog.color.setHex(fogHex).multiplyScalar(k);
+    sky.dim(k);
   };
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();

@@ -55,6 +55,7 @@ uniform float skyScale;
 uniform float night;
 uniform vec3 hazeColor;
 uniform float haze;
+uniform float skyDim;
 uniform vec3 nightTop;
 uniform vec3 nightHorizon;
 uniform vec3 nightBelow;
@@ -115,6 +116,7 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
     '// Day (scaled, none at night) and night in one sum, then the haze in the fog\'s colour, in linear light (R4-3, R4-4).',
     '\t\t\ttexColor = texColor * skyScale + nightSky( direction ) * night;',
     '\t\t\ttexColor = mix( texColor, hazeColor, hazeMask( direction.y, haze ) );',
+    '\t\t\ttexColor *= skyDim; // a scene\'s dark (dimLights, R4-A3): sky and haze alike, so the haze stays the fog\'s',
     '\t\t\ttexColor = min( texColor, vec3( SKY_MAX ) );',
     '\t\t\tgl_FragColor = vec4( texColor, 1.0 );',
   ].join('\n'));
@@ -129,8 +131,9 @@ void main() {
 }`;
 const MOON_FRAGMENT = /* glsl */ `
 uniform vec3 moonColor;
+uniform float skyDim;
 void main() {
-	gl_FragColor = vec4( moonColor, 1.0 );
+	gl_FragColor = vec4( moonColor * skyDim, 1.0 );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 }`;
@@ -171,6 +174,7 @@ export class SkyDome {
       night: { value: 0 },
       hazeColor: { value: new THREE.Color() },
       haze: { value: 0 },
+      skyDim: { value: 1 },
       nightTop: { value: new THREE.Color(NIGHT_TOP) },
       nightHorizon: { value: new THREE.Color(NIGHT_HORIZON) },
       nightBelow: { value: new THREE.Color(NIGHT_BELOW) },
@@ -180,12 +184,13 @@ export class SkyDome {
     shared.cloudCoverage.value = CLOUD_COVERAGE;
     shared.cloudDensity.value = CLOUD_DENSITY;
     const { vertexShader, fragmentShader } = skyShaders();
-    const dome = (showSunDisc: number): THREE.ShaderMaterial => new THREE.ShaderMaterial({
-      name: 'SkyDome', uniforms: { ...shared, showSunDisc: { value: showSunDisc } }, vertexShader, fragmentShader,
+    // The env dome is never dimmed: a scene's dark dims the environment light through its own intensity (Task 5).
+    const dome = (showSunDisc: number, dim: THREE.IUniform): THREE.ShaderMaterial => new THREE.ShaderMaterial({
+      name: 'SkyDome', uniforms: { ...shared, showSunDisc: { value: showSunDisc }, skyDim: dim }, vertexShader, fragmentShader,
       side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: true, transparent: false, blending: THREE.NormalBlending,
     });
-    this.dayMaterial = dome(1);
-    this.envMaterial = dome(0);
+    this.dayMaterial = dome(1, shared.skyDim);
+    this.envMaterial = dome(0, { value: 1 });
     const box = new THREE.BoxGeometry(1, 1, 1);
     this.dome = new THREE.Mesh(box, this.dayMaterial);
     this.dome.name = 'skyDome';
@@ -220,7 +225,7 @@ export class SkyDome {
 
     const half = Math.tan(((MOON_DEGREES / 2) * Math.PI) / 180);
     const moonMaterial = new THREE.ShaderMaterial({
-      name: 'SkyMoon', uniforms: { moonColor: { value: new THREE.Color().setRGB(...MOON_COLOR) } },
+      name: 'SkyMoon', uniforms: { moonColor: { value: new THREE.Color().setRGB(...MOON_COLOR) }, skyDim: shared.skyDim },
       vertexShader: MOON_VERTEX, fragmentShader: MOON_FRAGMENT, depthWrite: false, fog: false, toneMapped: true, side: THREE.DoubleSide,
     });
     this.moon = new THREE.Mesh(new THREE.CircleGeometry(half, 32).translate(0, 0, -1), moonMaterial);
@@ -249,10 +254,21 @@ export class SkyDome {
     u.night.value = sky.night;
     (u.hazeColor.value as THREE.Color).setHex(sky.fogColor);
     u.haze.value = hazeOf(sky.fogFar);
+    u.skyDim.value = 1;
     this.stars.material.opacity = p.stars;
     this.stars.visible = p.stars > 0;
     this.moon.visible = sky.isMoon;
     this.moon.quaternion.setFromUnitVectors(NEG_Z, this.dir.set(sky.sunDir.x, sky.sunDir.y, sky.sunDir.z).normalize());
+  }
+
+  /**
+   * A scene's dark (dimLights, ruling R4-A3): the dome (sky and haze), the moon and the stars at `k` of what set() gave
+   * them this frame. Written from set()'s numbers, never multiplied in, so a second call is the same as one; set() puts
+   * them back to the Sky's.
+   */
+  dim(k: number): void {
+    this.dayMaterial.uniforms.skyDim.value = k;
+    this.stars.material.opacity = this.params.stars * k;
   }
 
   dispose(): void {
