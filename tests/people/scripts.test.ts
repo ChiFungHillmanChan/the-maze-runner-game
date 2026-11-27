@@ -555,7 +555,8 @@ describe('the eight of the duties and the watch', () => {
     const ONCE: [NpcId, string, Cond][] = [
       ['mara', 'mara.asked', { notFlag: 'mara.asked' }],
       ['ewan', 'ewan.tools', { trust: [2, 3], notFlag: 'ewan.tools' }],
-      ['kit', 'kit.whisperers', { trust: [1, 3], notFlag: 'kit.whisperers' }],
+      // Kit's tip about the three who meet waits for Act 3 since Phase 4 (P4-PF13), whatever her trust.
+      ['kit', 'kit.tip', { act: [3, 4], notFlag: 'kit.tip' }],
     ];
     for (const [id, flag, when] of ONCE) {
       const s = SCRIPTS[id]!;
@@ -567,11 +568,13 @@ describe('the eight of the duties and the watch', () => {
       const setters = Object.entries(s.nodes).filter(([, n]) => n.replies.some((r) => r.effects?.some((e) => 'flag' in e && e.flag === flag)));
       expect(setters.map(([name]) => name), `${id}: who sets ${flag}`).toEqual([node]);
     }
-    // Ewan has sharpened your tools from level 2, Kit tells of the three who meet from level 1, and Mara asks at once.
+    // Ewan has sharpened your tools from level 2, Kit tells of the three who meet from Act 3 at any trust, and Mara asks at once.
     expect(view(SCRIPTS.ewan!, { trust: 49, flags: met('ewan') }).node).not.toBe(SCRIPTS.ewan!.openers[at(SCRIPTS.ewan!, ONCE[1][2])].node);
     expect(view(SCRIPTS.ewan!, { trust: 50, flags: met('ewan') }).node).toBe(SCRIPTS.ewan!.openers[at(SCRIPTS.ewan!, ONCE[1][2])].node);
-    expect(view(SCRIPTS.kit!, { trust: 24, flags: met('kit') }).node).not.toBe(SCRIPTS.kit!.openers[at(SCRIPTS.kit!, ONCE[2][2])].node);
-    expect(view(SCRIPTS.kit!, { trust: 25, flags: met('kit') }).node).toBe(SCRIPTS.kit!.openers[at(SCRIPTS.kit!, ONCE[2][2])].node);
+    const tip = SCRIPTS.kit!.openers[at(SCRIPTS.kit!, ONCE[2][2])].node;
+    expect(view(SCRIPTS.kit!, { act: 2, trust: 90, flags: met('kit') }).node).not.toBe(tip);
+    expect(view(SCRIPTS.kit!, { act: 3, trust: 0, flags: met('kit') }).node).toBe(tip);
+    expect(view(SCRIPTS.kit!, { act: 3, trust: 0, flags: met('kit', 1, { 'kit.tip': 1 }) }).node).not.toBe(tip);
     expect(view(SCRIPTS.mara!, { trust: 20, flags: met('mara') }).node).toBe(SCRIPTS.mara!.openers[at(SCRIPTS.mara!, ONCE[0][2])].node);
   });
 
@@ -644,7 +647,7 @@ describe('the eight of the duties and the watch', () => {
   test('Kit tells who cut it close at dusk, and nobody uses the films\' places', () => {
     const kit = SCRIPTS.kit!;
     // With Ivo alive she tells of him; once flagged dead, the dusk talk is the one that names nobody (the carry for Phase 3).
-    const dusk = (more: Record<string, number> = {}) => view(kit, { phase: 'dusk', flags: met('kit', 1, { 'kit.whisperers': 1, ...more }) }).lines;
+    const dusk = (more: Record<string, number> = {}) => view(kit, { phase: 'dusk', flags: met('kit', 1, { ...more }) }).lines;
     expect(dusk().join(' ')).toMatch(/\bIvo\b/);
     expect(dusk({ 'dead.ivo': 1 })).toEqual(kit.nodes[kit.openers[at(kit, { phase: ['dusk'] })].node].lines);
     expect(dusk({ 'dead.ivo': 1 }).join(' ')).not.toMatch(/\bIvo\b/);
