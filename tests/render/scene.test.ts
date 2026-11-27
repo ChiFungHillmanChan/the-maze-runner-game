@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { applyGraphics, createScene, SHADOW_LEVELS, skyView, viewFar } from '../../src/render/scene';
+import { applyGraphics, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyAt } from '../../src/render/sky';
@@ -217,5 +217,62 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(ratio()).toBeCloseTo(0.9);
     win.onResize?.(); // and the window's own listener does the same
     expect(ratio()).toBeCloseTo(0.9);
+  });
+  const SHOT = { x: 3, y: 1.7, z: -4, lookX: 3, lookY: 1.7, lookZ: -10, fov: 70 };
+
+  test('placeCamera puts the camera at the eye looking at the target', () => {
+    const { kit } = rig('high');
+    kit.placeCamera({ ...SHOT, lookX: 10, lookY: 5, lookZ: 6 });
+    kit.camera.updateMatrixWorld(true);
+    expect(kit.camera.position.toArray()).toEqual([3, 1.7, -4]);
+    const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(kit.camera.quaternion);
+    const want = new THREE.Vector3(10 - 3, 5 - 1.7, 6 + 4).normalize();
+    expect(ahead.distanceTo(want)).toBeLessThan(1e-6);
+  });
+
+  test('a new fov updates the projection; the same fov does not', () => {
+    const { kit } = rig('high');
+    const update = vi.spyOn(kit.camera, 'updateProjectionMatrix');
+    kit.placeCamera({ ...SHOT, fov: 50 });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(kit.camera.fov).toBe(50);
+    kit.placeCamera({ ...SHOT, fov: 50, x: 1 });
+    expect(update).toHaveBeenCalledTimes(1);
+    kit.placeCamera({ ...SHOT, fov: 70 });
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(kit.camera.fov).toBe(70);
+  });
+
+  test('dimLights(0) leaves the lights at 10% or less, and dimLights(1) leaves them as they are', () => {
+    const { kit } = rig('high');
+    const { hemi, sun } = kit.lights;
+    hemi.intensity = 1.3;
+    sun.intensity = 2.6;
+    kit.dimLights(1);
+    expect([hemi.intensity, sun.intensity]).toEqual([1.3, 2.6]);
+    kit.dimLights(0);
+    expect(hemi.intensity).toBeLessThanOrEqual(0.13);
+    expect(sun.intensity).toBeLessThanOrEqual(0.26);
+    hemi.intensity = 1.3; // applySky sets them afresh each frame, then dimLights scales them
+    kit.dimLights(0.5);
+    expect(hemi.intensity).toBeGreaterThan(0.13);
+    expect(hemi.intensity).toBeLessThan(1.3);
+  });
+
+  test('placeEye restores the player\'s fov after a scene, updating the projection once and only then', () => {
+    const { kit } = rig('high');
+    const eye = { x: 1, z: 2, yaw: 0.3, pitch: 0 };
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(kit.camera.fov).toBe(VIEW_FOV);
+    const update = vi.spyOn(kit.camera, 'updateProjectionMatrix');
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(update).not.toHaveBeenCalled(); // a play frame at VIEW_FOV leaves the projection alone
+    kit.placeCamera({ ...SHOT, fov: 40 });
+    expect(update).toHaveBeenCalledTimes(1);
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(kit.camera.fov).toBe(VIEW_FOV);
+    expect(update).toHaveBeenCalledTimes(2);
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(update).toHaveBeenCalledTimes(2);
   });
 });
