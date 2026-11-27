@@ -4,12 +4,13 @@ import { pixelRatioForBudget } from './gfx/budget';
 import { Finish, floatTargets } from './gfx/finish';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
+import { PageGlows } from './gfx/pageGlow';
 import { watchPixelRatio } from './gfx/pixelRatio';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
 import { SkyDome } from './gfx/skyDome';
 import { skyHooks } from './gfx/skyHook';
 import { fogDensity } from './gfx/skyLook';
-import { DISPLAY_SETS, holdDisplaySets } from './gfx/unlit';
+import { holdDisplaySets } from './gfx/unlit';
 import type { Tier } from './quality';
 import { mixHex, type Sky } from './sky';
 
@@ -236,17 +237,20 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const sky = new SkyDome();
   scene.add(sky.group);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
+  const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
   skyHooks.set(scene, (s: Sky): void => {
     renderer.toneMappingExposure = s.exposure;
     fogHex = s.fogColor;
     fog.color.setHex(fogHex);
     fog.density = fogDensity(s.fogFar);
     sky.set(s);
+    pageGlows.set(s);
   });
-  // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold): held as their set joins
-  // the scene, and again at each compile for any that joined deeper in.
+  // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold), and the pages' glows take
+  // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.
   const onChildAdded = (e: { child: THREE.Object3D }): void => {
-    if ((DISPLAY_SETS as readonly string[]).includes(e.child.name)) holdDisplaySets(e.child);
+    holdDisplaySets(e.child);
+    pageGlows.attach(e.child);
   };
   scene.addEventListener('childadded', onChildAdded);
 
@@ -352,7 +356,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const compilePlain = (): Set<THREE.Material> => renderer.compile(scene, camera);
   const compileAgain = (): Set<THREE.Material> => finish.compile(compilePlain);
   const compile = (): Promise<unknown> => {
-    holdDisplaySets(scene); // DisplayHold first, so the held programs compile here, before play
+    holdDisplaySets(scene); // DisplayHold and the page glows' gain first, so their programs compile here, before play
+    pageGlows.attach(scene);
     return finish.compile(compileWaiting).catch(compileAgain);
   };
   const buffer = new THREE.Vector2();

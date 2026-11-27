@@ -10,6 +10,10 @@ import { presetValues } from '../../src/render/gfx/settings';
 import { skyHooks } from '../../src/render/gfx/skyHook';
 import { fogDensity } from '../../src/render/gfx/skyLook';
 import { isHeld } from '../../src/render/gfx/unlit';
+import { PAGE_GLOW_KEY, pageGlowGainOf } from '../../src/render/gfx/pageGlow';
+import { buildPage } from '../../src/render/props';
+import { makeTextures } from '../../src/render/textures';
+import { createWorld } from '../../src/core/world';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt } from '../../src/render/sky';
 import { fakeRenderer } from './fakeRenderer';
@@ -454,8 +458,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(isHeld(walls)).toBe(true);
     const deeper = createShaft();
     const holder = new THREE.Group();
-    holder.add(deeper.group);
     kit.scene.add(holder);
+    holder.add(deeper.group); // into a group already in the scene: the scene hears nothing
     const deep = (deeper.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
     expect(isHeld(deep)).toBe(false);
     const heldAtCompile: boolean[] = [];
@@ -546,6 +550,31 @@ describe('the scene kit keeps the old Graphics row working', () => {
     frame(null);
     expect(fog.color.equals(new THREE.Color(sky.fogColor))).toBe(true);
     expect(dome.material.uniforms.skyDim.value).toBe(1);
+  });
+
+  test('R4-A14: the pages\' glows are gained as they join the scene; the sky hook sets the gain from the Sky', () => {
+    const { kit } = rig('high');
+    const world = createWorld(7), tex = makeTextures();
+    const pages = world.pages.filter((pp) => pp.cell >= 0).map((pp) => buildPage(pp, tex));
+    kit.scene.add(...pages); // as Game adds them: straight into the scene
+    const glow = (o: THREE.Object3D): THREE.Material => (o.getObjectByName('pageGlow') as THREE.Mesh).material as THREE.Material;
+    for (const p of pages) expect(glow(p).customProgramCacheKey()).toBe(PAGE_GLOW_KEY);
+    const deeper = new THREE.Group();
+    const late = buildPage(world.pages.find((pp) => pp.cell >= 0)!, tex);
+    kit.scene.add(deeper);
+    deeper.add(late); // into a group already in the scene: the scene hears nothing
+    expect(glow(late).customProgramCacheKey()).not.toBe(PAGE_GLOW_KEY);
+    void kit.compile();
+    expect(glow(late).customProgramCacheKey()).toBe(PAGE_GLOW_KEY); // the compile's head finds it
+    const shader = { fragmentShader: THREE.ShaderLib.basic.fragmentShader, vertexShader: '', uniforms: {} as Record<string, THREE.IUniform> };
+    glow(late).onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, undefined as unknown as THREE.WebGLRenderer);
+    const gain = shader.uniforms.pageGlowGain;
+    for (const [phase, t] of [['day', 300], ['dusk', 100], ['night', 60]] as const) {
+      const sky = skyAt({ day: 2, phase, t });
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      kit.dimLights(0.2); // a scene's dark leaves the gain alone
+      expect(gain.value).toBe(pageGlowGainOf(sky));
+    }
   });
 
   test('R4-A3: the held pieces are not dimmed: the shaft\'s colours move only with setLamp', () => {
