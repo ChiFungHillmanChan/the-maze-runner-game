@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { N, canPass, cellCenter, cellXY, edgeCells, neighbor, DIRS } from '../../src/core/grid';
-import { generateBaseMaze } from '../../src/core/mazeGen';
-import { placeLandmarks } from '../../src/core/sectors';
-import { Trail, followAt, newGuide, routeCells, routePoints, stepGuide } from '../../src/story/escort';
+import { N, cellCenter, cellXY } from '../../src/core/grid';
+import * as escort from '../../src/story/escort';
+import { Trail, followAt, newGuide, routePoints, stepGuide } from '../../src/story/escort';
 
 const { ESCORT, PLAYER } = CONFIG;
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -123,33 +122,9 @@ describe('Guide', () => {
 });
 
 describe('routes', () => {
-  test('routeCells finds the gate-to-landmark path for seeds 1..5', () => {
-    for (let seed = 1; seed <= 5; seed++) {
-      const base = generateBaseMaze(seed);
-      const gate = edgeCells(base.gateEdges.N)[0];
-      const marks = placeLandmarks(seed, base.sealed);
-      expect(marks.length).toBeGreaterThan(0);
-      for (const m of marks) {
-        const cells = routeCells(base.walls, gate, m.cell);
-        expect(cells, `seed ${seed} ${m.name}`).not.toBeNull();
-        expect(cells![0]).toBe(gate);
-        expect(cells![cells!.length - 1]).toBe(m.cell);
-        for (let i = 1; i < cells!.length; i++) {
-          const ok = DIRS.some(d => neighbor(cells![i - 1], d) === cells![i] && canPass(base.walls, cells![i - 1], d));
-          expect(ok).toBe(true);
-        }
-      }
-    }
-  });
-
-  test('routeCells is shortest, from a cell to itself is one cell, and null across a wall', () => {
-    const walls = new Uint8Array(generateBaseMaze(1).walls);
-    expect(routeCells(walls, 0, 0)).toEqual([0]);
-    expect(routeCells(walls, 0, 1)!.length).toBeGreaterThanOrEqual(2);
-    const shut = new Uint8Array(walls.length).fill(1);
-    expect(routeCells(shut, 0, 1)).toBeNull();
-    const open = new Uint8Array(walls.length);
-    expect(routeCells(open, 0, N * N - 1)!.length).toBe(2 * (N - 1) + 1);
+  test('the escort walks no cells of its own: the first run takes its way from sites (firstRunRoute)', () => {
+    // routeCells had no caller, and an out-of-range start would have looped for ever.
+    expect(Object.keys(escort)).not.toContain('routeCells');
   });
 
   test('routePoints are the cell centres, in order', () => {

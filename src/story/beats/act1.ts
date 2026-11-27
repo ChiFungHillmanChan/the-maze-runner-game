@@ -2,10 +2,10 @@ import { CONFIG } from '../../config';
 import type { World } from '../../core/world';
 import { cellCenter, worldToCell } from '../../core/grid';
 import { isYard } from '../../core/sectors';
-import { CAST, type NpcId } from '../../people/cast';
+import { CAST } from '../../people/cast';
 import { runnerStatusOn } from '../../people/runner';
 import { CHART_BOARD, COURSE } from '../../people/runnerPlaces';
-import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
+import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
 import type { Beat, Pt, StoryCtx, StoryCue, StoryInput } from '../beat';
 import { routePoints } from '../escort';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type SceneId } from '../ids';
@@ -24,8 +24,6 @@ import { earlyFlash, fastPass, passScenes } from '../testHooks';
 
 /** Flag: the test's intro has been cued, so a reload on the same day does not play it again. */
 const TEST_INTRO = 'test.intro';
-/** Flag prefix: `block.<npc>` is the day that person was last charged for a gate block (at most once a day each). */
-const BLOCKED = 'block.';
 /** A step longer than this many metres is a jump (a scene's hand-back, a debug move), never a walk through a gate. */
 const JUMP = 3;
 /** Metres inside the gate's opening where Mara waits to take you on the first run. */
@@ -34,9 +32,6 @@ const MARA_BACK = 2.5;
 const SPECIAL_MARA = 'special.mara';
 /** The flag a talk sets when a duty is worked: `duty.<npc>`. */
 const DUTY = 'duty.';
-
-/** Phase 4's `rule` trust event (Task 13 adds it to `TrustEvent`; CONFIG.TRUST.rule is its value). */
-const RULE = 'rule' as TrustEvent;
 
 const CAST_IDS: ReadonlySet<string> = new Set(CAST.map((d) => d.id));
 
@@ -107,17 +102,13 @@ function placeBeat(): Beat {
 
 /**
  * Beat 4's blocks: until you are a runner, crossing out through an open gate in day or dusk brings a pair to turn you back.
- * The four pairs take turns; each costs `rule` trust with both, at most once a day with each.
+ * The four pairs take turns; each costs `rule` trust with both, at most once a day with each (applyTrust counts `rule`
+ * once a day). An older build marked each charge with a `block.<npc>` flag: a save that holds them loads, and they are
+ * ignored.
  */
 function gateBeat(): Beat {
   let prev: Pt | null = null;
   let waiting: { scene: SceneId; line: GateLine } | null = null;
-  const charge = (c: StoryCtx, id: NpcId): TrustChange | null => {
-    const flag = BLOCKED + id;
-    if (flagsOf(c)[flag] === dayOf(c)) return null;
-    setFlag(c.people, flag, dayOf(c));
-    return applyTrust(c.people, id, RULE, dayOf(c));
-  };
   return {
     id: 'act1.gates',
     step(c, inputs, out) {
@@ -138,7 +129,7 @@ function gateBeat(): Beat {
       if (!line) return;
       const turn = c.story.gateBlocks % GATE_SCENES.length;
       const scene = GATE_SCENES[turn];
-      const changes = GATE_PAIRS[turn].map((id) => charge(c, id));
+      const changes = GATE_PAIRS[turn].map((id) => applyTrust(c.people, id, 'rule', dayOf(c)));
       c.story.gateBlocks++;
       waiting = { scene, line };
       out.push({ kind: 'scene', id: scene, site: { gate: gateSpot(line) } });

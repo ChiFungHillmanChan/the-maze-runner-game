@@ -5,7 +5,7 @@ import type { NpcId } from '../../people/cast';
 import { isAlive, keepOut, killNpc } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import { grantForecast, runnerStatusOn } from '../../people/runner';
-import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
+import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
 import type { Beat, PropView, Pt, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import { F } from '../ids';
 import { completeMission, missionStatus } from '../missions';
@@ -95,14 +95,11 @@ function crowdOf(c: StoryCtx): NpcId[] {
   return ids;
 }
 
-/**
- * Moves each one's trust by `event` (CONFIG.TRUST's `rescue` and `abandon`), and tells of any live special it unlocks.
- * Task 13 adds both to `TrustEvent`; the cast stands in until its branch is merged, and can go with it.
- */
+/** Moves each one's trust by `event` (CONFIG.TRUST's `rescue` and `abandon`), and tells of any live special it unlocks. */
 function trustAll(c: StoryCtx, ids: readonly NpcId[], event: 'rescue' | 'abandon', out: StoryCue[]): void {
   const changes: TrustChange[] = [];
   for (const id of ids) {
-    const change = applyTrust(c.people, id, event as string as TrustEvent, c.tp.day);
+    const change = applyTrust(c.people, id, event, c.tp.day);
     if (change) changes.push(change);
   }
   for (const text of specialNews(changes)) out.push({ kind: 'toast', text });
