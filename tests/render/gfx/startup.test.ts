@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Measured } from '../../../src/render/gfx/auto';
 import type { Device } from '../../../src/render/gfx/settings';
-import { StartOnce, loadPlan, testRecord } from '../../../src/render/gfx/startup';
+import { StartOnce, loadPlan, testRecord, warmWhenIdle } from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
@@ -65,4 +65,56 @@ test('a run begun before the trigger means no load test this session', () => {
   once.go();
   expect(runs).toBe(0);
   expect(once.waiting).toBe(false);
+});
+
+/** An idle queue run by hand, a graphics test that settles when told, and a log of what ran. */
+function idleRig() {
+  const queue: (() => void)[] = [];
+  const log: string[] = [];
+  let testing: Promise<void> | null = null;
+  let settle = (): void => {};
+  return {
+    log,
+    idle: (fn: () => void) => void queue.push(fn),
+    testing: () => testing,
+    warm: () => void log.push('warm'),
+    /** The page goes idle once: the callbacks waiting then run. */
+    goIdle: () => queue.splice(0).forEach((fn) => fn()),
+    pending: () => queue.length,
+    startTest: () => {
+      testing = new Promise<void>((resolve) => (settle = resolve)).then(() => void (testing = null));
+    },
+    endTest: () => settle(),
+  };
+}
+
+test('the start-up warm-up runs once, on idle, with no graphics test measuring', () => {
+  const r = idleRig();
+  warmWhenIdle(r.idle, r.testing, r.warm);
+  expect(r.log).toEqual([]); // nothing before the page is idle
+  r.goIdle();
+  expect(r.log).toEqual(['warm']);
+  r.goIdle();
+  expect(r.log).toEqual(['warm']); // once
+});
+
+test('a graphics test measuring when the page goes idle is waited out; the warm-up comes on the idle after it', async () => {
+  const r = idleRig();
+  warmWhenIdle(r.idle, r.testing, r.warm);
+  r.startTest();
+  r.goIdle();
+  expect(r.log).toEqual([]);
+  expect(r.pending()).toBe(0); // it waits on the test, not on idle
+  r.endTest();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(r.log).toEqual([]); // not inside the test's settling either
+  expect(r.pending()).toBe(1);
+  r.startTest(); // another (Test again) began before the page was idle
+  r.goIdle();
+  expect(r.log).toEqual([]);
+  r.endTest();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  r.goIdle();
+  expect(r.log).toEqual(['warm']);
 });

@@ -17,8 +17,10 @@ import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
 import type { CharacterKit } from '../render/characters';
+import type { GraphicsController } from '../render/gfx/controller';
+import { legacyTier } from '../render/gfx/settings';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
-import { RenderScale, settingTier, type Tier } from '../render/quality';
+import type { Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
@@ -116,10 +118,10 @@ export interface GameOptions {
   /** Touch mode: the touch controls instead of the pointer lock. It can also come on later (setTouch). */
   touch: boolean;
   /**
-   * Auto graphics' tier: the one this device got at load (tierFor, from touch mode then and the screen's short side).
-   * Touch mode coming on later does not change it.
+   * The session's graphics: the values the scene starts at, keep-smooth's steps fed each frame of play, and the
+   * frame-rate limit. The session attaches it to the run's view (`view`), so a change in Settings applies at once.
    */
-  autoTier: Tier;
+  graphics: GraphicsController;
   /**
    * The people's figures, loading since the page opened and shared by every run (ruling C8): they join the scene once
    * loaded, and if the load fails the run plays on without them.
@@ -181,8 +183,6 @@ export class Game {
   /** The pointer lock, touch mode and engagement, and the pause they make. */
   private readonly control: RunControl;
   private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
-  /** Trims the resolution to hold the frame rate; fed only frames of play. */
-  private readonly renderScale = new RenderScale();
   private raf = 0;
   private last = -1;
   /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
@@ -213,7 +213,7 @@ export class Game {
     this.runner = copyRunner(save.runner);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
-    this.view = createScene(renderer, this.graphicsTier());
+    this.view = createScene(renderer, opts.graphics.effective());
 
     const tex = makeTextures();
     const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -256,10 +256,11 @@ export class Game {
     this.control = new RunControl({
       input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
       holding: () => this.systems.some((s) => s.holding?.() ?? false),
+      drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
     }, canvas, opts.touch);
     this.peopleSystem = new PeopleSystem({
       seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
-      timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.view.quality.tier, player: this.player,
+      timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
       people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
       freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
     });
@@ -395,32 +396,26 @@ export class Game {
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
 
-  /** The graphics tier the Graphics setting picks now: High, Low, or Auto's (the device's at load). */
+  /** The old graphics tier the values in force draw like (legacyTier), for what still goes by tiers (the people's figures). */
   private graphicsTier(): Tier {
-    return settingTier(this.opts.autoTier, this.opts.settings.quality);
+    return legacyTier(this.opts.graphics.effective());
   }
 
   /**
-   * Keeps the view at the tier the Graphics setting picks (read every frame, so a change in Settings applies at once)
-   * and at the render scale the frame rate calls for. A new tier starts the scale afresh. The scale hears only frames
-   * of play (`played` is 0 while paused), at their true length but for CONFIG.QUALITY.maxFrame at most (RenderScale
-   * caps them, not clampDt's 0.1 s, so a step's gain shows even below 10 fps while a hitch stays one slow frame).
+   * Feeds keep-smooth (GraphicsController.frame) a frame of play, `played` seconds long (0 while paused, which it does
+   * not count); the controller applies what it decides to the view. Shadows turned on or off change every lit shader.
    */
   private keepQuality(played: number): void {
-    const tier = this.graphicsTier();
-    this.renderScale.setTier(tier);
-    const rescaled = this.renderScale.frame(played);
-    if (!rescaled && tier === this.view.quality.tier) return;
-    if (this.view.setQuality(tier, this.renderScale.scale)) this.compileAll(); // shadows on or off: every lit shader changed
+    if (this.opts.graphics.frame(played)) this.compileAll();
   }
 
   /**
    * Compiles every material in the scene, the Husks' and the veil's too, so nightfall and the first hide never stall
-   * on a shader compile.
+   * on a shader compile. Without waiting on each shader where the browser can (compileAsync); if that fails, at once.
    */
   private compileAll(): void {
     const { renderer, scene, camera } = this.view;
-    this.night.warmUp(() => renderer.compile(scene, camera));
+    void this.night.warmUp(() => renderer.compileAsync(scene, camera)).catch(() => this.night.warmUp(() => renderer.compile(scene, camera)));
   }
 
   private update(dt: number, paused: PauseReason | null): void {

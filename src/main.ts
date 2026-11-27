@@ -7,6 +7,7 @@ import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
+import { warmStartup } from './people/warm';
 import { loadCharacters } from './render/characters';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
@@ -14,8 +15,8 @@ import { GraphicsController } from './render/gfx/controller';
 import { crashNotice, restoredNotice } from './render/gfx/copy';
 import { START_OK_MS, crashedLastStart, markStarted, markStarting } from './render/gfx/crashGuard';
 import { rendererString, runProbe } from './render/gfx/probe';
-import { legacyTier, loadGraphics, presetOf, type Device, type Preset } from './render/gfx/settings';
-import { StartOnce, loadPlan, testRecord } from './render/gfx/startup';
+import { loadGraphics, presetOf, type Device, type Preset } from './render/gfx/settings';
+import { StartOnce, loadPlan, testRecord, warmWhenIdle } from './render/gfx/startup';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
@@ -366,8 +367,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
     markStarted(kv);
   }, START_OK_MS);
   game = new Game({
-    // Until Game moves to the GraphicsController (Task 11) it takes the old tier its values draw like.
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), autoTier: legacyTier(graphics.effective()), characters,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -414,3 +414,12 @@ function toTitle(): void {
 
 toTitle();
 if (loadNotice) notify(loadNotice);
+
+/** The page's next idle moment, or the next task where the browser has no idle callback (Safari). */
+function onIdle(fn: () => void): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn());
+  else setTimeout(fn, 0);
+}
+// Once the title has painted, the builds a run's first click would pay for are done while it sits idle (warmStartup),
+// never while the graphics test measures.
+requestAnimationFrame(() => warmWhenIdle(onIdle, () => testing, warmStartup));

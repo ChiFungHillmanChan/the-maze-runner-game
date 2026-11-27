@@ -23,6 +23,8 @@ export interface ControlHost {
   escaping(): boolean;
   /** A run system holds time still (RunSystem.holding): a conversation is open. */
   holding(): boolean;
+  /** Whether a frame at `now` (ms) may draw, as the frame-rate limit says; none lets every frame draw. */
+  drawGate?: (now: number) => boolean;
 }
 
 /**
@@ -146,9 +148,12 @@ export class RunControl {
     if (this.h.ui.openPen()) this.freeLock();
   }
 
-  /** Whether this frame draws (HeldRedraw): every frame of play; a held view only now and then. */
+  /**
+   * Whether this frame draws: every frame of play and a held view only now and then (HeldRedraw), each when the draw
+   * gate lets it. A frame the held redraw skips does not ask the gate.
+   */
   drawDue(now: number, held: boolean): boolean {
-    return this.redraw.due(now, held);
+    return this.redraw.due(now, held) && (this.h.drawGate?.(now) ?? true);
   }
 
   /**

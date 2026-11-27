@@ -64,3 +64,18 @@ export class StartOnce {
     this.done = true;
   }
 }
+
+/**
+ * Runs `warm` (the start-up builds put off until first use) once, when the page is next idle (`idle`), but never while
+ * the graphics test is measuring: a test running then (`testing`) is waited out, and the warm-up comes at the first idle
+ * after it settles, with no test running then either. So the test never times a frame that holds the warm-up.
+ */
+export function warmWhenIdle(idle: (fn: () => void) => void, testing: () => Promise<unknown> | null, warm: () => void): void {
+  const attempt = (): void => {
+    const test = testing();
+    if (test === null) return warm();
+    const again = (): void => idle(attempt);
+    void test.then(again, again);
+  };
+  idle(attempt);
+}
