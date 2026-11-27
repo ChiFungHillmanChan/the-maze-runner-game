@@ -145,7 +145,8 @@ const council: Scene = {
     { t: 20.1, who: 'rook', text: 'Rule three kept us alive. It never said we had to stay.' },
     { t: 24.4, who: { crowd: 3 }, text: 'And who goes? All of us?' },
     { t: 26.6, who: 'rook', text: 'Whoever wants to. Nobody gets dragged.' },
-    { t: 29.7, who: { crowd: 1 }, text: "Some of us won't leave the fire. I won't, I think." },
+    // Said for some, not for the speaker: crowd 1 is whoever stands there, who may yet walk out in the column.
+    { t: 29.7, who: { crowd: 1 }, text: "Some of us won't leave the fire." },
     { t: 33.7, who: 'rook', text: 'Then you stay. Nobody here will think less of you.' },
     { t: 37.7, who: { crowd: 4 }, text: 'Ewan has firebrands ready. Three of them.' },
   ],

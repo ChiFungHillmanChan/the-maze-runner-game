@@ -329,6 +329,14 @@ describe('council', () => {
     expect(Math.hypot(centre.x - end.x, centre.z - end.z)).toBeGreaterThan(5);
   });
 
+  test('no crowd voice says it will stay: whoever stands there may yet walk out in the column', () => {
+    // A crowd voice is whoever is present at that place in the cast's order (often Mara), and the column is drawn from the same people.
+    for (const l of s.lines) {
+      if (typeof l.who !== 'object' || l.who === null) continue;
+      expect(l.text, l.text).not.toMatch(/\bI won't\b|\bI'm (staying|not)\b|\bnot me\b|\bI'll stay\b/i);
+    }
+  });
+
   test('ends before Rook asks when, so the talk that follows it asks the question', () => {
     const text = s.lines.map((l) => l.text).join(' ');
     expect(text).not.toMatch(/\bwhen\b|tonight|tomorrow/i);
