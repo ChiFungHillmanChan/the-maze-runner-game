@@ -6,11 +6,11 @@ import { printKit } from '../../scripts/kitPrint';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CLIP_NAMES } from '../../src/render/characters';
 import { KIT_MAGIC, KIT_VERSION, KitError, decodeKit } from '../../src/render/kitFile';
-import { loadKit, yieldToBrowser, type KitTiming } from '../../src/render/kitLoad';
+import { KIT_SLICE_MS, loadKit, yieldToBrowser, type KitTiming } from '../../src/render/kitLoad';
 import { codeOnly } from '../codeOnly';
 
-// The page loads the people as the one baked kit file: one fetch, then the decode in short steps with a turn for the
-// browser between every two. Whatever answers instead of the kit is a KitError naming the URL, and nothing else is
+// The page loads the people as the one baked kit file: one fetch, then the decode in short steps, with a turn for the
+// browser each time KIT_SLICE_MS of work has passed. Whatever answers instead of the kit is a KitError naming the URL, and nothing else is
 // fetched: never a GLB (Review Focus 3).
 
 const file = readFileSync(KIT_PATH);
@@ -47,16 +47,42 @@ test('the page fetches the kit and nothing else, and gets the kit the file holds
   expect(printKit(kit)).toEqual(printKit(decodeKit(committed(), BODY_IDS)));
 });
 
-test('it yields between every two steps and reports the longest', async () => {
-  // The clock moves 1 ms each time it is read, and a yield moves it 1000 ms on: the steps are timed, not the turns.
+/** A clock that reads `ms(i)` later at the end of step i than at its start, i counting from 0 (the loop reads it twice per step). */
+function stepClock(ms: (i: number) => number): () => number {
+  let reads = 0, t = 0;
+  return () => (reads++ % 2 === 0 ? t : (t += ms(Math.floor(reads / 2) - 1)));
+}
+
+test('it yields once the steps since the last yield add up to KIT_SLICE_MS, and reports the longest', async () => {
+  // Each step takes 1 ms, and a yield moves the clock 1000 ms on: the steps are timed, not the turns. The sum reaches
+  // KIT_SLICE_MS after the 6th, 12th, ... step; the last step never yields, so with n steps the yields are
+  // floor((n - 1) / KIT_SLICE_MS), here 4 of 29 (the 24th step's yield is the last; the 25th to 29th add up to 5 ms only).
   let clock = 0, yields = 0;
   let t: KitTiming | null = null;
-  await loadKit('/k.bin', BODY_IDS, async () => { yields++; clock += 1000; }, (x) => (t = x), () => clock++);
+  const base = stepClock(() => 1);
+  await loadKit('/k.bin', BODY_IDS, async () => { yields++; clock += 1000; }, (x) => (t = x), () => base() + clock);
   expect(t!.steps).toBe(1 + BODY_IDS.length + Object.keys(CLIP_NAMES).length);
-  expect(yields).toBe(t!.steps - 1);
+  expect(yields).toBe(Math.floor((t!.steps - 1) / KIT_SLICE_MS));
+  expect(yields).toBeGreaterThan(0);
   expect(t!.longestMs).toBe(1);
   expect(t!.totalMs).toBeGreaterThanOrEqual(t!.longestMs);
   expect(t!.totalMs).toBe(t!.steps); // every step's 1 ms, in all
+});
+
+test('a step of KIT_SLICE_MS alone is followed by a yield, except the last, and the count starts again after it', async () => {
+  let yields = 0;
+  let t: KitTiming | null = null;
+  await loadKit('/k.bin', BODY_IDS, async () => { yields++; }, (x) => (t = x), stepClock(() => KIT_SLICE_MS));
+  expect(yields).toBe(t!.steps - 1); // each step is a whole slice, the last has no yield after it
+  expect(t!.longestMs).toBe(KIT_SLICE_MS);
+
+  // One long step (the 3rd, 10 ms) yields at once; the 26 steps after it (1 ms each) yield after their 6th, 12th, 18th
+  // and 24th: the count began again after the long step's yield, and the 26th step is the last.
+  yields = 0;
+  await loadKit('/k.bin', BODY_IDS, async () => { yields++; }, (x) => (t = x), stepClock((i) => (i === 2 ? 10 : 1)));
+  expect(t!.steps).toBe(29);
+  expect(yields).toBe(1 + Math.floor((t!.steps - 3 - 1) / KIT_SLICE_MS));
+  expect(t!.longestMs).toBe(10);
 });
 
 test.each([
