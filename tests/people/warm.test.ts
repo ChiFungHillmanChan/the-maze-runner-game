@@ -22,13 +22,14 @@ test('warmStartup does each put-off build once, and a second call does nothing',
   expect(counts()).toEqual([1, 1, 1]);
 });
 
-test('the warm steps do the same builds in pieces: one slice of the walk graph and one zone at a time, in the order they are run', async () => {
+test('the warm steps do the same builds in pieces: a few places, one slice of the walk graph and one band of a zone at a time, in the order they are run', async () => {
   vi.resetModules();
   const places = await import('../../src/people/places');
   const graph = await import('../../src/people/walkGraph');
   const sectors = await import('../../src/core/sectors');
   const { WARM_STEPS } = await import('../../src/people/warm');
-  const placeSteps = WARM_STEPS.length - graph.WALK_GRAPH_SLICES - sectors.SECTORS.length;
+  const zoneSteps = sectors.SECTORS.length * sectors.ZONE_BANDS;
+  const placeSteps = WARM_STEPS.length - graph.WALK_GRAPH_SLICES - zoneSteps;
   expect(placeSteps).toBeGreaterThan(1); // the places take a few steps, not one
 
   expect([places.placeBuilds(), graph.walkGraphBuilds(), sectors.landmarkZoneBuilds()]).toEqual([0, 0, 0]);
@@ -38,15 +39,22 @@ test('the warm steps do the same builds in pieces: one slice of the walk graph a
     seen.push(`${places.placeBuilds()}/${graph.walkGraphReady() ? 'R' : graph.walkGraphBuilds()}/${sectors.landmarkZoneBuilds()}`);
   });
   // The places a few at a time (more and more built, all of them at the last of these steps), then the graph slice by
-  // slice (ready only at the last), then a zone per step.
+  // slice (ready only at the last), then each zone in ZONE_BANDS steps (built at the last of them).
   const built = seen.slice(0, placeSteps).map((t) => Number(t.split('/')[0]));
   expect(built.every((n, i) => n > (built[i - 1] ?? 0))).toBe(true);
   expect(built.at(-1)).toBe(places.PLACE_IDS.length);
+  // The places are grouped by what they cost cold: the first (the cookhouse, which runs the place code cold) on its own,
+  // and none with more than a few company.
+  const added = built.map((n, i) => n - (built[i - 1] ?? 0));
+  expect(added[0]).toBe(1);
+  expect(Math.max(...added)).toBeLessThanOrEqual(4);
   expect(seen.slice(0, placeSteps).every((t) => t.endsWith('/0/0'))).toBe(true);
   const all = places.PLACE_IDS.length;
   expect(seen.slice(placeSteps, placeSteps + graph.WALK_GRAPH_SLICES - 1).every((t) => t === `${all}/1/0`)).toBe(true);
   expect(seen[placeSteps + graph.WALK_GRAPH_SLICES - 1]).toBe(`${all}/R/0`);
-  expect(seen.slice(placeSteps + graph.WALK_GRAPH_SLICES)).toEqual(sectors.SECTORS.map((_, z) => `${all}/R/${z + 1}`));
+  expect(seen.slice(placeSteps + graph.WALK_GRAPH_SLICES)).toEqual(
+    sectors.SECTORS.flatMap((_, z) => Array.from({ length: sectors.ZONE_BANDS }, (__, band) => `${all}/R/${band === sectors.ZONE_BANDS - 1 ? z + 1 : z}`)),
+  );
 
   // Running them all again does nothing.
   WARM_STEPS.forEach((step) => step());
@@ -59,7 +67,7 @@ test('a walk graph stopped part-way and then read is the graph built at once, an
   const all = JSON.stringify([whole.WALK_GRAPH.nodes, whole.WALK_GRAPH.adj]);
   const { WALK_GRAPH_SLICES: slices } = whole;
 
-  for (const stop of [1, 2, 3, 4, 5, 16, 17, slices - 1]) {
+  for (const stop of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 19, 20, 32, 33, slices - 2, slices - 1]) {
     vi.resetModules();
     const part = await import('../../src/people/walkGraph');
     for (let i = 0; i < stop; i++) part.advanceWalkGraph();

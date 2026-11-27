@@ -161,15 +161,19 @@ export function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number
 }
 
 /**
- * The build's slices, each a run of work with a stop after it (WARM_STEPS takes a turn at each): the way nodes (WAY_SLICES
- * of them: the arms and ring, then the spurs in two halves); the pairs of way nodes near enough to join (one); the joins,
- * JOIN_SLICES runs of rows cut to hold about the same number of line tests; the place spots, SPOT_SLICES runs of slots,
- * each a few. The stops are the same on every layout, so the number of slices is a constant.
+ * The build's slices, each a run of work with a stop after it (WARM_STEPS takes a turn at each): a first one that only
+ * starts the build (its own code is compiled there); the way nodes (WAY_SLICES of them: the arms and ring, then the spurs
+ * in two halves); the pairs of way nodes near enough to join, NEAR_SLICES runs of rows; the joins, a first row alone and
+ * then JOIN_SLICES runs of rows cut to hold about the same number of line tests; the place spots, the table of slots made
+ * (one slice), a first slot alone and then SPOT_SLICES runs of slots; and last, the adjacency lists sorted. A first row
+ * or slot is alone because the first line test and the first spot run code that is still cold, which costs about as much
+ * as a run of the rest. The stops are the same on every layout, so the number of slices is a constant.
  */
 const WAY_SLICES = 3;
+const NEAR_SLICES = 3;
 const JOIN_SLICES = 12;
 const SPOT_SLICES = 24;
-export const WALK_GRAPH_SLICES = WAY_SLICES + 1 + JOIN_SLICES + SPOT_SLICES;
+export const WALK_GRAPH_SLICES = 1 + WAY_SLICES + NEAR_SLICES + (1 + JOIN_SLICES) + (2 + SPOT_SLICES) + 1;
 
 /**
  * Where each of `n` runs of rows begins (and, last, `rows.length`): the runs hold about the same total weight, a row's
@@ -187,8 +191,15 @@ export function splitByWeight(weights: readonly number[], n: number): number[] {
   return bounds;
 }
 
+/** As splitByWeight, in n + 1 runs: the first row is a run of its own, and the rest are cut by weight into n. */
+export function coldFirstRuns(weights: readonly number[], n: number): number[] {
+  if (weights.length === 0) return splitByWeight(weights, n + 1);
+  return [0, ...splitByWeight(weights.slice(1), n).map((b) => b + 1)];
+}
+
 /** The build, in WALK_GRAPH_SLICES slices: the generator stops after each but the last, and returns the graph. */
 function* buildSteps(): Generator<void, Built> {
+  yield;
   const nodes: Pt[] = [];
   const index = new Map<string, number>();
   /** The node standing at p, made if there is none yet. */
@@ -211,15 +222,18 @@ function* buildSteps(): Generator<void, Built> {
   const ways = nodes.length;
   yield;
 
-  // The way nodes within REACH of each, later in the list: the only pairs worth a line test.
+  // The way nodes within REACH of each, later in the list: the only pairs worth a line test. Row i compares ways - 1 - i nodes.
   const near: number[][] = [];
-  for (let i = 0; i < ways; i++) {
-    near.push([]);
-    for (let j = i + 1; j < ways; j++) if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH) near[i].push(j);
+  const bands = splitByWeight(Array.from({ length: ways }, (_, i) => ways - i), NEAR_SLICES);
+  for (let k = 0; k < NEAR_SLICES; k++) {
+    for (let i = bands[k]; i < bands[k + 1]; i++) {
+      near.push([]);
+      for (let j = i + 1; j < ways; j++) if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH) near[i].push(j);
+    }
+    yield;
   }
-  yield;
-  const rows = splitByWeight(near.map((row) => 1 + row.length), JOIN_SLICES);
-  for (let k = 0; k < JOIN_SLICES; k++) {
+  const rows = coldFirstRuns(near.map((row) => 1 + row.length), JOIN_SLICES);
+  for (let k = 0; k <= JOIN_SLICES; k++) {
     for (let i = rows[k]; i < rows[k + 1]; i++) for (const j of near[i]) if (walkable(nodes[i], nodes[j])) join(i, j);
     yield;
   }
@@ -230,15 +244,17 @@ function* buildSteps(): Generator<void, Built> {
     spots[place] = [];
     for (let slot = 0; slot < PLACE_SLOTS[place]; slot++) slots.push({ place, slot });
   }
-  for (let k = 0; k < SPOT_SLICES; k++) {
-    for (const { place, slot } of slots.slice(Math.floor((k * slots.length) / SPOT_SLICES), Math.floor(((k + 1) * slots.length) / SPOT_SLICES))) {
+  yield;
+  const runs = coldFirstRuns(slots.map(() => 1), SPOT_SLICES);
+  for (let k = 0; k <= SPOT_SLICES; k++) {
+    for (const { place, slot } of slots.slice(runs[k], runs[k + 1])) {
       const s = placeSpot(place, slot), i = nodeAt(s);
       const links = nearestWays(nodes, ways, s, SPOT_LINKS);
       if (links.length === 0 && i >= ways) throw new Error(`${place} slot ${slot} has no clear line to the walk graph`);
       for (const j of links) join(i, j);
       spots[place].push(i);
     }
-    if (k < SPOT_SLICES - 1) yield;
+    yield;
   }
   return { graph: { nodes, adj: nodes.map((_, i) => [...(adj[i] ?? [])].sort((a, b) => a - b)) }, ways, spots };
 }

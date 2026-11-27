@@ -5,7 +5,7 @@ import { DIRS, SIDE_UNIT, edgeOfSide, worldToCell, type Dir } from '../../src/co
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import { isYard } from '../../src/core/sectors';
 import { MEETING_PLACES, PLACE_SLOTS, placeSpot, type PlaceId, type Spot } from '../../src/people/places';
-import { WALK_GRAPH, buildWalkGraph, nodeNear, routeBetween, nearestWays, segmentClear, splitByWeight } from '../../src/people/walkGraph';
+import { WALK_GRAPH, buildWalkGraph, nodeNear, routeBetween, nearestWays, segmentClear, splitByWeight, coldFirstRuns } from '../../src/people/walkGraph';
 
 // Places and the walk graph are in world metres from the base centre, where the hatch is; north is -z. Nothing here
 // names a cell or a metre of the layout: positions come from BASE_PROPS, TREES, placeSpot, SPAWN and CONFIG.
@@ -369,6 +369,17 @@ describe('the walk graph (spec §6)', () => {
       expect(run).toBeLessThanOrEqual(total / n + 11); // no more than a row over its share
     }
     expect(splitByWeight([], 4)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  test('coldFirstRuns makes the first row a run of its own and cuts the rest by weight', () => {
+    expect(coldFirstRuns([5, 1, 1, 1, 1, 1, 1], 3)).toEqual([0, 1, 3, 5, 7]);
+    expect(coldFirstRuns([1], 3)).toEqual([0, 1, 1, 1, 1]);
+    expect(coldFirstRuns([], 2)).toEqual([0, 0, 0, 0]);
+    const weights = Array.from({ length: 100 }, (_, i) => 1 + ((i * 7) % 5));
+    const bounds = coldFirstRuns(weights, 8);
+    expect(bounds).toHaveLength(8 + 2);
+    expect([bounds[0], bounds[1], bounds.at(-1)]).toEqual([0, 1, weights.length]);
+    expect(bounds.every((b, i) => i === 0 || b >= bounds[i - 1])).toBe(true);
   });
 
   test('nearestWays gives what sorting every node by distance gave: nearest first, a tie to the lower index, none at the point', () => {

@@ -4,7 +4,7 @@ import { CELL_COUNT, MID, N, YARD_CENTRE, cellIdx, cellXY } from '../../src/core
 import { createWorld } from '../../src/core/world';
 import { inSealed, placeSealed } from '../../src/core/sealed';
 import {
-  SECTORS, SECTOR_OF_CELL, isYard, landmarkCandidates, nearestLandmark, placeLandmarks, ringDist, sectorOfCell, warmLandmarkZone,
+  SECTORS, SECTOR_OF_CELL, ZONE_BANDS, isYard, landmarkCandidates, nearestLandmark, placeLandmarks, ringDist, sectorOfCell, warmLandmarkZone,
 } from '../../src/core/sectors';
 
 /** The cell at compass bearing `deg` (0 = north = y decreasing, 90 = east) whose ring distance is `ring`. */
@@ -123,6 +123,28 @@ describe('zones', () => {
     fresh.warmLandmarks();
     expect(fresh.landmarkZoneBuilds()).toBe(SECTORS.length);
     expect(() => fresh.warmLandmarkZone(SECTORS.length)).toThrow(RangeError);
+  });
+
+  test('a zone is scanned ZONE_BANDS bands of rows at a time, each stop leaving the zone unbuilt until the last, and a read part-way finishes it the same', async () => {
+    expect(ZONE_BANDS).toBeGreaterThan(1);
+    vi.resetModules();
+    const stepped = await import('../../src/core/sectors');
+    for (let band = 1; band <= ZONE_BANDS; band++) {
+      expect(stepped.advanceLandmarkZone(3), `band ${band}`).toBe(band === ZONE_BANDS);
+      expect(stepped.landmarkZoneBuilds(), `after band ${band}`).toBe(band === ZONE_BANDS ? 1 : 0);
+    }
+    expect(stepped.advanceLandmarkZone(3)).toBe(true); // built: nothing more to do
+    expect(stepped.landmarkZoneBuilds()).toBe(1);
+    expect(stepped.landmarkCandidates(3).map((c) => [...c])).toEqual(candidatesByRule(3));
+
+    vi.resetModules();
+    const part = await import('../../src/core/sectors');
+    part.advanceLandmarkZone(5);
+    part.advanceLandmarkZone(5);
+    expect(part.landmarkZoneBuilds()).toBe(0);
+    expect(part.landmarkCandidates(5).map((c) => [...c])).toEqual(candidatesByRule(5)); // a read in the middle finishes the scan
+    expect(part.landmarkZoneBuilds()).toBe(1);
+    expect(() => part.advanceLandmarkZone(SECTORS.length)).toThrow(RangeError);
   });
 
   test('placing landmarks builds only what it needs and gives the same cells whether or not the zones were warmed', async () => {

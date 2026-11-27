@@ -92,29 +92,66 @@ export const landmarkZoneBuilds = (): number => zoneBuilds;
 /** How many times every zone's landmark candidates have been built: 1 once anything has placed landmarks, 0 before. */
 export const landmarkBuilds = (): number => Math.floor(zoneBuilds / SECTORS.length);
 
-/** One zone's candidates, [slot]: its cells, in cell order, that stand in the slot's ring band. */
-function buildZoneCandidates(zone: number): number[][] {
-  zoneBuilds++;
-  const out = CONFIG.LANDMARK_RINGS.map((): number[] => []);
+/**
+ * Where each band of a zone's scan ends, as a share of the grid's rows. A zone's scan reads every cell of the grid, and
+ * the code is cold at first (it runs in the interpreter, many times slower than once it has warmed), so the bands grow:
+ * a few rows first, then more as the code warms. people/warm.ts takes a step at each.
+ */
+const ZONE_BAND_ENDS: readonly number[] = [0.05, 0.15, 0.35, 0.65, 1].map((share) => Math.ceil(share * N));
+/** How many bands a zone's scan is cut into. */
+export const ZONE_BANDS = ZONE_BAND_ENDS.length;
+
+/** A zone's candidates being built: [slot], its cells so far, and the next row to scan. */
+interface ZoneScan {
+  out: number[][];
+  row: number;
+  /** How many bands are scanned. */
+  bands: number;
+}
+
+/** Scans `scan`'s next band of rows: each cell in the zone that stands in a slot's ring band is added to the slot, in cell order. */
+function scanNextBand(zone: number, scan: ZoneScan): void {
   const bands = CONFIG.LANDMARK_RINGS;
-  for (let c = 0; c < CELL_COUNT; c++) {
-    if (SECTOR_OF_CELL[c] !== zone) continue;
-    const r = Math.max(Math.abs((c % N) - CENTER), Math.abs(Math.floor(c / N) - CENTER)); // ringDist, without its array
-    for (let slot = 0; slot < bands.length; slot++) if (r >= bands[slot][0] && r <= bands[slot][1]) out[slot].push(c);
+  const end = ZONE_BAND_ENDS[scan.bands++];
+  for (let y = scan.row; y < end; y++) {
+    for (let x = 0; x < N; x++) {
+      const c = y * N + x;
+      if (SECTOR_OF_CELL[c] !== zone) continue;
+      const r = Math.max(Math.abs(x - CENTER), Math.abs(y - CENTER)); // ringDist, without its array
+      for (let slot = 0; slot < bands.length; slot++) if (r >= bands[slot][0] && r <= bands[slot][1]) scan.out[slot].push(c);
+    }
   }
-  return out;
+  scan.row = end;
 }
 
 /**
  * Cells eligible for each zone's landmark slots, [slot] (depends on geometry only), built a zone at a time on first use
- * and then kept: nothing at module load pays for it. Warmed while the title idles, a zone per turn (people/warm.ts).
+ * and then kept: nothing at module load pays for it. Warmed while the title idles, a band of a zone per turn (people/warm.ts).
  */
 const zoneCandidates: (number[][] | undefined)[] = SECTORS.map(() => undefined);
+const zoneScans: (ZoneScan | undefined)[] = SECTORS.map(() => undefined);
 
-/** Zone `zone`'s candidates per landmark slot, built if they are not yet. Throws for a zone there is not. */
-export function landmarkCandidates(zone: number): readonly (readonly number[])[] {
+const checkZone = (zone: number): void => {
   if (!Number.isInteger(zone) || zone < 0 || zone >= SECTORS.length) throw new RangeError(`there is no zone ${zone}`);
-  return (zoneCandidates[zone] ??= buildZoneCandidates(zone));
+};
+
+/** Scans zone `zone`'s next band of rows (ZONE_BANDS bands scan it all) if its candidates are not built yet; true once they are. Throws for a zone there is not. */
+export function advanceLandmarkZone(zone: number): boolean {
+  checkZone(zone);
+  if (zoneCandidates[zone]) return true;
+  const scan = (zoneScans[zone] ??= { out: CONFIG.LANDMARK_RINGS.map((): number[] => []), row: 0, bands: 0 });
+  scanNextBand(zone, scan);
+  if (scan.bands < ZONE_BANDS) return false;
+  zoneCandidates[zone] = scan.out;
+  zoneScans[zone] = undefined;
+  zoneBuilds++;
+  return true;
+}
+
+/** Zone `zone`'s candidates per landmark slot, built if they are not yet (a scan part-way is finished from where it stopped). Throws for a zone there is not. */
+export function landmarkCandidates(zone: number): readonly (readonly number[])[] {
+  while (!advanceLandmarkZone(zone));
+  return zoneCandidates[zone]!;
 }
 
 /** Builds zone `zone`'s landmark candidates now if they are not built yet. */
