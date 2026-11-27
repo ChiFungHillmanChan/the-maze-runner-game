@@ -5,7 +5,7 @@ import { isYard } from '../../core/sectors';
 import { CAST, type NpcId } from '../../people/cast';
 import { runnerStatusOn } from '../../people/runner';
 import { CHART_BOARD, COURSE } from '../../people/runnerPlaces';
-import { applyTrust, hasFlag, setFlag, type TrustEvent } from '../../people/state';
+import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
 import type { Beat, Pt, StoryCtx, StoryCue, StoryInput } from '../beat';
 import { routePoints } from '../escort';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type SceneId } from '../ids';
@@ -30,6 +30,8 @@ const BLOCKED = 'block.';
 const JUMP = 3;
 /** Metres inside the gate's opening where Mara waits to take you on the first run. */
 const MARA_BACK = 2.5;
+/** Mara's special's flag, as `applyTrust` sets it. */
+const SPECIAL_MARA = 'special.mara';
 /** The flag a talk sets when a duty is worked: `duty.<npc>`. */
 const DUTY = 'duty.';
 
@@ -57,10 +59,19 @@ const isDone = (c: StoryCtx, id: Parameters<typeof mission>[0]): boolean => hasF
 const sceneDone = (inputs: readonly StoryInput[], id: SceneId): boolean => inputs.some((i) => i.kind === 'sceneDone' && i.id === id);
 const near = (p: Pt, q: Pt, reach: number): boolean => Math.hypot(p.x - q.x, p.z - q.z) <= reach;
 
+/** The way a gate faces out into the maze, as a yaw. */
+const outYaw = (g: GateLine): number => Math.atan2(g.out.x, -g.out.z);
+
 /** The gate's opening, facing out into the maze: the scenes' `gate` anchor. */
 function gateSpot(g: GateLine): { x: number; z: number; yaw: number } {
   const at = insideGate(g, 0);
-  return { x: at.x, z: at.z, yaw: Math.atan2(g.out.x, -g.out.z) };
+  return { x: at.x, z: at.z, yaw: outYaw(g) };
+}
+
+/** One toast for the live specials these trust changes unlocked: the same words Phase 2's talks and duties show (specialNews). */
+function specialToast(changes: readonly (TrustChange | null)[], out: StoryCue[]): void {
+  const news = specialNews(changes);
+  if (news.length > 0) out.push({ kind: 'toast', text: news.join(' ') });
 }
 
 /** Beat 3: on the first night, as the Husks rise, the scene plays; its end is the night survived. */
@@ -101,11 +112,11 @@ function placeBeat(): Beat {
 function gateBeat(): Beat {
   let prev: Pt | null = null;
   let waiting: { scene: SceneId; line: GateLine } | null = null;
-  const charge = (c: StoryCtx, id: NpcId): void => {
+  const charge = (c: StoryCtx, id: NpcId): TrustChange | null => {
     const flag = BLOCKED + id;
-    if (flagsOf(c)[flag] === dayOf(c)) return;
+    if (flagsOf(c)[flag] === dayOf(c)) return null;
     setFlag(c.people, flag, dayOf(c));
-    applyTrust(c.people, id, RULE, dayOf(c));
+    return applyTrust(c.people, id, RULE, dayOf(c));
   };
   return {
     id: 'act1.gates',
@@ -127,10 +138,11 @@ function gateBeat(): Beat {
       if (!line) return;
       const turn = c.story.gateBlocks % GATE_SCENES.length;
       const scene = GATE_SCENES[turn];
-      for (const id of GATE_PAIRS[turn]) charge(c, id);
+      const changes = GATE_PAIRS[turn].map((id) => charge(c, id));
       c.story.gateBlocks++;
       waiting = { scene, line };
       out.push({ kind: 'scene', id: scene, site: { gate: gateSpot(line) } });
+      specialToast(changes, out);
     },
   };
 }
@@ -151,7 +163,11 @@ function testBeat(memo: Memo): Beat {
         else out.push({ kind: 'scene', id: scenes[0], site: { site: COURSE.post } });
       }
       // The runner block alone: the pass is on record, so the mission is done, with no scene.
-      if (c.runner.passedOn !== null) completeMission(c.people, 'test', day);
+      // Nobody leaves the test unnamed: with no scene to play, the entry alone asks.
+      if (c.runner.passedOn !== null && completeMission(c.people, 'test', day) && c.story.name === null && memo.naming === null) {
+        memo.naming = 'entry';
+        out.push({ kind: 'nameEntry', suggestion: suggestName(c.seed) });
+      }
       if (hasFlag(c.people, F.test) && !hasFlag(c.people, TEST_INTRO) && missionStatus('test', flagsOf(c), day) === 'open') {
         setFlag(c.people, TEST_INTRO, day);
         out.push({ kind: 'scene', id: 'testIntro', site: { site: COURSE.post } });
@@ -204,7 +220,9 @@ interface RouteCache {
   world: World;
   day: number;
   route: FirstRunRoute;
-  guide: readonly Pt[];
+  /** The guide's two legs: out to the landmark, then back to the gate. Each is one array for good, so the game sees no change. */
+  out: readonly Pt[];
+  back: readonly Pt[];
   landmark: Pt;
   seconds: number;
 }
@@ -222,7 +240,7 @@ function firstRunBeat(): Beat {
     const route = firstRunRoute(c.world, c.walls);
     const there = routePoints(route.cells);
     cache = {
-      world: c.world, day: dayOf(c), route, guide: [...there, ...there.slice(0, -1).reverse()],
+      world: c.world, day: dayOf(c), route, out: there, back: there.slice(0, -1).reverse(),
       landmark: cellCenter(route.cells[route.cells.length - 1]), seconds: firstRunSeconds(route),
     };
     return cache;
@@ -272,17 +290,23 @@ function firstRunBeat(): Beat {
       if (reached && entered) {
         state = 'done';
         completeMission(c.people, 'firstrun', day);
+        const had = hasFlag(c.people, SPECIAL_MARA);
         applyTrust(c.people, 'mara', 'storyStep', day);
+        // P4-X15: the guided run is the deed her `route` special names, so it unlocks it if trust has not.
+        if (!had) {
+          setFlag(c.people, SPECIAL_MARA, day);
+          out.push({ kind: 'toast', text: SPECIALS.mara!.label });
+        }
       }
     },
     stage(c) {
       if (!offered(c)) return [];
-      if (state === 'guiding') return [{ id: 'mara', role: { kind: 'guide', route: routeFor(c).guide } }];
+      if (state === 'guiding') return [{ id: 'mara', role: { kind: 'guide', route: reached ? routeFor(c).back : routeFor(c).out } }];
       const waits = state === 'scene' || (state === 'idle' && c.tp.phase === 'day' && c.tp.t < CONFIG.FIRST_RUN.waitUntil);
       if (!waits) return [];
       const g = routeFor(c).route.gate;
       const at = insideGate(g, MARA_BACK);
-      return [{ id: 'mara', role: { kind: 'hold', spot: { x: at.x, z: at.z, yaw: Math.atan2(g.out.x, -g.out.z) } } }];
+      return [{ id: 'mara', role: { kind: 'hold', spot: { x: at.x, z: at.z, yaw: outYaw(g) } } }];
     },
   };
 }

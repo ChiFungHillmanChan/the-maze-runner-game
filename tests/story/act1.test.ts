@@ -8,7 +8,7 @@ import { CAST, type NpcId } from '../../src/people/cast';
 import { becomeRunner, newRunner } from '../../src/people/runner';
 import { CHART_BOARD, COURSE } from '../../src/people/runnerPlaces';
 import type { TestEvent } from '../../src/people/runnerTest';
-import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import { SPECIALS, livePeople, newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput, StoryPlayer } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { runBeats } from '../../src/story/beats';
@@ -164,6 +164,24 @@ describe('the gate blocks', () => {
     expect(rig.story.gateBlocks).toBe(5);
   });
 
+  test('a rule charge that stands at a special\'s level toasts the special it unlocks, once', () => {
+    const rig = new Rig().done('trailer', 'arrival').at(2, 'day', 200);
+    lifted(rig);
+    // Tamsin and Ewan hold gate 3. Ewan's sharpening is a live special at level 2; the charge leaves him at trust 50, level 2.
+    rig.people.trust.ewan = 50 - CONFIG.TRUST.rule;
+    rig.story.gateBlocks = 2; // the third pair's turn, at whichever gate is crossed
+    expect(SPECIALS.ewan).toMatchObject({ live: true });
+    expect(rig.flags['special.ewan']).toBeUndefined();
+    const cues = crossGate(rig, 0);
+    expect(cues.filter((c) => c.kind === 'toast')).toEqual([{ kind: 'toast', text: SPECIALS.ewan!.label }]);
+    expect(rig.flags['special.ewan']).toBe(2);
+    rig.step(sceneDone('gate3'));
+    // The same pair on another day: the special is already unlocked, so nothing is told.
+    rig.at(3, 'day', 200);
+    rig.story.gateBlocks = 2;
+    expect(crossGate(rig, 0).filter((c) => c.kind === 'toast')).toEqual([]);
+  });
+
   test('the scene is filmed at the gate that was crossed', () => {
     const rig = new Rig().done('trailer', 'arrival').at(2, 'day', 200);
     for (const i of [2, 0]) {
@@ -248,13 +266,39 @@ describe('the runner test', () => {
     expect(rig.flags[mission('test')]).toBe(T.day);
   });
 
-  test('a pass in the runner block alone completes test with no scene', () => {
+  test('a pass in the runner block alone completes test with no scene, and a named newcomer hears nothing', () => {
     const rig = ready();
+    rig.story.name = 'Robin';
     becomeRunner(rig.runner, T.day, 25);
     expect(rig.step()).toEqual([]);
     expect(rig.flags[mission('test')]).toBe(T.day);
     // The pass heard in the same step is then a rerun: nothing plays.
     expect(rig.step(pass())).toEqual([]);
+  });
+
+  test('a test completed silently still asks for a name, with the entry alone and no scene', () => {
+    const rig = ready();
+    becomeRunner(rig.runner, T.day, 25);
+    expect(rig.step()).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
+    expect(rig.flags[mission('test')]).toBe(T.day);
+    // It asks once; the name, when given, plays no welcome.
+    expect(rig.step()).toEqual([]);
+    expect(rig.step({ kind: 'named', name: 'Robin' })).toEqual([]);
+    expect(rig.story.name).toBe('Robin');
+  });
+
+  test('every pass reaches the name step, whether or not its scene is skipped', () => {
+    const rig = ready();
+    expect(rig.scenes(rig.step(pass()))).toEqual(['nameFlash']);
+    // A skipped flash goes on to the entry as a watched one does.
+    expect(rig.step({ kind: 'sceneDone', id: 'nameFlash', skipped: true })).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
+    expect(rig.scenes(rig.step({ kind: 'named', name: 'Robin' }))).toEqual(['welcome']);
+    // A pass with the test not yet open, and the runner block alone later: the entry still comes.
+    const late = new Rig().done('trailer', 'arrival').at(2, 'day', 100);
+    late.step(pass());
+    becomeRunner(late.runner, 2, 25);
+    late.done('place').at(T.day, 'day', 100);
+    expect(late.step()).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
   });
 
   test('a pass whose test is not open yet is not the story\'s', () => {
@@ -388,10 +432,9 @@ describe('the first run', () => {
     const guide = rig.last!.stage.find((s) => s.id === 'mara');
     expect(guide?.role.kind).toBe('guide');
     if (guide?.role.kind !== 'guide') throw new Error('not guiding');
-    // Out to the landmark and back the way she came.
+    // Out to the landmark first.
     expect(guide.role.route[0]).toEqual(cellCenter(route.cells[0]));
-    expect(guide.role.route.at(-1)).toEqual(cellCenter(route.cells[0]));
-    expect(guide.role.route).toContainEqual(landmark);
+    expect(guide.role.route.at(-1)).toEqual(landmark);
     // Out and back in again before the landmark: no run yet.
     rig.moveTo(landmark.x + 200, landmark.z, false);
     expect(rig.step()).toEqual([]);
@@ -409,6 +452,73 @@ describe('the first run', () => {
     expect(rig.flags[mission('firstrun')]).toBe(DAY);
     expect(rig.people.trust.mara).toBeGreaterThan(trust);
     expect(rig.last!.stage).toEqual([]);
+  });
+
+  /** A guided first run made to its end: the scene, out to the landmark, back into the base. The last step's cues. */
+  function guidedRun(rig: Rig): StoryCue[] {
+    const landmark = cellCenter(routeOf(rig).cells.at(-1)!);
+    rig.step(signal);
+    rig.step(sceneDone('firstRun'));
+    rig.moveTo(landmark.x, landmark.z, false).step();
+    return rig.moveTo(COURSE.post.x, COURSE.post.z, true).step();
+  }
+
+  test('a guided run unlocks Mara\'s route special, with one toast of its label, even at her starting trust', () => {
+    const rig = firstDay();
+    expect(rig.people.trust.mara).toBeLessThan(50);
+    expect(rig.flags['special.mara']).toBeUndefined();
+    expect(guidedRun(rig)).toEqual([{ kind: 'toast', text: SPECIALS.mara!.label }]);
+    expect(rig.flags['special.mara']).toBe(DAY);
+    expect(rig.flags[mission('firstrun')]).toBe(DAY);
+  });
+
+  test('a run when the special is already unlocked toasts nothing', () => {
+    const rig = firstDay();
+    setFlag(rig.people, 'special.mara', T.day);
+    expect(guidedRun(rig)).toEqual([]);
+    expect(rig.flags['special.mara']).toBe(T.day);
+    expect(rig.flags[mission('firstrun')]).toBe(DAY);
+  });
+
+  test('a fallback return unlocks nothing', () => {
+    const rig = firstDay().at(DAY + 1, 'day', 100);
+    rig.step();
+    rig.moveTo(COURSE.post.x + 200, COURSE.post.z, false).step();
+    expect(rig.moveTo(COURSE.post.x, COURSE.post.z, true).step()).toEqual([]);
+    expect(rig.flags[mission('firstrun')]).toBe(DAY + 1);
+    expect(rig.flags['special.mara']).toBeUndefined();
+  });
+
+  test('Mara goes out to the landmark first, and turns back only once you are within reach: a player trailing at 7 m still counts', () => {
+    const rig = firstDay();
+    const route = routeOf(rig);
+    const there = route.cells.map(cellCenter);
+    const landmark = there.at(-1)!;
+    const { reach } = CONFIG.FIRST_RUN;
+    expect(reach).toBeLessThan(7);
+    rig.step(signal);
+    rig.step(sceneDone('firstRun'));
+    const leg = (): readonly { x: number; z: number }[] => {
+      const call = rig.last!.stage.find((s) => s.id === 'mara');
+      if (call?.role.kind !== 'guide') throw new Error('not guiding');
+      return call.role.route;
+    };
+    // Mara is at the landmark, waiting; you are 7 m behind her, out of reach of it: she has not turned back.
+    rig.moveTo(landmark.x + 7, landmark.z, false);
+    expect(rig.step()).toEqual([]);
+    expect(leg().at(-1)).toEqual(landmark);
+    rig.moveTo(landmark.x + reach + 0.5, landmark.z, false);
+    expect(rig.step()).toEqual([]);
+    expect(leg().at(-1)).toEqual(landmark);
+    // You come on to within reach: she speaks, and the leg she walks is the way back to the gate.
+    rig.moveTo(landmark.x + reach - 0.1, landmark.z, false);
+    expect(rig.step()).toEqual([{ kind: 'say', who: 'mara', text: expect.any(String) }]);
+    expect(leg()[0]).toEqual(there.at(-2));
+    expect(leg().at(-1)).toEqual(there[0]);
+    // The legs are the same arrays frame after frame, so the game sees one route till she turns.
+    expect(leg()).toBe(leg());
+    rig.moveTo(COURSE.post.x, COURSE.post.z, true).step();
+    expect(rig.flags[mission('firstrun')]).toBe(DAY);
   });
 
   test('dusk ends the run; the next return from the maze then ends it on its own', () => {
