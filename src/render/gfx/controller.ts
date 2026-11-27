@@ -1,6 +1,7 @@
 import type { KV } from '../../core/save';
 import { presetRank } from './auto';
 import { restoredNotice, stepNotice, streakNotice, type LoweredTo } from './copy';
+import { FramePace } from './pace';
 import { KeepSmooth } from './smooth';
 import { AVAILABLE, capValues, choose, forDevice, lighter, lowerOne, presetBelow, presetOf, presetValues, saveGraphics, setValue } from './settings';
 import type { AutoRecord, Choice, Device, GraphicsSettings, GraphicsValues, Preset, ReadonlyAutoRecord, SettingKey } from './settings';
@@ -19,9 +20,6 @@ export interface GraphicsView {
 
 /** Changing one of these starts keeping-it-smooth afresh: it sets the scale's floor, top or the frame rate it aims for. */
 const RESTARTS: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit']);
-
-/** How early (ms) a frame may come and still be due under the frame-rate limit: frame times jitter a little. */
-const DUE_SLACK_MS = 2;
 
 /** A streak of this many sessions in a row that needed a step suggests the preset below. */
 const STREAK = 3;
@@ -67,8 +65,8 @@ export class GraphicsController {
   private readonly subs = new Set<() => void>();
   /** Whether a view asked for a recompile that frame() has not yet reported. */
   private pending = false;
-  /** When the last frame let through was due (the limit's phase); -Infinity before the first. */
-  private last = -Infinity;
+  /** The frame-rate limit's pacing, and the display's frame period it learns (R22p). */
+  private readonly pace = new FramePace();
   /** Whether the session before this one took a step, as saved at load. */
   private readonly steppedLastSession: boolean;
   /** Whether this session has had a step kept: the first one counts toward the streak, and only the first. */
@@ -162,7 +160,7 @@ export class GraphicsController {
       this.rebuildSmooth();
       this.lastStep = null;
     }
-    if (k === 'fpsLimit' || relowered) this.last = -Infinity;
+    if (k === 'fpsLimit' || relowered) this.pace.restart();
     this.saveApplyNotify();
   }
 
@@ -238,7 +236,7 @@ export class GraphicsController {
       this.refresh();
       this.rebuildSmooth();
       this.lastStep = null;
-      this.last = -Infinity;
+      this.pace.restart();
       this.saveApplyNotify();
       return;
     }
@@ -259,7 +257,7 @@ export class GraphicsController {
     this.refresh();
     this.rebuildSmooth();
     this.lastStep = null;
-    this.last = -Infinity;
+    this.pace.restart();
     this.saveApplyNotify();
   }
 
@@ -315,22 +313,12 @@ export class GraphicsController {
   }
 
   /**
-   * Whether a frame is due at `now` (ms) under the frame-rate limit. The limit keeps its phase: each frame let through
-   * moves the time it was due by one interval, not to `now`, so 30 holds 30 a second on a 75, 100 or 144 Hz display
-   * too. After a stall of two intervals or more (and at the first frame) it starts again from `now`: a frame skipped is
-   * not made up.
+   * Whether the frame at `now` (its rAF timestamp, ms) is due under the frame-rate limit, paced evenly (pace.ts, R22p):
+   * the lowest even rate at or above the limit, so 60 on a 144 Hz display draws every other frame (72), never a
+   * 1-2-1-2 pattern; no limit, every frame. A frame skipped is not made up. A change of limit draws the next frame.
    */
   drawDue(now: number): boolean {
-    const limit = this.eff.fpsLimit;
-    if (limit === 0) {
-      this.last = now;
-      return true;
-    }
-    const interval = 1000 / limit;
-    const since = now - this.last;
-    if (since < interval - DUE_SLACK_MS) return false;
-    this.last = since >= 2 * interval ? now : this.last + interval;
-    return true;
+    return this.pace.due(now, this.eff.fpsLimit);
   }
 
   subscribe(fn: () => void): () => void {
@@ -392,7 +380,7 @@ export class GraphicsController {
     this.steps.clear();
     this.blocked.clear();
     this.lastStep = null;
-    this.last = -Infinity;
+    this.pace.restart();
     this.refresh();
     this.rebuildSmooth();
   }
