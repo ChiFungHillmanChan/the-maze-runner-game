@@ -55,7 +55,7 @@ const ROUTE_DAYS_KEPT = 2;
 const NIGHTS_IN_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'] as const;
 const PELL_FORECAST = 'Pell hands you a copy of the rota: the moves for the ' +
   `${NIGHTS_IN_WORDS[CONFIG.MAP.forecast.pell] ?? CONFIG.MAP.forecast.pell} nights after tonight, written down.`;
-const RUN_MARKED = 'Pell marks your run on the board.';
+const RUN_MARKED = 'Pell ticks off your run.';
 
 /** The Chart House board, read at every phase and stage, at the spot before it. */
 const BOARD_ANCHOR: UseAnchor = Object.freeze({

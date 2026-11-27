@@ -470,7 +470,10 @@ export class Game {
       if (input.interact) night.stepOut(this.player, boxes);
     } else {
       this.ui.use = target;
-      if (target && input.interact) this.interact(target, f);
+      if (target && input.interact) {
+        this.interact(target, f);
+        if (this.ui.board.isOpen) this.ui.use = null; // the E that read the board: no prompt on the sheet it just opened
+      }
     }
     if (this.doors.escaping) return;
     for (const s of this.systems) s.step?.(f);
