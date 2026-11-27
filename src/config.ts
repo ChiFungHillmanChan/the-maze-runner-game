@@ -227,8 +227,13 @@ export const CONFIG = {
    * levels, each from one of `levels` up (people/state trustLevel). The rest is what each event moves it by
    * (people/state applyTrust): meeting them (`intro`, once ever); a talk, a duty worked beside them and a meal brought
    * to them, once a day each; a step of their story; and being caught creeping up on them (`spied`, once a day).
+   * Phase 4's four: bringing Ivo home (`rescue`), leaving him out (`abandon`), breaking one of the rules (`rule`), and
+   * confronting a whisperer (`confront`).
    */
-  TRUST: { max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10 },
+  TRUST: {
+    max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10,
+    rescue: 15, abandon: -10, rule: -4, confront: -5,
+  },
 
   /**
    * Conversations (spec §6.4; people/talk TalkSession). openGrace: real seconds after a talk opens in which a reply
@@ -311,6 +316,48 @@ export const CONFIG = {
    * spans `mini.span` cells and is `mini.size` px square (`mini.touchSize` in touch mode).
    */
   MAP: { forecast: { pell: 3, rescue: 3 }, pellDay: 22, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
+
+  // Phase 4, the story: each block's starting values. The task that reads a block says there what its fields mean, and
+  // tuning (the last task) moves them within what the tests pin. Times are seconds, distances metres, unless a name says cells.
+
+  /** The days each story window first opens (`windows`; the test's and Pell's are Phase 3's), and the story's small counts. */
+  STORY: { windows: { rescue: 15, whisper: 20, council: 40 }, placePartners: 3, greetDays: 3, fastTest: 23 },
+
+  /** Scenes: the skip hold, the letterbox bars, subtitle reading time, the longest a scene may run, and when staged people are released. */
+  SCENES: {
+    skipHold: 0.5, letterbox: 0.12, barsIn: 0.4, readRate: 15, readMin: 1.5, trailerMax: 10, gateMax: 8,
+    sceneMax: 90, endEye: 0.05, releaseUnseen: 0.5, releaseMax: 20,
+  },
+
+  /** The newcomer's name: its length in letters, at least `min` and at most `max` (story/names). */
+  NAME: { min: 1, max: 16 },
+
+  /** Escorts: how far behind the player a follower or the final column keeps, how long a guide waits, the player's trail, and the tour's reach. */
+  ESCORT: { spacing: 1.2, columnSpacing: 1.4, guideWait: 8, trailStep: 0.25, trail: 400, tourReach: 4, tourLeave: 25 },
+
+  /** The gate blocks: the trigger line inside the opening, and the placing time. */
+  GATES: { trigger: 2, placeIn: 4 },
+
+  /** The first run: how long Mara's offer waits, how close it is set off, and `margin` s to spare before the gates close. */
+  FIRST_RUN: { waitUntil: 300, reach: 6, margin: 30 },
+
+  /** The rescue: when it can start, the spare time to get back, how far the call and the cache are, the pace carried, and the Husks' guard and draw. */
+  RESCUE: {
+    minT: 420, leaveSpare: 20, ivoSteps: [6, 14], cacheSteps: [3, 8], reach: 3, cryEvery: 6, pace: 0.5,
+    guard: 12, breach: 1.5, drawEvery: 30, noiseNear: 16, drawCells: 20, catch: 1.0,
+  },
+
+  /** Overhearing: how near and how long to hear a fragment, how many there are, and how many make the sense. */
+  OVERHEAR: { range: 8, seconds: 10, fragments: 6, needed: 4 },
+
+  /** The fire trap: its cost in resin and logs, the lure and how far it is heard, the blaze, and the brand's swings. */
+  FIRE: {
+    resin: 3, logs: 4, lureEvery: 10, hear: 30, burnRadius: 1.5, brandSwings: 6, swingReach: 3,
+    repelReach: 3.5, repelSeconds: 4, swingCooldown: 2, useReach: 2,
+  },
+
+  /** The final run: the trust a person needs to join, when the column forms, what a catch and a wrong lock cost, and the brands. */
+  FINAL: { trustLevel: 2, holdAt: 148, catch: 1.0, wrongLock: 3, gateIn: 4, brands: 3 },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
