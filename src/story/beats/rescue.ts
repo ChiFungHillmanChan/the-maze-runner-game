@@ -23,6 +23,12 @@ const R = CONFIG.RESCUE;
 
 /** How near (m) the cache's mouth the player must stand to settle him in. */
 const CACHE_REACH = 2.5;
+/** At most one lure for noise this often (s): the same rate as the fire's, so a long sprint does not draw every Husk about. */
+export const NOISE_LURE_EVERY = 10;
+/** The flag, holding the day, that a rescue was begun: the same day does not begin another (C13: the next runner day tries again). */
+const TRIED = 'rescue.tried';
+/** The flag, holding the day, that a free Ivo came out of his cache to you and now follows: only then can he be brought home. */
+const WITH_YOU = 'rescue.with';
 /** The settling use outranks a talk at the same spot. */
 const CACHE_PRIORITY = 2;
 /** The cache's slab stands this far (m) inside its cell's wall face: half its thickness. */
@@ -106,11 +112,13 @@ function tryStart(c: StoryCtx, out: StoryCue[]): void {
   // `homeMetres` is a search of the whole grid: ask once a second, not every frame.
   if (!crossed(c, 1) || tp.phase !== 'day' || tp.t < R.minT || c.zone === null) return;
   if (runnerStatusOn(c.runner, tp.day) !== 'runs' || missionStatus('rescue', c.people.story.flags, tp.day) !== 'open') return;
+  if (c.people.story.flags[TRIED] === tp.day) return;
   if (player.inBase || sectorOfCell(player.cell) !== c.zone || !isAlive(c.people, 'ivo')) return;
   if (!rescueWindow(homeMetres(c.walls, player.cell), gatesShutIn(tp))) return;
   const site = rescueSite(c.world, c.walls, player.cell, c.zone, c.seed, tp.day);
   if (!site) return; // nowhere to put him in this zone: the next runner day tries again
   c.story.rescue = { day: tp.day, ivo: site.ivo, cache: site.cache, slab: site.slab, phase: 'calling' };
+  setFlag(c.people, TRIED, tp.day);
   out.push({ kind: 'say', who: null, text: 'Somewhere ahead, someone is calling out.' });
 }
 
@@ -140,10 +148,9 @@ function night(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   const at = heldAt(c, r);
   const near = dist(c.player, at);
   out.push({ kind: 'watch', at });
-  const noisy = c.player.sprinting && near <= R.noiseNear;
-  if (c.tp.phase === 'night' && (noisy || crossed(c, R.drawEvery))) {
-    out.push({ kind: 'lure', x: at.x, z: at.z, radius: R.drawCells * CONFIG.CELL, nearest: true });
-  }
+  if (c.tp.phase !== 'night') return; // the Husks are about only at night
+  const noisy = c.player.sprinting && near <= R.noiseNear && crossed(c, NOISE_LURE_EVERY);
+  if (noisy || crossed(c, R.drawEvery)) out.push({ kind: 'lure', x: at.x, z: at.z, radius: R.drawCells * CONFIG.CELL, nearest: true });
   if (near > R.guard && c.husks.some((h) => dist(h, at) <= R.breach)) {
     r.phase = 'lost'; // told at dawn
     out.push({ kind: 'watch', at: null });
@@ -152,6 +159,8 @@ function night(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
 
 /** He is home with you: the crowd, the trust, the forecast. */
 function home(c: StoryCtx, out: StoryCue[]): void {
+  // He is in the base now, so today's keep-out ends: Phase 3 must not count him out of it for the rest of the day.
+  delete c.people.story.flags[`out.ivo.${c.tp.day}`];
   const crowd = crowdOf(c);
   out.push({ kind: 'scene', id: 'rescueHome', site: { crowd } });
   setFlag(c.people, F.helped, c.tp.day);
@@ -189,13 +198,13 @@ function dawnSafe(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
 }
 
 /**
- * What a dawn does: a rescue never reached is forgotten, a loss is told, and a night in the cache is over, with you out
- * there. Slept through in the base, he waits in the cache until you come back to him (`cached` below).
+ * What a dawn does, wherever you are (a bed skips the night): a rescue never reached is forgotten, a loss is told, and
+ * a night in the cache is over. If you slept in the base he waits, free, at the cache until you come to him (`free`).
  */
 function dawn(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   if (r.phase === 'calling') finish(c, out);
   else if (r.phase === 'lost') dawnLost(c, r, out);
-  else if (r.phase === 'cached' && !c.player.inBase) dawnSafe(c, r, out);
+  else if (r.phase === 'cached') dawnSafe(c, r, out);
 }
 
 function settle(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
@@ -218,6 +227,8 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
   }
   const r = c.story.rescue;
   if (!r) return;
+  // While the rescue holds him he stays out of the base, day after day (Phase 3's keep-out covers one day at a time).
+  if (r.phase !== 'calling' && r.phase !== 'lost') keepOut(c.people, 'ivo', c.tp.day);
   switch (r.phase) {
     case 'calling':
       calling(c, r, out);
@@ -233,13 +244,16 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
       break;
     case 'cached':
       night(c, r, out);
-      // The day after a night you slept in the base: back with him, he comes out.
-      if (r.phase === 'cached' && c.tp.day > r.day && c.tp.phase !== 'night' && !c.player.inBase
-        && dist(c.player, cacheSpot(c.walls, r.cache)) <= R.reach) dawnSafe(c, r, out);
       break;
     case 'carried':
-    case 'free':
       if (c.player.inBase) home(c, out);
+      break;
+    case 'free':
+      // He waits at the cache until you come to him, then follows; only an Ivo who followed you in is brought home.
+      if (!hasFlag(c.people, WITH_YOU) && !c.player.inBase && dist(c.player, cacheSpot(c.walls, r.cache)) <= R.reach) {
+        setFlag(c.people, WITH_YOU, c.tp.day);
+      }
+      if (c.player.inBase && hasFlag(c.people, WITH_YOU)) home(c, out);
       break;
     case 'lost':
       break;
@@ -260,8 +274,11 @@ function stage(c: StoryCtx): readonly StageCall[] {
   switch (r?.phase) {
     case 'pinned': return [{ id: 'ivo', role: { kind: 'hold', spot: siteSpot(r.ivo), motion: 'hurt' } }];
     case 'cached': return [{ id: 'ivo', role: { kind: 'hold', spot: cacheSpot(c.walls, r.cache), motion: 'sit' } }];
-    case 'carried':
-    case 'free': return [{ id: 'ivo', role: { kind: 'follow', spacing: CONFIG.ESCORT.spacing } }];
+    case 'carried': return [{ id: 'ivo', role: { kind: 'follow', spacing: CONFIG.ESCORT.spacing } }];
+    case 'free':
+      return hasFlag(c.people, WITH_YOU)
+        ? [{ id: 'ivo', role: { kind: 'follow', spacing: CONFIG.ESCORT.spacing } }]
+        : [{ id: 'ivo', role: { kind: 'hold', spot: cacheSpot(c.walls, r.cache), motion: 'idle' } }];
     case 'lost': return [{ id: 'ivo', role: { kind: 'hidden' } }];
     default: return [];
   }
@@ -276,8 +293,8 @@ const OBJECTIVES: Partial<Record<RescueState['phase'], string>> = {
   calling: 'Someone is calling for help. Find them before the gates close.',
   pinned: 'Ivo is hurt and cannot walk on his own. Talk to him, and decide.',
   carried: "Get Ivo to his cache, the slab in the dead end close by, or home if you can.",
-  cached: "Stay close to Ivo's cache tonight. Keep the Husks from it until morning.",
-  free: 'Take Ivo home.',
+  cached: "Stay close to Ivo's cache. Keep the Husks from it until morning.",
+  free: 'Take Ivo home. He follows once you reach him.',
 };
 
 function hud(c: StoryCtx): Partial<StoryHud> {

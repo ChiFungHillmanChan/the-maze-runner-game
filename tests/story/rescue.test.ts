@@ -6,7 +6,7 @@ import { newRun, type RunState } from '../../src/core/rules';
 import { isYard, sectorOfCell } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
-import { dawnSave } from '../../src/game/runFlow';
+import { dawnSave, finalSave } from '../../src/game/runFlow';
 import { loadSlot, saveSlot, type KV } from '../../src/core/save';
 import { CAST, type NpcId } from '../../src/people/cast';
 import { absentAt, homeAtDusk, isAlive, keptOut } from '../../src/people/lives';
@@ -15,7 +15,7 @@ import { mapStage, newRunner, pellForecastDue, type RunnerSave } from '../../src
 import { hasFlag, livePeople, newPeople, setFlag, trustLevel, type PeopleState } from '../../src/people/state';
 import type { HuskView, StoryCtx, StoryCue, StoryInput, StoryPlayer } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
-import { ABANDON, cacheSpot, makeRescueBeats, slabPose } from '../../src/story/beats/rescue';
+import { ABANDON, NOISE_LURE_EVERY, cacheSpot, makeRescueBeats, slabPose } from '../../src/story/beats/rescue';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
 import { gatesShutIn, homeMetres, rescueSite, rescueWindow, type RescueSite } from '../../src/story/sites';
@@ -50,7 +50,10 @@ function startFor(d: number): Start {
   const walls = wallsFor(tp);
   for (let cell = 0; cell < CELL_COUNT && !found; cell += 61) {
     const zone = sectorOfCell(cell);
-    if (zone < 0 || !rescueWindow(homeMetres(walls, cell), gatesShutIn(tp))) continue;
+    if (zone < 0) continue;
+    // Inside the window now and half a minute on (the upper bound is the one that closes), so a test may take its time.
+    const home = homeMetres(walls, cell);
+    if (!rescueWindow(home, gatesShutIn(tp)) || !rescueWindow(home, gatesShutIn(day(d, LATE + 30)))) continue;
     const site = rescueSite(world, walls, cell, zone, SEED, d);
     if (site) found = { cell, zone, site };
   }
@@ -118,6 +121,7 @@ describe('starting', () => {
     expect(out.cues.some((q) => q.kind === 'say')).toBe(true);
     expect(c.people.story.flags[F.found]).toBeUndefined();
     expect(keptOut(c.people, 'ivo', DAY)).toBe(false); // not found yet: he was never kept out
+    expect(c.people.story.flags['rescue.tried']).toBe(DAY);
 
     /** The same moment with one thing changed: the rescue does not start. */
     const refused = (what: string, r: Rig, tpAt = tp, extra: Partial<StoryCtx> = {}, atPt = at): void => {
@@ -159,6 +163,7 @@ describe('starting', () => {
     const out = r.step(dusk);
     expect(dusk.story.rescue).toBeNull();
     expect(keptOut(r.people, 'ivo', DAY)).toBe(false);
+    // Nothing found, nothing kept out (this rig set the rescue itself, so the start's own note is tested above).
     expect(Object.keys(r.people.story.flags).filter((f) => f.startsWith('rescue') || f.startsWith('out.'))).toEqual([]);
     expect(isAlive(r.people, 'ivo')).toBe(true);
     expect(missionStatus('rescue', r.people.story.flags, DAY + 1)).toBe('open');
@@ -179,6 +184,28 @@ describe('starting', () => {
     r.step(c);
     expect(c.story.rescue).toBeNull();
     expect(keptOut(r.people, 'ivo', DAY)).toBe(false);
+  });
+
+  test('a rescue tried today does not start again today, and the next runner day can', () => {
+    const r = rig();
+    const { cell } = startFor(DAY);
+    const at = cellCenter(cell);
+    const first = r.ctx(day(DAY, LATE), at);
+    r.step(first);
+    expect(first.story.rescue?.phase).toBe('calling');
+    // You go home before reaching him; nothing happened.
+    r.step(r.ctx(day(DAY, LATE + 1), cellCenter(YARD_CENTRE)));
+    expect(r.story.rescue).toBeNull();
+    // Out again the same day, inside the window still: no second start, no second line.
+    const again = r.ctx(day(DAY, LATE + 2), at);
+    const out = r.step(again);
+    expect(again.story.rescue).toBeNull();
+    expect(kinds(out.cues, 'say')).toEqual([]);
+    // The next runner day begins afresh.
+    const next = startFor(DAY + 1);
+    const tomorrow = r.ctx(day(DAY + 1, LATE), cellCenter(next.cell));
+    r.step(tomorrow);
+    expect(tomorrow.story.rescue?.day).toBe(DAY + 1);
   });
 
   test('a dawn with the call still unanswered forgets it', () => {
@@ -321,15 +348,20 @@ describe('the night', () => {
     const cached = (r: Rig) => cacheSpot(wallsFor(nightAt(DAY, 40)), r.story.rescue!.cache);
     const far = rig({ rescue: rescueIn('cached') });
     const at = cached(far);
-    const lostC = nightCtx(far, 40, { x: at.x + 13, z: at.z }, { husks: [husk({ x: at.x + R.breach - 0.1, z: at.z })] });
+    const lostC = nightCtx(far, 40, { x: at.x + R.guard + 1, z: at.z }, { husks: [husk({ x: at.x + R.breach - 0.1, z: at.z })] });
     const out = far.step(lostC);
     expect(lostC.story.rescue!.phase).toBe('lost');
     expect(out.stage).toEqual([{ id: 'ivo', role: { kind: 'hidden' } }]); // gone from sight until the dawn tells it
     expect(kinds(out.cues, 'watch').at(-1)).toEqual({ kind: 'watch', at: null });
     const near = rig({ rescue: rescueIn('cached') });
-    const nearC = nightCtx(near, 40, { x: at.x + 5, z: at.z }, { husks: [husk({ x: at.x + R.breach - 0.1, z: at.z })] });
+    const nearC = nightCtx(near, 40, { x: at.x + R.guard / 2, z: at.z }, { husks: [husk({ x: at.x + R.breach - 0.1, z: at.z })] });
     near.step(nearC);
     expect(nearC.story.rescue!.phase).toBe('cached');
+    // Husks are about only at night: a breach by day is no loss (the call would come a dawn late).
+    const byDay = rig({ rescue: rescueIn('cached') });
+    const dayC = byDay.ctx(day(DAY + 1, 100), { x: at.x + R.guard + 1, z: at.z }, { husks: [husk(at)] });
+    byDay.step(dayC);
+    expect(dayC.story.rescue!.phase).toBe('cached');
     // At the guard's edge you still guard him; a Husk further than the breach does nothing, however far you are.
     const edge = rig({ rescue: rescueIn('cached') });
     edge.step(nightCtx(edge, 40, { x: at.x + R.guard, z: at.z }, { husks: [husk(at)] }));
@@ -354,9 +386,16 @@ describe('the night', () => {
     expect(kinds(quiet.cues, 'lure')).toEqual([]);
     expect(kinds(quiet.cues, 'watch')).toHaveLength(1);
     // Noisy within noiseNear: at once; noisy further off: no.
-    const loud = (m: number) => r.step(nightCtx(r, R.drawEvery * 2 + 5, { x: at.x + m, z: at.z }, { player: { ...r.ctx(nightAt(DAY, 1), at).player, x: at.x + m, z: at.z, sprinting: true } }));
+    const loud2 = (t: number) => r.step(nightCtx(r, t, { x: at.x + R.noiseNear - 1, z: at.z }, { player: { ...r.ctx(nightAt(DAY, 1), at).player, x: at.x + R.noiseNear - 1, z: at.z, sprinting: true } }));
+    const loudT = R.drawEvery * 2 + NOISE_LURE_EVERY + 0.25; // just past a noise-lure mark, not a draw mark
+    const loud = (m: number) => r.step(nightCtx(r, loudT, { x: at.x + m, z: at.z }, { player: { ...r.ctx(nightAt(DAY, 1), at).player, x: at.x + m, z: at.z, sprinting: true } }));
     expect(kinds(loud(R.noiseNear - 1).cues, 'lure')).toEqual([lure]);
     expect(kinds(loud(R.noiseNear + 1).cues, 'lure')).toEqual([]);
+    // A sprint held for 25 s draws at most three times, not one Husk a frame.
+    let lures = 0;
+    for (let t = 41; t <= 66; t += 0.5) lures += kinds(loud2(t).cues, 'lure').length;
+    expect(lures).toBeGreaterThan(0);
+    expect(lures).toBeLessThanOrEqual(3);
     // By day, nothing is drawn.
     const noon = r.step(r.ctx(day(DAY, 120), player, { dt: 0.5 }));
     expect(kinds(noon.cues, 'lure')).toEqual([]);
@@ -411,28 +450,85 @@ describe('the dawn', () => {
     expect(out.props.find((p) => p.id === 'slab')?.state).toBe('open');
   });
 
-  test('slept in the base, he waits in his cache until you come back to him', () => {
+  test('cache him and sleep at home: dawn frees him wherever you are, he waits at the cache, and is not home until he follows you in', () => {
     const r = rig({ rescue: rescueIn('cached') });
     const cache = r.story.rescue!.cache;
-    const c = dawnAt(r, cellCenter(YARD_CENTRE));
+    const yard = cellCenter(YARD_CENTRE);
+    const c = dawnAt(r, yard);
     const out = r.step(c, [{ kind: 'dawn', cycle: DAY }]);
-    expect(c.story.rescue!.phase).toBe('cached');
-    expect(scenes(out.cues)).toEqual([]);
-    // Home again with him still in the cache: no home, he is not with you.
-    const inBase = r.step(r.ctx(day(DAY + 1, 20), cellCenter(YARD_CENTRE)));
-    expect(r.story.rescue!.phase).toBe('cached');
+    expect(c.story.rescue!.phase).toBe('free');
+    expect(scenes(out.cues)).toEqual(['dawnSafe']);
+    expect(out.stage.map((s) => s.role.kind)).toEqual(['hold']); // out of the cache, waiting
+    // You are home and he is at the cache: no home, and the rescue stays open.
+    const home = r.step(r.ctx(day(DAY + 1, 20), yard));
+    expect(r.story.rescue!.phase).toBe('free');
     expect(hasFlag(r.people, F.home)).toBe(false);
-    expect(inBase.stage.map((s) => s.role.kind)).toEqual(['hold']);
-    // Out at the cache the next day: he comes out.
-    const there = r.ctx(day(DAY + 1, 60), cellCenter(cache));
-    const found = r.step(there);
-    expect(there.story.rescue!.phase).toBe('free');
-    expect(scenes(found.cues)).toEqual(['dawnSafe']);
-    // And a morning that is still the cache's own day does nothing of the kind.
-    const same = rig({ rescue: rescueIn('cached') });
-    const sameC = same.ctx({ day: DAY, phase: 'dawn', t: 2 }, cellCenter(YARD_CENTRE));
-    same.step(sameC);
-    expect(sameC.story.rescue!.phase).toBe('cached');
+    expect(home.stage.map((s) => s.role.kind)).toEqual(['hold']);
+    expect(missionStatus('rescue', r.people.story.flags, DAY + 1)).toBe('open');
+    // Out to the cache: he comes to you and follows.
+    const there = r.step(r.ctx(day(DAY + 1, 60), cellCenter(cache)));
+    expect(there.stage.map((s) => s.role.kind)).toEqual(['follow']);
+    // Walked in, he is home.
+    const walked = r.ctx(day(DAY + 1, 90), yard);
+    const arrived = r.step(walked);
+    expect(scenes(arrived.cues)).toEqual(['rescueHome']);
+    expect(hasFlag(r.people, F.home)).toBe(true);
+    expect(walked.story.rescue).toBeNull();
+    expect(missionStatus('rescue', r.people.story.flags, DAY + 1)).toBe('done');
+  });
+
+  test('carried or free at dawn is unchanged: no scene, no new phase', () => {
+    for (const phase of ['carried', 'free'] as const) {
+      const r = rig({ rescue: rescueIn(phase) });
+      const c = dawnAt(r, cellCenter(startFor(DAY).cell));
+      const out = r.step(c, [{ kind: 'dawn', cycle: DAY }]);
+      expect(c.story.rescue!.phase, phase).toBe(phase);
+      expect(scenes(out.cues), phase).toEqual([]);
+      expect(isAlive(r.people, 'ivo'), phase).toBe(true);
+    }
+  });
+
+  test('a dusk save taken mid-rescue continues into the same phase; a call still unanswered is dropped', () => {
+    const store = new Map<string, string>();
+    const kv: KV = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+    const away = cellCenter(startFor(DAY).cell);
+    for (const phase of ['carried', 'cached', 'pinned', 'calling'] as const) {
+      const r = rig({ rescue: rescueIn(phase) });
+      const save = finalSave(SEED, DAY, newRun(), { x: away.x, z: away.z, yaw: 0 }, new Array<number>(CELL_COUNT).fill(-1), r.people, r.runner, r.story);
+      expect(saveSlot(kv, 1, save, [])).toBe(true);
+      const back = loadSlot(kv, 1)!;
+      expect(back.resume).toBe('dusk');
+      expect(back.story!.rescue, phase).toEqual(r.story.rescue);
+      const again = rig({ rescue: back.story!.rescue });
+      const c = again.ctx({ day: DAY, phase: 'dusk', t: 1 }, away);
+      const out = again.step(c);
+      if (phase === 'calling') {
+        expect(c.story.rescue).toBeNull(); // the dusk ends a call he was never reached on
+      } else {
+        expect(c.story.rescue!.phase, phase).toBe(phase);
+        expect(out.rules.pace, phase).toBe(phase === 'carried' ? R.pace : 1);
+      }
+    }
+  });
+
+  test('while the rescue holds him he stays kept out day after day, and coming home ends today\'s keep-out', () => {
+    const r = rig({ rescue: rescueIn('pinned') });
+    const ivo = cellCenter(r.story.rescue!.ivo);
+    r.step(r.ctx(day(DAY, LATE), ivo));
+    r.step(r.ctx(day(DAY + 1, 50), ivo));
+    r.step(r.ctx(day(DAY + 2, 50), ivo));
+    for (const d of [DAY, DAY + 1, DAY + 2]) expect(keptOut(r.people, 'ivo', d), `day ${d}`).toBe(true);
+    // Home that day: no longer out of the base for the rest of it.
+    setFlag(r.people, F.help, DAY + 2);
+    r.step(r.ctx(day(DAY + 2, 60), ivo));
+    expect(r.story.rescue!.phase).toBe('carried');
+    r.step(r.ctx(day(DAY + 2, 70), cellCenter(YARD_CENTRE)));
+    expect(hasFlag(r.people, F.home)).toBe(true);
+    expect(keptOut(r.people, 'ivo', DAY + 2)).toBe(false);
+    expect(absentAt(r.people, 'ivo', DAY + 2, CONFIG.RUNNERS.back + 1)).toBe(false);
+    expect(homeAtDusk(r.people, 'ivo', DAY + 2)).toBe(true);
+    // Earlier days' keep-outs stay as they were.
+    expect(keptOut(r.people, 'ivo', DAY + 1)).toBe(true);
   });
 
   test('lost: the open slab at dawn, Ivo dead, Sol has his flag, the rescue done and no trust moved', () => {
@@ -465,6 +561,7 @@ describe('home and leaving', () => {
       const yard = cellCenter(YARD_CENTRE);
       const away = cellCenter(r.story.rescue!.ivo);
       const poses = [...crowd.map((id) => pose(id, yard)), pose('mara', away), pose('cass', yard, false)];
+      if (phase === 'free') r.step(r.ctx(day(DAY + 1, 50), cellCenter(r.story.rescue!.cache))); // out to him: he follows
       const c = r.ctx(day(DAY + 1, 100), yard, { poses });
       const out = r.step(c);
       const scene = out.cues.find((q) => q.kind === 'scene') as Extract<StoryCue, { kind: 'scene' }>;
@@ -490,7 +587,7 @@ describe('home and leaving', () => {
     }
   });
 
-  test('carried or free, not yet in the base: nothing is settled', () => {
+  test('carried, not yet in the base: nothing is settled', () => {
     const r = rig({ rescue: rescueIn('carried') });
     r.step(r.ctx(day(DAY, LATE), cellCenter(r.story.rescue!.ivo)));
     expect(r.story.rescue!.phase).toBe('carried');
