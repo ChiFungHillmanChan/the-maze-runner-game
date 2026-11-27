@@ -119,3 +119,25 @@ test('the HUD draws the objective, meter and items only when given', () => {
   expect([objective.hidden, meter.hidden]).toEqual([true, false]);
   expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(1.000)');
 });
+
+test('the story meter writes only on change, and a label holding a bar is kept whole', () => {
+  const doc: { createElement(): El; createElementNS(): El } = { createElement: () => new El(doc), createElementNS: () => new El(doc) };
+  const root = new El(doc);
+  const hud = new Hud(root as unknown as HTMLElement);
+  const meter = root.find('hud-story-meter')!;
+  const label = meter.find('hud-meter-label')!;
+  const fill = meter.find('hud-meter-fill')!;
+  let writes = 0;
+  let transform = '';
+  Object.defineProperty(fill.style, 'transform', { get: () => transform, set: (v: string) => ((transform = v), writes++) });
+
+  const given = (value: number): HudState => state({ objective: null, meter: { label: 'Heard | seen', value }, items: null });
+  hud.update(given(0.5));
+  expect(label.textContent).toBe('Heard | seen');
+  expect(transform).toBe('scaleX(0.500)');
+  hud.update(given(0.5));
+  hud.update(given(0.5));
+  expect(writes).toBe(1);
+  hud.update(given(0.75));
+  expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
+});

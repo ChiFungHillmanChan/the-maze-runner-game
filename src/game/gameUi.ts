@@ -118,7 +118,6 @@ export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): Peop
   return rows.filter((r) => isAlive(people, r.id));
 }
 
-/** The parts of a run the in-game UI reads. They live as long as the run does. */
 /** What the story gives the UI each step: see GameUi.storyView. */
 export interface StoryView {
   hud: StoryHud | null;
@@ -126,6 +125,7 @@ export interface StoryView {
   overheard: readonly string[];
 }
 
+/** The parts of a run the in-game UI reads. They live as long as the run does. */
 export interface UiRun {
   world: World;
   /** The player's own sight, marked at every map tick, map or no map. */

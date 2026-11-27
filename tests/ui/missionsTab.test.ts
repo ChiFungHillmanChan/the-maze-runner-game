@@ -55,3 +55,11 @@ test('Q goes from People to Missions, and from Missions round to the first open 
   expect(nextTab('people', locked)).toBe('missions');
   expect(nextTab('missions', locked)).toBe('pages');
 });
+
+test('a hostile label, objective or overheard line comes out escaped', () => {
+  const evil = '<img src=x onerror=alert(1)> & co';
+  for (const html of [missionsHtml([row('place', evil, evil, false), row('arrival', evil, evil, true)]), overheardHtml([evil])]) {
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; co');
+  }
+});

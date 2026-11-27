@@ -129,7 +129,7 @@ export class Hud {
   private shown = {
     strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
     prompt: null as string | null,
-    objective: null as string | null, meter: '', items: null as string | null,
+    objective: null as string | null, meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
 
   constructor(uiRoot: HTMLElement) {
@@ -260,14 +260,16 @@ export class Hud {
       this.itemsEl.textContent = (shown.items = items) ?? '';
       this.itemsEl.hidden = items === null;
     }
-    const meter = story?.meter ? `${story.meter.label}|${Math.min(1, Math.max(0, story.meter.value)).toFixed(3)}` : '';
-    if (meter !== shown.meter) {
-      shown.meter = meter;
-      this.storyMeter.hidden = !story?.meter;
-      if (story?.meter) {
-        this.storyMeterLabel.textContent = story.meter.label;
-        this.storyMeterFill.style.transform = `scaleX(${meter.split('|')[1]})`;
-      }
+    const meter = story?.meter ?? null;
+    const label = meter?.label ?? null;
+    if (label !== shown.meterLabel) {
+      this.storyMeter.hidden = label === null;
+      this.storyMeterLabel.textContent = (shown.meterLabel = label) ?? '';
+      shown.meterFill = -1; // a meter coming back redraws its bar
+    }
+    if (meter) {
+      const fill = Math.min(1, Math.max(0, meter.value));
+      if (fill !== shown.meterFill) this.storyMeterFill.style.transform = `scaleX(${(shown.meterFill = fill).toFixed(3)})`;
     }
 
     if (s.prompt !== shown.prompt) {

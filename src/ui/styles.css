@@ -3050,7 +3050,6 @@ html.touch-input .gfx-res input[type='range'] {
 
 /* A thin labelled bar (the label is .hud-meter-label's): the story's meter, such as Listening. */
 .hud-story-meter {
-  bottom: calc(76px + var(--safe-bottom));
   height: 5px;
 }
 
@@ -3123,7 +3122,7 @@ html.touch-input .gfx-res input[type='range'] {
   .hud-objective {
     top: calc(6px + 36px + 4px + 22px + 4px + var(--safe-top));
     left: calc(8px + var(--safe-left));
-    max-width: 200px;
+    max-width: 150px;
     font-size: 12px;
   }
 
@@ -3131,12 +3130,35 @@ html.touch-input .gfx-res input[type='range'] {
     top: calc(6px + 36px + 4px + 22px + 4px + 100px + var(--safe-top));
   }
 
-  .hud-story-meter {
-    bottom: calc(62px + var(--safe-bottom));
-  }
-
   .hud-items {
     bottom: calc(12px + var(--safe-bottom));
     font-size: 12px;
+  }
+}
+
+/* Fix round 1: the Overheard block ends the Pages tab across every column of its grid. */
+.journal-overheard {
+  grid-column: 1 / -1;
+}
+
+/* The story's meter and its label stand above the prompt's band (22% up, about 32 px tall, two lines at most) and
+   clear of the air timer and its label below it, and under the crosshair at the middle. These come after the first
+   rules, so they win. */
+.hud-story-meter {
+  bottom: calc(22% + 44px + var(--safe-bottom));
+}
+
+/* The items stop short of the right edge, and a long line is cut with an ellipsis, not run off the screen. */
+.hud-items {
+  box-sizing: border-box;
+  max-width: calc(50% - 126px - 8px - var(--safe-right));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Compact: the meter narrows so that, with a task running, the objective beside it (150 px wide here) is not under it. */
+@media (max-height: 500px) {
+  .hud-story-meter {
+    width: 190px;
   }
 }
