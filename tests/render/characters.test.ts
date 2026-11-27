@@ -16,6 +16,26 @@ const MOTIONS: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 
 
 const PALETTE: Palette = { skin: 0xc68c64, hair: 0x3a2412, shirt: 0x5a7a4a, trousers: 0x40444c, accent: 0x7a5030 };
 
+test('prepareBody scales a body the same from its parts\' own boxes as from a pass over its vertices', () => {
+  const walked = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
+  const boxed = synthBody(['Skin', 'Shirt', 'Pants']);
+  for (const m of skinnedMeshes(boxed)) m.geometry.computeBoundingBox(); // what GLTFLoader gives each part
+  const fast = prepareBody(boxed);
+  expect(fast.root.scale.y).toBeCloseTo(walked.root.scale.y, 9);
+  expect(fast.mesh.geometry.boundingBox).toBeNull(); // the template is as it was: no box added
+});
+
+test('prepareBody ignores a part box widened by morph targets, and scales from the bind pose\'s vertices', () => {
+  const walked = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
+  const morphed = synthBody(['Skin', 'Shirt', 'Pants']);
+  for (const m of skinnedMeshes(morphed)) {
+    m.geometry.computeBoundingBox();
+    m.geometry.boundingBox!.max.y += 5; // what a morph target that reaches higher does to GLTFLoader's box
+    m.geometry.morphAttributes.position = [m.geometry.getAttribute('position')];
+  }
+  expect(prepareBody(morphed).root.scale.y).toBeCloseTo(walked.root.scale.y, 9);
+});
+
 test('prepareBody merges a body into one skinned draw', () => {
   const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
   const meshes = skinnedMeshes(t.root);

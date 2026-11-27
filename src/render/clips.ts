@@ -107,18 +107,57 @@ const CHOP_GESTURES: readonly Gesture[] = [
   { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 12 + 33 * lift(p) },
 ];
 
-/** A clip built in code from the rig's own: crouchWalk on Walk; talk, dig and chop over Idle. */
-export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip {
+/** Hands the browser a turn (the same as render/characters' YieldNow). */
+export type Turn = () => Promise<void>;
+
+/**
+ * How many of an overIdle clip's tracks, and of a crouchWalk leg's keys, are built between two turns: each batch costs
+ * about a fifth of the clip it belongs to, at most (69 tracks, and two legs of 31 keys, on the pack's rig).
+ */
+const TRACK_BATCH = 12;
+const KEY_BATCH = 8;
+
+/** A build that stops at each `yield` for its caller to decide whether to hand the browser a turn. */
+type Steps<T> = Generator<void, T>;
+
+/** Runs a build to its end without stopping. */
+function finish<T>(steps: Steps<T>): T {
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
+}
+
+function* codeClipSteps(name: CodeClipName, rig: RigClips): Steps<THREE.AnimationClip> {
   switch (name) {
     case 'crouchWalk':
-      return crouchWalk(rig.walk);
+      return yield* crouchWalk(rig.walk);
     case 'talk':
-      return overIdle(rig.idle, 'talk', TALK_SECONDS, TALK_GESTURES);
+      return yield* overIdle(rig.idle, 'talk', TALK_SECONDS, TALK_GESTURES);
     case 'dig':
-      return overIdle(rig.idle, 'dig', WORK_SECONDS, DIG_GESTURES);
+      return yield* overIdle(rig.idle, 'dig', WORK_SECONDS, DIG_GESTURES);
     case 'chop':
-      return overIdle(rig.idle, 'chop', WORK_SECONDS, CHOP_GESTURES);
+      return yield* overIdle(rig.idle, 'chop', WORK_SECONDS, CHOP_GESTURES);
   }
+}
+
+/** A clip built in code from the rig's own: crouchWalk on Walk; talk, dig and chop over Idle. */
+export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip {
+  return finish(codeClipSteps(name, rig));
+}
+
+/**
+ * The same clip as codeClip (the very same build), but `turn` is awaited inside it: between a crouchWalk's two legs and
+ * every KEY_BATCH keys of a leg, and every TRACK_BATCH tracks of a clip over Idle, so no one task holds the page for
+ * the whole clip.
+ */
+export async function codeClipYielding(name: CodeClipName, rig: RigClips, turn: Turn): Promise<THREE.AnimationClip> {
+  const steps = codeClipSteps(name, rig);
+  let r = steps.next();
+  while (!r.done) {
+    await turn();
+    r = steps.next();
+  }
+  return r.value;
 }
 
 type Track = THREE.KeyframeTrack;
@@ -166,7 +205,7 @@ function sampler(track: Track): Sampler {
  * rotations: talk's nods and hand gestures, a dig's or a chop's stroke, over Idle's breathing. A rig without those bones
  * plays Idle, stretched.
  */
-function overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gestures: readonly Gesture[]): THREE.AnimationClip {
+function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gestures: readonly Gesture[]): Steps<THREE.AnimationClip> {
   const src = new Tracks(idle);
   const keys = Math.round(seconds * KEY_RATE);
   const times = Array.from({ length: keys + 1 }, (_, k) => (k / keys) * seconds);
@@ -179,25 +218,30 @@ function overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gest
     turns.get(bone)!.push({ axis: new THREE.Vector3(...g.axis).normalize(), degrees: g.degrees });
   }
   const q = new THREE.Quaternion(), turn = new THREE.Quaternion();
-  const tracks = idle.tracks.map((track) => {
+  const tracks: Track[] = [];
+  for (let n = 0; n < idle.tracks.length; n++) {
+    if (n > 0 && n % TRACK_BATCH === 0) yield;
+    const track = idle.tracks[n];
     const interpolant = (track as Track & { createInterpolant(): THREE.Interpolant }).createInterpolant();
     const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name);
     const own = propertyName === 'quaternion' ? turns.get(nodeName) : undefined;
-    const values: number[] = [];
-    for (const t of times) {
-      const phase = t / seconds;
+    // Written straight into the track's own buffer (the type KeyframeTrack keeps), not pushed value by value.
+    const size = interpolant.valueSize;
+    const values = new Float32Array(times.length * size);
+    for (let k = 0; k < times.length; k++) {
+      const phase = times[k] / seconds;
       const v = interpolant.evaluate(phase * idle.duration);
       if (!own) {
-        values.push(...v);
+        values.set(v, k * size);
         continue;
       }
       q.fromArray(v);
       for (const g of own) q.multiply(turn.setFromAxisAngle(g.axis, THREE.MathUtils.degToRad(g.degrees(phase))));
-      values.push(q.x, q.y, q.z, q.w);
+      q.toArray(values, k * size);
     }
-    const Kind = track.constructor as new (name: string, times: number[], values: number[]) => Track;
-    return new Kind(track.name, times, values);
-  });
+    const Kind = track.constructor as new (name: string, times: number[], values: Float32Array) => Track;
+    tracks.push(new Kind(track.name, times, values));
+  }
   return new THREE.AnimationClip(name, seconds, tracks);
 }
 
@@ -207,7 +251,7 @@ function overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gest
  * targets its legs were posed to reach), so they stay where Walk puts them and each leg is bent by two-bone IK, in
  * the plane its knee bends in at that key. The same keys at the same times as Walk: it loops as Walk does.
  */
-function crouchWalk(walk: THREE.AnimationClip): THREE.AnimationClip {
+function* crouchWalk(walk: THREE.AnimationClip): Steps<THREE.AnimationClip> {
   const src = new Tracks(walk);
   const replaced = new Map<Track, Track>();
 
@@ -230,9 +274,10 @@ function crouchWalk(walk: THREE.AnimationClip): THREE.AnimationClip {
 
   const pelvisRot = src.get(pelvis, 'quaternion');
   const uppers = pelvisPos ? src.bones.filter((b) => b.toLowerCase().includes('upperleg')) : [];
-  for (const upper of uppers) {
+  for (const [n, upper] of uppers.entries()) {
+    if (n > 0) yield; // between the legs
     const side = upper.toLowerCase().replace('upperleg', ''); // 'l' or 'r'
-    const bent = bendLeg(src, pelvisPos!, pelvisRot, upper, src.find('lowerleg', side), src.find('foot', side));
+    const bent = yield* bendLeg(src, pelvisPos!, pelvisRot, upper, src.find('lowerleg', side), src.find('foot', side));
     if (bent) for (const [from, to] of bent) replaced.set(from, to);
   }
 
@@ -245,9 +290,9 @@ function crouchWalk(walk: THREE.AnimationClip): THREE.AnimationClip {
  * the foot where Walk has it, the knee where a thigh and shin of their Walk lengths meet, on Walk's side of the
  * hip-to-foot line. Null if the leg lacks a track, or if Walk's foot does not keep to the shin's line (not this rig).
  */
-function bendLeg(
+function* bendLeg(
   src: Tracks, pelvisPos: Track, pelvisRot: Track | undefined, upper: string, lowerName: string | undefined, footName: string | undefined,
-): [Track, Track][] | null {
+): Steps<[Track, Track][] | null> {
   const upperPos = src.get(upper, 'position'), upperRot = src.get(upper, 'quaternion');
   const lowerPos = src.get(lowerName, 'position'), lowerRot = src.get(lowerName, 'quaternion');
   const footPos = src.get(footName, 'position');
@@ -257,7 +302,7 @@ function bendLeg(
   const atUpper = sampler(upperPos), atUpperRot = sampler(upperRot), atLower = sampler(lowerPos), atLowerRot = sampler(lowerRot);
   const atFoot = sampler(footPos);
   const times = Array.from(upperRot.times);
-  const upperOut: number[] = [], lowerOut: number[] = [];
+  const upperOut = new Float32Array(4 * times.length), lowerOut = new Float32Array(4 * times.length);
   const P = new THREE.Vector3(), Pq = new THREE.Quaternion(), U = new THREE.Vector3(), Uq = new THREE.Quaternion();
   const L = new THREE.Vector3(), Lq = new THREE.Quaternion(), F = new THREE.Vector3();
   const H0 = new THREE.Vector3(), K0 = new THREE.Vector3(), H1 = new THREE.Vector3(), K1 = new THREE.Vector3();
@@ -266,7 +311,9 @@ function bendLeg(
   const to = new THREE.Vector3(), swing = new THREE.Quaternion(), inv = new THREE.Quaternion();
   const shins: number[] = [];
 
-  for (const t of times) {
+  for (let k = 0; k < times.length; k++) {
+    if (k > 0 && k % KEY_BATCH === 0) yield;
+    const t = times[k];
     atPelvis(t, P);
     if (atPelvisRot) atPelvisRot(t, Pq);
     else Pq.identity();
@@ -315,8 +362,8 @@ function bendLeg(
     shin1.premultiply(swing.setFromUnitVectors(from, to));
 
     // Back to each bone's own parent: the thigh's is the pelvis, the shin's the thigh.
-    inv.copy(Pq).invert().multiply(thigh1).toArray(upperOut, upperOut.length);
-    inv.copy(thigh1).invert().multiply(shin1).toArray(lowerOut, lowerOut.length);
+    inv.copy(Pq).invert().multiply(thigh1).toArray(upperOut, 4 * k);
+    inv.copy(thigh1).invert().multiply(shin1).toArray(lowerOut, 4 * k);
   }
 
   const shortest = Math.min(...shins), longest = Math.max(...shins);

@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT, MID, N, YARD_CENTRE, cellIdx, cellXY } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { inSealed, placeSealed } from '../../src/core/sealed';
-import { SECTORS, isYard, nearestLandmark, placeLandmarks, ringDist, sectorOfCell } from '../../src/core/sectors';
+import { SECTORS, SECTOR_OF_CELL, isYard, nearestLandmark, placeLandmarks, ringDist, sectorOfCell } from '../../src/core/sectors';
 
 /** The cell at compass bearing `deg` (0 = north = y decreasing, 90 = east) whose ring distance is `ring`. */
 function cellAtBearing(deg: number, ring: number): number {
@@ -135,4 +135,37 @@ test('M2: sectorOfCell is a table built once, the wedge rule without a trig call
     return Math.floor(((bearing + 30 + 360) % 360) / 60);
   });
   expect(got).toEqual(want);
+});
+
+const PINNED_HASH = 2175731200;
+
+describe('the zone table', () => {
+  /** The wedge rule written out the long way, from the rule's own words (the Yard is -1, A spans bearings -30..30). */
+  function referenceZone(c: number): number {
+    const [x, y] = cellXY(c);
+    if (x >= CONFIG.YARD_MIN && x <= CONFIG.YARD_MAX && y >= CONFIG.YARD_MIN && y <= CONFIG.YARD_MAX) return -1;
+    const centre = (CONFIG.GRID - 1) / 2;
+    const bearing = (Math.atan2(x - centre, centre - y) * 180) / Math.PI;
+    return Math.floor(((bearing + 30 + 360) % 360) / 60);
+  }
+  const fnv = (a: ArrayLike<number>): number => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < a.length; i++) h = Math.imul(h ^ (a[i] & 0xff), 0x01000193) >>> 0;
+    return h;
+  };
+
+  test('SECTOR_OF_CELL is every cell\'s zone, byte for byte as the rule gives it', () => {
+    const table = Int8Array.from({ length: CELL_COUNT }, (_, c) => referenceZone(c));
+    expect(SECTOR_OF_CELL).toHaveLength(CELL_COUNT);
+    expect(SECTOR_OF_CELL).toBeInstanceOf(Int8Array);
+    expect(fnv(SECTOR_OF_CELL)).toBe(fnv(table));
+    expect(SECTOR_OF_CELL).toEqual(table);
+    expect(fnv(SECTOR_OF_CELL)).toBe(PINNED_HASH);
+  });
+
+  test('sectorOfCell reads the table inside the grid and works the rule out outside it', () => {
+    for (let c = 0; c < CELL_COUNT; c += 97) expect(sectorOfCell(c)).toBe(SECTOR_OF_CELL[c]);
+    expect(sectorOfCell(-1)).toBe(referenceZone(-1));
+    expect(sectorOfCell(CELL_COUNT)).toBe(referenceZone(CELL_COUNT));
+  });
 });

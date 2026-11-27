@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
-import { codeClip, type CodeClipName } from './clips';
+import { codeClip, codeClipYielding, type CodeClipName } from './clips';
 
 // The people's figures: the packed bodies (public/characters, scripts/pack-characters.mjs) made into one skinned draw
 // each, tinted per person by vertex colour, and the clips they move with.
@@ -100,6 +100,21 @@ function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
 const KEPT = ['position', 'normal', 'skinIndex', 'skinWeight'] as const;
 
 /**
+ * The bounds of the merged bind pose. GLTFLoader gives each part the box of its POSITION accessor's min and max, and
+ * the union of those is the box of every vertex, so the pass over the merged vertices is only the fallback, for a part
+ * built without one or one with morph targets (GLTFLoader widens its box by them).
+ */
+function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeometry): THREE.Box3 {
+  const box = new THREE.Box3();
+  for (const m of prims) {
+    // A part with morph targets has a box GLTFLoader widened by them, which is not its bind pose's.
+    if (!m.geometry.boundingBox || m.geometry.morphAttributes.position) return box.setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute);
+    box.union(m.geometry.boundingBox);
+  }
+  return box;
+}
+
+/**
  * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, merged into one
  * SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's material name in `parts`) and a
  * per-vertex `color` holding the part's source colour; one flat-shaded vertex-colour material. The root is scaled so
@@ -128,7 +143,11 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
     g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
     const c = mat.color ?? new THREE.Color(1, 1, 1);
     const color = new Float32Array(3 * n);
-    for (let v = 0; v < n; v++) color.set([c.r, c.g, c.b], 3 * v);
+    for (let v = 0, i = 0; v < n; v++) {
+      color[i++] = c.r;
+      color[i++] = c.g;
+      color[i++] = c.b;
+    }
     g.setAttribute('color', new THREE.BufferAttribute(color, 3));
     return g;
   });
@@ -145,7 +164,7 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
 
   // The bind pose's height in the root's own space; its scale then makes it `height` m.
   const toRoot = root.matrixWorld.clone().invert().multiply(first.matrixWorld);
-  const box = new THREE.Box3().setFromBufferAttribute(merged.getAttribute('position') as THREE.BufferAttribute).applyMatrix4(toRoot);
+  const box = bindBounds(prims, merged).applyMatrix4(toRoot);
   root.scale.setScalar(height / (box.max.y - box.min.y));
   root.updateMatrixWorld(true);
   return { root, mesh, parts };
@@ -268,16 +287,21 @@ export function motionClips(pack: readonly THREE.AnimationClip[]): Map<Motion, T
 }
 
 /**
- * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip, the work that costs
- * (the pack's own clips are only looked up).
+ * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip and inside it (every
+ * batch of its tracks or keys, render/clips), the work that costs (the pack's own clips are only looked up).
  */
 export async function motionClipsYielding(pack: readonly THREE.AnimationClip[], yieldNow: YieldNow): Promise<Map<Motion, THREE.AnimationClip>> {
   const byName = new Map(pack.map((c) => [c.name, c]));
   const out = new Map<Motion, THREE.AnimationClip>();
   for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
-    if (name.startsWith(CODE_PREFIX)) await yieldNow();
-    const clip = motionClip(name, byName);
-    if (clip) out.set(motion, clip);
+    if (!name.startsWith(CODE_PREFIX)) {
+      const clip = byName.get(name);
+      if (clip) out.set(motion, clip);
+      continue;
+    }
+    await yieldNow();
+    const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
+    if (walk && idle) out.set(motion, await codeClipYielding(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }, yieldNow));
   }
   return out;
 }
@@ -299,13 +323,19 @@ export async function buildKit(
 
 /**
  * Loads `bodies` and the clips from `baseUrl` (ending in `/`): `<BodyId>.glb` each and `anims.glb`. The title waits on
- * this, so it hands the browser a turn (`yieldNow`) between the pieces of work after the download.
+ * this, so the downloads run at once but the parses take turns: each GLB is parsed in a task of its own, after
+ * `yieldNow`, rather than all seventeen piling up in a few long ones. Then it hands the browser a turn between the
+ * pieces of work that follow (buildKit).
  */
 export async function loadCharacters(baseUrl: string, bodies: readonly BodyId[], yieldNow: YieldNow = yieldToBrowser): Promise<CharacterKit> {
-  const loader = new GLTFLoader();
-  const [anims, ...loaded] = await Promise.all([
-    loader.loadAsync(`${baseUrl}anims.glb`),
-    ...bodies.map((id) => loader.loadAsync(`${baseUrl}${id}.glb`)),
-  ]);
+  const files = new THREE.FileLoader().setResponseType('arraybuffer');
+  const bytes = await Promise.all(['anims', ...bodies].map((name) => files.loadAsync(`${baseUrl}${name}.glb`) as Promise<ArrayBuffer>));
+  const gltf = new GLTFLoader();
+  const parsed: GLTF[] = [];
+  for (const data of bytes) {
+    await yieldNow();
+    parsed.push(await gltf.parseAsync(data, baseUrl));
+  }
+  const [anims, ...loaded] = parsed;
   return buildKit(bodies, loaded.map((g) => g.scene), anims.animations, yieldNow);
 }
