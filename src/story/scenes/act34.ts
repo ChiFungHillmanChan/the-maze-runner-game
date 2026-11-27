@@ -224,15 +224,27 @@ const finalStart: Scene = {
 const ON_THE_GRASS = 1.5;
 const END_SPOT: At['ref'] = 'beyond';
 const grass = (fwd = 0, up?: number): At => ({ ref: END_SPOT, fwd, up });
+const door = (fwd: number, right = 0, up?: number): At => ({ ref: 'exit', fwd, right, up });
 /**
- * The people start in a compact block inside the exit cell, 4 m deep and about 3.4 m across, behind the player: its front
- * row this far inside the door, FILE_ROWS rows of FILE_GAP m, so 18 people are 5 abreast (2.2 m) and 4 deep (1.65 m) and the
- * last row is still short of the cell's back wall. They walk out through the door's line to the grass.
+ * The people start in a compact block inside the exit cell, 4 m deep and about 3.4 m across: its front row this far
+ * inside the door, FILE_ROWS rows of FILE_GAP m, so 18 people are 5 abreast (2.2 m) and 4 deep (1.65 m) and the last row is
+ * still short of the cell's back wall. They walk out through the door's line, and stop on the grass this far short of
+ * the 'beyond' spot (the front row there, the rest behind it), clear of where the player is handed back.
  */
 const FILE_BEHIND_DOOR = 1.8;
 const FILE_ROWS = 4;
 const FILE_GAP = 0.55;
 const FILE_SETS_OFF = 7;
+const FILE_STOPS = -3;
+/**
+ * The camera never stands where the people do (B2-I8, and the real play's head in the lens): it waits in the doorway,
+ * this far inside the door's line and in front of the block, wherever the player stood at the panel (anywhere within
+ * the panel's reach, which may be behind the block's front row); then it goes out and steps off to the side of the
+ * people's way, ON_THE_SIDE m from the door's axis, to watch them come through; and it comes round to the hand-back on
+ * the axis only once they have stopped, short of it.
+ */
+const IN_THE_DOORWAY = 0.7;
+const ON_THE_SIDE = 3.3;
 const ENDING_LENGTH = 24;
 
 const ending: Scene = {
@@ -240,16 +252,17 @@ const ending: Scene = {
   length: ENDING_LENGTH,
   letterbox: true,
   cast: [],
-  // A block that fits the exit cell and the door's width, behind the player and out of the camera's view until it walks out.
-  crowd: { at: { ref: 'exit', fwd: -FILE_BEHIND_DOOR }, to: grass(), t: FILE_SETS_OFF, rows: FILE_ROWS, gap: FILE_GAP, motion: 'walk' },
+  // A block that fits the exit cell and the door's width, behind the camera and out of its view until it walks out.
+  crowd: { at: door(-FILE_BEHIND_DOOR), to: grass(FILE_STOPS), t: FILE_SETS_OFF, rows: FILE_ROWS, gap: FILE_GAP, motion: 'walk' },
   camera: [
-    { t: 0, eye: player(), look: { ref: 'exit', up: 1.4 } },
-    // The door is open: the camera looks out, and goes out through it.
-    { t: 2.6, eye: player(), look: { ref: 'exit', fwd: 7, up: 1.2 } },
-    { t: 4.6, eye: { ref: 'exit', fwd: -0.7 }, look: { ref: 'exit', fwd: 10, up: 1.1 } },
-    // Out on the slope it turns to see them come through the door into the light, and then turns to the sky.
-    { t: 9, eye: { ref: 'exit', fwd: 3.5 }, look: { ref: 'exit', fwd: -0.3, up: 1.3 } },
-    { t: 15.5, eye: grass(ON_THE_GRASS), look: grass(-3, 1.2) },
+    // The door is open: from the doorway the camera looks out at the light, and goes out through it.
+    { t: 0, eye: door(-IN_THE_DOORWAY), look: door(6, 0, 1.4) },
+    { t: 2.6, eye: door(-IN_THE_DOORWAY), look: door(7, 0, 1.2) },
+    // Out on the slope, off to the side of their way, it turns to see them come through the door into the light.
+    { t: FILE_SETS_OFF, eye: door(4.5, ON_THE_SIDE), look: door(-0.3, 0, 1.3) },
+    { t: 11, eye: door(5, ON_THE_SIDE + 0.2), look: door(2.5, 0, 1.3) },
+    // Round to the hand-back ahead of them once they have stopped, looking back at them, and then turns to the sky.
+    { t: 15.5, eye: grass(ON_THE_GRASS), look: grass(FILE_STOPS, 1.2) },
     { t: 19, cut: true, eye: grass(ON_THE_GRASS), look: grass(40, 1.3) },
     { t: ENDING_LENGTH, eye: grass(ON_THE_GRASS), look: grass(40, 1.3) },
   ],

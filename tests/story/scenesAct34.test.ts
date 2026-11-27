@@ -3,6 +3,7 @@ import { CONFIG } from '../../src/config';
 import { BASE_SOLIDS } from '../../src/core/baseLayout';
 import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, SIDE_UNIT, WALL_FACE, anchorOf, cellCenter } from '../../src/core/grid';
+import { REACH } from '../../src/game/interact';
 import { newRun } from '../../src/core/rules';
 import { coreDoorSide } from '../../src/core/sealed';
 import { wallsAt } from '../../src/core/timeline';
@@ -441,6 +442,59 @@ describe('ending', () => {
         }
         // Nor on top of the player at the start.
         for (const p of sceneFrame(s, 0, a).actors) expect(Math.hypot(p.x - a.player.x, p.z - a.player.z), `${p.who} on the player`).toBeGreaterThan(0.6);
+      }
+    }
+  });
+
+  /**
+   * Where the player can stand when the panel takes the code (B2-I8): within the game's REACH of the panel's use point,
+   * inside the exit cell, facing the door. The nearest is a step inside the door and the farthest REACH behind the use
+   * point, on the door's axis and a metre to either side.
+   */
+  function atThePanel(seed: number): Spot[] {
+    const world = worldOf(seed);
+    const [ux, uz] = SIDE_UNIT[world.exit.side];
+    const centre = cellCenter(world.exit.cell);
+    const half = CONFIG.CELL / 2;
+    const panel = anchorOf(world.exit.cell, world.exit.side);
+    const panelIn = half - Math.hypot(panel.x - centre.x, panel.z - centre.z);
+    const yaw = Math.atan2(ux, -uz);
+    const at = (inside: number, right: number): Spot => ({
+      x: centre.x + ux * (half - inside) - uz * right, z: centre.z + uz * (half - inside) + ux * right, yaw,
+    });
+    const spots = [at(0.2, 0), at(panelIn + REACH, 0), at(panelIn + REACH / 2, -1), at(panelIn + REACH / 2, 1), at(0.2, -1), at(0.2, 1)];
+    for (const s of spots) expect(Math.hypot(s.x - panel.x, s.z - panel.z)).toBeLessThanOrEqual(REACH + 1e-9);
+    return spots;
+  }
+
+  test("no one comes within a metre of the camera, all through it, from the panel's nearest and farthest reach, for any column", () => {
+    for (const seed of SEEDS) {
+      const site = bySeed.get(seed)!.ending;
+      for (const player of atThePanel(seed)) {
+        for (const n of [1, 2, 3, 8, 18]) {
+          const a = anchorsOf({ ...site, crowd: EVERYONE.slice(0, n) }, player);
+          for (let t = 0; t <= s.length + 1e-9; t += 0.1) {
+            const f = sceneFrame(s, t, a);
+            for (const p of f.actors) {
+              const near = Math.hypot(p.x - f.cam.x, p.z - f.cam.z);
+              expect(near, `seed ${seed}, ${n} people, ${p.who} at ${t.toFixed(1)} s, the player ${Math.hypot(player.x - site.exit!.x, player.z - site.exit!.z).toFixed(2)} m from the door`).toBeGreaterThanOrEqual(1);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test('the camera never looks at a point near its own eye, so it never snaps round, and never stands in a wall', () => {
+    for (const seed of SEEDS) {
+      const blocked = blockedIn(seed);
+      for (const player of atThePanel(seed)) {
+        const a = anchorsOf(bySeed.get(seed)!.ending, player);
+        for (let t = 0; t <= s.length + 1e-9; t += 0.1) {
+          const c = sceneFrame(s, t, a).cam;
+          expect(Math.hypot(c.lookX - c.x, c.lookZ - c.z), `seed ${seed} at ${t.toFixed(1)} s`).toBeGreaterThan(1);
+          expect(blocked(c.x, c.z), `seed ${seed} at ${t.toFixed(1)} s`).toBe(false);
+        }
       }
     }
   });
