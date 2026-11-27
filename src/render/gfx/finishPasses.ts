@@ -8,14 +8,17 @@ import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 // frame to the next (story rule 1).
 
 export const FINISH_LOOK = {
-  /** GTAOPass.updateGtaoMaterial's: radius and thickness in metres. */
-  ao: { radius: 0.7, distanceExponent: 1, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1 },
+  /**
+   * GTAOPass.updateGtaoMaterial's: radius and thickness in metres. 8 samples, and the denoise's 8, at half size (aoScale)
+   * cost about 2 ms a frame on High against the mockup's 16 + 16 at full size's 8 to 11, and look almost the same (R3-14).
+   */
+  ao: { radius: 0.7, distanceExponent: 1, thickness: 1, scale: 1, samples: 8, distanceFallOff: 1 },
   /** GTAOPass.updatePdMaterial's: the denoise. */
-  denoise: { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 },
+  denoise: { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 },
   /** How much of the AO the combine pass multiplies in. */
   aoBlend: 1,
   /** The AO buffers' share of the drawing buffer, each way. */
-  aoScale: 1,
+  aoScale: 0.5,
   /** UnrealBloomPass's: only what is brighter than the threshold (linear) glows. */
   bloom: { strength: 0.3, radius: 0.5, threshold: 2.5 },
   /** The grade: saturation round each colour's own luma, contrast round CONTRAST_PIVOT, the vignette, a warm gain. */

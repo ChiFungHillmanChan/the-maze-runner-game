@@ -2,10 +2,10 @@ import { describe, expect, test } from 'vitest';
 import { COMBINE_FRAGMENT, CONTRAST_PIVOT, FINISH_LOOK, GRADE_FRAGMENT, VIGNETTE_LIGHT, contrastCurve, vignetteFor } from '../../../src/render/gfx/finishPasses';
 
 describe('the finishing passes', () => {
-  test('the look is the mockup\'s (look C), the bloom threshold at 2.5 (R3-3)', () => {
-    expect(FINISH_LOOK.ao).toEqual({ radius: 0.7, distanceExponent: 1, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1 });
-    expect(FINISH_LOOK.denoise).toEqual({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
-    expect([FINISH_LOOK.aoBlend, FINISH_LOOK.aoScale]).toEqual([1, 1]);
+  test('the look is the mockup\'s (look C), the bloom threshold at 2.5 (R3-3); AO at half size with 8 + 8 samples (R3-14)', () => {
+    expect(FINISH_LOOK.ao).toEqual({ radius: 0.7, distanceExponent: 1, thickness: 1, scale: 1, samples: 8, distanceFallOff: 1 });
+    expect(FINISH_LOOK.denoise).toEqual({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
+    expect([FINISH_LOOK.aoBlend, FINISH_LOOK.aoScale]).toEqual([1, 0.5]);
     expect(FINISH_LOOK.bloom).toEqual({ strength: 0.3, radius: 0.5, threshold: 2.5 });
     expect(FINISH_LOOK.grade).toMatchObject({ saturation: 1.12, contrast: 1.1, gain: [1.04, 1.0, 0.95] });
   });
