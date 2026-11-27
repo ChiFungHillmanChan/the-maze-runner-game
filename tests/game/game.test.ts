@@ -22,6 +22,7 @@ import { boardLines } from '../../src/ui/chartBoard';
 import { anchorOf, cellCenter } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
+import { skyAt } from '../../src/render/sky';
 import type { RunSummary } from '../../src/ui/menus';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
@@ -1105,6 +1106,27 @@ describe('the final run in play (Task 35)', () => {
     s.props.now = [];
     settle(r);
     expect(shown()).toEqual([false, true]);
+  });
+
+  test("from the frame the slope beyond the door shows, the run is drawn in a morning's light though the clock holds the night (Task 36)", () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    s.rules.now = { holdNight: true };
+    settle(r);
+    g.clock.jumpTo(night(41, CONFIG.FINAL.holdAt));
+    settle(r);
+    const fog = g.view.scene.fog as unknown as { far: number };
+    const morning = skyAt({ day: 41, phase: 'day', t: 0 });
+    expect(fog.far).toBe(CONFIG.FOG_NIGHT);
+    s.props.now = [{ id: 'beyond', state: 'on', x: 0, z: 0, yaw: 0 }];
+    settle(r);
+    expect(g.clock.timePoint()).toEqual(night(41, CONFIG.FINAL.holdAt)); // the run's own clock still holds the night
+    expect([fog.far, g.view.lights.sun.intensity, g.view.lights.hemi.intensity]).toEqual([morning.fogFar, morning.sunIntensity, morning.ambient]);
+    // The ending over, its props cleared: the light stays with the slope, to the run's end.
+    s.props.now = [];
+    settle(r);
+    expect(fog.far).toBe(morning.fogFar);
   });
 
   test('the held night is no clock jump, at any speed: the column walks on at Alt+3 (Task 35)', () => {
