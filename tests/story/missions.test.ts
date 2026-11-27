@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { CAST } from '../../src/people/cast';
 import { hasFlag, newPeople, setFlag } from '../../src/people/state';
 import { F, MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
 import {
@@ -236,5 +237,32 @@ describe('the copy', () => {
       expect(OBJECTIVES[m.id], m.id).not.toMatch(/\n/);
     }
     expect(OBJECTIVES.place).toBe('Work a duty with three different people.');
+  });
+
+  // Ruling P4-X5: the tab shows a mission from its window, so its words may name only the people the player already
+  // knows in that role by then. Everyone else (the whisperers above all) waits for their own scene.
+  const KNOWN: Partial<Record<MissionId, readonly string[]>> = {
+    arrival: ['Rook'], test: ['Mara'], firstrun: ['Mara'], whisper: ['Kit'], ready: ['Ewan'], council: ['Rook'],
+  };
+
+  test('no title or objective names a person before the story has introduced them in that role', () => {
+    for (const m of MISSIONS) {
+      const allowed = KNOWN[m.id] ?? [];
+      for (const text of [m.title, OBJECTIVES[m.id]]) {
+        for (const npc of CAST) {
+          if (allowed.includes(npc.name)) continue;
+          expect(text, `${m.id} names ${npc.name}`).not.toMatch(new RegExp(`\\b${npc.name}\\b`, 'i'));
+        }
+      }
+    }
+  });
+
+  test('the whisper mission names none of the whisperers, and the rescue neither Ivo nor them', () => {
+    const whisperers = CAST.filter((n) => n.whisperer).map((n) => n.name);
+    expect(whisperers.length).toBeGreaterThan(0);
+    for (const name of [...whisperers, 'Ivo']) {
+      expect(CAST.some((n) => n.name === name), `${name} is in the cast`).toBe(true);
+      for (const id of ['whisper', 'rescue'] as const) expect(OBJECTIVES[id]).not.toContain(name);
+    }
   });
 });
