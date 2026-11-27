@@ -9,8 +9,8 @@ import { metLate, type Effect, type Reply, type Script } from '../talk';
 // Act 3 (C17): she holds page 2. At trust level 2 she hands it over when you next come to her (the `page` opener);
 // confronting her, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in the
 // branch each level's second reply leads to), and `page.wren` marks it handed over either way. Her steps 2 to 4 come to
-// her, one a day, in Act 3. She names nobody but herself. At the walk's eight flags, she greets you by name in her lines
-// (`{name}`), with no opener of its own.
+// her, one a day, in Act 3. She names nobody but herself. With eight of the walk's nine flags taken, she has no room
+// for the name and a greet-once, so she greets you by name in her lines (`{name}`), with no opener of its own.
 
 const met: Effect[] = [{ flag: 'met.wren' }, { trust: 'intro' }];
 const introReplies: Reply[] = [

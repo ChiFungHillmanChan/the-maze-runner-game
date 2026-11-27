@@ -353,4 +353,21 @@ describe('the follow-up lane (Task 27-31b)', () => {
     expect(lines(cass, { flags: flagsOf('cass', { 'rescue.lost': 0 }) }).join(' ')).not.toMatch(/stayed out|all night|came in|carried/i);
     expect(lines(cass, { flags: flagsOf('cass', { 'rescue.lost': 0 }) }).join(' ')).toMatch(/found him/);
   });
+
+  test('the secret is told once: either reply has heard it, and the same day he is on to his usual talk', () => {
+    const homeToday = flagsOf('ivo', { 'rescue.found': 0, 'ivo.help': 0, 'rescue.home': 0 });
+    const t = openTalk(ivo, ctx('ivo', { flags: homeToday }));
+    if (t?.kind !== 'talk') throw new Error('no talk');
+    expect(t.view.node).toBe('homeSecret');
+    for (const r of ivo.nodes.homeSecret.replies) expect(r.effects, r.text).toContainEqual({ flag: 'ivo.secret' });
+    expect(node(ivo, { flags: { ...homeToday, 'ivo.secret': 20 } })).not.toBe('homeSecret');
+  });
+
+  test("Oren's Act 2 word after a pass never says it wasn't fast: a fast pass hears him say it was", () => {
+    const oren = SCRIPTS.oren;
+    for (const day of [10, 11, 12, 13]) {
+      const said = lines(oren, { act: 2, day, trust: 0, flags: flagsOf('oren', { 'test.fast': 4 }) }).join(' ');
+      expect(said, `day ${day}`).not.toMatch(/isn't fast|not fast/i);
+    }
+  });
 });

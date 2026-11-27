@@ -439,4 +439,11 @@ describe('the follow-up lane (Task 27-31b)', () => {
     expect(boards).toMatch(/\bSorry\b/);
     expect(boards).not.toMatch(/\bI am the one\b|\bI had not\b/);
   });
+
+  test('Sol speaks of the hut while waiting only once he has told you of it (his step 3)', () => {
+    // The day he tells step 2, before step 3 can come (a day later).
+    const tipped = { ...set(15, 'rescue'), ...set(21, F.tip), ...set(25, 'story.sol.2') };
+    expect(talk({ day: 25, act: 3, flags: tipped }).node).toBe('sitting');
+    expect(talk({ day: 25, act: 3, flags: { ...tipped, ...set(16, 'story.sol.3') } }).node).toBe('waiting');
+  });
 });

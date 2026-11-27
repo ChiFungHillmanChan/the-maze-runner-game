@@ -444,4 +444,15 @@ describe('the follow-up lane (Task 27-31b)', () => {
     }
     expect(all).not.toMatch(/(look in on|go and see|find|visit) (Bryn|Nell)/i);
   });
+
+  test("Rook's word on how the rescue ended is said once, whichever way it ended, and then his own talk comes back", () => {
+    const act2 = (rescue: TalkCtx['rescue'], more: Record<string, number> = {}) =>
+      ctx('rook', { trust: 30, day: 17, act: 2, rescue, carrying: 'meal', flags: { ...met('rook'), [F.rules]: 1, [F.tour]: 1, ...done('rescue'), ...more } });
+    for (const [rescue, hub] of [['home', 'ivoBack'], ['lost', 'ivoLost'], ['left', 'ivoLeft']] as const) {
+      const v = view(ROOK, act2(rescue));
+      expect(v.node, rescue).toBe(hub);
+      for (const r of v.replies) expect(chooseReply(ROOK, v, r.index, act2(rescue)).effects, `${rescue}: ${r.text}`).toContainEqual({ flag: 'rook.ivo' });
+      expect(view(ROOK, act2(rescue, { 'rook.ivo': 17 })).node, rescue).toBe('known');
+    }
+  });
 });

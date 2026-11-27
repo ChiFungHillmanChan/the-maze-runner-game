@@ -28,8 +28,9 @@ export const SOL: Script = {
     { when: { allFlags: ['story.sol.3', 'heard.1'], notFlag: 'story.sol.4', act: [3, 4], since: { flag: 'story.sol.3', days: 1 } }, node: 'told' },
     { when: { flag: 'story.sol.2', notFlag: 'story.sol.3', since: { flag: 'story.sol.2', days: 1 } }, node: 'saw' },
     { when: { flag: 'rescue', act: [1, 2] }, node: 'sitting' },
-    // Acts 3 and 4: once Kit has set you listening, he waits to be asked; before it, he sits with you as before.
-    { when: { allFlags: ['rescue', 'kit.tip'], act: [3, 4], notFlag: 'sol.told' }, node: 'waiting' },
+    // Acts 3 and 4: once Kit has set you listening and he has told you of the hut (step 3), he waits to be asked;
+    // before both, he sits with you as before.
+    { when: { allFlags: ['rescue', 'kit.tip', 'story.sol.3'], act: [3, 4], notFlag: 'sol.told' }, node: 'waiting' },
     { when: { flag: 'rescue', act: [3, 4], notFlag: 'sol.told' }, node: 'sitting' },
     { when: { flag: 'rescue', act: [3] }, node: 'afterTelling' },
     { when: { flag: 'rescue' }, node: 'close' },

@@ -10,9 +10,10 @@ import { metLate, type Cond, type Effect, type Reply, type Script } from '../tal
 // (P4-X19). A dead Ivo (`rescue.left`, `rescue.lost`) says nothing, so he needs no lines for those.
 //
 // A player who never spoke to him before the rescue meets him under the stone, with the choice put the same way; one who
-// meets him late hears that he is hard to catch. The walk (checkScript) allows eight free flags, a chain counting as
-// one, so the greeting's once-only mark is the chain's step 0 (`story.ivo.0`). His act lines lead his talk by day and
-// have an evening each at the fire, and each later step of the story is offered by a talk of its own.
+// meets him late hears that he is hard to catch. The walk (checkScript) allows nine free flags, a chain counting as
+// one: the ninth is the once-mark on the secret (`ivo.secret`), and the greeting's once-only mark is the chain's step 0
+// (`story.ivo.0`). His act lines lead his talk by day and have an evening each at the fire, and each later step of the
+// story is offered by a talk of its own.
 
 const met: Effect[] = [{ flag: 'met.ivo' }, { trust: 'intro' }];
 const step = (n: number): Effect[] => [{ flag: `story.ivo.${n}` }, { trust: 'storyStep' }];
@@ -46,7 +47,8 @@ export const IVO: Script = {
     { when: { flag: 'rescue.found', notFlag: 'ivo.help' }, node: 'pinned' },
     { when: { flag: 'ivo.help', notFlag: 'rescue.home' }, node: 'onTheWay' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
-    { when: { flag: 'rescue.home', notFlag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
+    // Told once, in the day or so after he is home (`ivo.secret`): either reply has heard it.
+    { when: { flag: 'rescue.home', noFlags: ['rescue.alone', 'ivo.secret'], within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.ivo.0' }, node: 'greet' },
     { when: afterRescue('rescue.alone'), node: 'askPlaceAlone' },
     { when: { ...afterRescue('rescue.home'), noFlags: ['rescue.alone'] }, node: 'askPlace' },
@@ -249,8 +251,8 @@ export const IVO: Script = {
         "The walls don't move on a whim. There's a rota to it, and it goes round and round. Once you can read it, you can see the next few nights before they come.",
       ],
       replies: [
-        { text: 'How do you read it?', next: 'rota' },
-        { text: "Tell me later. You're home, that's enough.", next: 'end' },
+        { text: 'How do you read it?', next: 'rota', effects: [{ flag: 'ivo.secret' }] },
+        { text: "Tell me later. You're home, that's enough.", next: 'end', effects: [{ flag: 'ivo.secret' }] },
       ],
     },
     rota: {

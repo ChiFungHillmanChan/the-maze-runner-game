@@ -11,6 +11,7 @@ import {
 } from '../../src/people/talk';
 import { F, MISSION_IDS, TALK_SETS, heard, mission, type MissionId, type StorySignal } from '../../src/story/ids';
 import { actFor } from '../../src/story/missions';
+import { SEED_FAULT, SEED_KINDS, seeded, seededRow, type SeededRow } from './seeded';
 
 // The written conversations (spec §6.4): every script in SCRIPTS, as Tasks 13a and 13b add them, checked for dead ends
 // and for the common set (Task 6's table); then each person's own lines.
@@ -59,51 +60,43 @@ test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () 
 }, 15_000);
 
 /**
- * `s` with a mark in front of every opener's node and after every reply that has a condition: a node of one reply
- * (a fault: it shows 1 reply) that leads on to where the opener or the reply led. The walk goes on past each mark as it
- * did before, and each mark's fault names the first combination that reaches it, so the faults map where the walk goes.
+ * Each script's seeded faults (tests/people/seeded.ts), each kind as checkScript found them without its memo: how many,
+ * and their digest. A script's edit changes its row: `node scripts/seeded-reference.mjs --write` re-derives them from
+ * the walk before the memo (talk.ts at 4f02c83, taught `noFlags` and today's flag cap), and writes nothing unless
+ * today's walk finds the very same faults on every script and every kind.
  */
-const seeded = (s: Script): Script => {
-  const nodes: Record<string, TalkNode> = {};
-  const mark = (id: string, next: string): string => {
-    nodes[id] = { lines: ['Seed.'], replies: [{ text: 'On.', next }] };
-    return id;
-  };
-  const openers = s.openers.map((o, i) => ({ ...o, node: mark(`seed.o${i}`, o.node) }));
-  for (const [id, n] of Object.entries(s.nodes)) {
-    nodes[id] = { lines: n.lines, replies: n.replies.map((r, i) => (r.when ? { ...r, next: mark(`seed.${id}.${i}`, r.next) } : r)) };
-  }
-  return { ...s, openers, nodes };
-};
-/** A list of faults, in order, as a short digest (32-bit FNV-1a). */
-const digest = (faults: readonly string[]): string => {
-  let h = 0x811c9dc5;
-  for (const ch of faults.join('\n')) h = Math.imul(h ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
-  return h.toString(16).padStart(8, '0');
-};
-/**
- * Each script's seeded faults as checkScript found them without its memo (talk.ts at 4f02c83, the walk of every
- * combination, taught `noFlags` as holds, flagsNamed and its readers read it now): how many, and their digest. A
- * script's edit changes its entry. Take the new one only once the walk without the memo gives the same faults.
- */
-const SEEDED: Record<NpcId, [number, string]> = {
-  rook: [39, '3dbd00e3'], mara: [23, '4cf5aa88'], ivo: [36, 'b10d4d7c'], cass: [32, 'd70a77a6'], oren: [33, '4cecf316'],
-  pell: [50, 'd397dd44'], juno: [25, '806760bb'], bram: [19, '0ae97a70'], tamsin: [21, 'b84acedf'], ewan: [24, '6b85dc1a'],
-  fen: [20, 'ff4230f1'], kit: [21, 'c3bf0c9b'], sol: [9, '13e06e95'], dace: [27, '301474de'], lio: [19, '94d9b22c'],
-  wren: [28, 'd8045497'], tove: [18, '37cf1872'], arlo: [18, '83290784'],
+const SEEDED: Record<NpcId, SeededRow> = {
+  rook: { few: [39, 'ebb47661'], many: [39, '3d7a59b9'], end: [39, '345d2034'], none: [1, '858a3cb3'] },
+  mara: { few: [23, '4cf5aa88'], many: [23, '0e30a43c'], end: [23, '12968d7d'], none: [1, '858a3cb3'] },
+  ivo: { few: [36, '77c318f4'], many: [36, '61c614bc'], end: [36, 'b5872168'], none: [1, '858a3cb3'] },
+  cass: { few: [32, 'd70a77a6'], many: [32, '6106e7e6'], end: [32, '1d1e9952'], none: [1, '858a3cb3'] },
+  oren: { few: [33, '4cecf316'], many: [33, '562b34ea'], end: [33, 'fcd4eb63'], none: [1, '858a3cb3'] },
+  pell: { few: [50, 'd397dd44'], many: [50, '68855404'], end: [50, 'eb945c06'], none: [1, '858a3cb3'] },
+  juno: { few: [25, '806760bb'], many: [25, '10283b2b'], end: [25, '440b65ee'], none: [1, '858a3cb3'] },
+  bram: { few: [19, '0ae97a70'], many: [19, 'fa917dd0'], end: [19, '4e2237af'], none: [1, '858a3cb3'] },
+  tamsin: { few: [21, 'b84acedf'], many: [21, 'caa3a0d7'], end: [21, '6c9f99c8'], none: [1, '858a3cb3'] },
+  ewan: { few: [24, '6b85dc1a'], many: [24, '5813a8ee'], end: [24, '980de55a'], none: [1, '858a3cb3'] },
+  fen: { few: [20, 'ff4230f1'], many: [20, 'c7ffd58d'], end: [20, '5dfa6147'], none: [1, '858a3cb3'] },
+  kit: { few: [21, 'c3bf0c9b'], many: [21, '9042c3eb'], end: [21, 'dfed1d02'], none: [1, '858a3cb3'] },
+  sol: { few: [9, '08a0440f'], many: [9, 'ac890673'], end: [9, 'e8e30a58'], none: [1, '858a3cb3'] },
+  dace: { few: [27, '301474de'], many: [27, '8aab03e2'], end: [27, 'c9b57fdb'], none: [1, '858a3cb3'] },
+  lio: { few: [19, '94d9b22c'], many: [19, 'e736dbac'], end: [19, '3170a183'], none: [1, '858a3cb3'] },
+  wren: { few: [28, 'd8045497'], many: [28, '58e90cab'], end: [28, '6e3f0fef'], none: [1, '858a3cb3'] },
+  tove: { few: [18, '37cf1872'], many: [18, '4ddd0e2e'], end: [18, 'd5a8ce84'], none: [1, '858a3cb3'] },
+  arlo: { few: [18, '83290784'], many: [18, '252183dc'], end: [18, '90c322c2'], none: [1, '858a3cb3'] },
 };
 
 test('a cheaper walk checks no less: every seeded fault is found, at the combination it was found at before', () => {
-  expect(Object.fromEntries(scripts().map(([id, s]) => {
-    const faults = checkScript(seeded(s));
-    return [id, [faults.length, digest(faults)]];
-  }))).toEqual(SEEDED);
-  // The seeding is real: the marks are the only faults.
+  expect(Object.fromEntries(scripts().map(([id, s]) => [id, seededRow(checkScript, s)]))).toEqual(SEEDED);
+  // The seeding is real: on a script with no fault of its own, the seeded faults are the only ones.
   const s = SCRIPTS.sol!;
-  const faults = checkScript(seeded(s));
-  expect(faults.length).toBeGreaterThan(0);
-  for (const f of faults) expect(f).toMatch(/^node "seed\.[^"]+" shows 1 reply at /);
-}, 15_000);
+  expect(checkScript(s)).toEqual([]);
+  for (const kind of SEED_KINDS) {
+    const faults = checkScript(seeded(s, kind));
+    expect(faults.length, kind).toBeGreaterThan(0);
+    for (const f of faults) expect(f, kind).toMatch(SEED_FAULT[kind]);
+  }
+}, 60_000);
 
 test('each script has the common set', () => {
   for (const [id, s] of scripts()) {
@@ -213,30 +206,55 @@ const EARLY_FLAGS: Record<string, number> = {
   'm.trailer': 1, 'm.arrival': 1, 'm.night1': 1, 'm.place': 1, 'rook.rules': 1, 'rook.tour': 1, name: 1,
 };
 
-test("a new game's first talk with anyone is their intro; a later first meeting may be greeted as one", () => {
+/**
+ * A game in each act, from the first day that act can come: what the story has done by then, as actFor reads it. Act 2
+ * the day after the test; Act 3 once the rescue is done and the whisperers' window open; Act 4 once the way out is found.
+ */
+const actStates = (): { act: 1 | 2 | 3 | 4; from: number; flags: Record<string, number>; rescue: TalkCtx['rescue'] }[] => {
+  const pass = CONFIG.RUNNER_TEST.day, home = { [F.test]: pass, [F.help]: W.rescue, [F.helped]: W.rescue, [F.home]: W.rescue };
+  return [
+    { act: 1, from: 1, flags: EARLY_FLAGS, rescue: 'none' },
+    { act: 2, from: pass + 1, flags: { ...EARLY_FLAGS, ...doneTo('test', pass), [F.test]: pass }, rescue: 'none' },
+    { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('forecast', W.rescue), ...home }, rescue: 'home' },
+    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('exit', W.council - 1), ...home }, rescue: 'home' },
+  ];
+};
+
+test("a new game's first talk with anyone is their intro, in whatever act it comes; a later one may be greeted as one", () => {
   for (const [id, s] of scripts()) {
     if (id === 'sol') continue; // silent until the rescue: no intro
     const met = `met.${id}`;
     const intro = s.openers[opener(s, { notFlag: met })];
-    // Ahead of the intro, only an opener a story flag, an act after the first or a later day gates.
+    // Ahead of the intro, only another first meeting (so an intro: the common set checks its shape), and one a story
+    // flag, an act after the first or a later day gates.
     for (const o of s.openers.slice(0, s.openers.indexOf(intro))) {
+      expect(o.when.notFlag, `${id}: ${o.node} ahead of the intro`).toBe(met);
       const late = !!o.when.flag || !!o.when.allFlags?.length || (!!o.when.act && !o.when.act.includes(1)) || (o.when.days?.[0] ?? 0) >= LATE_MEETING_DAY;
       expect(late, `${id}: ${o.node} ahead of the intro`).toBe(true);
     }
-    // The first days (an arrival's, from the day they come up), whatever has happened by then: the intro.
-    const first = npcDef(id).arrivesOn ?? 1;
-    const { [met]: _self, ...early } = EARLY_FLAGS;
-    for (const day of [first, first + 1, first + 2].filter((d) => d < LATE_MEETING_DAY || d === first)) {
-      for (const flags of [{}, early]) {
-        for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
-          for (const trust of [0, 30, 60, 90]) {
-            const t = openTalk(s, ctx(id, { day, phase, trust, flags }));
-            expect(t?.kind === 'talk' && t.view.node, `${id}: day ${day}, ${phase}, trust ${trust}`).toBe(intro.node);
+    // The first days (an arrival's from the day they come up, in any act that can be on then), whatever has happened
+    // by then: the intro.
+    const first = npcDef(id).arrivesOn;
+    for (const day of first === undefined ? [1, 2, 3] : [first, first + 1, first + 2]) {
+      const states = actStates().filter((st) => day >= st.from && actFor(st.flags, day, Object.hasOwn(st.flags, mission('test'))) === st.act);
+      expect(states.length, `${id}: day ${day}`).toBeGreaterThan(0);
+      for (const st of states) {
+        const { [met]: _self, ...flags } = st.flags;
+        for (const start of st.act === 1 ? [{}, flags] : [flags]) {
+          for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
+            for (const trust of [0, 30, 60, 90]) {
+              const t = openTalk(s, ctx(id, { day, act: st.act, phase, trust, flags: start, rescue: st.rescue }));
+              expect(t?.kind === 'talk' && t.view.node, `${id}: day ${day}, act ${st.act}, ${phase}, trust ${trust}`).toBe(intro.node);
+            }
           }
         }
       }
     }
   }
+  // The arrivals come in the later acts: Tove in the first two, Arlo in any of the first three.
+  const acts = (id: NpcId) => actStates().filter((st) => npcDef(id).arrivesOn! >= st.from).map((st) => st.act);
+  expect(acts('tove')).toEqual([1, 2]);
+  expect(acts('arlo')).toEqual([1, 2, 3]);
 });
 
 test("from the fourth day, nobody greets a first meeting as the newcomer's: their late intro does not", () => {

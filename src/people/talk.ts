@@ -118,7 +118,7 @@ export interface TalkView {
 }
 
 /** What a script may hold (checkScript): line and reply lengths, replies a node shows, and flags a script names. */
-export const TALK_LIMITS = Object.freeze({ line: 200, reply: 80, minReplies: 2, maxReplies: 4, flags: 8 });
+export const TALK_LIMITS = Object.freeze({ line: 200, reply: 80, minReplies: 2, maxReplies: 4, flags: 9 });
 
 /**
  * The first day a first meeting is late (P4-PF13): by then the newcomer has been here a while, and an intro that greets
@@ -376,9 +376,42 @@ function conditions(s: Script, everyday = true): Cond[] {
   return out;
 }
 
+/**
+ * What a field of Cond reads: the story's flags or the player's hands (which a talk changes, by its replies' effects),
+ * or one of what a talk leaves as it is: the trust, the day, the phase, the act, a meeting, a duty, or an extra
+ * (the rescue, the stores, the place: extrasFor's). checkScript splits a condition by it and walks each axis by it.
+ */
+export type CondReads = 'flags' | 'hands' | 'trust' | 'day' | 'phase' | 'act' | 'meeting' | 'duty' | 'extra';
+
+/** What each field of Cond reads, every field named: a new field does not compile until it says what it reads. */
+export const COND_READS = {
+  trust: 'trust', act: 'act', days: 'day', phase: 'phase',
+  flag: 'flags', notFlag: 'flags', since: 'flags', within: 'flags', allFlags: 'flags', noFlags: 'flags',
+  carrying: 'hands', meeting: 'meeting', dutyToday: 'duty', rescue: 'extra', stores: 'extra', at: 'extra',
+} satisfies Record<keyof Cond, CondReads>;
+
+/** The fields of Cond that read `R`. */
+type Reading<R extends CondReads> = { [K in keyof Cond]-?: (typeof COND_READS)[K] extends R ? K : never }[keyof Cond];
+/** The fields of Cond that read the flags. */
+type FlagField = Reading<'flags'>;
+/** The flags each of those fields names: every one, so a new flag field does not compile until it gives its names. */
+const FLAG_NAMES: { [K in FlagField]: (v: NonNullable<Cond[K]>) => readonly string[] } = {
+  flag: (f) => [f], notFlag: (f) => [f], since: (s) => [s.flag], within: (w) => [w.flag], allFlags: (fs) => fs, noFlags: (fs) => fs,
+};
+const FLAG_FIELDS = Object.keys(FLAG_NAMES) as FlagField[];
+
 /** The flags a condition reads. */
 const flagsRead = (c: Cond): string[] =>
-  [c.flag, c.notFlag, c.since?.flag, c.within?.flag, ...(c.allFlags ?? []), ...(c.noFlags ?? [])].filter((f): f is string => f !== undefined);
+  FLAG_FIELDS.flatMap((k) => (c[k] === undefined ? [] : FLAG_NAMES[k](c[k] as never)));
+
+/** The fields of `c` that read `reads`, alone; null when it has none. */
+function readOf(c: Cond, reads: CondReads): Cond | null {
+  let out: Record<string, unknown> | null = null;
+  for (const k of Object.keys(c) as (keyof Cond)[]) if (c[k] !== undefined && COND_READS[k] === reads) (out ??= {})[k] = c[k];
+  return out as Cond | null;
+}
+/** Whether any of `conds` reads `reads`. */
+const anyReads = (conds: readonly Cond[], reads: CondReads): boolean => conds.some((c) => readOf(c, reads) !== null);
 
 /** Every flag a script names, in its conditions and its replies' effects, sorted. */
 function flagsNamed(s: Script): string[] {
@@ -389,12 +422,16 @@ function flagsNamed(s: Script): string[] {
 }
 
 /**
- * A condition in three parts, which hold together exactly when it does: what reads the flags, what reads the hands, and
- * the rest (`fixed`), which nothing in a talk changes. Every field of Cond is in one of them.
+ * A condition in three parts, which hold together exactly when it does (holds asks every field alone): what reads the
+ * flags, what reads the hands, and the rest (`fixed`), which nothing in a talk changes. COND_READS sorts every field.
  */
 function partsOf(c: Cond): { fixed: Cond; flags: Cond; hands: Cond } {
-  const { flag, notFlag, allFlags, noFlags, since, within, carrying, ...fixed } = c;
-  return { fixed, flags: { flag, notFlag, allFlags, noFlags, since, within }, hands: { carrying } };
+  const parts: Record<'fixed' | 'flags' | 'hands', Record<string, unknown>> = { fixed: {}, flags: {}, hands: {} };
+  for (const k of Object.keys(c) as (keyof Cond)[]) {
+    const reads = COND_READS[k];
+    parts[reads === 'flags' || reads === 'hands' ? reads : 'fixed'][k] = c[k];
+  }
+  return parts as { fixed: Cond; flags: Cond; hands: Cond };
 }
 
 /** The conditions on the replies of every node a talk at `node` can reach, by any of its replies. */
@@ -509,6 +546,9 @@ function flagVariables(names: readonly string[], conds: readonly Cond[]): FlagSt
 
 /** What else the walk varies, for the conditions a script has: the rescue's outcome, the stores and the partner's place. */
 type Extra = { rescue: RescueOutcome; stores: Stores; at: PlaceId | undefined };
+/** The extras COND_READS names are Extra's, each way: a field it calls an extra does not compile until it is walked. */
+const EXTRAS_WALKED: [Reading<'extra'>, keyof Extra] extends [keyof Extra, Reading<'extra'>] ? true : never = true;
+void EXTRAS_WALKED;
 
 /**
  * What else the walk tries, kept small because every one multiplies the rest of the walk. The defaults first: the
@@ -568,8 +608,8 @@ const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
  *
  * First what can be read off the page: an opener or a reply leading to no node; an empty line or reply; a line over 200
  * characters or a reply over 80, measured with a longest name in place of `{name}`; a storyTopics step (2, 3, 4)
- * missing or repeated; a flag name setFlag would refuse; more than 8 flags named. A chain (`story.<id>.N`, or the
- * `m.<id>` missions) counts as one flag, and `allFlags` and `noFlags` names count too.
+ * missing or repeated; a flag name setFlag would refuse; more than TALK_LIMITS.flags (9) flags named. A chain
+ * (`story.<id>.N`, or the `m.<id>` missions) counts as one flag, and `allFlags` and `noFlags` names count too.
  *
  * Then, unless there are too many flags, a walk under every combination of: trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9,
  * 18 and 34, and either side of each end of the script's own day ranges (daysFor); the four phases; every subset of the
@@ -631,18 +671,18 @@ export function checkScript(s: Script): string[] {
   }
 
   const conds = conditions(s);
-  const named = (k: 'meeting' | 'dutyToday'): boolean[] => (conds.some((c) => c[k] !== undefined) ? [false, true] : [false]);
-  const meetings = named('meeting'), duties = named('dutyToday');
-  const hands = deciding.some((c) => c.carrying !== undefined) ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
+  const both = (reads: CondReads): boolean[] => (anyReads(conds, reads) ? [false, true] : [false]);
+  const meetings = both('meeting'), duties = both('duty');
+  const hands = anyReads(deciding, 'hands') ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
   const extras = extrasFor(conds);
   const blank: TalkCtx = { npc: s.npc, trust: 0, day: 0, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false, name: null, ...extras[0] };
   /**
-   * The values in `values` that read some condition's `field` unlike every value before them (`put` sets one in a
-   * context). Two values every condition reads alike walk alike, and the first is walked first, so only it is kept: a
-   * field no condition reads keeps its first value alone.
+   * The values in `values` that some condition, through its fields that read `reads` (COND_READS), reads unlike every
+   * value before them (`put` sets one in a context). Two values every condition reads alike walk alike, and the first
+   * is walked first, so only it is kept: an axis no condition reads keeps its first value alone.
    */
-  const telling = <T>(values: readonly T[], field: 'trust' | 'days' | 'phase' | 'act', put: (v: T) => Partial<TalkCtx>): T[] => {
-    const readers = deciding.filter((c) => c[field] !== undefined).map((c): Cond => ({ [field]: c[field] }));
+  const telling = <T>(values: readonly T[], reads: 'trust' | 'day' | 'phase' | 'act', put: (v: T) => Partial<TalkCtx>): T[] => {
+    const readers = deciding.flatMap((c) => readOf(c, reads) ?? []);
     const readings = new Set<string>();
     return values.filter((v) => {
       const c = { ...blank, ...put(v) };
@@ -653,7 +693,7 @@ export function checkScript(s: Script): string[] {
     });
   };
   const trusts = telling(CHECK_TRUST, 'trust', (trust) => ({ trust }));
-  const days = telling(daysFor(deciding), 'days', (day) => ({ day }));
+  const days = telling(daysFor(deciding), 'day', (day) => ({ day }));
   const phases = telling(CHECK_PHASES, 'phase', (phase) => ({ phase }));
   const acts = telling(CHECK_ACTS, 'act', (act) => ({ act }));
   // Each variable's states, counted through like digits, the first fastest.
@@ -713,7 +753,7 @@ export function checkScript(s: Script): string[] {
       walks: scope !== null,
       fixed: (scope ?? []).map((c) => partsOf(c).fixed),
       flags: [...new Set((scope ?? []).flatMap(flagsRead))],
-      readsHands: (scope ?? []).some((c) => c.carrying !== undefined),
+      readsHands: anyReads(scope ?? [], 'hands'),
       /** Each way the scope's fixed parts read, and each way its flags' ages stand, by number. */
       readings: new Map<string, number>(),
       ageSets: new Map<string, number>(),

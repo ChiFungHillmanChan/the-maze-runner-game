@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { applyEffects, caughtLine, checkScript, chooseReply, offers, openTalk, TalkSession, TALK_LIMITS, type Cond, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
+import {
+  applyEffects, caughtLine, checkScript, chooseReply, COND_READS, offers, openTalk, TalkSession, TALK_LIMITS, type Cond, type CondReads, type Script,
+  type TalkCtx, type TalkView,
+} from '../../src/people/talk';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 
 // The talk engine (spec §6.4): written lines gated on trust, act, day and flags, replies that lead on and carry
@@ -392,6 +395,12 @@ describe('the story in a talk', () => {
   });
 });
 
+/** The flag cap (TALK_LIMITS.flags), and the fault one flag past it gives. */
+const CAP = TALK_LIMITS.flags;
+const OVER = new RegExp(`^${CAP + 1} flags, more than ${CAP}: `);
+/** `n` free flags of their own. */
+const own = (n: number) => Array.from({ length: n }, (_, i) => ({ flag: `f.${i}` }));
+
 describe('checkScript and the story', () => {
   /** A sound script with a hook for the conditions under test. */
   const withReplies = (replies: Script['nodes'][string]['replies']): Script => ({
@@ -405,27 +414,26 @@ describe('checkScript and the story', () => {
     const chain = Array.from({ length: 9 }, (_, i) => `story.bram.${i + 1}`);
     const s = withReplies([end('A.', { effects: chain.map((flag) => ({ flag })) }), end('B.')]);
     expect(checkScript(s)).toEqual([]);
-    // Eight more of its own, and the chain makes nine: over.
-    const eight = Array.from({ length: 8 }, (_, i) => ({ flag: `f.${i}` }));
-    s.nodes.n.replies[1].effects = eight;
-    expect(checkScript(s)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
-    // Seven and the chain: eight, fine.
-    s.nodes.n.replies[1].effects = eight.slice(1);
+    // The cap's worth of its own, and the chain makes one over.
+    s.nodes.n.replies[1].effects = own(CAP);
+    expect(checkScript(s)).toEqual([expect.stringMatching(OVER)]);
+    // One fewer and the chain: at the cap, fine.
+    s.nodes.n.replies[1].effects = own(CAP - 1);
     expect(checkScript(s)).toEqual([]);
     // Two people's chains are two flags.
     s.nodes.n.replies[0].effects = [{ flag: 'story.bram.1' }, { flag: 'story.juno.1' }];
-    s.nodes.n.replies[1].effects = eight.slice(2);
+    s.nodes.n.replies[1].effects = own(CAP - 2);
     expect(checkScript(s)).toEqual([]);
-    s.nodes.n.replies[1].effects = eight.slice(1);
-    expect(checkScript(s)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
+    s.nodes.n.replies[1].effects = own(CAP - 1);
+    expect(checkScript(s)).toEqual([expect.stringMatching(OVER)]);
   }, 15_000);
 
   test('the mission flags count as one ordered chain, and a chain is walked in order', () => {
     const missions = ['m.place', 'm.test', 'm.rescue', 'm.council', 'm.final', 'm.end', 'm.kill', 'm.code', 'm.exit'];
     const s = withReplies([end('A.', { effects: missions.map((flag) => ({ flag })) }), end('B.')]);
     expect(checkScript(s)).toEqual([]); // nine missions, one flag
-    s.nodes.n.replies[1].effects = Array.from({ length: 8 }, (_, i) => ({ flag: `f.${i}` }));
-    expect(checkScript(s)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
+    s.nodes.n.replies[1].effects = own(CAP);
+    expect(checkScript(s)).toEqual([expect.stringMatching(OVER)]);
     // The test comes after the place: five replies that show only with the test passed and the place not are never on show.
     const crowd = (when: Script['nodes'][string]['replies'][number]['when']) => Array.from({ length: 5 }, (_, i) => end(`C${i}.`, { when }));
     const ordered = withReplies([end('A.'), end('B.'), ...crowd({ flag: 'm.test', notFlag: 'm.place' })]);
@@ -472,10 +480,34 @@ describe('checkScript and the story', () => {
   });
 
   test('allFlags join the flags a script names, and at costs no flag', () => {
-    const many = withReplies([end('A.', { when: { allFlags: Array.from({ length: 9 }, (_, i) => `f.${i}`) } }), end('B.')]);
-    expect(checkScript(many)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
-    const eight = withReplies([end('A.', { when: { allFlags: Array.from({ length: 8 }, (_, i) => `f.${i}`), at: ['fields', 'cookhouse'] } }), end('B.'), end('C.')]);
-    expect(checkScript(eight)).toEqual([]);
+    const many = withReplies([end('A.', { when: { allFlags: own(CAP + 1).map((e) => e.flag) } }), end('B.')]);
+    expect(checkScript(many)).toEqual([expect.stringMatching(OVER)]);
+    const full = withReplies([end('A.', { when: { allFlags: own(CAP).map((e) => e.flag), at: ['fields', 'cookhouse'] } }), end('B.'), end('C.')]);
+    expect(checkScript(full)).toEqual([]);
+  });
+
+  test('noFlags join the flags a script names, and the walk sets them', () => {
+    // Named nowhere else, they count toward the cap.
+    const many = withReplies([end('A.', { when: { noFlags: own(CAP + 1).map((e) => e.flag) } }), end('B.')]);
+    expect(checkScript(many)).toEqual([expect.stringMatching(OVER)]);
+    const full = withReplies([end('A.', { when: { noFlags: own(CAP).map((e) => e.flag) } }), end('B.'), end('C.')]);
+    expect(checkScript(full)).toEqual([]);
+    // And walked: an opener that holds only while `f.0` is not set leaves nothing to open once it is.
+    const lone = withReplies([end('A.'), end('B.')]);
+    lone.openers = [{ when: { noFlags: ['f.0'] }, node: 'n' }];
+    expect(checkScript(lone)).toEqual([expect.stringMatching(/^no opener or silent line holds at .*flags f\.0\b/)]);
+  });
+
+  test('every field of Cond says what it reads (COND_READS), so a field it does not name does not compile', () => {
+    const exact: Record<keyof Cond, CondReads> = COND_READS;
+    // @ts-expect-error a table that leaves a field of Cond out
+    const short: Record<keyof Cond, CondReads> = { trust: 'trust' };
+    // @ts-expect-error a table with a field Cond has not got
+    const long: Record<keyof Cond, CondReads> = { ...COND_READS, shoes: 'hands' };
+    void [short, long];
+    // The walk splits by it: the flags and the hands apart from the rest.
+    expect(Object.entries(exact).filter(([, r]) => r === 'flags').map(([k]) => k).sort()).toEqual(['allFlags', 'flag', 'noFlags', 'notFlag', 'since', 'within']);
+    expect(Object.entries(exact).filter(([, r]) => r === 'hands').map(([k]) => k)).toEqual(['carrying']);
   });
 
   test('a line is measured with a 16-letter name for {name}', () => {
@@ -534,11 +566,12 @@ describe('checkScript', () => {
     expect(checkScript(broken((s) => { s.storyTopics.push({ step: 2, topic: 'again' }); }))).toEqual(['storyTopics: step 2 is repeated']);
   });
 
-  test('more than 8 flags is a fault of its own; so is a flag name setFlag would refuse', () => {
-    const nine = broken((s) => {
-      s.nodes.who.replies[0].effects = ['a.1', 'a.2', 'a.3', 'a.4', 'a.5', 'a.6', 'a.7', 'a.8'].map((flag) => ({ flag }));
+  test('more than TALK_LIMITS.flags (9) flags is a fault of its own; so is a flag name setFlag would refuse', () => {
+    expect(TALK_LIMITS.flags).toBe(9); // ruling P4-X47 (8 until then)
+    const ten = broken((s) => {
+      s.nodes.who.replies[0].effects = ['a.1', 'a.2', 'a.3', 'a.4', 'a.5', 'a.6', 'a.7', 'a.8', 'a.9'].map((flag) => ({ flag }));
     });
-    expect(checkScript(nine)).toEqual(['9 flags, more than 8: a.1 a.2 a.3 a.4 a.5 a.6 a.7 a.8 met.bram']);
+    expect(checkScript(ten)).toEqual(['10 flags, more than 9: a.1 a.2 a.3 a.4 a.5 a.6 a.7 a.8 a.9 met.bram']);
     expect(checkScript(broken((s) => { s.nodes.who.replies[0].effects = [{ flag: 'Met Bram' }]; }))).toEqual(['not a flag name: "Met Bram"']);
     expect(checkScript(broken((s) => {
       s.nodes.who.replies.push({ text: 'Odd.', when: { since: { flag: '', days: 1 } }, next: 'end' });

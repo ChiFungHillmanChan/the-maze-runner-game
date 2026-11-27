@@ -311,7 +311,7 @@ export const OREN: Script = {
   everyday: [
     // The acts, by day, ahead of the bands (which are Act 1's).
     { text: "So you run now. Don't get comfortable. I'm still the fast one.", when: { act: [2] } },
-    { text: "You passed the test. Fine. Passing isn't fast. Just so we're clear.", when: { act: [2] } },
+    { text: "You passed the test. Fine. Passing's the easy part. Just so we're clear.", when: { act: [2] } },
     { text: "Everyone's jumpy. Fine by me. Jumpy people get home quicker.", when: { act: [3] } },
     { text: "I've been running my route faster lately. Not because I'm scared. Don't.", when: { act: [3] } },
     { text: "Whatever Rook's planning, I've been resting my legs for it. Don't tell him.", when: { act: [4] } },
