@@ -254,14 +254,14 @@ export const MARA: Script = {
     },
     trained: {
       lines: [
-        'Bryn. I trained Bryn for most of a season. Quick, careful, better at corners than I ever was.',
-        'One morning, at a junction, Bryn stopped. Left or right, either would have done. Stood there until I came back for them.',
-        "I brought Bryn home. Bryn never ran again, and a fever took them before the year was out. I never asked about the junction. I think I knew.",
+        'Ansel. I trained Ansel for most of a season. Quick, careful, better at corners than I ever was.',
+        'One morning, at a junction, Ansel stopped. Left or right, either would have done. Stood there until I came back for them.',
+        "I brought Ansel home. Ansel never ran again, and a fever took them before the year was out. I never asked about the junction. I think I knew.",
         'Nobody comes apart out there. They come apart a day later, in the safe place.',
       ],
       replies: [
         { text: "It wasn't your doing.", next: 'end', effects: step(2) },
-        { text: 'Do you still think about Bryn?', next: 'end', effects: step(2) },
+        { text: 'Do you still think about Ansel?', next: 'end', effects: step(2) },
       ],
     },
     timingOffer: {
@@ -275,7 +275,7 @@ export const MARA: Script = {
       lines: [
         "I can't count past forty. You know that. The stone helps, but it doesn't tell me when to turn back.",
         "So on a run with me, you keep the time. Out loud, under your breath, however you like. When it's up, say so. I turn. No argument.",
-        "I've never let anyone do that. Not Bryn. Not anyone.",
+        "I've never let anyone do that. Not Ansel. Not anyone.",
       ],
       replies: [
         { text: "I'll keep it.", next: 'counted', effects: step(3) },

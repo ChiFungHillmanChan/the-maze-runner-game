@@ -1,4 +1,5 @@
-import type { Effect, Reply, Script } from '../talk';
+import { mission } from '../../story/ids';
+import type { Cond, Effect, Reply, Script } from '../talk';
 
 // Arlo, the herder's hand, who comes up in the cage on day 34 (spec §6.6, ruling C9): anxious, apologetic and
 // careful, afraid of losing what he has only just learned. The newcomer greets him, as with Tove. His day lines start
@@ -9,6 +10,12 @@ import type { Effect, Reply, Script } from '../talk';
 // for the acts and the rescue lead in his everyday, from the day he comes up.
 
 const met: Effect[] = [{ flag: 'met.arlo' }, { trust: 'intro' }];
+/** The rescue's end in the days before he heard of it: its mission done within five days, once he is up. */
+const ended = (outcome: 'home' | 'lost' | 'left'): Cond => ({ days: [34, Infinity], rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** His first days up, after a rescue that ended before he came: he hears of it then. */
+const firstDays = (outcome: 'home' | 'lost' | 'left'): Cond => ({ days: [34, 38], rescue: [outcome] });
+/** A reaction, said in the days after the rescue ends or in his first days up, whichever comes later. */
+const reaction = (text: string, outcome: 'home' | 'lost' | 'left') => [{ text, when: ended(outcome) }, { text, when: firstDays(outcome) }];
 const step = (n: number): Effect[] => [{ flag: `story.arlo.${n}` }, { trust: 'storyStep' }];
 const step1 = step(1);
 const greeted: Effect[] = [{ flag: 'arlo.greeted' }];
@@ -204,13 +211,15 @@ export const ARLO: Script = {
   // From the day he comes up: four, in place of the six. In turn by day, day 34 takes the second of the first pair: the
   // one that needs no night here behind it (ruling P2-R34).
   everyday: [
-    // Act 3, after the rescue (he comes up on day 34, when no outcome can still wait in Act 2): he never met Ivo, but he has a stone for every name he is told.
-    { text: "Everyone says Ivo's name with a smile. That's an easy one to keep. I've a stone for it already.", when: { days: [34, Infinity], act: [3], rescue: ['home'] } },
-    { text: "They say you went out for somebody in the dark. I've put a stone aside for that. Don't tell me which.", when: { days: [34, Infinity], act: [3], rescue: ['home'] } },
-    { text: "They say Ivo's gone. I never met him. I've a stone for him anyway, so somebody does.", when: { days: [34, Infinity], act: [3], rescue: ['lost'] } },
-    { text: 'Nobody says his name now. I say it over the stone, quietly, at night. Is that all right?', when: { days: [34, Infinity], act: [3], rescue: ['lost'] } },
-    { text: "People stop talking when I ask about Ivo. I've a stone for him anyway. Somebody should keep it.", when: { days: [34, Infinity], act: [3], rescue: ['left'] } },
-    { text: "I don't know what happened out there, and I'm not going to ask. I keep his name, in case it helps.", when: { days: [34, Infinity], act: [3], rescue: ['left'] } },
+    // The rescue (he comes up on day 34; it may have ended before, or end after): in the five days after it ends, or in
+    // his first days up if it ended before he came, whichever act that is. Each line is said under both gates. He may or
+    // may not have known Ivo, but he has a stone for every name he is told.
+    ...reaction("Everyone says Ivo's name with a smile. That's an easy one to keep. I've a stone for it already.", 'home'),
+    ...reaction("They say you went out after Ivo. I've put a stone aside for that. It's yours, not his.", 'home'),
+    ...reaction("They say Ivo's gone. I've a stone for him, so somebody keeps him. I hope that's all right.", 'lost'),
+    ...reaction('Nobody says his name now. I say it over the stone, quietly, at night. Is that all right?', 'lost'),
+    ...reaction("People stop talking when I ask about Ivo. I've a stone for him anyway. Somebody should keep it.", 'left'),
+    ...reaction("I don't know what happened out there, and I'm not going to ask. I keep his name, in case it helps.", 'left'),
     // The acts.
     { text: "Everyone's gone quiet near the gate. I don't know why. I've learned not to ask twice. Mostly.", when: { days: [34, Infinity], act: [2] } },
     { text: "Fen says the runners all look tired. She'd know, she says. I think she wants to be one.", when: { days: [34, Infinity], act: [2] } },

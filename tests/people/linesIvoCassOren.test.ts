@@ -371,3 +371,29 @@ describe('the follow-up lane (Task 27-31b)', () => {
     }
   });
 });
+
+describe('the final review (lane W): the rescue, true on every path (B1 Important 1 to 6)', () => {
+  const cass = SCRIPTS.cass, ivo = SCRIPTS.ivo;
+  /** Every reply on show at the talk `o` opens, each with the lines of the node it leads to. */
+  const repliesOf = (s: Script, o: Partial<TalkCtx>) => {
+    const t = openTalk(s, ctx(s.npc, o));
+    if (t?.kind !== 'talk') throw new Error(`${s.npc}: no talk`);
+    return t.view.replies.map((r) => {
+      const next = s.nodes[t.view.node].replies[r.index].next;
+      return { text: r.text, next, lines: next === 'end' ? [] : s.nodes[next].lines };
+    });
+  };
+
+  test("Ivo's word for Cass can be passed on: when he asked you to tell her, her talk after a left or a lost Ivo lets you", () => {
+    // He asks it only as you go: the reply that leaves him.
+    expect(ivo.nodes.leaving.lines.join(' ')).toMatch(/Tell Cass I took the Grumbler too wide/);
+    for (const [outcome, set] of [['left', { 'rescue.found': 0, 'ivo.leave': 0, 'rescue.left': 0 }], ['lost', { 'rescue.found': 1, 'ivo.leave': 1, 'rescue.lost': 0 }]] as const) {
+      const told = repliesOf(cass, { flags: flagsOf('cass', set) }).filter((r) => r.lines.join(' ').match(/Grumbler/));
+      expect(told, outcome).toHaveLength(1);
+      expect(told[0].text, outcome).toMatch(/Ivo/);
+      // Without his asking, nothing to pass on.
+      const { 'ivo.leave': _asked, ...unasked } = set;
+      expect(repliesOf(cass, { flags: flagsOf('cass', unasked) }).some((r) => /Grumbler/.test(r.lines.join(' '))), `${outcome}, never asked`).toBe(false);
+    }
+  });
+});

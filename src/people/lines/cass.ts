@@ -24,6 +24,8 @@ const introReplies: Reply[] = [
 const story: Reply = { text: "What's that tune you hum on your way to the gate?", when: { notFlag: 'story.cass.1' }, next: 'hum' };
 /** What offers step `n`: step n-1 told, and her trusting you enough to say more (the third waits for you to run). */
 const asks = (n: number, extra: Cond = {}): Cond => ({ flag: `story.cass.${n - 1}`, notFlag: `story.cass.${n}`, trust: [2, 3], ...extra });
+/** Ivo's word for her, when he asked you to tell her (ivo.leave), from her talk after a left or a lost Ivo. */
+const passOn: Reply = { text: 'Ivo asked me to tell you something.', when: { flag: 'ivo.leave' }, next: 'grumbler' };
 /** A reaction to the rescue's ending, for `days` after it. */
 const after = (flag: string, days: number): Cond => ({ flag, within: { flag, days } });
 
@@ -191,11 +193,12 @@ export const CASS: Script = {
     lost: {
       lines: [
         'You found him. I keep coming back to that. Somebody found him.',
-        "One day I'll want to know what he said to you out there. Not yet.",
+        "One day I'll want to hear all he said to you out there. Not all of it yet.",
       ],
       replies: [
         { text: "I'm sorry, Cass.", next: 'end' },
         { text: "I'll tell you whenever you ask.", next: 'end' },
+        passOn,
       ],
     },
     left: {
@@ -205,6 +208,19 @@ export const CASS: Script = {
       ],
       replies: [
         { text: "I couldn't carry him.", next: 'end' },
+        { text: "I'm sorry, Cass.", next: 'end' },
+        passOn,
+      ],
+    },
+    // Ivo's word for her, when he asked you to pass it on (as you left him: ivo.leave).
+    grumbler: {
+      lines: [
+        'The Grumbler. Too wide.',
+        "He always swung out round that stretch to hear it grumble. I told him it would cost him one day. So that's him telling me I was right. He hated that.",
+        'Thank you for bringing it. He was still talking out there, then. That sounds like him.',
+      ],
+      replies: [
+        { text: 'He was.', next: 'end' },
         { text: "I'm sorry, Cass.", next: 'end' },
       ],
     },

@@ -357,3 +357,26 @@ describe("the people's own lines", () => {
     for (const text of lines(script('juno'))) expect(text, text).not.toMatch(/bearings/i);
   });
 });
+
+describe('the final review (lane W): the rescue, true on every path (B1 Important 1 to 6)', () => {
+  /** Juno's talk at dusk, at trust level 1, a duty with her done. */
+  const dusk = (o: Partial<TalkCtx> = {}) =>
+    nodeOf('juno', ctx('juno', { phase: 'dusk', act: 2, day: 16, ...o, flags: { ...known('juno'), ...o.flags } })).lines.join(' ');
+  const ALL_IN = /Everyone is in|good day/i;
+
+  test('Juno does not call it a good day, with everyone in, on an evening Ivo is out there, or the evening he was left or lost', () => {
+    expect(dusk()).toMatch(ALL_IN);
+    // Found, and not yet home: out in the maze at dusk.
+    for (const day of [16, 17, 18]) expect(dusk({ day, flags: { [F.found]: 16 } }), `day ${day}`).not.toMatch(ALL_IN);
+    for (const rescue of ['left', 'lost'] as const) {
+      for (const ago of [0, 1]) {
+        const flags = { [F.found]: 16, [rescue === 'left' ? F.left : F.lost]: 16, [mission('rescue')]: 16 };
+        expect(dusk({ day: 16 + ago, rescue, flags }), `${rescue}, ${ago} days on`).not.toMatch(ALL_IN);
+      }
+      // Two days on, the evening is the ordinary one again: everyone who is left is in.
+      expect(dusk({ day: 18, rescue, flags: { [F.found]: 16, [mission('rescue')]: 16 } })).toMatch(ALL_IN);
+    }
+    // Home: everyone is in.
+    expect(dusk({ day: 17, rescue: 'home', flags: { [F.found]: 16, [F.home]: 17, [mission('rescue')]: 17 } })).toMatch(ALL_IN);
+  });
+});

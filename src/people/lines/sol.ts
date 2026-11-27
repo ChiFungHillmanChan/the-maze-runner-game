@@ -36,10 +36,10 @@ export const SOL: Script = {
     { when: { flag: 'rescue' }, node: 'close' },
   ],
   nodes: {
-    // Step 2: his first words, to the one who stayed out there for Ivo.
+    // Step 2: his first words, to the one who went out after Ivo (brought in, or home on his own from the cache).
     first: {
       lines: [
-        "You stayed out there for him, {name}. I didn't think anyone here still would.",
+        "You went out after him, {name}. I didn't think anyone here still would.",
         "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.",
         "That's the most I've said in one go for ages. It sounds strange out loud.",
       ],

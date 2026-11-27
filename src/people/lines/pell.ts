@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config';
-import { metLate, type Effect, type Reply, type Script } from '../talk';
+import { mission } from '../../story/ids';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the runners' map in the Chart House and hands it,
 // with its schedule, to a newcomer only once they are a runner (§8). The common set, plus her word, in Act 1, that the
@@ -29,6 +30,11 @@ const boardReplies: Reply[] = [
 ];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'Why start the chart again when nothing has changed?', when: { notFlag: 'story.pell.1' }, next: 'cleanSheet' };
+/**
+ * Her last step, the sheet handed over: at her close level, once the rescue is over and from her forecast's day
+ * (MAP.pellDay), since her forecast never comes before both (people/runner pellForecastDue).
+ */
+const handWhen: Cond = { trust: [3, 3], allFlags: ['story.pell.3', mission('rescue')], days: [CONFIG.MAP.pellDay, Infinity] };
 
 export const PELL: Script = {
   npc: 'pell',
@@ -39,7 +45,10 @@ export const PELL: Script = {
     // The personal story, in turn: offered at her next talk until it is taken up.
     { when: { trust: [2, 3], flag: 'story.pell.1', notFlag: 'story.pell.2' }, node: 'markOffer', everyday: true },
     { when: { trust: [2, 3], flag: 'story.pell.2', notFlag: 'story.pell.3' }, node: 'checkOffer', everyday: true },
-    { when: { trust: [3, 3], allFlags: ['story.pell.3', 'm.firstrun'], notFlag: 'story.pell.4' }, node: 'handOffer', everyday: true },
+    // An Ivo brought home brought the board its forecast, and hers never comes: her sheet is one to check it by. Home on
+    // his own (rescue.alone), lost or left, her forecast is the sheet itself.
+    { when: { ...handWhen, rescue: ['home'], noFlags: ['story.pell.4', 'rescue.alone'] }, node: 'handOfferHome', everyday: true },
+    { when: { ...handWhen, notFlag: 'story.pell.4' }, node: 'handOffer', everyday: true },
     // The board, by day, once you have been out and back: the first time, then how the rescue ended (Act 2), then the later
     // acts, and otherwise the plain offer. Each leads on to her ordinary talk.
     { when: { flag: 'm.firstrun', within: { flag: 'm.firstrun', days: 1 }, phase: ['day'] }, node: 'boardFirst', everyday: true },
@@ -264,6 +273,26 @@ export const PELL: Script = {
       lines: [
         "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a runner the sheet. I read it out and watch their faces.",
         "That's no way to trust someone. So, here: the sheet itself, as soon as it's drawn. If it's wrong, it's my fault. I want you to know that I know that.",
+      ],
+      replies: [
+        { text: "I'll keep it safe.", next: 'end', effects: step(4) },
+        { text: "I'll check it against the walls.", next: 'end', effects: step(4) },
+      ],
+    },
+    handOfferHome: {
+      lines: ["I've something for you. I don't give it to people. It's the schedule, written out."],
+      replies: [
+        { text: 'Go on.', next: 'handoverHome' },
+        { text: 'Another time.', next: 'end' },
+        askBoard,
+      ],
+    },
+    // The board has read that far ahead since Ivo came home with you: her sheet checks it.
+    handoverHome: {
+      lines: [
+        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a runner the sheet. I read it out and watch their faces.",
+        "Your board already reads that far ahead, since Ivo came home. I check it against my sheet every evening, and so far they agree.",
+        "So here: my sheet, to hold beside it. If the two ever disagree, believe the walls, and tell me. I want you to know that I'd want to know.",
       ],
       replies: [
         { text: "I'll keep it safe.", next: 'end', effects: step(4) },
