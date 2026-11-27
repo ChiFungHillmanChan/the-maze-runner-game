@@ -616,7 +616,7 @@ const PASSED = T.day;
 const passed = (forecast = 0): RunnerSave => ({ passedOn: PASSED, best: T.limit - 1, forecast });
 /** A day the player runs as one of the runners ('runs'), and the day of their first run ('first'). */
 const RUNS = PASSED + 3, FIRST = PASSED + 1;
-const DUSK_TOAST = 'Pell marks your run on the board.';
+const DUSK_TOAST = 'Pell ticks off your run.';
 const PELL_TOAST = 'Pell hands you a copy of the rota: the moves for the three nights after tonight, written down.';
 /** Somewhere nobody walks: the player kept out of every walker's way. */
 const FAR = { x: 1e6, z: 1e6 };

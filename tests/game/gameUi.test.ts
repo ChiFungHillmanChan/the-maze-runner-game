@@ -2,13 +2,16 @@ import { expect, test, vi } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
+import { CELL_COUNT, cellCenter, edgeCells } from '../../src/core/grid';
+import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
 import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
-import { boardView } from '../../src/people/board';
+import { boardView, type BoardView } from '../../src/people/board';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
 import { livePeople, newPeople } from '../../src/people/state';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { boardLines } from '../../src/ui/chartBoard';
+import { miniView, sketchMap, type SketchArgs } from '../../src/ui/mapSketch';
 
 // GameUi's toasts, with the panels it builds stood in for: the HUD is watched for the toast each update hands it, the
 // Chart House board for what it shows and when it is put away, and the journal for when it opens.
@@ -63,10 +66,14 @@ const fakes = vi.hoisted(() => {
     close(): void {
       this.isOpen = false;
     }
+    /** The arguments of each redraw. */
+    readonly renders: unknown[][] = [];
     setStage(): void {}
     setBoard(): void {}
     setTouch(): void {}
-    render(): void {}
+    render(...args: unknown[]): void {
+      this.renders.push(args);
+    }
   }
   /** The mini map, which hands its tap back to the test. */
   class Mini {
@@ -74,8 +81,15 @@ const fakes = vi.hoisted(() => {
     constructor(_root: unknown, readonly tap: () => void) {
       Mini.last = this;
     }
-    show(): void {}
-    render(): void {}
+    /** Whether it was shown by each `show`, and the args of each `render`. */
+    readonly shown: boolean[] = [];
+    readonly renders: SketchArgs[] = [];
+    show(on: boolean): void {
+      this.shown.push(on);
+    }
+    render(args: SketchArgs): void {
+      this.renders.push(args);
+    }
     setTouch(): void {}
   }
   return { Stub, Hud, Touch, Board, Journal, Mini };
@@ -85,7 +99,11 @@ vi.mock('../../src/ui/hud', async (orig) => ({ ...(await orig<object>()), Hud: f
 vi.mock('../../src/ui/touchControls', async (orig) => ({ ...(await orig<object>()), TouchSource: fakes.Touch }));
 vi.mock('../../src/ui/miniMap', async (orig) => ({ ...(await orig<object>()), MiniMap: fakes.Mini }));
 vi.mock('../../src/ui/taskHud', async (orig) => ({ ...(await orig<object>()), TaskHud: fakes.Stub }));
-vi.mock('../../src/ui/chartBoard', async (orig) => ({ ...(await orig<object>()), ChartBoardPanel: fakes.Board }));
+// boardLines is the real one, counted, so a test can see when the board's lines are made.
+vi.mock('../../src/ui/chartBoard', async (orig) => {
+  const real = await orig<typeof import('../../src/ui/chartBoard')>();
+  return { ...real, ChartBoardPanel: fakes.Board, boardLines: vi.fn(real.boardLines) };
+});
 vi.mock('../../src/ui/journal', async (orig) => ({ ...(await orig<object>()), Journal: fakes.Journal }));
 vi.mock('../../src/ui/exitPanel', async (orig) => ({ ...(await orig<object>()), ExitPanel: fakes.Stub }));
 vi.mock('../../src/ui/dialogue', async (orig) => ({ ...(await orig<object>()), DialoguePanel: fakes.Stub }));
@@ -128,20 +146,29 @@ const WORLD = createWorld(1);
 const boardAt = (tp: TimePoint) =>
   boardView(WORLD, tp, rotaFor(WORLD.seed, tp.day, movedLastNight(WORLD, tp.day), 'none', () => true), 0, null);
 
-/** A GameUi on a real world, with the board and the journal faked, whose map knows the board at each time. */
-function boardUi() {
+/**
+ * A GameUi on a real world, with the board and the journal faked, whose map knows the board at each time (the same view
+ * through a night, as the runner system's is) and holds `charted` (a runners' chart; the player's own sight is `memory`).
+ */
+function boardUi(charted?: MapMemory) {
   const el = { append() {}, classList: { toggle() {} } };
   const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
   const memory = new MapMemory();
+  const views = new Map<number, BoardView>();
+  const viewAt = (tp: TimePoint): BoardView => {
+    const night = nextNight(tp);
+    if (!views.has(night)) views.set(night, boardAt(tp));
+    return views.get(night)!;
+  };
+  const player = { x: CHART_BOARD.x, z: CHART_BOARD.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
   const run = {
-    world: WORLD, memory, run: newRun(), people: livePeople(newPeople()),
-    player: { x: CHART_BOARD.x, z: CHART_BOARD.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 },
+    world: WORLD, memory, run: newRun(), people: livePeople(newPeople()), player,
     night: { hideMeter: () => null, setWalls() {}, lanternOn: false, hiddenIn: -1 },
-    knowledge: (tp: TimePoint): MapKnowledge => ({ stage: 1, memory, board: boardAt(tp) }),
+    knowledge: (tp: TimePoint): MapKnowledge => ({ stage: 1, memory: charted ?? memory, board: viewAt(tp) }),
   } as unknown as UiRun;
   const ui = new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
   const board = ui.board as unknown as InstanceType<typeof fakes.Board>;
-  return { ui, board, journal: ui.journal as unknown as InstanceType<typeof fakes.Journal> };
+  return { ui, board, memory, player, viewAt, journal: ui.journal as unknown as InstanceType<typeof fakes.Journal>, mini: fakes.Mini.last };
 }
 
 const DUSK: TimePoint = { day: 8, phase: 'dusk', t: 5 };
@@ -157,17 +184,17 @@ test('opening the journal (Tab, M, a tap on the mini map) puts the Chart House b
     }],
   ];
   for (const [how, open] of opens) {
-    const { ui, board, journal } = boardUi();
-    ui.openBoard(boardAt(DUSK), DUSK);
+    const { ui, board, journal, viewAt } = boardUi();
+    ui.openBoard(viewAt(DUSK), DUSK);
     expect(board.isOpen).toBe(true);
     open(ui);
     expect(journal.isOpen, how).toBe(true);
     expect(board.isOpen, how).toBe(false);
   }
   // Tab again shuts the journal and leaves a board read since alone.
-  const { ui, board, journal } = boardUi();
+  const { ui, board, journal, viewAt } = boardUi();
   ui.toggleJournal();
-  ui.openBoard(boardAt(DUSK), DUSK);
+  ui.openBoard(viewAt(DUSK), DUSK);
   ui.toggleJournal();
   expect(journal.isOpen).toBe(false);
   expect(board.isOpen).toBe(true);
@@ -178,15 +205,15 @@ test('opening the journal (Tab, M, a tap on the mini map) puts the Chart House b
 });
 
 test("an open board is read afresh when its night turns over: opened at dusk, past nightfall its lines are the new night's", () => {
-  const { ui, board } = boardUi();
-  ui.openBoard(boardAt(DUSK), DUSK);
+  const { ui, board, viewAt } = boardUi();
+  ui.openBoard(viewAt(DUSK), DUSK);
   const dusk = board.lines;
-  expect(dusk).toEqual(boardLines(boardAt(DUSK), DUSK, WORLD));
+  expect(dusk).toEqual(boardLines(viewAt(DUSK), DUSK, WORLD));
   ui.stepMap(0.3, DUSK);
   expect(board.opened).toBe(1); // nothing turned over: the sheet is left as it is
   ui.stepMap(0.3, NIGHTFALL);
   expect(board.isOpen).toBe(true);
-  expect(board.lines).toEqual(boardLines(boardAt(NIGHTFALL), NIGHTFALL, WORLD));
+  expect(board.lines).toEqual(boardLines(viewAt(NIGHTFALL), NIGHTFALL, WORLD));
   expect(board.lines).not.toEqual(dusk);
   expect(board.opened).toBe(2);
   ui.stepMap(0.3, NIGHTFALL);
@@ -195,4 +222,86 @@ test("an open board is read afresh when its night turns over: opened at dusk, pa
   board.close();
   ui.stepMap(0.3, { ...NIGHTFALL, t: 30 });
   expect(board.isOpen).toBe(false);
+});
+
+test("the board's refresh check makes no lines on a tick where nothing it shows has turned over", () => {
+  const { ui, board, viewAt } = boardUi();
+  const made = vi.mocked(boardLines);
+  ui.openBoard(viewAt(DUSK), DUSK);
+  const before = made.mock.calls.length;
+  for (let i = 0; i < 5; i++) ui.stepMap(0.3, { ...DUSK, t: DUSK.t + i }); // the same view, still tonight
+  expect(made.mock.calls.length).toBe(before);
+  expect(board.opened).toBe(1);
+  // The view turns over at nightfall: made afresh, once, then left be again.
+  ui.stepMap(0.3, NIGHTFALL);
+  expect(made.mock.calls.length).toBe(before + 1);
+  ui.stepMap(0.3, { ...NIGHTFALL, t: 20 });
+  expect(made.mock.calls.length).toBe(before + 1);
+  // The same view read at a time it is no longer "tonight" is a change too: its lines drop the word.
+  const same = boardUi();
+  same.ui.openBoard(same.viewAt(DUSK), DUSK);
+  expect(same.board.lines[0]).toContain('(tonight)');
+  const view = same.viewAt(DUSK);
+  (same.ui as unknown as { r: UiRun }).r.knowledge = () => ({ stage: 1, memory: new MapMemory(), board: view });
+  same.ui.stepMap(0.3, NIGHTFALL);
+  expect(same.board.lines[0]).not.toContain('(tonight)');
+  expect(same.board.lines).toEqual(boardLines(view, NIGHTFALL, WORLD));
+});
+
+test('the mini map hides on the frame the board opens, and comes back with the next map tick once it is shut', () => {
+  const { ui, board, mini, viewAt } = boardUi();
+  ui.stepMap(0.3, DUSK);
+  expect(mini.shown.at(-1)).toBe(true);
+  ui.openBoard(viewAt(DUSK), DUSK); // E on the board, after this frame's map step
+  expect(mini.shown.at(-1)).toBe(false);
+  ui.stepMap(0.3, { ...DUSK, t: 6 });
+  expect(mini.shown.at(-1)).toBe(false);
+  ui.stepMap(0.01, { ...DUSK, t: 7 }); // between ticks it stays hidden
+  expect(mini.shown.at(-1)).toBe(false);
+  board.close(); // E, Esc, a walk off, a tap...
+  ui.stepMap(0.01, { ...DUSK, t: 8 }); // ...and the very next map step brings it back, off its tick
+  expect(mini.shown.at(-1)).toBe(true);
+});
+
+/** A 2D context that draws nothing and counts the 7 px squares filled. */
+function squareCounter(): { g: CanvasRenderingContext2D; squares: () => number } {
+  let n = 0;
+  const target: Record<string | symbol, unknown> = { canvas: { width: 132, height: 132 }, fillRect: (_x: number, _y: number, w: number, h: number) => void (w === 7 && h === 7 && n++) };
+  const g = new Proxy(target, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
+  return { g: g as unknown as CanvasRenderingContext2D, squares: () => n };
+}
+
+test("the maps' vaults come from the player's own sight: a runner's chart marks none, seeing a door does (P3-X33)", () => {
+  const charted = new MapMemory(new Array<number>(CELL_COUNT).fill(0)); // a stage-1 runner's chart: every zone, no sight of a door
+  const { ui, journal, memory, player, mini } = boardUi(charted);
+  const door = WORLD.vaults[0].door, [a] = edgeCells(door), at = cellCenter(a);
+  /** The vault squares the mini map would draw, around the door, from the args it was last handed. */
+  const marks = (): number => {
+    const args = mini.renders.at(-1)!, ctx = squareCounter();
+    sketchMap(ctx.g, args, miniView(at.x, at.z), { size: 132, dpr: 1, mini: true, sealedShown: false });
+    return ctx.squares();
+  };
+  ui.stepMap(0.3, DUSK); // the player at the board, in the base: the door is not in sight
+  expect(mini.renders.at(-1)!.own).toBe(memory);
+  const far = marks();
+  // Walk to the door: own sight takes it, and the vault is marked, by one square.
+  Object.assign(player, { x: at.x, z: at.z });
+  ui.stepMap(0.3, { ...DUSK, t: 6 });
+  expect(memory.seen[a]).toBeGreaterThanOrEqual(0);
+  expect(marks()).toBe(far + 1);
+  // The open journal is given it too.
+  journal.open('map');
+  ui.stepMap(0.3, { ...DUSK, t: 7 });
+  expect(journal.renders.at(-1)![7]).toBe(memory);
+  // Alt+M's reveal shows the whole map, so its own is the whole map too.
+  ui.toggleMapReveal();
+  ui.stepMap(0.3, { ...DUSK, t: 8 });
+  const [, whole, , , , , , wholeOwn] = journal.renders.at(-1)!;
+  expect(wholeOwn).toBe(whole);
+  expect(whole).not.toBe(memory);
+  journal.close(); // the mini map is back, and it is given the same
+  ui.stepMap(0.3, { ...DUSK, t: 9 });
+  const reveal = mini.renders.at(-1)!;
+  expect(reveal.own).toBe(reveal.memory);
+  expect(reveal.memory).not.toBe(memory);
 });

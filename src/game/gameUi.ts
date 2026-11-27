@@ -94,6 +94,9 @@ export interface MapKnowledge {
   board?: BoardView;
 }
 
+/** Whether the board's lines call the coming night "tonight" at `tp` (chartBoard boardLines): by day and at dusk of its own day. */
+const isTonight = (v: BoardView, tp: TimePoint): boolean => (tp.phase === 'day' || tp.phase === 'dusk') && v.next.night === tp.day;
+
 /** Whether the player at (`x`, `z`) has walked off from the Chart House board: past its reach by BOARD_WALK_OFF. */
 export const walkedOffBoard = (x: number, z: number): boolean =>
   Math.hypot(x - CHART_BOARD.x, z - CHART_BOARD.z) > CONFIG.MAP.boardReach + BOARD_WALK_OFF;
@@ -178,8 +181,13 @@ export class GameUi {
   private readonly mapTick = new WallTick(MAP_TICK);
   /** Debug Alt+M: the journal draws every cell as seen. */
   private mapReveal = false;
-  /** The lines the board was last opened on, to tell when its view has turned over under a reader. */
-  private boardText = '';
+  /**
+   * The board as it was last opened: its view and whether it said "tonight" (the only thing of the time its lines
+   * hold), to tell when it has turned over under a reader without making its lines again.
+   */
+  private boardShown: { view: BoardView; tonight: boolean } | null = null;
+  /** Whether the board was open at the last map step: a change redraws the mini map that frame (it hides while the board is up). */
+  private boardWasUp = false;
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
   private pageMoveLatch = false;
 
@@ -228,9 +236,9 @@ export class GameUi {
    * what it says turns over (at nightfall), so a reader's lines are never a night old.
    */
   openBoard(view: BoardView, tp: TimePoint): void {
-    const lines = boardLines(view, tp, this.r.world);
-    this.boardText = lines.join('\n');
-    this.board.open(lines);
+    this.boardShown = { view, tonight: isTonight(view, tp) };
+    this.board.open(boardLines(view, tp, this.r.world));
+    this.miniMap.show(false); // from this frame: the mini map's corner would cover the sheet's
   }
 
   /** Tab opens the journal on its last tab or closes it. The board is put away, as it is when the journal opens. Time runs on either way. */
@@ -282,6 +290,10 @@ export class GameUi {
   stepMap(dt: number, tp: TimePoint): void {
     const { world, memory, run, player, night, people } = this.r;
     if (this.board.isOpen && walkedOffBoard(player.x, player.z)) this.board.close();
+    if (this.board.isOpen !== this.boardWasUp) {
+      this.boardWasUp = this.board.isOpen;
+      this.mapTick.reset(); // the mini map hides with the board, and comes back with it, on this step
+    }
     if (!this.mapTick.due(dt, blockingKey(world, tp))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
@@ -290,14 +302,20 @@ export class GameUi {
     const known = this.r.knowledge?.(tp) ?? this.ownSight;
     this.journal.setStage(known.stage);
     this.journal.setBoard(known.board ?? null);
-    if (this.board.isOpen && known.board && boardLines(known.board, tp, world).join('\n') !== this.boardText) this.openBoard(known.board, tp);
+    const shown = this.boardShown;
+    if (this.board.isOpen && known.board && (shown?.view !== known.board || shown.tonight !== isTonight(known.board, tp))) {
+      this.openBoard(known.board, tp);
+    }
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
-    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp);
-    const mini = miniMapShown(known.stage, this.journal.isOpen);
+    // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
+    const own = this.mapReveal ? seen : memory;
+    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own);
+    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen);
     this.miniMap.show(mini);
     if (mini) {
       const a = this.miniArgs;
       a.memory = seen;
+      a.own = own;
       a.stateIndex = k;
       a.locks = known.board ? boardLocks(known.board) : undefined;
       this.miniMap.render(a, known.stage === 3);

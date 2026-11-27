@@ -105,8 +105,12 @@ const fakes = vi.hoisted(() => {
     }
   }
   class Input {
+    static last: Input;
     locked = true;
     next: Partial<InputFrame> = {};
+    constructor() {
+      Input.last = this;
+    }
     poll(): InputFrame {
       const f: InputFrame = {
         forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false,
@@ -217,7 +221,7 @@ function rig() {
     frames.shift()?.(now);
   };
   game.start();
-  return { game, tick, writes: () => writes, ui: fakes.Ui.last, control: fakes.Control.last };
+  return { game, tick, writes: () => writes, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last };
 }
 
 const frames: FrameRequestCallback[] = [];
@@ -437,6 +441,18 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
     r.ui.journal.isOpen = false;
     r.tick();
     expect(r.ui.use).toEqual({ kind: 'chartBoard' });
+  });
+
+  test('E on the Chart House board shows no prompt on that same frame', () => {
+    const r = rig(), g = r.game;
+    Object.assign(g.player, { x: CHART_BOARD.x, z: CHART_BOARD.z });
+    r.tick(0);
+    r.tick();
+    expect(r.ui.use).toEqual({ kind: 'chartBoard' });
+    r.input.next = { interact: true };
+    r.tick();
+    expect(r.ui.board.isOpen).toBe(true);
+    expect(r.ui.use).toBeNull(); // not a frame of "E Read the Chart House board" over the sheet just opened
   });
 
   test("reading the Chart House board opens its panel on the board's lines now", () => {
