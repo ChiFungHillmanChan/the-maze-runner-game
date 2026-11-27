@@ -383,6 +383,34 @@ test('R5-13: through a whole day of 60 Hz held frames, the light worked out last
   expect(worstTotal).toBeLessThan(0.005);
 });
 
+test('R5-14: warmEnv keeps its dome until the first build on that renderer, which frees it once, after its own bakes', () => {
+  const fake = fakeRenderer();
+  const disposals: { scene: unknown; bakesBefore: number }[] = [];
+  const own = SkyDome.prototype.dispose;
+  const spy = vi.spyOn(SkyDome.prototype, 'dispose').mockImplementation(function (this: SkyDome) {
+    disposals.push({ scene: this.envScene, bakesBefore: pmrem.targets.length });
+    own.call(this);
+  });
+  try {
+    const targets = pmrem.targets.length;
+    warmEnv(fake.renderer);
+    const warmScene = pmrem.made.find((m) => m.renderer === fake.renderer)!.scenes[0];
+    expect(disposals.filter((d) => d.scene === warmScene)).toHaveLength(0); // kept: its programs stay compiled
+    const scene = new THREE.Scene(), dome = new SkyDome();
+    const env = new EnvLight(scene, dome, pmremBaker(fake.renderer));
+    env.setRoute('direct');
+    build(env);
+    const warm = disposals.filter((d) => d.scene === warmScene);
+    expect(warm).toHaveLength(1);
+    expect(warm[0].bakesBefore).toBe(targets + 1 + 2); // the warm bake, then the build's day and night maps
+    const again = new EnvLight(new THREE.Scene(), new SkyDome(), pmremBaker(fake.renderer));
+    build(again); // a later run's build: nothing more to free
+    expect(disposals.filter((d) => d.scene === warmScene)).toHaveLength(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test('Review Focus 2: after a restored context the next update bakes again, in both modes', () => {
   for (const mode of ['live', 'held'] as const) {
     const { env, scene, made } = rig({ mode });

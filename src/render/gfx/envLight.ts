@@ -32,14 +32,19 @@ export interface EnvBaker {
   bake(envScene: THREE.Scene): EnvMap;
   /** What a bake costs, in ms, each timed to the end of the graphics chip's work: build only, on the passes route. */
   timeBake(envScene: THREE.Scene): number;
+  /** The build's bakes are drawn: what warmEnv kept for them can go (R5-14). */
+  release?(): void;
 }
 
 /** The timed bakes timeBake takes the median of, after its warm one (R5-9). */
 const TIMED_BAKES = 3;
 
 const generators = new WeakMap<THREE.WebGLRenderer, THREE.PMREMGenerator>();
-/** The renderers whose PMREM shaders have run once (a bake or warmEnv): warmEnv does nothing more on them. */
-const warmed = new WeakSet<THREE.WebGLRenderer>();
+/**
+ * The renderers whose PMREM shaders have run once (a bake or warmEnv): warmEnv does nothing more on them. Each holds
+ * the dome warmEnv baked, kept so its sky program is not freed before the first build draws its own (R5-14), or null.
+ */
+const warmed = new WeakMap<THREE.WebGLRenderer, SkyDome | null>();
 
 /**
  * Bakes with the renderer's one PMREMGenerator, kept for the session (R9), so its shaders compile once. A bake's
@@ -62,11 +67,15 @@ export function pmremBaker(renderer: THREE.WebGLRenderer): EnvBaker {
       return generator.fromScene(envScene, 0, BAKE_NEAR, BAKE_FAR);
     } finally {
       render.frame = frame;
-      warmed.add(renderer);
+      if (!warmed.has(renderer)) warmed.set(renderer, null);
     }
   };
   return {
     bake,
+    release() {
+      warmed.get(renderer)?.dispose();
+      warmed.set(renderer, null);
+    },
     timeBake(envScene) {
       // One warm bake, read: the chip is done with it and every bake before it (the build's day and night maps, some
       // 3 x a bake's time on a busy chip) before the clock starts. Then the median of three, each read (R5-9).
@@ -98,14 +107,15 @@ export function envFixed(renderer: THREE.WebGLRenderer): EnvMode | undefined {
 /**
  * One throwaway bake of a noon sky, for the idle warm steps (main.ts), so the first run does not pay the PMREM
  * shaders' compile. Nothing once the renderer has baked: a run started first has paid it already; nothing off, where
- * nothing ever bakes.
+ * nothing ever bakes. The map is freed; the dome is kept until the first build on the renderer has baked with its own
+ * (EnvBaker.release), so the sky program it compiled is still there for it (R5-14).
  */
 export function warmEnv(renderer: THREE.WebGLRenderer): void {
   if (warmed.has(renderer) || envFixed(renderer) === 'off') return;
   const dome = new SkyDome();
   dome.set(skyAt(HELD_DAY));
   pmremBaker(renderer).bake(dome.envScene).dispose();
-  dome.dispose();
+  warmed.set(renderer, dome);
 }
 
 /**
@@ -220,6 +230,7 @@ export class EnvLight {
       this.scene.environment = this.held!.day.texture;
       copyKey(this.dayKey, this.last);
     }
+    this.baker.release?.(); // the warm dome, now this one has drawn (R5-14)
     const timed = Number.isFinite(this.timed) ? tenths(this.timed) : null;
     this.report?.({ build: tenths(performance.now() - t0), timed, mode: this._mode });
   }
