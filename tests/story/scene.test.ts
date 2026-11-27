@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { BASE_SOLIDS } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
@@ -6,11 +7,12 @@ import { edgeBox } from '../../src/core/wallBoxes';
 import type { NpcId } from '../../src/people/cast';
 import { placeSpot, type Spot } from '../../src/people/places';
 import { TALK_LIMITS } from '../../src/people/talk';
-import { SCENE_IDS, type SceneId } from '../../src/story/ids';
+import { SCENE_IDS } from '../../src/story/ids';
 import {
-  checkScene, cuesBetween, placeholderScene, readFor, resolveAt, sceneEnd, sceneFor, sceneFrame, sceneMayStart, SceneQueue, SkipHold,
+  checkScene, cuesBetween, placeholderScene, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, SceneQueue, SkipHold,
   type AnchorCtx, type Scene, type SceneProbe,
 } from '../../src/story/scene';
+import { sceneFor, SCENES } from '../../src/story/scenes';
 
 // Scenes built here, in pure data. Positions come from the base's own places, so no metre below is a base metre.
 const player: Spot = placeSpot('campfire', 0);
@@ -101,24 +103,58 @@ test('an actor walks to its mark at its speed and stops facing its face target',
   expect(Math.hypot(m.x - start.x, m.z - start.z)).toBeCloseTo(2.8);
 });
 
-test('a mark with no destination sets the resting motion and turns at once; a later mark cuts a walk short', () => {
-  const to = { ref: 'player' as const, right: 10 };
+test('a mark with no destination sets the resting motion and turns at once', () => {
   const s = scene({
+    length: 60,
     cast: [{ who: 'mara', at: { ref: 'player' }, motion: 'sit' }],
-    marks: [
-      { who: 'mara', t: 0, to, speed: 1 },
-      { who: 'mara', t: 2, to: { ref: 'player', right: -10 }, speed: 1 },
-      { who: 'mara', t: 30, motion: 'talk' },
-    ],
+    marks: [{ who: 'mara', t: 5, face: { ref: 'player', fwd: 3 } }, { who: 'mara', t: 30, motion: 'talk' }],
   });
-  const long = scene({ ...s, length: 60 });
-  const at = (t: number) => sceneFrame(long, t, A).actors[0];
-  const turned = at(2); // 2 m to the right, then heads left from there
-  expect(Math.hypot(turned.x - player.x, turned.z - player.z)).toBeCloseTo(2);
-  const back = at(4);
-  expect(Math.hypot(back.x - player.x, back.z - player.z)).toBeCloseTo(0);
-  expect(at(31).motion).toBe('talk'); // after it has long stopped
+  const at = (t: number) => sceneFrame(s, t, A).actors[0];
+  expect(at(4).motion).toBe('sit');
   expect(at(20).motion).toBe('sit');
+  expect(at(31).motion).toBe('talk');
+  expect(at(6).yaw).toBeCloseTo(player.yaw);
+});
+
+test('a walk ends in its then pose; with none the actor goes back to its cast pose', () => {
+  const to = { ref: 'player' as const, right: 3 };
+  const cast = [{ who: 'mara' as const, at: { ref: 'player' as const }, motion: 'sit' as const }];
+  const walk = (then?: 'talk') => scene({ length: 20, cast, marks: [{ who: 'mara', t: 0, to, speed: 1, then }] });
+  const at = (s: Scene, t: number) => sceneFrame(s, t, A).actors[0];
+  expect(at(walk('talk'), 1).motion).toBe('walk'); // while walking, mark.motion ?? walk
+  expect(at(walk('talk'), 3).motion).toBe('talk');
+  expect(at(walk('talk'), 15).motion).toBe('talk');
+  expect(at(walk(), 3).motion).toBe('sit'); // the cast pose applies only when `then` is absent
+  // `then` becomes the resting motion for the marks after it.
+  const next = scene({ length: 20, cast, marks: [{ who: 'mara', t: 0, to, speed: 1, then: 'talk' }, { who: 'mara', t: 6, face: { ref: 'player' } }] });
+  expect(at(next, 8).motion).toBe('talk');
+  // A cut-off walk takes no `then`.
+  const cut = scene({ length: 20, cast, marks: [{ who: 'mara', t: 0, to, speed: 1, then: 'talk' }, { who: 'mara', t: 1, to: { ref: 'player' }, speed: 1 }] });
+  expect(at(cut, 1.5).motion).toBe('walk');
+  const back = at(cut, 4);
+  expect(Math.hypot(back.x - player.x, back.z - player.z)).toBeCloseTo(0);
+  expect(back.motion).toBe('sit');
+});
+
+test('checkScene flags a mark that comes before the actor\'s walk can arrive', () => {
+  const cast = [{ who: 'rook' as const, at: { ref: { npc: 'rook' as const } } }];
+  const far = { ref: 'player' as const, right: 14 }; // 14 m: 10 s at 1.4 m/s
+  const here = resolveAt(cast[0].at, A), there = resolveAt(far, A);
+  const metres = Math.hypot(there.x - here.x, there.z - here.z);
+  const arrive = metres / 1.4;
+  const marks = (t: number, speed?: number) => [{ who: 'rook' as const, t: 0, to: far, speed }, { who: 'rook' as const, t, motion: 'talk' as const }];
+  const at = (t: number, speed?: number) => checkScene(scene({ length: 80, cast, marks: marks(t, speed) }), [probe(anchors({}))]).join('\n');
+  expect(at(arrive - 1)).toMatch(/rook's mark at .* comes before its walk can arrive/);
+  expect(at(arrive + 0.01)).toBe('');
+  expect(at(arrive)).toBe('');
+  expect(at(arrive / 2, 2.8)).toBe(''); // a faster walk arrives sooner
+  expect(at(arrive / 2 - 1, 2.8)).toMatch(/comes before its walk/);
+  // Walks one after the other each wait for the last, from where it ended.
+  const chain = scene({ length: 80, cast, marks: [{ who: 'rook', t: 0, to: far }, { who: 'rook', t: arrive + 1, to: { ref: { npc: 'rook' } } }, { who: 'rook', t: arrive + 2, motion: 'talk' }] });
+  expect(checkScene(chain, [probe()]).join('\n')).toMatch(/comes before its walk/);
+  // A mark for someone else does not count.
+  const other = scene({ length: 80, cast: [...cast, { who: 'kit', at: { ref: { npc: 'kit' } } }], marks: [{ who: 'rook', t: 0, to: far }, { who: 'kit', t: 1, motion: 'talk' }] });
+  expect(checkScene(other, [probe()])).toEqual([]);
 });
 
 test('a crowd stands in rows from site.crowd and walks as one', () => {
@@ -197,6 +233,12 @@ test('fade, flash, lights, letterbox, card and props follow their cues', () => {
   expect(f(CONFIG.SCENES.barsIn / 2).letterbox).toBeCloseTo(CONFIG.SCENES.letterbox / 2);
   expect(f(1).letterbox).toBe(CONFIG.SCENES.letterbox);
   expect(sceneFrame(scene(), 1, A).letterbox).toBe(0);
+  const bars = CONFIG.SCENES.barsIn, share = CONFIG.SCENES.letterbox;
+  expect(f(bars / 4).letterbox).toBeCloseTo(share * 0.15625); // smoothstep(0.25), not a straight line
+  expect(f(s.length).letterbox).toBe(0); // the bars ease out over the last barsIn
+  expect(f(s.length - bars / 2).letterbox).toBeCloseTo(share / 2);
+  expect(f(s.length - bars / 4).letterbox).toBeCloseTo(share * 0.15625);
+  expect(f(s.length - bars).letterbox).toBe(share);
   expect(f(3.9).card).toBeNull();
   expect(f(4).card).toBe('Day one');
   expect(f(6).card).toBeNull();
@@ -207,6 +249,22 @@ test('fade, flash, lights, letterbox, card and props follow their cues', () => {
   // A prop with no place goes where the site's anchor of its name is.
   const caged = scene({ cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
   expect(sceneFrame(caged, 1, anchors({ cage: { x: 8, z: 9, yaw: 1 } })).props[0]).toMatchObject({ x: 8, z: 9, yaw: 1 });
+});
+
+test('a prop cue with no place never throws: the frame leaves it out, and checkScene flags it', () => {
+  for (const id of ['shaft', 'stone', 'slab', 'timber', 'core'] as const) {
+    const s = scene({ cues: [{ t: 0, kind: 'prop', id, state: 'up' }] });
+    expect(sceneFrame(s, 1, anchors({ cage: { x: 1, z: 1, yaw: 0 } })).props, id).toEqual([]);
+    expect(checkScene(s, [probe()]).join('\n'), id).toMatch(new RegExp(`prop cue for ${id} at 0 s has no .at.`));
+    const placed = scene({ cues: [{ t: 0, kind: 'prop', id, state: 'up', at: { ref: 'player', fwd: 2 } }] });
+    expect(checkScene(placed, [probe()]), id).toEqual([]);
+    expect(sceneFrame(placed, 1, A).props).toHaveLength(1);
+  }
+  // A prop with an anchor of its own needs the site to place it: until then the frame omits it, the check says so.
+  const cage = scene({ cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
+  expect(sceneFrame(cage, 1, A).props).toEqual([]);
+  expect(checkScene(cage, [probe()]).join('\n')).toMatch(/anchor is not placed/);
+  expect(checkScene(cage, [probe(anchors({ cage: { x: 3, z: 3, yaw: 0 } }))])).toEqual([]);
 });
 
 test('cuesBetween fires each one-shot cue once across any split of frames', () => {
@@ -373,9 +431,9 @@ test('sceneMayStart waits for talk, menu, blackout, hiding and a hidden tab', ()
   for (const key of Object.keys(free) as (keyof typeof free)[]) expect(sceneMayStart({ ...free, [key]: true }), key).toBe(false);
 });
 
-test('sceneFor gives a placeholder that passes checkScene', () => {
+test('every placeholder passes checkScene, and sceneFor gives one for a scene nobody has written', () => {
   for (const id of SCENE_IDS) {
-    const s = sceneFor(id as SceneId);
+    const s = placeholderScene(id);
     expect(s.id).toBe(id);
     expect(checkScene(s, [probe()]), id).toEqual([]);
   }
@@ -386,4 +444,22 @@ test('sceneFor gives a placeholder that passes checkScene', () => {
   const eye = resolveAt({ ref: 'player' }, A);
   const cam = sceneFrame(p, 2, A).cam;
   expect([cam.x, cam.y, cam.z]).toEqual([eye.x, eye.y, eye.z]);
+  for (const id of SCENE_IDS) expect(sceneFor(id)).toEqual(SCENES[id] ?? placeholderScene(id));
+});
+
+test('scene.ts never imports the scenes, and the table is whole whichever act file loads first', async () => {
+  // The act files import `readFor` and the types from scene.ts, so a cycle through scenes/index would leave SCENES empty.
+  expect(readFileSync('src/story/scene.ts', 'utf8')).not.toMatch(/from\s+['"]\.\/scenes/);
+  const files = ['opening', 'act1', 'act2', 'act34', 'npc'];
+  for (const first of files) {
+    vi.resetModules();
+    const act = (await import(`../../src/story/scenes/${first}.ts`)) as Record<string, object>;
+    const index = await import('../../src/story/scenes');
+    const format = await import('../../src/story/scene');
+    const owned = Object.values(act).flatMap((table) => Object.keys(table));
+    expect(owned.every((id) => id in index.SCENES), first).toBe(true);
+    for (const id of Object.keys(index.SCENES)) expect(index.sceneFor(id as never), `${first}: ${id}`).toBe(index.SCENES[id as keyof typeof index.SCENES]);
+    expect(index.sceneFor('arrival').id).toBe('arrival');
+    expect(format.checkScene(index.sceneFor('arrival'), [probe()]), first).toEqual([]);
+  }
 });

@@ -4,14 +4,14 @@ import type { PlaceId, Spot } from '../people/places';
 import { TALK_LIMITS } from '../people/talk';
 import type { PropView, SceneSite } from './beat';
 import { GATE_SCENES, type AnchorName, type SceneId, type SceneMotion, type StoryPropId, type StorySound } from './ids';
-import { SCENES } from './scenes/index';
 
 // The scene format (Phase 4, C2): a cutscene is data. Keyed tracks (camera, actors, subtitles, cues) with every position an
 // `At`, relative to a named anchor and never a world coordinate, so one scene fits every seed. `sceneFrame` is a pure
 // function of the scene, the time and the anchors: the game only applies frames. `checkScene` finds what a writer got wrong
 // without a GPU. Pure: no three, no DOM.
 //
-// The exported functions are declarations, not consts, so scene files may call them while they load.
+// Scene files import from here (`readFor`, the types), so this module must never import the scenes: `scenes/index.ts`
+// holds the table and `sceneFor`. The exported functions are declarations, not consts, so scene files may call them while they load.
 
 // --- Positions -----------------------------------------------------------------------------------------------------
 
@@ -83,8 +83,9 @@ export interface CamKey {
 
 /**
  * An order to one actor from `t`. With `to` it walks there in a straight line (`speed` m/s) in `motion` (walk when left
- * out), then stands in its resting motion facing `face` when given, else the way it walked. Without `to` it stays: `motion`
- * becomes its resting motion and `face` turns it at once.
+ * out), then stands facing `face` when given, else the way it walked, in `then` when given, else in its resting motion
+ * (the cast's, or the last stay-put mark's). Without `to` it stays: `motion` becomes its resting motion and `face` turns it
+ * at once. `then` is how to pose on arrival whenever the arrival is: a later mark may not come before the walk can end.
  */
 export interface ActorMark {
   who: NpcId;
@@ -92,6 +93,7 @@ export interface ActorMark {
   to?: At;
   speed?: number;
   motion?: SceneMotion;
+  then?: SceneMotion;
   face?: At;
 }
 
@@ -159,7 +161,7 @@ export interface SceneFrame {
   flash: number;
   /** 1 as the world is, 0 dark. */
   lights: number;
-  /** The share of the screen's height each bar takes: 0 for a scene with none, easing up to `SCENES.letterbox` over `SCENES.barsIn`. */
+  /** The share of the screen's height each bar takes: 0 for a scene with none, easing (smoothstep) up to `SCENES.letterbox` over `SCENES.barsIn` and back to 0 over the same time before the end. */
   letterbox: number;
   card: string | null;
   props: PropView[];
@@ -230,6 +232,7 @@ function actorAt(start: Placed, rest0: SceneMotion, marks: readonly ActorMark[],
         continue;
       }
       x = to.x; z = to.z; yaw = travel;
+      if (m.then) rest = m.then;
     } else if (m.motion) rest = m.motion;
     if (m.face) {
       const f = resolveAt(m.face, a);
@@ -302,12 +305,30 @@ function flashAt(s: Scene, t: number): number {
   return v;
 }
 
+/** The anchors some props stand at when a cue gives no `at`. The others (the shaft, stone, slab, timber and core) need an `at`. */
+const PROP_ANCHORS: Readonly<Partial<Record<StoryPropId, AnchorName>>> = { cage: 'cage', trap: 'trap', socket: 'socket', beyond: 'beyond' };
+
+type PropCue = SceneCue & { kind: 'prop' };
+
+/** Where a prop cue puts its prop: its `at`, else its own anchor; null when it has neither (or the site did not place it). */
+function propPlace(c: PropCue, a: AnchorCtx): Placed | null {
+  const home = PROP_ANCHORS[c.id];
+  const at = c.at ?? (home ? { ref: home } : null);
+  if (!at) return null;
+  try {
+    return resolveAt(at, a);
+  } catch {
+    return null;
+  }
+}
+
+/** The props the cues have set by `t`, last state each. A prop that cannot be placed is left out: a frame never throws for one. */
 function propsAt(s: Scene, t: number, a: AnchorCtx): PropView[] {
-  const last = new Map<StoryPropId, SceneCue & { kind: 'prop' }>();
+  const last = new Map<StoryPropId, PropCue>();
   for (const c of byTime(s.cues)) if (c.kind === 'prop' && c.t <= t) last.set(c.id, c);
-  return [...last.values()].map((c) => {
-    const p = resolveAt(c.at ?? { ref: c.id as AnchorName }, a);
-    return { id: c.id, state: c.state, x: p.x, z: p.z, yaw: p.yaw };
+  return [...last.values()].flatMap((c) => {
+    const p = propPlace(c, a);
+    return p ? [{ id: c.id, state: c.state, x: p.x, z: p.z, yaw: p.yaw }] : [];
   });
 }
 
@@ -336,7 +357,7 @@ export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
     fade: fadeAt(s, now),
     flash: flashAt(s, now),
     lights: lightsAt(s, now),
-    letterbox: s.letterbox ? CONFIG.SCENES.letterbox * Math.min(1, now / CONFIG.SCENES.barsIn) : 0,
+    letterbox: s.letterbox ? CONFIG.SCENES.letterbox * smoothstep(Math.min(1, now / CONFIG.SCENES.barsIn, (s.length - now) / CONFIG.SCENES.barsIn)) : 0,
     card: card && card.kind === 'card' ? card.text : null,
     props: propsAt(s, now, a),
   };
@@ -419,6 +440,18 @@ export function checkScene(s: Scene, probes: readonly SceneProbe[]): string[] {
       };
       for (const c of s.cast) stand(`${c.who} starts`, resolveAt(c.at, a));
       for (const m of s.marks) if (m.to) stand(`${m.who}'s mark at ${m.t} s is`, resolveAt(m.to, a));
+      const ordered = byTime(s.marks);
+      for (const c of s.cast) {
+        let from = resolveAt(c.at, a), free = 0;
+        for (const m of ordered) {
+          if (m.who !== c.who) continue;
+          if (m.t < free - 1e-6) fault(`${c.who}'s mark at ${m.t} s comes before its walk can arrive, at ${free.toFixed(2)} s (${where})`);
+          if (!m.to) continue;
+          const to = resolveAt(m.to, a);
+          free = m.t + Math.hypot(to.x - from.x, to.z - from.z) / (m.speed ?? ACTOR_SPEED);
+          from = to;
+        }
+      }
       if (s.crowd) {
         const { rows, gap } = s.crowd;
         const place = (at: At) => crowdSlots(resolveAt(at, a), crowd.length, rows, gap);
@@ -432,8 +465,10 @@ export function checkScene(s: Scene, probes: readonly SceneProbe[]): string[] {
         if (off > CONFIG.SCENES.endEye) fault(`the last camera key is ${off.toFixed(2)} m from the player's eye, over ${CONFIG.SCENES.endEye} (${where})`);
       }
       for (const c of s.cues) {
-        if (c.kind === 'prop') resolveAt(c.at ?? { ref: c.id as AnchorName }, a);
-        else if (c.kind === 'sound' && c.at) resolveAt(c.at, a);
+        if (c.kind === 'prop') {
+          if (!c.at && !PROP_ANCHORS[c.id]) fault(`a prop cue for ${c.id} at ${c.t} s has no \`at\`, and ${c.id} has no anchor of its own`);
+          else if (!propPlace(c, a)) fault(`a prop cue for ${c.id} at ${c.t} s has no place: its anchor is not placed (${where})`);
+        } else if (c.kind === 'sound' && c.at) resolveAt(c.at, a);
       }
       for (const k of s.camera) { resolveAt(k.eye, a); resolveAt(k.look, a); }
       for (const m of s.marks) if (m.face) resolveAt(m.face, a);
@@ -524,9 +559,4 @@ export function placeholderScene(id: SceneId): Scene {
     lines: [],
     cues: [{ t: 0, kind: 'card', text: id, for: PLACEHOLDER_LENGTH }],
   };
-}
-
-/** The written scene, or a placeholder while it is not written. */
-export function sceneFor(id: SceneId): Scene {
-  return (SCENES as Partial<Record<SceneId, Scene>>)[id] ?? placeholderScene(id);
 }
