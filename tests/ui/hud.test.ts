@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay } from '../../src/ui/hud';
+import { TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, toastMs } from '../../src/ui/hud';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -40,4 +40,15 @@ test('hideMeterText: the air left in whole seconds while holding, "breathing" wh
   expect(hideMeterText({ breathing: false, fill: 1, seconds: 12 })).toBe('air 12s');
   expect(hideMeterText({ breathing: false, fill: 0.5, seconds: 6 })).toBe('air 6s');
   expect(hideMeterText({ breathing: true, fill: 0.3, seconds: 2 })).toBe('breathing');
+});
+
+test('toastMs: a short toast keeps its 2.5 s, a long one stays to be read, and none passes the cap', () => {
+  expect(toastMs('Page 3 of 12')).toBe(TOAST_MS);
+  expect(toastMs('')).toBe(TOAST_MS);
+  expect(toastMs('x'.repeat(100))).toBe(100 * TOAST_MS_PER_CHAR);
+  expect(toastMs('x'.repeat(100))).toBeGreaterThan(TOAST_MS);
+  expect(toastMs('x'.repeat(200))).toBe(TOAST_MAX_MS); // 200 characters would be 13 s: the cap holds
+  expect(toastMs('x'.repeat(10_000))).toBe(TOAST_MAX_MS);
+  // Never shorter for a longer text.
+  expect(toastMs('x'.repeat(120))).toBeGreaterThanOrEqual(toastMs('x'.repeat(60)));
 });

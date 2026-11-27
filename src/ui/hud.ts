@@ -2,8 +2,15 @@ import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { HideMeter } from '../core/hiding';
 
-/** A toast fades this long after it appears. */
+/** A short toast fades this long after it appears. */
 export const TOAST_MS = 2500;
+/** A longer one stays up this long for each character, to be read (the runner test's rules are about 200). */
+export const TOAST_MS_PER_CHAR = 65;
+/** No toast stays up longer than this, however long. */
+export const TOAST_MAX_MS = 8000;
+
+/** How long a toast of `text` stays up: TOAST_MS, or its reading time if that is more, up to TOAST_MAX_MS. */
+export const toastMs = (text: string): number => Math.min(TOAST_MAX_MS, Math.max(TOAST_MS, text.length * TOAST_MS_PER_CHAR));
 
 export interface HudState {
   /** Player yaw: 0 faces north, growing clockwise. */
@@ -236,6 +243,6 @@ export class Hud {
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), TOAST_MS);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), toastMs(text));
   }
 }
