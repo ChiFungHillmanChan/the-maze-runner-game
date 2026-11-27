@@ -11,7 +11,7 @@ import { isAlive } from '../people/lives';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { MapStage } from '../people/runnerTypes';
 import type { PeopleSave, PeopleState } from '../people/state';
-import { ChartBoardPanel, boardLocks } from '../ui/chartBoard';
+import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
@@ -178,6 +178,8 @@ export class GameUi {
   private readonly mapTick = new WallTick(MAP_TICK);
   /** Debug Alt+M: the journal draws every cell as seen. */
   private mapReveal = false;
+  /** The lines the board was last opened on, to tell when its view has turned over under a reader. */
+  private boardText = '';
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
   private pageMoveLatch = false;
 
@@ -221,10 +223,23 @@ export class GameUi {
     if (!this.toasts.includes(text)) this.toasts.push(text);
   }
 
-  /** Tab opens the journal on its last tab or closes it. Time runs on either way. */
+  /**
+   * The Chart House board, open on its view of the night at `tp`. While it is open, the map tick shows it afresh when
+   * what it says turns over (at nightfall), so a reader's lines are never a night old.
+   */
+  openBoard(view: BoardView, tp: TimePoint): void {
+    const lines = boardLines(view, tp, this.r.world);
+    this.boardText = lines.join('\n');
+    this.board.open(lines);
+  }
+
+  /** Tab opens the journal on its last tab or closes it. The board is put away, as it is when the journal opens. Time runs on either way. */
   toggleJournal(): void {
     if (this.journal.isOpen) this.journal.close();
-    else this.journal.open(this.journal.tab);
+    else {
+      this.board.close();
+      this.journal.open(this.journal.tab);
+    }
     this.mapTick.reset(); // draw it, or the mini map back in its place, this frame
   }
 
@@ -238,6 +253,7 @@ export class GameUi {
       this.notify(refusal);
       return false;
     }
+    this.board.close();
     this.mapTick.reset(); // draw it this frame
     return this.journal.openPen();
   }
@@ -245,6 +261,7 @@ export class GameUi {
   /** A tap on the mini map (touch mode) opens the journal on the map, drawn this frame, when miniMapTaps allows. */
   private readonly tapMiniMap = (): void => {
     if (!this.miniMapTaps()) return;
+    this.board.close();
     this.journal.open('map');
     this.mapTick.reset();
   };
@@ -273,6 +290,7 @@ export class GameUi {
     const known = this.r.knowledge?.(tp) ?? this.ownSight;
     this.journal.setStage(known.stage);
     this.journal.setBoard(known.board ?? null);
+    if (this.board.isOpen && known.board && boardLines(known.board, tp, world).join('\n') !== this.boardText) this.openBoard(known.board, tp);
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
     if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp);
     const mini = miniMapShown(known.stage, this.journal.isOpen);

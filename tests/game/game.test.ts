@@ -8,8 +8,10 @@ import type { InputFrame } from '../../src/game/input';
 import { RunnerSystem } from '../../src/game/runner';
 import type { FlowEvent } from '../../src/game/runFlow';
 import type { RunSystem, StepFrame } from '../../src/game/system';
+import type { BoardView } from '../../src/people/board';
 import { diedOn, isAlive } from '../../src/people/lives';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
+import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { boardLines } from '../../src/ui/chartBoard';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
@@ -83,6 +85,9 @@ const fakes = vi.hoisted(() => {
     }
     notify(text: string): void {
       this.toasts.push(text);
+    }
+    openBoard(view: BoardView, tp: TimePoint): void {
+      this.board.open(boardLines(view, tp, this.run.world));
     }
     overlayKeys(): boolean {
       return true;
@@ -376,7 +381,7 @@ describe('the figures under a pause', () => {
 });
 
 describe('Phase 3 wired in: the map, the board and the runner days', () => {
-  const runnerOf = (g: Game): RunnerSystem => g.systems.find((s): s is RunnerSystem => s instanceof RunnerSystem)!;
+  const runnerOf = (g: Game): RunnerSystem => g.runnerSystem;
   /** What the duty board says when read (DutySystem.use): the last toast. */
   const readDutyBoard = (r: ReturnType<typeof rig>): string | undefined => {
     r.game.duties.use({ kind: 'board' }, { tp: r.game.clock.timePoint() } as StepFrame);
@@ -406,6 +411,32 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
     expect(k3.board!.forecast).toHaveLength(CONFIG.MAP.forecast.rescue);
     r.tick(250);
     expect(know(at()).board).toBe(k3.board);
+  });
+
+  test('the runner system is a field of the run, and one of its systems', () => {
+    const g = rig().game;
+    expect(g.runnerSystem).toBeInstanceOf(RunnerSystem);
+    expect(g.systems).toContain(g.runnerSystem);
+  });
+
+  test('no prompt or Use label while the Chart House board or the journal is open, and none is lost once they are shut', () => {
+    const r = rig(), g = r.game;
+    Object.assign(g.player, { x: CHART_BOARD.x, z: CHART_BOARD.z });
+    r.tick(0);
+    r.tick();
+    expect(r.ui.use).toEqual({ kind: 'chartBoard' }); // at the board, it is offered
+    r.ui.board.open(['No new locks.']);
+    r.tick();
+    expect(r.ui.use).toBeNull();
+    r.ui.board.close();
+    r.tick();
+    expect(r.ui.use).toEqual({ kind: 'chartBoard' });
+    r.ui.journal.isOpen = true;
+    r.tick();
+    expect(r.ui.use).toBeNull();
+    r.ui.journal.isOpen = false;
+    r.tick();
+    expect(r.ui.use).toEqual({ kind: 'chartBoard' });
   });
 
   test("reading the Chart House board opens its panel on the board's lines now", () => {

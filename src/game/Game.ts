@@ -22,7 +22,6 @@ import { RenderScale, settingTier, type Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
-import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
@@ -161,6 +160,8 @@ export class Game {
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
   readonly duties: DutySystem;
+  /** The runner test, the runners' days and the Chart House board (game/runner). */
+  readonly runnerSystem: RunnerSystem;
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -274,14 +275,14 @@ export class Game {
       timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
     });
     // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
-    const runnerSys = new RunnerSystem({
+    const runnerSys = (this.runnerSystem = new RunnerSystem({
       seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
       people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
       timeScale: () => this.timeScale, journalOpen, audio: this.audio,
-    });
+    }));
     // The Chart House board read where it hangs, and what the map knows at each map tick: its stage, the charted cells
     // and the board, the same board while nothing on it changes (Journal.setBoard and boardLocks keep theirs by it).
-    runnerSys.onBoard = (v) => this.ui.board.open(boardLines(v, this.clock.timePoint(), this.world));
+    runnerSys.onBoard = (v) => this.ui.openBoard(v, this.clock.timePoint());
     run.knowledge = (tp) => runnerSys.knowledge(tp);
     this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
 
@@ -458,7 +459,9 @@ export class Game {
     this.ui.stepMap(dt, tp);
     if (input.lantern) night.toggleLantern(tp.phase);
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
-    const target = hidden || busy ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
+    // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
+    const covered = this.ui.board.isOpen || this.ui.journal.isOpen;
+    const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, dt * this.timeScale), input, player: this.player, target };
     this.stepTp = tp;
