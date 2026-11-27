@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, expect, test, vi } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CLIP_NAMES, buildKit, loadCharacters, motionClips, paced, prepareBody, prepareBodyYielding, yieldToBrowser } from '../../src/render/characters';
+import { CLIP_NAMES, buildKit, loadCharacters, mergeParts, motionClips, paced, prepareBody, prepareBodyYielding, yieldToBrowser } from '../../src/render/characters';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // The title waits on the kit, so building it hands the browser a turn between pieces of work, and the kit is the same.
 
@@ -66,7 +67,8 @@ test('the body made in steps is the body made at once, and takes a turn between 
     const a = prepareBody((await parseGlb(`${id}.glb`)).scene);
     let turns = 0;
     const b = await prepareBodyYielding((await parseGlb(`${id}.glb`)).scene, undefined, async () => { turns++; });
-    expect(turns, id).toBeGreaterThanOrEqual(a.parts.length + 1);
+    // A turn after each part's geometry, each part's indices, each attribute of the merge, and the mesh and the bind.
+    expect(turns, id).toBeGreaterThanOrEqual(2 * a.parts.length + Object.keys(a.mesh.geometry.attributes).length + 2);
     expect(b.parts, id).toEqual(a.parts);
     expect(b.root.scale.toArray(), id).toEqual(a.root.scale.toArray());
     expect(shape(b.mesh.geometry), id).toEqual(shape(a.mesh.geometry));
@@ -186,4 +188,33 @@ test('a download that errors outright rejects the load', async () => {
 test('a file that downloads but is not a glTF rejects the load at its parse', async () => {
   stubFetch(`${BODY_IDS[5]}.glb`, () => new Response(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])));
   await expect(loadCharacters('http://test/characters/', BODY_IDS, () => Promise.resolve())).rejects.toThrow();
+});
+
+// The merge is cut into stops, so it is checked on its own against three's mergeGeometries, on parts big enough to need
+// 32-bit indices as well as small ones.
+function part(vertices: number, triangles: number, tag: number): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from({ length: 3 * vertices }, (_, i) => i + tag), 3));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(Uint16Array.from({ length: 4 * vertices }, (_, i) => i % 7), 4));
+  g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(vertices).fill(tag), 1));
+  g.setIndex(Array.from({ length: 3 * triangles }, (_, i) => (i * 7 + tag) % vertices));
+  return g;
+}
+
+test.each([['small parts', [30, 50, 20]], ['parts past 65535 vertices', [40000, 30000, 100]]])('the merge in stops is three\'s mergeGeometries on %s', (_, sizes) => {
+  const make = () => sizes.map((n, i) => part(n, n, i + 1));
+  const want = mergeGeometries(make(), false)!;
+  let stops = 0;
+  const steps = mergeParts(make());
+  let r = steps.next();
+  while (!r.done) { stops++; r = steps.next(); }
+  const got = r.value!;
+  expect(got.index!.array.constructor).toBe(want.index!.array.constructor);
+  expect(Array.from(got.index!.array)).toEqual(Array.from(want.index!.array));
+  expect(Object.keys(got.attributes)).toEqual(Object.keys(want.attributes));
+  for (const name of Object.keys(want.attributes)) {
+    expect(got.getAttribute(name).array.constructor, name).toBe(want.getAttribute(name).array.constructor);
+    expect(Array.from(got.getAttribute(name).array), name).toEqual(Array.from(want.getAttribute(name).array));
+  }
+  expect(stops).toBe(sizes.length + Object.keys(want.attributes).length);
 });
