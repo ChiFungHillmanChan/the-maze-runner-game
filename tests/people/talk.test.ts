@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { applyEffects, caughtLine, checkScript, chooseReply, openTalk, TalkSession, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
+import { applyEffects, caughtLine, checkScript, chooseReply, offers, openTalk, TalkSession, TALK_LIMITS, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 
 // The talk engine (spec §6.4): written lines gated on trust, act, day and flags, replies that lead on and carry
 // effects, and a checker that walks every path. Pure; fixture scripts only (the real ones are scripts.test.ts).
 
 const ctx = (o: Partial<TalkCtx> = {}): TalkCtx => ({
-  npc: 'bram', trust: 30, day: 1, act: 1, phase: 'day', flags: { 'met.bram': 1 }, carrying: null, meeting: false, dutyToday: false, ...o,
+  npc: 'bram', trust: 30, day: 1, act: 1, phase: 'day', flags: { 'met.bram': 1 }, carrying: null, meeting: false, dutyToday: false,
+  name: null, rescue: 'none', stores: newPeople().stores, ...o,
 });
 const fresh = (): PeopleState => livePeople(newPeople());
 const copy = (s: Script): Script => structuredClone(s);
@@ -240,7 +241,7 @@ describe('choosing', () => {
     expect(talk.view).toBeNull();
     expect(talk.press(0, 9)).toBeNull();
     // What a system applies is only what a press handed back: here, nothing.
-    expect(applyEffects(st, 'bram', [], 1)).toEqual({ changes: [], breakMeeting: false });
+    expect(applyEffects(st, 'bram', [], 1)).toEqual({ changes: [], breakMeeting: false, scenes: [], signals: [] });
     expect(st).toEqual(before);
     expect(c).toEqual(ctx({ flags: {}, carrying: 'meal' }));
   });
@@ -251,7 +252,7 @@ describe('applyEffects', () => {
     const st = fresh();
     const bram = st.trust.bram, juno = st.trust.juno;
     const met = applyEffects(st, 'bram', [{ flag: 'met.bram' }, { trust: 'intro' }], 2);
-    expect(met).toEqual({ changes: [{ npc: 'bram', from: bram, to: bram + CONFIG.TRUST.intro, levelUp: null, special: null }], breakMeeting: false });
+    expect(met).toEqual({ changes: [{ npc: 'bram', from: bram, to: bram + CONFIG.TRUST.intro, levelUp: null, special: null }], breakMeeting: false, scenes: [], signals: [] });
     expect(st.story.flags['met.bram']).toBe(2);
     // A flag a reply sets keeps the day it was first set.
     applyEffects(st, 'bram', [{ flag: 'met.bram' }], 5);
@@ -263,11 +264,202 @@ describe('applyEffects', () => {
     ]);
     expect(st.hands).toBeNull();
     const after = structuredClone(st);
-    expect(applyEffects(st, 'juno', [{ giveMeal: true }], 3)).toEqual({ changes: [], breakMeeting: false });
+    expect(applyEffects(st, 'juno', [{ giveMeal: true }], 3)).toEqual({ changes: [], breakMeeting: false, scenes: [], signals: [] });
     expect(st).toEqual(after); // empty hands: nothing
     // A meeting broken.
-    expect(applyEffects(st, 'dace', [{ breakMeeting: true }], 3)).toEqual({ changes: [], breakMeeting: true });
+    expect(applyEffects(st, 'dace', [{ breakMeeting: true }], 3)).toEqual({ changes: [], breakMeeting: true, scenes: [], signals: [] });
     expect(st).toEqual(after);
+  });
+});
+
+/** One node, two replies to end it: the shape every story fixture below is built from. */
+const node = (lines: string[], replies: Script['nodes'][string]['replies']): Script['nodes'][string] => ({ lines, replies });
+const end = (text: string, extra: Partial<Script['nodes'][string]['replies'][number]> = {}) => ({ text, next: 'end' as const, ...extra });
+
+describe('the story in a talk', () => {
+  test('{name} reads newcomer before a name and the name after', () => {
+    const s: Script = {
+      ...copy(FIX),
+      openers: [{ when: {}, node: 'hi' }],
+      nodes: { hi: node(['Well met, {name}.'], [end('I am {name}, yes.'), end('Bye, {name}.')]) },
+      everyday: [{ text: 'Morning, {name}.' }],
+    };
+    s.openers[0].everyday = true;
+    const before = talkView(s, ctx());
+    expect(before.lines).toEqual(['Morning, newcomer.', 'Well met, newcomer.']);
+    expect(texts(before)).toEqual(['I am newcomer, yes.', 'Bye, newcomer.']);
+    const after = talkView(s, ctx({ name: 'Ash' }));
+    expect(after.lines).toEqual(['Morning, Ash.', 'Well met, Ash.']);
+    expect(texts(after)).toEqual(['I am Ash, yes.', 'Bye, Ash.']);
+    // The next node and a silent line say it too.
+    s.nodes.hi.replies[0].next = 'more';
+    s.nodes.more = node(['Right, {name}.'], [end('Yes.'), end('No.')]);
+    expect(chooseReply(s, after, 0, ctx({ name: 'Ash' })).view?.lines).toEqual(['Right, Ash.']);
+    s.silent = { when: {}, lines: ['...{name}.'] };
+    expect(openTalk(s, ctx({ name: 'Ash' }))).toEqual({ kind: 'silent', line: '...Ash.' });
+    expect(new TalkSession(s, ctx(), 0).view).toBeNull();
+  });
+
+  test('a stores condition holds only with enough in store', () => {
+    const s: Script = {
+      ...copy(FIX),
+      openers: [{ when: {}, node: 'build' }],
+      nodes: { build: node(['Well?'], [end('Not now.'), end('Later.'), end('Build it.', { when: { stores: { resin: 3, logs: 4 } } })]) },
+    };
+    const shown = (o: Partial<TalkCtx['stores']>) => texts(talkView(s, ctx({ stores: { ...newPeople().stores, ...o } })));
+    expect(shown({ resin: 3, logs: 4 })).toEqual(['Not now.', 'Later.', 'Build it.']);
+    expect(shown({ resin: 9, logs: 9 })).toContain('Build it.');
+    expect(shown({ resin: 2, logs: 4 })).not.toContain('Build it.');
+    expect(shown({ resin: 3, logs: 3 })).not.toContain('Build it.');
+    expect(shown({ resin: 0, logs: 0 })).not.toContain('Build it.');
+  });
+
+  test('a rescue condition reads the outcome', () => {
+    const s: Script = {
+      ...copy(FIX),
+      openers: [{ when: {}, node: 'news' }],
+      nodes: { news: node(['Well?'], [end('Hm.'), end('Right.'), end('He is home.', { when: { rescue: ['home'] } }), end('He is gone.', { when: { rescue: ['lost', 'left'] } })]) },
+    };
+    const shown = (rescue: TalkCtx['rescue']) => texts(talkView(s, ctx({ rescue })));
+    expect(shown('none')).toEqual(['Hm.', 'Right.']);
+    expect(shown('home')).toEqual(['Hm.', 'Right.', 'He is home.']);
+    expect(shown('lost')).toEqual(['Hm.', 'Right.', 'He is gone.']);
+    expect(shown('left')).toEqual(['Hm.', 'Right.', 'He is gone.']);
+  });
+
+  test('allFlags holds only when every flag is set, and at asks for the partner\'s place', () => {
+    const s: Script = {
+      ...copy(FIX),
+      openers: [{ when: {}, node: 'n' }],
+      nodes: { n: node(['Well?'], [end('A.'), end('B.'), end('Both.', { when: { allFlags: ['x', 'y'] } }), end('Here.', { when: { at: ['fields', 'cookhouse'] } })]) },
+    };
+    const shown = (o: Partial<TalkCtx>) => texts(talkView(s, ctx(o)));
+    expect(shown({ flags: { x: 1 } })).toEqual(['A.', 'B.']);
+    expect(shown({ flags: { x: 1, y: 1 } })).toEqual(['A.', 'B.', 'Both.']);
+    expect(shown({ at: 'cookhouse' })).toEqual(['A.', 'B.', 'Here.']);
+    expect(shown({ at: 'pen' })).toEqual(['A.', 'B.']);
+  });
+
+  test('choosing a reply returns its scenes and signals', () => {
+    const st = fresh();
+    const effects = [{ scene: 'welcome' as const }, { signal: 'firstRun' as const }, { flag: 'x.y' }, { signal: 'board' as const }];
+    expect(applyEffects(st, 'mara', effects, 4)).toEqual({ changes: [], breakMeeting: false, scenes: ['welcome'], signals: ['firstRun', 'board'] });
+    expect(st.story.flags['x.y']).toBe(4);
+    // Through a talk: the reply's effects carry them, and the session hands them back.
+    const s: Script = {
+      ...copy(FIX),
+      openers: [{ when: {}, node: 'n' }],
+      nodes: { n: node(['Ready?'], [end('Go.', { effects: [{ signal: 'firstRun' }, { scene: 'firstRun' }] }), end('No.')]) },
+    };
+    const talk = new TalkSession(s, ctx(), 0);
+    const got = talk.press(0, 5)!;
+    expect(got).toEqual([{ signal: 'firstRun' }, { scene: 'firstRun' }]);
+    expect(applyEffects(st, 'mara', got, 4)).toMatchObject({ scenes: ['firstRun'], signals: ['firstRun'] });
+  });
+
+  test('offers finds the path to a flag two nodes deep, and null for an unreachable one', () => {
+    const s: Script = {
+      ...copy(FIX),
+      openers: [{ when: { notFlag: 'met.bram' }, node: 'intro' }, { when: {}, node: 'a' }],
+      nodes: {
+        intro: node(['Hi.'], [end('Hi.'), end('Hello.')]),
+        a: node(['One.'], [end('Bye.'), { text: 'Go on.', next: 'b' }]),
+        b: node(['Two.'], [end('No.'), { text: 'Tell me.', next: 'c' }, end('Stop.')]),
+        c: node(['Three.'], [end('Right.', { effects: [{ flag: 'told' }, { signal: 'board' }] }), end('Bye.', { when: { flag: 'never' } })]),
+        island: node(['Lost.'], [end('Yes.', { effects: [{ flag: 'island' }] }), end('No.')]),
+      },
+    };
+    expect(offers(s, ctx(), { flag: 'told' })).toEqual([1, 1, 0]);
+    expect(offers(s, ctx(), { signal: 'board' })).toEqual([1, 1, 0]);
+    expect(offers(s, ctx(), { signal: 'firstRun' })).toBeNull();
+    expect(offers(s, ctx(), { flag: 'island' })).toBeNull(); // no way in
+    expect(offers(s, ctx({ flags: {} }), { flag: 'told' })).toBeNull(); // the intro opens, and it leads nowhere
+    // A reply the context hides is not on offer.
+    s.nodes.b.replies[1].when = { trust: [3, 3] };
+    expect(offers(s, ctx(), { flag: 'told' })).toBeNull();
+    expect(offers(s, ctx({ trust: 90 }), { flag: 'told' })).toEqual([1, 1, 0]);
+    // A silent script offers nothing; a script with nothing to say, nothing.
+    s.silent = { when: {}, lines: ['...'] };
+    expect(offers(s, ctx({ trust: 90 }), { flag: 'told' })).toBeNull();
+  });
+});
+
+describe('checkScript and the story', () => {
+  /** A sound script with a hook for the conditions under test. */
+  const withReplies = (replies: Script['nodes'][string]['replies']): Script => ({
+    ...copy(FIX),
+    openers: [{ when: {}, node: 'n' }],
+    nodes: { n: node(['Well?'], replies) },
+    everyday: [],
+  });
+
+  test('a flag chain counts as one flag in checkScript', () => {
+    const chain = Array.from({ length: 9 }, (_, i) => `story.bram.${i + 1}`);
+    const s = withReplies([end('A.', { effects: chain.map((flag) => ({ flag })) }), end('B.')]);
+    expect(checkScript(s)).toEqual([]);
+    // Eight more of its own, and the chain makes nine: over.
+    const eight = Array.from({ length: 8 }, (_, i) => ({ flag: `f.${i}` }));
+    s.nodes.n.replies[1].effects = eight;
+    expect(checkScript(s)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
+    // Seven and the chain: eight, fine.
+    s.nodes.n.replies[1].effects = eight.slice(1);
+    expect(checkScript(s)).toEqual([]);
+    // Two people's chains are two flags.
+    s.nodes.n.replies[0].effects = [{ flag: 'story.bram.1' }, { flag: 'story.juno.1' }];
+    s.nodes.n.replies[1].effects = eight.slice(2);
+    expect(checkScript(s)).toEqual([]);
+    s.nodes.n.replies[1].effects = eight.slice(1);
+    expect(checkScript(s)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
+  }, 15_000);
+
+  test('the mission flags count as one ordered chain, and a chain is walked in order', () => {
+    const missions = ['m.place', 'm.test', 'm.rescue', 'm.council', 'm.final', 'm.end', 'm.kill', 'm.code', 'm.exit'];
+    const s = withReplies([end('A.', { effects: missions.map((flag) => ({ flag })) }), end('B.')]);
+    expect(checkScript(s)).toEqual([]); // nine missions, one flag
+    s.nodes.n.replies[1].effects = Array.from({ length: 8 }, (_, i) => ({ flag: `f.${i}` }));
+    expect(checkScript(s)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
+    // The test comes after the place: five replies that show only with the test passed and the place not are never on show.
+    const crowd = (when: Script['nodes'][string]['replies'][number]['when']) => Array.from({ length: 5 }, (_, i) => end(`C${i}.`, { when }));
+    const ordered = withReplies([end('A.'), end('B.'), ...crowd({ flag: 'm.test', notFlag: 'm.place' })]);
+    expect(checkScript(ordered)).toEqual([]);
+    // The other way round it can happen: place and not test.
+    const open = withReplies([end('A.'), end('B.'), ...crowd({ flag: 'm.place', notFlag: 'm.test' })]);
+    expect(checkScript(open)).toEqual([expect.stringMatching(/^node "n" shows 7 replies at .*flags m\.place/)]);
+  });
+
+  test('stores are walked short and enough; rescue in each outcome; the partner\'s place both ways', () => {
+    const more = (n: number, when: Script['nodes'][string]['replies'][number]['when']) => Array.from({ length: n }, (_, i) => end(`X${i}.`, { when }));
+    // Two replies, and three more only with the stores in: short shows two, enough five.
+    const stores = withReplies([end('A.'), end('B.'), ...more(3, { stores: { resin: 3 } })]);
+    expect(checkScript(stores)).toEqual([expect.stringMatching(/^node "n" shows 5 replies at .*, stores 3 resin$/)]);
+    // One reply only with the stores in: short, a reply short.
+    const short = withReplies([end('A.', { when: { stores: { resin: 3 } } }), end('B.')]);
+    expect(checkScript(short)).toEqual(['node "n" shows 1 reply at trust 0, day 1, day, flags none, empty hands']);
+    // Rescue: a reply shown only when it ended well, one short everywhere else; named by the first outcome it fails.
+    const rescue = withReplies([end('A.'), end('B.', { when: { rescue: ['none'] } })]);
+    expect(checkScript(rescue)).toEqual(['node "n" shows 1 reply at trust 0, day 1, day, flags none, empty hands, rescue home']);
+    rescue.nodes.n.replies.push(end('C.', { when: { rescue: ['home', 'lost', 'left'] } }));
+    expect(checkScript(rescue)).toEqual([]);
+    // The partner's place: five replies at the fields, two elsewhere.
+    const at = withReplies([end('A.'), end('B.'), ...more(3, { at: ['fields'] })]);
+    expect(checkScript(at)).toEqual([expect.stringMatching(/^node "n" shows 5 replies at .*, at fields$/)]);
+  });
+
+  test('allFlags join the flags a script names, and at costs no flag', () => {
+    const many = withReplies([end('A.', { when: { allFlags: Array.from({ length: 9 }, (_, i) => `f.${i}`) } }), end('B.')]);
+    expect(checkScript(many)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
+    const eight = withReplies([end('A.', { when: { allFlags: Array.from({ length: 8 }, (_, i) => `f.${i}`), at: ['fields', 'cookhouse'] } }), end('B.'), end('C.')]);
+    expect(checkScript(eight)).toEqual([]);
+  });
+
+  test('a line is measured with a 16-letter name for {name}', () => {
+    const s = withReplies([end('A.'), end('B.')]);
+    s.nodes.n.lines = ['x'.repeat(TALK_LIMITS.line - 6) + '{name}']; // 200 with "{name}", 210 with a 16-letter name
+    expect(checkScript(s)).toEqual([expect.stringMatching(/^a line over 200 characters in node "n"/)]);
+    s.nodes.n.lines = ['x'.repeat(TALK_LIMITS.line - 16) + '{name}'];
+    expect(checkScript(s)).toEqual([]);
+    s.nodes.n.replies[0].text = 'y'.repeat(TALK_LIMITS.reply - 6) + '{name}';
+    expect(checkScript(s)).toEqual([expect.stringMatching(/^a reply over 80 characters in node "n"/)]);
   });
 });
 
