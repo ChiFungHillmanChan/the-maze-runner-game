@@ -1,14 +1,22 @@
+import { CONFIG } from '../../config';
+import { F } from '../../story/ids';
 import type { Effect, Script } from '../talk';
 
 // Kit, the lookout (spec §6.2): sharp eyes. She watches the gates from the bell tower, rings the dusk bell, and tells
 // you of the runners' homecoming: her evening has two lines, on Ivo's grin at the gate while Ivo lives. Once the flag
-// dead.ivo is set (Phase 3's debug kill) she says the other evening's two lines, which name nobody. From her first level she tells
-// you, once, that three people meet most days (spec §6.3's places; never what they hide). The common set, plus those.
-// Her story starts with the count she says out loud as everyone comes in.
+// dead.ivo is set (Phase 3's debug kill) she says the other evening's two lines, which name nobody. In Act 3 her first
+// talk is her tip (spec §7 beat 9): the three who meet, and how to hear them (spec §6.3's places; never what they hide);
+// it sets `kit.tip`, which starts the overhearing. Nothing she says before it names them. The common set, plus those.
+// Her story starts with the count she says out loud as everyone comes in, and goes on through who the extra was, what
+// she watches for, and the night Ivo did not come in (steps 2 to 4 are openers, said unprompted once she trusts you and
+// a day has passed; the last waits for the rescue, whichever way it went). Her lines for the acts and the rescue lead
+// in her everyday.
 
 const met: Effect[] = [{ flag: 'met.kit' }, { trust: 'intro' }];
-const told: Effect[] = [{ flag: 'kit.whisperers' }];
-const step1: Effect[] = [{ flag: 'story.kit.1' }, { trust: 'storyStep' }];
+const told: Effect[] = [{ flag: F.tip }];
+const step = (n: number): Effect[] => [{ flag: `story.kit.${n}` }, { trust: 'storyStep' }];
+const step1 = step(1);
+const greeted: Effect[] = [{ flag: 'kit.greeted' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'Why do you say the count out loud when they come in?', when: { notFlag: 'story.kit.1' }, next: 'count' };
 
@@ -16,7 +24,17 @@ export const KIT: Script = {
   npc: 'kit',
   openers: [
     { when: { notFlag: 'met.kit' }, node: 'intro' },
-    { when: { trust: [1, 3], notFlag: 'kit.whisperers' }, node: 'three' },
+    // Act 3's first talk, once, at any trust: the mission waits on it.
+    { when: { act: [3, 4], notFlag: F.tip }, node: 'tip' },
+    // Her word on the name you were given, in the days after it comes back, once.
+    { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'kit.greeted' }, node: 'greet' },
+    // Her story, a step a day at the soonest; the last after the rescue.
+    { when: { trust: [2, 3], flag: 'story.kit.1', notFlag: 'story.kit.2', since: { flag: 'story.kit.1', days: 1 } }, node: 'storyExtra' },
+    { when: { trust: [2, 3], flag: 'story.kit.2', notFlag: 'story.kit.3', since: { flag: 'story.kit.2', days: 1 } }, node: 'storyWatch' },
+    {
+      when: { trust: [2, 3], rescue: ['home', 'lost', 'left'], flag: 'story.kit.3', notFlag: 'story.kit.4', since: { flag: 'story.kit.3', days: 2 } },
+      node: 'storyNight',
+    },
     { when: { phase: ['dusk'], notFlag: 'dead.ivo' }, node: 'late' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
@@ -50,12 +68,13 @@ export const KIT: Script = {
         { text: "That's a strange comfort.", next: 'end' },
       ],
     },
-    // Once: what she has seen from the tower.
-    three: {
+    // Once, in Act 3: what she has seen from the tower, and how to hear what she cannot.
+    tip: {
       lines: [
-        'Want to know something? Three of them meet most days. Dace, Lio and Wren.',
-        'Out of the way: the forest edge, behind the workshop, between the crop rows. Heads together, talking low.',
-        "When anyone comes near, they split up and walk off. I've counted eleven times from the tower, and those are just the ones I saw.",
+        "There's something I'd rather tell you than have you guess. Three of them meet most days: Dace, Lio and Wren.",
+        'Out of the way: the forest edge, behind the workshop, between the crop rows. Heads together, talking low. Round the middle of the day, most days.',
+        'When anyone comes near, they split up and walk off. I can see every bit of it from the tower, and hear none.',
+        "If you want to know what they say, crouch, keep to cover and stay out of sight of all three. Don't hurry. Stay still long enough, and you'll catch something.",
       ],
       replies: [
         { text: 'What do they talk about?', next: 'cantHear', effects: told },
@@ -64,7 +83,7 @@ export const KIT: Script = {
       ],
     },
     cantHear: {
-      lines: ["No idea. I can see a long way from the tower. I can't hear a thing. If you go and look, don't let them see you."],
+      lines: ["No idea. I can see a long way and hear nothing, that's the whole trouble. Go and listen, if you can do it unseen."],
       replies: [
         { text: "I'll be careful.", next: 'end' },
         { text: "It's none of my business.", next: 'end' },
@@ -82,6 +101,15 @@ export const KIT: Script = {
       replies: [
         { text: 'Fair point.', next: 'end' },
         { text: "I'll keep an eye out.", next: 'end' },
+      ],
+    },
+    // Once, in the days after the name comes back.
+    greet: {
+      lines: ['{name}. So that is the word for you.', "I'll count you by it from now on. Easier to say than 'the one who looks up'."],
+      replies: [
+        { text: 'Count me gladly.', next: 'end', effects: greeted },
+        { text: "It's good to have one.", next: 'end', effects: greeted },
+        { text: 'You looked at me first. I noticed.', next: 'end', effects: greeted },
       ],
     },
     // The runners home (her special, ruling C11: a hook for now): all of them are back through their gates together, well
@@ -184,8 +212,61 @@ export const KIT: Script = {
         { text: 'I believe you.', next: 'end', effects: step1 },
       ],
     },
+    // Step 2: who the extra was.
+    storyExtra: {
+      lines: [
+        "You never asked who the extra was. I'm going to tell you anyway.",
+        'I stood at the rail and looked for the person I had counted and could not find. Then I looked down at the yard: all of you, and nobody up here but me.',
+        "The extra was me. I counted myself in the yard, because I count everyone, and forgot I was in the tower.",
+        "If I ever went missing, the number I said would still come out right. I think about that most nights.",
+      ],
+      replies: [
+        { text: "I'll count you, Kit.", next: 'end', effects: step(2) },
+        { text: "That's a lot to carry up a tower.", next: 'end', effects: step(2) },
+      ],
+    },
+    // Step 3: what she watches for.
+    storyWatch: {
+      lines: [
+        "People think I watch for Husks. Husks are the easy part. You can see them coming.",
+        "What I watch for is the gap. The breath after the last name at dusk, when everyone is in and I find out whether anyone isn't.",
+        "If the breath is clean, I can stop. If it catches, I'm up till morning.",
+        "It has never caught. I keep watching as though it's about to.",
+      ],
+      replies: [
+        { text: 'That sounds exhausting.', next: 'end', effects: step(3) },
+        { text: 'Somebody should watch you for a change.', next: 'end', effects: step(3) },
+      ],
+    },
+    // Step 4: the night Ivo did not come in, after the rescue (all three endings: it names no outcome).
+    storyNight: {
+      lines: [
+        'You know which night I mean.',
+        'The night Ivo did not come in. I rang the bell on time, because that is what it is for, and the gates closed, and I stood at the rail with the number one short.',
+        "I said the names without his. On purpose, to hear what the gap sounded like. It sounded like nothing, which was the worst of it.",
+        'Then I said it again with his in, out into the dark, so it had somewhere to go. I do that now. I never used to.',
+      ],
+      replies: [
+        { text: "That doesn't sound like a mistake.", next: 'end', effects: step(4) },
+        { text: "I'm sorry you had to do it alone.", next: 'end', effects: step(4) },
+      ],
+    },
   },
   everyday: [
+    // Acts 2 and 3, after the rescue: she watched the gate. Each ending is its own; none is said before the rescue.
+    { text: "He came home. I counted him in with the rest, and for once the number didn't feel like a held breath.", when: { act: [2, 3], rescue: ['home'] } },
+    { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: { act: [2, 3], rescue: ['home'] } },
+    { text: "You stayed out all night for him. I watched the gate, and the dark where you were. I'll remember that.", when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: { act: [2, 3], rescue: ['left'] } },
+    { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: { act: [2, 3], rescue: ['left'] } },
+    // The acts.
+    { text: "The gates are the easy part. It's what's between the gate and the bell that I watch.", when: { act: [2] } },
+    { text: "A runner is a long way from the tower. I keep my eye on the gate you went out of until you're back.", when: { act: [2] } },
+    { text: "Anything you hear out by the forest edge, tell me. Anything. I can't hear a thing from up here.", when: { act: [3] } },
+    { text: "Keep low out there. I can see you from the tower, and so could they.", when: { act: [3] } },
+    { text: "Everyone comes in quicker at dusk now. Closer together. I like it, and I don't.", when: { act: [4] } },
+    { text: "Rook's been up here twice, asking how long the gates take to shut. He didn't say why.", when: { act: [4] } },
     { text: "When the bell goes, get away from the gates. Don't stand there and watch them close.", when: { days: [1, 3] } },
     { text: 'You keep looking up at the tower. I can see you looking, you know.', when: { days: [1, 3] } },
     { text: 'You take the same path to the cookhouse every day. I like people who keep to habits.', when: { days: [4, 8] } },

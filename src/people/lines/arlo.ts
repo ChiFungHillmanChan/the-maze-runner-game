@@ -4,10 +4,14 @@ import type { Effect, Reply, Script } from '../talk';
 // careful, afraid of losing what he has only just learned. The newcomer greets him, as with Tove. His day lines start
 // the day he comes up, four in place of the six. His story starts with the pebbles he moves from one pocket to the
 // other each night, one for every name and face he is afraid to lose (ruling P2-R45: a keepsake, nothing written on his
-// skin, and no tally of days, which is Rook's).
+// skin, and no tally of days, which is Rook's). Steps 2 to 4 are openers, said unprompted once he trusts you and a day
+// has passed: the first name he lost (it was yours), the stone he forgot the reason for, and why he stays. His lines
+// for the acts and the rescue lead in his everyday, from the day he comes up.
 
 const met: Effect[] = [{ flag: 'met.arlo' }, { trust: 'intro' }];
-const step1: Effect[] = [{ flag: 'story.arlo.1' }, { trust: 'storyStep' }];
+const step = (n: number): Effect[] => [{ flag: `story.arlo.${n}` }, { trust: 'storyStep' }];
+const step1 = step(1);
+const greeted: Effect[] = [{ flag: 'arlo.greeted' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
 // Two days after you meet him, so there have been nights to move the pebbles over (ruling P2-R34).
 const story: Reply = {
@@ -20,6 +24,12 @@ export const ARLO: Script = {
   npc: 'arlo',
   openers: [
     { when: { notFlag: 'met.arlo' }, node: 'intro' },
+    // You are named by the time he comes up: he says it once, and asks to hear it again.
+    { when: { flag: 'name', notFlag: 'arlo.greeted' }, node: 'greet' },
+    // His story, a step a day at the soonest.
+    { when: { trust: [1, 3], flag: 'story.arlo.1', notFlag: 'story.arlo.2', since: { flag: 'story.arlo.1', days: 1 } }, node: 'storyFirst' },
+    { when: { trust: [1, 3], flag: 'story.arlo.2', notFlag: 'story.arlo.3', since: { flag: 'story.arlo.2', days: 1 } }, node: 'storyForgot' },
+    { when: { trust: [2, 3], flag: 'story.arlo.3', notFlag: 'story.arlo.4', since: { flag: 'story.arlo.3', days: 2 } }, node: 'storyStay' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -50,6 +60,15 @@ export const ARLO: Script = {
       replies: [
         { text: 'Not strange at all.', next: 'end' },
         { text: "It's more than I had.", next: 'end' },
+      ],
+    },
+    // Once, as soon as you have a name.
+    greet: {
+      lines: ["{name}. Yes. I've got it. Good.", 'Say it to me again some time, would you? Not now. Some time when I might have lost it.'],
+      replies: [
+        { text: "I'll say it whenever you like.", next: 'end', effects: greeted },
+        { text: "You've got it now. That's what matters.", next: 'end', effects: greeted },
+        { text: 'It was yours to ask for.', next: 'end', effects: greeted },
       ],
     },
     evening: {
@@ -142,10 +161,63 @@ export const ARLO: Script = {
         { text: 'Ask me whenever you forget.', next: 'end', effects: step1 },
       ],
     },
+    // Step 2: the first name he lost.
+    storyFirst: {
+      lines: [
+        "I've worked out whose name it was. The first one I lost, I mean. The one I picked the first stone up for.",
+        'It was yours. You were there when I came up, and you told me, and by supper I had only the shape of your face.',
+        "I asked Kit at dusk. She said it back as if she'd been waiting all day to be asked. I put it on a flat stone from the pen path.",
+        "I'm telling you so you know you were first. I think that's worth knowing.",
+      ],
+      replies: [
+        { text: "I'm honoured. I'll say it again whenever.", next: 'end', effects: step(2) },
+        { text: "You've kept it since. That matters more.", next: 'end', effects: step(2) },
+      ],
+    },
+    // Step 3: what he forgot, and Fen's way with it.
+    storyForgot: {
+      lines: [
+        'One night I took them all out and one was only a stone. I could not remember what it was for.',
+        'I sat on the pen path until Fen found me. She asked what I was doing. I told her. She did not laugh.',
+        "She took the stone, looked at it for a long time, and said, 'A goat, probably.' Then she gave it back and told me to go to bed.",
+        "I keep it on the left of the others now, as the goat one. I still don't know who it was really for. But I know where to put it.",
+      ],
+      replies: [
+        { text: 'A goat is as good a name as any.', next: 'end', effects: step(3) },
+        { text: 'Fen was kind. In her way.', next: 'end', effects: step(3) },
+      ],
+    },
+    // Step 4: why he stays.
+    storyStay: {
+      lines: [
+        'I used to think the plan was to hold every name myself, so nothing could be taken.',
+        "It was a bad plan. I can't hold them. What's kept me here isn't the stones. It's that someone says them back. Kit at dusk. Fen at the pen, crossly. You.",
+        "So I've decided to stay with all of you, whatever comes. I'd rather forget in company than remember alone.",
+        "There are fewer stones in my left pocket now. I put some on the pen wall, where Fen can see them. If I lose a name, they'll still be there for someone to find.",
+      ],
+      replies: [
+        { text: "You're not alone, Arlo.", next: 'end', effects: step(4) },
+        { text: "I'll say them back to you, always.", next: 'end', effects: step(4) },
+      ],
+    },
   },
   // From the day he comes up: four, in place of the six. In turn by day, day 34 takes the second of the first pair: the
   // one that needs no night here behind it (ruling P2-R34).
   everyday: [
+    // Act 3, after the rescue (he comes up on day 34, when no outcome can still wait in Act 2): he never met Ivo, but he has a stone for every name he is told.
+    { text: "Everyone says Ivo's name with a smile. That's an easy one to keep. I've a stone for it already.", when: { days: [34, Infinity], act: [3], rescue: ['home'] } },
+    { text: "They say you went out for somebody in the dark. I've put a stone aside for that. Don't tell me which.", when: { days: [34, Infinity], act: [3], rescue: ['home'] } },
+    { text: "They say Ivo's gone. I never met him. I've a stone for him anyway, so somebody does.", when: { days: [34, Infinity], act: [3], rescue: ['lost'] } },
+    { text: 'Nobody says his name now. I say it over the stone, quietly, at night. Is that all right?', when: { days: [34, Infinity], act: [3], rescue: ['lost'] } },
+    { text: "People stop talking when I ask about Ivo. I've a stone for him anyway. Somebody should keep it.", when: { days: [34, Infinity], act: [3], rescue: ['left'] } },
+    { text: "I don't know what happened out there, and I'm not going to ask. I keep his name, in case it helps.", when: { days: [34, Infinity], act: [3], rescue: ['left'] } },
+    // The acts.
+    { text: "Everyone's gone quiet near the gate. I don't know why. I've learned not to ask twice. Mostly.", when: { days: [34, Infinity], act: [2] } },
+    { text: "Fen says the runners all look tired. She'd know, she says. I think she wants to be one.", when: { days: [34, Infinity], act: [2] } },
+    { text: "People keep their voices low now, and their eyes on the forest. I notice. Nobody expects me to.", when: { days: [34, Infinity], act: [3] } },
+    { text: "Fen says to keep the goats off the straw by the workshop. I forgot why. It stuck anyway.", when: { days: [34, Infinity], act: [3] } },
+    { text: "Everyone's saying each other's names more. I think that's a good sign. Is it?", when: { days: [34, Infinity], act: [4] } },
+    { text: "Fen says if the pen gets crowded, I'm to stay beside her. I've put a stone in my pocket for that.", when: { days: [34, Infinity], act: [4] } },
     { text: 'The goats know me now. One does, anyway. It bit me, but I think kindly.', when: { days: [34, 40] } },
     { text: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.", when: { days: [34, 40] } },
     { text: 'Fen let me feed the goats on my own today. She watched the whole time, but still.', when: { days: [41, Infinity] } },

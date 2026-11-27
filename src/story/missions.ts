@@ -55,7 +55,7 @@ export const OBJECTIVES: Record<MissionId, string> = {
   firstrun: 'Go out with Mara into the first zone.',
   rescue: 'Keep watch for anyone who doesn\'t come back from a run.',
   forecast: 'Learn which walls will move in the next few nights.',
-  whisper: 'Kit has heard something at night. Find out what.',
+  whisper: 'Kit has seen something out of the way, by day. Find out what.',
   ready: 'Ask Ewan to build what the fire needs.',
   kill: 'Lure a Husk into the trap at night and carry its core to the socket.',
   code: 'Find all six glyph pages.',
