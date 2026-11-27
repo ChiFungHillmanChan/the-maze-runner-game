@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cellCenter, SIDE_UNIT } from '../../src/core/grid';
+import { cellCenter, SIDE_UNIT, worldToCell } from '../../src/core/grid';
+import { isYard } from '../../src/core/sectors';
 import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
@@ -26,10 +27,10 @@ const DAY = CONFIG.STORY.windows.council;
 const world = createWorld(1);
 const TRUSTED = CONFIG.TRUST.levels[NEEDED - 1];
 
-const pose = (id: NpcId, i: number): NpcPose => {
-  const s = placeSpot('campfire', i);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
-};
+/** Where the cast stands: out in the maze, past the north gate, a row of them 2 m apart (the column walks the maze). */
+const OUT = insideGate(gateLines()[0], -12);
+const pose = (id: NpcId, i: number): NpcPose =>
+  ({ id, x: OUT.x + 2 * i, z: OUT.z, yaw: OUT.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
 
 interface Rig {
   ctx: StoryCtx;
@@ -92,6 +93,9 @@ const poseOf = (r: Rig, id: NpcId): NpcPose => r.ctx.poses.find((p) => p.id === 
 
 let r: Rig;
 beforeEach(() => { r = rig(); });
+
+/** Every one of the cast stands outside the Yard, so a catch test is a catch in the maze. */
+const castInMaze = (): boolean => rig().ctx.poses.every((p) => !isYard(worldToCell(p.x, p.z)));
 
 describe('the council', () => {
   test('Rook asking for the council plays it once with everyone present, then opens a talk with Rook', () => {
@@ -404,6 +408,30 @@ describe('the run', () => {
     const cues = l.step();
     expect(kinds(cues, 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 2 }]);
     expect(l.story.final!.taken).toEqual([column[column.length - 1], next]);
+  });
+
+  test("a Husk on the maze side of a held gate cannot take the last follower back over its line in the Yard; on the maze side it can (Task 35)", () => {
+    expect(castInMaze()).toBe(true); // the cast stands out in the maze
+    const l = live();
+    const last = l.story.final!.column.at(-1)!;
+    const g = gateLines()[0];
+    const put = (back: number) => {
+      const s = insideGate(g, back);
+      l.ctx.poses = l.ctx.poses.map((p) => (p.id === last ? { ...p, x: s.x, z: s.z } : p));
+      return s;
+    };
+    const inYard = (s: { x: number; z: number }) => isYard(worldToCell(s.x, s.z));
+    // Just inside the line, with a Husk waiting just outside it, within the catch.
+    const yard = put(CATCH * 0.4), waiting = insideGate(g, -CATCH * 0.4);
+    expect([inYard(yard), inYard(waiting)]).toEqual([true, false]);
+    l.ctx.husks = [husk(4, waiting.x, waiting.z)];
+    expect(kinds(l.step(), 'removeHusk')).toEqual([]);
+    expect(l.story.final!.taken).toEqual([]);
+    // Over the line into the maze, the same Husk takes them.
+    const maze = put(-CATCH * 0.4 - 0.5);
+    expect(inYard(maze)).toBe(false);
+    expect(kinds(l.step(), 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 4 }]);
+    expect(l.story.final!.taken).toEqual([last]);
   });
 
   test('a catch sounds the scream where it happened', () => {

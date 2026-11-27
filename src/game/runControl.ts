@@ -175,11 +175,13 @@ export class RunControl {
     // which holds the run still under it as the escape did (Task 35). Shut again in play or after the glow, it asks
     // for the mouse back at once, while the click or key that shut it still counts as the player's.
     const livePanel = exitPanelOpen && !exitPanelPauses(this.h.exitLive());
+    // With the mouse free at the panel, a window that loses the focus (a click in another one) pauses as a lost lock does.
+    const panelHeld = livePanel && this.doc.hasFocus?.() !== false;
     if (this.livePanelWasOpen && !exitPanelOpen && (this.pause.reason === null || this.pause.reason === 'menu')) this.requestLock();
     this.livePanelWasOpen = livePanel;
     const changed = this.pause.update({
       // The escape needs no input, so the door sinks on to the end screen with the pointer free.
-      locked: runLocked(input.locked || livePanel, this.touch, ui.touchSource.engaged, this.h.escaping()),
+      locked: runLocked(input.locked || panelHeld, this.touch, ui.touchSource.engaged, this.h.escaping()),
       tabHidden: this.doc.hidden,
       menuOpen: (exitPanelOpen && (!livePanel || ui.exitPanel.winning)) || this.h.hooks.menuOpen() || ui.journal.drawing, // drawing stops time
       talking: this.h.holding(),

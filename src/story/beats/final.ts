@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config';
 import type { TimePoint } from '../../core/clock';
-import { SIDE_UNIT, cellCenter } from '../../core/grid';
+import { SIDE_UNIT, cellCenter, worldToCell } from '../../core/grid';
+import { isYard } from '../../core/sectors';
 import type { NpcId } from '../../people/cast';
 import { killNpc } from '../../people/lives';
 import { placeSpot, type Spot } from '../../people/places';
@@ -135,12 +136,13 @@ export function makeFinalBeats(): Beat[] {
         const ending = endingFor(c.people, c.story);
         out.push({ kind: 'scene', id: 'ending', site: { ...exitSites(c), crowd: ending.out } });
       }
-      // A Husk within the catch of the last follower takes them, and goes.
+      // A Husk within the catch of the last follower takes them, and goes. Not one back in the Yard: the gates are held
+      // all the run and no Husk comes into the Yard, so one that reaches them reaches over the line (as for the player).
       for (const h of won ? [] : c.husks) {
         if (h.mode === 'flee' || h.mode === 'stunned') continue;
         const last = following(f).at(-1);
         const at = c.poses.find((p) => p.id === last);
-        if (last === undefined || !at || Math.hypot(h.x - at.x, h.z - at.z) > FINAL.catch) continue;
+        if (last === undefined || !at || Math.hypot(h.x - at.x, h.z - at.z) > FINAL.catch || isYard(worldToCell(at.x, at.z))) continue;
         f.taken.push(last);
         killNpc(c.people, last, c.tp.day);
         out.push({ kind: 'removeHusk', id: h.id }, { kind: 'sound', id: 'scream', at: { x: at.x, z: at.z } });

@@ -177,9 +177,11 @@ function control(drawGate?: (now: number) => boolean): RunControl {
  * pointer lock and whether the panel is live (the final run's). `asked` counts the lock requests.
  */
 function panelControl() {
-  const target = { addEventListener() {}, removeEventListener() {}, hidden: false, exitPointerLock() {}, pointerLockElement: null };
+  const s = { live: false, asked: 0, focused: true };
+  const target = {
+    addEventListener() {}, removeEventListener() {}, hidden: false, exitPointerLock() {}, pointerLockElement: null, hasFocus: () => s.focused,
+  };
   const canvas = { ...target, ownerDocument: target } as unknown as HTMLCanvasElement;
-  const s = { live: false, asked: 0 };
   const exitPanel = { isOpen: false, winning: false };
   const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
   const ui = {
@@ -225,6 +227,23 @@ test('the final run\'s exit panel holds no time still: the mouse it frees is no 
   exitPanel.isOpen = false;
   c.checkPause();
   expect(s.asked).toBe(2);
+});
+
+test("with the final run's panel open, a window that loses the focus pauses the run, as a lost lock does; the focus back, it plays on", () => {
+  const { c, s, exitPanel, input } = panelControl();
+  s.live = true;
+  exitPanel.isOpen = true;
+  input.locked = false; // the panel frees the mouse
+  expect(c.checkPause()).toBeNull();
+  s.focused = false; // a click in another window, on another screen
+  expect(c.checkPause()).toBe('focus');
+  s.focused = true;
+  expect(c.checkPause()).toBeNull();
+  // Shut while the window is away, the panel takes nothing back: the pause stands until the player returns.
+  s.focused = false;
+  c.checkPause();
+  exitPanel.isOpen = false;
+  expect(c.checkPause()).toBe('focus');
 });
 
 test('drawDue: a frame of play draws when the draw gate (the frame-rate limit) lets it, and every frame with no gate', () => {

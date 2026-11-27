@@ -55,7 +55,7 @@ import {
   type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan } from './scream';
-import { StorySystem } from './story';
+import { BEYOND_SHOWN, StorySystem } from './story';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 
@@ -272,12 +272,15 @@ export class Game {
     });
     const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
     // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
-    // behind it opens on the doorway (Task 18).
+    // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
+    // end, as the slope itself stays (StorySystem's latch).
+    let beyond = false;
     const showProps = (shown: readonly PropView[]): void => {
       storyProps.apply(shown);
-      const beyond = shown.some((p) => p.id === 'beyond');
-      this.exitProp.showBeyond(beyond);
-      openExitWall(this.maze, beyond);
+      if (beyond || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
+      beyond = true;
+      this.exitProp.showBeyond(true);
+      openExitWall(this.maze, true);
     };
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
@@ -522,8 +525,10 @@ export class Game {
     // The clock also stands still while the door opens, so nothing can end the run under the escape; the final run's
     // night holds at FINAL.holdAt, so its dawn never comes (C24).
     const holdAt = rules.holdNight ? CONFIG.FINAL.holdAt : null;
+    // The game seconds this step moves the clock: what a step that is no jump moves it by (clockJumped, below).
+    const passed = this.doors.escaping ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
-    else for (const e of this.clock.advance(holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt))) this.onClockEvent(e);
+    else for (const e of this.clock.advance(passed)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
     const tp = this.clock.timePoint();
     const night = this.night;
@@ -545,7 +550,7 @@ export class Game {
     const anchors = this.systems.flatMap((s) => s.anchors?.(tp) ?? []);
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
-    const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, dt * this.timeScale), input, player: this.player, target };
+    const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
     this.stepTp = tp;
     if (hidden) {
       this.ui.use = { kind: 'stepOut' };

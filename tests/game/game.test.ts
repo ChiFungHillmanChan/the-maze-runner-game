@@ -1083,7 +1083,7 @@ describe('the final run in play (Task 35)', () => {
     expect(c.game.clock.timePoint()).toMatchObject({ day: 41, phase: 'dusk' });
   });
 
-  test("the world beyond the door is seen through it: the door's light plane and the wall behind it make way while the story shows it (Task 18)", () => {
+  test("the world beyond the door is seen through it from the frame the story shows it to the run's end: the door's light plane and the wall behind it make way (Task 18)", () => {
     const s = ruler();
     const r = rig(), g = r.game;
     r.tick(0);
@@ -1091,15 +1091,43 @@ describe('the final run in play (Task 35)', () => {
     exit.setOpen(1);
     settle(r);
     const daylight = exit.getObjectByName('exitDaylight')!;
-    expect(daylight.visible).toBe(true);
+    const shown = () => [daylight.visible, g.maze.exitDoorway.visible];
+    expect(shown()).toEqual([true, false]);
+    // Only the slope shown ('on', as the story's own latch reads it) opens the way.
+    s.props.now = [{ id: 'beyond', state: 'off', x: 0, z: 0, yaw: 0 }];
+    settle(r);
+    expect(shown()).toEqual([true, false]);
     s.props.now = [{ id: 'beyond', state: 'on', x: 0, z: 0, yaw: 0 }];
     settle(r);
-    expect(daylight.visible).toBe(false);
+    expect(shown()).toEqual([false, true]); // the outer wall behind the door opens on the doorway
     expect(exit.getObjectByName('exitFlood')!.visible).toBe(true);
-    expect(g.maze.exitDoorway.visible).toBe(true); // the outer wall behind the door opens on the doorway
+    // The ending over, its props cleared: the slope stays for the run that ends there (the story's latch), and so does the way to it.
     s.props.now = [];
     settle(r);
-    expect(daylight.visible).toBe(true);
-    expect(g.maze.exitDoorway.visible).toBe(false);
+    expect(shown()).toEqual([false, true]);
+  });
+
+  test('the held night is no clock jump, at any speed: the column walks on at Alt+3 (Task 35)', () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    const steps: StepFrame[] = [];
+    g.systems.push({ step: (f) => void steps.push(f), dispose: () => {} });
+    r.tick(0);
+    s.rules.now = { holdNight: true };
+    settle(r);
+    g.clock.jumpTo(night(41, CONFIG.FINAL.holdAt - 0.5));
+    r.tick(); // the jump itself
+    steps.length = 0;
+    for (let i = 0; i < 5; i++) r.tick(100); // up to the hold, and held
+    expect(g.clock.t).toBeCloseTo(CONFIG.FINAL.holdAt, 9);
+    g.timeScale = 60;
+    for (let i = 0; i < 10; i++) r.tick(100);
+    expect(g.clock.t).toBeCloseTo(CONFIG.FINAL.holdAt, 9);
+    expect(steps.length).toBeGreaterThan(10);
+    expect(steps.filter((f) => f.jumped)).toEqual([]);
+    // A real jump is still one.
+    g.clock.jumpTo(night(42, 10));
+    r.tick();
+    expect(steps.at(-1)!.jumped).toBe(true);
   });
 });
