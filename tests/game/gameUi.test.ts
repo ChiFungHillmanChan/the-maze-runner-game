@@ -263,6 +263,33 @@ test('the mini map hides on the frame the board opens, and comes back with the n
   expect(mini.shown.at(-1)).toBe(true);
 });
 
+test('a scene hides the mini map and closes the board at once, and the mini map is back on the next tick after it (holdMap)', () => {
+  const { ui, board, mini, viewAt } = boardUi();
+  ui.stepMap(0.3, DUSK);
+  expect(mini.shown.at(-1)).toBe(true);
+  ui.holdMap(true); // a scene, the board shut: the mini map goes at once, with no map step
+  expect(mini.shown.at(-1)).toBe(false);
+  ui.holdMap(false);
+  ui.stepMap(0.01, { ...DUSK, t: 5.5 });
+  expect(mini.shown.at(-1)).toBe(true);
+  ui.openBoard(viewAt(DUSK), DUSK);
+  expect(board.isOpen).toBe(true);
+  // A scene starts: on that frame the board is put away and the mini map hidden, with no map step between.
+  ui.holdMap(true);
+  expect(board.isOpen).toBe(false);
+  expect(mini.shown.at(-1)).toBe(false);
+  ui.holdMap(true); // said every paused frame: nothing more happens
+  expect(board.isOpen).toBe(false);
+  // While held, the map steps keep it hidden, on the tick and off it.
+  ui.stepMap(0.3, { ...DUSK, t: 7 });
+  ui.stepMap(0.01, { ...DUSK, t: 8 });
+  expect(mini.shown.at(-1)).toBe(false);
+  // The scene is over: the next map step shows it again.
+  ui.holdMap(false);
+  ui.stepMap(0.01, { ...DUSK, t: 9 });
+  expect(mini.shown.at(-1)).toBe(true);
+});
+
 /** A 2D context that draws nothing and counts the 7 px squares filled. */
 function squareCounter(): { g: CanvasRenderingContext2D; squares: () => number } {
   let n = 0;

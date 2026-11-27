@@ -6,12 +6,13 @@ import type { Spot } from '../people/places';
 import type { PropView } from '../story/beat';
 import type { SceneId } from '../story/ids';
 import {
-  SceneQueue, SkipHold, cuesBetween, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall, type SceneFrame,
+  SceneQueue, SkipHold, cuesBetween, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall,
+  type SceneFrame,
 } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import { VIEW_FOV, type SceneKit } from '../render/scene';
 import { createShaft } from '../render/shaft';
-import { speakerName, type CutsceneOverlay } from '../ui/cutscene';
+import { speakerName, type CutsceneOverlay, type OverlayLine } from '../ui/cutscene';
 import type { InputFrame } from './input';
 import type { StageLayer, StagePose } from './people';
 import type { PlayerState } from './player';
@@ -124,8 +125,13 @@ interface Playing {
  * shaft, the props and the overlay. The shaft, cage and lights cues are its own; the other props go to setProps' view.
  */
 export class CutscenePlayer implements RunSystem {
-  /** A scene ended, watched to the end or skipped (`skipped`): the story acts on this, never on the scene's cues. */
-  onDone: ((id: SceneId, skipped: boolean) => void) | null = null;
+  /**
+   * A scene ended, watched to the end or skipped (`skipped`): the story acts on this, never on the scene's cues. `ended`
+   * is where its actors stand at its end (none if it could not be placed), which they hold once it lets them go (C28).
+   */
+  onDone: ((id: SceneId, skipped: boolean, ended: SceneFrame['actors']) => void) | null = null;
+  /** A scene starts: called before its first frame is drawn. */
+  onStart: ((id: SceneId) => void) | null = null;
   private readonly queue = new SceneQueue();
   /** Fed every frame, scenes or not, and reset as each starts: a hold begun before a scene never skips it. */
   private readonly skip = new SkipHold();
@@ -134,6 +140,8 @@ export class CutscenePlayer implements RunSystem {
   private playing: Playing | null = null;
   /** The frame advance() made this frame, which draw() shows. */
   private shot: SceneFrame | null = null;
+  /** The story's `say` line on its strip (OverlayFrame.live), and the real seconds it stays up. */
+  private live: { line: OverlayLine; left: number } | null = null;
   /** The black still over the world after a scene that ended faded (host.fade), and whether it is still being cleared. */
   private black = 0;
   private clearing = false;
@@ -150,6 +158,24 @@ export class CutscenePlayer implements RunSystem {
   /** A scene is playing: time stands still (pause 'scene'). */
   filming(): boolean {
     return this.playing !== null;
+  }
+
+  /** The scene playing, or null. */
+  get playingId(): SceneId | null {
+    return this.playing?.scene.id ?? null;
+  }
+
+  /** Where the playing scene's actors stand, as of its last frame; null with none playing. */
+  actors(): SceneFrame['actors'] | null {
+    return this.playing ? (this.shot?.actors ?? null) : null;
+  }
+
+  /**
+   * A line the story says out of a scene (a `say` cue: Rook at a tour stop), on the overlay's own strip for as long as it
+   * takes to read (readFor), on real seconds. It shows beside a scene's subtitle too, and a newer line replaces it.
+   */
+  say(who: NpcId | null, text: string): void {
+    this.live = { line: { who: speakerName(who, this.host.name()), text }, left: readFor(text) };
   }
 
   /** Where the scene's props other than the shaft and the cage are drawn (render/storyProps), or none. */
@@ -201,14 +227,22 @@ export class CutscenePlayer implements RunSystem {
     return f;
   }
 
-  /** The frame on show: the cage and the shaft, the other props, and the overlay; and the black of a hand-back clearing. */
-  draw(): void {
+  /**
+   * The frame on show: the cage and the shaft, the other props, and the overlay; the black of a hand-back clearing; and,
+   * with no scene, the story's `say` line on its own, which counts down on `realDt`.
+   */
+  draw(_dt = 0, realDt = 0): void {
     if (this.clearing) {
       this.host.fade(this.black);
       this.clearing = this.black > 0;
     }
+    const live = this.liveLine(realDt);
     const p = this.playing, f = this.shot;
-    if (!p || !f) return;
+    if (!p || !f) {
+      if (live) this.host.overlay.show({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live });
+      else if (live === undefined) this.host.overlay.hide();
+      return;
+    }
     const cage = storyCage(p.scene, p.t);
     if (cage) this.host.cage.storyPose(cage.lift, cage.hatch);
     const shaft = this.shaft, on = f.props.some((v) => v.id === 'shaft' && v.state === 'on');
@@ -222,7 +256,17 @@ export class CutscenePlayer implements RunSystem {
     }
     this.props?.apply(f.props.filter((v) => v.id !== 'shaft' && v.id !== 'cage'));
     const line = f.line && { who: speakerName(f.line.who, this.host.name()), text: f.line.text };
-    this.host.overlay.show({ letterbox: f.letterbox, line, fade: f.fade, flash: f.flash, card: f.card, skip: this.skip.progress, live: null });
+    this.host.overlay.show({ letterbox: f.letterbox, line, fade: f.fade, flash: f.flash, card: f.card, skip: this.skip.progress, live: live ?? null });
+  }
+
+  /** The `say` line still up after `realDt` more seconds: the line, null for none, or undefined on the frame it goes. */
+  private liveLine(realDt: number): OverlayLine | null | undefined {
+    const l = this.live;
+    if (!l) return null;
+    l.left -= Math.max(0, realDt);
+    if (l.left > 0) return l.line;
+    this.live = null;
+    return undefined;
   }
 
   /** The run is over: a scene still playing stops its sounds, and the shaft leaves the scene. */
@@ -260,6 +304,7 @@ export class CutscenePlayer implements RunSystem {
     };
     this.skip.reset();
     this.playing = { scene: sceneFor(c.id), anchors, t: 0, cuedTo: -1 };
+    this.onStart?.(c.id);
   }
 
   /** The sound cues from where the last frame got to, up to `t`, through the story's sounds, placed when they say where. */
@@ -284,6 +329,12 @@ export class CutscenePlayer implements RunSystem {
     const black = this.shot?.fade ?? 0; // the frame on screen as it ends
     if (black > this.black) [this.black, this.clearing] = [black, true];
     this.playing = this.shot = null;
+    let ended: SceneFrame['actors'] = [];
+    try {
+      ended = sceneFrame(p.scene, p.scene.length, p.anchors).actors; // where its last frame stands them, watched or skipped
+    } catch {
+      // It cannot be placed: nobody is held where it would have stood them.
+    }
     try {
       const end = sceneEnd(p.scene, p.anchors);
       Object.assign(this.host.player, { x: end.x, z: end.z, yaw: end.yaw });
@@ -302,7 +353,7 @@ export class CutscenePlayer implements RunSystem {
       camera.updateProjectionMatrix();
     }
     try {
-      this.onDone?.(p.scene.id, skipped);
+      this.onDone?.(p.scene.id, skipped, ended);
     } catch (e) {
       // The story's own fault: the scene is over all the same, and the frame draws on.
       console.error(`[shiftwall] the story failed on the end of the scene "${p.scene.id}"`, e);

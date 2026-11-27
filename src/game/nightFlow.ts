@@ -110,6 +110,8 @@ export class NightFlow {
   private nextId = 0;
   private justHid = false;
   private caught = false;
+  /** The Husk whose figure is kept hidden (hideHusk): the one burning in the trap's scene, or null. */
+  private shrouded: number | null = null;
 
   /** `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's. */
   constructor(
@@ -183,6 +185,7 @@ export class NightFlow {
     });
     this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = 0;
     this.risen = [];
+    this.shrouded = null;
     this.lanternOn = false; // no lantern by day, and none lit through the fade in after sleeping
   }
 
@@ -215,10 +218,24 @@ export class NightFlow {
     });
   }
 
+  /**
+   * Keeps the Husk `id`'s figure hidden (null: none), where it stands, until it is removed or let go of: the trap's burn
+   * (huskBurns) is filmed with no Husk in the fire, and the beat removes it once the scene is over (P4-X36). A Husk not
+   * out tonight is ignored. The one let go of shows again, unless it is frozen out of range.
+   */
+  hideHusk(id: number | null): void {
+    const was = this.husks.findIndex((h) => h.id === this.shrouded);
+    if (was >= 0 && !this.frozen[was]) this.meshes[was].body.visible = true;
+    const i = id === null ? -1 : this.husks.findIndex((h) => h.id === id);
+    this.shrouded = i >= 0 ? id : null;
+    if (i >= 0) this.meshes[i].body.visible = false;
+  }
+
   /** The Husk `id` is gone until dawn: burnt, its figure released at once. An id not out tonight is ignored. */
   remove(id: number): void {
     const i = this.husks.findIndex((h) => h.id === id);
     if (i < 0) return;
+    if (this.shrouded === id) this.shrouded = null;
     const [h] = this.husks.splice(i, 1);
     this.pool.release(this.meshes.splice(i, 1)[0]);
     this.rising.splice(i, 1);
@@ -267,6 +284,7 @@ export class NightFlow {
     for (const s of this.sinking) this.pool.release(s.mesh);
     this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = this.sinking.length = 0;
     this.risen = [];
+    this.shrouded = null;
   }
 
   toggleLantern(phase: Phase): void {
@@ -433,7 +451,7 @@ export class NightFlow {
   private wake(i: number): void {
     this.frozen[i] = false;
     wakeHusk(this.husks[i]);
-    this.meshes[i].body.visible = true;
+    this.meshes[i].body.visible = this.husks[i].id !== this.shrouded;
     this.active.push(this.husks[i]);
   }
 

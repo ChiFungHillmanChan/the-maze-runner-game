@@ -267,6 +267,20 @@ describe('Input', () => {
     touched.dispose();
   });
 
+  test('releaseAll lets go of every key held and every press not yet polled, as a panel that takes the keyboard needs', () => {
+    key('keydown', 'KeyW');
+    key('keydown', 'ShiftLeft');
+    key('keydown', 'KeyE');
+    expect(input.poll()).toMatchObject({ forward: 1, sprint: true, interact: true, useHeld: true });
+    key('keydown', 'KeyC');
+    // The name entry opens: its keyups never reach Input, so W would stay held after it without this.
+    input.releaseAll();
+    expect(input.poll()).toMatchObject({ forward: 0, sprint: false, crouch: false, interact: false, useHeld: false });
+    // A key pressed afresh counts again.
+    key('keydown', 'KeyW');
+    expect(input.poll()).toMatchObject({ forward: 1 });
+  });
+
   test('dispose stops listening', () => {
     input.dispose();
     key('keydown', 'KeyW');

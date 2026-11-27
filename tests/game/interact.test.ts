@@ -8,7 +8,8 @@ import { createWorld, type World } from '../../src/core/world';
 import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/baseLayout';
 import { coreDoorSide } from '../../src/core/sealed';
 import type { InputFrame } from '../../src/game/input';
-import { REACH, canSleep, findInteraction, talkAnchors, type UseAnchor } from '../../src/game/interact';
+import { promptText, useLabel, useText } from '../../src/game/gameUi';
+import { REACH, canSleep, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
 import { PeopleSystem } from '../../src/game/people';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
@@ -284,5 +285,25 @@ describe('extra use anchors (run systems)', () => {
     expect(people.use(target!, { dt, tp: day, jumped: false, input, player: p, target })).toBe(false);
     expect(opened).toBe(0);
     people.dispose();
+  });
+
+  test("the story's use outranks a talk at the same spot by priority", () => {
+    const p = atPage();
+    const at = off(p, 1, 10);
+    const bram = talkAnchors([pose('bram', at)]);
+    const use = { use: 'cache' as const, x: at.x, z: at.z, reach: 1.5, priority: 2, prompt: 'Settle Ivo in the cache', verb: 'Settle' };
+    const [anchor] = storyAnchors([use]);
+    expect(anchor).toEqual({ x: at.x, z: at.z, reach: 1.5, priority: 2, target: { kind: 'story', use: 'cache', prompt: 'Settle Ivo in the cache', verb: 'Settle' } });
+    // Bram stands on the very spot: the talk alone answers, and with the use beside it the use wins, in either order.
+    expect(findInteraction(p, only({}), newRun(), day, bram)).toEqual({ kind: 'talk', npc: 'bram' });
+    expect(findInteraction(p, only({}), newRun(), day, [...bram, anchor])).toBe(anchor.target);
+    expect(findInteraction(p, only({}), newRun(), day, [anchor, ...bram])).toBe(anchor.target);
+    // At a talk's priority (0) the nearer of the two wins, as any two anchors do: the priority is what puts it first.
+    const level = storyAnchors([{ ...use, x: off(p, 1.4, 10).x, z: off(p, 1.4, 10).z, priority: 0 }]);
+    expect(findInteraction(p, only({}), newRun(), day, [...bram, ...level])).toEqual({ kind: 'talk', npc: 'bram' });
+    // Its prompt and the Use button say the story's words.
+    expect(useText(anchor.target)).toEqual({ prompt: 'Settle Ivo in the cache', verb: 'Settle' });
+    expect(promptText(anchor.target, [false, false, false, false, false, false], false)).toBe('E  Settle Ivo in the cache');
+    expect(useLabel(anchor.target, [false, false, false, false, false, false])).toBe('Settle');
   });
 });
