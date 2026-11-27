@@ -53,7 +53,11 @@ const settings = loadSettings(kv);
  * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
  * mouse press turns them off again (touch.ts pressEndsTouch).
  */
-let touchMode = touchModeAtLoad(touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search }));
+// The dev benchmark (?bench=1, dev server only) plays with touch mode's engagement: a headless browser has no pointer lock.
+const benchPage = import.meta.env.DEV && /[?&]bench=1\b/.test(location.search);
+let touchMode = touchModeAtLoad(
+  touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: benchPage ? '?touch=1' : location.search }),
+);
 const touchOn = (): boolean => touchMode !== 'off';
 /**
  * The device as graphics sees it, decided once at load: touch mode then, and the screen's short side in CSS px whichever
@@ -263,7 +267,7 @@ const loadTest = new StartOnce(() => {
     title.clearStatus(TESTING_LINE);
   });
 });
-if (!plan.test) loadTest.cancel();
+if (!plan.test || benchPage) loadTest.cancel(); // the benchmark starts its own run, and times nothing the test would load
 void quiet.then(() => loadTest.go());
 // A reload or a closed tab while the load test runs is no crash (R18k). A hang or a crashed tab never gets here.
 addEventListener('pagehide', () => {
@@ -442,3 +446,20 @@ function onIdle(fn: () => void): void {
 // Once the title has painted, the builds a run's first click would pay for are done while it sits idle (warmStartup),
 // never while the graphics test measures.
 requestAnimationFrame(() => warmWhenIdle(onIdle, () => testing, warmStartup));
+
+/**
+ * ?bench=1&preset=<p> (dev server only): once the people are in view and the page idle, a New Game in slot 3 on the
+ * benchmark's seed at that preset, with no first-start card and no load test, then dev/bench times it and logs a BENCH
+ * line (scripts/bench.sh). Never in a production build.
+ */
+async function runBenchPage(): Promise<void> {
+  const bench = await import('./dev/bench');
+  const preset = bench.benchPreset(location.search);
+  if (!preset) return console.error('[shiftwall] bench: preset must be low, medium, high or ultra');
+  await quiet;
+  await new Promise<void>((done) => onIdle(done));
+  bench.fixPreset(graphics, preset);
+  startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  if (game) await bench.runBench(game, preset); // straight after game.start(): the start's time is counted from here
+}
+if (import.meta.env.DEV && benchPage) void runBenchPage();
