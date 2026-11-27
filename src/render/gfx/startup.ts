@@ -64,8 +64,8 @@ export function lostDuringTest(testMarked: boolean, renderer: string): AutoRecor
 }
 
 /**
- * The load's own test (R22c, R22f). go() starts it once the page is quiet (the people loaded, then an idle moment); not
- * the first-start card. It only starts while the page is shown (`hidden`): a hidden page waits for shown(). A test the
+ * The load's own test (R22c, R22f). go() starts it once the page is quiet (the people loaded, or QUIET_TIMEOUT_MS on,
+ * then an idle moment); not the first-start card. It only starts while the page is shown (`hidden`): a hidden page waits for shown(). A test the
  * hidden page stopped is not counted: it starts again at the next shown(). cancel() (a run began) ends all of it, so a
  * run never waits on it and no test starts under a run. `pending` until it has ended or been cancelled: the card says
  * it is testing until then.

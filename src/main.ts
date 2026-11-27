@@ -127,7 +127,7 @@ characters.catch((e: unknown) => {
   notify(PEOPLE_FAILED);
 });
 /**
- * Settles once the people have loaded, or failed to, so nothing measures before (R22c). It waits for the kit's download,
+ * Settles once the people have loaded, or failed to, so nothing measures before (R22c), or QUIET_TIMEOUT_MS on (the flow's bound). It waits for the kit's download,
  * which runs off the main thread, and its decode steps of 8 ms or less (on the M5), not the seconds the GLBs' parse took.
  */
 const quiet = characters.then(

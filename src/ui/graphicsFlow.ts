@@ -91,6 +91,13 @@ const RUN_ALIVE_FRAMES = 30;
 export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
   const { kv, graphics, rendererName, chip, device, title, card, overlay, settings, page } = deps;
 
+  /**
+   * Settles once the people have loaded or failed to, or QUIET_TIMEOUT_MS after the flow was built: a kit that never
+   * arrives holds no test. One deadline for the load's test and every Test again, so a Test again does not wait a
+   * fresh 10 s of its own, nor run beside the load's test.
+   */
+  const quietOrLate = settleWithin(deps.quiet, QUIET_TIMEOUT_MS, deps.later);
+
   /** Stops the test running now: a run starting, the context lost, or Settings closing on its Test again. Each test makes a new one. */
   let abort = new AbortController();
   /** The test running now (it settles true when the page being hidden stopped it); null when none is. */
@@ -189,7 +196,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
   }
 
   /**
-   * The load's test (R22c, R22f): once the people have loaded and the page has had an idle moment; never once a run has
+   * The load's test (R22c, R22f): once the people have loaded (or QUIET_TIMEOUT_MS on) and the page has had an idle moment; never once a run has
    * begun, and only while the page is shown. A test the hidden page stopped runs again once it is shown. Its start is
    * marked like a run's, so a test that brings the browser down is not run again by itself (R18f). A record asking to be
    * confirmed is the prior it confirms (R22d).
@@ -211,9 +218,6 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     });
   }, () => page.hidden());
 
-  /** Settles once the people have loaded or failed to, or QUIET_TIMEOUT_MS on: a kit that never arrives holds no test. */
-  const quietWithin = (): Promise<void> => settleWithin(deps.quiet, QUIET_TIMEOUT_MS, deps.later);
-
   /**
    * Test again in Settings (R18d): once the page is quiet, runs the test, or joins the one running. A run stops drawing
    * while it measures, as both draw with the one renderer; after, the same run if still open takes its size afresh (the
@@ -222,7 +226,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
   async function testAgain(): Promise<void> {
     testFromSettings = true;
     try {
-      await quietWithin();
+      await quietOrLate;
       if (!settings.isOpen) return; // closed while the people loaded
       const run = deps.run();
       deps.testCover(true); // the test's scene must not show through the panel (M18)
@@ -265,7 +269,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     },
     armLoadTest(enabled: boolean): void {
       if (!enabled) return loadTest.cancel();
-      void quietWithin().then(() => deps.idle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
+      void quietOrLate.then(() => deps.idle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
     },
     visibilityChanged: () => loadTest.shown(),
     // A reload or a closed tab while the load test runs is no crash (R18k), nor one under a run that has drawn frames

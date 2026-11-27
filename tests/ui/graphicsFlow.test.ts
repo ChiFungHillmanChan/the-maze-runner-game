@@ -355,11 +355,11 @@ test("pagehide during it clears its mark; after 30 drawn frames of a run, the ru
   for (let i = 0; i < 29; i++) s.graphics.frame(1 / 60);
   s.flow.pageHiding();
   expect(s.mark()).toBe('auto'); // 29 frames: it may yet hang
-  expect(s.timers[0].cancelled).toBe(false);
+  expect(s.timers[1].cancelled).toBe(false); // timers[0] is the flow's one wait for quiet
   s.graphics.frame(1 / 60);
   s.flow.pageHiding();
   expect(s.mark()).toBeNull();
-  expect(s.timers[0].cancelled).toBe(true);
+  expect(s.timers[1].cancelled).toBe(true);
 });
 
 test("a run's mark clears START_OK_MS after it is built, or when it closes before then; a build under way keeps it", () => {
@@ -367,14 +367,14 @@ test("a run's mark clears START_OK_MS after it is built, or when it closes befor
   r.flow.armLoadTest(false);
   r.flow.runBuilding();
   r.flow.runBuilt();
-  expect(r.timers.map((t) => t.ms)).toEqual([10_000]);
-  r.timers[0].fn();
+  expect(r.timers.map((t) => t.ms)).toEqual([10_000, 10_000]); // the wait for quiet (one for the flow), then the run's mark
+  r.timers[1].fn();
   expect(r.mark()).toBeNull();
   r.flow.runBuilding();
   r.flow.runBuilt();
   r.flow.runClosed();
   expect(r.mark()).toBeNull();
-  expect(r.timers[1].cancelled).toBe(true);
+  expect(r.timers[2].cancelled).toBe(true);
   // Closed with no built run's timer pending (a build that threw): the mark stays for runFailed to deal with.
   r.flow.runBuilding();
   r.flow.runClosed();
@@ -486,15 +486,15 @@ test('a build that throws lowers one preset, clears the mark and returns the bui
   expect(r.mark()).toBeNull();
 });
 
-/** The timer the flow set for `ms`, not yet cancelled. */
-const timerFor = (r: ReturnType<typeof rig>, ms: number) => r.timers.find((t) => t.ms === ms && !t.cancelled);
+/** The flow's one wait for quiet, which gives up after QUIET_TIMEOUT_MS: its first timer, set as it was built. */
+const quietTimer = (r: ReturnType<typeof rig>) => (r.timers[0]?.ms === 10_000 && !r.timers[0].cancelled ? r.timers[0] : undefined);
 
 test('a kit that never arrives still gets the load test, 10 s in (Review Focus 4)', async () => {
   const r = rig();
   r.flow.armLoadTest(true);
   await flush();
   expect(r.idles).toEqual([]); // quiet has not settled
-  const timer = timerFor(r, 10_000);
+  const timer = quietTimer(r);
   expect(timer).toBeDefined();
   timer!.fn(); // 10 s pass and the people have still not loaded
   await flush();
@@ -508,7 +508,7 @@ test('a kit that never arrives still gets the load test, 10 s in (Review Focus 4
   q.flow.armLoadTest(true);
   q.settleQuiet();
   await flush();
-  expect(timerFor(q, 10_000)).toBeUndefined();
+  expect(quietTimer(q)).toBeUndefined();
   expect(q.idles.length).toBe(1);
 });
 
@@ -521,7 +521,7 @@ test('Test again waits for quiet no longer than 10 s', async () => {
   const done = r.flow.testAgain();
   await flush();
   expect(r.probes.length).toBe(0);
-  timerFor(r, 10_000)!.fn(); // the people never loaded
+  quietTimer(r)!.fn(); // the people never loaded
   await flush();
   expect(run.calls).toEqual(['stop']);
   expect(r.probes.length).toBe(1);
@@ -564,4 +564,21 @@ test('Test again covers the Settings panel while it measures, and uncovers it af
   t.settings.isOpen = true;
   await expect(t.flow.testAgain()).rejects.toThrow('boom');
   expect(t.covers).toEqual([true, false]);
+});
+
+test('once the 10 s are up, Test again measures at once, and the load test has no wait of its own (one deadline)', async () => {
+  const r = rig();
+  r.flow.armLoadTest(true);
+  expect(r.timers.map((t) => t.ms)).toEqual([10_000]); // one wait for both, set as the flow was built
+  quietTimer(r)!.fn();
+  await flush();
+  r.run = new FakeRun();
+  r.settings.isOpen = true;
+  const timers = r.timers.length;
+  const done = r.flow.testAgain();
+  await flush();
+  expect(r.probes.length).toBe(1); // measuring now, not another 10 s on
+  expect(r.timers.length).toBe(timers); // and no timer of its own
+  r.probes[0].answer([{ preset: 'high', ms: 8, gpu: true }]);
+  await done;
 });
