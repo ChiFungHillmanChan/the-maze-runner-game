@@ -262,9 +262,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   scene.add(sky.group);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
-  const lightShare: LightShare = { night: 0, dim: 1 }; // the grade's vignette's light, this frame's (R3-17)
+  const lightShare: LightShare = { night: 0, dim: 1, sun: 1 }; // the grade's vignette's light, this frame's (R3-17)
   skyHooks.set(scene, (s: Sky): void => {
     lightShare.night = s.night;
+    lightShare.sun = s.sunDir.y;
     lightShare.dim = 1; // until a scene's dimLights, after applySky
     renderer.toneMappingExposure = s.exposure;
     fogHex = s.fogColor;
@@ -376,7 +377,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
-  finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and the scene's dimming (R3-17)
+  finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
   const draw = (): void => finish.draw(drawScene);

@@ -466,7 +466,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
       frame(kit, noon, 0.5, 0.5);
       frame(kit, noon, 0.5);
       const v = vignettes(fake);
-      expect(v[0]).toBeCloseTo(vignetteFor({ night: 0, dim: 0.5 }), 12);
+      expect(v[0]).toBeCloseTo(vignetteFor({ night: 0, dim: 0.5, sun: 1 }), 12);
       expect(v[0]).toBe(v[1]);
     });
 
@@ -480,12 +480,28 @@ describe('the scene kit keeps the old Graphics row working', () => {
       expect(vignettes(fake)).toEqual([FINISH_LOOK.grade.vignette, FINISH_LOOK.grade.vignette, FINISH_LOOK.grade.vignette]);
     });
 
-    test('the dusk phase\'s values, as the report gives them', () => {
-      const at = (phase: Phase, t: number) => vignetteFor({ night: skyAt({ day: 1, phase, t }).night, dim: 1 });
-      expect(at('dusk', CONFIG.DUSK / 3)).toBeCloseTo(0.32, 12); // dusk: the DUSK keyframe, night 0
-      expect(at('dusk', CONFIG.DUSK - CONFIG.GATE_CLOSE)).toBeCloseTo(0.32 * 0.65 ** 2, 12); // ember: night 0.35
-      expect(at('dusk', 0.92 * CONFIG.DUSK)).toBeCloseTo(0.32 * 0.2 ** 2, 12); // gloam: night 0.8
-      expect(at('dawn', CONFIG.DAWN / 2)).toBeCloseTo(0.32 * 0.5 ** 2, 12); // dawn: night 0.5
+    test('the day keeps it all, from breakfast to the day\'s end; dusk and dawn have none, as the sun stands 15° up or lower', () => {
+      const at = (phase: Phase, t: number): number => {
+        const sky = skyAt({ day: 1, phase, t });
+        return vignetteFor({ night: sky.night, dim: 1, sun: sky.sunDir.y });
+      };
+      for (const t of [0, 30, CONFIG.DAY * 0.5, CONFIG.DAY * 0.7, CONFIG.DAY]) expect(at('day', t)).toBeCloseTo(0.32, 12);
+      expect(at('dusk', 0)).toBeCloseTo(0.32, 12); // the day's end: the sun 18.5° up
+      expect(at('dusk', CONFIG.DUSK / 3)).toBe(0); // dusk: the DUSK keyframe, night 0, the sun 14° up
+      expect(at('dusk', CONFIG.DUSK - CONFIG.GATE_CLOSE)).toBe(0); // ember: night 0.35
+      expect(at('dusk', 0.92 * CONFIG.DUSK)).toBe(0); // gloam: night 0.8
+      expect(at('dawn', CONFIG.DAWN / 2)).toBe(0); // dawn: night 0.5, the sun 12° up
+      const dusk = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3].map((u) => at('dusk', u * CONFIG.DUSK));
+      expect(dusk).toEqual([...dusk].sort((a, b) => b - a)); // it goes as the sun sinks, over dusk's first quarter
+      expect(dusk[3]).toBeGreaterThan(0);
+      expect(dusk[3]).toBeLessThan(0.32);
+    });
+
+    test('the scene\'s sky hook writes the sun\'s height: a dusk frame has no vignette', () => {
+      const { kit, fake } = rig('high');
+      frame(kit, skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }));
+      frame(kit, noon);
+      expect(vignettes(fake)).toEqual([0, FINISH_LOOK.grade.vignette]);
     });
   });
 

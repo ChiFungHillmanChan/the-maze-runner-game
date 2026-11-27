@@ -27,28 +27,42 @@ export const FINISH_LOOK = {
 
 /**
  * What the grade's vignette reads each frame, written afresh with no allocation (R3-17): the Sky's `night` (0 by day,
- * 1 at night), which the scene's sky hook writes, setting `dim` back to 1; then `dim`, the frame's dimLights level, which
- * a story scene's dimLights writes after it. Never the lights' own intensities, which Task 5 re-balances.
+ * 1 at night) and `sun`, its light's height (sunDir.y, the sine of its elevation), which the scene's sky hook writes,
+ * setting `dim` back to 1; then `dim`, the frame's dimLights level, which a story scene's dimLights writes after it.
+ * Never the lights' own intensities, the ambient, the environment light or the exposure, which Task 5 re-balances.
  */
 export interface LightShare {
   night: number;
   dim: number;
+  sun: number;
 }
 
 /** A frame with all its light: what the vignette reads while no run is bound. */
-export const FULL_LIGHT: Readonly<LightShare> = Object.freeze({ night: 0, dim: 1 });
+export const FULL_LIGHT: Readonly<LightShare> = Object.freeze({ night: 0, dim: 1, sun: 1 });
+
+/**
+ * The sun's height (sunDir.y) over which the vignette comes in at dusk's start and goes at dawn's end (R3-20): none
+ * with the sun 15° up or lower, so at the dusk keyframe (14° up) and all through the gloaming, dusk being gameplay, a
+ * Husk at the frame's edge is as light as on Low; whole from 18° up, so every day frame (the day's sun never stands
+ * under 18.5°) keeps it all. A fixed function of the Sky's sunDir.
+ */
+export const VIGNETTE_SUN = { none: Math.sin((15 * Math.PI) / 180), whole: Math.sin((18 * Math.PI) / 180) } as const;
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
-/** The frame's share of the full light, 0..1: (1 − night) × dim, each clamped to 0..1. */
+/**
+ * The frame's share of the full light, 0..1: (1 − night) × dim × the sun's ease, each clamped to 0..1, the ease a
+ * smoothstep over VIGNETTE_SUN.
+ */
 export function lightShare(l: Readonly<LightShare>): number {
-  return (1 - clamp01(l.night)) * clamp01(l.dim);
+  const u = clamp01((l.sun - VIGNETTE_SUN.none) / (VIGNETTE_SUN.whole - VIGNETTE_SUN.none));
+  return (1 - clamp01(l.night)) * clamp01(l.dim) * u * u * (3 - 2 * u);
 }
 
 /**
- * The grade's vignette for a frame of light `l` (R3-4, R3-17): FINISH_LOOK's by day, none by night or in the story's
- * dark, and in between by the square of the light's share, so it fades faster than the light and a dim frame (a
- * lamp-lit story scene, the gloaming) loses little light at its edges, where a Husk may stand. A fixed function of the
+ * The grade's vignette for a frame of light `l` (R3-4, R3-17, R3-20): FINISH_LOOK's by day, none by night, at dusk or
+ * in the story's dark, and in between by the square of the light's share, so it fades faster than the light and a dim
+ * frame (a lamp-lit story scene) loses little light at its edges, where a Husk may stand. A fixed function of the
  * Sky's values and the scene's dimming, never measured from the frame.
  */
 export function vignetteFor(l: Readonly<LightShare>): number {

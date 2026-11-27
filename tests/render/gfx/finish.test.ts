@@ -25,7 +25,7 @@ const input = (d: Drawn, name: string): unknown => d.uniforms?.[name];
 function rig(float = true) {
   const fr = fakeRenderer({ float });
   const f = Finish.for(fr.renderer);
-  const light: LightShare = { night: 0, dim: 1 };
+  const light: LightShare = { night: 0, dim: 1, sun: 1 };
   const scene = new THREE.Scene();
   f.bind(scene, new THREE.PerspectiveCamera(), light);
   return { f, fr, r: fr.renderer, light, scene };
@@ -225,17 +225,19 @@ describe('the Finish', () => {
   test('R3-17: the grade\'s vignette follows the bound light share, read afresh at each draw', () => {
     const { f, fr, r, light } = rig();
     f.apply(finishPlan(high, high, true));
-    const drawAt = (night: number, dim: number): void => {
+    const drawAt = (night: number, dim: number, sun = 1): void => {
       light.night = night;
       light.dim = dim;
+      light.sun = sun;
       f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
     };
     drawAt(0, 1); // day
     drawAt(1, 1); // night
     drawAt(0, 0); // a story scene's dark
-    drawAt(0.35, 1); // the ember light
+    drawAt(0.35, 1); // a night share of 0.35, under a high sun
+    drawAt(0, 1, 0.2); // a low sun: dusk
     const vignettes = fr.draws.filter((d) => input(d, 'vignette') !== undefined).map((d) => input(d, 'vignette'));
-    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, 0, vignetteFor({ night: 0.35, dim: 1 })]);
+    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, 0, vignetteFor({ night: 0.35, dim: 1, sun: 1 }), 0]);
   });
 
   test('Medium: no AO, but the combine still guards the picture for bloom; the grade follows', () => {
@@ -369,14 +371,14 @@ describe('the Finish', () => {
     f.apply(finishPlan(high, high, true));
     const ao = f.passes!.ao as GTAOPass;
     const runScene = new THREE.Scene(), runCamera = new THREE.PerspectiveCamera();
-    f.bind(runScene, runCamera, { night: 0, dim: 1 });
+    f.bind(runScene, runCamera, { night: 0, dim: 1, sun: 1 });
     const freed = vi.fn();
     ao.pdRenderTarget.addEventListener('dispose', freed);
     f.unbind();
     expect(freed).toHaveBeenCalled();
     expect([ao.scene === runScene, ao.camera === runCamera]).toEqual([false, false]); // the run that ended is let go
     const camera = new THREE.PerspectiveCamera();
-    f.bind(new THREE.Scene(), camera, { night: 0, dim: 1 });
+    f.bind(new THREE.Scene(), camera, { night: 0, dim: 1, sun: 1 });
     expect(f.passes!.ao).toBe(ao);
     expect(ao.camera).toBe(camera);
   });
@@ -402,7 +404,7 @@ describe('the Finish', () => {
     f.unbind();
     expect(f.sceneTarget).toBeNull();
     expect(freed).toHaveBeenCalled();
-    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), { night: 0, dim: 1 });
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), { night: 0, dim: 1, sun: 1 });
     f.apply(finishPlan(high, high, true));
     expect(f.sceneTarget).not.toBeNull();
     expect(f.sceneTarget).not.toBe(old);
