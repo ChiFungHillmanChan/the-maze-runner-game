@@ -14,7 +14,7 @@ import {
 } from '../../src/people/rota';
 import { becomeRunner, grantForecast, mapStage, newRunner, pellForecastDue, runnerStatusOn } from '../../src/people/runner';
 import type { MapStage, PlayerRun } from '../../src/people/runnerTypes';
-import { SPECIALS, newPeople, trustLevel } from '../../src/people/state';
+import { SPECIALS, newPeople, setFlag, trustLevel } from '../../src/people/state';
 
 // A runner's life, day by day (spec §7 beat 5, §8), pure: the player's pass on the runner test, the runners' rotas, the
 // Chart House map's stages and its chart, and a dawn save read back at each morning. One run of 30 days is lived once
@@ -102,6 +102,7 @@ describe("a runner's life, day by day", () => {
       if (day === IVO_DIES) {
         ivoZoneOnDeathDay = zoneOf(lived[day - 1].rota, 'ivo') ?? -1;
         killNpc(people, 'ivo', day);
+        setFlag(people, 'rescue.left', day); // the story's rescue ended without him: Pell's forecast may come (C15)
       }
       if (day === PASS_DAY) becomeRunner(runner, day, PASS_SECONDS);
     }
@@ -156,6 +157,7 @@ describe("a runner's life, day by day", () => {
 
   test("with Pell's trust at 50, the map reads ahead from day 22, and not before", () => {
     const depth = CONFIG.MAP.forecast.pell;
+    expect(depth).toBe(3); // tomorrow and the two nights after
     for (const day of days(PASS_DAY + 1, CONFIG.MAP.pellDay - 1)) {
       expect(morning(day).stage).toBe(1);
       expect(morning(day).forecast).toBe(0);
