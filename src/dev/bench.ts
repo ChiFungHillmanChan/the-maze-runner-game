@@ -26,7 +26,8 @@ export const LONG_FRAME_MS = 50;
 /** How long the start may take to settle before it is reported as never. */
 export const START_CAP_MS = 60_000;
 
-const PRESETS: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
+/** The presets a dev page (?bench=1, or dev/shots' ?shots=1) can be asked for. */
+export const PRESETS: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
 
 /** Whether the page asked for the benchmark (?bench=1): the one reading of it, which main.ts shares with benchPreset. */
 export function benchRequested(search: string): boolean {
@@ -99,10 +100,14 @@ export const yawToward = (x: number, z: number, tx: number, tz: number): number 
 
 const DIR_YAW: Record<Dir, number> = { N: 0, E: Math.PI / 2, S: Math.PI, W: -Math.PI / 2 };
 
-/** The yaw that looks down the longest straight run of open cells from `cell`; north where it is walled in all round. */
-export function corridorYaw(walls: Walls, cell: number): number {
+/**
+ * The yaw that looks down the longest straight run of open cells from `cell`, never toward `except` (dev/shots: not back
+ * through the gate into the Yard); north where it is walled in all round.
+ */
+export function corridorYaw(walls: Walls, cell: number, except?: Dir): number {
   let best = 0, yaw = 0;
   for (const d of DIRS) {
+    if (d === except) continue;
     let run = 0;
     for (let c = cell; canPass(walls, c, d); c = neighbor(c, d)) run++;
     if (run > best) [best, yaw] = [run, DIR_YAW[d]];
@@ -246,9 +251,9 @@ const frames = async (n: number): Promise<void> => {
   for (let i = 0; i < n; i++) await nextFrame();
 };
 
-/** Where the campfire stands in the base, and the spot four metres off it that the dusk scene looks from. */
-const CAMPFIRE = { x: 12, z: 12 };
-const FIRESIDE = { x: 8, z: 8 };
+/** Where the campfire stands in the base, and the spot four metres off it that the dusk scene (and dev/shots' base views) look from. */
+export const CAMPFIRE = { x: 12, z: 12 };
+export const FIRESIDE = { x: 8, z: 8 };
 /** First night, a little after wave 1 opens and the Husks have risen (NIGHTS.riseAt). */
 const NIGHTFALL: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
 const HUSKS = 6;

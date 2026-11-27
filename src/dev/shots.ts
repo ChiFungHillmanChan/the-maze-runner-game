@@ -1,0 +1,334 @@
+import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
+import { MID, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, type Dir } from '../core/grid';
+import type { ExitPlacement } from '../core/placements';
+import { wallsAt } from '../core/timeline';
+import type { Game } from '../game/Game';
+import type { Preset } from '../render/gfx/settings';
+import type { ExitProp } from '../render/props';
+import type { SceneSite } from '../story/beat';
+import { completeMission } from '../story/missions';
+import type { SceneCall } from '../story/scene';
+import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
+
+// The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
+// Game on the benchmark's seed in slot 3 at a fixed preset, as the benchmark plays, put in one view after another (the
+// base and a corridor at three times of day, a hide spot at night, and three of Phase 4's story sets). Each view settles
+// for SETTLE_MS, then the page logs `SHOT <name> {luma}` and waits for `window.__shotTaken()` (the script calls it once
+// it has the picture) before the next; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
+// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. The
+// parsing and the luma maths are pure and tested (tests/dev/shots.test.ts); the rest needs a browser. Run it only on a
+// throwaway browser profile (scripts/shots.mjs makes one): it overwrites the graphics settings and save slot 3.
+
+export type ShotName =
+  | 'base-afternoon' | 'base-dusk' | 'base-night'
+  | 'corridor-afternoon' | 'corridor-dusk' | 'corridor-night' | 'corridor-night-lantern'
+  | 'hide-night'
+  | 'shaft' | 'story-dark' | 'ending';
+
+/**
+ * Every view, in the order shot: by the time of day, then Phase 4's sets. The ending is last, as the run keeps its
+ * morning light from then to its end (Game's beyondShown).
+ */
+export const SHOTS: readonly ShotName[] = [
+  'base-afternoon', 'corridor-afternoon',
+  'base-dusk', 'corridor-dusk',
+  'base-night', 'corridor-night', 'corridor-night-lantern', 'hide-night',
+  'shaft', 'story-dark', 'ending',
+];
+
+/** Whether the page asked for the screenshot tool (?shots=1): the one reading of it, which main.ts shares with shotPreset. */
+export function shotsRequested(search: string): boolean {
+  return new URLSearchParams(search).get('shots') === '1';
+}
+
+/** The preset of ?shots=1&preset=<p> (high when none is named), or null for no shots or a bad preset. */
+export function shotPreset(search: string): Preset | null {
+  if (!shotsRequested(search)) return null;
+  const p = new URLSearchParams(search).get('preset') ?? 'high';
+  return PRESETS.find((x) => x === p) ?? null;
+}
+
+/** The views ?only=<a,b> names, in SHOTS order (every view without it), or null when it names one there is not, or none. */
+export function shotsWanted(search: string): ShotName[] | null {
+  const only = new URLSearchParams(search).get('only');
+  if (only === null) return [...SHOTS];
+  const names = only.split(',').map((s) => s.trim());
+  if (names.some((n) => !SHOTS.some((s) => s === n))) return null;
+  return SHOTS.filter((s) => names.includes(s));
+}
+
+/** A frame's brightness, 0..1: the mean of its pixels' sRGB luma, and the 10th and 90th percentiles (nearest rank). */
+export interface Luma {
+  mean: number;
+  p10: number;
+  p90: number;
+}
+
+/** Rec. 709's weights, applied to the sRGB-encoded values as they are (luma, not luminance). */
+const LUMA_WEIGHTS = [0.2126, 0.7152, 0.0722] as const;
+const round4 = (x: number): number => Math.round(x * 1e4) / 1e4;
+
+/** The luma of an RGBA frame (ImageData's layout, alpha ignored), to 4 places. */
+export function lumaOf(rgba: Uint8ClampedArray): Luma {
+  const n = Math.floor(rgba.length / 4);
+  if (n === 0) return { mean: 0, p10: 0, p90: 0 };
+  const [wr, wg, wb] = LUMA_WEIGHTS;
+  const values = new Float64Array(n);
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const y = (wr * rgba[4 * i] + wg * rgba[4 * i + 1] + wb * rgba[4 * i + 2]) / 255;
+    values[i] = y;
+    sum += y;
+  }
+  values.sort();
+  const rank = (p: number): number => values[Math.max(0, Math.ceil((n * p) / 100) - 1)];
+  return { mean: round4(sum / n), p10: round4(rank(10)), p90: round4(rank(90)) };
+}
+
+/** The line that stops the page early, for the script to report. */
+export function fail(why: string): void {
+  console.log(`SHOTS failed ${why}`);
+}
+
+// --- In the browser ------------------------------------------------------------------------------------------------
+
+/** The day every view is on: day 1, whose opening and first night runShots marks seen. */
+const DAY = 1;
+/** A view settles for SETTLE_MS and at least this many frames, so a start or a compile that holds the page up is waited out. */
+const SETTLE_FRAMES = 20;
+/** The Husks out of the nearest burrow in the night corridor views (debugSpawn), and how far from the hide spot its view stands. */
+const CORRIDOR_HUSKS = 2;
+const HIDE_BACK = 6;
+/** The luma is read from the frame drawn small, into a canvas this size. */
+const LUMA_W = 96;
+const LUMA_H = 54;
+/** How long a story scene may take to start and reach its moment before the run is given up on. */
+const SCENE_WAIT_MS = 60_000;
+/** The moment of each story scene shot: the trailer's car halfway up the shaft, the arrival's watchers, the ending's doorway. */
+const SHAFT_AT = 4;
+const DARK_AT = 8;
+const ENDING_AT = 2.6;
+/** How far past the exit's wall the ending's `beyond` anchor lies, as story/beats/final.ts has it (BEYOND_METRES). */
+const BEYOND_METRES = 8;
+
+/** Puts the run in a view; it may wait for frames. What it returns runs once the picture is taken. */
+type View = (game: Game) => Promise<(() => Promise<void>) | void>;
+
+interface ShotsWindow {
+  __shotTaken?: () => void;
+}
+
+const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+const frames = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) await nextFrame();
+};
+/** Frames until `ready`, or a throw after `ms` of them. */
+async function until(ready: () => boolean, ms: number, what: string): Promise<void> {
+  const from = performance.now();
+  while (!ready()) {
+    if (performance.now() - from > ms) throw new Error(what);
+    await nextFrame();
+  }
+}
+
+const stand = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
+  Object.assign(game.player, { x, z, yaw, pitch });
+};
+
+/**
+ * The clock at `tp`, the lantern out, and at night none but the Husks a view asks for: the night's own rise at the first
+ * step after the jump (NightFlow.sync), and are cleared after it, so each view is the same whatever was shot before it.
+ */
+async function jump(game: Game, tp: TimePoint): Promise<void> {
+  game.clock.jumpTo(tp);
+  game.night.lanternOn = false;
+  if (tp.phase !== 'night') return;
+  await frames(3);
+  game.night.clear();
+}
+
+/** At the fire: from the fireside spot, looking at the campfire, the people about. */
+const base = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  stand(game, FIRESIDE.x, FIRESIDE.z, yawToward(FIRESIDE.x, FIRESIDE.z, CAMPFIRE.x, CAMPFIRE.z), -0.12);
+};
+
+/**
+ * Just outside the north gate, looking down the longest open run into the maze at that time (by day the gate is open,
+ * and the longest run of all is back through it, across the Yard); at night with two Husks out, and the lantern if
+ * `lantern`.
+ */
+const corridor = (tp: TimePoint, lantern = false): View => async (game) => {
+  await jump(game, tp);
+  const cell = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const { x, z } = cellCenter(cell);
+  stand(game, x, z, corridorYaw(wallsAt(game.world, tp, game.run), cell, 'S'), 0);
+  if (tp.phase !== 'night') return;
+  for (let i = 0; i < CORRIDOR_HUSKS; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
+  game.night.lanternOn = lantern;
+};
+
+const AWAY: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
+
+/**
+ * HIDE_BACK m straight out from a hide spot's anchor, facing it: the first spot (world.hideSpots' order) whose cell is
+ * open on the side facing it at that time, so the view is not of the back of a wall (or of the grid's edge, on the seed
+ * whose first spot is on the outer wall); the first spot if none is.
+ */
+const hide = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run), spots = game.world.hideSpots;
+  const spot = spots.find((s) => canPass(walls, s.cell, AWAY[s.side])) ?? spots[0];
+  const a = anchorOf(spot.cell, spot.side), [nx, nz] = SIDE_UNIT[spot.side];
+  const x = a.x - nx * HIDE_BACK, z = a.z - nz * HIDE_BACK;
+  stand(game, x, z, yawToward(x, z, a.x, a.z), 0);
+};
+
+/** The ending's anchors, placed as story/beats/final.ts's exitSites places them: the doorway, and the grass beyond it. */
+function endingSite(exit: ExitPlacement): SceneSite {
+  const [ux, uz] = SIDE_UNIT[exit.side];
+  const c = cellCenter(exit.cell), half = CONFIG.CELL / 2, yaw = Math.atan2(ux, -uz);
+  const out = (d: number) => ({ x: c.x + ux * d, z: c.z + uz * d, yaw });
+  return { exit: out(half), beyond: out(half + BEYOND_METRES) };
+}
+
+/**
+ * A story scene, held still at `at` s (and its lights at `lights`, if given) for its picture, through the run's own
+ * cutscene player. While it plays, its frames are asked for at `at` and no further (the frame is a pure function of the
+ * scene's time, so it jumps straight there); once the picture is taken it runs to its end in one frame. The story never
+ * hears that it ended, so it plays nothing after it (the opening beat would follow the trailer with the arrival, and the
+ * arrival with Rook's talk). The player's hooks are put back once it is over.
+ */
+async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null): Promise<() => Promise<void>> {
+  const cut = game.cutscene;
+  const { advance, onDone } = cut;
+  let release = false;
+  cut.advance = (realDt) => {
+    const mine = cut.playingId === call.id, t = cut.sceneTime() ?? 0;
+    const f = advance.call(cut, !mine ? realDt : release ? Number.MAX_SAFE_INTEGER : Math.max(0, at - t));
+    if (f && mine && lights !== null) f.lights = lights;
+    return f;
+  };
+  cut.onDone = (id, skipped, ended) => {
+    if (id !== call.id) onDone?.(id, skipped, ended);
+  };
+  const restore = (): void => {
+    cut.advance = advance;
+    cut.onDone = onDone;
+  };
+  try {
+    cut.play(call);
+    await until(() => cut.playingId === call.id && (cut.sceneTime() ?? 0) >= at, SCENE_WAIT_MS, `the scene "${call.id}" did not reach ${at} s`);
+  } catch (e) {
+    restore();
+    throw e;
+  }
+  return async () => {
+    release = true;
+    try {
+      await until(() => cut.playingId !== call.id, SCENE_WAIT_MS, `the scene "${call.id}" did not end`);
+    } finally {
+      restore();
+    }
+  };
+}
+
+/**
+ * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
+ * keeps none of its reads of CONFIG.
+ */
+function views(): Record<ShotName, View> {
+  /** The day's afternoon, its dusk, and its night a second after the Husks rise (NIGHTS.riseAt). */
+  const AFTERNOON: TimePoint = { day: DAY, phase: 'day', t: CONFIG.DAY * 0.7 };
+  const DUSK: TimePoint = { day: DAY, phase: 'dusk', t: CONFIG.DUSK / 3 };
+  const NIGHT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+  return {
+    'base-afternoon': base(AFTERNOON),
+    'base-dusk': base(DUSK),
+    'base-night': base(NIGHT),
+    'corridor-afternoon': corridor(AFTERNOON),
+    'corridor-dusk': corridor(DUSK),
+    'corridor-night': corridor(NIGHT),
+    'corridor-night-lantern': corridor(NIGHT, true),
+    'hide-night': hide(NIGHT),
+    // Inside the lift shaft: the trailer, the car on its way up.
+    shaft: async (game) => {
+      await jump(game, AFTERNOON);
+      return filmScene(game, { id: 'trailer' }, SHAFT_AT);
+    },
+    // A scene in the base by day, its lights all the way down: the story's dark.
+    'story-dark': async (game) => {
+      await jump(game, AFTERNOON);
+      return filmScene(game, { id: 'arrival' }, DARK_AT, 0);
+    },
+    // From the open exit door, out over the slope and the dawn sky beyond it.
+    ending: async (game) => {
+      await jump(game, AFTERNOON);
+      const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
+      if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
+      exit.setOpen(1); // the door is down as the ending begins (Game's panelWon)
+      return filmScene(game, { id: 'ending', site: endingSite(game.world.exit) }, ENDING_AT);
+    },
+  };
+}
+
+/** Reads the luma of the frame on the canvas: call it in the frame's own task, before the browser clears the buffer. */
+function lumaReader(canvas: HTMLCanvasElement): () => Luma {
+  const small = Object.assign(canvas.ownerDocument.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
+  const ctx = small.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('no 2D canvas to read the luma with');
+  return () => {
+    ctx.drawImage(canvas, 0, 0, LUMA_W, LUMA_H);
+    return lumaOf(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data);
+  };
+}
+
+/**
+ * SETTLE_MS and SETTLE_FRAMES of frames, then the luma of the last. The run's frame was drawn in an animation-frame
+ * callback asked for before this one (Game asks for its next at the top of each), so it is on the canvas here.
+ */
+async function settle(read: () => Luma): Promise<Luma> {
+  const from = performance.now();
+  for (let n = 1; ; n++) {
+    await nextFrame();
+    if (n >= SETTLE_FRAMES && performance.now() - from >= SETTLE_MS) return read();
+  }
+}
+
+/** Logs the view's SHOT line and waits for the script to take its picture. */
+function taken(name: ShotName, luma: Luma): Promise<void> {
+  const win = window as unknown as ShotsWindow;
+  return new Promise((done) => {
+    win.__shotTaken = () => {
+      win.__shotTaken = undefined;
+      done();
+    };
+    console.log(`SHOT ${name} ${JSON.stringify(luma)}`);
+  });
+}
+
+/**
+ * Shoots the `wanted` views on a run that has just been started (call it straight after `startRun`, before the run's
+ * first frame): the opening and the first night's scene are marked seen, so no story scene films over the views; God
+ * mode is on, so no Husk ends the run; and the touch controls the page plays with (for want of a pointer lock) are
+ * hidden. Ends with `SHOTS done`, or `SHOTS failed <why>`.
+ */
+export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: readonly ShotName[] = SHOTS): Promise<void> {
+  try {
+    for (const id of ['trailer', 'night1'] as const) completeMission(game.people, id, DAY);
+    game.night.god = true;
+    const style = canvas.ownerDocument.createElement('style');
+    style.textContent = '.touch { display: none !important; }';
+    canvas.ownerDocument.head.append(style);
+    const read = lumaReader(canvas), all = views();
+    for (const name of wanted) {
+      const after = await all[name](game);
+      await taken(name, await settle(read));
+      await after?.();
+    }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : String(e));
+  }
+  console.log('SHOTS done');
+}

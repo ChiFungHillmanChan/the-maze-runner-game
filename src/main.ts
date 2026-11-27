@@ -5,6 +5,7 @@ import {
 } from './core/save';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import * as drill from './dev/drill'; // dev only, the same way
+import * as shots from './dev/shots'; // dev only, the same way
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -57,19 +58,20 @@ const settings = loadSettings(kv);
  * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
  * mouse press turns them off again (touch.ts pressEndsTouch).
  */
-// The dev benchmark (?bench=1, dev server only) plays with touch mode's engagement, for want of a pointer lock in a headless
-// browser; graphics still sees a desktop (device below). It overwrites this profile's graphics settings and save slot 3,
-// never slots 1 and 2: run it only on a throwaway profile, as scripts/bench.sh does.
-const benchPage = import.meta.env.DEV && bench.benchRequested(location.search);
+// The dev harness pages, the benchmark (?bench=1) and the screenshot tool (?shots=1), dev server only, play with touch
+// mode's engagement, for want of a pointer lock in a headless browser; graphics still sees a desktop (device below). They
+// overwrite this profile's graphics settings and save slot 3, never slots 1 and 2: run them only on a throwaway profile,
+// as scripts/bench.sh and scripts/shots.mjs do.
+const harnessPage = import.meta.env.DEV && (bench.benchRequested(location.search) || shots.shotsRequested(location.search));
 let touchMode = touchModeAtLoad(
-  touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: benchPage ? '?touch=1' : location.search }),
+  touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: harnessPage ? '?touch=1' : location.search }),
 );
 const touchOn = (): boolean => touchMode !== 'off';
 /**
  * The device as graphics sees it, decided once at load: touch mode then, and the screen's short side in CSS px whichever
  * way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
-const device: Device = benchPage
+const device: Device = harnessPage
   ? bench.benchDevice(Math.min(screen.width, screen.height), Math.min(innerWidth, innerHeight)) // never touch, never a phone's size
   : { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
 /**
@@ -231,7 +233,7 @@ const flow = createGraphicsFlow({
   log: import.meta.env.DEV ? (line) => console.info(`[shiftwall] ${line}`) : undefined,
 });
 guardContext(renderer.domElement, flow.context);
-flow.armLoadTest(plan.test && !benchPage); // the benchmark starts its own run, and times nothing the test would load
+flow.armLoadTest(plan.test && !harnessPage); // a harness page starts its own run: no test loads under it
 document.addEventListener('visibilitychange', () => flow.visibilityChanged());
 addEventListener('pagehide', () => flow.pageHiding());
 
@@ -416,4 +418,22 @@ async function runBenchPage(): Promise<void> {
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
   if (game) await bench.runBench(game, { preset, watch, effective: () => graphics.effective() });
 }
-if (import.meta.env.DEV && benchPage) void runBenchPage();
+
+/**
+ * ?shots=1&preset=<p> (dev server only): the benchmark page's New Game (slot 3, its seed, that preset, once the people are
+ * in and the page idle), put by dev/shots in each of its views in turn (?only=<a,b> for some of them), logging a SHOT line
+ * as each settles for scripts/shots.mjs to take the picture. The same throwaway-profile rule holds. Never in a production
+ * build.
+ */
+async function runShotsPage(): Promise<void> {
+  const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
+  if (!preset) return shots.fail('preset must be low, medium, high or ultra');
+  if (!views) return shots.fail(`?only= must name views from ${shots.SHOTS.join(', ')}`);
+  await quiet;
+  await new Promise<void>((done) => onIdle(done));
+  bench.fixPreset(graphics, preset);
+  startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  if (!game) return shots.fail('the run could not be built');
+  await shots.runShots(game, renderer.domElement, views);
+}
+if (import.meta.env.DEV && harnessPage) void (bench.benchRequested(location.search) ? runBenchPage() : runShotsPage());

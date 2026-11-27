@@ -111,6 +111,16 @@ test('corridorYaw looks down the longest open run of the cell', () => {
   expect(corridorYaw(walls, cell)).toBeCloseTo(0);
 });
 
+test('corridorYaw never looks the way it is told not to (dev/shots: back through the gate into the Yard)', () => {
+  const walls = new Uint8Array(EDGE_COUNT).fill(1);
+  const cell = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  // south: five cells; east: two
+  for (let i = 0; i < 5; i++) walls[edgeBetween(cell + i * N, cell + (i + 1) * N)] = 0;
+  for (let i = 0; i < 2; i++) walls[edgeBetween(cell + i, cell + i + 1)] = 0;
+  expect(corridorYaw(walls, cell)).toBeCloseTo(Math.PI);
+  expect(corridorYaw(walls, cell, 'S')).toBeCloseTo(Math.PI / 2);
+});
+
 test('corridorYaw faces north in a cell walled in on every side', () => {
   expect(corridorYaw(new Uint8Array(EDGE_COUNT).fill(1), cellIdx(MID, CONFIG.YARD_MIN - 1))).toBe(0);
 });
