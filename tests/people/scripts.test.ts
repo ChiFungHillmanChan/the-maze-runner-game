@@ -83,8 +83,8 @@ const digest = (faults: readonly string[]): string => {
 };
 /**
  * Each script's seeded faults as checkScript found them without its memo (talk.ts at 4f02c83, the walk of every
- * combination): how many, and their digest. A script's edit changes its entry. Take the new one only once the walk
- * without the memo gives the same faults.
+ * combination, taught `noFlags` as holds, flagsNamed and its readers read it now): how many, and their digest. A
+ * script's edit changes its entry. Take the new one only once the walk without the memo gives the same faults.
  */
 const SEEDED: Record<NpcId, [number, string]> = {
   rook: [39, '3dbd00e3'], mara: [23, '4cf5aa88'], ivo: [36, 'b10d4d7c'], cass: [32, 'd70a77a6'], oren: [33, '4cecf316'],
