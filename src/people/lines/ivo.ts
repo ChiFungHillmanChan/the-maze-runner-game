@@ -411,7 +411,7 @@ export const IVO: Script = {
     { text: "It's quiet out there. You'll have noticed, or you will. That's why I never stop talking.", when: { act: [2] } },
     { text: "Everyone's sleeping badly. I've moved my jokes to the mornings. Same jokes. Worse timing.", when: { act: [3] } },
     { text: 'My leg tells me when the weather turns. Mostly it tells me it is still annoyed with me.', when: { act: [3] } },
-    { text: "Something's coming. Everyone can feel it, and nobody will tell me what. Rude.", when: { act: [4] } },
+    { text: "Everyone's walking about like something's coming. I've decided to be cheerful about it. Somebody has to.", when: { act: [4] } },
     { text: 'I keep naming things I might not see again. Then I tell myself off, and name them anyway.', when: { act: [4] } },
     { text: "Rule nobody tells you: never get Bram started on turnips. You'll lose the whole morning.", when: { days: [1, 3] } },
     { text: "Nobody remembers anything when they come up. I didn't know I was funny. Still don't.", when: { days: [1, 3] } },

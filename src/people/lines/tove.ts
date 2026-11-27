@@ -1,4 +1,5 @@
-import type { Effect, Reply, Script } from '../talk';
+import { mission } from '../../story/ids';
+import type { Cond, Effect, Reply, Script } from '../talk';
 
 // Tove, the cook's hand, who comes up in the cage on day 18 (spec §6.6, ruling C9): curious and shaken, and brave
 // about it. The newcomer is the one who greets her now. Her day lines start the day she comes up, four in place of the
@@ -11,6 +12,11 @@ import type { Effect, Reply, Script } from '../talk';
 // everyday, from the day she comes up.
 
 const met: Effect[] = [{ flag: 'met.tove' }, { trust: 'intro' }];
+/**
+ * The days after the rescue ended this way, from the day she comes up: its mission done within five days, in whatever
+ * act that is. It ends on day 15 at the soonest, so its window always reaches past day 18.
+ */
+const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ days: [18, Infinity], rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
 const step = (n: number): Effect[] => [{ flag: `story.tove.${n}` }, { trust: 'storyStep' }];
 const step1 = step(1);
 const greeted: Effect[] = [{ flag: 'tove.greeted' }];
@@ -193,13 +199,14 @@ export const TOVE: Script = {
   // From the day she comes up: four, in place of the six. In turn by day, day 18 takes the second of the first pair,
   // so that is the one that needs no night here behind it (ruling P2-R34).
   everyday: [
-    // Acts 2 and 3, after the rescue, as she hears it at the cookhouse. None is said before it.
-    { text: "Ivo came home, they say. Everyone smiled at once. It's like a room when somebody opens a window.", when: { days: [18, Infinity], act: [2, 3], rescue: ['home'] } },
-    { text: "I'd like to be brave enough to go out after someone. I'm not. I'm glad somebody was.", when: { days: [18, Infinity], act: [2, 3], rescue: ['home'] } },
-    { text: "Nobody says Ivo's name at the cookhouse now. I never heard him tell a joke through to the end. That seems unfair, even to me.", when: { days: [18, Infinity], act: [2, 3], rescue: ['lost'] } },
-    { text: 'Tamsin burned the bread the day it happened and nobody said a thing. That is how I know.', when: { days: [18, Infinity], act: [2, 3], rescue: ['lost'] } },
-    { text: 'Some people stop talking when you come into the cookhouse. I haven\'t. I just thought you should know.', when: { days: [18, Infinity], act: [2, 3], rescue: ['left'] } },
-    { text: "Tamsin says it'll pass. She said it without looking up.", when: { days: [18, Infinity], act: [2, 3], rescue: ['left'] } },
+    // The days after the rescue, whichever act they fall in, as she hears it at the cookhouse. None is said before it,
+    // and none says she saw it: it may have ended before she came up.
+    { text: "Ivo's home, they say. People smile when they say it. It's like a room when somebody opens a window.", when: rescued('home') },
+    { text: "I'd like to be brave enough to go out after someone. I'm not. I'm glad somebody was.", when: rescued('home') },
+    { text: "Nobody says Ivo's name at the cookhouse now. They say he never got to the end of a joke. That seems unfair, even to me.", when: rescued('lost') },
+    { text: 'Tamsin burned the bread the day it happened, they say, and nobody said a thing. I believe it.', when: rescued('lost') },
+    { text: 'Some people stop talking when you come into the cookhouse. I haven\'t. I just thought you should know.', when: rescued('left') },
+    { text: "Tamsin says it'll pass. She said it without looking up.", when: rescued('left') },
     // The acts.
     { text: 'I carry the runners their bowls first. They go quiet over them. I never ask.', when: { days: [18, Infinity], act: [2] } },
     { text: "The runners smell of dust and rope. I'd like to ask where they've been. I never do.", when: { days: [18, Infinity], act: [2] } },

@@ -254,14 +254,14 @@ export const MARA: Script = {
     },
     trained: {
       lines: [
-        'Bryn. I trained Bryn for most of a season. Quick, careful, better at corners than I ever was.',
-        'One morning, at a junction, Bryn stopped. Left or right, either would have done. Stood there until I came back for them.',
-        "I brought Bryn home. Bryn never ran again, and a fever took them before the year was out. I never asked about the junction. I think I knew.",
+        'Ansel. I trained Ansel for most of a season. Quick, careful, better at corners than I ever was.',
+        'One morning, at a junction, Ansel stopped. Left or right, either would have done. Stood there until I came back for them.',
+        "I brought Ansel home. Ansel never ran again, and a fever took them before the year was out. I never asked about the junction. I think I knew.",
         'Nobody comes apart out there. They come apart a day later, in the safe place.',
       ],
       replies: [
         { text: "It wasn't your doing.", next: 'end', effects: step(2) },
-        { text: 'Do you still think about Bryn?', next: 'end', effects: step(2) },
+        { text: 'Do you still think about Ansel?', next: 'end', effects: step(2) },
       ],
     },
     timingOffer: {
@@ -275,7 +275,7 @@ export const MARA: Script = {
       lines: [
         "I can't count past forty. You know that. The stone helps, but it doesn't tell me when to turn back.",
         "So on a run with me, you keep the time. Out loud, under your breath, however you like. When it's up, say so. I turn. No argument.",
-        "I've never let anyone do that. Not Bryn. Not anyone.",
+        "I've never let anyone do that. Not Ansel. Not anyone.",
       ],
       replies: [
         { text: "I'll keep it.", next: 'counted', effects: step(3) },
@@ -329,12 +329,14 @@ export const MARA: Script = {
     { text: "Ivo's gone, and the maze did it, not you. Say that to yourself. I'll say it to you.", when: { act: [2], rescue: ['lost'] } },
     { text: "You made a call out there, and Ivo paid for it. I'd have made it too. I'd never say that out loud twice.", when: { act: [2], rescue: ['left'] } },
     { text: "Nobody's blaming you for Ivo. If they do, send them to me, and I'll ask them where they were.", when: { act: [2], rescue: ['left'] } },
-    { text: 'You ran the zone with me. That was all the teaching I give. Wall on your left, eyes up, turn when you have to.', when: { act: [2], rescue: ['none'] } },
-    { text: "I showed you how I run it. Learn it, then change it. A route nobody changes is how people get found.", when: { act: [2], rescue: ['none'] } },
+    { text: "You run on your own now. Wall on your left, eyes up, turn when you have to. That's all the teaching I've got.", when: { act: [2], rescue: ['none'] } },
+    { text: "Learn a route, then change it. A route nobody changes is how people get found.", when: { act: [2], rescue: ['none'] } },
+    // The rescue's hint, before it: it names nobody, and says nobody will go missing.
+    { text: "Don't always come in with the others. Stay out in your own zone till late, now and then. The morning runs miss things.", when: { act: [2], rescue: ['none'] } },
     { text: "Nobody's sleeping. I can tell by who's slow at the gate in the morning.", when: { act: [3] } },
     { text: 'The runners are jumpy. Jumpy is fine. Sloppy is what gets people hurt.', when: { act: [3] } },
     { text: "The last runs are never the hard ones. It's the ones you've stopped being afraid on.", when: { act: [4] } },
-    { text: "Whatever's coming, I run better knowing who's behind me. I know who's behind me.", when: { act: [4] } },
+    { text: "I run better knowing who's behind me. These days I know who's behind me.", when: { act: [4] } },
     { text: "You walk like someone who's never been tired. That'll change.", when: { days: [1, 3] } },
     { text: "Stop looking at the gates. Looking doesn't get you through them.", when: { days: [1, 3] } },
     { text: "I've seen you work. You don't stop to rest as often as the others. I notice that.", when: { days: [4, 8] } },

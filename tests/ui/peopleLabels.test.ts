@@ -13,15 +13,17 @@ test('the People tab labels are honest: a hook reads as a promise, a live specia
   const hooks = CAST.flatMap((d) => (SPECIALS[d.id] && !SPECIALS[d.id]!.live ? [d.id] : []));
   expect(hooks.length).toBeGreaterThan(0);
   for (const id of hooks) expect(SPECIALS[id]!.label, id).toMatch(PROMISE);
-  // A live special's label names a deed done, with one exception: Pell's forecast comes later than her trust does (P4-X62),
-  // so hers is a promise too, and names neither the rescue, Ivo nor a day.
-  const PROMISED_LIVE: readonly string[] = ['pell'];
+  // A live special's label names a deed done, with two exceptions. Pell's forecast comes later than her trust does
+  // (P4-X62), so hers is a promise too, and names neither the rescue, Ivo nor a day. Bram's deed is talk alone (his line
+  // on the day's resin tree, P4-PF13): the toast comes before he has shown you anything, so his is a promise as well.
+  const PROMISED_LIVE: readonly string[] = ['pell', 'bram'];
   for (const d of CAST) {
     const sp = SPECIALS[d.id];
     if (sp?.live && !PROMISED_LIVE.includes(d.id)) expect(sp.label, d.id).not.toMatch(PROMISE);
   }
-  expect(SPECIALS.pell!.label).toMatch(PROMISE);
+  for (const id of PROMISED_LIVE) expect(SPECIALS[id as keyof typeof SPECIALS]!.label, id).toMatch(PROMISE);
   expect(SPECIALS.pell!.label).not.toMatch(/ivo|rescue|\bday\b|\d/i);
+  expect(SPECIALS.bram!.label).toMatch(/resin/);
 });
 
 test('a special whose flag is not set shows nothing on the tab, whoever it belongs to', () => {

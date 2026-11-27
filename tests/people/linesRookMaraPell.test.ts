@@ -3,11 +3,12 @@ import { CAST, type NpcId } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import {
-  checkScript, chooseReply, offers, openTalk, TALK_LIMITS, type Cond, type Effect, type Script, type TalkCtx,
+  checkScript, chooseReply, holds, offers, openTalk, LATE_MEETING_DAY, TALK_LIMITS, type Cond, type Effect, type Script, type TalkCtx,
 } from '../../src/people/talk';
+import { CONFIG } from '../../src/config';
 import { F, MISSION_IDS, TALK_SETS, mission, type MissionId } from '../../src/story/ids';
 import { actFor } from '../../src/story/missions';
-import { withName } from '../../src/story/names';
+import { NAME_SUGGESTIONS, withName } from '../../src/story/names';
 
 // Task 27: the writing for Rook, Mara and Pell. Their scripts keep Phase 2's shape (scripts.test.ts holds it) and add the
 // story: the tour, the test, the first run, the board, the council and its choice, the greeting by name, the reactions
@@ -352,13 +353,14 @@ describe('Pell', () => {
   });
 
   test('a story offer left pending never shuts out the board, by day', () => {
-    const pending: [string, Record<string, number>, number][] = [
-      ['markOffer', { 'story.pell.1': 5 }, 60],
-      ['checkOffer', { 'story.pell.1': 5, 'story.pell.2': 6 }, 60],
-      ['handOffer', { 'story.pell.1': 5, 'story.pell.2': 6, 'story.pell.3': 7 }, 90],
+    // The hand-over waits for the rescue to be over and for her forecast's day (it once came on day 12, before either).
+    const pending: [string, Record<string, number>, number, number][] = [
+      ['markOffer', { 'story.pell.1': 5 }, 60, 12],
+      ['checkOffer', { 'story.pell.1': 5, 'story.pell.2': 6 }, 60, 12],
+      ['handOffer', { 'story.pell.1': 5, 'story.pell.2': 6, 'story.pell.3': 7, ...done('rescue'), [F.lost]: 1 }, 90, CONFIG.MAP.pellDay],
     ];
-    for (const [node, story, trust] of pending) {
-      const c = ctx('pell', { trust, day: 12, act: 3, flags: { ...met('pell'), ...done('firstrun'), ...story } });
+    for (const [node, story, trust, day] of pending) {
+      const c = ctx('pell', { trust, day, act: 3, rescue: F.lost in story ? 'lost' : 'none', flags: { ...met('pell'), ...done('firstrun'), ...story } });
       expect(view(PELL, c).node, node).toBe(node); // the offer is at the door
       expect(reach(PELL, c, { signal: 'board' }), node).toContainEqual({ signal: 'board' });
       expect(offers(PELL, { ...c, phase: 'night' }, { signal: 'board' }), `${node} at night`).toBeNull();
@@ -435,14 +437,49 @@ describe('the follow-up lane (Task 27-31b)', () => {
     expect(home).not.toMatch(/you're the reason|you brought|carried/i);
   });
 
-  test('the people Rook and Mara speak of from before are nobody in the cast, and nobody the player is sent to find', () => {
-    const all = [ROOK, MARA].flatMap((s) => Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)])).join(' ');
-    expect(all).not.toMatch(/\bHale\b|\bWick\b/);
-    for (const name of ['Bryn', 'Nell']) {
-      expect(all, name).toMatch(new RegExp(`\\b${name}\\b`));
+  /** Each script's someone from before. It once had two Bryns, Fen's and Mara's. */
+  const FROM_BEFORE: readonly [NpcId, string][] = [['rook', 'Hester'], ['mara', 'Ansel'], ['pell', 'Garnet'], ['fen', 'Bryn']];
+  /** Everything a script can say. */
+  const textOf = (s: Script): string =>
+    [...Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]), ...s.everyday.map((l) => l.text)].join(' ');
+  const word = (name: string) => new RegExp(`\\b${name}\\b`);
+
+  test('the people Rook, Mara, Pell and Fen speak of from before are nobody in the cast, nobody the player is sent to find, and nobody else\'s', () => {
+    // Each is said in its own script and in no other: no two people's someone from before share a name.
+    for (const [id, name] of FROM_BEFORE) {
+      expect(textOf(SCRIPTS[id]!), `${id}: ${name}`).toMatch(word(name));
+      for (const [other, s] of Object.entries(SCRIPTS)) if (other !== id) expect(textOf(s!), `${other} says ${name}`).not.toMatch(word(name));
       expect(CAST.map((d) => d.name), name).not.toContain(name);
+      expect(textOf(SCRIPTS[id]!)).not.toMatch(new RegExp(`(look in on|go and see|find|visit) ${name}`, 'i'));
     }
-    expect(all).not.toMatch(/(look in on|go and see|find|visit) (Bryn|Nell)/i);
+    expect(new Set(FROM_BEFORE.map(([, name]) => name)).size).toBe(FROM_BEFORE.length);
+    expect(textOf(ROOK) + textOf(MARA)).not.toMatch(/\bHale\b|\bWick\b/);
+    expect(textOf(MARA)).not.toMatch(/\bBryn\b/);
+  });
+
+  test('and none of them is a name the entry may suggest, or a letter away from a cast name, a suggestion or each other', () => {
+    // It once had a Nell, which the entry can suggest as the player's own name, and a Marl, a letter from Mara.
+    const near = (a: string, b: string): boolean => {
+      // Levenshtein distance at most 1, case-blind.
+      const x = a.toLowerCase(), y = b.toLowerCase();
+      const row = Array.from({ length: y.length + 1 }, (_, j) => j);
+      for (let i = 1; i <= x.length; i++) {
+        let prev = row[0];
+        row[0] = i;
+        for (let j = 1; j <= y.length; j++) {
+          const keep = row[j];
+          row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (x[i - 1] === y[j - 1] ? 0 : 1));
+          prev = keep;
+        }
+      }
+      return row[y.length] <= 1;
+    };
+    const others = [...CAST.map((d) => d.name), ...NAME_SUGGESTIONS];
+    for (const [id, name] of FROM_BEFORE) {
+      for (const o of others) expect(near(name, o), `${name} and ${o}`).toBe(false);
+      for (const [otherId, o] of FROM_BEFORE) if (otherId !== id) expect(near(name, o), `${name} and ${o}`).toBe(false);
+    }
+    for (const s of Object.values(SCRIPTS)) expect(textOf(s!), s!.npc).not.toMatch(/\bNell\b|\bMarl\b/);
   });
 
   test("Rook's word on how the rescue ended is said once, whichever way it ended, and then his own talk comes back", () => {
@@ -454,5 +491,94 @@ describe('the follow-up lane (Task 27-31b)', () => {
       for (const r of v.replies) expect(chooseReply(ROOK, v, r.index, act2(rescue)).effects, `${rescue}: ${r.text}`).toContainEqual({ flag: 'rook.ivo' });
       expect(view(ROOK, act2(rescue, { 'rook.ivo': 17 })).node, rescue).toBe('known');
     }
+  });
+});
+
+describe('the final review (lane W): the rescue, true on every path (B1 Important 1 to 6)', () => {
+  const story = { 'story.pell.1': 5, 'story.pell.2': 6, 'story.pell.3': 7 };
+  const want = { flag: 'story.pell.4' };
+  /** Each way the rescue ends, by its flags, all set on day 16. */
+  const ENDS: [string, TalkCtx['rescue'], Record<string, number>][] = [
+    ['brought home', 'home', { [F.found]: 16, [F.help]: 16, [F.helped]: 16, [F.home]: 16 }],
+    ['home alone', 'home', { [F.found]: 15, [F.help]: 15, [F.helped]: 16, [F.home]: 16, 'rescue.alone': 16 }],
+    ['lost', 'lost', { [F.found]: 16, [F.helped]: 16, [F.lost]: 16 }],
+    ['left', 'left', { [F.found]: 16, [F.leave]: 16, [F.left]: 16 }],
+  ];
+  /** Pell at her close level, her story at step 3, on `day`, the act as actFor reads it. */
+  const pell = (day: number, rescue: TalkCtx['rescue'], more: Record<string, number> = {}) => {
+    const flags = { ...met('pell'), ...done('firstrun'), ...story, ...more };
+    return ctx('pell', { trust: 90, day, act: actFor(flags, day, true), rescue, flags });
+  };
+  /** What she says once you take up her offer. */
+  const handover = (c: TalkCtx): string => {
+    const v = view(PELL, c);
+    const go = PELL.nodes[v.node].replies.find((r) => r.text === 'Go on.');
+    if (!go || go.next === 'end') throw new Error(`no hand-over at ${v.node}`);
+    return PELL.nodes[go.next].lines.join(' ');
+  };
+
+  test("Pell's last step waits until her sheet can exist: the rescue over, and her forecast's day come", () => {
+    // Before the rescue ends, however long the wait and whatever her trust.
+    for (const day of [12, CONFIG.MAP.pellDay, 30]) expect(offers(PELL, pell(day, 'none'), want), `day ${day}`).toBeNull();
+    for (const [how, rescue, flags] of ENDS) {
+      const ended = { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 };
+      // Over, but before her day.
+      expect(offers(PELL, pell(CONFIG.MAP.pellDay - 1, rescue, ended), want), `${how}, the day before`).toBeNull();
+      // From her day, whichever way it ended.
+      for (const day of [CONFIG.MAP.pellDay, 30]) expect(reach(PELL, pell(day, rescue, ended), want), `${how}, day ${day}`).not.toBeNull();
+    }
+  });
+
+  test('on a brought-home Ivo, whose forecast the board already holds, her sheet is one to check it by; on the rest, it is the forecast itself', () => {
+    for (const [how, rescue, flags] of ENDS) {
+      const said = handover(pell(CONFIG.MAP.pellDay, rescue, { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 }));
+      if (how === 'brought home') {
+        expect(said, how).toMatch(/already/);
+        expect(said, how).not.toMatch(/as soon as it's drawn/);
+      } else {
+        expect(said, how).toMatch(/the sheet itself/);
+        expect(said, how).not.toMatch(/already/);
+      }
+    }
+  });
+});
+
+describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
+  test("a runner met late who asks to see the chart is not told no: only the runners see it, and they are one", () => {
+    for (const [who, flags, runner] of [['a runner', done('firstrun'), true], ['a newcomer', {}, false]] as const) {
+      const c = ctx('pell', { day: LATE_MEETING_DAY + 6, act: runner ? 2 : 1, trust: 30, flags });
+      const v = view(PELL, c);
+      expect(v.node, who).toBe('lateIntro');
+      const ask = PELL.nodes[v.node].replies.find((r) => r.text === 'Can I see the chart?')!;
+      const answer = PELL.nodes[ask.next];
+      const said = answer.lines.join(' ');
+      expect(said, who).toMatch(/runners/);
+      expect(said, who).not.toMatch(/\bNo\b|Not yet/);
+      const after = { ...c, flags: { ...flags, 'met.pell': c.day } };
+      const board = answer.replies.filter((r) => holds(r.when, after) && (r.effects ?? []).some((e) => 'signal' in e && e.signal === 'board'));
+      expect(board.length, who).toBe(runner ? 1 : 0);
+    }
+  });
+
+  test("Rook's word once the night is settled sends nobody to Ewan for brands: the final brings its own", () => {
+    expect(ROOK.nodes.settled.lines.join(' ')).not.toMatch(/Ewan|firebrand|brand/i);
+  });
+
+  test("Mara's Act 2 lines before the rescue are true after a first run on your own, without her", () => {
+    const before = MARA.everyday.filter((l) => l.when?.act?.includes(2) && l.when.rescue?.includes('none')).map((l) => l.text);
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    for (const l of before) expect(l, l).not.toMatch(/with me|I showed you|I taught you/i);
+  });
+});
+
+describe("the final review (lane W): the rescue's hint", () => {
+  test("Mara, before the rescue, tells a runner to stay out late in their own zone now and then, and names nobody", () => {
+    const before = MARA.everyday.filter((l) => JSON.stringify(l.when) === JSON.stringify({ act: [2], rescue: ['none'] })).map((l) => l.text);
+    const hint = before.filter((l) => /\blate\b/i.test(l) && /\bown zone\b/i.test(l));
+    expect(hint).toHaveLength(1);
+    expect(hint[0]).not.toMatch(/\b(Ivo|Cass|Oren|missing|lost|doesn't come back|won't come back|didn't come back)\b/i);
+    // Heard in Act 2 before the rescue, in turn with her other lines there.
+    const heard = new Set([8, 9, 10, 11, 12, 13].map((day) => view(MARA, { act: 2, day, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('firstrun') } }).lines[0]));
+    expect(heard.has(hint[0])).toBe(true);
   });
 });

@@ -271,7 +271,7 @@ export const ROOK: Script = {
     },
     lost: {
       lines: [
-        "Nell. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
+        "Hester. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
         "She went to look at a wall that had moved, near dusk. She said she'd be back before the gates shut. I said fine.",
         "I heard them shut from the cookhouse, and I didn't run. I stood there with a bowl in my hands.",
         "I've told myself ten ways that running wouldn't have helped. I've never believed one of them.",
@@ -354,7 +354,7 @@ export const ROOK: Script = {
       ],
     },
     settled: {
-      lines: ["It's settled. We go together, on the night we chose, when the light goes. Eat, rest, and see Ewan about the firebrands."],
+      lines: ["It's settled. We go together, on the night we chose, when the light goes. Eat, rest, and keep close to the others."],
       replies: [
         { text: "I'll be ready.", next: 'end' },
         { text: 'Is everyone coming?', next: 'everyone' },

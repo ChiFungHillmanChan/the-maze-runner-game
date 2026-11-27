@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { NpcId } from '../../src/people/cast';
+import { npcDef, type NpcId } from '../../src/people/cast';
+import { plannedStops, stopsFor } from '../../src/people/routine';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import { TALK_LIMITS, checkScript, chooseReply, offers, openTalk, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
@@ -29,6 +30,8 @@ const known = (npc: NpcId): Record<string, number> => ({
 });
 const story = (npc: NpcId, upTo: number, day = DAY - 3): Record<string, number> =>
   Object.fromEntries(Array.from({ length: upTo }, (_, i) => [`story.${npc}.${i + 1}`, day]));
+/** `ctx`, with Ewan at his workshop (where his last step waits for him). */
+const atWork = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => ctx(npc, { ...(npc === 'ewan' ? { at: 'workshop' as const } : {}), ...o });
 const script = (npc: NpcId): Script => SCRIPTS[npc]!;
 const nodeOf = (npc: NpcId, c: TalkCtx) => {
   const t = openTalk(script(npc), c);
@@ -80,6 +83,8 @@ describe('the personal stories run three or four steps', () => {
         const trust = [0, 0, 30, 60, 80][step];
         const below = [0, 0, 5, 30, 60][step];
         const flags = { ...known(npc), ...story(npc, step - 1) };
+        // Ewan's last step is filmed at his bench, so it waits for him to be at the workshop: his talks here are had there.
+        const ctx = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => atWork(npc, o);
         const path = offers(s, ctx(npc, { trust, flags }), want);
         expect(path, `step ${step} is told at trust ${trust}`).not.toBeNull();
         // Not before the step before it, not too soon after it, not without the trust, and only the once.
@@ -108,7 +113,7 @@ describe('the personal stories run three or four steps', () => {
 
   test("Ewan's last step plays his scene, whichever way it ends", () => {
     const flags = { ...known('ewan'), ...story('ewan', 3) };
-    const c = ctx('ewan', { trust: 80, flags });
+    const c = ctx('ewan', { trust: 80, flags, at: 'workshop' });
     const view = nodeOf('ewan', c);
     const ending = view.replies.map((r) => chooseReply(script('ewan'), view, r.index, c).effects).filter((e) => e.some((x) => 'flag' in x && x.flag === 'story.ewan.4'));
     expect(ending.length).toBeGreaterThanOrEqual(2);
@@ -355,5 +360,65 @@ describe("the people's own lines", () => {
 
   test("Juno's 'bearings' line is no longer Cass's", () => {
     for (const text of lines(script('juno'))) expect(text, text).not.toMatch(/bearings/i);
+  });
+});
+
+describe('the final review (lane W): the rescue, true on every path (B1 Important 1 to 6)', () => {
+  /** Juno's talk at dusk, at trust level 1, a duty with her done. */
+  const dusk = (o: Partial<TalkCtx> = {}) =>
+    nodeOf('juno', ctx('juno', { phase: 'dusk', act: 2, day: 16, ...o, flags: { ...known('juno'), ...o.flags } })).lines.join(' ');
+  const ALL_IN = /Everyone is in|good day/i;
+
+  test('Juno does not call it a good day, with everyone in, on an evening Ivo is out there, or the evening he was left or lost', () => {
+    expect(dusk()).toMatch(ALL_IN);
+    // Found, and not yet home: out in the maze at dusk.
+    for (const day of [16, 17, 18]) expect(dusk({ day, flags: { [F.found]: 16 } }), `day ${day}`).not.toMatch(ALL_IN);
+    for (const rescue of ['left', 'lost'] as const) {
+      for (const ago of [0, 1]) {
+        const flags = { [F.found]: 16, [rescue === 'left' ? F.left : F.lost]: 16, [mission('rescue')]: 16 };
+        expect(dusk({ day: 16 + ago, rescue, flags }), `${rescue}, ${ago} days on`).not.toMatch(ALL_IN);
+      }
+      // Two days on, the evening is the ordinary one again: everyone who is left is in.
+      expect(dusk({ day: 18, rescue, flags: { [F.found]: 16, [mission('rescue')]: 16 } })).toMatch(ALL_IN);
+    }
+    // Home: everyone is in.
+    expect(dusk({ day: 17, rescue: 'home', flags: { [F.found]: 16, [F.home]: 17, [mission('rescue')]: 17 } })).toMatch(ALL_IN);
+  });
+});
+
+describe("the final review (lane W): the deferred lines (Juno's head, Bram on Ewan's plan)", () => {
+  test("Juno's greeting by name asks after your head without saying you hit a wall: the name can come back without one", () => {
+    const named = script('juno').nodes.named.lines.join(' ');
+    expect(named).toMatch(/head/i);
+    expect(named).not.toMatch(/\bwall\b|\byou hit\b|\byou fell\b|\bwent down\b/i);
+  });
+
+  test("Bram stops saying Ewan will tell you his plan once Ewan has told you", () => {
+    const heard = (flags: Record<string, number>) =>
+      [0, 1, 2, 3].map((d) => nodeOf('bram', ctx('bram', { act: 3, day: DAY + d, flags: { 'met.bram': 1, ...through('whisper'), ...flags } })).lines[0]).join(' ');
+    expect(heard({})).toMatch(/He'll tell you/);
+    const told = heard({ [F.fire]: DAY - 2 });
+    expect(told).not.toMatch(/He'll tell you|when he's ready/);
+    expect(told).toMatch(/resin/i);
+  });
+});
+
+describe('the final review (lane W): the story scenes play where they are set (B2-I5)', () => {
+  test("Ewan's last step, and his scene at the bench, wait until he is at the workshop, where he works every day", () => {
+    const flags = { ...known('ewan'), ...story('ewan', 3) };
+    const want = { flag: 'story.ewan.4' };
+    expect(offers(script('ewan'), ctx('ewan', { trust: 80, flags, at: 'workshop' }), want)).not.toBeNull();
+    for (const at of [undefined, 'campfire', 'fields', 'cookhouse', 'cage'] as const) {
+      expect(offers(script('ewan'), ctx('ewan', { trust: 80, flags, at }), want), String(at)).toBeNull();
+    }
+    // He is at the workshop some part of every day as planned, a supplies day at the cage included, and a day hurt at
+    // the healer's is never followed by another, so the gate never strands the step for more than a day.
+    for (const seed of [1, 2, 3]) {
+      const atBench = (day: number, stops: typeof plannedStops) => stops(npcDef('ewan'), day, seed).some((s) => s.place === 'workshop');
+      for (let day = 1; day <= 60; day++) {
+        expect(atBench(day, plannedStops), `seed ${seed}, day ${day}`).toBe(true);
+        if (!atBench(day, stopsFor)) expect(atBench(day + 1, stopsFor), `seed ${seed}, days ${day} and ${day + 1}`).toBe(true);
+      }
+    }
   });
 });

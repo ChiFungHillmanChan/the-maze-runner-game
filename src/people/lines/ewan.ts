@@ -39,7 +39,8 @@ export const EWAN: Script = {
     // The rest of his story, as his trust allows.
     { when: after(2), node: 'whatItIs' },
     { when: after(3), node: 'whoFor' },
-    { when: after(4), node: 'finished' },
+    // The last at his bench, where he works some part of every day: its scene is him at the chair.
+    { when: { ...after(4), at: ['workshop'] }, node: 'finished' },
     // Once told, whenever the stores hold the cost (fire.ts builds in any phase), after everything said only once.
     { when: { flag: F.fire, ...stocked }, node: 'ready' },
     { when: { phase: ['dusk'] }, node: 'evening' },

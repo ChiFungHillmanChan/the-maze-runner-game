@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import { mission } from '../../story/ids';
+import { F, mission } from '../../story/ids';
 import type { Cond, Effect, Script } from '../talk';
 
 // Juno, the healer (spec §6.2): calm. She will help, but you need to do something for her first (the user's words):
@@ -34,6 +34,9 @@ export const JUNO: Script = {
     { when: after(2), node: 'ranOut' },
     { when: after(3), node: 'cannotTreat' },
     { when: after(4), node: 'theStore' },
+    // Not everyone is in: while Ivo is out there, and on the evening he is left or lost, and the next.
+    { when: { phase: ['dusk'], flag: F.found, notFlag: mission('rescue') }, node: 'notAllIn' },
+    { when: { phase: ['dusk'], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 1 } }, node: 'notAllIn' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -104,6 +107,14 @@ export const JUNO: Script = {
       replies: [
         { text: 'I will.', next: 'end' },
         { text: "When I'm not on another duty.", next: 'end' },
+      ],
+    },
+    notAllIn: {
+      lines: ["One of ours isn't coming in tonight. I'll keep the lamp lit a while. It helps me, if nobody else."],
+      replies: [
+        { text: "I'm sorry, Juno.", next: 'end' },
+        { text: 'Do you want company?', next: 'end' },
+        meal,
       ],
     },
     evening: {
@@ -197,7 +208,7 @@ export const JUNO: Script = {
     named: {
       lines: [
         "{name}. It suits you. I'd been calling you 'the new one' in my head, and it never felt kind.",
-        'How is your head? You hit that wall hard. Come here and let me look.',
+        'How is your head? A name coming back can bring a headache with it. Come here and let me look.',
       ],
       replies: [
         { text: "It's fine. Mostly.", next: 'end', effects: greeted },

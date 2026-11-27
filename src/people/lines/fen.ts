@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config';
-import { metLate, type Effect, type Reply, type Script } from '../talk';
+import { mission } from '../../story/ids';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Fen, the herder (spec §6.2): she dislikes newcomers until you help with the animals. Until you have worked a duty
 // beside her she is curt, and the first time after it she thaws, once (a bandage from you counts as well, so the thaw
@@ -19,6 +20,8 @@ const step1 = step(1);
 const greeted: Effect[] = [{ flag: 'fen.greeted' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'You talk to the grey goat more than the others. Why?', when: { notFlag: 'story.fen.1' }, next: 'grey' };
+/** The days just after the rescue ended this way: its mission done within five days, in whatever act that is. */
+const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
 
 export const FEN: Script = {
   npc: 'fen',
@@ -32,7 +35,8 @@ export const FEN: Script = {
     // Her story, a step a day at the soonest.
     { when: { trust: [2, 3], flag: 'story.fen.1', notFlag: 'story.fen.2', since: { flag: 'story.fen.1', days: 1 } }, node: 'storyName' },
     { when: { trust: [2, 3], flag: 'story.fen.2', notFlag: 'story.fen.3', since: { flag: 'story.fen.2', days: 1 } }, node: 'storyLoss' },
-    { when: { trust: [3, 3], flag: 'story.fen.3', notFlag: 'story.fen.4', since: { flag: 'story.fen.3', days: 2 } }, node: 'storyKid' },
+    // The last at the pen, where she works some part of every day: its scene is her in the straw with the kid.
+    { when: { trust: [3, 3], flag: 'story.fen.3', notFlag: 'story.fen.4', since: { flag: 'story.fen.3', days: 2 }, at: ['pen'] }, node: 'storyKid' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -210,20 +214,24 @@ export const FEN: Script = {
     // Curt, until you have been some use to her.
     { text: "What. I'm busy.", when: { trust: [0, 0], notFlag: 'duty.fen' } },
     { text: "If you're not here to work, you're upsetting the goats.", when: { trust: [0, 0], notFlag: 'duty.fen' } },
-    // Acts 2 and 3, after the rescue: Ivo, as the herder hears it. She cares for the goats, and a little for the rest.
-    { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: { act: [2, 3], rescue: ['home'] } },
-    { text: "They say you went out after him. I won't say well done. The grey one might.", when: { act: [2, 3], rescue: ['home'] } },
-    { text: "They say you found him out there. More than most would. Wipe your boots before you come near the pen.", when: { act: [2, 3], rescue: ['lost'] } },
-    { text: "The goats were off their feed all that morning, and I couldn't tell you why. Don't look at me like that.", when: { act: [2, 3], rescue: ['lost'] } },
-    { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: { act: [2, 3], rescue: ['left'] } },
-    { text: "Whatever you did out there, the pen's been quiet since. I'd rather not stir it.", when: { act: [2, 3], rescue: ['left'] } },
+    // The days after the rescue, whichever act they fall in: Ivo, as the herder hears it. She cares for the goats, and a
+    // little for the rest. Then her act lines again.
+    { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: rescued('home') },
+    { text: "They say you went out after him. I won't say well done. The grey one might.", when: rescued('home') },
+    { text: "They say you found him out there. More than most would. Wipe your boots before you come near the pen.", when: rescued('lost') },
+    { text: "The goats were off their feed all that morning, and I couldn't tell you why. Don't look at me like that.", when: rescued('lost') },
+    { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: rescued('left') },
+    { text: "Whatever you did out there, the pen's been quiet since. I'd rather not stir it.", when: rescued('left') },
     // The acts.
     { text: "Runners go out past my pen every morning. I used to envy them. Now I just watch which ones come back dirty.", when: { act: [2] } },
     { text: "You've the look of someone who's been out there. Boots off, or stand at the gate.", when: { act: [2] } },
     { text: "The goats won't settle after dark lately. Something in the air, or in the people.", when: { act: [3] } },
     { text: "Whatever you're up to, keep it clear of the pen. Straw burns.", when: { act: [3] } },
+    // Act 4: the kid, once she is born (step 4); before that, the pen.
+    { text: "The kid's only just on her feet. If anyone's going anywhere, it can wait till she's weaned.", when: { act: [4], flag: 'story.fen.4' } },
+    { text: "The kid follows me round the pen now. She answers to the name you gave her, when it suits her.", when: { act: [4], flag: 'story.fen.4' } },
     { text: "People have started looking at the pen the way you look at something you're leaving. I don't like it.", when: { act: [4] } },
-    { text: "The kid's only just on her feet. Whatever's coming, it can wait till she's weaned.", when: { act: [4] } },
+    { text: "The grey one stands at the pen gate all day now, looking out. Goats know things. Or she's hungry.", when: { act: [4] } },
     { text: "Shut the pen gate behind you. Every time. I'm not saying it twice.", when: { days: [1, 3] } },
     { text: "The goats don't like you. Give it time. They didn't like me either.", when: { days: [1, 3] } },
     { text: "The goats are used to you now. That's more than I can say for most.", when: { days: [4, 8] } },

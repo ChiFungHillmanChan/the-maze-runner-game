@@ -24,6 +24,8 @@ const introReplies: Reply[] = [
 const story: Reply = { text: "What's that tune you hum on your way to the gate?", when: { notFlag: 'story.cass.1' }, next: 'hum' };
 /** What offers step `n`: step n-1 told, and her trusting you enough to say more (the third waits for you to run). */
 const asks = (n: number, extra: Cond = {}): Cond => ({ flag: `story.cass.${n - 1}`, notFlag: `story.cass.${n}`, trust: [2, 3], ...extra });
+/** Ivo's word for her, when he asked you to tell her (ivo.leave), from her talk after a left or a lost Ivo. */
+const passOn: Reply = { text: 'Ivo asked me to tell you something.', when: { flag: 'ivo.leave' }, next: 'grumbler' };
 /** A reaction to the rescue's ending, for `days` after it. */
 const after = (flag: string, days: number): Cond => ({ flag, within: { flag, days } });
 
@@ -191,11 +193,12 @@ export const CASS: Script = {
     lost: {
       lines: [
         'You found him. I keep coming back to that. Somebody found him.',
-        "One day I'll want to know what he said to you out there. Not yet.",
+        "One day I'll want to hear all he said to you out there. Not all of it yet.",
       ],
       replies: [
         { text: "I'm sorry, Cass.", next: 'end' },
         { text: "I'll tell you whenever you ask.", next: 'end' },
+        passOn,
       ],
     },
     left: {
@@ -205,6 +208,19 @@ export const CASS: Script = {
       ],
       replies: [
         { text: "I couldn't carry him.", next: 'end' },
+        { text: "I'm sorry, Cass.", next: 'end' },
+        passOn,
+      ],
+    },
+    // Ivo's word for her, when he asked you to pass it on (as you left him: ivo.leave).
+    grumbler: {
+      lines: [
+        'The Grumbler. Too wide.',
+        "He always swung out round that stretch to hear it grumble. I told him it would cost him one day. So that's him telling me I was right. He hated that.",
+        'Thank you for bringing it. He was still talking out there, then. That sounds like him.',
+      ],
+      replies: [
+        { text: 'He was.', next: 'end' },
         { text: "I'm sorry, Cass.", next: 'end' },
       ],
     },
@@ -292,7 +308,7 @@ export const CASS: Script = {
       ],
     },
     duskFour: {
-      lines: ["Whatever Rook decides, I'll be at the gate. If you can't find me, hum."],
+      lines: ["When it comes to it, I'll be at the gate. If you can't find me, hum."],
       replies: [
         { text: 'Low, low, high, long.', next: 'end' },
         { text: "I'll find you.", next: 'end' },
@@ -322,10 +338,11 @@ export const CASS: Script = {
     },
     // The acts, by day, ahead of the bands (which are Act 1's).
     { text: 'You run now. Listen before a corner, not after it. After is too late to be any use.', when: { act: [2] } },
-    { text: 'The walls sound different from outside the gates. Listen for it. Most people never do.', when: { act: [2] } },
+    // The rescue's hint, before it: it names nobody, and says nobody will go missing.
+    { text: 'The maze sounds different near the bell. Runners who stay out late on their own run sometimes find what the day missed.', when: { act: [2] } },
     { text: "The nights are louder than they were. Or I'm listening harder. I can't tell which, and I don't like that.", when: { act: [3] } },
     { text: 'People have stopped humming at their work. I notice when a sound goes.', when: { act: [3] } },
-    { text: "Whatever's decided at the fire, I want to hear the far side once more first.", when: { act: [4] } },
+    { text: 'Before we go anywhere, I want to hear the far side once more.', when: { act: [4] } },
     { text: "I've been humming louder lately. So anyone who needs to can find me.", when: { act: [4] } },
     { text: "Sit in the shade when you can. Nobody's legs work properly, the first few days.", when: { days: [1, 3] } },
     { text: "You're still finding your bearings. That's all right. We all had to, once.", when: { days: [1, 3] } },

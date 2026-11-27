@@ -1,4 +1,5 @@
 import { CONFIG } from '../../config';
+import { F } from '../../story/ids';
 import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Oren, a runner (spec §6.2): proud, competitive, and sore that a newcomer gets on so fast. While he trusts you least
@@ -44,6 +45,8 @@ export const OREN: Script = {
     { when: asks(3, [3, 3]), node: 'askRace' },
     { when: { allFlags: ['story.oren.2', 'test.fast'], notFlag: 'story.oren.3', since: { flag: 'story.oren.2', days: 1 }, trust: [2, 2] }, node: 'askRace' },
     { when: asks(2, [2, 3]), node: 'askTime' },
+    // Act 4 at dusk: once Rook has called the council, then before it, when he looks about to.
+    { when: { act: [4], phase: ['dusk'], flag: F.council }, node: 'duskAsked' },
     { when: { act: [4], phase: ['dusk'] }, node: 'duskFour' },
     { when: { act: [3], phase: ['dusk'] }, node: 'duskThree' },
     { when: { act: [2], phase: ['dusk'] }, node: 'duskTwo' },
@@ -95,7 +98,7 @@ export const OREN: Script = {
     wary: {
       lines: [
         'Mara has her eye on you already. I carried water for forty days before she looked at me twice.',
-        'Rook gave you the tour himself. He never did that for me. Not that I keep count.',
+        'People have been falling over themselves to be kind to you. Nobody did that for me. Not that I keep count.',
       ],
       replies: [
         { text: "I'm not after your place.", next: 'place' },
@@ -287,6 +290,14 @@ export const OREN: Script = {
         meal,
       ],
     },
+    duskAsked: {
+      lines: ["Rook's asked, then. Put me at the front. Somebody fast ought to be."],
+      replies: [
+        { text: 'You will be.', next: 'end' },
+        { text: "Don't run off without us.", next: 'end' },
+        meal,
+      ],
+    },
     duskFour: {
       lines: ["Rook's got the look of a man about to ask for something. When he does, put me at the front. Somebody fast ought to be."],
       replies: [
@@ -314,7 +325,7 @@ export const OREN: Script = {
     { text: "You passed the test. Fine. Passing's the easy part. Just so we're clear.", when: { act: [2] } },
     { text: "Everyone's jumpy. Fine by me. Jumpy people get home quicker.", when: { act: [3] } },
     { text: "I've been running my route faster lately. Not because I'm scared. Don't.", when: { act: [3] } },
-    { text: "Whatever Rook's planning, I've been resting my legs for it. Don't tell him.", when: { act: [4] } },
+    { text: "I've been resting my legs for whatever's next. Don't tell Rook.", when: { act: [4] } },
     { text: "I'm not nervous. I just keep checking my boots.", when: { act: [4] } },
     { text: "Keep clear of the gates in the morning. Runners don't stop for anyone.", when: { days: [1, 3] } },
     { text: "You look like you've never run in your life. Maybe you haven't. Who'd know?", when: { days: [1, 3] } },

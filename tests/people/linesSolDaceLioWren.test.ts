@@ -447,3 +447,39 @@ describe('the follow-up lane (Task 27-31b)', () => {
     expect(talk({ day: 25, act: 3, flags: { ...tipped, ...set(16, 'story.sol.3') } }).node).toBe('waiting');
   });
 });
+
+describe('the final review (lane W): the rescue, true on every path (B1 Important 1 to 6)', () => {
+  test("Sol's first words are true on every way Ivo came home: brought in, or alone after a night in the cache you left him in", () => {
+    const sol = script('sol');
+    const first = (flags: Record<string, number>) => {
+      const t = openTalk(sol, ctx('sol', { day: 18, act: 2, rescue: 'home', name: 'Ash', flags: { ...flags, [`m.rescue`]: 18 } }));
+      if (t?.kind !== 'talk') throw new Error('Sol should talk once Ivo is home');
+      return t.view;
+    };
+    const brought = first(set(17, F.found, F.help, F.helped, F.home));
+    const alone = first({ ...set(16, F.found, F.help), ...set(18, F.helped, F.home, 'rescue.alone') });
+    expect(alone.node).toBe(brought.node);
+    for (const v of [brought, alone]) {
+      // His first words: to someone who did not leave Ivo where he lay, not someone who kept watch out there all night.
+      expect(v.lines.join(' ')).toContain('Ash');
+      expect(v.lines.join(' '), v.node).not.toMatch(/stayed out|all night|kept watch|by the cache/i);
+    }
+  });
+});
+
+describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
+  test("Lio says it is tonight or tomorrow only once Rook has called the council", () => {
+    const lio = script('lio');
+    const TONIGHT = /tonight or tomorrow/i;
+    const heardIn = (flags: Record<string, number>) =>
+      [40, 41, 42, 43].map((day) => openTalk(lio, ctx('lio', { day, act: 4, trust: 30, flags: { 'met.lio': 1, ...flags } }))).flatMap((t) => (t?.kind === 'talk' ? [t.view.lines[0]] : []));
+    expect(heardIn({}).join(' ')).not.toMatch(TONIGHT);
+    expect(heardIn({ [F.council]: 40 }).join(' ')).toMatch(TONIGHT);
+  });
+
+  test('Dace and Wren do not open Act 4 alike', () => {
+    const act4 = (id: 'dace' | 'wren') => script(id).everyday.filter((l) => l.when?.act?.includes(4)).map((l) => l.text);
+    for (const d of act4('dace')) for (const w of act4('wren')) expect(d.slice(0, 20), `${d} | ${w}`).not.toBe(w.slice(0, 20));
+    expect([...act4('dace'), ...act4('wren')].filter((l) => /I'll walk it/.test(l)).length).toBeLessThanOrEqual(1);
+  });
+});

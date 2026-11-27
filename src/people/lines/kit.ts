@@ -1,10 +1,12 @@
 import { CONFIG } from '../../config';
-import { F } from '../../story/ids';
-import type { Effect, Script } from '../talk';
+import { F, mission } from '../../story/ids';
+import type { Cond, Effect, Script } from '../talk';
 
 // Kit, the lookout (spec §6.2): sharp eyes. She watches the gates from the bell tower, rings the dusk bell, and tells
-// you of the runners' homecoming: her evening has two lines, on Ivo's grin at the gate while Ivo lives. Once the flag
-// dead.ivo is set (Phase 3's debug kill) she says the other evening's two lines, which name nobody. In Act 3 her first
+// you of the runners' homecoming: her evening has two lines, on Ivo's grin at the gate while Ivo lives and comes in.
+// On the evenings he is out there (found, the rescue not over) and the evening he is left or lost, and the one after,
+// her count is one short; on the evening he is brought home hurt, and once the flag dead.ivo is set (Phase 3's debug
+// kill, or his death left or lost), she says the other evening's two lines, which name nobody. In Act 3 her first
 // talk is her tip (spec §7 beat 9): the three who meet, and how to hear them (spec §6.3's places; never what they hide);
 // it sets `kit.tip`, which starts the overhearing. Nothing she says before it names them. The common set, plus those.
 // Her story starts with the count she says out loud as everyone comes in, and goes on through who the extra was, what
@@ -19,6 +21,8 @@ const step1 = step(1);
 const greeted: Effect[] = [{ flag: 'kit.greeted' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'Why do you say the count out loud when they come in?', when: { notFlag: 'story.kit.1' }, next: 'count' };
+/** The days just after the rescue ended this way: its mission done within five days, in whatever act that is. */
+const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
 
 export const KIT: Script = {
   npc: 'kit',
@@ -35,7 +39,12 @@ export const KIT: Script = {
       when: { trust: [2, 3], rescue: ['home', 'lost', 'left'], flag: 'story.kit.3', notFlag: 'story.kit.4', since: { flag: 'story.kit.3', days: 2 } },
       node: 'storyNight',
     },
-    { when: { phase: ['dusk'], notFlag: 'dead.ivo' }, node: 'late' },
+    // Dusk: Ivo early at his gate, before anyone is missing, and again from the day after he is home.
+    { when: { phase: ['dusk'], noFlags: [F.found, 'dead.ivo'] }, node: 'late' },
+    { when: { phase: ['dusk'], flag: F.home, notFlag: 'dead.ivo', since: { flag: mission('rescue'), days: 1 } }, node: 'late' },
+    // One short: while he is out there, and on the evening he is left or lost, and the next.
+    { when: { phase: ['dusk'], flag: F.found, notFlag: mission('rescue') }, node: 'short' },
+    { when: { phase: ['dusk'], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 1 } }, node: 'short' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -126,6 +135,18 @@ export const KIT: Script = {
       ],
     },
     // The other dusk, once Ivo is gone from the list: nobody is named.
+    // One short at dusk: names nobody, and holds whether he is out there, left or lost.
+    short: {
+      lines: [
+        "Bell's rung, and the count comes out one short. I've said it three times. It doesn't change.",
+        "Go and eat, if you can. I'm not hungry yet.",
+      ],
+      replies: [
+        { text: "I'm sorry, Kit.", next: 'end' },
+        { text: "Come down when you're ready.", next: 'end' },
+        meal,
+      ],
+    },
     evening: {
       lines: [
         "Bell's rung. This is the part of the day I like best.",
@@ -231,7 +252,7 @@ export const KIT: Script = {
         "People think I watch for Husks. Husks are the easy part. You can see them coming.",
         "What I watch for is the gap. The breath after the last name at dusk, when everyone is in and I find out whether anyone isn't.",
         "If the breath is clean, I can stop. If it catches, I'm up till morning.",
-        "It has never caught. I keep watching as though it's about to.",
+        "Most nights it's clean. I keep watching as though it's about to catch.",
       ],
       replies: [
         { text: 'That sounds exhausting.', next: 'end', effects: step(3) },
@@ -253,13 +274,14 @@ export const KIT: Script = {
     },
   },
   everyday: [
-    // Acts 2 and 3, after the rescue: she watched the gate. Each ending is its own; none is said before the rescue.
-    { text: "He came home. I counted him in with the rest, and for once the number didn't feel like a held breath.", when: { act: [2, 3], rescue: ['home'] } },
-    { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: { act: [2, 3], rescue: ['home'] } },
-    { text: "You found him out there. I watched the gate all that night and hoped. I'll remember that you went.", when: { act: [2, 3], rescue: ['lost'] } },
-    { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: { act: [2, 3], rescue: ['lost'] } },
-    { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: { act: [2, 3], rescue: ['left'] } },
-    { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: { act: [2, 3], rescue: ['left'] } },
+    // The days after the rescue, whichever act they fall in: she watched the gate. Each ending is its own; none is said
+    // before the rescue.
+    { text: "He came home. I say his name at dusk with the rest again, and for once the count doesn't feel like a held breath.", when: rescued('home') },
+    { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: rescued('home') },
+    { text: "You found him out there. I watched the gate all that night and hoped. I'll remember that you went.", when: rescued('lost') },
+    { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: rescued('lost') },
+    { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: rescued('left') },
+    { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: rescued('left') },
     // The acts.
     { text: "The gates are the easy part. It's what's between the gate and the bell that I watch.", when: { act: [2] } },
     { text: "A runner is a long way from the tower. I keep my eye on the gate you went out of until you're back.", when: { act: [2] } },
