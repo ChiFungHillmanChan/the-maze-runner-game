@@ -43,15 +43,24 @@ export const WORKER_PAINT_MS = 3000;
  * back: the gaps between its turns, each capped at this, and a 47 s hold-up uses one turn's worth, not the whole wait.
  * The turns are a chain of timers this long. A timer never fires early, so each gap, capped, is exactly this, and no
  * clock need be read: thirty turns make the wait.
+ *
+ * The cost: where timers run slow, a worker that never answers is given up later than 3 s of the wall clock. A hidden
+ * tab throttles timers (to about one a second, so the wait takes about 30 s or more), and a page whose frames run over
+ * 100 ms gets fewer turns. That is meant: nothing is drawn while the tab is hidden, and once it is in view the turns
+ * left come every 100 ms again. A ceiling on the wall clock would bring back what this fixes: a held-up page giving up
+ * a healthy worker.
  */
 export const WORKER_TURN_MS = 100;
+
+/** A worker's answer to one paint: its bytes, or null for a failure or bytes of the wrong length. Never rejects. */
+type Answer = Promise<Uint8Array<ArrayBuffer> | null>;
 
 /** What within() gives once the time ran out first. */
 const NO_ANSWER = Symbol('no answer');
 
-/** `p`'s answer, or NO_ANSWER once the page has had `ms` of free time (turns of WORKER_TURN_MS) without one. */
-function within<T>(p: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> {
-  return new Promise((done, fail) => {
+/** The answer, or NO_ANSWER once the page has had `ms` of free time (turns of WORKER_TURN_MS) without it. */
+function within(answer: Answer, ms: number): Promise<Uint8Array<ArrayBuffer> | null | typeof NO_ANSWER> {
+  return new Promise((done) => {
     let left = ms;
     const turn = (): void => {
       left -= WORKER_TURN_MS;
@@ -59,24 +68,15 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> {
       else done(NO_ANSWER);
     };
     let timer = setTimeout(turn, WORKER_TURN_MS);
-    p.then(
-      (v) => {
-        clearTimeout(timer);
-        done(v);
-      },
-      (e: unknown) => {
-        clearTimeout(timer);
-        fail(e);
-      },
-    );
+    void answer.then((data) => {
+      clearTimeout(timer);
+      done(data);
+    });
   });
 }
 
 /** Whether bytes are a whole texture of `name`'s size. */
 const fits = (data: Uint8Array, name: PaintName): boolean => data.length === PAINT_SIZE[name].w * PAINT_SIZE[name].h * 4;
-
-/** A worker's answer to one paint: its bytes, or null for a failure or bytes of the wrong length. Never rejects. */
-type Answer = Promise<Uint8Array<ArrayBuffer> | null>;
 
 /** `worker.close`, which closes it the first time only (a worker given up on is closed by its answer or by prepare's end). */
 function closeOnce(worker: PaintWorker): () => void {

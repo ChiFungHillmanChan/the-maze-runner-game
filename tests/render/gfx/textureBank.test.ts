@@ -167,22 +167,26 @@ test('a worker that answers in time is waited for, and its timer does not outliv
   }
 });
 
-/** A worker whose answers the test gives, in the order it was asked: `answer(i)` answers the i-th ask, with `data` or its painted bytes. */
+/**
+ * A worker whose answers the test gives, in the order it was asked: `answer(i)` answers the i-th ask, with `data` or its
+ * painted bytes, and `fail(i)` fails it.
+ */
 function heldWorker() {
   const n = { starts: 0, paints: [] as PaintName[], closes: 0 };
-  const asked: { name: PaintName; done: (data: Uint8Array<ArrayBuffer>) => void }[] = [];
+  const asked: { name: PaintName; done: (data: Uint8Array<ArrayBuffer>) => void; fail: (e: Error) => void }[] = [];
   const worker = (): PaintWorker => {
     n.starts++;
     return {
-      paint: (name) => new Promise((done) => {
+      paint: (name) => new Promise((done, fail) => {
         n.paints.push(name);
-        asked.push({ name, done });
+        asked.push({ name, done, fail });
       }),
       close: () => void n.closes++,
     };
   };
   const answer = (i: number, data?: Uint8Array<ArrayBuffer>) => asked[i]?.done(data ?? paintAll(asked[i].name));
-  return { worker, n, asked, answer };
+  const fail = (i: number) => asked[i]?.fail(new Error('the paint worker failed'));
+  return { worker, n, asked, answer, fail };
 }
 
 test("the failure of 27 Nov: a page held up 47 s, the worker's answer waiting since 1 s, keeps its worker; every texture is painted there", async () => {
@@ -307,11 +311,11 @@ test('an answer that comes after the worker was given up, while its texture is p
   }
 });
 
-test('a late answer is dropped once its texture is painted in slices, or when it is of the wrong length; the worker is closed as it comes', async () => {
+test('a late answer is dropped once its texture is painted in slices, or when it is of the wrong length or a failure; the worker is closed as it comes', async () => {
   vi.useFakeTimers();
   try {
-    for (const when of ['after its slices', 'of the wrong length'] as const) {
-      const { worker, n, answer } = heldWorker();
+    for (const when of ['after its slices', 'of the wrong length', 'a failure'] as const) {
+      const { worker, n, answer, fail } = heldWorker();
       const { now } = clock();
       const r = timedRest();
       const bank = new TextureBank({ cache: Promise.resolve(null), worker, now, rest: r.rest });
@@ -325,7 +329,8 @@ test('a late answer is dropped once its texture is painted in slices, or when it
         answer(0);
       } else {
         await vi.advanceTimersByTimeAsync(3 * 16);
-        answer(0, new Uint8Array(16));
+        if (when === 'of the wrong length') answer(0, new Uint8Array(16));
+        else fail(0); // the worker fails after it was given up
       }
       const sliced = bank.ready('grass');
       expect(n.closes, when).toBe(0);
