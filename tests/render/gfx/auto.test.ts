@@ -3,6 +3,7 @@ import {
   FRAME_FIT_MS,
   GPU_FIT_MS,
   autoCap,
+  cappedRecord,
   chipName,
   classifyRenderer,
   fallbackPreset,
@@ -35,6 +36,21 @@ test.each([
   ['ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (16GB) (0x000064A0) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'Intel(R) Arc(TM) 140V GPU (16GB)'],
   ['ANGLE (Intel, Intel(R) Arc(TM) A380 Graphics (0x000056A5) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'Intel(R) Arc(TM) A380 Graphics'],
   ['ANGLE (Intel, Intel(R) Arc(TM) B580 Graphics (0x0000E20B) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'Intel(R) Arc(TM) B580 Graphics'],
+  ['ANGLE (AMD, AMD Radeon(TM) RX Vega 10 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon(TM) RX Vega 10 Graphics'],
+  ['ANGLE (AMD, AMD Radeon(TM) RX Vega 11 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon(TM) RX Vega 11 Graphics'],
+  ['ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon(TM) Vega 8 Graphics'],
+  ['ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon(TM) Graphics'],
+  ['ANGLE (AMD, AMD Radeon 780M Graphics (0x000015BF) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon 780M Graphics'],
+  ['ANGLE (AMD, AMD Radeon(TM) 890M Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon(TM) 890M Graphics'],
+  ['ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated', 'AMD Radeon(TM) 610M'],
+  ['ANGLE (AMD, AMD Custom GPU 0405 (radeonsi, vangogh, LLVM 15.0.7, DRM 3.54, 6.1.52-valve16-1-neptune-61), OpenGL 4.6)', 'integrated', 'AMD Custom GPU 0405'],
+  ['ANGLE (AMD, AMD Radeon Graphics (radeonsi, renoir, LLVM 15.0.7, DRM 3.49, 6.1.0), OpenGL 4.6)', 'integrated', 'AMD Radeon Graphics'],
+  // discrete controls
+  ['ANGLE (AMD, AMD Radeon RX 6600 (0x000073FF) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'AMD Radeon RX 6600'],
+  ['ANGLE (AMD, AMD Radeon RX 6600 (radeonsi, navi23, LLVM 15.0.7, DRM 3.49, 6.1.0), OpenGL 4.6)', 'discrete', 'AMD Radeon RX 6600'],
+  ['ANGLE (AMD, Radeon RX Vega Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'Radeon RX Vega'],
+  ['ANGLE (AMD, Radeon (TM) RX 480 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'discrete', 'Radeon (TM) RX 480 Graphics'],
+  ['ANGLE (Apple, ANGLE Metal Renderer: AMD Radeon Pro Vega 20, Unspecified Version)', 'discrete', 'AMD Radeon Pro Vega 20'],
 ])('%s', (s, cls, name) => {
   expect(classifyRenderer(s)).toBe(cls);
   expect(chipName(s)).toBe(name);
@@ -132,4 +148,15 @@ test('retest when the renderer string changes or there is no record', () => {
   expect(needsTest(null, 'A')).toBe(true);
   expect(needsTest(rec, 'B')).toBe(true);
   expect(needsTest(rec, 'A')).toBe(false);
+});
+
+test('cappedRecord brings a record saved before R22a down to its chip\'s cap, and keeps what it measured', () => {
+  const UHD620 = 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+  const m = { preset: 'ultra' as const, ms: 9, gpu: true };
+  const r = { renderer: UHD620, preset: 'ultra' as const, measured: [m], confirm: true as const };
+  expect(cappedRecord(r, desk)).toEqual({ ...r, preset: 'medium' });
+  const ok = { ...r, preset: 'medium' as const };
+  expect(cappedRecord(ok, desk)).toBe(ok);
+  expect(cappedRecord({ ...r, preset: 'low' }, desk).preset).toBe('low');
+  expect(cappedRecord(r, phone).preset).toBe('low');
 });

@@ -1,5 +1,5 @@
 import type { KV } from '../../core/save';
-import { presetRank } from './auto';
+import { cappedRecord, presetRank } from './auto';
 import { restoredNotice, stepNotice, streakNotice, type LoweredTo } from './copy';
 import { FramePace } from './pace';
 import { KeepSmooth } from './smooth';
@@ -94,6 +94,8 @@ export class GraphicsController {
   ) {
     this.steppedLastSession = s.steppedLastSession;
     this.s = s; // steppedLastSession stays as loaded until a run attaches (M17)
+    // A record saved before R22a may stand above its chip's cap: bring it down, and the save below keeps it down.
+    if (s.auto !== null) this.s = { ...s, auto: cappedRecord(s.auto, d) };
     // Auto's values follow the preset Auto stands on today, whatever was saved.
     if (this.s.choice === 'auto') this.s = choose(this.s, 'auto', d, this.autoPreset());
     this.base = this.eff = this.s.values;

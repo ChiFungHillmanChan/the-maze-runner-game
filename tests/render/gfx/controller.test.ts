@@ -473,6 +473,18 @@ describe('Auto', () => {
     expect(kv.saved().values).toEqual(presetValues('medium', desk));
   });
 
+  test('a saved Auto record above its cap loads capped, and is saved capped', () => {
+    const kv = new FakeKV();
+    const UHD620 = 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    const m = { preset: 'ultra' as const, ms: 9 };
+    const first = loadGraphics(kv, desk, 'auto', 'high');
+    first.auto = { renderer: UHD620, preset: 'ultra', measured: [m] };
+    const { c } = rig({ kv, settings: first, fallback: 'high' });
+    expect(c.autoPreset()).toBe('medium');
+    expect(c.effective()).toEqual(presetValues('medium', desk));
+    expect(kv.saved().auto).toEqual({ renderer: UHD620, preset: 'medium', measured: [m] });
+  });
+
   test('with no record the fallback is the auto preset', () => {
     const { c } = rig({ legacy: 'auto', fallback: 'low' });
     expect(c.autoPreset()).toBe('low');

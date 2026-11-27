@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { KV } from '../../../src/core/save';
-import { START_KEY, crashedLastStart, lastStartLabel, markStarted, markStarting } from '../../../src/render/gfx/crashGuard';
+import { START_KEY, lastStartLabel, markStarted, markStarting } from '../../../src/render/gfx/crashGuard';
 
 /** An in-memory KV that records its data, so a test can compare the whole store. */
 function mem(initial: Record<string, string> = {}): KV & { data: Record<string, string> } {
@@ -20,9 +20,9 @@ function mem(initial: Record<string, string> = {}): KV & { data: Record<string, 
 test('a start that never reached 10 s of play is reported once on the next load', () => {
   const kv = mem();
   markStarting(kv, 'high');
-  expect(crashedLastStart(kv)).toBe(true);
+  expect(lastStartLabel(kv) !== null).toBe(true);
   markStarted(kv);
-  expect(crashedLastStart(kv)).toBe(false);
+  expect(lastStartLabel(kv) !== null).toBe(false);
 });
 
 test('R22n: the mark says what was starting, and a cleared one says nothing', () => {
@@ -53,7 +53,7 @@ test('markStarting writes its label under START_KEY only', () => {
 });
 
 test('blocked storage: no throw, never reports a crash', () => {
-  expect(crashedLastStart(null)).toBe(false);
+  expect(lastStartLabel(null) !== null).toBe(false);
   expect(() => markStarting(null, 'high')).not.toThrow();
   expect(() => markStarted(null)).not.toThrow();
 });
@@ -66,7 +66,7 @@ test('a getItem that throws reads as no crash', () => {
     setItem: () => {},
     removeItem: () => {},
   };
-  expect(crashedLastStart(kv)).toBe(false);
+  expect(lastStartLabel(kv) !== null).toBe(false);
 });
 
 test('a kv whose setItem and removeItem throw does not make markStarting or markStarted throw', () => {

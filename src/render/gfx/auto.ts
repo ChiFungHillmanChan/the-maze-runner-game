@@ -9,7 +9,10 @@ const SOFTWARE = /swiftshader|llvmpipe|softpipe|basic render|software/i;
 const APPLE = /apple/i;
 // Tested before `INTEGRATED`, so Intel's Arc cards (a model number: A770, B580) and Radeon RX/Pro count as discrete
 // although their names say Intel or AMD. Arc without a card's model number ("Arc Graphics", "Arc 140V") is built in.
-const DISCRETE = /nvidia|geforce|quadro|\barc(\(tm\))?\s+[ab]\d{3}|radeon(\(tm\))?\s+(rx|pro)\b/i;
+const DISCRETE = /nvidia|geforce|quadro|\barc(\(tm\))?\s+[ab]\d{3}|radeon\s*(\(tm\))?\s+(rx|pro)\b/i;
+// Ryzen's built-in Vega ("Radeon(TM) RX Vega 11 Graphics", "Vega 8 Graphics") says RX, so it is tested before `DISCRETE`.
+// A desktop "Radeon RX Vega 56" has no "Graphics" after its number. These strings are from public reports, not devices.
+const APU = /radeon\s*(\(tm\))?\s+(rx\s+)?vega\s+\d{1,2}\s+graphics/i;
 const INTEGRATED = /intel|\buhd\b|iris|radeon|\bamd\b|mali|adreno|powervr/i;
 /** Chrome on a Mac: "ANGLE (Apple, ANGLE Metal Renderer: <the chip>, …)", whatever made the chip (R22h). */
 const METAL = /Metal Renderer:\s*(.*)$/i;
@@ -23,6 +26,7 @@ export function classifyRenderer(s: string): ChipClass {
   const name = METAL.exec(s)?.[1] ?? s;
   if (SOFTWARE.test(name)) return 'software';
   if (APPLE.test(name)) return 'apple';
+  if (APU.test(name)) return 'integrated';
   if (DISCRETE.test(name)) return 'discrete';
   if (INTEGRATED.test(name)) return 'integrated';
   return 'unknown';
@@ -37,6 +41,7 @@ export function chipName(s: string): string {
     .replace(/^ANGLE Metal Renderer:\s*/, '') // Apple's Metal prefix
     .replace(/\s+(Direct3D|vs_).*$/, '') // the Direct3D version and shader models after the name
     .replace(/\s*\(0x[0-9a-f]+\)/gi, '') // the hex device id
+    .replace(/\s*\([a-z0-9_]+,\s.*$/i, '') // Mesa's tail: " (radeonsi, renoir, LLVM 15.0.7, …), OpenGL 4.6)"
     .replace(/,.*$/, '') // ", Unspecified Version)", ", D3D11)" and whatever else trails
     .trim();
   return name || 'Unknown graphics';
@@ -53,6 +58,15 @@ export function autoCap(chip: ChipClass, d: Device): Preset {
   if (chip === 'software' || isPhone(d)) return 'low';
   if (chip === 'integrated' || isTablet(d)) return 'medium';
   return 'high';
+}
+
+/**
+ * `r` with its preset brought down to what R22a lets Auto pick for its chip on this device, for a record saved before
+ * R22a. What it measured and its confirm mark stay. The same object when it is already within the cap.
+ */
+export function cappedRecord(r: AutoRecord, d: Device): AutoRecord {
+  const cap = autoCap(classifyRenderer(r.renderer), d);
+  return presetRank(r.preset) > presetRank(cap) ? { ...r, preset: cap } : r;
 }
 
 /** The preset to use when nothing was measured: the cap itself (spec §6.3.4: today's device rules, made more cautious). */
