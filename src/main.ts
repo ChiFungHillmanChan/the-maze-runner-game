@@ -4,6 +4,7 @@ import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
 } from './core/save';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
+import * as drill from './dev/drill'; // dev only, the same way
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -75,6 +76,8 @@ const device: Device = benchPage
  */
 let fallback = fallbackPreset(classifyRenderer(''), device);
 let game: Game | null = null;
+/** Dev only: the context-loss drill (?drill=lose-context) runs once, in the first run of the page. */
+let drillOnce = true;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
 const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
 /** Whether the last start crashed or hung: read before anything marks this one. */
@@ -416,6 +419,11 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   if (import.meta.env.DEV) {
     console.log(`[shiftwall] seed ${seed}`);
     (window as unknown as { game: Game | null }).game = game;
+    // ?drill=lose-context: the first run's context is lost 5 s in and given back 2 s later (once per page load).
+    if (drillOnce && drill.drillRequested(location.search) === 'lose-context') {
+      drillOnce = false;
+      drill.loseContextSoon(renderer.getContext());
+    }
   }
 }
 
