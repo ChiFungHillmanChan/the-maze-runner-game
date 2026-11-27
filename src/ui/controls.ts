@@ -31,7 +31,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
   { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
-  { keys: 'E', action: 'Use what you face: talk to someone, read the duty board, work at your duty, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
+  { keys: 'E', action: 'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel', short: 'use' },
   { keys: 'E (hold)', action: 'Hold down for a duty step that asks you to hold, such as picking a crop: each one counts once held long enough, then let go and hold again' },
   { keys: 'E (cookhouse)', action: COOKHOUSE },
   { keys: 'E (to the beat)', action: TO_THE_BEAT },
@@ -45,7 +45,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'R', action: 'Centre the map' },
   { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are beside the map too)' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
-  { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel', short: 'pause' },
+  { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel and the Chart House board', short: 'pause' },
 ];
 
 /** Inside the exit panel, once all six pages are held. */
@@ -84,6 +84,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },
   { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
   { keys: 'Journal', action: 'Open or close the journal, and tap a tab to turn to it. The game keeps running while it is open' },
+  { keys: 'Tap the mini map', action: "Open the journal on the map. The mini map is the small map in the corner, once you have passed the runner test" },
   { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. +, − and Centre are beside the map too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
 ];

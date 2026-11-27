@@ -26,7 +26,7 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
   expect(action('E')).toBe(
-    'Use what you face: talk to someone, read the duty board, work at your duty, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
+    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });
@@ -131,4 +131,18 @@ test('C crouches, and the touch list has its Crouch button and the talk panel\'s
   expect(CONTROLS_LINE).not.toMatch(/crouch/i);
   const keys = TOUCH_CONTROLS.map((c) => c.keys);
   expect(keys.indexOf('× (Leave)')).toBe(keys.indexOf('Tap a reply') + 1);
+});
+
+test('Settings lists the Chart House board, the runner test, the mini map and Esc closing the board', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
+  for (const list of [GAME_CONTROLS, TOUCH_CONTROLS]) {
+    const use = row(list, list === GAME_CONTROLS ? 'E' : 'Use');
+    expect(use).toMatch(/Chart House board/);
+    expect(use).toMatch(/runner test/);
+  }
+  // The mini map's tap is a touch row, between the Journal row and the map's pinch.
+  const keys = TOUCH_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('Tap the mini map')).toBe(keys.indexOf('Journal') + 1);
+  expect(row(TOUCH_CONTROLS, 'Tap the mini map')).toMatch(/^Open the journal on the map/);
+  expect(row(GAME_CONTROLS, 'Esc')).toMatch(/Also closes the exit panel and the Chart House board/);
 });
