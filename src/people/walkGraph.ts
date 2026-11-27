@@ -1,11 +1,14 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, BASE_SOLIDS, doorStep, frontOf, hasFront, type BaseBox } from '../core/baseLayout';
 import { DIRS, SIDE_UNIT } from '../core/grid';
-import { PLACE_IDS, PLACE_SLOTS, buildSpotTable, placeSpot, type PlaceId, type Spot } from './places';
+import baked from './baked/walkGraph.json';
+import { PLACE_IDS, buildSpotTable, placeSpot, type PlaceId, type Spot } from './places';
 
 // The walk graph people walk on (spec §6), in world metres from the base centre. Its way nodes lie along the two cross
 // paths' centre lines, round the hatch and along every spur; each place spot hangs off the way nodes nearest it. It is
 // built once from the layout, so it is the same in every world, and a route is the shortest way along it, pulled taut.
+// It is baked (scripts/bakeTables.ts writes baked/walkGraph.json, npm run bake:people), and the game reads that;
+// buildWalkGraph builds it from the layout again, for the bake and for the test that says the data is up to date.
 
 export interface WalkGraph {
   nodes: readonly { x: number; z: number }[];
@@ -112,9 +115,9 @@ function along(a: Pt, b: Pt): Pt[] {
 /**
  * The way nodes: out along each arm of the cross paths from the hatch, every STEP m to the gate (the node at the hatch
  * itself is inside the cage, so the four ring nodes stand in for it); the hatch ring; and each spur's centre line, from
- * its door step to where it meets the centre line of the cross path it faces. It stops twice on the way (WAY_SLICES).
+ * its door step to where it meets the centre line of the cross path it faces.
  */
-function* wayPoints(): Generator<void, Pt[]> {
+function wayPoints(): Pt[] {
   const out: Pt[] = [];
   for (const d of DIRS) {
     const [ux, uz] = SIDE_UNIT[d];
@@ -122,11 +125,7 @@ function* wayPoints(): Generator<void, Pt[]> {
     out.push({ x: HATCH.x + ux * GATE_LINE, z: HATCH.z + uz * GATE_LINE });
   }
   for (const [sx, sz] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) out.push({ x: HATCH.x + sx * RING, z: HATCH.z + sz * RING });
-  yield;
-  const spurred = BASE_PROPS.filter((p) => hasFront(p.kind));
-  const half = Math.ceil(spurred.length / 2);
-  for (const [n, p] of spurred.entries()) {
-    if (n === half) yield;
+  for (const p of BASE_PROPS.filter((q) => hasFront(q.kind))) {
     const from = doorStep(p), f = frontOf(p);
     out.push(...along(from, f === 'N' || f === 'S' ? { x: from.x, z: HATCH.z } : { x: HATCH.x, z: from.z }));
   }
@@ -161,38 +160,14 @@ export function nearestWays(nodes: readonly Pt[], ways: number, p: Pt, k: number
   return out;
 }
 
-/**
- * The build's slices, each a run of work with a stop after it (WARM_STEPS takes a turn at each): the way nodes (WAY_SLICES
- * of them: the arms and ring, then the spurs in two halves); the pairs of way nodes near enough to join (one); the joins,
- * JOIN_SLICES runs of rows cut to hold about the same number of line tests; the place spots, SPOT_SLICES runs of slots,
- * each a few. The stops are the same on every layout, so the number of slices is a constant.
- */
-const WAY_SLICES = 3;
-const JOIN_SLICES = 12;
-const SPOT_SLICES = 24;
-export const WALK_GRAPH_SLICES = WAY_SLICES + 1 + JOIN_SLICES + SPOT_SLICES;
-
-/**
- * Where each of `n` runs of rows begins (and, last, `rows.length`): the runs hold about the same total weight, a row's
- * weight being what its work costs. A run may be empty.
- */
-export function splitByWeight(weights: readonly number[], n: number): number[] {
-  const total = weights.reduce((a, b) => a + b, 0);
-  const bounds = [0];
-  let row = 0, sum = 0;
-  for (let k = 1; k < n; k++) {
-    while (row < weights.length && sum < (total * k) / n) sum += weights[row++];
-    bounds.push(row);
-  }
-  bounds.push(weights.length);
-  return bounds;
-}
-
 /** The place spots the build joins to the paths, a list of slots for each place. */
 type SpotTable = Readonly<Record<PlaceId, readonly Spot[]>>;
 
-/** The build, in WALK_GRAPH_SLICES slices: the generator stops after each but the last, and returns the graph. */
-function* buildSteps(spotTable: SpotTable): Generator<void, Built> {
+/**
+ * Builds the walk graph from the layout, at once: its nodes, its adjacency lists and the node of each place's slots.
+ * `spotTable` is the place spots (built from the layout when left out). Every build of one layout is the same graph.
+ */
+export function buildWalkGraphData(spotTable: SpotTable = buildSpotTable()): Built {
   const nodes: Pt[] = [];
   const index = new Map<string, number>();
   /** The node standing at p, made if there is none yet. */
@@ -211,9 +186,8 @@ function* buildSteps(spotTable: SpotTable): Generator<void, Built> {
     (adj[j] ??= new Set()).add(i);
   };
 
-  for (const p of yield* wayPoints()) nodeAt(p);
+  for (const p of wayPoints()) nodeAt(p);
   const ways = nodes.length;
-  yield;
 
   // The way nodes within REACH of each, later in the list: the only pairs worth a line test.
   const near: number[][] = [];
@@ -221,41 +195,19 @@ function* buildSteps(spotTable: SpotTable): Generator<void, Built> {
     near.push([]);
     for (let j = i + 1; j < ways; j++) if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z) <= REACH) near[i].push(j);
   }
-  yield;
-  const rows = splitByWeight(near.map((row) => 1 + row.length), JOIN_SLICES);
-  for (let k = 0; k < JOIN_SLICES; k++) {
-    for (let i = rows[k]; i < rows[k + 1]; i++) for (const j of near[i]) if (walkable(nodes[i], nodes[j])) join(i, j);
-    yield;
-  }
+  for (let i = 0; i < ways; i++) for (const j of near[i]) if (walkable(nodes[i], nodes[j])) join(i, j);
 
   const spots = {} as Record<PlaceId, number[]>;
-  const slots: { place: PlaceId; slot: number }[] = [];
   for (const place of PLACE_IDS) {
     spots[place] = [];
-    for (let slot = 0; slot < spotTable[place].length; slot++) slots.push({ place, slot });
-  }
-  for (let k = 0; k < SPOT_SLICES; k++) {
-    for (const { place, slot } of slots.slice(Math.floor((k * slots.length) / SPOT_SLICES), Math.floor(((k + 1) * slots.length) / SPOT_SLICES))) {
-      const s = spotTable[place][slot], i = nodeAt(s);
-      const links = nearestWays(nodes, ways, s, SPOT_LINKS);
-      if (links.length === 0 && i >= ways) throw new Error(`${place} slot ${slot} has no clear line to the walk graph`);
+    for (const spot of spotTable[place]) {
+      const i = nodeAt(spot), links = nearestWays(nodes, ways, spot, SPOT_LINKS);
+      if (links.length === 0 && i >= ways) throw new Error(`${place} slot ${spots[place].length} has no clear line to the walk graph`);
       for (const j of links) join(i, j);
       spots[place].push(i);
     }
-    if (k < SPOT_SLICES - 1) yield;
   }
   return { graph: { nodes, adj: nodes.map((_, i) => [...(adj[i] ?? [])].sort((a, b) => a - b)) }, ways, spots };
-}
-
-/**
- * Builds the walk graph from the layout, at once: its nodes, its adjacency lists and the node of each place's slots.
- * `spotTable` is the place spots (built from the layout when left out). Every build of one layout is the same graph.
- */
-export function buildWalkGraphData(spotTable: SpotTable = buildSpotTable()): Built {
-  const steps = buildSteps(spotTable);
-  let r = steps.next();
-  while (!r.done) r = steps.next();
-  return r.value;
 }
 
 /** Builds the walk graph from the layout, at once. */
@@ -264,48 +216,31 @@ export function buildWalkGraph(): WalkGraph {
 }
 
 /**
- * The built layout, made on first use: nothing at module load pays for it, so the title's first second is free of it.
- * It can be made a slice at a time (advanceWalkGraph, which the title's idle turns call); a read in the middle of that
- * finishes the build from where it stopped, so the result is the same however it was reached.
+ * The built layout, made from the baked data on first use: nothing at module load pays for it, and what it costs is
+ * a few hundred small objects. The baked rows are copied, so the data a reader holds is its own.
  */
 let built: Built | undefined;
-let building: Generator<void, Built> | undefined;
 let builds = 0;
-
-/** The spots as the places hold them now (placeSpot's, each place built on first read). */
-const placedSpots = (): SpotTable =>
-  Object.fromEntries(PLACE_IDS.map((id) => [id, Array.from({ length: PLACE_SLOTS[id] }, (_, slot) => placeSpot(id, slot))])) as Record<PlaceId, Spot[]>;
-
-/** Runs the build's next slice; true once the graph is built. */
-function stepBuild(): boolean {
-  if (built) return true;
-  building ??= (builds++, buildSteps(placedSpots()));
-  let r: IteratorResult<void, Built>;
-  try {
-    r = building.next();
-  } catch (e) {
-    building = undefined; // a failed build starts over on the next read
-    throw e;
-  }
-  if (!r.done) return false;
-  built = r.value;
-  building = undefined;
-  return true;
-}
 const BUILT = (): Built => {
-  while (!stepBuild());
-  return built!;
+  if (built) return built;
+  builds++;
+  built = {
+    graph: { nodes: baked.nodes.map(([x, z]) => ({ x, z })), adj: baked.adj.map((row) => [...row]) },
+    ways: baked.ways,
+    spots: Object.fromEntries(PLACE_IDS.map((id) => [id, [...baked.spots[id]]])) as Record<PlaceId, number[]>,
+  };
+  return built;
 };
 
-/** Builds the next slice of the walk graph, if it is not all built yet: WALK_GRAPH_SLICES of these build it. */
-export function advanceWalkGraph(): void {
-  stepBuild();
+/** Makes the walk graph from the baked data now, if it is not made yet. */
+export function warmWalkGraph(): void {
+  BUILT();
 }
 
-/** True once the walk graph is all built. */
+/** True once the walk graph is made. */
 export const walkGraphReady = (): boolean => built !== undefined;
 
-/** How many times the walk graph has been started for WALK_GRAPH and the routes: 1 once anything has read it or advanced it, 0 before. */
+/** How many times the walk graph has been made from the baked data: 1 once anything has read it or warmed it, 0 before. */
 export const walkGraphBuilds = (): number => builds;
 
 /** The walk graph, built on first read of `nodes` or `adj`. */

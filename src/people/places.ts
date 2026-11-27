@@ -1,10 +1,13 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, TREES, doorStep, footprint, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import { SIDE_UNIT, cellCenter, cellIdx, type Dir } from '../core/grid';
+import baked from './baked/spots.json';
 
 // Where people stand in the base (spec §6): each place is a few numbered slots, each a spot and the way it faces, in
 // world metres from the base centre, where the hatch is; north is -z. They follow from the layout, so they are the same
-// in every world. walkGraph.ts joins every spot to the paths.
+// in every world. walkGraph.ts joins every spot to the paths. The game reads them from baked/spots.json (the bake,
+// npm run bake:people, builds them from the functions below); buildSpotTable builds them again, for the bake and for
+// the test that says the data is up to date.
 
 export type PlaceId =
   | 'cookhouse' | 'campfire' | 'hut1' | 'hut2' | 'hut3' | 'hut4' | 'hut5' | 'hut6'
@@ -27,8 +30,8 @@ const prop = (id: string): BaseProp => {
   return p;
 };
 
-/** The yaw that faces along (x, z). */
-const yawAlong = (x: number, z: number): number => Math.atan2(x, -z);
+/** The yaw that faces along (x, z). A yaw of -0 is 0 (`+ 0`): the baked data is JSON, which has no -0, and every reader of a yaw takes its sine and cosine or compares it. */
+const yawAlong = (x: number, z: number): number => Math.atan2(x, -z) + 0;
 const yawToward = (from: Pt, to: Pt): number => yawAlong(to.x - from.x, to.z - from.z);
 const step = (p: Pt, u: Pt, k: number): Pt => ({ x: p.x + u.x * k, z: p.z + u.z * k });
 
@@ -202,7 +205,7 @@ function amongPoles(): Spot[] {
   return huddle(toWorld(p, 0, rows % 2 === 0 ? 0 : 0.5), frame(p).right, 0.65, 0.2);
 }
 
-/** Each place's spots, built by its own function on first use: a place's build touches no other's. */
+/** Each place's spots, built from the layout by its own function: the bake's source. */
 const BUILDERS: Readonly<Record<PlaceId, () => readonly Spot[]>> = {
   cookhouse: eatingArc,
   campfire: fireRing,
@@ -232,30 +235,30 @@ export function buildSpotTable(): Record<PlaceId, Spot[]> {
 export const PLACE_IDS: readonly PlaceId[] = Object.keys(BUILDERS) as PlaceId[];
 
 /**
- * The spots, a place at a time on first use: the title's first paint waits for every module's top-level code, and no one
- * needs a spot until a world is on screen. A module that reads a place when it loads builds that place and no other
- * (people/duties reads two); the rest are warmed while the title idles (people/warm.ts), a few places a step, so the
- * click that starts a run doesn't pay for them.
+ * The spots, a place at a time on first use, made from the baked data (a few objects each): the title's first paint
+ * waits for every module's top-level code, and no one needs a spot until a world is on screen. A module that reads a
+ * place when it loads makes that place and no other (people/duties reads two); the rest are warmed while the title
+ * idles (people/warm.ts).
  */
 const SPOTS = new Map<PlaceId, readonly Spot[]>();
 const spotsOf = (id: PlaceId): readonly Spot[] => {
   let spots = SPOTS.get(id);
-  if (!spots) SPOTS.set(id, (spots = BUILDERS[id]()));
+  if (!spots) SPOTS.set(id, (spots = baked[id].map(([x, z, yaw]) => ({ x, z, yaw }))));
   return spots;
 };
 
-/** Builds place `id`'s spots now if they are not built yet. Throws for a place there is not. */
+/** Makes place `id`'s spots now if they are not made yet. Throws for a place there is not. */
 export function warmPlace(id: PlaceId): void {
   if (!Object.hasOwn(BUILDERS, id)) throw new RangeError(`there is no place ${id}`);
   spotsOf(id);
 }
 
-/** How many places have had their spots built: every place once anything has read all of them, 0 before any. */
+/** How many places have had their spots made from the baked data: all of them once everything has read them, 0 before any. */
 export const placeBuilds = (): number => SPOTS.size;
-/** How many times every place's spots have been built: 1 once they all are, 0 before. */
+/** How many times every place's spots have been made: 1 once they all are, 0 before. */
 export const placesBuilds = (): number => Math.floor(SPOTS.size / PLACE_IDS.length);
 
-/** How many slots each place has: a plain table to read, whose numbers are worked out on first read of each. */
+/** How many slots each place has: a plain table to read, whose numbers are read off a place's spots on first read of each. */
 export const PLACE_SLOTS: Readonly<Record<PlaceId, number>> = Object.defineProperties(
   {} as Record<PlaceId, number>,
   Object.fromEntries(PLACE_IDS.map((id) => [id, { enumerable: true, get: () => spotsOf(id).length }])),
