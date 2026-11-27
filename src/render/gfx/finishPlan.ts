@@ -16,7 +16,10 @@ export interface FinishPlan {
   ao: boolean;
   /** Glow & colour runs. */
   glow: boolean;
-  /** The scene target is half-float; false, it is 8-bit (a device without half-float targets, R2-2). False on direct. */
+  /**
+   * The scene target is half-float: always, on the passes route. A device without half-float targets draws direct
+   * (R4-A2), as an 8-bit linear target would clip before the tone mapping. False on direct.
+   */
   float: boolean;
 }
 
@@ -25,12 +28,13 @@ export const DIRECT_PLAN: Readonly<FinishPlan> = { route: 'direct', samples: 0, 
 
 /**
  * `chosen` picks the route, `v` picks what runs on it. `floatTargets`: the device can draw into half-float targets.
- * Without them the passes cannot run, and only Smoothing takes the scene target, an 8-bit one: the WebGL context is
- * never multisampled (R6), so Smoothing has no other way in (R2-2).
+ * Without them it draws straight to the screen whatever the values (R4-A2): the scene target holds linear light, and
+ * an 8-bit one clips at 1.0 before OutputPass tone-maps it (a sunlit white would show 0.85 to 0.93, Low 0.97 to 0.99).
+ * So on such a device Smoothing has no effect: the WebGL context is never multisampled (R6).
  */
 export function finishPlan(v: Readonly<GraphicsValues>, chosen: Readonly<GraphicsValues>, floatTargets: boolean): FinishPlan {
+  if (!floatTargets) return { ...DIRECT_PLAN };
   const samples = v.smoothing ? 4 : 0;
-  if (!floatTargets) return chosen.smoothing ? { route: 'passes', samples, ao: false, glow: false, float: false } : { ...DIRECT_PLAN };
   if (!chosen.ao && !chosen.glow && !chosen.smoothing) return { ...DIRECT_PLAN };
   return { route: 'passes', samples, ao: v.ao, glow: v.glow, float: true };
 }

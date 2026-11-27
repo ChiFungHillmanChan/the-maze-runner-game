@@ -22,7 +22,13 @@ test('Smoothing alone still takes the scene target', () => {
   expect(finishPlan(v, v, true)).toEqual({ route: 'passes', samples: 4, ao: false, glow: false, float: true });
 });
 
-test('no half-float targets: Smoothing alone takes an 8-bit scene target, and nothing else runs (R2-2)', () => {
-  expect(finishPlan(of('ultra'), of('ultra'), false)).toEqual({ route: 'passes', samples: 4, ao: false, glow: false, float: false });
-  expect(finishPlan(of('medium'), of('medium'), false)).toEqual({ route: 'direct', samples: 0, ao: false, glow: false, float: false });
+test('R4-A2: no half-float targets: every preset draws straight to the screen, Smoothing too (an 8-bit linear target clips before ACES)', () => {
+  const direct = { route: 'direct', samples: 0, ao: false, glow: false, float: false };
+  for (const p of ['low', 'medium', 'high', 'ultra'] as const) expect(finishPlan(of(p), of(p), false)).toEqual(direct);
+  const smooth = { ...of('low'), smoothing: true };
+  expect(finishPlan(smooth, smooth, false)).toEqual(direct);
+});
+
+test('the passes route is always half-float', () => {
+  for (const p of ['medium', 'high', 'ultra'] as const) expect(finishPlan(of(p), of(p), true).float).toBe(true);
 });

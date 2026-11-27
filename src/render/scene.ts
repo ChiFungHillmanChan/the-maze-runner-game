@@ -3,11 +3,16 @@ import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
 import { Finish, floatTargets } from './gfx/finish';
 import { finishPlan } from './gfx/finishPlan';
-import { installFogParity } from './gfx/fogParity';
+import { installFogFirst } from './gfx/fogFirst';
+import { PageGlows } from './gfx/pageGlow';
 import { watchPixelRatio } from './gfx/pixelRatio';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
+import { SkyDome } from './gfx/skyDome';
+import { skyHooks } from './gfx/skyHook';
+import { fogDensity } from './gfx/skyLook';
+import { holdDisplaySets } from './gfx/unlit';
 import type { Tier } from './quality';
-import { FOG_NEAR_SHARE, mixHex, type Sky } from './sky';
+import { mixHex, type Sky } from './sky';
 
 export interface SceneLights {
   hemi: THREE.HemisphereLight;
@@ -84,7 +89,8 @@ export interface SceneKit {
   placeCamera(c: StoryCam): void;
   /**
    * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
-   * STORY_DARK_FLOOR of them. Call it after applySky, which sets them afresh each frame.
+   * STORY_DARK_FLOOR of them. The fog's colour and the sky dome go by the same share, written from the frame's Sky.
+   * Call it after applySky, which sets them all afresh each frame.
    */
   dimLights(level: number): void;
   /**
@@ -156,15 +162,24 @@ export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: n
   return SHAKE_AMP * (1 - nearest / SHAKE_RADIUS);
 }
 
+/** Whether this session has warned that fog first was refused (createRenderer, in dev): once is enough. */
+let fogFirstWarned = false;
+
 /**
  * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
  * Its canvas goes into `container`, which createScene sizes it to. The context is never multisampled: Smoothing (MSAA)
  * is the scene target's (gfx/finish), so it applies at once (ruling R6). Shadows start off; createScene turns them on
- * through applyGraphics. Fog parity (gfx/fogParity) is installed first, before any program can compile.
+ * through applyGraphics. Fog first (gfx/fogFirst) is installed first, before any program can compile, and the tone
+ * mapping is ACES, set here once and nowhere else (a change would recompile every program); its exposure is the sky's.
  */
 export function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
-  installFogParity();
+  const fogFirst = installFogFirst();
+  if (fogFirst === 'left' && import.meta.env.DEV && !fogFirstWarned) {
+    fogFirstWarned = true; // a three whose chunks fog first does not know: Low and Medium and up would fog apart
+    console.warn('[shiftwall] fog first is not installed: three\'s tone mapping or fog chunk is not the one it patches, so Low and Medium+ fog apart (gfx/fogFirst)');
+  }
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.shadowMap.enabled = false;
@@ -237,8 +252,30 @@ export function setChosenSource(source: () => Readonly<GraphicsValues>): () => v
 export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
   const container = renderer.domElement.parentElement;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, CONFIG.FOG_DAY * FOG_NEAR_SHARE, CONFIG.FOG_DAY);
+  scene.background = new THREE.Color(SKY); // covered by the sky dome: applySky still sets it
+  const fog = new THREE.FogExp2(SKY, fogDensity(CONFIG.FOG_DAY));
+  scene.fog = fog;
+  // The physical sky (gfx/skyDome), and the scene's sky hook: applySky ends by handing the sky to it, which sets the
+  // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation).
+  const sky = new SkyDome();
+  scene.add(sky.group);
+  let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
+  const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
+  skyHooks.set(scene, (s: Sky): void => {
+    renderer.toneMappingExposure = s.exposure;
+    fogHex = s.fogColor;
+    fog.color.setHex(fogHex);
+    fog.density = fogDensity(s.fogFar);
+    sky.set(s);
+    pageGlows.set(s);
+  });
+  // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold), and the pages' glows take
+  // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.
+  const onChildAdded = (e: { child: THREE.Object3D }): void => {
+    holdDisplaySets(e.child);
+    pageGlows.attach(e.child);
+  };
+  scene.addEventListener('childadded', onChildAdded);
 
   const camera = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.1, VIEW_FAR);
   camera.rotation.order = 'YXZ';
@@ -308,6 +345,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * Math.min(1, Math.max(0, level));
     hemi.intensity *= k;
     sun.intensity *= k;
+    // The fog's colour and the sky dome by the same k (ruling R4-A3), written from this frame's Sky, never multiplied
+    // in, so they cannot compound; the story's held pieces (gfx/unlit) are not dimmed, the shaft's lamps go by setLamp.
+    fog.color.setHex(fogHex).multiplyScalar(k);
+    sky.dim(k);
   };
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();
@@ -337,7 +378,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const compileWaiting = (): Promise<unknown> => renderer.compileAsync(scene, camera);
   const compilePlain = (): Set<THREE.Material> => renderer.compile(scene, camera);
   const compileAgain = (): Set<THREE.Material> => finish.compile(compilePlain);
-  const compile = (): Promise<unknown> => finish.compile(compileWaiting).catch(compileAgain);
+  const compile = (): Promise<unknown> => {
+    holdDisplaySets(scene); // DisplayHold and the page glows' gain first, so their programs compile here, before play
+    pageGlows.attach(scene);
+    return finish.compile(compileWaiting).catch(compileAgain);
+  };
   const buffer = new THREE.Vector2();
   /** Sizes the Finish's targets to the drawing buffer, which the container's size and the pixel ratio make. */
   const fitFinish = (): void => {
@@ -397,6 +442,9 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     stopRatio();
     renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
     finish.unbind();
+    skyHooks.delete(scene);
+    scene.removeEventListener('childadded', onChildAdded);
+    sky.dispose();
     disposeObjects(scene);
   };
 

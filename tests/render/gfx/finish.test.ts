@@ -101,14 +101,11 @@ describe('the Finish', () => {
     expect(f.sceneTarget!.resolveDepthBuffer).toBe(true);
   });
 
-  test('R2-2: with an 8-bit plan, the scene target is 8-bit and multisampled, with no depth texture and no passes', () => {
-    const { f, fr, r } = rig(false);
-    expect(f.apply(finishPlan(high, high, false))).toBe(true);
-    expect(f.sceneTarget!.texture.type).toBe(THREE.UnsignedByteType);
-    expect(f.sceneTarget!.samples).toBe(4);
-    expect(f.sceneTarget!.depthTexture).toBeNull();
-    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
-    expect(fr.draws.map((d) => d.target)).toEqual([f.sceneTarget, null]); // the scene, then the output pass
+  test('R4-A2: without half-float targets, High draws straight to the screen: no scene target is made', () => {
+    const { f } = rig(false);
+    expect(f.apply(finishPlan(high, high, false))).toBe(false); // it starts direct, and stays there
+    expect(f.plan.route).toBe('direct');
+    expect(f.sceneTarget).toBeNull();
   });
 
   test('passes: draw draws the scene into the scene target, then the output pass from it to the canvas', () => {
@@ -128,15 +125,15 @@ describe('the Finish', () => {
   });
 
   test('passes: compile is for the scene target, then the output pass is drawn once into a 1 x 1 scratch, never the canvas', () => {
-    const { f, fr, r } = rig(false); // 8-bit: no finishing passes to warm
-    f.apply(finishPlan(high, high, false));
+    const { f, fr, r } = rig();
+    f.apply(finishPlan(high, high, true));
     f.setSize(1920, 1080);
     const materials = new Set<THREE.Material>();
     const into: (THREE.WebGLRenderTarget | null)[] = [];
     expect(f.compile(() => { into.push(r.getRenderTarget()); return materials; })).toBe(materials);
     expect(into).toEqual([f.sceneTarget]);
-    expect(fr.draws).toHaveLength(1);
-    const scratch = fr.draws[0].target!;
+    expect(fr.draws.some((d) => d.target === null)).toBe(false); // the passes warm into targets of their own (see below)
+    const scratch = fr.draws.at(-1)!.target!; // and the output pass comes last
     expect(scratch).not.toBeNull();
     expect(scratch).not.toBe(f.sceneTarget);
     expect([scratch.width, scratch.height]).toEqual([1, 1]);
