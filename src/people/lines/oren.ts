@@ -67,6 +67,13 @@ export const OREN: Script = {
         { text: 'Fair enough.', next: 'end' },
       ],
     },
+    fast: {
+      lines: ["My times. I keep them. Nobody here's beaten them, and nobody's going to."],
+      replies: [
+        { text: 'Maybe one day.', next: 'end' },
+        { text: "I'm not here to race you.", next: 'end' },
+      ],
+    },
     evening: {
       lines: ['Fine. Sit. Just not on that side. That side is mine.'],
       replies: [
@@ -165,16 +172,6 @@ export const OREN: Script = {
         { text: 'Does yet mean I can say hello?', next: 'end' },
         { text: "I'd have been slower with you watching.", next: 'end' },
         meal,
-      ],
-    },
-    fast: {
-      lines: [
-        "That time of yours. I've run that course more often than anyone alive, and I had to be shown it twice.",
-        "Don't get comfortable. And don't let me catch you slowing down.",
-      ],
-      replies: [
-        { text: 'Run it with me, then.', next: 'end' },
-        { text: "I'll try not to.", next: 'end' },
       ],
     },
     left: {

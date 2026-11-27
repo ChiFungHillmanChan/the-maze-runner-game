@@ -234,6 +234,28 @@ describe('Cass and Oren and the rescue', () => {
   });
 });
 
+describe("Oren's first answer about being fast", () => {
+  test('the intro reply still leads to his times, and the time-of-yours talk is only for a fast pass', () => {
+    const oren = SCRIPTS.oren;
+    const intro = oren.nodes[oren.openers[0].node];
+    const reply = intro.replies.find((r) => r.text === 'What makes you one of the fast ones?')!;
+    expect(oren.nodes[reply.next].lines).toEqual(["My times. I keep them. Nobody here's beaten them, and nobody's going to."]);
+    // His words about your time are reached only once `test.fast` is set (soreFast and greetFast), by any path.
+    const mentionsPass = (text: string): boolean => /\byour time\b|time of yours/i.test(text);
+    const reachable = (flags: Record<string, number>, extra: Partial<TalkCtx> = {}): string[] => {
+      const t = openTalk(oren, ctx('oren', { trust: 10, ...extra, flags }));
+      return t?.kind === 'talk' ? t.view.lines : [];
+    };
+    expect(reachable({}).some(mentionsPass)).toBe(false);
+    expect(reachable({ 'met.oren': 1 }).some(mentionsPass)).toBe(false);
+    expect(reachable({ 'met.oren': 1, 'test.fast': 12 }).some(mentionsPass)).toBe(true);
+    for (const [id, n] of Object.entries(oren.nodes)) {
+      if (id === 'soreFast' || id === 'greetFast') continue;
+      expect(n.lines.some(mentionsPass), id).toBe(false);
+    }
+  });
+});
+
 describe('the acts', () => {
   test('each has its own evening at the fire, and the first act keeps the old one', () => {
     for (const id of THREE) {
