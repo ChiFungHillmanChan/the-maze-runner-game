@@ -3,7 +3,9 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT, MID, N, YARD_CENTRE, cellIdx, cellXY } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { inSealed, placeSealed } from '../../src/core/sealed';
-import { SECTORS, SECTOR_OF_CELL, isYard, nearestLandmark, placeLandmarks, ringDist, sectorOfCell } from '../../src/core/sectors';
+import {
+  SECTORS, SECTOR_OF_CELL, isYard, landmarkCandidates, nearestLandmark, placeLandmarks, ringDist, sectorOfCell, warmLandmarkZone,
+} from '../../src/core/sectors';
 
 /** The cell at compass bearing `deg` (0 = north = y decreasing, 90 = east) whose ring distance is `ring`. */
 function cellAtBearing(deg: number, ring: number): number {
@@ -14,6 +16,9 @@ function cellAtBearing(deg: number, ring: number): number {
   expect(ringDist(c)).toBe(ring);
   return c;
 }
+
+/** The pinned hash of every zone's candidates (see its test). */
+const PINNED_CANDIDATES = 3399716902;
 
 describe('zones', () => {
   test('six zones clockwise from north', () => {
@@ -80,6 +85,56 @@ describe('zones', () => {
     fresh.placeLandmarks(2, sealOf(2));
     fresh.warmLandmarks();
     expect(fresh.landmarkBuilds()).toBe(1);
+  });
+
+  /** The candidates the long way: every cell, its zone and ring band, in cell order. */
+  const candidatesByRule = (zone: number): number[][] =>
+    CONFIG.LANDMARK_RINGS.map(([lo, hi]) => {
+      const out: number[] = [];
+      for (let c = 0; c < CELL_COUNT; c++) if (sectorOfCell(c) === zone && ringDist(c) >= lo && ringDist(c) <= hi) out.push(c);
+      return out;
+    });
+
+  test('each zone\'s landmark candidates are the cells of its zone in each ring band, in cell order, and are pinned', () => {
+    // FNV-1a 32-bit over every zone's candidates. A zone-by-zone build must give these same lists.
+    let h = 0x811c9dc5;
+    for (const s of SECTORS) {
+      const got = landmarkCandidates(s.id);
+      expect(got.map((c) => [...c]), `zone ${s.letter}`).toEqual(candidatesByRule(s.id));
+      got.forEach((cells, slot) => {
+        const text = `${s.id}:${slot}:${cells.join(',')};`;
+        for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      });
+    }
+    expect(h).toBe(PINNED_CANDIDATES);
+  });
+
+  test('the landmark candidates build one zone at a time, each once, and the whole count is 1 only when every zone is built', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/core/sectors');
+    expect(fresh.landmarkZoneBuilds()).toBe(0);
+    fresh.warmLandmarkZone(2);
+    fresh.warmLandmarkZone(2);
+    expect(fresh.landmarkZoneBuilds()).toBe(1);
+    expect(fresh.landmarkBuilds()).toBe(0); // not every zone yet
+    for (let z = 0; z < SECTORS.length; z++) fresh.warmLandmarkZone(z);
+    expect(fresh.landmarkZoneBuilds()).toBe(SECTORS.length);
+    expect(fresh.landmarkBuilds()).toBe(1);
+    fresh.warmLandmarks();
+    expect(fresh.landmarkZoneBuilds()).toBe(SECTORS.length);
+    expect(() => fresh.warmLandmarkZone(SECTORS.length)).toThrow(RangeError);
+  });
+
+  test('placing landmarks builds only what it needs and gives the same cells whether or not the zones were warmed', async () => {
+    vi.resetModules();
+    const cold = await import('../../src/core/sectors');
+    const { placeSealed: sealOf } = await import('../../src/core/sealed');
+    const a = cold.placeLandmarks(3, sealOf(3));
+    expect(cold.landmarkBuilds()).toBe(1);
+    vi.resetModules();
+    const warm = await import('../../src/core/sectors');
+    for (let z = 0; z < SECTORS.length; z++) warm.warmLandmarkZone(z);
+    expect(warm.placeLandmarks(3, sealOf(3))).toEqual(a);
   });
 
   test('landmarks: 3 per zone, in band, distinct, seeded', () => {
