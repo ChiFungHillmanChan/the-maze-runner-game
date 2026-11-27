@@ -233,6 +233,14 @@ function pageUrl(preset) {
 
 const fmt = (x) => x.toFixed(4);
 
+/** The WebGL renderer's own name (WEBGL_debug_renderer_info), from a throwaway context in the page. */
+const GPU_NAME = `(() => {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return 'no WebGL2';
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+})()`;
+
 /** Shoots every view the page has for `preset`; resolves with how many it shot and skipped, or throws why it could not finish. */
 async function shootPreset(preset, record) {
   const log = tail(12);
@@ -286,6 +294,10 @@ async function shootPreset(preset, record) {
     });
     await c.send('Runtime.enable', {}, sessionId);
     await c.send('Page.enable', {}, sessionId);
+    // The chip this Chrome draws with, once: a software renderer's numbers are not the machine's.
+    const { result: gpu } = await c.send('Runtime.evaluate', { expression: GPU_NAME, returnByValue: true }, sessionId);
+    const software = /swiftshader|llvmpipe|software/i.test(gpu.value);
+    console.log(`${preset.padEnd(7)} GPU ${gpu.value}${software ? '  (a software renderer: these numbers are not the GPU\'s)' : ''}`);
     // The page is exactly --size (the window alone leaves headless Chrome's own strip off its height), at --dpr.
     const [width, height] = opts.size;
     await c.send('Emulation.setDeviceMetricsOverride', {
