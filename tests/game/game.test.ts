@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -439,6 +440,19 @@ describe('the jump of the clock (StepFrame.jumped)', () => {
     // Every system sees the same answer.
     expect(b.steps.map((f) => f.jumped)).toEqual(jumped());
   });
+});
+
+test("no method of Game shares a name with a function it imports, so a call to the import never reads as a recursive one", () => {
+  const source = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
+  const imported = [...source.matchAll(/^import \{([^}]*)\} from '[^']+';$/gm)]
+    .flatMap((m) => m[1].split(','))
+    .map((s) => s.trim())
+    .filter((s) => s !== '' && !s.startsWith('type '))
+    .map((s) => s.split(/\s+as\s+/).at(-1)!);
+  expect(imported).toContain('stepPlayer'); // the imports were read
+  const methods = new Set([...source.matchAll(/^ {2}(?:private |protected |public )?(?:readonly )?(\w+)\(/gm)].map((m) => m[1]));
+  expect(methods).toContain('update');
+  expect(imported.filter((name) => methods.has(name))).toEqual([]);
 });
 
 describe('Game.dispose', () => {

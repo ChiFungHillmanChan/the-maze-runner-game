@@ -526,7 +526,7 @@ export class Game {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
     }
-    const rules = this.followRules();
+    const rules = this.stepRules();
     // The clock also stands still while the door opens, so nothing can end the run under the escape; the final run's
     // night holds at FINAL.holdAt, so its dawn never comes (C24).
     const holdAt = rules.holdNight ? CONFIG.FINAL.holdAt : null;
@@ -710,7 +710,7 @@ export class Game {
    * night (the Husks hear the player as if sprinting) and the player's pace and sprint. Returned for the rest the step
    * reads: the held clock, the bedroll and the live exit panel.
    */
-  private followRules(): Readonly<StoryRules> {
+  private stepRules(): Readonly<StoryRules> {
     const rules = this.storySystem.rules();
     this.run.gatesHeld = rules.gatesHeld;
     this.night.forceNoise = rules.noisy;
