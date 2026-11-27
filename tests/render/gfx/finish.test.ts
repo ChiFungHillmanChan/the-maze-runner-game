@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
-import { Finish, floatTargets } from '../../../src/render/gfx/finish';
+import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
 import { FINISH_LOOK, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
@@ -38,6 +38,14 @@ describe('the Finish', () => {
     expect(Finish.for(fakeRenderer().renderer)).not.toBe(f);
     expect(floatTargets(r)).toBe(true);
     expect(floatTargets(fakeRenderer({ float: false }).renderer)).toBe(false);
+  });
+
+  test('denyFloatTargets (the dev override ?float=0) makes one renderer report no half-float targets, and only that one', () => {
+    const a = fakeRenderer().renderer;
+    const b = fakeRenderer().renderer;
+    denyFloatTargets(a);
+    expect(floatTargets(a)).toBe(false);
+    expect(floatTargets(b)).toBe(true);
   });
 
   test('direct: no render target is made', () => {

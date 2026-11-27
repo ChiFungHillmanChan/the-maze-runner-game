@@ -1224,3 +1224,26 @@ describe('chipRead: a record measured on another graphics chip draws no higher t
     expect(r.view.calls.length).toBe(calls);
   });
 });
+
+describe("the device's half-float targets (R4-A15)", () => {
+  test('the controller says so, starts as capable, and tells its subscribers once when it changes', () => {
+    const { c } = rig();
+    let told = 0;
+    c.subscribe(() => told++);
+    expect(c.floatTargets).toBe(true);
+    c.setFloatTargets(false);
+    expect(c.floatTargets).toBe(false);
+    expect(told).toBe(1);
+    c.setFloatTargets(false);
+    expect(told).toBe(1);
+  });
+
+  test('it changes no saved value', () => {
+    const { c, kv } = rig();
+    const before = JSON.stringify(c.settings.values);
+    const saved = kv.data.get(GRAPHICS_KEY);
+    c.setFloatTargets(false);
+    expect(JSON.stringify(c.settings.values)).toBe(before);
+    expect(kv.data.get(GRAPHICS_KEY)).toBe(saved);
+  });
+});

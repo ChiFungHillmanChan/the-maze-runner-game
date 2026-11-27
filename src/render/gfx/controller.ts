@@ -69,6 +69,8 @@ export class GraphicsController {
   private readonly subs = new Set<() => void>();
   /** The graphics chip as the browser names it, once chipRead has it; null before. */
   private chip: string | null = null;
+  /** Whether the device can draw into half-float targets (main.ts hands it over once): the Graphics menu greys out what needs them. */
+  private float = true;
   /** Whether a view asked for a recompile that frame() has not yet reported. */
   private pending = false;
   /** The frame-rate limit's pacing, and the display's frame period it learns (R22p). */
@@ -107,6 +109,21 @@ export class GraphicsController {
     this.base = this.eff = this.s.values;
     this.smooth = new KeepSmooth(this.eff);
     this.save();
+  }
+
+  /**
+   * Whether the device can draw into half-float targets. Without them it draws straight to the screen, so Smoothing, Soft
+   * corner shadows and Glow & colour have no effect (gfx/finishPlan, R4-A2). Their saved values are left as they are.
+   */
+  get floatTargets(): boolean {
+    return this.float;
+  }
+
+  /** What the device can do, as main.ts reads it from the renderer once; tells the menu. */
+  setFloatTargets(ok: boolean): void {
+    if (ok === this.float) return;
+    this.float = ok;
+    for (const fn of [...this.subs]) fn();
   }
 
   /** As saved. */

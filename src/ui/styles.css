@@ -2053,6 +2053,39 @@ html.gfx-testing .menu-settings {
   color: #fff3d0;
 }
 
+/* A setting this device cannot draw: greyed out, with a line saying why. Its stored level stays lit, dimmed. */
+.gfx-row[data-off='true'] .gfx-name,
+.gfx-row[data-off='true'] .gfx-hint {
+  opacity: 0.55;
+}
+
+.gfx-row[data-off='true'] .gfx-seg {
+  opacity: 0.45;
+}
+
+.gfx-row[data-off='true'] .gfx-seg button {
+  cursor: not-allowed;
+}
+
+.gfx-row[data-off='true'] .gfx-seg button:hover {
+  background: #2e2923;
+}
+
+.gfx-row[data-off='true'] .gfx-seg button[aria-pressed='true']:hover {
+  background: #6b5a34;
+}
+
+.gfx-note {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  font-style: italic;
+  color: #c8a86a;
+}
+
+.gfx-note[hidden] {
+  display: none;
+}
+
 /* Render resolution: Dynamic, then the scale's slider and its value. */
 .gfx-res {
   display: flex;
