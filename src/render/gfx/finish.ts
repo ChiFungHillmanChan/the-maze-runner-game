@@ -21,8 +21,17 @@ import { ShadowWarm } from './shadowWarm';
 // GTAO nor the depth resolve, flags only. Nothing is made in a frame but a target that is missing (after a restored
 // context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1).
 
+/** Renderers the dev override (?float=0, dev/float.ts) says have no half-float targets. */
+const floatDenied = new WeakSet<THREE.WebGLRenderer>();
+
+/** Dev only: `renderer` reports no half-float targets from now on, as a device without them does. */
+export function denyFloatTargets(renderer: THREE.WebGLRenderer): void {
+  floatDenied.add(renderer);
+}
+
 /** Whether the device can draw into half-float targets: EXT_color_buffer_float or EXT_color_buffer_half_float. */
 export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
+  if (floatDenied.has(renderer)) return false;
   return renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
 }
 
@@ -386,30 +395,28 @@ export class Finish {
    * the plan), the passes' two targets and the output pass.
    */
   private make(): void {
-    const { samples, float } = this.current;
-    if (float && this.chain === null) {
+    // The passes route is half-float only since R4-A2: a device without half-float targets draws direct (finishPlan), so
+    // make never runs for it, and there is no 8-bit scene target.
+    const { samples } = this.current;
+    if (this.chain === null) {
       this.chain = this.makeChain();
       this.passesDue = true; // new programs: the next compile builds them
     }
-    const type = float ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const t = this.target;
-    if (t === null || t.samples !== samples || t.texture.type !== type) {
+    if (t === null || t.samples !== samples || t.texture.type !== THREE.HalfFloatType) {
       t?.dispose(); // its depth texture too: three frees the one a target owns
-      // Half-float: a depth texture, which GTAO reads (R3-2), resolved from the samples only while AO runs
-      // (switchPasses). 8-bit has no passes, so no depth texture, and is stored as sRGB, so the night's darks keep their
-      // steps (no banding).
+      // A depth texture, which GTAO reads (R3-2), resolved from the samples only while AO runs (switchPasses).
       this.target = new THREE.WebGLRenderTarget(this.width, this.height, {
-        type, samples, depthBuffer: true, depthTexture: float ? new THREE.DepthTexture(this.width, this.height) : null,
-        resolveDepthBuffer: float && this.current.ao, colorSpace: float ? THREE.NoColorSpace : THREE.SRGBColorSpace,
+        type: THREE.HalfFloatType, samples, depthBuffer: true, depthTexture: new THREE.DepthTexture(this.width, this.height),
+        resolveDepthBuffer: this.current.ao, colorSpace: THREE.NoColorSpace,
       });
       // GTAO rebuilds the normals from the depth (no normal texture): it never draws the scene itself (R3-2).
-      if (float) this.chain!.gtao.setGBuffer(this.target.depthTexture!);
+      this.chain.gtao.setGBuffer(this.target.depthTexture!);
     }
-    if (float && this.swap === null) {
+    if (this.swap === null) {
       this.swap = [this.single(), this.single()];
       this.sizePasses();
     }
-    if (!float && this.swap !== null) this.freeSwap();
     if (this.output === null) {
       this.output = numberDraws(new OutputPass(), () => this.numbered());
       this.passesDue = true;

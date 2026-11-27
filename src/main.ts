@@ -5,6 +5,7 @@ import {
 } from './core/save';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import * as drill from './dev/drill'; // dev only, the same way
+import { floatOffRequested } from './dev/float'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
@@ -17,6 +18,7 @@ import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
 import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
+import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
@@ -93,11 +95,13 @@ setChosenSource(() => graphics.chosen());
 const crashLabel = lastStartLabel(kv);
 const crashed = crashLabel !== null;
 const renderer = createRenderer(app);
+if (import.meta.env.DEV && floatOffRequested(location.search)) denyFloatTargets(renderer); // dev: ?float=0 acts as a device without half-float targets
+graphics.setFloatTargets(floatTargets(renderer)); // read once: the Graphics menu greys out what such a device cannot draw (R4-A15)
 // The painted textures, got ready from here for every run: from this browser's cache, else painted in a worker, else in
 // short slices in the page's idle moments (gfx/textureBank). A run that starts before they are in shows stand-in colours.
 const textureBank = startSessionBank(pageBankDeps(
   () => new Promise<void>((done) => onIdle(done, 100)), // at the latest 100 ms on: a page never idle still paints its slices
-  () => renderer.info.render.frame, // the draws so far, one a frame however many passes (gfx/route): uploads are paced by them
+  () => renderer.info.render.frame, // the draws so far: one per kit.draw(), however many passes the Finish makes, and a compile's warm draw counts one too; uploads are paced by them
   import.meta.env.DEV ? location.search : '',
 ));
 void textureBank.prepare(PAINT_NAMES).then(() => {
