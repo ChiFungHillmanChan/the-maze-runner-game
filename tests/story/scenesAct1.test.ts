@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
+import { BASE_SOLIDS, BASE_WALL_FACE, SPAWN } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
 import { wallsAt } from '../../src/core/timeline';
 import { edgeBox } from '../../src/core/wallBoxes';
@@ -54,6 +54,11 @@ interface Rig {
   player: Spot;
   site: SceneSite;
 }
+/**
+ * Where a run can end: it is a sprint into the east wall, so anywhere across the lane (the course's half width) and at any
+ * heading within 30 degrees of east. The welcome's site is the fixed finish, whatever the pose.
+ */
+const finishPoses: Spot[] = [-3, 0, 3].flatMap((dz) => [-30, -15, 0, 15, 30].map((deg) => ({ x: courseEnd.x, z: courseEnd.z + dz, yaw: courseEnd.yaw + (deg * Math.PI) / 180 })));
 const nightSpot = placeSpot('campfire', 3);
 const rigsOf = (id: SceneId): Rig[] => {
   switch (id) {
@@ -62,7 +67,7 @@ const rigsOf = (id: SceneId): Rig[] => {
     case 'testIntro': return [{ player: placeSpot('cookhouse', 0), site: { site: COURSE.post } }];
     case 'testPass': return [{ player: courseEnd, site: { site: COURSE.post } }];
     case 'nameFlash': return [{ player: { ...SPAWN }, site: {} }, { player: courseEnd, site: {} }];
-    case 'welcome': return [{ player: courseEnd, site: { crowd: YARD_CROWD } }];
+    case 'welcome': return finishPoses.map((player) => ({ player, site: { crowd: YARD_CROWD, site: courseEnd } }));
     case 'firstRun': return gateLines().map((g) => ({ player: insideGate(g, 1), site: { gate: gateSpot(g) } }));
     default: throw new Error(`no rig for ${id}`);
   }
@@ -331,6 +336,23 @@ describe('the welcome', () => {
     for (let t = 0; t <= s().length; t += 0.5) {
       for (const a of sceneFrame(s(), t, A).actors) expect(dist(a, end), `${a.who} at ${t}`).toBeGreaterThan(1.5);
     }
+  });
+
+  test('wherever the run finished (any lane position and heading), nobody in it starts, walks or stands outside the base or in a wall', () => {
+    // checkScene covers every seed's walls at every pose; this adds the base's own edge, which the fixed walls only mark at gates.
+    const out: string[] = [];
+    for (const r of rigsOf('welcome')) {
+      const A = anchorsOf(r);
+      for (let t = 0; t <= s().length; t += 0.5) {
+        for (const a of sceneFrame(s(), t, A).actors) {
+          if (Math.abs(a.x) > BASE_WALL_FACE || Math.abs(a.z) > BASE_WALL_FACE) out.push(`${a.who} at ${t}`);
+        }
+      }
+      // The scene itself does not move with the pose: the same people, in the same places.
+      expect(sceneFrame(s(), s().length, A).actors).toEqual(sceneFrame(s(), s().length, anchorsOf(rigsOf('welcome')[0])).actors);
+      expect(dist(sceneEnd(s(), A), courseEnd)).toBeLessThan(1e-9);
+    }
+    expect(out).toEqual([]);
   });
 
   test('the crowd walks up and stops; you are turned to face it, and handed back there', () => {

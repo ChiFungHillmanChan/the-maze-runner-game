@@ -16,6 +16,7 @@ const HALF_TURN = Math.PI;
 
 const player = (over: Omit<At, 'ref'> = {}): At => ({ ref: 'player', ...over });
 const gate = (fwd: number, right = 0): At => ({ ref: 'gate', fwd, right });
+/** A spot from the beat's `site` point, along its facing: the test's post, or the course's finish for the welcome. */
 const post = (fwd = 0, right = 0): At => ({ ref: 'site', fwd, right });
 
 /** The lines as sequence: each starts `LINE_GAP` s after the last one ends, the first at `from`. */
@@ -264,22 +265,28 @@ const nameFlash: Scene = {
 };
 
 // --- The welcome (beat 5) --------------------------------------------------------------------------------------------------
-// Cued after the name entry when the flash came with the test's pass, so you stand where the finish left you, at the wall,
-// facing it. The Yard's people (Mara excepted) walk up and stop a few metres off, behind you, and you turn to them. Mara comes
-// first; each of them says your name in a line of their own, and Mara says what comes next. No one speaks for the rest.
+// Cued after the name entry when the flash came with the test's pass, with `site` the course's finish (the east wall's foot, on
+// the course's line, facing east) and the Yard's people (Mara excepted) as the crowd. The finish pose of the run is anywhere
+// in the lane and at any heading, so nothing here is placed from the player's yaw: the crowd and Mara come up the lane from the
+// west of that fixed spot and stop a few metres short of it, facing it, and you are handed back at the spot, turned to them.
+// Mara comes first; each of them says your name in a line of their own, and Mara says what comes next. No one speaks for the rest.
 
 const WELCOME_LENGTH = 22;
-/** The crowd starts this far behind the player, walks up, and stops this far off (its nearest row); it faces the player. */
+/** The crowd starts this far west of the finish, walks up, and stops this far off (its nearest row); it faces east. */
 const CROWD_FROM = -16;
 const CROWD_TO = -3.2;
 const CROWD_STARTS = 0.3;
-/** Mara comes up from further back and stops beside the crowd's front, on the side away from the wall. */
-const MARA_WELCOME_FROM = player({ fwd: -9, right: -3.4 });
-const MARA_WELCOME_TO = player({ fwd: -2.8, right: -3.4 });
+/** The middle of the crowd where it stands: its three rows run from `CROWD_TO` back. */
+const CROWD_MIDDLE = -4.3;
+/** Mara comes up from further back and stops beside the crowd's front, on the side away from the wall (north). */
+const MARA_WELCOME_FROM = post(-9, -3.4);
+const MARA_WELCOME_TO = post(-2.8, -3.4);
 const MARA_WELCOME_STARTS = 3;
 const MARA_WELCOME_SPEED = 2;
-/** A spot behind the player, who faces the wall; whoever stands there faces the player's back, the way the player faces. */
-const behind = (fwd: number): At => ({ ref: 'player', fwd });
+/** A spot west of the finish, along the lane; whoever stands there faces east, toward it. */
+const behind = (fwd: number): At => post(fwd);
+/** The finish itself, where the player is handed back. */
+const FINISH_TURN = { ref: 'site' as const, turn: HALF_TURN };
 
 const WELCOME_LINES = say(0.8, [
   ['you', '{name}. That is my name. That is mine.'],
@@ -305,16 +312,16 @@ const welcome: Scene = {
     { t: 0, eye: player(), look: player({ fwd: 5 }) },
     { t: 2.8, eye: player(), look: player({ fwd: 5 }) },
     { t: 4.2, eye: player(), look: player({ right: -6 }) },
-    { t: 6, eye: player(), look: player({ fwd: -8 }) },
-    { t: 21, eye: player(), look: player({ fwd: -6 }) },
+    { t: 6, eye: post(), look: post(CROWD_MIDDLE) },
+    { t: 21, eye: post(), look: post(CROWD_MIDDLE) },
   ],
   marks: [
-    { who: 'mara', t: MARA_WELCOME_STARTS, to: MARA_WELCOME_TO, speed: MARA_WELCOME_SPEED, then: 'idle', face: player() },
+    { who: 'mara', t: MARA_WELCOME_STARTS, to: MARA_WELCOME_TO, speed: MARA_WELCOME_SPEED, then: 'idle', face: post() },
     ...talking(WELCOME_ALL, ['mara']),
   ],
   lines: WELCOME_ALL,
   cues: [{ t: CROWD_STARTS, kind: 'sound', id: 'murmur' }],
-  endAt: { ref: 'player', turn: HALF_TURN },
+  endAt: FINISH_TURN,
 };
 
 // --- The first run (beat 6) ----------------------------------------------------------------------------------------------

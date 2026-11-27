@@ -249,7 +249,13 @@ describe('the runner test', () => {
     expect(rig.scenes(cues)).toEqual(['nameFlash']);
     // The flash, then the entry, then the name, then the welcome.
     expect(rig.step(sceneDone('nameFlash'))).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
-    expect(rig.scenes(rig.step({ kind: 'named', name: 'Robin' }))).toEqual(['welcome']);
+    const welcome = rig.step({ kind: 'named', name: 'Robin' });
+    expect(rig.scenes(welcome)).toEqual(['welcome']);
+    // The welcome is placed from the course's finish, fixed (the player's own finish pose can be anywhere in the lane), and the crowd is the Yard's people.
+    const cue = welcome[0];
+    if (cue.kind !== 'scene') throw new Error('not a scene');
+    expect(cue.site?.site).toEqual({ x: COURSE.wallX, z: COURSE.line, yaw: Math.PI / 2 });
+    expect(cue.site?.crowd).toBeDefined();
     expect(rig.story.name).toBe('Robin');
     expect(rig.flags[F.named]).toBe(T.day);
     // A rerun, fast: the pass is told to nobody, but Oren comes round.
