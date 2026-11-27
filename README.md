@@ -173,6 +173,11 @@ Some checks need a person and a real device. These are still open:
 - **The runner test, the board and the mini map on touch.** On a real phone or iPad, run Mara's course with the thumbs (push the stick to the edge to sprint, and save some for the wall). Read the Chart House board and tap its sheet to put it away. Then tap the mini map and check that it opens the journal on the map, and that the mini map overlaps nothing in the corner.
 - **The mouse after a death, on a desktop.** Get caught, and once the game has reloaded the dawn save, check that a click takes the mouse back into the game.
 - **How the long tasks feel.** Bandaging someone is about 80 seconds of beats and tilling a bed about 83 seconds. Check that both feel like work rather than a chore.
+- **Skipping a scene on touch.** On a real phone or iPad, hold the Skip button through a scene (the arrival is the first long one). It should skip once held for about half a second, and a quick tap should not skip it.
+- **Your name on a phone keyboard.** Pass the runner test on a real phone and type a name of your own when the name entry comes up. The field and "That's me" should stay in view above the keyboard, and the scene after it should call you by that name.
+- **The swing on Use.** At night with a firebrand (Ewan makes one with the trap), face a Husk close by. The Use button should read "swing", and a tap should swing the firebrand at the Husk and drive it back.
+- **Low graphics with the story, on a phone.** With Graphics set to Low, a scene playing and the final run's column at nightfall in the maze should each hold a steady 30 fps.
+- **Draw calls with the story, on a recent Mac.** On High, at noon in the base and at nightfall in the maze with the final run's column behind you, a frame should stay under 250 draw calls at 60 fps. The headless check counted the draw calls on a software renderer, so its frame times say nothing about a real graphics card.
 
 ## How it is built
 

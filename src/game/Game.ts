@@ -81,6 +81,8 @@ function freeAll(parts: readonly (() => void)[]): void {
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
+/** The light the ending is drawn in once the slope beyond the door shows: the morning's (render/beyond's dawn). */
+const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
 
@@ -233,6 +235,8 @@ export class Game {
   private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
   private latest: SaveData;
+  /** The ending's slope beyond the door has shown (BEYOND_SHOWN): it, and the morning light, stay to the run's end. */
+  private beyondShown = false;
   /** The run's one toast for a save storage refused (M5). */
   private readonly saveWarning: SaveWarning;
 
@@ -279,11 +283,10 @@ export class Game {
     // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
     // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
     // end, as the slope itself stays (StorySystem's latch).
-    let beyond = false;
     const showProps = (shown: readonly PropView[]): void => {
       storyProps.apply(shown);
-      if (beyond || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
-      beyond = true;
+      if (this.beyondShown || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
+      this.beyondShown = true;
       this.exitProp.showBeyond(true);
       openExitWall(this.maze, true);
     };
@@ -866,7 +869,9 @@ export class Game {
     const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
     applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held);
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
-    const sky = skyAt(tp), look = skyView(sky);
+    // From the slope's first frame (under the ending's white flash) the run is drawn in a morning's light, though its
+    // clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
+    const sky = skyAt(this.beyondShown ? ENDING_LIGHT : tp), look = skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background

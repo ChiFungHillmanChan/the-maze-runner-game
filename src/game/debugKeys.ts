@@ -103,8 +103,8 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
     runnerDebug.loseIvo();
     ui.notify('Ivo is lost for good (debug)');
   });
-  // The story's: each press plays the next scene in the story's order (a placeholder card where none is written yet),
-  // round and round; and steps the missions once the story is wired in.
+  // The story's: Alt+C plays the next scene in the story's order, round and round (every scene is written), and Alt+X
+  // steps the missions.
   let nextScene = 0;
   debug.addKey('Alt+C', DEBUG_CONTROLS['Alt+C'], () => {
     const id = SCENE_IDS[nextScene];
