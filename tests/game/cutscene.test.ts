@@ -484,6 +484,7 @@ test("the story's say line goes up on its own strip, for as long as it takes to 
   r.cut.say('rook', 'The cookhouse. Two meals a day.');
   r.cut.draw(0, FRAME);
   expect(r.shown.at(-1)).toMatchObject({ letterbox: 0, line: null, live: { who: 'Rook', text: 'The cookhouse. Two meals a day.' } });
+  expect(r.shown.at(-1)!.filming).toBe(false); // no scene: nothing to skip, so no skip hint
   const read = readFor('The cookhouse. Two meals a day.');
   for (let t = FRAME; t < read - FRAME; t += FRAME) r.cut.draw(0, FRAME);
   expect(r.shown.at(-1)!.live).not.toBeNull();
@@ -499,7 +500,7 @@ test("the story's say line goes up on its own strip, for as long as it takes to 
   r.cut.advance(FRAME);
   r.cut.say(null, 'Somewhere, a bell.');
   r.cut.draw(0, FRAME);
-  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' } });
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' }, filming: true });
 });
 
 test('the overlay gets the frame as it is: the letterbox as eased, the speakers by name, the skip ring', () => {

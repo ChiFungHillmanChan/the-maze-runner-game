@@ -3099,6 +3099,11 @@ html.touch-input .gfx-res input[type='range'] {
   opacity: 1;
 }
 
+/* Out of a scene (a say line in play) there is nothing to skip, so no hint and no ring. */
+.cutscene-skip[hidden] {
+  display: none;
+}
+
 .cutscene-skip-ring {
   width: 30px;
   height: 30px;
@@ -3405,8 +3410,9 @@ html.touch-input .gfx-res input[type='range'] {
   background: rgba(242, 234, 214, 0.12);
 }
 
-/* A scene is filmed, not aimed: no crosshair over it while the overlay is up. */
-.game-ui:has(> .cutscene:not([hidden])) > .crosshair {
+/* A scene is filmed, not aimed: no crosshair over it while it plays. A say line in play keeps it (the overlay is up for
+   that too, but not `filming`). */
+.game-ui:has(> .cutscene.filming:not([hidden])) > .crosshair {
   display: none;
 }
 

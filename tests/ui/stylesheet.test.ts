@@ -34,3 +34,13 @@ test("the cutscene player's scene rules sit at the top level, at every screen si
   expect(crosshair).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, crosshair[0].index), 'the crosshair rule at the top level').toBeNull();
 });
+
+test("the crosshair goes only while a scene plays, not under a play-time say line, and a hidden skip hint is not drawn", () => {
+  // The overlay is up for a say line too (ui/cutscene); only a scene's frame sets `filming` on it.
+  expect(STYLES).toMatch(/^\.game-ui:has\(> \.cutscene\.filming:not\(\[hidden\]\)\) > \.crosshair \{\s*display: none;/m);
+  // `.cutscene-skip` is a flex box, which would show through the bare `hidden` attribute.
+  const heads = ruleHeads(STYLES, '.cutscene-skip[hidden]');
+  expect(heads).toHaveLength(1);
+  expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();
+  expect(STYLES.slice(heads[0], STYLES.indexOf('}', heads[0]))).toMatch(/display: none/);
+});

@@ -78,7 +78,7 @@ class El {
   }
 }
 
-const frame = (over: Partial<OverlayFrame> = {}): OverlayFrame => ({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live: null, ...over });
+const frame = (over: Partial<OverlayFrame> = {}): OverlayFrame => ({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live: null, filming: true, ...over });
 
 function build(height = 800): { ui: El; root: El; overlay: CutsceneOverlay } {
   const doc: { createElement(): El; defaultView: { innerHeight: number }; documentElement: El } = {
@@ -133,6 +133,25 @@ test('hide puts everything down, and the next show starts clean', () => {
   expect([root.find('cutscene-bar-top').style.height, root.find('cutscene-fade').style.opacity, root.find('cutscene-line').hidden]).toEqual(['0px', '0', true]);
   overlay.show(frame({ letterbox: 0.12 })); // the same frame again is drawn, not skipped as unchanged
   expect(root.find('cutscene-bar-top').style.height).toBe('96px');
+});
+
+test("the skip hint and its ring show only while a scene plays: a play-time say line alone has nothing to skip", () => {
+  const { root, overlay } = build();
+  const skip = (): El => root.find('cutscene-skip');
+  const live = { who: 'Rook', text: 'The cookhouse. Two meals a day.' };
+  overlay.show(frame({ live, filming: false }));
+  expect([root.hidden, root.find('cutscene-live').hidden]).toEqual([false, false]); // the line is up
+  expect([skip().hidden, root.classes.has('filming')]).toEqual([true, false]); // and no hint, no ring
+  overlay.show(frame({ live })); // a scene starts under the line
+  expect([skip().hidden, root.classes.has('filming')]).toEqual([false, true]);
+  overlay.show(frame({ live, filming: false })); // and ends, the line still up
+  expect([skip().hidden, root.classes.has('filming')]).toEqual([true, false]);
+  overlay.hide();
+  overlay.show(frame({ live, filming: false })); // after a hide, the same frame is drawn afresh
+  expect([skip().hidden, root.classes.has('filming')]).toEqual([true, false]);
+  overlay.hide();
+  overlay.show(frame());
+  expect([skip().hidden, root.classes.has('filming')]).toEqual([false, true]);
 });
 
 test('dispose removes what the constructor added', () => {

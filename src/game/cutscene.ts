@@ -244,7 +244,7 @@ export class CutscenePlayer implements RunSystem {
     const live = this.liveLine(realDt);
     const p = this.playing, f = this.shot;
     if (!p || !f) {
-      if (live) this.host.overlay.show({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live });
+      if (live) this.host.overlay.show({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live, filming: false });
       else if (live === undefined) this.host.overlay.hide();
       return;
     }
@@ -261,7 +261,7 @@ export class CutscenePlayer implements RunSystem {
     }
     this.props?.apply(f.props.filter((v) => v.id !== 'shaft' && v.id !== 'cage'));
     const line = f.line && { who: speakerName(f.line.who, this.host.name()), text: f.line.text };
-    this.host.overlay.show({ letterbox: f.letterbox, line, fade: f.fade, flash: f.flash, card: f.card, skip: this.skip.progress, live: live ?? null });
+    this.host.overlay.show({ letterbox: f.letterbox, line, fade: f.fade, flash: f.flash, card: f.card, skip: this.skip.progress, live: live ?? null, filming: true });
   }
 
   /** The `say` line still up after `realDt` more seconds: the line, null for none, or undefined on the frame it goes. */
