@@ -226,6 +226,8 @@ const buildSpots = (): Readonly<Record<PlaceId, readonly Spot[]>> => (spotsBuild
 /**
  * The spots, built on first use: the title's first paint waits for every module's top-level code, and no one needs a
  * spot until a world is on screen. Warmed while the title idles (people/warm.ts), so the click that starts a run doesn't.
+ * Note: people/duties.ts calls placeSpot at its own module load (its FIXED stations and EDGE/MEET spots), so the places
+ * are built as soon as it is imported; this laziness pays off only if that changes.
  */
 let spots: Readonly<Record<PlaceId, readonly Spot[]>> | undefined;
 const SPOTS = (): Readonly<Record<PlaceId, readonly Spot[]>> => (spots ??= buildSpots());

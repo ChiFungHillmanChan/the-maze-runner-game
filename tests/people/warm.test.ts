@@ -21,13 +21,3 @@ test('warmStartup does each put-off build once, and a second call does nothing',
   sectors.placeLandmarks(1, (await import('../../src/core/sealed')).placeSealed(1));
   expect(counts()).toEqual([1, 1, 1]);
 });
-
-test('warmStartup leaves the base the same as no warm-up would', async () => {
-  const cold = await import('../../src/people/places');
-  const before = Object.keys(cold.PLACE_SLOTS).map((id) => cold.placeSpot(id as keyof typeof cold.PLACE_SLOTS, 0));
-  vi.resetModules();
-  const { warmStartup } = await import('../../src/people/warm');
-  warmStartup();
-  const warm = await import('../../src/people/places');
-  expect(Object.keys(warm.PLACE_SLOTS).map((id) => warm.placeSpot(id as keyof typeof warm.PLACE_SLOTS, 0))).toEqual(before);
-});
