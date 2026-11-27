@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { paintAll } from './gfx/painters';
 
 export interface Textures {
   stone: THREE.Texture;
@@ -15,18 +16,18 @@ export interface Textures {
 export const TEXTURE_METRES = { stone: 4, floor: 4, grass: 2, groove: 2 } as const;
 
 /**
- * Every texture is painted procedurally into RGBA bytes, so the same pixels come out in the browser
+ * Every texture is painted procedurally into RGBA bytes (gfx/painters), so the same pixels come out in the browser
  * (as a CanvasTexture) and in Node, where there is no canvas (as a DataTexture).
  */
 export function makeTextures(): Textures {
   return {
-    stone: toTexture(paint(512, 512, stone), 512, 512, true),
-    floor: toTexture(paint(512, 512, floor), 512, 512, true),
-    grass: toTexture(paint(256, 256, grass), 256, 256, true),
-    groove: toTexture(paint(128, 128, groove), 128, 128, true),
-    burrow: toTexture(paint(256, 256, burrow), 256, 256, false),
-    vine: toTexture(paintVine(256, 512), 256, 512, false),
-    paper: toTexture(paint(256, 256, paper), 256, 256, false),
+    stone: toTexture(paintAll('stone'), 512, 512, true),
+    floor: toTexture(paintAll('floor'), 512, 512, true),
+    grass: toTexture(paintAll('grass'), 256, 256, true),
+    groove: toTexture(paintAll('groove'), 128, 128, true),
+    burrow: toTexture(paintAll('burrow'), 256, 256, false),
+    vine: toTexture(paintAll('vine'), 256, 512, false),
+    paper: toTexture(paintAll('paper'), 256, 256, false),
   };
 }
 
@@ -48,218 +49,4 @@ function toTexture(data: Uint8Array<ArrayBuffer>, w: number, h: number, repeat: 
   tex.wrapS = tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
-}
-
-/** Writes r, g, b (0..1) and optionally a (0..1, default 1) for texel (u, v) in 0..1, v = 0 at the top. */
-type Painter = (u: number, v: number, x: number, y: number, out: number[]) => void;
-
-function paint(w: number, h: number, painter: Painter): Uint8Array<ArrayBuffer> {
-  const data = new Uint8Array(w * h * 4);
-  const px = [0, 0, 0, 1];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      px[3] = 1;
-      painter(x / w, y / h, x, y, px);
-      const i = (y * w + x) * 4;
-      for (let k = 0; k < 4; k++) data[i + k] = Math.round(clamp01(px[k]) * 255);
-    }
-  }
-  return data;
-}
-
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-const smooth = (a: number, b: number, x: number): number => {
-  const t = clamp01((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-const wrap = (i: number, p: number): number => ((i % p) + p) % p;
-
-function hash(x: number, y: number, s: number): number {
-  let h = (Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ Math.imul(s, 0x9e3779b9)) >>> 0;
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-/** Value noise with px × py lattice cells over the unit square, wrapping so textures tile. */
-function noise(u: number, v: number, px: number, py: number, s: number): number {
-  const x = u * px, y = v * py;
-  const x0 = Math.floor(x), y0 = Math.floor(y);
-  const fx = x - x0, fy = y - y0;
-  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-  const xa = wrap(x0, px), xb = wrap(x0 + 1, px), ya = wrap(y0, py), yb = wrap(y0 + 1, py);
-  const a = hash(xa, ya, s), b = hash(xb, ya, s), c = hash(xa, yb, s), d = hash(xb, yb, s);
-  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-}
-
-/** Fractal noise, 0..1, doubling the lattice each octave. */
-function fbm(u: number, v: number, px: number, py: number, octaves: number, s: number): number {
-  let sum = 0, amp = 0.5, norm = 0;
-  for (let o = 0; o < octaves; o++) {
-    sum += amp * noise(u, v, px << o, py << o, s + o);
-    norm += amp;
-    amp *= 0.5;
-  }
-  return sum / norm;
-}
-
-/** 4 m of light, slightly warm ashlar: four 1 m courses of 2 m blocks, offset per course. Sector tint comes from colour. */
-const stone: Painter = (u, v, x, y, out) => {
-  const course = Math.floor(v * 4);
-  const cv = v * 4 - course;
-  const bu = u * 2 + [0, 0.5, 0.25, 0.75][course];
-  const col = Math.floor(bu);
-  const cu = bu - col;
-  const edge = Math.min(cv, 1 - cv, cu * 2, (1 - cu) * 2); // metres to the nearest joint
-  const grain = fbm(u, v, 12, 12, 4, 3) - 0.5;
-  const streak = fbm(u, v, 32, 3, 2, 7) - 0.5; // rain stains run down the face
-  let val: number;
-  if (edge < 0.03) {
-    val = 0.42 + grain * 0.12;
-  } else {
-    const block = 0.84 + (hash(wrap(col, 2), course, 11) - 0.5) * 0.18;
-    const bevel = 0.84 + 0.16 * smooth(0.03, 0.12, edge);
-    val = block * bevel + grain * 0.26 + streak * 0.1 + (hash(x, y, 5) - 0.5) * 0.05;
-  }
-  out[0] = val;
-  out[1] = val * 0.97;
-  out[2] = val * 0.92;
-};
-
-/** 4 m (one cell) of worn flagstones: 1 m slabs, alternate rows offset half a slab. */
-const floor: Painter = (u, v, x, y, out) => {
-  const row = Math.floor(v * 4);
-  const rv = v * 4 - row;
-  const bu = u * 4 + (row % 2) * 0.5;
-  const col = Math.floor(bu);
-  const cu = bu - col;
-  const edge = Math.min(rv, 1 - rv, cu, 1 - cu); // metres to the nearest joint
-  const dirt = fbm(u, v, 4, 4, 4, 21);
-  const grain = fbm(u, v, 32, 32, 3, 23) - 0.5;
-  let val: number;
-  if (edge < 0.015) val = 0.3 + grain * 0.1;
-  else val = (0.78 + (hash(wrap(col, 4), row, 29) - 0.5) * 0.14) * (0.8 + 0.2 * smooth(0.015, 0.05, edge));
-  val *= 0.82 + 0.3 * (dirt - 0.5);
-  val += grain * 0.14 + (hash(x, y, 31) - 0.5) * 0.04;
-  out[0] = val * 0.62;
-  out[1] = val * 0.58;
-  out[2] = val * 0.52;
-};
-
-/** 2 m of grass: patchy greens with streaky blades. */
-const grass: Painter = (u, v, x, y, out) => {
-  const patch = fbm(u, v, 4, 4, 4, 41);
-  const blades = noise(u, v, 128, 24, 43) - 0.5;
-  const speck = hash(x, y, 47) - 0.5;
-  const val = 0.85 + blades * 0.35 + speck * 0.2;
-  out[0] = (0.22 + 0.16 * patch) * val;
-  out[1] = (0.4 + 0.16 * patch) * val;
-  out[2] = (0.13 + 0.06 * patch) * val;
-};
-
-/** 2 m of shift-wall track along u: a dark channel between two worn rails, with a joint every metre. */
-const groove: Painter = (u, v, x, y, out) => {
-  const d = Math.abs(v - 0.5) * 2; // 0 on the centre line, 1 at the strip's edge
-  const grime = fbm(u, v, 8, 2, 3, 51) - 0.5;
-  let val: number;
-  if (d < 0.78) val = 0.1 + grime * 0.08;
-  else if (d < 0.92) val = 0.4 + grime * 0.12 - 0.12 * Math.abs(d - 0.85) / 0.07;
-  else val = 0.22 + grime * 0.08;
-  if (Math.abs((u * 2) % 1) < 0.02) val *= 0.6;
-  val += (hash(x, y, 53) - 0.5) * 0.03;
-  out[0] = val * 0.94;
-  out[1] = val * 0.96;
-  out[2] = val;
-};
-
-const TAU = Math.PI * 2;
-/** How far angle a is from b, in -π..π. */
-const angleOff = (a: number, b: number): number => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-const BURROW_CRACKS = 7;
-const BURROW_ROOTS = 3;
-
-/**
- * A burrow's mark: a ragged patch of churned earth on a clear ground, a light rim of thrown-up soil so it reads
- * against the flagstones by day, a dark hollow in the middle, cracks running out from it and pale roots split across.
- */
-const burrow: Painter = (u, v, x, y, out) => {
-  const dx = u - 0.5, dy = v - 0.5;
-  const r = Math.hypot(dx, dy), theta = Math.atan2(dy, dx);
-  const edge = 0.4 + 0.07 * (noise((theta + Math.PI) / TAU, 0.5, 9, 1, 81) - 0.5) * 2;
-  out[3] = 1 - smooth(edge - 0.03, edge, r); // the clear ground still gets the soil colour, so mips never fringe dark
-  const grain = fbm(u, v, 10, 10, 3, 83) - 0.5;
-  let val = 0.3 + grain * 0.16 + (hash(x, y, 85) - 0.5) * 0.06;
-  val += 0.2 * smooth(edge - 0.12, edge - 0.04, r); // the rim of thrown-up soil
-  val *= 0.15 + 0.85 * smooth(0.06, 0.18, r); // the hollow
-  for (let k = 0; k < BURROW_CRACKS; k++) {
-    // A jagged line out from the hollow, thinning as it goes, and stopping short of the rim on some.
-    const a = (k + hash(k, 0, 87) * 0.7) * (TAU / BURROW_CRACKS) + 0.05 * Math.sin(r * 70 + k * 3);
-    const reach = edge * (0.6 + 0.4 * hash(k, 3, 87));
-    if (r < reach && Math.abs(angleOff(theta, a)) * r < 0.002 + 0.009 * (1 - r / reach)) val *= 0.25;
-  }
-  let root = 0;
-  for (let k = 0; k < BURROW_ROOTS; k++) {
-    const a = hash(k, 1, 89) * Math.PI;
-    const along = dx * Math.cos(a) + dy * Math.sin(a), across = -dx * Math.sin(a) + dy * Math.cos(a);
-    const off = (hash(k, 2, 89) - 0.5) * 0.35 + 0.012 * Math.sin(along * 16 + k * 2);
-    if (Math.abs(across - off) < 0.0045 + 0.002 * Math.sin(along * 40) && r > 0.12) root = 1;
-  }
-  const rgb = root ? [0.62, 0.53, 0.38] : [val * 1.0, val * 0.76, val * 0.55];
-  out[0] = rgb[0];
-  out[1] = rgb[1];
-  out[2] = rgb[2];
-};
-
-/** Parchment with blotches, a darkened border and faint ruling. */
-const paper: Painter = (u, v, x, y, out) => {
-  const blot = fbm(u, v, 6, 6, 4, 61);
-  const border = smooth(0, 0.12, Math.min(u, v, 1 - u, 1 - v));
-  const ruled = v > 0.12 && v < 0.9 && Math.abs(((v * 256) % 22) - 11) > 10.4 ? 0.93 : 1;
-  const val = (0.78 + 0.22 * border) * (0.9 + 0.2 * (blot - 0.5)) * ruled + (hash(x, y, 67) - 0.5) * 0.03;
-  out[0] = val * 0.92;
-  out[1] = val * 0.85;
-  out[2] = val * 0.7;
-};
-
-/**
- * Hanging ivy on a transparent ground: a leafy crown along the top and strands trailing down. Leaves are
- * light grey-green so the moss colour they are drawn with sets the hue.
- */
-function paintVine(w: number, h: number): Uint8Array<ArrayBuffer> {
-  const data = new Uint8Array(w * h * 4);
-  const put = (x: number, y: number, val: number) => {
-    if (x < 0 || x >= w || y < 0 || y >= h) return;
-    const i = (y * w + x) * 4;
-    data[i] = Math.round(clamp01(val * 0.86) * 255);
-    data[i + 1] = Math.round(clamp01(val) * 255);
-    data[i + 2] = Math.round(clamp01(val * 0.78) * 255);
-    data[i + 3] = 255;
-  };
-  const leaf = (cx: number, cy: number, r: number, shade: number) => {
-    for (let y = Math.floor(cy - r); y <= cy + r; y++) {
-      for (let x = Math.floor(cx - r); x <= cx + r; x++) {
-        const dx = (x - cx) / r, dy = (y - cy) / (r * 0.8);
-        const d2 = dx * dx + dy * dy;
-        if (d2 <= 1) put(x, y, shade * (1 - 0.35 * d2));
-      }
-    }
-  };
-  let k = 0;
-  const rnd = () => hash(k++, 0, 71);
-  for (let i = 0; i < 160; i++) leaf(rnd() * w, rnd() * h * 0.16, 7 + rnd() * 9, 0.7 + rnd() * 0.3);
-  for (let s = 0; s < 11; s++) {
-    const x0 = (s + 0.3 + rnd() * 0.4) * (w / 11);
-    const len = h * (0.35 + rnd() * 0.6);
-    const amp = 3 + rnd() * 6, freq = 0.02 + rnd() * 0.03, phase = rnd() * 6.28;
-    for (let y = 0; y < len; y++) {
-      const x = x0 + Math.sin(y * freq + phase) * amp;
-      put(Math.round(x), y, 0.5);
-      put(Math.round(x) + 1, y, 0.45);
-      if (y % 7 === 0) {
-        const side = rnd() < 0.5 ? -1 : 1;
-        leaf(x + side * (3 + rnd() * 6), y, 5 + rnd() * 6 * (1 - y / len) + 2, 0.65 + rnd() * 0.35);
-      }
-    }
-  }
-  return data;
 }
