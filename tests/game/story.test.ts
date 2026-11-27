@@ -484,6 +484,37 @@ test("a scene's props lie over the beats' by id: the scene's win for what it nam
   expect(r.props.dispose).toHaveBeenCalledOnce();
 });
 
+test("a scene's last frame of props stays laid over the beats' until they have heard it end: a beam it put in never blinks out (Task 35)", () => {
+  const mine: PropView = { id: 'timber', state: 'jammed', x: 1, z: 2, yaw: 0 };
+  const theirs: PropView = { ...mine, key: 'timber.gateN' };
+  let over = false;
+  const beat: Beat = {
+    id: 'beams',
+    step(_c, inputs) {
+      if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'finalStart')) over = true;
+    },
+    props: () => (over ? [theirs] : []),
+  };
+  const r = rig({ beats: [beat] });
+  r.step();
+  r.cutscene.start('finalStart');
+  r.cutscene.props!.apply([mine]); // its last frame: the beam in
+  expect(r.props.apply).toHaveBeenLastCalledWith([mine]);
+  // It ends in a draw, before the beats can hear it: its props cleared and the beats' drawn, the beam stays.
+  r.cutscene.end();
+  r.cutscene.props!.apply([]);
+  expect(r.props.apply).toHaveBeenLastCalledWith([mine]);
+  r.system.draw();
+  expect(r.props.apply).toHaveBeenLastCalledWith([mine]);
+  // The next step the beats have heard it, and their own beam takes over.
+  r.step();
+  r.system.draw();
+  expect(r.props.apply).toHaveBeenLastCalledWith([theirs]);
+  r.step();
+  r.system.draw();
+  expect(r.props.apply).toHaveBeenLastCalledWith([theirs]);
+});
+
 test('the name entry opens when a beat asks, holds time, and its name reaches the beats as a named input', () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });

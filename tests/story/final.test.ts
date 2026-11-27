@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cellCenter, SIDE_UNIT } from '../../src/core/grid';
+import { cellCenter, SIDE_UNIT, worldToCell } from '../../src/core/grid';
+import { isYard } from '../../src/core/sectors';
 import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
@@ -14,7 +15,7 @@ import { makeBeats, runBeats } from '../../src/story/beats';
 import { makeFinalBeats } from '../../src/story/beats/final';
 import { presentIds } from '../../src/story/ending';
 import { F, mission } from '../../src/story/ids';
-import { insideGate, nearestGate } from '../../src/story/sites';
+import { gateLines, insideGate, nearestGate } from '../../src/story/sites';
 import { missionStatus } from '../../src/story/missions';
 import { newStory, type StorySave } from '../../src/story/state';
 
@@ -26,10 +27,10 @@ const DAY = CONFIG.STORY.windows.council;
 const world = createWorld(1);
 const TRUSTED = CONFIG.TRUST.levels[NEEDED - 1];
 
-const pose = (id: NpcId, i: number): NpcPose => {
-  const s = placeSpot('campfire', i);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
-};
+/** Where the cast stands: out in the maze, past the north gate, a row of them 2 m apart (the column walks the maze). */
+const OUT = insideGate(gateLines()[0], -12);
+const pose = (id: NpcId, i: number): NpcPose =>
+  ({ id, x: OUT.x + 2 * i, z: OUT.z, yaw: OUT.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
 
 interface Rig {
   ctx: StoryCtx;
@@ -92,6 +93,9 @@ const poseOf = (r: Rig, id: NpcId): NpcPose => r.ctx.poses.find((p) => p.id === 
 
 let r: Rig;
 beforeEach(() => { r = rig(); });
+
+/** Every one of the cast stands outside the Yard, so a catch test is a catch in the maze. */
+const castInMaze = (): boolean => rig().ctx.poses.every((p) => !isYard(worldToCell(p.x, p.z)));
 
 describe('the council', () => {
   test('Rook asking for the council plays it once with everyone present, then opens a talk with Rook', () => {
@@ -406,6 +410,30 @@ describe('the run', () => {
     expect(l.story.final!.taken).toEqual([column[column.length - 1], next]);
   });
 
+  test("a Husk on the maze side of a held gate cannot take the last follower back over its line in the Yard; on the maze side it can (Task 35)", () => {
+    expect(castInMaze()).toBe(true); // the cast stands out in the maze
+    const l = live();
+    const last = l.story.final!.column.at(-1)!;
+    const g = gateLines()[0];
+    const put = (back: number) => {
+      const s = insideGate(g, back);
+      l.ctx.poses = l.ctx.poses.map((p) => (p.id === last ? { ...p, x: s.x, z: s.z } : p));
+      return s;
+    };
+    const inYard = (s: { x: number; z: number }) => isYard(worldToCell(s.x, s.z));
+    // Just inside the line, with a Husk waiting just outside it, within the catch.
+    const yard = put(CATCH * 0.4), waiting = insideGate(g, -CATCH * 0.4);
+    expect([inYard(yard), inYard(waiting)]).toEqual([true, false]);
+    l.ctx.husks = [husk(4, waiting.x, waiting.z)];
+    expect(kinds(l.step(), 'removeHusk')).toEqual([]);
+    expect(l.story.final!.taken).toEqual([]);
+    // Over the line into the maze, the same Husk takes them.
+    const maze = put(-CATCH * 0.4 - 0.5);
+    expect(inYard(maze)).toBe(false);
+    expect(kinds(l.step(), 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 4 }]);
+    expect(l.story.final!.taken).toEqual([last]);
+  });
+
   test('a catch sounds the scream where it happened', () => {
     const l = live();
     const last = poseOf(l, l.story.final!.column.at(-1)!);
@@ -488,6 +516,41 @@ describe('the win', () => {
     const l = live();
     expect(scenes(l.step({ kind: 'panel', result: 'wrong' }, { kind: 'panel', result: 'incomplete' }))).toEqual([]);
     expect(scenes(rig().step({ kind: 'panel', result: 'win' }))).toEqual([]);
+  });
+});
+
+describe('the beams (P4-X35)', () => {
+  const beams = (l: Rig, beats = l.beats) => runBeats(beats, l.ctx, []).props.filter((p) => p.id === 'timber');
+
+  test('during the final run each held gate shows its beam; after the exit opens, none', () => {
+    expect(beams(r)).toEqual([]); // no run, no beams
+    const l = live();
+    // The jamming scene shows the beams going in, one gate at a time; the run's own come once it is over, watched or skipped.
+    expect(beams(l)).toEqual([]);
+    l.step({ kind: 'sceneDone', id: 'finalStart', skipped: true });
+    const shown = beams(l);
+    const gates = gateLines();
+    expect(gates).toHaveLength(4);
+    expect(shown).toHaveLength(gates.length);
+    expect(new Set(shown.map((b) => b.key)).size).toBe(gates.length); // each its own, so all four show at once
+    for (const g of gates) {
+      const opening = insideGate(g, 0);
+      const b = shown.find((p) => Math.hypot(p.x - opening.x, p.z - opening.z) < 1e-9);
+      expect(b, g.gate).toBeDefined();
+      expect(b!.state).toBe('jammed');
+      // Across the way: the beam's length (its +x, turned by three's rotation.y) lies square to the way out.
+      expect(Math.abs(Math.cos(b!.yaw) * g.out.x - Math.sin(b!.yaw) * g.out.z), g.gate).toBeLessThan(1e-9);
+      // The frame the jamming leaves the player's own gate in (P4-X27: a scene's prop yaw is minus the spot's).
+      expect(b!.yaw).toBeCloseTo(-opening.yaw, 12);
+    }
+    // A reload into the live run (its dusk save) has them from the first frame: the jamming is in the past.
+    expect(beams(l, makeFinalBeats())).toHaveLength(gates.length);
+    // The exit opens: none, through the ending and after it.
+    l.step({ kind: 'panel', result: 'win' });
+    expect(beams(l)).toEqual([]);
+    l.step({ kind: 'sceneDone', id: 'ending', skipped: false });
+    expect(beams(l)).toEqual([]);
+    expect(beams(l, makeFinalBeats())).toEqual([]);
   });
 });
 

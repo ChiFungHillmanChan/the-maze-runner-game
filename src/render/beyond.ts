@@ -64,7 +64,7 @@ function slopeGeometry(): THREE.BufferGeometry {
   for (let j = 0; j < SLOPE_ROWS; j++) {
     for (let i = 0; i < SLOPE_COLS; i++) {
       const a = j * row + i;
-      idx.push(a, a + 1, a + row, a + 1, a + row + 1, a + row); // facing up
+      idx.push(a, a + row, a + 1, a + 1, a + row, a + row + 1); // facing up: counter-clockwise seen from above
     }
   }
   const geo = new THREE.BufferGeometry();

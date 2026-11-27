@@ -11,6 +11,7 @@ import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
 import { chunkedInstances, type Chunked } from './chunks';
 import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
+import { EXIT_DOOR } from './props';
 import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
 
@@ -41,6 +42,12 @@ export interface MazeMeshes {
   /** One instance per fixed wall, across the chunks. */
   fixed: THREE.InstancedMesh[];
   boundary: THREE.InstancedMesh[];
+  /**
+   * The outer wall behind the exit door as it stands while the ending shows the world beyond (openExitWall): the same
+   * wall with a door-sized hole in it, hidden until then; and where the whole wall's instance is, to stand it down.
+   */
+  exitDoorway: THREE.Mesh;
+  exitWall: { mesh: THREE.InstancedMesh; index: number; matrix: THREE.Matrix4 };
   /**
    * One instance per shift wall, in the chunk of its edges[0]; `at` is indexed like `world.shiftWalls`. applyPoses
    * writes each wall's pose into its instance matrix, and each mesh's bounding sphere holds its walls at both rests.
@@ -155,12 +162,17 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const fixedEdges: number[] = [];
   for (let e = 0; e < world.fixed.length; e++) if (world.fixed[e] === 1) fixedEdges.push(e);
   const fixedBoxes = fixedEdges.map(edgeBox);
-  const fixed = wallInstances(staticGeo, wallMat, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls');
+  const fixed = wallInstances(staticGeo, wallMat, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls').meshes;
 
   const boundarySides: { cell: number; side: Dir }[] = [];
   for (let c = 0; c < CELL_COUNT; c++) for (const d of DIRS) if (edgeOfSide(c, d) < 0) boundarySides.push({ cell: c, side: d });
   const boundaryBoxes = boundarySides.map((s) => boundaryBox(s.cell, s.side));
-  const boundary = wallInstances(staticGeo, wallMat, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
+  const bounds = wallInstances(staticGeo, wallMat, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
+  const boundary = bounds.meshes;
+  const exitAt = bounds.at[boundarySides.findIndex((s) => s.cell === world.exit.cell && s.side === world.exit.side)];
+  const exitWall = { mesh: boundary[exitAt.chunk], index: exitAt.index, matrix: new THREE.Matrix4() };
+  exitWall.mesh.getMatrixAt(exitWall.index, exitWall.matrix);
+  const exitDoorway = buildExitDoorway(tex, world, exitWall.matrix);
 
   // Shift walls share one stone, tinted per instance with their zone's wall colour, and start on edges[0].
   const shift = chunkedInstances(wallGeometry(VISUAL_LEN, SHIFT_T, H), stoneMaterial(tex, 0xffffff), world.shiftWalls.length, (i, o) => {
@@ -239,12 +251,48 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   };
 
   group.add(
-    ...fixed, ...boundary, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor, locks.mesh,
+    ...fixed, ...boundary, exitDoorway, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor, locks.mesh,
     ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]),
   );
   return {
-    group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [], vaultGlyphs, coreGlyph,
+    group, fixed, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [],
+    vaultGlyphs, coreGlyph,
   };
+}
+
+/** Stands an instance down to nothing: its matrix scaled to zero, so it draws no pixel and no shadow. */
+const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/**
+ * The outer wall behind the exit door opens on the door's opening (true), so the world beyond (render/beyond) is seen
+ * through it while the ending shows it, or stands whole again (Task 18). Nothing else draws through the outer wall.
+ */
+export function openExitWall(m: MazeMeshes, open: boolean): void {
+  if (m.exitDoorway.visible === open) return;
+  const { mesh, index, matrix } = m.exitWall;
+  mesh.setMatrixAt(index, open ? GONE : matrix);
+  mesh.instanceMatrix.needsUpdate = true;
+  m.exitDoorway.visible = open;
+}
+
+/**
+ * The exit's stretch of outer wall (standing at `at`, its boundary instance's matrix) with EXIT_DOOR's opening cut in it,
+ * at the foot of the wall's middle: the jamb either side and the wall over the door, in the wall's own stone and tint.
+ */
+function buildExitDoorway(tex: Textures, world: World, at: THREE.Matrix4): THREE.Mesh {
+  const { w, h } = EXIT_DOOR;
+  const jamb = (VISUAL_LEN - w) / 2;
+  const pieces = [
+    ...[-1, 1].map((s) => wallGeometry(jamb, T, H).translate(s * (w + jamb) / 2, 0, 0)),
+    stoneFinish(new THREE.BoxGeometry(w, H - h, T, 1, 4, 1).translate(0, h + (H - h) / 2, 0), H),
+  ];
+  const mesh = new THREE.Mesh(mergeGeometries(pieces)!, stoneMaterial(tex, wallColor(sectorOfCell(world.exit.cell))));
+  for (const g of pieces) g.dispose();
+  at.decompose(mesh.position, mesh.quaternion, mesh.scale);
+  mesh.name = 'exitDoorway';
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.visible = false;
+  return mesh;
 }
 
 /** A piece `len` long and `thick` thick on `edge`'s line, standing at `at` (the edge's centre unless given). */
@@ -533,7 +581,7 @@ function scaleUVs(g: THREE.BufferGeometry, su: number, sv: number): void {
  * Static walls on `boxes`, coloured by sector, across the chunks. Thickness alternates along each line so overlaps
  * never share a face.
  */
-function wallInstances(geo: THREE.BufferGeometry, mat: THREE.Material, boxes: WallBox[], sectors: number[], name: string): THREE.InstancedMesh[] {
+function wallInstances(geo: THREE.BufferGeometry, mat: THREE.Material, boxes: WallBox[], sectors: number[], name: string): Chunked {
   return chunkedInstances(geo, mat, boxes.length, (i, o) => {
     const b = boxes[i];
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
@@ -542,7 +590,7 @@ function wallInstances(geo: THREE.BufferGeometry, mat: THREE.Material, boxes: Wa
     o.rotation.y = b.line === 'z' ? Math.PI / 2 : 0;
     o.scale.z = STATIC_T[parity] / T;
     return wallColor(sectors[i]);
-  }, { name, castShadow: true, receiveShadow: true }).meshes;
+  }, { name, castShadow: true, receiveShadow: true });
 }
 
 /** A wall-like mesh on `edge`'s line, centred at `at`. Later tasks move it by setting its position. */

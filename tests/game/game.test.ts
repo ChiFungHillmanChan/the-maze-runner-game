@@ -14,11 +14,15 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
-import type { Beat, Ending } from '../../src/story/beat';
+import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import { presetValues } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
+import { anchorOf, cellCenter } from '../../src/core/grid';
+import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
+import type { ExitProp } from '../../src/render/props';
+import type { RunSummary } from '../../src/ui/menus';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
 // layer (GameUi), the input and the pointer lock (Input, RunControl), the WebGL scene kit and the soundscape. A frame
@@ -78,7 +82,16 @@ const fakes = vi.hoisted(() => {
       onPenDone: (_h: unknown) => {},
     };
     readonly taskHud = { show() {} };
-    readonly exitPanel = { isOpen: false, open() {}, close() {} };
+    readonly exitPanel = {
+      isOpen: false, winning: false, opened: 0,
+      open(): void {
+        this.opened++;
+        this.isOpen = true;
+      },
+      close(): void {
+        this.isOpen = false;
+      },
+    };
     readonly pageOverlay = { isOpen: false };
     readonly root = {};
     use: unknown = null;
@@ -89,8 +102,8 @@ const fakes = vi.hoisted(() => {
     mapHeld = false;
     readonly holds: boolean[] = [];
     readonly toasts: string[] = [];
-    /** What the run gave its UI (UiRun): the map's knowledge among it. */
-    constructor(_root: unknown, readonly run: UiRun) {
+    /** What the run gave its UI (UiRun): the map's knowledge among it; and what the exit panel calls on a right or a wrong code. */
+    constructor(_root: unknown, readonly run: UiRun, readonly panelWon: () => void, readonly panelWrong: () => void) {
       Ui.last = this;
     }
     notify(text: string): void {
@@ -299,6 +312,8 @@ function memoryKv(): KV & { writes: number } {
  */
 function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
   const kv = over.kv ?? memoryKv();
+  /** What the session heard: each end's summary, and the save each death handed it to reload. */
+  const ended: RunSummary[] = [], deaths: SaveData[] = [];
   const writes = (): number => kv.writes;
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
@@ -312,7 +327,7 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
   const audio = new Proxy({}, { get: () => () => {} });
   const opts = {
     uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: new Promise(() => {}),
-    hooks: { menuOpen: () => false, onPause() {}, onEnd() {}, onDeath() {} },
+    hooks: { menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e), onDeath: (last: SaveData) => void deaths.push(last) },
   } as unknown as GameOptions;
   const game = new Game(opts);
   let now = 1000;
@@ -322,7 +337,7 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
     frames.shift()?.(now);
   };
   game.start();
-  return { game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer };
+  return { game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, ended, deaths };
 }
 
 const frames: FrameRequestCallback[] = [];
@@ -934,5 +949,185 @@ describe('the story wired in (Task 12)', () => {
     } finally {
       vi.stubGlobal('location', { search: '' });
     }
+  });
+});
+
+describe('the final run in play (Task 35)', () => {
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; writeFinal(spot: Spot): void; endRun(e: Ending): void; exitProp: ExitProp };
+  /** A beat that bends the rules (`rules.now`) and puts out props (`props.now`) as a test says, and keeps every input it hears. */
+  function ruler() {
+    const heard: StoryInput[] = [];
+    const rules = { now: {} as Partial<StoryRules> }, props = { now: [] as PropView[] };
+    const beat: Beat = { id: 'ruler', step: (_c, inputs) => void heard.push(...inputs), rules: () => rules.now, props: () => props.now };
+    fakes.story.make = () => [beat];
+    return { heard, rules, props };
+  }
+  /** Two steps: the beats bend the rules in the first, and the run holds to them from the next. */
+  const settle = (r: ReturnType<typeof rig>) => {
+    r.tick();
+    r.tick();
+  };
+
+  test("the story's rules reach the run: the gates held, the loud night, the pace and the sprint, and back", () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    settle(r);
+    const now = () => [g.run.gatesHeld === true, g.night.forceNoise, g.player.paceScale, g.player.sprintAllowed];
+    expect(now()).toEqual([false, false, 1, true]);
+    s.rules.now = { gatesHeld: true, noisy: true, pace: CONFIG.RESCUE.pace, sprint: false };
+    settle(r);
+    expect(now()).toEqual([true, true, CONFIG.RESCUE.pace, false]);
+    s.rules.now = {};
+    settle(r);
+    expect(now()).toEqual([false, false, 1, true]);
+  });
+
+  test('the held night: the clock stands at night 148 while the story holds it, fast or not, and runs on to the dawn once it lets go', () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    s.rules.now = { holdNight: true };
+    settle(r);
+    g.clock.jumpTo(night(41, CONFIG.FINAL.holdAt - 1));
+    for (let i = 0; i < 30; i++) r.tick(100);
+    expect(g.clock.timePoint()).toMatchObject({ day: 41, phase: 'night' });
+    expect(g.clock.t).toBeCloseTo(CONFIG.FINAL.holdAt, 9);
+    g.timeScale = 60;
+    for (let i = 0; i < 10; i++) r.tick(100);
+    expect(g.clock.t).toBeCloseTo(CONFIG.FINAL.holdAt, 9);
+    g.timeScale = 1;
+    s.rules.now = {};
+    for (let i = 0; i < 40; i++) r.tick(100);
+    expect(g.clock.timePoint()).toMatchObject({ day: 41, phase: 'dawn' });
+  });
+
+  test('no bedroll while the story forbids sleep', () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const shelter = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+    const c = toWorld(shelter, 0, 0);
+    g.clock.jumpTo(night(4, 30));
+    Object.assign(g.player, { x: c.x, z: c.z, yaw: Math.atan2(BEDROLL_ANCHOR.x - c.x, -(BEDROLL_ANCHOR.z - c.z)) });
+    settle(r);
+    expect(r.ui.use).toEqual({ kind: 'bedroll' });
+    s.rules.now = { sleep: false };
+    settle(r);
+    expect(r.ui.use).toBeNull();
+  });
+
+  test('E at the exit opens the panel only while the run is live; its codes reach the beats as panel inputs, and the run ends only on the end cue (P4-PF8)', () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.run.pages.fill(true);
+    g.clock.jumpTo(night(41, 60));
+    const { cell, side } = g.world.exit;
+    const a = anchorOf(cell, side), c = cellCenter(cell);
+    Object.assign(g.player, { x: c.x, z: c.z, yaw: Math.atan2(a.x - c.x, -(a.z - c.z)) });
+    settle(r);
+    expect(r.ui.use).toEqual({ kind: 'exit', cold: 'Not without the others.' });
+    r.input.next = { interact: true };
+    r.tick();
+    expect(r.ui.exitPanel.opened).toBe(0); // a cold dial: E does nothing
+    s.rules.now = { exitLive: true, holdNight: true, gatesHeld: true, noisy: true, sleep: false };
+    settle(r);
+    expect(r.ui.use).toEqual({ kind: 'exit' });
+    r.input.next = { interact: true };
+    r.tick();
+    expect(r.ui.exitPanel.opened).toBe(1);
+    const panel = () => s.heard.filter((i) => i.kind === 'panel');
+    r.ui.panelWrong();
+    r.tick();
+    expect(panel()).toEqual([{ kind: 'panel', result: 'wrong' }]);
+    r.ui.panelWon();
+    r.tick();
+    expect(panel()).toEqual([{ kind: 'panel', result: 'wrong' }, { kind: 'panel', result: 'win' }]);
+    // The door is down at once, for the ending to open on; the run plays on to the story's end cue.
+    expect(asRun(g).exitProp.door.visible).toBe(false);
+    for (let i = 0; i < 30; i++) r.tick(100);
+    expect(g.run.status).toBe('playing');
+    expect(r.ended).toEqual([]);
+  });
+
+  test("the roll call: the story's end carries its ending to the session's end screen (P4-PF8)", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const ending: Ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] };
+    asRun(g).endRun(ending);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, ending });
+  });
+
+  test("a death in the final run wakes on the council's evening, at the dusk and the spot the run began from (P4-PF7)", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 41, phase: 'dusk', t: 0.5 });
+    r.tick();
+    const spot = placeSpot('campfire', 0);
+    asRun(g).writeFinal(spot);
+    g.clock.jumpTo(night(41, 90));
+    r.tick();
+    asRun(g).flow({ kind: 'caught', night: 41 }); // the fade after a catch is black
+    const last = r.deaths.at(-1)!;
+    expect(last).toMatchObject({ cycle: 41, resume: 'dusk' });
+    g.stop();
+    const c = rig({ save: last, kv: r.kv });
+    expect(c.game.clock.timePoint()).toEqual({ day: 41, phase: 'dusk', t: 0 });
+    expect(c.game.player.x).toBeCloseTo(spot.x, 6);
+    expect(c.game.player.z).toBeCloseTo(spot.z, 6);
+    expect(c.game.player.yaw).toBe(spot.yaw);
+    c.tick(0);
+    c.tick();
+    expect(c.game.clock.timePoint()).toMatchObject({ day: 41, phase: 'dusk' });
+  });
+
+  test("the world beyond the door is seen through it from the frame the story shows it to the run's end: the door's light plane and the wall behind it make way (Task 18)", () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const exit = asRun(g).exitProp;
+    exit.setOpen(1);
+    settle(r);
+    const daylight = exit.getObjectByName('exitDaylight')!;
+    const shown = () => [daylight.visible, g.maze.exitDoorway.visible];
+    expect(shown()).toEqual([true, false]);
+    // Only the slope shown ('on', as the story's own latch reads it) opens the way.
+    s.props.now = [{ id: 'beyond', state: 'off', x: 0, z: 0, yaw: 0 }];
+    settle(r);
+    expect(shown()).toEqual([true, false]);
+    s.props.now = [{ id: 'beyond', state: 'on', x: 0, z: 0, yaw: 0 }];
+    settle(r);
+    expect(shown()).toEqual([false, true]); // the outer wall behind the door opens on the doorway
+    expect(exit.getObjectByName('exitFlood')!.visible).toBe(true);
+    // The ending over, its props cleared: the slope stays for the run that ends there (the story's latch), and so does the way to it.
+    s.props.now = [];
+    settle(r);
+    expect(shown()).toEqual([false, true]);
+  });
+
+  test('the held night is no clock jump, at any speed: the column walks on at Alt+3 (Task 35)', () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    const steps: StepFrame[] = [];
+    g.systems.push({ step: (f) => void steps.push(f), dispose: () => {} });
+    r.tick(0);
+    s.rules.now = { holdNight: true };
+    settle(r);
+    g.clock.jumpTo(night(41, CONFIG.FINAL.holdAt - 0.5));
+    r.tick(); // the jump itself
+    steps.length = 0;
+    for (let i = 0; i < 5; i++) r.tick(100); // up to the hold, and held
+    expect(g.clock.t).toBeCloseTo(CONFIG.FINAL.holdAt, 9);
+    g.timeScale = 60;
+    for (let i = 0; i < 10; i++) r.tick(100);
+    expect(g.clock.t).toBeCloseTo(CONFIG.FINAL.holdAt, 9);
+    expect(steps.length).toBeGreaterThan(10);
+    expect(steps.filter((f) => f.jumped)).toEqual([]);
+    // A real jump is still one.
+    g.clock.jumpTo(night(42, 10));
+    r.tick();
+    expect(steps.at(-1)!.jumped).toBe(true);
   });
 });

@@ -1,15 +1,16 @@
 import { CONFIG } from '../../config';
 import type { TimePoint } from '../../core/clock';
-import { SIDE_UNIT, cellCenter } from '../../core/grid';
+import { SIDE_UNIT, cellCenter, worldToCell } from '../../core/grid';
+import { isYard } from '../../core/sectors';
 import type { NpcId } from '../../people/cast';
 import { killNpc } from '../../people/lives';
 import { placeSpot, type Spot } from '../../people/places';
 import { hasFlag } from '../../people/state';
-import type { Beat, SceneSite, StageCall, StoryCtx, StoryCue, StoryRules } from '../beat';
+import type { Beat, PropView, SceneSite, StageCall, StoryCtx, StoryCue, StoryRules } from '../beat';
 import { columnFor, endingFor, presentIds } from '../ending';
 import { F, mission } from '../ids';
 import { completeMission } from '../missions';
-import { insideGate, nearestGate } from '../sites';
+import { gateLines, insideGate, nearestGate } from '../sites';
 import type { StorySave } from '../state';
 
 // Act 4 (C23, C24, C25): the council, the evening's choice, the final run as a column, and the win. The run lives in the
@@ -51,6 +52,18 @@ function exitSites(c: StoryCtx): SceneSite {
   };
 }
 
+/**
+ * The run's four beams (P4-X35): one timber jammed across each held gate's opening, each with its own key, so all four
+ * show at once. Yawed as a scene places one at a spot (P4-X27: a scene's prop yaw is minus its spot's), the frame the
+ * jamming scene leaves the player's own gate in.
+ */
+function beams(): PropView[] {
+  return gateLines().map((g) => {
+    const at = insideGate(g, 0);
+    return { id: 'timber', key: `timber.${g.gate}`, state: 'jammed', x: at.x, z: at.z, yaw: -at.yaw };
+  });
+}
+
 /** The gate nearest the sealed zone's door, and the spot FINAL.gateIn m inside it, facing in. */
 function gateSpot(c: StoryCtx): Spot {
   return insideGate(nearestGate(c.world.base.sealed.outside), FINAL.gateIn);
@@ -61,6 +74,11 @@ export function makeFinalBeats(): Beat[] {
   let councilCued = false;
   /** The exit has opened and the ending is playing: the column is out of reach of the Husks. */
   let won = false;
+  /**
+   * The jamming scene (finalStart) is cued and not yet over: it shows the beams going in, a gate at a time, so the run's
+   * own wait for it. A reload into the live run never plays it, and has them at once.
+   */
+  let jamming = false;
 
   const council: Beat = {
     id: 'final.council',
@@ -100,6 +118,7 @@ export function makeFinalBeats(): Beat[] {
       f.live = true;
       f.column = columnFor(c);
       f.taken = [];
+      jamming = true;
       const spot = gateSpot(c);
       out.push({ kind: 'finalSave', spot }, { kind: 'scene', id: 'finalStart', site: { gate: spot, crowd: f.column } });
     },
@@ -108,6 +127,7 @@ export function makeFinalBeats(): Beat[] {
   const run: Beat = {
     id: 'final.run',
     step(c, inputs, out: StoryCue[]) {
+      if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'finalStart')) jamming = false;
       const f = liveOf(c);
       if (!f) return;
       // The win: the door opens on the ending. From then the column is out, and no Husk takes anyone more.
@@ -116,12 +136,13 @@ export function makeFinalBeats(): Beat[] {
         const ending = endingFor(c.people, c.story);
         out.push({ kind: 'scene', id: 'ending', site: { ...exitSites(c), crowd: ending.out } });
       }
-      // A Husk within the catch of the last follower takes them, and goes.
+      // A Husk within the catch of the last follower takes them, and goes. Not one back in the Yard: the gates are held
+      // all the run and no Husk comes into the Yard, so one that reaches them reaches over the line (as for the player).
       for (const h of won ? [] : c.husks) {
         if (h.mode === 'flee' || h.mode === 'stunned') continue;
         const last = following(f).at(-1);
         const at = c.poses.find((p) => p.id === last);
-        if (last === undefined || !at || Math.hypot(h.x - at.x, h.z - at.z) > FINAL.catch) continue;
+        if (last === undefined || !at || Math.hypot(h.x - at.x, h.z - at.z) > FINAL.catch || isYard(worldToCell(at.x, at.z))) continue;
         f.taken.push(last);
         killNpc(c.people, last, c.tp.day);
         out.push({ kind: 'removeHusk', id: h.id }, { kind: 'sound', id: 'scream', at: { x: at.x, z: at.z } });
@@ -137,6 +158,10 @@ export function makeFinalBeats(): Beat[] {
     },
     rules(c): Partial<StoryRules> {
       return liveOf(c) ? { holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true } : {};
+    },
+    /** The four beams while the gates are held: from the end of the jamming scene to the door's opening. */
+    props(c): readonly PropView[] {
+      return liveOf(c) && !won && !jamming ? beams() : [];
     },
     stage(c): readonly StageCall[] {
       const f = liveOf(c);

@@ -477,9 +477,6 @@ test('prompt text: touch mode drops the E key hint, and the Use button carries t
   expect(useLabel({ kind: 'bedroll' }, none)).toBe('Sleep');
   expect(useLabel({ kind: 'exit' }, all)).toBe('Panel');
   expect(useLabel({ kind: 'exit' }, none)).toBeNull(); // the dark panel: dimmed, nothing to do
-  expect(promptText({ kind: 'coreDoor' }, all, false)).toBe('E  Open the sealed door');
-  expect(promptText({ kind: 'coreDoor' }, all, true)).toBe('Open the sealed door');
-  expect(useLabel({ kind: 'coreDoor' }, all)).toBe('Open');
   expect(useLabel(null, none)).toBeNull();
 });
 

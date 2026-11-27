@@ -49,7 +49,6 @@ const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhou
   stepOut: { prompt: 'Step out', verb: 'Step out' },
   bedroll: { prompt: 'Sleep until dawn', verb: 'Sleep' },
   exit: { prompt: 'Use the panel', verb: 'Panel' },
-  coreDoor: { prompt: 'Open the sealed door', verb: 'Open' },
   board: { prompt: 'Read the duty board', verb: 'Read' },
   chartBoard: { prompt: 'Read the Chart House board', verb: 'Read' },
 };
@@ -71,19 +70,27 @@ export function useText(t: UseTarget): { prompt: string; verb: string } {
   return USE[t.kind];
 }
 
-/** The exit panel stays dark, and does nothing, until every page is held. */
-const panelDark = (t: UseTarget, pages: boolean[]): boolean => t.kind === 'exit' && !exitUnlocked(pages);
+/**
+ * What the exit says while its panel does nothing, or null when it is there to use: its own line while the dial is cold
+ * (C22: by day, or after dark before the final run), else dark until every page is held.
+ */
+function panelShut(t: UseTarget, pages: boolean[]): string | null {
+  if (t.kind !== 'exit') return null;
+  if (t.cold !== undefined) return t.cold;
+  return exitUnlocked(pages) ? null : `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
+}
 
 /** The HUD prompt for `t`: 'E  Take the page' and so on. In touch mode the Use button carries the verb, so no key hint. */
 export function promptText(t: UseTarget, pages: boolean[], touch: boolean): string {
-  if (panelDark(t, pages)) return `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
+  const shut = panelShut(t, pages);
+  if (shut !== null) return shut;
   const text = useText(t).prompt;
   return touch ? text : `E  ${text}`;
 }
 
-/** The touch Use button's label for `t`, or null (dimmed) while nothing is in reach or the panel is dark. */
+/** The touch Use button's label for `t`, or null (dimmed) while nothing is in reach or the panel does nothing. */
 export function useLabel(t: UseTarget | null, pages: boolean[]): string | null {
-  return t === null || panelDark(t, pages) ? null : useText(t).verb;
+  return t === null || panelShut(t, pages) !== null ? null : useText(t).verb;
 }
 
 /**
@@ -321,7 +328,8 @@ export class GameUi {
       this.boardWasUp = this.board.isOpen;
       this.mapTick.reset(); // the mini map hides with the board, and comes back with it, on this step
     }
-    if (!this.mapTick.due(dt, blockingKey(world, tp))) return;
+    // The gates held or let go (the final run) change the walls at once: the tick is due on that frame (Task 16).
+    if (!this.mapTick.due(dt, blockingKey(world, tp, run.gatesHeld === true))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)

@@ -24,7 +24,7 @@ import type { RunSystem, StepFrame } from './system';
 // and opens the name entry when it is asked for and nothing is in its way (Task 34).
 
 /** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
-const BEYOND_SHOWN = 'on';
+export const BEYOND_SHOWN = 'on';
 
 /** A step's beat props with a scene's frame laid over them: the scene's win for each id it names, and the rest stay. */
 export function mergeProps(beats: readonly PropView[], scene: readonly PropView[]): PropView[] {
@@ -46,6 +46,12 @@ export class StorySystem implements RunSystem {
   private arrivalSaved: boolean;
   /** The grass slope and dawn sky beyond the exit door (render/beyond), in the scene from the start and hidden until the ending. */
   private readonly beyond: ReturnType<typeof createBeyond>;
+  /**
+   * The props of the last frame a scene drew, laid over the beats' until the beats have run again and heard it end: a
+   * scene ends in a draw, so the beats' props are still those of before it, and what it handed over (the player's own
+   * beam, Task 35) would blink out for a frame.
+   */
+  private sceneLast: readonly PropView[] = [];
   /** The name entry a beat asked for (its suggestion), waiting while a scene or a talk is up (P4-X17); null with none. */
   private nameAsked: string | null = null;
   /** An old save that passed the test unnamed is owed one name entry, at the first safe moment (P4-X17). */
@@ -77,8 +83,14 @@ export class StorySystem implements RunSystem {
       this.queue({ kind: 'sceneDone', id, skipped });
       this.sceneEnded(ended);
     };
-    // A scene's props lie over the beats' (Task 26): one it does not name stays, a core on the ground among them.
-    cutscene.setProps({ apply: (scene) => this.show(mergeProps(this.out?.props ?? [], scene)) });
+    // A scene's props lie over the beats' (Task 26): one it does not name stays, a core on the ground among them. Its
+    // last frame's stay laid over them until the beats have heard it end (sceneLast).
+    cutscene.setProps({
+      apply: (scene) => {
+        if (cutscene.filming()) this.sceneLast = scene;
+        this.show(mergeProps(this.out?.props ?? [], this.sceneLast));
+      },
+    });
     this.beyond = createBeyond(p.world.exit);
     p.kit.scene.add(this.beyond.group);
     this.arrivalSaved = hasFlag(people.state, mission('arrival'));
@@ -106,6 +118,11 @@ export class StorySystem implements RunSystem {
     return true;
   }
 
+  /** What a code on the live exit panel came to (the final run), for the next batch (P4-PF8). */
+  panel(result: 'win' | 'wrong' | 'incomplete'): void {
+    this.queue({ kind: 'panel', result });
+  }
+
   /** The clock's own events, for the next batch. A dawn's work is onDawn's: a sleep, a wake or a jump brings no events. */
   onClock(e: ClockEvent): void {
     this.queue({ kind: 'clock', e });
@@ -123,6 +140,7 @@ export class StorySystem implements RunSystem {
   step(f: StepFrame): void {
     if (f.jumped) this.director.jump(); // a wake, a Continue or a debug jump: no follower walks the jump
     this.run(f.dt, this.take());
+    this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
     const { flags } = this.p.people.state.story, out = this.out!;
@@ -141,7 +159,7 @@ export class StorySystem implements RunSystem {
 
   /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
   draw(): void {
-    if (!this.p.cutscene.filming()) this.show(this.props());
+    if (!this.p.cutscene.filming()) this.show(mergeProps(this.props(), this.sceneLast));
   }
 
   dispose(): void {
