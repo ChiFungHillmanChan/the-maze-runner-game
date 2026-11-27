@@ -5,7 +5,7 @@ import type { NpcId } from '../../people/cast';
 import { isAlive, keepOut, killNpc } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import { grantForecast, runnerStatusOn } from '../../people/runner';
-import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
+import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
 import type { Beat, PropView, Pt, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import { F } from '../ids';
 import { completeMission, missionStatus } from '../missions';
@@ -95,14 +95,11 @@ function crowdOf(c: StoryCtx): NpcId[] {
   return ids;
 }
 
-/**
- * Moves each one's trust by `event` (CONFIG.TRUST's `rescue` and `abandon`), and tells of any live special it unlocks.
- * Task 13 adds both to `TrustEvent`; the cast stands in until its branch is merged, and can go with it.
- */
+/** Moves each one's trust by `event` (CONFIG.TRUST's `rescue` and `abandon`), and tells of any live special it unlocks. */
 function trustAll(c: StoryCtx, ids: readonly NpcId[], event: 'rescue' | 'abandon', out: StoryCue[]): void {
   const changes: TrustChange[] = [];
   for (const id of ids) {
-    const change = applyTrust(c.people, id, event as string as TrustEvent, c.tp.day);
+    const change = applyTrust(c.people, id, event, c.tp.day);
     if (change) changes.push(change);
   }
   for (const text of specialNews(changes)) out.push({ kind: 'toast', text });
@@ -327,16 +324,23 @@ function stage(c: StoryCtx): readonly StageCall[] {
   }
 }
 
-/** Carrying him you go at half pace, and cannot sprint. */
+/**
+ * Carrying him you go at half pace, and cannot sprint. While he is out there, pinned or in the cache, no bed is offered:
+ * the night is sat out, at his side or awake at home, and its lures and breaches decide him (C14). A sleep would jump
+ * the clock past them to a dawn that frees him whatever happened.
+ */
 function rules(c: StoryCtx): Partial<StoryRules> {
-  return c.story.rescue?.phase === 'carried' ? { pace: R.pace, sprint: false } : {};
+  const phase = c.story.rescue?.phase;
+  if (phase === 'carried') return { pace: R.pace, sprint: false };
+  if (phase === 'pinned' || phase === 'cached') return { sleep: false };
+  return {};
 }
 
 const OBJECTIVES: Partial<Record<RescueState['phase'], string>> = {
   calling: 'Someone is calling for help. Find them before the gates close.',
   pinned: 'Ivo is hurt and cannot walk on his own. Talk to him, and decide.',
   carried: "Get Ivo to his cache, the slab in the dead end close by, or home if you can.",
-  cached: "Stay close to Ivo's cache. Keep the Husks from it until morning.",
+  cached: "Stay close to Ivo's cache and keep the Husks from it until morning. No sleep tonight.",
   free: 'Take Ivo home. He follows once you reach him.',
 };
 

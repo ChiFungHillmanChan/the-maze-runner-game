@@ -1,6 +1,5 @@
 import { CONFIG } from '../config';
-import { bfsDistances } from '../core/pathfind';
-import { DIRS, canPass, cellCenter, neighbor, type Walls } from '../core/grid';
+import { cellCenter } from '../core/grid';
 import type { Pt } from './beat';
 
 // The pure part of an escort (Phase 4): where a follower stands on the player's own path, and how a guide walks a
@@ -108,24 +107,6 @@ export function stepGuide(g: Guide, player: Pt, dt: number, speed: number = PLAY
     }
   }
   if (g.i >= g.route.length) g.done = true;
-}
-
-/** A shortest path of cells from `from` to `to`, both included, or null when no open way joins them. */
-export function routeCells(walls: Walls, from: number, to: number): number[] | null {
-  const dist = bfsDistances(walls, [to]);
-  if (dist[from] < 0) return null;
-  const cells = [from];
-  let c = from;
-  while (c !== to) {
-    let next = -1;
-    for (const d of DIRS) {
-      const n = canPass(walls, c, d) ? neighbor(c, d) : -1;
-      if (n >= 0 && dist[n] === dist[c] - 1) { next = n; break; }
-    }
-    c = next;
-    cells.push(c);
-  }
-  return cells;
 }
 
 /** The centres of `cells`, in order: a route a guide can walk. */

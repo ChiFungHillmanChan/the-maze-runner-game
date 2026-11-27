@@ -149,7 +149,8 @@ describe('the first run and the trap', () => {
   test('every seed 1..10 has a first-run route and trap dead ends in every zone', () => {
     for (const seed of SEEDS) {
       const { world, walls } = built(seed);
-      const route = firstRunRoute(world, walls);
+      const route = firstRunRoute(world, walls)!;
+      expect(route, `seed ${seed}`).not.toBeNull();
       const landmark = world.landmarks.find((l) => l.zone === 0 && l.slot === 0)!;
       expect(route.cells.at(-1), `seed ${seed}`).toBe(landmark.cell);
       expect(route.gate.gate).toBe(nearestGate(landmark.cell).gate);
@@ -161,10 +162,10 @@ describe('the first run and the trap', () => {
     }
   });
 
-  test('a trap cell is none of: a vault, the sealed block, the exit, a hide spot, the Yard, or open on two sides', () => {
+  test('a trap cell is none of: a vault, the sealed block, the exit, a hide spot, a Husk burrow, the Yard, or open on two sides', () => {
     for (const seed of [1]) {
       const { world, walls } = built(seed);
-      const barred = new Set([...world.vaults.map((v) => v.cell), ...world.hideSpots.map((h) => h.cell), world.exit.cell]);
+      const barred = new Set([...world.vaults.map((v) => v.cell), ...world.hideSpots.map((h) => h.cell), world.exit.cell, ...world.burrows]);
       for (let c = 0; c < CELL_COUNT; c++) {
         if (barred.has(c) || isYard(c)) expect(trapCellOk(world, walls, c)).toBe(false);
         if (trapCellOk(world, walls, c)) {
@@ -176,9 +177,17 @@ describe('the first run and the trap', () => {
     }
   });
 
+  test('firstRunRoute is null, never a throw, when no way joins the gate to the landmark or the world has none', () => {
+    const { world, walls } = built(1);
+    expect(firstRunRoute(world, new Uint8Array(EDGE_COUNT).fill(1))).toBeNull();
+    const zoneA = SECTORS.findIndex((s) => s.letter === 'A');
+    const bare: World = { ...world, landmarks: world.landmarks.filter((l) => !(l.zone === zoneA && l.slot === 0)) };
+    expect(firstRunRoute(bare, walls)).toBeNull();
+  });
+
   test('firstRunSeconds is the walked round trip at the player\'s pace', () => {
     const { world, walls } = built(1);
-    const route = firstRunRoute(world, walls);
+    const route = firstRunRoute(world, walls)!;
     expect(firstRunSeconds(route)).toBeCloseTo((2 * route.cells.length * CONFIG.CELL) / walk);
     expect(firstRunSeconds({ cells: [] })).toBe(0);
   });
@@ -206,7 +215,7 @@ describe('the rescue site', () => {
         expect(steps(walls, site.ivo, site.cache), label).toBeGreaterThanOrEqual(cacheSteps[0]);
         expect(steps(walls, site.ivo, site.cache), label).toBeLessThanOrEqual(cacheSteps[1]);
         expect(openSides(walls, site.cache), label).toBe(1);
-        const barred = new Set([...world.vaults.map((v) => v.cell), ...world.hideSpots.map((h) => h.cell), world.exit.cell]);
+        const barred = new Set([...world.vaults.map((v) => v.cell), ...world.hideSpots.map((h) => h.cell), world.exit.cell, ...world.burrows]);
         for (const c of [site.ivo, site.cache]) {
           expect(barred.has(c), label).toBe(false);
           expect(isYard(c), label).toBe(false);
@@ -223,6 +232,31 @@ describe('the rescue site', () => {
     expect(rescueSite(world, walls, from, 0, 2, DAY)).toEqual(rescueSite(world, walls, from, 0, 2, DAY));
     const sites = new Set([DAY, DAY + 1, DAY + 2, DAY + 3, DAY + 4, DAY + 5].map((d) => JSON.stringify(rescueSite(world, walls, from, 0, 2, d))));
     expect(sites.size).toBeGreaterThan(1);
+  });
+
+  test('no site stands in a Husk burrow: one would put a Husk rising beside Ivo, or burn one in the trap with no lure', () => {
+    for (const seed of SEEDS) {
+      const { world, walls } = built(seed);
+      for (const b of world.burrows) expect(trapCellOk(world, walls, b), `seed ${seed} burrow ${b}`).toBe(false);
+    }
+    // A site and a trap cell found on a world, then the same world with burrows in them: neither is chosen again.
+    let checked = 0;
+    for (const seed of SEEDS) {
+      const { world, walls } = built(seed);
+      for (const zone of SECTORS.map((s) => s.id)) {
+        const from = standing(world, zone);
+        const site = rescueSite(world, walls, from, zone, seed, DAY);
+        if (!site) continue;
+        const trap = Array.from({ length: CELL_COUNT }, (_, c) => c).find((c) => trapCellOk(world, walls, c))!;
+        const burrowed: World = { ...world, burrows: [...world.burrows, site.ivo, site.cache, trap] };
+        const again = rescueSite(burrowed, walls, from, zone, seed, DAY);
+        const label = `seed ${seed} zone ${zone}`;
+        if (again) for (const c of [again.ivo, again.cache]) expect(burrowed.burrows, label).not.toContain(c);
+        expect(trapCellOk(burrowed, walls, trap), label).toBe(false);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(SEEDS.length);
   });
 
   test('a seed with no rescue site returns null (a retry), never throws', () => {

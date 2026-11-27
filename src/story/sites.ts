@@ -121,13 +121,18 @@ const openSides = (walls: Walls, c: number): number => DIRS.filter((d) => canPas
 
 const barredByWorld = new WeakMap<World, (c: number) => boolean>();
 
-/** The cells no site stands in: the Yard, the sealed block, a vault, a hide spot and the exit. Built once per world. */
+/**
+ * The cells no site stands in: the Yard, the sealed block, a vault, a hide spot, the exit and a Husk's burrow (a Husk
+ * rises in it every night: beside Ivo, or in the trap with no lure). Built once per world.
+ */
 function barredCells(world: World): (c: number) => boolean {
   let barred = barredByWorld.get(world);
   if (!barred) {
     const vaults = new Set(world.vaults.map((v) => v.cell));
     const hides = new Set(world.hideSpots.map((h) => h.cell));
-    barred = (c) => isYard(c) || inSealed(world.base.sealed, c) || vaults.has(c) || hides.has(c) || c === world.exit.cell;
+    const burrows = new Set(world.burrows);
+    barred = (c) =>
+      isYard(c) || inSealed(world.base.sealed, c) || vaults.has(c) || hides.has(c) || burrows.has(c) || c === world.exit.cell;
     barredByWorld.set(world, barred);
   }
   return barred;
@@ -167,7 +172,7 @@ export function rescueSite(world: World, walls: Walls, from: number, zone: numbe
 
 // ---- the trap and the first run ----
 
-/** C20: a dead end of zones A to F that is not a vault, the sealed block, the exit or a hide spot, in `walls`. */
+/** C20: a dead end of zones A to F that is not a vault, the sealed block, the exit, a hide spot or a burrow, in `walls`. */
 export function trapCellOk(world: World, walls: Walls, cell: number): boolean {
   return sectorOfCell(cell) >= 0 && openSides(walls, cell) === 1 && !barredCells(world)(cell);
 }
@@ -176,14 +181,17 @@ const ZONE_A = SECTORS.findIndex((s) => s.letter === 'A');
 
 export interface FirstRunRoute { gate: GateLine; cells: number[] }
 
-/** The first run's way: the gate nearest zone A's first landmark, and the cells from that gate's Yard cell to the landmark. */
-export function firstRunRoute(world: World, walls: Walls): FirstRunRoute {
+/**
+ * The first run's way: the gate nearest zone A's first landmark, and the cells from that gate's Yard cell to the
+ * landmark. Null when there is no such landmark or no way to it: Phase 3's connectivity rules it out, but the beat asks
+ * in play, so a world that breaks it costs only the guided run (Mara says it is too late), never a throw.
+ */
+export function firstRunRoute(world: World, walls: Walls): FirstRunRoute | null {
   const landmark = world.landmarks.find((l) => l.zone === ZONE_A && l.slot === 0);
-  if (!landmark) throw new Error('the world has no landmark for the first run');
+  if (!landmark) return null;
   const gate = nearestGate(landmark.cell);
   const cells = astar(walls, GATE_CELLS[gate.gate][0], landmark.cell, Infinity);
-  if (!cells) throw new Error(`no first-run route from gate ${gate.gate} to the landmark`);
-  return { gate, cells };
+  return cells ? { gate, cells } : null;
 }
 
 /**

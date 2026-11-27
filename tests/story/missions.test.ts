@@ -239,6 +239,12 @@ describe('the copy', () => {
     expect(OBJECTIVES.place).toBe('Work a duty with three different people.');
   });
 
+  test("the rescue's objective sends the player out late on their own run, never to wait at the gates", () => {
+    // It starts only out in the player's zone on a day they run, late in the day (the rescue beat's tryStart).
+    expect(OBJECTIVES.rescue).toBe("Runners don't all come back. On a day you run, stay out late in your zone, and look.");
+    expect(OBJECTIVES.rescue).not.toMatch(/watch|gate/i);
+  });
+
   // Ruling P4-X5: the tab shows a mission from its window, so its words may name only the people the player already
   // knows in that role by then. Everyone else (the whisperers above all) waits for their own scene.
   const KNOWN: Partial<Record<MissionId, readonly string[]>> = {

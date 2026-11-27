@@ -2,10 +2,10 @@ import { CONFIG } from '../../config';
 import type { World } from '../../core/world';
 import { cellCenter, worldToCell } from '../../core/grid';
 import { isYard } from '../../core/sectors';
-import { CAST, type NpcId } from '../../people/cast';
+import { CAST } from '../../people/cast';
 import { runnerStatusOn } from '../../people/runner';
 import { CHART_BOARD, COURSE } from '../../people/runnerPlaces';
-import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange, type TrustEvent } from '../../people/state';
+import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
 import type { Beat, Pt, StoryCtx, StoryCue, StoryInput } from '../beat';
 import { routePoints } from '../escort';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type SceneId } from '../ids';
@@ -24,8 +24,6 @@ import { earlyFlash, fastPass, passScenes } from '../testHooks';
 
 /** Flag: the test's intro has been cued, so a reload on the same day does not play it again. */
 const TEST_INTRO = 'test.intro';
-/** Flag prefix: `block.<npc>` is the day that person was last charged for a gate block (at most once a day each). */
-const BLOCKED = 'block.';
 /** A step longer than this many metres is a jump (a scene's hand-back, a debug move), never a walk through a gate. */
 const JUMP = 3;
 /** Metres inside the gate's opening where Mara waits to take you on the first run. */
@@ -34,9 +32,6 @@ const MARA_BACK = 2.5;
 const SPECIAL_MARA = 'special.mara';
 /** The flag a talk sets when a duty is worked: `duty.<npc>`. */
 const DUTY = 'duty.';
-
-/** Phase 4's `rule` trust event (Task 13 adds it to `TrustEvent`; CONFIG.TRUST.rule is its value). */
-const RULE = 'rule' as TrustEvent;
 
 const CAST_IDS: ReadonlySet<string> = new Set(CAST.map((d) => d.id));
 
@@ -107,17 +102,13 @@ function placeBeat(): Beat {
 
 /**
  * Beat 4's blocks: until you are a runner, crossing out through an open gate in day or dusk brings a pair to turn you back.
- * The four pairs take turns; each costs `rule` trust with both, at most once a day with each.
+ * The four pairs take turns; each costs `rule` trust with both, at most once a day with each (applyTrust counts `rule`
+ * once a day). An older build marked each charge with a `block.<npc>` flag: a save that holds them loads, and they are
+ * ignored.
  */
 function gateBeat(): Beat {
   let prev: Pt | null = null;
   let waiting: { scene: SceneId; line: GateLine } | null = null;
-  const charge = (c: StoryCtx, id: NpcId): TrustChange | null => {
-    const flag = BLOCKED + id;
-    if (flagsOf(c)[flag] === dayOf(c)) return null;
-    setFlag(c.people, flag, dayOf(c));
-    return applyTrust(c.people, id, RULE, dayOf(c));
-  };
   return {
     id: 'act1.gates',
     step(c, inputs, out) {
@@ -138,7 +129,7 @@ function gateBeat(): Beat {
       if (!line) return;
       const turn = c.story.gateBlocks % GATE_SCENES.length;
       const scene = GATE_SCENES[turn];
-      const changes = GATE_PAIRS[turn].map((id) => charge(c, id));
+      const changes = GATE_PAIRS[turn].map((id) => applyTrust(c.people, id, 'rule', dayOf(c)));
       c.story.gateBlocks++;
       waiting = { scene, line };
       out.push({ kind: 'scene', id: scene, site: { gate: gateSpot(line) } });
@@ -215,16 +206,21 @@ function nameBeat(memo: Memo): Beat {
   };
 }
 
-/** The first run's route, worked out once a day and a world: the way, the out-and-back points a guide walks, and the landmark. */
-interface RouteCache {
-  world: World;
-  day: number;
+/** The first run's way: the route, the out-and-back points a guide walks, and the landmark. */
+interface FirstRunWay {
   route: FirstRunRoute;
   /** The guide's two legs: out to the landmark, then back to the gate. Each is one array for good, so the game sees no change. */
   out: readonly Pt[];
   back: readonly Pt[];
   landmark: Pt;
   seconds: number;
+}
+
+/** The first run's way, worked out once a day and a world; null, kept so, when the world has none (firstRunRoute). */
+interface RouteCache {
+  world: World;
+  day: number;
+  way: FirstRunWay | null;
 }
 
 /** Beat 6 (C12) and Pell's board: Mara waits at the gate, takes you out to the first landmark and back; or, a day late, your own return counts. */
@@ -235,15 +231,16 @@ function firstRunBeat(): Beat {
   let wasIn: boolean | null = null;
   let cache: RouteCache | null = null;
 
-  const routeFor = (c: StoryCtx): RouteCache => {
-    if (cache && cache.world === c.world && cache.day === dayOf(c)) return cache;
+  const routeFor = (c: StoryCtx): FirstRunWay | null => {
+    if (cache && cache.world === c.world && cache.day === dayOf(c)) return cache.way;
     const route = firstRunRoute(c.world, c.walls);
-    const there = routePoints(route.cells);
-    cache = {
-      world: c.world, day: dayOf(c), route, out: there, back: there.slice(0, -1).reverse(),
+    const there = route ? routePoints(route.cells) : [];
+    const way = route && {
+      route, out: there, back: there.slice(0, -1).reverse(),
       landmark: cellCenter(route.cells[route.cells.length - 1]), seconds: firstRunSeconds(route),
     };
-    return cache;
+    cache = { world: c.world, day: dayOf(c), way };
+    return way;
   };
   /** The run is Mara's to give today: you are on your first day out, and it is not done. */
   const offered = (c: StoryCtx): boolean =>
@@ -270,7 +267,8 @@ function firstRunBeat(): Beat {
       if (status !== 'first') return;
       if (state === 'idle' && inputs.some((i) => i.kind === 'signal' && i.signal === 'firstRun' && i.npc === 'mara')) {
         const r = routeFor(c);
-        if (c.tp.phase === 'day' && r.seconds + CONFIG.FIRST_RUN.margin <= gatesShutIn(c.tp)) {
+        // With no way to the landmark she cannot take you either: the run falls to your own return, as when it is late.
+        if (r && c.tp.phase === 'day' && r.seconds + CONFIG.FIRST_RUN.margin <= gatesShutIn(c.tp)) {
           state = 'scene';
           out.push({ kind: 'scene', id: 'firstRun', site: { gate: gateSpot(r.route.gate) } });
         } else {
@@ -279,11 +277,12 @@ function firstRunBeat(): Beat {
       }
       if (state === 'scene' && sceneDone(inputs, 'firstRun')) state = 'guiding';
       if (state !== 'guiding') return;
-      if (c.tp.phase !== 'day') {
+      const way = routeFor(c);
+      if (c.tp.phase !== 'day' || !way) {
         state = 'over';
         return;
       }
-      if (!reached && near(c.player, routeFor(c).landmark, CONFIG.FIRST_RUN.reach)) {
+      if (!reached && near(c.player, way.landmark, CONFIG.FIRST_RUN.reach)) {
         reached = true;
         out.push({ kind: 'say', who: 'mara', text: MARA_REACHED });
       }
@@ -300,11 +299,12 @@ function firstRunBeat(): Beat {
       }
     },
     stage(c) {
-      if (!offered(c)) return [];
-      if (state === 'guiding') return [{ id: 'mara', role: { kind: 'guide', route: reached ? routeFor(c).back : routeFor(c).out } }];
+      const way = offered(c) ? routeFor(c) : null;
+      if (!way) return [];
+      if (state === 'guiding') return [{ id: 'mara', role: { kind: 'guide', route: reached ? way.back : way.out } }];
       const waits = state === 'scene' || (state === 'idle' && c.tp.phase === 'day' && c.tp.t < CONFIG.FIRST_RUN.waitUntil);
       if (!waits) return [];
-      const g = routeFor(c).route.gate;
+      const g = way.route.gate;
       const at = insideGate(g, MARA_BACK);
       return [{ id: 'mara', role: { kind: 'hold', spot: { x: at.x, z: at.z, yaw: outYaw(g) } } }];
     },

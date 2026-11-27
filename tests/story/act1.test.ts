@@ -1,16 +1,20 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { cellCenter } from '../../src/core/grid';
+import { CELL_COUNT, EDGE_COUNT, cellCenter, type Walls } from '../../src/core/grid';
+import { newRun } from '../../src/core/rules';
+import { loadSlot, saveSlot, type KV } from '../../src/core/save';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
+import { dawnSave } from '../../src/game/runFlow';
 import { CAST, type NpcId } from '../../src/people/cast';
 import { becomeRunner, newRunner } from '../../src/people/runner';
 import { CHART_BOARD, COURSE } from '../../src/people/runnerPlaces';
 import type { TestEvent } from '../../src/people/runnerTest';
-import { SPECIALS, livePeople, newPeople, setFlag } from '../../src/people/state';
+import { SPECIALS, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput, StoryPlayer } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
+import { missionStatus } from '../../src/story/missions';
 import { runBeats } from '../../src/story/beats';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type MissionId, type SceneId } from '../../src/story/ids';
 import { firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, insideGate } from '../../src/story/sites';
@@ -34,15 +38,16 @@ const worldOf = (seed: number): World => {
 /** One run of the beats: the people, the runner block and the story they act on, stepped frame by frame. */
 class Rig {
   readonly beats = makeAct1Beats();
-  readonly people = livePeople(newPeople());
   readonly runner = newRunner();
   readonly story = newStory();
   talking: NpcId | null = null;
   player: StoryPlayer = { x: COURSE.post.x, z: COURSE.post.z, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true };
   tp: TimePoint = tpAt(1, 'day', 100);
+  /** The walls the beats see, in place of the clock's (`wallsAt`) when set. */
+  walls: Walls | null = null;
   last: ReturnType<typeof runBeats> | null = null;
 
-  constructor(readonly seed = 1) {}
+  constructor(readonly seed = 1, readonly people: PeopleState = livePeople(newPeople())) {}
 
   get flags(): Record<string, number> { return this.people.story.flags; }
 
@@ -65,7 +70,7 @@ class Rig {
     const world = worldOf(this.seed);
     const c: StoryCtx = {
       seed: this.seed, world, tp: this.tp, dt: 1 / 60, people: this.people, runner: this.runner,
-      zone: null, story: this.story, run: {} as StoryCtx['run'], walls: wallsAt(world, this.tp, { coreDoorOpen: false }),
+      zone: null, story: this.story, run: {} as StoryCtx['run'], walls: this.walls ?? wallsAt(world, this.tp, { coreDoorOpen: false }),
       player: this.player, poses: [], husks: [], seenBy: () => false, talking: this.talking,
     };
     this.last = runBeats(this.beats, c, inputs);
@@ -162,6 +167,32 @@ describe('the gate blocks', () => {
     expect(rig.people.trust.rook).toBe(50 + 2 * rule);
     expect(rig.people.trust.bram).toBe(50 + 2 * rule);
     expect(rig.story.gateBlocks).toBe(5);
+    // The once a day is applyTrust's own: a block writes no flag of its own into the save.
+    expect(Object.keys(rig.flags).filter((f) => f.startsWith('block.'))).toEqual([]);
+  });
+
+  test("a save holding an older build's block.* flags still loads and plays: the flags are ignored", () => {
+    // An older build marked each gate block's charge with `block.<npc>`, the day it was made. Such a save loads through
+    // the real save code with the flags as they were, and they change nothing: today's charge is still made, once.
+    const old = livePeople(newPeople());
+    const pair = GATE_PAIRS[0];
+    for (const id of new Set(GATE_PAIRS.flat())) setFlag(old, `block.${id}`, 2);
+    const store = new Map<string, string>();
+    const kv: KV = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+    const save = dawnSave(1, 1, newRun(), { x: 0, z: 0, yaw: 0 }, new Array<number>(CELL_COUNT).fill(-1), old, newRunner(), newStory());
+    expect(saveSlot(kv, 3, save, [])).toBe(true);
+    const back = loadSlot(kv, 3)!;
+    expect(back.people.story.flags[`block.${pair[0]}`]).toBe(2);
+    const rig = new Rig(1, livePeople(back.people)).done('trailer', 'arrival').at(2, 'day', 200);
+    lifted(rig);
+    expect(rig.scenes(crossGate(rig, 0))).toEqual([GATE_SCENES[0]]);
+    for (const id of pair) expect(rig.people.trust[id], id).toBe(50 + CONFIG.TRUST.rule);
+    rig.step(sceneDone(GATE_SCENES[0]));
+    expect(rig.story.gateBlocks).toBe(1);
+    // Nothing new is written beside them, and they stand as loaded.
+    const blocks = Object.entries(rig.flags).filter(([f]) => f.startsWith('block.'));
+    expect(blocks.map(([f]) => f).sort()).toEqual([...new Set(GATE_PAIRS.flat())].map((id) => `block.${id}`).sort());
+    expect(blocks.every(([, d]) => d === 2)).toBe(true);
   });
 
   test('a rule charge that stands at a special\'s level toasts the special it unlocks, once', () => {
@@ -368,8 +399,19 @@ describe('the first run', () => {
   }
   const routeOf = (rig: Rig) => {
     const world = worldOf(rig.seed);
-    return firstRunRoute(world, wallsAt(world, rig.tp, { coreDoorOpen: false }));
+    return firstRunRoute(world, wallsAt(world, rig.tp, { coreDoorOpen: false }))!;
   };
+
+  test('with no way out to the landmark nothing throws: Mara does not wait at a gate, and says it is too late', () => {
+    const rig = firstDay();
+    rig.walls = new Uint8Array(EDGE_COUNT).fill(1); // every wall shut: no route from any gate
+    expect(() => rig.step()).not.toThrow();
+    expect(rig.last!.stage).toEqual([]);
+    expect(rig.step(signal)).toEqual([{ kind: 'say', who: 'mara', text: expect.stringContaining('Too late') }]);
+    for (let i = 0; i < 3; i++) expect(rig.step()).toEqual([]);
+    expect(rig.last!.stage).toEqual([]);
+    expect(missionStatus('firstrun', rig.flags, DAY)).toBe('open');
+  });
 
   test('Mara holds at the route\'s gate until waitUntil, then is released', () => {
     const rig = firstDay();
