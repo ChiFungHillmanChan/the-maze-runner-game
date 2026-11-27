@@ -7,8 +7,9 @@
   "scripts": {
     "dev": "vite",
     "dev:lan": "vite --host",
-    "bake": "npm run bake:people",
+    "bake": "npm run bake:people && npm run bake:kit",
     "bake:people": "node scripts/bake-people.mjs",
+    "bake:kit": "node scripts/bake-kit.mjs",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"

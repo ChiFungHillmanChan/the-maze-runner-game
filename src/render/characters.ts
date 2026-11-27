@@ -90,6 +90,11 @@ export interface BodyTemplate {
   parts: readonly string[];
 }
 
+/** A body's one material: flat-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
+export function figureMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true });
+}
+
 function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
   const out: THREE.SkinnedMesh[] = [];
   root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) out.push(o as THREE.SkinnedMesh); });
@@ -212,7 +217,7 @@ function* prepareBodySteps(root: THREE.Object3D, height: number): Steps<BodyTemp
   const merged = yield* mergeParts(geometries);
   if (!merged) throw new Error('prepareBody: the parts would not merge');
 
-  const mesh = new THREE.SkinnedMesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true }));
+  const mesh = new THREE.SkinnedMesh(merged, figureMaterial());
   mesh.name = 'figure';
   yield;
   first.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
