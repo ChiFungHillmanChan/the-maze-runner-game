@@ -108,11 +108,11 @@ describe('the council', () => {
     expect(scenes(r.step())).toEqual([]);
   });
 
-  test('the council crowd is the people in the base and up, the same as the column draws from', () => {
+  test('the council crowd is the people in the base, asleep or not, the same as the column draws from', () => {
     r.ctx.poses = r.ctx.poses.map((p) => (p.id === 'mara' ? { ...p, activity: 'away' as const } : p.id === 'kit' ? { ...p, activity: 'sleep' as const } : p));
     setFlag(r.ctx.people, F.council, DAY);
     const [cue] = kinds(r.step(), 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
-    expect(cue.site?.crowd).toEqual(CAST.map((d) => d.id).filter((id) => id !== 'mara' && id !== 'kit'));
+    expect(cue.site?.crowd).toEqual(CAST.map((d) => d.id).filter((id) => id !== 'mara'));
     expect(cue.site?.crowd).toEqual(presentIds(r.ctx));
   });
 
@@ -209,6 +209,35 @@ describe('the start', () => {
     r.ctx.tp = { day: DAY + 1, phase: 'day', t: 5 };
     expect(kinds(r.step(), 'finalSave')).toEqual([]);
     expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
+  });
+
+  test('a start in the night finds the people in bed and takes them into the column', () => {
+    choose(r, 'tonight');
+    r.ctx.poses = r.ctx.poses.map((p) => ({ ...p, activity: 'sleep' as const, onStage: false }));
+    r.ctx.tp = { day: DAY, phase: 'night', t: CONFIG.NIGHT - 30 };
+    const cues = r.step();
+    expect(scenes(cues)).toEqual(['finalStart']);
+    expect(r.story.final?.column).toEqual(['rook', 'mara', 'ewan', 'kit']);
+    // And a runner still out past the gate is not.
+    const x = rig();
+    choose(x, 'tonight');
+    x.ctx.poses = x.ctx.poses.map((p) => (p.id === 'mara' ? { ...p, activity: 'away' as const } : { ...p, activity: 'sleep' as const }));
+    x.ctx.tp = { day: DAY, phase: 'night', t: 100 };
+    x.step();
+    expect(x.story.final?.column).toEqual(['rook', 'ewan', 'kit']);
+  });
+
+  test('the missed-night toast is true whichever phase the player is out in', () => {
+    for (const phase of ['dusk', 'night'] as const) {
+      const x = rig();
+      choose(x, 'tonight');
+      x.ctx.player.inBase = false;
+      x.ctx.tp = { day: DAY, phase, t: 10 };
+      const [toast] = kinds(x.step(), 'toast') as Extract<StoryCue, { kind: 'toast' }>[];
+      expect(toast.text, phase).not.toMatch(/tomorrow/i);
+      expect(toast.text).toMatch(/next dusk/);
+      expect(x.story.final?.day).toBe(DAY + 1);
+    }
   });
 
   test('a dusk the clock jumped over still starts it: the first frame in the night of the final day', () => {
