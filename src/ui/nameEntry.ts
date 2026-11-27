@@ -47,6 +47,8 @@ export class NameEntry {
   private readonly ok: HTMLButtonElement;
   private readonly doc: Document;
   private onDone: ((name: string) => void) | null = null;
+  /** The keys pressed down since the panel opened, by `code` (or `key` with none): only their auto-repeats count. */
+  private readonly pressed = new Set<string>();
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
@@ -83,6 +85,7 @@ export class NameEntry {
     this.onDone = onDone;
     this.input.value = suggestion;
     this.showReason(null);
+    this.pressed.clear();
     this.root.hidden = false;
     this.guardKeys(true);
     this.input.focus();
@@ -116,11 +119,24 @@ export class NameEntry {
    * The panel owns the keyboard while it is open, wherever focus is (a tap on the backdrop can still move it to the
    * page): the keys are taken on the document in the capture phase, before the game's own listeners, and go no further.
    * Enter submits unless it is the button's own press, which the browser turns into the button's click.
+   * A key still held down from before the panel opened (the Space or Esc held to skip the scene before it) auto-repeats
+   * into it: those repeats type nothing and submit nothing, until the key has been let go of and pressed here.
    */
   private readonly onKey = (e: KeyboardEvent): void => {
     const k = nameKey(e.key, this.input.value);
     if (k.consumed) e.stopPropagation();
-    if (e.type === 'keydown' && k.submit !== null && e.target !== this.ok) {
+    const id = e.code || e.key;
+    if (e.type === 'keyup') {
+      this.pressed.delete(id);
+      return;
+    }
+    if (e.type !== 'keydown') return;
+    if (e.repeat && !this.pressed.has(id)) {
+      e.preventDefault();
+      return;
+    }
+    this.pressed.add(id);
+    if (k.submit !== null && e.target !== this.ok) {
       e.preventDefault();
       this.attempt(k.submit);
     }

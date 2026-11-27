@@ -39,6 +39,8 @@ test("a cast member's name, and 'newcomer', are refused in any case, with one pl
 interface Ev {
   type: string;
   key?: string;
+  code?: string;
+  repeat?: boolean;
   target?: El;
   stopped: boolean;
   defaultPrevented: boolean;
@@ -91,7 +93,7 @@ class El {
     return o === this || this.kids.some((k) => k.contains(o));
   }
   /** Fires `type` here the way a browser does: down the tree (capture listeners), then up it (the rest), until something stops it. */
-  fire(type: string, init: { key?: string } = {}): Ev {
+  fire(type: string, init: { key?: string; code?: string; repeat?: boolean } = {}): Ev {
     const e: Ev = {
       ...init, type, target: this, stopped: false, defaultPrevented: false,
       stopPropagation() { this.stopped = true; },
@@ -248,6 +250,31 @@ test('Enter from the page with a refused name keeps the panel open with the reas
   input.value = 'Mara';
   body.fire('keydown', { key: 'Enter' });
   expect([entry.isOpen, reason.textContent]).toEqual([true, 'Someone here already goes by that.']);
+});
+
+test('a key held down from before it opened (the Space that skipped the scene) types and submits nothing as it repeats', () => {
+  const { entry, input, body, reached } = build();
+  const names: string[] = [];
+  entry.open('Robin', (n) => names.push(n));
+  // The skip's Space is still down: the OS repeats it into the focused field, over the selected suggestion.
+  for (let i = 0; i < 5; i++) expect(input.fire('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(true);
+  expect(body.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true }).defaultPrevented).toBe(true); // Esc skips too
+  // An Enter held from before submits nothing either: the suggestion is never taken unasked.
+  expect(input.fire('keydown', { key: 'Enter', code: 'Enter', repeat: true }).defaultPrevented).toBe(true);
+  expect([names, entry.isOpen]).toEqual([[], true]);
+  expect(reached).toEqual([]);
+  // Let go and pressed again, here: a space is typed, and so is its own repeat.
+  input.fire('keyup', { key: ' ', code: 'Space' });
+  expect(input.fire('keydown', { key: ' ', code: 'Space' }).defaultPrevented).toBe(false);
+  expect(input.fire('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(false);
+  // Holding Backspace down to clear the field still deletes as it repeats.
+  expect(input.fire('keydown', { key: 'Backspace', code: 'Backspace' }).defaultPrevented).toBe(false);
+  expect(input.fire('keydown', { key: 'Backspace', code: 'Backspace', repeat: true }).defaultPrevented).toBe(false);
+  // Opened again, it starts afresh: nothing counts as pressed in it yet.
+  entry.open('Kai', (n) => names.push(n));
+  expect(input.fire('keydown', { key: 'Backspace', code: 'Backspace', repeat: true }).defaultPrevented).toBe(true);
+  expect(input.fire('keydown', { key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(true); // a fresh Enter submits
+  expect(names).toEqual(['Kai']);
 });
 
 test('once the panel is closed or disposed the keys go to the game again', () => {
