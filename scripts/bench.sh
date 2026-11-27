@@ -34,10 +34,16 @@ cleanup() {
   [ -n "$PROFILE" ] && rm -rf "$PROFILE"
   [ -n "$WORK" ] && rm -rf "$WORK"
 }
-trap cleanup EXIT INT TERM
+# Ctrl-C and a TERM exit (which runs cleanup once, through EXIT) rather than carry on with the next preset.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-if ! curl -fs -o /dev/null "http://localhost:$PORT/"; then
-  (cd "$ROOT" && exec npx vite --port "$PORT" --strictPort) >"$WORK/vite.log" 2>&1 &
+if curl -fs -o /dev/null "http://localhost:$PORT/"; then
+  echo "using the server already on $PORT"
+else
+  # vite itself, not npx: the pid kept is then the server's own, so cleanup stops it.
+  (cd "$ROOT" && exec "$ROOT/node_modules/.bin/vite" --port "$PORT" --strictPort) >"$WORK/vite.log" 2>&1 &
   SERVER_PID=$!
   for _ in $(seq 1 60); do
     curl -fs -o /dev/null "http://localhost:$PORT/" && break
@@ -85,12 +91,13 @@ for preset in "${PRESETS[@]}"; do
     const r = JSON.parse(json);
     const s = r.start;
     const name = r.preset.padEnd(7);
-    console.log(`${name} start            settled ${s.settledMs === null ? "never (60 s cap)" : s.settledMs + " ms"}, long tasks ${s.longTasks} (${s.longTaskMs} ms)`);
+    const ms = (v) => (v === null ? "never (60 s cap)" : v + " ms");
+    console.log(`${name} start            settled ${ms(s.settledMs)} from before the build, ${ms(s.afterStartMs)} from start(); long tasks ${s.longTasks} (${s.longTaskMs} ms)`);
     console.log(`${name} scene            frames   avg_ms   p95_ms worst_ms     fps`);
     r.phases.forEach((p, i) => {
       const c = r.checks[i];
       const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : "-";
-      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks`);
+      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`);
     });
   '
 done

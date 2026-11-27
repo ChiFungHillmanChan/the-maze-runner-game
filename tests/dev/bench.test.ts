@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { EDGE_COUNT, MID, N, cellIdx, edgeBetween } from '../../src/core/grid';
-import { benchPreset, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
+import { isPhone } from '../../src/render/gfx/settings';
+import { benchDevice, benchPreset, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
 
 /** The end time of each interval, from the first starting at 0. */
 const stamps = (intervals: readonly number[]): number[] => {
@@ -61,16 +62,28 @@ test('startSettled: null when slow frames never stop', () => {
   expect(startSettled(iv, stamps(iv))).toBeNull();
 });
 
-test('longTasksIn counts the tasks that began inside the window', () => {
+test('longTasksIn counts the tasks that ran inside the window, one straddling its start too', () => {
   const entries = [
     { startTime: 100, duration: 80 },
+    { startTime: 450, duration: 100 }, // began before the window, ran into it
     { startTime: 1000, duration: 60 },
     { startTime: 1500, duration: 250 },
     { startTime: 3000, duration: 70 },
   ];
-  expect(longTasksIn(entries, 500, 2000)).toEqual({ count: 2, totalMs: 310 });
+  expect(longTasksIn(entries, 500, 2000)).toEqual({ count: 3, totalMs: 410 });
   expect(longTasksIn(entries, 5000, 6000)).toEqual({ count: 0, totalMs: 0 });
   expect(longTasksIn(entries, 0, 0)).toEqual({ count: 0, totalMs: 0 });
+  expect(longTasksIn(entries, 180, 450)).toEqual({ count: 0, totalMs: 0 }); // ended at 180; the next began at 450
+});
+
+test('benchDevice: a desktop, whatever a headless browser says of its screen', () => {
+  expect(benchDevice(1117, 945)).toEqual({ touch: false, shortSide: 1117 });
+  const headless = benchDevice(300, 945); // the screen is tiny, the window is not
+  expect(headless.touch).toBe(false);
+  expect(headless.shortSide).toBe(945);
+  const small = benchDevice(300, 400); // even a small window is never a phone
+  expect(small.shortSide).toBeGreaterThanOrEqual(CONFIG.QUALITY.tabletShortSide);
+  expect(isPhone(small)).toBe(false);
 });
 
 test('yawToward: 0 faces north (-z) and it grows clockwise from above', () => {

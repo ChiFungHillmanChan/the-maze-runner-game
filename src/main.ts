@@ -3,6 +3,7 @@ import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
 } from './core/save';
+import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -53,7 +54,9 @@ const settings = loadSettings(kv);
  * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
  * mouse press turns them off again (touch.ts pressEndsTouch).
  */
-// The dev benchmark (?bench=1, dev server only) plays with touch mode's engagement: a headless browser has no pointer lock.
+// The dev benchmark (?bench=1, dev server only) plays with touch mode's engagement, for want of a pointer lock in a headless
+// browser; graphics still sees a desktop (device below). It overwrites this profile's graphics settings and save slot 3,
+// never slots 1 and 2: run it only on a throwaway profile, as scripts/bench.sh does.
 const benchPage = import.meta.env.DEV && /[?&]bench=1\b/.test(location.search);
 let touchMode = touchModeAtLoad(
   touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: benchPage ? '?touch=1' : location.search }),
@@ -63,7 +66,9 @@ const touchOn = (): boolean => touchMode !== 'off';
  * The device as graphics sees it, decided once at load: touch mode then, and the screen's short side in CSS px whichever
  * way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
-const device: Device = { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
+const device: Device = benchPage
+  ? bench.benchDevice(Math.min(screen.width, screen.height), Math.min(innerWidth, innerHeight)) // never touch, never a phone's size
+  : { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
 /**
  * Auto's preset until the test has measured this computer: by the device alone until the renderer exists, then by the
  * graphics chip too (R18i).
@@ -457,16 +462,17 @@ requestAnimationFrame(() =>
 /**
  * ?bench=1&preset=<p> (dev server only): once the people are in view and the page idle, a New Game in slot 3 on the
  * benchmark's seed at that preset, with no first-start card and no load test, then dev/bench times it and logs a BENCH
- * line (scripts/bench.sh). Never in a production build.
+ * line. It overwrites this profile's graphics settings and save slot 3 (never slots 1 and 2): scripts/bench.sh runs it
+ * on a throwaway profile, and so should anything else. Never in a production build.
  */
 async function runBenchPage(): Promise<void> {
-  const bench = await import('./dev/bench');
   const preset = bench.benchPreset(location.search);
   if (!preset) return console.error('[shiftwall] bench: preset must be low, medium, high or ultra');
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
+  const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
-  if (game) await bench.runBench(game, preset); // straight after game.start(): the start's time is counted from here
+  if (game) await bench.runBench(game, { preset, watch, effective: () => graphics.effective() });
 }
 if (import.meta.env.DEV && benchPage) void runBenchPage();

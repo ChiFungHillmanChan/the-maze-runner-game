@@ -3,13 +3,14 @@ import { DIRS, MID, canPass, cellCenter, cellIdx, neighbor, type Dir, type Walls
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
-import type { Preset } from '../render/gfx/settings';
+import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
 // a fixed seed, how long its start takes to settle, then three scenes timed frame by frame. Each scene is a spot, a time
 // of day and a view, so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
 // (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find. The maths is
-// pure and tested (tests/dev/bench.test.ts); the rest needs a browser.
+// pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
+// (scripts/bench.sh makes one): it overwrites the graphics settings and save slot 3 of the profile it runs in.
 
 /** The seed every benchmark run plays, so each preset draws the same maze, people and trees. */
 export const BENCH_SEED = 20261126;
@@ -78,11 +79,11 @@ export interface LongTask {
   duration: number;
 }
 
-/** The long tasks that began from `from` up to `to` (ms): how many, and their total length. */
+/** The long tasks that ran at any time from `from` up to `to` (ms): how many, and their total length. */
 export function longTasksIn(tasks: readonly LongTask[], from: number, to: number): { count: number; totalMs: number } {
   let count = 0, totalMs = 0;
   for (const t of tasks) {
-    if (t.startTime < from || t.startTime >= to) continue;
+    if (t.startTime + t.duration <= from || t.startTime >= to) continue;
     count++;
     totalMs += t.duration;
   }
@@ -123,6 +124,15 @@ export function fixPreset(graphics: BenchGraphics, preset: Preset): void {
   graphics.set('autoSmooth', false);
 }
 
+/**
+ * The device the benchmark's presets are computed for: always a desktop one, never touch (the run only borrows touch
+ * mode's engagement, for want of a pointer lock) and never a phone's short side. A headless browser reports a tiny
+ * `screen`, so the window's own short side counts too, and the result is at least a tablet's.
+ */
+export function benchDevice(screenShortSide: number, windowShortSide: number): Device {
+  return { touch: false, shortSide: Math.max(screenShortSide, windowShortSide, CONFIG.QUALITY.tabletShortSide) };
+}
+
 const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /**
@@ -142,22 +152,41 @@ async function collect(ms: number, each?: (progress: number) => void): Promise<n
   }
 }
 
-interface StartReport {
+export interface StartReport {
+  /** From before the run was built (`startRun`) to the first quiet second; null if none within START_CAP_MS. */
   settledMs: number | null;
+  /** The same from the game's `start()`: what is left once the build is done. */
+  afterStartMs: number | null;
+  /** The long tasks over the whole window up to settling (up to the last frame, if it never did). */
   longTasks: number;
   longTaskMs: number;
 }
 
-/** Times the start from `t0` (the game's `start()`): frame by frame until a quiet second, or START_CAP_MS. */
-async function measureStart(t0: number): Promise<StartReport> {
+/** A start being timed: taken before the run is built, so the build and compile are in it. */
+export interface StartWatch {
+  /** `performance.now()` before `startRun`. */
+  readonly t0: number;
+  readonly tasks: LongTask[];
+  readonly observer: PerformanceObserver | null;
+}
+
+/** Begins timing a start: the clock and the long-task observer. Call right before building the run. */
+export function beginStart(): StartWatch {
   const tasks: LongTask[] = [];
   let observer: PerformanceObserver | null = null;
+  const t0 = performance.now();
   try {
     observer = new PerformanceObserver((list) => tasks.push(...list.getEntries()));
     observer.observe({ entryTypes: ['longtask'] });
   } catch {
     observer = null; // a browser without long tasks: the counts stay zero
   }
+  return { t0, tasks, observer };
+}
+
+/** Times the start from `watch.t0`: frame by frame until a quiet second, or START_CAP_MS. `startedAt` is when `game.start()` returned. */
+async function measureStart(watch: StartWatch, startedAt: number): Promise<StartReport> {
+  const { t0, tasks, observer } = watch;
   const intervals: number[] = [], stamps: number[] = [];
   let prev = t0, settledMs: number | null = null;
   for (;;) {
@@ -177,11 +206,22 @@ async function measureStart(t0: number): Promise<StartReport> {
   }
   const upTo = t0 + (settledMs ?? stamps[stamps.length - 1]);
   const { count, totalMs } = longTasksIn(tasks, t0, upTo);
-  return { settledMs: settledMs === null ? null : Math.round(settledMs), longTasks: count, longTaskMs: totalMs };
+  return {
+    settledMs: settledMs === null ? null : Math.round(settledMs),
+    afterStartMs: settledMs === null ? null : Math.round(Math.max(0, settledMs - (startedAt - t0))),
+    longTasks: count,
+    longTaskMs: totalMs,
+  };
 }
 
-/** What a scene was drawn with, to show the numbers mean what they say: frames the renderer drew (about the frames timed), the buffer's size, and the Husks out. */
-interface PhaseCheck {
+/** The graphics values a scene was drawn with: a wrong device (a phone's) shows here. */
+type Effective = Pick<GraphicsValues, 'shadows' | 'pixelBudget' | 'fpsLimit' | 'dynamicRes' | 'grass'>;
+
+/**
+ * What a scene was drawn with, to show the numbers mean what they say: frames the renderer drew (about the frames
+ * timed), the buffer's size, the Husks out, and the values in force.
+ */
+interface PhaseCheck extends Effective {
   drawn: number;
   megapixels: number;
   husks: number;
@@ -239,14 +279,22 @@ const PHASES: readonly Phase[] = [
   },
 ];
 
+export interface BenchOptions {
+  /** The preset's name, for the log. */
+  preset: string;
+  /** Begun (beginStart) before the run was built. */
+  watch: StartWatch;
+  /** The graphics values in force now (GraphicsController.effective). */
+  effective(): Readonly<Effective>;
+}
+
 /**
- * Runs the benchmark on a run that has just been started (call it straight after `game.start()`): the start's report,
- * then each scene after SETTLE_MS of settling, for PHASE_MS. Logs `BENCH {preset, start, phases, checks}` and returns the
- * scenes.
+ * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
+ * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
+ * PHASE_MS. Logs `BENCH {preset, start, phases, checks}` and returns the scenes.
  */
-export async function runBench(game: Game, preset: string): Promise<PhaseReport[]> {
-  const t0 = performance.now();
-  const start = await measureStart(t0);
+export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
+  const start = await measureStart(watch, performance.now());
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];
   const { renderer } = game.view;
@@ -257,7 +305,13 @@ export async function runBench(game: Game, preset: string): Promise<PhaseReport[
     const drawnBefore = renderer.info.render.frame;
     phases.push(summarise(phase.name, await collect(PHASE_MS, each)));
     const { width, height } = renderer.domElement;
-    checks.push({ drawn: renderer.info.render.frame - drawnBefore, megapixels: round2((width * height) / 1e6), husks: game.night.husks.length });
+    const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
+    checks.push({
+      drawn: renderer.info.render.frame - drawnBefore,
+      megapixels: round2((width * height) / 1e6),
+      husks: game.night.husks.length,
+      shadows, pixelBudget, fpsLimit, dynamicRes, grass,
+    });
   }
   console.log(`BENCH ${JSON.stringify({ preset, start, phases, checks })}`);
   return phases;
