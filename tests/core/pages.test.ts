@@ -97,6 +97,14 @@ test('page 2 says the first vault opens every second night, word for word', () =
   expect(hints[1]).toBe(`They meet when the dark is deepest, and I only ever saw their lamps. There is a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`);
 });
 
+test('page 4 says nobody got past the sealed door, never that anyone came back from beyond it (seeds 1..30)', () => {
+  // No runner has ever been inside (spec §5.2), as the README and Sol say.
+  for (const w of WORLDS) {
+    expect(w.pages[3].hint).not.toMatch(/came back|beyond it/i);
+    expect(w.pages[3].hint).toMatch(/Nobody I knew ever got past it\./);
+  }
+});
+
 test('page 3 says the second vault opens every third night, and keeps the groove warning', () => {
   expect(hints[2]).toContain(`Another page of mine lies in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every third night.`);
   expect(hints[2]).toMatch(/at night the walls move/i);
