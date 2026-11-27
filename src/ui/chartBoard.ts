@@ -134,12 +134,14 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
 const BOARD_FIT_MAX = 1;
 const BOARD_FIT_MIN = 0.6;
 const BOARD_FIT_STEP = 0.05;
+/** A press and its release this close (CSS px) are a tap; further apart is a drag, which scrolls the sheet instead. */
+export const BOARD_TAP_SLOP = 8;
 
 /**
  * The board as it is read at the Chart House: a pinned sheet of its lines. It holds neither the player nor the clock;
  * GameUi puts it away on E, Esc or a walk off, and in touch mode a tap on the sheet does (styles.css lets only touch
- * mode's sheet take the pointer). Nothing on it scrolls, so its text shrinks until every line fits (a phone's height,
- * a forecast's lines).
+ * mode's sheet, and a short screen's, take the pointer). Its text shrinks until every line fits (a forecast's lines);
+ * on a phone or a short screen it stops at a 12 px floor and the sheet scrolls, and only a tap that stayed put closes it.
  */
 export class ChartBoardPanel {
   private readonly root: HTMLElement;
@@ -159,9 +161,20 @@ export class ChartBoardPanel {
       div(doc, 'chart-board-foot chart-board-keys', 'E or Esc to stop reading'),
       div(doc, 'chart-board-foot chart-board-tap', 'Tap to stop reading'),
     );
+    // A tap puts the sheet away, on the release: a finger that moved (the sheet scrolls under it) or was taken over for
+    // a scroll (pointercancel) never does.
+    let down: { id: number; x: number; y: number } | null = null;
     sheet.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      this.close();
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    sheet.addEventListener('pointerup', (e) => {
+      const d = down;
+      down = null;
+      if (d && d.id === e.pointerId && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= BOARD_TAP_SLOP) this.close();
+    });
+    sheet.addEventListener('pointercancel', () => {
+      down = null;
     });
     parent.append(this.root);
   }

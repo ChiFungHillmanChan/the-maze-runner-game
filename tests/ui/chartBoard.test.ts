@@ -12,7 +12,7 @@ import { killNpc } from '../../src/people/lives';
 import { movedLastNight, rotaFor, type Rota, type RotaEntry } from '../../src/people/rota';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
-import { ChartBoardPanel, boardLines, boardLockNames, boardLocks } from '../../src/ui/chartBoard';
+import { BOARD_TAP_SLOP, ChartBoardPanel, boardLines, boardLockNames, boardLocks } from '../../src/ui/chartBoard';
 import { schedulePane } from '../../src/ui/journal';
 import { peopleRows } from '../../src/ui/peopleTab';
 
@@ -284,6 +284,15 @@ test("the Schedule tab: locked with the map before the test, a line while there 
   }
 });
 
+/** The parts of a pointer event the panel reads. */
+interface PointerLike {
+  preventDefault(): void;
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+}
+const pointer = (x: number, y: number, pointerId = 1): PointerLike => ({ preventDefault: () => {}, pointerId, clientX: x, clientY: y });
+
 /** Just enough of an element for the panel (Node has no DOM): its class, text, hidden flag, children and listeners. */
 class El {
   className = '';
@@ -294,7 +303,7 @@ class El {
   readonly scrollHeight = 0;
   readonly clientHeight = 0;
   readonly style = { setProperty: () => {} };
-  readonly on: Record<string, (e: { preventDefault(): void }) => void> = {};
+  readonly on: Record<string, (e: PointerLike) => void> = {};
   constructor(readonly ownerDocument: unknown) {}
   appendChild(c: El): El {
     this.kids.push(c);
@@ -306,7 +315,7 @@ class El {
   replaceChildren(...cs: El[]): void {
     this.kids = cs;
   }
-  addEventListener(type: string, fn: (e: { preventDefault(): void }) => void): void {
+  addEventListener(type: string, fn: (e: PointerLike) => void): void {
     this.on[type] = fn;
   }
   /** Every text below this element, in document order. */
@@ -315,7 +324,7 @@ class El {
   }
 }
 
-test('the board panel shows the lines it is opened on, and a tap on it puts it away', () => {
+test('the board panel shows the lines it is opened on', () => {
   const doc: { createElement(): El } = { createElement: () => new El(doc) };
   const parent = new El(doc);
   const panel = new ChartBoardPanel(parent as unknown as HTMLElement);
@@ -329,8 +338,37 @@ test('the board panel shows the lines it is opened on, and a tap on it puts it a
   expect(root.texts()).not.toContain('No new locks.');
   panel.close();
   expect([panel.isOpen, root.hidden]).toEqual([false, true]);
+});
+
+/** A panel opened on one line, and its sheet (the element that takes the pointer). */
+function openedPanel(): { panel: ChartBoardPanel; sheet: El } {
+  const doc: { createElement(): El } = { createElement: () => new El(doc) };
+  const parent = new El(doc);
+  const panel = new ChartBoardPanel(parent as unknown as HTMLElement);
   panel.open(['No new locks.']);
-  const tapped = root.kids.find((k) => k.on.pointerdown)!; // the sheet
-  tapped.on.pointerdown({ preventDefault: () => {} });
-  expect([panel.isOpen, root.hidden]).toEqual([false, true]);
+  return { panel, sheet: parent.kids[0].kids.find((k) => k.on.pointerdown)! };
+}
+
+test('a still tap on the sheet puts it away, on the release', () => {
+  const { panel, sheet } = openedPanel();
+  sheet.on.pointerdown(pointer(100, 100));
+  expect(panel.isOpen).toBe(true); // not yet: the press may be a scroll's start
+  sheet.on.pointerup(pointer(103, 98)); // a finger's small wobble is still a tap
+  expect(panel.isOpen).toBe(false);
+});
+
+test('a drag on the sheet (a scroll or a thumb drag) never closes it', () => {
+  const { panel, sheet } = openedPanel();
+  sheet.on.pointerdown(pointer(100, 100));
+  sheet.on.pointerup(pointer(100, 100 + BOARD_TAP_SLOP + 30)); // scrolled down
+  expect(panel.isOpen).toBe(true);
+  sheet.on.pointerdown(pointer(100, 100));
+  sheet.on.pointercancel(pointer(100, 140)); // the browser took the finger over to scroll
+  sheet.on.pointerup(pointer(100, 100)); // and a release after that is no tap
+  expect(panel.isOpen).toBe(true);
+  sheet.on.pointerup(pointer(100, 100)); // a release with no press of its own
+  expect(panel.isOpen).toBe(true);
+  sheet.on.pointerdown(pointer(100, 100, 1));
+  sheet.on.pointerup(pointer(100, 100, 2)); // another finger's release
+  expect(panel.isOpen).toBe(true);
 });
