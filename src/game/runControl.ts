@@ -149,11 +149,12 @@ export class RunControl {
   }
 
   /**
-   * Whether this frame draws: every frame of play and a held view only now and then (HeldRedraw), each when the draw
-   * gate lets it. A frame the held redraw skips does not ask the gate.
+   * Whether this frame draws: a frame of play when the draw gate (the frame-rate limit) lets it, and a held view only
+   * now and then (HeldRedraw), never refused by the gate (M7): its redraw is rare already, and a limit that refused it
+   * would leave the paused view a redraw behind. A held frame never asks the gate.
    */
   drawDue(now: number, held: boolean): boolean {
-    return this.redraw.due(now, held) && (this.h.drawGate?.(now) ?? true);
+    return this.redraw.due(now, held) && (held || (this.h.drawGate?.(now) ?? true));
   }
 
   /**

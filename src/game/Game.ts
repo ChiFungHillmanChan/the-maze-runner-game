@@ -426,7 +426,8 @@ export class Game {
 
   /**
    * Compiles every material in the scene, the Husks' and the veil's too, so nightfall and the first hide never stall
-   * on a shader compile. Without waiting on each shader where the browser can (compileAsync); if that fails, at once.
+   * on a shader compile, without waiting on each shader where the browser can (compileAsync). The `.catch` below never
+   * runs in three 0.187: compileAsync's promise only resolves, and a throw from its synchronous compile escapes first.
    */
   private compileAll(): void {
     const { renderer, scene, camera } = this.view;
