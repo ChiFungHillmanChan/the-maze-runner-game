@@ -12,10 +12,10 @@ import { scriptFor } from '../../src/people/lines';
 import { WHISPERERS } from '../../src/people/routine';
 import { runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
-import { offers, openTalk } from '../../src/people/talk';
+import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
-import { F, MISSION_IDS, heard, type MissionId } from '../../src/story/ids';
-import { MISSIONS, rescueOutcome } from '../../src/story/missions';
+import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
+import { MISSIONS, missionStatus, rescueOutcome } from '../../src/story/missions';
 import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow, trapCellOk } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
@@ -76,7 +76,7 @@ function routine(r: StoryRig, also: readonly NpcId[]): void {
     r.talk(id, !hasFlag(r.people, first) && canGive(r, id, first) ? first : undefined);
   }
   for (const id of DUTIES) r.duty(id);
-  if (runnerStatusOn(r.runner, r.day) !== 'none') r.duty('pell'); // RunnerSystem's mark at dusk for a run done
+  if (runnerStatusOn(r.runner, r.day) !== 'none') r.runMark();
 }
 
 /** Each day after this one up to and including `last`, with the morning routine. */
@@ -92,6 +92,27 @@ const canGive = (r: StoryRig, npc: NpcId, want: Want): boolean =>
   offers(scriptFor(npc), r.talkCtx(npc), typeof want === 'string' ? { flag: want } : want) !== null;
 
 // ---- Act 1 ----
+
+/** Mara's test, the evening she sets it: run fast enough for her word of it. */
+function takeTest(r: StoryRig): void {
+  r.talk('mara', F.test);
+  r.step();
+  r.settle();
+  expect(r.scenes.at(-1)).toBe('testIntro');
+  r.passTest(CONFIG.STORY.fastTest - 1);
+  r.settle();
+}
+
+/** Mara's first run, by day: out with her to the first landmark, and only done once home again. */
+function firstRun(r: StoryRig): void {
+  r.talk('mara', { signal: 'firstRun' });
+  r.step();
+  r.settle();
+  const route = firstRunRoute(r.world, wallsAt(r.world, r.tp, r.run));
+  r.atCell(route.cells.at(-1)!).step();
+  expect(r.done('firstrun')).toBe(false);
+  r.atCell(YARD_CENTRE).step();
+}
 
 /** From the cage to the first run: the rules, a place among the duties, the first night, the test, the name, Mara's run. */
 function actOne(r: StoryRig, also: readonly NpcId[]): void {
@@ -117,14 +138,9 @@ function actOne(r: StoryRig, also: readonly NpcId[]): void {
   // The test's day: Mara sets it, and the pass brings back the name, then the welcome.
   dayOf(r, CONFIG.RUNNER_TEST.day, EVENING);
   routine(r, also);
-  r.talk('mara', F.test);
-  r.step();
-  r.settle();
-  expect(r.scenes.at(-1)).toBe('testIntro');
-  r.passTest(CONFIG.STORY.fastTest - 1);
-  r.settle();
+  takeTest(r);
   expect(r.story.name).not.toBeNull();
-  expect(r.scenes.slice(-2)).toEqual(['nameFlash', 'welcome']);
+  expect(r.scenes.slice(-3)).toEqual(['testIntro', 'nameFlash', 'welcome']);
   expect(r.done('test') && hasFlag(r.people, F.fast)).toBe(true);
 
   // The day after: Mara waits at the gate in the morning, and takes the player out to the first landmark and back.
@@ -132,14 +148,8 @@ function actOne(r: StoryRig, also: readonly NpcId[]): void {
   routine(r, also);
   expect(runnerStatusOn(r.runner, r.day)).toBe('first');
   const before = r.people.trust.mara;
-  r.talk('mara', { signal: 'firstRun' });
-  r.step();
-  r.settle();
+  firstRun(r);
   expect(r.scenes.at(-1)).toBe('firstRun');
-  const route = firstRunRoute(r.world, wallsAt(r.world, r.tp, r.run));
-  r.atCell(route.cells.at(-1)!).step();
-  expect(r.done('firstrun')).toBe(false);
-  r.atCell(YARD_CENTRE).step();
   expect(r.done('firstrun')).toBe(true);
   // P4-X15: the guided run is the deed Mara's route names, so it unlocks with it, whatever her trust.
   expect(hasFlag(r.people, 'special.mara')).toBe(true);
@@ -159,20 +169,30 @@ function rescueStart(r: StoryRig): number | null {
   return null;
 }
 
-/** Out in the player's zone late on each runner's day until someone calls; then to Ivo, found under the stone. */
-function findIvo(r: StoryRig): void {
-  for (;;) {
-    dayOf(r, r.tp.phase === 'day' && r.tp.t <= LATE ? r.day : r.day + 1, LATE);
-    const start = rescueStart(r);
-    if (start !== null) r.atCell(start).step();
-    if (r.story.rescue) break;
-    if (r.day >= W.whisper) throw new Error('the rescue never began');
-  }
+/** Out where the rescue can begin, late today: whether someone calls. */
+function beginRescue(r: StoryRig): boolean {
+  const start = rescueStart(r);
+  if (start !== null) r.atCell(start).step();
+  return r.story.rescue !== null;
+}
+
+/** To Ivo, found under the stone. */
+function toIvo(r: StoryRig): void {
   r.atCell(r.story.rescue!.ivo).step();
   expect(r.story.rescue!.phase).toBe('pinned');
   r.settle();
   expect(r.scenes.at(-1)).toBe('rescueFound');
   expect(r.asked).toBe('ivo');
+}
+
+/** Out in the player's zone late on each runner's day until someone calls; then to Ivo. */
+function findIvo(r: StoryRig): void {
+  for (;;) {
+    dayOf(r, r.tp.phase === 'day' && r.tp.t <= LATE ? r.day : r.day + 1, LATE);
+    if (beginRescue(r)) break;
+    if (r.day >= W.whisper) throw new Error('the rescue never began');
+  }
+  toIvo(r);
 }
 
 /** Helps him to the cache and settles him in: the night is to be got through. */
@@ -188,6 +208,18 @@ function settleIvo(r: StoryRig): void {
 
 const cacheOf = (r: StoryRig): { x: number; z: number } => cacheSpot(wallsAt(r.world, r.tp, r.run), r.story.rescue!.cache);
 
+/** The night at his side, then the morning: he comes out to the player, follows and is brought in (P4-X19's home). */
+function nightAtHisSide(r: StoryRig): void {
+  const day = r.day, c = cacheOf(r);
+  r.at(c.x, c.z).jump({ day, phase: 'night', t: 30 });
+  r.step();
+  r.jump({ day, phase: 'dawn', t: 0 });
+  r.settle();
+  expect(r.story.rescue!.phase).toBe('free');
+  r.step();
+  r.atCell(YARD_CENTRE).step();
+}
+
 /** The rescue from its call to its end, one way. */
 function rescue(r: StoryRig, branch: Branch, also: readonly NpcId[]): void {
   findIvo(r);
@@ -197,15 +229,7 @@ function rescue(r: StoryRig, branch: Branch, also: readonly NpcId[]): void {
     r.atCell(YARD_CENTRE).step();
   } else if (branch === 'home') {
     settleIvo(r);
-    // The night at his side, then the morning: he comes out to the player, follows and is brought in (P4-X19's home).
-    const c = cacheOf(r);
-    r.at(c.x, c.z).jump({ day, phase: 'night', t: 30 });
-    r.step();
-    r.jump({ day, phase: 'dawn', t: 0 });
-    r.settle();
-    expect(r.story.rescue!.phase).toBe('free');
-    r.step();
-    r.atCell(YARD_CENTRE).step();
+    nightAtHisSide(r);
   } else if (branch === 'lost') {
     settleIvo(r);
     // Home without him; a Husk at the cache in the night, with nobody to keep it off.
@@ -269,8 +293,7 @@ interface Notes {
   /** The day the rescue ended, and the trust the six had in the player before and after it. */
   rescuedOn: number;
   six: { before: number[]; after: number[] };
-  /** The forecast the map held at the end of the day before Pell's day, and right after the rescue. */
-  forecastBeforePellDay: number;
+  /** The forecast the map held right after the rescue. */
   forecastAfterRescue: number;
   /** In Act 3 with Sol's third step told but nothing overheard: whether his last step (and its scene) could be had. */
   solToldBeforeHeard: boolean | null;
@@ -313,17 +336,38 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
   }
   r.step([], 0);
   expect([r.run.pages[0], r.run.pages[1]]).toEqual([true, true]);
-
   // The fire: Ewan builds from the stores, a trap set in a dead end is lit after dark, a Husk burns, its core opens the door.
-  r.duty('bram', { resin: CONFIG.FIRE.resin }); // the woodcutter's resin
+  build(r);
+  expect(r.done('ready')).toBe(true);
+  setTrap(r);
+  burn(r);
+  expect(r.run.coreDoorOpen && r.done('kill')).toBe(true);
+  toExit(r);
+  expect(r.done('exit')).toBe(true);
+  lastPages(r);
+  expect(r.done('code')).toBe(true);
+}
+
+/** Ewan builds the trap from the stores, once the woodcutter's resin is in them. */
+function build(r: StoryRig): void {
+  if (r.people.stores.resin < CONFIG.FIRE.resin) r.duty('bram', { resin: CONFIG.FIRE.resin });
+  if (!canGive(r, 'ewan', { signal: 'buildTrap' })) return;
   r.talk('ewan', { signal: 'buildTrap' });
   r.step([], 0);
-  expect(r.done('ready')).toBe(true);
+}
+
+/** The trap set in the first dead end that takes one. */
+function setTrap(r: StoryRig): void {
   const walls = wallsAt(r.world, r.tp, r.run);
   let trap = -1;
   for (let c = 0; c < CELL_COUNT && trap < 0; c++) if (trapCellOk(r.world, walls, c)) trap = c;
   r.atCell(trap).use('trapSet');
-  r.jump({ day: r.day, phase: 'night', t: 20 });
+}
+
+/** After dark: the trap lit, a Husk burnt in it, and its core carried to the socket by the sealed zone's door. */
+function burn(r: StoryRig): void {
+  const trap = r.story.trap!.cell;
+  r.atCell(trap).jump({ day: r.day, phase: 'night', t: 20 });
   r.use('trapLight');
   const centre = cellCenter(trap);
   r.huskAt(centre.x, centre.z);
@@ -335,13 +379,15 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
   const socket = anchorOf(sealed.outside, coreDoorSide(sealed));
   r.at(socket.x, socket.z).use('socket');
   r.settle();
-  expect(r.run.coreDoorOpen && r.done('kill')).toBe(true);
-  r.atCell(r.world.exit.cell).step();
-  expect(r.done('exit')).toBe(true);
-  // Pages 3 to 6, as Phase 1's own pickups take them.
+}
+
+/** Through the open core door to the exit. */
+const toExit = (r: StoryRig): void => void r.atCell(r.world.exit.cell).step();
+
+/** Pages 3 to 6, as Phase 1's own pickups take them, brought home: the code. */
+function lastPages(r: StoryRig): void {
   for (let p = 3; p <= CONFIG.PAGES; p++) r.run.pages[p - 1] = true;
   r.atCell(YARD_CENTRE).step([], 0);
-  expect(r.done('code')).toBe(true);
 }
 
 // ---- Act 4 ----
@@ -349,6 +395,13 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
 /** The council on its first day, and the choice of `when`. */
 function council(r: StoryRig, also: readonly NpcId[], when: 'tonight' | 'tomorrow' = 'tonight'): void {
   liveUntil(r, W.council, also);
+  askCouncil(r, when);
+  expect(r.done('council')).toBe(true);
+  expect(r.story.final?.day).toBe(when === 'tonight' ? r.day : r.day + 1);
+}
+
+/** Rook hears the code and the way out, the council sits, and he asks when. */
+function askCouncil(r: StoryRig, when: 'tonight' | 'tomorrow'): void {
   r.talk('rook', F.council);
   r.step([], 0);
   r.settle();
@@ -356,8 +409,6 @@ function council(r: StoryRig, also: readonly NpcId[], when: 'tonight' | 'tomorro
   expect(r.asked).toBe('rook');
   r.talk('rook', F[when]);
   r.step([], 0);
-  expect(r.done('council')).toBe(true);
-  expect(r.story.final?.day).toBe(when === 'tonight' ? r.day : r.day + 1);
 }
 
 /** The final run's dusk: the column forms in the base, and the run's save is taken. */
@@ -374,6 +425,105 @@ function win(r: StoryRig): void {
   r.settle();
   expect(r.done('final') && r.done('end')).toBe(true);
   expect(r.ending).not.toBeNull();
+}
+
+// ---- the policy: playing on from any morning ----
+
+/**
+ * The most days a Continue plays on before the first mission not yet done is done. Forks stand only where a mission is
+ * open, so no act turn (STORY.windows' rescue, whisper and council days) is waited out. The longest wait left is the
+ * forecast's after a rescue that did not bring Ivo home: the map waits for Pell's day from the rescue's window
+ * (MAP.pellDay - windows.rescue days). Everything else is done sooner: the whisper's fragments come one a day
+ * (OVERHEAR.needed of them), a page by confronting needs at most them all (OVERHEAR.fragments), and a freed Ivo walks
+ * home at the second dawn.
+ */
+const PROGRESS_DAYS = Math.max(PELL_DAY - W.rescue, CONFIG.OVERHEAR.fragments);
+
+/** On to `t` of today's daylight, unless it has gone by: whether the clock stands there now. */
+function byDay(r: StoryRig, t: number): boolean {
+  if (r.tp.phase !== 'day' || r.tp.t > t) return false;
+  if (r.tp.t < t) {
+    r.jump(at(r.day, t));
+    r.step([], 0);
+  }
+  return true;
+}
+
+/** Whether today's fragment has been heard. */
+const heardToday = (r: StoryRig): boolean =>
+  Array.from({ length: CONFIG.OVERHEAR.fragments }, (_, i) => r.people.story.flags[heard(i + 1)]).includes(r.day);
+
+/** Sol's story, the next step of it whenever he will tell it: what he saw, then what he told. */
+function solSteps(r: StoryRig): void {
+  const next = ['story.sol.2', 'story.sol.3', F.told].find((f) => !hasFlag(r.people, f));
+  if (next === undefined || !isAlive(r.people, 'sol') || !r.canTalk('sol') || !canGive(r, 'sol', next)) return;
+  r.talk('sol', next);
+  r.step([], 0);
+  r.settle();
+}
+
+/**
+ * Pages 1 and 2, each the way its whisperer's talk will give it now (handed over, or taken by confronting them), or the
+ * next step of their story that stands in its way; then pages 3 to 6, home.
+ */
+function pagesGo(r: StoryRig): void {
+  for (const [id, page] of [['dace', F.pageDace], ['wren', F.pageWren]] as const) {
+    if (hasFlag(r.people, page) || !r.canTalk(id)) continue;
+    if (!hasFlag(r.people, `met.${id}`)) r.talk(id, `met.${id}`);
+    for (let tries = 0; tries < 2 && !hasFlag(r.people, page); tries++) {
+      const want = [page, `story.${id}.2`].find((w) => canGive(r, id, w));
+      if (want === undefined) break;
+      r.talk(id, want);
+    }
+  }
+  r.step([], 0);
+  if (r.run.pages[0] && r.run.pages[1]) lastPages(r);
+}
+
+/**
+ * The rig's default policy for the day whose morning it stands at: the routine, then a go at each open mission at its
+ * time of day, done as the playthroughs do it (a rescue is always helped home, the final run goes tonight). A go the day
+ * cannot give waits for a later day.
+ */
+function playDay(r: StoryRig, also: readonly NpcId[]): void {
+  const open = (id: MissionId): boolean => missionStatus(id, r.people.story.flags, r.day) === 'open';
+  const day = r.day;
+  r.atCell(YARD_CENTRE).step([], 0); // the day begins in the base: a player still out walks in, with Ivo if he follows
+  routine(r, also);
+  solSteps(r);
+  if (open('firstrun') && canGive(r, 'mara', { signal: 'firstRun' })) firstRun(r);
+  if (open('whisper') && canGive(r, 'kit', F.tip)) r.talk('kit', F.tip);
+  if (open('ready')) build(r);
+  if (open('code')) pagesGo(r);
+  if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r, 'tonight');
+  // The meeting: today's fragment, while the mission wants more, or a confrontation does.
+  const pagesWant = open('code') && !(r.run.pages[0] && r.run.pages[1]) && heardCount(r) < CONFIG.OVERHEAR.fragments;
+  if ((open('whisper') || pagesWant) && hasFlag(r.people, F.tip) && !heardToday(r) && byDay(r, 300)) overhear(r);
+  if (open('rescue') && !r.story.rescue && byDay(r, LATE) && beginRescue(r)) {
+    toIvo(r);
+    settleIvo(r);
+    nightAtHisSide(r);
+  }
+  if (open('test') && byDay(r, EVENING) && canGive(r, 'mara', F.test)) takeTest(r);
+  if (open('kill') && !r.story.trap && byDay(r, EVENING)) setTrap(r);
+  if (r.tp.phase === 'dawn') return; // the rescue's night is had
+  if (r.story.final?.day === day && (open('final') || open('end'))) {
+    finalDusk(r);
+    win(r);
+  }
+  if (open('kill') && r.story.trap) burn(r);
+  if (open('exit')) toExit(r);
+}
+
+/** A Continue played on with the policy until `target` is done: the days it took, or null once PROGRESS_DAYS go by. */
+function daysTo(r: StoryRig, target: MissionId, also: readonly NpcId[]): number | null {
+  const start = r.day; // a dawn save stands at the dawn that ends its cycle
+  for (let d = start + 1; d <= start + PROGRESS_DAYS; d++) {
+    dayOf(r, d);
+    playDay(r, also);
+    if (r.done(target)) return d - start;
+  }
+  return null;
 }
 
 // ---- the playthroughs ----
@@ -403,16 +553,14 @@ function playOn(r: StoryRig, branch: Branch, pages: Pages, also: readonly NpcId[
   six.after = ABANDON.map((id) => r.people.trust[id]);
   const forecastAfterRescue = r.runner.forecast;
   if (pages === 'sol') solSpeaks(r, also);
-  liveUntil(r, PELL_DAY - 1, also);
-  r.jump({ day: PELL_DAY - 1, phase: 'dusk', t: 1 });
-  const forecastBeforePellDay = r.runner.forecast;
+  liveUntil(r, W.whisper - 1, also);
   const notes = { solToldBeforeHeard: null, pageLevels: { dace: -1, wren: -1 } };
   actThree(r, pages, also, notes);
   council(r, also);
   finalDusk(r);
   const dusk = r.snapshot();
   win(r);
-  return { rescuedOn, six, forecastAfterRescue, forecastBeforePellDay, dusk, ...notes };
+  return { rescuedOn, six, forecastAfterRescue, dusk, ...notes };
 }
 
 /**
@@ -458,12 +606,13 @@ function consistentEnding(r: StoryRig): void {
 
 describe("the rescue's branches, played to the door", () => {
   test('help, home: every mission is done in order, the forecast is the rescue\'s and Pell\'s never comes, and the ending is consistent', { timeout: 15_000 }, () => {
-    const { r, forecastAfterRescue } = home();
+    const { r, rescuedOn, forecastAfterRescue } = home();
     inOrder(r.doneOrder);
     expect(rescueOutcome(r.people.story.flags)).toBe('home');
     expect(hasFlag(r.people, 'rescue.alone')).toBe(false);
     expect(isAlive(r.people, 'ivo')).toBe(true);
     expect(forecastAfterRescue).toBe(CONFIG.MAP.forecast.rescue);
+    expect(r.people.story.flags[mission('forecast')]).toBe(rescuedOn);
     // Pell trusts the player enough to give it, and still never does: the rescue's came first.
     expect(trustLevel(r.people.trust.pell)).toBeGreaterThanOrEqual(SPECIALS.pell!.level);
     expect(r.pellGrants).toEqual([]);
@@ -473,12 +622,13 @@ describe("the rescue's branches, played to the door", () => {
   });
 
   test('help, lost: Ivo is not alive, Sol talks, Pell gives the forecast from day 22, the run still ends', { timeout: 15_000 }, () => {
-    const { r, forecastBeforePellDay } = lostRun();
+    const { r } = lostRun();
     expect(rescueOutcome(r.people.story.flags)).toBe('lost');
     expect(isAlive(r.people, 'ivo')).toBe(false);
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('talk');
-    expect(forecastBeforePellDay).toBe(0);
+    // The map reads ahead first on Pell's day, so the forecast mission is done then and not before.
     expect(r.pellGrants).toEqual([PELL_DAY]);
+    expect(r.people.story.flags[mission('forecast')]).toBe(PELL_DAY);
     expect(r.runner.forecast).toBe(CONFIG.MAP.forecast.pell);
     expect(r.done('end')).toBe(true);
     consistentEnding(r);
@@ -486,14 +636,14 @@ describe("the rescue's branches, played to the door", () => {
   });
 
   test('leave: Ivo is not alive, trust drops with the six, Sol stays silent, Pell\'s forecast from day 22, pages 1–2 by trust, the run ends', { timeout: 15_000 }, () => {
-    const { r, six, forecastBeforePellDay, pageLevels } = leftRun();
+    const { r, six, pageLevels } = leftRun();
     expect(rescueOutcome(r.people.story.flags)).toBe('left');
     expect(isAlive(r.people, 'ivo')).toBe(false);
     expect(six.after).toEqual(six.before.map((v) => Math.max(0, v + CONFIG.TRUST.abandon)));
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('silent');
     expect(() => r.talk('sol', 'story.sol.2')).toThrow(/says nothing/);
-    expect(forecastBeforePellDay).toBe(0);
     expect(r.pellGrants).toEqual([PELL_DAY]);
+    expect(r.people.story.flags[mission('forecast')]).toBe(PELL_DAY);
     expect(pageLevels).toEqual({ dace: HAND_OVER, wren: HAND_OVER });
     expect(hasFlag(r.people, F.confrontDace) || hasFlag(r.people, F.confrontWren)).toBe(false);
     expect(r.done('end')).toBe(true);
@@ -501,15 +651,15 @@ describe("the rescue's branches, played to the door", () => {
   });
 
   test('alone: a freed Ivo nobody fetched walks home at the second dawn, with no forecast of the rescue\'s; Pell\'s follows from day 22', { timeout: 15_000 }, () => {
-    const { r, rescuedOn, forecastAfterRescue, forecastBeforePellDay } = aloneRun();
+    const { r, rescuedOn, forecastAfterRescue } = aloneRun();
     const flags = r.people.story.flags;
     expect(rescueOutcome(flags)).toBe('home');
     expect(flags['rescue.alone']).toBe(rescuedOn);
     expect(rescuedOn - flags['rescue.freed']).toBe(OWN_WAY_DAWNS);
     expect(isAlive(r.people, 'ivo')).toBe(true);
     expect(forecastAfterRescue).toBe(0);
-    expect(forecastBeforePellDay).toBe(0);
     expect(r.pellGrants).toEqual([PELL_DAY]);
+    expect(flags[mission('forecast')]).toBe(PELL_DAY);
     consistentEnding(r);
   });
 });
@@ -602,6 +752,31 @@ describe('the pages, and what Sol knows', () => {
       expect(heardCount(r)).toBe(fragments);
       expect(hasFlag(r.people, F.told)).toBe(sol);
       expect([r.run.pages[0], r.run.pages[1]]).toEqual([true, true]);
+    }
+  });
+
+  test("a befriended whisperer's next step hides the confrontation for that talk only, and the page still comes", () => {
+    // Dace and Wren for friends, Ivo lost (Sol talks, and no rescue's trust lifts anyone): by the morning after the
+    // whisper Sol has told and four fragments are heard, so either could be confronted. Each opens on the next step of
+    // their own story instead (C17's `truth` and `sheets`), whose replies all lead to that step; once it is had, the page
+    // is there on the next talk.
+    const r = StoryRig.continueFrom(SEED, befriended().saves.get(RESCUE_MORNING)!);
+    rescue(r, 'lost', WHISPERER_FRIENDS);
+    while (!r.done('whisper')) {
+      if (r.day >= W.whisper + CONFIG.OVERHEAR.fragments) throw new Error('the whisper was never done');
+      dayOf(r, r.day + 1);
+      playDay(r, WHISPERER_FRIENDS);
+    }
+    dayOf(r, r.day + 1);
+    expect(hasFlag(r.people, F.told) && heardCount(r) >= CONFIG.OVERHEAR.needed).toBe(true);
+    for (const [id, node, page, confront] of [['dace', 'truth', F.pageDace, F.confrontDace], ['wren', 'sheets', F.pageWren, F.confrontWren]] as const) {
+      expect(new TalkSession(scriptFor(id), r.talkCtx(id), 0).view?.node, id).toBe(node);
+      expect(canGive(r, id, confront), id).toBe(false);
+      r.talk(id, `story.${id}.2`);
+      // The next talk gives the page: handed over at the trust the step brought, or taken by confronting them.
+      expect(canGive(r, id, page), id).toBe(true);
+      r.talk(id, page);
+      expect(hasFlag(r.people, page), id).toBe(true);
     }
   });
 
@@ -708,15 +883,21 @@ describe('every way through', () => {
     }
   });
 
-  test('no state strands the player: at every dawn of every branch some mission is open or opens on a later day', { timeout: 15_000 }, () => {
-    const rigs = [home().r, lostRun().r, leftRun().r, aloneRun().r, befriended(), ...SEEDS.map((s) => s())];
-    let dawns = 0;
-    for (const r of rigs) {
-      for (const d of r.dawns) {
-        expect(d.open.length + d.later.length, `seed ${r.seed}, day ${d.day}`).toBeGreaterThan(0);
-        dawns++;
-      }
+  test(`no state strands the player: from every morning a mission stands open at on the played paths, and the first after each rescue choice, a Continue plays on to the next mission within ${PROGRESS_DAYS} days`, { timeout: 15_000 }, () => {
+    const main = home().r;
+    const forks: { label: string; save: SaveData; also: readonly NpcId[] }[] = main.dawns
+      .filter((d) => d.open.length > 0)
+      .map((d) => ({ label: `home, day ${d.day}`, save: main.saves.get(d.day - 1)!, also: [] }));
+    // The help, home choice's first dawn is the main path's own (Ivo freed, the mission open).
+    for (const [label, run, also] of [['lost', lostRun(), []], ['left', leftRun(), WHISPERER_FRIENDS], ['alone', aloneRun(), WHISPERER_FRIENDS]] as const) {
+      const flags = run.r.people.story.flags, chose = flags[F.help] ?? flags[F.leave];
+      forks.push({ label: `${label}, the dawn after the choice`, save: run.r.saves.get(chose)!, also });
     }
-    expect(dawns).toBeGreaterThan(4 * W.council);
+    for (const { label, save, also } of forks) {
+      const r = StoryRig.continueFrom(SEED, save);
+      const next = MISSIONS.find((m) => !r.done(m.id))!.id;
+      expect(daysTo(r, next, also), `${label}: ${next}`).not.toBeNull();
+    }
+    expect(forks.length).toBeGreaterThan(MISSION_IDS.length / 2);
   });
 });

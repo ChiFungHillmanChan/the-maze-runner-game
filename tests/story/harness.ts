@@ -1,9 +1,9 @@
 import { CONFIG } from '../../src/config';
 import { SPAWN } from '../../src/core/baseLayout';
-import { GameClock, type TimePoint } from '../../src/core/clock';
+import { GameClock, PHASE_LENGTH, type TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, cellCenter, worldToCell } from '../../src/core/grid';
 import { newRun, type RunState } from '../../src/core/rules';
-import { deathSave, loadSlot, type KV, type SaveData } from '../../src/core/save';
+import { deathSave, loadSlot, saveSlot, type KV, type SaveData } from '../../src/core/save';
 import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
@@ -22,7 +22,7 @@ import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../..
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
-import { MISSIONS, actFor, missionStatus, openMissions, rescueOutcome } from '../../src/story/missions';
+import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
 import { offerTest } from '../../src/story/testHooks';
 
@@ -43,11 +43,10 @@ const PRESS_AT = 1;
 /** What a talk is asked to give: a flag its replies set, or a signal they send. */
 export type Want = string | { signal: StorySignal };
 
-/** One dawn as the rig saw it: the day it begins, the missions open then, and those that open on a later day. */
+/** One dawn as the rig saw it: the day it begins, and the missions open then. */
 export interface DawnLog {
   day: number;
   open: MissionId[];
-  later: MissionId[];
 }
 
 /** A map standing in for storage, so a death's save round-trips through the real save code. */
@@ -67,16 +66,12 @@ function worldFor(seed: number): World {
   return w;
 }
 
-const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
+/** A time point's place in the run: the day, then its phases in turn (dawn ends the day's cycle), then the second. */
+const PHASES: readonly TimePoint['phase'][] = ['day', 'dusk', 'night', 'dawn'];
+const LONGEST = Math.max(...Object.values(PHASE_LENGTH));
+const order = (tp: TimePoint): number => (tp.day * PHASES.length + PHASES.indexOf(tp.phase)) * LONGEST + tp.t;
 
-/** The missions that wait only on their day: every need done, their window not open yet on `day`. */
-function opensLater(flags: Record<string, number>, day: number): MissionId[] {
-  return MISSIONS.filter((m) => {
-    if (missionStatus(m.id, flags, day) !== 'locked' || !m.needs.every((n) => Object.hasOwn(flags, mission(n)))) return false;
-    const from = m.from === 'dayAfterTest' ? flags[mission('test')] + 1 : m.from;
-    return from > day;
-  }).map((m) => m.id);
-}
+const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
 
 export class StoryRig {
   readonly world: World;
@@ -118,10 +113,19 @@ export class StoryRig {
   private gatesHeld = false;
   private huskId = 1;
 
-  /** A New Game on `seed`, or a Continue from `from`. */
+  /** A New Game on `seed`, or a run taken up from `from` as it stands. */
   constructor(readonly seed: number, from?: SaveData) {
     this.world = worldFor(seed);
     this.load(from ? structuredClone(from) : startSave(seed));
+  }
+
+  /** A Continue from `save`, as the title menu's: stored in a slot and read back through the real save code. */
+  static continueFrom(seed: number, save: SaveData): StoryRig {
+    const kv = memoryKv();
+    if (!saveSlot(kv, SLOT, save, [])) throw new Error('the save would not store');
+    const back = loadSlot(kv, SLOT);
+    if (!back) throw new Error('the save did not load');
+    return new StoryRig(seed, back);
   }
 
   get tp(): TimePoint {
@@ -187,6 +191,7 @@ export class StoryRig {
    */
   jump(tp: TimePoint): BeatsOut {
     const from = this.tp;
+    if (order(tp) < order(from)) throw new Error(`the clock runs only on: from ${JSON.stringify(from)} to ${JSON.stringify(tp)}`);
     this.clock.jumpTo(tp);
     return this.frame([], 0, dawnCrossed(from, tp));
   }
@@ -229,12 +234,18 @@ export class StoryRig {
 
   /**
    * A duty worked beside `npc` (people/tasks' end): their duty trust, once a day, and `duty.<npc>`; `gives` stands in
-   * for what the task brought the stores. Pell's is RunnerSystem's mark at dusk for a run done.
+   * for what the task brought the stores.
    */
   duty(npc: NpcId, gives: Partial<Stores> = {}): this {
     applyTrust(this.people, npc, 'duty', this.day);
     setFlag(this.people, `duty.${npc}`, this.day);
     for (const [k, n] of Object.entries(gives) as [keyof Stores, number][]) this.people.stores[k] += n;
+    return this;
+  }
+
+  /** RunnerSystem's mark at dusk for a run done: Pell's duty trust, once a day, and no duty flag. */
+  runMark(): this {
+    applyTrust(this.people, 'pell', 'duty', this.day);
     return this;
   }
 
@@ -416,8 +427,7 @@ export class StoryRig {
     this.husks = [];
     this.latest = dawnSave(this.seed, cycle, this.run, this.player, this.seen0(), this.people, this.runner, this.story);
     this.saves.set(cycle, this.latest);
-    const flags = this.people.story.flags;
-    this.dawns.push({ day: cycle + 1, open: openMissions(flags, cycle + 1), later: opensLater(flags, cycle + 1) });
+    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1) });
   }
 
   private pell(day: number): void {
