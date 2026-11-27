@@ -3162,3 +3162,47 @@ html.touch-input .gfx-res input[type='range'] {
     width: 190px;
   }
 }
+
+/* Phase 4, the cutscene player (game/cutscene): the touch layer while a scene plays (ui/touchControls, `touch-filming`).
+   Only the Skip button is up: a clear target over the scene's own skip hint and ring (ui/cutscene, which takes no
+   touches, so a finger there lands on it). The stick, the look and every other button are gone, so nothing under the
+   ring can be pressed by mistake. The ring sits max(bar, 52px) + 6px up, right 14px in, 30px tall, its label to its
+   left; the button covers both. Out of a scene Skip is not there at all. */
+.touch-skip {
+  display: none;
+}
+
+.touch.touch-filming > :not(.touch-skip) {
+  display: none;
+}
+
+.touch.touch-filming > .touch-skip {
+  display: block;
+  right: calc(2px + var(--safe-right));
+  bottom: 40px;
+  width: 168px;
+  height: 66px;
+  border-radius: 33px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.touch.touch-filming > .touch-skip.down {
+  background: rgba(242, 234, 214, 0.12);
+}
+
+/* A scene is filmed, not aimed: no crosshair over it while the overlay is up. */
+.game-ui:has(> .cutscene:not([hidden])) > .crosshair {
+  display: none;
+}
+
+/* The black a scene that ended faded leaves over the world as it clears (game/cutscene HANDBACK_FADE): over the
+   cutscene overlay (z 18), so a scene starting under it fades up too, and under the blackout's veil (z 20). */
+.cutscene-handback {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}

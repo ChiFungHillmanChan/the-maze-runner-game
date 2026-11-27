@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, debugRequested } from '../../src/ui/controls';
+import { skipLabel } from '../../src/ui/cutscene';
 import { controlSections } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
@@ -109,7 +110,7 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('J')!.action).toMatch(/journal/i);
   expect(row('1–4 or click')!.action).toMatch(/reply/i);
   expect(row('E')!.action).toMatch(/talk to someone/);
-  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People');
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });
@@ -145,4 +146,22 @@ test('Settings lists the Chart House board, the runner test, the mini map and Es
   expect(keys.indexOf('Tap the mini map')).toBe(keys.indexOf('Journal') + 1);
   expect(row(TOUCH_CONTROLS, 'Tap the mini map')).toMatch(/^Open the journal on the map/);
   expect(row(GAME_CONTROLS, 'Esc')).toMatch(/Also closes the exit panel and the Chart House board/);
+});
+
+test('every Skip control is listed in both tables', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  expect(row(GAME_CONTROLS, 'Space or Esc (hold)')).toEqual({ keys: 'Space or Esc (hold)', action: 'Skip a short movie' });
+  expect(row(TOUCH_CONTROLS, 'Skip (hold)')).toEqual({ keys: 'Skip (hold)', action: 'Skip a short movie' });
+  // The hint over a scene names what the tables list: Space on a keyboard, the Skip button on touch.
+  expect(skipLabel(false)).toMatch(/\bSpace\b/);
+  expect(skipLabel(true)).toMatch(/\bSkip\b/);
+  // Not in the one-line reminder, which stays as it was; a desktop key list never names the touch button, nor the reverse.
+  expect(CONTROLS_LINE).not.toMatch(/skip/i);
+  expect(row(GAME_CONTROLS, 'Skip (hold)')).toBeUndefined();
+  expect(row(TOUCH_CONTROLS, 'Space or Esc (hold)')).toBeUndefined();
+});
+
+test('the story\'s debug keys: Alt+C plays the next scene and Alt+X steps the missions, and Phase 3\'s stay as they were', () => {
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+C': 'play the next scene', 'Alt+X': 'complete the next mission' });
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the runner test', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });

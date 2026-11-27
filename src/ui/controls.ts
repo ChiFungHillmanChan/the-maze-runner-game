@@ -24,6 +24,9 @@ const COOKHOUSE =
 const TO_THE_BEAT =
   'Press in time for a duty step that asks for a beat, such as digging or hammering: press as the dot on the task panel lights. A press off the beat is a miss and counts nothing';
 
+/** What holding the skip does, for Space or Esc and the Skip button alike. */
+const SKIPPING = 'Skip a short movie';
+
 /** The game's own controls, in the order a new player needs them. */
 export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Click', action: 'Take the mouse into the game (and resume after a pause)' },
@@ -39,13 +42,14 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'J', action: 'Open or close the journal, as Tab does' },
-  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People' },
+  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'Wheel', action: 'Zoom the map' },
   { keys: 'R', action: 'Centre the map' },
   { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are beside the map too)' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel and the Chart House board', short: 'pause' },
+  { keys: 'Space or Esc (hold)', action: SKIPPING },
 ];
 
 /** Inside the exit panel, once all six pages are held. */
@@ -87,6 +91,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Tap the mini map', action: "Open the journal on the map. The mini map is the small map in the corner, once you have passed the runner test" },
   { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. +, − and Centre are beside the map too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
+  { keys: 'Skip (hold)', action: SKIPPING },
 ];
 
 /** The map pen in touch mode: Draw on the Map tab starts it, Done ends it. */
@@ -122,6 +127,8 @@ export const DEBUG_CONTROLS = {
   'Alt+T': 'pass the runner test',
   'Alt+Y': 'the full forecast',
   'Alt+L': 'lose Ivo for good',
+  'Alt+C': 'play the next scene',
+  'Alt+X': 'complete the next mission',
 } as const;
 
 export type DebugKey = keyof typeof DEBUG_CONTROLS;

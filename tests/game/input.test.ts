@@ -5,6 +5,7 @@ import type { TouchFrame } from '../../src/game/touch';
 
 const still: TouchFrame = {
   forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+  skipHeld: false,
 };
 
 // Node has EventTarget but no DOM: a fake document and element are enough to drive Input.
@@ -46,14 +47,53 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ forward: -1, strafe: -1, sprint: false });
   });
 
-  test('Space does nothing: the frame has no breath key', () => {
+  test('Space is no breath key: held, it is only the skip', () => {
     key('keydown', 'Space');
     const frame = input.poll();
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
       forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-      pen: false,
+      pen: false, skipHeld: true,
     });
+  });
+
+  test('Space held gives skipHeld; Esc held does; a touch Skip finger does', () => {
+    expect(input.poll().skipHeld).toBe(false);
+    key('keydown', 'Space');
+    expect(input.poll().skipHeld).toBe(true);
+    key('keydown', 'Space', true); // auto-repeat while held
+    expect(input.poll().skipHeld).toBe(true);
+    input.flush(); // a pause forgets presses, not a key still held
+    expect(input.poll().skipHeld).toBe(true);
+    key('keyup', 'Space');
+    expect(input.poll().skipHeld).toBe(false);
+    key('keydown', 'Escape');
+    expect(input.poll()).toMatchObject({ skipHeld: true, pause: true }); // its press is still Esc's own, once
+    expect(input.poll()).toMatchObject({ skipHeld: true, pause: false });
+    key('keyup', 'Escape');
+    expect(input.poll().skipHeld).toBe(false);
+    // The touch layer's Skip finger is ORed with the keys.
+    const t = { engaged: true, frames: [] as TouchFrame[], poll: () => t.frames.shift() ?? still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    t.frames.push({ ...still, skipHeld: true });
+    expect(touched.poll().skipHeld).toBe(true);
+    expect(touched.poll().skipHeld).toBe(false);
+    key('keydown', 'Space');
+    expect(touched.poll().skipHeld).toBe(true);
+    touched.dispose();
+  });
+
+  test('while a scene is filmed the mouse looks nowhere, and Space never reaches a focused button', () => {
+    setLock(true); // a scene keeps the lock
+    input.filming = true;
+    move(10, 5);
+    expect(input.poll()).toMatchObject({ lookDX: 0, lookDY: 0 });
+    expect(key('keydown', 'Space').defaultPrevented).toBe(true);
+    expect(key('keyup', 'Space').defaultPrevented).toBe(true);
+    input.filming = false;
+    move(10, 5);
+    expect(input.poll()).toMatchObject({ lookDX: 10, lookDY: 5 });
+    expect(key('keydown', 'Space').defaultPrevented).toBe(false); // out of a scene Space is the page's, as before
   });
 
   test('E, F, Tab and Esc fire once per press', () => {
@@ -204,7 +244,7 @@ describe('Input', () => {
     t.frames.push({ ...still, forward: 0.5, strafe: -0.25, lookDX: 16, lookDY: -8, lantern: true, pause: true });
     expect(touched.poll()).toEqual({
       forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, crouch: false, interact: false, useHeld: false, lantern: true, journal: false,
-      pause: true, pen: false,
+      pause: true, pen: false, skipHeld: false,
     });
     key('keyup', 'KeyW');
     key('keyup', 'KeyD');

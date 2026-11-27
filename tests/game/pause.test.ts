@@ -1,21 +1,21 @@
 import { expect, test } from 'vitest';
 import {
-  HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, canvasClickLocks, pauseReason, runLocked, soundHeld, viewHeld,
+  HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, canvasClickLocks, pauseKeyLetsGo, pauseReason, runLocked, soundHeld, viewHeld,
 } from '../../src/game/pause';
 import { controlsShown } from '../../src/game/touch';
 
 test('pauseReason (Review Focus 5)', () => {
-  const base = { locked: true, tabHidden: false, menuOpen: false, talking: false, status: 'playing' as const };
+  const base = { locked: true, tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' as const };
   expect(pauseReason(base)).toBeNull(); expect(pauseReason({ ...base, locked: false })).toBe('focus');
   expect(pauseReason({ ...base, tabHidden: true })).toBe('focus'); expect(pauseReason({ ...base, menuOpen: true })).toBe('menu');
   expect(pauseReason({ ...base, status: 'won' })).toBe('ended');
 });
 
 test('an open menu is never "focus", even unlocked; a finished run is "ended" whatever else holds', () => {
-  const base = { locked: true, tabHidden: false, menuOpen: false, talking: false, status: 'playing' as const };
+  const base = { locked: true, tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' as const };
   expect(pauseReason({ ...base, locked: false, menuOpen: true })).toBe('menu');
   expect(pauseReason({ ...base, status: 'lost' })).toBe('ended');
-  expect(pauseReason({ locked: false, tabHidden: true, menuOpen: true, talking: false, status: 'lost' })).toBe('ended');
+  expect(pauseReason({ locked: false, tabHidden: true, menuOpen: true, talking: false, filming: false, status: 'lost' })).toBe('ended');
 });
 
 test('sound holds while paused, except at the exit panel in a visible tab; a finished run is silenced instead', () => {
@@ -30,13 +30,13 @@ test('sound holds while paused, except at the exit panel in a visible tab; a fin
 
 test('drawing is a menu pause: time frozen, sound held, no pause menu (Review Focus 2)', () => {
   // Game passes menuOpen: exitPanelOpen || hooks.menuOpen() || ui.journal.drawing, and the pen frees the pointer.
-  expect(pauseReason({ locked: false, tabHidden: false, menuOpen: true, talking: false, status: 'playing' })).toBe('menu');
+  expect(pauseReason({ locked: false, tabHidden: false, menuOpen: true, talking: false, filming: false, status: 'playing' })).toBe('menu');
   expect(soundHeld('menu', { exitPanelOpen: false, tabHidden: false })).toBe(true);
 });
 
 test('PauseWatch reports each change once: Esc mid-night, Settings from the pause menu, back, then a click', () => {
   const w = new PauseWatch();
-  const playing = { locked: true, tabHidden: false, menuOpen: false, talking: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
+  const playing = { locked: true, tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
   expect(w.update(playing)).toEqual({ reason: false, sound: false });
   expect(w.update({ ...playing, locked: false })).toEqual({ reason: true, sound: true }); // Esc: "Click to resume"
   expect([w.reason, w.soundOff]).toEqual(['focus', true]);
@@ -54,7 +54,7 @@ test('PauseWatch reports each change once: Esc mid-night, Settings from the paus
 
 test('a run starting with its lock request unanswered waits, with no pause menu and no sound cut (M3)', () => {
   const w = new PauseWatch();
-  const starting = { locked: false, tabHidden: false, menuOpen: false, talking: false, status: 'playing' as const, exitPanelOpen: false, lockPending: true };
+  const starting = { locked: false, tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' as const, exitPanelOpen: false, lockPending: true };
   expect(w.update(starting)).toEqual({ reason: true, sound: false });
   expect([w.reason, w.soundOff]).toEqual(['locking', false]); // logic frozen, but main.ts shows no menu for it
   expect(w.update(starting)).toEqual({ reason: false, sound: false });
@@ -73,7 +73,7 @@ test('a run starting with its lock request unanswered waits, with no pause menu 
 
 test('a resume click from the pause menu keeps the menu up while its lock request is pending (M3)', () => {
   const w = new PauseWatch();
-  const unlocked = { locked: false, tabHidden: false, menuOpen: false, talking: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
+  const unlocked = { locked: false, tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
   w.update(unlocked);
   expect(w.reason).toBe('focus');
   expect(w.update({ ...unlocked, lockPending: true })).toEqual({ reason: false, sound: false }); // no hide-show flicker on a refusal
@@ -120,19 +120,19 @@ test('touch engagement counts as the lock', () => {
   expect(runLocked(false, true, false, false)).toBe(false); // touch: Pause, a hidden tab
   expect(runLocked(false, true, false, true)).toBe(true); // the sinking door plays on to the end screen
   expect(runLocked(false, false, false, true)).toBe(true);
-  expect(pauseReason({ locked: runLocked(false, true, true, false), tabHidden: false, menuOpen: false, talking: false, status: 'playing' })).toBeNull();
-  expect(pauseReason({ locked: runLocked(false, true, false, false), tabHidden: false, menuOpen: false, talking: false, status: 'playing' })).toBe('focus');
+  expect(pauseReason({ locked: runLocked(false, true, true, false), tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' })).toBeNull();
+  expect(pauseReason({ locked: runLocked(false, true, false, false), tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' })).toBe('focus');
 });
 
 test('a conversation holds time but not the sound or the view', () => {
   // Game passes talking: some run system's holding(). Opening a talk frees the pointer lock, so it outranks focus.
-  const base = { locked: true, tabHidden: false, menuOpen: false, talking: true, status: 'playing' as const };
+  const base = { locked: true, tabHidden: false, menuOpen: false, talking: true, filming: false, status: 'playing' as const };
   expect(pauseReason(base)).toBe('talk');
   expect(pauseReason({ ...base, locked: false })).toBe('talk');
   expect(pauseReason({ ...base, menuOpen: true })).toBe('talk'); // ranked before 'menu'
   expect(pauseReason({ ...base, status: 'lost' })).toBe('ended');
   expect(soundHeld('talk', { exitPanelOpen: false, tabHidden: false })).toBe(false);
-  expect(controlsShown(true, 'talk', false)).toBe(false);
+  expect(controlsShown(true, 'talk', false)).toBe('none');
   // The view is drawn every frame, so the partner talks; every other pause holds it.
   expect(viewHeld('talk')).toBe(false);
   expect(viewHeld(null)).toBe(false);
@@ -153,7 +153,7 @@ test('a conversation holds time but not the sound or the view', () => {
 
 test('a hidden tab mutes a talk', () => {
   expect(soundHeld('talk', { exitPanelOpen: false, tabHidden: true })).toBe(true);
-  expect(pauseReason({ locked: false, tabHidden: true, menuOpen: false, talking: true, status: 'playing' })).toBe('talk');
+  expect(pauseReason({ locked: false, tabHidden: true, menuOpen: false, talking: true, filming: false, status: 'playing' })).toBe('talk');
 });
 
 test('a canvas click during a talk takes no lock', () => {
@@ -161,4 +161,55 @@ test('a canvas click during a talk takes no lock', () => {
   expect(canvasClickLocks(false, false)).toBe(true);
   expect(canvasClickLocks(true, false)).toBe(false); // the pen's cursor needs Done
   expect(canvasClickLocks(true, true)).toBe(false);
+});
+
+test('a scene outranks talk, menu and focus; ended outranks a scene', () => {
+  // Game passes filming: some run system's filming() (the cutscene player).
+  const base = { locked: true, tabHidden: false, menuOpen: false, talking: false, filming: true, status: 'playing' as const };
+  expect(pauseReason(base)).toBe('scene');
+  expect(pauseReason({ ...base, talking: true })).toBe('scene');
+  expect(pauseReason({ ...base, menuOpen: true })).toBe('scene');
+  expect(pauseReason({ ...base, locked: false })).toBe('scene'); // a lost lock never pauses a scene
+  expect(pauseReason({ ...base, tabHidden: true })).toBe('scene');
+  expect(pauseReason({ ...base, status: 'lost' })).toBe('ended');
+  expect(pauseReason({ ...base, filming: false })).toBeNull();
+  // 'locking' (a lock asked for, no answer yet) is a kind of 'focus': a scene outranks it too, and it comes back after.
+  const w = new PauseWatch();
+  const asking = { ...base, locked: false, exitPanelOpen: false, lockPending: true };
+  expect(w.update(asking)).toEqual({ reason: true, sound: false });
+  expect(w.reason).toBe('scene');
+  w.update({ ...asking, filming: false });
+  expect(w.reason).toBe('locking');
+  // The view is drawn every frame (the scene moves) and the touch layer shows only Skip.
+  expect(viewHeld('scene')).toBe(false);
+  expect(controlsShown(true, 'scene', false)).toBe('skip');
+});
+
+test('sound plays through a scene unless the tab is hidden', () => {
+  expect(soundHeld('scene', { exitPanelOpen: false, tabHidden: false })).toBe(false);
+  expect(soundHeld('scene', { exitPanelOpen: false, tabHidden: true })).toBe(true);
+  // From play into a scene and out: the sound never goes off for the scene itself.
+  const w = new PauseWatch();
+  const playing = { locked: true, tabHidden: false, menuOpen: false, talking: false, filming: false, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
+  w.update(playing);
+  expect(w.update({ ...playing, filming: true })).toEqual({ reason: true, sound: false });
+  expect(w.update({ ...playing, filming: true, tabHidden: true })).toEqual({ reason: false, sound: true }); // hidden: muted
+  expect(w.update({ ...playing, filming: true })).toEqual({ reason: false, sound: true }); // back: heard again
+  expect(w.update(playing)).toEqual({ reason: true, sound: false });
+});
+
+test('holding Esc in a scene opens no menu: the run waits for a click once the scene is over', () => {
+  // main.ts puts the pause menu up for 'focus' only. On a desktop Esc frees the pointer lock, but the scene holds.
+  const w = new PauseWatch();
+  const filming = { locked: true, tabHidden: false, menuOpen: false, talking: false, filming: true, status: 'playing' as const, exitPanelOpen: false, lockPending: false };
+  w.update(filming);
+  expect(w.update({ ...filming, locked: false })).toEqual({ reason: false, sound: false }); // Esc: the lock goes, the scene plays on
+  expect(w.reason).toBe('scene');
+  expect(w.update({ ...filming, locked: false, filming: false })).toEqual({ reason: true, sound: true }); // the scene skipped or over
+  expect(w.reason).toBe('focus'); // "Click to resume", only now
+  // In touch mode Esc (or Pause) lets go of the run, as Esc frees the lock on a desktop; in a scene it is the skip key.
+  expect(pauseKeyLetsGo(true, null)).toBe(true);
+  expect(pauseKeyLetsGo(true, 'scene')).toBe(false);
+  expect(pauseKeyLetsGo(false, null)).toBe(false); // the desktop's lock does that itself
+  expect(controlsShown(true, 'scene', false)).toBe('skip'); // and the Pause button is not up to be tapped
 });

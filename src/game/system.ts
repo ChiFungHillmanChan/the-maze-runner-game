@@ -33,9 +33,10 @@ export interface StepFrame {
  * - onDawn: each dawn of the run (the clock's own, a wake's, a debug jump's: Game's dawn flow), with `cycle`, the cycle
  *   it ends. Game calls it on every system, in order, before the dawn's save, so the save holds what it did.
  * - draw: each drawn frame, once the camera is placed and just before the render, with the game step's `dt` (0 while
- *   paused) and the frame's real seconds `realDt`, which run on in a talk but are 0 while the view is held (the pause
- *   menu: pause viewHeld).
+ *   paused) and `realDt`, the real seconds since the last frame drawn, clamped to 0.1 s: they run on in a talk and a
+ *   scene, but are 0 while the view is held (the pause menu: pause viewHeld).
  * - holding: true while it holds time still.
+ * - filming: true while it films a cutscene, which holds time still too and outranks a talk (pause 'scene').
  * - dispose: the run is over; free what it made.
  */
 export interface RunSystem {
@@ -46,5 +47,6 @@ export interface RunSystem {
   onDawn?(cycle: number): void;
   draw?(dt: number, realDt: number): void;
   holding?(): boolean;
+  filming?(): boolean;
   dispose(): void;
 }
