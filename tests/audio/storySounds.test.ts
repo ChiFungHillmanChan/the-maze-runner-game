@@ -26,6 +26,8 @@ function play(id: StorySound, gain?: number) {
   /** Every time any param is automated at, and the highest value one is sent to. */
   const events: number[] = [];
   let peak = 0;
+  /** When the last gain automation that leaves the sound audible ends: the sound is silent from then on. */
+  let silentAt = 0;
   /** Every source's end, and the sources that were started with no end. */
   const ends: number[] = [];
   let unstopped = 0;
@@ -37,6 +39,10 @@ function play(id: StorySound, gain?: number) {
       for (const [, v, t] of p.events) {
         events.push(t);
         if (k === 'gain') peak = Math.max(peak, Math.abs(v));
+      }
+      if (k === 'gain') {
+        const lastAudible = p.events.map(([, v], i) => (v > 0 ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+        if (lastAudible >= 0 && lastAudible + 1 < p.events.length) silentAt = Math.max(silentAt, p.events[lastAudible + 1][2]);
       }
     }
     const stop = n.calls.find(([m]) => m === 'stop');
@@ -51,7 +57,7 @@ function play(id: StorySound, gain?: number) {
     }
     if (stop) ends.push(stop[1][0] as number);
   }
-  return { length, mine, out, events, ends, unstopped, starts, peak };
+  return { length, mine, out, events, ends, unstopped, starts, peak, silentAt };
 }
 
 test('STORY_SOUND_LENGTH names a positive length for every StorySound', () => {
@@ -86,6 +92,7 @@ test('chains and breath last the trailer\'s 10 s', () => {
     // It sounds right through, not just at the start: something is still scheduled in the last two seconds.
     expect(Math.max(...r.events), id).toBeGreaterThan(WHEN + 8);
     expect(Math.max(...r.ends), id).toBeGreaterThan(WHEN + 9);
+    if (id === 'breath') expect(r.silentAt, 'the breathing is heard to the end').toBeGreaterThan(WHEN + 9.5);
   }
 });
 
@@ -203,29 +210,77 @@ test('the story sounds do not build the shriek curve: that stays for the first s
   expect(made.filter((n) => n.curve instanceof Float32Array)).toHaveLength(0);
 });
 
-test('hushStory fades the story sounds still playing, and silence does too', () => {
+/** The nodes made since `from` that were started, and the times each was told to stop. */
+const started = (from: number) =>
+  made.slice(from).filter((n) => n.calls.some(([m]) => m === 'start')).map((n) => ({ n, stops: n.calls.filter(([m]) => m === 'stop').map(([, a]) => (a as number[])[0]) }));
+/** The gain a story sound plays through: the one node it makes that feeds the master. */
+const fadeOf = (a: AudioEngine, from: number): FakeNode => {
+  const master = (a as unknown as { g: { master: unknown } }).g.master;
+  const fades = made.slice(from).filter((n) => n.calls.some(([m, args]) => m === 'connect' && args[0] === master));
+  expect(fades).toHaveLength(1);
+  return fades[0];
+};
+const ended = (n: FakeNode): void => (n.onended as () => void)();
+const disconnects = (n: FakeNode): number => n.calls.filter(([m]) => m === 'disconnect').length;
+const CUT = 0.2; // MURMUR.cutStop
+
+test('hushStory fades every story sound still playing, stops each of its sources, and lets go of its fade once they end', () => {
   const a = engine();
-  /** The gain each story sound plays through, by the panner it feeds. */
-  const faders = (): FakeParam[] =>
-    made.filter((n) => n.calls.some(([m, args]) => m === 'connect' && (args[0] as FakeNode)?.panningModel === 'HRTF')).map((n) => n.gain as FakeParam);
-  a.story('chains', { x: 3, z: 3 });
-  a.story('coreHum', { x: 3, z: 3 });
-  const before = faders().length;
-  expect(before).toBeGreaterThanOrEqual(2);
-  const target = (p: FakeParam) => p.events.filter(([m]) => m === 'setTargetAtTime').at(-1);
-  expect(faders().every((p) => target(p) === undefined)).toBe(true);
-  lastCtx.currentTime = 4;
+  // One of the story's own, and the engine's, started through story().
+  for (const id of ['chains', 'cageLift', 'bell', 'scream', 'murmur', 'horn', 'doorOpen'] as const) {
+    const from = made.length;
+    a.story(id);
+    const mine = started(from);
+    expect(mine.length, id).toBeGreaterThan(0);
+    const fade = fadeOf(a, from);
+    lastCtx.currentTime = 4;
+    a.hushStory();
+    // The fade falls to nothing, and no source is left to run on: each is told to stop at the cut time.
+    const falls = (fade.gain as FakeParam).events.filter(([m]) => m === 'setTargetAtTime').at(-1);
+    expect(falls?.[1], id).toBe(0);
+    expect(falls?.[2], id).toBe(4);
+    for (const { n, stops } of started(from)) expect(stops.at(-1), `${id}: ${String(n.type)}`).toBeCloseTo(4 + CUT, 9);
+    // The fade stays until the last source has ended, so the fade-out is heard; then it is let go.
+    expect(disconnects(fade), id).toBe(0);
+    for (const { n } of mine) ended(n);
+    expect(disconnects(fade), id).toBe(1);
+    lastCtx.currentTime = 2;
+  }
+});
+
+test('hushStory leaves the game\'s own plays of the engine\'s sounds alone', () => {
+  const a = engine();
+  const from = made.length;
+  a.cageLift({ x: 1, z: 1 }, 8);
+  a.bell({ x: 1, z: 1 });
+  const own = started(from);
+  const before = own.map(({ stops }) => stops.length);
+  a.story('chains');
+  lastCtx.currentTime = 3;
   a.hushStory();
-  const fading = faders().filter((p) => target(p)?.[1] === 0);
-  expect(fading.length).toBeGreaterThanOrEqual(2);
-  // A sound that has already ended is let alone, and a hush with nothing playing does nothing.
-  lastCtx.currentTime = 100;
-  const events = faders().reduce((n, p) => n + p.events.length, 0);
+  expect(own.map(({ n }) => n.calls.filter(([m]) => m === 'stop').length)).toEqual(before);
+});
+
+test('a story sound whose sources have all ended is forgotten: a later hushStory touches nothing', () => {
+  const a = engine();
+  const from = made.length;
+  a.story('timber', { x: 1, z: 1 });
+  const mine = started(from);
+  const stopCalls = () => mine.reduce((sum, { n }) => sum + n.calls.filter(([m]) => m === 'stop').length, 0);
+  const before = stopCalls();
+  for (const { n } of mine) ended(n);
+  lastCtx.currentTime = 3;
   a.hushStory();
-  expect(faders().reduce((n, p) => n + p.events.length, 0)).toBe(events);
-  // silence() ends them too.
-  lastCtx.currentTime = 101;
-  a.story('breath', { x: 1, z: 1 });
+  expect(stopCalls()).toBe(before);
+  expect((a as unknown as { storyVoices: unknown[] }).storyVoices).toHaveLength(0);
+});
+
+test('silence() ends the story sounds too', () => {
+  const a = engine();
+  const from = made.length;
+  a.story('breath');
+  const mine = started(from);
+  lastCtx.currentTime = 5;
   a.silence();
-  expect(target(faders().at(-1)!)?.[1]).toBe(0);
+  for (const { stops } of started(from)) expect(stops.at(-1)).toBeCloseTo(5 + CUT, 9);
 });

@@ -23,20 +23,23 @@ export const STORY_SOUND_LENGTH: Record<StorySound, number> = {
   scream: STORY_ENGINE.scream.length, bell: 7.3, horn: 8.5, cageLift: STORY_ENGINE.cageLiftSeconds + 1, doorOpen: 3, murmur: 2,
 };
 
-/** The sounds the engine already had: playStorySound makes nothing for these. */
-const ENGINE_OWN: ReadonlySet<StorySound> = new Set<StorySound>(['scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur']);
+/** The sounds the engine already had: playStorySound makes nothing for these, and story() plays them through the engine's methods. */
+export const ENGINE_SOUNDS: ReadonlySet<StorySound> = new Set<StorySound>(['scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur']);
 
 /**
  * Plays the story sound `id` into `out` from audio time `when`, at `gain` (1 is the sound's own level), and returns its
- * length in seconds. A sound the engine already had (scream, bell, horn, cageLift, doorOpen, murmur) is the engine's to
- * play: this makes nothing for it and returns 0.
+ * length in seconds. Every source it starts is also pushed onto `sources`, so a caller can stop them early. A sound the
+ * engine already had (scream, bell, horn, cageLift, doorOpen, murmur) is the engine's to play: this makes nothing for
+ * it and returns 0.
  */
-export function playStorySound(ctx: BaseAudioContext, out: AudioNode, id: StorySound, when: number, gain = 1): number {
-  if (ENGINE_OWN.has(id)) return 0;
+export function playStorySound(
+  ctx: BaseAudioContext, out: AudioNode, id: StorySound, when: number, gain = 1, sources: AudioScheduledSourceNode[] = [],
+): number {
+  if (ENGINE_SOUNDS.has(id)) return 0;
   const len = STORY_SOUND_LENGTH[id];
   const { white, brown } = noiseFor(ctx);
   const bus = mix(ctx, gain, out);
-  SOUNDS[id as OwnSound]({ ctx, bus, at: when, len, white, brown });
+  SOUNDS[id as OwnSound]({ ctx, bus, at: when, len, white, brown, sources });
   return len;
 }
 
@@ -52,6 +55,8 @@ interface Rig {
   len: number;
   white: AudioBuffer;
   brown: AudioBuffer;
+  /** Every source started, so the caller can stop them early. */
+  sources: AudioScheduledSourceNode[];
 }
 
 const noiseMemo = new WeakMap<BaseAudioContext, { white: AudioBuffer; brown: AudioBuffer }>();
@@ -117,6 +122,7 @@ function noise(r: Rig, buf: AudioBuffer, to: AudioNode, from = 0, until = r.len,
   s.playbackRate.value = rate;
   s.connect(to);
   s.start(r.at + from, Math.random() * (buf.duration - 0.01), until - from);
+  r.sources.push(s);
   return s;
 }
 
@@ -128,6 +134,7 @@ function tone(r: Rig, type: OscillatorType, freq: number, to: AudioNode, from = 
   o.connect(to);
   o.start(r.at + from);
   o.stop(r.at + until);
+  r.sources.push(o);
   return o;
 }
 
@@ -140,6 +147,7 @@ function wobble(r: Rig, rate: number, depth: number, param: AudioParam, from = 0
   scale.connect(param);
   lfo.start(r.at + from);
   lfo.stop(r.at + until);
+  r.sources.push(lfo);
 }
 
 /** A gain that is silent, swells to `peak` over `attack` s, holds, and is silent again over the last `release` s of `from`..`until`. */
@@ -209,15 +217,15 @@ const breath: Voice = (r) => {
   wobble(r, 5, 0.012, env.gain);
   env.gain.setValueAtTime(0, r.at);
   let c = 0;
-  for (const period of [3.5, 3, 2.5]) {
+  for (const period of [3.8, 3.3, 2.9]) {
     const t = r.at + c;
     air.frequency.setValueAtTime(500, t);
     air.frequency.linearRampToValueAtTime(900, t + 0.28 * period);
-    air.frequency.linearRampToValueAtTime(450, t + 0.82 * period);
+    air.frequency.linearRampToValueAtTime(450, t + 0.92 * period);
     env.gain.linearRampToValueAtTime(0.16, t + 0.28 * period); // in
     env.gain.linearRampToValueAtTime(0.02, t + 0.34 * period); // the hitch
     env.gain.linearRampToValueAtTime(0.2, t + 0.46 * period); // out
-    env.gain.linearRampToValueAtTime(0, t + 0.82 * period);
+    env.gain.linearRampToValueAtTime(0, t + 0.92 * period);
     c += period;
   }
   env.gain.setValueAtTime(0, r.at + r.len);
