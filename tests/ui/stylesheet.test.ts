@@ -35,6 +35,18 @@ test("the cutscene player's scene rules sit at the top level, at every screen si
   expect(enclosingBlock(STYLES, depth, crosshair[0].index), 'the crosshair rule at the top level').toBeNull();
 });
 
+test("in the compact layout the pen's journal drops its tabs (every one but Map is shut while drawing), so the side column fits at 568 x 320", () => {
+  const COMPACT = '@media (max-height: 500px)';
+  const inCompact = (selector: string) => ruleHeads(STYLES, selector).filter((at) => enclosingBlock(STYLES, depth, at) === COMPACT);
+  // The compact layout stands the tabs in the side column, beside the map.
+  expect(inCompact('.journal-tabs')).toHaveLength(1);
+  const drawing = inCompact('.journal.drawing .journal-tabs');
+  expect(drawing).toHaveLength(1);
+  expect(STYLES.slice(drawing[0], STYLES.indexOf('}', drawing[0]))).toMatch(/display: none/);
+  // On a taller screen the tabs stay, greyed, while the pen is on the map.
+  expect(ruleHeads(STYLES, '.journal.drawing .journal-tabs').filter((at) => enclosingBlock(STYLES, depth, at) !== COMPACT)).toEqual([]);
+});
+
 test("the crosshair goes only while a scene plays, not under a play-time say line, and a hidden skip hint is not drawn", () => {
   // The overlay is up for a say line too (ui/cutscene); only a scene's frame sets `filming` on it.
   expect(STYLES).toMatch(/^\.game-ui:has\(> \.cutscene\.filming:not\(\[hidden\]\)\) > \.crosshair \{\s*display: none;/m);

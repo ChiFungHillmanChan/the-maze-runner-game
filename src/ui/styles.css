@@ -2612,6 +2612,12 @@ html.touch-input .gfx-res input[type='range'] {
     margin: 0;
   }
 
+  /* While the pen is on the map every tab but Map is shut, so the column drops them: the six of them would push the
+     pen's tools and the foot off a 320 px screen. */
+  .journal.drawing .journal-tabs {
+    display: none;
+  }
+
   .journal-tab {
     font-size: 15px;
     padding: 2px 6px;
