@@ -5,6 +5,8 @@ import { newPeople } from '../../src/people/state';
 import { checkScript, offers, openTalk, TALK_LIMITS, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
 import { CONFIG } from '../../src/config';
 import { F, TALK_SETS } from '../../src/story/ids';
+import { actFor } from '../../src/story/missions';
+import { npcDef } from '../../src/people/cast';
 
 // The writing for Fen, Kit, Tove and Arlo (Phase 4, Task 31): their personal stories, the act lines, the greeting by
 // name, the reactions to the rescue and what the story's beats ask their talks to offer.
@@ -225,6 +227,39 @@ describe('act lines and the rescue', () => {
       const home = lead(id, 2, 'home'), lost = lead(id, 2, 'lost'), left = lead(id, 2, 'left'), none = lead(id, 2, 'none');
       expect(new Set([home, lost, left, none]).size, `${id}: four endings, four lines`).toBe(4);
     }
+  });
+
+  test('each of the four can be heard reacting to the rescue, on a day they are present, in the act the story is really in', () => {
+    // The outcome sets m.rescue, and the whisper mission opens from day 20: Act 2 lasts only until then.
+    for (const id of GROUP) {
+      const s = SCRIPTS[id];
+      const arrives = npcDef(id).arrivesOn ?? 1;
+      for (const outcome of ['home', 'lost', 'left'] as const) {
+        const reactions = new Set(s.everyday.filter((l) => l.when?.rescue?.includes(outcome)).map((l) => l.text));
+        let heard = false;
+        for (let rescueDay = Math.max(15, arrives); rescueDay <= 45 && !heard; rescueDay++) {
+          for (let day = rescueDay; day <= 60 && !heard; day++) {
+            const act = actFor({ 'm.rescue': rescueDay }, day, true);
+            const flags = { ...met(id, arrives), ...(id === 'kit' ? { [F.tip]: 20 } : {}) };
+            heard = reactions.has(talkOf(s, { day, act, rescue: outcome, trust: 40, flags }).lines[0]);
+          }
+        }
+        expect(heard, `${id}: a reaction after the rescue ends ${outcome}`).toBe(true);
+      }
+    }
+  });
+
+  test('Arlo, who comes up on day 34, has no rescue reaction gated on Act 2, and every reaction holds in Act 3', () => {
+    for (const l of SCRIPTS.arlo.everyday.filter((x) => x.when?.rescue)) expect(l.when!.act, l.text).toEqual([3]);
+    for (const id of ['fen', 'kit', 'tove'] as const) {
+      for (const l of SCRIPTS[id].everyday.filter((x) => x.when?.rescue)) expect(l.when!.act, `${id}: ${l.text}`).toEqual([2, 3]);
+    }
+  });
+
+  test("the tip sends the player to the whisperers' real hour: by day, never after dark", () => {
+    const tip = SCRIPTS.kit.nodes.tip.lines.join(' ');
+    expect(tip).not.toMatch(/after dark|at night|by night/i);
+    expect(tip).toMatch(/middle of the day/i);
   });
 
   test('nobody who is dead is spoken of as alive, and nobody who is home as gone', () => {

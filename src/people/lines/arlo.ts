@@ -204,13 +204,13 @@ export const ARLO: Script = {
   // From the day he comes up: four, in place of the six. In turn by day, day 34 takes the second of the first pair: the
   // one that needs no night here behind it (ruling P2-R34).
   everyday: [
-    // Act 2, after the rescue: he never met Ivo, but he has a stone for every name he is told.
-    { text: "Everyone says Ivo's name with a smile. That's an easy one to keep. I've a stone for it already.", when: { days: [34, Infinity], act: [2], rescue: ['home'] } },
-    { text: "They say you went out for somebody in the dark. I've put a stone aside for that. Don't tell me which.", when: { days: [34, Infinity], act: [2], rescue: ['home'] } },
-    { text: "They say Ivo's gone. I never met him. I've a stone for him anyway, so somebody does.", when: { days: [34, Infinity], act: [2], rescue: ['lost'] } },
-    { text: 'Nobody says his name now. I say it over the stone, quietly, at night. Is that all right?', when: { days: [34, Infinity], act: [2], rescue: ['lost'] } },
-    { text: "People stop talking when I ask about Ivo. I've a stone for him anyway. Somebody should keep it.", when: { days: [34, Infinity], act: [2], rescue: ['left'] } },
-    { text: "I don't know what happened out there, and I'm not going to ask. I keep his name, in case it helps.", when: { days: [34, Infinity], act: [2], rescue: ['left'] } },
+    // Act 3, after the rescue (he comes up on day 34, when no outcome can still wait in Act 2): he never met Ivo, but he has a stone for every name he is told.
+    { text: "Everyone says Ivo's name with a smile. That's an easy one to keep. I've a stone for it already.", when: { days: [34, Infinity], act: [3], rescue: ['home'] } },
+    { text: "They say you went out for somebody in the dark. I've put a stone aside for that. Don't tell me which.", when: { days: [34, Infinity], act: [3], rescue: ['home'] } },
+    { text: "They say Ivo's gone. I never met him. I've a stone for him anyway, so somebody does.", when: { days: [34, Infinity], act: [3], rescue: ['lost'] } },
+    { text: 'Nobody says his name now. I say it over the stone, quietly, at night. Is that all right?', when: { days: [34, Infinity], act: [3], rescue: ['lost'] } },
+    { text: "People stop talking when I ask about Ivo. I've a stone for him anyway. Somebody should keep it.", when: { days: [34, Infinity], act: [3], rescue: ['left'] } },
+    { text: "I don't know what happened out there, and I'm not going to ask. I keep his name, in case it helps.", when: { days: [34, Infinity], act: [3], rescue: ['left'] } },
     // The acts.
     { text: "Everyone's gone quiet near the gate. I don't know why. I've learned not to ask twice. Mostly.", when: { days: [34, Infinity], act: [2] } },
     { text: "Fen says the runners all look tired. She'd know, she says. I think she wants to be one.", when: { days: [34, Infinity], act: [2] } },

@@ -193,13 +193,13 @@ export const TOVE: Script = {
   // From the day she comes up: four, in place of the six. In turn by day, day 18 takes the second of the first pair,
   // so that is the one that needs no night here behind it (ruling P2-R34).
   everyday: [
-    // Act 2, after the rescue, as she hears it at the cookhouse. None is said before it.
-    { text: "Ivo's home, they say. Everyone's been smiling at once. It's like a room when somebody opens a window.", when: { days: [18, Infinity], act: [2], rescue: ['home'] } },
-    { text: "I'd like to be brave enough to go out after someone. I'm not. I'm glad somebody was.", when: { days: [18, Infinity], act: [2], rescue: ['home'] } },
-    { text: "Nobody says Ivo's name at the cookhouse now. I never heard him tell a joke through to the end. That seems unfair, even to me.", when: { days: [18, Infinity], act: [2], rescue: ['lost'] } },
-    { text: 'Tamsin burned the bread today and nobody said a thing. That is how I know.', when: { days: [18, Infinity], act: [2], rescue: ['lost'] } },
-    { text: 'Some people stop talking when you come into the cookhouse. I haven\'t. I just thought you should know.', when: { days: [18, Infinity], act: [2], rescue: ['left'] } },
-    { text: "Tamsin says it'll pass. She said it without looking up.", when: { days: [18, Infinity], act: [2], rescue: ['left'] } },
+    // Acts 2 and 3, after the rescue, as she hears it at the cookhouse. None is said before it.
+    { text: "Ivo came home, they say. Everyone smiled at once. It's like a room when somebody opens a window.", when: { days: [18, Infinity], act: [2, 3], rescue: ['home'] } },
+    { text: "I'd like to be brave enough to go out after someone. I'm not. I'm glad somebody was.", when: { days: [18, Infinity], act: [2, 3], rescue: ['home'] } },
+    { text: "Nobody says Ivo's name at the cookhouse now. I never heard him tell a joke through to the end. That seems unfair, even to me.", when: { days: [18, Infinity], act: [2, 3], rescue: ['lost'] } },
+    { text: 'Tamsin burned the bread the day it happened and nobody said a thing. That is how I know.', when: { days: [18, Infinity], act: [2, 3], rescue: ['lost'] } },
+    { text: 'Some people stop talking when you come into the cookhouse. I haven\'t. I just thought you should know.', when: { days: [18, Infinity], act: [2, 3], rescue: ['left'] } },
+    { text: "Tamsin says it'll pass. She said it without looking up.", when: { days: [18, Infinity], act: [2, 3], rescue: ['left'] } },
     // The acts.
     { text: 'I carry the runners their bowls first. They go quiet over them. I never ask.', when: { days: [18, Infinity], act: [2] } },
     { text: "The runners smell of dust and rope. I'd like to ask where they've been. I never do.", when: { days: [18, Infinity], act: [2] } },

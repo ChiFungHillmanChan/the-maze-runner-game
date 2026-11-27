@@ -72,7 +72,7 @@ export const KIT: Script = {
     tip: {
       lines: [
         "There's something I'd rather tell you than have you guess. Three of them meet most days: Dace, Lio and Wren.",
-        'Out of the way: the forest edge, behind the workshop, between the crop rows. Heads together, talking low. Lately after dark as well.',
+        'Out of the way: the forest edge, behind the workshop, between the crop rows. Heads together, talking low. Round the middle of the day, most days.',
         'When anyone comes near, they split up and walk off. I can see every bit of it from the tower, and hear none.',
         "If you want to know what they say, crouch, keep to cover and stay out of sight of all three. Don't hurry. Stay still long enough, and you'll catch something.",
       ],
@@ -253,13 +253,13 @@ export const KIT: Script = {
     },
   },
   everyday: [
-    // Act 2, after the rescue: she watched the gate. Each ending is its own; none is said before the rescue.
-    { text: "He's home. I counted him in with the rest, and for once the number didn't feel like a held breath.", when: { act: [2], rescue: ['home'] } },
-    { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: { act: [2], rescue: ['home'] } },
-    { text: "You stayed out all night for him. I watched the gate, and the dark where you were. I'll remember that.", when: { act: [2], rescue: ['lost'] } },
-    { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: { act: [2], rescue: ['lost'] } },
-    { text: "You came in without him. I saw it from the tower. I'm not going to say anything yet.", when: { act: [2], rescue: ['left'] } },
-    { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: { act: [2], rescue: ['left'] } },
+    // Acts 2 and 3, after the rescue: she watched the gate. Each ending is its own; none is said before the rescue.
+    { text: "He came home. I counted him in with the rest, and for once the number didn't feel like a held breath.", when: { act: [2, 3], rescue: ['home'] } },
+    { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: { act: [2, 3], rescue: ['home'] } },
+    { text: "You stayed out all night for him. I watched the gate, and the dark where you were. I'll remember that.", when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: { act: [2, 3], rescue: ['left'] } },
+    { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: { act: [2, 3], rescue: ['left'] } },
     // The acts.
     { text: "The gates are the easy part. It's what's between the gate and the bell that I watch.", when: { act: [2] } },
     { text: "A runner is a long way from the tower. I keep my eye on the gate you went out of until you're back.", when: { act: [2] } },

@@ -200,13 +200,13 @@ export const FEN: Script = {
     // Curt, until you have been some use to her.
     { text: "What. I'm busy.", when: { trust: [0, 0], notFlag: 'duty.fen' } },
     { text: "If you're not here to work, you're upsetting the goats.", when: { trust: [0, 0], notFlag: 'duty.fen' } },
-    // Act 2, after the rescue: Ivo, as the herder hears it. She cares for the goats, and a little for the rest.
-    { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: { act: [2], rescue: ['home'] } },
-    { text: "They say you went out after him. I won't say well done. The grey one might.", when: { act: [2], rescue: ['home'] } },
-    { text: 'They say you stayed out all night for him. Wipe your boots before you come near the pen.', when: { act: [2], rescue: ['lost'] } },
-    { text: "The goats were off their feed all morning, and I couldn't tell you why. Don't look at me like that.", when: { act: [2], rescue: ['lost'] } },
-    { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: { act: [2], rescue: ['left'] } },
-    { text: "Whatever you did out there, the pen's quiet today. I'd rather not stir it.", when: { act: [2], rescue: ['left'] } },
+    // Acts 2 and 3, after the rescue: Ivo, as the herder hears it. She cares for the goats, and a little for the rest.
+    { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: { act: [2, 3], rescue: ['home'] } },
+    { text: "They say you went out after him. I won't say well done. The grey one might.", when: { act: [2, 3], rescue: ['home'] } },
+    { text: 'They say you stayed out all night for him. Wipe your boots before you come near the pen.', when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "The goats were off their feed all that morning, and I couldn't tell you why. Don't look at me like that.", when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: { act: [2, 3], rescue: ['left'] } },
+    { text: "Whatever you did out there, the pen's been quiet since. I'd rather not stir it.", when: { act: [2, 3], rescue: ['left'] } },
     // The acts.
     { text: "Runners go out past my pen every morning. I used to envy them. Now I just watch which ones come back dirty.", when: { act: [2] } },
     { text: "You've the look of someone who's been out there. Boots off, or stand at the gate.", when: { act: [2] } },
