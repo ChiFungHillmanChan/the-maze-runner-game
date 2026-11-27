@@ -111,7 +111,7 @@ function firstRun(r: StoryRig): void {
   r.talk('mara', { signal: 'firstRun' });
   r.step();
   r.settle();
-  const route = firstRunRoute(r.world, wallsAt(r.world, r.tp, r.run));
+  const route = firstRunRoute(r.world, wallsAt(r.world, r.tp, r.run))!;
   r.atCell(route.cells.at(-1)!).step();
   expect(r.done('firstrun')).toBe(false);
   r.atCell(YARD_CENTRE).step();

@@ -149,7 +149,8 @@ describe('the first run and the trap', () => {
   test('every seed 1..10 has a first-run route and trap dead ends in every zone', () => {
     for (const seed of SEEDS) {
       const { world, walls } = built(seed);
-      const route = firstRunRoute(world, walls);
+      const route = firstRunRoute(world, walls)!;
+      expect(route, `seed ${seed}`).not.toBeNull();
       const landmark = world.landmarks.find((l) => l.zone === 0 && l.slot === 0)!;
       expect(route.cells.at(-1), `seed ${seed}`).toBe(landmark.cell);
       expect(route.gate.gate).toBe(nearestGate(landmark.cell).gate);
@@ -176,9 +177,17 @@ describe('the first run and the trap', () => {
     }
   });
 
+  test('firstRunRoute is null, never a throw, when no way joins the gate to the landmark or the world has none', () => {
+    const { world, walls } = built(1);
+    expect(firstRunRoute(world, new Uint8Array(EDGE_COUNT).fill(1))).toBeNull();
+    const zoneA = SECTORS.findIndex((s) => s.letter === 'A');
+    const bare: World = { ...world, landmarks: world.landmarks.filter((l) => !(l.zone === zoneA && l.slot === 0)) };
+    expect(firstRunRoute(bare, walls)).toBeNull();
+  });
+
   test('firstRunSeconds is the walked round trip at the player\'s pace', () => {
     const { world, walls } = built(1);
-    const route = firstRunRoute(world, walls);
+    const route = firstRunRoute(world, walls)!;
     expect(firstRunSeconds(route)).toBeCloseTo((2 * route.cells.length * CONFIG.CELL) / walk);
     expect(firstRunSeconds({ cells: [] })).toBe(0);
   });

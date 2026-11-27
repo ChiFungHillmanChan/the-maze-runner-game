@@ -181,14 +181,17 @@ const ZONE_A = SECTORS.findIndex((s) => s.letter === 'A');
 
 export interface FirstRunRoute { gate: GateLine; cells: number[] }
 
-/** The first run's way: the gate nearest zone A's first landmark, and the cells from that gate's Yard cell to the landmark. */
-export function firstRunRoute(world: World, walls: Walls): FirstRunRoute {
+/**
+ * The first run's way: the gate nearest zone A's first landmark, and the cells from that gate's Yard cell to the
+ * landmark. Null when there is no such landmark or no way to it: Phase 3's connectivity rules it out, but the beat asks
+ * in play, so a world that breaks it costs only the guided run (Mara says it is too late), never a throw.
+ */
+export function firstRunRoute(world: World, walls: Walls): FirstRunRoute | null {
   const landmark = world.landmarks.find((l) => l.zone === ZONE_A && l.slot === 0);
-  if (!landmark) throw new Error('the world has no landmark for the first run');
+  if (!landmark) return null;
   const gate = nearestGate(landmark.cell);
   const cells = astar(walls, GATE_CELLS[gate.gate][0], landmark.cell, Infinity);
-  if (!cells) throw new Error(`no first-run route from gate ${gate.gate} to the landmark`);
-  return { gate, cells };
+  return cells ? { gate, cells } : null;
 }
 
 /**

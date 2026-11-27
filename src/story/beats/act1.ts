@@ -206,16 +206,21 @@ function nameBeat(memo: Memo): Beat {
   };
 }
 
-/** The first run's route, worked out once a day and a world: the way, the out-and-back points a guide walks, and the landmark. */
-interface RouteCache {
-  world: World;
-  day: number;
+/** The first run's way: the route, the out-and-back points a guide walks, and the landmark. */
+interface FirstRunWay {
   route: FirstRunRoute;
   /** The guide's two legs: out to the landmark, then back to the gate. Each is one array for good, so the game sees no change. */
   out: readonly Pt[];
   back: readonly Pt[];
   landmark: Pt;
   seconds: number;
+}
+
+/** The first run's way, worked out once a day and a world; null, kept so, when the world has none (firstRunRoute). */
+interface RouteCache {
+  world: World;
+  day: number;
+  way: FirstRunWay | null;
 }
 
 /** Beat 6 (C12) and Pell's board: Mara waits at the gate, takes you out to the first landmark and back; or, a day late, your own return counts. */
@@ -226,15 +231,16 @@ function firstRunBeat(): Beat {
   let wasIn: boolean | null = null;
   let cache: RouteCache | null = null;
 
-  const routeFor = (c: StoryCtx): RouteCache => {
-    if (cache && cache.world === c.world && cache.day === dayOf(c)) return cache;
+  const routeFor = (c: StoryCtx): FirstRunWay | null => {
+    if (cache && cache.world === c.world && cache.day === dayOf(c)) return cache.way;
     const route = firstRunRoute(c.world, c.walls);
-    const there = routePoints(route.cells);
-    cache = {
-      world: c.world, day: dayOf(c), route, out: there, back: there.slice(0, -1).reverse(),
+    const there = route ? routePoints(route.cells) : [];
+    const way = route && {
+      route, out: there, back: there.slice(0, -1).reverse(),
       landmark: cellCenter(route.cells[route.cells.length - 1]), seconds: firstRunSeconds(route),
     };
-    return cache;
+    cache = { world: c.world, day: dayOf(c), way };
+    return way;
   };
   /** The run is Mara's to give today: you are on your first day out, and it is not done. */
   const offered = (c: StoryCtx): boolean =>
@@ -261,7 +267,8 @@ function firstRunBeat(): Beat {
       if (status !== 'first') return;
       if (state === 'idle' && inputs.some((i) => i.kind === 'signal' && i.signal === 'firstRun' && i.npc === 'mara')) {
         const r = routeFor(c);
-        if (c.tp.phase === 'day' && r.seconds + CONFIG.FIRST_RUN.margin <= gatesShutIn(c.tp)) {
+        // With no way to the landmark she cannot take you either: the run falls to your own return, as when it is late.
+        if (r && c.tp.phase === 'day' && r.seconds + CONFIG.FIRST_RUN.margin <= gatesShutIn(c.tp)) {
           state = 'scene';
           out.push({ kind: 'scene', id: 'firstRun', site: { gate: gateSpot(r.route.gate) } });
         } else {
@@ -270,11 +277,12 @@ function firstRunBeat(): Beat {
       }
       if (state === 'scene' && sceneDone(inputs, 'firstRun')) state = 'guiding';
       if (state !== 'guiding') return;
-      if (c.tp.phase !== 'day') {
+      const way = routeFor(c);
+      if (c.tp.phase !== 'day' || !way) {
         state = 'over';
         return;
       }
-      if (!reached && near(c.player, routeFor(c).landmark, CONFIG.FIRST_RUN.reach)) {
+      if (!reached && near(c.player, way.landmark, CONFIG.FIRST_RUN.reach)) {
         reached = true;
         out.push({ kind: 'say', who: 'mara', text: MARA_REACHED });
       }
@@ -291,11 +299,12 @@ function firstRunBeat(): Beat {
       }
     },
     stage(c) {
-      if (!offered(c)) return [];
-      if (state === 'guiding') return [{ id: 'mara', role: { kind: 'guide', route: reached ? routeFor(c).back : routeFor(c).out } }];
+      const way = offered(c) ? routeFor(c) : null;
+      if (!way) return [];
+      if (state === 'guiding') return [{ id: 'mara', role: { kind: 'guide', route: reached ? way.back : way.out } }];
       const waits = state === 'scene' || (state === 'idle' && c.tp.phase === 'day' && c.tp.t < CONFIG.FIRST_RUN.waitUntil);
       if (!waits) return [];
-      const g = routeFor(c).route.gate;
+      const g = way.route.gate;
       const at = insideGate(g, MARA_BACK);
       return [{ id: 'mara', role: { kind: 'hold', spot: { x: at.x, z: at.z, yaw: outYaw(g) } } }];
     },

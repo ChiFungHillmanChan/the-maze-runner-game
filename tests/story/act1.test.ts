@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { CELL_COUNT, cellCenter } from '../../src/core/grid';
+import { CELL_COUNT, EDGE_COUNT, cellCenter, type Walls } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { loadSlot, saveSlot, type KV } from '../../src/core/save';
 import { wallsAt } from '../../src/core/timeline';
@@ -14,6 +14,7 @@ import type { TestEvent } from '../../src/people/runnerTest';
 import { SPECIALS, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput, StoryPlayer } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
+import { missionStatus } from '../../src/story/missions';
 import { runBeats } from '../../src/story/beats';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type MissionId, type SceneId } from '../../src/story/ids';
 import { firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, insideGate } from '../../src/story/sites';
@@ -42,6 +43,8 @@ class Rig {
   talking: NpcId | null = null;
   player: StoryPlayer = { x: COURSE.post.x, z: COURSE.post.z, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true };
   tp: TimePoint = tpAt(1, 'day', 100);
+  /** The walls the beats see, in place of the clock's (`wallsAt`) when set. */
+  walls: Walls | null = null;
   last: ReturnType<typeof runBeats> | null = null;
 
   constructor(readonly seed = 1, readonly people: PeopleState = livePeople(newPeople())) {}
@@ -67,7 +70,7 @@ class Rig {
     const world = worldOf(this.seed);
     const c: StoryCtx = {
       seed: this.seed, world, tp: this.tp, dt: 1 / 60, people: this.people, runner: this.runner,
-      zone: null, story: this.story, run: {} as StoryCtx['run'], walls: wallsAt(world, this.tp, { coreDoorOpen: false }),
+      zone: null, story: this.story, run: {} as StoryCtx['run'], walls: this.walls ?? wallsAt(world, this.tp, { coreDoorOpen: false }),
       player: this.player, poses: [], husks: [], seenBy: () => false, talking: this.talking,
     };
     this.last = runBeats(this.beats, c, inputs);
@@ -396,8 +399,19 @@ describe('the first run', () => {
   }
   const routeOf = (rig: Rig) => {
     const world = worldOf(rig.seed);
-    return firstRunRoute(world, wallsAt(world, rig.tp, { coreDoorOpen: false }));
+    return firstRunRoute(world, wallsAt(world, rig.tp, { coreDoorOpen: false }))!;
   };
+
+  test('with no way out to the landmark nothing throws: Mara does not wait at a gate, and says it is too late', () => {
+    const rig = firstDay();
+    rig.walls = new Uint8Array(EDGE_COUNT).fill(1); // every wall shut: no route from any gate
+    expect(() => rig.step()).not.toThrow();
+    expect(rig.last!.stage).toEqual([]);
+    expect(rig.step(signal)).toEqual([{ kind: 'say', who: 'mara', text: expect.stringContaining('Too late') }]);
+    for (let i = 0; i < 3; i++) expect(rig.step()).toEqual([]);
+    expect(rig.last!.stage).toEqual([]);
+    expect(missionStatus('firstrun', rig.flags, DAY)).toBe('open');
+  });
 
   test('Mara holds at the route\'s gate until waitUntil, then is released', () => {
     const rig = firstDay();
