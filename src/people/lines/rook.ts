@@ -1,10 +1,11 @@
-import type { Effect, Script } from '../talk';
+import type { Effect, Reply, Script } from '../talk';
 
 // Rook, the leader (spec §6.2): fair, tired, and carrying the base. He meets the newcomer out of the cage and gives
 // the three rules (§7, beat 2), then offers the walk round. The common set, plus the rules, his word on the maze, the
 // story's acts (how the rescue ended; the nights turning bad), the council once the way out is found, and the choice of
-// when to go. His flags are at the script's cap (the chains count once), so he has no greeting by name of his own: the
-// cap leaves no room for the name and a once-flag beside the tour and the three council flags.
+// when to go. His word on how the rescue ended (Act 2) and on the nights (Act 3) is said once each, so neither stands in
+// front of his own talk for the rest of its act. His flags are at the script's cap (the chains count once), so he has
+// no greeting by name of his own.
 
 const met: Effect[] = [{ flag: 'met.rook' }, { trust: 'intro' }];
 const rules: Effect[] = [{ flag: 'rook.rules' }];
@@ -14,6 +15,8 @@ const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal'
 /** The walk round, offered again from the questions asked about the rules, while there is daylight for it. */
 const tour = { text: 'Show me round, then.', when: { phase: ['day' as const] }, next: 'end', effects: [{ flag: 'rook.tour' }] };
 const story = { text: 'What are the marks scratched on the cage rim?', when: { notFlag: 'story.rook.1' }, next: 'marks' };
+/** A talk said once: every reply to it, the story's and the meal's too, sets `mark`. */
+const once = (mark: string, replies: Reply[]): Reply[] => replies.map((r) => ({ ...r, effects: [...(r.effects ?? []), { flag: mark }] }));
 
 export const ROOK: Script = {
   npc: 'rook',
@@ -34,10 +37,11 @@ export const ROOK: Script = {
     { when: { trust: [2, 3], flag: 'story.rook.2', notFlag: 'story.rook.3' }, node: 'changeOffer', everyday: true },
     { when: { trust: [3, 3], act: [3, 4], flag: 'story.rook.3', notFlag: 'story.rook.4' }, node: 'standOffer', everyday: true },
     // The acts: how the rescue ended, in Act 2; the nights turning, in Act 3. Level 0 keeps his wary node.
-    { when: { act: [2], rescue: ['home'], trust: [1, 3] }, node: 'ivoBack', everyday: true },
-    { when: { act: [2], rescue: ['lost'], trust: [1, 3] }, node: 'ivoLost', everyday: true },
-    { when: { act: [2], rescue: ['left'], trust: [1, 3] }, node: 'ivoLeft', everyday: true },
-    { when: { act: [3], trust: [1, 3] }, node: 'watch', everyday: true },
+    // Each said once (`rook.ivo`, one mark for the three: the rescue ends one way only).
+    { when: { act: [2], rescue: ['home'], trust: [1, 3], notFlag: 'rook.ivo' }, node: 'ivoBack', everyday: true },
+    { when: { act: [2], rescue: ['lost'], trust: [1, 3], notFlag: 'rook.ivo' }, node: 'ivoLost', everyday: true },
+    { when: { act: [2], rescue: ['left'], trust: [1, 3], notFlag: 'rook.ivo' }, node: 'ivoLeft', everyday: true },
+    { when: { act: [3], trust: [1, 3], notFlag: 'rook.watch' }, node: 'watch', everyday: true },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -181,12 +185,12 @@ export const ROOK: Script = {
     // The story's acts. Each stands in for his trust's node, with its own two replies, the story and the meal.
     ivoBack: {
       lines: ["Ivo's home. Up, complaining, and eating everything he's given. I've never been so glad to hear someone grumble."],
-      replies: [
+      replies: once('rook.ivo', [
         { text: 'Is he all right?', next: 'ivoWell' },
         { text: 'Anyone would have done it.', next: 'anyone' },
         story,
         meal,
-      ],
+      ]),
     },
     ivoWell: {
       lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno has him by the fire where she can watch him."],
@@ -204,21 +208,21 @@ export const ROOK: Script = {
     },
     ivoLost: {
       lines: ["We didn't get Ivo back. I've said his name at the fire, and I'll say it again tomorrow. It's all there is to do, and I do it."],
-      replies: [
+      replies: once('rook.ivo', [
         { text: "I'm sorry, Rook.", next: 'sorry' },
         { text: 'Could I have done more?', next: 'more' },
         story,
         meal,
-      ],
+      ]),
     },
     ivoLeft: {
       lines: ["You left Ivo out there. I'm not going to pretend I know what I'd have done. I'd like to think I'd have stayed. I don't know."],
-      replies: [
+      replies: once('rook.ivo', [
         { text: "I couldn't carry him.", next: 'sorry' },
         { text: "I've thought of nothing else.", next: 'more' },
         story,
         meal,
-      ],
+      ]),
     },
     sorry: {
       lines: ["Thank you. He'd have said it was nobody's fault, and then complained about the cold for a week."],
@@ -236,12 +240,12 @@ export const ROOK: Script = {
     },
     watch: {
       lines: ["The nights have gone wrong. Nobody says it. They just sleep badly and talk less. A base that is afraid starts to keep things from me."],
-      replies: [
+      replies: once('rook.watch', [
         { text: 'What do you want me to do?', next: 'watchDo' },
         { text: "I've noticed it too.", next: 'noticed' },
         story,
         meal,
-      ],
+      ]),
     },
     watchDo: {
       lines: ["Nothing rash. Watch, and tell me what you're sure of. Not what you suspect. A suspicion spreads faster than anything out there."],
@@ -267,7 +271,7 @@ export const ROOK: Script = {
     },
     lost: {
       lines: [
-        "Wick. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
+        "Nell. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
         "She went to look at a wall that had moved, near dusk. She said she'd be back before the gates shut. I said fine.",
         "I heard them shut from the cookhouse, and I didn't run. I stood there with a bowl in my hands.",
         "I've told myself ten ways that running wouldn't have helped. I've never believed one of them.",

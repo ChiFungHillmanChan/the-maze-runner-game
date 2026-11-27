@@ -1,13 +1,12 @@
 import { CONFIG } from '../../config';
-import type { Cond, Effect, Reply, Script } from '../talk';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Oren, a runner (spec §6.2): proud, competitive, and sore that a newcomer gets on so fast. While he trusts you least
 // he says so after the day's line, in his level-0 node, so his day lines are heard from the first day (ruling P2-R35);
 // he comes round. His story starts with the notches he cuts for his best times. Phase 4 finishes it: the time he can't
 // beat, the race, and what he makes of you in the end. A fast pass on Mara's course (`test.fast`) turns him round early.
-// He cares about Ivo, in his own prickly way, and has a word for the player who left him. scripts.test.ts keeps his
-// everyday lines to the six day bands, so his act lines are dusk talks, and each later step of his story is offered by
-// a talk of its own once the one before is told.
+// He cares about Ivo, in his own prickly way, and has a word for the player who left him. His act lines lead his talk
+// by day and have an evening each at the fire, and each later step of his story is offered by a talk of its own.
 
 const met: Effect[] = [{ flag: 'met.oren' }, { trust: 'intro' }];
 const step = (n: number): Effect[] => [{ flag: `story.oren.${n}` }, { trust: 'storyStep' }];
@@ -16,6 +15,11 @@ const [step2, step3, step4] = [step(2), step(3), step(4)];
 /** The greeting by name, said once: the story chain's step 0 (the walk counts a chain as one flag). */
 const greeted: Effect[] = [{ flag: 'story.oren.0' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
+const introReplies: Reply[] = [
+  { text: 'Nice to meet you too.', next: 'mouth', effects: met },
+  { text: 'What makes you one of the fast ones?', next: 'fast', effects: met },
+  { text: "I'll keep out of your way.", next: 'end', effects: met },
+];
 const story: Reply = { text: 'What are all the notches on the plank by your hut?', when: { notFlag: 'story.oren.1' }, next: 'notches' };
 /** What offers step `n`: step n-1 told, and him warm enough to say it (the race and what comes after want his best trust). */
 const asks = (n: number, trust: Cond['trust']): Cond => ({ flag: `story.oren.${n - 1}`, notFlag: `story.oren.${n}`, trust });
@@ -25,12 +29,14 @@ const after = (flag: string, days: number): Cond => ({ flag, within: { flag, day
 export const OREN: Script = {
   npc: 'oren',
   openers: [
+    { when: metLate('oren'), node: 'lateIntro' },
     { when: { notFlag: 'met.oren' }, node: 'intro' },
     // Ivo left behind, while it is fresh. (He has nothing to say of a rescue that went well: the walk allows too few
     // flags for more endings, and a bringing home already moves his trust.)
     { when: after('rescue.left', 2), node: 'left' },
-    // A fast pass on the course turns him round: the greeting he gives you for your name, which you get with the pass,
-    // says so, he stays round at his lowest trust, and he is ready to race you a level sooner.
+    // A fast pass on the course turns him round: his greeting by name says so when it comes after the pass (a name can
+    // come before it, so the greeting needs both), he stays round at his lowest trust, and he is ready to race you a
+    // level sooner.
     { when: { flag: 'test.fast', within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.oren.0' }, node: 'greetFast' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.oren.0' }, node: 'greet' },
     { when: { flag: 'test.fast', trust: [0, 0] }, node: 'soreFast', everyday: true },
@@ -54,11 +60,15 @@ export const OREN: Script = {
         "Oren. I'm a runner. One of the fast ones, whatever anyone tells you.",
         'People come up in that cage and everyone fusses over them. Most of them never amount to much.',
       ],
-      replies: [
-        { text: 'Nice to meet you too.', next: 'mouth', effects: met },
-        { text: 'What makes you one of the fast ones?', next: 'fast', effects: met },
-        { text: "I'll keep out of your way.", next: 'end', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "So you're the one everyone's been on about. Took you long enough to come and look at me.",
+        "Oren. I'm a runner. One of the fast ones, whatever anyone tells you.",
+        'People come up in that cage and everyone fusses over them. Most of them never amount to much.',
       ],
+      replies: introReplies,
     },
     mouth: {
       lines: ["Hm. You've got a mouth on you. We'll see if you've got the legs to go with it."],
@@ -299,6 +309,13 @@ export const OREN: Script = {
     },
   },
   everyday: [
+    // The acts, by day, ahead of the bands (which are Act 1's).
+    { text: "So you run now. Don't get comfortable. I'm still the fast one.", when: { act: [2] } },
+    { text: "You passed the test. Fine. Passing's the easy part. Just so we're clear.", when: { act: [2] } },
+    { text: "Everyone's jumpy. Fine by me. Jumpy people get home quicker.", when: { act: [3] } },
+    { text: "I've been running my route faster lately. Not because I'm scared. Don't.", when: { act: [3] } },
+    { text: "Whatever Rook's planning, I've been resting my legs for it. Don't tell him.", when: { act: [4] } },
+    { text: "I'm not nervous. I just keep checking my boots.", when: { act: [4] } },
     { text: "Keep clear of the gates in the morning. Runners don't stop for anyone.", when: { days: [1, 3] } },
     { text: "You look like you've never run in your life. Maybe you haven't. Who'd know?", when: { days: [1, 3] } },
     { text: "Mara's course along the wall? I still hold the best time on it. Just so you know.", when: { days: [4, 8] } },

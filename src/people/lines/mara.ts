@@ -254,14 +254,14 @@ export const MARA: Script = {
     },
     trained: {
       lines: [
-        'Hale. I trained Hale for most of a season. Quick, careful, better at corners than I ever was.',
-        'One morning, at a junction, Hale stopped. Left or right, either would have done. Stood there until I came back for them.',
-        "I brought Hale home. Hale hasn't been past the gates since, and I've never asked why, because I think I know.",
+        'Bryn. I trained Bryn for most of a season. Quick, careful, better at corners than I ever was.',
+        'One morning, at a junction, Bryn stopped. Left or right, either would have done. Stood there until I came back for them.',
+        "I brought Bryn home. Bryn never ran again, and a fever took them before the year was out. I never asked about the junction. I think I knew.",
         'Nobody comes apart out there. They come apart a day later, in the safe place.',
       ],
       replies: [
         { text: "It wasn't your doing.", next: 'end', effects: step(2) },
-        { text: 'Do you still look in on Hale?', next: 'end', effects: step(2) },
+        { text: 'Do you still think about Bryn?', next: 'end', effects: step(2) },
       ],
     },
     timingOffer: {
@@ -275,7 +275,7 @@ export const MARA: Script = {
       lines: [
         "I can't count past forty. You know that. The stone helps, but it doesn't tell me when to turn back.",
         "So on a run with me, you keep the time. Out loud, under your breath, however you like. When it's up, say so. I turn. No argument.",
-        "I've never let anyone do that. Not Hale. Not anyone.",
+        "I've never let anyone do that. Not Bryn. Not anyone.",
       ],
       replies: [
         { text: "I'll keep it.", next: 'counted', effects: step(3) },
@@ -323,7 +323,7 @@ export const MARA: Script = {
   everyday: [
     // The story's acts. After the rescue she speaks of it, in Act 2; Acts 3 and 4 have their own words. These stand ahead of
     // the day bands, so a run through the acts hears them in turn.
-    { text: "Ivo's back, and you're the reason. I'll say it once, because I won't say it twice: I'd have gone out for him too.", when: { act: [2], rescue: ['home'] } },
+    { text: "Ivo's back, and you had a hand in it. I'll say it once, because I won't say it twice: I'd have gone out for him too.", when: { act: [2], rescue: ['home'] } },
     { text: "Ivo's complaining about the cookhouse again. Whoever kept him alive did me a kindness I can't repay.", when: { act: [2], rescue: ['home'] } },
     { text: "We lost Ivo. I run his zone now, and I look at every turn he'd have looked at. It doesn't help.", when: { act: [2], rescue: ['lost'] } },
     { text: "Ivo's gone, and the maze did it, not you. Say that to yourself. I'll say it to you.", when: { act: [2], rescue: ['lost'] } },

@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import type { NpcId } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
-import { TALK_LIMITS, checkScript, offers, openTalk, type Script, type TalkCtx } from '../../src/people/talk';
+import { LATE_MEETING_DAY, TALK_LIMITS, checkScript, holds, offers, openTalk, type Script, type TalkCtx } from '../../src/people/talk';
 import { TALK_SETS } from '../../src/story/ids';
 
 // Task 28: the writing for Ivo, Cass and Oren: their story's later steps, the greeting by name, the rescue and what each
@@ -190,6 +190,34 @@ describe('Ivo and the rescue', () => {
     expect(text).toMatch(/cache/i);
   });
 
+  test('found before you ever met him, the first talk is under the stone: the same choice, and it meets him', () => {
+    const { 'met.ivo': _met, ...unmet } = flagsOf('ivo', pinned);
+    expect(node(ivo, { flags: unmet })).toBe('underStone');
+    expect(lines(ivo, { flags: unmet }).join(' ')).toMatch(/never did get round to saying hello/);
+    for (const set of TALK_SETS.ivo ?? []) {
+      const want = typeof set === 'string' ? { flag: set } : set;
+      expect(offers(ivo, ctx('ivo', { flags: unmet }), want), String(set)).not.toBeNull();
+    }
+    for (const r of ivo.nodes.underStone.replies) {
+      expect(r.effects, r.text).toEqual(expect.arrayContaining([{ flag: 'met.ivo' }, { trust: 'intro' }]));
+    }
+    // Met there, he is pinned as for anyone: the choice put again, or once more after a choice to leave.
+    expect(node(ivo, { flags: { ...unmet, 'met.ivo': 20 } })).toBe('pinned');
+    expect(node(ivo, { flags: { ...unmet, 'met.ivo': 20, 'ivo.leave': 20 } })).toBe('stillPinned');
+    // Helped, it no longer holds (`noFlags`), and before he is found it never does.
+    expect(node(ivo, { flags: { ...unmet, 'ivo.help': 20 } })).not.toBe('underStone');
+    expect(node(ivo, { flags: {} })).toBe('lateIntro');
+    expect(node(ivo, { flags: {}, day: LATE_MEETING_DAY - 1, act: 1 })).toBe('intro');
+  });
+
+  test('`noFlags` holds while none of its flags is set', () => {
+    const at = (flags: Record<string, number>) => ctx('ivo', { flags });
+    expect(holds({ noFlags: ['a', 'b'] }, at({}))).toBe(true);
+    expect(holds({ noFlags: ['a', 'b'] }, at({ c: 1 }))).toBe(true);
+    expect(holds({ noFlags: ['a', 'b'] }, at({ b: 1 }))).toBe(false);
+    expect(holds({ noFlags: [] }, at({ b: 1 }))).toBe(true);
+  });
+
   test("before anyone is missing, nothing he says is about the cache, a stone or a rota", () => {
     for (const phase of ['day', 'dusk'] as const) {
       for (const act of [1, 2, 3, 4]) {
@@ -237,7 +265,7 @@ describe('Cass and Oren and the rescue', () => {
 describe("Oren's first answer about being fast", () => {
   test('the intro reply still leads to his times, and the time-of-yours talk is only for a fast pass', () => {
     const oren = SCRIPTS.oren;
-    const intro = oren.nodes[oren.openers[0].node];
+    const intro = oren.nodes[oren.openers.find((o) => JSON.stringify(o.when) === JSON.stringify({ notFlag: 'met.oren' }))!.node];
     const reply = intro.replies.find((r) => r.text === 'What makes you one of the fast ones?')!;
     expect(oren.nodes[reply.next].lines).toEqual(["My times. I keep them. Nobody here's beaten them, and nobody's going to."]);
     // His words about your time are reached only once `test.fast` is set (soreFast and greetFast), by any path.
@@ -265,6 +293,21 @@ describe('the acts', () => {
       expect(evenings[0], id).toBe('evening');
     }
   });
+
+  test('by day, each act after the first leads with two lines of its own, and the first act hears the day bands', () => {
+    const lead = (s: Script, act: number, day: number): string => lines(s, { act, day, trust: 10 })[0];
+    for (const id of THREE) {
+      const s = SCRIPTS[id];
+      const heard = (act: number) => new Set(Array.from({ length: 6 }, (_, i) => lead(s, act, 30 + i)));
+      const own = (act: number) => s.everyday.filter((l) => JSON.stringify(l.when) === JSON.stringify({ act: [act] })).map((l) => l.text);
+      for (const act of [2, 3, 4]) {
+        expect(own(act), `${id}: act ${act}`).toHaveLength(2);
+        expect([...heard(act)].sort(), `${id}: act ${act}`).toEqual([...own(act)].sort());
+      }
+      const bands = s.everyday.filter((l) => Object.keys(l.when ?? {}).length === 1 && l.when?.days).map((l) => l.text);
+      expect([...heard(1)].every((l) => bands.includes(l)), `${id}: act 1`).toBe(true);
+    }
+  });
 });
 
 describe('the copy', () => {
@@ -273,6 +316,58 @@ describe('the copy', () => {
       for (const text of said(SCRIPTS[id])) {
         expect(text, `${id}: ${text}`).not.toMatch(/\bivy\b|\bvines?\b|\bglades?\b|\bgrievers?\b|\bwhisper|\bpages?\b|\bsealed\b|\bgrief\b/i);
       }
+    }
+  });
+});
+
+describe('the follow-up lane (Task 27-31b)', () => {
+  const ivo = SCRIPTS.ivo, cass = SCRIPTS.cass;
+  const whenOf = (s: Script, node: string) => s.openers.find((o) => o.node === node)!.when;
+
+  test("Ivo's steps 2 and 3 speak of running, so they wait for you to be a runner", () => {
+    const steps: [Record<string, number>, string][] = [
+      [{ 'story.ivo.0': 9, 'story.ivo.1': 9 }, 'askFirst'],
+      [{ 'story.ivo.0': 9, 'story.ivo.1': 9, 'story.ivo.2': 5 }, 'askNamed'],
+    ];
+    for (const [told, ask] of steps) {
+      const flags = flagsOf('ivo', told);
+      expect(node(ivo, { act: 1, trust: 90, flags }), `${ask} in act 1`).not.toBe(ask);
+      for (const act of [2, 3, 4]) expect(node(ivo, { act, trust: 90, phase: 'day', flags }), `${ask} in act ${act}`).toBe(ask);
+    }
+  });
+
+  test('the warm lines for an Ivo brought in hold off one who came back alone by their own gate, not by order', () => {
+    const alone = ctx('ivo', { flags: flagsOf('ivo', { 'rescue.found': 0, 'ivo.help': 0, 'rescue.home': 0, 'rescue.alone': 0, 'story.ivo.3': 6 }) });
+    expect(holds(whenOf(ivo, 'homeSecret'), alone)).toBe(false);
+    expect(holds(whenOf(ivo, 'askPlace'), alone)).toBe(false);
+    expect(holds(whenOf(cass, 'brought'), { ...alone, npc: 'cass', flags: { ...alone.flags, 'met.cass': 1 } })).toBe(false);
+    const home = { ...alone, flags: Object.fromEntries(Object.entries(alone.flags).filter(([f]) => f !== 'rescue.alone')) };
+    expect(holds(whenOf(ivo, 'homeSecret'), home)).toBe(true);
+    expect(holds(whenOf(cass, 'brought'), { ...home, npc: 'cass' })).toBe(true);
+  });
+
+  test('Cass has a word for an Ivo lost in the night: that he was found, for two days, and nothing she cannot know', () => {
+    for (const ago of [0, 1, 2]) expect(node(cass, { flags: flagsOf('cass', { 'rescue.found': ago + 1, 'rescue.lost': ago }) }), `${ago}`).toBe('lost');
+    expect(node(cass, { flags: flagsOf('cass', { 'rescue.found': 4, 'rescue.lost': 3 }) })).not.toBe('lost');
+    // Lost from the cache, he may have died with you asleep at home: nothing about where you were that night.
+    expect(lines(cass, { flags: flagsOf('cass', { 'rescue.lost': 0 }) }).join(' ')).not.toMatch(/stayed out|all night|came in|carried/i);
+    expect(lines(cass, { flags: flagsOf('cass', { 'rescue.lost': 0 }) }).join(' ')).toMatch(/found him/);
+  });
+
+  test('the secret is told once: either reply has heard it, and the same day he is on to his usual talk', () => {
+    const homeToday = flagsOf('ivo', { 'rescue.found': 0, 'ivo.help': 0, 'rescue.home': 0 });
+    const t = openTalk(ivo, ctx('ivo', { flags: homeToday }));
+    if (t?.kind !== 'talk') throw new Error('no talk');
+    expect(t.view.node).toBe('homeSecret');
+    for (const r of ivo.nodes.homeSecret.replies) expect(r.effects, r.text).toContainEqual({ flag: 'ivo.secret' });
+    expect(node(ivo, { flags: { ...homeToday, 'ivo.secret': 20 } })).not.toBe('homeSecret');
+  });
+
+  test("Oren's Act 2 word after a pass never says it wasn't fast: a fast pass hears him say it was", () => {
+    const oren = SCRIPTS.oren;
+    for (const day of [10, 11, 12, 13]) {
+      const said = lines(oren, { act: 2, day, trust: 0, flags: flagsOf('oren', { 'test.fast': 4 }) }).join(' ');
+      expect(said, `day ${day}`).not.toMatch(/isn't fast|not fast/i);
     }
   });
 });

@@ -17,8 +17,9 @@ import {
  * When a line, reply or opener holds: every field present must hold. Ranges include both ends; `trust` is in levels
  * (state trustLevel). `since` holds when the flag was set at least `days` days ago, `within` at most `days` ago (a flag
  * holds the day it was last set). `carrying: null` asks for empty hands. `allFlags` holds when every one of its flags is
- * set. `rescue` holds in any of the outcomes listed. `stores` holds when each store named has at least that much.
- * `at` holds while the partner stands at one of the places (the walk checks it free: both ways, at no flag's cost).
+ * set, `noFlags` when none of them is. `rescue` holds in any of the outcomes listed. `stores` holds when each store
+ * named has at least that much. `at` holds while the partner stands at one of the places (the walk checks it free: both
+ * ways, at no flag's cost).
  */
 export interface Cond {
   trust?: [TrustLevel, TrustLevel];
@@ -27,6 +28,7 @@ export interface Cond {
   flag?: string;
   allFlags?: string[];
   notFlag?: string;
+  noFlags?: string[];
   since?: { flag: string; days: number };
   within?: { flag: string; days: number };
   phase?: Phase[];
@@ -116,7 +118,16 @@ export interface TalkView {
 }
 
 /** What a script may hold (checkScript): line and reply lengths, replies a node shows, and flags a script names. */
-export const TALK_LIMITS = Object.freeze({ line: 200, reply: 80, minReplies: 2, maxReplies: 4, flags: 8 });
+export const TALK_LIMITS = Object.freeze({ line: 200, reply: 80, minReplies: 2, maxReplies: 4, flags: 9 });
+
+/**
+ * The first day a first meeting is late (P4-PF13): by then the newcomer has been here a while, and an intro that greets
+ * "the new one" is no longer true. A script with a second intro for it puts that opener, `metLate(id)`, ahead of the first.
+ */
+export const LATE_MEETING_DAY = 4;
+
+/** When a late intro holds: `id` not met yet, on LATE_MEETING_DAY or later. */
+export const metLate = (id: NpcId): Cond => ({ notFlag: `met.${id}`, days: [LATE_MEETING_DAY, Infinity] });
 
 /** Whether every field of `c` holds in `ctx`; no condition always holds. */
 export function holds(c: Cond | undefined, ctx: TalkCtx): boolean {
@@ -132,6 +143,7 @@ export function holds(c: Cond | undefined, ctx: TalkCtx): boolean {
   if (c.flag !== undefined && !has(c.flag)) return false;
   if (c.allFlags && !c.allFlags.every(has)) return false;
   if (c.notFlag !== undefined && has(c.notFlag)) return false;
+  if (c.noFlags && c.noFlags.some(has)) return false;
   if (c.since && !(has(c.since.flag) && day - flags[c.since.flag] >= c.since.days)) return false;
   if (c.within && !(has(c.within.flag) && day - flags[c.within.flag] <= c.within.days)) return false;
   if (c.phase && !c.phase.includes(ctx.phase)) return false;
@@ -155,8 +167,11 @@ function canonical(v: unknown): unknown {
   return Object.fromEntries(Object.keys(o).sort().map((k) => [k, canonical(o[k])]));
 }
 
+/** The same JSON for deep-equal values, whatever order their keys were written in. */
+const keyOf = (v: unknown): string => JSON.stringify(canonical(v));
+
 /** A condition's group: lines whose `when` are deep-equal share it. */
-const groupOf = (c: Cond | undefined): string => JSON.stringify(canonical(c ?? {}));
+const groupOf = (c: Cond | undefined): string => keyOf(c ?? {});
 
 const isNode = (s: Script, id: string): boolean => Object.hasOwn(s.nodes, id);
 
@@ -361,14 +376,79 @@ function conditions(s: Script, everyday = true): Cond[] {
   return out;
 }
 
+/**
+ * What a field of Cond reads: the story's flags or the player's hands (which a talk changes, by its replies' effects),
+ * or one of what a talk leaves as it is: the trust, the day, the phase, the act, a meeting, a duty, or an extra
+ * (the rescue, the stores, the place: extrasFor's). checkScript splits a condition by it and walks each axis by it.
+ */
+export type CondReads = 'flags' | 'hands' | 'trust' | 'day' | 'phase' | 'act' | 'meeting' | 'duty' | 'extra';
+
+/** What each field of Cond reads, every field named: a new field does not compile until it says what it reads. */
+export const COND_READS = {
+  trust: 'trust', act: 'act', days: 'day', phase: 'phase',
+  flag: 'flags', notFlag: 'flags', since: 'flags', within: 'flags', allFlags: 'flags', noFlags: 'flags',
+  carrying: 'hands', meeting: 'meeting', dutyToday: 'duty', rescue: 'extra', stores: 'extra', at: 'extra',
+} satisfies Record<keyof Cond, CondReads>;
+
+/** The fields of Cond that read `R`. */
+type Reading<R extends CondReads> = { [K in keyof Cond]-?: (typeof COND_READS)[K] extends R ? K : never }[keyof Cond];
+/** The fields of Cond that read the flags. */
+type FlagField = Reading<'flags'>;
+/** The flags each of those fields names: every one, so a new flag field does not compile until it gives its names. */
+const FLAG_NAMES: { [K in FlagField]: (v: NonNullable<Cond[K]>) => readonly string[] } = {
+  flag: (f) => [f], notFlag: (f) => [f], since: (s) => [s.flag], within: (w) => [w.flag], allFlags: (fs) => fs, noFlags: (fs) => fs,
+};
+const FLAG_FIELDS = Object.keys(FLAG_NAMES) as FlagField[];
+
+/** The flags a condition reads. */
+const flagsRead = (c: Cond): string[] =>
+  FLAG_FIELDS.flatMap((k) => (c[k] === undefined ? [] : FLAG_NAMES[k](c[k] as never)));
+
+/** The fields of `c` that read `reads`, alone; null when it has none. */
+function readOf(c: Cond, reads: CondReads): Cond | null {
+  let out: Record<string, unknown> | null = null;
+  for (const k of Object.keys(c) as (keyof Cond)[]) if (c[k] !== undefined && COND_READS[k] === reads) (out ??= {})[k] = c[k];
+  return out as Cond | null;
+}
+/** Whether any of `conds` reads `reads`. */
+const anyReads = (conds: readonly Cond[], reads: CondReads): boolean => conds.some((c) => readOf(c, reads) !== null);
+
 /** Every flag a script names, in its conditions and its replies' effects, sorted. */
 function flagsNamed(s: Script): string[] {
   const names = new Set<string>();
-  for (const c of conditions(s)) {
-    for (const f of [c.flag, c.notFlag, c.since?.flag, c.within?.flag, ...(c.allFlags ?? [])]) if (f !== undefined) names.add(f);
-  }
+  for (const c of conditions(s)) for (const f of flagsRead(c)) names.add(f);
   for (const n of Object.values(s.nodes)) for (const r of n.replies) for (const e of r.effects ?? []) if ('flag' in e) names.add(e.flag);
   return [...names].sort();
+}
+
+/**
+ * A condition in three parts, which hold together exactly when it does (holds asks every field alone): what reads the
+ * flags, what reads the hands, and the rest (`fixed`), which nothing in a talk changes. COND_READS sorts every field.
+ */
+function partsOf(c: Cond): { fixed: Cond; flags: Cond; hands: Cond } {
+  const parts: Record<'fixed' | 'flags' | 'hands', Record<string, unknown>> = { fixed: {}, flags: {}, hands: {} };
+  for (const k of Object.keys(c) as (keyof Cond)[]) {
+    const reads = COND_READS[k];
+    parts[reads === 'flags' || reads === 'hands' ? reads : 'fixed'][k] = c[k];
+  }
+  return parts as { fixed: Cond; flags: Cond; hands: Cond };
+}
+
+/** The conditions on the replies of every node a talk at `node` can reach, by any of its replies. */
+function scopeOf(s: Script, node: string): Cond[] {
+  const out: Cond[] = [];
+  const reached = new Set<string>();
+  const queue = [node];
+  while (queue.length > 0) {
+    const id = queue.pop()!;
+    if (reached.has(id) || !isNode(s, id)) continue;
+    reached.add(id);
+    for (const r of s.nodes[id].replies) {
+      if (r.when) out.push(r.when);
+      if (r.next !== 'end') queue.push(r.next);
+    }
+  }
+  return out;
 }
 
 /**
@@ -466,6 +546,9 @@ function flagVariables(names: readonly string[], conds: readonly Cond[]): FlagSt
 
 /** What else the walk varies, for the conditions a script has: the rescue's outcome, the stores and the partner's place. */
 type Extra = { rescue: RescueOutcome; stores: Stores; at: PlaceId | undefined };
+/** The extras COND_READS names are Extra's, each way: a field it calls an extra does not compile until it is walked. */
+const EXTRAS_WALKED: [Reading<'extra'>, keyof Extra] extends [keyof Extra, Reading<'extra'>] ? true : never = true;
+void EXTRAS_WALKED;
 
 /**
  * What else the walk tries, kept small because every one multiplies the rest of the walk. The defaults first: the
@@ -474,14 +557,15 @@ type Extra = { rescue: RescueOutcome; stores: Stores; at: PlaceId | undefined };
  * largest amounts; the partner at each place `at` names), then every pair of different axes and then the one triple of
  * them, each axis at one of its non-default states. Three axes is every axis there is, so every combination of
  * non-default states is walked. What is not: two `stores` conditions held at once without a third, apart from all of
- * them together. An axis no condition reads has only its default.
+ * them together. An axis no condition reads has only its default, and stores asked for twice are tried once.
  */
 function extrasFor(conds: readonly Cond[]): Extra[] {
   const none = { seeds: 0, crops: 0, meals: 0, logs: 0, resin: 0, herbs: 0, cloth: 0 };
-  const asked = conds.flatMap((c) => (c.stores ? [{ ...none, ...c.stores }] : []));
+  // The same `stores` asked twice (Ewan's opener and his reply) is one way to stock the base, walked once.
+  const asked = [...new Map(conds.flatMap((c) => (c.stores ? [{ ...none, ...c.stores }] : [])).map((st) => [keyOf(st), st])).values()];
   const all = asked.reduce<Stores>((m, st) => Object.fromEntries(Object.entries(m).map(([k, n]) => [k, Math.max(n, st[k as keyof Stores])])) as unknown as Stores, none);
   const rescues = conds.some((c) => c.rescue) ? CHECK_RESCUES.slice(1) : [];
-  const storeSets = asked.length > 1 ? [...asked, all] : asked;
+  const storeSets = asked.length > 1 && !asked.some((st) => keyOf(st) === keyOf(all)) ? [...asked, all] : asked;
   const places = [...new Set(conds.flatMap((c) => c.at ?? []))];
   const alone: Partial<Extra>[] = [
     ...rescues.map((rescue) => ({ rescue })),
@@ -524,21 +608,23 @@ const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
  *
  * First what can be read off the page: an opener or a reply leading to no node; an empty line or reply; a line over 200
  * characters or a reply over 80, measured with a longest name in place of `{name}`; a storyTopics step (2, 3, 4)
- * missing or repeated; a flag name setFlag would refuse; more than 8 flags named. A chain (`story.<id>.N`, or the
- * `m.<id>` missions) counts as one flag, and `allFlags` names count too.
+ * missing or repeated; a flag name setFlag would refuse; more than TALK_LIMITS.flags (9) flags named. A chain
+ * (`story.<id>.N`, or the `m.<id>` missions) counts as one flag, and `allFlags` and `noFlags` names count too.
  *
  * Then, unless there are too many flags, a walk under every combination of: trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9,
  * 18 and 34, and either side of each end of the script's own day ranges (daysFor); the four phases; every subset of the
  * flags the script names, each set flag dated the day before (a chain is set only in order), and a flag a `since` or
  * `within` asks about also at each age that reads it another way (agesFor); empty hands or a meal; each of the four
  * acts; and a meeting and a duty today where the script names them. On top of those, where the script reads them, the
- * rescue's outcomes, the stores and the partner's place are tried one axis at a time and in pairs (extrasFor), not
- * every combination, since each would multiply the whole walk.
+ * rescue's outcomes, the stores and the partner's place are tried one axis at a time, in pairs and all three together
+ * (extrasFor), not every combination of their states, since each would multiply the whole walk.
  *
  * Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and follows every
  * reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no opener and no
  * silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path reaches 'end'. A
- * walk's fault names the first combination it was found in.
+ * walk's fault names the first combination it was found in. A combination that would walk exactly as an earlier one
+ * did (the same opener wins, and everything its replies can read reads alike) is not walked again: it could find
+ * nothing new, so the faults and their messages are the same as walking it.
  */
 export function checkScript(s: Script): string[] {
   const faults: string[] = [];
@@ -585,23 +671,31 @@ export function checkScript(s: Script): string[] {
   }
 
   const conds = conditions(s);
-  const named = (k: 'meeting' | 'dutyToday'): boolean[] => (conds.some((c) => c[k] !== undefined) ? [false, true] : [false]);
-  const meetings = named('meeting'), duties = named('dutyToday');
-  const days = daysFor(deciding);
-  // A field no condition reads walks alike at every value, so only its first is walked.
-  const read = (k: 'trust' | 'phase' | 'act' | 'carrying'): boolean => deciding.some((c) => c[k] !== undefined);
-  const trusts = read('trust') ? CHECK_TRUST : CHECK_TRUST.slice(0, 1);
-  const phases = read('phase') ? CHECK_PHASES : CHECK_PHASES.slice(0, 1);
-  const acts = read('act') ? CHECK_ACTS : CHECK_ACTS.slice(0, 1);
-  const hands = read('carrying') ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
-  const [defaults, ...others] = extrasFor(conds);
-  // The conditions that read the rescue, the stores or the place, as they stand once the flags and hands are set aside
-  // (a talk's replies change those): an extra that leaves all of them as the defaults had them walks as the defaults did.
-  const readers = deciding.filter((c) => c.rescue || c.stores || c.at).map((c): Cond => {
-    const { flag, notFlag, allFlags, since, within, carrying, ...fixed } = c;
-    void [flag, notFlag, allFlags, since, within, carrying];
-    return fixed;
-  });
+  const both = (reads: CondReads): boolean[] => (anyReads(conds, reads) ? [false, true] : [false]);
+  const meetings = both('meeting'), duties = both('duty');
+  const hands = anyReads(deciding, 'hands') ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
+  const extras = extrasFor(conds);
+  const blank: TalkCtx = { npc: s.npc, trust: 0, day: 0, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false, name: null, ...extras[0] };
+  /**
+   * The values in `values` that some condition, through its fields that read `reads` (COND_READS), reads unlike every
+   * value before them (`put` sets one in a context). Two values every condition reads alike walk alike, and the first
+   * is walked first, so only it is kept: an axis no condition reads keeps its first value alone.
+   */
+  const telling = <T>(values: readonly T[], reads: 'trust' | 'day' | 'phase' | 'act', put: (v: T) => Partial<TalkCtx>): T[] => {
+    const readers = deciding.flatMap((c) => readOf(c, reads) ?? []);
+    const readings = new Set<string>();
+    return values.filter((v) => {
+      const c = { ...blank, ...put(v) };
+      const reading = readers.map((r) => (holds(r, c) ? 1 : 0)).join('');
+      if (readings.has(reading)) return false;
+      readings.add(reading);
+      return true;
+    });
+  };
+  const trusts = telling(CHECK_TRUST, 'trust', (trust) => ({ trust }));
+  const days = telling(daysFor(deciding), 'day', (day) => ({ day }));
+  const phases = telling(CHECK_PHASES, 'phase', (phase) => ({ phase }));
+  const acts = telling(CHECK_ACTS, 'act', (act) => ({ act }));
   // Each variable's states, counted through like digits, the first fastest.
   const combos = variables.reduce((n, v) => n * v.length, 1);
 
@@ -645,27 +739,83 @@ export function checkScript(s: Script): string[] {
     for (const [k, st] of states) if (!out.has(k)) fault(`end ${st.node}`, `node "${st.node}" cannot reach the end at ${describe(st.ctx)}`);
   };
 
+  // The memo. Once an opener wins, a walk reads nothing but the conditions on the replies its node can lead to (its
+  // scope), and a talk changes only the flags (setting each today) and the hands. So a walk is decided by the opener
+  // that wins, how each condition in its scope reads with the flags and hands set aside, the ages of the flags the scope
+  // names, and the hands if the scope reads them. A start that agrees with an earlier one on all of these shows the
+  // same replies at the same nodes and can find no fault the earlier walk did not: it is skipped, and every fault keeps
+  // the message the full walk gave it.
+  const silent = s.silent && s.silent.lines.length > 0 ? partsOf(s.silent.when) : null;
+  const openers = s.openers.map((o) => {
+    const scope = isNode(s, o.node) ? scopeOf(s, o.node) : null; // null: a walk from it stops before any node
+    return {
+      when: partsOf(o.when),
+      walks: scope !== null,
+      fixed: (scope ?? []).map((c) => partsOf(c).fixed),
+      flags: [...new Set((scope ?? []).flatMap(flagsRead))],
+      readsHands: anyReads(scope ?? [], 'hands'),
+      /** Each way the scope's fixed parts read, and each way its flags' ages stand, by number. */
+      readings: new Map<string, number>(),
+      ageSets: new Map<string, number>(),
+      walked: new Set<number>(),
+    };
+  });
+  const idOf = (ids: Map<string, number>, key: string): number => {
+    let id = ids.get(key);
+    if (id === undefined) ids.set(key, (id = ids.size));
+    return id;
+  };
+  // The hands each opener (and the silent line) holds with.
+  const handsHold = hands.map((carrying) => {
+    const c = { ...blank, carrying };
+    return { silent: !silent || holds(silent.hands, c), opens: openers.map((o) => holds(o.when.hands, c)) };
+  });
+  /** A combination of the flags, as the ages it sets them to, and how the openers read them (the same on any day). */
+  type FlagReading = { ages: Record<string, number>; silent: boolean; opens: boolean[]; ageSet: number[] };
+  const flagReadings: FlagReading[] = [];
+  const flagReading = (combo: number): FlagReading => {
+    const ages: Record<string, number> = {};
+    let rest = combo;
+    for (const states of variables) {
+      Object.assign(ages, states[rest % states.length]);
+      rest = Math.floor(rest / states.length);
+    }
+    // On day 0 a flag set `age` days ago is dated -age.
+    const c = { ...blank, flags: Object.fromEntries(Object.entries(ages).map(([f, age]) => [f, -age])) };
+    return { ages, silent: !silent || holds(silent.flags, c), opens: openers.map((o) => holds(o.when.flags, c)), ageSet: openers.map(() => -1) };
+  };
+  /** How the fixed parts read at one start's trust, day, phase, meeting, duty, act and extra. */
+  type FixedReading = { ctx: TalkCtx; silent: boolean; opens: boolean[]; reading: number[] };
+  const fixedReading = (c: TalkCtx): FixedReading =>
+    ({ ctx: c, silent: !silent || holds(silent.fixed, c), opens: openers.map((o) => holds(o.when.fixed, c)), reading: openers.map(() => -1) });
+
   for (const trust of trusts) {
     for (const day of days) {
       for (const phase of phases) {
+        const fixedReadings: FixedReading[] = [];
         for (let combo = 0; combo < combos; combo++) {
-          const flags: Record<string, number> = {};
-          let rest = combo;
-          for (const states of variables) {
-            const state = states[rest % states.length];
-            rest = Math.floor(rest / states.length);
-            for (const [f, age] of Object.entries(state)) flags[f] = day - age;
-          }
-          for (const carrying of hands) {
-            for (const meeting of meetings) {
-              for (const dutyToday of duties) {
-                for (const act of acts) {
-                  const base: TalkCtx = { npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday, name: null, ...defaults };
-                  walk(base);
-                  const reading = readers.map((c) => holds(c, base));
-                  for (const x of others) {
-                    const ctx = { ...base, ...x };
-                    if (readers.some((c, i) => holds(c, ctx) !== reading[i])) walk(ctx);
+          const fl = (flagReadings[combo] ??= flagReading(combo));
+          let flags: Record<string, number> | null = null;
+          for (const [h, carrying] of hands.entries()) {
+            for (const [m, meeting] of meetings.entries()) {
+              for (const [u, dutyToday] of duties.entries()) {
+                for (const [a, act] of acts.entries()) {
+                  for (const [x, extra] of extras.entries()) {
+                    const slot = ((m * duties.length + u) * acts.length + a) * extras.length + x;
+                    const fx = (fixedReadings[slot] ??= fixedReading({ ...blank, trust, day, act, phase, meeting, dutyToday, ...extra }));
+                    if (silent && fx.silent && fl.silent && handsHold[h].silent) continue; // a silent line: nothing to walk
+                    const k = openers.findIndex((_, i) => fx.opens[i] && fl.opens[i] && handsHold[h].opens[i]);
+                    const o = openers[k];
+                    if (o && !o.walks) continue;
+                    if (o) {
+                      if (fx.reading[k] < 0) fx.reading[k] = idOf(o.readings, o.fixed.map((c) => (holds(c, fx.ctx) ? 1 : 0)).join(''));
+                      if (fl.ageSet[k] < 0) fl.ageSet[k] = idOf(o.ageSets, o.flags.map((f) => fl.ages[f] ?? '-').join(' '));
+                      const key = (fx.reading[k] * combos + fl.ageSet[k]) * hands.length + (o.readsHands ? h : 0);
+                      if (o.walked.has(key)) continue;
+                      o.walked.add(key);
+                    } else if (found.has('none')) continue;
+                    flags ??= Object.fromEntries(Object.entries(fl.ages).map(([f, age]) => [f, day - age]));
+                    walk({ npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday, name: null, ...extra });
                   }
                 }
               }

@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import type { Effect, Script } from '../talk';
+import { metLate, type Effect, type Reply, type Script } from '../talk';
 
 // Fen, the herder (spec §6.2): she dislikes newcomers until you help with the animals. Until you have worked a duty
 // beside her she is curt, and the first time after it she thaws, once (a bandage from you counts as well, so the thaw
@@ -8,6 +8,11 @@ import type { Effect, Script } from '../talk';
 // you and a day has passed; the last one plays her scene). Her lines for the acts and the rescue lead in her everyday.
 
 const met: Effect[] = [{ flag: 'met.fen' }, { trust: 'intro' }];
+const introReplies: Reply[] = [
+  { text: "Why don't you like newcomers?", next: 'why', effects: met },
+  { text: 'Can I help with the goats?', next: 'help', effects: met },
+  { text: "I'll keep my distance.", next: 'end', effects: met },
+];
 const thawed: Effect[] = [{ flag: 'fen.thaw' }];
 const step = (n: number, more: Effect[] = []): Effect[] => [{ flag: `story.fen.${n}` }, { trust: 'storyStep' }, ...more];
 const step1 = step(1);
@@ -18,6 +23,7 @@ const story = { text: 'You talk to the grey goat more than the others. Why?', wh
 export const FEN: Script = {
   npc: 'fen',
   openers: [
+    { when: metLate('fen'), node: 'lateIntro' },
     { when: { notFlag: 'met.fen' }, node: 'intro' },
     // Her word on the name you were given, in the days after it comes back, once.
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'fen.greeted' }, node: 'greet' },
@@ -40,11 +46,15 @@ export const FEN: Script = {
         "Fen. I keep the goats. Don't chase them, don't feed them, and don't give them names.",
         "And don't expect me to be nice to you because you're new. Everyone was new once.",
       ],
-      replies: [
-        { text: "Why don't you like newcomers?", next: 'why', effects: met },
-        { text: 'Can I help with the goats?', next: 'help', effects: met },
-        { text: "I'll keep my distance.", next: 'end', effects: met },
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "You're the one from the cage. You've kept away from my pen till now. Good.",
+        "Fen. I keep the goats. Don't chase them, don't feed them, and don't give them names.",
+        "And don't expect me to be nice to you because we've only just met. Everyone was new once.",
       ],
+      replies: introReplies,
     },
     why: {
       lines: ['Newcomers leave the pen gate open. Newcomers scare the goats. Newcomers cry all night and keep everyone awake.'],
@@ -203,7 +213,7 @@ export const FEN: Script = {
     // Acts 2 and 3, after the rescue: Ivo, as the herder hears it. She cares for the goats, and a little for the rest.
     { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: { act: [2, 3], rescue: ['home'] } },
     { text: "They say you went out after him. I won't say well done. The grey one might.", when: { act: [2, 3], rescue: ['home'] } },
-    { text: 'They say you stayed out all night for him. Wipe your boots before you come near the pen.', when: { act: [2, 3], rescue: ['lost'] } },
+    { text: "They say you found him out there. More than most would. Wipe your boots before you come near the pen.", when: { act: [2, 3], rescue: ['lost'] } },
     { text: "The goats were off their feed all that morning, and I couldn't tell you why. Don't look at me like that.", when: { act: [2, 3], rescue: ['lost'] } },
     { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: { act: [2, 3], rescue: ['left'] } },
     { text: "Whatever you did out there, the pen's been quiet since. I'd rather not stir it.", when: { act: [2, 3], rescue: ['left'] } },

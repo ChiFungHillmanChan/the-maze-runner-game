@@ -401,3 +401,49 @@ describe('the six overheard fragments', () => {
     }
   });
 });
+
+describe('the follow-up lane (Task 27-31b)', () => {
+  const sol = script('sol');
+  const talk = (o: Partial<TalkCtx>) => {
+    const t = openTalk(sol, ctx('sol', o));
+    if (t?.kind !== 'talk') throw new Error('Sol: no talk');
+    return t.view;
+  };
+
+  test("in Acts 3 and 4, Sol waits to be asked only once Kit has set you listening; before it he sits with you", () => {
+    const after = set(15, 'rescue', 'story.sol.2', 'story.sol.3');
+    for (const act of [3, 4]) {
+      const before = talk({ day: 25, act, flags: after });
+      expect(before.node, `act ${act}`).toBe('sitting');
+      expect(talk({ day: 25, act, flags: { ...after, ...set(21, F.tip) } }).node, `act ${act}`).toBe('waiting');
+    }
+    // What he says while waiting promises nothing he never said.
+    expect(sol.nodes.waiting.lines.join(' ')).not.toMatch(/said I would/);
+  });
+
+  test('"What do I do with it?" gets an answer', () => {
+    const r = sol.nodes.told.replies.find((x) => x.text === 'What do I do with it?')!;
+    expect(r.next).not.toBe('end');
+    expect(sol.nodes[r.next].lines.length).toBeGreaterThan(0);
+    expect(r.effects).toContainEqual({ flag: F.told });
+  });
+
+  test('a lost Ivo is spoken of as found and gone, never as a night you spent out there', () => {
+    expect(sol.nodes.firstLost.lines.join(' ')).not.toMatch(/all night|stayed out|came in/i);
+  });
+
+  test("Wren keeps her sheet, as the page she holds says; Lio's second step is in his own jumpy voice", () => {
+    expect(script('wren').nodes.sheets.lines.join(' ')).not.toMatch(/put the sheet back/);
+    const boards = script('lio').nodes.boards.lines.join(' ');
+    expect(boards).toMatch(/\bI'm\b/);
+    expect(boards).toMatch(/\bSorry\b/);
+    expect(boards).not.toMatch(/\bI am the one\b|\bI had not\b/);
+  });
+
+  test('Sol speaks of the hut while waiting only once he has told you of it (his step 3)', () => {
+    // The day he tells step 2, before step 3 can come (a day later).
+    const tipped = { ...set(15, 'rescue'), ...set(21, F.tip), ...set(25, 'story.sol.2') };
+    expect(talk({ day: 25, act: 3, flags: tipped }).node).toBe('sitting');
+    expect(talk({ day: 25, act: 3, flags: { ...tipped, ...set(16, 'story.sol.3') } }).node).toBe('waiting');
+  });
+});

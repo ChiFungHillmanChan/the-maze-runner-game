@@ -165,7 +165,7 @@ export const ARLO: Script = {
     storyFirst: {
       lines: [
         "I've worked out whose name it was. The first one I lost, I mean. The one I picked the first stone up for.",
-        'It was yours. You were there when I came up, and you told me, and by supper I had only the shape of your face.',
+        "It was yours. Everyone was saying it the day I came up. I heard it a dozen times, and by supper it had gone.",
         "I asked Kit at dusk. She said it back as if she'd been waiting all day to be asked. I put it on a flat stone from the pen path.",
         "I'm telling you so you know you were first. I think that's worth knowing.",
       ],

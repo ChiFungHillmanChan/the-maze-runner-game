@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import type { Cond, Effect, Reply, Script } from '../talk';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Ivo, a runner (spec §6.2): warm and reckless, the runner the newcomer can save (§7, beat 8). His day lines are
 // jokes, one about the cookhouse. His story starts with the names he gives every stretch of the maze he runs (ruling
@@ -9,9 +9,11 @@ import type { Cond, Effect, Reply, Script } from '../talk';
 // is a rescue that got him in, and `rescue.alone` one that left him two dawns in the cache until he came back on his own
 // (P4-X19). A dead Ivo (`rescue.left`, `rescue.lost`) says nothing, so he needs no lines for those.
 //
-// The walk (checkScript) allows eight free flags, a chain counting as one, so the greeting's once-only mark is the
-// chain's step 0 (`story.ivo.0`). scripts.test.ts keeps his everyday lines to the six day bands, so his act lines are
-// dusk talks, and each later step of the story is offered by a talk of its own once the one before is told.
+// A player who never spoke to him before the rescue meets him under the stone, with the choice put the same way; one who
+// meets him late hears that he is hard to catch. The walk (checkScript) allows nine free flags, a chain counting as
+// one: the ninth is the once-mark on the secret (`ivo.secret`), and the greeting's once-only mark is the chain's step 0
+// (`story.ivo.0`). His act lines lead his talk by day and have an evening each at the fire, and each later step of the
+// story is offered by a talk of its own.
 
 const met: Effect[] = [{ flag: 'met.ivo' }, { trust: 'intro' }];
 const step = (n: number): Effect[] => [{ flag: `story.ivo.${n}` }, { trust: 'storyStep' }];
@@ -20,15 +22,24 @@ const [step2, step3, step4] = [step(2), step(3), step(4)];
 /** The greeting by name, said once: the story chain's step 0. */
 const greeted: Effect[] = [{ flag: 'story.ivo.0' }];
 const meal: Reply = { text: 'I brought you a bowl from the cookhouse.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
+const introReplies: Reply[] = [
+  { text: "What's it like out there?", next: 'outThere', effects: met },
+  { text: 'Do you always talk this much?', next: 'talker', effects: met },
+  { text: 'Good to meet you, Ivo.', next: 'end', effects: met },
+];
 const story: Reply = { text: 'Do you really talk to the walls out there?', when: { notFlag: 'story.ivo.1' }, next: 'names' };
-/** What offers step `n`: step n-1 told, and him warm enough to tell more. */
-const asks = (n: number): Cond => ({ flag: `story.ivo.${n - 1}`, notFlag: `story.ivo.${n}`, trust: [2, 3] });
+/** What offers step `n`: step n-1 told, him warm enough to tell more, and you a runner (both steps speak of running). */
+const asks = (n: number): Cond => ({ flag: `story.ivo.${n - 1}`, notFlag: `story.ivo.${n}`, trust: [2, 3], act: [2, 3, 4] });
 /** Step 4 waits on the rescue: past the day or two he spends thanking you, and told by how it ended. */
 const afterRescue = (flag: string): Cond => ({ allFlags: ['story.ivo.3', flag], notFlag: 'story.ivo.4', trust: [2, 3] });
 
 export const IVO: Script = {
   npc: 'ivo',
   openers: [
+    // Found before you ever spoke to him: the first talk is under the stone, and it puts the rescue's choice. It holds only
+    // while he is pinned: every way home goes through `ivo.help`, and left or lost, he is gone.
+    { when: { flag: 'rescue.found', notFlag: 'met.ivo', noFlags: ['ivo.help'] }, node: 'underStone' },
+    { when: metLate('ivo'), node: 'lateIntro' },
     { when: { notFlag: 'met.ivo' }, node: 'intro' },
     // The rescue: you find him, you choose, you get him home (flags from story/beats/rescue). He has said nothing yet
     // while only `rescue.found` is set; a choice to leave still lets you change your mind.
@@ -36,10 +47,11 @@ export const IVO: Script = {
     { when: { flag: 'rescue.found', notFlag: 'ivo.help' }, node: 'pinned' },
     { when: { flag: 'ivo.help', notFlag: 'rescue.home' }, node: 'onTheWay' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
-    { when: { flag: 'rescue.home', within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
+    // Told once, in the day or so after he is home (`ivo.secret`): either reply has heard it.
+    { when: { flag: 'rescue.home', noFlags: ['rescue.alone', 'ivo.secret'], within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.ivo.0' }, node: 'greet' },
     { when: afterRescue('rescue.alone'), node: 'askPlaceAlone' },
-    { when: afterRescue('rescue.home'), node: 'askPlace' },
+    { when: { ...afterRescue('rescue.home'), noFlags: ['rescue.alone'] }, node: 'askPlace' },
     { when: asks(3), node: 'askNamed' },
     { when: asks(2), node: 'askFirst' },
     { when: { act: [4], phase: ['dusk'] }, node: 'duskFour' },
@@ -58,10 +70,27 @@ export const IVO: Script = {
         "I'm Ivo. I'm a runner, which means I go out through the gates every morning and Rook worries until I'm back.",
         "He needn't. I'm quick, I'm lucky and I'm very good-looking. Two of those are true.",
       ],
+      replies: introReplies,
+    },
+    lateIntro: {
+      lines: [
+        "So you're the one who came up in the cage. You've been here days and we've never said hello. That's my fault. I'm hard to catch.",
+        "I'm Ivo. I'm a runner, which means I go out through the gates every morning and Rook worries until I'm back.",
+        "He needn't. I'm quick, I'm lucky and I'm very good-looking. Two of those are true.",
+      ],
+      replies: introReplies,
+    },
+    underStone: {
+      lines: [
+        "You're the one from the cage. We never did get round to saying hello. I'm Ivo. This isn't how I'd have liked to do it.",
+        "A piece of wall came down on my leg. Don't look at it. I'm not looking at it either.",
+        "The gates won't wait for the both of us. There's an old cache near here, a dead end with a slab you can drag across. I can't walk to it. I can lean.",
+        "Or you go, now, while you can. You don't owe me a thing. We've only just met.",
+      ],
       replies: [
-        { text: "What's it like out there?", next: 'outThere', effects: met },
-        { text: 'Do you always talk this much?', next: 'talker', effects: met },
-        { text: 'Good to meet you, Ivo.', next: 'end', effects: met },
+        { text: "Lean on me. We're going.", next: 'helping', effects: [{ flag: 'ivo.help' }, ...met] },
+        { text: "I can't carry you. I'm sorry.", next: 'leaving', effects: [{ flag: 'ivo.leave' }, ...met] },
+        { text: 'Give me a moment.', next: 'end', effects: met },
       ],
     },
     outThere: {
@@ -222,8 +251,8 @@ export const IVO: Script = {
         "The walls don't move on a whim. There's a rota to it, and it goes round and round. Once you can read it, you can see the next few nights before they come.",
       ],
       replies: [
-        { text: 'How do you read it?', next: 'rota' },
-        { text: "Tell me later. You're home, that's enough.", next: 'end' },
+        { text: 'How do you read it?', next: 'rota', effects: [{ flag: 'ivo.secret' }] },
+        { text: "Tell me later. You're home, that's enough.", next: 'end', effects: [{ flag: 'ivo.secret' }] },
       ],
     },
     rota: {
@@ -377,6 +406,13 @@ export const IVO: Script = {
     },
   },
   everyday: [
+    // The acts, by day, ahead of the bands (which are Act 1's): a runner's word, the bad nights, the last days.
+    { text: "You run now, so you get my real opinion of the maze: it's rude, and it has never once said sorry.", when: { act: [2] } },
+    { text: "It's quiet out there. You'll have noticed, or you will. That's why I never stop talking.", when: { act: [2] } },
+    { text: "Everyone's sleeping badly. I've moved my jokes to the mornings. Same jokes. Worse timing.", when: { act: [3] } },
+    { text: 'My leg tells me when the weather turns. Mostly it tells me it is still annoyed with me.', when: { act: [3] } },
+    { text: "Something's coming. Everyone can feel it, and nobody will tell me what. Rude.", when: { act: [4] } },
+    { text: 'I keep naming things I might not see again. Then I tell myself off, and name them anyway.', when: { act: [4] } },
     { text: "Rule nobody tells you: never get Bram started on turnips. You'll lose the whole morning.", when: { days: [1, 3] } },
     { text: "Nobody remembers anything when they come up. I didn't know I was funny. Still don't.", when: { days: [1, 3] } },
     { text: "Tamsin says the cookhouse stew has a secret. I think the secret is it's yesterday's.", when: { days: [4, 8] } },
