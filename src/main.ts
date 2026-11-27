@@ -13,18 +13,19 @@ import { WARM_STEPS } from './people/warm';
 import { KIT_URL } from './render/baked/kitUrl';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
-import { GraphicsController, type ReadonlyAutoRecord } from './render/gfx/controller';
+import { GraphicsController } from './render/gfx/controller';
 import { crashNotice } from './render/gfx/copy';
-import { START_OK_MS, lastStartLabel, markStarted, markStarting } from './render/gfx/crashGuard';
+import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
 import { rendererString, runProbe } from './render/gfx/probe';
-import { loadGraphics, presetOf, type Device } from './render/gfx/settings';
-import { LoadTest, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
+import { loadGraphics, type Device } from './render/gfx/settings';
+import { loadPlan, warmWhenIdle } from './render/gfx/startup';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
-import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE, TESTING_LINE, cardLine, type CardFacts } from './ui/graphicsCard';
+import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
+import { createGraphicsFlow } from './ui/graphicsFlow';
 import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
@@ -136,27 +137,6 @@ const quiet = characters.then(
 /** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
 let slot = 1;
 
-/** Stops the test running now: a run starting, the context lost, or Settings closing on its Test again. Each test makes a new one. */
-let abort = new AbortController();
-/** The test running now (it settles true when the page being hidden stopped it); null when none is. */
-let testing: Promise<boolean> | null = null;
-/** How long the load's test waits at most for an idle moment once the people have loaded (R22c). */
-const LOAD_TEST_IDLE_MS = 2000;
-/** While the graphics context is lost nothing is measured, and no run draws, until it comes back. */
-let contextLost = false;
-/** Whether the start mark is the load test's own, which the test clears when it ends; a run's start replaces it. */
-let testMarked = false;
-/** Whether Test again is waiting on the test now running: closing Settings stops it (R18d). */
-let testFromSettings = false;
-/** The timer that clears a run's start mark after START_OK_MS of it; 0 when none is pending. */
-let startOk = 0;
-/** The session's frames drawn when the run now open was built: a run that has drawn some is not hung (R22o). */
-let runFrom = 0;
-/** A run that has drawn this many frames and then sees the page hide (a reload, a closed tab) did not hang (R22o). */
-const RUN_ALIVE_FRAMES = 30;
-/** Whether the context loss now under way was charged to the load's test (R18j), so its restore lowers nothing more. */
-let lossCharged = false;
-
 const settingsPanel = new SettingsPanel(
   ui,
   settings,
@@ -170,17 +150,14 @@ const settingsPanel = new SettingsPanel(
     name: `${chip} · ${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)}`,
     line: testedLine(graphics.settings.auto),
   }),
-  testAgain,
+  () => flow.testAgain(),
   debugRequested(location.search),
-  () => {
-    if (testFromSettings) abort.abort(); // closing Settings stops its Test again (R18d)
-    refreshCard(); // the first-start card under it names what the player chose there (R22g)
-  },
+  () => flow.settingsClosed(),
 );
 const title = new TitleScreen(ui, {
-  newGame: (s, text) => firstStart(() => startRun(s, seedFromText(text) ?? randomSeed())),
+  newGame: (s, text) => flow.firstStart(() => startRun(s, seedFromText(text) ?? randomSeed())),
   continueGame: (s) =>
-    firstStart(() => {
+    flow.firstStart(() => {
       const save = loadSlot(kv, s);
       if (save) startRun(s, save.seed, save);
       else title.show(hasLegacySave(kv)); // the save went bad since the title came up
@@ -234,164 +211,28 @@ function notify(text: string): void {
   else title.setStatus(text);
 }
 
-// A lost graphics context (a driver reset, the GPU out of memory, Chrome restarting its GPU process) pauses everything
-// under a cover. three.js rebuilds what it draws with once the context is back, one preset lower: for this session the
-// first time, saved from the second (R22j).
-guardContext(renderer.domElement, {
-  lost: () => {
-    contextLost = true;
-    // Lost during the load test: the test failed, as a crash would count it (R18j). Auto is Low, unmeasured, and the
-    // mark is cleared with it, so the next load neither tests (and faults) again nor lowers again for a crash.
-    const failed = lostDuringTest(testMarked, rendererName);
-    if (failed) {
-      graphics.setAuto(failed);
-      markStarted(kv);
-      testMarked = false;
-      lossCharged = true;
-    }
-    abort.abort(); // a test measuring a lost context could find a preset fits that does not (R18c); it saves nothing
-    game?.stop();
-    document.exitPointerLock(); // the mouse comes back, for Reload; the run sees it go and pauses
-    overlay.lost();
+/**
+ * The graphics test and the start marks (ui/graphicsFlow): the load's test once the people are in and the page idle, the
+ * first-start card, Test again, the cover over a lost context, and each run's start marked for the crash guard.
+ */
+const flow = createGraphicsFlow({
+  kv, graphics, rendererName, chip, device, legacyQuality: settings.quality,
+  probe: (signal) => runProbe(renderer, device, signal),
+  quiet, title, card, overlay, settings: settingsPanel,
+  run: () => game,
+  page: { hidden: () => document.hidden, exitPointerLock: () => document.exitPointerLock(), reload: () => location.reload() },
+  idle: onIdle,
+  later: (fn, ms) => {
+    const timer = window.setTimeout(fn, ms);
+    return () => window.clearTimeout(timer);
   },
-  restored: () => {
-    contextLost = false;
-    graphics.contextRestored(rendererName, lossCharged); // lowers, and says where it restarted
-    lossCharged = false;
-    overlay.restored();
-    game?.start();
-  },
-  gaveUp: () => overlay.gaveUp(() => location.reload()),
+  standingLine: () => (peopleFailed ? PEOPLE_FAILED : null),
+  log: import.meta.env.DEV ? (line) => console.info(`[shiftwall] ${line}`) : undefined,
 });
-
-/** What the first-start card says now (R22c, R22f, R22g). */
-function cardFacts(): CardFacts {
-  const s = graphics.settings;
-  const auto = s.auto;
-  return {
-    testing: loadTest.pending || testing !== null,
-    measured: auto !== null && auto.renderer === rendererName && auto.measured.length > 0,
-    chip,
-    preset: s.choice === 'custom' ? 'custom' : presetOf(s, graphics.autoPreset()),
-    source: s.choice === 'auto' ? 'auto' : s.choice === settings.quality ? 'kept' : 'yours', // the old row's High or Low, as it was
-  };
-}
-
-/** The first-start card, if it is up, says what is so now. */
-function refreshCard(): void {
-  if (card.isOpen) card.setText(cardLine(cardFacts()));
-}
-
-/**
- * Runs Auto's test, or joins the one running, and saves what it found (R18b); the card, if it is up, then names the
- * pick. `prior`: the record the load's test starts from, which may ask to be confirmed (R22d). It never starts while
- * the context is lost. Settles true when the page being hidden stopped it before it measured anything (R22f).
- */
-function runTest(prior: ReadonlyAutoRecord | null = null): Promise<boolean> {
-  if (testing) return testing;
-  if (contextLost) return Promise.resolve(false);
-  abort = new AbortController();
-  const signal = abort.signal;
-  testing = runProbe(renderer, device, signal)
-    .then((measured) => {
-      if (import.meta.env.DEV) {
-        const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.cut ? ' (cut short)' : ''}`);
-        console.info(`[shiftwall] graphics test measured: ${each.join(', ') || 'nothing (stopped)'}`);
-      }
-      const record = testRecord(rendererName, device, measured, prior);
-      if (record) graphics.setAuto(record);
-      return measured.length === 0 && !signal.aborted && document.hidden;
-    })
-    .catch((e: unknown) => {
-      console.warn('[shiftwall] the graphics test failed; Auto keeps what it had', e);
-      return false;
-    })
-    .finally(() => {
-      testing = null;
-      refreshCard();
-    });
-  return testing;
-}
-
-/**
- * The load's test (R22c, R22f): once the people have loaded and the page has had an idle moment; never once a run has
- * begun, and only while the page is shown. A test the hidden page stopped runs again once it is shown. Its start is
- * marked like a run's, so a test that brings the browser down is not run again by itself (R18f). A record asking to be
- * confirmed is the prior it confirms (R22d).
- */
-const loadTest = new LoadTest(() => {
-  markStarting(kv, 'test');
-  testMarked = true;
-  title.setStatus(TESTING_LINE);
-  void runTest(graphics.settings.auto).then((byHiding) => {
-    if (testMarked) markStarted(kv);
-    testMarked = false;
-    loadTest.ended(byHiding);
-    if (!loadTest.pending) {
-      if (peopleFailed) title.setStatus(PEOPLE_FAILED); // the test's line had replaced it, and it still holds
-      else title.clearStatus(TESTING_LINE);
-    }
-    refreshCard();
-  });
-}, () => document.hidden);
-if (!plan.test || benchPage) loadTest.cancel(); // the benchmark starts its own run, and times nothing the test would load
-void quiet.then(() => onIdle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
-document.addEventListener('visibilitychange', () => loadTest.shown());
-// A reload or a closed tab while the load test runs is no crash (R18k), nor one under a run that has drawn frames
-// (R22o): a page that reaches pagehide was not hung. A hang or a crashed tab never gets here.
-addEventListener('pagehide', () => {
-  if (testMarked) {
-    markStarted(kv);
-    testMarked = false;
-  }
-  if (startOk && graphics.framesDrawn - runFrom >= RUN_ALIVE_FRAMES) {
-    window.clearTimeout(startOk);
-    startOk = 0;
-    markStarted(kv);
-  }
-});
-
-/**
- * Test again in Settings (R18d): once the page is quiet, runs the test, or joins the one running. A run stops drawing
- * while it measures, as both draw with the one renderer; after, the same run if still open takes its size afresh (the
- * test puts back the size it found, undoing a resize meanwhile) and draws again.
- */
-async function testAgain(): Promise<void> {
-  testFromSettings = true;
-  try {
-    await quiet;
-    if (!settingsPanel.isOpen) return; // closed while the people loaded
-    const run = game;
-    run?.stop();
-    try {
-      await runTest();
-    } finally {
-      if (run && run === game) {
-        run.view.resize();
-        if (!contextLost) run.start(); // else it draws again once the context is back
-      }
-    }
-  } finally {
-    testFromSettings = false;
-  }
-}
-
-/**
- * New Game and Continue on the title: on the very first start the Graphics card comes first (design §6.3). It does not
- * start the test (R22c): it says "Testing your graphics…" until the load's test answers.
- */
-function firstStart(go: () => void): void {
-  if (graphics.settings.firstRunDone) return go();
-  card.show(
-    cardLine(cardFacts()),
-    () => {
-      graphics.markFirstRunDone();
-      card.hide();
-      go(); // a test still running stops there: the run takes the device's preset
-    },
-    () => settingsPanel.open('graphics'),
-  );
-}
+guardContext(renderer.domElement, flow.context);
+flow.armLoadTest(plan.test && !benchPage); // the benchmark starts its own run, and times nothing the test would load
+document.addEventListener('visibilitychange', () => flow.visibilityChanged());
+addEventListener('pagehide', () => flow.pageHiding());
 
 /**
  * Everything follows touch mode: the menus, the run and <html>'s touch-input class (text selection and the long-press
@@ -447,9 +288,7 @@ function fullscreenOnTouch(): void {
 function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
   // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests
   // no more by itself, and Auto stays on the device's preset until the next load.
-  abort.abort();
-  loadTest.cancel();
-  testMarked = false; // the run's start mark replaces the test's
+  flow.stopTests();
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
@@ -461,7 +300,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   slot = runSlot;
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
-  markStarting(kv, graphics.settings.choice);
+  flow.runBuilding();
   try {
     buildRun(runSlot, seed, save, reload);
   } catch (e) {
@@ -469,11 +308,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
     return;
   }
   const run = game!;
-  runFrom = graphics.framesDrawn;
-  startOk = window.setTimeout(() => {
-    startOk = 0;
-    markStarted(kv);
-  }, START_OK_MS);
+  flow.runBuilt();
   run.setUpright(gate.isOpen);
   run.start();
   run.requestLock();
@@ -520,19 +355,13 @@ function startFailed(e: unknown): void {
     console.warn('[shiftwall] what was built of the run could not be freed', err);
     game = null;
   }
-  const notice = crashNotice(graphics.lowerOne(rendererName));
-  markStarted(kv); // dealt with: the next load does not lower again
+  const notice = flow.runFailed();
   toTitle();
   notify(notice);
 }
 
 function closeRun(): void {
-  // A run closed before its START_OK_MS ended as it should, which is no crash.
-  if (startOk) {
-    window.clearTimeout(startOk);
-    startOk = 0;
-    markStarted(kv);
-  }
+  flow.runClosed();
   graphics.attach(null);
   game?.dispose();
   game = null;
@@ -564,7 +393,7 @@ function onIdle(fn: () => void, timeout?: number): void {
 requestAnimationFrame(() =>
   warmWhenIdle(
     (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn) : setTimeout(fn, 0)),
-    () => testing,
+    () => flow.testing,
     WARM_STEPS,
     import.meta.env.DEV ? (i, ms) => console.debug('[shiftwall] warm step', i, ms) : undefined,
   ),
