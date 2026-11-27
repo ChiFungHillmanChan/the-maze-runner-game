@@ -326,6 +326,23 @@ test('the yielding build is the sync clip, track for track, and hands the browse
   }
 });
 
+test('on the pack\'s rig the clips stop at every track, every key of a bent leg (twice) and between a gesture\'s keys', async () => {
+  const anims = (await parseGlb('anims.glb')).animations;
+  const rig = { walk: anims.find((c) => c.name === 'Walk')!, idle: anims.find((c) => c.name === 'Idle')! };
+  const turns = async (name: 'crouchWalk' | 'talk' | 'chop' | 'dig') => {
+    let n = 0;
+    await codeClipYielding(name, rig, async () => { n++; });
+    return n;
+  };
+  // crouchWalk bends two legs, each over Walk's keys, with a stop at every key and another half way through it.
+  const keys = rig.walk.tracks.find((t) => t.name.toLowerCase().includes('upperleg') && t.name.endsWith('quaternion'))!.times.length;
+  expect(await turns('crouchWalk')).toBeGreaterThanOrEqual(2 * 2 * (keys - 1));
+  // Over Idle: a stop at every track, and the gesturing tracks (the head and arms) are cut again between their keys.
+  for (const name of ['talk', 'chop', 'dig'] as const) expect(await turns(name), name).toBeGreaterThan(rig.idle.tracks.length + 10);
+  // The track names are parsed a batch at a time, the first parse (it compiles three's pattern) on its own.
+  expect(await turns('chop')).toBeGreaterThan(rig.idle.tracks.length + Math.floor(rig.idle.tracks.length / 8));
+});
+
 test('the yielding build also matches on a rig with no legs to bend, and every turn it takes is awaited', async () => {
   const rig = { walk: synthWalk(), idle: synthIdle() };
   const order: string[] = [];

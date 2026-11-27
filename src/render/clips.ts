@@ -118,6 +118,10 @@ export type Turn = () => Promise<void>;
  */
 const TRACK_BATCH = 1;
 const KEY_BATCH = 1;
+/** How many tracks' names are parsed between two stops (about a tenth of the 69 the pack's Walk and Idle have). */
+const PARSE_BATCH = 8;
+/** How many keys of one gesturing track (the 91 of talk, the 49 of a dig) are worked out between two stops: its first is the cold start of the gesture maths. */
+const GESTURE_KEYS = 16;
 
 /** A build that stops at each `yield` for its caller to decide whether to hand the browser a turn. */
 export type Steps<T> = Generator<void, T>;
@@ -169,15 +173,13 @@ class Tracks {
   private readonly byBone = new Map<string, Map<string, Track>>();
   readonly bones: string[] = [];
 
-  constructor(clip: THREE.AnimationClip) {
-    for (const t of clip.tracks) {
-      const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(t.name);
-      if (!this.byBone.has(nodeName)) {
-        this.byBone.set(nodeName, new Map());
-        this.bones.push(nodeName);
-      }
-      this.byBone.get(nodeName)!.set(propertyName, t);
+  add(t: Track): void {
+    const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(t.name);
+    if (!this.byBone.has(nodeName)) {
+      this.byBone.set(nodeName, new Map());
+      this.bones.push(nodeName);
     }
+    this.byBone.get(nodeName)!.set(propertyName, t);
   }
 
   get(bone: string | undefined, property: 'position' | 'quaternion'): Track | undefined {
@@ -191,6 +193,20 @@ class Tracks {
       return n.includes(part) && (rest === undefined || n.replace(part, '') === rest);
     });
   }
+}
+
+/**
+ * A clip's tracks, by bone, their names parsed PARSE_BATCH at a time. The first parse compiles three's track-name pattern,
+ * about as long as all the rest of a clip's, so it is a stretch of its own: a stop on each side of it.
+ */
+function* parseTracks(clip: THREE.AnimationClip): Steps<Tracks> {
+  const out = new Tracks();
+  yield;
+  for (const [n, t] of clip.tracks.entries()) {
+    if (n === 1 || (n > 1 && n % PARSE_BATCH === 0)) yield;
+    out.add(t);
+  }
+  return out;
 }
 
 /** Samples `track` at time `t` into `out` (a Vector3 or a Quaternion), interpolating as the track does. */
@@ -208,8 +224,8 @@ function sampler(track: Track): Sampler {
  * plays Idle, stretched.
  */
 function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gestures: readonly Gesture[]): Steps<THREE.AnimationClip> {
-  const src = new Tracks(idle);
-  yield; // the first track names are parsed above: a cold start of its own
+  const src = yield* parseTracks(idle);
+  yield;
   const keys = Math.round(seconds * KEY_RATE);
   const times = Array.from({ length: keys + 1 }, (_, k) => (k / keys) * seconds);
   // Each gesturing bone's turns, by its name.
@@ -232,6 +248,7 @@ function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, ges
     const size = interpolant.valueSize;
     const values = new Float32Array(times.length * size);
     for (let k = 0; k < times.length; k++) {
+      if (own && k > 0 && k % GESTURE_KEYS === 0) yield;
       const phase = times[k] / seconds;
       const v = interpolant.evaluate(phase * idle.duration);
       if (!own) {
@@ -255,8 +272,8 @@ function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, ges
  * the plane its knee bends in at that key. The same keys at the same times as Walk: it loops as Walk does.
  */
 function* crouchWalk(walk: THREE.AnimationClip): Steps<THREE.AnimationClip> {
-  const src = new Tracks(walk);
-  yield; // every track name is parsed above, a cold start of its own
+  const src = yield* parseTracks(walk);
+  yield;
   const replaced = new Map<Track, Track>();
 
   const pelvis = PELVIS_PARTS.map((p) => src.find(p)).find((b) => src.get(b, 'position'));
@@ -304,9 +321,10 @@ function* bendLeg(
   const footPos = src.get(footName, 'position');
   if (!upperPos || !upperRot || !lowerPos || !lowerRot || !footPos) return null;
 
-  const atPelvis = sampler(pelvisPos), atPelvisRot = pelvisRot ? sampler(pelvisRot) : null;
-  const atUpper = sampler(upperPos), atUpperRot = sampler(upperRot), atLower = sampler(lowerPos), atLowerRot = sampler(lowerRot);
-  const atFoot = sampler(footPos);
+  const atPelvis = sampler(pelvisPos), atUpper = sampler(upperPos), atLower = sampler(lowerPos), atFoot = sampler(footPos);
+  yield; // the position samplers (an interpolant each) are made above; the rotation ones are another kind, and cold again
+  const atPelvisRot = pelvisRot ? sampler(pelvisRot) : null, atUpperRot = sampler(upperRot), atLowerRot = sampler(lowerRot);
+  yield;
   const times = Array.from(upperRot.times);
   const upperOut = new Float32Array(4 * times.length), lowerOut = new Float32Array(4 * times.length);
   const P = new THREE.Vector3(), Pq = new THREE.Quaternion(), U = new THREE.Vector3(), Uq = new THREE.Quaternion();
@@ -316,7 +334,6 @@ function* bendLeg(
   const d = new THREE.Vector3(), pole = new THREE.Vector3(), ankle = new THREE.Vector3(), from = new THREE.Vector3();
   const to = new THREE.Vector3(), swing = new THREE.Quaternion(), inv = new THREE.Quaternion();
   const shins: number[] = [];
-  yield; // the samplers and scratch vectors are made above
 
   for (let k = 0; k < times.length; k++) {
     if (k > 0 && k % KEY_BATCH === 0) yield;
@@ -341,6 +358,7 @@ function* bendLeg(
     // The ankle as the shin holds it, so the shin is turned to the foot whichever axis it lies along.
     ankle.copy(F).sub(K0).applyQuaternion(inv.copy(shin0).invert());
 
+    yield; // Walk's leg is read; the first key's reading is cold, and so is its bend below
     // The knee bends on the side it bends to in Walk: its offset from the hip-to-foot line.
     d.copy(F).sub(H0).normalize();
     pole.copy(K0).sub(H0);
