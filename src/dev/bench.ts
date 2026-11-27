@@ -1,0 +1,318 @@
+import { CONFIG } from '../config';
+import { DIRS, MID, canPass, cellCenter, cellIdx, neighbor, type Dir, type Walls } from '../core/grid';
+import { wallsAt } from '../core/timeline';
+import type { TimePoint } from '../core/clock';
+import type { Game } from '../game/Game';
+import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
+
+// The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
+// a fixed seed, how long its start takes to settle, then three scenes timed frame by frame. Each scene is a spot, a time
+// of day and a view, so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
+// (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find. The maths is
+// pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
+// (scripts/bench.sh makes one): it overwrites the graphics settings and save slot 3 of the profile it runs in.
+
+/** The seed every benchmark run plays, so each preset draws the same maze, people and trees. */
+export const BENCH_SEED = 20261126;
+/** The save slot a benchmark run plays in: 3, so the player's own saves (slots 1 and 2) are never touched. */
+export const BENCH_SLOT = 3;
+
+/** Seconds a scene settles before it is timed, and is timed for. */
+export const SETTLE_MS = 2000;
+export const PHASE_MS = 8000;
+/** The start settles at the first stretch this long in which no frame took LONG_FRAME_MS or more. */
+export const QUIET_MS = 1000;
+export const LONG_FRAME_MS = 50;
+/** How long the start may take to settle before it is reported as never. */
+export const START_CAP_MS = 60_000;
+
+const PRESETS: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
+
+/** What the page asked for: the preset of ?bench=1&preset=<p> (high when none is named), or null for no benchmark or a bad preset. */
+export function benchPreset(search: string): Preset | null {
+  const q = new URLSearchParams(search);
+  if (q.get('bench') !== '1') return null;
+  const p = q.get('preset') ?? 'high';
+  return PRESETS.find((x) => x === p) ?? null;
+}
+
+export interface PhaseReport {
+  name: string;
+  frames: number;
+  avgMs: number;
+  p95Ms: number;
+  worstMs: number;
+}
+
+const round2 = (x: number): number => Math.round(x * 100) / 100;
+
+/** The frame intervals (ms) of one scene: their mean, the 95th percentile by nearest rank, and the longest. */
+export function summarise(name: string, intervalsMs: readonly number[]): PhaseReport {
+  const n = intervalsMs.length;
+  if (n === 0) return { name, frames: 0, avgMs: 0, p95Ms: 0, worstMs: 0 };
+  const sorted = [...intervalsMs].sort((a, b) => a - b);
+  const sum = sorted.reduce((a, b) => a + b, 0);
+  return { name, frames: n, avgMs: round2(sum / n), p95Ms: round2(sorted[Math.ceil((n * 95) / 100) - 1]), worstMs: round2(sorted[n - 1]) };
+}
+
+/**
+ * Milliseconds from the start until the first full second (QUIET_MS) in which every frame took under LONG_FRAME_MS, or
+ * null if no such second has been seen. `timestamps[i]` is when interval `i` ended, in ms from the start; the interval
+ * ran from there back by its own length. A frame that overlaps the second spoils it, and the next try begins where
+ * that frame ended.
+ */
+export function startSettled(intervalsMs: readonly number[], timestamps: readonly number[]): number | null {
+  const n = Math.min(intervalsMs.length, timestamps.length);
+  let from = 0;
+  for (let i = 0; i < n; i++) {
+    if (intervalsMs[i] < LONG_FRAME_MS) continue;
+    const end = timestamps[i];
+    if (end <= from) continue;
+    if (end - intervalsMs[i] >= from + QUIET_MS) break; // the second before this frame was a quiet one
+    from = end;
+  }
+  return n > 0 && from + QUIET_MS <= timestamps[n - 1] ? from : null;
+}
+
+export interface LongTask {
+  startTime: number;
+  duration: number;
+}
+
+/** The long tasks that ran at any time from `from` up to `to` (ms): how many, and their total length. */
+export function longTasksIn(tasks: readonly LongTask[], from: number, to: number): { count: number; totalMs: number } {
+  let count = 0, totalMs = 0;
+  for (const t of tasks) {
+    if (t.startTime + t.duration <= from || t.startTime >= to) continue;
+    count++;
+    totalMs += t.duration;
+  }
+  return { count, totalMs: round2(totalMs) };
+}
+
+/** The player's yaw looking from (x, z) toward (tx, tz): 0 faces north (-z) and it grows clockwise seen from above. */
+export const yawToward = (x: number, z: number, tx: number, tz: number): number => Math.atan2(tx - x, -(tz - z));
+
+const DIR_YAW: Record<Dir, number> = { N: 0, E: Math.PI / 2, S: Math.PI, W: -Math.PI / 2 };
+
+/** The yaw that looks down the longest straight run of open cells from `cell`; north where it is walled in all round. */
+export function corridorYaw(walls: Walls, cell: number): number {
+  let best = 0, yaw = 0;
+  for (const d of DIRS) {
+    let run = 0;
+    for (let c = cell; canPass(walls, c, d); c = neighbor(c, d)) run++;
+    if (run > best) [best, yaw] = [run, DIR_YAW[d]];
+  }
+  return yaw;
+}
+
+/** The part of the controller the benchmark sets before the run: it plays one fixed preset the whole way. */
+export interface BenchGraphics {
+  choose(c: Preset): void;
+  set(k: 'fpsLimit', v: 0): void;
+  set(k: 'dynamicRes' | 'autoSmooth', v: false): void;
+}
+
+/**
+ * The preset as chosen, but with nothing that would hide its cost: no frame-rate limit (skipped frames would read as
+ * quick ones), no dynamic resolution, and no keep-smooth stepping the preset down mid-scene.
+ */
+export function fixPreset(graphics: BenchGraphics, preset: Preset): void {
+  graphics.choose(preset);
+  graphics.set('fpsLimit', 0);
+  graphics.set('dynamicRes', false);
+  graphics.set('autoSmooth', false);
+}
+
+/**
+ * The device the benchmark's presets are computed for: always a desktop one, never touch (the run only borrows touch
+ * mode's engagement, for want of a pointer lock) and never a phone's short side. A headless browser reports a tiny
+ * `screen`, so the window's own short side counts too, and the result is at least a tablet's.
+ */
+export function benchDevice(screenShortSide: number, windowShortSide: number): Device {
+  return { touch: false, shortSide: Math.max(screenShortSide, windowShortSide, CONFIG.QUALITY.tabletShortSide) };
+}
+
+const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+
+/**
+ * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` first; the first frame only
+ * starts the clock, so what came before the window is not in it.
+ */
+async function collect(ms: number, each?: (progress: number) => void): Promise<number[]> {
+  const out: number[] = [];
+  const first = await nextFrame();
+  let prev = first;
+  for (;;) {
+    const now = await nextFrame();
+    out.push(now - prev);
+    prev = now;
+    if (now - first >= ms) return out;
+    each?.((now - first) / ms);
+  }
+}
+
+export interface StartReport {
+  /** From before the run was built (`startRun`) to the first quiet second; null if none within START_CAP_MS. */
+  settledMs: number | null;
+  /** The same from the game's `start()`: what is left once the build is done. */
+  afterStartMs: number | null;
+  /** The long tasks over the whole window up to settling (up to the last frame, if it never did). */
+  longTasks: number;
+  longTaskMs: number;
+}
+
+/** A start being timed: taken before the run is built, so the build and compile are in it. */
+export interface StartWatch {
+  /** `performance.now()` before `startRun`. */
+  readonly t0: number;
+  readonly tasks: LongTask[];
+  readonly observer: PerformanceObserver | null;
+}
+
+/** Begins timing a start: the clock and the long-task observer. Call right before building the run. */
+export function beginStart(): StartWatch {
+  const tasks: LongTask[] = [];
+  let observer: PerformanceObserver | null = null;
+  const t0 = performance.now();
+  try {
+    observer = new PerformanceObserver((list) => tasks.push(...list.getEntries()));
+    observer.observe({ entryTypes: ['longtask'] });
+  } catch {
+    observer = null; // a browser without long tasks: the counts stay zero
+  }
+  return { t0, tasks, observer };
+}
+
+/** Times the start from `watch.t0`: frame by frame until a quiet second, or START_CAP_MS. `startedAt` is when `game.start()` returned. */
+async function measureStart(watch: StartWatch, startedAt: number): Promise<StartReport> {
+  const { t0, tasks, observer } = watch;
+  const intervals: number[] = [], stamps: number[] = [];
+  let prev = t0, settledMs: number | null = null;
+  for (;;) {
+    const now = await nextFrame();
+    intervals.push(Math.max(0, now - prev));
+    stamps.push(Math.max(0, now - t0));
+    prev = now;
+    const over = now - t0 >= START_CAP_MS;
+    if (over || stamps.length % 15 === 0) {
+      settledMs = startSettled(intervals, stamps);
+      if (settledMs !== null || over) break;
+    }
+  }
+  if (observer) {
+    tasks.push(...observer.takeRecords());
+    observer.disconnect();
+  }
+  const upTo = t0 + (settledMs ?? stamps[stamps.length - 1]);
+  const { count, totalMs } = longTasksIn(tasks, t0, upTo);
+  return {
+    settledMs: settledMs === null ? null : Math.round(settledMs),
+    afterStartMs: settledMs === null ? null : Math.round(Math.max(0, settledMs - (startedAt - t0))),
+    longTasks: count,
+    longTaskMs: totalMs,
+  };
+}
+
+/** The graphics values a scene was drawn with: a wrong device (a phone's) shows here. */
+type Effective = Pick<GraphicsValues, 'shadows' | 'pixelBudget' | 'fpsLimit' | 'dynamicRes' | 'grass'>;
+
+/**
+ * What a scene was drawn with, to show the numbers mean what they say: frames the renderer drew (about the frames
+ * timed), the buffer's size, the Husks out, and the values in force.
+ */
+interface PhaseCheck extends Effective {
+  drawn: number;
+  megapixels: number;
+  husks: number;
+}
+
+interface Phase {
+  name: string;
+  /** Puts the run in the scene; may wait for frames first. */
+  set(game: Game): Promise<void> | void;
+  /** Runs before each timed frame, `progress` going 0 to 1 across the scene. */
+  each?(game: Game, progress: number): void;
+}
+
+const at = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
+  Object.assign(game.player, { x, z, yaw, pitch });
+};
+const frames = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) await nextFrame();
+};
+
+/** Where the campfire stands in the base, and the spot four metres off it that the dusk scene looks from. */
+const CAMPFIRE = { x: 12, z: 12 };
+const FIRESIDE = { x: 8, z: 8 };
+/** First night, a little after wave 1 opens and the Husks have risen (NIGHTS.riseAt). */
+const NIGHTFALL: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+const HUSKS = 6;
+
+const PHASES: readonly Phase[] = [
+  {
+    name: 'base-noon',
+    set(game) {
+      game.clock.jumpTo({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+      at(game, 0, 6, 0, 0); // the spawn
+    },
+    each: (game, progress) => void (game.player.yaw = progress * 2 * Math.PI), // a full turn
+  },
+  {
+    name: 'maze-nightfall',
+    async set(game) {
+      game.clock.jumpTo(NIGHTFALL);
+      game.night.god = true;
+      const cell = cellIdx(MID, CONFIG.YARD_MIN - 1); // just outside the north gate
+      const { x, z } = cellCenter(cell);
+      at(game, x, z, corridorYaw(wallsAt(game.world, NIGHTFALL, game.run), cell), 0);
+      await frames(3); // the night's Husks rise at the first step; the extra ones would be cleared by it
+      for (let i = 0; i < HUSKS; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
+    },
+  },
+  {
+    name: 'base-dusk',
+    set(game) {
+      game.clock.jumpTo({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 });
+      at(game, FIRESIDE.x, FIRESIDE.z, yawToward(FIRESIDE.x, FIRESIDE.z, CAMPFIRE.x, CAMPFIRE.z), -0.12);
+    },
+  },
+];
+
+export interface BenchOptions {
+  /** The preset's name, for the log. */
+  preset: string;
+  /** Begun (beginStart) before the run was built. */
+  watch: StartWatch;
+  /** The graphics values in force now (GraphicsController.effective). */
+  effective(): Readonly<Effective>;
+}
+
+/**
+ * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
+ * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
+ * PHASE_MS. Logs `BENCH {preset, start, phases, checks}` and returns the scenes.
+ */
+export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
+  const start = await measureStart(watch, performance.now());
+  const phases: PhaseReport[] = [];
+  const checks: PhaseCheck[] = [];
+  const { renderer } = game.view;
+  for (const phase of PHASES) {
+    await phase.set(game);
+    const each = phase.each && ((p: number): void => phase.each?.(game, p));
+    await collect(SETTLE_MS, each);
+    const drawnBefore = renderer.info.render.frame;
+    phases.push(summarise(phase.name, await collect(PHASE_MS, each)));
+    const { width, height } = renderer.domElement;
+    const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
+    checks.push({
+      drawn: renderer.info.render.frame - drawnBefore,
+      megapixels: round2((width * height) / 1e6),
+      husks: game.night.husks.length,
+      shadows, pixelBudget, fpsLimit, dynamicRes, grass,
+    });
+  }
+  console.log(`BENCH ${JSON.stringify({ preset, start, phases, checks })}`);
+  return phases;
+}

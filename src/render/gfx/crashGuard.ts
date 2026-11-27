@@ -1,7 +1,7 @@
 import type { KV } from '../../core/save';
 
-// The crash-safe start flag: before a run builds its scene the game writes the preset it starts at; after 10 s of play
-// it clears the mark. A mark still there on the next load means the last start crashed or hung. Pure, so it runs in
+// The crash-safe start flag: before a run builds its scene the game writes the choice it starts at ('test' for the
+// load's graphics test); once the run is built and has had 10 s, it clears the mark. A mark still there on the next load means the last start crashed or hung. Pure, so it runs in
 // Node: no three.js, no DOM. Nothing here throws: blocked storage reads as no crash and refused writes are ignored.
 
 export const START_KEY = 'shiftwall.gfxstart.v1';
@@ -29,12 +29,20 @@ export function markStarted(kv: KV | null): void {
   }
 }
 
+/**
+ * What the last start marked and never cleared, so it crashed or hung: 'test' for the load's graphics test, else the
+ * choice a run started at (R22n). Null when nothing did, with no storage, or on a failed read.
+ */
+export function lastStartLabel(kv: KV | null): string | null {
+  if (!kv) return null;
+  try {
+    return kv.getItem(START_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /** True when a start was marked and never cleared: the last run crashed or hung. False with no storage or a failed read. */
 export function crashedLastStart(kv: KV | null): boolean {
-  if (!kv) return false;
-  try {
-    return kv.getItem(START_KEY) !== null;
-  } catch {
-    return false;
-  }
+  return lastStartLabel(kv) !== null;
 }

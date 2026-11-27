@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { KV } from '../../../src/core/save';
-import { START_KEY, crashedLastStart, markStarted, markStarting } from '../../../src/render/gfx/crashGuard';
+import { START_KEY, crashedLastStart, lastStartLabel, markStarted, markStarting } from '../../../src/render/gfx/crashGuard';
 
 /** An in-memory KV that records its data, so a test can compare the whole store. */
 function mem(initial: Record<string, string> = {}): KV & { data: Record<string, string> } {
@@ -23,6 +23,20 @@ test('a start that never reached 10 s of play is reported once on the next load'
   expect(crashedLastStart(kv)).toBe(true);
   markStarted(kv);
   expect(crashedLastStart(kv)).toBe(false);
+});
+
+test('R22n: the mark says what was starting, and a cleared one says nothing', () => {
+  const kv = mem();
+  expect(lastStartLabel(kv)).toBeNull();
+  markStarting(kv, 'test');
+  expect(lastStartLabel(kv)).toBe('test');
+  markStarting(kv, 'custom');
+  expect(lastStartLabel(kv)).toBe('custom');
+  markStarted(kv);
+  expect(lastStartLabel(kv)).toBeNull();
+  expect(lastStartLabel(null)).toBeNull();
+  const blocked: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => {}, removeItem: () => {} };
+  expect(lastStartLabel(blocked)).toBeNull();
 });
 
 test('only its own key is touched', () => {

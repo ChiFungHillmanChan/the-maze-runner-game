@@ -1,4 +1,4 @@
-import { FRAME_FIT_MS } from '../render/gfx/auto';
+import { FRAME_FIT_MS, GPU_FIT_MS } from '../render/gfx/auto';
 import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL } from '../render/gfx/copy';
 import { AVAILABLE, presetOf, type Choice, type GraphicsValues, type Preset, type SettingKey } from '../render/gfx/settings';
@@ -62,6 +62,30 @@ export function presetButtonLabel(choice: Choice, autoPreset: Preset, lowered: b
   return lowered ? `${name} (lowered this session)` : name;
 }
 
+/**
+ * Whether a drag of `slider` is under way, from its first input until it ends, so a redraw meanwhile leaves it where the
+ * finger is. A drag ends on change, and also on a pointer let go or lost, or the slider losing focus (M9), so a drag cut
+ * short never leaves the slider deaf to redraws; what it reached is set then (`commit`), before any redraw. A change
+ * always sets what it says (the arrow keys).
+ */
+export function sliderDrag(slider: EventTarget, commit: () => void): { readonly dragging: boolean } {
+  const state = { dragging: false };
+  slider.addEventListener('input', () => {
+    state.dragging = true;
+  });
+  slider.addEventListener('change', () => {
+    state.dragging = false;
+    commit();
+  });
+  const cut = (): void => {
+    if (!state.dragging) return;
+    state.dragging = false;
+    commit();
+  };
+  for (const type of ['pointerup', 'pointercancel', 'blur']) slider.addEventListener(type, cut);
+  return state;
+}
+
 /** The line under the presets: what the one in use is. `tested`: Auto has measured this computer. */
 export function presetLine(choice: Choice, autoPreset: Preset, tested: boolean): string {
   const auto = PRESET_LABEL[autoPreset];
@@ -85,23 +109,53 @@ export function presetLine(choice: Choice, autoPreset: Preset, tested: boolean):
 
 const fps = (ms: number): number => Math.round(1000 / ms);
 
-/** What the test measured, for the "This computer" box. */
+/** The limit a measured time is held to: the graphics chip's own (R22e), or the whole frame's. Old records are frame times. */
+const fitMs = (m: { gpu?: boolean }): number => (m.gpu ? GPU_FIT_MS : FRAME_FIT_MS);
+
+/**
+ * What the test measured, for the "This computer" box. A frame time reads as a frame rate; the graphics chip's own time
+ * is not a frame rate (R22e), so it says only whether that preset ran smoothly.
+ */
 export function testedLine(r: ReadonlyAutoRecord | null): string {
   if (r === null) return 'Not tested on this computer yet.';
   const chose = PRESET_LABEL[r.preset];
   if (r.measured.length === 0) return `Auto chose ${chose} without measuring.`;
-  const runs = r.measured.map((m) => `${fps(m.ms)} fps on ${PRESET_LABEL[m.preset]}`).join(', ');
+  const runs = r.measured
+    .map((m) => {
+      const on = PRESET_LABEL[m.preset];
+      if (!m.gpu) return `${fps(m.ms)} fps on ${on}`;
+      return m.ms <= GPU_FIT_MS ? `smooth on ${on}` : `too slow on ${on}`;
+    })
+    .join(', ');
   return `Tested at first start: ${runs}. Auto chose ${chose}.`;
 }
 
+/** The load bar's numbers: the frame rate (null for the graphics chip's own time, which is not one), and the load. */
+export interface Estimate {
+  fps: number | null;
+  /** The share of the time that still runs smoothly: 1 at the line where it starts to stutter, and never past it. */
+  load: number;
+}
+
 /**
- * The load bar's numbers for preset `p`, from what the test measured at it: the frame rate, and the share of a frame
- * that still holds 55 fps (1 at the line where it starts to stutter, and never past it). Null when `p` was not measured.
+ * The load bar's numbers for preset `p`, from what the test measured at it, against the limit for that kind of time
+ * (R22e). Null when `p` was not measured.
  */
-export function estimate(r: ReadonlyAutoRecord | null, p: Preset): { fps: number; load: number } | null {
+export function estimate(r: ReadonlyAutoRecord | null, p: Preset): Estimate | null {
   const m = r?.measured.find((x) => x.preset === p);
   if (!m || !Number.isFinite(m.ms) || m.ms <= 0) return null;
-  return { fps: fps(m.ms), load: Math.min(1, m.ms / FRAME_FIT_MS) };
+  return { fps: m.gpu ? null : fps(m.ms), load: Math.min(1, m.ms / fitMs(m)) };
+}
+
+/**
+ * The load bar's "Expected:" for `est`: a frame rate, held to the limit (`fpsLimit`, 0 for none); for the graphics
+ * chip's own time, whether it runs smoothly. `drops`: dynamic resolution has room to drop, which it does when the
+ * load is at the line.
+ */
+export function expectedLine(est: Estimate, fpsLimit: number, drops: boolean): string {
+  const keepsUp = drops && est.load >= 1 ? ' (resolution drops to keep up)' : '';
+  if (est.fps === null) return est.load < 1 ? 'smooth' : keepsUp ? `smooth${keepsUp}` : 'may stutter';
+  return `~${fpsLimit === 0 ? est.fps : Math.min(est.fps, fpsLimit)} fps${keepsUp}`;
 }
 
 /**
@@ -180,7 +234,7 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   presets.setAttribute('aria-label', 'Preset');
   const presetButtons = CHOICES.map((c) => {
     const b = button(doc, '', () => {
-      if (presetAction(c, g.settings.choice, g.lowered().length > 0) === 'choose') g.choose(c);
+      if (presetAction(c, g.settings.choice, g.loweredThisSession()) === 'choose') g.choose(c);
     });
     presets.append(b);
     return { c, b };
@@ -189,7 +243,7 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   draws.push(() => {
     const s = g.settings;
     const auto = g.autoPreset();
-    const lowered = g.lowered().length > 0;
+    const lowered = g.loweredThisSession(); // a step, a lost context or a software chip (R22j, R22k)
     for (const { c, b } of presetButtons) {
       b.textContent = presetButtonLabel(c, auto, lowered && c === s.choice);
       b.setAttribute('aria-pressed', String(c === s.choice));
@@ -256,9 +310,7 @@ function loadBar(doc: Document, g: GraphicsController, draws: (() => void)[]): H
     box.hidden = est === null;
     if (est === null) return;
     const v = g.effective();
-    const shown = v.fpsLimit === 0 ? est.fps : Math.min(est.fps, v.fpsLimit);
-    const drops = est.load >= 1 && scaleFloor(v) < v.resScale; // dynamic resolution on, with room under the slider
-    expected.textContent = `~${shown} fps${drops ? ' (resolution drops to keep up)' : ''}`;
+    expected.textContent = expectedLine(est, v.fpsLimit, scaleFloor(v) < v.resScale); // dynamic resolution on, with room under the slider
     fill.style.width = `${est.load * 100}%`;
     fill.dataset.level = est.load >= 1 ? 'over' : est.load >= 0.95 ? 'tight' : 'ok';
   });
@@ -314,14 +366,10 @@ function resolution(doc: Document, g: GraphicsController, draws: (() => void)[])
   const slider = Object.assign(el(doc, 'input', ''), { type: 'range', min: '50', max: '100', step: '5' });
   slider.setAttribute('aria-label', 'Render resolution');
   const pct = el(doc, 'span', 'gfx-pct');
-  /** Whether a drag is under way: a redraw meanwhile leaves the slider where the finger is. */
-  let dragging = false;
   slider.addEventListener('input', () => {
-    dragging = true;
     pct.textContent = `${slider.value}%`;
   });
-  slider.addEventListener('change', () => {
-    dragging = false;
+  const drag = sliderDrag(slider, () => {
     const scale = Number(slider.value) / 100;
     if (scale !== g.settings.values.resScale) g.set('resScale', scale);
   });
@@ -329,7 +377,7 @@ function resolution(doc: Document, g: GraphicsController, draws: (() => void)[])
   draws.push(() => {
     const v = g.settings.values;
     dynamic.checked = v.dynamicRes;
-    if (dragging) return;
+    if (drag.dragging) return;
     slider.value = String(Math.round(v.resScale * 100));
     pct.textContent = `${slider.value}%`;
   });

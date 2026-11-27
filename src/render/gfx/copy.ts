@@ -23,5 +23,22 @@ export const PRESET_LABEL: Record<Preset, string> = { low: 'Low', medium: 'Mediu
 
 export const stepNotice = (k: SettingKey): string => `Graphics: ${SETTING_LABEL[k]} turned down to keep the game smooth. Undo it in Settings → Graphics.`;
 export const streakNotice = (p: Preset): string => `The game has often needed lowering. The ${PRESET_LABEL[p]} preset may run better.`;
-export const crashNotice = (p: Preset): string => `Shiftwall didn't start properly last time, so graphics are now ${PRESET_LABEL[p]}.`;
-export const restoredNotice = (p: Preset): string => `Graphics restarted at ${PRESET_LABEL[p]}.`;
+/**
+ * Where a lowering left the graphics, for its notice: the preset now drawn; for a Custom mix, which has no preset to
+ * name, 'custom' when it came down and 'lowest' when nothing could go lower (R22i).
+ */
+export type LoweredTo = Preset | 'custom' | 'lowest';
+
+export function crashNotice(to: LoweredTo): string {
+  if (to === 'lowest') return "Shiftwall didn't start properly last time. Graphics are already at their lowest.";
+  if (to === 'custom') return "Shiftwall didn't start properly last time, so your Custom graphics are now turned down.";
+  return `Shiftwall didn't start properly last time, so graphics are now ${PRESET_LABEL[to]}.`;
+}
+
+/** After a lost graphics context: where it restarted; null when nothing was lowered and there is no preset to name. */
+export function restoredNotice(to: LoweredTo | null): string {
+  if (to === null) return 'Graphics restarted.';
+  if (to === 'lowest') return 'Graphics restarted. They are already at their lowest.';
+  if (to === 'custom') return 'Graphics restarted, with your Custom graphics turned down.';
+  return `Graphics restarted at ${PRESET_LABEL[to]}.`;
+}
