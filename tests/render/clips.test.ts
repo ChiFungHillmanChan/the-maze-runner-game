@@ -322,7 +322,7 @@ test('the yielding build is the sync clip, track for track, and hands the browse
     });
     // No stop's batch is more than about a twentieth of the clip: twenty or more turns in all.
     expect(yields, name).toBeGreaterThanOrEqual(20);
-    expect(yields, name).toBeLessThan(100);
+    expect(yields, name).toBeLessThan(200);
   }
 });
 

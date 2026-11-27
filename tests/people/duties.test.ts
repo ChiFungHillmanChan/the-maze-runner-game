@@ -266,3 +266,59 @@ describe('the duty board (ruling C13)', () => {
     expect(() => boardDuty(1, 2.5)).toThrow(RangeError);
   });
 });
+
+describe('the tree lists, pinned', () => {
+  /** FNV-1a 32-bit over a text. */
+  const fnv = (text: string): number => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    return h;
+  };
+
+  test('the resin trees, the felling order and every spot made from them are what they always were', () => {
+    let text = `${RESIN_TREES.join(',')}|${FELL_ORDER.join(',')}|`;
+    for (let day = 1; day <= 6; day++) text += `r${day}:${JSON.stringify(stationSpot('resin', day, 1, 0))};`;
+    for (let felled = 0; felled < FELL_ORDER.length; felled++) text += `f${felled}:${JSON.stringify(stationSpot('fellTree', 1, 1, felled))};`;
+    expect(fnv(text)).toBe(PINNED_TREES);
+  });
+
+  test('they are real arrays, frozen, whatever reads them first', async () => {
+    const { vi } = await import('vitest');
+    vi.resetModules();
+    const fresh = await import('../../src/people/duties');
+    expect(Array.isArray(fresh.FELL_ORDER)).toBe(true);
+    expect(Object.isFrozen(fresh.RESIN_TREES)).toBe(true);
+    expect([...fresh.FELL_ORDER]).toEqual([...FELL_ORDER]);
+    expect(fresh.FELL_ORDER.at(-1)).toBe(FELL_ORDER.at(-1));
+    expect(fresh.RESIN_TREES.includes(FELL_ORDER[0])).toBe(false);
+    expect(Object.keys(fresh.RESIN_TREES)).toEqual(['0', '1', '2']);
+    expect(JSON.stringify(fresh.RESIN_TREES)).toBe(JSON.stringify(RESIN_TREES));
+  });
+});
+
+describe('a tree list whose build fails', () => {
+  test('throws on the read that fails and on every read until the cause is gone, never an empty list, then fills', async () => {
+    const { vi } = await import('vitest');
+    vi.resetModules();
+    let failing = true;
+    vi.doMock('../../src/people/places', async (original) => {
+      const real = await original<typeof import('../../src/people/places')>();
+      return { ...real, placeSpot: (...a: Parameters<typeof real.placeSpot>) => { if (failing) throw new Error('no spot yet'); return real.placeSpot(...a); } };
+    });
+    try {
+      const fresh = await import('../../src/people/duties');
+      expect(() => fresh.FELL_ORDER.length).toThrow('no spot yet');
+      expect(() => fresh.FELL_ORDER.length).toThrow('no spot yet'); // not 0
+      expect(() => [...fresh.RESIN_TREES]).toThrow('no spot yet');
+      failing = false;
+      expect(fresh.FELL_ORDER.length).toBe(FELL_ORDER.length);
+      expect([...fresh.RESIN_TREES]).toEqual([...RESIN_TREES]);
+    } finally {
+      vi.doUnmock('../../src/people/places');
+      vi.resetModules();
+    }
+  });
+});
+
+/** The pinned hash of the tree lists and their spots (see its test). */
+const PINNED_TREES = 2131634989;

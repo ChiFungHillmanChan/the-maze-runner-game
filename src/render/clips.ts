@@ -112,10 +112,11 @@ export type Turn = () => Promise<void>;
 
 /**
  * How many of an overIdle clip's tracks, and of a crouchWalk leg's keys, are built between two stops: a batch is at most
- * a twentieth of the clip it belongs to (69 tracks, and two legs of 31 keys, on the pack's rig). A stop only offers the
+ * a twentieth of the clip it belongs to (69 tracks, and two legs of 31 keys, on the pack's rig): here a track and a key,
+ * the least a pass over them can be cut to, and the set-up before each pass is a stop of its own. A stop only offers the
  * caller a turn; it is for the caller to take one when its time is up (render/characters, paced).
  */
-const TRACK_BATCH = 3;
+const TRACK_BATCH = 1;
 const KEY_BATCH = 1;
 
 /** A build that stops at each `yield` for its caller to decide whether to hand the browser a turn. */
@@ -208,6 +209,7 @@ function sampler(track: Track): Sampler {
  */
 function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gestures: readonly Gesture[]): Steps<THREE.AnimationClip> {
   const src = new Tracks(idle);
+  yield; // the first track names are parsed above: a cold start of its own
   const keys = Math.round(seconds * KEY_RATE);
   const times = Array.from({ length: keys + 1 }, (_, k) => (k / keys) * seconds);
   // Each gesturing bone's turns, by its name.
@@ -254,6 +256,7 @@ function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, ges
  */
 function* crouchWalk(walk: THREE.AnimationClip): Steps<THREE.AnimationClip> {
   const src = new Tracks(walk);
+  yield; // every track name is parsed above, a cold start of its own
   const replaced = new Map<Track, Track>();
 
   const pelvis = PELVIS_PARTS.map((p) => src.find(p)).find((b) => src.get(b, 'position'));
@@ -313,6 +316,7 @@ function* bendLeg(
   const d = new THREE.Vector3(), pole = new THREE.Vector3(), ankle = new THREE.Vector3(), from = new THREE.Vector3();
   const to = new THREE.Vector3(), swing = new THREE.Quaternion(), inv = new THREE.Quaternion();
   const shins: number[] = [];
+  yield; // the samplers and scratch vectors are made above
 
   for (let k = 0; k < times.length; k++) {
     if (k > 0 && k % KEY_BATCH === 0) yield;
