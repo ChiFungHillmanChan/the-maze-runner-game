@@ -4,11 +4,25 @@ import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase } from '../../src/core/clock';
 import { skyHooks } from '../../src/render/gfx/skyHook';
+import { skyLight } from '../../src/render/gfx/skyLight';
 import type { SceneLights } from '../../src/render/scene';
 import { applySky, mixHex, skyAt, type Sky } from '../../src/render/sky';
 
 const rgb = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 const at = (phase: Phase, t: number, day = 1): Sky => skyAt({ day, phase, t });
+
+const luma = (c: THREE.Color): number => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+/**
+ * All of a sky's light, as the eye takes it: the sun's (or the moon's), the hemisphere's (the mean of its sky and
+ * ground colours, as a sphere of normals gets it) and the sky's own (env × skyLight), each by its colour's Rec. 709
+ * luma, as skyLight is, with the colours as applySky sets them on the lights, in linear.
+ */
+function totalLight(sky: Sky): number {
+  const lights: SceneLights = { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() };
+  applySky(sky, lights, new THREE.Scene());
+  const hemi = (luma(lights.hemi.color) + luma(lights.hemi.groundColor)) / 2;
+  return lights.sun.intensity * luma(lights.sun.color) + lights.hemi.intensity * hemi + sky.env * skyLight(sky);
+}
 
 test('sky phases', () => {
   expect(skyAt({ day: 1, phase: 'day', t: 120 }).sunDir.y).toBeGreaterThan(0.5);
@@ -63,7 +77,9 @@ describe('sky', () => {
     expect(at('night', 140).sunDir.x).toBeLessThan(-0.5);
     expect(at('night', 75).sunIntensity).toBeLessThan(at('day', 120).sunIntensity / 2);
     // The ambient is no measure of the night: by day the sky's own light (the environment map, Task 5) does what the
-    // hemisphere did, so the night's fill need not sit under the day's.
+    // hemisphere did, so the night's fill need not sit under the day's. All the light is (R5-15): noon's is at least
+    // 4 x the middle of the night's (some 7 x: 4.10 against 0.58).
+    expect(totalLight(at('day', CONFIG.DAY / 2))).toBeGreaterThanOrEqual(4 * totalLight(at('night', CONFIG.NIGHT / 2)));
   });
 
   test('dawn blends from the night look into the next morning', () => {
