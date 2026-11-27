@@ -6,11 +6,12 @@ import { HAZE_FULL, HAZE_GONE, LOW_BAND, hazeOf, skyParams, type SkyParams } fro
 
 // The physical sky (Task 4): one dome whose one shader sums three's Preetham sky (Sky.js, with its clouds), scaled down
 // and gone at night, and the mockup's painted night dome, then mixes in the haze, which is the fog's own colour toward
-// the horizon (R4-4), all in linear light before tone mapping (R4-3). Over it, 2,400 stars and an opaque moon. All of it
-// is at infinity: a rotation-only view and depth on the far plane, so the night's 35 m far plane never cuts it, and it
-// writes no depth, takes no fog, and is drawn first, behind the world and the ending's dawn sky (renderOrder -1).
-// Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a still sky. envScene holds
-// a second dome on the same uniforms with no sun disc, moon or stars, for the environment light (Task 5).
+// the horizon (R4-4), all in linear light before tone mapping (R4-3). Over it, 2,400 stars and a moon, both faded by
+// the same haze. All of it is at infinity: a rotation-only view and depth on the far plane, so the night's 35 m far
+// plane never cuts it, and it writes no depth, takes no fog, and is drawn first, behind the world and the ending's dawn
+// sky (renderOrder -1). Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a
+// still sky. envScene holds a second dome on the same uniforms with no sun disc, moon or stars, for the environment
+// light (Task 5).
 
 /** The sky's linear colour is capped here: keeps the half-float scene target and bloom's mips finite (white either way). */
 export const SKY_MAX = 64;
@@ -21,8 +22,6 @@ const NIGHT_HORIZON = 0x121c34;
 const NIGHT_BELOW = 0x080a12;
 const NIGHT_CLOUD = 0x1a2236;
 const NIGHT_COVER = 0.25;
-/** How fast the night's clouds drift against the clouds' time (skyLook's cloudTime). */
-const NIGHT_DRIFT = 0.01;
 /** The day dome's clouds (three's Sky). */
 const CLOUD_COVERAGE = 0.4;
 const CLOUD_DENSITY = 0.5;
@@ -61,8 +60,8 @@ uniform vec3 nightHorizon;
 uniform vec3 nightBelow;
 uniform vec3 nightCloud;
 uniform float nightCover;
+uniform vec2 nightDrift;
 #define SKY_MAX ${SKY_MAX.toFixed(1)}
-#define NIGHT_DRIFT ${glslFloat(NIGHT_DRIFT)}
 ${HAZE_GLSL}
 float nightHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
 float nightNoise( vec2 p ) {
@@ -79,7 +78,7 @@ vec3 nightSky( vec3 d ) {
 	float h = d.y;
 	vec3 col = h > 0.0 ? mix( nightHorizon, nightTop, pow( h, 0.55 ) ) : mix( nightHorizon, nightBelow, pow( max( - h, 0.0 ), 0.4 ) );
 	if ( h > 0.0 ) {
-		vec2 p = d.xz / ( h + 0.12 ) * 1.6 + vec2( time * NIGHT_DRIFT, 0.0 );
+		vec2 p = d.xz / ( h + 0.12 ) * 1.6 + nightDrift;
 		float c = smoothstep( 1.0 - nightCover, 1.0 - nightCover + 0.28, nightFbm( p ) ) * smoothstep( 0.0, 0.18, h );
 		vec3 cc = nightCloud * ( 0.82 + 0.3 * nightFbm( p * 2.0 + 3.0 ) );
 		col = mix( col, cc, c * 0.85 );
@@ -114,7 +113,8 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
   f = patch(f, 'vec3 direction = normalize( vWorldPosition - cameraPosition );', 'vec3 direction = normalize( vWorldPosition );');
   f = patch(f, 'gl_FragColor = vec4( texColor, 1.0 );', [
     '// Day (scaled, none at night) and night in one sum, then the haze in the fog\'s colour, in linear light (R4-3, R4-4).',
-    '\t\t\ttexColor = texColor * skyScale + nightSky( direction ) * night;',
+    '\t\t\ttexColor = texColor * skyScale;',
+    '\t\t\tif ( night > 0.0 ) texColor += nightSky( direction ) * night; // a uniform branch: no night sky to pay for by day',
     '\t\t\ttexColor = mix( texColor, hazeColor, hazeMask( direction.y, haze ) );',
     '\t\t\ttexColor *= skyDim; // a scene\'s dark (dimLights, R4-A3): sky and haze alike, so the haze stays the fog\'s',
     '\t\t\ttexColor = min( texColor, vec3( SKY_MAX ) );',
@@ -125,15 +125,21 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
 
 /** The moon's disc and the stars: a rotation-only view (with the object's own turn, for the moon) and the far plane. */
 const MOON_VERTEX = /* glsl */ `
+varying vec3 vMoonDir;
 void main() {
-	gl_Position = projectionMatrix * vec4( mat3( viewMatrix ) * ( mat3( modelMatrix ) * position ), 1.0 );
+	vMoonDir = mat3( modelMatrix ) * position;
+	gl_Position = projectionMatrix * vec4( mat3( viewMatrix ) * vMoonDir, 1.0 );
 	gl_Position.z = gl_Position.w;
 }`;
+/** The moon adds its light, faded by the haze as the stars are: none of it where the sky is the fog's colour. */
 const MOON_FRAGMENT = /* glsl */ `
 uniform vec3 moonColor;
 uniform float skyDim;
+uniform float haze;
+varying vec3 vMoonDir;
+${HAZE_GLSL}
 void main() {
-	gl_FragColor = vec4( moonColor * skyDim, 1.0 );
+	gl_FragColor = vec4( moonColor * skyDim * ( 1.0 - hazeMask( normalize( vMoonDir ).y, haze ) ), 1.0 );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 }`;
@@ -164,7 +170,9 @@ export class SkyDome {
   private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly moon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly dome: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private readonly params: SkyParams = { turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, stars: 0 };
+  private readonly params: SkyParams = {
+    turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, nightDriftX: 0, nightDriftY: 0, stars: 0,
+  };
   private readonly dir = new THREE.Vector3();
 
   constructor() {
@@ -175,6 +183,7 @@ export class SkyDome {
       hazeColor: { value: new THREE.Color() },
       haze: { value: 0 },
       skyDim: { value: 1 },
+      nightDrift: { value: new THREE.Vector2() },
       nightTop: { value: new THREE.Color(NIGHT_TOP) },
       nightHorizon: { value: new THREE.Color(NIGHT_HORIZON) },
       nightBelow: { value: new THREE.Color(NIGHT_BELOW) },
@@ -225,8 +234,9 @@ export class SkyDome {
 
     const half = Math.tan(((MOON_DEGREES / 2) * Math.PI) / 180);
     const moonMaterial = new THREE.ShaderMaterial({
-      name: 'SkyMoon', uniforms: { moonColor: { value: new THREE.Color().setRGB(...MOON_COLOR) }, skyDim: shared.skyDim },
+      name: 'SkyMoon', uniforms: { moonColor: { value: new THREE.Color().setRGB(...MOON_COLOR) }, skyDim: shared.skyDim, haze: shared.haze },
       vertexShader: MOON_VERTEX, fragmentShader: MOON_FRAGMENT, depthWrite: false, fog: false, toneMapped: true, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, transparent: false,
     });
     this.moon = new THREE.Mesh(new THREE.CircleGeometry(half, 32).translate(0, 0, -1), moonMaterial);
     this.moon.name = 'skyMoon';
@@ -250,6 +260,7 @@ export class SkyDome {
     u.mieDirectionalG.value = p.mieDirectionalG;
     (u.sunPosition.value as THREE.Vector3).set(sky.sunDir.x, sky.sunDir.y, sky.sunDir.z);
     u.time.value = p.cloudTime;
+    (u.nightDrift.value as THREE.Vector2).set(p.nightDriftX, p.nightDriftY);
     u.skyScale.value = p.scale;
     u.night.value = sky.night;
     (u.hazeColor.value as THREE.Color).setHex(sky.fogColor);

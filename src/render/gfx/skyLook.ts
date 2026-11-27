@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import type { Sky } from '../sky';
+import { skyAt, type Sky } from '../sky';
 
 // What the sky's graphics make of a Sky value (pure: no three, no DOM): the exponential fog's density, the haze that
 // joins the sky dome to the fog, and the numbers the dome's shader takes. All of it is a function of the Sky alone, so a
@@ -54,6 +54,9 @@ export interface SkyParams {
   scale: number;
   /** The clouds' time: the light's angle along its arc, at the day's pace (CLOUD_SECONDS_PER_RADIAN). */
   cloudTime: number;
+  /** The night dome's clouds' offset in its noise: round a circle once a whole cycle, so it never jumps (nightDrift). */
+  nightDriftX: number;
+  nightDriftY: number;
   /** How strong the stars are: the sky's night amount. */
   stars: number;
 }
@@ -67,6 +70,23 @@ const DUSKY = { turbidity: 9, rayleigh: 3, mieCoefficient: 0.008, mieDirectional
 export const CLOUD_SECONDS_PER_RADIAN = 246;
 /** The day sky at three's Sky's brightness times this. */
 const DAY_SCALE = 0.5;
+
+/** The night dome's clouds drift this many noise units a cloud second (a CLOUD_SECONDS_PER_RADIAN-th of a radian of arc). */
+export const NIGHT_DRIFT = 0.01;
+
+/** Degrees along the light's arc: 0 where it rises (+x), 180 where it sets, whatever the arc's tilt. */
+const arcOf = (d: { x: number; y: number; z: number }): number => Math.atan2(Math.hypot(d.y, d.z), d.x) / DEG;
+// The cycle, end to end: the sun's arc (dawn, day, dusk) and then the moon's (night). Each restarts where the other ends
+// (dusk's 174° to the night's 12°, the night's 168° to dawn's 6°), and night = 1 at both, so the night's clouds take
+// their place from where along the whole cycle the light is: no jump at either hand-over. Read off skyAt, so they
+// follow sky.ts's arcs.
+const SUN_FROM = arcOf(skyAt({ day: 1, phase: 'dawn', t: 0 }).sunDir);
+const SUN_SPAN = arcOf(skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK }).sunDir) - SUN_FROM;
+const MOON_FROM = arcOf(skyAt({ day: 1, phase: 'night', t: 0 }).sunDir);
+const MOON_SPAN = arcOf(skyAt({ day: 1, phase: 'night', t: CONFIG.NIGHT }).sunDir) - MOON_FROM;
+const CYCLE = SUN_SPAN + MOON_SPAN;
+/** Round a circle in the noise once a cycle, at NIGHT_DRIFT units a cloud second along it. */
+const DRIFT_RADIUS = (NIGHT_DRIFT * CLOUD_SECONDS_PER_RADIAN * CYCLE * DEG) / (2 * Math.PI);
 
 const mix = (a: number, b: number, u: number): number => (u <= 0 ? a : u >= 1 ? b : a * (1 - u) + b * u);
 
@@ -88,6 +108,10 @@ export function skyParams(sky: Sky, out: SkyParams): SkyParams {
   out.scale = DAY_SCALE * (1 - night);
   // 0 where the light rises (+x), π where it sets: the angle along its arc, whatever the arc's tilt.
   out.cloudTime = Math.atan2(Math.hypot(y, z), x) * CLOUD_SECONDS_PER_RADIAN;
+  const along = sky.isMoon ? SUN_SPAN + arcOf(sky.sunDir) - MOON_FROM : arcOf(sky.sunDir) - SUN_FROM;
+  const turn = (2 * Math.PI * along) / CYCLE;
+  out.nightDriftX = DRIFT_RADIUS * Math.cos(turn);
+  out.nightDriftY = DRIFT_RADIUS * Math.sin(turn);
   out.stars = night;
   return out;
 }

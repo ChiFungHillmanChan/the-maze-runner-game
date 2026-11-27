@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
+import type { TimePoint } from '../../../src/core/clock';
 import {
   FOG_LEFT_AT_FAR, HAZE_FULL, HAZE_GONE, LOW_BAND, fogDensity, hazeMask, hazeOf, skyParams, type SkyParams,
 } from '../../../src/render/gfx/skyLook';
 import { skyView } from '../../../src/render/scene';
 import { skyAt } from '../../../src/render/sky';
 
-const blank = (): SkyParams => ({ turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, stars: 0 });
+const blank = (): SkyParams => ({
+  turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, nightDriftX: 0, nightDriftY: 0, stars: 0,
+});
 
 test('the fog leaves FOG_LEFT_AT_FAR at fogFar, by day and by night', () => {
   for (const far of [CONFIG.FOG_DAY, CONFIG.FOG_NIGHT, 48]) {
@@ -78,6 +81,44 @@ test('Review Focus 3: clouds drift with the light, so a fixed TimePoint is a sti
   expect(duskStart).toBeCloseTo(at(CONFIG.DAY), 6);
   const dawnEnd = skyParams(skyAt({ day: 1, phase: 'dawn', t: CONFIG.DAWN }), blank()).cloudTime;
   expect(dawnEnd).toBeCloseTo(at(0), 6);
+});
+
+test('fix 1: the night clouds drift on without a jump where the sun hands over to the moon and back; a fixed TimePoint is a still sky', () => {
+  const drift = (tp: TimePoint): [number, number] => {
+    const p = skyParams(skyAt(tp), blank());
+    return [p.nightDriftX, p.nightDriftY];
+  };
+  const gap = (a: TimePoint, b: TimePoint): number => {
+    const [x0, y0] = drift(a), [x1, y1] = drift(b);
+    return Math.hypot(x1 - x0, y1 - y0);
+  };
+  // The two hand-overs, where the light's arc restarts (dusk 174° to night 12°, night 168° to dawn 6°) with night = 1.
+  expect(skyAt({ day: 1, phase: 'night', t: 0 }).night).toBe(1);
+  expect(skyAt({ day: 2, phase: 'dawn', t: 0 }).night).toBe(1);
+  expect(gap({ day: 1, phase: 'dusk', t: CONFIG.DUSK }, { day: 1, phase: 'night', t: 0 })).toBeLessThan(1e-9);
+  expect(gap({ day: 1, phase: 'night', t: CONFIG.NIGHT }, { day: 2, phase: 'dawn', t: 0 })).toBeLessThan(1e-9);
+  // And the sun's own seams, as before.
+  expect(gap({ day: 1, phase: 'dawn', t: CONFIG.DAWN }, { day: 1, phase: 'day', t: 0 })).toBeLessThan(1e-9);
+  expect(gap({ day: 1, phase: 'day', t: CONFIG.DAY }, { day: 1, phase: 'dusk', t: 0 })).toBeLessThan(1e-9);
+  // A fixed TimePoint is a still sky, whatever the day.
+  expect(drift({ day: 3, phase: 'night', t: 70 })).toEqual(drift({ day: 3, phase: 'night', t: 70 }));
+  expect(drift({ day: 5, phase: 'night', t: 70 })).toEqual(drift({ day: 3, phase: 'night', t: 70 }));
+  // A second at a time round a whole cycle: never a step bigger than a twentieth of a noise unit (the jump was about 7),
+  // and through the night the clouds keep moving, at the pace the night dome had.
+  const PHASES = [['dawn', CONFIG.DAWN], ['day', CONFIG.DAY], ['dusk', CONFIG.DUSK], ['night', CONFIG.NIGHT]] as const;
+  let last: TimePoint | null = null, worst = 0;
+  for (const [phase, length] of PHASES) {
+    for (let t = 0; t <= length; t++) {
+      const tp: TimePoint = { day: 1, phase, t };
+      if (last) worst = Math.max(worst, gap(last, tp));
+      last = tp;
+    }
+  }
+  worst = Math.max(worst, gap(last!, { day: 2, phase: 'dawn', t: 0 }));
+  expect(worst).toBeLessThan(0.05);
+  const step = gap({ day: 1, phase: 'night', t: 74 }, { day: 1, phase: 'night', t: 75 });
+  expect(step).toBeGreaterThan(0.03);
+  expect(step).toBeLessThan(0.05);
 });
 
 test('a Sky with a zero sun vector or no fog distance gives finite numbers', () => {

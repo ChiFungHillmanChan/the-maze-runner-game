@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
-import { hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
+import { hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
 import { skyAt } from '../../../src/render/sky';
 
-const blank = (): SkyParams => ({ turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, stars: 0 });
+const blank = (): SkyParams => ({
+  turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, nightDriftX: 0, nightDriftY: 0, stars: 0,
+});
 
 /** Every drawable in the dome's group, by name. */
 function parts(d: SkyDome): Map<string, THREE.Mesh | THREE.Points> {
@@ -19,7 +21,7 @@ function parts(d: SkyDome): Map<string, THREE.Mesh | THREE.Points> {
 /** A uniform's value as plain numbers. */
 const plain = (v: unknown): unknown => {
   if (v instanceof THREE.Color) return v.toArray();
-  if (v instanceof THREE.Vector3) return v.toArray();
+  if (v instanceof THREE.Vector3 || v instanceof THREE.Vector2) return v.toArray();
   return v;
 };
 
@@ -63,8 +65,11 @@ test('one dome, one shader: day, night and haze summed before tone mapping, opaq
   expect(m.toneMapped).toBe(true);
   const f = m.fragmentShader;
   const at = (s: string): number => f.indexOf(s);
-  expect(at('texColor * skyScale + nightSky( direction ) * night')).toBeGreaterThan(0);
-  expect(at('mix( texColor, hazeColor, hazeMask(')).toBeGreaterThan(at('texColor * skyScale'));
+  expect(at('texColor = texColor * skyScale;')).toBeGreaterThan(0);
+  // Fix 1: the night's sky only where there is night: a uniform branch, so Low pays nothing for it by day.
+  expect(at('if ( night > 0.0 ) texColor += nightSky( direction ) * night;')).toBeGreaterThan(at('texColor = texColor * skyScale;'));
+  expect(f.split('nightSky( direction )').length - 1).toBe(1);
+  expect(at('mix( texColor, hazeColor, hazeMask(')).toBeGreaterThan(at('if ( night > 0.0 )'));
   expect(at('min( texColor, vec3( SKY_MAX ) )')).toBeGreaterThan(at('mix( texColor, hazeColor'));
   expect(at('#include <tonemapping_fragment>')).toBeGreaterThan(at('min( texColor, vec3( SKY_MAX ) )'));
   expect(at('#include <colorspace_fragment>')).toBeGreaterThan(at('#include <tonemapping_fragment>'));
@@ -87,7 +92,45 @@ test('everything in the sky sits behind the world and Phase 4\'s dawn sky, and G
   expect(p.get('skyStars')!.renderOrder).toBe(-2);
   expect(p.get('skyMoon')!.renderOrder).toBe(-2);
   expect((p.get('skyStars')!.material as THREE.Material).blending).toBe(THREE.AdditiveBlending);
-  expect((p.get('skyMoon')!.material as THREE.Material).transparent).toBe(false); // an opaque disc
+  // The moon adds its light, faded by the haze (fix 1): none of it where the haze is whole.
+  expect((p.get('skyMoon')!.material as THREE.Material).blending).toBe(THREE.AdditiveBlending);
+});
+
+test('fix 1: the moon fades into the night haze as the stars do: none of it at the horizon under full haze, more with height', () => {
+  const d = new SkyDome();
+  const moon = parts(d).get('skyMoon') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  expect(moon.material.uniforms.haze).toBe(d.dayMaterial.uniforms.haze); // the one haze, the dome's
+  expect(moon.material.fragmentShader).toContain('float hazeMask( float y, float haze )');
+  expect(moon.material.fragmentShader).toContain('moonColor * skyDim * ( 1.0 - hazeMask( normalize( vMoonDir ).y, haze ) )');
+  expect(moon.material.vertexShader).toContain('vMoonDir = mat3( modelMatrix ) * position;');
+  // The moon's share of its light, 1 - hazeMask (the shader's sum, in the twin): 0 at the horizon under full haze, and
+  // rising with height.
+  const share = (deg: number, haze: number): number => 1 - hazeMask(Math.sin((deg * Math.PI) / 180), haze);
+  expect(share(0, 1)).toBe(0);
+  expect(share(0, 0)).toBe(0); // at and below the horizon, always the fog
+  let prev = -1;
+  for (let deg = 0; deg <= 90; deg += 5) {
+    expect(share(deg, 1)).toBeGreaterThanOrEqual(prev);
+    prev = share(deg, 1);
+  }
+  expect(share(90, 1)).toBe(1);
+  expect(share(30, 0)).toBe(1);
+  // Where it rises and sets (the night's first and last moments, 9° up, full haze), it is wholly hidden: it never pops.
+  for (const t of [0, CONFIG.NIGHT]) {
+    const sky = skyAt({ day: 1, phase: 'night', t });
+    expect(share((Math.asin(sky.sunDir.y) * 180) / Math.PI, hazeOf(sky.fogFar)), `t ${t}`).toBe(0);
+  }
+});
+
+test('fix 1: the night dome drifts by the Sky\'s nightDrift, not by the day clouds\' time', () => {
+  const d = new SkyDome();
+  const f = d.dayMaterial.fragmentShader;
+  expect(f).toContain('uniform vec2 nightDrift;');
+  expect(f).toContain('* 1.6 + nightDrift;');
+  expect(f).not.toMatch(/time \* NIGHT_DRIFT/);
+  const sky = skyAt({ day: 1, phase: 'night', t: 40 }), p = skyParams(sky, blank());
+  d.set(sky);
+  expect((d.dayMaterial.uniforms.nightDrift.value as THREE.Vector2).toArray()).toEqual([p.nightDriftX, p.nightDriftY]);
 });
 
 test('the stars: 2,400 on the upper dome, the same every time; the moon is about a degree across', () => {
@@ -114,6 +157,7 @@ test('set takes every number from the Sky: the Preetham sky, the night, the haze
   expect(u.skyScale.value).toBe(0);
   expect(u.night.value).toBe(1);
   expect(u.time.value).toBe(p.cloudTime);
+  expect((u.nightDrift.value as THREE.Vector2).toArray()).toEqual([p.nightDriftX, p.nightDriftY]);
   expect(u.haze.value).toBe(hazeOf(night.fogFar));
   expect((u.hazeColor.value as THREE.Color).getHex()).toBe(night.fogColor);
   expect((u.sunPosition.value as THREE.Vector3).toArray()).toEqual([night.sunDir.x, night.sunDir.y, night.sunDir.z]);

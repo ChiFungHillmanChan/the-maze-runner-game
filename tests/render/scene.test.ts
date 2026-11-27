@@ -5,7 +5,8 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish } from '../../src/render/gfx/finish';
-import { FOG_FIRST_TONEMAPPING } from '../../src/render/gfx/fogFirst';
+import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
+import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyHooks } from '../../src/render/gfx/skyHook';
 import { fogDensity } from '../../src/render/gfx/skyLook';
@@ -270,6 +271,26 @@ describe('the scene kit keeps the old Graphics row working', () => {
 
     kit.dispose();
     expect(handlers[1]!.removed).toBe(true);
+  });
+
+  test('fix 1: in dev, a three whose chunks fog first does not know is loud: one warning, however many renderers', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createRenderer({ appendChild: () => {} } as unknown as HTMLElement); // fog first goes in (or is in): no word
+    createRenderer({ appendChild: () => {} } as unknown as HTMLElement);
+    expect(warn).not.toHaveBeenCalled();
+    const keep = THREE.ShaderChunk.tonemapping_fragment;
+    expect(keep).toBe(FOG_FIRST_TONEMAPPING);
+    try {
+      THREE.ShaderChunk.tonemapping_fragment = `${STOCK_TONEMAPPING}\n// another patch`; // as an upgrade might leave it
+      createRenderer({ appendChild: () => {} } as unknown as HTMLElement);
+      createRenderer({ appendChild: () => {} } as unknown as HTMLElement);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/fog first/i);
+      expect(THREE.ShaderChunk.tonemapping_fragment).toBe(`${STOCK_TONEMAPPING}\n// another patch`); // left alone
+    } finally {
+      THREE.ShaderChunk.tonemapping_fragment = keep;
+      warn.mockRestore();
+    }
   });
 
   test('applyGraphics answers true when the route changes, and the context is made without antialiasing', () => {
@@ -575,6 +596,49 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.dimLights(0.2); // a scene's dark leaves the gain alone
       expect(gain.value).toBe(pageGlowGainOf(sky));
     }
+  });
+
+  test('R4-A3, "held" as the story session defines it: a held piece in a dimmed scene gives mix(held, k·F, f); at level 1 exactly mix(held, F, f)', () => {
+    const { kit, fake } = rig('high');
+    const shaft = createShaft();
+    kit.scene.add(shaft.group);
+    const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.MeshBasicMaterial;
+    const fog = kit.scene.fog as THREE.FogExp2;
+    const sky = skyAt({ day: 2, phase: 'day', t: 300 }), F = new THREE.Color(sky.fogColor);
+    // The held program in the twin (unlit.ts, then fogFirst.ts): the colour through the inverse of ACES at the exposure
+    // (displayHeld), then mixed toward the fog colour three hands it, then ACES. `c` is a wall panel's colour (linear):
+    // the material's colour (setLamp's) times the panel's vertex colour.
+    const panel = new THREE.Color(0x4a4c4f);
+    const c = [walls.color.r * panel.r, walls.color.g * panel.g, walls.color.b * panel.b];
+    // `program` is fed the fog colour the kit hands three (scene.fog.color); `want` is the story session's definition.
+    const heldFogged = (fogColour: THREE.Color, f: number): number[] => {
+      const e = fake.renderer.toneMappingExposure, held = acesFilmicInverse(c, e, []);
+      return acesFilmic(held.map((h, i) => h * (1 - f) + [fogColour.r, fogColour.g, fogColour.b][i] * f), e, []);
+    };
+    const program = heldFogged, want = heldFogged;
+    const frame = (level: number): void => {
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      kit.dimLights(level);
+    };
+    const colourBefore = walls.color.getHex(), toneMappedBefore = walls.toneMapped;
+    // Level 1: exactly mix(held, F, f).
+    frame(1);
+    expect(fog.color.equals(F)).toBe(true);
+    for (const f of [0, 0.3, 1]) expect(program(fog.color, f)).toEqual(want(F, f));
+    // Level 0.3: the fog the held piece mixes toward is k·F, the lights' own k; its held colour is as it was.
+    frame(0.3);
+    const k = 0.05 + 0.95 * 0.3, kF = F.clone().multiplyScalar(k);
+    for (let i = 0; i < 3; i++) expect(fog.color.toArray()[i]).toBeCloseTo(kF.toArray()[i], 12);
+    for (const f of [0.3, 1]) {
+      const got = program(fog.color, f), exp = want(kF, f);
+      for (let i = 0; i < 3; i++) expect(got[i]).toBeCloseTo(exp[i], 9);
+    }
+    const unfogged = program(fog.color, 0); // where the fog does not reach, the held colour shows as authored
+    for (let i = 0; i < 3; i++) expect(unfogged[i]).toBeCloseTo(c[i], 5);
+    // The fogged share dims with the scene: in the shaft the light cues are the lamps' flicker.
+    expect(program(fog.color, 0.5)[0]).toBeLessThan(program(F, 0.5)[0]);
+    // What "held" keeps: the colour, the tone mapping flag, setLamp's hold on the colour.
+    expect([walls.color.getHex(), walls.toneMapped, isHeld(walls)]).toEqual([colourBefore, toneMappedBefore, true]);
   });
 
   test('R4-A3: the held pieces are not dimmed: the shaft\'s colours move only with setLamp', () => {

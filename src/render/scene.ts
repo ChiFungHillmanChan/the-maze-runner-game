@@ -162,6 +162,9 @@ export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: n
   return SHAKE_AMP * (1 - nearest / SHAKE_RADIUS);
 }
 
+/** Whether this session has warned that fog first was refused (createRenderer, in dev): once is enough. */
+let fogFirstWarned = false;
+
 /**
  * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
  * Its canvas goes into `container`, which createScene sizes it to. The context is never multisampled: Smoothing (MSAA)
@@ -170,7 +173,11 @@ export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: n
  * mapping is ACES, set here once and nowhere else (a change would recompile every program); its exposure is the sky's.
  */
 export function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
-  installFogFirst();
+  const fogFirst = installFogFirst();
+  if (fogFirst === 'left' && import.meta.env.DEV && !fogFirstWarned) {
+    fogFirstWarned = true; // a three whose chunks fog first does not know: Low and Medium and up would fog apart
+    console.warn('[shiftwall] fog first is not installed: three\'s tone mapping or fog chunk is not the one it patches, so Low and Medium+ fog apart (gfx/fogFirst)');
+  }
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
