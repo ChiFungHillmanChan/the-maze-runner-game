@@ -1,0 +1,420 @@
+import { describe, expect, test } from 'vitest';
+import type { NpcId } from '../../src/people/cast';
+import { SCRIPTS } from '../../src/people/lines';
+import { newPeople } from '../../src/people/state';
+import {
+  checkScript, chooseReply, offers, openTalk, TALK_LIMITS, type Cond, type Effect, type Script, type TalkCtx,
+} from '../../src/people/talk';
+import { F, MISSION_IDS, TALK_SETS, mission, type MissionId } from '../../src/story/ids';
+import { actFor } from '../../src/story/missions';
+import { withName } from '../../src/story/names';
+
+// Task 27: the writing for Rook, Mara and Pell. Their scripts keep Phase 2's shape (scripts.test.ts holds it) and add the
+// story: the tour, the test, the first run, the board, the council and its choice, the greeting by name, the reactions
+// to the rescue, and steps 2 to 4 of each personal story.
+
+const ROOK = SCRIPTS.rook!, MARA = SCRIPTS.mara!, PELL = SCRIPTS.pell!;
+const THREE: [NpcId, Script][] = [['rook', ROOK], ['mara', MARA], ['pell', PELL]];
+
+const ctx = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => ({
+  npc, trust: 30, day: 1, act: 1, phase: 'day', flags: {}, carrying: null, meeting: false, dutyToday: false,
+  name: null, rescue: 'none', stores: newPeople().stores, ...o,
+});
+/** A day band: an everyday line whose only condition is its days. */
+const isBand = (when: Cond | undefined): boolean => !!when && Object.keys(when).length === 1 && !!when.days;
+const view = (s: Script, o: Partial<TalkCtx>) => {
+  const t = openTalk(s, ctx(s.npc, o));
+  if (t?.kind !== 'talk') throw new Error(`${s.npc}: no talk at ${JSON.stringify(o)}`);
+  return t.view;
+};
+const met = (id: NpcId, day = 1, more: Record<string, number> = {}) => ({ [`met.${id}`]: day, ...more });
+/** The missions done up to and including `id`, each on day 1. */
+const done = (id: MissionId): Record<string, number> =>
+  Object.fromEntries(MISSION_IDS.slice(0, MISSION_IDS.indexOf(id) + 1).map((m) => [mission(m), 1]));
+
+/**
+ * The effects of the reply that sets `want`, found by `offers` and followed with chooseReply, so a path that offers is a
+ * path that can be walked. Null when nothing offers it.
+ */
+function reach(s: Script, c: TalkCtx, want: { flag: string } | { signal: 'buildTrap' | 'firstRun' | 'board' }): Effect[] | null {
+  const path = offers(s, c, want);
+  if (!path) return null;
+  const o = openTalk(s, c);
+  if (o?.kind !== 'talk') throw new Error('offers found a path where nothing opens');
+  let v = o.view;
+  let cur = c;
+  let last: Effect[] = [];
+  for (const index of path) {
+    const r = chooseReply(s, v, index, cur);
+    last = r.effects;
+    cur = { ...cur, flags: { ...cur.flags, ...Object.fromEntries(r.effects.flatMap((e) => ('flag' in e && !(e.flag in cur.flags) ? [[e.flag, cur.day]] : []))) } };
+    if (r.view) v = r.view;
+  }
+  return last;
+}
+
+/** Every text a talk can say under `c`, following every reply on show to the end, with each reply's flags set as it goes. */
+function textsOf(s: Script, c: TalkCtx): string[] {
+  const out: string[] = [];
+  const first = openTalk(s, c);
+  if (!first) return out;
+  if (first.kind === 'silent') return [first.line];
+  const seen = new Set<string>();
+  const queue = [{ v: first.view, c }];
+  while (queue.length > 0) {
+    const { v, c: at } = queue.pop()!;
+    const key = `${v.node}|${Object.keys(at.flags).sort().join(' ')}|${at.carrying}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(...v.lines, ...v.replies.map((r) => r.text));
+    for (const r of v.replies) {
+      const step = chooseReply(s, v, r.index, at);
+      if (!step.view) continue;
+      const flags = { ...at.flags };
+      for (const e of step.effects) if ('flag' in e && !(e.flag in flags)) flags[e.flag] = at.day;
+      queue.push({ v: step.view, c: { ...at, flags } });
+    }
+  }
+  return out;
+}
+
+/** Contexts that sweep a script's gates: every trust level, phase and act, a handful of days, the rescue's outcomes. */
+function sweep(id: NpcId, flags: Record<string, number>, acts: number[]): TalkCtx[] {
+  const out: TalkCtx[] = [];
+  for (const trust of [0, 25, 50, 75]) {
+    for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
+      for (const act of acts) {
+        for (const day of [3, 12, 25]) {
+          for (const rescue of ['none', 'home', 'lost', 'left'] as const) out.push(ctx(id, { trust, phase, act, day, rescue, flags: { ...met(id), ...flags } }));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+describe.each(THREE)('%s', (id, script) => {
+  test('every script passes checkScript', () => {
+    expect(checkScript(script)).toEqual([]);
+  });
+
+  test('no line over TALK_LIMITS.line, no reply over TALK_LIMITS.reply, a name or not', () => {
+    const lines = [
+      ...Object.values(script.nodes).flatMap((n) => n.lines), ...script.everyday.map((l) => l.text),
+      ...(script.silent?.lines ?? []), ...(script.caught ?? []),
+    ];
+    const replies = Object.values(script.nodes).flatMap((n) => n.replies.map((r) => r.text));
+    for (const text of lines) expect(withName(text, 'N'.repeat(16)).length, text).toBeLessThanOrEqual(TALK_LIMITS.line);
+    for (const text of replies) expect(withName(text, 'N'.repeat(16)).length, text).toBeLessThanOrEqual(TALK_LIMITS.reply);
+  });
+
+  test('the story runs three or four steps: each offered in turn, each a trust step with the next flag', () => {
+    expect(script.storyTopics.map((t) => t.step)).toEqual([2, 3, 4]);
+    // Everything the story's later gates read: the missions up to the whisperers, the rescue home, a high trust, act 3.
+    const base = { ...met(id, 1), ...done('whisper'), 'rescue.home': 1, [F.rules]: 1, [F.test]: 1, 'mara.asked': 1 };
+    const at = (flags: Record<string, number>) => ctx(id, { trust: 90, day: 30, act: 3, rescue: 'home', flags: { ...base, ...flags } });
+    for (const step of [1, 2, 3, 4]) {
+      const before = Object.fromEntries(Array.from({ length: step - 1 }, (_, i) => [`story.${id}.${i + 1}`, 5]));
+      const effects = reach(script, at(before), { flag: `story.${id}.${step}` });
+      expect(effects, `${id}: step ${step}`).not.toBeNull();
+      expect(effects, `${id}: step ${step}`).toContainEqual({ trust: 'storyStep' });
+      // Never out of turn: step N+1 is not on offer until step N is told.
+      if (step < 4) expect(reach(script, at(before), { flag: `story.${id}.${step + 1}` }), `${id}: step ${step + 1} early`).toBeNull();
+    }
+    // Not at once, and never to someone who barely knows them.
+    expect(reach(script, ctx(id, { trust: 0, day: 30, act: 3, flags: { ...base, [`story.${id}.1`]: 5 } }), { flag: `story.${id}.2` })).toBeNull();
+  });
+});
+
+describe('Rook', () => {
+  // Act 4 is exactly when the council's mission opens: the code and the exit done, and the day 40 or later (actFor).
+  const council: TalkCtx = ctx('rook', { day: 40, act: 4, flags: { ...met('rook'), [F.rules]: 1, ...done('exit') } });
+
+  test('the tour is offered after the rules, by day, and by day only', () => {
+    expect(TALK_SETS.rook).toEqual(expect.arrayContaining([F.rules, F.tour, F.council, F.tonight, F.tomorrow]));
+    expect(reach(ROOK, ctx('rook', { phase: 'day', flags: met('rook') }), { flag: F.rules })).not.toBeNull();
+    // With the rules, a walk round is on offer in the daytime, never at dusk or in the dark.
+    const fresh = (phase: TalkCtx['phase']) => ctx('rook', { phase, flags: met('rook') });
+    expect(reach(ROOK, fresh('day'), { flag: F.tour })).toContainEqual({ flag: F.tour });
+    for (const phase of ['dusk', 'night', 'dawn'] as const) expect(offers(ROOK, fresh(phase), { flag: F.tour }), phase).toBeNull();
+    // Once the rules are given, the tour is no longer on offer (the talk after them opens on his trust's node).
+    expect(offers(ROOK, ctx('rook', { day: 2, flags: met('rook', 1, { [F.rules]: 1 }) }), { flag: F.tour })).toBeNull();
+  });
+
+  test('the tour stays on offer by day from every path the rules talk can take, until it starts', () => {
+    const start = (phase: TalkCtx['phase']) => ctx('rook', { phase, flags: met('rook') });
+    const sets = (n: string, i: number, tourOf: Script = ROOK) => tourOf.nodes[n].replies[i].effects?.some((e) => 'flag' in e && e.flag === F.tour) ?? false;
+    /** Every view reachable from the rules talk by replies that go on (no end), each with whether a reply on show starts the tour. */
+    const views = (phase: TalkCtx['phase']): { node: string; tour: boolean }[] => {
+      const o = openTalk(ROOK, start(phase));
+      if (o?.kind !== 'talk') throw new Error('no rules talk');
+      const out: { node: string; tour: boolean }[] = [];
+      const seen = new Set<string>();
+      const queue = [{ v: o.view, c: start(phase) }];
+      while (queue.length > 0) {
+        const { v, c } = queue.pop()!;
+        if (seen.has(v.node)) continue;
+        seen.add(v.node);
+        out.push({ node: v.node, tour: v.replies.some((r) => sets(v.node, r.index)) });
+        for (const r of v.replies) {
+          const step = chooseReply(ROOK, v, r.index, c);
+          if (step.view) queue.push({ v: step.view, c });
+        }
+      }
+      return out;
+    };
+    const day = views('day');
+    // The rules node and the three nodes its questions lead to: every one of them offers the walk by day.
+    expect(day.map((v) => v.node).sort()).toEqual(['broken', 'rules', 'whoMade', 'whyMaze']);
+    for (const v of day) expect(v.tour, `${v.node} by day`).toBe(true);
+    for (const phase of ['dusk', 'night', 'dawn'] as const) for (const v of views(phase)) expect(v.tour, `${v.node} at ${phase}`).toBe(false);
+  });
+
+  test('the council is offered in Act 4, when the code and the exit are done and the day is 40, and not before', () => {
+    expect(actFor(council.flags, 40, true)).toBe(4);
+    expect(reach(ROOK, council, { flag: F.council })).toContainEqual({ flag: F.council });
+    // Not in the acts before it: day 39 and a missing code or exit are Act 3 by actFor, and Act 3 has no council.
+    for (const act of [1, 2, 3]) expect(offers(ROOK, { ...council, act }, { flag: F.council }), `act ${act}`).toBeNull();
+    expect(actFor(council.flags, 39, true)).toBe(3);
+    expect(actFor({ ...met('rook'), ...done('kill') }, 40, true)).toBe(3);
+    // Asked once: after it, the choice, never the offer again.
+    expect(offers(ROOK, { ...council, flags: { ...council.flags, [F.council]: 40 } }, { flag: F.council })).toBeNull();
+    // Offered at any hour of those days: the campfire is at dusk.
+    for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) expect(offers(ROOK, { ...council, phase }, { flag: F.council }), phase).not.toBeNull();
+  });
+
+  test('the evening choice: Tonight by day only, Tomorrow and Not yet always, and Not yet asks again', () => {
+    const asked = (phase: TalkCtx['phase']): TalkCtx => ({ ...council, phase, flags: { ...council.flags, [F.council]: 40 } });
+    expect(reach(ROOK, asked('day'), { flag: F.tonight })).toContainEqual({ flag: F.tonight });
+    for (const phase of ['dusk', 'night', 'dawn'] as const) {
+      expect(offers(ROOK, asked(phase), { flag: F.tonight }), `tonight at ${phase}`).toBeNull();
+      expect(reach(ROOK, asked(phase), { flag: F.tomorrow }), `tomorrow at ${phase}`).toContainEqual({ flag: F.tomorrow });
+    }
+    expect(reach(ROOK, asked('day'), { flag: F.tomorrow })).toContainEqual({ flag: F.tomorrow });
+    // Every reply on show: the day shows three, the rest two; "Not yet" sets neither flag and leaves the choice standing.
+    const day = view(ROOK, asked('day'));
+    const dusk = view(ROOK, asked('dusk'));
+    expect(day.replies).toHaveLength(3);
+    expect(dusk.replies).toHaveLength(2);
+    const notYet = day.replies.find((r) => /not yet/i.test(r.text))!;
+    expect(notYet).toBeDefined();
+    const step = chooseReply(ROOK, day, notYet.index, asked('day'));
+    expect(step.effects.filter((e) => 'flag' in e)).toEqual([]);
+    expect(step.view).toBeNull();
+    expect(view(ROOK, asked('day')).node).toBe(day.node); // asked again at the next talk
+    // Chosen: a settled word, not the question again, and the same word a day later.
+    const chosen = (flag: string, day: number) => view(ROOK, { ...asked('day'), day, flags: { ...asked('day').flags, [flag]: 40 } });
+    for (const [flag, d] of [[F.tonight, 40], [F.tomorrow, 40], [F.tomorrow, 41]] as const) {
+      expect(chosen(flag, d).node, flag).not.toBe(day.node);
+      expect(offers(ROOK, { ...asked('day'), day: d, flags: { ...asked('day').flags, [flag]: 40 } }, { flag: F.tonight }), flag).toBeNull();
+    }
+  });
+
+  test('before Act 4 he does not offer the council, at any trust, hour or day', () => {
+    for (const c of sweep('rook', { [F.rules]: 1 }, [1, 2, 3])) expect(offers(ROOK, c, { flag: F.council })).toBeNull();
+  });
+
+  test('his lines on the rescue follow how it ended, and name nobody who is not in it', () => {
+    const talk = (rescue: TalkCtx['rescue']) => textsOf(ROOK, ctx('rook', { act: 2, trust: 60, rescue, flags: { ...met('rook'), [F.rules]: 1, ...done('rescue') } })).join(' ');
+    const home = talk('home'), lost = talk('lost'), left = talk('left');
+    expect(home).toMatch(/\bIvo\b/);
+    expect(lost).toMatch(/\bIvo\b/);
+    expect(left).toMatch(/\bIvo\b/);
+    expect(home).not.toBe(lost);
+    expect(lost).not.toBe(left);
+    // Home: he is back. Lost and left: he is not, and the leader does not say otherwise.
+    expect(home).not.toMatch(/\b(we lost|never came back|is gone)\b/i);
+    expect(lost + left).not.toMatch(/\bglad (he|Ivo) is (back|home)\b|brought him in/i);
+  });
+});
+
+describe('Mara', () => {
+  const ready = ctx('mara', { day: 6, flags: { ...met('mara'), 'mara.asked': 1, ...done('place') } });
+
+  test('the test is hers to set from day 6, once you have a place, and not before or again', () => {
+    expect(TALK_SETS.mara).toEqual(expect.arrayContaining([F.test, { signal: 'firstRun' }]));
+    expect(reach(MARA, ready, { flag: F.test })).toContainEqual({ flag: F.test });
+    expect(offers(MARA, { ...ready, day: 5 }, { flag: F.test })).toBeNull();
+    expect(offers(MARA, { ...ready, flags: { ...met('mara'), 'mara.asked': 1 } }, { flag: F.test })).toBeNull();
+    expect(offers(MARA, { ...ready, flags: { ...ready.flags, [F.test]: 6 } }, { flag: F.test })).toBeNull();
+    for (const day of [6, 7, 12, 30]) expect(offers(MARA, { ...ready, day }, { flag: F.test }), `day ${day}`).not.toBeNull();
+  });
+
+  test('the test is offered on day 6 whenever she was first met: days 1, 3 and 5', () => {
+    for (const first of [1, 3, 5]) {
+      const at = (day: number) => ctx('mara', { day, flags: { ...ready.flags, 'met.mara': first } });
+      expect(reach(MARA, at(6), { flag: F.test }), `met on day ${first}`).toContainEqual({ flag: F.test });
+      expect(offers(MARA, at(5), { flag: F.test }), `met on day ${first}, day 5`).toBeNull();
+    }
+  });
+
+  test('the first run is offered the day after the pass, while it is not done, and that day only', () => {
+    const passed = (day: number, more: Record<string, number> = {}): TalkCtx =>
+      ctx('mara', { day, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 6, ...done('test'), ...more } });
+    const pass = { [mission('test')]: 8 };
+    expect(reach(MARA, passed(9, pass), { signal: 'firstRun' })).toContainEqual({ signal: 'firstRun' });
+    expect(offers(MARA, passed(8, pass), { signal: 'firstRun' }), 'the day of the pass').toBeNull();
+    expect(offers(MARA, passed(10, pass), { signal: 'firstRun' }), 'two days on').toBeNull();
+    expect(offers(MARA, passed(9, { ...pass, [mission('firstrun')]: 9 }), { signal: 'firstRun' }), 'once it is done').toBeNull();
+    // Never offered without the pass, whatever the day.
+    for (const day of [1, 6, 9, 20]) expect(offers(MARA, ctx('mara', { day, flags: { ...met('mara'), 'mara.asked': 1 } }), { signal: 'firstRun' }), `day ${day}`).toBeNull();
+    // By day only: at dusk the beat would turn the run down, so she does not offer it, and her evening node stands.
+    for (const phase of ['dusk', 'night', 'dawn'] as const) {
+      expect(offers(MARA, { ...passed(9, pass), phase }, { signal: 'firstRun' }), phase).toBeNull();
+    }
+    expect(view(MARA, { ...passed(9, pass), phase: 'dusk' }).lines.join(' ')).not.toMatch(/today you run/i);
+    // On the day: she leads with it, and does not ask how fast you are again.
+    expect(view(MARA, passed(9, pass)).lines.join(' ')).not.toMatch(/how fast are you/i);
+  });
+
+  test("her 'no' and her word on your mouth are for those who are not yet runners (runner status, not act)", () => {
+    const old = (flags: Record<string, number>, trust: number, act = 1) => textsOf(MARA, ctx('mara', { trust, act, day: 12, flags: { ...met('mara'), 'mara.asked': 1, ...flags } })).join(' ');
+    // Before the test: both are there.
+    expect(old({}, 0)).toMatch(/the answer is no/i);
+    expect(old({}, 0)).toMatch(/run your mouth|run so far is your mouth|run is your mouth/i);
+    // A runner, in any act, trust 0 as can be: neither.
+    for (const act of [1, 2, 3, 4]) {
+      const runner = old({ ...done('test') }, 0, act);
+      expect(runner, `act ${act}`).not.toMatch(/the answer is no/i);
+      expect(runner, `act ${act}`).not.toMatch(/mouth/i);
+    }
+  });
+
+  test('she greets you by name once, in the three days after you give it, and not before', () => {
+    const named = (day: number, more: Record<string, number> = {}) =>
+      ctx('mara', { day, name: 'Ash', flags: { ...met('mara'), 'mara.asked': 1, name: 6, ...more } });
+    const first = view(MARA, named(7));
+    expect(first.lines.join(' ')).toContain('Ash');
+    // Said once: its reply marks it, and the next talk is not the greeting.
+    const effects = first.replies.flatMap((r) => chooseReply(MARA, first, r.index, named(7)).effects);
+    const marks = effects.flatMap((e) => ('flag' in e ? [e.flag] : []));
+    expect(marks.length).toBeGreaterThan(0);
+    const after = view(MARA, named(7, Object.fromEntries(marks.map((m) => [m, 7]))));
+    expect(after.node).not.toBe(first.node);
+    // Not before a name, and not past the three days.
+    expect(view(MARA, ctx('mara', { day: 7, flags: { ...met('mara'), 'mara.asked': 1 } })).lines.join(' ')).not.toContain('Ash');
+    expect(view(MARA, named(11)).node).not.toBe(first.node);
+  });
+
+  test("her lines follow the rescue: Ivo home, Ivo gone, nothing yet", () => {
+    const lead = (rescue: TalkCtx['rescue'], act = 2) => view(MARA, { act, rescue, day: 18, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('rescue') } }).lines[0];
+    expect(lead('home')).toMatch(/Ivo/);
+    expect(lead('lost')).toMatch(/Ivo/);
+    expect(lead('left')).toMatch(/Ivo/);
+    expect(new Set([lead('home'), lead('lost'), lead('left'), lead('none')]).size).toBe(4);
+    // The lines that need Ivo gone do not say it before there is an outcome.
+    expect(lead('none')).not.toMatch(/Ivo/);
+  });
+
+  test('her act lines never name a thing the story keeps for later', () => {
+    // The test is Phase 3's; nothing she says in Acts 1 and 2 names the whisperers, the sealed zone or the socket.
+    for (const c of sweep('mara', { 'mara.asked': 1, ...done('rescue') }, [1, 2])) {
+      for (const text of textsOf(MARA, c)) expect(text, text).not.toMatch(/whisper|\bpages?\b|sealed|socket|glyph/i);
+    }
+  });
+});
+
+describe('Pell', () => {
+  test("Pell's word on the map holds in Act 1 and leaves every day band its turn", () => {
+    const pell = SCRIPTS.pell!;
+    const extra = pell.everyday.filter((l) => !isBand(l.when));
+    expect(extra).toHaveLength(1);
+    expect(pell.everyday[0]).toBe(extra[0]); // ahead of the bands
+    expect(extra[0].when?.act).toEqual([1]);
+    expect(extra[0].text).toMatch(/map/i);
+    expect(extra[0].text).toMatch(/runner/i);
+    // Met on day 1 and talked to every day after: the word comes, never on the day she is met, and every band is heard.
+    const leads = Array.from({ length: 12 }, (_, i) => view(pell, { day: i + 1, flags: met('pell') }).lines[0]);
+    expect(leads[0]).not.toBe(extra[0].text);
+    for (const l of pell.everyday) expect(leads, l.text).toContain(l.text);
+    // Never past Act 1: a runner has the map.
+    for (let day = 1; day <= 12; day++) expect(view(pell, { day, act: 2, flags: met('pell') }).lines[0]).not.toBe(extra[0].text);
+  });
+
+  test('her word that the map waits is for those who are not yet runners, in whatever act the story is in', () => {
+    const extra = PELL.everyday[0];
+    const lead = (flags: Record<string, number>, day: number) => view(PELL, { day, act: 1, flags: { ...met('pell'), ...flags } }).lines[0];
+    expect(Array.from({ length: 6 }, (_, i) => lead({}, i + 1))).toContain(extra.text);
+    expect(Array.from({ length: 6 }, (_, i) => lead({ ...done('test') }, i + 1))).not.toContain(extra.text);
+  });
+
+  test('the board is on offer after the first run, in the daytime, and a reply sends the signal', () => {
+    expect(TALK_SETS.pell).toEqual([{ signal: 'board' }]);
+    const after = (phase: TalkCtx['phase'], trust = 30) => ctx('pell', { phase, trust, day: 12, act: 2, flags: { ...met('pell'), ...done('firstrun') } });
+    for (const trust of [0, 25, 50, 75]) expect(reach(PELL, after('day', trust), { signal: 'board' }), `trust ${trust}`).toContainEqual({ signal: 'board' });
+    // Not before the first run, whatever the trust, and not in the dark: the board opens by day.
+    for (const trust of [0, 25, 50, 75]) {
+      expect(offers(PELL, ctx('pell', { trust, day: 12, flags: { ...met('pell'), ...done('test') } }), { signal: 'board' }), `trust ${trust}`).toBeNull();
+    }
+    for (const phase of ['night', 'dawn'] as const) expect(offers(PELL, after(phase), { signal: 'board' }), phase).toBeNull();
+    // The board is a reply, not a forecast: nothing she says offers a forecast reply of her own.
+    for (const text of Object.values(PELL.nodes).flatMap((n) => n.replies.map((r) => r.text))) expect(text, text).not.toMatch(/forecast/i);
+  });
+
+  test('a story offer left pending never shuts out the board, by day', () => {
+    const pending: [string, Record<string, number>, number][] = [
+      ['markOffer', { 'story.pell.1': 5 }, 60],
+      ['checkOffer', { 'story.pell.1': 5, 'story.pell.2': 6 }, 60],
+      ['handOffer', { 'story.pell.1': 5, 'story.pell.2': 6, 'story.pell.3': 7 }, 90],
+    ];
+    for (const [node, story, trust] of pending) {
+      const c = ctx('pell', { trust, day: 12, act: 3, flags: { ...met('pell'), ...done('firstrun'), ...story } });
+      expect(view(PELL, c).node, node).toBe(node); // the offer is at the door
+      expect(reach(PELL, c, { signal: 'board' }), node).toContainEqual({ signal: 'board' });
+      expect(offers(PELL, { ...c, phase: 'night' }, { signal: 'board' }), `${node} at night`).toBeNull();
+    }
+  });
+
+  test('"when you\'re a runner" is not said to a runner, and the board does not shut out her ordinary talk', () => {
+    const texts = (flags: Record<string, number>, trust: number) => textsOf(PELL, ctx('pell', { trust, day: 12, act: 2, flags: { ...met('pell'), ...flags } })).join(' ');
+    expect(texts({}, 90)).toMatch(/when you're a runner/i);
+    expect(texts({ ...done('firstrun') }, 90)).not.toMatch(/when you're a runner|until you're a runner/i);
+    // After the first run her ordinary talk is still reached: the board's node leads on to her words at every trust.
+    for (const trust of [0, 25, 50, 75]) {
+      const c = ctx('pell', { trust, day: 12, act: 2, flags: { ...met('pell'), ...done('firstrun') } });
+      expect(textsOf(PELL, c).join(' '), `trust ${trust}`).toMatch(/count|chart|turn|sorry/i);
+    }
+  });
+
+  test('she greets you by name once, in the three days after you give it', () => {
+    const named = (day: number, more: Record<string, number> = {}) => ctx('pell', { day, name: 'Ash', flags: { ...met('pell'), name: 6, ...more } });
+    const first = view(PELL, named(6));
+    expect(first.lines.join(' ')).toContain('Ash');
+    const marks = first.replies.flatMap((r) => chooseReply(PELL, first, r.index, named(6)).effects).flatMap((e) => ('flag' in e ? [e.flag] : []));
+    expect(marks.length).toBeGreaterThan(0);
+    expect(view(PELL, named(6, Object.fromEntries(marks.map((m) => [m, 6])))).node).not.toBe(first.node);
+    expect(view(PELL, ctx('pell', { day: 6, flags: met('pell') })).lines.join(' ')).not.toContain('Ash');
+    expect(view(PELL, named(10)).node).not.toBe(first.node);
+  });
+
+  test('her lines on the rescue follow how it ended, and never turn the chart into a code', () => {
+    const talk = (rescue: TalkCtx['rescue']) => textsOf(PELL, ctx('pell', { act: 2, trust: 60, rescue, day: 18, flags: { ...met('pell'), ...done('rescue') } })).join(' ');
+    expect(talk('home')).not.toBe(talk('lost'));
+    for (const c of sweep('pell', { ...done('whisper') }, [1, 2, 3, 4])) {
+      for (const text of textsOf(PELL, c)) expect(text, text).not.toMatch(/\bcode\b|stack(ed)? (of )?maps|glyph|overlay/i);
+    }
+  });
+
+  test('her act lines never name a thing the story keeps for later', () => {
+    for (const c of sweep('pell', { ...done('rescue') }, [1, 2])) {
+      for (const text of textsOf(PELL, c)) expect(text, text).not.toMatch(/whisper|\bpages?\b|sealed|socket|glyph/i);
+    }
+  });
+});
+
+describe('the three together', () => {
+  test('no Maze Runner names, nobody carved and crossed out, and no film staging', () => {
+    for (const [id, s] of THREE) {
+      const all = [
+        ...Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]), ...s.everyday.map((l) => l.text),
+        ...s.storyTopics.map((t) => t.topic),
+      ].join('\n');
+      expect(all, id).not.toMatch(/\bcarv\w*|cross\w* (out|off)|struck (out|through)/i);
+      expect(all, id).not.toMatch(/\b(lab|laborator\w*|organi[sz]ation|experiment\w*|subjects?)\b/i);
+    }
+  });
+
+  test('each keeps to at most 8 flags in all, the chains counting once (checkScript is the guard)', () => {
+    for (const [, s] of THREE) expect(checkScript(s).filter((f) => /flags, more than/.test(f))).toEqual([]);
+  });
+});
