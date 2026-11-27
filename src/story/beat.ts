@@ -93,7 +93,8 @@ export interface Ending {
 }
 
 export type StoryCue =
-  | { kind: 'scene'; id: SceneId; site?: SceneSite }
+  /** A scene; a `huskBurns` one names the Husk it burns (`husk`, the fire beat's pick), which the game hides while it plays (P4-X36). */
+  | { kind: 'scene'; id: SceneId; site?: SceneSite; husk?: number }
   | { kind: 'talk'; npc: NpcId }
   | { kind: 'say'; who: NpcId | null; text: string }
   | { kind: 'toast'; text: string }

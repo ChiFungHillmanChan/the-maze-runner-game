@@ -1,4 +1,5 @@
 import type { AudioEngine } from '../audio/audio';
+import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import type { RunState } from '../core/rules';
@@ -9,6 +10,7 @@ import { coverOf, seenBy } from '../people/cover';
 import type { Spot } from '../people/places';
 import { zoneOf } from '../people/rota';
 import type { RunnerSave } from '../people/runner';
+import { CHART_BOARD } from '../people/runnerPlaces';
 import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
 import type { Ending, StoryCtx, StoryCue } from '../story/beat';
@@ -93,9 +95,11 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
 
 /**
  * Carries out one of the beats' cues: a scene waits its turn in the player's queue, a talk opens wherever its partner
- * stands, a line goes up on the overlay's strip, a toast and a sound are themselves, and a placing moves the player
- * there. A page is taken (with its count's toast), and a Husk burnt in the trap leaves the night. The name entry is the
- * story system's (it answers with a `named` input), and the other kinds wait for the story's later executors (Task 34).
+ * stands (one that cannot is logged), a line goes up on the overlay's strip, a toast and a sound are themselves, and a
+ * placing moves the player there. A page is taken (with its count's toast); the core door opens for good; Pell's board
+ * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the final
+ * run's save is written; and the run ends, won, on its ending. The name entry is the story system's own: it waits for a
+ * scene or a talk to close, and answers with a `named` input.
  */
 export function runCue(p: StoryParts, cue: StoryCue): void {
   switch (cue.kind) {
@@ -103,7 +107,8 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       p.cutscene.play({ id: cue.id, site: cue.site });
       return;
     case 'talk':
-      p.people.talkTo(cue.npc);
+      // Refused: someone hurt, off stage or out of the base, or a talk already open. The beats never ask again.
+      if (!p.people.talkTo(cue.npc)) console.warn(`[shiftwall] the story's talk with "${cue.npc}" could not open`);
       return;
     case 'say':
       p.cutscene.say(cue.who, cue.text);
@@ -120,10 +125,43 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'page':
       p.takePage(cue.page, null);
       return;
+    case 'coreDoor':
+      p.doors.openCoreDoor(); // run.coreDoorOpen, which Phase 3's mapStage follows; the Husks path through it at once
+      return;
+    case 'board':
+      openBoard(p);
+      return;
     case 'removeHusk':
       p.night.remove(cue.id);
       return;
-    default:
+    case 'repel':
+      p.night.repel(cue.x, cue.z, cue.yaw, cue.reach, cue.seconds);
       return;
+    case 'lure':
+      p.night.lure(cue.x, cue.z, cue.radius, cue.nearest);
+      return;
+    case 'watch':
+      p.night.watch(cue.at);
+      return;
+    case 'finalSave':
+      p.writeFinal(cue.spot);
+      return;
+    case 'end':
+      p.endRun(cue.ending); // the roll call is Game's (Task 35)
+      return;
+    case 'nameEntry':
+      return; // StorySystem's
   }
+}
+
+/**
+ * Pell's board (beat 6): Phase 3's Chart House board, open on today's lines (GameUi.openBoard: boardLines on the runner
+ * system's board now), as reading it by hand opens it, with the journal put away first. Only within MAP.boardReach of
+ * where it hangs (P4-PF11): her beat walks the player there first.
+ */
+function openBoard(p: StoryParts): void {
+  if (Math.hypot(p.player.x - CHART_BOARD.x, p.player.z - CHART_BOARD.z) > CONFIG.MAP.boardReach) return;
+  const tp = p.clock.timePoint();
+  p.ui.journal.close();
+  p.ui.openBoard(p.runnerSys.knowledge(tp).board, tp);
 }

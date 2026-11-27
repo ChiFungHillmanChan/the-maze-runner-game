@@ -233,7 +233,10 @@ describe('lighting and burning', () => {
     r.husks(husk(4, at, burnRadius - 0.001));
     const cues = r.step();
     expect(burnRadius).toBe(1.5);
-    expect(cues.filter((c) => c.kind === 'scene')).toEqual([{ kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: OUT_YAW }, site: { x: at.x, z: at.z, yaw: OUT_YAW } } }]);
+    // The scene names the Husk it burns, so the game hides that one while it plays (P4-X36).
+    expect(cues.filter((c) => c.kind === 'scene')).toEqual([
+      { kind: 'scene', id: 'huskBurns', site: { trap: { x: at.x, z: at.z, yaw: OUT_YAW }, site: { x: at.x, z: at.z, yaw: OUT_YAW } }, husk: 4 },
+    ]);
     // The scene is on: it is asked for once, and nothing is burnt yet.
     expect(r.step().filter((c) => c.kind === 'scene')).toEqual([]);
     expect(r.story.core).toBeNull();
@@ -248,7 +251,7 @@ describe('lighting and burning', () => {
     lit(r);
     const at = cellCenter(OK_CELL);
     r.husks(husk(1, at, 1.4), husk(2, at, 0.5));
-    expect(r.step().filter((c) => c.kind === 'scene')).toHaveLength(1);
+    expect(r.step().filter((c) => c.kind === 'scene')).toMatchObject([{ id: 'huskBurns', husk: 2 }]); // the one it names is the one it burns
     const after = r.step([{ kind: 'sceneDone', id: 'huskBurns', skipped: true }]);
     expect(after.filter((c) => c.kind === 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 2 }]);
     expect(r.story.core).toEqual({ cell: OK_CELL });
