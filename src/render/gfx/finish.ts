@@ -14,9 +14,11 @@ import { ShadowWarm } from './shadowWarm';
 // the scene target, which alone is multisampled, with Smoothing's samples (R6: the WebGL context never is), and
 // OutputPass then draws it to the canvas. Between the two, on half-float plans, the finishing passes (gfx/finishPasses)
 // run on two single-sample targets made here: soft corner shadows (GTAO, from the scene target's own depth: no second
-// scene draw, R3-2) multiplied in by the combine pass, then Glow & colour (bloom, then the grade). The plan turns each on
-// or off without remaking anything (R5). Nothing is made in a frame but a target that is missing (after a restored
-// context), and nothing carries over from one frame to the next (story rule 1).
+// scene draw, R3-2) multiplied in by the combine pass, then Glow & colour (bloom, then the grade). The passes are made the
+// first time a half-float passes plan is applied (R3-18), so Low and an 8-bit device make none. The plan turns each on
+// or off without remaking anything (R5); while AO is off its buffers are freed, and made again (an allocation, no
+// recompile) when it runs once more. Nothing is made in a frame but a target that is missing (after a restored context,
+// or AO's turned on), and nothing carries over from one frame to the next (story rule 1).
 
 /** Whether the device can draw into half-float targets: EXT_color_buffer_float or EXT_color_buffer_half_float. */
 export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
@@ -24,6 +26,20 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 }
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
+
+/** The finishing passes, made together the first time a half-float passes plan is applied, and kept for the session. */
+interface Chain {
+  /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
+  readonly gtao: GTAOPass;
+  /** The picture times the AO, NaN-guarded and held to 0..64: it runs whenever AO or bloom does. */
+  readonly combine: QuadPass;
+  readonly bloom: UnrealBloomPass;
+  readonly grade: QuadPass;
+  /** 1 x 1 white: what the combine samples for the AO while AO is off, never a freed map (R3-18). */
+  readonly white: THREE.DataTexture;
+  /** The passes as `passes` shows them. */
+  readonly shown: { readonly ao: Pass; readonly bloom: Pass; readonly grade: Pass };
+}
 
 export class Finish {
   /** The renderer's Finish: one per renderer, for the session. */
@@ -57,34 +73,19 @@ export class Finish {
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
   private readonly shadowWarm = new ShadowWarm();
-  /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
-  private readonly gtao: GTAOPass;
-  /** The picture times the AO, NaN-guarded and held to 0..64: it runs whenever AO or bloom does. */
-  private readonly combine: QuadPass;
-  private readonly bloom: UnrealBloomPass;
-  private readonly grade: QuadPass;
-  /**
-   * The finishing passes, made with the Finish and kept for the session; `enabled` is the plan's (apply). Glow & colour
-   * is bloom and the grade together.
-   */
-  readonly passes: { readonly ao: Pass; readonly bloom: Pass; readonly grade: Pass };
+  /** The finishing passes: null until a half-float passes plan is first applied (make), then kept for the session. */
+  private chain: Chain | null = null;
+  /** Whether GTAO has drawn into its buffers since they were last freed: they are freed while AO is off (R3-18). */
+  private aoHeld = false;
 
-  private constructor(private readonly renderer: THREE.WebGLRenderer) {
-    const number = (): void => this.numbered(); // every pass draws through a NumberedQuad (R3-12)
-    // Until a run binds its own, GTAO holds a stand-in scene and camera (unbind puts them back): it reads only the
-    // camera, at each draw. It is made reading a depth texture (a stand-in until make() hands it the scene target's), so
-    // it never makes buffers to draw the scene's normals and depth into.
-    const depth = { depthTexture: new THREE.DepthTexture(1, 1) };
-    this.gtao = numberDraws(new GTAOPass(this.standIn.scene, this.standIn.camera, 1, 1, depth), number);
-    this.gtao.output = GTAOPass.OUTPUT.Off; // the combine pass multiplies it in
-    this.gtao.updateGtaoMaterial(FINISH_LOOK.ao);
-    this.gtao.updatePdMaterial(FINISH_LOOK.denoise);
-    this.combine = combinePass(this.gtao.gtaoMap, number);
-    const { strength, radius, threshold } = FINISH_LOOK.bloom;
-    this.bloom = numberDraws(new UnrealBloomPass(new THREE.Vector2(1, 1), strength, radius, threshold), number);
-    this.grade = gradePass(number);
-    this.passes = { ao: this.gtao, bloom: this.bloom, grade: this.grade };
-    this.switchPasses();
+  private constructor(private readonly renderer: THREE.WebGLRenderer) {}
+
+  /**
+   * The finishing passes, `enabled` as the plan says (apply); Glow & colour is bloom and the grade together. Null until
+   * a half-float passes plan is first applied: Low and an 8-bit device never make them (R3-18).
+   */
+  get passes(): Chain['shown'] | null {
+    return this.chain?.shown ?? null;
   }
 
   /** The plan in force: what apply was last handed. */
@@ -104,8 +105,10 @@ export class Finish {
   bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>): void {
     this.scene = scene;
     this.camera = camera;
-    this.gtao.scene = scene;
-    this.gtao.camera = camera;
+    if (this.chain !== null) {
+      this.chain.gtao.scene = scene;
+      this.chain.gtao.camera = camera;
+    }
     this.light = light;
   }
 
@@ -115,8 +118,10 @@ export class Finish {
     this.shadowWarm.free();
     this.scene = null;
     this.camera = null;
-    this.gtao.scene = this.standIn.scene;
-    this.gtao.camera = this.standIn.camera;
+    if (this.chain !== null) {
+      this.chain.gtao.scene = this.standIn.scene;
+      this.chain.gtao.camera = this.standIn.camera;
+    }
     this.light = null;
   }
 
@@ -135,15 +140,28 @@ export class Finish {
 
   /**
    * The plan's passes on and the rest off. The scene target's depth is resolved only while AO reads it: three reads
-   * resolveDepthBuffer at each resolve, so no remake is needed. With AO off the combine multiplies in none of it.
+   * resolveDepthBuffer at each resolve, so no remake is needed. With AO off the combine multiplies in none of it, and
+   * samples the 1 x 1 white for it, and AO's buffers are freed; GTAO's next draw makes them again (R3-18).
    */
   private switchPasses(): void {
     const { ao, glow } = this.current;
-    this.gtao.enabled = ao;
-    this.bloom.enabled = glow;
-    this.grade.enabled = glow;
-    this.combine.material.uniforms.intensity.value = ao ? FINISH_LOOK.aoBlend : 0;
     if (this.target !== null) this.target.resolveDepthBuffer = ao;
+    const c = this.chain;
+    if (c === null) return;
+    c.gtao.enabled = ao;
+    c.bloom.enabled = glow;
+    c.grade.enabled = glow;
+    c.combine.material.uniforms.intensity.value = ao ? FINISH_LOOK.aoBlend : 0;
+    c.combine.material.uniforms.tAO.value = ao ? c.gtao.gtaoMap : c.white;
+    if (!ao) this.freeAo();
+  }
+
+  /** Frees GTAO's and the denoise's buffers, when it has drawn into them since they were last freed. */
+  private freeAo(): void {
+    if (!this.aoHeld || this.chain === null) return;
+    this.chain.gtao.gtaoRenderTarget.dispose();
+    this.chain.gtao.pdRenderTarget.dispose();
+    this.aoHeld = false;
   }
 
   /** The drawing buffer is `width` x `height` pixels now: every target follows it, at 1 x 1 at the least. */
@@ -162,9 +180,11 @@ export class Finish {
 
   /** AO's buffers at FINISH_LOOK.aoScale of the drawing buffer, bloom's following it. */
   private sizePasses(): void {
+    const c = this.chain;
+    if (c === null) return;
     const scale = FINISH_LOOK.aoScale;
-    this.gtao.setSize(Math.max(1, Math.round(this.width * scale)), Math.max(1, Math.round(this.height * scale)));
-    this.bloom.setSize(this.width, this.height);
+    c.gtao.setSize(Math.max(1, Math.round(this.width * scale)), Math.max(1, Math.round(this.height * scale)));
+    c.bloom.setSize(this.width, this.height);
   }
 
   /**
@@ -176,6 +196,7 @@ export class Finish {
     this.target = null;
     this.swap = null;
     this.scratch = null;
+    this.aoHeld = false; // the passes' own buffers went with the context too
     this.shadowWarm.drop();
   }
 
@@ -235,16 +256,20 @@ export class Finish {
    */
   private finishOn(target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean): THREE.WebGLRenderTarget {
     const r = this.renderer;
+    const c = this.chain!; // made with the swap targets
     const a = swap[0], b = swap[1]; // indexed, not destructured: no iterator made each frame
-    const ao = all || this.gtao.enabled, bloom = all || this.bloom.enabled, grade = all || this.grade.enabled;
+    const ao = all || c.gtao.enabled, bloom = all || c.bloom.enabled, grade = all || c.grade.enabled;
     if (!ao && !bloom && !grade) return target;
-    if (ao) this.gtao.render(r, a, target, 0, false); // into its own buffers: the write and read buffers are not used
-    this.combine.render(r, a, target);
+    if (ao) {
+      c.gtao.render(r, a, target, 0, false); // into its own buffers: the write and read buffers are not used
+      this.aoHeld = true;
+    }
+    c.combine.render(r, a, target);
     let shown = a;
-    if (bloom) this.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
+    if (bloom) c.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
     if (grade) {
-      this.grade.material.uniforms.vignette.value = vignetteFor(this.light ?? FULL_LIGHT);
-      this.grade.render(r, b, a);
+      c.grade.material.uniforms.vignette.value = vignetteFor(this.light ?? FULL_LIGHT);
+      c.grade.render(r, b, a);
       shown = b;
     }
     return shown;
@@ -261,7 +286,7 @@ export class Finish {
    * its own buffers and the two swap targets, and the output pass draws once into a 1 x 1 scratch target: so each
    * pass's program is compiled before play, a later step turns a pass on without a stall, and nothing reaches the
    * canvas. The passes read only the scene target's depth and colour, so what the scene shows meanwhile does not matter
-   * to them. Its draws are numbered as one frame. On either route, while the shadows are on, `plain()` is followed by
+   * to them. With AO off, its buffers are freed again after (R3-18). Its draws are numbered as one frame. On either route, while the shadows are on, `plain()` is followed by
    * the shadow pass's warm draw (gfx/shadowWarm, R3-15): one offscreen draw with every mesh casting, so each kind's
    * depth program is built here, not mid-play; it counts a frame, as the passes' warm-up does. All of it runs within
    * the call, and what `plain()` returns comes back as it is: compileAsync's promise, say. A throw from it escapes, the
@@ -287,6 +312,7 @@ export class Finish {
       const output = this.output!;
       output.renderToScreen = false;
       output.render(r, this.scratch, shown, 0, false);
+      if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
       return compiled;
     } finally {
       r.setRenderTarget(before);
@@ -304,6 +330,7 @@ export class Finish {
    */
   private make(): void {
     const { samples, float } = this.current;
+    if (float) this.chain ??= this.makeChain();
     const type = float ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const t = this.target;
     if (t === null || t.samples !== samples || t.texture.type !== type) {
@@ -316,7 +343,7 @@ export class Finish {
         resolveDepthBuffer: float && this.current.ao, colorSpace: float ? THREE.NoColorSpace : THREE.SRGBColorSpace,
       });
       // GTAO rebuilds the normals from the depth (no normal texture): it never draws the scene itself (R3-2).
-      if (float) this.gtao.setGBuffer(this.target.depthTexture!);
+      if (float) this.chain!.gtao.setGBuffer(this.target.depthTexture!);
     }
     if (float && this.swap === null) {
       this.swap = [this.single(), this.single()];
@@ -324,6 +351,28 @@ export class Finish {
     }
     if (!float && this.swap !== null) this.freeSwap();
     this.output ??= numberDraws(new OutputPass(), () => this.numbered());
+  }
+
+  /**
+   * The finishing passes, each drawing through a NumberedQuad (R3-12). GTAO holds the bound run's scene and camera, or
+   * else a stand-in (unbind puts it back): it reads only the camera, at each draw. It is made reading a depth texture (a
+   * stand-in until make() hands it the scene target's), so it never makes buffers to draw the scene's normals and depth
+   * into.
+   */
+  private makeChain(): Chain {
+    const number = (): void => this.numbered();
+    const depth = { depthTexture: new THREE.DepthTexture(1, 1) };
+    const gtao = numberDraws(new GTAOPass(this.scene ?? this.standIn.scene, this.camera ?? this.standIn.camera, 1, 1, depth), number);
+    gtao.output = GTAOPass.OUTPUT.Off; // the combine pass multiplies it in
+    gtao.updateGtaoMaterial(FINISH_LOOK.ao);
+    gtao.updatePdMaterial(FINISH_LOOK.denoise);
+    const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    white.needsUpdate = true;
+    const combine = combinePass(white, number);
+    const { strength, radius, threshold } = FINISH_LOOK.bloom;
+    const bloom = numberDraws(new UnrealBloomPass(new THREE.Vector2(1, 1), strength, radius, threshold), number);
+    const grade = gradePass(number);
+    return { gtao, combine, bloom, grade, white, shown: { ao: gtao, bloom, grade } };
   }
 
   private single(): THREE.WebGLRenderTarget {
@@ -344,9 +393,12 @@ export class Finish {
     this.swap?.[0].dispose();
     this.swap?.[1].dispose();
     this.swap = null;
-    this.gtao.gtaoRenderTarget.dispose();
-    this.gtao.pdRenderTarget.dispose();
-    const bloom = this.bloom;
+    const c = this.chain;
+    if (c === null) return;
+    c.gtao.gtaoRenderTarget.dispose();
+    c.gtao.pdRenderTarget.dispose();
+    this.aoHeld = false;
+    const bloom = c.bloom;
     for (const t of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) t.dispose();
   }
 }
