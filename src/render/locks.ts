@@ -63,35 +63,52 @@ const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 /** The lock slabs: one InstancedMesh with a slot for every lock that can stand at once. */
 export class LockSlabs {
   readonly mesh: THREE.InstancedMesh;
+  /** What each slot's matrix was last written from: x, z, pose and the edge's turn (1 vertical, 0 not). */
+  private readonly written = new Float64Array(SLOTS * 4);
 
-  /** `geometry` is a lockGeometry, finished; every slot starts empty. */
+  /** `geometry` is a lockGeometry, finished; every slot starts empty and none is drawn. */
   constructor(geometry: THREE.BufferGeometry, material: THREE.Material) {
     this.mesh = new THREE.InstancedMesh(geometry, material, SLOTS);
     this.mesh.name = 'lockSlabs';
     // A slot's slab stands wherever its lock is, anywhere in the maze, so the mesh is never culled on stale bounds.
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.place([]);
+    for (let i = 0; i < SLOTS; i++) this.mesh.setMatrixAt(i, NOWHERE);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.count = 0;
   }
 
   /**
    * Stands slot i's slab across locks[i].edge, along the edge's line, its top pose × WALL_H above the floor and the rest
-   * of it down in the floor. The slots left over are scaled to nothing. `locks` is locksAt's, which never lists more
-   * locks than there are slots.
+   * of it down in the floor, and draws just those `locks.length` slots. `locks` is locksAt's, which never lists more
+   * locks than there are slots. `centres` holds each lock's edge centre (render/maze's pieces do, for every passage),
+   * so a frame allocates none; without it the centre is worked out from the edge.
+   *
+   * A slot's matrix is rewritten, and the buffer marked for upload, only when what it stands on changed, so a frame
+   * where no lock moved costs nothing. A slot that stopped being drawn is scaled to nothing.
    */
-  place(locks: readonly { edge: number; pose: number }[]): void {
-    for (let i = 0; i < SLOTS; i++) {
-      const lock = locks[i];
-      if (!lock) {
-        this.mesh.setMatrixAt(i, NOWHERE);
-        continue;
-      }
-      const c = edgeCenter(lock.edge);
-      stand.position.set(c.x, (lock.pose - 1) * H, c.z);
-      stand.rotation.set(0, edgeIsVertical(lock.edge) ? Math.PI / 2 : 0, 0);
+  place(locks: readonly { edge: number; pose: number }[], centres?: ReadonlyMap<number, { x: number; z: number }>): void {
+    const was = this.mesh.count, w = this.written;
+    let changed = false;
+    for (let i = 0; i < locks.length; i++) {
+      const { edge, pose } = locks[i];
+      const c = centres?.get(edge) ?? edgeCenter(edge), vertical = edgeIsVertical(edge) ? 1 : 0, k = 4 * i;
+      if (i < was && w[k] === c.x && w[k + 1] === c.z && w[k + 2] === pose && w[k + 3] === vertical) continue;
+      w[k] = c.x;
+      w[k + 1] = c.z;
+      w[k + 2] = pose;
+      w[k + 3] = vertical;
+      stand.position.set(c.x, (pose - 1) * H, c.z);
+      stand.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
       stand.updateMatrix();
       this.mesh.setMatrixAt(i, stand.matrix);
+      changed = true;
     }
-    this.mesh.instanceMatrix.needsUpdate = true;
+    for (let i = locks.length; i < was; i++) {
+      this.mesh.setMatrixAt(i, NOWHERE);
+      changed = true;
+    }
+    this.mesh.count = locks.length;
+    if (changed) this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
