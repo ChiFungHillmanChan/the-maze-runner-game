@@ -1,10 +1,13 @@
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeBetween, edgeOfSide, worldToCell,
+  DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeBetween, edgeCells, edgeOfSide, worldToCell,
   type Walls,
 } from '../../src/core/grid';
-import { canSee, isActive, newHusk, offLimits, stepHusk, type Husk, type HuskEnv, type PlayerView } from '../../src/core/husk';
+import {
+  canSee, isActive, isActiveNear, lureHusk, newHusk, offLimits, repelHusk, shutGates, stepHusk,
+  wakeHusk, type Husk, type HuskEnv, type PlayerView,
+} from '../../src/core/husk';
 import { segmentClear } from '../../src/core/los';
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import type { HideSpot } from '../../src/core/placements';
@@ -481,4 +484,115 @@ test('patrol targets skip the Yard, and the sealed block while the core door is 
   expect(patrolGoals(sealed.outside, envOn(shut), 200).some((c) => inSealed(sealed, c))).toBe(true);
   // With the door open the block is maze like any other.
   expect(patrolGoals(sealed.outside, { ...envOn(open), avoid }, 200).some((c) => inSealed(sealed, c))).toBe(true);
+});
+
+/** Steps h with the player far off and unseen until `done`, for at most `max` steps of 0.1 s. Returns the steps taken. */
+const runUntil = (h: Husk, e: HuskEnv, done: () => boolean, max: number, p: PlayerView = away): number => {
+  let n = 0;
+  while (n < max && !done()) { stepHusk(h, p, e, 0.1); n++; }
+  return n;
+};
+
+test('a lured Husk walks to the point', () => {
+  const h = newHusk(0, at(0, 0));
+  const point = cellCenter(at(4, 0));
+  lureHusk(h, point.x, point.z);
+  expect(h.mode).toBe('investigate');
+  runUntil(h, envOn(open), () => h.mode !== 'investigate', 200);
+  expect(h.mode).toBe('search');
+  expect(Math.hypot(h.x - point.x, h.z - point.z)).toBeLessThanOrEqual(CONFIG.HUSK.arrive);
+});
+test('a lured Husk still turns on a player it sees, and a lure sent to a wall-off point searches where it stands', () => {
+  const h = newHusk(0, at(0, 0)); h.heading = 0;
+  const point = cellCenter(at(4, 0));
+  lureHusk(h, point.x, point.z);
+  stepHusk(h, pv({ z: -6 }), envOn(open), 0.1);
+  expect(h.mode).toBe('chase');
+  expect(h.lure).toBeNull();
+  const sealedIn = new Uint8Array(EDGE_COUNT).fill(1);
+  const g = newHusk(1, at(0, 0));
+  lureHusk(g, point.x, point.z);
+  stepHusk(g, away, envOn(sealedIn), 0.1);
+  expect(g.mode).toBe('search');
+});
+test('a repelled Husk ends farther away and searches after', () => {
+  const h = newHusk(0, at(0, 0));
+  const from = { x: h.x - 1.5, z: h.z };
+  const before = Math.hypot(h.x - from.x, h.z - from.z);
+  repelHusk(h, from.x, from.z, 4);
+  expect(h.mode).toBe('flee');
+  // The player stands on top of it, and it is blind to them while it flees.
+  const onTop = pv({ x: h.x, z: h.z });
+  for (let i = 0; i < 39; i++) expect(stepHusk(h, onTop, envOn(open), 0.1)).toBe('none');
+  expect(h.mode).toBe('flee');
+  expect(Math.hypot(h.x - from.x, h.z - from.z)).toBeGreaterThan(before + 8);
+  stepHusk(h, away, envOn(open), 0.1);
+  stepHusk(h, away, envOn(open), 0.1);
+  expect(h.mode).toBe('search');
+});
+test('a repelled Husk flees at chase speed and wakeHusk ends the flight', () => {
+  const h = newHusk(0, at(0, 0));
+  repelHusk(h, h.x - 1, h.z, 10);
+  const e = envOn(open);
+  stepHusk(h, away, e, 0.1);
+  const x0 = h.x, z0 = h.z;
+  stepHusk(h, away, e, 1);
+  expect(Math.hypot(h.x - x0, h.z - z0)).toBeCloseTo(CONFIG.HUSK.chase, 5);
+  wakeHusk(h);
+  expect(h.mode).toBe('patrol');
+});
+test('isActiveNear is isActive for any one of the centres', () => {
+  const r = CONFIG.HUSKS.activeRadius;
+  const h = cellCenter(at(0, 0)), near = cellCenter(at(r, 0)), far = cellCenter(at(r + 1, 0));
+  expect(isActiveNear(h, [far])).toBe(false);
+  expect(isActiveNear(h, [far, near])).toBe(true);
+  expect(isActiveNear(h, [])).toBe(false);
+});
+
+/** The base maze of seed 7, its four gates open: how the walls stand when the community holds the gates open. */
+const BASE = generateBaseMaze(7);
+const GATE_CELLS = Object.values(BASE.gateEdges).map((e) => {
+  const [a, b] = edgeCells(e);
+  return isYard(a) ? { inside: a, outside: b } : { inside: b, outside: a };
+});
+const gateEnv = (): HuskEnv => ({
+  walls: BASE.walls, plan: shutGates(BASE.walls, Object.values(BASE.gateEdges)), hideSpots: [], rng: rngFor(1, 'gate'),
+  avoid: offLimits(BASE.sealed),
+});
+
+test('with every gate open no Husk path enters the Yard', () => {
+  expect(Object.values(BASE.gateEdges).every((e) => BASE.walls[e] === 0)).toBe(true);
+  for (const { inside, outside } of GATE_CELLS) {
+    const yardCentre = cellCenter(inside);
+    const patrol = newHusk(0, outside), lured = newHusk(1, outside), hunter = newHusk(2, outside);
+    const e = gateEnv();
+    lureHusk(lured, yardCentre.x, yardCentre.z);
+    hunter.heading = Math.atan2(yardCentre.x - hunter.x, -(yardCentre.z - hunter.z));
+    const seen = pv({ x: yardCentre.x, z: yardCentre.z, lanternOn: true });
+    for (let i = 0; i < 400; i++) {
+      stepHusk(patrol, away, e, 0.1);
+      stepHusk(lured, away, e, 0.1);
+      stepHusk(hunter, seen, e, 0.1);
+      for (const h of [patrol, lured, hunter]) {
+        expect(isYard(worldToCell(h.x, h.z))).toBe(false);
+        expect(h.path.some(isYard)).toBe(false);
+      }
+    }
+  }
+});
+test('a chasing Husk stops at the gate line', () => {
+  for (const { inside, outside } of GATE_CELLS) {
+    const inCentre = cellCenter(inside), outCentre = cellCenter(outside);
+    const h = newHusk(0, outside);
+    // Facing the Yard, with the player in plain sight and the gate open between them.
+    h.heading = Math.atan2(inCentre.x - outCentre.x, -(inCentre.z - outCentre.z));
+    const seen = pv({ x: inCentre.x, z: inCentre.z, lanternOn: true });
+    const e = gateEnv();
+    expect(canSee(h, seen, e.walls)).toBe(true);
+    for (let i = 0; i < 100; i++) expect(stepHusk(h, seen, e, 0.1)).toBe('none');
+    expect(h.mode).toBe('chase');
+    // It waits in the last cell before the gate, still far enough for the player not to be caught across the line.
+    expect(worldToCell(h.x, h.z)).toBe(outside);
+    expect(Math.hypot(h.x - inCentre.x, h.z - inCentre.z)).toBeGreaterThan(CONFIG.HUSK.catchDist);
+  }
 });
