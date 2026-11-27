@@ -205,7 +205,7 @@ function nameBeat(memo: Memo): Beat {
           if (memo.welcomeAfter) {
             memo.welcomeAfter = false;
             const here = c.poses.filter((p) => p.onStage && p.id !== 'mara' && isYard(worldToCell(p.x, p.z))).map((p) => p.id);
-            out.push({ kind: 'scene', id: 'welcome', site: { crowd: here } });
+            out.push({ kind: 'scene', id: 'welcome', site: { crowd: here, site: { x: COURSE.wallX, z: COURSE.line, yaw: Math.PI / 2 } } }); // the course's finish, fixed
           }
         }
       }
