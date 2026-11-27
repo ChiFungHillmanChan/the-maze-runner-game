@@ -46,6 +46,16 @@ test('R22b: frame times are judged by their median, so one hitch is not the pace
   expect(medianMs([...Array<number>(5).fill(17), ...Array<number>(5).fill(214)])).toBeCloseTo(115.5, 5); // half slow is slow
 });
 
+test('medianMs with a Float64Array scratch gives the same medians, however big the scratch', () => {
+  const s = new Float64Array(4);
+  expect(medianMs([3, 1, 2], s)).toBe(2);
+  expect(medianMs([4, 1, 3, 2], s)).toBe(2.5);
+  expect(medianMs([5, 4, 3, 2, 1, 0], s)).toBe(2.5); // bigger than the scratch
+  expect(medianMs([], s)).toBe(Infinity);
+  expect(medianMs([9, 7, 8], new Float64Array(90))).toBe(8); // the probe's: most of it spare
+  expect(presetVerdict([...Array<number>(59).fill(16.7), 214], false, false, new Float64Array(90))).toBe(16.7);
+});
+
 test('no samples never fit', () => {
   for (const gpu of [true, false]) {
     expect(presetVerdict([], true, gpu)).toBe(Infinity);

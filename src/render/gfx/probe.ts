@@ -66,9 +66,10 @@ function noiseTexture(): THREE.DataTexture {
  *   early on them only when the median itself passed twice the limit.
  * - The graphics chip's own times: their trimmed mean (frameMs). A preset that stopped early did so because the plain
  *   mean passed twice its limit, so it never gets a time the trim could pull under the limit: the larger of the two.
+ * `scratch` is medianMs's sorting space.
  */
-export function presetVerdict(samples: readonly number[], stoppedEarly: boolean, gpu: boolean): number {
-  if (!gpu) return medianMs(samples);
+export function presetVerdict(samples: readonly number[], stoppedEarly: boolean, gpu: boolean, scratch?: Float64Array): number {
+  if (!gpu) return medianMs(samples, scratch);
   const ms = frameMs(samples);
   if (!stoppedEarly || samples.length === 0) return ms;
   return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
@@ -246,8 +247,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const results: Measured[] = [];
     const frameSamples: number[] = [];
     const gpuSamples: number[] = [];
-    /** medianMs's sorting space, one array for the whole test. */
-    const sorted: number[] = [];
+    /** medianMs's sorting space, one array for the whole test: room for the most frame times a preset measures. */
+    const sorted = new Float64Array(MEASURE + 30);
     let gpuSum = 0;
     let idx = 0;
     /** Frames of the preset drawn so far; the first compiles what compileAsync missed. */
@@ -366,7 +367,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     /** Ends the preset's measuring: records it, and goes on to the next unless it fitted or none is left. */
     const endPreset = (stoppedEarly: boolean): void => {
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly, gpu), gpu };
+      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly, gpu, sorted), gpu };
       results.push(m);
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
       else void prepare();

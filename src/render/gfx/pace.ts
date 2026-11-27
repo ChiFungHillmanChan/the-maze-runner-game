@@ -56,7 +56,9 @@ export class FramePace {
     }
     const p = this.p;
     const n = Math.max(1, Math.floor(1000 / p / limit + ROUNDING));
-    if (now - this.lastDrawn < n * p - p / 2) return false;
+    // n = 1: the display is no faster than the limit, so every frame it shows draws. No gap is tested, as a period
+    // learnt over a slow spell (twice the display's) would refuse every frame that comes early by a hair.
+    if (n > 1 && now - this.lastDrawn < n * p - p / 2) return false;
     this.lastDrawn = now;
     return true;
   }

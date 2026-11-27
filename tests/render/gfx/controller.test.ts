@@ -3,7 +3,7 @@ import type { KV } from '../../../src/core/save';
 import { GraphicsController } from '../../../src/render/gfx/controller';
 import type { GraphicsView } from '../../../src/render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL, crashNotice, restoredNotice, stepNotice, streakNotice } from '../../../src/render/gfx/copy';
-import { GRAPHICS_KEY, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
+import { GRAPHICS_KEY, levelsOf, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
 import type { AutoRecord, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from '../../../src/render/gfx/settings';
 
 const desk: Device = { touch: false, shortSide: 1080 };
@@ -69,15 +69,36 @@ function fpsOf(c: GraphicsController, full: number): number {
   return (full / (c.scale * c.scale)) * 1.12 ** stepped;
 }
 
-/** Plays frames of the modelled device until `until` is true or `limit` seconds pass. Returns the seconds played. */
-function play(c: GraphicsController, full: number, until: () => boolean, limit = 300): number {
+/** Plays frames of the modelled device (`fps`, fpsOf unless given) until `until` is true or `limit` seconds pass. Returns the seconds played. */
+function play(c: GraphicsController, full: number, until: () => boolean, limit = 300, fps: (c: GraphicsController, full: number) => number = fpsOf): number {
   let t = 0;
   while (t < limit && !until()) {
-    const dt = 1 / fpsOf(c, full);
+    const dt = 1 / fps(c, full);
     t += dt;
     c.frame(dt);
   }
   return t;
+}
+
+/** Soft corner shadows and grass shown too, which AVAILABLE does not yet show, so a test can step past shadows (F-A2). */
+const STEPPED: ReadonlySet<SettingKey> = new Set<SettingKey>(['ao', 'shadows', 'grass', 'detail', 'dynamicRes']);
+
+/**
+ * A device like fpsOf's, but it gains 12% for each level any of STEPPED's settings stands below the saved one, not
+ * shadows' only (F-A2): the tests on it pin the controller's rules for keeping and blocking steps, not KeepSmooth's.
+ */
+function fpsAnyStep(c: GraphicsController, full: number): number {
+  let levels = 0;
+  for (const k of ['ao', 'shadows', 'grass', 'detail'] as const) {
+    const order = levelsOf(k) as readonly unknown[];
+    levels += order.indexOf(c.settings.values[k]) - order.indexOf(c.effective()[k]);
+  }
+  return (full / (c.scale * c.scale)) * 1.12 ** levels;
+}
+
+/** Plays fpsAnyStep's device, slow enough that it is slow still after every step it can take. */
+function playSlow(c: GraphicsController, until: () => boolean): number {
+  return play(c, 8, until, 300, fpsAnyStep);
 }
 
 /** Plays a flat frame rate (a cap) for `seconds`. */
@@ -323,7 +344,45 @@ describe('a graphics context lost and restored (R22j)', () => {
     const b = rig();
     b.c.contextRestored(CHIP, false);
     b.c.set('shadows', 'ultra');
-    expect(b.c.effective()).toEqual({ ...presetValues('high', desk), shadows: 'ultra' });
+    expect(b.c.effective()).toEqual({ ...presetValues('medium', desk), shadows: 'ultra' }); // from what is drawn
+    expect(b.kv.saved().values).toEqual({ ...presetValues('medium', desk), shadows: 'ultra' });
+  });
+
+  test("a tap during a session drop never saves the software chip's cap", () => {
+    const { c, kv } = rig(); // High
+    c.capSession('low');
+    c.contextRestored(CHIP, false); // one below High is Medium, drawn at the chip's Low
+    c.set('grass', 'dense');
+    expect((kv.saved().values as GraphicsValues).shadows).toBe('medium');
+    expect(c.effective().shadows).toBe('low'); // the cap still draws Low
+  });
+
+  test('a restored context keeps the steps still below the new base, and what Undo blocked', () => {
+    const { c } = rig({ available: STEPPED }); // High
+    playSlow(c, () => c.lowered().includes('grass'));
+    expect(c.effective()).toMatchObject({ ao: false, shadows: 'low', grass: 'short' }); // keep-smooth never steps shadows below low
+    c.undo('grass');
+    c.contextRestored(CHIP, false); // draws Medium
+    expect(c.lowered()).toEqual(['shadows']); // ao's step is not below Medium's ao, so it goes
+    expect(c.effective().shadows).toBe('low');
+    playSlow(c, () => c.lowered().includes('detail'));
+    expect(c.lowered()).toEqual(['shadows', 'detail']);
+    expect(c.effective().grass).toBe('normal'); // still blocked
+  });
+
+  test('the second loss, which saves one lower, keeps them too', () => {
+    const { c } = rig({ available: STEPPED });
+    c.choose('ultra');
+    c.contextRestored(CHIP, false); // the first: it draws High's values, so keep-smooth is on
+    expect(c.effective()).toEqual(presetValues('high', desk));
+    playSlow(c, () => c.lowered().includes('grass'));
+    c.undo('grass');
+    c.contextRestored(CHIP, false); // the second: saves High, draws Medium
+    expect(c.settings.choice).toBe('high');
+    expect(c.lowered()).toEqual(['shadows']);
+    playSlow(c, () => c.lowered().includes('detail'));
+    expect(c.lowered()).toEqual(['shadows', 'detail']);
+    expect(c.effective().grass).toBe('normal');
   });
 
   test("a setting row's saved level, tapped while the session is lowered, puts the saved values back", () => {
@@ -355,6 +414,17 @@ test('R22o, R22q: framesDrawn counts every frame the run drew; framesPlayed only
   for (let i = 0; i < 12; i++) c.frame(0); // paused: the held redraws count as drawn, not as play
   expect(c.framesDrawn).toBe(32);
   expect(c.framesPlayed).toBe(20);
+});
+
+test('a frame drawDue let through counts as played, though no time was played (a conversation)', () => {
+  const { c } = rig();
+  for (let i = 0; i < 5; i++) c.frame(1 / 60);
+  const before = c.framesPlayed;
+  expect(c.drawDue(1000)).toBe(true);
+  c.frame(0);
+  expect(c.framesPlayed).toBe(before + 1);
+  c.frame(0); // a held view: the gate was not asked
+  expect(c.framesPlayed).toBe(before + 1);
 });
 
 describe('a software chip draws Low for the session (R22k)', () => {
@@ -941,14 +1011,16 @@ describe('drawDue, the frame-rate limit', () => {
   });
 
   test('changing fpsLimit through set or choose makes the next call draw', () => {
-    const { c } = rig();
+    // A phone, whose Low holds 30: under 60, every frame of a 60 Hz display is due, so only a limit that skips frames
+    // shows the next call drawing.
+    const { c } = rig({ device: phone });
     c.set('fpsLimit', 30);
     expect(c.drawDue(1000)).toBe(true);
     expect(c.drawDue(1001)).toBe(false);
     c.set('fpsLimit', 30);
     expect(c.drawDue(1002)).toBe(true);
     expect(c.drawDue(1003)).toBe(false);
-    c.choose('low'); // Low on a desktop is 60
+    c.choose('low'); // Low on a phone is 30
     expect(c.drawDue(1004)).toBe(true);
     expect(c.drawDue(1005)).toBe(false);
     c.set('showFps', true); // not the limit: no reset
@@ -959,8 +1031,10 @@ describe('drawDue, the frame-rate limit', () => {
     const { c } = rig();
     expect(c.effective().fpsLimit).toBe(60);
     let drawn = 0;
-    for (let i = 0; i < 240 * 5; i++) if (c.drawDue(i * (1000 / 240))) drawn++; // 240 Hz for five seconds
-    expect(Math.abs(drawn / 5 - 60)).toBeLessThanOrEqual(2);
+    // 240 Hz for five seconds, counted after the first: until the display's period is learnt (30 intervals), the 60 Hz
+    // default makes every frame due under 60.
+    for (let i = 0; i < 240 * 5; i++) if (c.drawDue(i * (1000 / 240)) && i >= 240) drawn++;
+    expect(Math.abs(drawn / 4 - 60)).toBeLessThanOrEqual(2);
   });
 });
 

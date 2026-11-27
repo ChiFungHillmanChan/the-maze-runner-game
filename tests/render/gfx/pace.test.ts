@@ -82,6 +82,21 @@ test('±0.3 ms of jitter on 120 Hz under 60: every other frame for 60 s, none do
   expect(Math.abs(settled - (r.shown - 120) / 2)).toBeLessThanOrEqual(1);
 });
 
+test('after a long slow spell, a limit at or above the display rate lets every frame through', () => {
+  const pace = new FramePace();
+  const rand = seeded(3060);
+  // 3 s at 30 Hz: the period learnt is 30 Hz's, so the first 60 Hz frames come at half of it.
+  let now = 4_000;
+  for (let i = 0; i < 90; i++) pace.due((now += 1000 / 30), 60);
+  expect(pace.period).toBeCloseTo(1000 / 30, 6);
+  // Then 1 s at 60 Hz, each timestamp moved by up to ±1.5 ms: under 60 every frame is due, whatever is learnt meanwhile.
+  const from = now;
+  const shownAfterSwitch = 60;
+  let drawnAfterSwitch = 0;
+  for (let i = 1; i <= shownAfterSwitch; i++) if (pace.due(from + (i * 1000) / 60 + (rand() * 2 - 1) * 1.5, 60)) drawnAfterSwitch++;
+  expect(drawnAfterSwitch).toBe(shownAfterSwitch);
+});
+
 test('slow frames (25 ms on a 144 Hz display) all draw', () => {
   const pace = new FramePace();
   // A second at the display's own rate, so the period is learnt as 144 Hz's.

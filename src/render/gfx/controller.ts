@@ -75,9 +75,14 @@ export class GraphicsController {
   private watching: SettingKey | null = null;
   /** Whether a run has attached this session: only a session that played saves that it took no step (M17). */
   private played = false;
-  /** Frames drawn this session (frame() calls), and of them the frames of play (time passed). */
+  /**
+   * Frames drawn this session (frame() calls), and of them the frames of play: time passed, or the frame-rate limit
+   * was asked (a conversation, which plays no time but is no held view).
+   */
   private drawnCount = 0;
   private playedCount = 0;
+  /** drawDue's answer since frame() last ran: a frame the limit let through counts as played, even with no time. */
+  private gated = false;
 
   constructor(
     private readonly kv: KV | null,
@@ -126,7 +131,10 @@ export class GraphicsController {
     return this.drawnCount;
   }
 
-  /** Frames of play this session: the frames frame() saw with time passing, a pause's held redraws not among them (R22q). */
+  /**
+   * Frames of play this session: the frames frame() saw with time passing, or that drawDue let through though no time
+   * passed (a conversation); a pause's held redraws, which never ask drawDue, not among them (R22q).
+   */
   get framesPlayed(): number {
     return this.playedCount;
   }
@@ -154,11 +162,14 @@ export class GraphicsController {
 
   /**
    * Saves one value (the choice becomes Custom) and drops that setting's step. A phone's Ultra shadows are High
-   * (R22l). Any setting but Show frame rate ends the lowering after a lost context, so the player gets what they set.
+   * (R22l). Any setting but Show frame rate ends the lowering after a lost context, so the player gets what they set:
+   * the rest are saved at that lowering's levels (droppedValues), not raised back by a tap. A software chip's Low is the
+   * session's own and is never saved.
    */
   set<K extends SettingKey>(k: K, v: GraphicsValues[K]): void {
-    this.s = setValue(this.s, k, forDevice(k, v, this.d));
     const relowered = k !== 'showFps' && this.sessionDrop > 0;
+    const from = relowered ? { ...this.s, values: this.droppedValues() } : this.s;
+    this.s = setValue(from, k, forDevice(k, v, this.d));
     if (relowered) this.sessionDrop = 0;
     this.dropStep(k);
     this.refresh();
@@ -196,18 +207,15 @@ export class GraphicsController {
    * left what is drawn, for the notice.
    */
   lowerOne(renderer: string): LoweredTo {
-    const before = this.base;
-    this.s = lowerOne(this.s, this.d, this.autoPreset(), renderer);
-    this.restart();
-    this.saveApplyNotify();
-    return this.loweredTo(before);
+    return this.lowerSaved(renderer, () => this.restart());
   }
 
   /**
    * The graphics context came back after a loss (R22j), and the player is told where it restarted. A loss the test was
    * charged with (`charged`, R18j) lowers nothing more and does not count. Any other draws one preset lower: the
    * session's first for this session only, so an unrelated loss (sleep, the app in the background) costs nothing for
-   * good; each after it saves the lower choice too (lowerOne: Auto stays Auto).
+   * good; each after it saves the lower choice too (lowerOne: Auto stays Auto). Either way the session's steps still
+   * below what is drawn stay, and so does what the player undid (settle): a loss is not the player's choice.
    */
   contextRestored(renderer: string, charged: boolean): void {
     if (charged) {
@@ -215,12 +223,12 @@ export class GraphicsController {
       return;
     }
     if (++this.losses > 1) {
-      this.notify(restoredNotice(this.lowerOne(renderer)));
+      this.notify(restoredNotice(this.lowerSaved(renderer, () => this.settle())));
       return;
     }
     const before = this.base;
     this.sessionDrop++;
-    this.restart();
+    this.settle();
     this.apply();
     this.emit();
     this.notify(restoredNotice(this.loweredTo(before)));
@@ -304,7 +312,8 @@ export class GraphicsController {
    */
   frame(played: number): boolean {
     this.drawnCount++;
-    if (played > 0) this.playedCount++;
+    if (played > 0 || this.gated) this.playedCount++;
+    this.gated = false;
     const r = this.smooth.frame(played, this.eff, this.blocked, this.available);
     const watched = this.watching;
     if (watched !== null && this.smooth.pending !== watched) this.judged(watched, r);
@@ -325,7 +334,8 @@ export class GraphicsController {
    * 1-2-1-2 pattern; no limit, every frame. A frame skipped is not made up. A change of limit draws the next frame.
    */
   drawDue(now: number): boolean {
-    return this.pace.due(now, this.eff.fpsLimit);
+    this.gated = this.pace.due(now, this.eff.fpsLimit);
+    return this.gated;
   }
 
   subscribe(fn: () => void): () => void {
@@ -386,10 +396,31 @@ export class GraphicsController {
   private restart(): void {
     this.steps.clear();
     this.blocked.clear();
+    this.settle();
+  }
+
+  /**
+   * What is drawn starts again from a new base (a lost context's lowering): keeping-it-smooth and the pacing start
+   * afresh, and the last step can no longer be undone, but the steps and blocks stay. refresh drops a step that is no
+   * longer below the base.
+   */
+  private settle(): void {
     this.lastStep = null;
     this.pace.restart();
     this.refresh();
     this.rebuildSmooth();
+  }
+
+  /**
+   * Saves one preset lower (settings.ts lowerOne), then `reset`s what the session learnt: restart for the player's
+   * own lowering, settle for a lost context's. Returns where that left what is drawn, for the notice.
+   */
+  private lowerSaved(renderer: string, reset: () => void): LoweredTo {
+    const before = this.base;
+    this.s = lowerOne(this.s, this.d, this.autoPreset(), renderer);
+    reset();
+    this.saveApplyNotify();
+    return this.loweredTo(before);
   }
 
   private saveApplyNotify(): void {
@@ -418,9 +449,20 @@ export class GraphicsController {
   /** The preset this session draws in place of the saved one, or null when it draws the saved values. */
   private sessionTarget(): Preset | null {
     if (this.sessionDrop === 0 && this.sessionCap === null) return null;
+    const p = this.droppedPreset();
+    return this.sessionCap !== null && presetRank(p) > presetRank(this.sessionCap) ? this.sessionCap : p;
+  }
+
+  /** The saved preset (for Custom, its nearest) brought down by the lowering after lost contexts, before a software chip's cap. */
+  private droppedPreset(): Preset {
     let p = presetOf(this.s, this.autoPreset());
     for (let i = 0; i < this.sessionDrop; i++) p = presetBelow(p);
-    return this.sessionCap !== null && presetRank(p) > presetRank(this.sessionCap) ? this.sessionCap : p;
+    return p;
+  }
+
+  /** The saved values, each no heavier than droppedPreset's: what a tap during that lowering starts from. Never the cap's. */
+  private droppedValues(): GraphicsValues {
+    return capValues(this.s.values, presetValues(this.droppedPreset(), this.d));
   }
 
   /** The saved values, each no heavier than the session's preset's (capValues): never raised. The saved object when nothing changes. */

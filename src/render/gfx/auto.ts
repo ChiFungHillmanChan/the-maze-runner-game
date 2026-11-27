@@ -74,20 +74,20 @@ export function frameMs(samples: readonly number[]): number {
   return kept.reduce((sum, x) => sum + x, 0) / kept.length;
 }
 
-const ascending = (a: number, b: number): number => a - b;
-
 /**
  * The median of `samples` (R22b: one hitch is not the pace); Infinity for none, so it never fits. `scratch` is sorted in
- * place of a copy, so a caller that judges every frame can reuse one array.
+ * place of a copy, so a caller that judges every frame can reuse one array: the samples fill its start and Infinity the
+ * rest, which sorts last. With none, or one smaller than `samples`, one is made for this call only.
  */
-export function medianMs(samples: readonly number[], scratch: number[] = []): number {
+export function medianMs(samples: ArrayLike<number>, scratch?: Float64Array): number {
   const n = samples.length;
   if (n === 0) return Infinity;
-  scratch.length = 0;
-  for (let i = 0; i < n; i++) scratch.push(samples[i]);
-  scratch.sort(ascending);
+  const s = scratch !== undefined && scratch.length >= n ? scratch : new Float64Array(n);
+  s.set(samples);
+  s.fill(Infinity, n);
+  s.sort();
   const mid = n >> 1;
-  return n % 2 ? scratch[mid] : (scratch[mid - 1] + scratch[mid]) / 2;
+  return n % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
 export interface Measured {
