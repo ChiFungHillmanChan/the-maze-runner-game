@@ -112,15 +112,18 @@ const storySol: Scene = {
     handBack(SOL_LENGTH),
   ],
   marks: [facing('sol')],
+  // True on every path that plays it: his story opens however the rescue ended but left (Ivo home, back alone, or lost in
+  // the night), and the telling may come before any page is held or after all six, with the sealed door shut or open. So
+  // he tells where the pages went, not where they are, and credits only that the player went out for Ivo.
   lines: [
     { t: 1.2, who: 'sol', text: 'Stay there. Just there. I will say it once.' },
-    { t: 4.7, who: 'sol', text: 'Six pages. You have found some of them. Not all.' },
+    { t: 4.7, who: 'sol', text: "Six pages. Not one of them was left where you'd look." },
     { t: 8.6, who: 'sol', text: 'I watched where they went. Nobody looks at the man who never talks.' },
-    { t: 13.7, who: 'sol', text: 'Two are still in the camp, with people who go quiet when you come near.' },
-    { t: 19.1, who: 'sol', text: 'Two are shut away, and only open on certain nights.' },
-    { t: 23.3, who: 'sol', text: 'And two are somewhere no runner has ever walked.' },
+    { t: 13.7, who: 'sol', text: 'Two stayed in the camp, with people who go quiet when you come near.' },
+    { t: 19.1, who: 'sol', text: 'Two were shut away, in places that open only on certain nights.' },
+    { t: 23.3, who: 'sol', text: 'And two went where no runner had ever walked.' },
     { t: 27.1, who: 'you', text: 'Why tell me now?' },
-    { t: 29.2, who: 'sol', text: 'You stayed out there all night, for one of ours. That counts.' },
+    { t: 29.2, who: 'sol', text: 'You went out there for one of ours. That counts.' },
     { t: 33.9, who: 'sol', text: "Don't thank me. Use it." },
   ],
   cues: [],
