@@ -1,17 +1,42 @@
-import type { Effect, Reply, Script } from '../talk';
+import { CONFIG } from '../../config';
+import type { Cond, Effect, Reply, Script } from '../talk';
 
 // Cass, a runner (spec §6.2): quiet, steady, the best at reading the walls; she runs the far zones. Few words, and she
-// listens more than she talks. Her story starts with the tune she hums, which is the walls'.
+// listens more than she talks. Her story starts with the tune she hums, which is the walls'. Phase 4 finishes it: why
+// she hums, the rhythm she teaches you once you run, and what the tune is to her now. She greets you by name, and she
+// cares about the rescue's outcome, since Ivo is her friend: warm when he is brought in, quiet when he is not.
+// scripts.test.ts keeps her everyday lines to the one word on the walls and the six day bands, so her act lines are
+// dusk talks, and each later step of her story is offered by a talk of its own once the one before is told.
 
 const met: Effect[] = [{ flag: 'met.cass' }, { trust: 'intro' }];
-const step1: Effect[] = [{ flag: 'story.cass.1' }, { trust: 'storyStep' }];
+const step = (n: number): Effect[] => [{ flag: `story.cass.${n}` }, { trust: 'storyStep' }];
+const step1 = step(1);
+const [step2, step3, step4] = [step(2), step(3), step(4)];
+/** The greeting by name, said once: the story chain's step 0 (the walk counts a chain as one flag). */
+const greeted: Effect[] = [{ flag: 'story.cass.0' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
 const story: Reply = { text: "What's that tune you hum on your way to the gate?", when: { notFlag: 'story.cass.1' }, next: 'hum' };
+/** What offers step `n`: step n-1 told, and her trusting you enough to say more (the third waits for you to run). */
+const asks = (n: number, extra: Cond = {}): Cond => ({ flag: `story.cass.${n - 1}`, notFlag: `story.cass.${n}`, trust: [2, 3], ...extra });
+/** A reaction to the rescue's ending, for `days` after it. */
+const after = (flag: string, days: number): Cond => ({ flag, within: { flag, days } });
 
 export const CASS: Script = {
   npc: 'cass',
   openers: [
     { when: { notFlag: 'met.cass' }, node: 'intro' },
+    // The rescue's ending, while it is fresh: an Ivo left, one who came back alone, one brought in. (An Ivo lost in the
+    // night has nothing of hers to say: the walk allows too few flags for a fourth ending.)
+    { when: after('rescue.left', 2), node: 'left' },
+    { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
+    { when: after('rescue.home', 1), node: 'brought' },
+    { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.cass.0' }, node: 'greet' },
+    { when: asks(4), node: 'askMeaning' },
+    { when: asks(3, { act: [2, 3, 4] }), node: 'askRhythm' },
+    { when: asks(2), node: 'askVoice' },
+    { when: { act: [4], phase: ['dusk'] }, node: 'duskFour' },
+    { when: { act: [3], phase: ['dusk'] }, node: 'duskThree' },
+    { when: { act: [2], phase: ['dusk'] }, node: 'duskTwo' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -128,6 +153,128 @@ export const CASS: Script = {
       replies: [
         { text: "Now you won't have to.", next: 'end' },
         { text: 'Eat it slowly.', next: 'end' },
+      ],
+    },
+    // ---- the rescue's ending ----
+    brought: {
+      lines: [
+        "He's home. I heard the gate, and then I heard his voice, and I didn't know which to listen to first.",
+        "You went back for him. I'll remember that.",
+      ],
+      replies: [
+        { text: "He's alive. That's the main thing.", next: 'end' },
+        { text: 'I would do it again.', next: 'end' },
+      ],
+    },
+    cameAlone: {
+      lines: [
+        "He's back. On his own, after two dawns. He says you got him into the cache.",
+        'That kept him alive. Thank you for that part.',
+      ],
+      replies: [
+        { text: 'I should have gone back sooner.', next: 'end' },
+        { text: "He's tougher than he looks.", next: 'end' },
+      ],
+    },
+    left: {
+      lines: [
+        "You came back without him. I won't ask you why.",
+        "I'd have stayed out and listened for him till morning. That's all. Not now.",
+      ],
+      replies: [
+        { text: "I couldn't carry him.", next: 'end' },
+        { text: "I'm sorry, Cass.", next: 'end' },
+      ],
+    },
+    // ---- the greeting, the later steps and the act lines ----
+    greet: {
+      lines: ["{name}. Good. A name's easier to listen for than 'the new one'."],
+      replies: [
+        { text: 'Thanks, Cass.', next: 'end', effects: greeted },
+        { text: "I'll listen for yours too.", next: 'end', effects: greeted },
+      ],
+    },
+    askVoice: {
+      lines: ["Sit a moment. I'd like to tell you why I hum."],
+      replies: [
+        { text: "I'm listening.", next: 'voice' },
+        { text: 'Not now.', next: 'end' },
+        meal,
+      ],
+    },
+    voice: {
+      lines: [
+        'The far side is a long way from anyone. Some days I run from first light to the bell and nobody hears me say a word.',
+        'One evening I went to speak and nothing came. Only air. It came back after a moment, but I stood there afraid it never would.',
+        "So now I hum, all day, even when nobody's near. If the tune comes out, I still have a voice. That's all it is.",
+        "When you run, I'll teach you to read how the walls move, the way I do. Then you won't have to take my word for any of it.",
+      ],
+      replies: [
+        { text: 'You still have a voice, Cass.', next: 'end', effects: step2 },
+        { text: 'Hum as loud as you like.', next: 'end', effects: step2 },
+      ],
+    },
+    askRhythm: {
+      lines: ["You're running now. Come to the gate before dusk. Bring your ears."],
+      replies: [
+        { text: "I'm coming.", next: 'rhythm' },
+        { text: 'Not tonight.', next: 'end' },
+        meal,
+      ],
+    },
+    rhythm: {
+      lines: [
+        "Stand at the gate when the bell has gone, and don't look. Just listen. Low, low, high, then a long one. Say it with me.",
+        'The low ones are the stone waking. The high one is a corridor letting go. The long one means it has settled where it wants to be.',
+        "If you're ever out there and you hear the high one with the gate still ahead of you, don't stop to be sure. Run.",
+      ],
+      replies: [
+        { text: 'Low, low, high, long.', next: 'end', effects: step3 },
+        { text: "I'll practise at the gate.", next: 'end', effects: step3 },
+      ],
+    },
+    askMeaning: {
+      lines: ["I've been wondering whether to tell you what the tune is for. I think I will."],
+      replies: [
+        { text: 'Tell me.', next: 'meaning' },
+        { text: 'Whenever you like.', next: 'end' },
+        meal,
+      ],
+    },
+    meaning: {
+      lines: [
+        "I told you it was the walls' tune. That was only half of it.",
+        'Every time it came out right, I knew I was still someone. That is why I kept it up. I thought it was the maze I was holding on to.',
+        "It isn't the walls' any more. It's mine. I hum it when I'm glad, too, and not for the walls at all.",
+        "So when you hear it from the gate at the end of a day, that's me coming home. Hum it back.",
+      ],
+      replies: [
+        { text: "I'll hum it back.", next: 'end', effects: step4 },
+        { text: "Then I'll always listen for you.", next: 'end', effects: step4 },
+      ],
+    },
+    duskTwo: {
+      lines: ["You've started listening before you speak. That's most of running."],
+      replies: [
+        { text: 'I had a good teacher.', next: 'end' },
+        { text: 'Is it, really?', next: 'end' },
+        meal,
+      ],
+    },
+    duskThree: {
+      lines: ["The fire's quiet tonight. Everyone's listening to something. I'm not sure it's the walls."],
+      replies: [
+        { text: 'What do you hear?', next: 'end' },
+        { text: "I'll listen with you.", next: 'end' },
+        meal,
+      ],
+    },
+    duskFour: {
+      lines: ["Whatever Rook decides, I'll be at the gate. If you can't find me, hum."],
+      replies: [
+        { text: 'Low, low, high, long.', next: 'end' },
+        { text: "I'll find you.", next: 'end' },
+        meal,
       ],
     },
     hum: {
