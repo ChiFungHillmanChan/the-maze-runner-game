@@ -470,10 +470,11 @@ type Extra = { rescue: RescueOutcome; stores: Stores; at: PlaceId | undefined };
 /**
  * What else the walk tries, kept small because every one multiplies the rest of the walk. The defaults first: the
  * rescue 'none', every store empty, the partner nowhere. Then each new axis alone against the defaults of the others
- * (the rescue's other outcomes; the stores as each `stores` condition asks, alone, and all of them together; the
- * partner at each place `at` names), and then every pair of axes, each at one of its non-default states. Never three
- * at once: a line gated on all three of rescue, stores and place is not walked. An axis no condition reads has only its
- * default.
+ * (the rescue's other outcomes; the stores as each `stores` condition asks, alone, and all of them together at the
+ * largest amounts; the partner at each place `at` names), then every pair of different axes and then the one triple of
+ * them, each axis at one of its non-default states. Three axes is every axis there is, so every combination of
+ * non-default states is walked. What is not: two `stores` conditions held at once without a third, apart from all of
+ * them together. An axis no condition reads has only its default.
  */
 function extrasFor(conds: readonly Cond[]): Extra[] {
   const none = { seeds: 0, crops: 0, meals: 0, logs: 0, resin: 0, herbs: 0, cloth: 0 };
@@ -487,9 +488,14 @@ function extrasFor(conds: readonly Cond[]): Extra[] {
     ...storeSets.map((stores) => ({ stores })),
     ...places.map((at) => ({ at })),
   ];
+  const axis = (x: Partial<Extra>): string => Object.keys(x)[0];
   const out: Partial<Extra>[] = [{}, ...alone];
   alone.forEach((x, i) => {
-    for (const y of alone.slice(i + 1)) if (Object.keys(x)[0] !== Object.keys(y)[0]) out.push({ ...x, ...y });
+    for (const [j, y] of alone.entries()) {
+      if (j <= i || axis(x) === axis(y)) continue;
+      out.push({ ...x, ...y });
+      for (const z of alone.slice(j + 1)) if (axis(z) !== axis(x) && axis(z) !== axis(y)) out.push({ ...x, ...y, ...z });
+    }
   });
   return out.map((x) => ({ rescue: 'none', stores: none, at: undefined, ...x }));
 }

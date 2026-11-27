@@ -461,6 +461,16 @@ describe('checkScript and the story', () => {
     expect(checkScript(pair({ stores: { resin: 3, logs: 4 } }, { at: ['cookhouse'] }))).toEqual([expect.stringMatching(/, stores 4 logs 3 resin, at cookhouse$/)]);
   });
 
+  test('three axes together are walked: one reply each on rescue, place and stores makes five', () => {
+    const s = withReplies([
+      end('A.'), end('B.'), end('Home.', { when: { rescue: ['home'] } }), end('Fields.', { when: { at: ['fields'] } }), end('Stocked.', { when: { stores: { resin: 3 } } }),
+    ]);
+    expect(checkScript(s)).toEqual([expect.stringMatching(/^node "n" shows 5 replies at .*, rescue home, stores 3 resin, at fields$/)]);
+    // Without one of the three, four is the most that shows at once: sound.
+    s.nodes.n.replies.pop();
+    expect(checkScript(s)).toEqual([]);
+  });
+
   test('allFlags join the flags a script names, and at costs no flag', () => {
     const many = withReplies([end('A.', { when: { allFlags: Array.from({ length: 9 }, (_, i) => `f.${i}`) } }), end('B.')]);
     expect(checkScript(many)).toEqual([expect.stringMatching(/^9 flags, more than 8: /)]);
