@@ -1,0 +1,84 @@
+import type { NpcId } from '../people/cast';
+
+// The story's vocabulary (Phase 4): the names every later part of it codes against. Ids, flags and what each person's
+// script must offer. Pure data: nothing here reads the game.
+
+/** Every scene, in the order the story plays them. */
+export const SCENE_IDS = [
+  // Act 1
+  'trailer', 'arrival', 'firstNight', 'gate1', 'gate2', 'gate3', 'gate4', 'testIntro', 'testPass', 'nameFlash', 'welcome', 'firstRun',
+  // Act 2
+  'rescueFound', 'cacheSettle', 'dawnSafe', 'dawnLost', 'rescueHome',
+  // Acts 3 and 4
+  'huskBurns', 'coreDoor', 'council', 'finalStart', 'ending',
+  // The personal stories
+  'storyEwan', 'storyFen', 'storySol',
+] as const;
+export type SceneId = (typeof SCENE_IDS)[number];
+
+/** Sounds a scene or a beat can ask for: the story's own, then the engine's. */
+export const STORY_SOUNDS = [
+  'chains', 'breath', 'hatch', 'flash', 'cry', 'slab', 'fire', 'blaze', 'burn', 'coreHum', 'timber', 'crowd', 'swing',
+  'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
+] as const;
+export type StorySound = (typeof STORY_SOUNDS)[number];
+
+/** The motions a figure can be given: render/characters' `Motion` names, copied, since pure code cannot import render. */
+export const SCENE_MOTIONS = [
+  'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp',
+] as const;
+export type SceneMotion = (typeof SCENE_MOTIONS)[number];
+
+/** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
+export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond'] as const;
+export type StoryPropId = (typeof STORY_PROPS)[number];
+
+/** The missions, in order. A mission is done when its flag, `mission(id)`, is set. */
+export const MISSION_IDS = [
+  'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'forecast', 'whisper', 'ready', 'kill', 'code', 'exit',
+  'council', 'final', 'end',
+] as const;
+export type MissionId = (typeof MISSION_IDS)[number];
+
+/** What a talk can send the story: a choice that can be made again is a signal, not a flag. */
+export type StorySignal = 'buildTrap' | 'firstRun' | 'board';
+
+export type RescueOutcome = 'none' | 'home' | 'lost' | 'left';
+
+/** The places a scene is filmed from, as a beat names them. */
+export type AnchorName = 'player' | 'cage' | 'campfire' | 'gate' | 'site' | 'cache' | 'trap' | 'socket' | 'exit' | 'beyond';
+
+/** The story's flags (people/state setFlag: each a FLAG_NAME). */
+export const F = {
+  // Act 1 and the test
+  rules: 'rook.rules', tour: 'rook.tour', test: 'mara.test', fast: 'test.fast', named: 'name',
+  // The rescue. `helped` is the key Phase 2's Sol already reads.
+  help: 'ivo.help', leave: 'ivo.leave', found: 'rescue.found', helped: 'rescue', home: 'rescue.home', lost: 'rescue.lost', left: 'rescue.left',
+  // The whisperers and the fire
+  tip: 'kit.tip', told: 'sol.told', pageDace: 'page.dace', pageWren: 'page.wren', confrontDace: 'confront.dace', confrontWren: 'confront.wren',
+  fire: 'ewan.fire', built: 'ewan.built',
+  // The council
+  council: 'rook.council', tonight: 'council.tonight', tomorrow: 'council.tomorrow',
+} as const;
+
+/** The flag for the nth overheard fragment. */
+export const heard = (n: number): string => `heard.${n}`;
+/** A mission's done flag. */
+export const mission = (id: MissionId): string => `m.${id}`;
+
+/** What each person's script must offer: a flag the talk sets, or a signal it sends. */
+export const TALK_SETS: Partial<Record<NpcId, readonly (string | { signal: StorySignal })[]>> = {
+  rook: [F.rules, F.tour, F.council, F.tonight, F.tomorrow],
+  mara: [F.test, { signal: 'firstRun' }],
+  ivo: [F.help, F.leave],
+  kit: [F.tip],
+  sol: [F.told],
+  dace: [F.pageDace, F.confrontDace],
+  wren: [F.pageWren, F.confrontWren],
+  ewan: [F.fire, { signal: 'buildTrap' }],
+  pell: [{ signal: 'board' }],
+};
+
+/** Who stands at each gate when it is crossed early, and the scene that plays. */
+export const GATE_PAIRS: readonly [NpcId, NpcId][] = [['rook', 'bram'], ['kit', 'fen'], ['tamsin', 'ewan'], ['juno', 'rook']];
+export const GATE_SCENES = ['gate1', 'gate2', 'gate3', 'gate4'] as const satisfies readonly SceneId[];
