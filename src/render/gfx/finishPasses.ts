@@ -22,6 +22,24 @@ export const FINISH_LOOK = {
   grade: { saturation: 1.12, contrast: 1.1, vignette: 0.32, gain: [1.04, 1.0, 0.95] },
 } as const;
 
+/**
+ * The hemisphere light's intensity (the Sky's ambient light, times dimLights' share in a story scene) at which the
+ * vignette is gone, and at which it is whole: sky.ts's night ambient and its morning's and evening's.
+ */
+export const VIGNETTE_LIGHT = { none: 0.36, whole: 1.15 } as const;
+
+/**
+ * The grade's vignette under a hemisphere light of `intensity` (R3-4): FINISH_LOOK's by day, none by night or in the
+ * story's dark, and in between by the square of the light's share of the way, so it fades faster than the light and a
+ * dim frame (a lamp-lit story scene, the dusk) loses little light at its edges, where a Husk may stand: they stay as
+ * light on Medium and up as on Low. A fixed function of the scene's own light, never measured from the frame.
+ */
+export function vignetteFor(intensity: number): number {
+  const { none, whole } = VIGNETTE_LIGHT;
+  const share = Math.min(1, Math.max(0, (intensity - none) / (whole - none)));
+  return FINISH_LOOK.grade.vignette * share * share;
+}
+
 /** The grade's contrast pivots on this linear value: below it, nothing changes (R3-4). */
 export const CONTRAST_PIVOT = 0.18;
 
@@ -64,7 +82,7 @@ void main() {
 /**
  * The grade, on max(colour, 0) in linear light: the warm gain and the saturation (a mix with the colour's own luma, so
  * the luma stays), clamped at 0 again; then the contrast, which lifts only above the pivot (contrastCurve, R3-4); then
- * the vignette, darkening toward the corners by `vignette` x 1.1 at most.
+ * the vignette, darkening toward the corners by `vignette` x 1.1 at most (vignetteFor sets it from the light).
  */
 export const GRADE_FRAGMENT = /* glsl */ `
 uniform sampler2D tDiffuse;

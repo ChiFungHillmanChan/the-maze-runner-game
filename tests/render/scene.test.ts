@@ -5,6 +5,7 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish } from '../../src/render/gfx/finish';
+import { FINISH_LOOK } from '../../src/render/gfx/finishPasses';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyAt } from '../../src/render/sky';
 import { fakeRenderer } from './fakeRenderer';
@@ -404,6 +405,16 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(second).toHaveLength(first.length);
     expect(new Set(second.map((d) => d.frame))).toEqual(new Set([start + 2])); // the next kit.draw is one more
     expect(info.render.frame).toBe(start + 2);
+  });
+
+  test('R3-4: the grade\'s vignette follows the hemisphere light the Sky and dimLights set: none in the story\'s dark', () => {
+    const { kit, fake } = rig('high');
+    kit.lights.hemi.intensity = 1.3; // noon's ambient
+    kit.draw();
+    kit.dimLights(0);
+    kit.draw();
+    const vignettes = fake.draws.filter((d) => d.uniforms?.vignette !== undefined).map((d) => d.uniforms?.vignette);
+    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0]);
   });
 
   test('R3-7: a registered source of the chosen values picks the start\'s route, so attaching them later recompiles nothing', () => {

@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
 import { Finish, floatTargets } from '../../../src/render/gfx/finish';
-import { FINISH_LOOK } from '../../../src/render/gfx/finishPasses';
+import { FINISH_LOOK, vignetteFor } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { fakeRenderer } from '../fakeRenderer';
@@ -21,12 +21,13 @@ const materialOf = (d: Drawn): THREE.Material | undefined => d.material;
 /** A uniform's value at the draw, in the material it drew with, by its name: undefined where it has none. */
 const input = (d: Drawn, name: string): unknown => d.uniforms?.[name];
 
-/** A Finish on a fresh fake renderer, bound to a scene. */
+/** A Finish on a fresh fake renderer, bound to a scene and its hemisphere light. */
 function rig(float = true) {
   const fr = fakeRenderer({ float });
   const f = Finish.for(fr.renderer);
-  f.bind(new THREE.Scene(), new THREE.PerspectiveCamera());
-  return { f, fr, r: fr.renderer };
+  const light = new THREE.HemisphereLight(0xffffff, 0x000000, 1.3);
+  f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
+  return { f, fr, r: fr.renderer, light };
 }
 
 describe('the Finish', () => {
@@ -203,6 +204,20 @@ describe('the Finish', () => {
     expect(r.getRenderTarget()).toBeNull();
   });
 
+  test('R3-4: the grade\'s vignette follows the bound light, read afresh at each draw', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    const drawAt = (intensity: number): void => {
+      light.intensity = intensity;
+      f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    };
+    drawAt(1.3); // day
+    drawAt(0.36); // night
+    drawAt(0.755);
+    const vignettes = fr.draws.filter((d) => input(d, 'vignette') !== undefined).map((d) => input(d, 'vignette'));
+    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, vignetteFor(0.755)]);
+  });
+
   test('Medium: no AO, but the combine still guards the picture for bloom; the grade follows', () => {
     const { f, fr, r } = rig();
     f.apply(finishPlan(medium, medium, true));
@@ -267,7 +282,7 @@ describe('the Finish', () => {
     f.unbind();
     expect(freed).toHaveBeenCalled();
     const camera = new THREE.PerspectiveCamera();
-    f.bind(new THREE.Scene(), camera);
+    f.bind(new THREE.Scene(), camera, new THREE.HemisphereLight());
     expect(f.passes.ao).toBe(ao);
     expect(ao.camera).toBe(camera);
   });
@@ -293,7 +308,7 @@ describe('the Finish', () => {
     f.unbind();
     expect(f.sceneTarget).toBeNull();
     expect(freed).toHaveBeenCalled();
-    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera());
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), new THREE.HemisphereLight());
     f.apply(finishPlan(high, high, true));
     expect(f.sceneTarget).not.toBeNull();
     expect(f.sceneTarget).not.toBe(old);

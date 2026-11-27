@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FINISH_LOOK, combinePass, gradePass, numberDraws, type QuadPass } from './finishPasses';
+import { FINISH_LOOK, VIGNETTE_LIGHT, combinePass, gradePass, numberDraws, vignetteFor, type QuadPass } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
 
 // The frame's finish (ruling R1): our own pass runner, not EffectComposer, which multisamples both of its buffers. One
@@ -48,6 +48,8 @@ export class Finish {
   private height = 1;
   /** The frame being drawn's number (info.render.frame), which every draw in it is numbered as: see draw. */
   private frame = 0;
+  /** The run's hemisphere light, whose intensity the grade's vignette follows (vignetteFor); null while unbound. */
+  private light: THREE.Light | null = null;
   /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
   private readonly gtao: GTAOPass;
   /** The picture times the AO, NaN-guarded and held to 0..64: it runs whenever AO or bloom does. */
@@ -88,15 +90,20 @@ export class Finish {
     return this.target;
   }
 
-  /** A run's scene and camera are drawn from now on (createScene): GTAO reads the camera's projection at each draw. */
-  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /**
+   * A run's scene and camera are drawn from now on (createScene): GTAO reads the camera's projection at each draw, and
+   * the grade's vignette the hemisphere `light`'s intensity, which the Sky and dimLights set (R3-4).
+   */
+  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: THREE.Light): void {
     this.gtao.scene = scene;
     this.gtao.camera = camera;
+    this.light = light;
   }
 
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
   unbind(): void {
     this.free();
+    this.light = null;
   }
 
   /**
@@ -207,7 +214,8 @@ export class Finish {
   /**
    * Runs the finishing passes on the scene drawn into `target`, and returns the target holding the finished picture:
    * AO from the scene target's depth, the combine into `a` (whenever AO or bloom runs: bloom must not read the
-   * multisampled scene target, nor add itself into it), bloom added onto `a`, then the grade from `a` into `b`. `all`
+   * multisampled scene target, nor add itself into it), bloom added onto `a`, then the grade from `a` into `b`, its
+   * vignette from the bound light as it is now. `all`
    * runs every pass whatever the plan (compile's warm-up). With none to run, `target` itself.
    */
   private finishOn(target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean): THREE.WebGLRenderTarget {
@@ -220,6 +228,7 @@ export class Finish {
     let shown = a;
     if (bloom) this.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
     if (grade) {
+      this.grade.material.uniforms.vignette.value = vignetteFor(this.light?.intensity ?? VIGNETTE_LIGHT.whole);
       this.grade.render(r, b, a);
       shown = b;
     }

@@ -330,7 +330,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
-  finish.bind(scene, camera);
+  finish.bind(scene, camera, hemi); // the grade's vignette follows the hemisphere light (R3-4)
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
   const draw = (): void => finish.draw(drawScene);
