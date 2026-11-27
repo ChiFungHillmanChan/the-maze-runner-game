@@ -127,7 +127,8 @@ export type SceneCue = { t: number } & (
   | { kind: 'fade'; to: number; over: number }
   | { kind: 'flash'; over: number }
   | { kind: 'lights'; level: number; over: number }
-  | { kind: 'prop'; id: StoryPropId; state: string; at?: At }
+  /** `over`: for a cage `rising`, how many seconds its ease up takes, so a later `open` cue can come while the car is still rising (see storyCage); without it the ease runs to the next cage cue. */
+  | { kind: 'prop'; id: StoryPropId; state: string; at?: At; over?: number }
   | { kind: 'card'; text: string; for: number }
 );
 

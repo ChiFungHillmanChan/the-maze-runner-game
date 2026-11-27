@@ -540,6 +540,41 @@ test("storyCage reads the cage's states from the scene's cues: shut, rising to t
   expect(storyCage(lone, 2)!.lift).toBeCloseTo(0.5, 9);
 });
 
+test('storyCage: a rising cue with `over` keeps easing the lift through an open cue that comes before its end, and the hatch slides from the open cue', () => {
+  const s = scene('trailer', {
+    length: 10,
+    cues: [
+      { t: 0, kind: 'prop', id: 'cage', state: 'shut' },
+      { t: 2, kind: 'prop', id: 'cage', state: 'rising', over: 6 },
+      { t: 5, kind: 'prop', id: 'cage', state: 'open' },
+    ],
+  });
+  const ease = (u: number) => u * u * (3 - 2 * u);
+  // The lift is the one ease from 2 to 8 s, whatever the open cue at 5 does: no jump across it.
+  for (const t of [2.5, 4, 4.999, 5, 5.001, 6, 7.9]) expect(storyCage(s, t)!.lift, `t ${t}`).toBeCloseTo(ease((t - 2) / 6), 9);
+  expect(Math.abs(storyCage(s, 5.001)!.lift - storyCage(s, 4.999)!.lift)).toBeLessThan(0.01);
+  expect(storyCage(s, 5)!.lift).toBeLessThan(1); // the car is still rising as the hatch starts to part
+  expect(storyCage(s, 8)!.lift).toBe(1);
+  expect(storyCage(s, 9.5)!.lift).toBe(1);
+  // The hatch is shut while rising before the open cue, and slides from the open cue itself.
+  expect(storyCage(s, 4.999)!.hatch).toBe(0);
+  expect(storyCage(s, 5)!.hatch).toBe(0);
+  expect(storyCage(s, 5 + CONFIG.CAGE.hatch / 2)!.hatch).toBeCloseTo(0.5, 9);
+  expect(storyCage(s, 5 + CONFIG.CAGE.hatch)!.hatch).toBe(1);
+  // An `over` that ends before the open cue is just a finished rise: the open cue finds the car up.
+  const early = scene('trailer', {
+    length: 10,
+    cues: [
+      { t: 2, kind: 'prop', id: 'cage', state: 'rising', over: 2 },
+      { t: 6, kind: 'prop', id: 'cage', state: 'open' },
+    ],
+  });
+  expect(storyCage(early, 3)!.lift).toBeCloseTo(0.5, 9);
+  expect(storyCage(early, 5)).toEqual({ lift: 1, hatch: 0 }); // up, waiting, still shut
+  expect(storyCage(early, 6)).toEqual({ lift: 1, hatch: 0 });
+  // Without `over`, a rise still runs to the next cage cue and an open cue still snaps to the top (the cases above).
+});
+
 test("the shaft shows under the cage for its cue, its lamps riding with the cage and burning at the scene's lights, and goes after", () => {
   const r = rig();
   scene('trailer', {
