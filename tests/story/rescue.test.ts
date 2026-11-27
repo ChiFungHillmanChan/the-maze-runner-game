@@ -655,12 +655,16 @@ describe('the dawn', () => {
 
   test('lost: the open slab at dawn, Ivo dead, Sol has his flag, the rescue done and no trust moved', () => {
     const r = rig({ rescue: rescueIn('lost') });
+    // Lost from the cache: he can only have been settled there once you chose to help him.
+    setFlag(r.people, F.help, DAY);
     const before = { ...r.people.trust };
     const c = dawnAt(r, cellCenter(YARD_CENTRE));
+    const cache = cacheSpot(c.walls, r.story.rescue!.cache);
     const out = r.step(c, [{ kind: 'dawn', cycle: DAY }]);
     const scene = out.cues.find((q) => q.kind === 'scene') as Extract<StoryCue, { kind: 'scene' }>;
     expect(scene.id).toBe('dawnLost');
-    expect(scene.site!.cache).toBeDefined();
+    // The scene is filmed where he spent the night, the cache, and given the cache, so its slab stands open (A-M4).
+    expect(scene.site).toEqual({ site: cache, cache });
     expect(isAlive(r.people, 'ivo')).toBe(false);
     expect(hasFlag(r.people, F.lost)).toBe(true);
     expect(hasFlag(r.people, F.helped)).toBe(true); // Sol still talks: you stayed out
@@ -671,6 +675,28 @@ describe('the dawn', () => {
     expect(r.people.trust).toEqual(before);
     expect(r.runner.forecast).toBe(0);
     expect(kinds(out.cues, 'watch').at(-1)).toEqual({ kind: 'watch', at: null });
+  });
+
+  test('lost where he lay, never helped: the dawn films his own cell, with no cache and so no slab, and the loss is the same (A-M4)', () => {
+    const r = rig({ rescue: rescueIn('pinned') });
+    const ivo = cellCenter(r.story.rescue!.ivo);
+    const far = { x: ivo.x + R.guard + 8, z: ivo.z };
+    // Undecided, you keep away, and a Husk reaches him in the night.
+    r.step(r.ctx(nightAt(DAY, 20), far, { dt: 0.5, husks: [husk(ivo)] }));
+    expect(r.story.rescue!.phase).toBe('lost');
+    expect(hasFlag(r.people, F.help)).toBe(false);
+    const c = dawnAt(r, far);
+    const held = cacheSpot(c.walls, r.story.rescue!.ivo);
+    const out = r.step(c, [{ kind: 'dawn', cycle: DAY }]);
+    const scene = out.cues.find((q) => q.kind === 'scene') as Extract<StoryCue, { kind: 'scene' }>;
+    expect(scene.id).toBe('dawnLost');
+    expect(scene.site).toEqual({ site: held });
+    expect(scene.site!.cache).toBeUndefined();
+    // The spot is in his own cell, which is where he lay, not the cache's.
+    expect(worldToCell(held.x, held.z)).toBe(worldToCell(ivo.x, ivo.z));
+    expect(isAlive(r.people, 'ivo')).toBe(false);
+    expect(hasFlag(r.people, F.lost)).toBe(true);
+    expect(missionStatus('rescue', r.people.story.flags, DAY)).toBe('done');
   });
 });
 
