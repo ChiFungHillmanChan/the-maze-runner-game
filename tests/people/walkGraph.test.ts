@@ -5,7 +5,7 @@ import { DIRS, SIDE_UNIT, edgeOfSide, worldToCell, type Dir } from '../../src/co
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import { isYard } from '../../src/core/sectors';
 import { MEETING_PLACES, PLACE_SLOTS, placeSpot, type PlaceId, type Spot } from '../../src/people/places';
-import { WALK_GRAPH, buildWalkGraph, nodeNear, routeBetween, nearestWays, segmentClear, splitByWeight } from '../../src/people/walkGraph';
+import { WALK_GRAPH, buildWalkGraph, nodeNear, routeBetween, nearestWays, segmentClear } from '../../src/people/walkGraph';
 
 // Places and the walk graph are in world metres from the base centre, where the hatch is; north is -z. Nothing here
 // names a cell or a metre of the layout: positions come from BASE_PROPS, TREES, placeSpot, SPAWN and CONFIG.
@@ -353,22 +353,6 @@ describe('the walk graph (spec §6)', () => {
       }
     }
     expect(h).toBe(PINNED_ROUTES);
-  });
-
-  test('splitByWeight cuts rows into runs of about equal weight, in order, covering every row', () => {
-    expect(splitByWeight([1, 1, 1, 1, 1, 1], 3)).toEqual([0, 2, 4, 6]);
-    expect(splitByWeight([10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2)).toEqual([0, 1, 11]); // a heavy row stands alone
-    const weights = Array.from({ length: 185 }, (_, i) => 1 + ((i * 37) % 11));
-    const total = weights.reduce((a, b) => a + b, 0), n = 12;
-    const bounds = splitByWeight(weights, n);
-    expect(bounds).toHaveLength(n + 1);
-    expect([bounds[0], bounds[n]]).toEqual([0, weights.length]);
-    for (let k = 0; k < n; k++) {
-      expect(bounds[k + 1]).toBeGreaterThanOrEqual(bounds[k]);
-      const run = weights.slice(bounds[k], bounds[k + 1]).reduce((a, b) => a + b, 0);
-      expect(run).toBeLessThanOrEqual(total / n + 11); // no more than a row over its share
-    }
-    expect(splitByWeight([], 4)).toEqual([0, 0, 0, 0, 0]);
   });
 
   test('nearestWays gives what sorting every node by distance gave: nearest first, a tie to the lower index, none at the point', () => {

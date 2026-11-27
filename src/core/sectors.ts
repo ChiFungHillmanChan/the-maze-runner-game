@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import baked from './baked/landmarks.json';
 import { CELL_COUNT, N, cellXY } from './grid';
 import type { Layout } from './layout';
 import { rngFor } from './rng';
@@ -87,14 +88,13 @@ export function sectorOfCell(c: number): number {
 }
 
 let zoneBuilds = 0;
-/** How many zones' landmark candidates have been built: 6 once everything has placed landmarks, 0 before. */
+/** How many zones' landmark candidates have been read from the baked data: 6 once everything has placed landmarks, 0 before. */
 export const landmarkZoneBuilds = (): number => zoneBuilds;
-/** How many times every zone's landmark candidates have been built: 1 once anything has placed landmarks, 0 before. */
+/** How many times every zone's landmark candidates have been read from the baked data: 1 once all are, 0 before. */
 export const landmarkBuilds = (): number => Math.floor(zoneBuilds / SECTORS.length);
 
-/** One zone's candidates, [slot]: its cells, in cell order, that stand in the slot's ring band. */
-function buildZoneCandidates(zone: number): number[][] {
-  zoneBuilds++;
+/** One zone's candidates, [slot]: its cells, in cell order, that stand in the slot's ring band, found from the geometry now. */
+export function scanZoneCandidates(zone: number): number[][] {
   const out = CONFIG.LANDMARK_RINGS.map((): number[] => []);
   const bands = CONFIG.LANDMARK_RINGS;
   for (let c = 0; c < CELL_COUNT; c++) {
@@ -105,24 +105,38 @@ function buildZoneCandidates(zone: number): number[][] {
   return out;
 }
 
+/** Cells from runs of neighbouring ones, [first, length, first, length, ...] (the form the baked candidates are written in). */
+export function expandRuns(runs: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < runs.length; i += 2) for (let c = runs[i], end = c + runs[i + 1]; c < end; c++) out.push(c);
+  return out;
+}
+
+/** Zone `zone`'s candidates from the baked data (a few thousand cells, expanded from runs). */
+function bakedZoneCandidates(zone: number): number[][] {
+  zoneBuilds++;
+  return baked[zone].map(expandRuns);
+}
+
 /**
- * Cells eligible for each zone's landmark slots, [slot] (depends on geometry only), built a zone at a time on first use
- * and then kept: nothing at module load pays for it. Warmed while the title idles, a zone per turn (people/warm.ts).
+ * Cells eligible for each zone's landmark slots, [slot] (depends on geometry only: baked, npm run bake:people, from
+ * scanZoneCandidates), read a zone at a time on first use and then kept: nothing at module load pays for it. Warmed
+ * while the title idles (people/warm.ts).
  */
 const zoneCandidates: (number[][] | undefined)[] = SECTORS.map(() => undefined);
 
-/** Zone `zone`'s candidates per landmark slot, built if they are not yet. Throws for a zone there is not. */
+/** Zone `zone`'s candidates per landmark slot, read from the baked data if they are not yet. Throws for a zone there is not. */
 export function landmarkCandidates(zone: number): readonly (readonly number[])[] {
   if (!Number.isInteger(zone) || zone < 0 || zone >= SECTORS.length) throw new RangeError(`there is no zone ${zone}`);
-  return (zoneCandidates[zone] ??= buildZoneCandidates(zone));
+  return (zoneCandidates[zone] ??= bakedZoneCandidates(zone));
 }
 
-/** Builds zone `zone`'s landmark candidates now if they are not built yet. */
+/** Reads zone `zone`'s landmark candidates now if they are not read yet. */
 export function warmLandmarkZone(zone: number): void {
   landmarkCandidates(zone);
 }
 
-/** Builds every zone's landmark candidates now if they are not built yet. */
+/** Reads every zone's landmark candidates now if they are not read yet. */
 export function warmLandmarks(): void {
   for (let z = 0; z < SECTORS.length; z++) warmLandmarkZone(z);
 }
