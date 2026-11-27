@@ -3,7 +3,8 @@
 #
 # Starts the dev server on port 5199 if it is not up, then for each preset opens src/dev/bench.ts's page
 # (?bench=1&preset=<p>) in headless Chrome and prints one row per scene from the BENCH line the page logs, then the
-# page's kit line (the people's decode steps: how many, the longest, all of them together).
+# page's kit line (the people's decode steps: how many, the longest, all of them together). Each scene's row has its
+# draw calls per frame, the mean and the most, every pass counted.
 # Chrome gets a fresh temporary profile each time (removed after), so the real profile and its save slots are never
 # opened; the run plays in slot 3. Frames are uncapped (no vsync) and the browser is kept from throttling, so the
 # intervals measure what a frame costs. Overrides: PORT, CHROME, SIZE (CSS px, default 1512,945), DPR (default 2),
@@ -98,7 +99,7 @@ for preset in "${PRESETS[@]}"; do
     r.phases.forEach((p, i) => {
       const c = r.checks[i];
       const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : "-";
-      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`);
+      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : "-"} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`);
     });
   '
   # ... CONSOLE(n)] "[shiftwall] kit: 29 steps, longest 1.2 ms, 31 ms in all", source: ... (n)

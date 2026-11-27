@@ -13,8 +13,9 @@ import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from '
 
 // The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
 // Game on the benchmark's seed in slot 3 at a fixed preset, as the benchmark plays, put in one view after another (the
-// base and a corridor at three times of day, a hide spot at night, and three of Phase 4's story sets). Each view settles
-// for SETTLE_MS, then the page logs `SHOT <name> {luma}` and waits for `window.__shotTaken()` (the script calls it once
+// cookhouse at breakfast, the base and a corridor at three times of day, a hide spot at night, and three of Phase 4's
+// story sets). Each view settles for SETTLE_MS, then the page logs `SHOT <name> {luma, centre, calls}` (the frame's
+// luma, its centre half's, and its draw calls) and waits for `window.__shotTaken()` (the script calls it once
 // it has the picture) before the next. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
 // next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
 // through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. The
@@ -22,16 +23,19 @@ import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from '
 // throwaway browser profile (scripts/shots.mjs makes one): it overwrites the graphics settings and save slot 3.
 
 export type ShotName =
+  | 'base-breakfast'
   | 'base-afternoon' | 'base-dusk' | 'base-night'
   | 'corridor-afternoon' | 'corridor-dusk' | 'corridor-night' | 'corridor-night-lantern'
   | 'hide-night'
   | 'shaft' | 'story-dark' | 'ending';
 
 /**
- * Every view, in the order shot: by the time of day, then Phase 4's sets. The ending is last, as the run keeps its
- * morning light from then to its end (Game's beyondShown).
+ * Every view, in the order shot: by the time of day, then Phase 4's sets. Breakfast is first: the busiest frame the
+ * README promises (everyone at the cookhouse), whose draw calls the SHOT line carries (R3-2). The ending is last, as
+ * the run keeps its morning light from then to its end (Game's beyondShown).
  */
 export const SHOTS: readonly ShotName[] = [
+  'base-breakfast',
   'base-afternoon', 'corridor-afternoon',
   'base-dusk', 'corridor-dusk',
   'base-night', 'corridor-night', 'corridor-night-lantern', 'hide-night',
@@ -85,6 +89,31 @@ export function lumaOf(rgba: Uint8ClampedArray): Luma {
   values.sort();
   const rank = (p: number): number => values[Math.max(0, Math.ceil((n * p) / 100) - 1)];
   return { mean: round4(sum / n), p10: round4(rank(10)), p90: round4(rank(90)) };
+}
+
+/**
+ * The mean luma of the middle half of a `width` x `height` RGBA frame each way (its centre quarter by area), to 4
+ * places, as lumaOf weighs it: what a vignette at the edges leaves alone (R3-4). 0 for an empty frame.
+ */
+export function centreLuma(rgba: Uint8ClampedArray, width: number, height: number): number {
+  const x0 = Math.floor(width / 4), y0 = Math.floor(height / 4);
+  const x1 = x0 + Math.max(1, Math.floor(width / 2)), y1 = y0 + Math.max(1, Math.floor(height / 2));
+  const [wr, wg, wb] = LUMA_WEIGHTS;
+  let sum = 0, n = 0;
+  for (let y = y0; y < Math.min(y1, height); y++) {
+    for (let x = x0; x < Math.min(x1, width); x++) {
+      const i = 4 * (y * width + x);
+      sum += (wr * rgba[i] + wg * rgba[i + 1] + wb * rgba[i + 2]) / 255;
+      n++;
+    }
+  }
+  return n === 0 ? 0 : round4(sum / n);
+}
+
+/** What a SHOT line carries: the frame's luma, its centre half's mean (centreLuma), and the draw calls it took. */
+export interface ShotReading extends Luma {
+  centre: number;
+  calls: number;
 }
 
 /** The line that stops the page early, for the script to report. */
@@ -190,6 +219,10 @@ async function jump(game: Game, tp: TimePoint): Promise<void> {
   game.night.clear();
 }
 
+/** Where the breakfast view stands: north of the cookhouse's eating arc, looking south over it to the cookhouse's door. */
+const BREAKFAST_AT = { x: -20, z: -4 };
+const COOKHOUSE_DOOR = { x: -20, z: 10.8 };
+
 /** At the fire: from the fireside spot, looking at the campfire, the people about. */
 const base = (tp: TimePoint): View => async (game) => {
   await jump(game, tp);
@@ -282,11 +315,21 @@ async function filmScene(game: Game, call: SceneCall, at: number, lights: number
  * keeps none of its reads of CONFIG.
  */
 function views(): Record<ShotName, View> {
-  /** The day's afternoon, its dusk, and its night a second after the Husks rise (NIGHTS.riseAt). */
+  /**
+   * Breakfast (the README's check: t 30 of day 1, everyone at the cookhouse), the day's afternoon, its dusk, and its
+   * night a second after the Husks rise (NIGHTS.riseAt).
+   */
+  const BREAKFAST: TimePoint = { day: DAY, phase: 'day', t: 30 };
   const AFTERNOON: TimePoint = { day: DAY, phase: 'day', t: CONFIG.DAY * 0.7 };
   const DUSK: TimePoint = { day: DAY, phase: 'dusk', t: CONFIG.DUSK / 3 };
   const NIGHT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
   return {
+    // The crowd at the cookhouse's eating arc, the cookhouse behind them.
+    'base-breakfast': async (game) => {
+      await jump(game, BREAKFAST);
+      const { x, z } = BREAKFAST_AT;
+      stand(game, x, z, yawToward(x, z, COOKHOUSE_DOOR.x, COOKHOUSE_DOOR.z), -0.08);
+    },
     'base-afternoon': base(AFTERNOON),
     'base-dusk': base(DUSK),
     'base-night': base(NIGHT),
@@ -316,22 +359,26 @@ function views(): Record<ShotName, View> {
   };
 }
 
-/** Reads the luma of the frame on the canvas: call it in the frame's own task, before the browser clears the buffer. */
-function lumaReader(canvas: HTMLCanvasElement): () => Luma {
+/**
+ * Reads the frame on the canvas: its luma, its centre half's, and the draw calls it took (renderer.info counts a whole
+ * frame, every pass in it: gfx/finish). Call it in the frame's own task, before the browser clears the buffer.
+ */
+function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
   const small = Object.assign(canvas.ownerDocument.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
   const ctx = small.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('no 2D canvas to read the luma with');
   return () => {
     ctx.drawImage(canvas, 0, 0, LUMA_W, LUMA_H);
-    return lumaOf(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data);
+    const { data } = ctx.getImageData(0, 0, LUMA_W, LUMA_H);
+    return { ...lumaOf(data), centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls };
   };
 }
 
 /**
- * SETTLE_MS and SETTLE_FRAMES of frames, then the luma of the last. The run's frame was drawn in an animation-frame
+ * SETTLE_MS and SETTLE_FRAMES of frames, then the reading of the last. The run's frame was drawn in an animation-frame
  * callback asked for before this one (Game asks for its next at the top of each), so it is on the canvas here.
  */
-async function settle(read: () => Luma): Promise<Luma> {
+async function settle(read: () => ShotReading): Promise<ShotReading> {
   const from = performance.now();
   for (let n = 1; ; n++) {
     await nextFrame();
@@ -340,7 +387,7 @@ async function settle(read: () => Luma): Promise<Luma> {
 }
 
 /** Logs the view's SHOT line and waits for the script to take its picture. */
-function taken(name: ShotName, luma: Luma): Promise<void> {
+function taken(name: string, luma: ShotReading): Promise<void> {
   const win = window as unknown as ShotsWindow;
   return new Promise((done) => {
     win.__shotTaken = () => {
@@ -365,7 +412,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
     const style = canvas.ownerDocument.createElement('style');
     style.textContent = '.touch { display: none !important; }';
     canvas.ownerDocument.head.append(style);
-    const read = lumaReader(canvas), all = views();
+    const read = frameReader(game, canvas), all = views();
     const shoot = async (name: ShotName): Promise<void> => {
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
