@@ -27,9 +27,10 @@ export const HELD_NIGHT: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHT /
 /**
  * The hemisphere light's intensity, off, for each unit of the sky's light that held would give (its intensity times
  * skyLight of the sky its map is of: sky.env × skyLight(sky)). Set on the M5 with ?env=off, so Low's afternoon and dusk
- * views come within 5 % of Low held's (R5-10).
+ * views come within 5 % of Low held's (R5-10): at 7, base-afternoon +0.2 %, corridor-afternoon -0.3 %, base-dusk
+ * -0.5 %, corridor-dusk -3.5 % (3.2 left the corridor 27 % dark).
  */
-export const ENV_HEMI = 3.2;
+export const ENV_HEMI = 7;
 
 /**
  * 'live': baked again as the sky moves. 'held': the day map or the night map, baked once, scaled to the sky. 'off': no
