@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { TOKENS, codeOnly, isComment } from './codeOnly';
@@ -114,4 +114,12 @@ test('src/story is pure', () => {
 
 test('the texture painters and their slices are pure, so a worker can run them', () => {
   for (const f of ['src/render/gfx/painters.ts', 'src/render/gfx/paintSlices.ts']) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
+});
+
+test('the paint kit, the base builders\' pure modules and the look page\'s helpers are pure', () => {
+  // Later tasks put pure modules in these two directories and never edit this test; a directory not yet made has none.
+  const dirs = ['src/render/gfx/paint', 'src/render/base/pure'].filter((d) => existsSync(d));
+  const files = [...dirs.flatMap(allFiles), 'src/dev/look.ts'];
+  expect(files).toContain('src/dev/look.ts');
+  for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });
