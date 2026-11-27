@@ -53,7 +53,8 @@ export const OBJECTIVES: Record<MissionId, string> = {
   place: 'Work a duty with three different people.',
   test: 'Finish Mara\'s sprint along the wall.',
   firstrun: 'Go out with Mara into the first zone.',
-  rescue: 'Keep watch for anyone who doesn\'t come back from a run.',
+  // It starts only out in the player's own zone, late on a day they run (rescue.ts tryStart): never at the gates.
+  rescue: "Runners don't all come back. On a day you run, stay out late in your zone, and look.",
   forecast: 'Learn which walls will move in the next few nights.',
   whisper: 'Kit has seen something out of the way, by day. Find out what.',
   ready: 'Ask Ewan to build what the fire needs.',
