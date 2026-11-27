@@ -477,3 +477,19 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     expect(said('arlo', 'home')).not.toMatch(/in the dark/i);
   });
 });
+
+describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
+  test("Fen speaks of the kid in Act 4 only once it is born (her step 4), and five people no longer open Act 4 alike", () => {
+    // The way out found on day 30: the rescue's days are long past by Act 4.
+    const flags = { ...met('fen'), ...doneTo('exit', 30) };
+    const act4 = (more: Record<string, number> = {}) =>
+      [41, 42, 43, 44].map((day) => talkOf(SCRIPTS.fen, { day, act: 4, rescue: 'home', trust: 40, flags: { ...flags, ...more } }).lines[0]);
+    expect(actFor(flags, 41, true)).toBe(4);
+    expect(act4().join(' ')).not.toMatch(/\bkid\b/i);
+    expect(act4({ 'story.fen.1': 20, 'story.fen.2': 22, 'story.fen.3': 24, 'story.fen.4': 27 }).join(' ')).toMatch(/\bkid\b/i);
+    // Nobody's Act 4 line opens "Whatever's coming" or "Whatever comes".
+    for (const [id, s] of Object.entries(SCRIPTS)) {
+      for (const l of s.everyday.filter((x) => x.when?.act?.includes(4))) expect(l.text, `${id}: ${l.text}`).not.toMatch(/^Whatever(?:'s)? com/);
+    }
+  });
+});

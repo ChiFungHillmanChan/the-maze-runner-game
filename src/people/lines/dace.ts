@@ -254,7 +254,7 @@ export const DACE: Script = {
     { text: 'Mind where you put your feet out there. The trees are the least of what falls.', when: { act: [2] } },
     { text: "You've got quiet on your feet lately. I notice. Hm.", when: { act: [3] } },
     { text: "Sleeping badly? Everyone is, lately. Don't take it as a sign.", when: { act: [3] } },
-    { text: "Whatever's coming, {name}, I'll walk it. Don't ask me to like it.", when: { act: [4] } },
+    { text: "When it's time, {name}, I'll walk it. Don't ask me to like it.", when: { act: [4] } },
     { text: 'Axe is sharp. Timber is cut. I can do no more than that.', when: { act: [4] } },
     { text: 'Stay out from under the trees when Bram is felling. He shouts once. Once.', when: { days: [1, 3] } },
     { text: "You'll find your feet, or you won't. Either way, mind the axe.", when: { days: [1, 3] } },

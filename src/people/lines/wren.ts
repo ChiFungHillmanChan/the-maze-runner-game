@@ -278,7 +278,7 @@ export const WREN: Script = {
     { text: 'Eat something before you go out. People forget. Then they are no use to anyone.', when: { act: [2] } },
     { text: "You've been sniffing about lately. Don't think I haven't noticed. I'm not angry. Not yet.", when: { act: [3] } },
     { text: "The beans have come up and nobody's said a word. That's how you know it's a bad time.", when: { act: [3] } },
-    { text: "Whatever's coming, I'll walk it. I've sewn the lid on the jar a good deal tighter.", when: { act: [4] } },
+    { text: "I've sewn the lid on the jar a good deal tighter. If we're going, it comes with me.", when: { act: [4] } },
     { text: "You've the look of someone who's decided. Good. I'd rather follow that than guess.", when: { act: [4] } },
     { text: "Walk between the rows, not on them. Bram won't tell you. I will.", when: { days: [1, 3] } },
     { text: "You'll want to sleep all the time, the first days. Let yourself.", when: { days: [1, 3] } },

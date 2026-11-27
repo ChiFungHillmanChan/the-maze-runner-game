@@ -1,4 +1,5 @@
 import { CONFIG } from '../../config';
+import { F } from '../../story/ids';
 import type { Effect, Reply, Script } from '../talk';
 
 // Lio, the builder's hand and one of the whisperers (spec §6.2; §7, beats 9 and 12): jumpy, tired and kind, and he
@@ -235,7 +236,10 @@ export const LIO: Script = {
     { text: 'Ewan says I hold things better than I did. From Ewan, that is a speech.', when: { act: [2] } },
     { text: "I'm not sleeping again, and it's worse than before. Don't ask. Please ask. No, don't.", when: { act: [3] } },
     { text: "If you ever think I'm hiding something, I am. Sorry. I'm very bad at it.", when: { act: [3] } },
-    { text: "They say it's tonight or tomorrow. Either way I've packed. Twice. I unpacked it and did it again.", when: { act: [4] } },
+    // Act 4: tonight or tomorrow only once Rook has called the council (rook.council); before it, he watches Rook.
+    { text: "They say it's tonight or tomorrow. Either way I've packed. Twice. I unpacked it and did it again.", when: { act: [4], flag: F.council } },
+    { text: 'Ewan gave me a firebrand to hold. I held it as though it was asleep.', when: { act: [4], flag: F.council } },
+    { text: "Everyone keeps looking at Rook as if he's about to say something. I keep looking at him too. He's noticed.", when: { act: [4] } },
     { text: 'Ewan gave me a firebrand to hold. I held it as though it was asleep.', when: { act: [4] } },
     { text: "You'll get used to the noise at night, they tell me. I'm still waiting.", when: { days: [1, 3] } },
     { text: "If Ewan scowls at you, it isn't you. That's just his face. I asked.", when: { days: [1, 3] } },

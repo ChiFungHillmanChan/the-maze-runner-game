@@ -230,7 +230,7 @@ export const BRAM: Script = {
     { text: "Steady pace, that's the trick. Rush it and you're done by noon and no use to anyone by supper.", when: { dutyToday: true } },
     // The last act, then the whisperers' act (the resin once the whispers are heard), then the runners' act.
     { text: "I sowed a late row today. Sowing is a kind of promise, I think. I keep making them.", when: { act: [4] } },
-    { text: "Whatever comes, the ground still wants turning. I'll be out there, if you need a quiet hour.", when: { act: [4] } },
+    { text: "The ground still wants turning, come what may. I'll be out there, if you need a quiet hour.", when: { act: [4] } },
     // Ewan's plan is his to tell: Bram says he will until Ewan has (ewan.fire), then that he has.
     { text: "Ewan has been asking after resin. Tap the day's tree if you pass it, and take it to the workbench. One more in the pot for him.", when: { flag: mission('whisper'), notFlag: F.fire, act: [3, 4] } },
     { text: "I've felled enough logs to roof a hut. Ewan has a plan. He'll tell you, slowly, when he's ready.", when: { flag: mission('whisper'), notFlag: F.fire, act: [3, 4] } },

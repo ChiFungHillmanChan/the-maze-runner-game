@@ -308,7 +308,7 @@ export const CASS: Script = {
       ],
     },
     duskFour: {
-      lines: ["Whatever Rook decides, I'll be at the gate. If you can't find me, hum."],
+      lines: ["When it comes to it, I'll be at the gate. If you can't find me, hum."],
       replies: [
         { text: 'Low, low, high, long.', next: 'end' },
         { text: "I'll find you.", next: 'end' },
@@ -341,7 +341,7 @@ export const CASS: Script = {
     { text: 'The walls sound different from outside the gates. Listen for it. Most people never do.', when: { act: [2] } },
     { text: "The nights are louder than they were. Or I'm listening harder. I can't tell which, and I don't like that.", when: { act: [3] } },
     { text: 'People have stopped humming at their work. I notice when a sound goes.', when: { act: [3] } },
-    { text: "Whatever's decided at the fire, I want to hear the far side once more first.", when: { act: [4] } },
+    { text: 'Before we go anywhere, I want to hear the far side once more.', when: { act: [4] } },
     { text: "I've been humming louder lately. So anyone who needs to can find me.", when: { act: [4] } },
     { text: "Sit in the shade when you can. Nobody's legs work properly, the first few days.", when: { days: [1, 3] } },
     { text: "You're still finding your bearings. That's all right. We all had to, once.", when: { days: [1, 3] } },

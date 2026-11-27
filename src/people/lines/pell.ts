@@ -79,11 +79,14 @@ export const PELL: Script = {
       ],
       replies: introReplies,
     },
+    // Asked for the chart at the intro, by anyone: a newcomer is not a runner yet, and a runner met late is one already, so
+    // she says only who sees it, and a runner back from a first run can be shown the board.
     notYet: {
-      lines: ["No. Sorry. Not yet. Only the runners see it. It isn't me being difficult. It's just how it's done."],
+      lines: ["Only the runners see it. It isn't me being difficult, it's just how it's done. If you run, come and find me by day."],
       replies: [
         { text: 'All right. I understand.', next: 'end' },
         { text: "Who decides who's a runner?", next: 'mara' },
+        askBoard,
       ],
     },
     mara: {
@@ -233,9 +236,9 @@ export const PELL: Script = {
     },
     mark: {
       lines: [
-        "Marl came back at dusk by the east side that day, because the chart said the east corridor was clear. I hadn't drawn it again. It had changed in the night.",
+        "Garnet came back at dusk by the east side that day, because the chart said the east corridor was clear. I hadn't drawn it again. It had changed in the night.",
         "It had become a dead end. That's all it was. A dead end, and not enough light left to find the way out of it.",
-        "Marl didn't make it back before the gates shut. Everyone says it was the walls. It was my chart.",
+        "Garnet didn't make it back before the gates shut. Everyone says it was the walls. It was my chart.",
       ],
       replies: [
         { text: 'It was the walls, Pell.', next: 'end', effects: step(2) },

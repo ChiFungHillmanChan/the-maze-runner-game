@@ -397,3 +397,19 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     }
   });
 });
+
+describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
+  const cass = SCRIPTS.cass, ivo = SCRIPTS.ivo, oren = SCRIPTS.oren;
+  test('Act 4 is true on both sides of the council: Oren waits for Rook to ask only until he has, and nobody says nothing is decided', () => {
+    const dusk = (flags: Record<string, number>) => lines(oren, { act: 4, phase: 'dusk', day: 41, flags: flagsOf('oren', flags) }).join(' ');
+    expect(dusk({})).toMatch(/about to ask/);
+    expect(dusk({ 'rook.council': 0 })).not.toMatch(/about to ask/);
+    const act4 = [...ivo.everyday, ...cass.everyday].filter((l) => l.when?.act?.includes(4)).map((l) => l.text);
+    expect(act4.join('\n')).not.toMatch(/nobody will tell me|Whatever's decided/i);
+    expect([...cass.nodes.duskFour.lines, ...ivo.nodes.duskFour.lines].join(' ')).not.toMatch(/Whatever Rook decides/i);
+  });
+
+  test("Oren's grudge at his lowest trust is true for a newcomer who never took Rook's walk round", () => {
+    expect(oren.nodes.wary.lines.join(' ')).not.toMatch(/\btour\b|walk(ed)? you round/i);
+  });
+});

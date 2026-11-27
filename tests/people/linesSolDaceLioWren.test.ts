@@ -466,3 +466,20 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     }
   });
 });
+
+describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
+  test("Lio says it is tonight or tomorrow only once Rook has called the council", () => {
+    const lio = script('lio');
+    const TONIGHT = /tonight or tomorrow/i;
+    const heardIn = (flags: Record<string, number>) =>
+      [40, 41, 42, 43].map((day) => openTalk(lio, ctx('lio', { day, act: 4, trust: 30, flags: { 'met.lio': 1, ...flags } }))).flatMap((t) => (t?.kind === 'talk' ? [t.view.lines[0]] : []));
+    expect(heardIn({}).join(' ')).not.toMatch(TONIGHT);
+    expect(heardIn({ [F.council]: 40 }).join(' ')).toMatch(TONIGHT);
+  });
+
+  test('Dace and Wren do not open Act 4 alike', () => {
+    const act4 = (id: 'dace' | 'wren') => script(id).everyday.filter((l) => l.when?.act?.includes(4)).map((l) => l.text);
+    for (const d of act4('dace')) for (const w of act4('wren')) expect(d.slice(0, 20), `${d} | ${w}`).not.toBe(w.slice(0, 20));
+    expect([...act4('dace'), ...act4('wren')].filter((l) => /I'll walk it/.test(l)).length).toBeLessThanOrEqual(1);
+  });
+});
