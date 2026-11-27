@@ -1,12 +1,14 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { AVAILABLE, presetValues } from '../../../src/render/gfx/settings';
+import { presetValues } from '../../../src/render/gfx/settings';
 import type { Device, GraphicsValues, SettingKey } from '../../../src/render/gfx/settings';
 import { KeepSmooth, STEP_ORDER, nextStep, scaleFloor } from '../../../src/render/gfx/smooth';
 
 const desk: Device = { touch: false, shortSide: 1080 };
 const ALL: ReadonlySet<SettingKey> = new Set<SettingKey>(Object.keys(presetValues('high', desk)).filter((k) => k !== 'pixelBudget') as SettingKey[]);
 const NONE: ReadonlySet<SettingKey> = new Set();
+/** The settings stage 0 showed (R3-1), declared here so the test that pins its stepping keeps pinning it as AVAILABLE grows. */
+const STAGE0: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
 
 type Out = ReturnType<KeepSmooth['frame']>;
 
@@ -68,8 +70,8 @@ test('unavailable or blocked settings are skipped', () => {
   expect(nextStep(v, new Set<SettingKey>(['ao', 'shadows']), ALL)).toEqual({ key: 'grass', to: 'short' });
   expect(nextStep(v, NONE, new Set<SettingKey>(['grass']))).toEqual({ key: 'grass', to: 'short' });
   expect(nextStep(v, NONE, NONE)).toBeNull();
-  // Today (stage 0) only shadows is both a step and shown.
-  expect(nextStep(v, NONE, AVAILABLE)).toEqual({ key: 'shadows', to: 'medium' });
+  // In stage 0 only shadows was both a step and shown.
+  expect(nextStep(v, NONE, STAGE0)).toEqual({ key: 'shadows', to: 'medium' });
 });
 
 /** A device whose frame rate rises with each effect step taken, as 1 / scale² for resolution. */

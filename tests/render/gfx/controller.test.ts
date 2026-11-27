@@ -38,6 +38,12 @@ class FakeView implements GraphicsView {
   }
 }
 
+/**
+ * The settings stage 0 showed (R3-1): the default the tests below run on, so they keep testing what they tested when
+ * AVAILABLE grows. A test that wants the settings shown today passes AVAILABLE itself.
+ */
+const STAGE0: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
+
 interface Rig {
   kv: FakeKV;
   c: GraphicsController;
@@ -54,7 +60,7 @@ function rig(
   const settings = opts.settings ?? loadGraphics(kv, d, opts.legacy ?? 'high', fallback);
   const notices: string[] = [];
   const view = new FakeView();
-  const c = new GraphicsController(kv, settings, d, () => fallback, (t) => notices.push(t), opts.available);
+  const c = new GraphicsController(kv, settings, d, () => fallback, (t) => notices.push(t), opts.available ?? STAGE0);
   if (opts.attach !== false) c.attach(view);
   return { kv, c, view, notices };
 }
@@ -81,7 +87,7 @@ function play(c: GraphicsController, full: number, until: () => boolean, limit =
   return t;
 }
 
-/** Soft corner shadows and grass shown too, which AVAILABLE does not yet show, so a test can step past shadows (F-A2). */
+/** Soft corner shadows and grass shown too, which STAGE0 does not show, so a test can step past shadows (F-A2). */
 const STEPPED: ReadonlySet<SettingKey> = new Set<SettingKey>(['ao', 'shadows', 'grass', 'detail', 'dynamicRes']);
 
 /**
