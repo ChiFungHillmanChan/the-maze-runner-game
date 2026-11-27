@@ -7,8 +7,8 @@
 // preset opens src/dev/shots.ts's page (?shots=1&preset=<p>) in headless Chrome and, over the DevTools protocol, takes a
 // picture each time the page logs a SHOT line: <dir>/<preset>-<view>.png. Each view's luma, as the page measured it, goes
 // to <dir>/luma.json ({preset: {view: {mean, p10, p90}}}, merged into the file already there). --only shoots some views
-// (the page's ?only=); --query adds flags to the page's URL; --timeout is the seconds a preset may take (240 at the
-// least). Chrome gets a fresh temporary profile for each preset (removed after), so the real profile and its save slots
+// (the page's ?only=); --query adds flags to the page's URL; --timeout is the seconds a preset may take (240 by
+// default). Chrome gets a fresh temporary profile for each preset (removed after), so the real profile and its save slots
 // are never opened; the run plays in slot 3. Node only, no dependencies. Exits non-zero if a preset did not finish.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
