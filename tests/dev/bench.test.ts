@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { EDGE_COUNT, MID, N, cellIdx, edgeBetween } from '../../src/core/grid';
 import { isPhone } from '../../src/render/gfx/settings';
-import { benchDevice, benchPreset, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
+import { benchDevice, benchPreset, benchRequested, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
 
 /** The end time of each interval, from the first starting at 0. */
 const stamps = (intervals: readonly number[]): number[] => {
@@ -122,4 +122,12 @@ test('benchPreset: bench=1 with a preset, high without one, null otherwise', () 
   expect(benchPreset('?bench=1&preset=auto')).toBeNull();
   expect(benchPreset('?preset=low')).toBeNull();
   expect(benchPreset('')).toBeNull();
+});
+
+test('one ?bench= parser', () => {
+  expect(benchRequested('?bench=1&preset=low')).toBe(true);
+  expect(benchRequested('?bench=%31')).toBe(true);
+  expect(benchRequested('?bench=10')).toBe(false);
+  expect(benchRequested('?drill=lose-context')).toBe(false);
+  expect(benchPreset('?bench=%31&preset=low')).toBe('low'); // benchPreset reads it the same way
 });

@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { FRAME_FIT_MS, needsTest, type Measured } from '../../../src/render/gfx/auto';
 import type { AutoRecord, Device } from '../../../src/render/gfx/settings';
-import { LoadTest, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
+import { LoadTest, QUIET_TIMEOUT_MS, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, settleWithin, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
@@ -348,4 +348,50 @@ test('a context lost while the load test is marked counts as the test failing: A
   expect(lostDuringTest(true, INTEL)).toEqual({ renderer: INTEL, preset: 'low', measured: [] });
   expect(lostDuringTest(false, INTEL)).toBeNull(); // Test again, or no test: nothing is saved
   expect(testRecord(INTEL, desktop, [], null)).toBeNull(); // and the aborted test's own [] saves nothing after it
+});
+
+test('settleWithin settles with the promise, or at the timeout, whichever is first, and clears its timer', async () => {
+  expect(QUIET_TIMEOUT_MS).toBe(10_000);
+  const timers: { fn: () => void; ms: number; cancelled: boolean }[] = [];
+  const later = (fn: () => void, ms: number): (() => void) => {
+    const t = { fn, ms, cancelled: false };
+    timers.push(t);
+    return () => {
+      t.cancelled = true;
+    };
+  };
+  const state = (p: Promise<void>) => {
+    const s = { done: false };
+    void p.then(() => (s.done = true));
+    return s;
+  };
+
+  // The promise first: the timer is cleared.
+  let settle!: () => void;
+  const first = state(settleWithin(new Promise<void>((done) => (settle = done)), 500, later));
+  await Promise.resolve();
+  expect(first.done).toBe(false);
+  expect(timers.map((t) => t.ms)).toEqual([500]);
+  settle();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(first.done).toBe(true);
+  expect(timers[0].cancelled).toBe(true);
+
+  // The timeout first: a promise that never settles does not hold it.
+  const second = state(settleWithin(new Promise<void>(() => {}), 500, later));
+  await Promise.resolve();
+  expect(second.done).toBe(false);
+  timers[1].fn();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(second.done).toBe(true);
+
+  // A promise that rejects has settled too: nothing throws, the timer is cleared.
+  const third = state(settleWithin(Promise.reject(new Error('no')), 500, later));
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(third.done).toBe(true);
+  expect(timers[2].cancelled).toBe(true);
 });

@@ -60,7 +60,7 @@ const settings = loadSettings(kv);
 // The dev benchmark (?bench=1, dev server only) plays with touch mode's engagement, for want of a pointer lock in a headless
 // browser; graphics still sees a desktop (device below). It overwrites this profile's graphics settings and save slot 3,
 // never slots 1 and 2: run it only on a throwaway profile, as scripts/bench.sh does.
-const benchPage = import.meta.env.DEV && /[?&]bench=1\b/.test(location.search);
+const benchPage = import.meta.env.DEV && bench.benchRequested(location.search);
 let touchMode = touchModeAtLoad(
   touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: benchPage ? '?touch=1' : location.search }),
 );
@@ -219,6 +219,7 @@ const flow = createGraphicsFlow({
   kv, graphics, rendererName, chip, device, legacyQuality: settings.quality,
   probe: (signal) => runProbe(renderer, device, signal),
   quiet, title, card, overlay, settings: settingsPanel,
+  testCover: (on) => document.documentElement.classList.toggle('gfx-testing', on),
   run: () => game,
   page: { hidden: () => document.hidden, exitPointerLock: () => document.exitPointerLock(), reload: () => location.reload() },
   idle: onIdle,

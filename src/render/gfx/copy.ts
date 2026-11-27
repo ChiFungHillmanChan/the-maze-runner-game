@@ -35,6 +35,13 @@ export function crashNotice(to: LoweredTo): string {
   return `Shiftwall didn't start properly last time, so graphics are now ${PRESET_LABEL[to]}.`;
 }
 
+/** After a run whose build threw: said while the player is there, so not "last time". */
+export function buildFailedNotice(to: LoweredTo): string {
+  if (to === 'lowest') return "The run couldn't be set up. Graphics are already at their lowest.";
+  if (to === 'custom') return "The run couldn't be set up, so your Custom graphics are now turned down. Try again.";
+  return `The run couldn't be set up, so graphics are now ${PRESET_LABEL[to]}. Try again.`;
+}
+
 /** After a lost graphics context: where it restarted; null when nothing was lowered and there is no preset to name. */
 export function restoredNotice(to: LoweredTo | null): string {
   if (to === null) return 'Graphics restarted.';

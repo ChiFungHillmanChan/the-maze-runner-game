@@ -113,6 +113,24 @@ export class LoadTest {
   }
 }
 
+/** The longest the load's test, and Test again, wait for the people to load: a kit that never arrives must not hold them (R22c). */
+export const QUIET_TIMEOUT_MS = 10_000;
+
+/**
+ * Settles when `p` settles (kept or broken) or after `ms`, whichever comes first, and then clears its timer. `later` is
+ * the page's timer: it runs `fn` after `ms` and returns a cancel.
+ */
+export function settleWithin(p: Promise<unknown>, ms: number, later: (fn: () => void, ms: number) => () => void): Promise<void> {
+  return new Promise<void>((done) => {
+    const cancel = later(done, ms);
+    const settled = (): void => {
+      cancel();
+      done();
+    };
+    p.then(settled, settled);
+  });
+}
+
 /** A warm-up step starts only with at least this many ms of the idle slice left; with less it waits for the next slice. */
 export const WARM_STEP_MIN_IDLE_MS = 4;
 

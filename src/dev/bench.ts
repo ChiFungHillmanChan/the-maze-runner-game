@@ -28,11 +28,15 @@ export const START_CAP_MS = 60_000;
 
 const PRESETS: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
 
+/** Whether the page asked for the benchmark (?bench=1): the one reading of it, which main.ts shares with benchPreset. */
+export function benchRequested(search: string): boolean {
+  return new URLSearchParams(search).get('bench') === '1';
+}
+
 /** What the page asked for: the preset of ?bench=1&preset=<p> (high when none is named), or null for no benchmark or a bad preset. */
 export function benchPreset(search: string): Preset | null {
-  const q = new URLSearchParams(search);
-  if (q.get('bench') !== '1') return null;
-  const p = q.get('preset') ?? 'high';
+  if (!benchRequested(search)) return null;
+  const p = new URLSearchParams(search).get('preset') ?? 'high';
   return PRESETS.find((x) => x === p) ?? null;
 }
 

@@ -1577,8 +1577,6 @@ input {
   color: #f2e8cc;
 }
 
-/* Show frame rate: top right under the pages count, over the run but under the menus; in touch mode under the
-   Journal and Pause buttons. */
 /* Show frame rate: under the mini map (top 52px, 132px square), so it never covers the map (R22q). */
 .fps-counter {
   position: absolute;
@@ -1631,6 +1629,12 @@ html.touch-input .fps-counter {
 .menu-settings {
   z-index: 60;
   align-items: flex-start;
+}
+
+/* While Settings' Test again measures, its test scene draws on the page's one canvas: the panel's backdrop is the .menu
+   one made opaque, so no scene shows through. */
+html.gfx-testing .menu-settings {
+  background: #060504;
 }
 
 /* Settings carries the whole key list, so it scrolls on short windows (the mouse is free in every menu), and by

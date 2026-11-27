@@ -1,10 +1,10 @@
 import type { KV, QualitySetting } from '../core/save';
 import type { Measured } from '../render/gfx/auto';
 import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/controller';
-import { crashNotice } from '../render/gfx/copy';
+import { buildFailedNotice } from '../render/gfx/copy';
 import { START_OK_MS, markStarted, markStarting } from '../render/gfx/crashGuard';
 import { presetOf, type Device } from '../render/gfx/settings';
-import { LoadTest, lostDuringTest, testRecord } from '../render/gfx/startup';
+import { LoadTest, QUIET_TIMEOUT_MS, lostDuringTest, settleWithin, testRecord } from '../render/gfx/startup';
 import { TESTING_LINE, cardLine, type CardFacts } from './graphicsCard';
 
 // The graphics test's orchestration: Auto tests this computer once the title is quiet, the very first start shows what
@@ -38,6 +38,8 @@ export interface FlowDeps {
   card: { readonly isOpen: boolean; show(text: string, play: () => void, settings: () => void): void; setText(text: string): void; hide(): void };
   overlay: { lost(): void; restored(): void; gaveUp(reload: () => void): void };
   settings: { readonly isOpen: boolean; open(tab: 'graphics'): void };
+  /** Covers Settings' panel while Test again measures (the test's scene draws on the page's one canvas behind it); main: `<html>`'s gfx-testing class. */
+  testCover(on: boolean): void;
   /** The run now open, if any. */
   run(): FlowRun | null;
   page: { hidden(): boolean; exitPointerLock(): void; reload(): void };
@@ -77,7 +79,7 @@ export interface GraphicsFlow {
   runBuilt(): void;
   /** The run closed: a built run's mark still pending is cleared. */
   runClosed(): void;
-  /** The run's build threw: one preset lower and the mark cleared; returns what the title says. */
+  /** The run's build threw: one preset lower and the mark cleared; returns what the title says (the run did not start: the player is told so, not "last time"). */
   runFailed(): string;
 }
 
@@ -209,6 +211,9 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     });
   }, () => page.hidden());
 
+  /** Settles once the people have loaded or failed to, or QUIET_TIMEOUT_MS on: a kit that never arrives holds no test. */
+  const quietWithin = (): Promise<void> => settleWithin(deps.quiet, QUIET_TIMEOUT_MS, deps.later);
+
   /**
    * Test again in Settings (R18d): once the page is quiet, runs the test, or joins the one running. A run stops drawing
    * while it measures, as both draw with the one renderer; after, the same run if still open takes its size afresh (the
@@ -217,13 +222,15 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
   async function testAgain(): Promise<void> {
     testFromSettings = true;
     try {
-      await deps.quiet;
+      await quietWithin();
       if (!settings.isOpen) return; // closed while the people loaded
       const run = deps.run();
-      run?.stop();
+      deps.testCover(true); // the test's scene must not show through the panel (M18)
       try {
+        run?.stop();
         await runTest();
       } finally {
+        deps.testCover(false);
         if (run && run === deps.run()) {
           run.view.resize();
           if (!contextLost) run.start(); // else it draws again once the context is back
@@ -257,8 +264,8 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
       return testing;
     },
     armLoadTest(enabled: boolean): void {
-      if (!enabled) loadTest.cancel();
-      void deps.quiet.then(() => deps.idle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
+      if (!enabled) return loadTest.cancel();
+      void quietWithin().then(() => deps.idle(() => loadTest.go(), LOAD_TEST_IDLE_MS));
     },
     visibilityChanged: () => loadTest.shown(),
     // A reload or a closed tab while the load test runs is no crash (R18k), nor one under a run that has drawn frames
@@ -305,7 +312,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     // A run's build threw (R22m): the settings go one preset lower (never heavier in any setting), and the mark is
     // cleared as dealt with.
     runFailed(): string {
-      const notice = crashNotice(graphics.lowerOne(rendererName));
+      const notice = buildFailedNotice(graphics.lowerOne(rendererName));
       markStarted(kv); // dealt with: the next load does not lower again
       return notice;
     },

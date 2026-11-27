@@ -131,8 +131,9 @@ function rig(legacy: 'auto' | 'high' | 'low' = 'auto') {
   const settings = new FakeSettings();
   const page = new FakePage();
   const logs: string[] = [];
+  const covers: boolean[] = [];
   const r = {
-    kv, graphics, notices, probes, idles, timers, title, card, overlay, settings, page, logs,
+    kv, graphics, notices, probes, idles, timers, title, card, overlay, settings, page, logs, covers,
     run: null as FakeRun | null,
     standing: null as string | null,
     settleQuiet: (): void => settle(),
@@ -147,6 +148,7 @@ function rig(legacy: 'auto' | 'high' | 'low' = 'auto') {
     kv, graphics, rendererName: NVIDIA, chip: CHIP, device: desk, legacyQuality: legacy,
     probe: (signal) => new Promise<Measured[]>((answer) => probes.push({ signal, answer })),
     quiet, title, card, overlay, settings, page,
+    testCover: (on) => void covers.push(on),
     run: () => r.run,
     idle: (fn, timeout) => void idles.push({ fn, timeout }),
     later: (fn, ms) => {
@@ -473,13 +475,93 @@ test('the first start shows the card until Play, which marks the first run done 
   expect(k.card.text).toBe("We couldn't test this computer yet. You chose Low.");
 });
 
-test('a build that throws lowers one preset, clears the mark and returns the notice', () => {
+test('a build that throws lowers one preset, clears the mark and returns the build-failed notice, not "last time"', () => {
   const r = rig('high');
   r.flow.armLoadTest(false);
   r.flow.stopTests();
   r.flow.runBuilding();
   expect(r.mark()).toBe('high');
-  expect(r.flow.runFailed()).toBe("Shiftwall didn't start properly last time, so graphics are now Medium.");
+  expect(r.flow.runFailed()).toBe("The run couldn't be set up, so graphics are now Medium. Try again.");
   expect(r.graphics.settings.choice).toBe('medium');
   expect(r.mark()).toBeNull();
+});
+
+/** The timer the flow set for `ms`, not yet cancelled. */
+const timerFor = (r: ReturnType<typeof rig>, ms: number) => r.timers.find((t) => t.ms === ms && !t.cancelled);
+
+test('a kit that never arrives still gets the load test, 10 s in (Review Focus 4)', async () => {
+  const r = rig();
+  r.flow.armLoadTest(true);
+  await flush();
+  expect(r.idles).toEqual([]); // quiet has not settled
+  const timer = timerFor(r, 10_000);
+  expect(timer).toBeDefined();
+  timer!.fn(); // 10 s pass and the people have still not loaded
+  await flush();
+  expect(r.idles.map((i) => i.timeout)).toEqual([2000]);
+  r.idle();
+  expect(r.mark()).toBe('test');
+  expect(r.probes.length).toBe(1);
+
+  // The people loading first clears the wait.
+  const q = rig();
+  q.flow.armLoadTest(true);
+  q.settleQuiet();
+  await flush();
+  expect(timerFor(q, 10_000)).toBeUndefined();
+  expect(q.idles.length).toBe(1);
+});
+
+test('Test again waits for quiet no longer than 10 s', async () => {
+  const r = rig();
+  r.flow.armLoadTest(false);
+  const run = new FakeRun();
+  r.run = run;
+  r.settings.isOpen = true;
+  const done = r.flow.testAgain();
+  await flush();
+  expect(r.probes.length).toBe(0);
+  timerFor(r, 10_000)!.fn(); // the people never loaded
+  await flush();
+  expect(run.calls).toEqual(['stop']);
+  expect(r.probes.length).toBe(1);
+  r.probes[0].answer([{ preset: 'high', ms: 8, gpu: true }]);
+  await done;
+  expect(run.calls).toEqual(['stop', 'resize', 'start']);
+});
+
+test('Test again covers the Settings panel while it measures, and uncovers it after, even when the test throws (M18)', async () => {
+  const r = rig();
+  r.flow.armLoadTest(false);
+  r.run = new FakeRun();
+  r.settleQuiet();
+  r.settings.isOpen = true;
+  const done = r.flow.testAgain();
+  await flush();
+  expect(r.covers).toEqual([true]); // up while it measures
+  r.probes[0].answer([{ preset: 'high', ms: 8, gpu: true }]);
+  await done;
+  expect(r.covers).toEqual([true, false]);
+
+  // Settings closed while the people loaded: nothing measures, so nothing is covered.
+  const late = rig();
+  late.settings.isOpen = true;
+  const waiting = late.flow.testAgain();
+  late.settings.isOpen = false;
+  late.settleQuiet();
+  await waiting;
+  expect(late.covers).toEqual([]);
+
+  // The test throws (the run's stop does): the cover still comes off.
+  const t = rig();
+  t.flow.armLoadTest(false);
+  const run = new FakeRun();
+  run.stop = () => {
+    throw new Error('boom');
+  };
+  t.run = run;
+  t.settleQuiet();
+  t.settings.isOpen = true;
+  await expect(t.flow.testAgain()).rejects.toThrow('boom');
+  expect(t.covers).toEqual([true, false]);
 });

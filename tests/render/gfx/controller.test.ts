@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { KV } from '../../../src/core/save';
 import { GraphicsController } from '../../../src/render/gfx/controller';
 import type { GraphicsView } from '../../../src/render/gfx/controller';
-import { PRESET_LABEL, SETTING_LABEL, crashNotice, restoredNotice, stepNotice, streakNotice } from '../../../src/render/gfx/copy';
+import { PRESET_LABEL, SETTING_LABEL, buildFailedNotice, crashNotice, restoredNotice, stepNotice, streakNotice } from '../../../src/render/gfx/copy';
 import { GRAPHICS_KEY, levelsOf, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
 import type { AutoRecord, Device, GraphicsSettings, GraphicsValues, Preset, SettingKey } from '../../../src/render/gfx/settings';
 
@@ -122,6 +122,10 @@ describe('copy', () => {
     // A Custom mix has no preset to name (R22i): it came down, or could go no lower.
     expect(crashNotice('custom')).toBe("Shiftwall didn't start properly last time, so your Custom graphics are now turned down.");
     expect(crashNotice('lowest')).toBe("Shiftwall didn't start properly last time. Graphics are already at their lowest.");
+    // A run whose build threw says so, not "last time" (the player was there for it).
+    expect(buildFailedNotice('medium')).toBe("The run couldn't be set up, so graphics are now Medium. Try again.");
+    expect(buildFailedNotice('custom')).toBe("The run couldn't be set up, so your Custom graphics are now turned down. Try again.");
+    expect(buildFailedNotice('lowest')).toBe("The run couldn't be set up. Graphics are already at their lowest.");
     expect(restoredNotice('custom')).toBe('Graphics restarted, with your Custom graphics turned down.');
     expect(restoredNotice('lowest')).toBe('Graphics restarted. They are already at their lowest.');
     expect(restoredNotice(null)).toBe('Graphics restarted.');
