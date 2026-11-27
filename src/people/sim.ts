@@ -160,13 +160,14 @@ export class PeopleSim {
   /**
    * The whisperers look up from their meeting (ruling C4). While any of them stands at it (atMeeting), if one sees the
    * `player` (cover seenBy), all three break up now (cut), and the nearest says a curt line, `${name}: ${line}` (their
-   * script's caughtLine for `day`). Walking up openly costs no trust; a player seen crouched was creeping up on them,
+   * script's caughtLine for `day`, which names the player by `playerName`, the name they gave: "newcomer" while null).
+   * Walking up openly costs no trust; a player seen crouched was creeping up on them,
    * which applies `spied` to each of them still in the base (once a day: applyTrust), sets `spied.<id>` and adds
    * `They saw you creeping up.`
    * The toasts to show and the trust changes made; none when nobody saw them.
    */
   watch(
-    player: { x: number; z: number; crouched: boolean }, cover: readonly Cover[], st: PeopleState, day: number,
+    player: { x: number; z: number; crouched: boolean }, cover: readonly Cover[], st: PeopleState, day: number, playerName: string | null = null,
   ): { toasts: string[]; changes: TrustChange[] } {
     const toasts: string[] = [], changes: TrustChange[] = [];
     const meeting = WHISPERERS.filter((id) => this.atMeeting(id));
@@ -174,7 +175,7 @@ export class PeopleSim {
     const away = (p: NpcPose): number => Math.hypot(p.x - player.x, p.z - player.z);
     const near = this.current.filter((p) => WHISPERERS.includes(p.id)).reduce((a, b) => (away(b) < away(a) ? b : a));
     this.breakMeeting();
-    toasts.push(`${npcDef(near.id).name}: ${caughtLine(scriptFor(near.id), day)}`);
+    toasts.push(`${npcDef(near.id).name}: ${caughtLine(scriptFor(near.id), day, playerName)}`);
     if (player.crouched) {
       for (const { id } of this.current.filter((p) => WHISPERERS.includes(p.id))) {
         const c = applyTrust(st, id, 'spied', day);

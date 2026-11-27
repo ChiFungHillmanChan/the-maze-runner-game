@@ -14,7 +14,7 @@ import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
 import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
-import { livePeople, type PeopleState } from '../people/state';
+import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -25,12 +25,16 @@ import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type
 import type { Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
+import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
+import type { Ending } from '../story/beat';
+import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { debugRequested } from '../ui/controls';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
+import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { CutscenePlayer, type SceneGate } from './cutscene';
@@ -47,10 +51,12 @@ import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, wakeUp, type PlayerState }
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
-  type FlowEvent,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, runFlow, startSave, startStored, trappedAt, type DeathReload,
+  type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan } from './scream';
+import { StorySystem } from './story';
+import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
@@ -154,6 +160,12 @@ export class Game {
    * newRunner(), from startSave). Every dawn saves a copy of it; a death reloads that dawn's.
    */
   readonly runner: RunnerSave;
+  /**
+   * The story's own block (story/state): the player's name, the gate blocks, the rescue, the trap, the core, the items
+   * and the final run. A copy of the save's; a save without one (Phase 3's) is migrated (migrateStory), which marks the
+   * missions it is past in `people`'s flags. Every dawn saves a copy of it; a death reloads that dawn's.
+   */
+  readonly story: StorySave;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
@@ -170,6 +182,10 @@ export class Game {
   readonly runnerSystem: RunnerSystem;
   /** The story's cutscenes (game/cutscene): while one plays time stands still, and Game films it from the scene's camera. */
   readonly cutscene: CutscenePlayer;
+  /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
+  readonly storySystem: StorySystem;
+  /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
+  private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
   private sceneOverlay: CutsceneOverlay | null = null;
   /** The black a scene that ended faded leaves over the world as it clears (CutsceneHost.fade), built when first needed. */
@@ -230,6 +246,7 @@ export class Game {
     this.memory = new MapMemory(save.seen);
     this.people = livePeople(save.people);
     this.runner = copyRunner(save.runner);
+    this.story = save.story ? copyStory(save.story) : migrateStory(this.people, save.cycle, save.coreDoorOpen, this.runner);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, opts.graphics.effective());
@@ -253,6 +270,7 @@ export class Game {
       world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
       timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
     });
+    const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
     // morning of day 1 at SPAWN, by the hatch. A core door opened before this session stands open from the first frame.
@@ -312,9 +330,17 @@ export class Game {
       overlay: { show: (f) => this.showScene(f), hide: () => this.hideScene() },
       fade: (level) => this.handBackFade(level),
       anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
-      input: () => this.frameInput, gate: () => this.sceneGate(), name: () => null, // the story's name for the player comes with the story (Task 12)
+      input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
     });
     this.systems.push(this.cutscene);
+    // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
+    this.storySystem = new StorySystem({
+      seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
+      runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
+      props: storyProps, names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
+      endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
+    }, this.story);
+    this.systems.push(this.storySystem);
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
@@ -388,6 +414,7 @@ export class Game {
       () => this.night.reset(),
       () => this.soundscape.stop(),
       () => this.debug?.dispose(),
+      () => this.nameEntry?.dispose(),
       () => this.ui.dispose(),
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
@@ -472,8 +499,10 @@ export class Game {
       // A lost pointer lock (Esc on a desktop) or the Pause button puts the Chart House board away: the pause menu
       // never sits over it.
       if (paused === 'focus') this.ui.board.close();
+      this.ui.holdMap(paused === 'scene'); // a scene puts the board away and hides the mini map at once
       return;
     }
+    this.ui.holdMap(false); // the mini map is back on the next map step
     if (this.ui.blackout.active) {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
@@ -526,6 +555,7 @@ export class Game {
     // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
     // (the scene's gate waits for it), so the fade is never held under a scene.
     this.cutscene.startNext();
+    if (this.cutscene.filming()) this.ui.holdMap(true); // on the frame it starts, not the next
   }
 
   /** Where `id` is now, for a scene's anchors: someone the people leave out cannot anchor a scene, which then cannot be placed. */
@@ -608,12 +638,68 @@ export class Game {
     return this.run.pages.filter(Boolean).length;
   }
 
-  private takePage(page: number): void {
+  /**
+   * Page `page` is the player's: out of the world, open on the screen and counted in a toast. One the story hands over
+   * comes with the story's own `toast`, which then says the count too, so the two never stack (Task 21).
+   */
+  private takePage(page: number, toast: string | null = null): void {
     this.run.pages[page - 1] = true;
     this.syncPages();
     this.ui.openPage(page);
-    this.ui.notify(`Page ${this.pagesFound()}/${CONFIG.PAGES}`);
+    const count = `Page ${this.pagesFound()}/${CONFIG.PAGES}`;
+    this.ui.notify(toast ? `${toast} (${count})` : count);
     this.audio.pickup();
+  }
+
+  /**
+   * The New Game's start save again with the story as it now stands (P4-PF12): the people, the runner block and the
+   * story, so a reload before the first dawn never plays the trailer and the arrival again. Only while the run's latest
+   * save is still that start save (cycle 0): after a dawn, the dawn's save holds all of it.
+   */
+  private rewriteStart(): void {
+    if (this.latest.cycle !== 0) return;
+    const data: SaveData = { ...startSave(this.seed), people: snapshotPeople(this.people), runner: copyRunner(this.runner), story: copyStory(this.story) };
+    this.latest = data;
+    this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
+  }
+
+  /** The final run's save (finalSave), resuming at today's dusk at `spot`: to the slot, and held as the latest, so a death in the run reloads it. */
+  private writeFinal(spot: Spot): void {
+    const day = this.clock.timePoint().day;
+    const data = finalSave(this.seed, day, this.run, spot, this.memory.toJSON(), this.people, this.runner, this.story);
+    this.latest = data;
+    this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
+  }
+
+  /** The story ended the run (its `end` cue), won: the slot is cleared and the session hears it. The roll call is Task 35's (P4-PF8). */
+  private endRun(_e: Ending): void {
+    this.flow({ kind: 'win' });
+  }
+
+  /**
+   * The name entry as the story opens it (Task 32): built on first use (after the session's pause menu, which shares
+   * its layer), it takes the keyboard, so every key held is let go of and the mouse freed as it opens, and again as it
+   * closes; the press that closes it takes the pointer lock back.
+   */
+  private namePrompt(): NamePrompt {
+    const isOpen = (): boolean => this.nameEntry?.isOpen ?? false;
+    return {
+      get isOpen() {
+        return isOpen();
+      },
+      open: (suggestion, onDone) => {
+        const entry = (this.nameEntry ??= new NameEntry(this.opts.uiRoot));
+        this.input.releaseAll();
+        this.ui.touchSource.release();
+        this.control.freeLock();
+        entry.open(suggestion, (name) => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.requestLock();
+          onDone(name);
+        });
+      },
+    };
   }
 
   /** Collected pages leave the world, and the exit dials light once every page is held. */
@@ -668,7 +754,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner);
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story);
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
@@ -748,6 +834,7 @@ export class Game {
       clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
       cutscene: this.cutscene,
+      story: { nextMission: () => this.storySystem.nextMission() },
       runnerDebug: {
         passTest: () => becomeRunner(this.runner, clock.day, CONFIG.RUNNER_TEST.limit),
         fullForecast: () => grantForecast(this.runner, 'rescue'),

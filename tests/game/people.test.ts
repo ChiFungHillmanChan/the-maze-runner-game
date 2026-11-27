@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
 import { talkAnchors } from '../../src/game/interact';
 import type { StepFrame } from '../../src/game/system';
 import { BODY_IDS } from '../../src/people/bodies';
@@ -439,4 +439,74 @@ test('a reply that breaks up the meeting sends the whisperers off', async () => 
   } finally {
     SCRIPTS.dace = written;
   }
+});
+
+test("the whisperers' caught line names the player by the name the story gave (Task 13)", async () => {
+  const tp = meeting(), place = meetingPlace(4, tp.day);
+  const mid = [0, 1, 2].map((k) => placeSpot(place, k)).reduce((m, s) => ({ x: m.x + s.x / 3, z: m.z + s.z / 3 }), { x: 0, z: 0 });
+  const written = WHISPERERS.map((d) => SCRIPTS[d.id]!.caught);
+  for (const d of WHISPERERS) SCRIPTS[d.id]!.caught = ['Off you go, {name}.'];
+  try {
+    const { h, ph } = host(Promise.resolve(kit()));
+    h.tp = tp;
+    const people = new PeopleSystem(ph);
+    people.storyName = () => 'Ash';
+    await settle();
+    people.step(frame(tp, 0, { ...mid, crouched: false }));
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify.mock.calls[0][0]).toMatch(/: Off you go, Ash\.$/);
+    people.dispose();
+  } finally {
+    WHISPERERS.forEach((d, i) => (SCRIPTS[d.id]!.caught = written[i]));
+  }
+});
+
+test("a talk's `at` holds where the partner stands at that place and not elsewhere, staged there or not (Task 13)", async () => {
+  const written = SCRIPTS.dace;
+  SCRIPTS.dace = {
+    npc: 'dace',
+    openers: [{ when: { at: ['campfire'] }, node: 'fire' }, { when: {}, node: 'other' }],
+    nodes: {
+      fire: { lines: ['Warm here.'], replies: [{ text: 'It is.', next: 'end' }, { text: 'Mm.', next: 'end' }] },
+      other: { lines: ['Busy.'], replies: [{ text: 'Sorry.', next: 'end' }, { text: 'Later.', next: 'end' }] },
+    },
+    everyday: [],
+    storyTopics: [],
+  };
+  try {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    people.step(frame(h.tp, 0));
+    const fire = placeSpot('campfire', 1), cook = placeSpot('cookhouse', 0);
+    people.stage('story', [{ id: 'dace', x: fire.x, z: fire.z, yaw: 0, motion: 'idle' }]);
+    expect(people.talkTo('dace')).toBe(true);
+    expect(h.panel.shown?.view.node).toBe('fire');
+    people.endTalk();
+    people.stage('story', [{ id: 'dace', x: cook.x, z: cook.z, yaw: 0, motion: 'idle' }]);
+    expect(people.talkTo('dace')).toBe(true);
+    expect(h.panel.shown?.view.node).toBe('other');
+    people.endTalk();
+    // Between places, at none.
+    people.stage('story', [{ id: 'dace', x: (fire.x + cook.x) / 2, z: (fire.z + cook.z) / 2, yaw: 0, motion: 'idle' }]);
+    expect(placeAt({ x: (fire.x + cook.x) / 2, z: (fire.z + cook.z) / 2, place: 'cookhouse' })).toBeUndefined();
+    expect(placeAt({ ...fire, place: 'cookhouse' })).toBe('campfire');
+    expect(placeAt({ ...cook, place: 'cookhouse' })).toBe('cookhouse');
+    people.dispose();
+  } finally {
+    SCRIPTS.dace = written;
+  }
+});
+
+test('a staged person the story hides is off stage: neither met nor talked to, and talkTo opens nothing', async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const fire = placeSpot('campfire', 0);
+  people.stage('story', [{ id: 'ivo', x: fire.x, z: fire.z, yaw: 0, motion: 'idle', hidden: true }]);
+  expect(people.poses.find((p) => p.id === 'ivo')).toMatchObject({ onStage: false });
+  expect(talkAnchors(people.poses).some((a) => a.target.kind === 'talk' && a.target.npc === 'ivo')).toBe(false);
+  expect(people.talkTo('ivo')).toBe(false);
+  expect(h.panel.isOpen).toBe(false);
+  expect(people.talkingTo).toBeNull();
+  people.dispose();
 });

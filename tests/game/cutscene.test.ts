@@ -16,7 +16,7 @@ import { livePeople, newPeople } from '../../src/people/state';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { VIEW_FOV } from '../../src/render/scene';
 import { SCENE_IDS, type SceneId } from '../../src/story/ids';
-import { ACTOR_SPEED, resolveAt, sceneFrame, type Scene } from '../../src/story/scene';
+import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
 
@@ -436,6 +436,60 @@ test("the actors are staged on the scene layer, and the people's anchors are fro
   r.run(3);
   expect(r.staged.at(-1)!.find((p) => p.id === 'rook')).toMatchObject({ motion: 'talk' });
   expect(r.anchors).toHaveBeenCalledOnce(); // read once, at the start
+});
+
+test("a scene tells the story it started, and as it ends where its actors stand, watched or skipped (C28's hold)", () => {
+  for (const skip of [false, true]) {
+    const r = rig();
+    const from = r.npcs.get('rook')!;
+    scene('council', {
+      length: 6,
+      cast: [{ who: 'rook', at: { ref: { npc: 'rook' } } }],
+      marks: [{ who: 'rook', t: 0, to: { ref: { npc: 'rook' }, fwd: 3 }, then: 'talk' }],
+    });
+    const started: SceneId[] = [];
+    const ended: SceneFrame['actors'][] = [];
+    r.cut.onStart = (id) => void started.push(id);
+    r.cut.onDone = (_id, _skipped, at) => void ended.push(at);
+    r.cut.play({ id: 'council' });
+    expect(r.cut.actors()).toBeNull();
+    r.frame();
+    expect(started).toEqual(['council']);
+    expect(r.cut.playingId).toBe('council');
+    expect(r.cut.actors()?.map((a) => a.who)).toEqual(['rook']);
+    r.held.skip = skip;
+    r.run(skip ? CONFIG.SCENES.skipHold + 0.1 : 6.1);
+    expect(r.cut.filming()).toBe(false);
+    expect(r.cut.actors()).toBeNull();
+    // Where the scene's last frame stands him, skipped or not: 3 m on from where he was, talking.
+    expect(ended).toHaveLength(1);
+    const [rook] = ended[0];
+    expect(rook).toMatchObject({ who: 'rook', motion: 'talk' });
+    expect(Math.hypot(rook.x - from.x, rook.z - from.z)).toBeCloseTo(3, 1);
+  }
+});
+
+test("the story's say line goes up on its own strip, for as long as it takes to read, beside a scene or without one", () => {
+  const r = rig();
+  r.cut.say('rook', 'The cookhouse. Two meals a day.');
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)).toMatchObject({ letterbox: 0, line: null, live: { who: 'Rook', text: 'The cookhouse. Two meals a day.' } });
+  const read = readFor('The cookhouse. Two meals a day.');
+  for (let t = FRAME; t < read - FRAME; t += FRAME) r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).not.toBeNull();
+  const hidden = r.overlay.hidden;
+  r.cut.draw(0, 2 * FRAME); // read: it goes, and the overlay with it
+  expect(r.overlay.hidden).toBe(hidden + 1);
+  r.cut.draw(0, FRAME);
+  expect(r.overlay.hidden).toBe(hidden + 1); // and nothing more after
+  // Beside a scene's own subtitle, on the scene's frame; the player's name for `you`.
+  scene('welcome', { length: 4, lines: [{ t: 0, who: 'rook', text: 'Easy.' }] });
+  r.cut.play({ id: 'welcome' });
+  r.cut.startNext();
+  r.cut.advance(FRAME);
+  r.cut.say(null, 'Somewhere, a bell.');
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' } });
 });
 
 test('the overlay gets the frame as it is: the letterbox as eased, the speakers by name, the skip ring', () => {

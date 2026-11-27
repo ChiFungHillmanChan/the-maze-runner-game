@@ -715,6 +715,41 @@ test('a removed Husk never comes back before dawn', () => {
   flow.sync({ day: 3, phase: 'night', t: 20 });
   expect(flow.husks).toHaveLength(ALL);
 });
+test("the trap's burn hides its Husk's figure from the scene's first frame until it is removed, and only that one (P4-X36)", () => {
+  const { scene, flow } = make();
+  flow.god = true;
+  flow.sync(night(2));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(2), SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.step(0.1, false, p, boxes);
+  const [a, b] = hasLegs(flow, p);
+  const before = shownFigures(scene);
+  expect(before).toBeGreaterThanOrEqual(2);
+  flow.hideHusk(a.id);
+  expect(shownFigures(scene)).toBe(before - 1); // at once, with no step between
+  // It stays hidden through steps and the figures' animation, the others shown.
+  for (let i = 0; i < 20; i++) flow.step(0.1, false, p, boxes);
+  flow.animate(0.016);
+  expect(shownFigures(scene)).toBe(before - 1);
+  // A frozen one woken keeps hidden: out of range and back.
+  const away = newPlayer(YARD_CENTRE);
+  for (let i = 0; i < 3; i++) flow.step(0.1, false, away, boxes);
+  for (let i = 0; i < 3; i++) flow.step(0.1, false, p, boxes);
+  expect(shownFigures(scene)).toBe(before - 1);
+  // Let go of (a scene that never burnt it), it shows again; another can be hidden in its place.
+  flow.hideHusk(null);
+  expect(shownFigures(scene)).toBe(before);
+  flow.hideHusk(b.id);
+  flow.hideHusk(a.id);
+  expect(shownFigures(scene)).toBe(before - 1);
+  // Burnt: removed, its figure released, and the next to be hidden is a fresh pick.
+  flow.remove(a.id);
+  expect(flow.husks.some((h) => h.id === a.id)).toBe(false);
+  expect(shownFigures(scene)).toBe(before - 1);
+  flow.hideHusk(9999); // not out tonight: nothing hidden
+  expect(shownFigures(scene)).toBe(before - 1);
+});
+
 test('forceNoise makes every step noisy, and is off by default', () => {
   const { flow, p, boxes } = storyNight();
   expect(flow.forceNoise).toBe(false);

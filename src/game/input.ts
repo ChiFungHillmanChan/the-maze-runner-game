@@ -92,6 +92,15 @@ export class Input {
     this.touch?.poll(); // its taps and look travel go the same way; a held stick holds on
   }
 
+  /**
+   * Lets go of every key held and every press not yet polled, as if all were released: for a panel that takes the
+   * keyboard (the name entry), whose keyups never reach here, so a key held as it opened would stay held after it.
+   */
+  releaseAll(): void {
+    this.held.clear();
+    this.flush();
+  }
+
   /** This frame's input. Mouse deltas and edge-triggered keys are consumed. */
   poll(): InputFrame {
     const k = this.held;

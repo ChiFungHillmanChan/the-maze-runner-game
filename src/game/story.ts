@@ -1,0 +1,228 @@
+import { CONFIG } from '../config';
+import type { ClockEvent, TimePoint } from '../core/clock';
+import { runnerStatusOn } from '../people/runner';
+import { hasFlag } from '../people/state';
+import { FREE_RULES, type Beat, type PropView, type SceneSite, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
+import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
+import { overheard } from '../story/beats/whisper';
+import { Director } from '../story/director';
+import { mission } from '../story/ids';
+import { actFor, completeMission, missionRows, openMissions } from '../story/missions';
+import type { SceneFrame } from '../story/scene';
+import type { StorySave } from '../story/state';
+import { offerTest } from '../story/testHooks';
+import { storyAnchors, type Interaction, type UseAnchor } from './interact';
+import { buildCtx, runCue, type StoryParts } from './storyHost';
+import type { RunSystem, StepFrame } from './system';
+
+// The story system (Phase 4, Part 4a's end): the beats (story/beats) stepped with the run. Each step builds the beats'
+// context from the run, hands them every input the run raised since the last step in one batch, writes the act the
+// talks read, carries out their cues, stages the people their roles name (story/director) and gives the UI the story's
+// lines and missions. A dawn runs the beats at once, so the dawn's save holds what it did. Phase 3's runner test and
+// days are heard through their hooks, set once here.
+
+/** A step's beat props with a scene's frame laid over them: the scene's win for each id it names, and the rest stay. */
+export function mergeProps(beats: readonly PropView[], scene: readonly PropView[]): PropView[] {
+  if (scene.length === 0) return [...beats];
+  const named = new Set(scene.map((p) => p.id));
+  return [...beats.filter((p) => !named.has(p.id)), ...scene];
+}
+
+export class StorySystem implements RunSystem {
+  private readonly director = new Director();
+  /** What the run raised since the last step (slams, test events, uses, signals, scenes done, the name): the next batch. */
+  private queued: StoryInput[] = [];
+  /** What the beats said at their last run, and the context they ran in. */
+  private out: BeatsOut | null = null;
+  private ctx: StoryCtx | null = null;
+  /** The Husk the trap's burn takes (P4-X36), hidden once its scene has started and until it is over; null with none. */
+  private burning: { id: number; started: boolean } | null = null;
+  /** The New Game's start save already holds the arrival (P4-PF12), or the run started past it. */
+  private arrivalSaved: boolean;
+
+  /**
+   * `story` is the run's live story block (Game.story). The beats are made for this run alone (makeBeats), since some keep
+   * the run's own memory in their closures.
+   */
+  constructor(private readonly p: StoryParts, readonly story: StorySave, private readonly beats: readonly Beat[] = makeBeats()) {
+    const { runnerSys, people, cutscene } = p;
+    runnerSys.onSlam = (inBase) => this.queue({ kind: 'slam', inBase });
+    runnerSys.onTestResult = (e) => this.queue({ kind: 'test', e });
+    runnerSys.canOfferTest = () => offerTest(people.state.story.flags);
+    // Phase 3 leaves out the dead and the runners kept out; the rescue holds Ivo too, from found until home or lost.
+    const phase3 = people.sim.absent;
+    people.sim.absent = (id, day, cs) => (id === 'ivo' && this.holdsIvo()) || phase3(id, day, cs);
+    people.onStory = (npc, scenes, signals) => {
+      for (const id of scenes) cutscene.play({ id });
+      for (const signal of signals) this.queue({ kind: 'signal', signal, npc });
+    };
+    people.storyName = () => this.story.name;
+    cutscene.onStart = (id) => {
+      if (id !== 'huskBurns' || !this.burning) return;
+      this.burning.started = true;
+      p.night.hideHusk(this.burning.id);
+    };
+    cutscene.onDone = (id, skipped, ended) => {
+      this.queue({ kind: 'sceneDone', id, skipped });
+      this.sceneEnded(ended);
+    };
+    // A scene's props lie over the beats' (Task 26): one it does not name stays, a core on the ground among them.
+    cutscene.setProps({ apply: (scene) => p.props.apply(mergeProps(this.out?.props ?? [], scene)) });
+    this.arrivalSaved = hasFlag(people.state, mission('arrival'));
+    this.setAct();
+  }
+
+  /** The rules the beats bend now (pace, sprint, the held night and gates, noise, sleep, the live exit): Game reads them. */
+  rules(): Readonly<StoryRules> {
+    return this.out?.rules ?? FREE_RULES;
+  }
+
+  /** The story's props now, as the beats place them. */
+  props(): readonly PropView[] {
+    return this.out?.props ?? [];
+  }
+
+  anchors(_tp: TimePoint): readonly UseAnchor[] {
+    return this.out ? storyAnchors(this.out.uses) : [];
+  }
+
+  use(t: Interaction): boolean {
+    if (t.kind !== 'story') return false;
+    this.queue({ kind: 'use', use: t.use });
+    return true;
+  }
+
+  /** The clock's own events, for the next batch. A dawn's work is onDawn's: a sleep, a wake or a jump brings no events. */
+  onClock(e: ClockEvent): void {
+    this.queue({ kind: 'clock', e });
+  }
+
+  /** A dawn ends `cycle`: the beats run at once on it, so the dawn's save (which comes next) holds what they did (P4-PF4). */
+  onDawn(cycle: number): void {
+    this.run(0, [{ kind: 'dawn', cycle }]);
+  }
+
+  step(f: StepFrame): void {
+    if (f.jumped) this.director.jump(); // a wake, a Continue or a debug jump: no follower walks the jump
+    const inputs = this.queued;
+    this.queued = [];
+    this.run(f.dt, inputs);
+    this.stage(this.p.cutscene.actors(), f.dt);
+    const { flags } = this.p.people.state.story, out = this.out!;
+    this.p.ui.storyView = { hud: out.hud, missions: missionRows(flags, this.ctx!.tp.day), overheard: overheard(flags) };
+    // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
+    if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
+      this.p.night.hideHusk(null);
+      this.burning = null;
+    }
+  }
+
+  /** The name entry holds time still while it is open (a talk's pause), and scenes wait for it. */
+  holding(): boolean {
+    return this.p.names.isOpen;
+  }
+
+  /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
+  draw(): void {
+    if (!this.p.cutscene.filming()) this.p.props.apply(this.props());
+  }
+
+  dispose(): void {
+    this.p.props.dispose();
+  }
+
+  /** Debug Alt+X: the first open mission is marked done now, and the toast says which. */
+  nextMission(): string {
+    const st = this.p.people.state, day = this.p.clock.timePoint().day;
+    const id = openMissions(st.story.flags, day)[0];
+    if (id === undefined || !completeMission(st, id, day)) return 'No mission open today (debug)';
+    this.setAct();
+    return `Mission done: ${id} (debug)`;
+  }
+
+  private queue(i: StoryInput): void {
+    this.queued.push(i);
+  }
+
+  private holdsIvo(): boolean {
+    const r = this.story.rescue;
+    return r !== null && r.phase !== 'calling';
+  }
+
+  /** The act the talks read (C5): the day after the pass a runner, and the later acts as their missions open. */
+  private setAct(): void {
+    const st = this.p.people.state, day = this.p.clock.timePoint().day;
+    st.story.act = actFor(st.story.flags, day, runnerStatusOn(this.p.runner, day) !== 'none');
+  }
+
+  /** The beats run on `inputs`, `dt` seconds into the step; the act follows, then their cues are carried out. */
+  private run(dt: number, inputs: readonly StoryInput[]): void {
+    const c = (this.ctx = buildCtx(this.p, this.story, dt));
+    const out = (this.out = runBeats(this.beats, c, inputs));
+    this.setAct();
+    this.carryOut(out.cues, c);
+    if (!this.arrivalSaved && hasFlag(c.people, mission('arrival'))) {
+      this.arrivalSaved = true;
+      this.p.rewriteStart();
+    }
+  }
+
+  /**
+   * The cues, in order (runCue). The name entry answers with a `named` input; a page handed over with the story's own
+   * toast shows that toast alone, the count folded in (Game.takePage); a placing is a jump for the trail; and the Husk in
+   * the trap as its burn is cued is the one its scene hides.
+   */
+  private carryOut(cues: readonly StoryCue[], c: StoryCtx): void {
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      if (cue.kind === 'nameEntry') {
+        if (!this.p.names.isOpen) this.p.names.open(cue.suggestion, (name) => this.queue({ kind: 'named', name }));
+        continue;
+      }
+      const next = cues[i + 1];
+      if (cue.kind === 'page' && next?.kind === 'toast') {
+        this.p.takePage(cue.page, next.text);
+        i++;
+        continue;
+      }
+      if (cue.kind === 'scene' && cue.id === 'huskBurns') {
+        const id = huskAt(c, cue.site);
+        this.burning = id === null ? null : { id, started: false };
+      }
+      runCue(this.p, cue);
+      if (cue.kind === 'place') this.director.jump();
+    }
+  }
+
+  /** Who the story stands where now (Director), on the people's story layer. */
+  private stage(actors: SceneFrame['actors'] | null, dt: number): void {
+    const c = this.ctx;
+    if (!c) return;
+    this.p.people.stage('story', this.director.step(c, this.out?.stage ?? [], actors, (id) => this.p.people.inView(id), dt));
+  }
+
+  /**
+   * A scene let its actors go (onDone, as the frame it ended on is drawn): they stand where it ended until the director
+   * lets them go too (C28), from this very frame, so none is seen back at their routine first. A scene that moved the
+   * player starts the trail again.
+   */
+  private sceneEnded(ended: SceneFrame['actors']): void {
+    const before = this.ctx?.player;
+    this.ctx = buildCtx(this.p, this.story, 0);
+    const now = this.ctx.player;
+    if (!before || Math.hypot(now.x - before.x, now.z - before.z) > 1e-3) this.director.jump();
+    this.stage(ended, 0);
+  }
+}
+
+/** The Husk the trap's burn takes: the nearest within FIRE.burnRadius of the trap (the fire beat's own pick), or null. */
+function huskAt(c: StoryCtx, site: SceneSite | undefined): number | null {
+  const at = site?.trap;
+  if (!at) return null;
+  let best: number | null = null, bestD = Infinity;
+  for (const h of c.husks) {
+    const d = Math.hypot(h.x - at.x, h.z - at.z);
+    if (d <= CONFIG.FIRE.burnRadius && d < bestD) [best, bestD] = [h.id, d];
+  }
+  return best;
+}
