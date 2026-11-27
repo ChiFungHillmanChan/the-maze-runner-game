@@ -1,0 +1,62 @@
+import { expect, test } from 'vitest';
+import { PAINT_FLAT, PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, type PaintName } from '../../../src/render/gfx/painters';
+import { PINNED, fnv } from '../texturePins';
+
+const NAMES = Object.keys(PINNED) as PaintName[];
+
+test('every texture is named once, in makeTextures order, at version 1', () => {
+  expect(PAINT_NAMES).toEqual(NAMES);
+  expect(Object.keys(PAINT_SIZE).sort()).toEqual([...NAMES].sort());
+  expect(Object.keys(PAINT_FLAT).sort()).toEqual([...NAMES].sort());
+  expect(PAINT_VERSION).toBe(1);
+});
+
+test('each job paints the pinned bytes, however it is stepped', () => {
+  for (const n of NAMES) {
+    expect(fnv(paintAll(n)), n).toBe(PINNED[n]);
+    const j = paintJob(n);
+    let steps = 0;
+    while (j.step()) steps++;
+    expect(fnv(j.out), n).toBe(PINNED[n]);
+    expect(steps, n).toBeGreaterThan(8);
+  }
+});
+
+test('a texel painter steps one row at a time; the ivy, its crown and then each of its 11 strands', () => {
+  for (const n of NAMES) {
+    const { w, h } = PAINT_SIZE[n];
+    const j = paintJob(n);
+    expect(j.out.length, n).toBe(w * h * 4);
+    expect(j.out.byteOffset).toBe(0);
+    expect(j.out.byteLength).toBe(j.out.buffer.byteLength); // the whole buffer: a worker can hand it over as it is
+    let units = 1;
+    while (j.step()) units++;
+    expect(units, n).toBe(n === 'vine' ? 12 : h);
+    // Done is done: another step paints nothing.
+    const before = fnv(j.out);
+    expect(j.step()).toBe(false);
+    expect(fnv(j.out)).toBe(before);
+  }
+  // A texel job's first step fills its first row and nothing below it.
+  const { w } = PAINT_SIZE.stone;
+  const j = paintJob('stone');
+  j.step();
+  expect(j.out.subarray(0, w * 4).some((b) => b !== 0)).toBe(true);
+  expect(j.out.subarray(w * 4).every((b) => b === 0)).toBe(true);
+});
+
+test("each stand-in colour is its texture's mean colour; the cut-outs stand in as clear", () => {
+  for (const n of NAMES) {
+    const data = paintAll(n);
+    const sum = [0, 0, 0];
+    let shown = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      for (let k = 0; k < 3; k++) sum[k] += data[i + k];
+      shown++;
+    }
+    const [r, g, b, a] = PAINT_FLAT[n];
+    expect([r, g, b], n).toEqual(sum.map((s) => Math.round(s / shown)));
+    expect(a, n).toBe(n === 'vine' || n === 'burrow' ? 0 : 255);
+  }
+});

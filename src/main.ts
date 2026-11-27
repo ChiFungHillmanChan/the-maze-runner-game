@@ -17,9 +17,11 @@ import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
 import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
+import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
+import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
@@ -88,6 +90,16 @@ const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.qu
 const crashLabel = lastStartLabel(kv);
 const crashed = crashLabel !== null;
 const renderer = createRenderer(app);
+// The painted textures, got ready from here for every run: from this browser's cache, else painted in a worker, else in
+// short slices in the page's idle moments (gfx/textureBank). A run that starts before they are in shows stand-in colours.
+const textureBank = startSessionBank(pageBankDeps(
+  () => new Promise<void>((done) => onIdle(done, 100)), // at the latest 100 ms on: a page never idle still paints its slices
+  () => renderer.info.render.frame, // the draws so far, one a frame however many passes (gfx/route): uploads are paced by them
+  import.meta.env.DEV ? location.search : '',
+));
+void textureBank.prepare(PAINT_NAMES).then(() => {
+  if (import.meta.env.DEV) console.info(`[shiftwall] textures: ${textureBank.summary()}`);
+});
 /** The graphics chip as the browser names it, read once: the browser does not change it within a session. */
 const rendererName = rendererString(renderer);
 const chipClass = classifyRenderer(rendererName);
