@@ -6,9 +6,11 @@
 // Starts the dev server on the port if none answers there (one that does must serve this checkout), then for each
 // preset opens src/dev/shots.ts's page (?shots=1&preset=<p>) in headless Chrome and, over the DevTools protocol, takes a
 // picture each time the page logs a SHOT line: <dir>/<preset>-<view>.png. Each view's luma, as the page measured it, goes
-// to <dir>/luma.json ({preset: {view: {mean, p10, p90}}}, merged into the file already there). A view the page could not
-// reach (a SHOT-SKIPPED line) is printed with its reason, and goes to luma.json's "skipped" ({"<preset>-<view>": why});
-// its picture and luma from an earlier run are removed. --only shoots some views (the page's ?only=); --query adds flags
+// to <dir>/luma.json ({preset: {view: {mean, p10, p90, centre, calls}}}, merged into the file already there: centre is
+// the middle half's mean, calls the frame's draw calls). A view the page could not reach (a SHOT-SKIPPED line) is
+// printed with its reason, and goes to luma.json's "skipped" ({"<preset>-<view>": why}); its picture and luma from an
+// earlier run are removed. The step drill's STEP line (--query 'step=1') is printed as it comes. --only shoots some
+// views (the page's ?only=); --query adds flags
 // to the page's URL; --timeout is the seconds a preset may take (240 by default). Chrome gets a fresh temporary profile
 // for each preset (removed after), so the real profile and its save slots are never opened; the run plays in slot 3.
 // Node only, no dependencies.
@@ -263,7 +265,9 @@ async function shootPreset(preset, record) {
         (record[preset] ??= {})[name] = luma;
         delete record.skipped[`${preset}-${name}`];
         shot++;
-        console.log(`${preset.padEnd(7)} ${name.padEnd(24)} mean ${fmt(luma.mean)}  p10 ${fmt(luma.p10)}  p90 ${fmt(luma.p90)}`);
+        const centre = typeof luma.centre === 'number' ? `  centre ${fmt(luma.centre)}` : '';
+        const calls = typeof luma.calls === 'number' ? `  calls ${luma.calls}` : '';
+        console.log(`${preset.padEnd(7)} ${name.padEnd(24)} mean ${fmt(luma.mean)}  p10 ${fmt(luma.p10)}  p90 ${fmt(luma.p90)}${centre}${calls}`);
         await c.send('Runtime.evaluate', { expression: 'window.__shotTaken()' }, sessionId);
       };
       // An earlier run's picture of a view skipped now would pass for today's: it goes, with its luma.
@@ -285,6 +289,7 @@ async function shootPreset(preset, record) {
         const m = /^SHOT (\S+) (\{.*\})$/.exec(text), s = /^SHOT-SKIPPED (\S+) (.*)$/.exec(text);
         if (m) queue = queue.then(() => take(m[1], JSON.parse(m[2]))).catch(failed);
         else if (s) queue = queue.then(() => skip(s[1], s[2])).catch(failed);
+        else if (text.startsWith('STEP {')) console.log(`${preset.padEnd(7)} ${text}`); // the step drill's times (?step=1)
         else if (text === 'SHOTS done') void queue.then(() => done({ shot, skipped }));
         else if (text.startsWith('SHOTS failed')) failed(new Error(`the page: ${text.slice('SHOTS failed'.length).trim()}`));
       });

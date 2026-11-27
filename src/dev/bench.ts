@@ -60,6 +60,17 @@ export function summarise(name: string, intervalsMs: readonly number[]): PhaseRe
   return { name, frames: n, avgMs: round2(sum / n), p95Ms: round2(sorted[Math.ceil((n * 95) / 100) - 1]), worstMs: round2(sorted[n - 1]) };
 }
 
+/** The draw calls of each frame of a scene (R3-2): their mean, to a tenth, and the most. Zeros for none. */
+export function callsOf(perFrame: readonly number[]): { avg: number; max: number } {
+  if (perFrame.length === 0) return { avg: 0, max: 0 };
+  let sum = 0, max = 0;
+  for (const c of perFrame) {
+    sum += c;
+    max = Math.max(max, c);
+  }
+  return { avg: Math.round((sum / perFrame.length) * 10) / 10, max };
+}
+
 /**
  * Milliseconds from the start until the first full second (QUIET_MS) in which every frame took under LONG_FRAME_MS, or
  * null if no such second has been seen. `timestamps[i]` is when interval `i` ended, in ms from the start; the interval
@@ -115,6 +126,15 @@ export function corridorYaw(walls: Walls, cell: number, except?: Dir): number {
   return yaw;
 }
 
+/**
+ * The bench and shots pages measure what a player gets (R3-16): no shader-error check, which a production build never
+ * makes and which, in dev, reads each new program's log at its first use (a stall of its own). Set before the run is
+ * built; normal dev play keeps the check (render/scene).
+ */
+export function asPlayed(renderer: { debug: { checkShaderErrors: boolean } }): void {
+  renderer.debug.checkShaderErrors = false;
+}
+
 /** The part of the controller the benchmark sets before the run: it plays one fixed preset the whole way. */
 export interface BenchGraphics {
   choose(c: Preset): void;
@@ -146,15 +166,17 @@ const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimati
 
 /**
  * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` first; the first frame only
- * starts the clock, so what came before the window is not in it.
+ * starts the clock, so what came before the window is not in it. `calls`, if given, hears each frame's draw calls
+ * (renderer.info counts a whole frame, every pass in it: gfx/finish).
  */
-async function collect(ms: number, each?: (progress: number) => void): Promise<number[]> {
+async function collect(ms: number, each?: (progress: number) => void, calls?: { renderer: Game['view']['renderer']; out: number[] }): Promise<number[]> {
   const out: number[] = [];
   const first = await nextFrame();
   let prev = first;
   for (;;) {
     const now = await nextFrame();
     out.push(now - prev);
+    calls?.out.push(calls.renderer.info.render.calls);
     prev = now;
     if (now - first >= ms) return out;
     each?.((now - first) / ms);
@@ -228,12 +250,13 @@ type Effective = Pick<GraphicsValues, 'shadows' | 'pixelBudget' | 'fpsLimit' | '
 
 /**
  * What a scene was drawn with, to show the numbers mean what they say: frames the renderer drew (about the frames
- * timed), the buffer's size, the Husks out, and the values in force.
+ * timed), the buffer's size, the Husks out, the draw calls per frame (callsOf), and the values in force.
  */
 interface PhaseCheck extends Effective {
   drawn: number;
   megapixels: number;
   husks: number;
+  calls: { avg: number; max: number };
 }
 
 interface Phase {
@@ -312,13 +335,15 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     const each = phase.each && ((p: number): void => phase.each?.(game, p));
     await collect(SETTLE_MS, each);
     const drawnBefore = renderer.info.render.frame;
-    phases.push(summarise(phase.name, await collect(PHASE_MS, each)));
+    const calls: number[] = [];
+    phases.push(summarise(phase.name, await collect(PHASE_MS, each, { renderer, out: calls })));
     const { width, height } = renderer.domElement;
     const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
     checks.push({
       drawn: renderer.info.render.frame - drawnBefore,
       megapixels: round2((width * height) / 1e6),
       husks: game.night.husks.length,
+      calls: callsOf(calls),
       shadows, pixelBudget, fpsLimit, dynamicRes, grass,
     });
   }

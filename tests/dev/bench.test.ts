@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { EDGE_COUNT, MID, N, cellIdx, edgeBetween } from '../../src/core/grid';
 import { isPhone } from '../../src/render/gfx/settings';
-import { benchDevice, benchPreset, benchRequested, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
+import { pageBody, source } from './mainPages';
+import { asPlayed, benchDevice, benchPreset, benchRequested, callsOf, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
 
 /** The end time of each interval, from the first starting at 0. */
 const stamps = (intervals: readonly number[]): number[] => {
@@ -25,6 +26,11 @@ test('summarise: leaves the intervals as they were, and rounds to hundredths', (
   const given = [20, 10, 10];
   expect(summarise('x', given).avgMs).toBe(13.33);
   expect(given).toEqual([20, 10, 10]);
+});
+
+test('callsOf: the draw calls per frame of a scene, their mean to a tenth and the most; none is zeros (R3-2)', () => {
+  expect(callsOf([120, 130, 125, 190])).toEqual({ avg: 141.3, max: 190 });
+  expect(callsOf([])).toEqual({ avg: 0, max: 0 });
 });
 
 test('startSettled: smooth from the first frame is settled at 0', () => {
@@ -140,4 +146,15 @@ test('one ?bench= parser', () => {
   expect(benchRequested('?bench=10')).toBe(false);
   expect(benchRequested('?drill=lose-context')).toBe(false);
   expect(benchPreset('?bench=%31&preset=low')).toBe('low'); // benchPreset reads it the same way
+});
+
+test('R3-16: asPlayed turns the shader-error check off, and the bench page does it before the run is built; dev play keeps it', () => {
+  const renderer = { debug: { checkShaderErrors: true } };
+  asPlayed(renderer);
+  expect(renderer.debug.checkShaderErrors).toBe(false);
+  const body = pageBody('runBenchPage');
+  expect(body.indexOf('bench.asPlayed(renderer)')).toBeGreaterThan(-1);
+  expect(body.indexOf('bench.asPlayed(renderer)')).toBeLessThan(body.indexOf('startRun('));
+  expect(source('main.ts').match(/asPlayed\(/g)).toHaveLength(2); // the bench and shots pages only
+  expect(source('render/scene.ts')).toContain('renderer.debug.checkShaderErrors = import.meta.env.DEV;');
 });

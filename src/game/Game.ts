@@ -876,7 +876,9 @@ export class Game {
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
     this.view.setFar(look.far);
     this.view.sunDir.copy(sky.sunDir);
-    this.dust.update(dt, this.maze.moving, sky.fogColor);
+    // The fog as drawn this frame: the Sky's colour, or in a scene the same dimmed with the lights (dimLights writes it
+    // from the Sky's, once, so the hex is the Sky's own whenever nothing is dimmed). getHex() allocates nothing.
+    this.dust.update(dt, this.maze.moving, scene.fog?.color.getHex() ?? sky.fogColor);
     if (!paused) this.base.update(this.viewSeconds); // the fire's flicker has a random part, so frozen time is not enough
     this.night.animate(dt);
     this.view.setLantern(this.night.lanternOn);

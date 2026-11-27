@@ -6,7 +6,8 @@ import type { PaintReply, PaintRequest } from './paintWorker';
 // The session's painted textures, got ready from page start so a run's start never paints (makeTextures reads them
 // here). Each texture comes from the browser's cache if it is there; else a worker paints it, and it is put in the
 // cache for the next start; else (no worker, or one that fails) it is painted on this thread in short slices, in the
-// page's idle moments. Whatever fails, prepare() goes on to the next way, and never rejects.
+// page's idle moments. Whatever fails, prepare() goes on to the next way, and never rejects. A worker slow to answer is
+// waited for in the page's free time, not the wall clock's, and an answer that comes after it was given up is still used.
 
 export interface PaintWorker {
   paint(name: PaintName): Promise<Uint8Array<ArrayBuffer>>;
@@ -30,29 +31,62 @@ export interface BankDeps {
 /**
  * How long one paint may take in the worker, its script's download included, before the worker is given up for the
  * session and the textures are painted in slices here: a worker that never answers (a fetch stalled on a poor network)
- * would otherwise hold every texture at its stand-in colour.
+ * would otherwise hold every texture at its stand-in colour. It is the page's free time, counted in turns
+ * (WORKER_TURN_MS), not the wall clock's.
  */
 export const WORKER_PAINT_MS = 3000;
 
-/** `p`'s answer, or a rejection once `ms` have gone without one. */
-function within<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise((done, fail) => {
-    const timer = setTimeout(() => fail(new Error(`no answer in ${ms} ms`)), ms);
-    p.then(
-      (v) => {
-        clearTimeout(timer);
-        done(v);
-      },
-      (e: unknown) => {
-        clearTimeout(timer);
-        fail(e);
-      },
-    );
+/**
+ * The most that one turn of the page's adds to a paint's wait (WORKER_PAINT_MS). While the page's thread is held up (a
+ * first frame's build took 47 s on a slow machine) the worker's answer cannot be read, and a wall-clock timer then
+ * fires first and gives up a worker that had answered at 1 s. So the wait counts only the time the page is handed
+ * back: the gaps between its turns, each capped at this, and a 47 s hold-up uses one turn's worth, not the whole wait.
+ * The turns are a chain of timers this long. A timer never fires early, so each gap, capped, is exactly this, and no
+ * clock need be read: thirty turns make the wait.
+ *
+ * The cost: where timers run slow, a worker that never answers is given up later than 3 s of the wall clock. A hidden
+ * tab throttles timers (to about one a second, so the wait takes about 30 s or more), and a page whose frames run over
+ * 100 ms gets fewer turns. That is meant: nothing is drawn while the tab is hidden, and once it is in view the turns
+ * left come every 100 ms again. A ceiling on the wall clock would bring back what this fixes: a held-up page giving up
+ * a healthy worker.
+ */
+export const WORKER_TURN_MS = 100;
+
+/** A worker's answer to one paint: its bytes, or null for a failure or bytes of the wrong length. Never rejects. */
+type Answer = Promise<Uint8Array<ArrayBuffer> | null>;
+
+/** What within() gives once the time ran out first. */
+const NO_ANSWER = Symbol('no answer');
+
+/** The answer, or NO_ANSWER once the page has had `ms` of free time (turns of WORKER_TURN_MS) without it. */
+function within(answer: Answer, ms: number): Promise<Uint8Array<ArrayBuffer> | null | typeof NO_ANSWER> {
+  return new Promise((done) => {
+    let left = ms;
+    const turn = (): void => {
+      left -= WORKER_TURN_MS;
+      if (left > 0) timer = setTimeout(turn, WORKER_TURN_MS);
+      else done(NO_ANSWER);
+    };
+    let timer = setTimeout(turn, WORKER_TURN_MS);
+    void answer.then((data) => {
+      clearTimeout(timer);
+      done(data);
+    });
   });
 }
 
 /** Whether bytes are a whole texture of `name`'s size. */
 const fits = (data: Uint8Array, name: PaintName): boolean => data.length === PAINT_SIZE[name].w * PAINT_SIZE[name].h * 4;
+
+/** `worker.close`, which closes it the first time only (a worker given up on is closed by its answer or by prepare's end). */
+function closeOnce(worker: PaintWorker): () => void {
+  let open = true;
+  return () => {
+    if (!open) return;
+    open = false;
+    worker.close();
+  };
+}
 
 export class TextureBank {
   /** How many textures came from each way, for the dev console's line. */
@@ -72,6 +106,7 @@ export class TextureBank {
     const started = this.deps.now();
     const cache = await this.deps.cache.catch(() => null);
     let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
+    let closeLate: (() => void) | null = null; // closes a worker given up on, once its answer is in or prepare ends
     for (const name of names) {
       if (this.bytes.has(name)) continue;
       try {
@@ -80,20 +115,29 @@ export class TextureBank {
           this.from.cache++;
         } else {
           data = null;
+          let late: Answer | null = null;
           if (worker === undefined) worker = this.startWorker();
           if (worker) {
-            // A failure, an answer of the wrong length or none in WORKER_PAINT_MS: the worker is closed, not asked again.
-            data = await within(worker.paint(name), WORKER_PAINT_MS).then((d) => (fits(d, name) ? d : null), () => null);
-            if (data) this.from.worker++;
-            else {
-              worker.close();
+            const answer: Answer = worker.paint(name).then((d) => (fits(d, name) ? d : null), () => null);
+            const heard = await within(answer, WORKER_PAINT_MS);
+            if (heard && heard !== NO_ANSWER) {
+              data = heard;
+              this.from.worker++;
+            } else {
+              // Not asked again. A failure or an answer of the wrong length closes it now. With no answer in
+              // WORKER_PAINT_MS it is kept open for that one, which this texture still takes if it comes while the
+              // slices paint it (a worker that was only slow): closed once it is in, or when prepare ends.
+              if (heard === NO_ANSWER) {
+                late = answer;
+                closeLate = closeOnce(worker);
+                void answer.then(closeLate);
+              } else {
+                worker.close();
+              }
               worker = null;
             }
           }
-          if (!data) {
-            data = await paintSliced(paintJob(name), this.deps.now, this.deps.rest);
-            this.from.slices++;
-          }
+          if (!data) data = await this.paintHere(name, late);
           cache?.put(name, data).catch(() => undefined);
         }
         this.settle(name, data);
@@ -102,6 +146,7 @@ export class TextureBank {
       }
     }
     worker?.close();
+    closeLate?.();
     this.tookMs += this.deps.now() - started;
   }
 
@@ -126,6 +171,38 @@ export class TextureBank {
     if (this.from.worker > 0) parts.push(`${this.from.worker} painted in a worker`);
     if (this.from.slices > 0) parts.push(`${this.from.slices} painted in slices on the page's thread`);
     return `${parts.join(', ') || 'none'} (${Math.round(this.tookMs)} ms)`;
+  }
+
+  /**
+   * Paints `name` in slices on this thread, counted in `from.slices`. `late` is the answer of a worker given up on for
+   * this texture: should it come first, of the right length, it is the texture's (counted in `from.worker`) and the
+   * slices stop (the one slice whose idle moment was already asked for still runs, and its work is dropped). Whichever
+   * comes first is taken and the other dropped, so the texture is settled once.
+   */
+  private paintHere(name: PaintName, late: Answer | null): Promise<Uint8Array<ArrayBuffer>> {
+    const job = paintJob(name);
+    return new Promise((done, fail) => {
+      let over = false;
+      const take = (data: Uint8Array<ArrayBuffer>, way: 'worker' | 'slices'): void => {
+        if (over) return;
+        over = true;
+        this.from[way]++;
+        done(data);
+      };
+      void late?.then((data) => {
+        if (data) take(data, 'worker');
+      });
+      // Asked before each slice: once the answer is in, no more idle moments are asked for, and the slices end there.
+      const rest = (): Promise<void> => (over ? Promise.reject(new Error('painted in the worker')) : this.deps.rest());
+      paintSliced(job, this.deps.now, rest).then(
+        (data) => take(data, 'slices'),
+        (e: unknown) => {
+          if (over) return; // the slices stopped for the worker's answer
+          over = true;
+          fail(e);
+        },
+      );
+    });
   }
 
   private startWorker(): PaintWorker | null {

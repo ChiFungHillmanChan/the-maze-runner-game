@@ -7,6 +7,8 @@ import { KeepSmooth, STEP_ORDER, nextStep, scaleFloor } from '../../../src/rende
 const desk: Device = { touch: false, shortSide: 1080 };
 const ALL: ReadonlySet<SettingKey> = new Set<SettingKey>(Object.keys(presetValues('high', desk)).filter((k) => k !== 'pixelBudget') as SettingKey[]);
 const NONE: ReadonlySet<SettingKey> = new Set();
+/** The settings stage 0 showed (R3-1), declared here so the test that pins its stepping keeps pinning it as AVAILABLE grows. */
+const STAGE0: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
 
 type Out = ReturnType<KeepSmooth['frame']>;
 
@@ -68,8 +70,17 @@ test('unavailable or blocked settings are skipped', () => {
   expect(nextStep(v, new Set<SettingKey>(['ao', 'shadows']), ALL)).toEqual({ key: 'grass', to: 'short' });
   expect(nextStep(v, NONE, new Set<SettingKey>(['grass']))).toEqual({ key: 'grass', to: 'short' });
   expect(nextStep(v, NONE, NONE)).toBeNull();
-  // Today (stage 0) only shadows is both a step and shown.
-  expect(nextStep(v, NONE, AVAILABLE)).toEqual({ key: 'shadows', to: 'medium' });
+  // In stage 0 only shadows was both a step and shown.
+  expect(nextStep(v, NONE, STAGE0)).toEqual({ key: 'shadows', to: 'medium' });
+});
+
+test('stage 1b shows Soft corner shadows and Glow & colour: AO steps first, glow after shadows, as STEP_ORDER says', () => {
+  const v = presetValues('high', desk);
+  expect(nextStep(v, NONE, AVAILABLE)).toEqual({ key: 'ao', to: false });
+  expect(nextStep({ ...v, ao: false }, NONE, AVAILABLE)).toEqual({ key: 'shadows', to: 'medium' });
+  // grass and detail are not shown yet, so once shadows reach low, Glow & colour is next
+  expect(nextStep({ ...v, ao: false, shadows: 'low' }, NONE, AVAILABLE)).toEqual({ key: 'glow', to: false });
+  expect(nextStep({ ...v, ao: false, shadows: 'low', glow: false }, NONE, AVAILABLE)).toBeNull();
 });
 
 /** A device whose frame rate rises with each effect step taken, as 1 / scale² for resolution. */
