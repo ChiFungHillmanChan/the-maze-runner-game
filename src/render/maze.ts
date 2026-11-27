@@ -307,16 +307,17 @@ export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, se
  * Moves every shift wall, gate half-leaf, vault door, the core door and the locks to its pose at `tp` and lists in
  * `m.moving` the pieces that moved since the last call while between their two rests. Doors and locks rise out of the
  * floor: the part above it is pose * WALL_H tall. `corePose` is the core door's (coreDoorPoseAt): 1 while the run has
- * it shut. It is required, never a default (I3).
+ * it shut. It is required, never a default (I3). `held` is RunWalls.gatesHeld: the gate leaves stand open all night (a ruled
+ * exception to I3).
  */
-export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number): void {
+export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number, held = false): void {
   m.moving.length = 0;
   const shift = shiftPoseAt(world, tp);
   for (const sw of world.shiftWalls) {
     const c = shiftWallCenter(sw, shift[sw.id]);
     if (place(m, m.pieces.shift[sw.id], c.x, 0, c.z, shift[sw.id])) setShiftAt(m.shift, sw.id, c);
   }
-  const gate = gatePoseAt(tp);
+  const gate = gatePoseAt(tp, held);
   DIRS.forEach((d, i) => {
     const e = world.base.gateEdges[d];
     const a = gateLeafCenter(e, -1, gate), b = gateLeafCenter(e, 1, gate);

@@ -95,7 +95,7 @@ export function findInteraction(
     return better(a.x, a.z);
   };
 
-  for (const pp of world.pages) if (!run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
+  for (const pp of world.pages) if (!pp.held && !run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
   for (const h of world.hideSpots) if (onWall(h.cell, h.side)) best = { kind: 'hide', spot: h.id };
   if (onWall(world.exit.cell, world.exit.side)) best = { kind: 'exit' };
   // Phase 1 placeholder: holding all six pages opens the core door. Phase 4 replaces this with the Husk core.

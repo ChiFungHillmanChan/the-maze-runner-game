@@ -212,6 +212,24 @@ describe('maze meshes', () => {
     }
   });
 
+  test('with gates held, the gate leaves stand open at night', () => {
+    const night: TimePoint = { day: 1, phase: 'night', t: 10 };
+    const open = buildMazeMeshes(w, makeTextures());
+    applyPoses(open, w, night, SHUT_POSE, true);
+    DIRS.forEach((d, i) => {
+      ([-1, 1] as const).forEach((side, j) => {
+        const want = gateLeafCenter(w.base.gateEdges[d], side, 0);
+        expect(open.gateLeaves[i * 2 + j].position.x).toBeCloseTo(want.x);
+        expect(open.gateLeaves[i * 2 + j].position.z).toBeCloseTo(want.z);
+      });
+    });
+    // Shut, the same night puts them in the gap.
+    applyPoses(open, w, night, SHUT_POSE);
+    const shut = gateLeafCenter(w.base.gateEdges.N, -1, 1);
+    expect(open.gateLeaves[0].position.x).toBeCloseTo(shut.x);
+    expect(open.gateLeaves[0].position.z).toBeCloseTo(shut.z);
+  });
+
   test('vault doors are closed and full height', () => {
     w.vaults.forEach((v, i) => {
       const b = boxOf(m.vaultDoors[i]);

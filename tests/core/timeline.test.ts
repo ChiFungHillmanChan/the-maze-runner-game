@@ -176,6 +176,31 @@ test('wallsAt plans the walls it needs, however late the night', () => {
   expect(w.states.length).toBeGreaterThanOrEqual(30 * 3 + 1);
 });
 
+test('held gates stay open through dusk and night, and a lock stays shut', () => {
+  const held = { coreDoorOpen: false, gatesHeld: true };
+  const { l, n } = lockedTwice();
+  const gates = Object.values(l.base.gateEdges);
+  const times: TimePoint[] = [
+    { day: n, phase: 'day', t: 100 }, { day: n, phase: 'dusk', t: CONFIG.DUSK }, { day: n, phase: 'night', t: 0 },
+    { day: n, phase: 'night', t: CONFIG.NIGHT / 2 }, { day: n, phase: 'night', t: CONFIG.NIGHT - 1 }, { day: n, phase: 'dawn', t: 1 },
+  ];
+  for (const tp of times) {
+    expect(gatePoseAt(tp, true), `${tp.phase} ${tp.t}`).toBe(0);
+    const walls = wallsAt(l, tp, held);
+    for (const e of gates) expect(walls[e], `gate ${e} at ${tp.phase} ${tp.t}`).toBe(0);
+  }
+  // Unheld, the same gates shut at nightfall; a held gate changes nothing else, so the locks stand as they stood.
+  const deep: TimePoint = { day: n, phase: 'night', t: CONFIG.NIGHT / 2 };
+  for (const e of gates) expect(wallsAt(l, deep, SHUT)[e]).toBe(1);
+  const standing = locksAt(l, deep).filter(({ pose }) => pose > DOOR_BLOCKS_ABOVE).map(({ edge }) => edge);
+  expect(standing.length).toBeGreaterThan(0);
+  for (const e of standing) expect(wallsAt(l, deep, held)[e]).toBe(1);
+  const unheld = wallsAt(l, deep, SHUT), heldWalls = wallsAt(l, deep, held);
+  for (let e = 0; e < unheld.length; e++) if (!gates.includes(e)) expect(heldWalls[e]).toBe(unheld[e]);
+  expect(gatePoseAt(deep, false)).toBe(1);
+  expect(gatePoseAt(deep)).toBe(1);
+});
+
 test('the core door stands closed until opened, sinks over SEALED.doorTime real seconds, then stays open', () => {
   const T = CONFIG.SEALED.doorTime;
   expect(T).toBe(3);

@@ -18,14 +18,25 @@ import { TASKS, TaskRun } from '../../src/people/tasks';
 import type { CharacterKit } from '../../src/render/characters';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
+/** The first page that hangs on a wall: pages 1 and 2 are held by the whisperers. */
+const OPEN_PAGE = W.pages.find((p) => !p.held)!;
 const facing = (cell: number, side: Dir) => { const a = anchorOf(cell, side); const c = cellCenter(cell); const p = newPlayer(cell);
   p.yaw = Math.atan2(a.x - c.x, -(a.z - c.z)); return p; };
 
 test('page in reach and in view', () => {
-  const pp = W.pages[0]; expect(findInteraction(facing(pp.cell, pp.side), W, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  const pp = OPEN_PAGE; expect(findInteraction(facing(pp.cell, pp.side), W, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
+});
+test('a held page has no use anchor', () => {
+  expect(W.pages.slice(0, 2).every((p) => p.held)).toBe(true);
+  // A held page is never given a wall, but the flag alone must keep it off one.
+  const stand = { ...OPEN_PAGE, page: 1, held: true };
+  const world = { ...W, pages: [stand], hideSpots: [] };
+  expect(findInteraction(facing(stand.cell, stand.side), world, newRun(), day)).toBeNull();
+  const free = { ...stand, held: false };
+  expect(findInteraction(facing(free.cell, free.side), { ...world, pages: [free] }, newRun(), day)).toEqual({ kind: 'page', page: 1 });
 });
 test('collected page is ignored; facing away finds nothing', () => {
-  const pp = W.pages[0]; const run = newRun(); run.pages[0] = true;
+  const pp = OPEN_PAGE; const run = newRun(); run.pages[OPEN_PAGE.page - 1] = true;
   expect(findInteraction(facing(pp.cell, pp.side), W, run, day)?.kind).not.toBe('page');
   const p = facing(pp.cell, pp.side); p.yaw += Math.PI; expect(findInteraction(p, W, newRun(), day)?.kind).not.toBe('page');
 });
@@ -60,17 +71,17 @@ test('the bedroll answers only from inside the shelter, never through its walls'
 });
 
 test('reach is 1.6 m and the view cone is ±60°', () => {
-  const pp = W.pages[0];
+  const pp = OPEN_PAGE;
   const world = only({ pages: [pp] });
   const c = cellCenter(pp.cell);
   const [nx, nz] = UNIT[pp.side];
   const back = (m: number) => at(c.x - nx * m, c.z - nz * m, yawTo(c, anchorOf(pp.cell, pp.side)));
-  expect(findInteraction(back(0.05), world, newRun(), day)).toEqual({ kind: 'page', page: 1 }); // 1.55 m away
+  expect(findInteraction(back(0.05), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page }); // 1.55 m away
   expect(findInteraction(back(0.15), world, newRun(), day)).toBeNull(); // 1.65 m away
 
   const turned = (deg: number) => { const p = facing(pp.cell, pp.side); p.yaw += (deg * Math.PI) / 180; return p; };
-  expect(findInteraction(turned(55), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
-  expect(findInteraction(turned(-55), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(turned(55), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
+  expect(findInteraction(turned(-55), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
   expect(findInteraction(turned(65), world, newRun(), day)).toBeNull();
   expect(findInteraction(turned(-65), world, newRun(), day)).toBeNull();
 });
@@ -113,7 +124,7 @@ test('sleep only after the scream', () => {
 });
 
 test('the nearest target wins', () => {
-  const pp = W.pages[0];
+  const pp = OPEN_PAGE;
   const sides: Dir[] = pp.side === 'N' || pp.side === 'S' ? ['E', 'W'] : ['N', 'S'];
   const world = only({ pages: [pp], hideSpots: [{ id: 0, cell: pp.cell, side: sides[0] }] });
   const c = cellCenter(pp.cell);
@@ -125,7 +136,7 @@ test('the nearest target wins', () => {
     const u = unit(page), v = unit(hide);
     return at(p.x, p.z, yawTo(p, { x: p.x + u.x + v.x, z: p.z + u.z + v.z }));
   };
-  expect(findInteraction(toward(page), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(toward(page), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
   expect(findInteraction(toward(hide), world, newRun(), day)).toEqual({ kind: 'hide', spot: 0 });
 });
 
@@ -151,7 +162,7 @@ test('the sealed door answers at its outer face once every page is held, and nev
 });
 
 describe('extra use anchors (run systems)', () => {
-  const pp = W.pages[0];
+  const pp = OPEN_PAGE;
   const world = only({ pages: [pp] });
   /** 1.55 m back from the page's anchor, facing it: the page is in reach and in view. */
   const atPage = (): PlayerState => {
@@ -166,7 +177,7 @@ describe('extra use anchors (run systems)', () => {
   };
   const anchor = (pos: { x: number; z: number }, o: Partial<UseAnchor> = {}): UseAnchor =>
     ({ ...pos, reach: REACH, target: { kind: 'hide', spot: 99 }, priority: 0, ...o });
-  const PAGE = { kind: 'page', page: 1 } as const;
+  const PAGE = { kind: 'page', page: OPEN_PAGE.page } as const;
 
   test('an extra anchor in reach and view wins over a farther page', () => {
     const p = atPage();
