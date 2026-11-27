@@ -100,7 +100,9 @@ test('nothing placed inside', () => {
       expect(v.sector).not.toBe(w.exit.sector); // the exit's zone holds neither vault
     }
     expect(w.burrows.some(sealed)).toBe(false);
-    expect(w.pages.some((p) => sealed(p.cell))).toBe(false);
+    // Pages 5 and 6 lie inside, the others outside (the held pages have no cell at all).
+    expect(w.pages.slice(0, 4).some((p) => sealed(p.cell))).toBe(false);
+    expect(w.pages.slice(4).every((p) => sealed(p.cell))).toBe(true);
     expect(w.landmarks.some((l) => sealed(l.cell))).toBe(false);
     expect(sealed(w.exit.cell)).toBe(true);
     expect(ringDist(w.exit.cell)).toBe(MID); // a grid-boundary cell

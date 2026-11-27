@@ -31,6 +31,12 @@ export type PlanParts = WallParts & Pick<Layout, 'passages'>;
 export interface RunWalls {
   /** The core door into the sealed block has been opened: it stays open for the rest of the run. */
   coreDoorOpen: boolean;
+  /**
+   * The community holds the gates open (Phase 4): they stay open through dusk and night. It is optional, so a caller
+   * that knows nothing of it keeps the gates as they were. It opens only the gates: the locks, vault doors and shift
+   * walls are as they were.
+   */
+  gatesHeld?: boolean;
 }
 
 export interface WallOptions extends RunWalls {

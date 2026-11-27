@@ -56,9 +56,10 @@ export function shiftPoseAt(layout: Layout, tp: TimePoint): Float32Array {
 
 /**
  * 0 = open. Gates close over the last GATE_CLOSE s of dusk, stay shut all night and reopen over the start of dawn,
- * every night without end.
+ * every night without end. `held` (RunWalls.gatesHeld) keeps them open at every hour.
  */
-export function gatePoseAt(tp: TimePoint): number {
+export function gatePoseAt(tp: TimePoint, held = false): number {
+  if (held) return 0;
   switch (tp.phase) {
     case 'day':
       return 0;
@@ -238,14 +239,15 @@ export function blockingKey(layout: Layout, tp: TimePoint): string {
  * Logical walls at `tp`: gates count as closed from pose 0.5, and a vault as open only while its door is down to
  * DOOR_BLOCKS_ABOVE, as the player finds it (M11); a lock blocks while it stands above DOOR_BLOCKS_ABOVE, as the doors
  * do. A shift wall that is mid-slide blocks both of its edges, so nothing passes where it still stands. `run` is the
- * run's own (RunState): the core door is open once it has opened it.
+ * run's own (RunState): the core door is open once it has opened it, and the gates stay open while it holds them
+ * (gatesHeld), which leaves the locks, vault doors and shift walls as they were.
  */
 export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>): Walls {
   planThrough(layout, tp.day);
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
   const locks = blockingLocksAt(layout, tp);
-  const opts = { gatesClosed: gatePoseAt(tp) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks };
+  const opts = { gatesClosed: gatePoseAt(tp, run.gatesHeld) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks };
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], opts);
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {

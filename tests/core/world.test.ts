@@ -101,26 +101,23 @@ test('burrow spacing relaxes by 1 until the picks fit, never below 3', () => {
 test('pages and hints', () => {
   const p = W.pages;
   expect(p.map((x) => x.page)).toEqual([1, 2, 3, 4, 5, 6]);
-  expect(ringDist(p[0].cell)).toBeGreaterThanOrEqual(20);
-  expect(ringDist(p[0].cell)).toBeLessThanOrEqual(28);
-  expect(new Set(p.slice(1, 4).map((x) => sectorOfCell(x.cell))).size).toBe(3);
-  p.slice(1, 4).forEach((x) => expect(ringDist(x.cell)).toBeGreaterThanOrEqual(45));
-  expect(p[4].cell).toBe(W.vaults[0].cell);
-  expect(p[5].cell).toBe(W.vaults[1].cell);
-  p.forEach((x) => expect(isPermanentWall(W, x.cell, x.side)).toBe(true));
+  expect(p.map((x) => x.cell < 0)).toEqual([true, true, false, false, false, false]); // 1 and 2 are held
+  expect(p[2].cell).toBe(W.vaults[0].cell);
+  expect(p[3].cell).toBe(W.vaults[1].cell);
+  p.slice(4).forEach((x) => expect(inSealed(W.base.sealed, x.cell)).toBe(true));
+  p.slice(2).forEach((x) => expect(isPermanentWall(W, x.cell, x.side)).toBe(true));
   const sec = (c: number) => SECTORS[sectorOfCell(c)];
-  expect(p[0].hint).toMatch(/walls/i);
-  expect(p[0].hint).toMatch(/night/i);
-  for (const i of [0, 1, 2]) {
-    expect(p[i].hint).toContain(`zone ${sec(p[i + 1].cell).letter} (${sec(p[i + 1].cell).name})`);
-    expect(p[i].hint).toContain(nearestLandmark(W, p[i + 1].cell).name);
-  }
-  expect(p[3].hint).toContain(sec(W.vaults[0].cell).name);
-  expect(p[3].hint).toContain('every second night');
-  expect(p[4].hint).toContain(sec(W.vaults[1].cell).name);
-  expect(p[4].hint).toContain('every third night');
-  expect(p[5].hint).toContain(sec(W.base.sealed.outside).name);
-  expect(p[5].hint).toMatch(/sealed door/i);
+  expect(p[0].hint).toMatch(/other half/i);
+  expect(p[0].hint).toMatch(/dark/i);
+  const next = [W.vaults[0].cell, W.vaults[1].cell, W.base.sealed.outside];
+  next.forEach((c, i) => {
+    expect(p[i + 1].hint).toContain(`zone ${sec(c).letter} (${sec(c).name})`);
+    expect(p[i + 1].hint).toContain(nearestLandmark(W, c).name);
+  });
+  expect(p[1].hint).toContain('every second night');
+  expect(p[2].hint).toContain('every third night');
+  expect(p[3].hint).toMatch(/sealed door/i);
+  expect(p[5].hint).toMatch(/great carved door/i);
 });
 
 test('wallsAt honours coreDoorOpen', () => {
@@ -152,20 +149,18 @@ describe('every seed places everything', () => {
     const w = createWorld(seed);
     expectHideCount(w);
     expect(w.pages).toHaveLength(6);
-    for (const pg of w.pages) {
+    for (const pg of w.pages.filter((x) => !x.held)) {
       expect(w.hideSpots.some((h) => h.cell === pg.cell && h.side === pg.side)).toBe(false);
       expect(isYard(pg.cell)).toBe(false);
       expect(pg.cell).not.toBe(w.exit.cell);
     }
-    w.pages.slice(0, 4).forEach((pg) => expect(w.vaults.some((v) => v.cell === pg.cell)).toBe(false));
-    expect(w.pages[4].vault).toBe(0);
-    expect(w.pages[5].vault).toBe(1);
-    expect(w.pages[0].vault).toBe(-1);
+    w.pages.slice(4).forEach((pg) => expect(w.vaults.some((v) => v.cell === pg.cell)).toBe(false));
+    expect(w.pages.map((x) => x.vault)).toEqual([-1, -1, 0, 1, -1, -1]);
   });
 });
 
-test('M15: page 1 is read on day 1, before any night: it warns of the moving walls and points at the grooves that tell them', () => {
-  const hint = W.pages[0].hint;
+test('M15: page 3, the first page a runner can find, warns of the moving walls and points at the grooves that tell them', () => {
+  const hint = W.pages[2].hint;
   expect(hint).not.toMatch(/seen it already/i);
   expect(hint).toMatch(/groove/i);
   expect(hint).toMatch(/at night the walls move/i);
@@ -177,13 +172,13 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   const place = ['the north of the maze', 'the north-east of the maze', 'the south-east of the maze', 'the south of the maze', 'the south-west of the maze', 'the north-west of the maze'];
   for (let seed = 1; seed <= 30; seed++) {
     const w = createWorld(seed);
-    const named = [w.pages[1].cell, w.pages[2].cell, w.pages[3].cell, w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
-    w.pages.forEach((p, i) => {
-      const s = SECTORS[sectorOfCell(named[i])];
-      expect(p.hint).toContain(`zone ${s.letter} (${s.name}), ${place[s.id]}, `);
+    const named = [w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
+    named.forEach((c, i) => {
+      const s = SECTORS[sectorOfCell(c)];
+      expect(w.pages[i + 1].hint).toContain(`zone ${s.letter} (${s.name}), ${place[s.id]}, `);
     });
   }
   const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
   const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
-  expect(W.pages[0].hint).toMatch(new RegExp(`lies in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Go by day`));
+  expect(W.pages[2].hint).toMatch(new RegExp(`lies in a second sealed dead end, in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every third night`));
 }, 15_000);
