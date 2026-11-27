@@ -232,29 +232,80 @@ export interface CharacterKit {
   clips: ReadonlyMap<Motion, THREE.AnimationClip>;
 }
 
+/** Hands the browser a turn: resolves after the next frame (or a short while, where frames are held back). */
+export type YieldNow = () => Promise<void>;
+
+/** The browser's yield: the next animation frame, or 50 ms on if none comes (a hidden tab), or the next task without frames. */
+export const yieldToBrowser: YieldNow = () =>
+  new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== 'function') {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const timer = setTimeout(resolve, 50);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+/** One motion's clip, or null: a pack clip it names (`byName`), or the code clip built over the pack's Walk and Idle. */
+function motionClip(name: string, byName: ReadonlyMap<string, THREE.AnimationClip>): THREE.AnimationClip | null {
+  if (!name.startsWith(CODE_PREFIX)) return byName.get(name) ?? null;
+  const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
+  return walk && idle ? codeClip(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }) : null;
+}
+
 /** Each motion's clip, from the pack's clips (anims.glb) and render/clips; a motion with no clip yet is left out. */
 export function motionClips(pack: readonly THREE.AnimationClip[]): Map<Motion, THREE.AnimationClip> {
   const byName = new Map(pack.map((c) => [c.name, c]));
-  const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
   const out = new Map<Motion, THREE.AnimationClip>();
   for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
-    const clip = name.startsWith(CODE_PREFIX)
-      ? walk && idle ? codeClip(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }) : null
-      : byName.get(name);
+    const clip = motionClip(name, byName);
     if (clip) out.set(motion, clip);
   }
   return out;
 }
 
-/** Loads `bodies` and the clips from `baseUrl` (ending in `/`): `<BodyId>.glb` each and `anims.glb`. */
-export async function loadCharacters(baseUrl: string, bodies: readonly BodyId[]): Promise<CharacterKit> {
+/**
+ * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip, the work that costs
+ * (the pack's own clips are only looked up).
+ */
+export async function motionClipsYielding(pack: readonly THREE.AnimationClip[], yieldNow: YieldNow): Promise<Map<Motion, THREE.AnimationClip>> {
+  const byName = new Map(pack.map((c) => [c.name, c]));
+  const out = new Map<Motion, THREE.AnimationClip>();
+  for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
+    if (name.startsWith(CODE_PREFIX)) await yieldNow();
+    const clip = motionClip(name, byName);
+    if (clip) out.set(motion, clip);
+  }
+  return out;
+}
+
+/**
+ * Makes the kit from what was loaded: a template from each body's scene, and the clips. The same kit as doing it all at
+ * once, but `yieldNow` is awaited before each body and each code clip, so no one task holds the page for long.
+ */
+export async function buildKit(
+  bodies: readonly BodyId[], scenes: readonly THREE.Object3D[], pack: readonly THREE.AnimationClip[], yieldNow: YieldNow,
+): Promise<CharacterKit> {
+  const templates = new Map<BodyId, BodyTemplate>();
+  for (let i = 0; i < bodies.length; i++) {
+    await yieldNow();
+    templates.set(bodies[i], prepareBody(scenes[i]));
+  }
+  return { bodies: templates, clips: await motionClipsYielding(pack, yieldNow) };
+}
+
+/**
+ * Loads `bodies` and the clips from `baseUrl` (ending in `/`): `<BodyId>.glb` each and `anims.glb`. The title waits on
+ * this, so it hands the browser a turn (`yieldNow`) between the pieces of work after the download.
+ */
+export async function loadCharacters(baseUrl: string, bodies: readonly BodyId[], yieldNow: YieldNow = yieldToBrowser): Promise<CharacterKit> {
   const loader = new GLTFLoader();
   const [anims, ...loaded] = await Promise.all([
     loader.loadAsync(`${baseUrl}anims.glb`),
     ...bodies.map((id) => loader.loadAsync(`${baseUrl}${id}.glb`)),
   ]);
-  return {
-    bodies: new Map(bodies.map((id, i) => [id, prepareBody(loaded[i].scene)])),
-    clips: motionClips(anims.animations),
-  };
+  return buildKit(bodies, loaded.map((g) => g.scene), anims.animations, yieldNow);
 }

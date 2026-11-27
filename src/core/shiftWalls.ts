@@ -1,6 +1,8 @@
 import { CONFIG } from '../config';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, cellIdx, edgeBetween, edgeCells, type Walls } from './grid';
 import type { Layout } from './layout';
+// locks.ts imports wallsForState back: the cycle is call-time only, as neither module uses the other as it loads.
+import { planLocks } from './locks';
 import type { BaseMaze } from './mazeGen';
 import { bfsDistances } from './pathfind';
 import { rngFor } from './rng';
@@ -19,6 +21,9 @@ export interface ShiftWall {
 /** The parts of a Layout that decide which edges are walls. */
 export type WallParts = Pick<Layout, 'base' | 'fixed' | 'shiftWalls' | 'vaults'>;
 
+/** The parts of a Layout a night's plan reads: its walls, and the border passages it may lock. */
+export type PlanParts = WallParts & Pick<Layout, 'passages'>;
+
 /**
  * What the run itself has done to the walls, for good. Every wall query takes it as a required argument, never a
  * default, so a caller that forgets it does not compile (I3); a new run-level override joins it here.
@@ -32,12 +37,18 @@ export interface WallOptions extends RunWalls {
   gatesClosed: boolean;
   /** Indices into `vaults` whose doors are open. */
   openVaults: number[];
+  /** Edges of the corridor locks standing now: every one is shut. */
+  locks: readonly number[];
 }
 
 export interface NightPlan {
   states: Uint8Array[];
   shiftedSectors: number[][];
   fallbacks: number;
+  /** Night n's lock edges, ascending, at index n; locks[0] is []. */
+  locks: number[][];
+  /** Nights that locked fewer passages than they drew (planLocks' fallback). */
+  lockFallbacks: number;
 }
 
 const WAVES = CONFIG.WAVE_TIMES.length;
@@ -115,7 +126,10 @@ export function pickShiftWalls(seed: number, base: BaseMaze, vaults: Vault[]): S
   return out;
 }
 
-/** Logical walls: fixed walls, each shift wall on its state's edge, closed gates, and every door not opened. */
+/**
+ * Logical walls: fixed walls, each shift wall on its state's edge, closed gates, every door not opened, and every
+ * lock standing.
+ */
 export function wallsForState(layout: WallParts, state: Uint8Array, opts: WallOptions): Walls {
   const walls = layout.fixed.slice();
   for (const sw of layout.shiftWalls) walls[sw.edges[state[sw.id]]] = 1;
@@ -124,12 +138,17 @@ export function wallsForState(layout: WallParts, state: Uint8Array, opts: WallOp
     if (!opts.openVaults.includes(i)) walls[v.door] = 1;
   });
   if (!opts.coreDoorOpen) walls[layout.base.sealed.door] = 1;
+  for (const e of opts.locks) walls[e] = 1;
   return walls;
 }
 
-function allReachable(walls: Walls, vaultCells: Set<number>): boolean {
+/**
+ * The connectivity rule rollWave checks: every cell outside the vaults is reachable from the Yard. Pass walls with the
+ * core door open, or the sealed block counts as cut off.
+ */
+export function allReachable(parts: WallParts, walls: Walls): boolean {
   const dist = bfsDistances(walls, [YARD_CENTRE]);
-  for (let c = 0; c < CELL_COUNT; c++) if (dist[c] < 0 && !vaultCells.has(c)) return false;
+  for (let c = 0; c < CELL_COUNT; c++) if (dist[c] < 0 && !parts.vaults.some((v) => v.cell === c)) return false;
   return true;
 }
 
@@ -139,9 +158,7 @@ function allReachable(walls: Walls, vaultCells: Set<number>): boolean {
  * nothing else, as no shift wall touches the block. Reachability already follows from how shift walls are chosen
  * (see shiftCandidates); the BFS check guards that invariant.
  */
-function rollWave(
-  seed: number, k: number, prev: Uint8Array, movers: ShiftWall[], parts: WallParts, vaultCells: Set<number>,
-): Uint8Array | null {
+function rollWave(seed: number, k: number, prev: Uint8Array, movers: ShiftWall[], parts: WallParts): Uint8Array | null {
   for (let attempt = 0; attempt < CONFIG.WAVE_ATTEMPTS; attempt++) {
     const rng = rngFor(seed, 'wave', k, attempt);
     const next = prev.slice();
@@ -151,7 +168,7 @@ function rollWave(
       if (next[w.id] !== prev[w.id]) changed++;
     }
     if (changed < CONFIG.WAVE_MIN_CHANGE * movers.length) continue;
-    if (allReachable(wallsForState(parts, next, { gatesClosed: false, openVaults: [], coreDoorOpen: true }), vaultCells)) return next;
+    if (allReachable(parts, wallsForState(parts, next, { gatesClosed: false, openVaults: [], coreDoorOpen: true, locks: [] }))) return next;
   }
   return null;
 }
@@ -175,23 +192,27 @@ function waveZones(zones: readonly number[], wave: number): number[] {
 /**
  * The run's wall states through `throughNight`. states[0] is the base (all zeros) and states[(night-1)*WAVE_TIMES.length (3) + wave]
  * the state after that wave. Wave 1 moves every shift wall of zonesForNight(night); waves 2 and 3 move one of those zones
- * each. Night 1 is planned by default; later nights come on demand (extendNights).
+ * each. locks[night] is the passages that night locks, chosen after its waves. Night 1 is planned by default; later
+ * nights come on demand (extendNights).
  */
-export function planNights(seed: number, parts: WallParts, throughNight = 1): NightPlan {
-  const plan: NightPlan = { states: [new Uint8Array(parts.shiftWalls.length)], shiftedSectors: [[]], fallbacks: 0 };
+export function planNights(seed: number, parts: PlanParts, throughNight = 1): NightPlan {
+  const plan: NightPlan = {
+    states: [new Uint8Array(parts.shiftWalls.length)], shiftedSectors: [[]], fallbacks: 0, locks: [[]], lockFallbacks: 0,
+  };
   extendNights(seed, parts, plan, throughNight);
   return plan;
 }
 
 /**
  * Appends to `plan` the nights it lacks, up to `throughNight`; nothing when they are already planned. Every night is
- * rolled from the seed and the state before it, so planning on demand gives exactly the states planned up front.
+ * rolled from the seed and the state before it, so planning on demand gives exactly the states planned up front. A
+ * night's waves are rolled first, exactly as before locks existed, and its locks then fit round them: they never
+ * change a wave state, so an old save keeps its maze.
  */
-export function extendNights(seed: number, parts: WallParts, plan: NightPlan, throughNight: number): void {
+export function extendNights(seed: number, parts: PlanParts, plan: NightPlan, throughNight: number): void {
   const first = (plan.states.length - 1) / WAVES + 1;
   if (first > throughNight) return;
   const { states, shiftedSectors } = plan;
-  const vaultCells = new Set(parts.vaults.map((v) => v.cell));
   for (let night = first; night <= throughNight; night++) {
     const zones = zonesForNight(seed, night);
     for (let wave = 1; wave <= WAVES; wave++) {
@@ -199,7 +220,7 @@ export function extendNights(seed: number, parts: WallParts, plan: NightPlan, th
       const prev = states[k - 1];
       const sectors = waveZones(zones, wave);
       const movers = parts.shiftWalls.filter((w) => sectors.includes(w.sector));
-      const next = rollWave(seed, k, prev, movers, parts, vaultCells);
+      const next = rollWave(seed, k, prev, movers, parts);
       if (next) {
         states.push(next);
         shiftedSectors.push(sectors);
@@ -209,5 +230,8 @@ export function extendNights(seed: number, parts: WallParts, plan: NightPlan, th
         plan.fallbacks++;
       }
     }
+    const { edges, fallback } = planLocks(seed, night, parts, states.slice(-WAVES));
+    plan.locks.push(edges);
+    if (fallback) plan.lockFallbacks++;
   }
 }

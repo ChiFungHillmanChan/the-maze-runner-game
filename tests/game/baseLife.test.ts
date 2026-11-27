@@ -17,6 +17,7 @@ import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, stationSpot } from '../../src/people/duties';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
+import { newRunner } from '../../src/people/runner';
 import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
 import { GOAT_COUNT } from '../../src/render/animals';
 
@@ -124,7 +125,7 @@ describe('the cage (spec §6.6; ruling C9)', () => {
     // The dawn before day 7 saves the stores; the cage's supplies come on day 7 and its flag with them, so neither is
     // in that save, and a reload from it gets them again, once (Review Focus 2).
     const run = livePeople(newPeople());
-    const save = JSON.parse(JSON.stringify(dawnSave(SEED, 6, newRun(), newPlayer(0), [], run)));
+    const save = JSON.parse(JSON.stringify(dawnSave(SEED, 6, newRun(), newPlayer(0), [], run, newRunner())));
     const st = livePeople(readPeople(save.people));
     const saved = { ...st.stores };
     expect(cageArrive(st, 7)).toEqual({ kind: 'supplies' });

@@ -4,7 +4,7 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { DIRS, N, cellCenter, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
 import { planThrough } from '../../src/core/layout';
-import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
 import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type WallBox } from '../../src/game/collision';
@@ -351,7 +351,9 @@ describe('applyPoses', () => {
     const pose = shiftPoseAt(W, { day: night, phase: 'night', t: t0 + 4.1 });
     const sliding = m.pieces.shift.filter((_, i) => pose[i] > 0 && pose[i] < 1);
     expect(sliding.length).toBeGreaterThan(0);
-    expect(new Set(m.moving)).toEqual(new Set(sliding));
+    // The locks rise and sink with wave 1, as the shift walls slide.
+    const locks = locksAt(W, { day: night, phase: 'night', t: t0 + 4.1 }).filter((lk) => lk.pose < 1).map((lk) => m.pieces.locks.get(lk.edge)!);
+    expect(new Set(m.moving)).toEqual(new Set([...sliding, ...locks]));
   });
 });
 

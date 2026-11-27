@@ -394,6 +394,12 @@ test('prompt text: the serving table says Eat at a meal, else Take a bowl', () =
   expect(useLabel({ kind: 'cookhouse', eat: false }, none)).toBe('Take a bowl');
 });
 
+test('the runner test and the Chart House board have their words', () => {
+  expect(useText({ kind: 'runnerTest', again: false })).toEqual({ prompt: 'Take the runner test', verb: 'Run' });
+  expect(useText({ kind: 'runnerTest', again: true })).toEqual({ prompt: 'Run the course again', verb: 'Run' });
+  expect(useText({ kind: 'chartBoard' })).toEqual({ prompt: 'Read the Chart House board', verb: 'Read' });
+});
+
 test("touch mode's words: the journal footer, the page's close hint and the pause heading", () => {
   expect(journalFoot(false, false)).toBe('Tab  close  ·  Q  next tab  ·  the walls keep moving while you read');
   expect(journalFoot(true, false)).toBe('Drawing: time stands still  ·  M or Done  back to the maze');

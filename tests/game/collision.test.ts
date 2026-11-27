@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { EDGE_COUNT, MID, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
+import {
+  EDGE_COUNT, MID, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCells, edgeCenter, edgeIsVertical, worldToCell,
+} from '../../src/core/grid';
+import { planThrough } from '../../src/core/layout';
+import { DOOR_BLOCKS_ABOVE, lockChanges, lockPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SPAWN, TREES, footprint } from '../../src/core/baseLayout';
 import { landmarkSpot } from '../../src/core/placements';
@@ -247,10 +251,74 @@ describe('solid props (ruling R7)', () => {
           return b.line === 'x' ? { ...b, minX: b.minX - along, maxX: b.maxX + along } : { ...b, minZ: b.minZ - along, maxZ: b.maxZ + along };
         }),
         ...w.vaults.map((v) => edgeBox(v.door)),
+        // A lock may rise across any border passage.
+        ...w.passages.map((p) => edgeBox(p.edge)),
       ];
       const bad: string[] = [];
       for (const b of propBoxes(w)) for (const m of movers) if (gap(b, m) < 2 * r) bad.push(`seed ${w.seed} prop (${b.minX}, ${b.minZ})`);
       expect(bad).toEqual([]);
+    }
+  });
+});
+
+describe('locks', () => {
+  const D = CONFIG.SHIFT_DURATION;
+  const still = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false };
+  /** Seed 7 planned through night 4: each night's rising locks, with the night that raises them. */
+  const LW = createWorld(7);
+  planThrough(LW, 4);
+  const rising = [1, 2, 3, 4].flatMap((night) => lockChanges(LW, night).rising.map((edge) => ({ night, edge })));
+  /** The lock's own box among the live boxes at its edge's centre, if it is there. */
+  const lockBoxAt = (edge: number, tp: TimePoint) => {
+    const c = edgeCenter(edge);
+    return liveBoxSource(LW, tp, SHUT_POSE)(c.x, c.z)
+      .filter((b) => b.moving && Math.hypot((b.minX + b.maxX) / 2 - c.x, (b.minZ + b.maxZ) / 2 - c.z) < 1e-9);
+  };
+  /** The first 60 Hz frame of `night` on which the lock on `edge` stands above DOOR_BLOCKS_ABOVE. */
+  const firstBlocking = (night: number, edge: number): number => {
+    for (let k = 0; k <= 60 * D; k++) if (lockPoseAt(LW, edge, { day: night, phase: 'night', t: k / 60 }) > DOOR_BLOCKS_ABOVE) return k;
+    throw new Error(`lock ${edge} never rises on night ${night}`);
+  };
+
+  test('a lock above DOOR_BLOCKS_ABOVE blocks its passage; below it the player walks through', () => {
+    expect(rising.length).toBeGreaterThan(0);
+    for (const { night, edge } of rising) {
+      const seen = new Set<boolean>();
+      for (let i = 0; i <= 100; i++) {
+        const tp: TimePoint = { day: night, phase: 'night', t: (D * i) / 100 };
+        const above = lockPoseAt(LW, edge, tp) > DOOR_BLOCKS_ABOVE;
+        expect(lockBoxAt(edge, tp)).toEqual(above ? [{ ...edgeBox(edge), moving: true }] : []);
+        seen.add(above);
+      }
+      expect(seen.size).toBe(2);
+    }
+    // Walking from one of its cells toward the other: through by day before its night, held back the day after.
+    const clear = rising.find(({ edge }) => !LW.landmarks.some((l) => edgeCells(edge).includes(l.cell)))!;
+    const [from, to] = edgeCells(clear.edge);
+    const walk = (tp: TimePoint) => {
+      const p = newPlayer(from), goal = cellCenter(to);
+      p.yaw = Math.atan2(goal.x - p.x, -(goal.z - p.z));
+      const boxes = liveBoxSource(LW, tp, SHUT_POSE);
+      for (let k = 0; k < 60; k++) stepPlayer(p, { ...still, forward: 1 }, boxes, 1 / 60); // a cell's walk
+      return worldToCell(p.x, p.z);
+    };
+    expect(walk({ day: clear.night, phase: 'day', t: 300 })).toBe(to);
+    expect(walk({ day: clear.night + 1, phase: 'day', t: 300 })).toBe(from);
+  });
+
+  test('a lock rising where the player stands pushes them into one of its two cells, never along it (Review Focus 3)', () => {
+    expect(new Set(rising.map(({ edge }) => edgeIsVertical(edge))).size).toBe(2); // walls along x and along z
+    for (const { night, edge } of rising) {
+      const c = edgeCenter(edge), k = firstBlocking(night, edge);
+      const p = { ...newPlayer(edgeCells(edge)[0]), x: c.x, z: c.z };
+      // The frame before, the lock is still low enough to stand on: nothing moves the player.
+      stepPlayer(p, still, liveBoxSource(LW, { day: night, phase: 'night', t: (k - 1) / 60 }, SHUT_POSE), 1 / 60);
+      expect(p).toMatchObject({ x: c.x, z: c.z });
+      stepPlayer(p, still, liveBoxSource(LW, { day: night, phase: 'night', t: k / 60 }, SHUT_POSE), 1 / 60);
+      const [along, off] = edgeIsVertical(edge) ? [p.z - c.z, p.x - c.x] : [p.x - c.x, p.z - c.z];
+      expect(along).toBe(0);
+      expect(Math.abs(off)).toBeGreaterThanOrEqual(CONFIG.WALL_T / 2 + r - 1e-9);
+      expect(edgeCells(edge)).toContain(worldToCell(p.x, p.z));
     }
   });
 });

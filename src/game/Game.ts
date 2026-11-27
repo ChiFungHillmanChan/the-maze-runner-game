@@ -10,6 +10,8 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
+import { killNpc } from '../people/lives';
+import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
@@ -29,7 +31,7 @@ import { BaseLife } from './baseLife';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
-import { GameUi } from './gameUi';
+import { GameUi, type UiRun } from './gameUi';
 import { Input } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
@@ -37,6 +39,7 @@ import { viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
 import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
+import { RunnerSystem } from './runner';
 import {
   DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
   type FlowEvent,
@@ -140,15 +143,25 @@ export class Game {
    * a snapshot of it; a death reloads that dawn's.
    */
   readonly people: PeopleState;
+  /**
+   * The runner test's pass and best time, and the map's forecast (people/runner), a copy of the save's (a New Game's is
+   * newRunner(), from startSave). Every dawn saves a copy of it; a death reloads that dawn's.
+   */
+  readonly runner: RunnerSave;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
-  /** People, duties and base life (game/baseLife) plug in here (RunSystem); Game steps, draws and frees them in order. */
+  /**
+   * People, duties, base life (game/baseLife) and the runner test (game/runner) plug in here (RunSystem); Game steps, draws
+   * and frees them in order.
+   */
   readonly systems: RunSystem[] = [];
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
   readonly duties: DutySystem;
+  /** The runner test, the runners' days and the Chart House board (game/runner). */
+  readonly runnerSystem: RunnerSystem;
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -197,6 +210,7 @@ export class Game {
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save.seen);
     this.people = livePeople(save.people);
+    this.runner = copyRunner(save.runner);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, this.graphicsTier());
@@ -235,7 +249,7 @@ export class Game {
       dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
     };
 
-    const run = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
+    const run: UiRun = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
     this.ui = new GameUi(opts.uiRoot, run, () => this.doors.startEscape(), () => this.audio.buzz());
     const canvas = renderer.domElement;
     this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
@@ -254,11 +268,23 @@ export class Game {
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
       dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
     });
+    // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
+    this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
     const life = new BaseLife({
       seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
       timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
     });
-    this.systems.push(this.peopleSystem, this.duties, life); // the people step first: the others read where they stand
+    // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
+    const runnerSys = (this.runnerSystem = new RunnerSystem({
+      seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
+      people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
+      timeScale: () => this.timeScale, journalOpen, audio: this.audio,
+    }));
+    // The Chart House board read where it hangs, and what the map knows at each map tick: its stage, the charted cells
+    // and the board, the same board while nothing on it changes (Journal.setBoard and boardLocks keep theirs by it).
+    runnerSys.onBoard = (v) => this.ui.openBoard(v, this.clock.timePoint());
+    run.knowledge = (tp) => runnerSys.knowledge(tp);
+    this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
@@ -405,6 +431,9 @@ export class Game {
     this.ui.use = null;
     if (paused) {
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
+      // A lost pointer lock (Esc on a desktop) or the Pause button puts the Chart House board away: the pause menu
+      // never sits over it.
+      if (paused === 'focus') this.ui.board.close();
       return;
     }
     if (this.ui.blackout.active) {
@@ -430,7 +459,9 @@ export class Game {
     this.ui.stepMap(dt, tp);
     if (input.lantern) night.toggleLantern(tp.phase);
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
-    const target = hidden || busy ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
+    // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
+    const covered = this.ui.board.isOpen || this.ui.journal.isOpen;
+    const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, dt * this.timeScale), input, player: this.player, target };
     this.stepTp = tp;
@@ -439,7 +470,10 @@ export class Game {
       if (input.interact) night.stepOut(this.player, boxes);
     } else {
       this.ui.use = target;
-      if (target && input.interact) this.interact(target, f);
+      if (target && input.interact) {
+        this.interact(target, f);
+        if (this.ui.board.isOpen) this.ui.use = null; // the E that read the board: no prompt on the sheet it just opened
+      }
     }
     if (this.doors.escaping) return;
     for (const s of this.systems) s.step?.(f);
@@ -533,7 +567,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people);
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner);
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
@@ -604,6 +638,11 @@ export class Game {
     addDebugKeys(debug, {
       clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
+      runnerDebug: {
+        passTest: () => becomeRunner(this.runner, clock.day, CONFIG.RUNNER_TEST.limit),
+        fullForecast: () => grantForecast(this.runner, 'rescue'),
+        loseIvo: () => killNpc(this.people, 'ivo', clock.day),
+      },
     });
     return debug;
   }

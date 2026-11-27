@@ -222,6 +222,15 @@ describe('extra use anchors (run systems)', () => {
       .toEqual({ kind: 'talk', npc: 'fen' });
   });
 
+  test('nobody out on a run can be talked to', () => {
+    const p = atPage();
+    // A runner in the maze is on stage, but their activity is still 'away': no anchor, so nobody answers.
+    const out = pose('ivo', off(p, 1), { activity: 'away', gait: 'jog', place: 'outE' });
+    expect(talkAnchors([out])).toEqual([]);
+    expect(findInteraction(p, only({}), newRun(), day, talkAnchors([out]))).toBeNull();
+    expect(talkAnchors([out, pose('bram', off(p, 1))]).map((a) => a.target)).toEqual([{ kind: 'talk', npc: 'bram' }]);
+  });
+
   test("a running task's anchor beats a nearer NPC; the press is one beat and opens nothing", () => {
     // Review Focus 5: mid-task, Bram stands nearer than the bed, and so does the page, a built-in target.
     const p = atPage();

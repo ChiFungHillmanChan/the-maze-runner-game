@@ -6,16 +6,17 @@ import { CELL_COUNT, DIRS, cellCenter, cellIdx, edgeCells, edgeCenter, edgeIsVer
 import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
-import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
+import { gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
 import { chunkedInstances, type Chunked } from './chunks';
+import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
 import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
 
 /**
- * A wall piece that moves (a shift wall, gate half-leaf, vault door or the core door), where it stands now: its centre
- * at the floor, or for a door its top's height less WALL_H. applyPoses updates it in place.
+ * A wall piece that moves (a shift wall, gate half-leaf, vault door, the core door or a lock), where it stands now: its
+ * centre at the floor, or for a door or a lock its top's height less WALL_H. applyPoses updates it in place.
  */
 export interface Piece {
   /** Unique among the pieces of one maze; a grind voice follows it. */
@@ -32,7 +33,8 @@ export interface Piece {
 
 /**
  * The maze's meshes. The static kinds and the shift walls are instanced per 16-cell chunk (render/chunks), one mesh per
- * chunk that holds any, so three.js culls the chunks off screen; gates and doors are few and stay meshes of their own.
+ * chunk that holds any, so three.js culls the chunks off screen; gates and doors are few and stay meshes of their own,
+ * and the locks standing are the instances of one mesh (render/locks).
  */
 export interface MazeMeshes {
   group: THREE.Group;
@@ -52,11 +54,16 @@ export interface MazeMeshes {
   vaultDoors: THREE.Mesh[];
   /** The core door into the sealed block, built like a vault door; it sinks once the run opens it. */
   coreDoor: THREE.Mesh;
+  /** A slab on each lock standing (locksAt), in a neutral stone of no zone's; applyPoses places them. */
+  locks: LockSlabs;
   /** Hanging ivy on fixed and boundary walls, tinted with the sector's moss colour, across the chunks. */
   ivy: THREE.InstancedMesh[];
-  /** Where every moving piece stands, indexed like the meshes (shift walls like `world.shiftWalls`). */
-  pieces: { shift: Piece[]; gateLeaves: Piece[]; vaultDoors: Piece[]; coreDoor: Piece };
-  /** The pieces that moved in the last applyPoses: positions (x, z), the shift walls', gate leaves' and doors'. */
+  /**
+   * Where every moving piece stands, indexed like the meshes (shift walls like `world.shiftWalls`); `locks` holds one
+   * per border passage, keyed by its edge, as a lock may rise on any of them.
+   */
+  pieces: { shift: Piece[]; gateLeaves: Piece[]; vaultDoors: Piece[]; coreDoor: Piece; locks: ReadonlyMap<number, Piece> };
+  /** The pieces that moved in the last applyPoses: positions (x, z), the shift walls', gate leaves', doors' and locks'. */
   moving: Piece[];
   /** Indexed like `world.vaults`: the warning glyph over each door (ruling R17). */
   vaultGlyphs: VaultGlyph[];
@@ -126,6 +133,8 @@ const YARD_WALL = 0x9c968c;
 const YARD_MOSS = 0x4f6340;
 const GATE_COLOR = 0x5a5550;
 const VAULT_DOOR_COLOR = 0x7a6248;
+/** A lock's stone: a plain grey of no zone's, so a lock reads the same on every border. */
+const LOCK_COLOR = 0x8e8c88;
 
 /** Share of wall faces that get a hanging ivy patch. */
 const IVY_SHARE = 0.3;
@@ -207,6 +216,8 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const coreDoor = wallMesh(wallGeometry(VISUAL_LEN, CORE_DOOR_T, H), doorMat, sealed.door, edgeCenter(sealed.door));
   coreDoor.name = 'coreDoor';
 
+  const locks = new LockSlabs(stoneFinish(lockGeometry(), H), stoneMaterial(tex, LOCK_COLOR));
+
   const plaqueGeo = wallGeometry(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
   const ringGeo = new THREE.RingGeometry(0.34, 0.46, 40);
   const markGeo = mergeGeometries([ringGeo, new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)]);
@@ -216,20 +227,24 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
 
-  // The moving pieces, each with an id of its own: the shift walls by their id, then the gate leaves and the doors.
+  // The moving pieces, each with an id of its own: the shift walls by their id, then the gate leaves, the doors and the
+  // passages' locks, each of those down in the floor until it first rises.
   let nextId = world.shiftWalls.length;
   const pieces = {
     shift: world.shiftWalls.map((sw) => piece(sw.id, sw.edges[0], VISUAL_LEN, SHIFT_T)),
     gateLeaves: gateLeaves.map((mesh, k) => piece(nextId++, world.base.gateEdges[DIRS[k >> 1]], LEN / 2, DOOR_T, mesh.position)),
     vaultDoors: world.vaults.map((v) => piece(nextId++, v.door, VISUAL_LEN, DOOR_T)),
     coreDoor: piece(nextId++, sealed.door, VISUAL_LEN, CORE_DOOR_T),
+    locks: new Map(world.passages.map((p) => [p.edge, { ...piece(nextId++, p.edge, SLAB_LEN, SLAB_T), y: -H }])),
   };
 
   group.add(
-    ...fixed, ...boundary, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor,
+    ...fixed, ...boundary, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor, locks.mesh,
     ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]),
   );
-  return { group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, coreDoor, ivy, pieces, moving: [], vaultGlyphs, coreGlyph };
+  return {
+    group, fixed, boundary, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [], vaultGlyphs, coreGlyph,
+  };
 }
 
 /** A piece `len` long and `thick` thick on `edge`'s line, standing at `at` (the edge's centre unless given). */
@@ -289,10 +304,10 @@ export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, se
 }
 
 /**
- * Moves every shift wall, gate half-leaf, vault door and the core door to its pose at `tp` and lists in `m.moving` the
- * pieces that moved since the last call while between their two rests. Doors rise out of the floor: the part above it
- * is pose * WALL_H tall. `corePose` is the core door's (coreDoorPoseAt): 1 while the run has it shut. It is required,
- * never a default (I3).
+ * Moves every shift wall, gate half-leaf, vault door, the core door and the locks to its pose at `tp` and lists in
+ * `m.moving` the pieces that moved since the last call while between their two rests. Doors and locks rise out of the
+ * floor: the part above it is pose * WALL_H tall. `corePose` is the core door's (coreDoorPoseAt): 1 while the run has
+ * it shut. It is required, never a default (I3).
  */
 export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number): void {
   m.moving.length = 0;
@@ -310,6 +325,12 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
   });
   world.vaults.forEach((v, i) => placeDoor(m, m.vaultDoors[i], m.pieces.vaultDoors[i], vaultDoorPoseAt(v, tp)));
   placeDoor(m, m.coreDoor, m.pieces.coreDoor, corePose);
+  const locks = locksAt(world, tp);
+  m.locks.place(locks, m.pieces.locks); // each piece holds its passage's centre
+  for (const { edge, pose } of locks) {
+    const p = m.pieces.locks.get(edge)!; // every lock is on a border passage
+    place(m, p, p.x, (pose - 1) * H, p.z, pose);
+  }
 }
 
 /** A door at `pose`: its top pose * WALL_H above the floor, hidden once it is all the way down. */
@@ -469,16 +490,24 @@ const FOOT_GRIME = 6;
 
 /**
  * A wall's vertex shade `y` m up a wall `height` m tall: darker over the foot's FOOT_GRIME m, lightest above it, and
- * fading to a touch darker (0.92) at the weathered top, whatever the height.
+ * fading to a touch darker (0.92) at the weathered top, whatever the height. A foot a hair under the floor (float32
+ * error, as in a lock slab's) shades as the floor line does, never NaN (black).
  */
 export function wallShade(y: number, height: number): number {
-  if (y < FOOT_GRIME) return 0.55 + 0.45 * Math.sqrt(y / FOOT_GRIME);
+  if (y < FOOT_GRIME) return 0.55 + 0.45 * Math.sqrt(Math.max(0, y) / FOOT_GRIME);
   return 1 - 0.08 * Math.min(1, (y - FOOT_GRIME) / Math.max(4, height - FOOT_GRIME));
 }
 
 /** A `len` × `height` × `thick` box along x, its base on y = 0, with stone UVs in metres and grime at the foot. */
 function wallGeometry(len: number, thick: number, height: number): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(len, height, thick, 1, 4, 1).translate(0, height / 2, 0);
+  return stoneFinish(new THREE.BoxGeometry(len, height, thick, 1, 4, 1).translate(0, height / 2, 0), height);
+}
+
+/**
+ * Finishes `g`, a wall-like geometry based on y = 0 and `height` tall, in stone: UVs in metres (each face mapped flat
+ * on its plane) and the vertex shade of wallShade. Returns `g`.
+ */
+function stoneFinish(g: THREE.BufferGeometry, height: number): THREE.BufferGeometry {
   const pos = g.getAttribute('position');
   const nor = g.getAttribute('normal');
   const uv = g.getAttribute('uv');

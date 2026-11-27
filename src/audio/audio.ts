@@ -146,12 +146,17 @@ const SHRIEK = {
   flutter: 0.12,
   attack: 0.04, level: 0.7,
 };
-/** The scream's distortion: a hard tanh soft clip that squares the saws off and fills in their harmonics. */
-const SHRIEK_CURVE = (() => {
+/**
+ * The scream's distortion: a hard tanh soft clip that squares the saws off and fills in their harmonics. Worked out at
+ * the first scream, not when the module loads, so the title's first paint doesn't wait for it.
+ */
+let shriekCurveMemo: Float32Array<ArrayBuffer> | undefined;
+function shriekCurve(): Float32Array<ArrayBuffer> {
+  if (shriekCurveMemo) return shriekCurveMemo;
   const n = 1024, drive = 4, c = new Float32Array(n);
   for (let i = 0; i < n; i++) c[i] = Math.tanh(drive * ((2 * i) / (n - 1) - 1)) / Math.tanh(drive);
-  return c;
-})();
+  return (shriekCurveMemo = c);
+}
 
 // ---- the graph ----
 
@@ -672,7 +677,7 @@ export class AudioEngine {
     const flutter = gain(ctx, 1 - S.flutter, env);
     // The voice: two saws a few cents apart, wavering together, squared off by the shaper.
     const shaper = ctx.createWaveShaper();
-    shaper.curve = SHRIEK_CURVE;
+    shaper.curve = shriekCurve();
     shaper.oversample = '4x'; // the clipped saws are bright: keep their top end from folding back down
     const voices = gain(ctx, 0.5, shaper);
     const waver = osc(ctx, 'sine', 8 + Math.random() * 3);

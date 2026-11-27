@@ -24,7 +24,11 @@ export type Interaction =
   /** The running task's station, with what E does there now (its step's prompt and the Use button's verb). */
   | { kind: 'task'; prompt: string; verb: string }
   /** The cookhouse's serving table (game/baseLife): eat a meal there now, or else take a bowl to give someone. */
-  | { kind: 'cookhouse'; eat: boolean };
+  | { kind: 'cookhouse'; eat: boolean }
+  /** The runner test's start post: take the test, or run the course again once it has been passed. */
+  | { kind: 'runnerTest'; again: boolean }
+  /** The Chart House board: it says the zones' chart. */
+  | { kind: 'chartBoard' };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;
@@ -105,11 +109,11 @@ export function findInteraction(
 
 /**
  * Everyone on stage can be talked to (spec §6.4): one anchor each where they stand, within CONFIG.PEOPLE.talkReach and
- * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep or out past the
- * gate, nobody answers.
+ * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep, out past the gate
+ * or out on a run (activity 'away', on stage when the maze shows them), nobody answers.
  */
 export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
-  return poses.filter((p) => p.onStage).map((p) => ({
+  return poses.filter((p) => p.onStage && p.activity !== 'away').map((p) => ({
     x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
   }));
 }

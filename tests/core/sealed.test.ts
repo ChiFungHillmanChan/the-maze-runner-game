@@ -8,6 +8,7 @@ import { inSealed, placeSealed } from '../../src/core/sealed';
 import { isYard, ringDist, sectorOfCell } from '../../src/core/sectors';
 import { wallsForState } from '../../src/core/shiftWalls';
 import { createWorld } from '../../src/core/world';
+import { cutOffCells } from './reach';
 
 const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
 /** A few whole worlds, built once for the tests that need placements and wall states. */
@@ -65,24 +66,20 @@ test('closed, the block is walled off; open, all of it is reachable', () => {
   const failures: string[] = [];
   for (const w of WORLDS) {
     const s = w.base.sealed;
-    const vaultCells = new Set(w.vaults.map((v) => v.cell));
     // Every planned wall state: no shift wall touches the block, so its inside never changes either.
     w.states.forEach((st, k) => {
-      const closedWalls = wallsForState(w, st, { gatesClosed: false, openVaults: [], coreDoorOpen: false });
+      const shut = { gatesClosed: false, openVaults: [], coreDoorOpen: false, locks: [] };
+      const closedWalls = wallsForState(w, st, shut);
       const closed = bfsDistances(closedWalls, [YARD_CENTRE]);
       const fromDoor = bfsDistances(closedWalls, [s.inside]);
-      const open = bfsDistances(wallsForState(w, st, { gatesClosed: false, openVaults: [], coreDoorOpen: true }), [YARD_CENTRE]);
-      let leaked = 0, cutOff = 0, unreachedInside = 0, closedAfterOpening = 0;
+      const open = bfsDistances(wallsForState(w, st, { ...shut, coreDoorOpen: true }), [YARD_CENTRE]);
+      let leaked = 0, unreachedInside = 0;
       for (let c = 0; c < CELL_COUNT; c++) {
-        if (inSealed(s, c)) {
-          if (closed[c] >= 0) leaked++;
-          if (fromDoor[c] < 0) unreachedInside++;
-          if (open[c] < 0) closedAfterOpening++;
-        } else if (!vaultCells.has(c)) {
-          if (closed[c] < 0) cutOff++;
-          if (open[c] < 0) closedAfterOpening++;
-        }
+        if (!inSealed(s, c)) continue;
+        if (closed[c] >= 0) leaked++;
+        if (fromDoor[c] < 0) unreachedInside++;
       }
+      const cutOff = cutOffCells(w, closed, false), closedAfterOpening = cutOffCells(w, open, true);
       if (leaked + cutOff + unreachedInside + closedAfterOpening > 0) {
         failures.push(`seed ${w.seed} k ${k}: leaked ${leaked}, cut off ${cutOff}, inside unreached ${unreachedInside}, unreached open ${closedAfterOpening}`);
       }

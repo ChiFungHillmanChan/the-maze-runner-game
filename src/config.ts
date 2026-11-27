@@ -277,6 +277,41 @@ export const CONFIG = {
    */
   MEALS: { sprintBonus: 1.5 },
 
+  /**
+   * The passages (Phase 3): each night's shift also raises `min` to `max` locks, passages shut until the next nightfall. Each lock
+   * must force a detour of at least `minDetour` cells in the state that follows. Each lock count, from the number wanted
+   * down to 1, gets `tries` draws; when none of them fits, fewer locks are planned.
+   */
+  LOCKS: { min: 2, max: 3, minDetour: 24, tries: 12 },
+
+  /**
+   * The runner test (spec §7, beat 5), offered from day `day`: a course east along a line `fromWall` m inside the south wall,
+   * `limit` s to run it, starting `startIn` m in from the wall's west end. The player passes pairs of posts `halfWidth` m
+   * either side of the line at each x of `flags` (the middle pair east of the south gate's mouth, ruling P3-X14), straying
+   * no more than `stray` m, and finishes with a sprint slam into the east wall: a sprinting step that moves under
+   * `slamShare` of what was intended, right after a sprinting step that moved at least `slamShare` of it. The test is armed
+   * `armFor` s from the start post, which answers within `reach` m.
+   */
+  RUNNER_TEST: {
+    day: 6, limit: 27, fromWall: 3.7, startIn: 6.7, flags: [-30, 10, 30], halfWidth: 3.5, stray: 5, armFor: 20, reach: 2.2,
+    slamShare: 0.4,
+  },
+
+  /**
+   * The runners' days: each NPC runner is out between `leave` and `back` s of the cycle, jogging at least `speed`
+   * m/s (the slowest jog, not an average; spare time becomes stops) and never above `maxSpeed`. The chart takes the
+   * latest day, within `lookBack` days, on which a runner ran a zone and came home.
+   */
+  RUNNERS: { leave: 60, back: 440, speed: 3.2, maxSpeed: 4.5, lookBack: 30 },
+
+  /**
+   * The Chart House map: `forecast` is how many nights past the coming one a forecast covers, Pell's (`pell`) or the
+   * rescue's (`rescue`). Both cover the same nights (spec §8: "tomorrow and the two nights after"); Pell's comes later,
+   * from day `pellDay`, and without the rescue's jump in trust. The board answers within `boardReach` m. The corner mini map
+   * spans `mini.span` cells and is `mini.size` px square (`mini.touchSize` in touch mode).
+   */
+  MAP: { forecast: { pell: 3, rescue: 3 }, pellDay: 22, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
+
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {
     /** Mouse look speed, as a multiple of the base turn rate. */

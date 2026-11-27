@@ -13,6 +13,7 @@ import {
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
+import { becomeRunner, grantForecast, newRunner } from '../../src/people/runner';
 import { applyTrust, livePeople, newPeople, peopleAtDawn, setFlag, snapshotPeople } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
 
@@ -76,7 +77,7 @@ describe('the dawn action carries the cycle it ends', () => {
     expect(acts.map((a) => a.kind)).toEqual(['dawn', 'save']);
     for (const a of acts) {
       if (a.kind === 'dawn') peopleAtDawn(people, a.cycle);
-      if (a.kind === 'save') saves.push(dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), people));
+      if (a.kind === 'save') saves.push(dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), people, newRunner()));
     }
     expect(saves).toHaveLength(1);
     expect(saves[0].people.beds[1]).toEqual({ stage: 'ripe', growth: CONFIG.CROPS.growDays, wateredOn: 0 }); // the dawn took the water up
@@ -86,7 +87,7 @@ describe('the dawn action carries the cycle it ends', () => {
     let saved: ReturnType<typeof dawnSave> | null = null;
     for (const a of runFlow({ kind: 'sleep', night: 5 }, state({ playerCell: YARD_CENTRE }))) {
       if (a.kind === 'dawn') peopleAtDawn(slept, a.cycle);
-      if (a.kind === 'save') saved = dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), slept);
+      if (a.kind === 'save') saved = dawnSave(77, a.cycle, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), slept, newRunner());
     }
     expect(saved!.people.beds[1].growth).toBe(1);
   });
@@ -122,10 +123,20 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
   test('the New Game save: cycle 0, nothing found, nothing seen, the core door shut, no spot', () => {
     const s = startSave(123);
     expect(s).toEqual({
-      v: 3, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
-      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(),
+      v: 4, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
+      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(), runner: newRunner(),
     });
     expect('pos' in s).toBe(false);
+  });
+
+  test('startSave writes v4 with a new runner', () => {
+    const s = startSave(123);
+    expect(s.v).toBe(4);
+    expect(s.runner).toEqual(newRunner());
+    // Each New Game's block is its own: one run passing the test never reaches another's start save.
+    const other = startSave(123);
+    becomeRunner(s.runner, 6, 25);
+    expect(other.runner).toEqual(newRunner());
   });
 
   test('cycle 0 resumes at the morning of day 1, at SPAWN, as a New Game starts', () => {
@@ -176,7 +187,7 @@ describe('sleep', () => {
     const p = newPlayer(YARD_CENTRE);
     stepPlayer(p, { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: true }, () => [], 1 / 60);
     expect(p.crouched).toBe(true); // lay down on the bedroll crouched
-    const save = dawnSave(77, 5, newRun(), p, new Array<number>(CELL_COUNT).fill(-1), livePeople(newPeople()));
+    const save = dawnSave(77, 5, newRun(), p, new Array<number>(CELL_COUNT).fill(-1), livePeople(newPeople()), newRunner());
     expect(JSON.stringify(save)).not.toMatch(/crouch/); // saved even while crouched, no save keeps a crouch
     const [wake] = runFlow({ kind: 'sleep', night: 5 }, state({ playerCell: YARD_CENTRE }));
     expect(wake).toEqual({ kind: 'wake', cycle: 5 });
@@ -362,10 +373,10 @@ test('dawnSave copies the run and the player\'s spot', () => {
   setFlag(people, 'met.rook', 2);
   people.trust.rook = 44;
   applyTrust(people, 'bram', 'talk', 4); // the day log, which no save holds
-  const data = dawnSave(77, 4, run, player, seen, people);
+  const data = dawnSave(77, 4, run, player, seen, people, newRunner());
   expect(data).toEqual({
-    v: 3, seed: 77, cycle: 4, pages: [false, false, true, false, false, false], caught: 3, nightsOutside: 2, seen, pos: { x: 1.5, z: -2.25, yaw: 0.7 },
-    coreDoorOpen: true, people: snapshotPeople(people),
+    v: 4, seed: 77, cycle: 4, pages: [false, false, true, false, false, false], caught: 3, nightsOutside: 2, seen, pos: { x: 1.5, z: -2.25, yaw: 0.7 },
+    coreDoorOpen: true, people: snapshotPeople(people), runner: newRunner(),
   });
   expect(data.people.trust.rook).toBe(44);
   expect('today' in data.people).toBe(false);
@@ -389,4 +400,16 @@ test('dawnSave copies the run and the player\'s spot', () => {
   const kv: KV = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
   expect(saveSlot(kv, 1, data, [])).toBe(true);
   expect(loadSlot(kv, 1)).toEqual(data);
+});
+
+test('dawnSave copies the runner block', () => {
+  const runner = newRunner();
+  becomeRunner(runner, 6, 25.1);
+  const data = dawnSave(77, 8, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), livePeople(newPeople()), runner);
+  expect(data.runner).toEqual({ passedOn: 6, best: 25.1, forecast: 0 });
+  expect(data.runner).not.toBe(runner);
+  // The run going on (a faster rerun, a forecast) never changes a save already made.
+  becomeRunner(runner, 9, 22);
+  grantForecast(runner, 'rescue');
+  expect(data.runner).toEqual({ passedOn: 6, best: 25.1, forecast: 0 });
 });

@@ -77,7 +77,8 @@ export const LAST_DAY = 1001;
 export const MAX_STORE = 9999;
 /**
  * The most story flags a saved block is read with: far more than a run sets, so only a damaged save meets it. The cap
- * never drops a death (`dead.<id>`) or the cage's flag (CAGE_FLAG) for another flag.
+ * never drops a death (`dead.<id>`) or the cage's flag (CAGE_FLAG) for another flag, nor a keep-out (`out.<id>.<day>`,
+ * which the runners' chart reads back RUNNERS.lookBack days) for any but those.
  */
 export const MAX_FLAGS = 2000;
 /** The cage's one flag: the last day it came up (people/cage cageArrive). */
@@ -86,6 +87,8 @@ export const CAGE_FLAG = 'cage';
 const OLD_CAGE_FLAG = /^cage\.\d+$/;
 /** Whether the flag cap (MAX_FLAGS) keeps `name` before any other: a death, or the cage's. */
 const keptFirst = (name: string): boolean => name === CAGE_FLAG || name.startsWith('dead.');
+/** Whether the flag cap keeps `name` next, after those first: a keep-out. */
+const keptNext = (name: string): boolean => name.startsWith('out.');
 
 /** A flag's name: lower-case letters, digits and dots, 1 to 40 of them. */
 const FLAG_NAME = /^[a-z0-9.]{1,40}$/;
@@ -96,7 +99,8 @@ const bed = (stage: BedStage, growth = 0): Readonly<Bed> => Object.freeze({ stag
 /** The fields the newcomer finds: one ripe, one sown a dawn ago, one tilled, one bare. */
 const START_BEDS: readonly Readonly<Bed>[] = Object.freeze([bed('ripe'), bed('sown', 1), bed('tilled'), bed('bare')]);
 
-const isWhole = (x: unknown, min: number, max: number): x is number =>
+/** Whether `x` is a whole number from `min` to `max`: how a saved block's counts and days are checked (save, runner). */
+export const isWhole = (x: unknown, min: number, max: number): x is number =>
   typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -164,10 +168,11 @@ export function hasFlag(s: PeopleSave, flag: string): boolean {
  * missing ones start at their trustStart; a store must be a whole number 0..MAX_STORE; the beds must be four sound
  * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY, the flags must be an object
  * (not an array), an old save's cage flags (`cage.<day>`) read as the one CAGE_FLAG, the latest of them, and only
- * MAX_FLAGS good ones are kept: every death and the cage's, then the first of the rest; an act outside 1..4 is 1;
- * `felled` must be a whole number, at most the trees there are to fell (FELL_ORDER), and `fedFor` and `sprintOn` each a
- * whole day 0..LAST_DAY, else 0 (a save from before `sprintOn` reads its bonus from fedFor alone, as it did); hands
- * hold a meal or nothing. Only named fields are read, so no stray key (`__proto__` either) reaches the state.
+ * MAX_FLAGS good ones are kept: every death and the cage's, then the keep-outs, then the first of the rest; an act
+ * outside 1..4 is 1; `felled` must be a whole number, at most the trees there are to fell (FELL_ORDER), and `fedFor`
+ * and `sprintOn` each a whole day 0..LAST_DAY, else 0 (a save from before `sprintOn` reads its bonus from fedFor alone,
+ * as it did); hands hold a meal or nothing. Only named fields are read, so no stray key (`__proto__` either) reaches
+ * the state.
  */
 export function readPeople(raw: unknown): PeopleSave {
   const out = newPeople();
@@ -192,8 +197,9 @@ export function readPeople(raw: unknown): PeopleSave {
       }
       if (cage > 0) good.push([CAGE_FLAG, cage]);
       const first = good.filter(([name]) => keptFirst(name)).slice(0, MAX_FLAGS);
-      const rest = good.filter(([name]) => !keptFirst(name)).slice(0, MAX_FLAGS - first.length);
-      for (const [name, day] of [...first, ...rest]) out.story.flags[name] = day;
+      const next = good.filter(([name]) => keptNext(name)).slice(0, MAX_FLAGS - first.length);
+      const rest = good.filter(([name]) => !keptFirst(name) && !keptNext(name)).slice(0, MAX_FLAGS - first.length - next.length);
+      for (const [name, day] of [...first, ...next, ...rest]) out.story.flags[name] = day;
     }
   }
   if (isObject(stores)) {

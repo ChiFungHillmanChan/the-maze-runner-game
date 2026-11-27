@@ -162,6 +162,38 @@ describe('DutySystem (game/duties)', () => {
     expect(two.crowd.dutyNpc).not.toBeNull();
   });
 
+  test('on a runner day the duty board sends the player to the Chart House board, and the stations still offer work', () => {
+    const r = rig(1);
+    const asked: number[] = [];
+    r.sys.runsToday = (d) => {
+      asked.push(d);
+      return d === 1;
+    };
+    r.stand('board');
+    r.frame({ interact: true }, 'board');
+    expect(asked).toContain(1);
+    expect(r.toasts).toEqual(['Runners run. Your zone is on the Chart House board.']);
+    expect(r.line()).toBeNull();
+    expect(r.crowd.dutyNpc).toBeNull(); // nobody's duty is worked with the player today
+    // The stations still offer work, and a task done still says so, but the HUD names no duty.
+    r.stand('bed4');
+    expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'duty' && a.target.station === 'bed4')).toBe(true);
+    r.frame({ interact: true }, 'duty', 'bed4');
+    const run = r.sys.runner.run!;
+    expect(run.def.id).toBe('farm.till');
+    for (let i = 0; i < run.target; i++) r.beat();
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.people.beds[3].stage).toBe('tilled');
+    expect(r.toasts.at(-1)).toBe('The field is dug.');
+    expect(r.line()).toBeNull();
+    // By default nobody runs: the board says the day's duty.
+    const plain = rig(1);
+    plain.stand('board');
+    plain.frame({ interact: true }, 'board');
+    expect(plain.toasts).toEqual(['Today: Farming with Bram.']);
+    expect(plain.crowd.dutyNpc).toBe('bram');
+  });
+
   test('E and a held Use count only on frames whose target is the task anchor', () => {
     const r = rig();
     r.stand('bed4');

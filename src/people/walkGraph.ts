@@ -191,13 +191,27 @@ function build(): Built {
   return { graph: { nodes, adj: nodes.map((_, i) => [...(adj[i] ?? [])].sort((a, b) => a - b)) }, ways, spots };
 }
 
-/** Builds the walk graph from the layout. WALK_GRAPH is built once; another build is the same graph. */
+/** Builds the walk graph from the layout. WALK_GRAPH is built once, on first use; another build is the same graph. */
 export function buildWalkGraph(): WalkGraph {
   return build().graph;
 }
 
-const BUILT = build();
-export const WALK_GRAPH: WalkGraph = BUILT.graph;
+/**
+ * The built layout, made on first use: nothing at module load pays for it, so the title's first second is free of it.
+ * (Measured on the production bundle in node: about 5 ms cold, 185 nodes; nearestWays is not the cost to chase.)
+ */
+let built: Built | undefined;
+let builds = 0;
+const BUILT = (): Built => (built ??= (builds++, build()));
+
+/** How many times the walk graph has been built for WALK_GRAPH and the routes: 1 once anything has read it, 0 before. */
+export const walkGraphBuilds = (): number => builds;
+
+/** The walk graph, built on first read of `nodes` or `adj`. */
+export const WALK_GRAPH: WalkGraph = {
+  get nodes() { return BUILT().graph.nodes; },
+  get adj() { return BUILT().graph.adj; },
+};
 
 /**
  * The nearest way node (on a cross path, round the hatch or on a spur; never a place spot) with a walkable line to the
@@ -205,8 +219,8 @@ export const WALK_GRAPH: WalkGraph = BUILT.graph;
  */
 export function nodeNear(x: number, z: number): number {
   const p = { x, z };
-  const at = WALK_GRAPH.nodes.findIndex((n, i) => i < BUILT.ways && n.x === x && n.z === z);
-  return at >= 0 ? at : (nearestWays(WALK_GRAPH.nodes, BUILT.ways, p, 1)[0] ?? -1);
+  const at = WALK_GRAPH.nodes.findIndex((n, i) => i < BUILT().ways && n.x === x && n.z === z);
+  return at >= 0 ? at : (nearestWays(WALK_GRAPH.nodes, BUILT().ways, p, 1)[0] ?? -1);
 }
 
 /** shortestFrom's answers, by start node. */
@@ -268,7 +282,7 @@ export function routeBetween(a: { place: PlaceId; slot: number }, b: { place: Pl
   if (kb < ka) {
     route = routeOf([...routeBetween(b, a).points].reverse());
   } else {
-    const from = BUILT.spots[a.place][a.slot], to = BUILT.spots[b.place][b.slot];
+    const from = BUILT().spots[a.place][a.slot], to = BUILT().spots[b.place][b.slot];
     const { dist, prev } = shortestFrom(from);
     if (dist[to] === Infinity) throw new Error(`no way from ${a.place} ${a.slot} to ${b.place} ${b.slot}`);
     const path: Pt[] = [];

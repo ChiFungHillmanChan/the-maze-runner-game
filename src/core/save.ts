@@ -1,15 +1,19 @@
 import { CONFIG } from '../config';
-// Deliberate: a save holds the people block, so core/save reads it through people/state (both are pure layers).
-import { newPeople, readPeople, type PeopleSave } from '../people/state';
+// Deliberate: a save holds the people and runner blocks, so core/save reads them through people/state and
+// people/runner (both are pure layers).
+import { newRunner, readRunner, type RunnerSave } from '../people/runner';
+import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
 import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
 import type { Stroke } from './mapMarks';
 
 // The dawn autosaves, three slots of them, and the player's settings, kept in a key-value store (localStorage in the
 // browser), plus a slot's save as a file to export and import. Nothing here throws: blocked or throwing storage, bad
-// JSON and saves of the wrong shape all read as "nothing saved". A save is v3, the run and its people (people/state);
-// a v2 save, from before there were people, still loads, as a v3 save with the people a new run starts with (ruling
-// C7). The slot keys keep their v2 names, and writes and exports are always v3.
+// JSON and saves of the wrong shape all read as "nothing saved". A save is v4: the run, its people (people/state) and
+// the player's running (people/runner). A v3 save, from before the runner block, still loads, as a v4 save with the
+// runner block a new run starts with, so it has no map until its player passes the runner test; a v2 save, from before
+// there were people, gets a new run's people as well (ruling C7). The slot keys keep their v2 names, and writes and
+// exports are always v4.
 
 /** How many runs can be kept at once, in slots 1..SLOTS. */
 export const SLOTS = 3;
@@ -38,8 +42,8 @@ export const MAX_COUNT = 999_999;
 
 /** A run as it stood at a dawn, or at its start. The maze itself comes back from the seed and the cycle. */
 export interface SaveData {
-  /** Always 3 once read: a v2 save is read as v3 (readSave). */
-  v: 3;
+  /** Always 4 once read: a v2 or v3 save is read as v4 (readSave). */
+  v: 4;
   seed: number;
   /**
    * The cycle whose dawn the run resumes at, any whole number from 0 to MAX_CYCLE (1000); 0 is the morning of day 1,
@@ -61,6 +65,8 @@ export interface SaveData {
   coreDoorOpen: boolean;
   /** Trust, the story's flags, the stores and the fields, as they stood (people/state snapshotPeople). */
   people: PeopleSave;
+  /** The runner test's pass and best time, and the map's forecast (people/runner copyRunner). */
+  runner: RunnerSave;
 }
 
 export interface SavedSpot {
@@ -88,9 +94,6 @@ export interface Settings {
   volume: number;
   quality: QualitySetting;
 }
-
-const isWhole = (x: unknown, min: number, max = Infinity): x is number =>
-  typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
@@ -158,14 +161,15 @@ const storedForm = (data: SaveData): SaveData => ({ ...data, seen: encodeRuns(da
 
 /**
  * A stored or exported run, checked field by field; null unless it is a save this version can resume (Review Focus 3).
- * The run's fields are as strict in v2 and v3. A v2 save gets newPeople() (any people it holds are not its own); a v3
- * save's block is read leniently (readPeople), so a damaged one clamps and loads and never makes the save unreadable
+ * The run's fields are as strict in v2, v3 and v4. A v2 save gets newPeople() (any people it holds are not its own),
+ * and a v2 or v3 save gets newRunner() (likewise). The blocks a save has from its own version are read leniently
+ * (readPeople from v3, readRunner from v4), so a damaged one reads as safe values and never makes the save unreadable
  * (Review Focus 1). Any other version is unreadable.
  */
 function readSave(raw: unknown): SaveData | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const s = raw as Partial<Record<keyof SaveData, unknown>>;
-  if (s.v !== 2 && s.v !== 3) return null;
+  if (s.v !== 2 && s.v !== 3 && s.v !== 4) return null;
   const { seed, cycle, pages, caught, nightsOutside, pos, coreDoorOpen } = s;
   if (!isWhole(seed, 0, 2 ** 32 - 1) || !isWhole(cycle, 0, MAX_CYCLE)) return null;
   if (!isWhole(caught, 0, MAX_COUNT) || !isWhole(nightsOutside, 0, MAX_COUNT) || typeof coreDoorOpen !== 'boolean') return null;
@@ -174,7 +178,8 @@ function readSave(raw: unknown): SaveData | null {
   const dawnState = cycle * CONFIG.WAVE_TIMES.length; // stateIndexAt the dawn of `cycle`
   if (!seen || !seen.every((k) => isWhole(k, -1, dawnState))) return null;
   const people = s.v === 2 ? newPeople() : readPeople(s.people);
-  const out: SaveData = { v: 3, seed, cycle, pages: [...pages], caught, nightsOutside, seen, coreDoorOpen, people };
+  const runner = s.v === 4 ? readRunner(s.runner) : newRunner();
+  const out: SaveData = { v: 4, seed, cycle, pages: [...pages], caught, nightsOutside, seen, coreDoorOpen, people, runner };
   if (pos === undefined) return out;
   const spot = readSpot(pos);
   return spot && { ...out, pos: spot };
@@ -274,9 +279,9 @@ export function hasLegacySave(kv: KV | null): boolean {
   return holds(kv, LEGACY_SAVE_KEY);
 }
 
-/** A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 3, save, marks }`, `seen` run-length encoded. */
+/** A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 4, save, marks }`, `seen` run-length encoded. */
 export function exportText(save: SaveData, strokes: Stroke[]): string {
-  return JSON.stringify({ kind: EXPORT_KIND, v: 3, save: storedForm(save), marks: strokes });
+  return JSON.stringify({ kind: EXPORT_KIND, v: 4, save: storedForm(save), marks: strokes });
 }
 
 /** `slot`'s save and its marks as a file's text, or null when the slot holds nothing resumable. */
@@ -288,7 +293,7 @@ export function exportSlot(kv: KV | null, slot: number): string | null {
 /**
  * An exported file's save and marks, or null for anything else (Review Focus 3): not JSON, another game's file,
  * another version, a save that would not load from a slot, or marks this version's pen could not have drawn. A file
- * says v 2 or v 3, and its save the same: a v2 export migrates as a v2 slot does.
+ * says v 2, 3 or 4, and its save the same: a v2 or v3 export migrates as a slot of its version does.
  */
 export function importSave(text: string): { save: SaveData; marks: Stroke[] } | null {
   if (text.length > MAX_IMPORT_CHARS) return null;
@@ -300,7 +305,7 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[] } | 
   }
   if (typeof file !== 'object' || file === null) return null;
   const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown };
-  if (f.kind !== EXPORT_KIND || (f.v !== 2 && f.v !== 3)) return null;
+  if (f.kind !== EXPORT_KIND || (f.v !== 2 && f.v !== 3 && f.v !== 4)) return null;
   if (typeof f.save !== 'object' || f.save === null || (f.save as { v?: unknown }).v !== f.v) return null;
   const save = readSave(f.save);
   const marks = readStrokes(f.marks);

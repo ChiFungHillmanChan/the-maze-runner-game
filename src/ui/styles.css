@@ -222,6 +222,26 @@ input {
   letter-spacing: 0.04em;
 }
 
+/* The corner mini map (from stage 1), under the pages chip: the journal's sketch round the player on a scrap of the
+   journal's paper. It stacks with the HUD, and hides while the journal is open, so it never sits over the book. Its
+   size is CONFIG.MAP.mini's, set by MiniMap. On a desktop it takes no pointer, so a click there still reaches the
+   view and takes the lock. */
+.mini-map {
+  position: absolute;
+  z-index: 6;
+  top: calc(52px + var(--safe-top));
+  right: calc(10px + var(--safe-right));
+  display: block;
+  border-radius: 4px;
+  background: rgba(233, 220, 188, 0.88);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), inset 0 0 18px rgba(120, 90, 45, 0.3);
+  pointer-events: none;
+}
+
+.mini-map[hidden] {
+  display: none;
+}
+
 .hud-meter {
   left: 50%;
   width: 220px;
@@ -420,17 +440,30 @@ input {
   display: none;
 }
 
-/* Above the overlays and clear of the page sheet, so a pickup toast shows over the page being read. */
+/* Above the overlays and clear of the page sheet, so a pickup toast shows over the page being read. It is as wide as its
+   words, up to --toast-max, and then wraps (centred), so a long toast never reaches what stands to either side of it:
+   in touch mode that is the mini map (--toast-gutter). While the Chart House board is read it stands in the strip above
+   the board's sheet, which leaves that room (.chart-board's padding), so it never covers the sheet's title. */
 .toast {
+  --toast-gutter: 12px;
   z-index: 15;
   left: 50%;
   top: 16%;
   transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: min(560px, calc(100% - 2 * var(--toast-gutter)));
+  box-sizing: border-box;
   padding: 0.4em 1.1em;
   font-size: 22px;
   letter-spacing: 0.06em;
+  text-align: center;
   opacity: 0;
   transition: opacity 0.5s ease-out;
+}
+
+.game-ui:has(.chart-board:not([hidden])) .toast {
+  top: calc(56px + var(--safe-top));
+  transform: translateX(-50%);
 }
 
 .toast.show {
@@ -516,6 +549,27 @@ input {
 .journal-tab:disabled {
   cursor: default;
   opacity: 0.4;
+}
+
+/* A locked tab (the Map tab before the runner test): faint, though it still opens on the line that says why. */
+.journal-tab.locked {
+  color: rgba(42, 29, 18, 0.3);
+}
+
+/* The locked Map tab's line, in the map's place: the pane keeps its size, so the book does not jump. */
+.journal-no-map {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  height: var(--map);
+  text-align: center;
+}
+
+.journal-no-map[hidden],
+.journal-zoom[hidden] {
+  display: none;
 }
 
 .journal-pane {
@@ -713,6 +767,25 @@ input {
   font: 12px system-ui, sans-serif;
   opacity: 0.55;
   white-space: pre;
+}
+
+/* The Schedule tab: the Chart House board's lines. Under pointer lock nothing can scroll it, so Journal.fitSchedule
+   shrinks their text (--schedule-fit) until every line fits; touch mode keeps it whole and scrolls by finger. Locked,
+   it shows the Map tab's line, centred as there. */
+.journal-schedule {
+  --fit: var(--schedule-fit, 1);
+  font-size: calc(15px * var(--fit));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.journal-schedule-line {
+  max-width: 46em;
+  margin-bottom: 0.5em;
+}
+
+.journal-schedule .journal-no-map {
+  justify-content: center;
 }
 
 /* The People tab: a card for each person met, in columns. Under pointer lock nothing can scroll it, so Journal.fitPeople
@@ -984,6 +1057,64 @@ input {
   text-align: right;
   font: 12px system-ui, sans-serif;
   opacity: 0.55;
+}
+
+/* The Chart House board, read where it hangs: a pinned sheet over the view, clear of the HUD's top row. It holds nobody
+   still, so on a desktop it takes no pointer. Over the touch layer (z 4); the journal, later in the layer at the same
+   z, opens over it. ChartBoardPanel shrinks its text (--board-fit) until every line fits the sheet; on a phone or a
+   short screen it stops at a 12px floor and the sheet scrolls instead (the touch rule and the short-screen rule). */
+.chart-board {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The top is the HUD row (to 56px) and the strip a two-line toast stands in over the sheet (about 72px). */
+  padding: calc(128px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+  box-sizing: border-box;
+}
+
+.chart-board[hidden] {
+  display: none;
+}
+
+.chart-board-sheet {
+  --fit: var(--board-fit, 1);
+  width: min(560px, 86vw);
+  max-height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 18px 26px 12px;
+  background: #ddd0ac;
+  color: #2a1d12;
+  border-radius: 2px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
+  font: calc(15px * var(--fit)) / 1.4 Georgia, 'Times New Roman', serif;
+}
+
+.chart-board-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.chart-board-line {
+  margin-bottom: 0.45em;
+}
+
+.chart-board-foot {
+  margin-top: 10px;
+  text-align: right;
+  font: 12px system-ui, sans-serif;
+  opacity: 0.55;
+}
+
+/* The keys on a desktop, the tap in touch mode. */
+.chart-board-tap {
+  display: none;
 }
 
 /* The exit panel takes the mouse, so it is the one overlay that receives pointer events. */
@@ -2051,9 +2182,45 @@ html.touch-input .gfx-res input[type='range'] {
   right: calc(10px + 48px + 10px + var(--safe-right));
 }
 
+/* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
+.touch-mode .mini-map {
+  top: calc(52px + 48px + 10px + var(--safe-top));
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* A page closes on a tap anywhere. */
 .touch-mode .page-overlay {
   pointer-events: auto;
+}
+
+/* The board closes on a tap on its sheet, which stands clear of the buttons on the right (as the journal's book does);
+   the view round it still walks and looks. */
+.touch-mode .chart-board {
+  padding-right: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
+}
+
+.touch-mode .chart-board-sheet {
+  pointer-events: auto;
+  /* Never smaller than 12px: what does not fit scrolls, and a drag to scroll never closes it (ChartBoardPanel). */
+  font-size: max(12px, calc(15px * var(--fit)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+/* A toast keeps clear of the mini map (104px square, 114px in from the edge) on either side of the middle. */
+.touch-mode .toast {
+  --toast-gutter: calc(114px + 8px + var(--safe-right));
+}
+
+.touch-mode .chart-board-keys {
+  display: none;
+}
+
+.touch-mode .chart-board-tap {
+  display: block;
 }
 
 /* The book clears the buttons on the right (Use and Lantern beside it, Journal and Pause above), so while it is open
@@ -2071,7 +2238,8 @@ html.touch-input .gfx-res input[type='range'] {
 
 /* The pages and the people scroll by finger, so the hint text and the cards keep their normal size. */
 .touch-mode .journal-people,
-.touch-mode .journal-pages {
+.touch-mode .journal-pages,
+.touch-mode .journal-schedule {
   overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
@@ -2137,6 +2305,20 @@ html.touch-input .gfx-res input[type='range'] {
   0%, 25% { transform: rotate(0deg); }
   55%, 85% { transform: rotate(-90deg); }
   100% { transform: rotate(0deg); }
+}
+
+@media (max-height: 560px) {
+  /* The board's sheet scrolls from here down, a little above the compact layout: the strip a toast stands in takes 64 px
+     of its height (.chart-board's padding), so at 1280x520 the worst board would otherwise shrink to 9 px text and clip.
+     The text stops at 12px, as it does under 500 px (which sets its own, later), and a window this short lets the
+     sheet take the pointer so its wheel reaches it. */
+  .chart-board-sheet {
+    font-size: max(12px, calc(15px * var(--fit)));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
 }
 
 /* Compact: screens up to 500 px tall (phones held sideways, short windows). Everything fits from 640x360 up, inside
@@ -2226,6 +2408,53 @@ html.touch-input .gfx-res input[type='range'] {
     font-size: 18px;
   }
 
+  .game-ui:has(.chart-board:not([hidden])) .toast {
+    top: calc(46px + var(--safe-top));
+  }
+
+  /* The board's sheet under the smaller HUD row and the toast's strip, a size smaller. Its text stops at 12px and the
+     sheet scrolls past that (a short desktop's sheet takes the pointer too, so its wheel and a click reach it). */
+  .chart-board {
+    padding-top: calc(108px + var(--safe-top));
+    padding-bottom: calc(6px + var(--safe-bottom));
+  }
+
+  .chart-board-sheet {
+    padding: 10px 16px 8px;
+    font-size: max(12px, calc(13px * var(--fit)));
+    line-height: 1.3;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
+
+  .touch-mode .chart-board-sheet {
+    font-size: max(12px, calc(13px * var(--fit)));
+  }
+
+  /* The mini map stands beside Journal and Pause here, 112px in from the edge and 104px wide. So the toast stands at the
+     left, from the edge to 8px short of it, rather than in the middle, where a phone's width leaves it a few words a line. */
+  .touch-mode .toast {
+    left: calc(8px + var(--safe-left));
+    max-width: calc(100% - 232px - var(--safe-left) - var(--safe-right));
+    transform: translateY(-50%);
+  }
+
+  .game-ui.touch-mode:has(.chart-board:not([hidden])) .toast {
+    transform: none;
+  }
+
+  .chart-board-title {
+    margin-bottom: 4px;
+    font-size: 11px;
+  }
+
+  .chart-board-foot {
+    margin-top: 4px;
+    font-size: 11px;
+  }
+
   /* Touch: Journal and Pause sit under the smaller pages chip. */
   .touch-journal,
   .touch-pause {
@@ -2240,6 +2469,18 @@ html.touch-input .gfx-res input[type='range'] {
 
   .touch-journal {
     right: calc(8px + 44px + 8px + var(--safe-right));
+  }
+
+  /* The mini map under the smaller pages chip. In touch mode it stands beside Journal and Pause, not under them,
+     which on a 360 px screen would reach down to Crouch. */
+  .mini-map {
+    top: calc(42px + var(--safe-top));
+    right: calc(8px + var(--safe-right));
+  }
+
+  .touch-mode .mini-map {
+    top: calc(42px + var(--safe-top));
+    right: calc(8px + 44px + 8px + 44px + 8px + var(--safe-right));
   }
 
   /* The journal fills the height under the HUD row. The tabs, the ✕, the pen's tools and the footer stand in a column
@@ -2302,6 +2543,10 @@ html.touch-input .gfx-res input[type='range'] {
   .journal-map-wrap {
     grid-area: 1 / 1 / -1 / 2;
     justify-self: center;
+  }
+
+  .journal-no-map {
+    grid-area: 1 / 1 / -1 / 2;
   }
 
   /* A stack in the pane's bottom-right corner, in the strip --map leaves beside the map. */

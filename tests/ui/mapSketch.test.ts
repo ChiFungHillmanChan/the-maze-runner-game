@@ -1,0 +1,243 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { CELL_COUNT, N, cellCenter, cellIdx, edgeCells, toGrid, MID } from '../../src/core/grid';
+import { MapMemory } from '../../src/core/mapMemory';
+import { newRun } from '../../src/core/rules';
+import { inSealed, placeSealed } from '../../src/core/sealed';
+import { SECTORS, ringDist, sectorOfCell } from '../../src/core/sectors';
+import { createWorld } from '../../src/core/world';
+import { newPlayer } from '../../src/game/player';
+import type { MapStage } from '../../src/people/runnerTypes';
+import { lockedTabs, nextTab, type JournalTab } from '../../src/ui/journal';
+import { ZONE_LABEL_RING, miniView, penRefusal, sketchMap, zoneLabelPoint, type SketchArgs, type SketchStyle } from '../../src/ui/mapSketch';
+import { miniMapShown, miniMapTapOpens } from '../../src/ui/miniMap';
+import { MAP_SPANS, clampView, viewCells, type MapView } from '../../src/ui/pen';
+
+const STAGES: readonly MapStage[] = [0, 1, 2, 3];
+
+/** A 2D context that draws nothing and keeps the text it is asked to write. */
+function stubContext(size: number): { g: CanvasRenderingContext2D; texts: string[] } {
+  const texts: string[] = [];
+  const target: Record<string | symbol, unknown> = { canvas: { width: size, height: size }, fillText: (t: string) => texts.push(t) };
+  const g = new Proxy(target, {
+    get: (t, k) => (k in t ? t[k] : () => {}),
+    set: (t, k, v) => {
+      t[k] = v;
+      return true;
+    },
+  });
+  return { g: g as unknown as CanvasRenderingContext2D, texts };
+}
+
+/**
+ * The sketch's args on a generated world with every cell seen at day 1 and the clock at day 10's morning, so most of
+ * the maze is stale and every wall is drawn: the map's busiest case. The player stands in zone A, off the base.
+ */
+function busyArgs(): SketchArgs {
+  const world = createWorld(1);
+  const memory = new MapMemory(new Array<number>(CELL_COUNT).fill(0));
+  return { world, memory, run: newRun(), player: newPlayer(cellIdx(MID, MID - 30)), stateIndex: (10 - 1) * 3 };
+}
+
+test("each zone's letter stands inside its own zone", () => {
+  for (const s of SECTORS) {
+    const p = zoneLabelPoint(s.id);
+    const cell = cellIdx(Math.floor(p.x), Math.floor(p.y));
+    expect(sectorOfCell(cell), `zone ${s.letter}`).toBe(s.id);
+    expect(ringDist(cell), `zone ${s.letter}`).toBe(ZONE_LABEL_RING);
+    // Clear of the sealed block, wherever a seed puts it.
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) expect(inSealed(placeSealed(seed), cell)).toBe(false);
+  }
+});
+
+test("the mini map is centred on the player and spans MAP.mini.span cells, clamped at the grid's edge", () => {
+  const span = CONFIG.MAP.mini.span;
+  // In the open: centred on the player, to the fraction of a cell.
+  const near = cellCenter(cellIdx(MID, MID - span));
+  const at = { x: near.x + CONFIG.CELL * 0.3, z: near.z - CONFIG.CELL * 0.2 };
+  expect(miniView(at.x, at.z)).toEqual({ cx: toGrid(at.x), cy: toGrid(at.z), span });
+  // A narrower span is honoured.
+  expect(miniView(at.x, at.z, span / 2).span).toBe(span / 2);
+  // At the west edge and in the far south-east corner the window stops at the grid's edge.
+  const west = cellCenter(cellIdx(0, MID));
+  expect(miniView(west.x, west.z)).toEqual({ cx: span / 2, cy: toGrid(west.z), span });
+  const corner = cellCenter(cellIdx(N - 1, N - 1));
+  expect(miniView(corner.x, corner.z)).toEqual({ cx: N - span / 2, cy: N - span / 2, span });
+  // Written into a kept view, so a tick makes none: the window clampView gives.
+  const kept: MapView = { cx: 0, cy: 0, span: 0 };
+  for (const p of [west, corner, at]) {
+    expect(miniView(p.x, p.z, span, kept)).toBe(kept);
+    expect(kept).toEqual(clampView({ cx: toGrid(p.x), cy: toGrid(p.z), span }));
+  }
+  // Every view keeps its cells on the grid.
+  for (const p of [west, corner, at, cellCenter(cellIdx(0, 0))]) {
+    const a = viewCells(miniView(p.x, p.z));
+    expect(a.x0).toBeGreaterThanOrEqual(0);
+    expect(a.y0).toBeGreaterThanOrEqual(0);
+    expect(a.x1).toBeLessThanOrEqual(N - 1);
+    expect(a.y1).toBeLessThanOrEqual(N - 1);
+    expect(a.x1 - a.x0).toBeGreaterThanOrEqual(span);
+  }
+});
+
+test('no map, no pen: penRefusal at stage 0 only', () => {
+  expect(penRefusal(0)).toBe('You have no map yet.');
+  for (const s of STAGES.slice(1)) expect(penRefusal(s)).toBeNull();
+});
+
+test('Q skips locked tabs, and a locked tab opens on Pages', () => {
+  // Stage 0 locks the Map tab and the Schedule tab after it, and only those; from stage 1 nothing is locked.
+  expect([...lockedTabs(0)]).toEqual(['map', 'schedule']);
+  for (const s of STAGES.slice(1)) expect(lockedTabs(s).size).toBe(0);
+
+  const none = lockedTabs(1);
+  const ring: JournalTab[] = ['map'];
+  for (let i = 0; i < 5; i++) ring.push(nextTab(ring[ring.length - 1], none));
+  expect(ring).toEqual(['map', 'schedule', 'pages', 'code', 'people', 'map']);
+
+  const locked = lockedTabs(0);
+  expect(nextTab('people', locked)).toBe('pages'); // Q wraps round past the Map and Schedule tabs
+  expect(nextTab('pages', locked)).toBe('code');
+  expect(nextTab('code', locked)).toBe('people');
+  // Opening on a locked tab turns on to the next tab that is not: Pages.
+  expect(nextTab('map', locked)).toBe('pages');
+  expect(nextTab('schedule', locked)).toBe('pages');
+});
+
+test('the mini map shows from stage 1 while the journal is shut', () => {
+  expect(miniMapShown(0, false)).toBe(false);
+  for (const s of STAGES.slice(1)) {
+    expect(miniMapShown(s, false)).toBe(true);
+    expect(miniMapShown(s, true)).toBe(false); // the journal's own map is open
+  }
+});
+
+test('a tap on the mini map opens the journal only when the Journal button would', () => {
+  const free = { controlsUp: true, pageOpen: false, exitPanelOpen: false, escaping: false, hidden: false };
+  expect(miniMapTapOpens(free)).toBe(true);
+  // A desktop, a talk, a menu or a turned phone: the touch controls are away.
+  expect(miniMapTapOpens({ ...free, controlsUp: false })).toBe(false);
+  // The exit door sinking: the run is ending, and the controls are still up.
+  expect(miniMapTapOpens({ ...free, escaping: true })).toBe(false);
+  // A page being read, or the exit panel.
+  expect(miniMapTapOpens({ ...free, pageOpen: true })).toBe(false);
+  expect(miniMapTapOpens({ ...free, exitPanelOpen: true })).toBe(false);
+  // Hidden in the vines, the journal never opens.
+  expect(miniMapTapOpens({ ...free, hidden: true })).toBe(false);
+});
+
+test('the mini map writes no labels; the journal writes the six zone letters, and "Sealed" from stage 3', () => {
+  const a = busyArgs();
+  const size = CONFIG.MAP.mini.size;
+  const mini = stubContext(size);
+  sketchMap(mini.g, a, miniView(a.player.x, a.player.z), { size, dpr: 1, mini: true, sealedShown: true });
+  expect(mini.texts).toEqual([]);
+  for (const sealedShown of [false, true]) {
+    const journal = stubContext(600);
+    sketchMap(journal.g, a, clampView({ cx: N / 2, cy: N / 2, span: N }), { size: 600, dpr: 1, mini: false, sealedShown });
+    for (const s of SECTORS) expect(journal.texts).toContain(s.letter);
+    expect(journal.texts.includes('Sealed')).toBe(sealedShown);
+  }
+});
+
+test('a closed-journal mini map tick sketches its window in under 4 ms once warm (median of 20)', () => {
+  const a = busyArgs();
+  const span = CONFIG.MAP.mini.span;
+  const { g } = stubContext(CONFIG.MAP.mini.size);
+  const style: SketchStyle = { size: CONFIG.MAP.mini.size, dpr: 1, mini: true, sealedShown: false };
+  const view: MapView = { cx: 0, cy: 0, span };
+  const tick = (): void => {
+    miniView(a.player.x, a.player.z, span, view);
+    sketchMap(g, a, view, style);
+  };
+  tick(); // cold: the nights are planned and the stale masks built
+  const area = viewCells(view);
+  expect(area.x1 - area.x0 + 1).toBeLessThanOrEqual(span + 3); // the window and its ring: about 26 x 26 cells
+  const times = Array.from({ length: 20 }, () => {
+    const t0 = performance.now();
+    tick();
+    return performance.now() - t0;
+  }).sort((x, y) => x - y);
+  expect(times[10]).toBeLessThan(4);
+});
+
+/** A 2D context that draws nothing and counts the path segments it is asked to add (lineTo). */
+function countingContext(size: number): { g: CanvasRenderingContext2D; lines: () => number } {
+  let n = 0;
+  const { g } = stubContext(size);
+  (g as unknown as { lineTo: () => void }).lineTo = () => void n++;
+  return { g, lines: () => n };
+}
+
+test("the board's locks are drawn on the map: a bar across a passage locked now, a cross on one the coming night newly locks", () => {
+  const a = busyArgs();
+  const edge = a.world.passages[0].edge;
+  const cells = edgeCells(edge);
+  const x = cells[0] % N, y = Math.floor(cells[0] / N);
+  const onIt = clampView({ cx: x + 0.5, cy: y + 0.5, span: MAP_SPANS[0] });
+  // The far corner of the grid from the passage, where its cells are out of view.
+  const far = clampView({ cx: x < N / 2 ? N : 0, cy: y < N / 2 ? N : 0, span: MAP_SPANS[0] });
+  const inView = (v: MapView, c: number): boolean => {
+    const r = viewCells(v);
+    return c % N >= r.x0 && c % N <= r.x1 && Math.floor(c / N) >= r.y0 && Math.floor(c / N) <= r.y1;
+  };
+  expect(cells.map((c) => inView(onIt, c))).toEqual([true, true]);
+  expect(cells.map((c) => inView(far, c))).toEqual([false, false]);
+  const lines = (view: MapView, locks?: SketchArgs['locks'], mini = false): number => {
+    const k = countingContext(600);
+    sketchMap(k.g, { ...a, locks }, view, { size: 600, dpr: 1, mini, sealedShown: false });
+    return k.lines();
+  };
+  for (const mini of [false, true]) {
+    const bare = lines(onIt, undefined, mini);
+    expect(lines(onIt, { now: [], coming: [] }, mini)).toBe(bare);
+    expect(lines(onIt, { now: [edge], coming: [] }, mini)).toBe(bare + 1); // one stroke along the edge
+    expect(lines(onIt, { now: [], coming: [edge] }, mini)).toBe(bare + 2); // two crossing strokes
+    expect(lines(onIt, { now: [edge], coming: [edge] }, mini)).toBe(bare + 3); // both marks given: both drawn
+    // Out of view, nothing is drawn for it.
+    expect(lines(far, { now: [edge], coming: [edge] }, mini)).toBe(lines(far, undefined, mini));
+  }
+});
+
+/** The world metres of cell `c`'s centre. */
+const cellCenterX = (edge: number): number => cellCenter(edgeCells(edge)[0]).x;
+const cellCenterZ = (edge: number): number => cellCenter(edgeCells(edge)[0]).z;
+
+/** A 2D context that draws nothing and records the text written and the 7 px squares filled in the vault red. */
+function vaultContext(size: number): { g: CanvasRenderingContext2D; texts: string[]; squares: () => number } {
+  const { g, texts } = stubContext(size);
+  const ctx = g as unknown as { fillStyle: string; fillRect: (x: number, y: number, w: number, h: number) => void };
+  let n = 0;
+  ctx.fillRect = (_x, _y, w, h) => {
+    if (w === 7 && h === 7 && ctx.fillStyle.startsWith('#a3')) n++;
+  };
+  return { g, texts, squares: () => n };
+}
+
+test("a vault is marked from the player's own sight, never from the runners' chart (C3)", () => {
+  const a = busyArgs(); // every cell charted
+  const door = a.world.vaults[0].door;
+  const unseen = (): MapMemory => new MapMemory(new Array<number>(CELL_COUNT).fill(-1));
+  const whole = clampView({ cx: N / 2, cy: N / 2, span: N });
+  const draw = (args: SketchArgs, mini: boolean): ReturnType<typeof vaultContext> => {
+    const v = vaultContext(600);
+    sketchMap(v.g, args, mini ? miniView(cellCenterX(door), cellCenterZ(door)) : whole, { size: 600, dpr: 1, mini, sealedShown: false });
+    return v;
+  };
+  // The chart has seen everything and the player nothing: no vault, in the journal or the mini map.
+  const charted = draw({ ...a, own: unseen() }, false);
+  expect(charted.texts).not.toContain('vault');
+  expect(charted.squares()).toBe(0);
+  expect(draw({ ...a, own: unseen() }, true).squares()).toBe(0);
+  // The player has seen a cell of a door: that vault is marked, with its name on the journal and the square alone on the mini map.
+  const own = unseen();
+  own.seen[edgeCells(door)[0]] = 0;
+  const seen = draw({ ...a, own }, false);
+  expect(seen.texts.filter((t) => t === 'vault')).toHaveLength(1);
+  expect(seen.squares()).toBe(1);
+  const mini = draw({ ...a, own }, true);
+  expect(mini.texts).toEqual([]);
+  expect(mini.squares()).toBe(1);
+  // With no own memory given, the memory stands for it, as before.
+  expect(draw(a, false).squares()).toBe(a.world.vaults.length);
+});

@@ -55,8 +55,27 @@ function timeAt(day: number, cs: number): TimePoint {
   throw new Error('unreachable');
 }
 
+/** Where a runner out in the maze stands (RunnerSystem's hook, PeopleSim.mazePose): the metres, the yaw, and whether they are on the move. */
+export interface MazePose {
+  x: number;
+  z: number;
+  yaw: number;
+  moving: boolean;
+}
+
 /** Pure: everyone's pose from step to step, for one seed. */
 export class PeopleSim {
+  /**
+   * Whether `id` is out of the base on `day` at `cs` seconds into it (lives.ts absentAt): the dead, and a runner kept
+   * out. They are left out of `poses` as someone not yet come up is. Nobody is absent until a run system says so.
+   */
+  absent: (id: NpcId, day: number, cs: number) => boolean = () => false;
+  /**
+   * Where `id` stands in the maze at that time, or null when they are not out there. A runner out past their gate
+   * (activity `away`, standing) is put there instead, on stage; with no hook they stay off stage as the routine has them.
+   */
+  mazePose: (id: NpcId, day: number, cs: number) => MazePose | null = () => null;
+
   private readonly walks = new Map<NpcId, Walk>();
   /** Each person's cut, on their delayed count (cycle seconds), for its day. poseAt takes one a day. */
   private readonly cuts = new Map<NpcId, { day: number; at: number }>();
@@ -121,8 +140,9 @@ export class PeopleSim {
     this.last = { day: tp.day, phase: tp.phase, t: tp.t };
     const poses: NpcPose[] = [];
     for (const def of CAST) {
-      if (presentAt(def, tp)) poses.push(this.poseOf(def, tp, cs, Math.max(0, moved), player));
-      else this.walks.delete(def.id);
+      if (presentAt(def, tp) && !this.absent(def.id, tp.day, cs)) {
+        poses.push(this.inMaze(def, tp.day, cs, this.poseOf(def, tp, cs, Math.max(0, moved), player)));
+      } else this.walks.delete(def.id);
     }
     this.current = poses;
   }
@@ -141,7 +161,8 @@ export class PeopleSim {
    * The whisperers look up from their meeting (ruling C4). While any of them stands at it (atMeeting), if one sees the
    * `player` (cover seenBy), all three break up now (cut), and the nearest says a curt line, `${name}: ${line}` (their
    * script's caughtLine for `day`). Walking up openly costs no trust; a player seen crouched was creeping up on them,
-   * which applies `spied` to each (once a day: applyTrust), sets `spied.<id>` and adds `They saw you creeping up.`
+   * which applies `spied` to each of them still in the base (once a day: applyTrust), sets `spied.<id>` and adds
+   * `They saw you creeping up.`
    * The toasts to show and the trust changes made; none when nobody saw them.
    */
   watch(
@@ -155,7 +176,7 @@ export class PeopleSim {
     this.breakMeeting();
     toasts.push(`${npcDef(near.id).name}: ${caughtLine(scriptFor(near.id), day)}`);
     if (player.crouched) {
-      for (const id of WHISPERERS) {
+      for (const { id } of this.current.filter((p) => WHISPERERS.includes(p.id))) {
         const c = applyTrust(st, id, 'spied', day);
         if (c) changes.push(c);
         setFlag(st, `spied.${id}`, day);
@@ -193,6 +214,13 @@ export class PeopleSim {
   /** The routine's pose, held back `delay` s along their own day. */
   private routine(def: NpcDef, tp: TimePoint, delay: number): NpcPose {
     return poseAt(def, tp, this.seed, this.cutOf(def.id, tp.day), delay, this.home);
+  }
+
+  /** `pose`, or where the maze hook has a runner out past their gate: on stage, jogging while it moves, still `away`. */
+  private inMaze(def: NpcDef, day: number, cs: number, pose: NpcPose): NpcPose {
+    if (pose.activity !== 'away' || pose.gait !== 'still') return pose;
+    const m = this.mazePose(def.id, day, cs);
+    return m === null ? pose : { ...pose, x: m.x, z: m.z, yaw: m.yaw, gait: m.moving ? 'jog' : 'still', onStage: true };
   }
 
   /** A person's pose this step, `moved` game seconds after the last. */
