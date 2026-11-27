@@ -5,7 +5,7 @@ import { killNpc } from '../../src/people/lives';
 import type { NpcPose } from '../../src/people/routine';
 import { newPeople } from '../../src/people/state';
 import type { StoryCtx } from '../../src/story/beat';
-import { columnFor, endingFor } from '../../src/story/ending';
+import { columnFor, endingFor, presentIds } from '../../src/story/ending';
 import { newStory } from '../../src/story/state';
 
 // The column and the roll call: who follows the player out, and where each of the cast ends up.
@@ -37,6 +37,13 @@ describe('the column', () => {
     killNpc(c.people, 'oren', FINAL_DAY);
     c.poses = c.poses.filter((p) => p.id !== 'rook').map((p) => (p.id === 'cass' ? { ...p, activity: 'away' as const } : p));
     expect(columnFor(c)).toEqual(['mara', 'kit']);
+  });
+
+  test('someone asleep in their hut is not in the column, and the column and presentIds agree', () => {
+    const c = ctxFor({ rook: 2, mara: 2, kit: 2 });
+    c.poses = c.poses.map((p) => (p.id === 'mara' ? { ...p, activity: 'sleep' as const } : p.id === 'kit' ? { ...p, activity: 'away' as const } : p));
+    expect(columnFor(c)).toEqual(['rook']);
+    expect(presentIds(c)).toEqual(CAST.map((d) => d.id).filter((id) => id !== 'mara' && id !== 'kit'));
   });
 
   test('level 2 is the line: the config says so, and one below it stays', () => {

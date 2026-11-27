@@ -7,13 +7,17 @@ import type { StorySave } from './state';
 
 // The final run's people (C24, C25): who follows the player out, and where each of the cast ends up when the door opens.
 
+/** Who is in the base and up: everyone in `poses` but those out past the gate (`away`) and those asleep in their huts. */
+export function presentIds(c: Pick<StoryCtx, 'poses'>): NpcId[] {
+  return c.poses.filter((p) => p.activity !== 'away' && p.activity !== 'sleep').map((p) => p.id);
+}
+
 /**
- * C24's column: everyone present in the base, alive and trusting the player at CONFIG.FINAL.trustLevel or more, the most
- * trusting first. Someone out past the gate is not present; people with the same trust keep the cast's order.
+ * C24's column: everyone present (`presentIds`), alive and trusting the player at CONFIG.FINAL.trustLevel or more, the
+ * most trusting first. People with the same trust keep the cast's order.
  */
 export function columnFor(c: StoryCtx): NpcId[] {
-  const here = new Set<NpcId>();
-  for (const p of c.poses) if (p.activity !== 'away') here.add(p.id);
+  const here = new Set<NpcId>(presentIds(c));
   return CAST.filter((d) => here.has(d.id) && isAlive(c.people, d.id) && trustLevel(c.people.trust[d.id]) >= CONFIG.FINAL.trustLevel)
     .map((d) => d.id)
     .sort((a, b) => c.people.trust[b] - c.people.trust[a]);

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { cellCenter, SIDE_UNIT } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
@@ -11,6 +12,7 @@ import type { Beat, HuskView, StoryCtx, StoryCue, StoryInput } from '../../src/s
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats } from '../../src/story/beats';
 import { makeFinalBeats } from '../../src/story/beats/final';
+import { presentIds } from '../../src/story/ending';
 import { F, mission } from '../../src/story/ids';
 import { insideGate, nearestGate } from '../../src/story/sites';
 import { missionStatus } from '../../src/story/missions';
@@ -98,11 +100,20 @@ describe('the council', () => {
     const [cue] = kinds(cues, 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
     expect(scenes(cues)).toEqual(['council']);
     expect(cue.site?.crowd).toEqual(CAST.map((d) => d.id));
+    expect(cue.site?.campfire).toEqual(placeSpot('campfire', 0));
     // It is cued once, not every frame, and not while the talk that set the flag is still open.
     expect(scenes(r.step())).toEqual([]);
     expect(kinds(r.step(), 'talk')).toEqual([]);
     expect(kinds(r.step({ kind: 'sceneDone', id: 'council', skipped: true }), 'talk')).toEqual([{ kind: 'talk', npc: 'rook' }]);
     expect(scenes(r.step())).toEqual([]);
+  });
+
+  test('the council crowd is the people in the base and up, the same as the column draws from', () => {
+    r.ctx.poses = r.ctx.poses.map((p) => (p.id === 'mara' ? { ...p, activity: 'away' as const } : p.id === 'kit' ? { ...p, activity: 'sleep' as const } : p));
+    setFlag(r.ctx.people, F.council, DAY);
+    const [cue] = kinds(r.step(), 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
+    expect(cue.site?.crowd).toEqual(CAST.map((d) => d.id).filter((id) => id !== 'mara' && id !== 'kit'));
+    expect(cue.site?.crowd).toEqual(presentIds(r.ctx));
   });
 
   test('the council waits for the talk that asked for it to close', () => {
@@ -143,6 +154,22 @@ describe('the council', () => {
     expect(r.story.final?.day).toBe(DAY + 1);
   });
 
+  test('a stale tonight or tomorrow flag never puts the final in the past', () => {
+    for (const flag of ['tonight', 'tomorrow'] as const) {
+      for (const phase of ['day', 'dusk', 'night'] as const) {
+        const x = rig();
+        x.ctx.tp = { day: DAY + 5, phase, t: 5 };
+        setFlag(x.ctx.people, F.council, DAY);
+        setFlag(x.ctx.people, F[flag], DAY);
+        x.step();
+        const day = x.story.final!.day;
+        expect(day, `${flag} at ${phase}`).toBe(flag === 'tonight' && phase === 'day' ? DAY + 5 : DAY + 6);
+        // And it is not due this frame: nothing starts on the strength of a flag.
+        expect(x.story.final!.live).toBe(false);
+      }
+    }
+  });
+
   test('Tomorrow night is the next day, with the three firebrands and the council done', () => {
     choose(r, 'tomorrow');
     expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
@@ -174,12 +201,47 @@ describe('the start', () => {
     expect(r.story.final?.live).toBe(true);
   });
 
-  test('another day, or another phase, starts nothing', () => {
+  test('another day, or an earlier phase of the day, starts nothing', () => {
     choose(r, 'tomorrow');
     expect(kinds(r.step(dusk(DAY)), 'finalSave')).toEqual([]);
-    expect(r.story.final?.day).toBe(DAY + 1);
-    expect(kinds(r.step({ kind: 'clock', e: { type: 'phase', phase: 'night', day: DAY + 1 } }), 'finalSave')).toEqual([]);
-    expect(r.story.final?.live).toBe(false);
+    r.ctx.tp = { day: DAY, phase: 'night', t: 5 };
+    expect(kinds(r.step(), 'finalSave')).toEqual([]);
+    r.ctx.tp = { day: DAY + 1, phase: 'day', t: 5 };
+    expect(kinds(r.step(), 'finalSave')).toEqual([]);
+    expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
+  });
+
+  test('a dusk the clock jumped over still starts it: the first frame in the night of the final day', () => {
+    choose(r, 'tonight');
+    // No phase event came (a wake, a jump): the day went straight into night.
+    r.ctx.tp = { day: DAY, phase: 'night', t: 3 };
+    const cues = r.step();
+    expect(kinds(cues, 'finalSave').length).toBe(1);
+    expect(scenes(cues)).toEqual(['finalStart']);
+    expect(r.story.final?.live).toBe(true);
+    // Once only.
+    expect(kinds(r.step(), 'finalSave')).toEqual([]);
+  });
+
+  test('a save restored on a day after the final day starts it', () => {
+    for (const phase of ['dusk', 'night', 'day'] as const) {
+      const x = rig();
+      x.story.final = { day: DAY, live: false, column: [], taken: [] };
+      x.ctx.tp = { day: DAY + 3, phase, t: 1 };
+      expect(scenes(x.step()), phase).toEqual(['finalStart']);
+      expect(x.story.final?.live).toBe(true);
+    }
+  });
+
+  test('out in the maze on a day after the final day, the final waits for that day\'s dusk, with no toast in daylight', () => {
+    r.story.final = { day: DAY, live: false, column: [], taken: [] };
+    r.ctx.player.inBase = false;
+    r.ctx.tp = { day: DAY + 3, phase: 'day', t: 1 };
+    expect(r.step()).toEqual([]);
+    expect(r.story.final?.day).toBe(DAY + 3);
+    r.ctx.tp = { day: DAY + 3, phase: 'dusk', t: 0 };
+    r.ctx.player.inBase = true;
+    expect(scenes(r.step())).toEqual(['finalStart']);
   });
 
   test('the start waits a day when you are out', () => {
@@ -299,7 +361,8 @@ describe('the win', () => {
     expect(hasFlag(l.ctx.people, mission('end'))).toBe(true);
     expect(kinds(done, 'end')).toEqual([{ kind: 'end', ending: { out: column, stayed: CAST.map((d) => d.id).filter((id) => !column.includes(id)), lost: [] } }]);
     expect(rules(l)).toEqual(FREE_RULES);
-    // Nothing is ended twice.
+    // Nothing is ended twice, and the finished run's past dusk does not start it again.
+    expect(scenes(l.step())).toEqual([]);
     expect(kinds(l.step({ kind: 'sceneDone', id: 'ending', skipped: false }), 'end')).toEqual([]);
   });
 
@@ -316,6 +379,39 @@ describe('the win', () => {
     expect(end.ending.lost).toEqual([column.at(-1)]);
     expect(end.ending.out).toEqual(column.slice(0, -1));
     expect(end.ending.stayed).not.toContain(column.at(-1));
+  });
+
+  test('the ending scene is filmed at the exit and on the grass 8 m beyond it, outward', () => {
+    const l = live();
+    const [ending] = kinds(l.step({ kind: 'panel', result: 'win' }), 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
+    const { exit, beyond } = ending.site!;
+    const { cell, side } = world.exit;
+    const [ux, uz] = SIDE_UNIT[side];
+    const centre = cellCenter(cell);
+    expect(exit!.x).toBeCloseTo(centre.x + (ux * CONFIG.CELL) / 2);
+    expect(exit!.z).toBeCloseTo(centre.z + (uz * CONFIG.CELL) / 2);
+    expect(beyond!.x - exit!.x).toBeCloseTo(ux * 8);
+    expect(beyond!.z - exit!.z).toBeCloseTo(uz * 8);
+    // Both face outward: forward is (sin yaw, -cos yaw).
+    for (const spot of [exit!, beyond!]) {
+      expect(Math.sin(spot.yaw)).toBeCloseTo(ux);
+      expect(-Math.cos(spot.yaw)).toBeCloseTo(uz);
+    }
+  });
+
+  test('once the exit has opened no Husk takes anyone, in the same frame or after', () => {
+    const l = live();
+    const last = poseOf(l, l.story.final!.column.at(-1)!);
+    l.ctx.husks = [husk(1, last.x, last.z)];
+    const cues = l.step({ kind: 'panel', result: 'win' });
+    expect(kinds(cues, 'removeHusk')).toEqual([]);
+    expect(kinds(l.step(), 'removeHusk')).toEqual([]);
+    expect(l.story.final!.taken).toEqual([]);
+    expect(isAlive(l.ctx.people, last.id)).toBe(true);
+    // The roll call still has everyone in the column out.
+    const [end] = kinds(l.step({ kind: 'sceneDone', id: 'ending', skipped: false }), 'end') as Extract<StoryCue, { kind: 'end' }>[];
+    expect(end.ending.out).toEqual(l.story.final!.column);
+    expect(end.ending.lost).toEqual([]);
   });
 
   test('a wrong code or an unfinished panel ends nothing, and a win with no run live is ignored', () => {
