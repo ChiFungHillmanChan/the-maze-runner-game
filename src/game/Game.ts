@@ -10,7 +10,9 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
+import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
+import { placeSpot, type Spot } from '../people/places';
 import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
@@ -25,19 +27,21 @@ import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } f
 import { applySky, skyAt } from '../render/sky';
 import { makeTextures } from '../render/textures';
 import { debugRequested } from '../ui/controls';
+import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
+import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
 import { GameUi, type UiRun } from './gameUi';
-import { Input } from './input';
+import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { viewHeld, type PauseReason } from './pause';
+import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
 import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
@@ -164,6 +168,16 @@ export class Game {
   readonly duties: DutySystem;
   /** The runner test, the runners' days and the Chart House board (game/runner). */
   readonly runnerSystem: RunnerSystem;
+  /** The story's cutscenes (game/cutscene): while one plays time stands still, and Game films it from the scene's camera. */
+  readonly cutscene: CutscenePlayer;
+  /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
+  private sceneOverlay: CutsceneOverlay | null = null;
+  /** The black a scene that ended faded leaves over the world as it clears (CutsceneHost.fade), built when first needed. */
+  private handBack: HTMLElement | null = null;
+  /** The bar and the subtitles' reach last set on the run's UI for the skip ring and the touch Skip target (showScene). */
+  private sceneLayout = { bar: -1, subs: '' };
+  /** This frame's input (update polls it): a scene's skip hold reads it as the frame is drawn. */
+  private frameInput: Pick<InputFrame, 'skipHeld'> = {};
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -262,6 +276,7 @@ export class Game {
       input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
       holding: () => this.systems.some((s) => s.holding?.() ?? false),
       drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
+      filming: () => this.systems.some((s) => s.filming?.() ?? false),
     }, canvas, opts.touch);
     this.peopleSystem = new PeopleSystem({
       seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
@@ -291,6 +306,15 @@ export class Game {
     runnerSys.onBoard = (v) => this.ui.openBoard(v, this.clock.timePoint());
     run.knowledge = (tp) => runnerSys.knowledge(tp);
     this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
+    // The cutscenes, last: a scene's pose of the cage is drawn over base life's, and it starts on a step of play.
+    this.cutscene = new CutscenePlayer({
+      kit: this.view, people: this.peopleSystem, audio: this.audio, cage: life.cage, player: this.player,
+      overlay: { show: (f) => this.showScene(f), hide: () => this.hideScene() },
+      fade: (level) => this.handBackFade(level),
+      anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
+      input: () => this.frameInput, gate: () => this.sceneGate(), name: () => null, // the story's name for the player comes with the story (Task 12)
+    });
+    this.systems.push(this.cutscene);
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
@@ -434,10 +458,13 @@ export class Game {
   }
 
   private update(dt: number, paused: PauseReason | null): void {
+    this.input.filming = this.cutscene.filming(); // the mouse looks nowhere in a scene
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
+    this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
-    // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses.
-    if (this.control.touch && input.pause) this.control.disengage('pause');
+    // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses. Not in a
+    // scene, where Esc held is the skip.
+    if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');
     this.ui.use = null;
     if (paused) {
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
@@ -495,6 +522,69 @@ export class Game {
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught') this.act({ kind: 'catch' });
+    // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
+    // (the scene's gate waits for it), so the fade is never held under a scene.
+    this.cutscene.startNext();
+  }
+
+  /** Where `id` is now, for a scene's anchors: someone the people leave out cannot anchor a scene, which then cannot be placed. */
+  private npcSpot(id: NpcId): Spot {
+    const pose = this.peopleSystem.poses.find((p) => p.id === id);
+    if (!pose) throw new Error(`${id} is not in the base`);
+    return { x: pose.x, z: pose.z, yaw: pose.yaw };
+  }
+
+  /**
+   * Draws a scene's overlay frame, and keeps two lengths on the run's UI for what sits by it (styles.css): the bar's
+   * height as the overlay draws it (`--cutscene-bar`, which the touch layer cannot read from the overlay's own), and how
+   * far up from the bottom the subtitle rows reach (`--cutscene-subs`). The skip ring and the touch Skip target both
+   * sit over the higher of the two, so they always coincide and no subtitle row ever runs under them. The rows are
+   * measured only when what they say, or the window's size, changes.
+   */
+  private showScene(f: OverlayFrame): void {
+    const root = this.ui.root, win = root.ownerDocument.defaultView, layout = this.sceneLayout;
+    (this.sceneOverlay ??= new CutsceneOverlay(root)).show(f);
+    const height = win?.innerHeight ?? 0;
+    const bar = letterboxPx(height, Math.min(1, Math.max(0, f.letterbox)));
+    if (bar !== layout.bar) {
+      layout.bar = bar;
+      root.style.setProperty('--cutscene-bar', `${bar}px`);
+    }
+    const said = `${f.line?.who}:${f.line?.text}|${f.live?.who}:${f.live?.text}|${win?.innerWidth}x${height}`;
+    if (said !== layout.subs) {
+      layout.subs = said;
+      let top = height;
+      for (const row of root.querySelectorAll('.cutscene-row:not([hidden])')) top = Math.min(top, row.getBoundingClientRect().top);
+      root.style.setProperty('--cutscene-subs', `${Math.ceil(height - top)}px`);
+    }
+  }
+
+  /** Takes a scene's overlay down, and the lengths it kept with it. */
+  private hideScene(): void {
+    this.sceneOverlay?.hide();
+    if (this.sceneLayout.bar < 0) return;
+    this.sceneLayout = { bar: -1, subs: '' };
+    for (const name of ['--cutscene-bar', '--cutscene-subs']) this.ui.root.style.removeProperty(name);
+  }
+
+  /** The black left over the world after a scene that ended faded, `level` 0 (clear) to 1 (black). */
+  private handBackFade(level: number): void {
+    if (level <= 0 && !this.handBack) return;
+    const root = this.ui.root;
+    this.handBack ??= root.appendChild(Object.assign(root.ownerDocument.createElement('div'), { className: 'cutscene-handback' }));
+    this.handBack.style.opacity = String(Math.min(1, Math.max(0, level)));
+  }
+
+  /** What a scene waits for (sceneMayStart): a talk, a menu or overlay, the blackout, a hiding spot, a hidden tab. */
+  private sceneGate(): SceneGate {
+    const ui = this.ui;
+    return {
+      talking: this.systems.some((s) => s.holding?.() ?? false),
+      menuOpen: this.opts.hooks.menuOpen() || ui.journal.isOpen || ui.pageOverlay.isOpen || ui.exitPanel.isOpen || ui.board.isOpen,
+      blackout: ui.blackout.active,
+      hidden: this.night.hiddenIn >= 0,
+      tabHidden: this.view.renderer.domElement.ownerDocument.hidden === true,
+    };
   }
 
   /** E or Use on `t`: the journal closes, then each run system may take the press (RunSystem.use) before Game acts. */
@@ -620,10 +710,12 @@ export class Game {
   private draw(dt: number, realDt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;
     const tp = this.clock.timePoint();
+    const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
     applyPoses(this.maze, this.world, tp, this.doors.corePose());
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
     const sky = skyAt(tp), look = skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
+    if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
     this.view.setFar(look.far);
@@ -636,8 +728,14 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
-    this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
-    this.view.followShadow(p.x, p.z);
+    if (shot) {
+      // A scene films from its own camera, the sun's shadows following it.
+      this.view.placeCamera(shot.cam);
+      this.view.followShadow(shot.cam.x, shot.cam.z);
+    } else {
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
+      this.view.followShadow(p.x, p.z);
+    }
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     renderer.render(scene, camera);
   }
@@ -648,6 +746,7 @@ export class Game {
     addDebugKeys(debug, {
       clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
+      cutscene: this.cutscene,
       runnerDebug: {
         passTest: () => becomeRunner(this.runner, clock.day, CONFIG.RUNNER_TEST.limit),
         fullForecast: () => grantForecast(this.runner, 'rescue'),

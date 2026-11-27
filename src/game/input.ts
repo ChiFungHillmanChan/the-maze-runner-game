@@ -14,6 +14,11 @@ export interface InputFrame extends MoveInput {
   pause: boolean;
   /** M, once per press: the map pen. */
   pen: boolean;
+  /**
+   * Space or Esc held down now, or the touch Skip button's finger: a scene skips once it is held SCENES.skipHold s
+   * (story/scene SkipHold). Input.poll always sets it; a frame made by hand may leave it out, as nothing held.
+   */
+  skipHeld?: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
@@ -37,15 +42,22 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     journal: keys.journal || t.journal,
     pause: keys.pause || t.pause,
     pen: keys.pen,
+    skipHeld: (keys.skipHeld ?? false) || t.skipHeld,
   };
 }
 
 /**
  * Keyboard, mouse and pointer lock, read once per frame with poll(), plus the touch controls when given them. Movement
- * keys work with or without pointer lock; mouse look only counts while the element holds the lock.
+ * keys work with or without pointer lock; mouse look only counts while the element holds the lock, and never while a
+ * scene is filmed.
  */
 export class Input {
   locked = false;
+  /**
+   * A cutscene is playing (Game sets it each frame): the mouse looks nowhere, and Space, held to skip, is kept from
+   * pressing whatever button has the focus.
+   */
+  filming = false;
   private readonly held = new Set<string>();
   private readonly pressed = new Set<EdgeKey>();
   private dx = 0;
@@ -96,6 +108,7 @@ export class Input {
       journal: this.pressed.has('Tab') || this.pressed.has('KeyJ'),
       pause: this.pressed.has('Escape'),
       pen: this.pressed.has('KeyM'),
+      skipHeld: k.has('Space') || k.has('Escape'),
     };
     this.dx = this.dy = 0;
     this.pressed.clear();
@@ -113,16 +126,18 @@ export class Input {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     // Unlocked (or disengaged in touch mode), a menu is up and Tab moves its focus.
     if (e.code === 'Tab' && (this.locked || this.touch?.engaged)) e.preventDefault();
+    if (e.code === 'Space' && this.filming) e.preventDefault();
     if (isEdgeKey(e.code) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
     this.held.add(e.code);
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (e.code === 'Space' && this.filming) e.preventDefault(); // a button takes Space's click as it comes up
     this.held.delete(e.code);
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.locked) return;
+    if (!this.locked || this.filming) return;
     this.dx += e.movementX;
     this.dy += e.movementY;
   };

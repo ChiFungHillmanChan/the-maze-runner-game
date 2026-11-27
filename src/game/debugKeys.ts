@@ -3,6 +3,8 @@ import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
 import type { RunState } from '../core/rules';
 import type { PeopleSim } from '../people/sim';
+import { SCENE_IDS } from '../story/ids';
+import type { SceneCall } from '../story/scene';
 import { DEBUG_CONTROLS } from '../ui/controls';
 import { nextDawnCycle, nextWaveJump, type DebugOverlay } from '../ui/debug';
 import type { GameUi } from './gameUi';
@@ -38,6 +40,10 @@ export interface DebugHost {
     /** Ivo dies today (killNpc): out of the base from RUNNERS.back, and off the rota from tomorrow. */
     loseIvo(): void;
   };
+  /** The cutscene player (game/cutscene): a scene played waits its turn, as the story's do. */
+  readonly cutscene: { play(c: SceneCall): void };
+  /** The story, once there is one to step: completes the next open mission and says which. Read at each press. */
+  story?: { nextMission(): string };
 }
 
 /** Registers the run's debug keys (DEBUG_CONTROLS) on `debug`. */
@@ -97,4 +103,14 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
     runnerDebug.loseIvo();
     ui.notify('Ivo is lost for good (debug)');
   });
+  // The story's: each press plays the next scene in the story's order (a placeholder card where none is written yet),
+  // round and round; and steps the missions once the story is wired in.
+  let nextScene = 0;
+  debug.addKey('Alt+C', DEBUG_CONTROLS['Alt+C'], () => {
+    const id = SCENE_IDS[nextScene];
+    nextScene = (nextScene + 1) % SCENE_IDS.length;
+    host.cutscene.play({ id });
+    ui.notify(`Scene: ${id} (debug)`);
+  });
+  debug.addKey('Alt+X', DEBUG_CONTROLS['Alt+X'], () => ui.notify(host.story ? host.story.nextMission() : 'No story to step yet (debug)'));
 }

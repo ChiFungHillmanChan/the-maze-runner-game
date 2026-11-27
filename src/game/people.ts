@@ -7,9 +7,11 @@ import { scriptFor } from '../people/lines';
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
+import type { NpcPose } from '../people/routine';
 import type { CharacterKit } from '../render/characters';
-import { PeopleView } from '../render/people';
+import { PeopleView, type ShownPose } from '../render/people';
 import type { Tier } from '../render/quality';
+import type { SceneMotion } from '../story/ids';
 import type { DialoguePanel } from '../ui/dialogue';
 import { talkAnchors, type Interaction, type UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
@@ -56,6 +58,27 @@ export interface PeopleHost {
   journalOpen(): boolean;
 }
 
+/** Someone stood where the story says, whatever the sim has them doing: a scene's actor, or a beat's role. */
+export interface StagePose {
+  id: NpcId;
+  x: number;
+  z: number;
+  yaw: number;
+  motion: SceneMotion;
+}
+
+/** Who stages people: a playing scene (the cutscene player), and the story's beats (their roles). The scene's wins. */
+export type StageLayer = 'scene' | 'story';
+
+/**
+ * A staged person as the figures and the talk anchors see them: on stage, at work (so they can be talked to), walking
+ * or jogging when that is their motion, else still. `sim` is their own pose, if the sim has them: its place is kept.
+ */
+function stagedPose(s: StagePose, sim: NpcPose | undefined): ShownPose {
+  const gait = s.motion === 'walk' || s.motion === 'jog' ? s.motion : 'still';
+  return { id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: true, motion: s.motion };
+}
+
 /** What a try at talking to someone lying hurt says: the healer is with them, and no conversation opens. */
 export const hurtToast = (name: string): string => `${name} is hurt. Juno is seeing to them.`;
 
@@ -86,6 +109,8 @@ export class PeopleSystem implements RunSystem {
   private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
   /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
   dutyNpc: NpcId | null = null;
+  /** Who each layer stands where (stage), null for nobody. */
+  private readonly staged: Record<StageLayer, readonly StagePose[] | null> = { scene: null, story: null };
 
   constructor(private readonly host: PeopleHost) {
     this.sim = new PeopleSim(host.seed);
@@ -101,9 +126,27 @@ export class PeopleSystem implements RunSystem {
     host.dialogue.onClose = () => this.walkAway();
   }
 
+  /**
+   * Stands `poses` on `layer` from now on (null clears it): each of them where it says, in its motion, whatever the sim
+   * has them doing, and even when the sim leaves them out (PeopleSim.absent: a runner kept out). A person on
+   * both layers stands where the scene's says. A staged person can be talked to where they stand.
+   */
+  stage(layer: StageLayer, poses: readonly StagePose[] | null): void {
+    this.staged[layer] = poses;
+  }
+
+  /** Everyone as they are drawn and met: the sim's poses, with the staged put where they are staged (stage). */
+  get poses(): readonly ShownPose[] {
+    const { scene, story } = this.staged;
+    if (!scene && !story) return this.sim.poses;
+    const all = new Map<NpcId, ShownPose>(this.sim.poses.map((p) => [p.id, p]));
+    for (const layer of [story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, this.sim.poses.find((p) => p.id === s.id)));
+    return [...all.values()];
+  }
+
   /** Everyone on stage, once the figures are in and while the journal is shut: nobody answers who cannot be seen. */
   anchors(): readonly UseAnchor[] {
-    return this.figuresIn && !this.host.journalOpen() ? talkAnchors(this.sim.poses) : [];
+    return this.figuresIn && !this.host.journalOpen() ? talkAnchors(this.poses) : [];
   }
 
   /**
@@ -115,7 +158,7 @@ export class PeopleSystem implements RunSystem {
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
-    const pose = this.sim.poses.find((p) => p.id === t.npc);
+    const pose = this.poses.find((p) => p.id === t.npc);
     if (!pose || this.talk) return true;
     // Someone lying hurt (routine hurtToday) is not up to talking: no script opens, and the toast says why.
     if (pose.activity === 'hurt' && pose.gait === 'still') {
@@ -183,13 +226,13 @@ export class PeopleSystem implements RunSystem {
    * pause menu the view holds still and Game gives them none (RunSystem.draw). A clock that jumped with no step since
    * (clockJumped by no seconds: a wake under the black, a debug jump while paused, the frames before the first step) is
    * a jump for the sim too, so the figures always stand where the clock says. The talk partner turns to the player and
-   * talks.
+   * talks. The staged stand where they are staged (stage), moving on the same real seconds.
    */
   draw(_dt: number, realDt: number): void {
     const tp = this.host.timePoint();
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
-    this.view.update(this.sim.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z });
+    this.view.update(this.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z });
   }
 
   dispose(): void {

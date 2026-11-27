@@ -25,6 +25,8 @@ export interface ControlHost {
   holding(): boolean;
   /** Whether a frame at `now` (ms) may draw, as the frame-rate limit says; none lets every frame draw. */
   drawGate?: (now: number) => boolean;
+  /** A run system films a cutscene (RunSystem.filming): time stands still, and a lost lock waits for its end. */
+  filming(): boolean;
 }
 
 /**
@@ -64,7 +66,7 @@ export class RunControl {
     h.ui.miniMapTaps = () => {
       const { ui } = this.h;
       return miniMapTapOpens({
-        controlsUp: controlsShown(this.touch, this.pause.reason, ui.journal.drawing), pageOpen: ui.pageOverlay.isOpen,
+        controlsUp: controlsShown(this.touch, this.pause.reason, ui.journal.drawing) === 'all', pageOpen: ui.pageOverlay.isOpen,
         exitPanelOpen: ui.exitPanel.isOpen, escaping: this.h.escaping(), hidden: ui.playerHidden,
       });
     };
@@ -158,7 +160,7 @@ export class RunControl {
 
   /**
    * Works out the pause reason, tells the session when it changes, suspends or resumes the sound to match, and puts the
-   * touch controls up or away.
+   * touch controls up or away (in a scene, only Skip).
    */
   checkPause(): PauseReason | null {
     const { ui, input, audio } = this.h;
@@ -169,6 +171,7 @@ export class RunControl {
       tabHidden: this.doc.hidden,
       menuOpen: exitPanelOpen || this.h.hooks.menuOpen() || ui.journal.drawing, // drawing stops time
       talking: this.h.holding(),
+      filming: this.h.filming(),
       status: this.h.status(),
       exitPanelOpen,
       lockPending: this.lockWait.pending(performance.now()),
