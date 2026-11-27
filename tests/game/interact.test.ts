@@ -17,6 +17,8 @@ import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople } from '../../src/people/state';
 import { TASKS, TaskRun } from '../../src/people/tasks';
 import type { CharacterKit } from '../../src/render/characters';
+import { FREE_RULES } from '../../src/story/beat';
+import { exitPrompt } from '../../src/ui/exitPanel';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
 /** The first page that hangs on a wall: pages 1 and 2 are held by the whisperers. */
@@ -104,7 +106,7 @@ test('hide spots answer from their own side of the wall only', () => {
 });
 
 test('the exit answers in its cell; the bedroll only when sleep is allowed', () => {
-  expect(findInteraction(facing(W.exit.cell, W.exit.side), only({}), newRun(), day)).toEqual({ kind: 'exit' });
+  expect(findInteraction(facing(W.exit.cell, W.exit.side), only({}), newRun(), day)).toEqual({ kind: 'exit', cold: exitPrompt(day, false) });
 
   const bed = inShelter();
   expect(findInteraction(bed, W, newRun(), { day: 2, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
@@ -141,25 +143,48 @@ test('the nearest target wins', () => {
   expect(findInteraction(toward(hide), world, newRun(), day)).toEqual({ kind: 'hide', spot: 0 });
 });
 
-test('the sealed door answers at its outer face once every page is held, and never again once it is open', () => {
+test('no core-door anchor without the core', () => {
+  // Phase 1's six-pages door opener is gone (C20): the door opens to a Husk's core in its socket, the story's own use.
   const s = W.base.sealed;
-  const side = coreDoorSide(s);
-  expect(neighbor(s.outside, side)).toBe(s.inside);
   const world = only({}); // nothing else in the cell can answer
-  const atDoor = facing(s.outside, side);
+  const atDoor = facing(s.outside, coreDoorSide(s));
   const run = newRun();
-  expect(findInteraction(atDoor, world, run, day)).toBeNull(); // no pages yet
   run.pages.fill(true);
-  run.pages[5] = false;
-  expect(findInteraction(atDoor, world, run, day)).toBeNull(); // five of six
-  run.pages[5] = true;
-  expect(findInteraction(atDoor, world, run, day)).toEqual({ kind: 'coreDoor' });
-  expect(findInteraction(atDoor, world, run, { day: 2, phase: 'night', t: 40 })).toEqual({ kind: 'coreDoor' });
-  // Not through the door from the inside, and not once it is open.
-  const back: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
-  expect(findInteraction(facing(s.inside, back[side]), world, run, day)).toBeNull();
-  run.coreDoorOpen = true;
-  expect(findInteraction(atDoor, world, run, day)).toBeNull();
+  for (const tp of [day, { day: 2, phase: 'night', t: 40 } as const]) {
+    expect(findInteraction(atDoor, world, run, tp)).toBeNull();
+    expect(findInteraction(atDoor, world, { ...run, coreDoorOpen: true }, tp)).toBeNull();
+  }
+});
+
+describe("the story's rules at the exit and the bedroll (C22, C24)", () => {
+  const atExit = facing(W.exit.cell, W.exit.side);
+  const dusk: TimePoint = { day: 41, phase: 'dusk', t: 5 }, night: TimePoint = { day: 41, phase: 'night', t: 60 };
+  const live = { ...FREE_RULES, exitLive: true, sleep: false };
+
+  test('by day the dial is cold; at night before the run, not without the others; in the run, the panel', () => {
+    const run = newRun();
+    run.pages.fill(true);
+    expect(findInteraction(atExit, only({}), run, day)).toEqual({ kind: 'exit', cold: 'The dial is cold. It wakes only after dark.' });
+    for (const tp of [dusk, night]) {
+      expect(findInteraction(atExit, only({}), run, tp, [], FREE_RULES)).toEqual({ kind: 'exit', cold: 'Not without the others.' });
+      expect(findInteraction(atExit, only({}), run, tp, [], live)).toEqual({ kind: 'exit' });
+    }
+    // E does nothing at a cold dial: its line stands in for the prompt, and the Use button is dimmed.
+    const cold = findInteraction(atExit, only({}), run, night)!;
+    expect(promptText(cold, run.pages, false)).toBe('Not without the others.');
+    expect(promptText(cold, run.pages, true)).toBe('Not without the others.');
+    expect(useLabel(cold, run.pages)).toBeNull();
+    const open = findInteraction(atExit, only({}), run, night, [], live)!;
+    expect(promptText(open, run.pages, false)).toBe('E  Use the panel');
+    expect(useLabel(open, run.pages)).toBe('Panel');
+  });
+
+  test('no bedroll while the story forbids sleep (the final run)', () => {
+    const late: TimePoint = { day: 41, phase: 'night', t: CONFIG.NIGHTS.sleepAfter + 5 };
+    expect(canSleep(late)).toBe(true);
+    expect(findInteraction(inShelter(), W, newRun(), late, [], FREE_RULES)).toEqual({ kind: 'bedroll' });
+    expect(findInteraction(inShelter(), W, newRun(), late, [], live)).toBeNull();
+  });
 });
 
 describe('extra use anchors (run systems)', () => {

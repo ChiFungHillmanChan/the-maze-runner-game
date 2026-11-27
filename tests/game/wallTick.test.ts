@@ -78,3 +78,18 @@ test("the tick is due on the frame a lock's blocking changes, with no door chang
   }
   expect(crossed).toBe(1);
 });
+
+test('the tick is due on the frame the gates are held or let go, so the map and the Husks never wait for it (Task 16)', () => {
+  const tp: TimePoint = { day: 41, phase: 'night', t: 60 };
+  const tick = new WallTick(1e9); // no timed tick in the window: only a key change makes one due
+  expect(tick.due(0, blockingKey(W, tp))).toBe(true);
+  expect(tick.due(1 / 60, blockingKey(W, tp))).toBe(false);
+  expect(blockingKey(W, tp, true)).not.toBe(blockingKey(W, tp));
+  expect(tick.due(1 / 60, blockingKey(W, tp, true))).toBe(true);
+  expect(tick.due(1 / 60, blockingKey(W, tp, true))).toBe(false);
+  expect(tick.due(1 / 60, blockingKey(W, tp))).toBe(true);
+  // What that tick works out: every gate open while held, at night as by day; shut at night once let go.
+  const gates = Object.values(W.base.gateEdges);
+  expect(gates.map((e) => wallsAt(W, tp, { ...SHUT, gatesHeld: true })[e])).toEqual(gates.map(() => 0));
+  expect(gates.map((e) => wallsAt(W, tp, SHUT)[e])).toEqual(gates.map(() => 1));
+});

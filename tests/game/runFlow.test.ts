@@ -9,7 +9,7 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, finalSave, runFlow, startSave, startStored, trappedAt,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
@@ -202,6 +202,38 @@ describe('sleep', () => {
 
 test('a win clears the save and ends the run', () => {
   expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true }]);
+});
+
+test("the final run's win carries its roll call to the end (P4-PF8)", () => {
+  const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
+  expect(runFlow({ kind: 'win', ending }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true, ending }]);
+});
+
+describe('the held night (C24)', () => {
+  const { holdAt } = CONFIG.FINAL;
+
+  test('holdClock stops at night 148 while held and runs otherwise', () => {
+    expect(holdAt).toBe(148);
+    const dt = 1 / 60;
+    // Held: the night runs up to the hold and no further, however long the step.
+    expect(holdClock(night(41, 100), dt, holdAt)).toBe(dt);
+    expect(holdClock(night(41, holdAt - 0.01), dt, holdAt)).toBeCloseTo(0.01, 10);
+    expect(holdClock(night(41, holdAt - 0.01), 6, holdAt)).toBeCloseTo(0.01, 10); // Alt+3's x60 step
+    expect(holdClock(night(41, holdAt), dt, holdAt)).toBe(0);
+    expect(holdClock(night(41, holdAt + 1), dt, holdAt)).toBe(0); // never back in time
+    // Only the night holds: the dusk, the day and the dawn run on, held or not.
+    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(holdClock({ day: 41, phase, t: holdAt + 1 }, dt, holdAt), phase).toBe(dt);
+    // Not held: every night runs to its dawn.
+    expect(holdClock(night(41, holdAt), dt, null)).toBe(dt);
+    expect(holdClock(night(41, holdAt + 1), dt, null)).toBe(dt);
+  });
+
+  test('a clock stepped through the held night stands at 148 and never reaches the dawn', () => {
+    const clock = new GameClock([], { day: 41, phase: 'dusk', t: 0 });
+    for (let i = 0; i < (CONFIG.DUSK + CONFIG.NIGHT) * 10 + 100; i++) clock.advance(holdClock(clock.timePoint(), 0.1, holdAt));
+    expect(clock.timePoint()).toMatchObject({ day: 41, phase: 'night' });
+    expect(clock.timePoint().t).toBeCloseTo(holdAt, 9);
+  });
 });
 
 describe('debug N across a dawn (M4)', () => {

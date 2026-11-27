@@ -10,6 +10,7 @@ import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
+import type { Ending } from '../story/beat';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { copyStory, newStory, type StorySave } from '../story/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
@@ -79,8 +80,8 @@ export type FlowEvent =
   | { kind: 'caught'; night: number }
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
-  /** The exit door has sunk. */
-  | { kind: 'win' };
+  /** The exit door has sunk, or the story's end has played (with its roll call, `ending`, P4-PF8). */
+  | { kind: 'win'; ending?: Ending };
 
 export interface FlowState {
   status: RunState['status'];
@@ -112,7 +113,8 @@ export type FlowAction =
   /** Autosave, resuming at the dawn of `cycle`. */
   | { kind: 'save'; cycle: number }
   | { kind: 'clearSave' }
-  | { kind: 'end'; won: boolean };
+  /** The end screen; `ending` is the story's roll call, when the story ended the run. */
+  | { kind: 'end'; won: boolean; ending?: Ending };
 
 /** What `e` does to the run, in the order Game carries it out. Nothing follows an `end`. */
 export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
@@ -126,7 +128,7 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'win':
-      return end(true);
+      return end(true, e.ending);
   }
 }
 
@@ -135,7 +137,17 @@ function dawn(cycle: number, status: RunState['status'], nightOutside: boolean):
   return [{ kind: 'dawn', cycle, nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
 }
 
-const end = (won: boolean): FlowAction[] => [{ kind: 'clearSave' }, { kind: 'end', won }];
+const end = (won: boolean, ending?: Ending): FlowAction[] => [{ kind: 'clearSave' }, ending ? { kind: 'end', won, ending } : { kind: 'end', won }];
+
+/**
+ * The game seconds a step of `dt` advances the clock by at `tp`: all of them, except in a night the story holds
+ * (`holdAt`, StoryRules.holdNight's CONFIG.FINAL.holdAt), which runs up to `holdAt` and stands there (C24): the dawn
+ * never comes while the final run is on. `holdAt` null holds nothing.
+ */
+export function holdClock(tp: TimePoint, dt: number, holdAt: number | null): number {
+  if (holdAt === null || tp.phase !== 'night') return dt;
+  return Math.max(0, Math.min(dt, holdAt - tp.t));
+}
 
 /**
  * The cycle of the last dawn a clock jump from `from` to `to` went over, or null when it crossed none. A dawn the

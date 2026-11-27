@@ -239,6 +239,30 @@ describe('props', () => {
     e.setOpen(0);
     expect(box(e.door).max.y).toBeGreaterThan(6);
   });
+
+  test("exit: the door's light plane makes way for the world beyond it in the ending, and the wash of light stays (Task 18)", () => {
+    const e = buildExit(W.exit);
+    const shown = (name: string) => e.getObjectByName(name)!.visible;
+    expect(shown('exitDaylight')).toBe(false);
+    e.setOpen(1);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([true, true]); // sky-white where the door stood
+    const wash = () => (e.getObjectByName('exitFlood') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity;
+    const full = wash();
+    e.showBeyond(true);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([false, true]); // the slope is seen through the opening
+    // The light still spills in, but thin enough for the slope and the sky to read through it.
+    expect(wash()).toBeGreaterThan(0);
+    expect(wash()).toBeLessThanOrEqual(full / 2);
+    e.setOpen(0.5);
+    expect(shown('exitDaylight')).toBe(false); // still the slope while the ending shows it
+    e.showBeyond(false);
+    expect(shown('exitDaylight')).toBe(true);
+    e.setOpen(1);
+    expect(wash()).toBe(full);
+    e.setOpen(0);
+    e.showBeyond(true);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([false, false]); // a shut door shows nothing of either
+  });
 });
 
 describe('burrows (M10)', () => {

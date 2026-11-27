@@ -64,6 +64,20 @@ describe('the world beyond the exit', () => {
     expect(mat.depthWrite).toBe(false);
   });
 
+  test('the slope faces up, so it is drawn to an eye above it, as every eye in the ending is (Task 18)', () => {
+    const slope = createBeyond(W.exit).group.getObjectByName('slope') as THREE.Mesh;
+    expect((slope.material as THREE.Material).side).toBe(THREE.FrontSide);
+    const pos = slope.geometry.getAttribute('position'), index = slope.geometry.getIndex()!;
+    const v = (k: number) => new THREE.Vector3().fromBufferAttribute(pos, index.getX(k));
+    for (let t = 0; t < index.count; t += 3) {
+      // A front face winds counter-clockwise seen from its front: its normal by the right hand points up.
+      const a = v(t), n = new THREE.Vector3().crossVectors(v(t + 1).sub(a), v(t + 2).sub(a));
+      expect(n.y, `face ${t / 3}`).toBeGreaterThan(0);
+    }
+    const normals = slope.geometry.getAttribute('normal');
+    for (let i = 0; i < normals.count; i++) expect(normals.getY(i)).toBeGreaterThan(0);
+  });
+
   test('dispose frees what it built', () => {
     const b = createBeyond(W.exit);
     let disposed = 0;

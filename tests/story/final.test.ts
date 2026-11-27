@@ -14,7 +14,7 @@ import { makeBeats, runBeats } from '../../src/story/beats';
 import { makeFinalBeats } from '../../src/story/beats/final';
 import { presentIds } from '../../src/story/ending';
 import { F, mission } from '../../src/story/ids';
-import { insideGate, nearestGate } from '../../src/story/sites';
+import { gateLines, insideGate, nearestGate } from '../../src/story/sites';
 import { missionStatus } from '../../src/story/missions';
 import { newStory, type StorySave } from '../../src/story/state';
 
@@ -488,6 +488,41 @@ describe('the win', () => {
     const l = live();
     expect(scenes(l.step({ kind: 'panel', result: 'wrong' }, { kind: 'panel', result: 'incomplete' }))).toEqual([]);
     expect(scenes(rig().step({ kind: 'panel', result: 'win' }))).toEqual([]);
+  });
+});
+
+describe('the beams (P4-X35)', () => {
+  const beams = (l: Rig, beats = l.beats) => runBeats(beats, l.ctx, []).props.filter((p) => p.id === 'timber');
+
+  test('during the final run each held gate shows its beam; after the exit opens, none', () => {
+    expect(beams(r)).toEqual([]); // no run, no beams
+    const l = live();
+    // The jamming scene shows the beams going in, one gate at a time; the run's own come once it is over, watched or skipped.
+    expect(beams(l)).toEqual([]);
+    l.step({ kind: 'sceneDone', id: 'finalStart', skipped: true });
+    const shown = beams(l);
+    const gates = gateLines();
+    expect(gates).toHaveLength(4);
+    expect(shown).toHaveLength(gates.length);
+    expect(new Set(shown.map((b) => b.key)).size).toBe(gates.length); // each its own, so all four show at once
+    for (const g of gates) {
+      const opening = insideGate(g, 0);
+      const b = shown.find((p) => Math.hypot(p.x - opening.x, p.z - opening.z) < 1e-9);
+      expect(b, g.gate).toBeDefined();
+      expect(b!.state).toBe('jammed');
+      // Across the way: the beam's length (its +x, turned by three's rotation.y) lies square to the way out.
+      expect(Math.abs(Math.cos(b!.yaw) * g.out.x - Math.sin(b!.yaw) * g.out.z), g.gate).toBeLessThan(1e-9);
+      // The frame the jamming leaves the player's own gate in (P4-X27: a scene's prop yaw is minus the spot's).
+      expect(b!.yaw).toBeCloseTo(-opening.yaw, 12);
+    }
+    // A reload into the live run (its dusk save) has them from the first frame: the jamming is in the past.
+    expect(beams(l, makeFinalBeats())).toHaveLength(gates.length);
+    // The exit opens: none, through the ending and after it.
+    l.step({ kind: 'panel', result: 'win' });
+    expect(beams(l)).toEqual([]);
+    l.step({ kind: 'sceneDone', id: 'ending', skipped: false });
+    expect(beams(l)).toEqual([]);
+    expect(beams(l, makeFinalBeats())).toEqual([]);
   });
 });
 

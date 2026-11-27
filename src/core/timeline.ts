@@ -208,6 +208,7 @@ const keyMemo = {
   locksFor: null as { layout: Layout; day: number; phase: TimePoint['phase'] } | null,
   locks: '',
   vaults: -1,
+  held: false,
   key: '',
 };
 
@@ -215,9 +216,10 @@ const keyMemo = {
  * A key that changes on the frame a vault door or a lock crosses DOOR_BLOCKS_ABOVE, and only then: openVaultsAt's bits
  * and the edges of the locks that block. The wall tick keys on it, so the map and the Husks' paths never lag a door
  * or a lock the player already bumps into (P3-PF17). It is asked for every frame, so while nothing can change it,
- * the last answer is given again (keyMemo) without working the locks out or making a new string.
+ * the last answer is given again (keyMemo) without working the locks out or making a new string. `held` is the run's
+ * RunWalls.gatesHeld: the key changes on the frame the story holds the gates or lets them go (Task 16).
  */
-export function blockingKey(layout: Layout, tp: TimePoint): string {
+export function blockingKey(layout: Layout, tp: TimePoint, held = false): string {
   const m = keyMemo;
   const settled = tp.phase !== 'night' || tp.t >= LOCKS_SETTLED_AT;
   const known = settled && m.locksFor?.layout === layout && m.locksFor.day === tp.day && m.locksFor.phase === tp.phase;
@@ -228,9 +230,10 @@ export function blockingKey(layout: Layout, tp: TimePoint): string {
     m.locksFor = settled ? { layout, day: tp.day, phase: tp.phase } : null;
   }
   const vaults = openVaultsAt(layout, tp);
-  if (vaults !== m.vaults) {
+  if (vaults !== m.vaults || held !== m.held) {
     m.vaults = vaults;
-    m.key = `${vaults}:${m.locks}`;
+    m.held = held;
+    m.key = held ? `${vaults}:${m.locks}:held` : `${vaults}:${m.locks}`;
   }
   return m.key;
 }
