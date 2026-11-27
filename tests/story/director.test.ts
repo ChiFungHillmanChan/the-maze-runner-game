@@ -81,6 +81,18 @@ test('a released actor holds until unseen for 0.5 s or 20 s pass', () => {
   expect(r.of(r.step([], null, SCENES.releaseUnseen * 0.6), 'bram')).toBeUndefined();
 });
 
+test('a released talker stops gesturing and stands; one sitting, lying or hurt stays so', () => {
+  const fire = placeSpot('campfire', 0);
+  const r = rig();
+  r.step([], [{ who: 'rook', x: fire.x, z: fire.z, yaw: 1, motion: 'talk' }]);
+  expect(r.of(r.step([], null, 0), 'rook')).toMatchObject({ x: fire.x, z: fire.z, yaw: 1, motion: 'idle' });
+  for (const motion of ['sit', 'lie', 'hurt'] as const) {
+    const held = rig();
+    held.step([], [{ who: 'ivo', x: fire.x, z: fire.z, yaw: 0, motion }]);
+    expect(held.of(held.step([], null, 0), 'ivo')?.motion, motion).toBe(motion);
+  }
+});
+
 test("a role the beats stop calling is let go of the same way, but someone hidden is not held on stage", () => {
   const r = rig();
   const fire = placeSpot('campfire', 0);

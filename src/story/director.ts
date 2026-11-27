@@ -38,8 +38,11 @@ const STILL = 1e-3;
 const yawAlong = (dx: number, dz: number): number => Math.atan2(dx, -dz);
 const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
 
-/** A walk's motion ends where they stand: a released walker stands; one sitting, lying or hurt stays so. */
-const settled = (m: SceneMotion): SceneMotion => (m === 'walk' || m === 'jog' || m === 'crouchWalk' ? 'idle' : m);
+/**
+ * A walk's or a talk's motion ends where they stand: a released walker, or someone let go of mid-word, stands (nobody
+ * gestures at no one); one sitting, lying or hurt stays so.
+ */
+const settled = (m: SceneMotion): SceneMotion => (m === 'walk' || m === 'jog' || m === 'crouchWalk' || m === 'talk' ? 'idle' : m);
 
 /** Just behind the player, ESCORT.spacing back from where they face, facing as they do. */
 const behind = (p: StoryPlayer, id: NpcId): StagePose =>
