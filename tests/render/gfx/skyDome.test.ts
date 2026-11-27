@@ -1,0 +1,187 @@
+import * as THREE from 'three';
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../../src/config';
+import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
+import { hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
+import { skyAt } from '../../../src/render/sky';
+
+const blank = (): SkyParams => ({ turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, stars: 0 });
+
+/** Every drawable in the dome's group, by name. */
+function parts(d: SkyDome): Map<string, THREE.Mesh | THREE.Points> {
+  const out = new Map<string, THREE.Mesh | THREE.Points>();
+  d.group.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints) out.set(o.name, o as THREE.Mesh | THREE.Points);
+  });
+  return out;
+}
+
+/** A uniform's value as plain numbers. */
+const plain = (v: unknown): unknown => {
+  if (v instanceof THREE.Color) return v.toArray();
+  if (v instanceof THREE.Vector3) return v.toArray();
+  return v;
+};
+
+/** Every uniform's value (the day dome's, which the env dome shares), the stars' opacity and the moon's place. */
+function snapshot(d: SkyDome): unknown {
+  const u = Object.fromEntries(Object.entries(d.dayMaterial.uniforms).map(([k, v]) => [k, plain(v.value)]));
+  const p = parts(d);
+  const stars = p.get('skyStars')!, moon = p.get('skyMoon')!;
+  return {
+    u,
+    stars: { opacity: (stars.material as THREE.PointsMaterial).opacity, visible: stars.visible },
+    moon: { visible: moon.visible, quaternion: moon.quaternion.toArray(), position: moon.position.toArray() },
+    env: Object.fromEntries(Object.entries((d.envScene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material.uniforms)
+      .map(([k, v]) => [k, plain(v.value)])),
+  };
+}
+
+test('the day dome is three\'s Sky, patched: it still carries the scale and the haze', () => {
+  const d = new SkyDome();
+  const f = d.dayMaterial.fragmentShader;
+  expect(f).toMatch(/skyScale/);
+  expect(f).toMatch(/hazeColor/);
+  expect(f).toMatch(/Preetham|rayleighPhase/); // three's own scattering, kept
+  expect(d.dayMaterial.uniforms.cloudCoverage.value).toBe(0.4);
+  expect(d.dayMaterial.uniforms.cloudDensity.value).toBe(0.5);
+  // A rotation-only view, depth on the far plane: the dome is at infinity, whatever the camera's far plane.
+  expect(d.dayMaterial.vertexShader).toMatch(/mat3\( viewMatrix \)/);
+  expect(d.dayMaterial.vertexShader).toMatch(/gl_Position\.z = gl_Position\.w/);
+  expect(f).not.toMatch(/vWorldPosition - cameraPosition/);
+});
+
+test('one dome, one shader: day, night and haze summed before tone mapping, opaque, capped at SKY_MAX', () => {
+  const d = new SkyDome();
+  const m = d.dayMaterial;
+  const domes = [...parts(d).values()].filter((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).material instanceof THREE.ShaderMaterial
+    && ((o as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.skyScale !== undefined);
+  expect(domes).toHaveLength(1);
+  expect((domes[0] as THREE.Mesh).material).toBe(m);
+  expect(m.blending).not.toBe(THREE.AdditiveBlending);
+  expect(m.transparent).toBe(false);
+  expect(m.toneMapped).toBe(true);
+  const f = m.fragmentShader;
+  const at = (s: string): number => f.indexOf(s);
+  expect(at('texColor * skyScale + nightSky( direction ) * night')).toBeGreaterThan(0);
+  expect(at('mix( texColor, hazeColor, hazeMask(')).toBeGreaterThan(at('texColor * skyScale'));
+  expect(at('min( texColor, vec3( SKY_MAX ) )')).toBeGreaterThan(at('mix( texColor, hazeColor'));
+  expect(at('#include <tonemapping_fragment>')).toBeGreaterThan(at('min( texColor, vec3( SKY_MAX ) )'));
+  expect(at('#include <colorspace_fragment>')).toBeGreaterThan(at('#include <tonemapping_fragment>'));
+  expect(SKY_MAX).toBe(64);
+  expect(f).toMatch(/#define SKY_MAX 64\.0/);
+});
+
+test('everything in the sky sits behind the world and Phase 4\'s dawn sky, and GTAO skips it', () => {
+  const p = parts(new SkyDome());
+  expect([...p.keys()].sort()).toEqual(['skyDome', 'skyMoon', 'skyStars']);
+  for (const o of p.values()) {
+    expect(o.renderOrder).toBeLessThan(-1);
+    expect(o.frustumCulled).toBe(false);
+    expect(o.userData.noAO).toBe(true);
+    const m = o.material as THREE.Material;
+    expect(m.depthWrite).toBe(false);
+    expect((m as THREE.ShaderMaterial).fog).toBeFalsy();
+  }
+  expect(p.get('skyDome')!.renderOrder).toBe(-3);
+  expect(p.get('skyStars')!.renderOrder).toBe(-2);
+  expect(p.get('skyMoon')!.renderOrder).toBe(-2);
+  expect((p.get('skyStars')!.material as THREE.Material).blending).toBe(THREE.AdditiveBlending);
+  expect((p.get('skyMoon')!.material as THREE.Material).transparent).toBe(false); // an opaque disc
+});
+
+test('the stars: 2,400 on the upper dome, the same every time; the moon is about a degree across', () => {
+  const a = parts(new SkyDome()).get('skyStars')!, b = parts(new SkyDome()).get('skyStars')!;
+  const pos = a.geometry.getAttribute('position');
+  expect(pos.count).toBe(2400);
+  expect(Array.from(pos.array as Float32Array)).toEqual(Array.from(b.geometry.getAttribute('position').array as Float32Array));
+  for (let i = 0; i < pos.count; i++) {
+    expect(pos.getY(i)).toBeGreaterThan(0);
+    expect(Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i))).toBeCloseTo(1, 5);
+  }
+  const moon = parts(new SkyDome()).get('skyMoon')!;
+  moon.geometry.computeBoundingSphere();
+  const r = moon.geometry.boundingSphere!.radius, centre = moon.geometry.boundingSphere!.center.length();
+  expect((2 * Math.atan2(r, centre) * 180) / Math.PI).toBeGreaterThan(0.8);
+  expect((2 * Math.atan2(r, centre) * 180) / Math.PI).toBeLessThan(1.3);
+});
+
+test('set takes every number from the Sky: the Preetham sky, the night, the haze in the fog\'s colour, the stars, the moon', () => {
+  const d = new SkyDome();
+  const night = skyAt({ day: 1, phase: 'night', t: CONFIG.NIGHT / 2 });
+  d.set(night);
+  const u = d.dayMaterial.uniforms, p = skyParams(night, blank());
+  expect(u.skyScale.value).toBe(0);
+  expect(u.night.value).toBe(1);
+  expect(u.time.value).toBe(p.cloudTime);
+  expect(u.haze.value).toBe(hazeOf(night.fogFar));
+  expect((u.hazeColor.value as THREE.Color).getHex()).toBe(night.fogColor);
+  expect((u.sunPosition.value as THREE.Vector3).toArray()).toEqual([night.sunDir.x, night.sunDir.y, night.sunDir.z]);
+  const parts_ = parts(d), stars = parts_.get('skyStars')!, moon = parts_.get('skyMoon')!;
+  expect((stars.material as THREE.PointsMaterial).opacity).toBe(1);
+  expect(stars.visible).toBe(true);
+  expect(moon.visible).toBe(true);
+  const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(moon.quaternion);
+  expect(ahead.distanceTo(new THREE.Vector3(night.sunDir.x, night.sunDir.y, night.sunDir.z))).toBeLessThan(1e-6);
+
+  const noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+  d.set(noon);
+  expect(u.skyScale.value).toBe(0.5);
+  expect(u.night.value).toBe(0);
+  expect(u.turbidity.value).toBe(4);
+  expect(u.haze.value).toBe(0);
+  expect(stars.visible).toBe(false); // no stars by day: not even drawn
+  expect(moon.visible).toBe(false);
+});
+
+test('the env dome shares every uniform but shows no sun disc, and holds neither moon nor stars', () => {
+  const d = new SkyDome();
+  expect(d.envScene.children).toHaveLength(1);
+  const env = d.envScene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  expect(env.material).not.toBe(d.dayMaterial);
+  expect(env.material.fragmentShader).toBe(d.dayMaterial.fragmentShader);
+  for (const [k, v] of Object.entries(d.dayMaterial.uniforms)) {
+    if (k === 'showSunDisc') continue;
+    expect(env.material.uniforms[k]).toBe(v); // the same uniform object: set once, both see it
+  }
+  expect(d.dayMaterial.uniforms.showSunDisc.value).toBe(1);
+  expect(env.material.uniforms.showSunDisc.value).toBe(0);
+});
+
+test('Review Focus 3: set() is the Sky value and nothing else: the ending\'s morning light after a night', () => {
+  const d = new SkyDome();
+  const morning = skyAt({ day: 1, phase: 'day', t: 0 });
+  d.set(skyAt({ day: 3, phase: 'night', t: 60 }));
+  d.set(morning);
+  const a = snapshot(d);
+  const fresh = new SkyDome();
+  fresh.set(morning);
+  expect(a).toEqual(snapshot(fresh));
+});
+
+test('set allocates nothing: the uniforms keep their value objects', () => {
+  const d = new SkyDome();
+  const before = Object.fromEntries(Object.entries(d.dayMaterial.uniforms).map(([k, v]) => [k, v.value]));
+  for (const t of [0, 100, 300]) d.set(skyAt({ day: 1, phase: 'day', t }));
+  d.set(skyAt({ day: 1, phase: 'night', t: 30 }));
+  for (const [k, v] of Object.entries(d.dayMaterial.uniforms)) {
+    if (typeof v.value === 'object') expect(v.value).toBe(before[k]);
+  }
+});
+
+test('dispose frees the geometries and the materials', () => {
+  const d = new SkyDome();
+  let freed = 0;
+  const seen = new Set<object>();
+  const count = (x: THREE.EventDispatcher<{ dispose: object }>): void => {
+    if (seen.has(x)) return;
+    seen.add(x);
+    x.addEventListener('dispose', () => freed++);
+  };
+  for (const o of [...parts(d).values(), d.envScene.children[0] as THREE.Mesh]) {
+    count(o.geometry as never);
+    count(o.material as never);
+  }
+  d.dispose();
+  expect(freed).toBe(seen.size);
+});
