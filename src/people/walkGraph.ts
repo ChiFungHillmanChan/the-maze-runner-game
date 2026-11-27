@@ -201,7 +201,11 @@ export function buildWalkGraph(): WalkGraph {
  * (Measured on the production bundle in node: about 5 ms cold, 185 nodes; nearestWays is not the cost to chase.)
  */
 let built: Built | undefined;
-const BUILT = (): Built => (built ??= build());
+let builds = 0;
+const BUILT = (): Built => (built ??= (builds++, build()));
+
+/** How many times the walk graph has been built for WALK_GRAPH and the routes: 1 once anything has read it, 0 before. */
+export const walkGraphBuilds = (): number => builds;
 
 /** The walk graph, built on first read of `nodes` or `adj`. */
 export const WALK_GRAPH: WalkGraph = {
