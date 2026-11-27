@@ -167,7 +167,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     testing = deps
       .probe(signal)
       .then((measured) => {
-        if (deps.log) {
+        if (import.meta.env.DEV && deps.log) {
           const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.cut ? ' (cut short)' : ''}`);
           deps.log(`graphics test measured: ${each.join(', ') || 'nothing (stopped)'}`);
         }
