@@ -29,6 +29,14 @@ export const NOISE_LURE_EVERY = 10;
 const TRIED = 'rescue.tried';
 /** The flag, holding the day, that a free Ivo came out of his cache to you and now follows: only then can he be brought home. */
 const WITH_YOU = 'rescue.with';
+/** The flag, holding the dawn's day, that he was freed from the cache: a free Ivo waits there through one more full day. */
+const FREED = 'rescue.freed';
+/** The flag, holding the day, that a free Ivo never fetched made his own way home: the rescue closed without the player (Pell's gate reads it). */
+const ALONE = 'rescue.alone';
+/** Dawns, counted from the one that freed him, after which a free Ivo nobody came for goes home on his own. */
+const OWN_WAY_AFTER = 2;
+/** The escort's range (m): Ivo counts as with the player, entering the base, while he is this near. */
+const ESCORT_RANGE = CONFIG.ESCORT.guideWait;
 /** The settling use outranks a talk at the same spot. */
 const CACHE_PRIORITY = 2;
 /** The cache's slab stands this far (m) inside its cell's wall face: half its thickness. */
@@ -157,6 +165,14 @@ function night(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   }
 }
 
+/** Whether Ivo is with the player: on stage within the escort's range of them, or already in the base himself. */
+function ivoWith(c: StoryCtx): boolean {
+  const ivo = c.poses.find((p) => p.id === 'ivo' && p.onStage);
+  if (!ivo) return false;
+  const cell = worldToCell(ivo.x, ivo.z);
+  return (cell >= 0 && isYard(cell)) || dist(c.player, ivo) <= ESCORT_RANGE;
+}
+
 /** He is home with you: the crowd, the trust, the forecast. */
 function home(c: StoryCtx, out: StoryCue[]): void {
   // He is in the base now, so today's keep-out ends: Phase 3 must not count him out of it for the rest of the day.
@@ -190,9 +206,24 @@ function dawnLost(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   finish(c, out);
 }
 
+/**
+ * Nobody came for him in two days: he makes his own way back at first light. He is alive and the rescue closes as home,
+ * but alone: no trust, no forecast, no special. Pell's forecast may come, as after a rescue that ended without him.
+ */
+function ownWay(c: StoryCtx, out: StoryCue[]): void {
+  delete c.people.story.flags[`out.ivo.${c.tp.day}`];
+  setFlag(c.people, F.helped, c.tp.day);
+  setFlag(c.people, F.home, c.tp.day);
+  setFlag(c.people, ALONE, c.tp.day);
+  out.push({ kind: 'toast', text: 'Ivo made his own way back at first light.' });
+  completeMission(c.people, 'rescue', c.tp.day);
+  finish(c, out);
+}
+
 /** He came through the night: out of the cache, and free to follow you home. */
 function dawnSafe(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   r.phase = 'free';
+  setFlag(c.people, FREED, c.tp.day);
   out.push({ kind: 'scene', id: 'dawnSafe', site: { cache: cacheSpot(c.walls, r.cache) } });
   out.push({ kind: 'watch', at: null });
 }
@@ -205,6 +236,11 @@ function dawn(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   if (r.phase === 'calling') finish(c, out);
   else if (r.phase === 'lost') dawnLost(c, r, out);
   else if (r.phase === 'cached') dawnSafe(c, r, out);
+  else if (r.phase === 'free' && !hasFlag(c.people, WITH_YOU)) {
+    const freed = c.people.story.flags[FREED];
+    if (freed === undefined) setFlag(c.people, FREED, c.tp.day); // freed before the day was noted: counts from now
+    else if (c.tp.day >= freed + OWN_WAY_AFTER) ownWay(c, out);
+  }
 }
 
 function settle(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
@@ -246,14 +282,14 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
       night(c, r, out);
       break;
     case 'carried':
-      if (c.player.inBase) home(c, out);
+      if (c.player.inBase && ivoWith(c)) home(c, out);
       break;
     case 'free':
-      // He waits at the cache until you come to him, then follows; only an Ivo who followed you in is brought home.
+      // He waits at the cache until you come to him, then follows; only an Ivo who is with you as you enter is brought home.
       if (!hasFlag(c.people, WITH_YOU) && !c.player.inBase && dist(c.player, cacheSpot(c.walls, r.cache)) <= R.reach) {
         setFlag(c.people, WITH_YOU, c.tp.day);
       }
-      if (c.player.inBase && hasFlag(c.people, WITH_YOU)) home(c, out);
+      if (c.player.inBase && hasFlag(c.people, WITH_YOU) && ivoWith(c)) home(c, out);
       break;
     case 'lost':
       break;
