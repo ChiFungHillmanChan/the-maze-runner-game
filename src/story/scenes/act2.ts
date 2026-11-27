@@ -13,8 +13,9 @@ import type { At, CamKey, Scene, SceneCue } from '../scene';
 //
 // The cache is a dead end with one way out, and its `cache` anchor faces out of that mouth: `fwd` runs out of the dead end,
 // along the corridor, and `right` is to the left of someone looking into the cell. The slab stands across the mouth.
-// The slab's and the stone's yaw are the prop frame's (render/storyProps: +z is the way through), which a scene can only
-// follow so far: an `At` adds to its anchor's yaw, and the slab's yaw is the mirror of the anchor's (see the report).
+// The slab's and the stone's yaw follow Task 18's prop frame (render/storyProps: +z is the way through). A prop cue's `At`
+// is in the people's frame, and `sceneFrame` converts it into the prop frame (scene.ts `propYawFromScene`), so a slab put
+// at the cache anchor with no `turn` stands exactly where beats/rescue's `slabPose` puts the world's.
 
 const EYE = CONFIG.PLAYER.eye;
 const HALF_TURN = Math.PI;
@@ -24,18 +25,20 @@ const HALF_TURN = Math.PI;
 /** Where Ivo lies from the cache cell's centre, and how far the slab stands inside the cell's wall face: beats/rescue's CACHE_DEPTH and SLAB_INSET (a test pins both). */
 const CACHE_DEPTH = 0.8;
 const SLAB_INSET = 0.15;
-/** The slab, along `fwd` from the cache anchor: from Ivo's spot to the cell's centre, and on to the slab inside the mouth. */
-const SLAB_FWD = CACHE_DEPTH + WALL_FACE - SLAB_INSET;
+/** The cell's wall face, across the mouth, along the cache anchor's `fwd`, and the slab, which stands just inside it. */
+const MOUTH = CACHE_DEPTH + WALL_FACE;
+const SLAB_FWD = MOUTH - SLAB_INSET;
 /**
  * The corridor outside the mouth, where a camera stands on its line: close to the slab, and as far out as is safe. The
  * cell beyond the mouth has its centre a cell's length from the cache cell's (CACHE_DEPTH + CELL from the anchor), and
  * its far wall may be shut, so nothing stands more than 0.4 m past that centre.
  */
-const OUTSIDE_NEAR = SLAB_FWD + 1.2;
+const OUTSIDE_NEAR = MOUTH + 1.05;
 const OUTSIDE_FAR = CACHE_DEPTH + CONFIG.CELL + 0.4;
 
 const cache = (fwd = 0, right = 0, up?: number, turn?: number): At => ({ ref: 'cache', fwd, right, up, turn });
-const slabAt = (): At => cache(SLAB_FWD);
+/** The slab itself, across the mouth. */
+const slabAt = (up?: number): At => cache(SLAB_FWD, 0, up);
 /** Looking into the cache from outside: the way a person standing in its corridor faces. */
 const intoCache = HALF_TURN;
 
@@ -102,11 +105,11 @@ const cacheSettle: Scene = {
   camera: [
     { t: 0, eye: outsideEye(PLAYER_OUT), look: cache(IVO_FROM - 0.5, 0, 1) },
     { t: 4, eye: outsideEye(PLAYER_OUT), look: cache(0, 0, 0.9) },
-    { t: 9, eye: outsideEye(PLAYER_OUT), look: slabAt() },
+    { t: 9, eye: outsideEye(PLAYER_OUT), look: slabAt(1) },
     // In close to drag the slab, then back out to the corridor.
-    { t: DRAG_FROM, eye: outsideEye(OUTSIDE_NEAR + 0.2, EYE - 0.1), look: cache(SLAB_FWD, 0, 1) },
-    { t: SHUT_AT + 2.5, eye: outsideEye(PLAYER_OUT), look: cache(SLAB_FWD, 0, 1.1) },
-    { t: SETTLE_LENGTH, eye: outsideEye(PLAYER_OUT), look: cache(SLAB_FWD, 0, EYE) },
+    { t: DRAG_FROM, eye: outsideEye(OUTSIDE_NEAR + 0.2, EYE - 0.1), look: slabAt(1) },
+    { t: SHUT_AT + 2.5, eye: outsideEye(PLAYER_OUT), look: slabAt(1.1) },
+    { t: SETTLE_LENGTH, eye: outsideEye(PLAYER_OUT), look: slabAt(EYE) },
   ],
   marks: [{ who: 'ivo', t: 0, to: cache(), speed: LEANING, then: 'sit', face: cache(PLAYER_OUT) }],
   lines: [
@@ -126,36 +129,48 @@ const cacheSettle: Scene = {
 
 // --- The mornings at the cache -----------------------------------------------------------------------------------------
 
-/** A cut-away: black at once, the cache coming up out of it, and black again to cut back under. */
+/**
+ * A cut-away: black at once, the cache coming up out of it, and at the end black again; under the black the camera cuts to
+ * the player's eye (and the light is the world's again), and the scene fades up on them, so it ends clear on the eye.
+ */
 const DAWN_FADE_IN = 1.4;
 const DAWN_FADE_OUT = 1.2;
+const FADE_BACK = 1.2;
 
-const DAWN_SAFE_LENGTH = 19;
+/** The cut-away's last cues: out to black ending at `cut`, the light restored under it, and up again on the player. */
+const cutBack = (cut: number): SceneCue[] => [
+  { t: cut - DAWN_FADE_OUT, kind: 'fade', to: 1, over: DAWN_FADE_OUT },
+  { t: cut, kind: 'lights', level: 1, over: 0 },
+  { t: cut, kind: 'fade', to: 0, over: FADE_BACK },
+];
+
+const DAWN_SAFE_CUT = 19;
 const SLAB_PUSHED = 4.2;
 const IVO_STANDS = 4.6;
 const IVO_OUT = 5.6;
 /** Where he stops: just outside the mouth, to wait for the player. */
-const IVO_WAITS = SLAB_FWD + 0.9;
+const IVO_WAITS = MOUTH + 0.9;
 
 const dawnSafe: Scene = {
   id: 'dawnSafe',
-  length: DAWN_SAFE_LENGTH,
+  length: DAWN_SAFE_CUT + FADE_BACK,
   letterbox: true,
-  // He has sat out the night behind the slab. The player is not in view: they may be asleep in the base.
+  // He has sat the night out behind the slab. The player is not in view: they may be asleep in the base.
   cast: [{ who: 'ivo', at: cache(), motion: 'sit' }],
   camera: [
-    { t: 0, eye: outsideEye(OUTSIDE_FAR), look: slabAt() },
-    { t: DAWN_SAFE_LENGTH - DAWN_FADE_OUT, eye: outsideEye(OUTSIDE_NEAR + 0.8), look: cache(SLAB_FWD, 0, 1.1) },
-    backToPlayer(DAWN_SAFE_LENGTH),
+    { t: 0, eye: outsideEye(OUTSIDE_FAR), look: slabAt(1) },
+    { t: DAWN_SAFE_CUT - DAWN_FADE_OUT, eye: outsideEye(OUTSIDE_NEAR + 0.8), look: slabAt(1.1) },
+    backToPlayer(DAWN_SAFE_CUT),
   ],
   marks: [
     // He gets up, drags the slab aside from the inside by its ring, and walks out into the light.
     { who: 'ivo', t: IVO_STANDS, motion: 'idle', face: cache(OUTSIDE_FAR) },
     { who: 'ivo', t: IVO_OUT, to: cache(IVO_WAITS), speed: 0.7, then: 'idle', face: cache(OUTSIDE_FAR) },
   ],
+  // What he says is true whoever is, or is not, out there: he was alone in the dark, and he waits for whoever comes.
   lines: [
     { t: 5, who: 'ivo', text: 'Morning. I did not think I would see another.' },
-    { t: 8.4, who: 'ivo', text: 'Somebody kept the dark off me all night. I heard every step.' },
+    { t: 8.4, who: 'ivo', text: 'I heard things moving out there all night. Nothing got in.' },
     { t: 12.8, who: 'ivo', text: "I'll wait right here. I've learned my lesson about going alone." },
   ],
   cues: [
@@ -167,25 +182,25 @@ const dawnSafe: Scene = {
     dawnCard(1),
     { t: IVO_STANDS - 0.8, kind: 'sound', id: 'slab', at: slabAt() },
     slab(SLAB_PUSHED, 'open'),
-    { t: DAWN_SAFE_LENGTH - DAWN_FADE_OUT, kind: 'fade', to: 1, over: DAWN_FADE_OUT },
+    ...cutBack(DAWN_SAFE_CUT),
   ],
 };
 
-const DAWN_LOST_LENGTH = 17;
+const DAWN_LOST_CUT = 17;
 
 const dawnLost: Scene = {
   id: 'dawnLost',
-  length: DAWN_LOST_LENGTH,
+  length: DAWN_LOST_CUT + FADE_BACK,
   letterbox: true,
   // Nobody: the slab is open, the cell is empty, and that is the whole scene.
   cast: [],
   camera: [
-    { t: 0, eye: outsideEye(OUTSIDE_FAR), look: slabAt() },
-    { t: 5, eye: outsideEye(OUTSIDE_NEAR), look: cache(SLAB_FWD - 1, 0, 0.8) },
+    { t: 0, eye: outsideEye(OUTSIDE_FAR), look: slabAt(1) },
+    { t: 5, eye: outsideEye(OUTSIDE_NEAR), look: cache(MOUTH - 1.15, 0, 0.8) },
     // Slowly in through the mouth to the bare floor where he sat.
-    { t: DAWN_LOST_LENGTH - DAWN_FADE_OUT - 2, eye: cache(SLAB_FWD - 0.8, 0, EYE - 0.2), look: cache(-0.2, 0, 0.1) },
-    { t: DAWN_LOST_LENGTH - DAWN_FADE_OUT, eye: cache(SLAB_FWD - 0.8, 0, EYE - 0.2), look: cache(-0.2, 0, 0.1) },
-    backToPlayer(DAWN_LOST_LENGTH),
+    { t: DAWN_LOST_CUT - DAWN_FADE_OUT - 2, eye: cache(MOUTH - 0.95, 0, EYE - 0.2), look: cache(-0.2, 0, 0.1) },
+    { t: DAWN_LOST_CUT - DAWN_FADE_OUT, eye: cache(MOUTH - 0.95, 0, EYE - 0.2), look: cache(-0.2, 0, 0.1) },
+    backToPlayer(DAWN_LOST_CUT),
   ],
   marks: [],
   lines: [
@@ -201,7 +216,7 @@ const dawnLost: Scene = {
     // The light never comes fully up.
     { t: 0.4, kind: 'lights', level: 0.55, over: 12 },
     dawnCard(1),
-    { t: DAWN_LOST_LENGTH - DAWN_FADE_OUT, kind: 'fade', to: 1, over: DAWN_FADE_OUT },
+    ...cutBack(DAWN_LOST_CUT),
   ],
 };
 
@@ -242,9 +257,9 @@ const rescueHome: Scene = {
   lines: [
     { t: 1, who: { crowd: 0 }, text: "Two! There's two of them!" },
     { t: 3.4, who: { crowd: 1 }, text: "He's walking. Look, he's walking!" },
-    { t: 6.4, who: 'ivo', text: "Don't all rush me at once. I've had a long night." },
-    { t: 11, who: 'ivo', text: '{name} sat outside a stone door till morning and kept the dark off me.' },
-    { t: 16.4, who: { crowd: 2 }, text: 'Get him to the healer. Somebody find Juno.' },
+    { t: 6.4, who: 'ivo', text: "Don't all rush me at once. I'm in one piece. Mostly." },
+    { t: 11, who: 'ivo', text: '{name} came out for me when nobody else could.' },
+    { t: 16.4, who: { crowd: 2 }, text: 'Get him sat down. Get him some water.' },
     { t: 20.2, who: 'you', text: 'Look after him.' },
   ],
   cues: [

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { CELL_COUNT, DIRS, SIDE_UNIT, canPass, cellCenter, cellIdx, cellXY, edgeOfSide, inBounds, type Walls } from '../../src/core/grid';
+import { CELL_COUNT, DIRS, EDGE_COUNT, MID, SIDE_UNIT, canPass, cellCenter, cellIdx, cellXY, edgeOfSide, inBounds, neighbor, type Dir, type Walls } from '../../src/core/grid';
 import { sectorOfCell } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { edgeBox } from '../../src/core/wallBoxes';
@@ -13,7 +13,7 @@ import { cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import type { SceneId } from '../../src/story/ids';
 import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';
-import { rescueSite, type RescueSite } from '../../src/story/sites';
+import { rescueSite } from '../../src/story/sites';
 
 // Act 2's scenes (Task 25): the rescue's five. Every anchor here is built from a generated world (its rescue site, its
 // walls) or the base's own places, never a literal cell or metre.
@@ -36,13 +36,15 @@ const along = (spot: Spot, p: { x: number; z: number }): number => (p.x - spot.x
 // --- Worlds ---------------------------------------------------------------------------------------------------------
 
 interface Fixture {
-  seed: number;
+  label: string;
   walls: Walls;
-  site: RescueSite;
+  /** Ivo's cell, and the cache's. */
+  ivoCell: number;
+  cacheCell: number;
   /** Ivo's cell centre, which is where he lies (the beat's `siteSpot`). */
   ivo: Spot;
   cache: Spot;
-  /** Where the world's slab stands. */
+  /** Where the world's slab stands: what the beat gives the scenes at the cache as `site`. */
   slab: { x: number; z: number; yaw: number };
 }
 
@@ -56,12 +58,34 @@ function fixtureOf(seed: number): Fixture {
     const zone = sectorOfCell(cell);
     const site = zone < 0 ? null : rescueSite(world, walls, cell, zone, seed, DAY);
     if (!site) continue;
-    const f: Fixture = { seed, walls, site, ivo: { ...cellCenter(site.ivo), yaw: 0 }, cache: cacheSpot(walls, site.cache), slab: slabPose(walls, site.slab) };
+    const f: Fixture = {
+      label: `seed ${seed}`, walls, ivoCell: site.ivo, cacheCell: site.cache,
+      ivo: { ...cellCenter(site.ivo), yaw: 0 }, cache: cacheSpot(walls, site.cache), slab: slabPose(walls, site.slab),
+    };
     fixtures.set(seed, f);
     return f;
   }
   throw new Error(`no rescue site for seed ${seed}`);
 }
+
+/**
+ * A dead end with its one way out on side `d`, in a grid of closed cells: the beat's own `cacheSpot` and `slabPose` for it.
+ * The generated worlds give any of the four mouths; this gives each of them, with the corridor beyond shut at its far end.
+ */
+function mouthFixture(d: Dir): Fixture {
+  const walls: Walls = new Uint8Array(EDGE_COUNT).fill(1);
+  const cacheCell = cellIdx(MID, MID);
+  walls[edgeOfSide(cacheCell, d)] = 0;
+  const ivoCell = neighbor(cacheCell, d);
+  return {
+    label: `a mouth to the ${d}`, walls, ivoCell, cacheCell,
+    ivo: { ...cellCenter(ivoCell), yaw: 0 }, cache: cacheSpot(walls, cacheCell), slab: slabPose(walls, cacheCell),
+  };
+}
+
+const SEED_WORLDS = (): Fixture[] => SEEDS.map(fixtureOf);
+/** Every dead end the cache scenes must fit: the five worlds' and each of the four mouths. */
+const CACHES = (): Fixture[] => [...SEED_WORLDS(), ...DIRS.map(mouthFixture)];
 
 /** The walls round `cells` (within three cells) as boxes: all a point in these scenes can meet. */
 function blockedNear(walls: Walls, cells: readonly number[]): (x: number, z: number) => boolean {
@@ -87,12 +111,12 @@ const anchorsOf = (player: Spot, site: SceneSite): AnchorCtx => ({
 });
 const probe = (f: Fixture, player: Spot, site: SceneSite): SceneProbe => ({
   anchors: anchorsOf(player, site),
-  blocked: blockedNear(f.walls, [f.site.ivo, f.site.cache]),
+  blocked: blockedNear(f.walls, [f.ivoCell, f.cacheCell]),
 });
 
 /** The player 2.5 m from Ivo on each of his open sides (within RESCUE.reach), looking at him. */
 function reachers(f: Fixture): Spot[] {
-  const spots = DIRS.filter((d) => canPass(f.walls, f.site.ivo, d)).map((d) => {
+  const spots = DIRS.filter((d) => canPass(f.walls, f.ivoCell, d)).map((d) => {
     const [ux, uz] = SIDE_UNIT[d];
     const at = { x: f.ivo.x + ux * 2.5, z: f.ivo.z + uz * 2.5 };
     return { ...at, yaw: yawToward(at, f.ivo) };
@@ -120,19 +144,19 @@ const CROWD: readonly NpcId[] = CAST.filter((d) => d.id !== 'ivo' && d.arrivesOn
 /** Somewhere nobody is: the base's hatch, far from every cache. */
 const FAR: Spot = { ...placeSpot('cage', 0) };
 
-/** Every probe the scene must fit, for the seeds 1..5. */
+/** What the beat passes the scenes at the cache: the cache's spot (cacheSettle also gets where Ivo lay as `site`, which it does not use). */
+const atCache = (f: Fixture): SceneSite => ({ site: f.ivo, cache: f.cache });
+
+/** Every probe the scene must fit: the seeds 1..5's worlds, and for the cache scenes each of the four mouths too. */
 function probesFor(id: SceneId): SceneProbe[] {
-  return SEEDS.flatMap((seed) => {
-    const f = fixtureOf(seed);
-    switch (id) {
-      case 'rescueFound': return reachers(f).map((p) => probe(f, p, { site: f.ivo, cache: f.cache }));
-      case 'cacheSettle': return atTheSlab(f).map((p) => probe(f, p, { site: f.ivo, cache: f.cache }));
-      case 'dawnSafe':
-      case 'dawnLost': return [probe(f, FAR, { cache: f.cache }), probe(f, { ...f.cache }, { cache: f.cache })];
-      case 'rescueHome': return justInside().map((p) => probe(f, p, { crowd: CROWD }));
-      default: return [];
-    }
-  });
+  switch (id) {
+    case 'rescueFound': return SEED_WORLDS().flatMap((f) => reachers(f).map((p) => probe(f, p, { site: f.ivo, cache: f.cache })));
+    case 'cacheSettle': return CACHES().flatMap((f) => atTheSlab(f).map((p) => probe(f, p, atCache(f))));
+    case 'dawnSafe':
+    case 'dawnLost': return CACHES().flatMap((f) => [probe(f, FAR, atCache(f)), probe(f, { ...f.cache }, atCache(f))]);
+    case 'rescueHome': return SEED_WORLDS().flatMap((f) => justInside().map((p) => probe(f, p, { crowd: CROWD })));
+    default: return [];
+  }
 }
 
 // --- The required checks -------------------------------------------------------------------------------------------------
@@ -140,7 +164,7 @@ function probesFor(id: SceneId): SceneProbe[] {
 test('every scene passes checkScene for the anchors of seeds 1..5', () => {
   for (const id of IDS) {
     const probes = probesFor(id);
-    expect(probes.length, `${id} has probes`).toBeGreaterThanOrEqual(SEEDS.length);
+    expect(probes.length, `${id} has probes`).toBeGreaterThanOrEqual(SEEDS.length + 4 * (id === 'rescueFound' || id === 'rescueHome' ? 0 : 1));
     expect(checkScene(scene(id), probes), id).toEqual([]);
   }
 });
@@ -154,7 +178,7 @@ test('the checks catch what they are for: a camera off the eye, a mark in a wall
   expect(checkScene(inWall, probes).join('\n')).toMatch(/inside a wall/);
   // So is a scene that ends somewhere other than the player's eye.
   const offEye: Scene = { ...settle, endAt: undefined };
-  expect(checkScene(offEye, [probe(f, FAR, { site: f.ivo, cache: f.cache })]).join('\n')).toMatch(/last camera key/);
+  expect(checkScene(offEye, [probe(f, FAR, atCache(f))]).join('\n')).toMatch(/last camera key/);
   // And a named speaker who is not in the cast.
   const stranger: Scene = { ...settle, lines: [...settle.lines, { t: settle.length - 1.5, who: 'rook', text: 'Hello.' }] };
   expect(checkScene(stranger, probes).join('\n')).toMatch(/rook speaks but is not in the cast/);
@@ -225,22 +249,58 @@ describe('rescueFound', () => {
 
 // --- Into the dead end ----------------------------------------------------------------------------------------------------
 
+/** Whether two yaws are the same facing (not merely the same axis). */
+const sameYaw = (a: number, b: number): void => {
+  expect(Math.cos(a - b)).toBeCloseTo(1, 6);
+  expect(Math.sin(a - b)).toBeCloseTo(0, 6);
+};
+/** The scene's slab, at `t`, in the world `f`. */
+const slabIn = (s: Scene, f: Fixture, t: number) =>
+  sceneFrame(s, t, anchorsOf(atTheSlab(f)[0], atCache(f))).props.find((p) => p.id === 'slab');
+
+describe('the slab is the world\'s slab (beats/rescue slabPose), in position and in full yaw, whichever way the cache faces', () => {
+  test('all four mouths and five worlds, in every scene that shows it', () => {
+    const fixtures = CACHES();
+    // The four mouths are four different slab yaws, and the cache anchor's yaw is the mirror of each slab's: the scene's prop
+    // cue is converted into the prop frame (scene.ts propYawFromScene), so no turn is needed.
+    expect(new Set(fixtures.slice(SEEDS.length).map((f) => f.slab.yaw.toFixed(3))).size).toBe(4);
+    for (const f of fixtures) {
+      for (const [id, states] of [['cacheSettle', ['open', 'shut']], ['dawnSafe', ['shut', 'open']], ['dawnLost', ['open', 'open']]] as const) {
+        const s = scene(id);
+        for (const [t, state] of [[0, states[0]], [s.length, states[1]]] as const) {
+          const slab = slabIn(s, f, t);
+          expect(slab?.state, `${id} at ${t} in ${f.label}`).toBe(state);
+          expect(slab?.x, `${id} in ${f.label}`).toBeCloseTo(f.slab.x, 9);
+          expect(slab?.z, `${id} in ${f.label}`).toBeCloseTo(f.slab.z, 9);
+          sameYaw(slab!.yaw, f.slab.yaw);
+        }
+      }
+    }
+  });
+
+  test('every camera in the three scenes at the cache stands in the open: not in a wall, in a dead end shut at its far end', () => {
+    for (const f of CACHES()) {
+      const blocked = blockedNear(f.walls, [f.ivoCell, f.cacheCell]);
+      for (const id of ['cacheSettle', 'dawnSafe', 'dawnLost'] as const) {
+        const s = scene(id);
+        const A = anchorsOf(FAR, atCache(f));
+        const cutAt = s.camera.find((k) => k.cut)?.t ?? s.length;
+        for (let t = 0; t <= Math.min(cutAt - 0.1, s.length); t += 0.25) {
+          const cam = sceneFrame(s, t, A).cam;
+          expect(blocked(cam.x, cam.z), `${id} at ${t} in ${f.label}`).toBe(false);
+        }
+      }
+    }
+  });
+});
+
 describe('cacheSettle', () => {
   const s = scene('cacheSettle');
 
-  test('it ends with the slab shut, across the mouth where the world has its slab, and open at the start', () => {
-    for (const seed of SEEDS) {
-      const f = fixtureOf(seed);
-      const A = anchorsOf(atTheSlab(f)[0], { site: f.ivo, cache: f.cache });
-      const slabAt = (t: number) => sceneFrame(s, t, A).props.find((p) => p.id === 'slab');
-      expect(slabAt(0)?.state).toBe('open');
-      const end = slabAt(s.length);
-      expect(end?.state).toBe('shut');
-      // The same place as the beat's slab, and across the corridor the same way (the ring faces the dead end or the corridor).
-      expect(end?.x).toBeCloseTo(f.slab.x, 6);
-      expect(end?.z).toBeCloseTo(f.slab.z, 6);
-      expect(Math.sin(end!.yaw - f.slab.yaw)).toBeCloseTo(0, 6);
-      // It is dragged shut and stays shut: the scrape comes before it shuts, and no later cue opens it.
+  test('it ends with the slab shut and open at the start; it is dragged shut, and stays shut', () => {
+    for (const f of CACHES()) {
+      expect(slabIn(s, f, 0)?.state).toBe('open');
+      expect(slabIn(s, f, s.length)?.state).toBe('shut');
       const scrape = s.cues.find((c) => c.kind === 'sound' && c.id === 'slab');
       const shut = s.cues.find((c) => c.kind === 'prop' && c.id === 'slab' && c.state === 'shut');
       expect(scrape && shut && scrape.t < shut.t).toBe(true);
@@ -249,12 +309,11 @@ describe('cacheSettle', () => {
   });
 
   test('Ivo walks in from the corridor to where the cache holds him and sits, behind the slab', () => {
-    for (const seed of SEEDS) {
-      const f = fixtureOf(seed);
-      const A = anchorsOf(atTheSlab(f)[0], { site: f.ivo, cache: f.cache });
+    for (const f of CACHES()) {
+      const A = anchorsOf(atTheSlab(f)[0], atCache(f));
       const ivo = (t: number) => sceneFrame(s, t, A).actors.find((a) => a.who === 'ivo')!;
       // He starts outside the slab and arrives, sitting, on the cache's spot.
-      expect(along(f.cache, ivo(0))).toBeGreaterThan(along(f.cache, f.slab));
+      expect(along(f.cache, ivo(0)), f.label).toBeGreaterThan(along(f.cache, f.slab));
       expect(ivo(0).motion).toBe('walk');
       expect(ivo(s.length)).toMatchObject({ motion: 'sit' });
       expect(dist(ivo(s.length), f.cache)).toBeLessThan(1e-6);
@@ -266,12 +325,11 @@ describe('cacheSettle', () => {
   });
 
   test('the player is handed back in the corridor outside the slab, facing it, never in the cell it closed', () => {
-    for (const seed of SEEDS) {
-      const f = fixtureOf(seed);
+    for (const f of CACHES()) {
       for (const player of atTheSlab(f)) {
-        const A = anchorsOf(player, { site: f.ivo, cache: f.cache });
+        const A = anchorsOf(player, atCache(f));
         const end = sceneEnd(s, A);
-        expect(along(f.cache, end)).toBeGreaterThan(along(f.cache, f.slab) + 0.5);
+        expect(along(f.cache, end), f.label).toBeGreaterThan(along(f.cache, f.slab) + 0.5);
         expect(Math.cos(end.yaw - (f.cache.yaw + Math.PI))).toBeCloseTo(1);
         const cam = sceneFrame(s, s.length, A).cam;
         expect(Math.hypot(cam.x - end.x, cam.z - end.z)).toBeLessThan(CONFIG.SCENES.endEye);
@@ -285,22 +343,30 @@ describe('cacheSettle', () => {
 
 describe.each([['dawnSafe'], ['dawnLost']] as const)('%s is a cut-away to the cache', (id) => {
   const s = scene(id);
+  const cut = s.camera.find((k) => k.cut)!;
 
-  test('it is filmed at the cache wherever the player is, and cuts back to them under black', () => {
-    for (const seed of SEEDS) {
-      const f = fixtureOf(seed);
-      const player = { ...FAR };
-      expect(dist(player, f.cache), 'the player is a long way off').toBeGreaterThan(50);
-      const A = anchorsOf(player, { cache: f.cache });
-      for (let t = 0; t < s.length - 1.5; t += 0.5) {
+  test('it is filmed at the cache wherever the player is, cuts back to them under black, and ends clear on their eye', () => {
+    for (const f of CACHES()) {
+      // A long way off: asleep in the base, or the far side of the maze.
+      const player: Spot = { x: f.cache.x + 120, z: f.cache.z, yaw: 0 };
+      const A = anchorsOf(player, atCache(f));
+      for (let t = 0; t < cut.t; t += 0.5) {
         const cam = sceneFrame(s, t, A).cam;
-        expect(dist(cam, f.cache), `${id} at ${t}`).toBeLessThan(6);
+        expect(dist(cam, f.cache), `${id} at ${t} in ${f.label}`).toBeLessThan(6);
         expect(Math.abs(cam.y - CONFIG.PLAYER.eye)).toBeLessThan(0.6);
       }
+      // Black as it cuts, and the camera is on the player the moment it has.
+      const atCut = sceneFrame(s, cut.t, A);
+      expect(atCut.fade).toBe(1);
+      expect(atCut.cam).toMatchObject({ x: player.x, z: player.z });
+      expect(sceneFrame(s, cut.t - 0.05, A).fade).toBeGreaterThan(0.9);
+      // And it fades up on them: the last frame is clear, on the eye, in the world's own light.
       const last = sceneFrame(s, s.length, A);
-      expect(last.fade).toBe(1);
+      expect(last.fade).toBe(0);
+      expect(last.lights).toBe(1);
       expect(last.cam).toMatchObject({ x: player.x, z: player.z });
       expect(last.cam.y).toBeCloseTo(CONFIG.PLAYER.eye);
+      expect(sceneEnd(s, A)).toEqual(player);
       // It comes up out of black on the cache, with a card naming where we are.
       expect(sceneFrame(s, 0, A).fade).toBe(1);
       expect(sceneFrame(s, 6, A).fade).toBe(0);
@@ -308,10 +374,16 @@ describe.each([['dawnSafe'], ['dawnLost']] as const)('%s is a cut-away to the ca
     }
   });
 
-  test('the light is the morning, and not the full day', () => {
-    const A = anchorsOf(FAR, { cache: fixtureOf(1).cache });
+  test('checkScene holds it to the player\'s eye: a last key anywhere else is caught, as it is for every scene that ends clear', () => {
+    expect(s.camera[s.camera.length - 1]).toBe(cut);
+    const off: Scene = { ...s, camera: [...s.camera.slice(0, -1), { ...cut, eye: { ref: 'player', fwd: 2 } }] };
+    expect(checkScene(off, probesFor(id)).join('\n')).toMatch(/last camera key/);
+  });
+
+  test('the light is the morning, and not the full day, until it cuts back', () => {
+    const A = anchorsOf(FAR, atCache(fixtureOf(1)));
     expect(sceneFrame(s, 0.2, A).lights).toBeLessThan(0.4);
-    expect(sceneFrame(s, s.length - 2, A).lights).toBeLessThan(0.95);
+    expect(sceneFrame(s, cut.t - 0.5, A).lights).toBeLessThan(0.95);
   });
 });
 
@@ -319,17 +391,13 @@ describe('dawnSafe', () => {
   const s = scene('dawnSafe');
 
   test('Ivo sits shut in behind the slab, drags it aside, and walks out to wait just outside it', () => {
-    for (const seed of SEEDS) {
-      const f = fixtureOf(seed);
-      const A = anchorsOf(FAR, { cache: f.cache });
+    for (const f of CACHES()) {
+      const A = anchorsOf(FAR, atCache(f));
       const frame = (t: number) => sceneFrame(s, t, A);
       const ivo = (t: number) => frame(t).actors.find((a) => a.who === 'ivo')!;
-      expect(frame(0).props.find((p) => p.id === 'slab')?.state).toBe('shut');
       expect(ivo(0)).toMatchObject({ motion: 'sit' });
       expect(dist(ivo(0), f.cache)).toBeLessThan(1e-6);
-      const end = frame(s.length);
-      expect(end.props.find((p) => p.id === 'slab')?.state).toBe('open');
-      expect(along(f.cache, ivo(s.length))).toBeGreaterThan(along(f.cache, f.slab));
+      expect(along(f.cache, ivo(s.length)), f.label).toBeGreaterThan(along(f.cache, f.slab));
       expect(along(f.cache, ivo(s.length))).toBeLessThan(along(f.cache, f.slab) + 2);
       expect(ivo(s.length).motion).toBe('idle');
       // The slab scrapes before it moves, and he does not leave until it has.
@@ -340,7 +408,7 @@ describe('dawnSafe', () => {
     }
   });
 
-  test('it ends well, in the morning: he is the only one in it and speaks only as himself', () => {
+  test('he is the only one in it and speaks only as himself', () => {
     expect(s.cast.map((c) => c.who)).toEqual(['ivo']);
     expect(s.lines.every((l) => l.who === 'ivo')).toBe(true);
   });
@@ -356,21 +424,16 @@ describe('dawnLost', () => {
     expect(s.crowd).toBeUndefined();
     expect(s.lines.filter((l) => l.who !== 'you')).toEqual([]);
     const f = fixtureOf(2);
-    const A = anchorsOf(FAR, { cache: f.cache });
+    const A = anchorsOf(FAR, atCache(f));
     for (let t = 0; t <= s.length; t += 1) expect(sceneFrame(s, t, A).actors, `at ${t}`).toEqual([]);
   });
 
-  test('the slab stands open all the way through, where the world has its slab, and the camera goes in to the bare floor', () => {
-    for (const seed of SEEDS) {
-      const f = fixtureOf(seed);
-      const A = anchorsOf(FAR, { cache: f.cache });
-      for (const t of [0, s.length / 2, s.length]) {
-        const slab = sceneFrame(s, t, A).props.find((p) => p.id === 'slab');
-        expect(slab?.state, `at ${t}`).toBe('open');
-        expect(slab?.x).toBeCloseTo(f.slab.x, 6);
-        expect(slab?.z).toBeCloseTo(f.slab.z, 6);
-      }
-      const inside = sceneFrame(s, s.length - 1.5 - 1, A).cam;
+  test('the slab stands open all the way through, and the camera goes in to the bare floor', () => {
+    for (const f of CACHES()) {
+      const A = anchorsOf(FAR, atCache(f));
+      for (const t of [0, s.length / 2, s.length]) expect(sceneFrame(s, t, A).props.find((p) => p.id === 'slab')?.state, `at ${t}`).toBe('open');
+      const cut = s.camera.find((k) => k.cut)!;
+      const inside = sceneFrame(s, cut.t - 1.5 - 1, A).cam;
       // Looking down at the place he lay: at the cache's spot, low.
       expect(Math.hypot(inside.lookX - f.cache.x, inside.lookZ - f.cache.z)).toBeLessThan(0.5);
       expect(inside.lookY).toBeLessThan(0.5);
@@ -437,7 +500,24 @@ describe('what the rescue says', () => {
 
   test('it restages no film or book scene: no ivy, no vines, no hatch, no closing doors, no lab', () => {
     for (const l of said) expect(l.text, `${l.id}: ${l.text}`).not.toMatch(/ivy|vine|hatch|closing|slam|\blab\b|\btest\b|creators?/i);
-    // Ivo's night is a runners' cache (a stone slab), told as one.
-    expect(said.some((l) => /stone door/i.test(l.text))).toBe(true);
+    // The cache is a runners' hole with a heavy door, told as one: Ivo says so as he is settled in.
+    expect(scene('cacheSettle').lines.some((l) => l.who === 'ivo' && /runners' hole/i.test(l.text) && /\bdoor\b/i.test(l.text))).toBe(true);
+  });
+
+  test('it is true on every path into a scene: no night, no dark, no one credited, for Ivo comes home at dusk or the morning after', () => {
+    // rescueHome plays when he is carried straight home (no night at all) and when he follows the player out of the cache the next day.
+    for (const l of scene('rescueHome').lines) expect(l.text, l.text).not.toMatch(/night|dusk|morning|dark|outside|till|all day/i);
+    // dawnSafe plays at a dawn whether the player is out in the maze or asleep in the base: it names no one who was there.
+    for (const l of scene('dawnSafe').lines) expect(l.text, l.text).not.toMatch(/some(one|body)|you|{name}|kept|watch|guard|stayed/i);
+  });
+
+  test('no crowd line can be said by the person it names: a crowd speaker is whoever is in the base, in cast order', () => {
+    const names = CAST.map((d) => d.name);
+    for (const id of IDS) {
+      for (const l of scene(id).lines) {
+        if (typeof l.who !== 'object' || l.who === null) continue;
+        for (const name of names) expect(l.text, `${id}: ${l.text}`).not.toMatch(new RegExp(`\\b${name}\\b`));
+      }
+    }
   });
 });

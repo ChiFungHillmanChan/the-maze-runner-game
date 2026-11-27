@@ -9,7 +9,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { TALK_LIMITS } from '../../src/people/talk';
 import { SCENE_IDS } from '../../src/story/ids';
 import {
-  checkScene, cuesBetween, placeholderScene, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, SceneQueue, SkipHold,
+  checkScene, cuesBetween, placeholderScene, propYawFromScene, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, SceneQueue, SkipHold,
   type AnchorCtx, type Scene, type SceneProbe,
 } from '../../src/story/scene';
 import { sceneFor, SCENES } from '../../src/story/scenes';
@@ -244,11 +244,28 @@ test('fade, flash, lights, letterbox, card and props follow their cues', () => {
   expect(f(6).card).toBeNull();
   const ahead = resolveAt({ ref: 'player', fwd: 3 }, A);
   expect(f(4.9).props).toEqual([]);
-  expect(f(5).props).toEqual([{ id: 'cage', state: 'open', x: ahead.x, z: ahead.z, yaw: player.yaw }]);
+  expect(f(5).props).toEqual([{ id: 'cage', state: 'open', x: ahead.x, z: ahead.z, yaw: propYawFromScene(player.yaw) }]);
   expect(f(8).props.map((p) => p.state)).toEqual(['shut']);
   // A prop with no place goes where the site's anchor of its name is.
   const caged = scene({ cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
-  expect(sceneFrame(caged, 1, anchors({ cage: { x: 8, z: 9, yaw: 1 } })).props[0]).toMatchObject({ x: 8, z: 9, yaw: 1 });
+  expect(sceneFrame(caged, 1, anchors({ cage: { x: 8, z: 9, yaw: 1 } })).props[0]).toMatchObject({ x: 8, z: 9, yaw: -1 });
+});
+
+test('a prop cue\'s yaw is the prop frame\'s: an anchor yaw `a` and a turn `t` give PropView.yaw = -(a + t), and a yaw of 0 stays 0', () => {
+  // A scene `At` faces the people's way (forward is (sin yaw, -cos yaw)); PropView.yaw is three's rotation.y, the negative.
+  for (const [yaw, turn] of [[0, 0], [0.7, 0], [1.2, 0.5], [-2, 1], [Math.PI, Math.PI / 2]] as const) {
+    const A2 = anchors({ cage: { x: 3, z: -4, yaw } });
+    const s = scene({ cues: [{ t: 0, kind: 'prop', id: 'slab', state: 'shut', at: { ref: 'cage', turn } }] });
+    const [p] = sceneFrame(s, 1, A2).props;
+    expect(p.yaw, `${yaw} + ${turn}`).toBeCloseTo(-(yaw + turn), 12);
+    expect(propYawFromScene(yaw + turn)).toBe(p.yaw);
+  }
+  const flat = scene({ cues: [{ t: 0, kind: 'prop', id: 'stone', state: 'fallen', at: { ref: 'cage' } }] });
+  expect(Object.is(sceneFrame(flat, 1, anchors({ cage: { x: 1, z: 1, yaw: 0 } })).props[0].yaw, 0)).toBe(true);
+  // A prop's +z is its front (render/storyProps): turned by rotation.y = a prop faces (sin, cos) of it, the mirror in z of the people's forward.
+  const at = resolveAt({ ref: 'cage', turn: 0.9 }, anchors({ cage: { x: 0, z: 0, yaw: 0.4 } }));
+  const [p] = sceneFrame(scene({ cues: [{ t: 0, kind: 'prop', id: 'slab', state: 'shut', at: { ref: 'cage', turn: 0.9 } }] }), 1, anchors({ cage: { x: 0, z: 0, yaw: 0.4 } })).props;
+  expect([Math.sin(p.yaw), Math.cos(p.yaw)]).toEqual([expect.closeTo(-Math.sin(at.yaw), 12), expect.closeTo(Math.cos(at.yaw), 12)]);
 });
 
 test('a prop cue with no place never throws: the frame leaves it out, and checkScene flags it', () => {
