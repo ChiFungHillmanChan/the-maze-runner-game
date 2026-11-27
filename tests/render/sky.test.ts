@@ -62,7 +62,8 @@ describe('sky', () => {
     expect(at('night', 10).sunDir.x).toBeGreaterThan(0.5);
     expect(at('night', 140).sunDir.x).toBeLessThan(-0.5);
     expect(at('night', 75).sunIntensity).toBeLessThan(at('day', 120).sunIntensity / 2);
-    expect(at('night', 75).ambient).toBeLessThan(at('day', 120).ambient / 2);
+    // The ambient is no measure of the night: by day the sky's own light (the environment map, Task 5) does what the
+    // hemisphere did, so the night's fill need not sit under the day's.
   });
 
   test('dawn blends from the night look into the next morning', () => {
@@ -120,8 +121,9 @@ describe('sky', () => {
     expect(pick(at('day', CONFIG.DAY / 2))).toEqual([0xfff1dc, 4.2, 0xb4c2cc]);
     expect(pick(at('dusk', CONFIG.DUSK / 3))).toEqual([0xff9050, 3.2, 0xc08a70]);
     expect(pick(at('night', CONFIG.NIGHT / 2))).toEqual([0x9fb6ff, 1.0, 0x0c1424]);
-    // The ambient is Task 5's: as it was.
-    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([1.3, 0.8, 0.36]);
+    // The hemisphere is a fill now that the sky lights the scene (Task 5): a quarter of what it was by day, more at dusk
+    // as the sky dims; the night's is Task 8's, as it was.
+    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([0.33, 0.55, 0.36]);
     // ACES at these exposures takes the sun up: it is brighter at every keyframe than it was under no tone mapping.
     for (const [phase, t, before] of [['day', 0, 2.1], ['day', CONFIG.DAY, 2.3], ['dawn', CONFIG.DAWN / 2, 1.0], ['night', CONFIG.NIGHT / 2, 0.62]] as const) {
       expect(at(phase, t).sunIntensity, `${phase} ${t}`).toBeGreaterThan(before);
