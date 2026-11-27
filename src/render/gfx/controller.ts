@@ -204,10 +204,16 @@ export class GraphicsController {
   /**
    * Saves one preset lower than where the settings stand, never heavier in any setting (settings.ts lowerOne): a
    * preset by name, Auto by its record for `renderer` (it stays Auto), Custom setting by setting. Returns where that
-   * left what is drawn, for the notice.
+   * left what is drawn, for the notice. The game lowers, not the player: the crash guard at load, a run whose build
+   * threw (main.ts startFailed) and a second lost context. So the session's steps still below what is drawn stay, and
+   * so does what the player undid (settle).
    */
   lowerOne(renderer: string): LoweredTo {
-    return this.lowerSaved(renderer, () => this.restart());
+    const before = this.base;
+    this.s = lowerOne(this.s, this.d, this.autoPreset(), renderer);
+    this.settle();
+    this.saveApplyNotify();
+    return this.loweredTo(before);
   }
 
   /**
@@ -223,7 +229,7 @@ export class GraphicsController {
       return;
     }
     if (++this.losses > 1) {
-      this.notify(restoredNotice(this.lowerSaved(renderer, () => this.settle())));
+      this.notify(restoredNotice(this.lowerOne(renderer)));
       return;
     }
     const before = this.base;
@@ -392,7 +398,10 @@ export class GraphicsController {
     this.emit();
   }
 
-  /** A new choice: nothing the session learnt carries over. */
+  /**
+   * Nothing the session learnt carries over: the steps and blocks go too, then settle. For the player's own choice
+   * (choose, and undo's tap that ends a lost context's lowering) and a software chip's cap (capSession, at load).
+   */
   private restart(): void {
     this.steps.clear();
     this.blocked.clear();
@@ -400,27 +409,16 @@ export class GraphicsController {
   }
 
   /**
-   * What is drawn starts again from a new base (a lost context's lowering): keeping-it-smooth and the pacing start
-   * afresh, and the last step can no longer be undone, but the steps and blocks stay. refresh drops a step that is no
-   * longer below the base.
+   * What is drawn starts again from a new base that the game, not the player, lowered (contextRestored, lowerOne), and
+   * restart's last part. Keeping-it-smooth and the pacing start afresh. The steps and blocks stay; refresh drops a step
+   * that is no longer below the base. KeepSmooth can no longer take back a step it was still trying out (lastStep
+   * goes), but the player's Undo still takes back any step.
    */
   private settle(): void {
     this.lastStep = null;
     this.pace.restart();
     this.refresh();
     this.rebuildSmooth();
-  }
-
-  /**
-   * Saves one preset lower (settings.ts lowerOne), then `reset`s what the session learnt: restart for the player's
-   * own lowering, settle for a lost context's. Returns where that left what is drawn, for the notice.
-   */
-  private lowerSaved(renderer: string, reset: () => void): LoweredTo {
-    const before = this.base;
-    this.s = lowerOne(this.s, this.d, this.autoPreset(), renderer);
-    reset();
-    this.saveApplyNotify();
-    return this.loweredTo(before);
   }
 
   private saveApplyNotify(): void {

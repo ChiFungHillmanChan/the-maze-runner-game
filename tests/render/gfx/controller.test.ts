@@ -665,12 +665,28 @@ describe('keeping it smooth', () => {
     expect(c.lowered()).toEqual(['shadows']);
   });
 
-  test('lowerOne also clears steps', () => {
+  test('lowerOne drops a step that is no longer below the preset it saves', () => {
     const { c } = rig();
-    play(c, 16, () => c.lowered().length > 0);
-    c.lowerOne(CHIP);
+    play(c, 16, () => c.lowered().length > 0); // shadows to medium
+    c.lowerOne(CHIP); // saves Medium, whose shadows are medium already
     expect(c.lowered()).toEqual([]);
     expect(c.effective()).toEqual(presetValues('medium', desk));
+  });
+
+  test("lowerOne mid-session (a run's build threw) keeps the steps still below the new base, and what Undo blocked", () => {
+    const { c } = rig({ available: STEPPED }); // High
+    playSlow(c, () => c.lowered().includes('grass'));
+    expect(c.effective()).toMatchObject({ ao: false, shadows: 'low', grass: 'short' });
+    c.undo('grass');
+    expect(c.lowerOne(CHIP)).toBe('medium');
+    expect(c.settings.choice).toBe('medium');
+    expect(c.lowered()).toEqual(['shadows']); // ao's step is not below Medium's ao, so it goes
+    expect(c.effective().shadows).toBe('low'); // never raised back to Medium's
+    playSlow(c, () => c.lowered().includes('detail'));
+    expect(c.lowered()).toEqual(['shadows', 'detail']);
+    expect(c.effective().grass).toBe('normal'); // still blocked
+    c.undo('shadows'); // the player's Undo still takes a kept step back
+    expect(c.effective().shadows).toBe('medium');
   });
 
   test('set of a stepped setting drops its step; set of another setting keeps KeepSmooth', () => {
