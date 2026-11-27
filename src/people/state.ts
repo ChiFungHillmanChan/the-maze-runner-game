@@ -315,7 +315,7 @@ const special = (level: TrustLevel, id: SpecialId, label: string, live = false, 
  * true in Act 1, and giving away nothing Phase 4 keeps for later. A live one's names the deed done.
  */
 export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
-  rook: special(2, 'ear', 'Rook hears you out, and takes what you say to heart.'),
+  rook: special(2, 'ear', "Rook says he'll hear you out, and take what you say to heart."),
   mara: special(2, 'route', 'Mara shows you how she runs her zone.', true),
   ivo: special(2, 'cache', "Ivo shows you a trick or two for out in the maze.", true),
   cass: special(2, 'rhythm', "Cass says she'll teach you to read how the walls move once you run."),

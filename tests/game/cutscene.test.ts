@@ -23,10 +23,14 @@ import { synthBody } from '../render/synthBody';
 // The cutscene player (Task 9): it plays a scene's frames on real seconds while time stands still, films the shaft and
 // the cage, hands the subtitles to the overlay, stages the actors, and hands the player back where the scene ends.
 
-/** The scenes these tests play, by id; any other id is a placeholder, as an unwritten scene is. */
+/** The scenes these tests play, by id; any other id is a small card scene, standing in for one the test did not write. */
 const written = vi.hoisted(() => new Map<string, unknown>());
-vi.mock('../../src/story/scenes/index', async () => {
-  const { placeholderScene: stand } = await import('../../src/story/scene');
+vi.mock('../../src/story/scenes/index', () => {
+  const stand = (id: SceneId): Scene => ({
+    id, length: 3, letterbox: true, cast: [], marks: [], lines: [],
+    camera: [{ t: 0, eye: { ref: 'player' }, look: { ref: 'player', fwd: 5 } }],
+    cues: [{ t: 0, kind: 'card', text: id, for: 3 }],
+  });
   return { SCENES: {}, sceneFor: (id: SceneId) => (written.get(id) as Scene | undefined) ?? stand(id) };
 });
 

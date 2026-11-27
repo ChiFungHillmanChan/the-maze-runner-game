@@ -5,7 +5,7 @@ import { CAST } from '../src/people/cast';
 
 // Spec §2's anti-goal: nothing of the Maze Runner books or films in the game. Every file under src is scanned, the
 // written conversations (src/people/lines) among them, and so are the pages a player or a reader meets: the README,
-// index.html and lineup.html.
+// index.html, lineup.html and CREDITS.md.
 
 function allFiles(dir: string): string[] {
   const out: string[] = [];
@@ -39,6 +39,11 @@ test('no franchise names in src', () => {
     'greenies', 'klunks', 'slintheads', 'shucking', 'shucked', 'beetle-blade', 'med jack', 'track hoe',
     'slicer', 'Slicers', 'a bricknick', 'bricknicks',
   ]) expect(hit, hit).toMatch(WORDS);
+  // Every name and word the plan's list names (Task 36), so a pattern lost from the scan is noticed.
+  for (const hit of [
+    'Alby', 'Chuck', 'Frypan', 'Winston', 'Zart', 'Jeff', 'Clint', 'Brenda', 'Jorge', 'Aris', 'Harriet', 'Sonya', 'Siggy', 'Janson',
+    'greenie', 'Greenbean', 'med-jack', 'keepers', 'Homestead', 'shank', 'Slinthead',
+  ]) expect(hit, hit).toMatch(WORDS);
   for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise', 'greenery', 'tracking', 'medical', 'sliced', 'slicing', 'bricks']) expect(miss, miss).not.toMatch(WORDS);
   for (const hit of [
     'up in the Box', 'the Changing', 'the Map Room', 'out in the Scorch',
@@ -49,6 +54,10 @@ test('no franchise names in src', () => {
     'the box of seeds', 'The boxes are stacked.', 'the changing light', 'a scorched pot', 'mapping the room', 'theBox',
     // Ordinary words stay legal: the task panel says "Gathering herbs".
     'Gathering herbs', 'a gathering of friends', 'the gatherings', 'the creators of the game', 'good that you came', 'slimmed it down',
+    // Ruling P4-PF13: `Good that` and `slim it` stay case-sensitive. Made case-insensitive they would flag the ordinary
+    // lines "good that you came" and "Slim it down" (a person asked to cut something short); as written, the capitalised
+    // "Slim it down" and the lower-case "good that you came" pass, and the franchise's own spellings are still caught.
+    'Slim it down',
   ]) {
     expect(miss, miss).not.toMatch(PHRASES);
   }
@@ -62,14 +71,15 @@ test('no franchise names in src', () => {
   }
 });
 
-test('no franchise names in the README or the pages', () => {
+test('no franchise names in the README, CREDITS or the pages', () => {
   // The README keeps its one non-affiliation line (ruling P2-R39); it is a disclaimer, not franchise content.
   const DISCLAIMER = /^.*not affiliated with, or endorsed by, the \*Maze Runner\* books or films\..*$/m;
   const FRANCHISE = /maze[- ]?runner/i;
   expect(DISCLAIMER.test('It is not affiliated with, or endorsed by, the *Maze Runner* books or films.')).toBe(true);
   expect(FRANCHISE.test('A game like the Maze Runner')).toBe(true);
-  const pages = ['README.md', 'index.html', 'lineup.html'].filter((f) => existsSync(f));
+  const pages = ['README.md', 'CREDITS.md', 'index.html', 'lineup.html'].filter((f) => existsSync(f));
   expect(pages).toContain('README.md');
+  expect(pages).toContain('CREDITS.md');
   for (const f of pages) {
     const text = readFileSync(f, 'utf8').replace(DISCLAIMER, '');
     expect(text, f).not.toMatch(WORDS);
