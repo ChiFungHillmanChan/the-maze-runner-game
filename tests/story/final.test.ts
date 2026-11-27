@@ -223,6 +223,29 @@ describe('the start', () => {
     expect(kinds(r.step(), 'finalSave')).toEqual([]);
   });
 
+  test('a wake that skips the whole night lands at dawn and waits for the next dusk, with no toast', () => {
+    choose(r, 'tonight');
+    for (const day of [DAY, DAY + 2]) {
+      r.ctx.tp = { day, phase: 'dawn', t: 5 };
+      expect(r.step(), `dawn of ${day}`).toEqual([]);
+    }
+    expect(r.story.final).toEqual({ day: DAY, live: false, column: [], taken: [] });
+    // The next dusk, in the base, starts it.
+    r.ctx.tp = { day: DAY + 3, phase: 'dusk', t: 0 };
+    expect(scenes(r.step())).toEqual(['finalStart']);
+    expect(r.story.final?.live).toBe(true);
+  });
+
+  test('out at that next dusk it rolls forward, and the dawn before it made no toast', () => {
+    choose(r, 'tonight');
+    r.ctx.player.inBase = false;
+    r.ctx.tp = { day: DAY, phase: 'dawn', t: 5 };
+    expect(r.step()).toEqual([]);
+    r.ctx.tp = { day: DAY + 1, phase: 'dusk', t: 0 };
+    expect(kinds(r.step(), 'toast').length).toBe(1);
+    expect(r.story.final?.day).toBe(DAY + 2);
+  });
+
   test('a save restored on a day after the final day waits for that day\'s dusk, and starts then', () => {
     const x = rig();
     x.story.final = { day: DAY, live: false, column: [], taken: [] };

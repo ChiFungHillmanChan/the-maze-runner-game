@@ -30,11 +30,11 @@ const liveOf = (c: StoryCtx): Final | null => (c.story.final?.live ? c.story.fin
 const following = (f: Final): NpcId[] => f.column.filter((id) => !f.taken.includes(id));
 
 /**
- * Whether the final's night may start (P4-PF4): by the clock's own point and not by an event that a jump, a wake or a
- * reload may have skipped, on or after the final's day and at dusk or later. Never in daylight: a later day waits for
- * its own dusk.
+ * Whether the final's night may start (P4-PF4, P4-X18): by the clock's own point and not by an event that a jump, a wake
+ * or a reload may have skipped, on or after the final's day and in the dusk or the night. Never in daylight or at dawn:
+ * a later day, or a wake that skipped the whole night, waits for its own dusk.
  */
-const dueAt = (tp: TimePoint, day: number): boolean => tp.day >= day && tp.phase !== 'day';
+const dueAt = (tp: TimePoint, day: number): boolean => tp.day >= day && (tp.phase === 'dusk' || tp.phase === 'night');
 
 const yawAlong = (x: number, z: number): number => Math.atan2(x, -z);
 
