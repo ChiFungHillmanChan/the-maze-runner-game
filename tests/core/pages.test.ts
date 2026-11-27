@@ -10,6 +10,8 @@ import { inSealed } from '../../src/core/sealed';
 import { nearestLandmark, sectorOfCell, SECTORS } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
+import { CAST } from '../../src/people/cast';
+import { stopsFor } from '../../src/people/routine';
 
 const W7 = createWorld(7);
 const hints = W7.pages.map((p) => p.hint);
@@ -87,15 +89,33 @@ test('every hint but the last points to the next page', () => {
   }
 });
 
-test('the held pages hint at the meetings and name no one', () => {
+test('the held pages send the player to the meetings at the hour they are held, the middle of the day, and name no one', () => {
+  // The whisperers' routine: every meeting starts in the middle of the day and is over well before dusk (seeds 1..10).
+  const whisperers = CAST.filter((d) => d.whisperer);
+  expect(whisperers.length).toBeGreaterThan(0);
+  for (const seed of SEEDS) for (let day = 2; day <= 40; day += 3) for (const d of whisperers) {
+    const stops = stopsFor(d, day, seed);
+    stops.forEach((s, i) => {
+      if (s.activity !== 'meet') return;
+      expect(s.from, `${d.id} on day ${day}`).toBeGreaterThan(CONFIG.DAY / 4);
+      expect(s.from, `${d.id} on day ${day}`).toBeLessThan((3 * CONFIG.DAY) / 4);
+      expect(stops[i + 1]?.from ?? Infinity, `${d.id} on day ${day}`).toBeLessThan(CONFIG.DAY);
+    });
+  }
   for (const w of WORLDS) {
-    for (const p of w.pages.slice(0, 2)) expect(p.hint).toMatch(/dark|night/i);
+    // So pages 1 and 2 say the day, never the dark, of the meetings (page 2's vault opens at night, which is another thing).
+    const [one, two] = w.pages.map((p) => p.hint);
+    expect(one).toMatch(/middle of the day/);
+    expect(one).not.toMatch(/dark|night|lamps?|could not/i);
+    const meeting = two.slice(0, two.indexOf('There is a sealed dead end'));
+    expect(meeting).toMatch(/^They meet while the rest of us/);
+    expect(meeting).not.toMatch(/dark|night|lamps?/i);
     for (const p of w.pages) expect(p.hint).not.toMatch(/\b(Dace|Wren|Lio|Rook|Sol|Pell|Kit|Ivo|Ewan|Bram)\b/);
   }
 });
 
 test('page 2 says the first vault opens every second night, word for word', () => {
-  expect(hints[1]).toBe(`They meet when the dark is deepest, and I only ever saw their lamps. There is a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`);
+  expect(hints[1]).toBe(`They meet while the rest of us are at work, and I only ever saw them from far off. There is a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`);
 });
 
 test('page 4 says nobody got past the sealed door, never that anyone came back from beyond it (seeds 1..30)', () => {
