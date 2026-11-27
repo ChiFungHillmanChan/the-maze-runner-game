@@ -223,6 +223,11 @@ const BUILDERS: Readonly<Record<PlaceId, () => readonly Spot[]>> = {
   meetCrops: amongPoles,
 };
 
+/** Every place's spots, built from the base's geometry now (what the bake writes down, and what the tests check the baked data against). */
+export function buildSpotTable(): Record<PlaceId, Spot[]> {
+  return Object.fromEntries((Object.keys(BUILDERS) as PlaceId[]).map((id) => [id, BUILDERS[id]().map((s) => ({ x: s.x, z: s.z, yaw: s.yaw }))])) as Record<PlaceId, Spot[]>;
+}
+
 /** Every place, as BUILDERS lists them (reading this builds nothing: PLACE_SLOTS' keys are the same, but reading a count builds that place). */
 export const PLACE_IDS: readonly PlaceId[] = Object.keys(BUILDERS) as PlaceId[];
 

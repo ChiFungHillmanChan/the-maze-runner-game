@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, BASE_SOLIDS, doorStep, frontOf, hasFront, type BaseBox } from '../core/baseLayout';
 import { DIRS, SIDE_UNIT } from '../core/grid';
-import { PLACE_SLOTS, placeSpot, type PlaceId } from './places';
+import { PLACE_IDS, PLACE_SLOTS, buildSpotTable, placeSpot, type PlaceId, type Spot } from './places';
 
 // The walk graph people walk on (spec §6), in world metres from the base centre. Its way nodes lie along the two cross
 // paths' centre lines, round the hatch and along every spur; each place spot hangs off the way nodes nearest it. It is
@@ -133,7 +133,8 @@ function* wayPoints(): Generator<void, Pt[]> {
   return out;
 }
 
-interface Built {
+/** What the build makes: the graph, and which node each place's slots stand on. */
+export interface Built {
   graph: WalkGraph;
   /** How many of the nodes, from the first, are way nodes; the rest are place spots. */
   ways: number;
@@ -187,8 +188,11 @@ export function splitByWeight(weights: readonly number[], n: number): number[] {
   return bounds;
 }
 
+/** The place spots the build joins to the paths, a list of slots for each place. */
+type SpotTable = Readonly<Record<PlaceId, readonly Spot[]>>;
+
 /** The build, in WALK_GRAPH_SLICES slices: the generator stops after each but the last, and returns the graph. */
-function* buildSteps(): Generator<void, Built> {
+function* buildSteps(spotTable: SpotTable): Generator<void, Built> {
   const nodes: Pt[] = [];
   const index = new Map<string, number>();
   /** The node standing at p, made if there is none yet. */
@@ -226,13 +230,13 @@ function* buildSteps(): Generator<void, Built> {
 
   const spots = {} as Record<PlaceId, number[]>;
   const slots: { place: PlaceId; slot: number }[] = [];
-  for (const place of Object.keys(PLACE_SLOTS) as PlaceId[]) {
+  for (const place of PLACE_IDS) {
     spots[place] = [];
-    for (let slot = 0; slot < PLACE_SLOTS[place]; slot++) slots.push({ place, slot });
+    for (let slot = 0; slot < spotTable[place].length; slot++) slots.push({ place, slot });
   }
   for (let k = 0; k < SPOT_SLICES; k++) {
     for (const { place, slot } of slots.slice(Math.floor((k * slots.length) / SPOT_SLICES), Math.floor(((k + 1) * slots.length) / SPOT_SLICES))) {
-      const s = placeSpot(place, slot), i = nodeAt(s);
+      const s = spotTable[place][slot], i = nodeAt(s);
       const links = nearestWays(nodes, ways, s, SPOT_LINKS);
       if (links.length === 0 && i >= ways) throw new Error(`${place} slot ${slot} has no clear line to the walk graph`);
       for (const j of links) join(i, j);
@@ -243,12 +247,20 @@ function* buildSteps(): Generator<void, Built> {
   return { graph: { nodes, adj: nodes.map((_, i) => [...(adj[i] ?? [])].sort((a, b) => a - b)) }, ways, spots };
 }
 
-/** Builds the walk graph from the layout, at once. WALK_GRAPH is built once, on first use; another build is the same graph. */
-export function buildWalkGraph(): WalkGraph {
-  const steps = buildSteps();
+/**
+ * Builds the walk graph from the layout, at once: its nodes, its adjacency lists and the node of each place's slots.
+ * `spotTable` is the place spots (built from the layout when left out). Every build of one layout is the same graph.
+ */
+export function buildWalkGraphData(spotTable: SpotTable = buildSpotTable()): Built {
+  const steps = buildSteps(spotTable);
   let r = steps.next();
   while (!r.done) r = steps.next();
-  return r.value.graph;
+  return r.value;
+}
+
+/** Builds the walk graph from the layout, at once. */
+export function buildWalkGraph(): WalkGraph {
+  return buildWalkGraphData().graph;
 }
 
 /**
@@ -260,10 +272,14 @@ let built: Built | undefined;
 let building: Generator<void, Built> | undefined;
 let builds = 0;
 
+/** The spots as the places hold them now (placeSpot's, each place built on first read). */
+const placedSpots = (): SpotTable =>
+  Object.fromEntries(PLACE_IDS.map((id) => [id, Array.from({ length: PLACE_SLOTS[id] }, (_, slot) => placeSpot(id, slot))])) as Record<PlaceId, Spot[]>;
+
 /** Runs the build's next slice; true once the graph is built. */
 function stepBuild(): boolean {
   if (built) return true;
-  building ??= (builds++, buildSteps());
+  building ??= (builds++, buildSteps(placedSpots()));
   let r: IteratorResult<void, Built>;
   try {
     r = building.next();
