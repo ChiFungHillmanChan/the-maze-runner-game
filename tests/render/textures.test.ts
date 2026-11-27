@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { makeTextures } from '../../src/render/textures';
+import { PINNED, fnv } from './texturePins';
+
+test('every painted texture keeps its bytes, to the last one', () => {
+  const tex = makeTextures();
+  const sizes = Object.fromEntries(Object.entries(tex).map(([name, t]) => [name, `${t.image.width}x${t.image.height}`]));
+  expect(sizes).toEqual({ stone: '512x512', floor: '512x512', grass: '256x256', groove: '128x128', burrow: '256x256', vine: '256x512', paper: '256x256' });
+  const hashes = Object.fromEntries(Object.entries(tex).map(([name, t]) => [name, fnv((t.image as { data: Uint8Array }).data)]));
+  expect(hashes).toEqual(PINNED);
+});
 
 test('textures fall back to procedural DataTextures without a DOM', () => {
   expect(typeof document).toBe('undefined');
