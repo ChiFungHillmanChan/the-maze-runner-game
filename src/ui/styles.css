@@ -3368,6 +3368,7 @@ html.touch-input .gfx-res input[type='range'] {
     font-size: 14px;
     line-height: 1.3;
   }
+}
 
 /* Phase 4, the cutscene player (game/cutscene): the touch layer while a scene plays (ui/touchControls, `touch-filming`).
    Only the Skip button is up: a clear target over the scene's own skip hint and ring (ui/cutscene, which takes no

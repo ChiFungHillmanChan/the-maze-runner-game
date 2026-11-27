@@ -19,6 +19,7 @@ import { SCENE_IDS, type SceneId } from '../../src/story/ids';
 import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
+import { cssDepth } from '../ui/css';
 
 // The cutscene player (Task 9): it plays a scene's frames on real seconds while time stands still, films the shaft and
 // the cage, hands the subtitles to the overlay, stages the actors, and hands the player back where the scene ends.
@@ -300,13 +301,18 @@ test("a throw from the story's onDone is the story's: the scene ends once, the p
 // the sizes that matter, and the real rects were checked in headless Chromium: task report, fix round 1) ---------------
 
 const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+const { depth: cssAt } = cssDepth(css);
 
-/** The declarations of every top-level rule with exactly this selector, later ones over earlier (as tests/ui/dialogueLayout). */
+/**
+ * The declarations of every top-level rule with exactly this selector, later ones over earlier (as tests/ui/dialogueLayout).
+ * A rule with that selector inside a block (a media query) is refused: the sizes below hold only for rules at every size.
+ */
 function rule(selector: string): Record<string, string> {
   const out: Record<string, string> = {};
   const head = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{`, 'gm');
   let found = 0;
   for (const m of css.matchAll(head)) {
+    expect(cssAt[m.index], `${selector} at the top level`).toBe(0);
     found++;
     const body = css.slice(m.index + m[0].length, css.indexOf('}', m.index));
     for (const d of body.split(';')) {
