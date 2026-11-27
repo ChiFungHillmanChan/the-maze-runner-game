@@ -1,3 +1,4 @@
+import { CONFIG } from '../../config';
 import type { Effect, Script } from '../talk';
 
 // Mara, the lead runner (spec §6.2): blunt, and she respects only speed and nerve. She is out through the north gate
@@ -21,18 +22,19 @@ export const MARA: Script = {
     { when: { notFlag: 'met.mara' }, node: 'intro' },
     { when: { notFlag: 'mara.asked' }, node: 'fast' },
     // The first run: the day after the pass (the signal is hers to send that day only), while it is not done.
-    { when: { since: { flag: 'm.test', days: 1 }, within: { flag: 'm.test', days: 1 }, notFlag: 'm.firstrun' }, node: 'firstRun' },
-    // The test, from day 6, once you have earned a place: five days after you met her, which is day 6 for the first meeting
-    // of day 1. Said as days since the meeting, because a day range would make the script's walk ten times longer. Hers
-    // to set; the post stays bare until she has.
-    { when: { since: { flag: 'met.mara', days: 5 }, flag: 'm.place', notFlag: 'mara.test' }, node: 'testOffer' },
-    { when: { within: { flag: 'name', days: 3 }, notFlag: 'greeted.mara' }, node: 'greeting' },
+    // By day only: she waits at the gate in the morning, and the beat turns the run down after dark.
+    { when: { since: { flag: 'm.test', days: 1 }, within: { flag: 'm.test', days: 1 }, notFlag: 'm.firstrun', phase: ['day'] }, node: 'firstRun' },
+    // The test, from day 6, once you have earned a place: five days after the trailer, which a new game completes on day 1,
+    // so day 6 whenever she was first met. Said as days since the trailer, because a day range would make the script's walk
+    // ten times longer. Hers to set; the post stays bare until she has.
+    { when: { since: { flag: 'm.trailer', days: 5 }, flag: 'm.place', notFlag: 'mara.test' }, node: 'testOffer' },
+    { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'greeted.mara' }, node: 'greeting' },
     // The personal story, in turn: offered at her next talk until it is taken up.
     { when: { trust: [2, 3], flag: 'story.mara.1', notFlag: 'story.mara.2' }, node: 'trainedOffer', everyday: true },
     { when: { trust: [2, 3], flag: 'story.mara.2', notFlag: 'story.mara.3' }, node: 'timingOffer', everyday: true },
     { when: { trust: [3, 3], allFlags: ['story.mara.3', 'm.test'], notFlag: 'story.mara.4' }, node: 'raceOffer', everyday: true },
     // A runner at the lowest trust is not told it's no: that was for those who had not run.
-    { when: { trust: [0, 0], flag: 'm.test' }, node: 'waryRunner', everyday: true },
+    { when: { trust: [0, 0], flag: 'm.test', phase: ['day', 'night', 'dawn'] }, node: 'waryRunner', everyday: true },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },

@@ -11,6 +11,8 @@ const rules: Effect[] = [{ flag: 'rook.rules' }];
 const step1: Effect[] = [{ flag: 'story.rook.1' }, { trust: 'storyStep' }];
 const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.rook.${n}` }, { trust: 'storyStep' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
+/** The walk round, offered again from the questions asked about the rules, while there is daylight for it. */
+const tour = { text: 'Show me round, then.', when: { phase: ['day' as const] }, next: 'end', effects: [{ flag: 'rook.tour' }] };
 const story = { text: 'What are the marks scratched on the cage rim?', when: { notFlag: 'story.rook.1' }, next: 'marks' };
 
 export const ROOK: Script = {
@@ -79,6 +81,7 @@ export const ROOK: Script = {
       replies: [
         { text: 'All right.', next: 'end' },
         { text: "That isn't much of an answer.", next: 'end' },
+        tour,
       ],
     },
     whoMade: {
@@ -86,6 +89,7 @@ export const ROOK: Script = {
       replies: [
         { text: 'Fair enough.', next: 'end' },
         { text: 'And if someone breaks one?', next: 'broken' },
+        tour,
       ],
     },
     broken: {
@@ -93,6 +97,7 @@ export const ROOK: Script = {
       replies: [
         { text: 'Good.', next: 'end' },
         { text: "I'll remember that.", next: 'end' },
+        tour,
       ],
     },
     evening: {

@@ -1,3 +1,4 @@
+import { CONFIG } from '../../config';
 import type { Effect, Reply, Script } from '../talk';
 
 // Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the runners' map in the Chart House and hands it,
@@ -11,6 +12,8 @@ const step1: Effect[] = [{ flag: 'story.pell.1' }, { trust: 'storyStep' }];
 const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.pell.${n}` }, { trust: 'storyStep' }];
 const greeted: Effect[] = [{ flag: 'greeted.pell' }];
 /** The board's offer, and the way back to her ordinary talk: "just talking" leads on to her words for her trust. */
+/** The board from a story offer that has not been taken up: asking for it is never shut out by an offer at the door. */
+const askBoard: Reply = { text: 'Show me the board.', when: { flag: 'm.firstrun', phase: ['day'] }, next: 'end', effects: [{ signal: 'board' }] };
 const boardReplies: Reply[] = [
   { text: 'Show me the board.', next: 'end', effects: [{ signal: 'board' }] },
   { text: 'Just talking.', when: { trust: [0, 0] }, next: 'wary' },
@@ -26,7 +29,7 @@ export const PELL: Script = {
   npc: 'pell',
   openers: [
     { when: { notFlag: 'met.pell' }, node: 'intro' },
-    { when: { within: { flag: 'name', days: 3 }, notFlag: 'greeted.pell' }, node: 'greeting' },
+    { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'greeted.pell' }, node: 'greeting' },
     // The personal story, in turn: offered at her next talk until it is taken up.
     { when: { trust: [2, 3], flag: 'story.pell.1', notFlag: 'story.pell.2' }, node: 'markOffer', everyday: true },
     { when: { trust: [2, 3], flag: 'story.pell.2', notFlag: 'story.pell.3' }, node: 'checkOffer', everyday: true },
@@ -207,6 +210,7 @@ export const PELL: Script = {
       replies: [
         { text: "I'm listening.", next: 'mark' },
         { text: 'Whenever you like.', next: 'end' },
+        askBoard,
       ],
     },
     mark: {
@@ -225,6 +229,7 @@ export const PELL: Script = {
       replies: [
         { text: 'What is it?', next: 'check' },
         { text: 'Not today.', next: 'end' },
+        askBoard,
       ],
     },
     check: {
@@ -243,6 +248,7 @@ export const PELL: Script = {
       replies: [
         { text: 'Go on.', next: 'handover' },
         { text: 'Another time.', next: 'end' },
+        askBoard,
       ],
     },
     handover: {
