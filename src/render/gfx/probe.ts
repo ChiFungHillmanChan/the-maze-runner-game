@@ -25,7 +25,11 @@ const WARMUP = 20;
 const MEASURE = 60;
 /** Fewest measured frames before one that averages over twice the limit ends its preset early. */
 const MIN_EARLY = 10;
-/** How long the test may measure, from the first frame it draws: building and compiling the first preset are not counted. */
+/**
+ * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
+ * Building the scene, each preset's compile (prepare) and each preset's first frame, which compiles what compileAsync
+ * cannot (the shadow depth programs), do not.
+ */
 const DEADLINE_MS = 8000;
 /** How long the test may take in all, from the call, however slow its compiles. */
 const WALL_CAP_MS = 20_000;
@@ -84,6 +88,7 @@ function buildProbeScene(aspect: number): ProbeScene {
   const slabMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
   const slabs = new THREE.InstancedMesh(slabGeo, slabMat, 2000);
   slabs.castShadow = slabs.receiveShadow = true;
+  slabs.frustumCulled = false; // one draw, always in view: no bounding sphere over 2,000 instances (camera or sun)
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
@@ -102,6 +107,7 @@ function buildProbeScene(aspect: number): ProbeScene {
   const ground = new THREE.InstancedMesh(groundGeo, slabMat, 1);
   ground.setMatrixAt(0, m.compose(p.set(4, 0, -60), q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), one));
   ground.receiveShadow = true;
+  ground.frustumCulled = false;
   scene.add(ground);
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   sun.position.set(40, 70, 10);
@@ -193,7 +199,7 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
  * Draws the test scene at High (or the chip's cap), Medium, then Low, stopping at the first preset that fits, and
  * resolves what it measured. Always restores the renderer. What it resolves:
  * - The presets measured, ending at the first that fits or at Low.
- * - Cut short, by DEADLINE_MS of measuring (counted from its first frame) or WALL_CAP_MS from the call: the presets
+ * - Cut short, by DEADLINE_MS of frames that measure or WALL_CAP_MS from the call: the presets
  *   measured, then the one in progress as not fitting, with a finite time over its limit (R15h). Never [], so a computer
  *   too slow to finish gets an answer (Low) and is not tested again on every load.
  * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
@@ -216,10 +222,16 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     let frameSum = 0;
     let gpuSum = 0;
     let idx = 0;
+    /** Frames of the preset drawn so far; the first compiles what compileAsync missed. */
+    let drawn = 0;
     let warm = 0;
     let measuring = false;
     let last = 0;
+    /** The time spent on frames that measure (DEADLINE_MS), over all presets. */
+    let spent = 0;
     let raf = 0;
+    /** The task break after a preset's first frame. */
+    let pause: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     let kit: ProbeScene | undefined;
     const timer = makeGpuTimer(r, (tag, ms) => {
@@ -235,7 +247,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       if (done) return;
       done = true;
       cancelAnimationFrame(raf);
-      clearTimeout(deadline);
+      clearTimeout(pause);
       clearTimeout(wallCap);
       signal.removeEventListener('abort', onStop);
       document.removeEventListener('visibilitychange', onStop);
@@ -274,8 +286,6 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       results.push({ preset: presets[idx], ms: Math.max(mean, 2 * limit(gpu)), gpu });
       finish(results);
     };
-    /** Started by the first frame drawn (R15i). */
-    let deadline: ReturnType<typeof setTimeout> | undefined;
     const wallCap = setTimeout(cutShort, WALL_CAP_MS);
     signal.addEventListener('abort', onStop);
     document.addEventListener('visibilitychange', onStop);
@@ -321,6 +331,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       kit!.camera.updateProjectionMatrix();
       frameSamples.length = gpuSamples.length = 0;
       frameSum = gpuSum = 0;
+      drawn = 0;
       warm = 0;
       measuring = false;
     };
@@ -332,10 +343,19 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
       else void prepare();
     };
+    /** After a preset's first frame: the next is asked for in a task of its own, so input and the title get a turn. */
+    const resume = (): void => {
+      if (!stopped()) raf = requestAnimationFrame(tick);
+    };
     const tick = (now: number): void => {
       if (done) return;
       if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
-      deadline ??= setTimeout(cutShort, DEADLINE_MS); // the first warm-up frame of the first preset
+      // A frame's time is the time since the frame before it. So the first frame's time (prepare's) and the second's (the
+      // first frame's compile, and the task break after it) are not spent measuring; every frame's after those is.
+      if (drawn >= 2) {
+        spent += now - last;
+        if (spent > DEADLINE_MS) return cutShort();
+      }
       try {
         timer?.poll();
         const timed = measuring && timer !== null && timer.begin(idx);
@@ -344,8 +364,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         } finally {
           if (timed) timer!.end();
         }
+        drawn++;
         if (!measuring) {
-          if (++warm >= WARMUP) measuring = true;
+          if (drawn > 1 && ++warm >= WARMUP) measuring = true; // the first frame (the compile) is not a warm-up frame
         } else {
           const dt = now - last;
           frameSamples.push(dt);
@@ -358,7 +379,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           if (slow || full) endPreset(slow);
         }
         last = now;
-        if (!done && !preparing) raf = requestAnimationFrame(tick);
+        if (done || preparing) return;
+        if (drawn === 1) pause = setTimeout(resume, 0);
+        else raf = requestAnimationFrame(tick);
       } catch (e) {
         console.warn('[shiftwall] graphics test: a frame failed; no measurement is used', e);
         finish([]); // no measurement is better than a wrong one

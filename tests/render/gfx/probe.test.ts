@@ -26,18 +26,31 @@ test('no samples never fit', () => {
 interface Rigged {
   r: THREE.WebGLRenderer;
   doc: EventTarget & { hidden: boolean };
-  /** The milliseconds each animation frame takes. */
-  setFrameMs(ms: number): void;
+  /** The milliseconds each animation frame takes, preset by preset (the last repeats). */
+  setFrameMs(...ms: number[]): void;
   /** The milliseconds each compileAsync takes, preset by preset (the last repeats). */
   setCompileMs(ms: number[]): void;
+  /** How long each preset's first frame takes (it compiles what compileAsync missed): the next frame comes that much later. */
+  setFirstFrameMs(ms: number): void;
+  /** Runs inside each preset's first frame. */
+  onFirstDraw(act: () => void): void;
+  /** What happened, in order: 'compile', 'first' (a preset's first frame drawn), 'draw' (any other), 'ask' (a frame asked for). */
+  log: string[];
+  /** The scene last drawn. */
+  scene(): THREE.Object3D | null;
 }
 
 const APPLE = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)';
 
 function rigProbe(): Rigged {
-  let frameMsNow = 16;
+  let frames = [16];
   let compiles = [0];
+  let firstMs: number | null = null;
+  let firstAct: (() => void) | null = null;
   let compiled = 0;
+  let drawnSince = 0; // frames drawn since the last compile
+  let scene: THREE.Object3D | null = null;
+  const log: string[] = [];
   const gl = { RENDERER: 0x1f01, getExtension: () => null, getParameter: () => APPLE };
   const r = {
     getContext: () => gl,
@@ -52,19 +65,35 @@ function rigProbe(): Rigged {
     getClearAlpha: () => 1,
     setClearColor: () => {},
     renderLists: { dispose: () => {} },
-    render: () => {},
-    compileAsync: () => new Promise<void>((done) => setTimeout(done, compiles[Math.min(compiled++, compiles.length - 1)])),
+    render: (s: THREE.Object3D) => {
+      scene = s;
+      log.push(drawnSince === 0 ? 'first' : 'draw');
+      if (drawnSince++ === 0) firstAct?.();
+    },
+    compileAsync: () => {
+      log.push('compile');
+      drawnSince = 0;
+      return new Promise<void>((done) => setTimeout(done, compiles[Math.min(compiled++, compiles.length - 1)]));
+    },
   } as unknown as THREE.WebGLRenderer;
   const doc = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1 });
   vi.stubGlobal('document', doc);
-  vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => setTimeout(() => cb(Date.now()), frameMsNow));
+  vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
+    log.push('ask');
+    const ms = drawnSince === 1 && firstMs !== null ? firstMs : frames[Math.min(Math.max(compiled - 1, 0), frames.length - 1)];
+    return setTimeout(() => cb(Date.now()), ms);
+  });
   vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   return {
     r,
     doc,
-    setFrameMs: (ms) => (frameMsNow = ms),
+    setFrameMs: (...ms) => (frames = ms),
     setCompileMs: (ms) => (compiles = ms),
+    setFirstFrameMs: (ms) => (firstMs = ms),
+    onFirstDraw: (act) => (firstAct = act),
+    log,
+    scene: () => scene,
   };
 }
 
@@ -82,7 +111,7 @@ async function probeFor(rig: Rigged, signal: AbortSignal = new AbortController()
   return { out, ms: Date.now() - start };
 }
 
-describe('runProbe ends with an answer (R15h, R15i)', () => {
+describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   });
@@ -137,5 +166,70 @@ describe('runProbe ends with an answer (R15h, R15i)', () => {
       },
     });
     expect(hidden.out).toEqual([]);
+  });
+
+  test('a slow compile of the second preset is not counted: it still measures, and fits', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 16); // High measures slow (80 frames, 2.7 s) and does not fit; Medium's frames fit
+    rig.setCompileMs([0, 7000]);
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
+    expect(out[1].ms).toBeLessThanOrEqual(FRAME_FIT_MS);
+    expect(out[1].ms).toBeCloseTo(16, 5); // measured, not the cut's 2 x the limit
+  });
+
+  test("a slow first frame of each preset is not counted: the test still walks to an answer", async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 34, 16); // High and Medium measure slow and do not fit; Low fits
+    rig.setFirstFrameMs(3000); // each preset's first frame compiles what compileAsync missed
+    const { out, ms } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
+    expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
+    expect(out[1].ms).toBeGreaterThan(FRAME_FIT_MS);
+    expect(out[1].ms).toBeLessThan(2 * FRAME_FIT_MS); // measured, not cut short
+    expect(out[2].ms).toBeCloseTo(16, 5);
+    expect(ms).toBeGreaterThan(9000 + 6000); // three 3 s first frames, and about 6.6 s of frames that measure
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
+  });
+
+  test('frames of 200 ms still trip the 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(200); // over twice the limit: each preset stops after 10 measured frames, 5.8 s counted
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
+    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false }); // cut during its warm-up
+    expect(Number.isFinite(out[0].ms)).toBe(true);
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low'); // as when 34 ms frames trip it
+  });
+
+  test('a preset draws its first frame, then 20 warm-up frames, then 60 measured ones', async () => {
+    const rig = rigProbe();
+    const { out } = await probeFor(rig);
+    expect(out).toEqual([{ preset: 'high', ms: 16, gpu: false }]);
+    expect(rig.log.filter((e) => e === 'first')).toHaveLength(1);
+    expect(rig.log.filter((e) => e === 'draw')).toHaveLength(20 + 60);
+  });
+
+  test("each preset's first frame ends its task: what it queued runs before the next frame is asked for", async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 34, 16);
+    rig.onFirstDraw(() => setTimeout(() => rig.log.push('task'), 0)); // input, or the title's own work
+    const { out } = await probeFor(rig);
+    expect(out).toHaveLength(3);
+    const after = rig.log.flatMap((e, i) => (e === 'first' ? [rig.log.slice(i + 1).find((x) => x === 'task' || x === 'ask')] : []));
+    expect(after).toEqual(['task', 'task', 'task']);
+  });
+
+  test('the test meshes skip frustum culling: each is one draw, always in view', async () => {
+    const rig = rigProbe();
+    await probeFor(rig);
+    const meshes: THREE.Mesh[] = [];
+    rig.scene()!.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+    });
+    expect(meshes).toHaveLength(2); // the slabs and the ground
+    expect(meshes.map((m) => m.frustumCulled)).toEqual([false, false]);
   });
 });
