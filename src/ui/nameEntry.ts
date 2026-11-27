@@ -44,10 +44,13 @@ export class NameEntry {
   private readonly root: HTMLElement;
   private readonly input: HTMLInputElement;
   private readonly reason: HTMLElement;
+  private readonly ok: HTMLButtonElement;
+  private readonly doc: Document;
   private onDone: ((name: string) => void) | null = null;
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
+    this.doc = doc;
     this.root = uiRoot.appendChild(el(doc, 'div', 'menu name-entry'));
     this.root.hidden = true;
     const box = el(doc, 'div', 'menu-box name-entry-box');
@@ -61,20 +64,13 @@ export class NameEntry {
     this.reason = el(doc, 'p', 'name-entry-reason');
     this.reason.setAttribute('role', 'alert');
     const row = el(doc, 'div', 'name-entry-row');
-    row.append(this.input, button(doc, "That's me", () => this.attempt(this.input.value), 'menu-button menu-primary name-entry-ok'));
+    this.ok = button(doc, "That's me", () => this.attempt(this.input.value), 'menu-button menu-primary name-entry-ok');
+    row.append(this.input, this.ok);
     box.append(el(doc, 'h2', 'menu-heading name-entry-title', 'Your name'), el(doc, 'p', 'name-entry-hint', 'Keep this one, or type your own.'), row, this.reason);
     this.root.append(box);
-    // The panel owns the keyboard: nothing typed in it goes on to the game (WASD, E, Space, C).
-    this.root.addEventListener('keydown', (e) => {
-      const k = nameKey(e.key, this.input.value);
-      if (k.consumed) e.stopPropagation();
-      if (k.submit !== null && e.target === this.input) {
-        e.preventDefault();
-        this.attempt(k.submit);
-      }
-    });
-    this.root.addEventListener('keyup', (e) => {
-      if (nameKey(e.key, '').consumed) e.stopPropagation();
+    // A press on the dim backdrop must not take focus out of the field (a button or the field itself keeps its own).
+    this.root.addEventListener('mousedown', (e) => {
+      if (e.target === this.root || e.target === box) e.preventDefault();
     });
   }
 
@@ -88,11 +84,13 @@ export class NameEntry {
     this.input.value = suggestion;
     this.showReason(null);
     this.root.hidden = false;
+    this.guardKeys(true);
     this.input.focus();
     this.input.select();
   }
 
   dispose(): void {
+    this.guardKeys(false);
     this.onDone = null;
     this.root.remove();
   }
@@ -109,8 +107,30 @@ export class NameEntry {
     const done = this.onDone;
     this.onDone = null;
     this.root.hidden = true;
+    this.guardKeys(false);
     this.input.blur();
     done?.(result.name);
+  }
+
+  /**
+   * The panel owns the keyboard while it is open, wherever focus is (a tap on the backdrop can still move it to the
+   * page): the keys are taken on the document in the capture phase, before the game's own listeners, and go no further.
+   * Enter submits unless it is the button's own press, which the browser turns into the button's click.
+   */
+  private readonly onKey = (e: KeyboardEvent): void => {
+    const k = nameKey(e.key, this.input.value);
+    if (k.consumed) e.stopPropagation();
+    if (e.type === 'keydown' && k.submit !== null && e.target !== this.ok) {
+      e.preventDefault();
+      this.attempt(k.submit);
+    }
+  };
+
+  private guardKeys(on: boolean): void {
+    for (const type of ['keydown', 'keyup'] as const) {
+      this.doc.removeEventListener(type, this.onKey, true);
+      if (on) this.doc.addEventListener(type, this.onKey, true);
+    }
   }
 
   private showReason(text: string | null): void {

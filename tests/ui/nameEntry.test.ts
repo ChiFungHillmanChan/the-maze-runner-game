@@ -37,6 +37,7 @@ test("a cast member's name, and 'newcomer', are refused in any case, with one pl
 // A DOM with events: elements with children, attributes, listeners and bubbling (stopPropagation holds an event back).
 
 interface Ev {
+  type: string;
   key?: string;
   target?: El;
   stopped: boolean;
@@ -56,7 +57,7 @@ class El {
   parent: El | null = null;
   focused = false;
   readonly attrs: Record<string, string> = {};
-  private readonly listeners = new Map<string, ((e: Ev) => void)[]>();
+  private readonly listeners = new Map<string, { fn: (e: Ev) => void; capture: boolean }[]>();
   constructor(readonly ownerDocument: unknown, readonly tag = 'div') {}
   setAttribute(k: string, v: string): void {
     this.attrs[k] = v;
@@ -73,11 +74,11 @@ class El {
     if (this.parent) this.parent.kids = this.parent.kids.filter((k) => k !== this);
     this.parent = null;
   }
-  addEventListener(type: string, fn: (e: Ev) => void): void {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  addEventListener(type: string, fn: (e: Ev) => void, capture = false): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), { fn, capture }]);
   }
-  removeEventListener(type: string, fn: (e: Ev) => void): void {
-    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn));
+  removeEventListener(type: string, fn: (e: Ev) => void, capture = false): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((l) => l.fn !== fn || l.capture !== capture));
   }
   focus(): void {
     this.focused = true;
@@ -89,14 +90,18 @@ class El {
   contains(o: El | null): boolean {
     return o === this || this.kids.some((k) => k.contains(o));
   }
-  /** Fires `type` here and up the tree, until something stops it. Returns the event. */
+  /** Fires `type` here the way a browser does: down the tree (capture listeners), then up it (the rest), until something stops it. */
   fire(type: string, init: { key?: string } = {}): Ev {
     const e: Ev = {
-      ...init, target: this, stopped: false, defaultPrevented: false,
+      ...init, type, target: this, stopped: false, defaultPrevented: false,
       stopPropagation() { this.stopped = true; },
       preventDefault() { this.defaultPrevented = true; },
     };
-    for (let at: El | null = this; at && !e.stopped; at = at.parent) (at.listeners.get(type) ?? []).slice().forEach((f) => f(e));
+    const path: El[] = [];
+    for (let at: El | null = this; at; at = at.parent) path.push(at);
+    const run = (at: El, capture: boolean): void => (at.listeners.get(type) ?? []).filter((l) => l.capture === capture).forEach((l) => !e.stopped && l.fn(e));
+    for (const at of [...path].reverse()) if (!e.stopped) run(at, true);
+    for (const at of path) if (!e.stopped) run(at, false);
     return e;
   }
   find(pred: (e: El) => boolean): El {
@@ -111,15 +116,20 @@ class El {
   }
 }
 
-function build(): { ui: El; root: El; entry: NameEntry; input: El; button: El; reason: El; reached: string[] } {
-  const doc: { createElement(tag: string): El; activeElement: El | null } = { createElement: (tag) => new El(doc, tag), activeElement: null };
-  const ui = new El(doc);
+function build(): { doc: El; ui: El; root: El; entry: NameEntry; input: El; button: El; reason: El; reached: string[]; body: El } {
+  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), { createElement: (tag: string): El => new El(doc, tag) });
+  const body = doc.appendChild(new El(doc, 'body'));
+  const ui = body.appendChild(new El(doc));
   const reached: string[] = [];
-  for (const t of ['keydown', 'keyup']) ui.addEventListener(t, (e) => void reached.push(`${t}:${e.key}`));
+  // The game's listeners: on the document, bubbling (Input), and on the ui layer.
+  for (const t of ['keydown', 'keyup']) {
+    ui.addEventListener(t, (e) => void reached.push(`${t}:${e.key}`));
+    doc.addEventListener(t, (e) => void reached.push(`${t}:${e.key}`));
+  }
   const entry = new NameEntry(ui as unknown as HTMLElement);
   const root = ui.kids[0];
   return {
-    ui, root, entry, reached,
+    doc, ui, root, entry, reached, body,
     input: root.find((e) => e.tag === 'input'),
     button: root.find((e) => e.tag === 'button'),
     reason: root.find((e) => e.has('name-entry-reason')),
@@ -210,6 +220,47 @@ test('while it is open no key reaches the game: keydown and keyup stop at the pa
     }
   }
   expect(reached).toEqual([]);
+});
+
+test('after a tap on the backdrop or a blur, focus is on the page: keys are still the panel\'s, and Enter still submits', () => {
+  const { body, root, entry, input, reached } = build();
+  const names: string[] = [];
+  entry.open('Robin', (n) => names.push(n));
+  // The press on the dim backdrop does not take focus from the field at all.
+  expect(root.fire('mousedown').defaultPrevented).toBe(true);
+  expect(input.fire('mousedown').defaultPrevented).toBe(false); // a press in the field itself is the field's own
+  // And should focus leave anyway (a blur, a tap that moved it to the page), the keys are taken wherever they land.
+  for (const key of ['Escape', 'w', 'a', 's', 'd', 'e', ' ', 'c', 'Tab', 'Shift']) {
+    for (const from of [body, root]) {
+      from.fire('keydown', { key });
+      from.fire('keyup', { key });
+    }
+  }
+  expect(reached).toEqual([]);
+  input.value = 'Ash';
+  const e = body.fire('keydown', { key: 'Enter' });
+  expect([e.defaultPrevented, names, entry.isOpen]).toEqual([true, ['Ash'], false]);
+});
+
+test('Enter from the page with a refused name keeps the panel open with the reason', () => {
+  const { body, entry, input, reason } = build();
+  entry.open('Robin', () => {});
+  input.value = 'Mara';
+  body.fire('keydown', { key: 'Enter' });
+  expect([entry.isOpen, reason.textContent]).toEqual([true, 'Someone here already goes by that.']);
+});
+
+test('once the panel is closed or disposed the keys go to the game again', () => {
+  const { body, entry, input, reached } = build();
+  entry.open('Robin', () => {});
+  input.fire('keydown', { key: 'Enter' }); // "Robin": accepted, closed
+  body.fire('keydown', { key: 'w' });
+  expect(reached).toEqual(['keydown:w']); // the document's listener (the game's Input) hears it
+  reached.length = 0;
+  entry.open('Kai', () => {});
+  entry.dispose();
+  body.fire('keyup', { key: 'w' });
+  expect(reached).toEqual(['keyup:w']);
 });
 
 test('dispose removes the panel it added', () => {

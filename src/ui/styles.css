@@ -3314,11 +3314,14 @@ html.touch-input .gfx-res input[type='range'] {
     font-size: 13px;
   }
 
+  /* A finger's height (44 px) for the field and its button, even packed tight. */
   .name-entry-field {
+    min-height: 44px;
     padding: 4px 10px;
   }
 
   .name-entry-ok {
+    min-height: 44px;
     padding: 4px 14px;
   }
 
