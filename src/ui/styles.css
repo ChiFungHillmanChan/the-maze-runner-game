@@ -2867,7 +2867,8 @@ html.touch-input .gfx-res input[type='range'] {
 
 /* The cutscene overlay (ui/cutscene.ts): the letterbox bars, the subtitles, the title card, the fades and the skip ring.
    It sits over the view, the HUD and the talk panel, under the blackout's veil (z 20) and the menus, and it takes no
-   touches, so a Skip finger on the touch layer still reaches it. --cutscene-bar is the bars' height in px. */
+   touches, so a Skip finger on the touch layer still reaches it. --cutscene-bar is the bars' height in px, set from every
+   frame (the scene eases the bars, so they carry no transition of their own). */
 .cutscene {
   position: absolute;
   inset: 0;
@@ -2903,7 +2904,6 @@ html.touch-input .gfx-res input[type='range'] {
   right: 0;
   height: 0;
   background: #000;
-  transition: height var(--cutscene-bars-in, 0.4s) ease-in-out;
 }
 
 .cutscene-bar-top {
@@ -3021,7 +3021,6 @@ html.touch-input .gfx-res input[type='range'] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cutscene-bar,
   .cutscene-card {
     transition-duration: 0.01s;
   }

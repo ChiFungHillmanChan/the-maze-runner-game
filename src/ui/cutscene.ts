@@ -1,4 +1,3 @@
-import { CONFIG } from '../config';
 import { npcDef, type NpcId } from '../people/cast';
 
 // The cutscene overlay: the letterbox bars, the subtitles, the title card, the fades and the hold-to-skip ring. It only
@@ -15,9 +14,9 @@ export interface OverlayLine {
 }
 
 /**
- * What to show now. `letterbox` is how far the bars are in, 0..1 (the overlay eases them over CONFIG.SCENES.barsIn, so a
- * jump from 0 to 1 slides them in); `fade` is a black veil and `flash` a white one, each 0..1; `skip` is the hold's
- * progress, 0..1. `line` is the scene's own subtitle; `live` is the strip for `say` cues, which can run beside it.
+ * What to show now. `letterbox` is one bar's share of the screen's height, already eased by the scene (0 with no bars,
+ * CONFIG.SCENES.letterbox when they are in): the overlay draws it as given. `fade` is a black veil and `flash` a white
+ * one, each 0..1; `skip` is the hold's progress, 0..1. `line` is the scene's own subtitle; `live` is the strip for `say` cues, which can run beside it.
  */
 export interface OverlayFrame {
   letterbox: number;
@@ -90,7 +89,6 @@ export class CutsceneOverlay {
     this.win = doc.defaultView;
     this.root = div(doc, 'cutscene');
     this.root.hidden = true;
-    this.root.style.setProperty('--cutscene-bars-in', `${CONFIG.SCENES.barsIn}s`);
     this.fadeEl = div(doc, 'cutscene-fade');
     this.flashEl = div(doc, 'cutscene-flash');
     this.topBar = div(doc, 'cutscene-bar cutscene-bar-top');
@@ -108,15 +106,12 @@ export class CutsceneOverlay {
     uiRoot.append(this.root);
   }
 
-  /** Applies a frame. The first one after a hide shows the overlay, with the bars still out so they slide in. */
+  /** Applies a frame, and shows the overlay if it was hidden. */
   show(f: OverlayFrame): void {
-    if (this.root.hidden) {
-      this.root.hidden = false;
-      this.root.getBoundingClientRect(); // lay it out at 0 first: a transition does not run out of display: none
-    }
+    this.root.hidden = false;
     const s = this.shown;
 
-    const bar = letterboxPx(this.win?.innerHeight ?? 0, CONFIG.SCENES.letterbox * clamp01(f.letterbox));
+    const bar = letterboxPx(this.win?.innerHeight ?? 0, clamp01(f.letterbox));
     if (bar !== s.bar) {
       s.bar = bar;
       this.topBar.style.height = this.botBar.style.height = `${bar}px`;
@@ -157,7 +152,7 @@ export class CutsceneOverlay {
     }
   }
 
-  /** Takes it all down at once and puts it back to nothing, so the next scene's bars slide in from the start. */
+  /** Takes it all down at once and puts it back to nothing. */
   hide(): void {
     this.root.hidden = true;
     this.topBar.style.height = this.botBar.style.height = '0px';
