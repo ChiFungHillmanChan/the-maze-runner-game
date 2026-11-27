@@ -411,16 +411,16 @@ describe('a catch', () => {
       vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
       return { r, g };
     };
-    // With no catch, a scene asked for starts at the end of the next step.
+    // With no catch, a scene asked for starts at the end of the next step. (nameFlash needs only the player's anchor, which a run always has.)
     const calm = filmable();
-    calm.g.cutscene.play({ id: 'gate1' });
+    calm.g.cutscene.play({ id: 'nameFlash' });
     calm.r.tick();
     expect(calm.g.cutscene.filming()).toBe(true);
     calm.g.stop(); // its frames off the shared queue
     // A Husk catches the player in that very step: the death fade starts and the scene waits.
     const { r, g } = filmable();
     vi.spyOn(g.night, 'step').mockReturnValueOnce('caught');
-    g.cutscene.play({ id: 'gate1' });
+    g.cutscene.play({ id: 'nameFlash' });
     r.tick();
     expect(r.ui.blackout.active).toBe(true);
     expect(g.cutscene.filming()).toBe(false);
