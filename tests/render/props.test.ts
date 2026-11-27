@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import type { PagePlacement } from '../../src/core/pages';
 import { MID, cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
 import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
@@ -167,6 +168,7 @@ describe('landmarks', () => {
 describe('props', () => {
   test('pages hang on their wall face at about 1.5 m, with a glow', () => {
     for (const pp of W.pages) {
+      if (pp.cell < 0) continue; // a held page is in no cell (Task 16): the next test
       const o = buildPage(pp, tex);
       const p = centreOf(box(o));
       expect(alongSide(p, pp.cell, pp.side)).toBeCloseTo(FACE, 1);
@@ -175,6 +177,18 @@ describe('props', () => {
       expect(paper.material.emissive.getHex()).not.toBe(0);
       expect(paper.material.emissiveIntensity).toBeGreaterThan(0);
     }
+  });
+
+  test('a held page draws nothing', () => {
+    // Built by hand, so this holds before and after pages 1-2 are held in the world itself.
+    const held = { ...W.pages[0], cell: -1, held: true } as PagePlacement;
+    const o = buildPage(held, tex);
+    expect(o.name).toBe('page1');
+    let meshes = 0;
+    o.traverse((m) => { if (m instanceof THREE.Mesh) meshes++; });
+    expect(meshes).toBe(0);
+    expect(o.visible).toBe(false);
+    expect(Number.isNaN(o.position.x + o.position.z)).toBe(false); // nowhere in particular, but never NaN
   });
 
   test('hide spots: a recess and a vine curtain per spot, on its wall face, instanced per chunk', () => {

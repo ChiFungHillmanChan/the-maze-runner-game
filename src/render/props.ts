@@ -97,7 +97,7 @@ function glowTexture(): THREE.DataTexture {
   return glow;
 }
 
-function glowMaterial(color: number, opacity: number): THREE.MeshBasicMaterial {
+export function glowMaterial(color: number, opacity: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     map: glowTexture(), color, opacity, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   });
@@ -112,10 +112,18 @@ const PAGE_H = 0.44;
 const PAGE_Y = 1.5;
 const PAGE_GLOW = 0xffd9a0;
 
-/** A torn page pinned to its wall face at chest height, glowing faintly so it can be found at night. */
+/**
+ * A torn page pinned to its wall face at chest height, glowing faintly so it can be found at night. A page held by
+ * someone (its cell is -1) hangs in no wall: it is an empty, hidden group, so the page's index in the world's list
+ * still names its prop.
+ */
 export function buildPage(pp: PagePlacement, tex: Textures): THREE.Object3D {
   const g = new THREE.Group();
   g.name = `page${pp.page}`;
+  if (pp.cell < 0) {
+    g.visible = false;
+    return g;
+  }
   const paper = new THREE.Mesh(
     new THREE.PlaneGeometry(PAGE_W, PAGE_H),
     new THREE.MeshStandardMaterial({ map: tex.paper, emissive: PAGE_GLOW, emissiveMap: tex.paper, emissiveIntensity: 0.4, roughness: 0.95 }),
