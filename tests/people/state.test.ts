@@ -136,12 +136,14 @@ describe('trust (spec §6.5)', () => {
     expect(live.sort()).toEqual(['bram', 'ewan', 'ivo', 'mara', 'pell', 'tamsin']);
     expect(SPECIALS.ewan).toEqual({ level: 2, id: 'sharpTools', label: 'Ewan sharpens your tools: fewer strokes for every job.', live: true });
     expect(SPECIALS.tamsin).toEqual({ level: 1, id: 'gossip', label: 'Tamsin tells you the kitchen talk.', live: true, on: 'duty' });
-    // The four Phase 4 brings live name a deed done, not a promise.
-    const deeds: [NpcId, number, string][] = [['ivo', 2, 'cache'], ['mara', 2, 'route'], ['bram', 2, 'resin'], ['pell', 2, 'schedule']];
+    // Three of the four Phase 4 brings live name a deed done, not a promise.
+    const deeds: [NpcId, number, string][] = [['ivo', 2, 'cache'], ['mara', 2, 'route'], ['bram', 2, 'resin']];
     for (const [id, level, sp] of deeds) {
       expect(SPECIALS[id], id).toMatchObject({ level, id: sp, live: true });
       expect(SPECIALS[id]!.label, id).not.toMatch(/\bonce\b|\bsays? (he|she)('ll| will)\b|\bsays\b/);
     }
+    // Pell's acts too, but her forecast comes later than her trust does, so her label is a promise (P4-X62).
+    expect(SPECIALS.pell).toMatchObject({ level: 2, id: 'schedule', live: true });
     expect(SPECIALS.pell!.label).toMatch(/forecast/i);
     const hooks: [NpcId, number, string][] = [
       ['juno', 1, 'remedy'], ['kit', 1, 'lateList'], ['fen', 2, 'wool'], ['rook', 2, 'ear'], ['cass', 2, 'rhythm'], ['oren', 3, 'rival'],

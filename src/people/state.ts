@@ -320,7 +320,7 @@ export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
   ivo: special(2, 'cache', "Ivo shows you a trick or two for out in the maze.", true),
   cass: special(2, 'rhythm', "Cass says she'll teach you to read how the walls move once you run."),
   oren: special(3, 'rival', 'Oren wants to race you, fair and square.'),
-  pell: special(2, 'schedule', 'Pell gives you her forecast of the walls.', true),
+  pell: special(2, 'schedule', "Pell says she'll share her forecast of the walls when she can.", true),
   juno: special(1, 'remedy', "Juno says she'll keep a remedy by for you, in case.", false, 'duty'),
   bram: special(2, 'resin', 'Bram shows you which trees give the good resin.', true),
   tamsin: special(1, 'gossip', 'Tamsin tells you the kitchen talk.', true, 'duty'),

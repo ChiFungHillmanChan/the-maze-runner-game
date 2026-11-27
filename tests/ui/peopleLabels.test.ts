@@ -13,10 +13,15 @@ test('the People tab labels are honest: a hook reads as a promise, a live specia
   const hooks = CAST.flatMap((d) => (SPECIALS[d.id] && !SPECIALS[d.id]!.live ? [d.id] : []));
   expect(hooks.length).toBeGreaterThan(0);
   for (const id of hooks) expect(SPECIALS[id]!.label, id).toMatch(PROMISE);
+  // A live special's label names a deed done, with one exception: Pell's forecast comes later than her trust does (P4-X62),
+  // so hers is a promise too, and names neither the rescue, Ivo nor a day.
+  const PROMISED_LIVE: readonly string[] = ['pell'];
   for (const d of CAST) {
     const sp = SPECIALS[d.id];
-    if (sp?.live) expect(sp.label, d.id).not.toMatch(PROMISE);
+    if (sp?.live && !PROMISED_LIVE.includes(d.id)) expect(sp.label, d.id).not.toMatch(PROMISE);
   }
+  expect(SPECIALS.pell!.label).toMatch(PROMISE);
+  expect(SPECIALS.pell!.label).not.toMatch(/ivo|rescue|\bday\b|\d/i);
 });
 
 test('a special whose flag is not set shows nothing on the tab, whoever it belongs to', () => {
