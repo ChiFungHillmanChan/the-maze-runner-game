@@ -424,6 +424,7 @@ requestAnimationFrame(() =>
 async function runBenchPage(): Promise<void> {
   const preset = bench.benchPreset(location.search);
   if (!preset) return console.error('[shiftwall] bench: preset must be low, medium, high or ultra');
+  bench.asPlayed(renderer); // what a player gets: no shader-error check (R3-16)
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
@@ -442,6 +443,7 @@ async function runShotsPage(): Promise<void> {
   const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
   if (!preset) return shots.fail('preset must be low, medium, high or ultra');
   if (!views) return shots.fail(`?only= must name views from ${shots.SHOTS.join(', ')}`);
+  bench.asPlayed(renderer); // as the bench: no shader-error check (R3-16)
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);

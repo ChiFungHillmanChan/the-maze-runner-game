@@ -126,6 +126,15 @@ export function corridorYaw(walls: Walls, cell: number, except?: Dir): number {
   return yaw;
 }
 
+/**
+ * The bench and shots pages measure what a player gets (R3-16): no shader-error check, which a production build never
+ * makes and which, in dev, reads each new program's log at its first use (a stall of its own). Set before the run is
+ * built; normal dev play keeps the check (render/scene).
+ */
+export function asPlayed(renderer: { debug: { checkShaderErrors: boolean } }): void {
+  renderer.debug.checkShaderErrors = false;
+}
+
 /** The part of the controller the benchmark sets before the run: it plays one fixed preset the whole way. */
 export interface BenchGraphics {
   choose(c: Preset): void;

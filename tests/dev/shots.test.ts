@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
+import { pageBody } from './mainPages';
 import {
   RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, shootEach, shotPreset, shotsRequested, shotsWanted,
   stepRequested,
@@ -149,4 +150,10 @@ test('longestFrame: the longest frame of those after a change, the first counted
   expect(longestFrame(100, [105, 121, 138, 154])).toBe(17);
   expect(longestFrame(100, [190, 206])).toBe(90); // the change's own stall, before the first frame after it
   expect(longestFrame(100, [])).toBe(0);
+});
+
+test('R3-16: the shots page turns the shader-error check off before the run is built, as the bench does', () => {
+  const body = pageBody('runShotsPage');
+  expect(body.indexOf('bench.asPlayed(renderer)')).toBeGreaterThan(-1);
+  expect(body.indexOf('bench.asPlayed(renderer)')).toBeLessThan(body.indexOf('startRun('));
 });
