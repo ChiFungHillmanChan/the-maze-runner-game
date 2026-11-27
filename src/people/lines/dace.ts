@@ -2,19 +2,39 @@ import type { Effect, Reply, Script } from '../talk';
 
 // Dace, the woodcutter's hand and one of the whisperers (spec §6.2; §7, beats 9 and 12): terse and guarded, and he
 // would rather you did not follow him about. Caught at a meeting he says one curt thing and walks off (ruling P2-R19);
-// caught creeping up, he is cold for two days. He never says what the three of them keep. His story starts with a burn
-// on his hand.
+// caught creeping up, he is cold for two days. He never says what the three of them keep until Act 3. His story starts
+// with a burn on his hand, which is not what he said it was.
+//
+// Act 3 (C17): he holds page 1. At trust level 2 he hands it over when you next come to him (the `page` opener);
+// confronting him, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in
+// the branch each level's second reply leads to), and `page.dace` marks it handed over either way. His steps 2 to 4 come
+// to him, one a day, in Act 3. He names nobody but himself. Writing to the walk's flag limit: with `met`, `spied`, the
+// story's chain and these, a script of his is at its eight, so he greets you by name in the lines (`{name}`), not by an
+// opener of its own.
 
 const met: Effect[] = [{ flag: 'met.dace' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.dace.1' }, { trust: 'storyStep' }];
 const meal: Reply = { text: 'I brought you something to eat.', when: { carrying: 'meal' }, next: 'fed', effects: [{ giveMeal: true }] };
 const story: Reply = { text: 'How did you burn your hand?', when: { notFlag: 'story.dace.1' }, next: 'burn' };
+const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.dace.${n}` }, { trust: 'storyStep' }];
+/** The page is handed over, whichever way it is had; confronting him costs trust and says how it was got. */
+const given: Effect[] = [{ flag: 'page.dace' }];
+const taken: Effect[] = [{ flag: 'confront.dace' }, { flag: 'page.dace' }, { trust: 'confront' }];
+/** Four fragments and what Sol told you, or all six: either way, the same confrontation. Both may show at once. */
+const withSol: Reply = {
+  text: 'Sol told me what you took from that hut. I have heard the rest.', when: { allFlags: ['heard.4', 'sol.told'], notFlag: 'page.dace' }, next: 'found', effects: taken,
+};
+const withEars: Reply = { text: 'I heard every word you said out there.', when: { flag: 'heard.6', notFlag: 'page.dace' }, next: 'found', effects: taken };
 
 export const DACE: Script = {
   npc: 'dace',
   openers: [
     { when: { notFlag: 'met.dace' }, node: 'intro' },
     { when: { within: { flag: 'spied.dace', days: 2 } }, node: 'cold' },
+    { when: { act: [3, 4], trust: [2, 3], notFlag: 'page.dace' }, node: 'handOver' },
+    { when: { act: [3, 4], trust: [1, 3], flag: 'story.dace.1', notFlag: 'story.dace.2', since: { flag: 'story.dace.1', days: 1 } }, node: 'truth' },
+    { when: { act: [3, 4], trust: [2, 3], flag: 'story.dace.2', notFlag: 'story.dace.3', since: { flag: 'story.dace.2', days: 1 } }, node: 'why' },
+    { when: { act: [3, 4], trust: [2, 3], flag: 'story.dace.3', notFlag: 'story.dace.4', since: { flag: 'story.dace.3', days: 1 } }, node: 'wants' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -72,7 +92,7 @@ export const DACE: Script = {
       ],
     },
     known: {
-      lines: ["You're still about, then."],
+      lines: ["You're still about, then, {name}."],
       replies: [
         { text: 'Still about.', next: 'end' },
         { text: 'How are the trees?', next: 'minds' },
@@ -81,7 +101,7 @@ export const DACE: Script = {
       ],
     },
     trusted: {
-      lines: ["You're all right. You don't ask too much. Keep it that way."],
+      lines: ["You're all right, {name}. You don't ask too much. Keep it that way."],
       replies: [
         { text: "I'll try.", next: 'end' },
         { text: 'And if I did?', next: 'ask' },
@@ -103,6 +123,8 @@ export const DACE: Script = {
       replies: [
         { text: "I'm going.", next: 'end' },
         { text: 'Charming.', next: 'end' },
+        withSol,
+        withEars,
       ],
     },
     minds: {
@@ -110,6 +132,8 @@ export const DACE: Script = {
       replies: [
         { text: "I didn't know that.", next: 'end' },
         { text: 'And you?', next: 'end' },
+        withSol,
+        withEars,
       ],
     },
     ask: {
@@ -117,6 +141,8 @@ export const DACE: Script = {
       replies: [
         { text: "Then I won't.", next: 'end' },
         { text: "I'll take my chances.", next: 'end' },
+        withSol,
+        withEars,
       ],
     },
     forNow: {
@@ -124,6 +150,8 @@ export const DACE: Script = {
       replies: [
         { text: "I'll take it.", next: 'end' },
         { text: "Then I'll earn the rest.", next: 'end' },
+        withSol,
+        withEars,
       ],
     },
     fed: {
@@ -145,8 +173,90 @@ export const DACE: Script = {
         { text: 'It looks worse than a pot.', next: 'end', effects: step1 },
       ],
     },
+    // Act 3, trust level 2: he hands over page 1 when you next come to him.
+    handOver: {
+      lines: [
+        'Sit a minute. I have decided something.',
+        "I've been keeping a page for somebody I could trust. Torn at the edge, nothing on it you'd want to say out loud.",
+        "I think that's you. Don't show it round. Don't ask me what it means.",
+      ],
+      replies: [
+        { text: "Thank you, Dace. I'll keep it safe.", next: 'end', effects: given },
+        { text: 'Why me?', next: 'whyMe', effects: given },
+      ],
+    },
+    whyMe: {
+      lines: ["You ask less than you could. And you don't hum while you're being watched."],
+      replies: [
+        { text: "I'll try to deserve it.", next: 'end' },
+        { text: "I didn't know I hummed.", next: 'end' },
+      ],
+    },
+    // Confronted with what you heard: the page is taken, and he knows it.
+    found: {
+      lines: [
+        'So you know. Crouched in the dark, listening. I should have heard you.',
+        "I'd have told you in time, if you'd waited. I'm not sure that's true.",
+        "Here. It's half of something. The other half isn't mine to give.",
+        "Don't thank me. I'd rather you'd asked.",
+      ],
+      replies: [
+        { text: "I'm sorry it came to this.", next: 'end' },
+        { text: "I'll keep it safe.", next: 'end' },
+      ],
+    },
+    // Step 2: the burn.
+    truth: {
+      lines: [
+        "It wasn't a pot. The hand.",
+        'A grey root grows through the outer wall at the forest edge, dead as bone. I cut a piece and put it in the coals one night, to see what it would do.',
+        'It went up like straw, and hotter than any wood I have cut. I snatched it out with my bare hand, like a fool.',
+        "It's the same grey as the things that come out after dark. I haven't stopped thinking about that.",
+      ],
+      replies: [
+        { text: 'Root, all the way through?', next: 'end', effects: step(2) },
+        { text: 'You should have told Tamsin.', next: 'end', effects: step(2) },
+      ],
+    },
+    // Step 3: why it is kept quiet.
+    why: {
+      lines: [
+        'You want to know why we keep it quiet.',
+        "Rook says never go out into the maze, and he's right. If everyone knew there was a door out there, nobody would keep to that.",
+        "They'd go at it with one lamp each and a lot of hope. I've heard what the walls sound like at night. I don't want to hear it again with a name to it.",
+        "So we keep it until there's something to do about it. It isn't cleverness. It's being frightened, and trying to be careful about it.",
+      ],
+      replies: [
+        { text: "That's a heavy thing to carry.", next: 'end', effects: step(3) },
+        { text: 'Rook ought to know.', next: 'end', effects: step(3) },
+      ],
+    },
+    // Step 4: what he wants.
+    wants: {
+      lines: [
+        "What do I want? Nobody's asked me that since I came up.",
+        "I want to stop looking at that grey root every time I fell a tree. I want to know it's real before I let myself hope.",
+        "And if it is, I want it done properly. Fire, at night, on our terms. If you can get Ewan talking, he'd know how to build for it.",
+        "When you're ready to try, I'll cut the timber and carry the resin. That's a promise. They're rare, from me.",
+      ],
+      replies: [
+        { text: "I'll hold you to that.", next: 'end', effects: step(4) },
+        { text: "We'll do it together.", next: 'end', effects: step(4) },
+      ],
+    },
   },
   everyday: [
+    // Act 2: how the rescue ended (the talk is told which), then the runner days. Ahead of the day bands.
+    { text: "Ivo's home. You had a hand in that, I hear. Good. Try not to make a habit of being out there.", when: { act: [2], rescue: ['home'] } },
+    { text: "Ivo's back, then. I'd have said you were mad to go out for him. I'm glad you were.", when: { act: [2], rescue: ['home'] } },
+    { text: "Ivo's gone. Not the first. I won't say it helps to know that.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "Nobody's saying much about Ivo. That's how we do it, here. Doesn't make it right.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "Runner now. They'll talk to you differently. Don't let it make you reckless.", when: { act: [2] } },
+    { text: 'Mind where you put your feet out there. The trees are the least of what falls.', when: { act: [2] } },
+    { text: "You've got quiet on your feet lately. I notice. Hm.", when: { act: [3] } },
+    { text: "Sleeping badly? Everyone is, lately. Don't take it as a sign.", when: { act: [3] } },
+    { text: "Whatever's coming, {name}, I'll walk it. Don't ask me to like it.", when: { act: [4] } },
+    { text: 'Axe is sharp. Timber is cut. I can do no more than that.', when: { act: [4] } },
     { text: 'Stay out from under the trees when Bram is felling. He shouts once. Once.', when: { days: [1, 3] } },
     { text: "You'll find your feet, or you won't. Either way, mind the axe.", when: { days: [1, 3] } },
     { text: "You've stopped gawping at everything. Good.", when: { days: [4, 8] } },

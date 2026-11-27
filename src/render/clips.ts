@@ -111,17 +111,18 @@ const CHOP_GESTURES: readonly Gesture[] = [
 export type Turn = () => Promise<void>;
 
 /**
- * How many of an overIdle clip's tracks, and of a crouchWalk leg's keys, are built between two turns: each batch costs
- * about a fifth of the clip it belongs to, at most (69 tracks, and two legs of 31 keys, on the pack's rig).
+ * How many of an overIdle clip's tracks, and of a crouchWalk leg's keys, are built between two stops: a batch is at most
+ * a twentieth of the clip it belongs to (69 tracks, and two legs of 31 keys, on the pack's rig). A stop only offers the
+ * caller a turn; it is for the caller to take one when its time is up (render/characters, paced).
  */
-const TRACK_BATCH = 12;
-const KEY_BATCH = 8;
+const TRACK_BATCH = 3;
+const KEY_BATCH = 1;
 
 /** A build that stops at each `yield` for its caller to decide whether to hand the browser a turn. */
-type Steps<T> = Generator<void, T>;
+export type Steps<T> = Generator<void, T>;
 
 /** Runs a build to its end without stopping. */
-function finish<T>(steps: Steps<T>): T {
+export function finish<T>(steps: Steps<T>): T {
   let r = steps.next();
   while (!r.done) r = steps.next();
   return r.value;
@@ -147,8 +148,8 @@ export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip
 
 /**
  * The same clip as codeClip (the very same build), but `turn` is awaited inside it: between a crouchWalk's two legs and
- * every KEY_BATCH keys of a leg, and every TRACK_BATCH tracks of a clip over Idle, so no one task holds the page for
- * the whole clip.
+ * every KEY_BATCH keys of a leg, and every TRACK_BATCH tracks of a clip over Idle, so no one stretch between two turns
+ * is more than about a twentieth of the clip.
  */
 export async function codeClipYielding(name: CodeClipName, rig: RigClips, turn: Turn): Promise<THREE.AnimationClip> {
   const steps = codeClipSteps(name, rig);
@@ -262,6 +263,7 @@ function* crouchWalk(walk: THREE.AnimationClip): Steps<THREE.AnimationClip> {
     for (let i = 1; i < values.length; i += 3) values[i] *= 1 - CROUCH_DROP;
     replaced.set(pelvisPos, new THREE.VectorKeyframeTrack(pelvisPos.name, Array.from(pelvisPos.times), values));
   }
+  yield;
 
   const torsoRot = src.get(src.find('torso'), 'quaternion');
   if (torsoRot) {
@@ -271,6 +273,7 @@ function* crouchWalk(walk: THREE.AnimationClip): Steps<THREE.AnimationClip> {
     for (let i = 0; i < values.length; i += 4) q.fromArray(values, i).premultiply(pitch).toArray(values, i);
     replaced.set(torsoRot, new THREE.QuaternionKeyframeTrack(torsoRot.name, Array.from(torsoRot.times), Array.from(values)));
   }
+  yield;
 
   const pelvisRot = src.get(pelvis, 'quaternion');
   const uppers = pelvisPos ? src.bones.filter((b) => b.toLowerCase().includes('upperleg')) : [];

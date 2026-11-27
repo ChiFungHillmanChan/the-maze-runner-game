@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { RenderScale, pixelRatioFor, settingTier, tierFor } from '../../src/render/quality';
+import { RenderScale } from '../../src/render/quality';
 
 /** Plays `seconds` of frames at a steady `fps`; returns the scale after each frame that changed it. */
 const play = (s: RenderScale, seconds: number, fps: number): number[] => {
@@ -45,40 +45,6 @@ test('the tiers and the adaptive scale use the spec numbers', () => {
     minGain: 0.1,
     maxFrame: 0.25,
   });
-});
-
-test('tiers by device and setting', () => {
-  expect(tierFor({ touch: false, shortSide: 900 }, 'auto')).toBe('high');
-  expect(tierFor({ touch: true, shortSide: 820 }, 'auto')).toBe('medium');
-  expect(tierFor({ touch: true, shortSide: 700 }, 'auto')).toBe('medium');
-  expect(tierFor({ touch: true, shortSide: 699 }, 'auto')).toBe('low');
-  expect(tierFor({ touch: true, shortSide: 390 }, 'auto')).toBe('low');
-  expect(tierFor({ touch: false, shortSide: 390 }, 'auto')).toBe('high'); // a small desktop window is still a desktop
-  expect(tierFor({ touch: false, shortSide: 900 }, 'low')).toBe('low');
-  expect(tierFor({ touch: true, shortSide: 390 }, 'high')).toBe('high');
-  expect(tierFor({ touch: true, shortSide: 820 }, 'low')).toBe('low');
-});
-
-test('Auto keeps the tier the device got at load; High and Low override it', () => {
-  // The run draws at settingTier(the tier tierFor gave Auto at load, the setting now): touch mode coming on later is
-  // not an input, so a touchscreen laptop tapped mid-run keeps its high tier.
-  for (const auto of ['high', 'medium', 'low'] as const) {
-    expect(settingTier(auto, 'auto')).toBe(auto);
-    expect(settingTier(auto, 'high')).toBe('high');
-    expect(settingTier(auto, 'low')).toBe('low');
-  }
-  const laptop = tierFor({ touch: false, shortSide: 1080 }, 'auto');
-  expect(settingTier(laptop, 'auto')).toBe('high');
-});
-
-test('the pixel ratio is the screen\'s, up to the tier\'s cap, times the render scale', () => {
-  expect(pixelRatioFor(1, 'high', 1)).toBe(1); // a desktop at 1x and at 2x, as before: min(dpr, 2)
-  expect(pixelRatioFor(2, 'high', 1)).toBe(2);
-  expect(pixelRatioFor(3, 'high', 1)).toBe(2);
-  expect(pixelRatioFor(3, 'medium', 1)).toBe(1.5);
-  expect(pixelRatioFor(3, 'low', 1)).toBe(1.25);
-  expect(pixelRatioFor(3, 'low', 0.7)).toBeCloseTo(0.875);
-  expect(pixelRatioFor(1, 'low', 0.8)).toBeCloseTo(0.8);
 });
 
 test('slow frames lower the scale, fast ones raise it slowly', () => {

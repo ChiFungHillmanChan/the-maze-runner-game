@@ -28,6 +28,8 @@ const slotsOf = (place: PlaceId) => SLOTS.filter((s) => s.place === place).map((
 
 /** The pinned hash of the built graph (see its test). */
 const PINNED = 43877071;
+/** The pinned hash of the routes (see its test). */
+const PINNED_ROUTES = 2300410589;
 
 const prop = (id: string): BaseProp => BASE_PROPS.find((p) => p.id === id)!;
 const CAGE = BASE_PROPS.find((p) => p.kind === 'cage')!;
@@ -335,5 +337,21 @@ describe('the walk graph (spec §6)', () => {
     WALK_GRAPH.nodes.forEach((n, i) => feed(`${i}:${n.x},${n.z}|${WALK_GRAPH.adj[i].join(',')};`));
     expect(WALK_GRAPH.nodes.length).toBe(WALK_GRAPH.adj.length);
     expect(h).toBe(PINNED);
+  });
+
+  test('the routes are pinned: every slot of every place to the next place\'s first, point for point', () => {
+    // FNV-1a 32-bit over each route's length and points. A build in steps must join each place spot to the same nodes.
+    let h = 0x811c9dc5;
+    const feed = (text: string) => {
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    };
+    for (let i = 0; i < PLACES.length; i++) {
+      const to = { place: PLACES[(i + 1) % PLACES.length], slot: 0 };
+      for (let slot = 0; slot < PLACE_SLOTS[PLACES[i]]; slot++) {
+        const r = routeBetween({ place: PLACES[i], slot }, to);
+        feed(`${PLACES[i]}:${slot}:${r.length}:${r.points.map((p) => `${p.x},${p.z}`).join(' ')};`);
+      }
+    }
+    expect(h).toBe(PINNED_ROUTES);
   });
 });

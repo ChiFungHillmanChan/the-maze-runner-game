@@ -124,6 +124,10 @@ export function presetAction(picked: Choice, chosen: Choice, lowered: boolean): 
   return picked === chosen && !lowered ? 'none' : 'choose';
 }
 
+export const TEST_AGAIN = 'Test again';
+/** Test again while its test runs, the button disabled. */
+export const TESTING_BUTTON = 'Testing…';
+
 /** The Graphics tab, built once; `render` shows the settings and `info` as they are now. */
 export interface GraphicsTab {
   readonly root: HTMLElement;
@@ -134,9 +138,10 @@ const COST_CLASS: Record<Cost, string> = { light: 'light', medium: 'medium', hea
 
 /**
  * The Graphics tab for `g`. It subscribes to the controller once and redraws on every change; the caller also calls
- * `render` when it shows the tab, so `info` (the screen may have changed) is read afresh. `onTest` null hides Test again.
+ * `render` when it shows the tab, so `info` (the screen may have changed) is read afresh. `onTest` runs the test and
+ * settles when it has: until then Test again reads TESTING_BUTTON, disabled (R18d). Null hides it.
  */
-export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () => ChipInfo, onTest: (() => void) | null): GraphicsTab {
+export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () => ChipInfo, onTest: (() => Promise<void>) | null): GraphicsTab {
   const root = el(doc, 'div', 'gfx');
   /** Each part's redraw, run in order by render. */
   const draws: (() => void)[] = [];
@@ -150,7 +155,19 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   text.append(name, tested);
   const device = el(doc, 'div', 'gfx-device');
   device.append(text);
-  if (onTest) device.append(button(doc, 'Test again', onTest, 'menu-button'));
+  if (onTest) {
+    const test = button(doc, TEST_AGAIN, () => {
+      if (test.disabled) return;
+      test.disabled = true;
+      test.textContent = TESTING_BUTTON;
+      const done = (): void => {
+        test.disabled = false;
+        test.textContent = TEST_AGAIN;
+      };
+      onTest().then(done, done);
+    }, 'menu-button');
+    device.append(test);
+  }
   draws.push(() => {
     const i = info();
     chip.textContent = i.name;

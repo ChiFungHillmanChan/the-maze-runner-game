@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import {
   HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, canvasClickLocks, pauseReason, runLocked, soundHeld, viewHeld,
 } from '../../src/game/pause';
+import { RunControl, type ControlHost } from '../../src/game/runControl';
 import { controlsShown } from '../../src/game/touch';
 
 test('pauseReason (Review Focus 5)', () => {
@@ -161,4 +162,29 @@ test('a canvas click during a talk takes no lock', () => {
   expect(canvasClickLocks(false, false)).toBe(true);
   expect(canvasClickLocks(true, false)).toBe(false); // the pen's cursor needs Done
   expect(canvasClickLocks(true, true)).toBe(false);
+});
+
+/** A RunControl on a stand-in canvas and run: enough to ask it whether a frame draws. */
+function control(drawGate?: (now: number) => boolean): RunControl {
+  const target = { addEventListener() {}, removeEventListener() {} };
+  const canvas = { ...target, ownerDocument: target } as unknown as HTMLCanvasElement;
+  const host = { ui: { journal: {} }, drawGate } as unknown as ControlHost;
+  return new RunControl(host, canvas, false);
+}
+
+test('drawDue: a frame of play draws when the draw gate (the frame-rate limit) lets it, and every frame with no gate', () => {
+  const at = (c: RunControl, held: boolean) => Array.from({ length: 6 }, (_, i) => c.drawDue(1000 + i * 16, held));
+  expect(at(control(), false)).toEqual([true, true, true, true, true, true]);
+  let n = 0;
+  const asked: number[] = [];
+  const alternate = control((now) => {
+    asked.push(now);
+    return n++ % 2 === 0;
+  });
+  expect(at(alternate, false)).toEqual([true, false, true, false, true, false]);
+  expect(asked).toEqual([1000, 1016, 1032, 1048, 1064, 1080]); // asked with the frame's own time
+  // A held view the held redraw skips never asks the gate, so a skipped frame does not count against the limit.
+  asked.length = 0;
+  expect(at(alternate, true)).toEqual([true, false, false, false, false, false]);
+  expect(asked).toEqual([1000]);
 });

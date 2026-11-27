@@ -86,34 +86,45 @@ export function sectorOfCell(c: number): number {
   return c >= 0 && c < CELL_COUNT ? SECTOR_OF_CELL[c] : zoneOf(c);
 }
 
-let candidateBuilds = 0;
-/** How many times the landmark candidates have been built: 1 once anything has placed landmarks, 0 before. */
-export const landmarkBuilds = (): number => candidateBuilds;
+let zoneBuilds = 0;
+/** How many zones' landmark candidates have been built: 6 once everything has placed landmarks, 0 before. */
+export const landmarkZoneBuilds = (): number => zoneBuilds;
+/** How many times every zone's landmark candidates have been built: 1 once anything has placed landmarks, 0 before. */
+export const landmarkBuilds = (): number => Math.floor(zoneBuilds / SECTORS.length);
 
-function buildLandmarkCandidates(): number[][][] {
-  candidateBuilds++;
-  const out = SECTORS.map((s) => s.landmarks.map((): number[] => []));
+/** One zone's candidates, [slot]: its cells, in cell order, that stand in the slot's ring band. */
+function buildZoneCandidates(zone: number): number[][] {
+  zoneBuilds++;
+  const out = CONFIG.LANDMARK_RINGS.map((): number[] => []);
+  const bands = CONFIG.LANDMARK_RINGS;
   for (let c = 0; c < CELL_COUNT; c++) {
-    const z = sectorOfCell(c);
-    if (z < 0) continue;
-    const r = ringDist(c);
-    CONFIG.LANDMARK_RINGS.forEach(([lo, hi], slot) => {
-      if (r >= lo && r <= hi) out[z][slot].push(c);
-    });
+    if (SECTOR_OF_CELL[c] !== zone) continue;
+    const r = Math.max(Math.abs((c % N) - CENTER), Math.abs(Math.floor(c / N) - CENTER)); // ringDist, without its array
+    for (let slot = 0; slot < bands.length; slot++) if (r >= bands[slot][0] && r <= bands[slot][1]) out[slot].push(c);
   }
   return out;
 }
 
 /**
- * Cells eligible for each zone's landmark slots, [zone][slot] (depends on geometry only), built on first use and then
- * kept: nothing at module load pays for it. Warmed while the title idles (people/warm.ts).
+ * Cells eligible for each zone's landmark slots, [slot] (depends on geometry only), built a zone at a time on first use
+ * and then kept: nothing at module load pays for it. Warmed while the title idles, a zone per turn (people/warm.ts).
  */
-let landmarkCandidates: number[][][] | undefined;
-const candidates = (): number[][][] => (landmarkCandidates ??= buildLandmarkCandidates());
+const zoneCandidates: (number[][] | undefined)[] = SECTORS.map(() => undefined);
 
-/** Builds the landmark candidates now if they are not built yet. */
+/** Zone `zone`'s candidates per landmark slot, built if they are not yet. Throws for a zone there is not. */
+export function landmarkCandidates(zone: number): readonly (readonly number[])[] {
+  if (!Number.isInteger(zone) || zone < 0 || zone >= SECTORS.length) throw new RangeError(`there is no zone ${zone}`);
+  return (zoneCandidates[zone] ??= buildZoneCandidates(zone));
+}
+
+/** Builds zone `zone`'s landmark candidates now if they are not built yet. */
+export function warmLandmarkZone(zone: number): void {
+  landmarkCandidates(zone);
+}
+
+/** Builds every zone's landmark candidates now if they are not built yet. */
 export function warmLandmarks(): void {
-  candidates();
+  for (let z = 0; z < SECTORS.length; z++) warmLandmarkZone(z);
 }
 
 /**
@@ -122,7 +133,7 @@ export function warmLandmarks(): void {
  */
 export function placeLandmarks(seed: number, sealed: Sealed): Landmark[] {
   return SECTORS.flatMap((s) => s.landmarks.map((l, slot) => {
-    const cells = candidates()[s.id][slot].filter((c) => !inSealed(sealed, c));
+    const cells = landmarkCandidates(s.id)[slot].filter((c) => !inSealed(sealed, c));
     return { zone: s.id, slot, kind: l.kind, name: l.name, cell: rngFor(seed, 'landmark', s.id, slot).pick(cells) };
   }));
 }

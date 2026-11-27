@@ -20,7 +20,7 @@ const { FINAL, FIRE } = CONFIG;
 /** How far past the exit's wall the ending's `beyond` anchor lies: the grass the column walks out onto. */
 const BEYOND_METRES = 8;
 
-const MISSED_TOAST = 'Tonight is not the night. You are not home. Rook will keep it for tomorrow.';
+const MISSED_TOAST = 'Tonight is not the night. You are not home. Rook will keep it for the next dusk.';
 
 type Final = NonNullable<StorySave['final']>;
 

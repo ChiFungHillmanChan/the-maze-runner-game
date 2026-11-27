@@ -1,14 +1,21 @@
-import { warmLandmarks } from '../core/sectors';
+import { SECTORS, warmLandmarkZone } from '../core/sectors';
 import { PLACE_SLOTS } from './places';
-import { WALK_GRAPH } from './walkGraph';
+import { WALK_GRAPH_SLICES, advanceWalkGraph } from './walkGraph';
 
 /**
- * Does now the builds that are put off until first use, so that the click that starts a run doesn't pay for them: the
- * base's places, the walk graph that joins them, and the zones' landmark candidates. The page calls it while the title
- * sits idle. Each build is kept, so a second call does nothing, and it only reads: calling it never changes a world.
+ * The builds that are put off until first use, as short steps in the order to run them: the base's places (the spots),
+ * the walk graph that joins them (WALK_GRAPH_SLICES slices), and each zone's landmark candidates. The page runs one per
+ * idle slice while the title sits idle, so the click that starts a run doesn't pay for them. Each step only reads or
+ * builds what the game would build on first use, and each is kept, so running a step again does nothing: running them
+ * never changes a world, and the game reads the same whichever steps have run.
  */
+export const WARM_STEPS: readonly (() => void)[] = [
+  () => void PLACE_SLOTS.cookhouse,
+  ...Array.from({ length: WALK_GRAPH_SLICES }, () => advanceWalkGraph),
+  ...SECTORS.map((s) => () => warmLandmarkZone(s.id)),
+];
+
+/** Does every step now, one after another. */
 export function warmStartup(): void {
-  void PLACE_SLOTS.cookhouse; // the spots
-  void WALK_GRAPH.nodes; // the graph over them
-  warmLandmarks();
+  for (const step of WARM_STEPS) step();
 }

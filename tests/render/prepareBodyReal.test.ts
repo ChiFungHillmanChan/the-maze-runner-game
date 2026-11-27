@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
 import { prepareBody } from '../../src/render/characters';
 
@@ -80,5 +80,22 @@ test('a body\'s bounds from its parts\' accessor min and max are its vertices\' 
       expect(fromParts.min[k], `${id} min ${k}`).toBeCloseTo(fromVertices.min[k], 6);
       expect(fromParts.max[k], `${id} max ${k}`).toBeCloseTo(fromVertices.max[k], 6);
     }
+  }
+});
+
+test('no real body\'s bind bounds are read from its vertices: every part has its box and none has morph targets', async () => {
+  const vertexPass = vi.spyOn(THREE.Box3.prototype, 'setFromBufferAttribute');
+  try {
+    for (const id of BODY_IDS) {
+      const { scene } = await parseGlb(`${id}.glb`);
+      scene.traverse((o) => {
+        const m = o as THREE.SkinnedMesh;
+        if (m.isSkinnedMesh) expect(m.geometry.morphAttributes.position, id).toBeUndefined();
+      });
+      prepareBody(scene);
+    }
+    expect(vertexPass).not.toHaveBeenCalled();
+  } finally {
+    vertexPass.mockRestore();
   }
 });

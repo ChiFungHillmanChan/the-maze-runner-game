@@ -322,13 +322,23 @@ function propPlace(c: PropCue, a: AnchorCtx): Placed | null {
   }
 }
 
-/** The props the cues have set by `t`, last state each. A prop that cannot be placed is left out: a frame never throws for one. */
+/**
+ * A prop's yaw in the prop frame (`PropView.yaw`, three's `rotation.y`, +z the prop's front) from a scene `At`'s yaw. A
+ * scene's yaw is the people's: forward is (sin yaw, -cos yaw). Three turns the opposite way about the vertical, so the
+ * one is the other's negative. Written `0 - yaw` so a yaw of 0 stays 0, never -0.
+ */
+export const propYawFromScene = (yaw: number): number => 0 - yaw;
+
+/**
+ * The props the cues have set by `t`, last state each, in the prop frame (each cue's yaw goes through `propYawFromScene`).
+ * A prop that cannot be placed is left out: a frame never throws for one.
+ */
 function propsAt(s: Scene, t: number, a: AnchorCtx): PropView[] {
   const last = new Map<StoryPropId, PropCue>();
   for (const c of byTime(s.cues)) if (c.kind === 'prop' && c.t <= t) last.set(c.id, c);
   return [...last.values()].flatMap((c) => {
     const p = propPlace(c, a);
-    return p ? [{ id: c.id, state: c.state, x: p.x, z: p.z, yaw: p.yaw }] : [];
+    return p ? [{ id: c.id, state: c.state, x: p.x, z: p.z, yaw: propYawFromScene(p.yaw) }] : [];
   });
 }
 

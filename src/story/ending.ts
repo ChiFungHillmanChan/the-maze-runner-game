@@ -7,13 +7,13 @@ import type { StorySave } from './state';
 
 // The final run's people (C24, C25): who follows the player out, and where each of the cast ends up when the door opens.
 
-/** Who is in the base and up: everyone in `poses` but those out past the gate (`away`) and those asleep in their huts. */
+/** Who is in the base (P4-X20): everyone in `poses` but those out past the gate (`away`). Sleepers are present: they wake and join. */
 export function presentIds(c: Pick<StoryCtx, 'poses'>): NpcId[] {
-  return c.poses.filter((p) => p.activity !== 'away' && p.activity !== 'sleep').map((p) => p.id);
+  return c.poses.filter((p) => p.activity !== 'away').map((p) => p.id);
 }
 
 /**
- * C24's column: everyone present (`presentIds`), alive and trusting the player at CONFIG.FINAL.trustLevel or more, the
+ * C24's column: everyone present (`presentIds`: in the base, asleep or not), alive and trusting the player at CONFIG.FINAL.trustLevel or more, the
  * most trusting first. People with the same trust keep the cast's order.
  */
 export function columnFor(c: StoryCtx): NpcId[] {

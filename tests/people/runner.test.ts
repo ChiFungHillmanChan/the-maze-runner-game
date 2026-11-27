@@ -80,7 +80,8 @@ describe('runner state', () => {
     setFlag(home, 'rescue', 15);
     for (const day of [PELL_DAY, PELL_DAY + 20]) expect(pellForecastDue(r, home, day), `home ${day}`).toBe(false);
     // Left or lost: from the day and the trust Phase 3 set, no earlier.
-    for (const rescue of ['rescue.left', 'rescue.lost']) {
+    // `rescue.alone`: a freed Ivo nobody fetched made his own way back, so Pell's comes too.
+    for (const rescue of ['rescue.left', 'rescue.lost', 'rescue.alone']) {
       expect(pellForecastDue(r, withPell(PELL_TRUST, rescue), PELL_DAY - 1), `${rescue} early`).toBe(false);
       expect(pellForecastDue(r, withPell(PELL_TRUST - 1, rescue), PELL_DAY), `${rescue} wary`).toBe(false);
       expect(pellForecastDue(r, withPell(PELL_TRUST, rescue), PELL_DAY), rescue).toBe(true);

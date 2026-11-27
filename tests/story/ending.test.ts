@@ -33,17 +33,17 @@ describe('the column', () => {
     c.people.trust.oren = c.people.trust.rook + 5;
     c.people.trust.cass = c.people.trust.mara + 3;
     expect(columnFor(c)).toEqual(['oren', 'rook', 'cass', 'mara', 'kit']);
-    // A death, an absence and the player's own sleeping off stage change the column.
+    // A death and an absence change the column.
     killNpc(c.people, 'oren', FINAL_DAY);
     c.poses = c.poses.filter((p) => p.id !== 'rook').map((p) => (p.id === 'cass' ? { ...p, activity: 'away' as const } : p));
     expect(columnFor(c)).toEqual(['mara', 'kit']);
   });
 
-  test('someone asleep in their hut is not in the column, and the column and presentIds agree', () => {
+  test('someone asleep in their hut wakes and joins the column; someone away does not; the column and presentIds agree', () => {
     const c = ctxFor({ rook: 2, mara: 2, kit: 2 });
     c.poses = c.poses.map((p) => (p.id === 'mara' ? { ...p, activity: 'sleep' as const } : p.id === 'kit' ? { ...p, activity: 'away' as const } : p));
-    expect(columnFor(c)).toEqual(['rook']);
-    expect(presentIds(c)).toEqual(CAST.map((d) => d.id).filter((id) => id !== 'mara' && id !== 'kit'));
+    expect(columnFor(c)).toEqual(['rook', 'mara']);
+    expect(presentIds(c)).toEqual(CAST.map((d) => d.id).filter((id) => id !== 'kit'));
   });
 
   test('level 2 is the line: the config says so, and one below it stays', () => {
