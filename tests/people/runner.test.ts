@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import {
   becomeRunner, copyRunner, grantForecast, hasMap, mapStage, newRunner, pellForecastDue, readRunner, runnerStatusOn, type RunnerSave,
 } from '../../src/people/runner';
-import { LAST_DAY, SPECIALS, newPeople, trustLevel, type PeopleSave } from '../../src/people/state';
+import { LAST_DAY, SPECIALS, newPeople, setFlag, trustLevel, type PeopleSave } from '../../src/people/state';
 
 // The player's own running (spec §7 beat 5, §8): the runner test's pass, its best time, and how deep a forecast the
 // Chart House map holds. Pure; save v4 carries it.
@@ -11,9 +11,11 @@ import { LAST_DAY, SPECIALS, newPeople, trustLevel, type PeopleSave } from '../.
 const { forecast: FORECAST, pellDay: PELL_DAY } = CONFIG.MAP;
 /** The trust at which Pell's special opens: the first of TRUST.levels at its level. */
 const PELL_TRUST = CONFIG.TRUST.levels[SPECIALS.pell!.level - 1];
-const withPell = (trust: number): PeopleSave => {
+/** Pell at `trust`, with the rescue settled by `rescue` (a flag the story sets: Ivo left or lost; none for a rescue still to come). */
+const withPell = (trust: number, rescue: string | null = 'rescue.left'): PeopleSave => {
   const p = newPeople();
   p.trust.pell = trust;
+  if (rescue !== null) setFlag(p, rescue, 15);
   return p;
 };
 const passed = (day: number, seconds = 25): RunnerSave => {
@@ -65,6 +67,24 @@ describe('runner state', () => {
     expect(r.forecast).toBe(FORECAST.pell);
     expect(pellForecastDue(r, withPell(PELL_TRUST), PELL_DAY)).toBe(false);
     expect(pellForecastDue(r, withPell(PELL_TRUST), PELL_DAY + 1)).toBe(false);
+    expect(FORECAST.pell).toBe(3); // tomorrow and the two nights after
+  });
+
+  test("Pell's forecast waits for the rescue: never after home, and from MAP.pellDay at level 2 after leave or lost", () => {
+    const r = passed(6);
+    // The rescue still to come, or not yet settled: nothing, on any day, at any trust.
+    for (const day of [PELL_DAY, PELL_DAY + 20]) expect(pellForecastDue(r, withPell(CONFIG.TRUST.max, null), day), `none ${day}`).toBe(false);
+    expect(pellForecastDue(r, withPell(CONFIG.TRUST.max, 'rescue.found'), PELL_DAY)).toBe(false);
+    // Ivo brought home: the rescue's own forecast came, and Pell's never does.
+    const home = withPell(CONFIG.TRUST.max, 'rescue.home');
+    setFlag(home, 'rescue', 15);
+    for (const day of [PELL_DAY, PELL_DAY + 20]) expect(pellForecastDue(r, home, day), `home ${day}`).toBe(false);
+    // Left or lost: from the day and the trust Phase 3 set, no earlier.
+    for (const rescue of ['rescue.left', 'rescue.lost']) {
+      expect(pellForecastDue(r, withPell(PELL_TRUST, rescue), PELL_DAY - 1), `${rescue} early`).toBe(false);
+      expect(pellForecastDue(r, withPell(PELL_TRUST - 1, rescue), PELL_DAY), `${rescue} wary`).toBe(false);
+      expect(pellForecastDue(r, withPell(PELL_TRUST, rescue), PELL_DAY), rescue).toBe(true);
+    }
   });
 
   test('grantForecast never lowers the depth', () => {
