@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import type { Phase, TimePoint } from '../../../src/core/clock';
-import { EnvLight, pmremBaker, warmEnv, type EnvBaker, type EnvReport } from '../../../src/render/gfx/envLight';
+import { EnvLight, envFixed, pmremBaker, warmEnv, type EnvBaker, type EnvReport } from '../../../src/render/gfx/envLight';
+import { denyFloatTargets } from '../../../src/render/gfx/finish';
 import {
   ENV_HEMI, ENV_JUMP, ENV_MIN_GAP_MS, HELD_DAY, HELD_NIGHT, envKey, envMoved, heldIntensity, heldMap, type EnvKey, type EnvMode,
 } from '../../../src/render/gfx/envPolicy';
@@ -90,6 +91,24 @@ test('warmEnv: one throwaway bake of the day sky, freed; nothing once the render
   pmremBaker(baked.renderer).bake(new THREE.Scene()); // a run built first
   warmEnv(baked.renderer);
   expect(pmrem.targets.length).toBe(targets + 2);
+});
+
+test('R5-12: envFixed: off without half-float targets, and under ?float=0 (denyFloatTargets); else the dev server\'s ?env=', () => {
+  expect(envFixed(fakeRenderer(false).renderer)).toBe('off');
+  const denied = fakeRenderer();
+  expect(envFixed(denied.renderer)).toBeUndefined();
+  denyFloatTargets(denied.renderer);
+  expect(envFixed(denied.renderer)).toBe('off');
+  const made = pmrem.made.length, targets = pmrem.targets.length;
+  warmEnv(denied.renderer);
+  expect([pmrem.made.length, pmrem.targets.length]).toEqual([made, targets]);
+  vi.stubGlobal('location', { search: '?env=live' });
+  try {
+    expect(envFixed(fakeRenderer().renderer)).toBe('live');
+    expect(envFixed(denied.renderer)).toBe('off'); // no half-float targets wins over the dev server's ?env=
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test('R5-10: warmEnv bakes nothing on a device without half-float targets, nor under the dev server\'s ?env=off', () => {

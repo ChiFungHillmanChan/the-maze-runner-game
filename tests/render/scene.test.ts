@@ -4,7 +4,7 @@ import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
-import { Finish } from '../../src/render/gfx/finish';
+import { Finish, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
 import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
 import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
 import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
@@ -196,7 +196,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
    * container, and a window that records its resize listener. What createScene touches of the window:
    * devicePixelRatio / innerWidth / innerHeight / add- and removeEventListener.
    */
-  function rig(start: Parameters<typeof createScene>[1], w = 1920, h = 1080, dpr = 2, float = true) {
+  /** `float`: whether the device draws into half-float targets; 'denied', the dev server's ?float=0 (main.ts denies them before createScene). */
+  function rig(start: Parameters<typeof createScene>[1], w = 1920, h = 1080, dpr = 2, float: boolean | 'denied' = true) {
     const size = { w, h, reads: 0 };
     const container = {
       get clientWidth() { size.reads++; return size.w; },
@@ -209,8 +210,9 @@ describe('the scene kit keeps the old Graphics row working', () => {
       addEventListener: (_: string, f: () => void) => { win.onResize = f; },
       removeEventListener: () => {},
     });
-    const fake = fakeRenderer({ parent: container, float });
+    const fake = fakeRenderer({ parent: container, float: float !== false });
     const { renderer, sets } = fake;
+    if (float === 'denied') denyFloatTargets(renderer);
     /** The renderer's own draw and compile, before createScene. */
     const own = { render: renderer.render, compile: renderer.compile, compileAsync: renderer.compileAsync };
     const kit = createScene(renderer, start);
@@ -952,6 +954,25 @@ describe('the scene kit keeps the old Graphics row working', () => {
         expect(kit.lights.hemi.intensity).toBeCloseTo((sky.ambient + share) * (0.05 + 0.95 * 0.3), 12);
       }
       expect(share0(kit)).toBeGreaterThan(0);
+      fake.fire('webglcontextrestored');
+      applySky(NOON, kit.lights, kit.scene);
+      expect([baker.maps.length, baker.timed]).toEqual([0, 0]);
+      expect(kit.scene.environment).toBeNull();
+      kit.dispose();
+    });
+    test('R5-12: the dev server\'s ?float=0 (denyFloatTargets before the scene, as main.ts does) is such a device: no environment for the session, nothing baked', () => {
+      const { kit, renderer, fake } = rig('high', 1920, 1080, 2, 'denied');
+      expect(renderer.extensions.has('EXT_color_buffer_float')).toBe(true); // the chip could; the run is told it cannot
+      expect(floatTargets(renderer)).toBe(false);
+      void kit.compile();
+      const baker = latest();
+      for (const [phase, t] of [['day', 300], ['dusk', 30], ['night', 75], ['dawn', 5]] as const) {
+        const sky = skyAt({ day: 1, phase, t });
+        applySky(sky, kit.lights, kit.scene);
+        expect(kit.scene.environment).toBeNull();
+        expect(kit.lights.hemi.intensity).toBeGreaterThan(sky.ambient); // the hemisphere carries the share
+      }
+      kit.applyGraphics(presetValues('low', DEVICE), 1);
       fake.fire('webglcontextrestored');
       applySky(NOON, kit.lights, kit.scene);
       expect([baker.maps.length, baker.timed]).toEqual([0, 0]);
