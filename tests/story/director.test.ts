@@ -96,8 +96,11 @@ test('a follower keeps their spacing on the trail behind the player, and waits w
   const r = rig([pose('ivo', { x: start.x + 1, z: start.z })]);
   Object.assign(r.player, { x: start.x, z: start.z, yaw: 0 });
   const call: StageCall = { id: 'ivo', role: { kind: 'follow', spacing: ESCORT.spacing } };
-  // No trail yet: he stands where he is, turned to the player.
-  expect(r.of(r.step([call]), 'ivo')).toMatchObject({ x: start.x + 1, z: start.z, motion: 'idle' });
+  // Never stood by the story, and no trail yet: he starts just behind the player, not where the sim has him, and waits.
+  const first = r.of(r.step([call]), 'ivo')!;
+  expect(first).toMatchObject({ motion: 'idle' });
+  expect(first.x).toBeCloseTo(start.x, 5);
+  expect(first.z).toBeCloseTo(start.z + ESCORT.spacing, 5);
   let last = r.of(r.step([call]), 'ivo')!;
   // The player walks north (-z) at a walk for 3 s.
   for (let i = 0; i < 180; i++) {
@@ -151,6 +154,44 @@ test('a jump of the player starts the trail afresh: a follower waits rather than
   r2.d.jump();
   r2.player.z -= CONFIG.PLAYER.walk * STEP;
   expect(r2.of(r2.step([call]), 'ivo')).toMatchObject({ x: held.x, z: held.z, motion: 'idle' });
+});
+
+test("after a reload the column starts just behind the player, never at the sim's spots across the buildings", () => {
+  // A death in the final run reloads its dusk: the story has stood nobody yet, and the sim has them at the dusk routine.
+  const start = placeSpot('campfire', 0);
+  const ids = ['mara', 'kit', 'rook'] as const;
+  const r = rig(ids.map((id, i) => pose(id, { x: start.x + 30 + i, z: start.z - 25 })));
+  Object.assign(r.player, { x: start.x, z: start.z, yaw: 0 });
+  const column: StageCall[] = ids.map((id, index) => ({ id, role: { kind: 'column', index } }));
+  const out = r.step(column);
+  for (const id of ids) {
+    const p = r.of(out, id)!;
+    expect(Math.hypot(p.x - start.x, p.z - (start.z + ESCORT.spacing)), id).toBeLessThan(1e-6);
+  }
+  // As the player walks on they take their places on the trail, each columnSpacing further back.
+  let last: readonly StagePose[] = out;
+  for (let i = 0; i < 240; i++) {
+    r.player.z -= CONFIG.PLAYER.walk * STEP;
+    last = r.step(column);
+  }
+  ids.forEach((id, i) => {
+    const p = r.of(last, id)!;
+    expect(p.z - r.player.z, id).toBeCloseTo((i + 1) * ESCORT.columnSpacing, 1);
+    expect(p.x, id).toBeCloseTo(r.player.x, 2);
+  });
+});
+
+test("a scene that ends with a jump leaves its actors where it ended: the column walks on from there", () => {
+  const r = rig();
+  const fire = placeSpot('campfire', 0);
+  Object.assign(r.player, { x: fire.x, z: fire.z, yaw: 0 });
+  const column: StageCall[] = [{ id: 'mara', role: { kind: 'column', index: 0 } }];
+  const actor = { who: 'mara' as const, x: fire.x + 3, z: fire.z + 2, yaw: 1, motion: 'idle' as const };
+  // The scene hands the player back (a jump), and its last frame is staged with no time.
+  r.d.jump();
+  r.step(column, [actor], 0);
+  const next = r.of(r.step(column), 'mara')!;
+  expect(Math.hypot(next.x - actor.x, next.z - actor.z)).toBeLessThan(CONFIG.PLAYER.sprint * 1.25 * STEP + 1e-6);
 });
 
 test('a guide walks the route and waits for a player who has fallen behind', () => {

@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { NpcId } from '../people/cast';
-import type { Pt, StageCall, StoryCtx } from './beat';
+import type { Pt, StageCall, StoryCtx, StoryPlayer } from './beat';
 import { Trail, followAt, newGuide, stepGuide, type Guide } from './escort';
 import type { SceneMotion } from './ids';
 import type { SceneFrame } from './scene';
@@ -40,6 +40,10 @@ const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** A walk's motion ends where they stand: a released walker stands; one sitting, lying or hurt stays so. */
 const settled = (m: SceneMotion): SceneMotion => (m === 'walk' || m === 'jog' || m === 'crouchWalk' ? 'idle' : m);
+
+/** Just behind the player, ESCORT.spacing back from where they face, facing as they do. */
+const behind = (p: StoryPlayer, id: NpcId): StagePose =>
+  ({ id, x: p.x - Math.sin(p.yaw) * ESCORT.spacing, z: p.z + Math.cos(p.yaw) * ESCORT.spacing, yaw: p.yaw, motion: 'idle' });
 
 const sameRoute = (a: readonly Pt[], b: readonly Pt[]): boolean =>
   a === b || (a.length === b.length && a.every((p, i) => p.x === b[i].x && p.z === b[i].z));
@@ -118,18 +122,17 @@ export class Director {
   /** Where `call` stands this step. */
   private place(c: StoryCtx, call: StageCall, dt: number): StagePose {
     const { id, role } = call;
-    const from = this.from(c, id);
     switch (role.kind) {
       case 'hold':
         return { id, x: role.spot.x, z: role.spot.z, yaw: role.spot.yaw, motion: role.motion ?? 'idle' };
       case 'hidden':
-        return { ...from, motion: 'idle', hidden: true };
+        return { ...this.from(c, id), motion: 'idle', hidden: true };
       case 'follow':
-        return this.chase(from, followAt(this.trail, 0, role.spacing), c.player, dt);
+        return this.chase(this.fromFollowing(c, id), followAt(this.trail, 0, role.spacing), c.player, dt);
       case 'column':
-        return this.chase(from, followAt(this.trail, role.index, ESCORT.columnSpacing), c.player, dt);
+        return this.chase(this.fromFollowing(c, id), followAt(this.trail, role.index, ESCORT.columnSpacing), c.player, dt);
       case 'guide':
-        return this.guide(from, role.route, c.player, dt);
+        return this.guide(this.from(c, id), role.route, c.player, dt);
     }
   }
 
@@ -139,8 +142,17 @@ export class Director {
     if (last) return { id, x: last.x, z: last.z, yaw: last.yaw, motion: last.motion };
     const pose = c.poses.find((p) => p.id === id);
     if (pose) return { id, x: pose.x, z: pose.z, yaw: pose.yaw, motion: 'idle' };
-    const p = c.player;
-    return { id, x: p.x - Math.sin(p.yaw) * ESCORT.spacing, z: p.z + Math.cos(p.yaw) * ESCORT.spacing, yaw: p.yaw, motion: 'idle' };
+    return behind(c.player, id);
+  }
+
+  /**
+   * Where a follower, or one of the column, starts: as the story stood them last, else just behind the player. Never as
+   * the people have them: a follower nobody has stood yet is one after a reload or a Continue (the final run's dusk),
+   * where the sim has them at their routine's spot, and the chase to the trail would cut through the buildings between.
+   */
+  private fromFollowing(c: StoryCtx, id: NpcId): StagePose {
+    const last = this.shown.get(id);
+    return last ? { id, x: last.x, z: last.z, yaw: last.yaw, motion: last.motion } : behind(c.player, id);
   }
 
   /** A follower closes on `to`, their place on the trail (none yet: they wait where they are), facing the player when still. */
