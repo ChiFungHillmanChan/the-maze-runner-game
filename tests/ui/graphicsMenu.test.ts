@@ -10,10 +10,10 @@ test('rows follow the design, and stage 0 shows only what exists', () => {
   expect(visibleRows(AVAILABLE).map((r) => r.key)).toEqual(['resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
 });
 
-test('each row: its cost tag and a one-line hint, Smoothing saying it waits for a restart', () => {
+test('each row: its cost tag and a one-line hint; Smoothing applies at once, so its hint says no more than what it does', () => {
   expect(ROWS.map((r) => r.cost)).toEqual(['heavy', 'saves power', 'heavy', 'heavy', 'heavy', 'medium', 'light', 'memory', 'medium', 'light', null, null]);
   for (const r of ROWS) expect(r.hint).toMatch(/^[A-Z0-9].{10,}\.$/);
-  expect(ROWS.find((r) => r.key === 'smoothing')?.hint).toContain('Takes effect on restart.');
+  expect(ROWS.find((r) => r.key === 'smoothing')?.hint).toBe('Removes jagged edges (anti-aliasing).');
   expect(ROWS[0].hint).toBe('The sharpest it draws. Dynamic lowers it a little when the game slows, and raises it back when it can.'); // R17a
 });
 

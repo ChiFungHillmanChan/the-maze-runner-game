@@ -2,10 +2,26 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { applyGraphics, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
+import { applyGraphics, createRenderer, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
+import { Finish } from '../../src/render/gfx/finish';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyAt } from '../../src/render/sky';
+import { fakeRenderer } from './fakeRenderer';
+
+/** What createRenderer asked of the WebGL context: Node has none, so the renderer is a stand-in that records it. */
+const made = vi.hoisted(() => ({ params: [] as unknown[] }));
+vi.mock('three', async (orig) => {
+  const real = await orig<typeof import('three')>();
+  class WebGLRenderer {
+    domElement = {};
+    debug = { checkShaderErrors: false };
+    shadowMap = { enabled: true, type: 0 };
+    outputColorSpace = '';
+    constructor(params: unknown) { made.params.push(params); }
+  }
+  return { ...real, WebGLRenderer };
+});
 
 describe('the camera\'s far plane follows the fog', () => {
   test('130 m by day as before, and about 10 m past the 25 m night fog', () => {
@@ -128,10 +144,9 @@ describe('the scene kit keeps the old Graphics row working', () => {
   const DEVICE = { touch: false, shortSide: 1080 };
 
   /**
-   * The smallest fake createScene runs on: a renderer with a canvas whose parent is a sized container, and a window that
-   * records its resize listener. What createScene touches: domElement.parentElement (clientWidth/Height),
-   * get/setPixelRatio, setSize, shadowMap.enabled, and window.devicePixelRatio / innerWidth / innerHeight /
-   * add- and removeEventListener.
+   * The smallest fake createScene runs on: a renderer (fakeRenderer.ts) with a canvas whose parent is a sized
+   * container, and a window that records its resize listener. What createScene touches of the window:
+   * devicePixelRatio / innerWidth / innerHeight / add- and removeEventListener.
    */
   function rig(start: Parameters<typeof createScene>[1], w = 1920, h = 1080, dpr = 2) {
     const size = { w, h, reads: 0 };
@@ -146,17 +161,10 @@ describe('the scene kit keeps the old Graphics row working', () => {
       addEventListener: (_: string, f: () => void) => { win.onResize = f; },
       removeEventListener: () => {},
     });
-    let ratio = 1;
-    const sets: number[] = [];
-    const renderer = {
-      domElement: { parentElement: container },
-      getPixelRatio: () => ratio,
-      setPixelRatio: (r: number) => { ratio = r; sets.push(r); },
-      setSize: () => {},
-      shadowMap: { enabled: false },
-    } as unknown as THREE.WebGLRenderer;
+    const fake = fakeRenderer({ parent: container });
+    const { renderer, sets } = fake;
     const kit = createScene(renderer, start);
-    return { kit, renderer, size, win, sets, ratio: () => ratio };
+    return { kit, renderer, size, win, sets, ratio: fake.ratio, fake };
   }
   const ratioOf = (preset: 'low' | 'medium' | 'high', scale: number, w = 1920, h = 1080, dpr = 2) =>
     pixelRatioForBudget(w, h, dpr, presetValues(preset, DEVICE).pixelBudget, scale);
@@ -171,7 +179,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
 
   test('setQuality to another tier applies that tier\'s preset', () => {
     const { kit, renderer, ratio } = rig('high');
-    expect(kit.setQuality('low', 1)).toBe(false); // high -> low keeps shadows on (1024)
+    expect(kit.setQuality('low', 1)).toBe(true); // high -> low keeps shadows on (1024), but draws straight to the screen
     expect(kit.lights.sun.shadow.mapSize.x).toBe(1024);
     expect(kit.lights.sun.shadow.radius).toBe(1);
     expect(ratio()).toBeCloseTo(ratioOf('low', 1));
@@ -181,7 +189,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
 
   test('the same tier and scale again does nothing: no ratio set, no size read', () => {
     const { kit, sets, size } = rig('high');
-    expect(kit.setQuality('low', 1)).toBe(false);
+    expect(kit.setQuality('low', 1)).toBe(true); // the route changed
     const setsBefore = sets.length, readsBefore = size.reads;
     expect(kit.setQuality('low', 1)).toBe(false);
     expect(kit.setQuality('low', 1)).toBe(false);
@@ -231,31 +239,88 @@ describe('the scene kit keeps the old Graphics row working', () => {
         removeEventListener: (_t: string, fn: () => void) => { for (const h of handlers) if (h.fn === fn) h.removed = true; },
       }),
     });
-    let ratio = 1;
-    const sizes: Array<[number, number]> = [];
-    const renderer = {
-      domElement: { parentElement: { clientWidth: 1920, clientHeight: 1080 } },
-      getPixelRatio: () => ratio,
-      setPixelRatio: (r: number) => { ratio = r; },
-      setSize: (w: number, h: number) => { sizes.push([w, h]); },
-      shadowMap: { enabled: false },
-    } as unknown as THREE.WebGLRenderer;
+    const { renderer, sizes, ratio } = fakeRenderer({ parent: { clientWidth: 1920, clientHeight: 1080 } });
     const kit = createScene(renderer, 'high');
     kit.camera.fov = 35; // a cutscene's own
-    expect(ratio).toBeCloseTo(ratioOf('high', 1));
+    expect(ratio()).toBeCloseTo(ratioOf('high', 1));
     const sizesBefore = sizes.length;
 
     dpr = 1;
     const first = handlers[handlers.length - 1]!;
     first.removed = true;
     first.fn();
-    expect(ratio).toBeCloseTo(ratioOf('high', 1, 1920, 1080, 1));
+    expect(ratio()).toBeCloseTo(ratioOf('high', 1, 1920, 1080, 1));
     expect(sizes.length).toBe(sizesBefore + 1);
     expect(kit.camera.fov).toBe(35);
     expect(handlers).toHaveLength(2); // re-armed for the new ratio
 
     kit.dispose();
     expect(handlers[1]!.removed).toBe(true);
+  });
+
+  test('applyGraphics answers true when the route changes, and the context is made without antialiasing', () => {
+    const { kit, fake } = rig('low');
+    const high = presetValues('high', DEVICE);
+    expect(kit.applyGraphics(high, 1)).toBe(true); // low -> high: the shadows stay on, the route goes to the passes
+    expect(kit.applyGraphics({ ...high, ao: false }, 1, high)).toBe(false); // a step: the same route
+    expect(Finish.for(fake.renderer).plan).toMatchObject({ route: 'passes', samples: 4, ao: false });
+    expect(kit.applyGraphics(presetValues('low', DEVICE), 1)).toBe(true); // back to the screen
+    expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
+
+    made.params.length = 0;
+    const appended: unknown[] = [];
+    createRenderer({ appendChild: (c: unknown) => appended.push(c) } as unknown as HTMLElement);
+    expect(made.params).toEqual([expect.objectContaining({ antialias: false })]);
+    expect(appended).toHaveLength(1);
+  });
+
+  test('the scene is drawn through the Finish: Low straight to the canvas, High into the scene target', () => {
+    const { kit, fake } = rig('low');
+    kit.renderer.render(kit.scene, kit.camera);
+    expect(fake.draws).toEqual([{ scene: kit.scene, target: null }]);
+    expect(Finish.for(fake.renderer).sceneTarget).toBeNull(); // Low never makes a render target
+    kit.applyGraphics(presetValues('high', DEVICE), 1);
+    kit.renderer.render(kit.scene, kit.camera);
+    expect(fake.draws.at(-2)).toEqual({ scene: kit.scene, target: Finish.for(fake.renderer).sceneTarget });
+    expect(fake.draws.at(-1)?.target).toBeNull(); // the output pass, on the canvas
+    expect(fake.compiles).toHaveLength(0);
+    kit.renderer.compile(kit.scene, kit.camera);
+    expect(fake.compiles).toEqual([Finish.for(fake.renderer).sceneTarget]); // compiled for the target it is drawn into
+  });
+
+  test('the scene target follows the drawing buffer through applyGraphics, resize and a restored context', () => {
+    const { kit, fake, size } = rig('high');
+    const finish = Finish.for(fake.renderer);
+    const buffer = fake.renderer.getDrawingBufferSize(new THREE.Vector2());
+    expect([finish.sceneTarget!.width, finish.sceneTarget!.height]).toEqual([buffer.x, buffer.y]);
+    size.w = 1280; size.h = 720;
+    kit.resize();
+    fake.renderer.getDrawingBufferSize(buffer);
+    expect(buffer.x).toBe(Math.floor(1280 * fake.ratio()));
+    expect([finish.sceneTarget!.width, finish.sceneTarget!.height]).toEqual([buffer.x, buffer.y]);
+    kit.applyGraphics(presetValues('high', DEVICE), 0.8); // a new scale: a new ratio, a new drawing buffer
+    fake.renderer.getDrawingBufferSize(buffer);
+    expect([finish.sceneTarget!.width, finish.sceneTarget!.height]).toEqual([buffer.x, buffer.y]);
+    const old = finish.sceneTarget;
+    expect(fake.fire('webglcontextrestored')).toBe(1);
+    expect(finish.sceneTarget).toBeNull();
+    kit.renderer.render(kit.scene, kit.camera); // the next frame makes it again
+    expect(finish.sceneTarget).not.toBeNull();
+    expect(finish.sceneTarget).not.toBe(old);
+  });
+
+  test('dispose undoes the route, stops listening for the context and frees the scene target', () => {
+    vi.stubGlobal('window', { devicePixelRatio: 2, innerWidth: 800, innerHeight: 600, addEventListener: () => {}, removeEventListener: () => {} });
+    const fake = fakeRenderer({ parent: { clientWidth: 1920, clientHeight: 1080 } });
+    const own = fake.renderer.render, ownCompile = fake.renderer.compile;
+    const kit = createScene(fake.renderer, 'high');
+    expect(fake.renderer.render).not.toBe(own);
+    expect(Finish.for(fake.renderer).sceneTarget).not.toBeNull();
+    kit.dispose();
+    expect(fake.renderer.render).toBe(own);
+    expect(fake.renderer.compile).toBe(ownCompile);
+    expect(fake.fire('webglcontextrestored')).toBe(0);
+    expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
   });
 
   const SHOT = { x: 3, y: 1.7, z: -4, lookX: 3, lookY: 1.7, lookZ: -10, fov: 70 };

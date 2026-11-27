@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
+import { Finish, floatTargets } from './gfx/finish';
+import { finishPlan } from './gfx/finishPlan';
 import { watchPixelRatio } from './gfx/pixelRatio';
+import { routeRenderer } from './gfx/route';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
 import type { Tier } from './quality';
 import { FOG_NEAR_SHARE, mixHex, type Sky } from './sky';
@@ -31,10 +34,12 @@ export interface SceneKit {
   /** The graphics tier (legacyTier of the values) and render scale the scene draws at; applyGraphics changes them. */
   readonly quality: { readonly tier: Tier; readonly scale: number };
   /**
-   * Draws at the graphics `v` and render `scale` from now on, sized to the container as it is now (applyGraphics); true
-   * when the shadows turned on or off.
+   * Draws at the graphics `v` and render `scale` from now on, sized to the container as it is now (applyGraphics), with
+   * Smoothing among them at once. `chosen` (the values before this session's keep-smooth steps) picks the draw route:
+   * straight to the screen, or through the scene target and its passes (gfx/finishPlan). True when the shadows turned
+   * on or off or the route changed, so the shaders must be recompiled.
    */
-  applyGraphics(v: Readonly<GraphicsValues>, scale: number): boolean;
+  applyGraphics(v: Readonly<GraphicsValues>, scale: number, chosen?: Readonly<GraphicsValues>): boolean;
   /**
    * The old Graphics row's way in, kept only until Game.ts moves to the GraphicsController. A `tier` other than the one
    * last asked for (the start's, or the last setQuality's) applies that tier's desktop preset at `scale`. The same tier
@@ -66,7 +71,10 @@ export interface SceneKit {
    * STORY_DARK_FLOOR of them. Call it after applySky, which sets them afresh each frame.
    */
   dimLights(level: number): void;
-  /** Stops following the window size and frees every geometry, material, texture and shadow map in the scene. */
+  /**
+   * Stops following the window size, gives the renderer back its own draw and compile, and frees every geometry,
+   * material, texture and shadow map in the scene, and the Finish's render targets.
+   */
   dispose(): void;
 }
 
@@ -134,11 +142,12 @@ export function shakeAmplitude(moving: readonly { x: number; z: number }[], x: n
 
 /**
  * The one renderer for the whole session: every run draws with it, as a page only gets so many WebGL contexts.
- * Its canvas goes into `container`, which createScene sizes it to. Smoothing (MSAA) is fixed for the session: it belongs
- * to the WebGL context. Shadows start off; createScene turns them on through applyGraphics.
+ * Its canvas goes into `container`, which createScene sizes it to. The context is never multisampled: Smoothing (MSAA)
+ * is the scene target's (gfx/finish), so it applies at once (ruling R6). Shadows start off; createScene turns them on
+ * through applyGraphics.
  */
-export function createRenderer(container: HTMLElement, smoothing: boolean): THREE.WebGLRenderer {
-  const renderer = new THREE.WebGLRenderer({ antialias: smoothing, powerPreference: 'high-performance' });
+export function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.shadowMap.enabled = false;
@@ -189,7 +198,8 @@ const DESKTOP = { touch: false, shortSide: 1080 } as const;
 
 /**
  * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
- * values `start`, or for a Tier the same-named preset on a desktop device.
+ * values `start`, or for a Tier the same-named preset on a desktop device. Until dispose, the renderer's draws and
+ * compiles of the scene go through the renderer's Finish (gfx/route).
  */
 export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
   const container = renderer.domElement.parentElement;
@@ -285,7 +295,21 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     sun.position.copy(target).addScaledVector(sunDir, SUN_DISTANCE);
   };
 
+  // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
+  const finish = Finish.for(renderer);
+  finish.bind(scene, camera);
+  const unroute = routeRenderer(renderer, scene, finish);
+  const buffer = new THREE.Vector2();
+  /** Sizes the Finish's targets to the drawing buffer, which the container's size and the pixel ratio make. */
+  const fitFinish = (): void => {
+    renderer.getDrawingBufferSize(buffer);
+    finish.setSize(buffer.x, buffer.y);
+  };
+  const onRestored = (): void => finish.contextRestored();
+  renderer.domElement.addEventListener('webglcontextrestored', onRestored);
+
   let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
+  let lastChosen = lastValues;
   let lastScale = 1;
   /** The tier the old Graphics row last asked for, as setQuality compares against it. */
   let asked: Tier = typeof start === 'string' ? start : legacyTier(lastValues);
@@ -295,12 +319,16 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     w: container?.clientWidth || window.innerWidth,
     h: container?.clientHeight || window.innerHeight,
   });
-  const applyGraphicsNow = (v: Readonly<GraphicsValues>, scale: number): boolean => {
+  const applyGraphicsNow = (v: Readonly<GraphicsValues>, scale: number, chosen: Readonly<GraphicsValues> = v): boolean => {
     lastValues = v;
+    lastChosen = chosen;
     lastScale = scale;
     quality = { tier: legacyTier(v), scale };
     const { w, h } = cssSize();
-    return applyGraphics(renderer, sun, v, scale, w, h);
+    const toggled = applyGraphics(renderer, sun, v, scale, w, h);
+    fitFinish();
+    const rerouted = finish.apply(finishPlan(v, chosen, floatTargets(renderer)));
+    return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {
     if (tier !== asked) {
@@ -308,7 +336,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
       return applyGraphicsNow(presetValues(tier, DESKTOP), scale);
     }
     if (scale === lastScale) return false;
-    return applyGraphicsNow(lastValues, scale);
+    return applyGraphicsNow(lastValues, scale, lastChosen);
   };
   applyGraphicsNow(lastValues, 1);
 
@@ -318,6 +346,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     const ratio = pixelRatioForBudget(w, h, window.devicePixelRatio, lastValues.pixelBudget, lastScale);
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     renderer.setSize(w, h);
+    fitFinish();
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   };
@@ -327,6 +356,9 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const dispose = (): void => {
     window.removeEventListener('resize', resize);
     stopRatio();
+    unroute();
+    renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+    finish.unbind();
     disposeObjects(scene);
   };
 

@@ -28,11 +28,12 @@ class FakeKV implements KV {
 }
 
 class FakeView implements GraphicsView {
-  calls: [GraphicsValues, number][] = [];
+  /** Each applyGraphics: the values drawn, the scale, and the values chosen (before this session's steps). */
+  calls: [GraphicsValues, number, GraphicsValues][] = [];
   /** What applyGraphics answers: true when shadows turned on or off. */
   answer = false;
-  applyGraphics(v: GraphicsValues, scale: number): boolean {
-    this.calls.push([v, scale]);
+  applyGraphics(v: GraphicsValues, scale: number, chosen: GraphicsValues): boolean {
+    this.calls.push([v, scale, chosen]);
     return this.answer;
   }
 }
@@ -236,7 +237,7 @@ describe('read-only views', () => {
           return false;
         },
       };
-      v.applyGraphics(e, 1);
+      v.applyGraphics(e, 1, e);
     };
     expect(writes).toBeTypeOf('function');
     const { c } = rig();
@@ -544,6 +545,17 @@ describe('keeping it smooth', () => {
     expect(c.effective().ao).toBe(false);
     expect(c.settings.values.ao).toBe(true);
     expect(notices[0]).toBe(stepNotice('ao'));
+  });
+
+  test('the view is handed the chosen values beside the drawn ones', () => {
+    const { c, view } = rig({ available: new Set<SettingKey>(['ao', 'shadows', 'dynamicRes']) });
+    expect(view.calls.at(-1)?.[2]).toBe(view.calls.at(-1)?.[0]); // no step yet: the same values
+    play(c, 16, () => c.lowered().length > 0); // a keep-smooth step on ao
+    expect(c.lowered()).toEqual(['ao']);
+    const [drawn, , chosen] = view.calls.at(-1)!;
+    expect(drawn.ao).toBe(false);
+    expect(chosen.ao).toBe(true);
+    expect(chosen).toEqual(presetValues('high', desk));
   });
 
   test('Undo restores the setting and stops stepping it this session', () => {

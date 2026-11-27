@@ -42,7 +42,7 @@ export const ROWS: readonly RowSpec[] = [
   { key: 'detail', label: 'Detail distance', cost: 'medium', hint: 'How far ivy, stones, flowers and fine wall detail are drawn.', options: [['near', 'Near'], ['medium', 'Medium'], ['far', 'Far']] },
   { key: 'glow', label: 'Glow & colour', cost: 'light', hint: 'The glow round lamps, fire and windows, and the film-like colour.', options: OFF_ON },
   { key: 'textures', label: 'Texture quality', cost: 'memory', hint: 'Sharpness of stone, wood, cloth and skin up close.', options: [['low', 'Low'], ['high', 'High']] },
-  { key: 'smoothing', label: 'Smoothing', cost: 'medium', hint: 'Removes jagged edges (anti-aliasing). Takes effect on restart.', options: OFF_ON },
+  { key: 'smoothing', label: 'Smoothing', cost: 'medium', hint: 'Removes jagged edges (anti-aliasing).', options: OFF_ON },
   { key: 'fx', label: 'Fog, smoke & fireflies', cost: 'light', hint: 'Mist in the maze, chimney smoke, pollen, sparks and fireflies.', options: [['low', 'Low'], ['high', 'High']] },
   { key: 'autoSmooth', label: 'Keep it smooth automatically', cost: null, hint: 'If the game slows for a while, turns the heaviest setting down one step and tells you.', options: OFF_ON },
   { key: 'showFps', label: 'Show frame rate', cost: null, hint: 'A small counter in the corner.', options: OFF_ON },

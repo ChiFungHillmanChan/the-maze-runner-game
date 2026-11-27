@@ -87,9 +87,7 @@ const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.qu
 /** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
 const crashLabel = lastStartLabel(kv);
 const crashed = crashLabel !== null;
-// Smoothing is fixed with the WebGL context (one renderer per session), so a change to it waits for a restart. After a
-// crash this session draws without it: the context is the one part a lower preset cannot change until the next load.
-const renderer = createRenderer(app, graphics.effective().smoothing && !crashed);
+const renderer = createRenderer(app);
 /** The graphics chip as the browser names it, read once: the browser does not change it within a session. */
 const rendererName = rendererString(renderer);
 const chipClass = classifyRenderer(rendererName);

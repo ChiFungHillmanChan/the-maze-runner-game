@@ -14,8 +14,12 @@ export type { ReadonlyAutoRecord } from './settings';
 // and the storage, so it runs in Node. Neither the session's lowering nor the steps are saved.
 
 export interface GraphicsView {
-  /** Applies the values at `scale`. True when shadows turned on or off, so the shaders must be recompiled. */
-  applyGraphics(v: Readonly<GraphicsValues>, scale: number): boolean;
+  /**
+   * Applies the values `v` at `scale`; `chosen` are the values before this session's steps, which pick the draw route
+   * (gfx/finishPlan: a step never changes it). True when shadows turned on or off or the route changed, so the shaders
+   * must be recompiled.
+   */
+  applyGraphics(v: Readonly<GraphicsValues>, scale: number, chosen: Readonly<GraphicsValues>): boolean;
 }
 
 /** Changing one of these starts keeping-it-smooth afresh: it sets the scale's floor, top or the frame rate it aims for. */
@@ -499,7 +503,7 @@ export class GraphicsController {
   }
 
   private apply(): void {
-    if (this.view?.applyGraphics(this.eff, this.smooth.scale)) this.pending = true;
+    if (this.view?.applyGraphics(this.eff, this.smooth.scale, this.base)) this.pending = true;
   }
 
   private save(): void {

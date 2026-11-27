@@ -533,8 +533,8 @@ export const SETTINGS_TABS: readonly [SettingsTab, string][] = [['game', 'Game']
 
 /**
  * Settings, in tabs: Game (look sensitivity and invert Y), Controls (every control the game answers to: the keys, or in
- * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once
- * (Smoothing only on restart). The tabs stay in sight while a long tab scrolls.
+ * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once.
+ * The tabs stay in sight while a long tab scrolls.
  */
 export class SettingsPanel extends Layer {
   private readonly sync: (() => void)[] = [];
