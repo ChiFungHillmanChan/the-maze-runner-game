@@ -4,6 +4,7 @@ import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
 import { edgeBox } from '../../src/core/wallBoxes';
 import { CAST, type NpcId } from '../../src/people/cast';
+import { SHAFT_DEPTH } from '../../src/render/shaft';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
@@ -13,7 +14,7 @@ import { runBeats } from '../../src/story/beats';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
-import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type SceneProbe } from '../../src/story/scene';
+import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
 import { OPENING_SCENES } from '../../src/story/scenes/opening';
 import { migrateStory, newStory } from '../../src/story/state';
 import { TOUR_STOPS } from '../../src/story/tour';
@@ -25,14 +26,15 @@ const HATCH = BASE_PROPS.find((p) => p.id === 'cage')!;
 const pose = (id: NpcId, x: number, z: number): NpcPose => ({ id, x, z, yaw: 0, gait: 'still', activity: 'idle', place: 'cage', onStage: true });
 interface Rig {
   day: number;
+  phase: 'day' | 'dusk' | 'night' | 'dawn';
   people: PeopleState;
   player: { x: number; z: number };
   rook: { x: number; z: number } | null;
 }
-const rig = (over: Partial<Rig> = {}): Rig => ({ day: 1, people: livePeople(newPeople()), player: { ...SPAWN }, rook: null, ...over });
+const rig = (over: Partial<Rig> = {}): Rig => ({ day: 1, phase: 'day', people: livePeople(newPeople()), player: { ...SPAWN }, rook: null, ...over });
 const ctxOf = (r: Rig, dt = 1): StoryCtx =>
   ({
-    tp: { day: r.day, phase: 'day', t: 0 }, dt, people: r.people, story: newStory(),
+    tp: { day: r.day, phase: r.phase, t: 0 }, dt, people: r.people, story: newStory(),
     player: { ...r.player, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
     poses: r.rook ? [pose('rook', r.rook.x, r.rook.z)] : [], talking: null,
   }) as unknown as StoryCtx;
@@ -71,13 +73,19 @@ test('the arrival names the people who watch: everyone who is in the base on day
 });
 
 test('skipping the trailer gives the same state as watching it', () => {
-  const run = (skipped: boolean) => {
+  const run = (skipTrailer: boolean, skipArrival: boolean) => {
     const beats = makeOpeningBeats();
     const r = rig();
-    const cues = [step(beats, r).cues, step(beats, r, [sceneDone('trailer', skipped)]).cues, step(beats, r, [sceneDone('arrival', skipped)]).cues];
-    return { flags: { ...r.people.story.flags }, cues };
+    const cues = [
+      step(beats, r).cues, step(beats, r, [sceneDone('trailer', skipTrailer)]).cues, step(beats, r, [sceneDone('arrival', skipArrival)]).cues,
+    ];
+    return { flags: { ...r.people.story.flags }, cues: cues.map(kinds) };
   };
-  expect(run(true)).toEqual(run(false));
+  // Watching it does the whole opening: the trailer is marked, the arrival follows, then Rook's talk.
+  const watched = run(false, false);
+  expect(watched).toEqual({ flags: { [mission('trailer')]: 1 }, cues: [['scene:trailer'], ['scene:arrival'], ['talk:rook']] });
+  // And skipping either scene, or both, gives exactly that.
+  for (const [skipTrailer, skipArrival] of [[true, false], [false, true], [true, true]]) expect(run(skipTrailer, skipArrival), `${skipTrailer} ${skipArrival}`).toEqual(watched);
 });
 
 test('a save past cycle 0 plays no opening', () => {
@@ -139,8 +147,10 @@ test('the trailer is at most 10 s and its cage hatch is open at its end', () => 
   expect(Math.abs(end.z - HATCH.z)).toBeLessThan(HATCH.d / 2);
   expect(cam.y).toBeCloseTo(CONFIG.PLAYER.eye);
   expect(Math.hypot(cam.x - end.x, cam.z - end.z)).toBeLessThan(0.05);
-  // The camera looks up from the cage floor, 40 m down, and the light flickers as it rises.
-  expect(sceneFrame(trailer, 1, A).cam.y).toBeLessThan(-30);
+  // The camera looks up from the cage floor, at the bottom of the shaft (render's depth), and the light flickers as it rises.
+  const start = sceneFrame(trailer, 0, A).cam.y;
+  expect(start).toBeGreaterThan(-SHAFT_DEPTH);
+  expect(start).toBeLessThan(-SHAFT_DEPTH + CONFIG.PLAYER.eye);
   const levels = Array.from({ length: 80 }, (_, i) => sceneFrame(trailer, 1.8 + i * 0.07, A).lights);
   expect(Math.max(...levels) - Math.min(...levels)).toBeGreaterThan(0.3);
 });
@@ -157,19 +167,43 @@ test('the arrival is about 25 s, with no one at the rim: the hatch is open and t
   expect(Math.sin(end.yaw)).toBeLessThan(-0.9);
 });
 
-test('no faces at the hatch: while the hatch opens every actor is 20 m or more from the cage', () => {
-  const A = anchorsOf({ crowd: [...crowdOf()] });
-  for (const s of [trailer, arrival]) {
-    // "While the hatch opens" is the whole trailer, and the arrival until the camera has climbed clear of the cage.
-    let clear = s.length;
+/** Who stands within 20 m of the cage while the hatch opens: the whole trailer, and the arrival until the camera has climbed clear of the cage. */
+function facesAtHatch(s: Scene, A: AnchorCtx): { until: number; frames: number; faces: string[] } {
+  let until = s.length;
+  if (s.id === 'arrival') {
     for (let t = 0; t <= s.length; t += 0.25) {
       const cam = sceneFrame(s, t, A).cam;
-      if (Math.hypot(cam.x - HATCH.x, cam.z - HATCH.z) > HATCH.w / 2 + 0.5) { clear = s === trailer ? s.length : t; break; }
-    }
-    for (let t = 0; t <= (s === trailer ? s.length : clear); t += 0.25) {
-      for (const a of sceneFrame(s, t, A).actors) expect(Math.hypot(a.x - HATCH.x, a.z - HATCH.z), `${s.id} at ${t}: ${a.who}`).toBeGreaterThanOrEqual(20);
+      if (Math.hypot(cam.x - HATCH.x, cam.z - HATCH.z) > HATCH.w / 2 + 0.5) { until = t; break; }
     }
   }
+  const faces: string[] = [];
+  let frames = 0;
+  for (let t = 0; t <= until; t += 0.25) {
+    for (const a of sceneFrame(s, t, A).actors) {
+      frames++;
+      if (Math.hypot(a.x - HATCH.x, a.z - HATCH.z) < 20) faces.push(`${a.who} at ${t}`);
+    }
+  }
+  return { until, frames, faces };
+}
+
+test('no faces at the hatch: while the hatch opens every actor is 20 m or more from the cage', () => {
+  const A = anchorsOf({ crowd: [...crowdOf()] });
+  const rimAt = { ref: { place: 'cage' as const, slot: 0 }, fwd: 1 };
+  // The check is not vacuous: it sees the people (the arrival's watchers all stand through the climb) and the climb takes seconds.
+  const seen = facesAtHatch(arrival, A);
+  expect(seen.until).toBeGreaterThan(3);
+  expect(seen.until).toBeLessThan(arrival.length / 2);
+  expect(seen.frames).toBeGreaterThanOrEqual(crowdOf().length * 10);
+  expect(seen.faces).toEqual([]);
+  expect(facesAtHatch(trailer, A).faces).toEqual([]);
+  // And it catches the defect it names: Rook or a crowd member at the rim, in either scene.
+  const rookAtRim: Scene = { ...arrival, cast: arrival.cast.map((c) => (c.who === 'rook' ? { ...c, at: rimAt } : c)) };
+  expect(facesAtHatch(rookAtRim, A).faces.length).toBeGreaterThan(0);
+  const crowdAtRim: Scene = { ...arrival, crowd: { ...arrival.crowd!, at: rimAt } };
+  expect(facesAtHatch(crowdAtRim, A).faces.length).toBeGreaterThan(0);
+  const faceInTrailer: Scene = { ...trailer, cast: [{ who: 'rook', at: rimAt }] };
+  expect(facesAtHatch(faceInTrailer, A).faces.length).toBeGreaterThan(0);
   // Rook is the one who comes: he starts among the watchers and ends beside the player, never at the rim.
   const rook = (t: number) => sceneFrame(arrival, t, A).actors.find((a) => a.who === 'rook')!;
   const from = rook(0), to = rook(arrival.length);
@@ -188,12 +222,32 @@ test('no faces at the hatch: while the hatch opens every actor is 20 m or more f
   expect(crowdAt(4)).toEqual(crowdAt(20));
 });
 
+/** What is wrong with a scene's talk if it is a welcome speech: more than Rook's one line to the player, a long speech by anyone, or a welcome in the words. */
+function welcomeFaults(s: Scene): string[] {
+  const faults: string[] = [];
+  const said = s.lines.filter((l) => l.who !== null && l.who !== 'you');
+  const rook = said.filter((l) => l.who === 'rook'), others = said.filter((l) => l.who !== 'rook');
+  if (rook.length > 1) faults.push('Rook speaks more than once');
+  if (rook.some((l) => l.text.length >= 60)) faults.push('Rook makes a speech');
+  if (others.length > 2) faults.push(`${others.length} watchers speak`);
+  if (others.some((l) => l.text.length > 40)) faults.push('a watcher makes a speech');
+  if (others.reduce((n, l) => n + l.text.length, 0) > 60) faults.push('the watchers say too much between them');
+  if (s.lines.some((l) => l.text.length >= 70)) faults.push('a long line');
+  const all = s.lines.map((l) => l.text).join(' ');
+  if (/welcome|glad (you|to)|our home|everyone|all of us|rules?\b|maze|husk|safe here/i.test(all)) faults.push('the words of a welcome');
+  return faults;
+}
+
 test('the arrival has no welcome speech: Rook is the only one who speaks to the player, in one short line', () => {
-  const spoken = arrival.lines.filter((l) => l.who !== 'you' && l.who !== null);
-  expect(spoken.filter((l) => l.who === 'rook')).toHaveLength(1);
-  expect(arrival.lines.filter((l) => l.who === 'rook')[0].text.length).toBeLessThan(60);
-  for (const l of [...arrival.lines, ...trailer.lines]) expect(l.text.length, l.text).toBeLessThan(70);
-  expect(arrival.lines.map((l) => l.text).join(' ')).not.toMatch(/maze|husk|rule|welcome/i);
+  expect(arrival.lines.filter((l) => l.who === 'rook')).toHaveLength(1);
+  expect(welcomeFaults(arrival)).toEqual([]);
+  expect(welcomeFaults(trailer)).toEqual([]);
+  // The check catches each way to write one.
+  const speech = (who: 'mara' | 'rook', text: string): Scene => ({ ...arrival, lines: [...arrival.lines, { t: 0, who, text }] });
+  expect(welcomeFaults(speech('mara', 'Welcome to our home. We are all so glad you came, and we will look after you.'))).not.toEqual([]);
+  expect(welcomeFaults(speech('rook', 'Hello.'))).not.toEqual([]);
+  expect(welcomeFaults({ ...arrival, lines: arrival.lines.map((l) => (l.who === 'rook' ? { ...l, text: "Welcome. I'm Rook." } : l)) })).not.toEqual([]);
+  expect(welcomeFaults({ ...arrival, lines: [...arrival.lines, { t: 0, who: 'kit', text: 'Look.' }, { t: 0, who: 'fen', text: 'Hush.' }] })).not.toEqual([]);
 });
 
 // --- The tour --------------------------------------------------------------------------------------------------------
@@ -279,4 +333,39 @@ test('the tour needs Rook with you at a stop, and one flagged on an earlier day 
   // A tour begun on day 1 (a dawn save reloaded on day 2) is not begun again.
   const later = rig({ day: 2, people: r.people, rook: r.rook, player: r.player });
   expect(step(makeOpeningBeats(), later).stage).toEqual([]);
+});
+
+test('the tour ends at dusk and lets Rook go; a dusk save with the tour unfinished does not restart it', () => {
+  const guide = (out: ReturnType<typeof step>) => out.stage.find((x) => x.id === 'rook');
+  const beats = makeOpeningBeats();
+  const r = toursOn();
+  r.rook = { ...stopSpot(0) };
+  r.player = { x: r.rook.x + 2, z: r.rook.z };
+  // Daytime, mid-tour, you with him: he guides.
+  expect(guide(step(beats, r))).toBeDefined();
+  // Dusk comes with you still at his side: the tour is over, he is released, and it says nothing.
+  r.phase = 'dusk';
+  const dusk = step(beats, r);
+  expect(guide(dusk)).toBeUndefined();
+  expect(dusk.stage).toEqual([]);
+  // Through the night and the next dawn, however close you stand, he stays released.
+  for (const phase of ['night', 'dawn'] as const) {
+    r.phase = phase;
+    expect(guide(step(beats, r)), phase).toBeUndefined();
+  }
+  // The stop's line does not play at night either, though you stand at it.
+  r.rook = { ...stopSpot(1) };
+  r.player = { ...stopSpot(1) };
+  expect(step(beats, r).cues.filter((c) => c.kind === 'say')).toEqual([]);
+
+  // A dusk save restored with the tour flag set and nothing finished (fresh beats): still no tour.
+  for (const phase of ['dusk', 'night'] as const) {
+    const restored = toursOn();
+    restored.phase = phase;
+    restored.rook = { ...stopSpot(0) };
+    restored.player = { ...stopSpot(0) };
+    const out = step(makeOpeningBeats(), restored);
+    expect(guide(out), phase).toBeUndefined();
+    expect(out.cues.filter((c) => c.kind === 'say'), phase).toEqual([]);
+  }
 });

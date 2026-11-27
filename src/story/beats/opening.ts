@@ -45,15 +45,17 @@ function openingBeat(): Beat {
 }
 
 /**
- * Rook's tour. It runs on the day his talk set `rook.tour` (a flag from an earlier day is a finished tour, so a reload
- * on the next day never restarts it). He guides leg by leg: a stop's line plays once you are both there; the last stop,
- * or walking off, ends it.
+ * Rook's tour. It runs in the daytime of the day his talk set `rook.tour` (a flag from an earlier day is a finished tour,
+ * so a reload on the next day never restarts it). He guides leg by leg: a stop's line plays once you are both there; the
+ * last stop, walking off, or the end of the day ends it. Dusk ends it for good: the day phase never comes back on the same
+ * day, so a dusk save's Continue finds the tour over and Rook is let go for the night.
  */
 function tourBeat(): Beat {
   let tour: { day: number; state: TourState } | null = null;
   const live = (c: StoryCtx): TourState | null => {
     if (c.people.story.flags[F.tour] !== c.tp.day) return null;
     if (tour?.day !== c.tp.day) tour = { day: c.tp.day, state: newTour() };
+    if (c.tp.phase !== 'day') tour.state.over = true;
     return tour.state.over ? null : tour.state;
   };
   return {
