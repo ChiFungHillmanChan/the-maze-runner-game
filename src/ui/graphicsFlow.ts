@@ -141,6 +141,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
       lossCharged = false;
       overlay.restored();
       deps.run()?.start();
+      refreshCard(); // a restore that lowered the preset: the first-start card, if up, names what it runs at now
     },
     gaveUp: (): void => overlay.gaveUp(() => page.reload()),
   };

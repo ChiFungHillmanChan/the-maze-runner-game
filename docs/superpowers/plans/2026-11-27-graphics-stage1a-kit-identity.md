@@ -132,3 +132,5 @@ Run `npm run bake` (or just `npm run bake:kit`) after a change to any of these:
 - `CONFIG.PEOPLE.height` in `src/config.ts`. It is `prepareBody`'s default height, so it sets every body's `root.scale`.
 
 Until it is run, `npm test` is red: `src/render/baked/kit.bin is stale: run npm run bake:kit`. A deployed page whose kit doesn't hold its `BODY_IDS` and `CLIP_NAMES`, in order, fails as above rather than showing the wrong figures. Each re-bake adds about 7 MB to the git history, as a GLB change would.
+
+The kit was baked with Node v24 (`node --version` said v24.22.1). The code clips use Node's `Math.sin` and `Math.cos`, so on a different Node major, a "stale" failure from `tests/render/kitBake.test.ts` may be the Node version, not the GLBs: re-bake with `npm run bake:kit` and compare.

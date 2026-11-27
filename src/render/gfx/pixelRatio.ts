@@ -38,6 +38,8 @@ export function watchPixelRatio(win: RatioWindow, onChange: () => void): () => v
       };
       return true;
     } catch {
+      // Deliberate: if matchMedia throws on a re-arm, watching ends for the session (onChange still ran for the change
+      // that fired); nothing is retried.
       detach = NOOP;
       return false;
     }

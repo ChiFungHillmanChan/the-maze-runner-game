@@ -117,7 +117,7 @@ audio.setMaster(settings.volume);
 const characters = loadKit(KIT_URL, BODY_IDS, yieldToBrowser, import.meta.env.DEV
   ? (t) => console.info(`[shiftwall] kit: ${t.steps} steps, longest ${t.longestMs.toFixed(1)} ms, ${Math.round(t.totalMs)} ms in all`)
   : undefined);
-/** Whether the people could not be loaded: the title keeps saying so (PEOPLE_FAILED). */
+/** Whether the people could not be loaded: the title shows PEOPLE_FAILED when the load fails, and a run's start clears that status line. */
 let peopleFailed = false;
 // A missing or broken kit is neither a crash the crash guard lowers the preset for nor a startFailed: it is no graphics
 // crash, and a lower preset would not bring the file back. The console names the URL and the reason (a KitError).

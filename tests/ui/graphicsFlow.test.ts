@@ -475,6 +475,17 @@ test('the first start shows the card until Play, which marks the first run done 
   expect(k.card.text).toBe("We couldn't test this computer yet. You chose Low.");
 });
 
+test('a context loss that lowers the preset while the first-start card is up leaves the card naming the new preset', () => {
+  const r = rig('high');
+  r.flow.armLoadTest(false);
+  r.flow.firstStart(() => {});
+  expect(r.card.text).toBe("We couldn't test this computer yet. We kept your earlier choice: High.");
+  r.flow.context.lost();
+  r.flow.context.restored(); // the session's first loss: one preset lower for this session only
+  expect(r.graphics.presetInForce()).toBe('medium');
+  expect(r.card.text).toBe("We couldn't test this computer yet. We kept your earlier choice: High. Right now it runs at Medium.");
+});
+
 test('a build that throws lowers one preset, clears the mark and returns the build-failed notice, not "last time"', () => {
   const r = rig('high');
   r.flow.armLoadTest(false);
