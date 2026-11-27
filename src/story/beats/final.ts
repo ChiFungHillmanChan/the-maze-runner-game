@@ -1,5 +1,153 @@
-import type { Beat } from '../beat';
+import { CONFIG } from '../../config';
+import type { TimePoint } from '../../core/clock';
+import { SIDE_UNIT, cellCenter } from '../../core/grid';
+import type { NpcId } from '../../people/cast';
+import { killNpc } from '../../people/lives';
+import { placeSpot, type Spot } from '../../people/places';
+import { hasFlag } from '../../people/state';
+import type { Beat, SceneSite, StageCall, StoryCtx, StoryCue, StoryRules } from '../beat';
+import { columnFor, endingFor, presentIds } from '../ending';
+import { F, mission } from '../ids';
+import { completeMission } from '../missions';
+import { insideGate, nearestGate } from '../sites';
+import type { StorySave } from '../state';
+
+// Act 4 (C23, C24, C25): the council, the evening's choice, the final run as a column, and the win. The run lives in the
+// save's `story.final`: `live` from its dusk until the door opens, the column it formed, and those a Husk has taken.
+
+const { FINAL, FIRE } = CONFIG;
+
+/** How far past the exit's wall the ending's `beyond` anchor lies: the grass the column walks out onto. */
+const BEYOND_METRES = 8;
+
+const MISSED_TOAST = 'Tonight is not the night. You are not home. Rook will keep it for tomorrow.';
+
+type Final = NonNullable<StorySave['final']>;
+
+const finalOf = (c: StoryCtx): Final | null => c.story.final;
+const liveOf = (c: StoryCtx): Final | null => (c.story.final?.live ? c.story.final : null);
+/** The column's people still on their feet: the formed column less those taken. */
+const following = (f: Final): NpcId[] => f.column.filter((id) => !f.taken.includes(id));
+
+/**
+ * Whether the final's night may start (P4-PF4, P4-X18): by the clock's own point and not by an event that a jump, a wake
+ * or a reload may have skipped, on or after the final's day and in the dusk or the night. Never in daylight or at dawn:
+ * a later day, or a wake that skipped the whole night, waits for its own dusk.
+ */
+const dueAt = (tp: TimePoint, day: number): boolean => tp.day >= day && (tp.phase === 'dusk' || tp.phase === 'night');
+
+const yawAlong = (x: number, z: number): number => Math.atan2(x, -z);
+
+/** Where the exit door is and the grass beyond it, from the world: the ending's anchors. */
+function exitSites(c: StoryCtx): SceneSite {
+  const { cell, side } = c.world.exit;
+  const [ux, uz] = SIDE_UNIT[side];
+  const centre = cellCenter(cell);
+  const yaw = yawAlong(ux, uz);
+  const half = CONFIG.CELL / 2;
+  return {
+    exit: { x: centre.x + ux * half, z: centre.z + uz * half, yaw },
+    beyond: { x: centre.x + ux * (half + BEYOND_METRES), z: centre.z + uz * (half + BEYOND_METRES), yaw },
+  };
+}
+
+/** The gate nearest the sealed zone's door, and the spot FINAL.gateIn m inside it, facing in. */
+function gateSpot(c: StoryCtx): Spot {
+  return insideGate(nearestGate(c.world.base.sealed.outside), FINAL.gateIn);
+}
 
 export function makeFinalBeats(): Beat[] {
-  return [];
+  /** The council has been cued this session. A reload before the choice plays it once more. */
+  let councilCued = false;
+  /** The exit has opened and the ending is playing: the column is out of reach of the Husks. */
+  let won = false;
+
+  const council: Beat = {
+    id: 'final.council',
+    step(c, inputs, out: StoryCue[]) {
+      const flags = c.people.story.flags;
+      if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'council')) out.push({ kind: 'talk', npc: 'rook' });
+      if (finalOf(c)) return;
+      const tonight = hasFlag(c.people, F.tonight), tomorrow = hasFlag(c.people, F.tomorrow);
+      if (tonight || tomorrow) {
+        // Tonight is a night that has not begun: by dusk it is too late, and it becomes tomorrow's.
+        // A stale flag (set on an earlier day) never puts the night in the past: it counts from today.
+        const on = Math.max(tonight ? flags[F.tonight] : flags[F.tomorrow], c.tp.day);
+        c.story.final = { day: tonight && c.tp.phase === 'day' ? on : on + 1, live: false, column: [], taken: [] };
+        c.story.items.swings += FINAL.brands * FIRE.brandSwings;
+        completeMission(c.people, 'council', c.tp.day);
+        return;
+      }
+      if (hasFlag(c.people, F.council) && !councilCued && c.talking === null) {
+        councilCued = true;
+        out.push({ kind: 'scene', id: 'council', site: { campfire: placeSpot('campfire', 0), crowd: presentIds(c) } });
+      }
+    },
+  };
+
+  const start: Beat = {
+    id: 'final.start',
+    step(c, _inputs, out: StoryCue[]) {
+      const f = finalOf(c);
+      // A finished run is not started again: its dusk is past, and the mission says it was run.
+      if (!f || f.live || hasFlag(c.people, mission('final')) || !dueAt(c.tp, f.day)) return;
+      if (!c.player.inBase) {
+        // Out in the maze when the night came: Rook keeps the run for the next dusk.
+        f.day = c.tp.day + 1;
+        out.push({ kind: 'toast', text: MISSED_TOAST });
+        return;
+      }
+      f.live = true;
+      f.column = columnFor(c);
+      f.taken = [];
+      const spot = gateSpot(c);
+      out.push({ kind: 'finalSave', spot }, { kind: 'scene', id: 'finalStart', site: { gate: spot, crowd: f.column } });
+    },
+  };
+
+  const run: Beat = {
+    id: 'final.run',
+    step(c, inputs, out: StoryCue[]) {
+      const f = liveOf(c);
+      if (!f) return;
+      // The win: the door opens on the ending. From then the column is out, and no Husk takes anyone more.
+      if (inputs.some((i) => i.kind === 'panel' && i.result === 'win')) {
+        won = true;
+        const ending = endingFor(c.people, c.story);
+        out.push({ kind: 'scene', id: 'ending', site: { ...exitSites(c), crowd: ending.out } });
+      }
+      // A Husk within the catch of the last follower takes them, and goes.
+      for (const h of won ? [] : c.husks) {
+        if (h.mode === 'flee' || h.mode === 'stunned') continue;
+        const last = following(f).at(-1);
+        const at = c.poses.find((p) => p.id === last);
+        if (last === undefined || !at || Math.hypot(h.x - at.x, h.z - at.z) > FINAL.catch) continue;
+        f.taken.push(last);
+        killNpc(c.people, last, c.tp.day);
+        out.push({ kind: 'removeHusk', id: h.id }, { kind: 'sound', id: 'scream', at: { x: at.x, z: at.z } });
+      }
+      // The story is finished when the ending has played.
+      if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'ending')) {
+        completeMission(c.people, 'final', c.tp.day);
+        completeMission(c.people, 'end', c.tp.day);
+        out.push({ kind: 'end', ending: endingFor(c.people, c.story) });
+        f.live = false;
+        won = false;
+      }
+    },
+    rules(c): Partial<StoryRules> {
+      return liveOf(c) ? { holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true } : {};
+    },
+    stage(c): readonly StageCall[] {
+      const f = liveOf(c);
+      if (!f) return [];
+      const on = following(f);
+      return [
+        ...on.map((id, index): StageCall => ({ id, role: { kind: 'column', index } })),
+        ...f.taken.map((id): StageCall => ({ id, role: { kind: 'hidden' } })),
+      ];
+    },
+  };
+
+  return [council, start, run];
 }
