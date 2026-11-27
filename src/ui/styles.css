@@ -2864,3 +2864,165 @@ html.touch-input .gfx-res input[type='range'] {
     font-size: 15px;
   }
 }
+
+/* The cutscene overlay (ui/cutscene.ts): the letterbox bars, the subtitles, the title card, the fades and the skip ring.
+   It sits over the view, the HUD and the talk panel, under the blackout's veil (z 20) and the menus, and it takes no
+   touches, so a Skip finger on the touch layer still reaches it. --cutscene-bar is the bars' height in px. */
+.cutscene {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cutscene[hidden] {
+  display: none;
+}
+
+.cutscene-fade,
+.cutscene-flash {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.cutscene-fade {
+  background: #000;
+}
+
+.cutscene-flash {
+  background: #fff;
+}
+
+.cutscene-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  background: #000;
+  transition: height var(--cutscene-bars-in, 0.4s) ease-in-out;
+}
+
+.cutscene-bar-top {
+  top: 0;
+}
+
+.cutscene-bar-bottom {
+  bottom: 0;
+}
+
+.cutscene-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  box-sizing: border-box;
+  text-align: center;
+  font: italic clamp(26px, 8 * var(--vh), 52px) / 1.25 Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.08em;
+  color: #e8e0cc;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+  opacity: 0;
+  transition: opacity 0.6s ease-in-out;
+}
+
+.cutscene-card.show {
+  opacity: 1;
+}
+
+/* The subtitles sit in the lower bar, centred on it, at least 52px tall so there is room with no bars; a longer line
+   grows upwards over the picture, on a soft shade. */
+.cutscene-subs {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: max(var(--cutscene-bar, 0px), 52px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px calc(16px + var(--safe-right)) calc(6px + var(--safe-bottom) * 0.5) calc(16px + var(--safe-left));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+}
+
+.cutscene-row {
+  max-width: min(820px, 100%);
+  text-align: center;
+  font: clamp(14px, 3.4 * var(--vh), 21px) / 1.3 Georgia, 'Times New Roman', serif;
+  color: #f2ead6;
+  text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.85);
+}
+
+.cutscene-row[hidden],
+.cutscene-who[hidden] {
+  display: none;
+}
+
+.cutscene-who {
+  display: inline;
+  margin-right: 0.5em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #d9c38a;
+}
+
+.cutscene-who::after {
+  content: ':';
+}
+
+.cutscene-text {
+  display: inline;
+}
+
+/* The live strip (say cues) is quieter than the scene's own line. */
+.cutscene-live {
+  font-style: italic;
+  opacity: 0.9;
+}
+
+/* The skip hint and its ring, bottom right, just over the lower bar and inside the safe area. The ring fills as the
+   hold goes on (--skip, 0..1, from the frame); the hint stays dim until a hold begins. */
+.cutscene-skip {
+  position: absolute;
+  right: calc(14px + var(--safe-right));
+  bottom: calc(max(var(--cutscene-bar, 0px), 52px) + 6px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  --skip: 0;
+  font: 600 11px system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: #f2ead6;
+  text-shadow: 0 1px 3px #000;
+  opacity: 0.55;
+  transition: opacity 0.15s ease-out;
+}
+
+.cutscene-skip.holding {
+  opacity: 1;
+}
+
+.cutscene-skip-ring {
+  width: 30px;
+  height: 30px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: conic-gradient(#f2ead6 calc(var(--skip) * 360deg), rgba(242, 234, 214, 0.22) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cutscene-bar,
+  .cutscene-card {
+    transition-duration: 0.01s;
+  }
+}
