@@ -55,7 +55,7 @@ The whole kit, bodies and motions together, is also the same. That check covers 
 The margins are thin.
 - Each extra code clip adds about 109 KB raw (talk's size).
 - One or two more motions, or a 17th body, could trip the raw check in `tests/render/kitBake.test.ts`.
-- The binding rule is gzip, because gzip is what the player downloads. If only the raw check trips later, it may be relaxed.
+- Both checks hold, raw and gzip. Some hosts don't gzip `application/octet-stream`, so there the player downloads the raw bytes.
 
 ## What differs on purpose
 
@@ -116,7 +116,9 @@ Step 0 reads the header and parses the 204 KB JSON index. It was timed on its ow
 - cold, step 0 took 1.5 ms. It was the longest step, the next was 1.4 ms, and all 29 took 9.7 ms;
 - warm, twice, step 0 took 0.6 and 0.7 ms, with 6 and 8 ms in all.
 
-Every step is far inside the 8 ms bound, and step 0 doesn't need splitting. The device check copies the same line from a real older laptop (the device checklist).
+Every step is far inside the 8 ms bound, and step 0 doesn't need splitting. The device check (the device checklist) adds two lines for a real older laptop:
+- "Network shows `kit-<hash>.bin` and no `.glb`." This is on the preview build, which the checklist serves.
+- "Once, on `npm run dev:lan`, copy the console's `kit:` line (F12 → Console)." The line prints only on the dev server.
 
 ## When to re-bake
 

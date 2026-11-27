@@ -20,22 +20,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const load = async (path) => (await runnerImport(resolve(root, path), { configFile: false, root })).module;
 const { KIT_PATH, kitFromGlbs } = await load('scripts/bakeKit.ts');
 const { decodeKit } = await load('src/render/kitFile.ts');
-const { printKit } = await load('scripts/kitPrint.ts');
+const { firstDifference, printKit } = await load('scripts/kitPrint.ts');
 const { BODY_IDS } = await load('src/people/bodies.ts');
 
 const file = readFileSync(resolve(root, KIT_PATH));
 const kit = decodeKit(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), BODY_IDS);
 const glb = await kitFromGlbs();
 
-/** The path, in two prints, of the first place they differ. */
-function firstDifference(a, b, path) {
-  if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && Array.isArray(a) === Array.isArray(b)) {
-    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      if (!isDeepStrictEqual(a[k], b[k])) return firstDifference(a[k], b[k], `${path}/${k}`);
-    }
-  }
-  return path;
-}
 /** "same", or where a kit holding only this body (or only this clip) prints differently from the GLBs' one. */
 function same(part) {
   const got = printKit(part(kit)), want = printKit(part(glb));

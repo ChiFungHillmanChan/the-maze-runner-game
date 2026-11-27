@@ -12,7 +12,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { BODY_IDS, type BodyId } from '../src/people/bodies';
 import { motionClips, prepareBody, type BodyTemplate, type CharacterKit } from '../src/render/characters';
 import { decodeKit, encodeKit } from '../src/render/kitFile';
-import { printKit } from './kitPrint';
+import { firstDifference, printKit } from './kitPrint';
 
 /** The kit's path from the repository root. */
 export const KIT_PATH = 'src/render/baked/kit.bin';
@@ -32,17 +32,6 @@ export async function kitFromGlbs(dir = 'public/characters', bodies: readonly Bo
   const templates = new Map<BodyId, BodyTemplate>();
   for (const id of bodies) templates.set(id, prepareBody((await parseGlb(glb(id))).scene));
   return { bodies: templates, clips: motionClips(anims.animations) };
-}
-
-/** The path, in the prints of two kits, of the first place they differ. */
-function firstDifference(a: unknown, b: unknown, path: string): string {
-  if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && Array.isArray(a) === Array.isArray(b)) {
-    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const x = (a as Record<string, unknown>)[k], y = (b as Record<string, unknown>)[k];
-      if (!isDeepStrictEqual(x, y)) return firstDifference(x, y, `${path}/${k}`);
-    }
-  }
-  return path;
 }
 
 /**

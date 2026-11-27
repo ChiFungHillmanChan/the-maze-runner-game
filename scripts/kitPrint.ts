@@ -4,6 +4,7 @@
 // the same arrays and objects in the same places. Node only (node:crypto); the page never prints a kit.
 
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type * as THREE from 'three';
 import type { CharacterKit } from '../src/render/characters';
 
@@ -99,4 +100,15 @@ class Printer {
 /** The kit as plain JSON-able data: equal prints are identical kits (see the top of this file). */
 export function printKit(kit: CharacterKit): unknown {
   return new Printer().print(kit, 'kit');
+}
+
+/** The path, in the prints of two kits, of the first place they differ. */
+export function firstDifference(a: unknown, b: unknown, path: string): string {
+  if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && Array.isArray(a) === Array.isArray(b)) {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const x = (a as Record<string, unknown>)[k], y = (b as Record<string, unknown>)[k];
+      if (!isDeepStrictEqual(x, y)) return firstDifference(x, y, `${path}/${k}`);
+    }
+  }
+  return path;
 }
