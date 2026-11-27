@@ -316,6 +316,39 @@ test('the arrivals speak only from their day', () => {
   }
 });
 
+test('checkScript stays fast on a script that reads rescue, stores, place and six flags (under 0.5 s)', () => {
+  const end = (text: string, when?: Cond) => ({ text, next: 'end' as const, ...(when ? { when } : {}) });
+  const s: Script = {
+    npc: 'bram',
+    openers: [
+      { when: { flag: 'f.2', notFlag: 'f.3' }, node: 'm' },
+      { when: { since: { flag: 'f.4', days: 3 } }, node: 'm' },
+      { when: { within: { flag: 'f.5', days: 2 } }, node: 'm' },
+      { when: {}, node: 'n', everyday: true },
+    ],
+    nodes: {
+      m: { lines: ['Hm.'], replies: [end('A.'), end('B.')] },
+      n: {
+        lines: ['Well?'],
+        replies: [
+          end('A.'), end('B.'),
+          end('Build.', { flag: 'f.0', stores: { resin: 3, logs: 4 } }),
+          end('Home.', { allFlags: ['f.0', 'f.1'], rescue: ['home'], at: ['fields'] }),
+        ],
+      },
+    },
+    everyday: [
+      { text: 'Fields.', when: { at: ['fields'], rescue: ['home', 'lost'] } },
+      { text: 'Stocked.', when: { stores: { meals: 2 } } },
+      { text: 'Plain.' },
+    ],
+    storyTopics: [{ step: 2, topic: 'a' }, { step: 3, topic: 'b' }, { step: 4, topic: 'c' }],
+  };
+  const t0 = performance.now();
+  expect(checkScript(s)).toEqual([]);
+  expect((performance.now() - t0) / 1000).toBeLessThan(0.5);
+});
+
 /** Whether a condition keeps what it gates for the story's later acts: Act 3 or 4 only, or a page, a heard fragment or a mission. */
 const lateGate = (c: Cond | undefined): boolean => {
   if (!c) return false;
@@ -382,7 +415,6 @@ test('Ruling P2-R33: no keepsake to hand over, and nothing brought up in the cag
     .flatMap((r) => [r.text, ...tove.nodes[r.next].lines]), ...topics(tove)];
   for (const text of toveStory) expect(text, `tove: ${text}`).not.toMatch(/\bwords?\b/i);
 });
-
 
 describe('Rook', () => {
   const rook = SCRIPTS.rook!;
@@ -608,7 +640,6 @@ describe('the eight of the duties and the watch', () => {
     expect(later.node).toBe(fen.openers[at(fen, { trust: [0, 0] })].node);
     expect(curt).not.toContain(later.lines[0]);
   });
-
 
   test('Kit tells who cut it close at dusk, and nobody uses the films\' places', () => {
     const kit = SCRIPTS.kit!;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { applyEffects, caughtLine, checkScript, chooseReply, offers, openTalk, TalkSession, TALK_LIMITS, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
+import { applyEffects, caughtLine, checkScript, chooseReply, offers, openTalk, TalkSession, TALK_LIMITS, type Cond, type Script, type TalkCtx, type TalkView } from '../../src/people/talk';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 
 // The talk engine (spec §6.4): written lines gated on trust, act, day and flags, replies that lead on and carry
@@ -300,6 +300,14 @@ describe('the story in a talk', () => {
     expect(new TalkSession(s, ctx(), 0).view).toBeNull();
   });
 
+  test('a caught line says the name too, and newcomer before one', () => {
+    const s: Script = { ...copy(FIX), caught: ['Not now, {name}.', 'Go away.'] };
+    expect(caughtLine(s, 1)).toBe('Not now, newcomer.');
+    expect(caughtLine(s, 1, 'Ash')).toBe('Not now, Ash.');
+    expect(caughtLine(s, 2, 'Ash')).toBe('Go away.');
+    expect(caughtLine({ ...s, caught: [] }, 1, 'Ash')).toBe('Not now.');
+  });
+
   test('a stores condition holds only with enough in store', () => {
     const s: Script = {
       ...copy(FIX),
@@ -443,6 +451,14 @@ describe('checkScript and the story', () => {
     // The partner's place: five replies at the fields, two elsewhere.
     const at = withReplies([end('A.'), end('B.'), ...more(3, { at: ['fields'] })]);
     expect(checkScript(at)).toEqual([expect.stringMatching(/^node "n" shows 5 replies at .*, at fields$/)]);
+  });
+
+  test('two axes together are walked: rescue with the partner\'s place, rescue with stores, stores with place', () => {
+    const more = (when: Script['nodes'][string]['replies'][number]['when']) => Array.from({ length: 3 }, (_, i) => end(`X${i}.`, { when }));
+    const pair = (a: Cond, b: Cond) => withReplies([end('A.'), end('B.'), ...more({ ...a, ...b })]);
+    expect(checkScript(pair({ rescue: ['home'] }, { at: ['fields'] }))).toEqual([expect.stringMatching(/^node "n" shows 5 replies at .*, rescue home, at fields$/)]);
+    expect(checkScript(pair({ rescue: ['lost'] }, { stores: { resin: 3 } }))).toEqual([expect.stringMatching(/, rescue lost, stores 3 resin$/)]);
+    expect(checkScript(pair({ stores: { resin: 3, logs: 4 } }, { at: ['cookhouse'] }))).toEqual([expect.stringMatching(/, stores 4 logs 3 resin, at cookhouse$/)]);
   });
 
   test('allFlags join the flags a script names, and at costs no flag', () => {

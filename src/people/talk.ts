@@ -203,9 +203,12 @@ function opening(s: Script, ctx: TalkCtx): { silent: string } | { opener: Script
   return opener ? { opener } : null;
 }
 
-/** The words a whisperer caught mid-meeting says as they break up: their `caught` lines in turn by day, or none written. */
-export function caughtLine(s: Script, day: number): string {
-  return s.caught && s.caught.length > 0 ? inTurn(s.caught, day) : 'Not now.';
+/**
+ * The words a whisperer caught mid-meeting says as they break up: their `caught` lines in turn by day, or none written,
+ * with `{name}` filled in ("newcomer" before the player has a name).
+ */
+export function caughtLine(s: Script, day: number, name: string | null = null): string {
+  return withName(s.caught && s.caught.length > 0 ? inTurn(s.caught, day) : 'Not now.', name);
 }
 
 /**
@@ -405,6 +408,7 @@ function agesFor(flag: string, conds: readonly Cond[]): number[] {
  * openers, silent line and replies, so a range between the sampled days is opened too.
  */
 function daysFor(conds: readonly Cond[]): number[] {
+  if (!conds.some((c) => c.days)) return CHECK_DAYS.slice(0, 1); // no range to read: every day walks alike
   const days = new Set(CHECK_DAYS);
   for (const c of conds) {
     if (!c.days) continue;
@@ -464,19 +468,30 @@ function flagVariables(names: readonly string[], conds: readonly Cond[]): FlagSt
 type Extra = { rescue: RescueOutcome; stores: Stores; at: PlaceId | undefined };
 
 /**
- * Every combination of the rescue's outcomes (only where a condition reads `rescue`), of each store a `stores`
- * condition reads, short (none) and at each amount asked for, and of the partner's place, none and each `at` names.
+ * What else the walk tries, kept small because every one multiplies the rest of the walk. The defaults first: the
+ * rescue 'none', every store empty, the partner nowhere. Then each new axis alone against the defaults of the others
+ * (the rescue's other outcomes; the stores as each `stores` condition asks, alone, and all of them together; the
+ * partner at each place `at` names), and then every pair of axes, each at one of its non-default states. Never three
+ * at once: a line gated on all three of rescue, stores and place is not walked. An axis no condition reads has only its
+ * default.
  */
 function extrasFor(conds: readonly Cond[]): Extra[] {
-  const rescues = conds.some((c) => c.rescue) ? CHECK_RESCUES : CHECK_RESCUES.slice(0, 1);
-  const amounts = new Map<keyof Stores, Set<number>>();
-  for (const c of conds) {
-    for (const [k, n] of Object.entries(c.stores ?? {}) as [keyof Stores, number][]) amounts.set(k, (amounts.get(k) ?? new Set([0])).add(n));
-  }
-  let stores: Stores[] = [{ seeds: 0, crops: 0, meals: 0, logs: 0, resin: 0, herbs: 0, cloth: 0 }];
-  for (const [k, ns] of amounts) stores = stores.flatMap((st) => [...ns].map((n) => ({ ...st, [k]: n })));
-  const places = [undefined, ...new Set(conds.flatMap((c) => c.at ?? []))];
-  return rescues.flatMap((rescue) => stores.flatMap((st) => places.map((at) => ({ rescue, stores: st, at }))));
+  const none = { seeds: 0, crops: 0, meals: 0, logs: 0, resin: 0, herbs: 0, cloth: 0 };
+  const asked = conds.flatMap((c) => (c.stores ? [{ ...none, ...c.stores }] : []));
+  const all = asked.reduce<Stores>((m, st) => Object.fromEntries(Object.entries(m).map(([k, n]) => [k, Math.max(n, st[k as keyof Stores])])) as unknown as Stores, none);
+  const rescues = conds.some((c) => c.rescue) ? CHECK_RESCUES.slice(1) : [];
+  const storeSets = asked.length > 1 ? [...asked, all] : asked;
+  const places = [...new Set(conds.flatMap((c) => c.at ?? []))];
+  const alone: Partial<Extra>[] = [
+    ...rescues.map((rescue) => ({ rescue })),
+    ...storeSets.map((stores) => ({ stores })),
+    ...places.map((at) => ({ at })),
+  ];
+  const out: Partial<Extra>[] = [{}, ...alone];
+  alone.forEach((x, i) => {
+    for (const y of alone.slice(i + 1)) if (Object.keys(x)[0] !== Object.keys(y)[0]) out.push({ ...x, ...y });
+  });
+  return out.map((x) => ({ rescue: 'none', stores: none, at: undefined, ...x }));
 }
 
 /** A context, as a fault names it: a flag set before yesterday says how long ago. */
@@ -499,19 +514,25 @@ function describe(c: TalkCtx): string {
 const clip = (text: string): string => `"${text.slice(0, 40)}…"`;
 
 /**
- * A script's faults, one message each, or [] for a sound one. First what can be read off the page: an opener or a
- * reply leading to no node; an empty line or reply; a line over 200 characters or a reply over 80; a storyTopics step
- * (2, 3, 4) missing or repeated; a flag name setFlag would refuse; more than 8 flags named, where a chain (`story.<id>.N`,
- * or the `m.<id>` missions) counts as one and `allFlags` names count too. A line or reply is measured with a longest name
- * in place of `{name}`. Then, unless there are too many flags, a walk under every combination of trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9, 18 and 34, and either side
- * of each end of the script's own day ranges (daysFor); the four phases; every subset of the flags the script names,
- * each set flag dated the day before, and a flag a `since` or `within` asks about also at each age that reads it
- * another way (agesFor); empty hands or a meal; each of the four acts; and a meeting and a duty today where the script
- * names them, and, where the script reads them, each of the rescue's four outcomes, each store short and at every amount
- * asked for, and the partner at none of the places `at` names and at each (a chain is set only in order). Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and
- * follows every reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no
- * opener and no silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path
- * reaches 'end'. A walk's fault names the first combination it was found in.
+ * A script's faults, one message each, or [] for a sound one.
+ *
+ * First what can be read off the page: an opener or a reply leading to no node; an empty line or reply; a line over 200
+ * characters or a reply over 80, measured with a longest name in place of `{name}`; a storyTopics step (2, 3, 4)
+ * missing or repeated; a flag name setFlag would refuse; more than 8 flags named. A chain (`story.<id>.N`, or the
+ * `m.<id>` missions) counts as one flag, and `allFlags` names count too.
+ *
+ * Then, unless there are too many flags, a walk under every combination of: trust 0, 25, 50 and 75; days 1, 2, 4, 6, 9,
+ * 18 and 34, and either side of each end of the script's own day ranges (daysFor); the four phases; every subset of the
+ * flags the script names, each set flag dated the day before (a chain is set only in order), and a flag a `since` or
+ * `within` asks about also at each age that reads it another way (agesFor); empty hands or a meal; each of the four
+ * acts; and a meeting and a duty today where the script names them. On top of those, where the script reads them, the
+ * rescue's outcomes, the stores and the partner's place are tried one axis at a time and in pairs (extrasFor), not
+ * every combination, since each would multiply the whole walk.
+ *
+ * Each walk opens the talk as openTalk would (only the opener that wins: one it hides is never shown) and follows every
+ * reply on show, its effects applied as a session applies them, to every node it can reach. Faults: no opener and no
+ * silent line holds; a node shows fewer than 2 or more than 4 replies; a node from which no path reaches 'end'. A
+ * walk's fault names the first combination it was found in.
  */
 export function checkScript(s: Script): string[] {
   const faults: string[] = [];
@@ -561,7 +582,20 @@ export function checkScript(s: Script): string[] {
   const named = (k: 'meeting' | 'dutyToday'): boolean[] => (conds.some((c) => c[k] !== undefined) ? [false, true] : [false]);
   const meetings = named('meeting'), duties = named('dutyToday');
   const days = daysFor(deciding);
-  const extras = extrasFor(conds);
+  // A field no condition reads walks alike at every value, so only its first is walked.
+  const read = (k: 'trust' | 'phase' | 'act' | 'carrying'): boolean => deciding.some((c) => c[k] !== undefined);
+  const trusts = read('trust') ? CHECK_TRUST : CHECK_TRUST.slice(0, 1);
+  const phases = read('phase') ? CHECK_PHASES : CHECK_PHASES.slice(0, 1);
+  const acts = read('act') ? CHECK_ACTS : CHECK_ACTS.slice(0, 1);
+  const hands = read('carrying') ? CHECK_CARRY : CHECK_CARRY.slice(0, 1);
+  const [defaults, ...others] = extrasFor(conds);
+  // The conditions that read the rescue, the stores or the place, as they stand once the flags and hands are set aside
+  // (a talk's replies change those): an extra that leaves all of them as the defaults had them walks as the defaults did.
+  const readers = deciding.filter((c) => c.rescue || c.stores || c.at).map((c): Cond => {
+    const { flag, notFlag, allFlags, since, within, carrying, ...fixed } = c;
+    void [flag, notFlag, allFlags, since, within, carrying];
+    return fixed;
+  });
   // Each variable's states, counted through like digits, the first fastest.
   const combos = variables.reduce((n, v) => n * v.length, 1);
 
@@ -605,9 +639,9 @@ export function checkScript(s: Script): string[] {
     for (const [k, st] of states) if (!out.has(k)) fault(`end ${st.node}`, `node "${st.node}" cannot reach the end at ${describe(st.ctx)}`);
   };
 
-  for (const trust of CHECK_TRUST) {
+  for (const trust of trusts) {
     for (const day of days) {
-      for (const phase of CHECK_PHASES) {
+      for (const phase of phases) {
         for (let combo = 0; combo < combos; combo++) {
           const flags: Record<string, number> = {};
           let rest = combo;
@@ -616,11 +650,17 @@ export function checkScript(s: Script): string[] {
             rest = Math.floor(rest / states.length);
             for (const [f, age] of Object.entries(state)) flags[f] = day - age;
           }
-          for (const carrying of CHECK_CARRY) {
+          for (const carrying of hands) {
             for (const meeting of meetings) {
               for (const dutyToday of duties) {
-                for (const act of CHECK_ACTS) {
-                  for (const x of extras) walk({ npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday, name: null, ...x });
+                for (const act of acts) {
+                  const base: TalkCtx = { npc: s.npc, trust, day, act, phase, flags, carrying, meeting, dutyToday, name: null, ...defaults };
+                  walk(base);
+                  const reading = readers.map((c) => holds(c, base));
+                  for (const x of others) {
+                    const ctx = { ...base, ...x };
+                    if (readers.some((c, i) => holds(c, ctx) !== reading[i])) walk(ctx);
+                  }
                 }
               }
             }

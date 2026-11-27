@@ -353,9 +353,9 @@ export interface TrustChange {
 }
 
 /**
- * Moves `npc`'s trust by event `e` (CONFIG.TRUST) on `day`, the clock's tp.day, within 0..max. `talk`, `duty`, `meal`
- * and `spied` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts the day
- * log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event (of
+ * Moves `npc`'s trust by event `e` (CONFIG.TRUST) on `day`, the clock's tp.day, within 0..max. `talk`, `duty`, `meal`,
+ * `spied` and `rule` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts
+ * the day log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event (of
  * its `on` kind, for one that names it), and stays unlocked whatever trust does later. Null when nothing changed: an
  * event already counted, or trust already at the end it was pushed toward, with no special to unlock.
  */
