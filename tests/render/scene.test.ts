@@ -5,12 +5,22 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish } from '../../src/render/gfx/finish';
+import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
+import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
 import { presetValues } from '../../src/render/gfx/settings';
-import { skyAt } from '../../src/render/sky';
+import { skyHooks } from '../../src/render/gfx/skyHook';
+import { fogDensity } from '../../src/render/gfx/skyLook';
+import { isHeld } from '../../src/render/gfx/unlit';
+import { PAGE_GLOW_KEY, pageGlowGainOf } from '../../src/render/gfx/pageGlow';
+import { buildPage } from '../../src/render/props';
+import { makeTextures } from '../../src/render/textures';
+import { createWorld } from '../../src/core/world';
+import { createShaft } from '../../src/render/shaft';
+import { applySky, skyAt } from '../../src/render/sky';
 import { fakeRenderer } from './fakeRenderer';
 
 /** What createRenderer asked of the WebGL context: Node has none, so the renderer is a stand-in that records it. */
-const made = vi.hoisted(() => ({ params: [] as unknown[], fogPatched: [] as boolean[] }));
+const made = vi.hoisted(() => ({ params: [] as unknown[], fogFirst: [] as boolean[] }));
 vi.mock('three', async (orig) => {
   const real = await orig<typeof import('three')>();
   class WebGLRenderer {
@@ -20,7 +30,7 @@ vi.mock('three', async (orig) => {
     outputColorSpace = '';
     constructor(params: unknown) {
       made.params.push(params);
-      made.fogPatched.push(real.ShaderChunk.fog_fragment.includes('Fog parity'));
+      made.fogFirst.push(real.ShaderChunk.tonemapping_fragment.includes('Fog first'));
     }
   }
   return { ...real, WebGLRenderer };
@@ -263,6 +273,26 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(handlers[1]!.removed).toBe(true);
   });
 
+  test('fix 1: in dev, a three whose chunks fog first does not know is loud: one warning, however many renderers', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createRenderer({ appendChild: () => {} } as unknown as HTMLElement); // fog first goes in (or is in): no word
+    createRenderer({ appendChild: () => {} } as unknown as HTMLElement);
+    expect(warn).not.toHaveBeenCalled();
+    const keep = THREE.ShaderChunk.tonemapping_fragment;
+    expect(keep).toBe(FOG_FIRST_TONEMAPPING);
+    try {
+      THREE.ShaderChunk.tonemapping_fragment = `${STOCK_TONEMAPPING}\n// another patch`; // as an upgrade might leave it
+      createRenderer({ appendChild: () => {} } as unknown as HTMLElement);
+      createRenderer({ appendChild: () => {} } as unknown as HTMLElement);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/fog first/i);
+      expect(THREE.ShaderChunk.tonemapping_fragment).toBe(`${STOCK_TONEMAPPING}\n// another patch`); // left alone
+    } finally {
+      THREE.ShaderChunk.tonemapping_fragment = keep;
+      warn.mockRestore();
+    }
+  });
+
   test('applyGraphics answers true when the route changes, and the context is made without antialiasing', () => {
     const { kit, fake } = rig('low');
     const high = presetValues('high', DEVICE);
@@ -273,11 +303,13 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
 
     made.params.length = 0;
-    made.fogPatched.length = 0;
+    made.fogFirst.length = 0;
     const appended: unknown[] = [];
-    createRenderer({ appendChild: (c: unknown) => appended.push(c) } as unknown as HTMLElement);
+    const r = createRenderer({ appendChild: (c: unknown) => appended.push(c) } as unknown as HTMLElement);
     expect(made.params).toEqual([expect.objectContaining({ antialias: false })]);
-    expect(made.fogPatched).toEqual([true]); // fog parity is in before the renderer exists, so before any compile
+    expect(made.fogFirst).toEqual([true]); // fog first is in before the renderer exists, so before any compile
+    expect(THREE.ShaderChunk.tonemapping_fragment).toBe(FOG_FIRST_TONEMAPPING);
+    expect(r.toneMapping).toBe(THREE.ACESFilmicToneMapping); // once, here
     expect(appended).toHaveLength(1);
   });
 
@@ -417,6 +449,53 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
   });
 
+  test('the fog is exponential, and the scene\'s sky hook sets the exposure, the fog and the dome from the Sky alone', () => {
+    const { kit, fake } = rig('high');
+    const fog = kit.scene.fog as THREE.FogExp2;
+    expect(fog).toBeInstanceOf(THREE.FogExp2);
+    expect(fog.density).toBe(fogDensity(CONFIG.FOG_DAY));
+    const dome = kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    expect(dome.parent?.parent).toBe(kit.scene);
+    expect(skyHooks.has(kit.scene)).toBe(true);
+    for (const [phase, t] of [['day', 300], ['dusk', 30], ['night', 75]] as const) {
+      const sky = skyAt({ day: 2, phase, t });
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      expect(fake.renderer.toneMappingExposure).toBe(sky.exposure);
+      expect(fog.color.getHex()).toBe(sky.fogColor);
+      expect(fog.density).toBe(fogDensity(sky.fogFar));
+      expect((dome.material.uniforms.hazeColor.value as THREE.Color).equals(fog.color)).toBe(true); // the haze is the fog
+      expect(dome.material.uniforms.night.value).toBe(sky.night);
+      expect((kit.scene.background as THREE.Color).getHex()).toBe(skyView(sky).background); // still applySky's
+    }
+    kit.dispose();
+    expect(skyHooks.has(kit.scene)).toBe(false);
+  });
+
+  test('DisplayHold: a set that joins the scene is held, and one that joined deeper is held at the next compile, before the compile', () => {
+    const { kit, fake } = rig('high');
+    const shaft = createShaft();
+    kit.scene.add(shaft.group);
+    const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
+    expect(isHeld(walls)).toBe(true);
+    const deeper = createShaft();
+    const holder = new THREE.Group();
+    kit.scene.add(holder);
+    holder.add(deeper.group); // into a group already in the scene: the scene hears nothing
+    const deep = (deeper.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
+    expect(isHeld(deep)).toBe(false);
+    const heldAtCompile: boolean[] = [];
+    const own = fake.renderer.compile.bind(fake.renderer);
+    (fake.renderer as unknown as { compile: typeof own }).compile = (s, c) => {
+      heldAtCompile.push(isHeld(deep));
+      return own(s, c);
+    };
+    void kit.compile();
+    expect(heldAtCompile).toEqual([true]);
+    kit.dispose();
+    kit.scene.add(createShaft().group); // a disposed scene no longer listens
+    expect(isHeld((kit.scene.children.at(-1)!.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material)).toBe(false);
+  });
+
   const SHOT = { x: 3, y: 1.7, z: -4, lookX: 3, lookY: 1.7, lookZ: -10, fov: 70 };
 
   test('placeCamera puts the camera at the eye looking at the target', () => {
@@ -456,6 +535,126 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.dimLights(0.5);
     expect(hemi.intensity).toBeGreaterThan(0.13);
     expect(hemi.intensity).toBeLessThan(1.3);
+  });
+
+  test('R4-A3: dimLights dims the fog colour and the dome by the lights\' own k, written from the Sky: no compounding', () => {
+    const { kit } = rig('high');
+    const fog = kit.scene.fog as THREE.FogExp2;
+    const dome = kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const sky = skyAt({ day: 2, phase: 'dusk', t: 30 }), bg = skyView(sky).background;
+    const frame = (level: number | null): void => {
+      applySky(sky, kit.lights, kit.scene, bg);
+      if (level !== null) kit.dimLights(level);
+    };
+    // No scene playing, or a scene at level 1: exactly the Sky's.
+    for (const level of [null, 1]) {
+      frame(level);
+      expect(fog.color.equals(new THREE.Color(sky.fogColor)), String(level)).toBe(true);
+      expect(dome.material.uniforms.skyDim.value).toBe(1);
+      expect(kit.lights.sun.intensity).toBe(sky.sunIntensity);
+    }
+    // Level 0.3: the fog, the dome and the lights by one k (STORY_DARK_FLOOR in it).
+    frame(0.3);
+    const k = kit.lights.sun.intensity / sky.sunIntensity;
+    expect(k).toBeCloseTo(0.05 + 0.95 * 0.3, 12);
+    expect(kit.lights.hemi.intensity / sky.ambient).toBeCloseTo(k, 12);
+    const once = fog.color.clone();
+    expect(once.r).toBeCloseTo(new THREE.Color(sky.fogColor).r * k, 12);
+    expect(dome.material.uniforms.skyDim.value).toBeCloseTo(k, 12);
+    // Two frames at 0.3 give what one gave; so does a second call in the one frame.
+    frame(0.3);
+    expect(fog.color.equals(once)).toBe(true);
+    kit.dimLights(0.3);
+    expect(fog.color.equals(once)).toBe(true);
+    expect(dome.material.uniforms.skyDim.value).toBeCloseTo(k, 12);
+    // And the next frame with no scene is the Sky's again.
+    frame(null);
+    expect(fog.color.equals(new THREE.Color(sky.fogColor))).toBe(true);
+    expect(dome.material.uniforms.skyDim.value).toBe(1);
+  });
+
+  test('R4-A14: the pages\' glows are gained as they join the scene; the sky hook sets the gain from the Sky', () => {
+    const { kit } = rig('high');
+    const world = createWorld(7), tex = makeTextures();
+    const pages = world.pages.filter((pp) => pp.cell >= 0).map((pp) => buildPage(pp, tex));
+    kit.scene.add(...pages); // as Game adds them: straight into the scene
+    const glow = (o: THREE.Object3D): THREE.Material => (o.getObjectByName('pageGlow') as THREE.Mesh).material as THREE.Material;
+    for (const p of pages) expect(glow(p).customProgramCacheKey()).toBe(PAGE_GLOW_KEY);
+    const deeper = new THREE.Group();
+    const late = buildPage(world.pages.find((pp) => pp.cell >= 0)!, tex);
+    kit.scene.add(deeper);
+    deeper.add(late); // into a group already in the scene: the scene hears nothing
+    expect(glow(late).customProgramCacheKey()).not.toBe(PAGE_GLOW_KEY);
+    void kit.compile();
+    expect(glow(late).customProgramCacheKey()).toBe(PAGE_GLOW_KEY); // the compile's head finds it
+    const shader = { fragmentShader: THREE.ShaderLib.basic.fragmentShader, vertexShader: '', uniforms: {} as Record<string, THREE.IUniform> };
+    glow(late).onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, undefined as unknown as THREE.WebGLRenderer);
+    const gain = shader.uniforms.pageGlowGain;
+    for (const [phase, t] of [['day', 300], ['dusk', 100], ['night', 60]] as const) {
+      const sky = skyAt({ day: 2, phase, t });
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      kit.dimLights(0.2); // a scene's dark leaves the gain alone
+      expect(gain.value).toBe(pageGlowGainOf(sky));
+    }
+  });
+
+  test('R4-A3, "held" as the story session defines it: a held piece in a dimmed scene gives mix(held, k·F, f); at level 1 exactly mix(held, F, f)', () => {
+    const { kit, fake } = rig('high');
+    const shaft = createShaft();
+    kit.scene.add(shaft.group);
+    const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.MeshBasicMaterial;
+    const fog = kit.scene.fog as THREE.FogExp2;
+    const sky = skyAt({ day: 2, phase: 'day', t: 300 }), F = new THREE.Color(sky.fogColor);
+    // The held program in the twin (unlit.ts, then fogFirst.ts): the colour through the inverse of ACES at the exposure
+    // (displayHeld), then mixed toward the fog colour three hands it, then ACES. `c` is a wall panel's colour (linear):
+    // the material's colour (setLamp's) times the panel's vertex colour.
+    const panel = new THREE.Color(0x4a4c4f);
+    const c = [walls.color.r * panel.r, walls.color.g * panel.g, walls.color.b * panel.b];
+    // `program` is fed the fog colour the kit hands three (scene.fog.color); `want` is the story session's definition.
+    const heldFogged = (fogColour: THREE.Color, f: number): number[] => {
+      const e = fake.renderer.toneMappingExposure, held = acesFilmicInverse(c, e, []);
+      return acesFilmic(held.map((h, i) => h * (1 - f) + [fogColour.r, fogColour.g, fogColour.b][i] * f), e, []);
+    };
+    const program = heldFogged, want = heldFogged;
+    const frame = (level: number): void => {
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      kit.dimLights(level);
+    };
+    const colourBefore = walls.color.getHex(), toneMappedBefore = walls.toneMapped;
+    // Level 1: exactly mix(held, F, f).
+    frame(1);
+    expect(fog.color.equals(F)).toBe(true);
+    for (const f of [0, 0.3, 1]) expect(program(fog.color, f)).toEqual(want(F, f));
+    // Level 0.3: the fog the held piece mixes toward is k·F, the lights' own k; its held colour is as it was.
+    frame(0.3);
+    const k = 0.05 + 0.95 * 0.3, kF = F.clone().multiplyScalar(k);
+    for (let i = 0; i < 3; i++) expect(fog.color.toArray()[i]).toBeCloseTo(kF.toArray()[i], 12);
+    for (const f of [0.3, 1]) {
+      const got = program(fog.color, f), exp = want(kF, f);
+      for (let i = 0; i < 3; i++) expect(got[i]).toBeCloseTo(exp[i], 9);
+    }
+    const unfogged = program(fog.color, 0); // where the fog does not reach, the held colour shows as authored
+    for (let i = 0; i < 3; i++) expect(unfogged[i]).toBeCloseTo(c[i], 5);
+    // The fogged share dims with the scene: in the shaft the light cues are the lamps' flicker.
+    expect(program(fog.color, 0.5)[0]).toBeLessThan(program(F, 0.5)[0]);
+    // What "held" keeps: the colour, the tone mapping flag, setLamp's hold on the colour.
+    expect([walls.color.getHex(), walls.toneMapped, isHeld(walls)]).toEqual([colourBefore, toneMappedBefore, true]);
+  });
+
+  test('R4-A3: the held pieces are not dimmed: the shaft\'s colours move only with setLamp', () => {
+    const { kit } = rig('high');
+    const shaft = createShaft();
+    kit.scene.add(shaft.group);
+    const sky = skyAt({ day: 2, phase: 'day', t: 300 });
+    const colours = (): number[] => ['shaftWalls', 'shaftLampCages', 'shaftBulbs'].map(
+      (n) => ((shaft.group.getObjectByName(n) as THREE.Mesh).material as THREE.MeshBasicMaterial).color.getHex(),
+    );
+    shaft.setLamp(0.6);
+    const lit = colours();
+    applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+    kit.dimLights(0.2);
+    expect(colours()).toEqual(lit);
+    expect(isHeld((shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material)).toBe(true);
   });
 
   test('placeEye restores the player\'s fov after a scene, updating the projection once and only then', () => {
