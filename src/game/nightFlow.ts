@@ -220,7 +220,7 @@ export class NightFlow {
 
   /**
    * Keeps the Husk `id`'s figure hidden (null: none), where it stands, until it is removed or let go of: the trap's burn
-   * (huskBurns) is filmed with no Husk in the fire, and the beat removes it once the scene is over (P4-X36). A Husk not
+   * (huskBurns) hides it under the blaze's flash, and the beat removes it once the scene is over (P4-X36). A Husk not
    * out tonight is ignored. The one let go of shows again, unless it is frozen out of range.
    */
   hideHusk(id: number | null): void {

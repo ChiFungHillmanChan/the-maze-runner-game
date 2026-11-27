@@ -171,6 +171,11 @@ export class CutscenePlayer implements RunSystem {
     return this.playing?.scene.id ?? null;
   }
 
+  /** How far into the playing scene it is, in its own seconds, as of this frame's advance; null with none playing. */
+  sceneTime(): number | null {
+    return this.playing?.t ?? null;
+  }
+
   /** Where the playing scene's actors stand, as of its last frame; null with none playing. */
   actors(): SceneFrame['actors'] | null {
     return this.playing ? (this.shot?.actors ?? null) : null;

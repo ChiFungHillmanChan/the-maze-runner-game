@@ -9,7 +9,8 @@ import { Director } from '../story/director';
 import { mission } from '../story/ids';
 import { actFor, completeMission, missionRows, openMissions } from '../story/missions';
 import { suggestName } from '../story/names';
-import type { SceneFrame } from '../story/scene';
+import type { Scene, SceneFrame } from '../story/scene';
+import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
 import { offerTest } from '../story/testHooks';
 import { storyAnchors, type Interaction, type UseAnchor } from './interact';
@@ -26,6 +27,16 @@ import type { RunSystem, StepFrame } from './system';
 /** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
 export const BEYOND_SHOWN = 'on';
 
+/**
+ * When, in the trap's burn (huskBurns), the Husk it takes is hidden (P4-X36): under the scene's first flash, the blaze,
+ * so it is seen in the fire for "It's right there" and goes as the dead end goes up; from the first frame with no flash.
+ */
+export function burnHideAt(s: Scene): number {
+  let at = Infinity;
+  for (const c of s.cues) if (c.kind === 'flash' && c.t < at) at = c.t;
+  return at === Infinity ? 0 : at;
+}
+
 /** A step's beat props with a scene's frame laid over them: the scene's win for each id it names, and the rest stay. */
 export function mergeProps(beats: readonly PropView[], scene: readonly PropView[]): PropView[] {
   if (scene.length === 0) return [...beats];
@@ -40,8 +51,11 @@ export class StorySystem implements RunSystem {
   /** What the beats said at their last run, and the context they ran in. */
   private out: BeatsOut | null = null;
   private ctx: StoryCtx | null = null;
-  /** The Husk the trap's burn takes (P4-X36), hidden once its scene has started and until it is over; null with none. */
-  private burning: { id: number; started: boolean } | null = null;
+  /**
+   * The Husk the trap's burn takes (P4-X36): seen in the fire once its scene has started, hidden from the scene's time
+   * `at` (burnHideAt) or its end, whichever comes first, and until it is over; null with none.
+   */
+  private burning: { id: number; started: boolean; at: number; hidden: boolean } | null = null;
   /** The New Game's start save already holds the arrival (P4-PF12), or the run started past it. */
   private arrivalSaved: boolean;
   /** The grass slope and dawn sky beyond the exit door (render/beyond), in the scene from the start and hidden until the ending. */
@@ -77,9 +91,10 @@ export class StorySystem implements RunSystem {
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
-      p.night.hideHusk(this.burning.id);
+      this.hideBurnt(false);
     };
     cutscene.onDone = (id, skipped, ended) => {
+      if (id === 'huskBurns') this.hideBurnt(true); // skipped before the flash: gone with the scene, not seen in the spent trap
       this.queue({ kind: 'sceneDone', id, skipped });
       this.sceneEnded(ended);
     };
@@ -159,6 +174,7 @@ export class StorySystem implements RunSystem {
 
   /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
   draw(): void {
+    this.hideBurnt(false); // after the scene's advance, before the frame is rendered
     if (!this.p.cutscene.filming()) this.show(mergeProps(this.props(), this.sceneLast));
   }
 
@@ -215,6 +231,15 @@ export class StorySystem implements RunSystem {
     names.open(suggestion, (name) => this.queue({ kind: 'named', name }));
   }
 
+  /** The burn's Husk is hidden once its scene reaches the flash, or once the scene is `over`: once. */
+  private hideBurnt(over: boolean): void {
+    const b = this.burning, cut = this.p.cutscene;
+    if (!b?.started || b.hidden) return;
+    if (!over && (cut.playingId !== 'huskBurns' || (cut.sceneTime() ?? 0) < b.at)) return;
+    b.hidden = true;
+    this.p.night.hideHusk(b.id);
+  }
+
   /** A panel the player reads, or a fade, is up: the journal, a board, a page, the exit panel or the blackout. */
   private panelUp(): boolean {
     const ui = this.p.ui;
@@ -262,7 +287,9 @@ export class StorySystem implements RunSystem {
         i++;
         continue;
       }
-      if (cue.kind === 'scene' && cue.id === 'huskBurns') this.burning = cue.husk === undefined ? null : { id: cue.husk, started: false };
+      if (cue.kind === 'scene' && cue.id === 'huskBurns') {
+        this.burning = cue.husk === undefined ? null : { id: cue.husk, started: false, at: burnHideAt(sceneFor('huskBurns')), hidden: false };
+      }
       runCue(this.p, cue);
       if (cue.kind === 'place') this.director.jump();
     }
