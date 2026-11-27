@@ -16,7 +16,10 @@ import type { Pt } from './beat';
 // the first run's route. Pure placement over the walls it is given: with Phase 3's locks shut, so every path here takes
 // a lock's detour. The seed and the day decide every choice, through rngFor.
 
-/** The Yard's cell at each gate and the maze cell just outside it, the two the gate's edge joins. */
+/**
+ * The Yard's cell at each gate and the maze cell just outside it, the two the gate's edge joins. The same cells as
+ * mazeGen's gateEdges (which is private to it and needs a built maze); tests pin the two together.
+ */
 const MID_CELL = (CONFIG.YARD_MIN + CONFIG.YARD_MAX) / 2;
 const GATE_CELLS: Readonly<Record<Dir, readonly [number, number]>> = {
   N: [cellIdx(MID_CELL, CONFIG.YARD_MIN), cellIdx(MID_CELL, CONFIG.YARD_MIN - 1)],
@@ -116,11 +119,18 @@ export interface RescueSite { ivo: number; cache: number; slab: number }
 
 const openSides = (walls: Walls, c: number): number => DIRS.filter((d) => canPass(walls, c, d)).length;
 
-/** The cells no site stands in: the Yard, the sealed block, a vault, a hide spot and the exit. */
+const barredByWorld = new WeakMap<World, (c: number) => boolean>();
+
+/** The cells no site stands in: the Yard, the sealed block, a vault, a hide spot and the exit. Built once per world. */
 function barredCells(world: World): (c: number) => boolean {
-  const vaults = new Set(world.vaults.map((v) => v.cell));
-  const hides = new Set(world.hideSpots.map((h) => h.cell));
-  return (c) => isYard(c) || inSealed(world.base.sealed, c) || vaults.has(c) || hides.has(c) || c === world.exit.cell;
+  let barred = barredByWorld.get(world);
+  if (!barred) {
+    const vaults = new Set(world.vaults.map((v) => v.cell));
+    const hides = new Set(world.hideSpots.map((h) => h.cell));
+    barred = (c) => isYard(c) || inSealed(world.base.sealed, c) || vaults.has(c) || hides.has(c) || c === world.exit.cell;
+    barredByWorld.set(world, barred);
+  }
+  return barred;
 }
 
 /**
@@ -162,11 +172,11 @@ export function trapCellOk(world: World, walls: Walls, cell: number): boolean {
   return sectorOfCell(cell) >= 0 && openSides(walls, cell) === 1 && !barredCells(world)(cell);
 }
 
-/** The first run's way: the gate nearest zone A's first landmark, and the cells from that gate's Yard cell to the landmark. */
 const ZONE_A = SECTORS.findIndex((s) => s.letter === 'A');
 
 export interface FirstRunRoute { gate: GateLine; cells: number[] }
 
+/** The first run's way: the gate nearest zone A's first landmark, and the cells from that gate's Yard cell to the landmark. */
 export function firstRunRoute(world: World, walls: Walls): FirstRunRoute {
   const landmark = world.landmarks.find((l) => l.zone === ZONE_A && l.slot === 0);
   if (!landmark) throw new Error('the world has no landmark for the first run');
@@ -176,5 +186,8 @@ export function firstRunRoute(world: World, walls: Walls): FirstRunRoute {
   return { gate, cells };
 }
 
-/** The seconds to walk a first-run route out and back at the player's walk (P4-PF10: Mara offers it only with time to spare). */
+/**
+ * The seconds to walk a first-run route out and back at the player's walk (P4-PF10: Mara offers it only with time to
+ * spare). Conservative: it counts every cell of the route, the start cell included, so it runs a cell long each way.
+ */
 export const firstRunSeconds = (route: Pick<FirstRunRoute, 'cells'>): number => (2 * route.cells.length * CONFIG.CELL) / CONFIG.PLAYER.walk;

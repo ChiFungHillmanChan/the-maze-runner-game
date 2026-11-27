@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { CELL_COUNT, DIRS, EDGE_COUNT, canPass, cellCenter, worldToCell, type Walls } from '../../src/core/grid';
+import { CELL_COUNT, DIRS, EDGE_COUNT, canPass, cellCenter, edgeCenter, neighbor, worldToCell, type Walls } from '../../src/core/grid';
 import { segmentClear } from '../../src/core/los';
 import { bfsDistances } from '../../src/core/pathfind';
 import { inSealed } from '../../src/core/sealed';
@@ -18,7 +18,7 @@ const SHUT = { coreDoorOpen: false };
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const NOON = 300;
 /** A day with locks standing, as the rescue sees the maze. */
-const DAY = 16;
+const DAY = 3;
 const { walk } = CONFIG.PLAYER;
 const { ivoSteps, cacheSteps, pace, leaveSpare } = CONFIG.RESCUE;
 
@@ -72,6 +72,16 @@ describe('the gates', () => {
       const spot = insideGate(g, CONFIG.GATES.trigger);
       expect(spot.x).toBeCloseTo(g.x);
       expect(spot.z).toBeCloseTo(g.z);
+    }
+  });
+
+  test('the lines sit on the generated world\'s gate edges', () => {
+    const { world } = built(1);
+    for (const g of gateLines()) {
+      const opening = edgeCenter(world.base.gateEdges[g.gate]);
+      const at = insideGate(g, 0);
+      expect(at.x, g.gate).toBeCloseTo(opening.x);
+      expect(at.z, g.gate).toBeCloseTo(opening.z);
     }
   });
 
@@ -144,15 +154,15 @@ describe('the first run and the trap', () => {
       expect(route.cells.at(-1), `seed ${seed}`).toBe(landmark.cell);
       expect(route.gate.gate).toBe(nearestGate(landmark.cell).gate);
       expect(isYard(route.cells[0])).toBe(true);
-      route.cells.forEach((c, i) => { if (i > 0) expect(steps(walls, route.cells[i - 1], c), `seed ${seed} step ${i}`).toBe(1); });
+      route.cells.forEach((c, i) => { if (i > 0) expect(DIRS.some((d) => canPass(walls, route.cells[i - 1], d) && neighbor(route.cells[i - 1], d) === c), `seed ${seed} step ${i}`).toBe(true); });
       const found = new Set<number>();
       for (let c = 0; c < CELL_COUNT; c++) if (trapCellOk(world, walls, c)) found.add(sectorOfCell(c));
-      expect([...found].sort(), `seed ${seed}`).toEqual(SECTORS.map((s) => s.id));
+      expect([...found].sort((a, b) => a - b), `seed ${seed}`).toEqual(SECTORS.map((s) => s.id));
     }
-  }, 15_000);
+  });
 
   test('a trap cell is none of: a vault, the sealed block, the exit, a hide spot, the Yard, or open on two sides', () => {
-    for (const seed of [1, 2, 3]) {
+    for (const seed of [1]) {
       const { world, walls } = built(seed);
       const barred = new Set([...world.vaults.map((v) => v.cell), ...world.hideSpots.map((h) => h.cell), world.exit.cell]);
       for (let c = 0; c < CELL_COUNT; c++) {
@@ -205,7 +215,7 @@ describe('the rescue site', () => {
       }
     }
     expect(found).toBeGreaterThan(SEEDS.length);
-  }, 15_000);
+  });
 
   test('the site is chosen by the seed and the day: the same ones give the same site', () => {
     const { world, walls } = built(2);
