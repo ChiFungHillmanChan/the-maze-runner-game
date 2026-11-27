@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeAttributes } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
@@ -126,7 +126,8 @@ export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE
 
 /**
  * The same body as prepareBody (the very same build), but `turn` is awaited inside it: after each part's geometry, after
- * the merge, and before the bind, so a body is made in several short stretches rather than one.
+ * each piece of the merge (each part's indices, each attribute), and between the mesh, the bind and the bounds, so a body is
+ * made in several short stretches rather than one.
  */
 export async function prepareBodyYielding(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height, turn: Turn): Promise<BodyTemplate> {
   const steps = prepareBodySteps(root, height);
@@ -159,11 +160,44 @@ function partGeometry(m: THREE.SkinnedMesh, part: number): THREE.BufferGeometry 
   return g;
 }
 
+/**
+ * The parts' geometries as one, the same as three's mergeGeometries(parts, false) for parts built as partGeometry builds
+ * them (all indexed, the same attributes, no morph targets), but stopping after each part's indices and after each
+ * attribute: mergeGeometries pushes every index into a plain array, which is most of a body's build. Null if the
+ * attributes would not merge.
+ */
+export function* mergeParts(parts: readonly THREE.BufferGeometry[]): Steps<THREE.BufferGeometry | null> {
+  const merged = new THREE.BufferGeometry();
+  let total = 0;
+  for (const g of parts) total += g.index!.count;
+  const index = new Uint32Array(total);
+  let at = 0, vertices = 0, wide = false;
+  for (const g of parts) {
+    const src = g.index!.array;
+    for (let j = 0; j < src.length; j++) {
+      const v = src[j] + vertices;
+      if (v >= 65535) wide = true; // as three's setIndex decides: 65535 itself is the restart index
+      index[at++] = v;
+    }
+    vertices += g.getAttribute('position').count;
+    yield;
+  }
+  merged.setIndex(wide ? new THREE.BufferAttribute(index, 1) : new THREE.BufferAttribute(Uint16Array.from(index), 1));
+  for (const name of Object.keys(parts[0].attributes)) {
+    const attribute = mergeAttributes(parts.map((g) => g.getAttribute(name) as THREE.BufferAttribute));
+    if (!attribute) return null;
+    merged.setAttribute(name, attribute);
+    yield;
+  }
+  return merged;
+}
+
 function* prepareBodySteps(root: THREE.Object3D, height: number): Steps<BodyTemplate> {
   root.updateMatrixWorld(true);
   const prims = skinnedMeshes(root);
   if (prims.length === 0) throw new Error('prepareBody: the body has no skinned mesh');
   const first = prims[0];
+  yield; // the first part's geometry is a stretch of its own: the code it runs is cold
   const parts: string[] = [];
   const geometries: THREE.BufferGeometry[] = [];
   for (const m of prims) {
@@ -175,17 +209,18 @@ function* prepareBodySteps(root: THREE.Object3D, height: number): Steps<BodyTemp
     geometries.push(partGeometry(m, part));
     yield;
   }
-  const merged = mergeGeometries(geometries, false);
+  const merged = yield* mergeParts(geometries);
   if (!merged) throw new Error('prepareBody: the parts would not merge');
-  yield;
 
   const mesh = new THREE.SkinnedMesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true }));
   mesh.name = 'figure';
+  yield;
   first.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
   const parent = first.parent!;
   for (const m of prims) m.removeFromParent();
   parent.add(mesh);
   mesh.bind(first.skeleton, first.bindMatrix);
+  yield;
 
   // The bind pose's height in the root's own space; its scale then makes it `height` m.
   const toRoot = root.matrixWorld.clone().invert().multiply(first.matrixWorld);
