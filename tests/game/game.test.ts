@@ -873,6 +873,26 @@ describe('the story wired in (Task 12)', () => {
     expect(r.ui.holds).toEqual([true, true, false]); // the start, the test's reset under it, the end
   });
 
+  test('a scene a talk reply cues waits for the talk to close, and the talk is not cut off by it', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const tp = g.clock.timePoint();
+    const pose = g.peopleSystem.poses.find((p) => p.onStage && p.activity !== 'hurt');
+    expect(pose).toBeDefined();
+    expect(g.peopleSystem.use({ kind: 'talk', npc: pose!.id }, { tp } as StepFrame)).toBe(true);
+    g.peopleSystem.onStory!(pose!.id, ['nameFlash'], []); // as a reply that goes on talking hands its scene over (choose)
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(r.ui.dialogue.isOpen).toBe(true); // the talk goes on
+    expect(g.cutscene.filming()).toBe(false); // and the scene waits under it
+    r.ui.dialogue.onClose(); // the player leaves the talk
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true); // it plays as the talk closes
+    expect(g.cutscene.playingId).toBe('nameFlash');
+  });
+
   test('the name entry frees the mouse and lets go of every key as it opens and closes, and its name reaches the beats', () => {
     let named: string | null = null;
     const asker: Beat = {
