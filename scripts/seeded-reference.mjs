@@ -6,21 +6,25 @@
 //
 // The reference is src/people/talk.ts at 4f02c83 (the walk of every combination), taught what the checker has gained
 // since that does not change how it walks: Cond.noFlags (in holds, the flags a script names, and the extras' readers)
-// and today's flag cap (TALK_LIMITS.flags). It is written next to talk.ts for the run, so its imports resolve, and
-// removed after. tests/people/seededReference.test.ts then checks that today's checkScript finds exactly the faults the
-// reference finds, on every script and every seeded kind (tests/people/seeded.ts), and writes the rows. Nothing is
-// written to scripts.test.ts unless every check passes. The reference walk takes a few minutes. Node built-ins only.
+// and today's flag cap (TALK_LIMITS.flags). It is written to a folder of its own in the system's temp directory, never
+// under src/ (so a run cut short leaves nothing for tsc to check or for git to pick up), with its relative imports
+// pointed back at src/people, and that folder is removed after. tests/people/seededReference.test.ts then checks that
+// today's checkScript finds exactly the faults the reference finds, on every script and every seeded kind
+// (tests/people/seeded.ts), and writes the rows. Nothing is written to scripts.test.ts unless every check passes. The
+// reference walk takes a few minutes. Node built-ins only.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BASE = '4f02c83';
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const talkPath = join(root, 'src', 'people', 'talk.ts');
-const refPath = join(root, 'src', 'people', 'talk.reference.gen.ts');
+// Real paths, both: the temp directory may sit behind a link (macOS's /var), and the reference's imports are read from
+// where it really is.
+const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'));
+const people = join(root, 'src', 'people');
+const talkPath = join(people, 'talk.ts');
 const testPath = join(root, 'tests', 'people', 'scripts.test.ts');
 
 const cap = /flags: (\d+) \}\);/.exec(readFileSync(talkPath, 'utf8'))?.[1];
@@ -43,8 +47,34 @@ for (const [from, to] of PATCHES) {
   ref = ref.replace(from, to);
 }
 
-if (existsSync(refPath)) throw new Error(`${refPath} is in the way: remove it first`);
-const out = join(mkdtempSync(join(tmpdir(), 'seeded-')), 'rows.txt');
+// Outside the checkout: the reference and the rows it writes live in one temp folder, and its imports reach back into src.
+// The folder goes when the run ends, however it ends: done, failed, or stopped by a signal (a Ctrl-C reaches the vitest
+// child too; the handler runs once the child has gone).
+const work = realpathSync(mkdtempSync(join(tmpdir(), 'seeded-')));
+const cleanUp = () => rmSync(work, { recursive: true, force: true });
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    cleanUp();
+    process.exit(130);
+  });
+}
+const refPath = join(work, 'talk.reference.gen.ts');
+const out = join(work, 'rows.txt');
+if (relative(root, refPath).split(sep)[0] !== '..') {
+  cleanUp();
+  throw new Error(`${refPath} is inside the checkout: set TMPDIR outside it`);
+}
+const toSrc = (spec) => {
+  const to = relative(work, join(people, spec)).split(sep).join('/');
+  return to.startsWith('.') ? to : `./${to}`;
+};
+let imports = 0;
+ref = ref.replace(/(from ')(\.\.?\/[^']+)(')/g, (_, open, spec, close) => {
+  imports++;
+  return `${open}${toSrc(spec)}${close}`;
+});
+if (imports === 0) throw new Error('the base imports nothing relative: the reference would not resolve');
+
 let rows;
 try {
   writeFileSync(refPath, ref);
@@ -55,8 +85,7 @@ try {
   rows = readFileSync(out, 'utf8');
   if (!/^(?: {2}\w+: \{.*\},\n)+$/.test(rows)) throw new Error('the reference check wrote something other than rows');
 } finally {
-  rmSync(refPath, { force: true });
-  rmSync(dirname(out), { recursive: true, force: true });
+  cleanUp();
 }
 
 process.stdout.write(rows);
