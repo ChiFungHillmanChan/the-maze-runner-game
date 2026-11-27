@@ -1,17 +1,22 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import type { KV, Settings } from '../../src/core/save';
+import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { Game, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
 import { RunnerSystem } from '../../src/game/runner';
-import type { FlowEvent } from '../../src/game/runFlow';
+import { startSave, type FlowEvent } from '../../src/game/runFlow';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
 import { diedOn, isAlive } from '../../src/people/lives';
+import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
+import { hasFlag, setFlag } from '../../src/people/state';
+import type { Beat, Ending } from '../../src/story/beat';
+import { mission, type MissionId } from '../../src/story/ids';
+import { newStory } from '../../src/story/state';
 import { presetValues } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 
@@ -79,6 +84,10 @@ const fakes = vi.hoisted(() => {
     use: unknown = null;
     duty: string | null = null;
     runLine: string | null = null;
+    storyView: unknown = null;
+    /** Whether a scene holds the map (GameUi.holdMap), and every change Game made to it. */
+    mapHeld = false;
+    readonly holds: boolean[] = [];
     readonly toasts: string[] = [];
     /** What the run gave its UI (UiRun): the map's knowledge among it. */
     constructor(_root: unknown, readonly run: UiRun) {
@@ -95,6 +104,12 @@ const fakes = vi.hoisted(() => {
     }
     closeOverlays(): void {}
     toggleJournal(): void {}
+    holdMap(on: boolean): void {
+      if (on === this.mapHeld) return;
+      this.mapHeld = on;
+      this.holds.push(on);
+      if (on) this.board.close();
+    }
     stepMap(): void {}
     updateHud(): void {}
     endRun(): void {}
@@ -121,6 +136,7 @@ const fakes = vi.hoisted(() => {
       return f;
     }
     flush(): void {}
+    releaseAll(): void {}
     requestLock(): void {}
     dispose(): void {
       freed.push('input');
@@ -168,8 +184,46 @@ const fakes = vi.hoisted(() => {
     update(): void {}
     dispose(): void {}
   }
-  return { Ui, Input, Control, Overlay, freed };
+  /** The name entry (ui/nameEntry), which needs a DOM: what it was opened on, and the name a test types. */
+  class Names {
+    static last: Names | null = null;
+    isOpen = false;
+    suggestion: string | null = null;
+    private done: ((name: string) => void) | null = null;
+    constructor() {
+      Names.last = this;
+    }
+    open(suggestion: string, onDone: (name: string) => void): void {
+      this.isOpen = true;
+      this.suggestion = suggestion;
+      this.done = onDone;
+    }
+    type(name: string): void {
+      this.isOpen = false;
+      this.done?.(name);
+    }
+    dispose(): void {}
+  }
+  /**
+   * The run's beats: none by default, so a test of the rest never plays the opening; `make` stands in the beats a test
+   * wants (the story's own: `real`). `made` counts the sets built.
+   */
+  const story = { make: null as (() => unknown[]) | null, real: null as unknown as () => unknown[], made: 0 };
+  return { Ui, Input, Control, Overlay, Names, freed, story };
 });
+
+vi.mock('../../src/story/beats/index', async (orig) => {
+  const real = await orig<typeof import('../../src/story/beats/index')>();
+  fakes.story.real = real.makeBeats;
+  return {
+    ...real,
+    makeBeats: () => {
+      fakes.story.made++;
+      return fakes.story.make ? fakes.story.make() : [];
+    },
+  };
+});
+vi.mock('../../src/ui/nameEntry', async (orig) => ({ ...(await orig<object>()), NameEntry: fakes.Names }));
 
 vi.mock('../../src/game/gameUi', async (orig) => ({ ...(await orig<object>()), GameUi: fakes.Ui }));
 vi.mock('../../src/game/input', async (orig) => ({ ...(await orig<object>()), Input: fakes.Input }));
@@ -225,16 +279,27 @@ function fakeGraphics() {
   };
 }
 
-/** A New Game on seed 5 in slot 3, driven a frame at a time; `writes` counts what went into storage. */
-function rig() {
+/** A storage that counts its writes. */
+function memoryKv(): KV & { writes: number } {
   const store = new Map<string, string>();
-  let writes = 0;
-  const kv: KV = {
-    getItem: (k) => store.get(k) ?? null, setItem: (k, v) => {
-      writes++;
+  return {
+    writes: 0,
+    getItem: (k) => store.get(k) ?? null,
+    setItem(k, v) {
+      this.writes++;
       store.set(k, v);
-    }, removeItem: (k) => void store.delete(k),
+    },
+    removeItem: (k) => void store.delete(k),
   };
+}
+
+/**
+ * A New Game on seed 5 in slot 3 (or a Continue of `save`, on `kv`), driven a frame at a time; `writes` counts what went
+ * into storage.
+ */
+function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
+  const kv = over.kv ?? memoryKv();
+  const writes = (): number => kv.writes;
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
     info: { render: { calls: 0, triangles: 0 } }, compiled: 0,
@@ -246,7 +311,7 @@ function rig() {
   const graphics = fakeGraphics();
   const audio = new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, settings: SETTINGS, touch: false, graphics, characters: new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: new Promise(() => {}),
     hooks: { menuOpen: () => false, onPause() {}, onEnd() {}, onDeath() {} },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -257,7 +322,7 @@ function rig() {
     frames.shift()?.(now);
   };
   game.start();
-  return { game, tick, writes: () => writes, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer };
+  return { game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer };
 }
 
 const frames: FrameRequestCallback[] = [];
@@ -268,6 +333,8 @@ vi.stubGlobal('location', { search: '' });
 afterEach(() => {
   frames.splice(0);
   fakes.freed.splice(0);
+  fakes.story.make = null;
+  fakes.Names.last = null;
 });
 
 /** A run system that records the frames it steps on and the dawns it hears. */
@@ -370,8 +437,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test and the cutscenes
-    expect(own).toHaveLength(5);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes and the story
+    expect(own).toHaveLength(6);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -642,6 +709,228 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
       expect(isAlive(g.people, 'ivo')).toBe(true);
       expect(press('Alt+L')).toBe('Ivo is lost for good (debug)');
       expect(diedOn(g.people, 'ivo')).toBe(day);
+    } finally {
+      vi.stubGlobal('location', { search: '' });
+    }
+  });
+});
+
+describe('the story wired in (Task 12)', () => {
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; writeFinal(spot: Spot): void; endRun(e: Ending): void };
+
+  test("the story is a copy of the save's; every dawn's save carries a copy of it, and a Continue gets it back", () => {
+    const r = rig(), g = r.game;
+    expect(g.story).toEqual(newStory());
+    r.tick(0);
+    g.story.name = 'Ash';
+    g.clock.jumpTo(night(3, CONFIG.NIGHT - 0.05));
+    r.tick();
+    r.tick(100); // the clock's own dawn
+    expect(g.lastSave.cycle).toBe(3);
+    expect(g.lastSave.story).toEqual(g.story);
+    expect(g.lastSave.story).not.toBe(g.story);
+    expect(loadSlot(r.kv, 3)?.story?.name).toBe('Ash');
+    g.stop();
+    const c = rig({ save: g.lastSave });
+    expect(c.game.story.name).toBe('Ash');
+    expect(c.game.story).not.toBe(g.lastSave.story);
+  });
+
+  test('a Phase 3 save is migrated with its gaps (a core door open, no test passed), and the story plays on from it', () => {
+    const old: SaveData = { ...startSave(5), cycle: 5, coreDoorOpen: true };
+    delete old.story;
+    fakes.story.make = fakes.story.real;
+    const r = rig({ save: old }), g = r.game;
+    const done = (id: MissionId) => hasFlag(g.people, mission(id));
+    for (const id of ['trailer', 'arrival', 'night1', 'ready', 'kill'] as const) expect(done(id), id).toBe(true);
+    for (const id of ['place', 'test'] as const) expect(done(id), id).toBe(false);
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(g.cutscene.filming()).toBe(false); // nothing of the opening plays again
+    expect(g.people.story.act).toBe(1); // no runner, whatever is marked past the gap
+    const view = r.ui.storyView as { missions: { id: MissionId; done: boolean }[] };
+    expect(view.missions.find((m) => m.id === 'place')).toMatchObject({ done: false }); // open, the gap and all
+    expect(view.missions.find((m) => m.id === 'kill')).toMatchObject({ done: true });
+    g.clock.jumpTo(night(5, CONFIG.NIGHT - 0.05));
+    r.tick();
+    const writes = r.writes();
+    r.tick(100); // its next dawn saves, the migrated story with it
+    expect(r.writes()).toBeGreaterThan(writes);
+    expect(loadSlot(r.kv, 3)?.story).toEqual(g.story);
+  });
+
+  // Two runs built: 0.4 s alone, once 1.1 s cold.
+  test('each run builds its own beats (makeBeats once per Game): a second run starts with fresh ones', { timeout: 15_000 }, () => {
+    const made: unknown[][] = [];
+    fakes.story.make = () => {
+      const beats = fakes.story.real();
+      made.push(beats);
+      return beats;
+    };
+    const before = fakes.story.made;
+    const a = rig();
+    a.game.stop();
+    const b = rig();
+    b.game.stop();
+    expect(fakes.story.made - before).toBe(2);
+    expect(made).toHaveLength(2);
+    expect(made[1]).not.toBe(made[0]);
+    // The beats that keep a run's memory in their closures are new ones (the whisperers': seconds listened, pages given).
+    const ids = (beats: unknown[]) => beats.map((x) => (x as Beat).id);
+    expect(ids(made[1])).toEqual(ids(made[0]));
+    const whisperers = (beats: unknown[]) => (beats as Beat[]).filter((x) => x.id.startsWith('whisper.'));
+    expect(whisperers(made[0]).length).toBeGreaterThan(0);
+    whisperers(made[0]).forEach((beat, i) => expect(whisperers(made[1])[i], beat.id).not.toBe(beat));
+    expect((b.game.storySystem as unknown as { beats: unknown[] }).beats).toBe(made[1]);
+  });
+
+  test("a beat fired by a dawn that was slept through is in that dawn's save", () => {
+    const dawnProbe: Beat = {
+      id: 'dawnProbe',
+      step(c, inputs) {
+        for (const i of inputs) if (i.kind === 'dawn') setFlag(c.people, 'probe.dawn', i.cycle);
+      },
+    };
+    fakes.story.make = () => [dawnProbe];
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(4, 30));
+    r.tick();
+    asRun(g).flow({ kind: 'sleep', night: 4 }); // a wake: no clock event reaches onClock
+    expect(g.lastSave.cycle).toBe(4);
+    expect(g.lastSave.people.story.flags['probe.dawn']).toBe(4);
+    expect(loadSlot(r.kv, 3)?.people.story.flags['probe.dawn']).toBe(4);
+  });
+
+  test("once the arrival is done the New Game's start save is written again, so a day-1 Continue replays nothing (P4-PF12)", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 0 });
+    expect(hasFlag(loadSlot(r.kv, 3)!.people, mission('trailer'))).toBe(false);
+    // The trailer and the arrival are done (the scenes, then Rook's rules), and the player has been named.
+    setFlag(g.people, mission('trailer'), 1);
+    setFlag(g.people, mission('arrival'), 1);
+    g.story.name = 'Ash';
+    let writes = r.writes();
+    r.tick();
+    expect(r.writes()).toBeGreaterThan(writes);
+    writes = r.writes();
+    const start = loadSlot(r.kv, 3)!;
+    expect(start.cycle).toBe(0);
+    expect(hasFlag(start.people, mission('arrival'))).toBe(true);
+    expect(start.story?.name).toBe('Ash');
+    expect(g.lastSave).toMatchObject({ cycle: 0, story: { name: 'Ash' } });
+    r.tick();
+    r.tick();
+    expect(r.writes()).toBe(writes); // once
+    // A Continue of it, with the story's own beats: no trailer and no arrival.
+    g.stop();
+    fakes.story.make = fakes.story.real;
+    const c = rig({ save: start, kv: r.kv });
+    const play = vi.spyOn(c.game.cutscene, 'play');
+    for (let i = 0; i < 20; i++) c.tick();
+    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('trailer');
+    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('arrival');
+    expect(c.game.cutscene.filming()).toBe(false);
+  });
+
+  test("the final run's save goes to the slot and is the run's latest; the end clears the slot and ends the run won", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 41, phase: 'day', t: 200 });
+    r.tick();
+    const spot = placeSpot('campfire', 0);
+    asRun(g).writeFinal(spot);
+    expect(g.lastSave).toMatchObject({ cycle: 41, resume: 'dusk', pos: { x: spot.x, z: spot.z, yaw: spot.yaw } });
+    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 41, resume: 'dusk' });
+    expect(g.lastSave.story).toEqual(g.story);
+    asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
+    expect(g.run.status).toBe('won');
+    expect(loadSlot(r.kv, 3)).toBeNull();
+  });
+
+  test('a scene puts the board away and hides the mini map on the frame it starts, held until the first frame after it', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    g.cutscene.play({ id: 'nameFlash' });
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true);
+    expect(r.ui.holds).toEqual([true]); // on that very frame
+    r.ui.board.open(['a sheet']); // one opened under it (a test's doing: nothing opens it in a scene) is put away
+    r.ui.mapHeld = false;
+    r.control.pause = 'scene'; // as RunControl pauses for it
+    r.tick();
+    expect(r.ui.board.isOpen).toBe(false);
+    expect(r.ui.mapHeld).toBe(true);
+    for (let i = 0; i < 3000 && g.cutscene.filming(); i++) r.tick(); // the scene plays out on its real seconds
+    expect(g.cutscene.filming()).toBe(false);
+    expect(r.ui.mapHeld).toBe(true); // held to its last frame
+    r.control.pause = null;
+    r.tick();
+    expect(r.ui.mapHeld).toBe(false); // the first frame after: the mini map back on its next step
+    expect(r.ui.holds).toEqual([true, true, false]); // the start, the test's reset under it, the end
+  });
+
+  test('a scene a talk reply cues waits for the talk to close, and the talk is not cut off by it', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const tp = g.clock.timePoint();
+    const pose = g.peopleSystem.poses.find((p) => p.onStage && p.activity !== 'hurt');
+    expect(pose).toBeDefined();
+    expect(g.peopleSystem.use({ kind: 'talk', npc: pose!.id }, { tp } as StepFrame)).toBe(true);
+    g.peopleSystem.onStory!(pose!.id, ['nameFlash'], []); // as a reply that goes on talking hands its scene over (choose)
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(r.ui.dialogue.isOpen).toBe(true); // the talk goes on
+    expect(g.cutscene.filming()).toBe(false); // and the scene waits under it
+    r.ui.dialogue.onClose(); // the player leaves the talk
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true); // it plays as the talk closes
+    expect(g.cutscene.playingId).toBe('nameFlash');
+  });
+
+  test('the name entry frees the mouse and lets go of every key as it opens and closes, and its name reaches the beats', () => {
+    let named: string | null = null;
+    const asker: Beat = {
+      id: 'asker',
+      step(c, inputs, out) {
+        if (c.tp.t > 0 && !c.people.story.flags['probe.asked']) {
+          setFlag(c.people, 'probe.asked', 1);
+          out.push({ kind: 'nameEntry', suggestion: 'Ash' });
+        }
+        for (const i of inputs) if (i.kind === 'named') named = i.name;
+      },
+    };
+    fakes.story.make = () => [asker];
+    const r = rig(), g = r.game;
+    const release = vi.spyOn(r.input, 'releaseAll'), free = vi.spyOn(r.control, 'freeLock'), lock = vi.spyOn(r.control, 'requestLock');
+    r.tick(0);
+    r.tick();
+    const names = fakes.Names.last!;
+    expect(names.isOpen).toBe(true);
+    expect(names.suggestion).toBe('Ash');
+    expect(release).toHaveBeenCalledOnce();
+    expect(free).toHaveBeenCalled();
+    expect(g.systems.some((s) => s.holding?.() ?? false)).toBe(true); // time stands still while it is open
+    names.type('Sable');
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(lock).toHaveBeenCalledOnce();
+    r.tick();
+    expect(named).toBe('Sable');
+  });
+
+  test('Alt+X marks the first open mission done, with a toast', () => {
+    vi.stubGlobal('location', { search: '?debug=1' });
+    try {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      fakes.Overlay.last.keys.get('Alt+X')!();
+      expect(r.ui.toasts.at(-1)).toBe('Mission done: trailer (debug)');
+      expect(hasFlag(g.people, mission('trailer'))).toBe(true);
     } finally {
       vi.stubGlobal('location', { search: '' });
     }

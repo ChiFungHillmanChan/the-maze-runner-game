@@ -4,6 +4,7 @@ import { clockJumped, type TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
 import { scriptFor } from '../people/lines';
+import { PLACE_IDS, PLACE_SLOTS, placeSpot, type PlaceId } from '../people/places';
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
@@ -11,7 +12,9 @@ import type { NpcPose } from '../people/routine';
 import type { CharacterKit } from '../render/characters';
 import { PeopleView, type ShownPose } from '../render/people';
 import type { Tier } from '../render/quality';
-import type { SceneMotion } from '../story/ids';
+import type { StagePose } from '../story/director';
+import type { SceneId, StorySignal } from '../story/ids';
+import { rescueOutcome } from '../story/missions';
 import type { DialoguePanel } from '../ui/dialogue';
 import { talkAnchors, type Interaction, type UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
@@ -58,25 +61,41 @@ export interface PeopleHost {
   journalOpen(): boolean;
 }
 
-/** Someone stood where the story says, whatever the sim has them doing: a scene's actor, or a beat's role. */
-export interface StagePose {
-  id: NpcId;
-  x: number;
-  z: number;
-  yaw: number;
-  motion: SceneMotion;
-}
+/** Someone stood where the story says (story/director): a scene's actor, or a beat's role, or off stage. */
+export type { StagePose } from '../story/director';
 
 /** Who stages people: a playing scene (the cutscene player), and the story's beats (their roles). The scene's wins. */
 export type StageLayer = 'scene' | 'story';
 
 /**
- * A staged person as the figures and the talk anchors see them: on stage, at work (so they can be talked to), walking
- * or jogging when that is their motion, else still. `sim` is their own pose, if the sim has them: its place is kept.
+ * A staged person as the figures and the talk anchors see them: on stage unless `hidden`, at work (so they can be talked
+ * to), walking or jogging when that is their motion, else still. `sim` is their own pose, if the sim has them: its place
+ * is kept.
  */
 function stagedPose(s: StagePose, sim: NpcPose | undefined): ShownPose {
   const gait = s.motion === 'walk' || s.motion === 'jog' ? s.motion : 'still';
-  return { id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: true, motion: s.motion };
+  return {
+    id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: s.hidden !== true, motion: s.motion,
+  };
+}
+
+/** Within this many metres of one of their place's spots, someone stands at that place (a talk's Cond.at). */
+const AT_REACH = 1.5;
+
+/**
+ * The place `pose` stands at, for a talk's `at`: the one whose spot they stand on (within AT_REACH), the place their
+ * routine has them bound for first, then any other (someone the story stood elsewhere); none between places.
+ */
+export function placeAt(pose: Pick<NpcPose, 'x' | 'z' | 'place'>): PlaceId | undefined {
+  const near = (place: PlaceId): boolean => {
+    for (let slot = 0; slot < PLACE_SLOTS[place]; slot++) {
+      const s = placeSpot(place, slot);
+      if (Math.hypot(s.x - pose.x, s.z - pose.z) <= AT_REACH) return true;
+    }
+    return false;
+  };
+  if (near(pose.place)) return pose.place;
+  return PLACE_IDS.find((place) => place !== pose.place && near(place));
 }
 
 /** What a try at talking to someone lying hurt says: the healer is with them, and no conversation opens. */
@@ -111,6 +130,13 @@ export class PeopleSystem implements RunSystem {
   dutyNpc: NpcId | null = null;
   /** Who each layer stands where (stage), null for nobody. */
   private readonly staged: Record<StageLayer, readonly StagePose[] | null> = { scene: null, story: null };
+  /**
+   * The story's part in a talk (Phase 4): a reply's scenes and signals, as the reply is picked, for the story to play and
+   * hear (game/story). None until the story is wired in.
+   */
+  onStory: ((npc: NpcId, scenes: SceneId[], signals: StorySignal[]) => void) | null = null;
+  /** The name the player gave, for `{name}` in talks and in a whisperer's caught line: null before one (the story sets it). */
+  storyName: () => string | null = () => null;
 
   constructor(private readonly host: PeopleHost) {
     this.sim = new PeopleSim(host.seed);
@@ -149,6 +175,21 @@ export class PeopleSystem implements RunSystem {
     return this.figuresIn && !this.host.journalOpen() ? talkAnchors(this.poses) : [];
   }
 
+  /** Trust, the story's flags and what the player carries: the run's people state (PeopleHost.people). */
+  get state(): PeopleState {
+    return this.host.people;
+  }
+
+  /** Who the talk open now is with, or null. */
+  get talkingTo(): NpcId | null {
+    return this.talk?.npc ?? null;
+  }
+
+  /** Whether `id`'s figure was drawn in the last frame's view: false for anyone out of it, off stage, or with no figures. */
+  inView(id: NpcId): boolean {
+    return this.view.figure(id)?.root.visible ?? false;
+  }
+
   /**
    * E or Use on someone. Their script opens in the panel: the pointer is freed (desktop), and opening counts as a talk
    * with them, once a day (a live special it unlocks is a toast, as one a reply unlocks is), before the first node is
@@ -158,19 +199,38 @@ export class PeopleSystem implements RunSystem {
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
-    const pose = this.poses.find((p) => p.id === t.npc);
-    if (!pose || this.talk) return true;
+    this.open(t.npc, f.tp);
+    return true;
+  }
+
+  /**
+   * The story opens a talk with `id` (a `talk` cue): wherever they stand, with no reach or view to check, as a press on
+   * them would (use). True when a talk opened; false with them not in the base or off stage, a talk already open, a
+   * silent line, or someone lying hurt.
+   */
+  talkTo(id: NpcId): boolean {
+    return this.open(id, this.host.timePoint());
+  }
+
+  /**
+   * Opens `npc`'s talk at `tp`, if they are in the base and no talk is open; true when one opened. The talk's context
+   * carries the story's act (written each step by the story), the player's name, how the rescue ended, the stores and
+   * the place they stand at (placeAt).
+   */
+  private open(npc: NpcId, tp: TimePoint): boolean {
+    const pose = this.poses.find((p) => p.id === npc);
+    if (!pose || !pose.onStage || this.talk) return false;
     // Someone lying hurt (routine hurtToday) is not up to talking: no script opens, and the toast says why.
     if (pose.activity === 'hurt' && pose.gait === 'still') {
-      this.host.notify(hurtToast(npcDef(t.npc).name));
-      return true;
+      this.host.notify(hurtToast(npcDef(npc).name));
+      return false;
     }
-    const st = this.host.people, script = scriptFor(t.npc), day = f.tp.day;
+    const st = this.host.people, script = scriptFor(npc), day = tp.day, at = placeAt(pose);
     /** The talk's context, read from the people state as it stands when called. */
     const ctxNow = (): TalkCtx => ({
-      npc: t.npc, trust: st.trust[t.npc], day, act: st.story.act, phase: f.tp.phase, flags: st.story.flags, carrying: st.hands,
-      meeting: this.sim.atMeeting(t.npc), dutyToday: this.dutyNpc === t.npc,
-      name: null, rescue: 'none', stores: st.stores, // the story's wiring (Phase 4) fills the name and the rescue's outcome
+      npc, trust: st.trust[npc], day, act: st.story.act, phase: tp.phase, flags: st.story.flags, carrying: st.hands,
+      meeting: this.sim.atMeeting(npc), dutyToday: this.dutyNpc === npc,
+      name: this.storyName(), rescue: rescueOutcome(st.story.flags), stores: st.stores, at,
     });
     const before = new TalkSession(script, ctxNow(), realNow());
     if (!before.view) {
@@ -178,16 +238,16 @@ export class PeopleSystem implements RunSystem {
       const opened = openTalk(script, ctxNow());
       if (opened?.kind === 'silent') {
         this.host.notify(opened.line);
-        if (!hasFlag(st, `met.${t.npc}`)) setFlag(st, `met.${t.npc}`, day);
+        if (!hasFlag(st, `met.${npc}`)) setFlag(st, `met.${npc}`, day);
       }
-      return true;
+      return false;
     }
     // A talk opens, so it counts; then its first node sees the trust, and any special, that talk just brought. Should
     // the rise turn the opening silent (no script does), the talk keeps the opening it had.
-    const change = applyTrust(st, t.npc, 'talk', day);
+    const change = applyTrust(st, npc, 'talk', day);
     const after = new TalkSession(script, ctxNow(), realNow());
     const session = after.view ? after : before;
-    this.talk = { npc: t.npc, session, x: pose.x, z: pose.z };
+    this.talk = { npc, session, x: pose.x, z: pose.z };
     this.tell([change]);
     this.host.freeLock();
     this.show(session.view!);
@@ -216,7 +276,7 @@ export class PeopleSystem implements RunSystem {
     this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player);
     if (!this.figuresIn || this.talk) return;
     const st = this.host.people;
-    const { toasts, changes } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day);
+    const { toasts, changes } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day, this.storyName());
     const all = [...toasts, ...specialNews(changes)];
     if (all.length > 0) this.host.notify(all.join(' ')); // one toast shows at a time: the curt line, then why
   }
@@ -253,9 +313,10 @@ export class PeopleSystem implements RunSystem {
     if (!t) return;
     const effects = t.session.press(shown, realNow());
     if (!effects) return;
-    const { changes, breakMeeting } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
+    const { changes, breakMeeting, scenes, signals } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
     this.tell(changes);
     if (breakMeeting) this.sim.breakMeeting(); // they head off once the talk lets time run again
+    if (scenes.length > 0 || signals.length > 0) this.onStory?.(t.npc, scenes, signals);
     const next = t.session.view;
     if (next) {
       this.show(next);

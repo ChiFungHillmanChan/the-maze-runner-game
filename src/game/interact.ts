@@ -8,6 +8,7 @@ import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import type { StationId } from '../people/duties';
 import type { NpcPose } from '../people/routine';
+import type { StoryUse, StoryUseKind } from '../story/beat';
 import type { PlayerState } from './player';
 
 export type Interaction =
@@ -28,7 +29,9 @@ export type Interaction =
   /** The runner test's start post: take the test, or run the course again once it has been passed. */
   | { kind: 'runnerTest'; again: boolean }
   /** The Chart House board: it says the zones' chart. */
-  | { kind: 'chartBoard' };
+  | { kind: 'chartBoard' }
+  /** Something the story offers here (StoryUse): what E does, in the story's own words, and the Use button's verb. */
+  | { kind: 'story'; use: StoryUseKind; prompt: string; verb: string };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;
@@ -116,4 +119,12 @@ export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
   return poses.filter((p) => p.onStage && p.activity !== 'away').map((p) => ({
     x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
   }));
+}
+
+/**
+ * The story's uses (Beat.uses) as use targets: each where the story puts it, within its own reach and at its own
+ * priority, so a use the story ranks above a talk (priority 0) wins at the same spot.
+ */
+export function storyAnchors(uses: readonly StoryUse[]): UseAnchor[] {
+  return uses.map((u) => ({ x: u.x, z: u.z, reach: u.reach, priority: u.priority, target: { kind: 'story', use: u.use, prompt: u.prompt, verb: u.verb } }));
 }
