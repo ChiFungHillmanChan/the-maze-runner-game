@@ -194,6 +194,11 @@ export class Game {
   private sceneLayout = { bar: -1, subs: '' };
   /** This frame's input (update polls it): a scene's skip hold reads it as the frame is drawn. */
   private frameInput: Pick<InputFrame, 'skipHeld'> = {};
+  /**
+   * The right code at the live panel (panelWon): from then to the run's end no Husk catches the player, so the run won
+   * at the open door is never lost in the step the beats hear it, nor in the one that hears the ending's sceneDone.
+   */
+  private exitWon = false;
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -571,7 +576,7 @@ export class Game {
     for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
-    else if (event === 'caught') this.act({ kind: 'catch' });
+    else if (event === 'caught' && !this.exitWon) this.act({ kind: 'catch' });
     // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
     // (the scene's gate waits for it), so the fade is never held under a scene.
     this.cutscene.startNext();
@@ -720,6 +725,7 @@ export class Game {
    */
   private panelWon(): void {
     if (!this.storySystem.rules().exitLive) return this.doors.startEscape();
+    this.exitWon = true;
     this.exitProp.setOpen(1);
     this.audio.doorOpen();
     this.storySystem.panel('win');

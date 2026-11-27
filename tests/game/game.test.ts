@@ -1051,6 +1051,34 @@ describe('the final run in play (Task 35)', () => {
     expect(r.ended).toEqual([]);
   });
 
+  test("from a right code at the live panel to the run's end, no Husk catches the player: the won run is never lost to a reload", () => {
+    /** The final run's night at the live panel, its rules held. */
+    const atPanel = () => {
+      const s = ruler();
+      const r = rig(), g = r.game;
+      r.tick(0);
+      g.clock.jumpTo(night(41, 60));
+      s.rules.now = { exitLive: true, holdNight: true, gatesHeld: true, noisy: true, sleep: false };
+      settle(r);
+      return { r, g };
+    };
+    // A wrong code wins nothing: a Husk on the player still catches them.
+    const wrong = atPanel();
+    wrong.r.ui.panelWrong();
+    vi.spyOn(wrong.g.night, 'step').mockReturnValueOnce('caught');
+    wrong.r.tick();
+    expect(wrong.r.ui.blackout.active).toBe(true);
+    wrong.g.stop(); // its frames off the shared queue
+    // The right one: in the step the beats hear it (the Husks still step in it) and every step after, no catch.
+    const { r, g } = atPanel();
+    r.ui.panelWon();
+    const step = vi.spyOn(g.night, 'step').mockReturnValue('caught');
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(step).toHaveBeenCalledTimes(5);
+    expect(r.ui.blackout.active).toBe(false);
+    expect([g.run.status, r.deaths]).toEqual(['playing', []]);
+  });
+
   test("the roll call: the story's end carries its ending to the session's end screen (P4-PF8)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
