@@ -70,6 +70,17 @@ export function vignetteFor(l: Readonly<LightShare>): number {
   return FINISH_LOOK.grade.vignette * s * s;
 }
 
+/**
+ * How much of the soft corner shadows (GTAO) the combine multiplies in for a frame of light `l`: FINISH_LOOK.aoBlend
+ * times the square of the light's share, as the vignette (R3-19). The merged lane's night (ACES, fog first) is dark
+ * enough that High's AO darkened the night views' centre half by up to 6 % against 9af4b1e, past the dark-shot rule:
+ * so AO is the day's alone, and a night, a dusk or a story's dark is as light on High as on Medium and Low.
+ */
+export function aoFor(l: Readonly<LightShare>): number {
+  const s = lightShare(l);
+  return FINISH_LOOK.aoBlend * s * s;
+}
+
 /** The grade's contrast pivots on this linear value: below it, nothing changes (R3-4). */
 export const CONTRAST_PIVOT = 0.18;
 
@@ -91,7 +102,7 @@ void main() {
 /**
  * The picture times the denoised AO. A NaN in the AO reads as none, and a NaN in the picture as black; the colour is
  * held to 0..64 (§5.2), so nothing the bloom blurs can spread. The AO fades out where the picture's luminance goes from 3
- * to 8, so what glows is never darkened. `intensity` is FINISH_LOOK.aoBlend, or 0 with AO off: then this is the guard
+ * to 8, so what glows is never darkened. `intensity` is the frame's aoFor, or 0 with AO off: then this is the guard
  * alone, which bloom still needs.
  */
 export const COMBINE_FRAGMENT = /* glsl */ `

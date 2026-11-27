@@ -245,6 +245,28 @@ describe('the Finish', () => {
     expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, 0, vignetteFor({ night: 0.35, dim: 1, sun: 1 }), 0]);
   });
 
+  test('R3-19: the combine takes the AO as the bound light share asks, read afresh at each draw; GTAO runs all the same', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    const ao = f.passes!.ao as GTAOPass;
+    const drawAt = (night: number, dim: number, sun = 1): void => {
+      Object.assign(light, { night, dim, sun });
+      f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    };
+    drawAt(0, 1); // day
+    drawAt(1, 1); // night
+    drawAt(0, 1, 0.2); // dusk
+    drawAt(0, 0); // a story scene's dark
+    drawAt(0.5, 1);
+    const combines = fr.draws.filter((d) => input(d, 'tAO') !== undefined);
+    expect(combines.map((d) => input(d, 'intensity'))).toEqual([FINISH_LOOK.aoBlend, 0, 0, 0, FINISH_LOOK.aoBlend / 4]);
+    expect(combines.every((d) => input(d, 'tAO') === ao.gtaoMap)).toBe(true);
+    expect(fr.draws.filter((d) => materialOf(d) === ao.gtaoMaterial)).toHaveLength(5); // no step at dusk: it never stops
+    f.apply(finishPlan(medium, medium, true));
+    drawAt(0, 1);
+    expect(input(fr.draws.filter((d) => input(d, 'tAO') !== undefined).at(-1)!, 'intensity')).toBe(0); // AO off: none by day either
+  });
+
   test('Medium: no AO, but the combine still guards the picture for bloom; the grade follows', () => {
     const { f, fr, r } = rig();
     f.apply(finishPlan(medium, medium, true));

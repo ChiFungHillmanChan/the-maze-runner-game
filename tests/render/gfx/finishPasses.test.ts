@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import * as passes from '../../../src/render/gfx/finishPasses';
-import { COMBINE_FRAGMENT, CONTRAST_PIVOT, FINISH_LOOK, FULL_LIGHT, GRADE_FRAGMENT, VIGNETTE_SUN, contrastCurve, lightShare, vignetteFor } from '../../../src/render/gfx/finishPasses';
+import { COMBINE_FRAGMENT, CONTRAST_PIVOT, FINISH_LOOK, FULL_LIGHT, GRADE_FRAGMENT, VIGNETTE_SUN, aoFor, contrastCurve, lightShare, vignetteFor } from '../../../src/render/gfx/finishPasses';
 
 describe('the finishing passes', () => {
   test('the look is the mockup\'s (look C), the bloom threshold at 2.5 (R3-3); AO at half size with 8 + 8 samples (R3-14)', () => {
@@ -74,6 +74,18 @@ describe('the finishing passes', () => {
     expect(between).toEqual([...between].sort((a, b) => a - b)); // it comes in smoothly with the sun
     expect(at(16.5)).toBeGreaterThan(0);
     expect(at(16.5)).toBeLessThan(0.32);
+  });
+
+  test('R3-19: the AO follows the same light share, squared: the whole of it by day, none at night, at dusk or in the story\'s dark', () => {
+    const day = { night: 0, dim: 1, sun: 0.9 };
+    expect(aoFor(day)).toBe(FINISH_LOOK.aoBlend);
+    expect(aoFor({ ...day, night: 1 })).toBe(0);
+    expect(aoFor({ ...day, dim: 0 })).toBe(0);
+    expect(aoFor({ ...day, sun: Math.sin((14 * Math.PI) / 180) })).toBe(0); // the dusk keyframe's sun
+    expect(aoFor({ ...day, night: 0.5 })).toBeCloseTo(FINISH_LOOK.aoBlend / 4, 12);
+    for (const l of [day, { ...day, night: 0.35 }, { ...day, dim: 0.3 }, { ...day, sun: 0.28 }]) {
+      expect(aoFor(l) / FINISH_LOOK.aoBlend).toBeCloseTo(vignetteFor(l) / FINISH_LOOK.grade.vignette, 12); // as the vignette
+    }
   });
 
   test('nothing carries a frame into the next (story rule 1): no history texture in either pass', () => {

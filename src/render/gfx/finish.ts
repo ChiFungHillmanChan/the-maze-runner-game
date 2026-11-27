@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FINISH_LOOK, FULL_LIGHT, combinePass, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass } from './finishPasses';
+import { FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
 import { ShadowWarm } from './shadowWarm';
 
@@ -250,8 +250,8 @@ export class Finish {
   /**
    * Runs the finishing passes on the scene drawn into `target`, and returns the target holding the finished picture:
    * AO from the scene target's depth, the combine into `a` (whenever AO or bloom runs: bloom must not read the
-   * multisampled scene target, nor add itself into it), bloom added onto `a`, then the grade from `a` into `b`, its
-   * vignette from the bound light share as it is now. `all` runs every pass whatever the plan (compile's warm-up).
+   * multisampled scene target, nor add itself into it), the AO multiplied in as the bound light share asks, bloom
+   * added onto `a`, then the grade from `a` into `b`, its vignette from the light share as it is now. `all` runs every pass whatever the plan (compile's warm-up).
    * With none to run, `target` itself.
    */
   private finishOn(target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean): THREE.WebGLRenderTarget {
@@ -264,6 +264,8 @@ export class Finish {
       c.gtao.render(r, a, target, 0, false); // into its own buffers: the write and read buffers are not used
       this.aoHeld = true;
     }
+    // As much AO as the frame's light share asks (aoFor): none at night, at dusk or in a story's dark (R3-19).
+    if (c.gtao.enabled) c.combine.material.uniforms.intensity.value = aoFor(this.light ?? FULL_LIGHT);
     c.combine.render(r, a, target);
     let shown = a;
     if (bloom) c.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
