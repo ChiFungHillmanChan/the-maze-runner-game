@@ -3025,3 +3025,118 @@ html.touch-input .gfx-res input[type='range'] {
     transition-duration: 0.01s;
   }
 }
+
+/* Phase 4: the story's HUD lines. The objective sits under the duty line (and drops below the task panel while a task
+   runs, where :has is supported), the meter above the air timer, and the items beside the stamina bar. */
+.hud-objective {
+  top: calc(10px + 48px + 6px + 26px + 6px + var(--safe-top));
+  left: calc(10px + var(--safe-left));
+  max-width: 250px;
+  padding: 0.25em 0.8em;
+  font-size: 13px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.hud-objective:has(~ .task-hud:not([hidden])) {
+  top: calc(10px + 48px + 6px + 26px + 6px + 100px + var(--safe-top));
+}
+
+.hud-objective[hidden],
+.hud-items[hidden] {
+  display: none;
+}
+
+/* A thin labelled bar (the label is .hud-meter-label's): the story's meter, such as Listening. */
+.hud-story-meter {
+  bottom: calc(76px + var(--safe-bottom));
+  height: 5px;
+}
+
+.hud-story-meter .hud-meter-fill {
+  background: #c8b4e8;
+}
+
+.hud-items {
+  left: calc(50% + 126px);
+  bottom: calc(24px + var(--safe-bottom));
+  padding: 0.15em 0.7em;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The Missions tab: open missions with their objective, then the done ones struck through. */
+.journal-missions {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.journal-mission {
+  max-width: 40em;
+  margin-bottom: 0.7em;
+  padding-top: 5px;
+  border-top: 1px solid rgba(42, 29, 18, 0.25);
+}
+
+.journal-mission-title {
+  font-size: 17px;
+}
+
+.journal-mission-objective {
+  font-size: 14px;
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.journal-mission.done {
+  font-size: 14px;
+  opacity: 0.55;
+}
+
+/* Overheard, at the foot of the Pages tab: the fragments heard, in the hints' size so they shrink with them. */
+.journal-overheard {
+  margin-top: 0.8em;
+  padding-top: 5px;
+  border-top: 1px solid rgba(42, 29, 18, 0.25);
+  font-size: var(--hint-size, 13px);
+}
+
+.journal-overheard-title {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.journal-overheard-line {
+  font-style: italic;
+  opacity: 0.8;
+}
+
+.touch-mode .journal-missions {
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+@media (max-height: 500px) {
+  .hud-objective {
+    top: calc(6px + 36px + 4px + 22px + 4px + var(--safe-top));
+    left: calc(8px + var(--safe-left));
+    max-width: 200px;
+    font-size: 12px;
+  }
+
+  .hud-objective:has(~ .task-hud:not([hidden])) {
+    top: calc(6px + 36px + 4px + 22px + 4px + 100px + var(--safe-top));
+  }
+
+  .hud-story-meter {
+    bottom: calc(62px + var(--safe-bottom));
+  }
+
+  .hud-items {
+    bottom: calc(12px + var(--safe-bottom));
+    font-size: 12px;
+  }
+}

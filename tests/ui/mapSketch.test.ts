@@ -92,13 +92,14 @@ test('Q skips locked tabs, and a locked tab opens on Pages', () => {
 
   const none = lockedTabs(1);
   const ring: JournalTab[] = ['map'];
-  for (let i = 0; i < 5; i++) ring.push(nextTab(ring[ring.length - 1], none));
-  expect(ring).toEqual(['map', 'schedule', 'pages', 'code', 'people', 'map']);
+  for (let i = 0; i < 6; i++) ring.push(nextTab(ring[ring.length - 1], none));
+  expect(ring).toEqual(['map', 'schedule', 'pages', 'code', 'people', 'missions', 'map']);
 
   const locked = lockedTabs(0);
-  expect(nextTab('people', locked)).toBe('pages'); // Q wraps round past the Map and Schedule tabs
+  expect(nextTab('missions', locked)).toBe('pages'); // Q wraps round past the Map and Schedule tabs
   expect(nextTab('pages', locked)).toBe('code');
   expect(nextTab('code', locked)).toBe('people');
+  expect(nextTab('people', locked)).toBe('missions');
   // Opening on a locked tab turns on to the next tab that is not: Pages.
   expect(nextTab('map', locked)).toBe('pages');
   expect(nextTab('schedule', locked)).toBe('pages');
