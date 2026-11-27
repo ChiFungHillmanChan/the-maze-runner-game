@@ -245,7 +245,7 @@ describe('the Finish', () => {
     expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, 0, vignetteFor({ night: 0.35, dim: 1, sun: 1 }), 0]);
   });
 
-  test('R3-19: the combine takes the AO as the bound light share asks, read afresh at each draw; GTAO runs all the same', () => {
+  test('R3-19: the combine takes the AO as the bound light share asks, read afresh at each draw', () => {
     const { f, fr, r, light } = rig();
     f.apply(finishPlan(high, high, true));
     const ao = f.passes!.ao as GTAOPass;
@@ -260,11 +260,66 @@ describe('the Finish', () => {
     drawAt(0.5, 1);
     const combines = fr.draws.filter((d) => input(d, 'tAO') !== undefined);
     expect(combines.map((d) => input(d, 'intensity'))).toEqual([FINISH_LOOK.aoBlend, 0, 0, 0, FINISH_LOOK.aoBlend / 4]);
-    expect(combines.every((d) => input(d, 'tAO') === ao.gtaoMap)).toBe(true);
-    expect(fr.draws.filter((d) => materialOf(d) === ao.gtaoMaterial)).toHaveLength(5); // no step at dusk: it never stops
+    expect(combines.map((d) => input(d, 'tAO') === ao.gtaoMap)).toEqual([true, false, false, false, true]); // the white at none
+    expect(fr.draws.filter((d) => materialOf(d) === ao.gtaoMaterial)).toHaveLength(2); // GTAO only where it adds some (fix 2)
     f.apply(finishPlan(medium, medium, true));
     drawAt(0, 1);
     expect(input(fr.draws.filter((d) => input(d, 'tAO') !== undefined).at(-1)!, 'intensity')).toBe(0); // AO off: none by day either
+  });
+
+  test('fix 2: a frame whose light share asks no AO runs neither GTAO nor the depth resolve, and the combine samples the white; the next that asks some runs both again, on the same target', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    const ao = f.passes!.ao as GTAOPass;
+    const target = f.sceneTarget!;
+    const buffers = [ao.gtaoRenderTarget, ao.pdRenderTarget];
+    const freed: string[] = [];
+    ao.gtaoRenderTarget.addEventListener('dispose', () => freed.push('gtao'));
+    ao.pdRenderTarget.addEventListener('dispose', () => freed.push('denoise'));
+    const resolving: boolean[] = [];
+    const drawAt = (share: Partial<LightShare>): Drawn[] => {
+      Object.assign(light, { night: 0, dim: 1, sun: 1 }, share);
+      const from = fr.draws.length;
+      f.draw(() => {
+        resolving.push(r.getRenderTarget()!.resolveDepthBuffer); // as three reads it, at the scene's resolve
+        r.render(new THREE.Scene(), new THREE.PerspectiveCamera());
+      });
+      return fr.draws.slice(from);
+    };
+    const aoDraws = (ds: Drawn[]): number => ds.filter((d) => materialOf(d) === ao.gtaoMaterial || materialOf(d) === ao.pdMaterial).length;
+    const combine = (ds: Drawn[]): Drawn => ds.find((d) => input(d, 'tAO') !== undefined)!;
+    const day = drawAt({});
+    expect(aoDraws(day)).toBe(2);
+    expect(input(combine(day), 'tAO')).toBe(ao.gtaoMap);
+    for (const share of [{ night: 1 }, { sun: 0.2 }, { dim: 0 }]) { // night, dusk below 15 degrees, a story's dark
+      const none = drawAt(share);
+      expect(aoDraws(none)).toBe(0); // GTAO's draws and the denoise: none
+      const white = input(combine(none), 'tAO') as THREE.DataTexture;
+      expect(white).toBeInstanceOf(THREE.DataTexture);
+      expect(white).not.toBe(ao.gtaoMap);
+      expect(input(combine(none), 'intensity')).toBe(0);
+      expect(none.filter((d) => input(d, 'vignette') !== undefined)).toHaveLength(1); // glow and the grade run on
+    }
+    const again = drawAt({ night: 0.5 });
+    expect(aoDraws(again)).toBe(2);
+    expect(input(combine(again), 'tAO')).toBe(ao.gtaoMap);
+    expect(resolving).toEqual([true, false, false, false, true]); // the scene target's depth only where GTAO reads it
+    expect(f.sceneTarget).toBe(target); // the same plan: no remake
+    expect([ao.gtaoRenderTarget, ao.pdRenderTarget]).toEqual(buffers); // and nothing made ...
+    expect(freed).toEqual([]); // ... or freed: flag flips only
+    expect(f.passes!.ao.enabled).toBe(true); // GTAO is still the plan's
+    expect(f.plan.ao).toBe(true);
+  });
+
+  test('fix 2: AO and no Glow & colour, at a share asking none: no pass runs, and the output shows the scene target', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan({ ...high, glow: false }, high, true));
+    light.night = 1;
+    f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
+    expect(fr.draws).toHaveLength(2); // the scene, then the output pass
+    expect(input(fr.draws[1], 'tDiffuse')).toBe(f.sceneTarget!.texture);
+    expect(fr.draws[1].target).toBeNull();
   });
 
   test('Medium: no AO, but the combine still guards the picture for bloom; the grade follows', () => {

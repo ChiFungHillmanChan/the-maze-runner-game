@@ -17,8 +17,9 @@ import { ShadowWarm } from './shadowWarm';
 // scene draw, R3-2) multiplied in by the combine pass, then Glow & colour (bloom, then the grade). The passes are made the
 // first time a half-float passes plan is applied (R3-18), so Low and an 8-bit device make none. The plan turns each on
 // or off without remaking anything (R5); while AO is off its buffers are freed, and made again (an allocation, no
-// recompile) when it runs once more. Nothing is made in a frame but a target that is missing (after a restored context,
-// or AO's turned on), and nothing carries over from one frame to the next (story rule 1).
+// recompile) when it runs once more. A frame whose light share asks no AO (night, dusk, a story's dark) runs neither
+// GTAO nor the depth resolve, flags only. Nothing is made in a frame but a target that is missing (after a restored
+// context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1).
 
 /** Whether the device can draw into half-float targets: EXT_color_buffer_float or EXT_color_buffer_half_float. */
 export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
@@ -232,12 +233,14 @@ export class Finish {
     if (this.target === null) this.make();
     const r = this.renderer;
     const target = this.target!;
+    const ao = this.aoShare();
+    target.resolveDepthBuffer = ao > 0; // three reads it at the scene's resolve: no depth blit where GTAO reads none
     r.setRenderTarget(target);
     let shown = target;
     try {
       this.numbered();
       drawScene();
-      if (this.swap !== null) shown = this.finishOn(target, this.swap, false);
+      if (this.swap !== null) shown = this.finishOn(target, this.swap, false, ao);
     } catch (e) {
       r.setRenderTarget(null); // or whatever draws next would draw into a target unawares
       throw e;
@@ -247,25 +250,35 @@ export class Finish {
     output.render(r, shown, shown, 0, false); // to the screen: the write buffer is not used
   }
 
+  /** The AO this frame takes: as much as the bound light share asks (aoFor, R3-19) while the plan has AO, else none. */
+  private aoShare(): number {
+    return this.chain !== null && this.chain.gtao.enabled ? aoFor(this.light ?? FULL_LIGHT) : 0;
+  }
+
   /**
    * Runs the finishing passes on the scene drawn into `target`, and returns the target holding the finished picture:
-   * AO from the scene target's depth, the combine into `a` (whenever AO or bloom runs: bloom must not read the
-   * multisampled scene target, nor add itself into it), the AO multiplied in as the bound light share asks, bloom
-   * added onto `a`, then the grade from `a` into `b`, its vignette from the light share as it is now. `all` runs every pass whatever the plan (compile's warm-up).
-   * With none to run, `target` itself.
+   * GTAO from the scene target's depth (only where the frame takes some AO, `ao` from aoShare), the combine into `a`
+   * (whenever AO or bloom runs: bloom must not read the multisampled scene target, nor add itself into it), `ao` of
+   * the AO multiplied in, or the 1 x 1 white at none, bloom added onto `a`, then the grade from `a` into `b`, its
+   * vignette from the light share as it is now. With none to run, `target` itself. `all` runs every pass whatever the
+   * plan and the light, with the combine's AO as the plan left it (compile's warm-up).
    */
-  private finishOn(target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean): THREE.WebGLRenderTarget {
+  private finishOn(
+    target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean, ao = 0,
+  ): THREE.WebGLRenderTarget {
     const r = this.renderer;
     const c = this.chain!; // made with the swap targets
     const a = swap[0], b = swap[1]; // indexed, not destructured: no iterator made each frame
-    const ao = all || c.gtao.enabled, bloom = all || c.bloom.enabled, grade = all || c.grade.enabled;
-    if (!ao && !bloom && !grade) return target;
-    if (ao) {
+    const gtao = all || ao > 0, bloom = all || c.bloom.enabled, grade = all || c.grade.enabled;
+    if (!gtao && !bloom && !grade) return target;
+    if (gtao) {
       c.gtao.render(r, a, target, 0, false); // into its own buffers: the write and read buffers are not used
       this.aoHeld = true;
     }
-    // As much AO as the frame's light share asks (aoFor): none at night, at dusk or in a story's dark (R3-19).
-    if (c.gtao.enabled) c.combine.material.uniforms.intensity.value = aoFor(this.light ?? FULL_LIGHT);
+    if (!all) { // a frame: none at night, at dusk or in a story's dark, and the white then, not a skipped map (fix 2)
+      c.combine.material.uniforms.intensity.value = ao;
+      c.combine.material.uniforms.tAO.value = ao > 0 ? c.gtao.gtaoMap : c.white;
+    }
     c.combine.render(r, a, target);
     let shown = a;
     if (bloom) c.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
