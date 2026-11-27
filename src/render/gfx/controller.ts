@@ -119,6 +119,14 @@ export class GraphicsController {
     return this.eff;
   }
 
+  /**
+   * The values chosen: the saved ones with this session's own lowering, before keep-smooth's steps. They pick the draw
+   * route (finishPlan), so a run's scene starts on them (scene.setChosenSource, R3-7). The same object until they change.
+   */
+  chosen(): Readonly<GraphicsValues> {
+    return this.base;
+  }
+
   /** Settings stepped down this session. */
   lowered(): SettingKey[] {
     return [...this.steps.keys()];

@@ -21,7 +21,7 @@ import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
-import { createRenderer } from './render/scene';
+import { createRenderer, setChosenSource } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
@@ -84,6 +84,9 @@ let game: Game | null = null;
 let drillOnce = true;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
 const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
+// A run's scene starts on the chosen values' draw route, not the stepped ones', so attaching recompiles nothing (R3-7).
+// The controller lives as long as the page, so this is never unregistered.
+setChosenSource(() => graphics.chosen());
 /** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
 const crashLabel = lastStartLabel(kv);
 const crashed = crashLabel !== null;

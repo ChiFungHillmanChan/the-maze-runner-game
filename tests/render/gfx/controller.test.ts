@@ -566,6 +566,8 @@ describe('keeping it smooth', () => {
     expect(notices.at(-1)).toBe(stepNotice('glow'));
     expect(c.effective()).toMatchObject({ ao: false, glow: false, shadows: 'low' });
     expect([...routes]).toEqual(['true/true/true']); // every apply handed the saved values as chosen
+    expect(c.chosen()).toBe(view.calls.at(-1)![2]); // R3-7: what a run's scene starts on (scene.setChosenSource)
+    expect(c.chosen()).toMatchObject({ ao: true, glow: true, shadows: 'high' });
   });
 
   test('the view is handed the chosen values beside the drawn ones', () => {

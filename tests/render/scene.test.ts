@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { applyGraphics, createRenderer, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
+import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish } from '../../src/render/gfx/finish';
 import { presetValues } from '../../src/render/gfx/settings';
@@ -404,6 +404,21 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(second).toHaveLength(first.length);
     expect(new Set(second.map((d) => d.frame))).toEqual(new Set([start + 2])); // the next kit.draw is one more
     expect(info.render.frame).toBe(start + 2);
+  });
+
+  test('R3-7: a registered source of the chosen values picks the start\'s route, so attaching them later recompiles nothing', () => {
+    const medium = presetValues('medium', DEVICE);
+    const stepped = { ...medium, glow: false }; // a keep-smooth step took Glow & colour: drawn direct, if it chose
+    const stop = setChosenSource(() => medium);
+    try {
+      const { kit, fake } = rig(stepped);
+      expect(Finish.for(fake.renderer).plan).toMatchObject({ route: 'passes', glow: false }); // the chosen route, from the start
+      expect(kit.applyGraphics(stepped, 1, medium)).toBe(false); // GraphicsView.attach's apply: no new route, no recompile
+    } finally {
+      stop();
+    }
+    const { fake } = rig(stepped); // with none registered, the values given are the chosen ones, as before
+    expect(Finish.for(fake.renderer).plan.route).toBe('direct');
   });
 
   test('the scene target follows the drawing buffer through applyGraphics, resize and a restored context', () => {

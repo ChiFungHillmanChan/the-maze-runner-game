@@ -213,9 +213,25 @@ export function applyGraphics(
 /** What a Tier means to the scene for now: its same-named preset on a desktop. */
 const DESKTOP = { touch: false, shortSide: 1080 } as const;
 
+/** Where createScene reads the chosen values from, once registered (R3-7); null: the values it is given are chosen. */
+let chosenSource: (() => Readonly<GraphicsValues>) | null = null;
+
+/**
+ * Registers where the values chosen (before this session's keep-smooth steps: GraphicsController.chosen) are read: a
+ * run's scene then starts on their draw route, though it is built with the values drawn, so attaching the controller
+ * later recompiles nothing (R3-7). Returns the call that unregisters it.
+ */
+export function setChosenSource(source: () => Readonly<GraphicsValues>): () => void {
+  chosenSource = source;
+  return () => {
+    if (chosenSource === source) chosenSource = null;
+  };
+}
+
 /**
  * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
- * values `start`, or for a Tier the same-named preset on a desktop device. draw and compile go through the renderer's
+ * values `start`, or for a Tier the same-named preset on a desktop device, on the draw route of the values chosen when a
+ * source of them is registered (setChosenSource), and of `start` when none is. draw and compile go through the renderer's
  * Finish (gfx/finish); the renderer itself is left as it is.
  */
 export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
@@ -332,7 +348,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
   let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
-  let lastChosen = lastValues;
+  let lastChosen = chosenSource?.() ?? lastValues;
   let lastScale = 1;
   /** The tier the old Graphics row last asked for, as setQuality compares against it. */
   let asked: Tier = typeof start === 'string' ? start : legacyTier(lastValues);
@@ -361,7 +377,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     if (scale === lastScale) return false;
     return applyGraphicsNow(lastValues, scale, lastChosen);
   };
-  applyGraphicsNow(lastValues, 1);
+  applyGraphicsNow(lastValues, 1, lastChosen);
 
   const resize = (): void => {
     const { w, h } = cssSize();
