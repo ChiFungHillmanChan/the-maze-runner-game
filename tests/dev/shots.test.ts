@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { SHOTS, lumaOf, shotPreset, shotsRequested, shotsWanted } from '../../src/dev/shots';
+import { RunSpoilt, SHOTS, lumaOf, oneLine, shootEach, shotPreset, shotsRequested, shotsWanted } from '../../src/dev/shots';
 
 test('shotPreset reads ?shots=1&preset=, High by default, null for a bad preset or no shots', () => {
   expect(shotPreset('?shots=1&preset=low')).toBe('low');
@@ -45,4 +45,46 @@ test('shotsWanted: every view with no ?only=, the named ones in SHOTS order, nul
   expect(shotsWanted('?shots=1&only=base-dusk,base-dusk')).toEqual(['base-dusk']);
   expect(shotsWanted('?shots=1&only=base-noon')).toBeNull();
   expect(shotsWanted('?shots=1&only=')).toBeNull();
+});
+
+test('shootEach skips a view that throws, says why on one line, and shoots the next all the same', async () => {
+  const shot: string[] = [], skipped: [string, string][] = [];
+  const left = await shootEach(
+    ['shaft', 'story-dark', 'ending', 'base-dusk'],
+    async (name) => {
+      if (name === 'story-dark') throw new Error('the scene "arrival"\ndid not reach 8 s');
+      if (name === 'ending') throw 'no exit'; // not even an Error
+      shot.push(name);
+    },
+    (name, why) => skipped.push([name, why]),
+  );
+  expect(shot).toEqual(['shaft', 'base-dusk']);
+  expect(skipped).toEqual([['story-dark', 'the scene "arrival" did not reach 8 s'], ['ending', 'no exit']]);
+  expect(left).toEqual(['story-dark', 'ending']);
+});
+
+test('shootEach skips nothing when every view is shot', async () => {
+  const skipped: string[] = [];
+  expect(await shootEach(['a', 'b'], async () => {}, (name) => skipped.push(name))).toEqual([]);
+  expect(skipped).toEqual([]);
+});
+
+test('shootEach stops at a RunSpoilt: the views after it are not shot', async () => {
+  const shot: string[] = [];
+  const run = shootEach(
+    ['a', 'b', 'c'],
+    async (name) => {
+      if (name === 'b') throw new RunSpoilt('the view b could not be undone');
+      shot.push(name);
+    },
+    () => {},
+  );
+  await expect(run).rejects.toBeInstanceOf(RunSpoilt);
+  expect(shot).toEqual(['a']);
+});
+
+test('oneLine: a message on one line, whatever was thrown', () => {
+  expect(oneLine(new Error('a\n  b\tc '))).toBe('a b c');
+  expect(oneLine(42)).toBe('42');
+  expect(oneLine(new Error(''))).toBe('no reason given');
 });

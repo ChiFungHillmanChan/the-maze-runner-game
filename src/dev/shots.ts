@@ -15,7 +15,8 @@ import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from '
 // Game on the benchmark's seed in slot 3 at a fixed preset, as the benchmark plays, put in one view after another (the
 // base and a corridor at three times of day, a hide spot at night, and three of Phase 4's story sets). Each view settles
 // for SETTLE_MS, then the page logs `SHOT <name> {luma}` and waits for `window.__shotTaken()` (the script calls it once
-// it has the picture) before the next; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
+// it has the picture) before the next. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
+// next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
 // through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. The
 // parsing and the luma maths are pure and tested (tests/dev/shots.test.ts); the rest needs a browser. Run it only on a
 // throwaway browser profile (scripts/shots.mjs makes one): it overwrites the graphics settings and save slot 3.
@@ -91,6 +92,44 @@ export function fail(why: string): void {
   console.log(`SHOTS failed ${why}`);
 }
 
+/** The line for a view the page could not shoot, for the script to report: one line, the reason last. */
+export function skip(name: string, why: string): void {
+  console.log(`SHOT-SKIPPED ${name} ${why}`);
+}
+
+/** An error's message on one line (the script reads the page's console line by line). */
+export function oneLine(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim() || 'no reason given';
+}
+
+/**
+ * A failure that leaves the run unfit for the views after it (a story scene that will not end would film over them all),
+ * so the whole run stops: the one throw shootEach does not skip past.
+ */
+export class RunSpoilt extends Error {}
+
+/**
+ * Shoots each of `names` in turn. A view whose `shoot` throws is skipped (`skipped` hears its name, and why on one line)
+ * and the next is shot all the same; a RunSpoilt alone stops it, thrown on to the caller. Resolves with the names skipped.
+ */
+export async function shootEach<N extends string>(
+  names: readonly N[],
+  shoot: (name: N) => Promise<void>,
+  skipped: (name: N, why: string) => void,
+): Promise<N[]> {
+  const out: N[] = [];
+  for (const name of names) {
+    try {
+      await shoot(name);
+    } catch (e) {
+      if (e instanceof RunSpoilt) throw e;
+      skipped(name, oneLine(e));
+      out.push(name);
+    }
+  }
+  return out;
+}
+
 // --- In the browser ------------------------------------------------------------------------------------------------
 
 /** The day every view is on: day 1, whose opening and first night runShots marks seen. */
@@ -112,7 +151,10 @@ const ENDING_AT = 2.6;
 /** How far past the exit's wall the ending's `beyond` anchor lies, as story/beats/final.ts has it (BEYOND_METRES). */
 const BEYOND_METRES = 8;
 
-/** Puts the run in a view; it may wait for frames. What it returns runs once the picture is taken. */
+/**
+ * Puts the run in a view; it may wait for frames. What it returns runs once the picture is taken. A view that throws
+ * has undone what it did to the run first (filmScene puts the player's hooks back), so the next view can be shot.
+ */
 type View = (game: Game) => Promise<(() => Promise<void>) | void>;
 
 interface ShotsWindow {
@@ -180,6 +222,7 @@ const hide = (tp: TimePoint): View => async (game) => {
   await jump(game, tp);
   const walls = wallsAt(game.world, tp, game.run), spots = game.world.hideSpots;
   const spot = spots.find((s) => canPass(walls, s.cell, AWAY[s.side])) ?? spots[0];
+  if (!spot) throw new Error('the maze has no hide spots');
   const a = anchorOf(spot.cell, spot.side), [nx, nz] = SIDE_UNIT[spot.side];
   const x = a.x - nx * HIDE_BACK, z = a.z - nz * HIDE_BACK;
   stand(game, x, z, yawToward(x, z, a.x, a.z), 0);
@@ -312,7 +355,8 @@ function taken(name: ShotName, luma: Luma): Promise<void> {
  * Shoots the `wanted` views on a run that has just been started (call it straight after `startRun`, before the run's
  * first frame): the opening and the first night's scene are marked seen, so no story scene films over the views; God
  * mode is on, so no Husk ends the run; and the touch controls the page plays with (for want of a pointer lock) are
- * hidden. Ends with `SHOTS done`, or `SHOTS failed <why>`.
+ * hidden. A view that cannot be reached is skipped (`SHOT-SKIPPED <name> <why>`) and the rest are shot; it ends with
+ * `SHOTS done`, or `SHOTS failed <why>` when the run cannot be set up or a view cannot be undone once shot.
  */
 export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: readonly ShotName[] = SHOTS): Promise<void> {
   try {
@@ -322,13 +366,20 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
     style.textContent = '.touch { display: none !important; }';
     canvas.ownerDocument.head.append(style);
     const read = lumaReader(canvas), all = views();
-    for (const name of wanted) {
-      const after = await all[name](game);
-      await taken(name, await settle(read));
-      await after?.();
-    }
+    const shoot = async (name: ShotName): Promise<void> => {
+      const after = await all[name](game); // a throw here is a skip: the view has undone itself
+      try {
+        await taken(name, await settle(read));
+      } finally {
+        // what the view left running (a scene held still) is put back on every path, the skip's too
+        await after?.().catch((e: unknown) => {
+          throw new RunSpoilt(`the view ${name} could not be undone: ${oneLine(e)}`);
+        });
+      }
+    };
+    await shootEach(wanted, shoot, skip);
   } catch (e) {
-    return fail(e instanceof Error ? e.message : String(e));
+    return fail(oneLine(e));
   }
   console.log('SHOTS done');
 }

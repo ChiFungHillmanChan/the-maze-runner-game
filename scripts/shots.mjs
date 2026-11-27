@@ -6,10 +6,15 @@
 // Starts the dev server on the port if none answers there (one that does must serve this checkout), then for each
 // preset opens src/dev/shots.ts's page (?shots=1&preset=<p>) in headless Chrome and, over the DevTools protocol, takes a
 // picture each time the page logs a SHOT line: <dir>/<preset>-<view>.png. Each view's luma, as the page measured it, goes
-// to <dir>/luma.json ({preset: {view: {mean, p10, p90}}}, merged into the file already there). --only shoots some views
-// (the page's ?only=); --query adds flags to the page's URL; --timeout is the seconds a preset may take (240 by
-// default). Chrome gets a fresh temporary profile for each preset (removed after), so the real profile and its save slots
-// are never opened; the run plays in slot 3. Node only, no dependencies. Exits non-zero if a preset did not finish.
+// to <dir>/luma.json ({preset: {view: {mean, p10, p90}}}, merged into the file already there). A view the page could not
+// reach (a SHOT-SKIPPED line) is printed with its reason, and goes to luma.json's "skipped" ({"<preset>-<view>": why});
+// its picture and luma from an earlier run are removed. --only shoots some views (the page's ?only=); --query adds flags
+// to the page's URL; --timeout is the seconds a preset may take (240 by default). Chrome gets a fresh temporary profile
+// for each preset (removed after), so the real profile and its save slots are never opened; the run plays in slot 3.
+// Node only, no dependencies.
+//
+// Exits 0 when every view asked for was shot; 3 when some were skipped and the rest shot; 1 when a preset failed or ran
+// out of time (whatever was skipped); 2 for a bad command line.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
@@ -228,8 +233,8 @@ function pageUrl(preset) {
 
 const fmt = (x) => x.toFixed(4);
 
-/** Shoots every view the page has for `preset`; resolves with how many, or throws why it could not finish. */
-async function shootPreset(preset, lumas) {
+/** Shoots every view the page has for `preset`; resolves with how many it shot and skipped, or throws why it could not finish. */
+async function shootPreset(preset, record) {
   const log = tail(12);
   const { chrome, ws, profile } = await launchChrome(log);
   let c = null;
@@ -240,16 +245,26 @@ async function shootPreset(preset, lumas) {
     const page = targetInfos.find((t) => t.type === 'page');
     const targetId = page ? page.targetId : (await c.send('Target.createTarget', { url: 'about:blank' })).targetId;
     const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
-    let shot = 0;
+    let shot = 0, skipped = 0;
     const finished = new Promise((done, failed) => {
       let queue = Promise.resolve();
+      const png = (name) => join(opts.out, `${preset}-${name}.png`);
       const take = async (name, luma) => {
         const { data } = await c.send('Page.captureScreenshot', { format: 'png' }, sessionId);
-        writeFileSync(join(opts.out, `${preset}-${name}.png`), Buffer.from(data, 'base64'));
-        (lumas[preset] ??= {})[name] = luma;
+        writeFileSync(png(name), Buffer.from(data, 'base64'));
+        (record[preset] ??= {})[name] = luma;
+        delete record.skipped[`${preset}-${name}`];
         shot++;
         console.log(`${preset.padEnd(7)} ${name.padEnd(24)} mean ${fmt(luma.mean)}  p10 ${fmt(luma.p10)}  p90 ${fmt(luma.p90)}`);
         await c.send('Runtime.evaluate', { expression: 'window.__shotTaken()' }, sessionId);
+      };
+      // An earlier run's picture of a view skipped now would pass for today's: it goes, with its luma.
+      const skip = (name, why) => {
+        rmSync(png(name), { force: true });
+        if (record[preset]) delete record[preset][name];
+        record.skipped[`${preset}-${name}`] = why;
+        skipped++;
+        console.log(`${preset.padEnd(7)} ${name.padEnd(24)} SKIPPED: ${why}`);
       };
       c.on((msg) => {
         if (msg.sessionId !== sessionId) return;
@@ -258,9 +273,10 @@ async function shootPreset(preset, lumas) {
         if (msg.method !== 'Runtime.consoleAPICalled') return;
         const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
         log.push(`console.${msg.params.type}: ${text}`);
-        const m = /^SHOT (\S+) (\{.*\})$/.exec(text);
+        const m = /^SHOT (\S+) (\{.*\})$/.exec(text), s = /^SHOT-SKIPPED (\S+) (.*)$/.exec(text);
         if (m) queue = queue.then(() => take(m[1], JSON.parse(m[2]))).catch(failed);
-        else if (text === 'SHOTS done') void queue.then(() => done(shot));
+        else if (s) queue = queue.then(() => skip(s[1], s[2])).catch(failed);
+        else if (text === 'SHOTS done') void queue.then(() => done({ shot, skipped }));
         else if (text.startsWith('SHOTS failed')) failed(new Error(`the page: ${text.slice('SHOTS failed'.length).trim()}`));
       });
     });
@@ -292,19 +308,28 @@ mkdirSync(opts.out, { recursive: true });
 await ensureServer();
 console.log(`load averages: ${loadavg().map((x) => x.toFixed(2)).join(' ')}`);
 const lumaFile = join(opts.out, 'luma.json');
-const lumas = existsSync(lumaFile) ? JSON.parse(readFileSync(lumaFile, 'utf8')) : {};
-let failures = 0;
+/** luma.json: {preset: {view: luma}}, and "skipped": {"<preset>-<view>": why} while any view is. */
+const record = existsSync(lumaFile) ? JSON.parse(readFileSync(lumaFile, 'utf8')) : {};
+record.skipped ??= {};
+const save = () => {
+  const { skipped, ...byPreset } = record;
+  writeFileSync(lumaFile, `${JSON.stringify(Object.keys(skipped).length ? { ...byPreset, skipped } : byPreset, null, 2)}\n`);
+};
+let failures = 0, skips = 0;
 for (const preset of opts.presets) {
   const from = Date.now();
   try {
-    const n = await shootPreset(preset, lumas);
-    console.log(`${preset.padEnd(7)} ${n} pictures in ${Math.round((Date.now() - from) / 1000)} s`);
+    const n = await shootPreset(preset, record);
+    skips += n.skipped;
+    const skippedText = n.skipped ? `, ${n.skipped} skipped` : '';
+    console.log(`${preset.padEnd(7)} ${n.shot} pictures${skippedText} in ${Math.round((Date.now() - from) / 1000)} s`);
   } catch (e) {
     failures++;
     console.error(`${preset}: ${e.message}; last lines:\n${e.lastLines ?? ''}`);
   } finally {
-    writeFileSync(lumaFile, `${JSON.stringify(lumas, null, 2)}\n`);
+    save();
   }
 }
-console.log(`${opts.out}: ${Math.round((Date.now() - started) / 1000)} s in all${failures ? `, ${failures} preset(s) failed` : ''}`);
-process.exit(failures ? 1 : 0);
+const failedText = failures ? `, ${failures} preset(s) failed` : '', skippedText = skips ? `, ${skips} view(s) skipped` : '';
+console.log(`${opts.out}: ${Math.round((Date.now() - started) / 1000)} s in all${failedText}${skippedText}`);
+process.exit(failures ? 1 : skips ? 3 : 0);
