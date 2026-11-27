@@ -51,7 +51,7 @@ export interface SceneKit {
   /** The camera's far plane to `far` m: a run sets skyView(sky).far, which comes in only once the background is fog. */
   setFar(far: number): void;
   /**
-   * Puts the camera at the player's eye, `eye` m up (game/player eyeHeight: lower while crouched), shaken by up to
+   * Puts the camera at the player's eye (at VIEW_FOV, whatever a story scene left it at), `eye` m up (game/player eyeHeight: lower while crouched), shaken by up to
    * `shake` metres at real time `seconds`.
    */
   placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number): void;
@@ -244,6 +244,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     );
     // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.
     camera.rotation.set(p.pitch, -p.yaw, 0);
+    // A story scene's fov never outlives it: the player's eye is always VIEW_FOV (resize and setFar rebuild from it).
+    if (camera.fov !== VIEW_FOV) {
+      camera.fov = VIEW_FOV;
+      camera.updateProjectionMatrix();
+    }
   };
 
   const placeCamera = (c: StoryCam): void => {

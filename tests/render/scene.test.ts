@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { applyGraphics, createScene, SHADOW_LEVELS, skyView, viewFar } from '../../src/render/scene';
+import { applyGraphics, createScene, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyAt } from '../../src/render/sky';
@@ -257,5 +257,22 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.dimLights(0.5);
     expect(hemi.intensity).toBeGreaterThan(0.13);
     expect(hemi.intensity).toBeLessThan(1.3);
+  });
+
+  test('placeEye restores the player\'s fov after a scene, updating the projection once and only then', () => {
+    const { kit } = rig('high');
+    const eye = { x: 1, z: 2, yaw: 0.3, pitch: 0 };
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(kit.camera.fov).toBe(VIEW_FOV);
+    const update = vi.spyOn(kit.camera, 'updateProjectionMatrix');
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(update).not.toHaveBeenCalled(); // a play frame at VIEW_FOV leaves the projection alone
+    kit.placeCamera({ ...SHOT, fov: 40 });
+    expect(update).toHaveBeenCalledTimes(1);
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(kit.camera.fov).toBe(VIEW_FOV);
+    expect(update).toHaveBeenCalledTimes(2);
+    kit.placeEye(eye, 0, 0, 1.7);
+    expect(update).toHaveBeenCalledTimes(2);
   });
 });

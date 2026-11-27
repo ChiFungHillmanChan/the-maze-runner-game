@@ -3,9 +3,9 @@ import { mergeParts, part, type Part } from './props';
 
 // The lift shaft under the base's hatch, drawn for the story's cutscenes (the cage rising from the dark). It is a
 // separate group, hidden until a scene shows it, in the hatch's own frame: its middle on the cage's axis, y = 0 at the
-// ground and the shaft going down from there. Two merged meshes and two for the lamps: four draws.
+// ground and the shaft going down from there. The walls are one merged mesh and the lamps are two (their cages and their bulbs): three draws.
 
-/** The shaft is SHAFT_SIDE m square inside its ribs and SHAFT_DEPTH m deep. */
+/** The shaft is SHAFT_SIDE m square, measured between its wall faces (the ribs stand inside them), and SHAFT_DEPTH m deep. */
 export const SHAFT_SIDE = 4;
 export const SHAFT_DEPTH = 40;
 
