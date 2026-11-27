@@ -358,8 +358,9 @@ export class Journal {
   /** Redraws the open tab. Call when the journal opens and a few times a second while it stays open. */
   render(
     world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[], tp: TimePoint,
+    own?: MapMemory,
   ): void {
-    this.args = { world, memory, run, player, stateIndex, people, tp, locks: this.boardMarks };
+    this.args = { world, memory, own, run, player, stateIndex, people, tp, locks: this.boardMarks };
     this.sketchStale = true;
     this.draw();
   }

@@ -69,6 +69,11 @@ export interface SketchArgs {
   player: PlayerState;
   stateIndex: number;
   /**
+   * What the player has seen themselves, without the runners' charting `memory` may carry (C3): a vault is marked from
+   * this alone, so a runner's chart never gives one away. Leave it out and `memory` stands for it.
+   */
+  own?: MapMemory;
+  /**
    * The board's locks (from stage 1; chartBoard boardLocks): the edges locked `now`, drawn as a red bar across the
    * passage, and the ones the `coming` nightfall newly locks, drawn as a red cross. None without a board.
    */
@@ -128,10 +133,11 @@ export function clipToWindow(g: CanvasRenderingContext2D, size: number, pad = PA
 /**
  * The pencil sketch of the maze as the player knows it, onto a map canvas `style.size` CSS px square showing `view`.
  * Only the cells in view are drawn (viewCells), clipped to the window, so the cost follows the zoom, not the grid. The
- * mini map draws it four times a second, so it makes as little as it can along the way: no paths, pairs or closures.
+ * mini map draws it four times a second, so it makes as little as it can along the way: no paths or closures (the lock marks'
+ * and the vaults' edgeCells make one pair each).
  */
 export function sketchMap(
-  g: CanvasRenderingContext2D, { world, memory, run, player, stateIndex, locks }: SketchArgs, view: MapView,
+  g: CanvasRenderingContext2D, { world, memory, own, run, player, stateIndex, locks }: SketchArgs, view: MapView,
   { size, dpr, mini, sealedShown }: SketchStyle,
 ): void {
   const backing = g.canvas.width;
@@ -230,7 +236,9 @@ export function sketchMap(
   }
   g.globalAlpha = 1;
 
-  // The board's locks, over the walls. The board is common knowledge, so they are drawn seen or not.
+  // The board's locks, over the walls. The board is common knowledge, so they are drawn seen or not. Both maps draw the
+  // same two marks (a bar for a lock standing now, a cross for one the coming nightfall newly locks), so a mini map
+  // that shows only a bar and a journal that shows only a cross are showing different locks, not different marks.
   if (locks && (locks.now.length > 0 || locks.coming.length > 0)) {
     g.strokeStyle = RED_PENCIL;
     g.lineCap = 'round';
@@ -259,10 +267,11 @@ export function sketchMap(
     g.fill();
     if (!mini) label(g, name, x, y + Math.max(12, cell * 0.8), 11, PENCIL);
   }
+  const sight = (own ?? memory).seen; // the player's own: a runner's chart never marks a vault
   for (const v of world.vaults) {
     // The door is a wall of the cell in front of it, so seeing that cell is seeing the vault.
     const [a, b] = edgeCells(v.door);
-    if ((memory.seen[a] < 0 && memory.seen[b] < 0) || !(inArea(area, a) || inArea(area, b))) continue;
+    if ((sight[a] < 0 && sight[b] < 0) || !(inArea(area, a) || inArea(area, b))) continue;
     const x = ox + ((colOf(a) + colOf(b)) / 2 + 0.5) * cell, y = oy + ((rowOf(a) + rowOf(b)) / 2 + 0.5) * cell;
     g.fillStyle = RED_PENCIL;
     g.fillRect(x - 3.5, y - 3.5, 7, 7);
