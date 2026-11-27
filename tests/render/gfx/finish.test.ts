@@ -147,6 +147,7 @@ describe('the Finish', () => {
   test('R3-15: compile ends with the shadow pass\'s warm draw of the bound scene while the shadows are on, on both routes, never on the canvas', () => {
     for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
       const { f, fr, r, scene } = rig();
+      scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
       f.apply(plan);
       f.setSize(1920, 1080);
       r.shadowMap.enabled = true;
@@ -157,8 +158,12 @@ describe('the Finish', () => {
       expect([warm[0].target!.width, warm[0].target!.height]).toEqual([1, 1]);
       expect(fr.draws.some((d) => d.target === null)).toBe(false);
       expect(r.getRenderTarget()).toBeNull(); // as it was
+      let drawn = fr.draws.length;
+      f.compile(() => new Set<THREE.Material>());
+      expect(fr.draws.slice(drawn).some((d) => d.scene === scene)).toBe(false); // nothing new: no warm draw
+      scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
       r.shadowMap.enabled = false;
-      const drawn = fr.draws.length;
+      drawn = fr.draws.length;
       f.compile(() => new Set<THREE.Material>());
       expect(fr.draws.slice(drawn).some((d) => d.scene === scene)).toBe(false); // no shadows, no warm draw
     }

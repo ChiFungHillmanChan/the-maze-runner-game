@@ -358,8 +358,10 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.applyGraphics(presetValues('low', DEVICE), 1);
     void kit.compile();
     expect(fake.compiles.at(-1)).toBeNull(); // Low: for the canvas
-    // and no pass: only the shadow pass's warm draw (Low's shadows are on), offscreen (R3-15)
-    expect(fake.draws.slice(warmed).map((d) => [d.scene === kit.scene, d.target?.width, d.target?.height])).toEqual([[true, 1, 1]]);
+    // and no pass, nor a shadow warm draw: every mesh was warmed by High's compile (R3-15, R3-20)
+    expect(fake.draws).toHaveLength(warmed);
+    expect(fake.draws.filter((d) => d.scene === kit.scene)).toHaveLength(1); // High's, offscreen
+    expect(fake.draws.find((d) => d.scene === kit.scene)!.target).not.toBeNull();
   });
 
   test('kit.compile falls back to a plain compile through the Finish should compileAsync reject; a throw from the compile escapes', async () => {

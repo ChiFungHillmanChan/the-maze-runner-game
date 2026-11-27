@@ -133,6 +133,46 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     expect(shadowMap.needsUpdate).toBe(false);
   });
 
+  test('R3-20: a later warm draw draws only what is new since: a mesh not yet warmed, or warmed with another material', () => {
+    const { scene, camera, wall, page, pool } = smallScene();
+    const { renderer, drawn } = stub();
+    const warm = new ShadowWarm();
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect(warm.warm(renderer, scene, camera)).toBe(false); // nothing new: no draw at all
+    expect(drawn).toHaveLength(1);
+    const kit = new THREE.Group(); // the people's figures, arriving mid-run in a hidden group
+    kit.visible = false;
+    const body = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    body.name = 'body';
+    kit.add(body);
+    pool.add(kit);
+    const before = flags(scene);
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    const late = drawn[1];
+    const at = (o: THREE.Object3D) => late.meshes.find((m) => m.o === o)!;
+    expect([at(body).shown, at(body).casts, at(body).culled]).toEqual([true, true, false]); // the new one, cast and unculled
+    expect([at(page).shown, at(wall).casts]).toEqual([false, false]); // the warmed ones as they are
+    expect(flags(scene)).toEqual(before);
+    wall.material = new THREE.MeshStandardMaterial({ alphaTest: 0.5 }); // another material: another depth variant
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect([drawn[2].meshes.find((m) => m.o === wall)!.casts, drawn[2].meshes.find((m) => m.o === body)!.casts]).toEqual([true, false]);
+    warm.drop(); // a restored context: every program went with the lost one
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect(drawn[3].meshes.every((m) => m.shown && m.casts && !m.culled)).toBe(true);
+  });
+
+  test('a draw that throws warms nothing: the next draws it all again', () => {
+    const { scene, camera } = smallScene();
+    const { renderer, drawn, failNext } = stub();
+    const warm = new ShadowWarm();
+    failNext();
+    expect(() => warm.warm(renderer, scene, camera)).toThrow();
+    const ok = stub();
+    expect(warm.warm(ok.renderer, scene, camera)).toBe(true);
+    expect(ok.drawn[0].meshes.every((m) => m.casts)).toBe(true);
+    expect(drawn).toHaveLength(1);
+  });
+
   test('R3-20: the story\'s hidden things are left exactly as they were: beyond, the shaft, the story props in every trap state, the Husk pool and the veil', () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera();
