@@ -1,0 +1,35 @@
+import * as THREE from 'three';
+import { expect, test } from 'vitest';
+import { makeAware } from '../../src/render/gfx/aware';
+import { HIGH, LOW, drawCost, tell, tellSky } from './drawCost';
+import { skyAt } from '../../src/render/sky';
+
+test('drawCost counts what is drawn', () => {
+  const g = new THREE.Group(), box = new THREE.BoxGeometry(), m = new THREE.MeshStandardMaterial();
+  const a = new THREE.Mesh(box, m); a.castShadow = true;
+  const none = new THREE.InstancedMesh(box, m, 4); none.count = 0;
+  const some = new THREE.InstancedMesh(box, m, 4); some.count = 3;
+  const hidden = new THREE.Mesh(box, m); hidden.visible = false;
+  g.add(a, none, some, hidden);
+  expect(drawCost(g)).toEqual({ draws: 2, casting: 1, triangles: 12 + 36 });
+});
+
+test('drawCost counts a material array once a group, and honours the draw range', () => {
+  const geo = new THREE.BoxGeometry();
+  geo.clearGroups(); geo.addGroup(0, 18, 0); geo.addGroup(18, 18, 1);
+  const two = new THREE.Mesh(geo, [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]);
+  const part = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  part.geometry.setDrawRange(0, 12);
+  expect(drawCost(new THREE.Group().add(two, part))).toEqual({ draws: 3, casting: 0, triangles: 12 + 4 });
+});
+
+test('HIGH and LOW are the desktop presets, and tell reaches every aware thing under a root', () => {
+  expect(HIGH.shadows).not.toBe('off');
+  expect(LOW.shadows).not.toBe('off'); // Low on a desktop keeps 1024 px shadows; only a phone's Low has none
+  expect(HIGH.grass).not.toBe(LOW.grass);
+  const seen: string[] = [];
+  const root = new THREE.Group().add(makeAware(new THREE.Group(), { graphics: (v) => seen.push(v.grass), sky: (s) => seen.push(`sky${s.night}`) }));
+  tell(root, LOW);
+  tellSky(root, skyAt({ day: 1, phase: 'day', t: 10 }));
+  expect(seen).toEqual([LOW.grass, 'sky0']);
+});

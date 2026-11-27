@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shiftwall · base look</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1428; font: 14px/1.3 system-ui, sans-serif; }
+      #app { position: fixed; inset: 0; }
+      #label { position: fixed; left: 12px; top: 12px; padding: 6px 10px; border-radius: 4px; background: #0a1428c0; color: #f4efe2; }
+      #label:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <!-- A dev-only look page for the base's builders (src/dev/baselook.ts). The build keeps only index.html. -->
+    <div id="app"></div>
+    <div id="label"></div>
+    <script type="module" src="/src/dev/baselook.ts"></script>
+  </body>
+</html>
