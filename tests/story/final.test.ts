@@ -1,0 +1,330 @@
+import { beforeEach, describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { newRun } from '../../src/core/rules';
+import { createWorld } from '../../src/core/world';
+import { CAST, type NpcId } from '../../src/people/cast';
+import { isAlive } from '../../src/people/lives';
+import { placeSpot } from '../../src/people/places';
+import type { NpcPose } from '../../src/people/routine';
+import { hasFlag, newPeople, setFlag } from '../../src/people/state';
+import type { Beat, HuskView, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
+import { FREE_RULES } from '../../src/story/beat';
+import { makeBeats, runBeats } from '../../src/story/beats';
+import { makeFinalBeats } from '../../src/story/beats/final';
+import { F, mission } from '../../src/story/ids';
+import { insideGate, nearestGate } from '../../src/story/sites';
+import { missionStatus } from '../../src/story/missions';
+import { newStory, type StorySave } from '../../src/story/state';
+
+// The council, the start of the final run, the run itself (rules, column, catches) and the win.
+
+const { trustLevel: NEEDED, holdAt, catch: CATCH, gateIn, brands } = CONFIG.FINAL;
+const SWINGS = brands * CONFIG.FIRE.brandSwings;
+const DAY = CONFIG.STORY.windows.council;
+const world = createWorld(1);
+const TRUSTED = CONFIG.TRUST.levels[NEEDED - 1];
+
+const pose = (id: NpcId, i: number): NpcPose => {
+  const s = placeSpot('campfire', i);
+  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
+};
+
+interface Rig {
+  ctx: StoryCtx;
+  beats: Beat[];
+  /** One frame with these inputs; the cues made. */
+  step(...inputs: StoryInput[]): StoryCue[];
+  story: StorySave;
+}
+
+/** The player in the base on day DAY at noon, council open (code and exit done), the cast at the fire, the four named trusted. */
+function rig(trusted: NpcId[] = ['rook', 'mara', 'kit', 'ewan']): Rig {
+  const people = newPeople();
+  for (const id of ['code', 'exit'] as const) setFlag(people, mission(id), 1);
+  for (const id of trusted) people.trust[id] = TRUSTED;
+  const story = newStory();
+  const ctx = {
+    seed: 1, world, tp: { day: DAY, phase: 'day', t: 100 }, dt: 0.1, people, story, run: newRun(), talking: null, husks: [] as HuskView[],
+    poses: CAST.map((d, i) => pose(d.id, i)),
+    player: { x: 0, z: 0, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
+  } as unknown as StoryCtx;
+  const beats = makeFinalBeats();
+  return {
+    ctx, beats, story,
+    step(...inputs) {
+      const cues: StoryCue[] = [];
+      for (const b of beats) b.step(ctx, inputs, cues);
+      return cues;
+    },
+  };
+}
+
+const kinds = (cues: StoryCue[], kind: StoryCue['kind']) => cues.filter((c) => c.kind === kind);
+const scenes = (cues: StoryCue[]) => kinds(cues, 'scene').map((c) => (c as { id: string }).id);
+const dusk = (day: number): StoryInput => ({ kind: 'clock', e: { type: 'phase', phase: 'dusk', day } });
+const rules = (r: Rig) => runBeats(r.beats, r.ctx, []).rules;
+const stage = (r: Rig) => runBeats(r.beats, r.ctx, []).stage;
+const SEALED_DOOR = world.base.sealed.outside;
+
+/** Opens the council, plays it, and chooses: the way Rook's talk leaves the flags. */
+function choose(r: Rig, flag: 'tonight' | 'tomorrow' | null): StoryCue[] {
+  setFlag(r.ctx.people, F.council, r.ctx.tp.day);
+  const cues = r.step();
+  cues.push(...r.step({ kind: 'sceneDone', id: 'council', skipped: false }));
+  if (flag) setFlag(r.ctx.people, F[flag], r.ctx.tp.day);
+  cues.push(...r.step());
+  return cues;
+}
+
+/** A live final run on its dusk: the column formed, the player at the gate. */
+function live(trusted?: NpcId[]): Rig {
+  const r = rig(trusted);
+  choose(r, 'tonight');
+  r.ctx.tp = { day: DAY, phase: 'dusk', t: 0 };
+  r.step(dusk(DAY));
+  return r;
+}
+
+const husk = (id: number, x: number, z: number, mode: HuskView['mode'] = 'chase'): HuskView => ({ id, x, z, mode });
+const poseOf = (r: Rig, id: NpcId): NpcPose => r.ctx.poses.find((p) => p.id === id)!;
+
+let r: Rig;
+beforeEach(() => { r = rig(); });
+
+describe('the council', () => {
+  test('Rook asking for the council plays it once with everyone present, then opens a talk with Rook', () => {
+    setFlag(r.ctx.people, F.council, DAY);
+    const cues = r.step();
+    const [cue] = kinds(cues, 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
+    expect(scenes(cues)).toEqual(['council']);
+    expect(cue.site?.crowd).toEqual(CAST.map((d) => d.id));
+    // It is cued once, not every frame, and not while the talk that set the flag is still open.
+    expect(scenes(r.step())).toEqual([]);
+    expect(kinds(r.step(), 'talk')).toEqual([]);
+    expect(kinds(r.step({ kind: 'sceneDone', id: 'council', skipped: true }), 'talk')).toEqual([{ kind: 'talk', npc: 'rook' }]);
+    expect(scenes(r.step())).toEqual([]);
+  });
+
+  test('the council waits for the talk that asked for it to close', () => {
+    r.ctx.talking = 'rook';
+    setFlag(r.ctx.people, F.council, DAY);
+    expect(scenes(r.step())).toEqual([]);
+    r.ctx.talking = null;
+    expect(scenes(r.step())).toEqual(['council']);
+  });
+
+  test('no council scene, and no final, before Rook asks', () => {
+    expect(scenes(r.step())).toEqual([]);
+    expect(r.story.final).toBeNull();
+  });
+
+  test('Tonight is offered by day only; Not yet asks again', () => {
+    // Not yet: the flags stay as they were, nothing is chosen, the council is not replayed and the mission stays open.
+    const first = choose(r, null);
+    expect(scenes(first)).toEqual(['council']);
+    expect(r.story.final).toBeNull();
+    expect(r.story.items.swings).toBe(0);
+    expect(missionStatus('council', r.ctx.people.story.flags, DAY)).toBe('open');
+    expect(scenes(r.step())).toEqual([]);
+    // Asked again at the next talk, by day: Tonight is today.
+    setFlag(r.ctx.people, F.tonight, DAY);
+    r.step();
+    expect(r.story.final).toEqual({ day: DAY, live: false, column: [], taken: [] });
+    expect(r.story.items.swings).toBe(SWINGS);
+    expect(hasFlag(r.ctx.people, mission('council'))).toBe(true);
+    // Once chosen, a second step changes nothing: the swings are given once.
+    r.step();
+    expect(r.story.items.swings).toBe(SWINGS);
+  });
+
+  test.each(['dusk', 'night', 'dawn'] as const)('Tonight chosen at %s is tomorrow night, since tonight has begun', (phase) => {
+    r.ctx.tp = { day: DAY, phase, t: 5 };
+    choose(r, 'tonight');
+    expect(r.story.final?.day).toBe(DAY + 1);
+  });
+
+  test('Tomorrow night is the next day, with the three firebrands and the council done', () => {
+    choose(r, 'tomorrow');
+    expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
+    expect(r.story.items.swings).toBe(SWINGS);
+    expect(hasFlag(r.ctx.people, mission('council'))).toBe(true);
+    expect(missionStatus('final', r.ctx.people.story.flags, DAY)).toBe('open');
+  });
+
+  test('the brands add to the swings already carried', () => {
+    r.story.items.swings = 4;
+    choose(r, 'tomorrow');
+    expect(r.story.items.swings).toBe(4 + SWINGS);
+  });
+});
+
+describe('the start', () => {
+  test('at dusk t 0 of the final day, with you in the base, the final save, the jamming and the column', () => {
+    choose(r, 'tonight');
+    r.ctx.tp = { day: DAY, phase: 'dusk', t: 0 };
+    const cues = r.step(dusk(DAY));
+    const spot = insideGate(nearestGate(SEALED_DOOR), gateIn);
+    expect(kinds(cues, 'finalSave')).toEqual([{ kind: 'finalSave', spot }]);
+    expect(scenes(cues)).toEqual(['finalStart']);
+    expect(cues.findIndex((c) => c.kind === 'finalSave')).toBeLessThan(cues.findIndex((c) => c.kind === 'scene'));
+    expect(r.story.final).toEqual({ day: DAY, live: true, column: ['rook', 'mara', 'ewan', 'kit'], taken: [] });
+    const site = (kinds(cues, 'scene')[0] as Extract<StoryCue, { kind: 'scene' }>).site;
+    expect(site?.gate).toEqual(spot);
+    // The save is written with the run already live, so a reload comes back to it.
+    expect(r.story.final?.live).toBe(true);
+  });
+
+  test('another day, or another phase, starts nothing', () => {
+    choose(r, 'tomorrow');
+    expect(kinds(r.step(dusk(DAY)), 'finalSave')).toEqual([]);
+    expect(r.story.final?.day).toBe(DAY + 1);
+    expect(kinds(r.step({ kind: 'clock', e: { type: 'phase', phase: 'night', day: DAY + 1 } }), 'finalSave')).toEqual([]);
+    expect(r.story.final?.live).toBe(false);
+  });
+
+  test('the start waits a day when you are out', () => {
+    choose(r, 'tonight');
+    r.ctx.player.inBase = false;
+    r.ctx.tp = { day: DAY, phase: 'dusk', t: 0 };
+    const cues = r.step(dusk(DAY));
+    expect(kinds(cues, 'finalSave')).toEqual([]);
+    expect(scenes(cues)).toEqual([]);
+    expect(kinds(cues, 'toast').length).toBe(1);
+    expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
+    expect(rules(r)).toEqual(FREE_RULES);
+    // The next dusk, in the base, it begins.
+    r.ctx.player.inBase = true;
+    r.ctx.tp = { day: DAY + 1, phase: 'dusk', t: 0 };
+    expect(scenes(r.step(dusk(DAY + 1)))).toEqual(['finalStart']);
+    expect(r.story.final?.live).toBe(true);
+  });
+
+  test('a run that is live does not start again at the next dusk', () => {
+    const l = live();
+    expect(kinds(l.step(dusk(DAY + 1)), 'finalSave')).toEqual([]);
+    expect(l.story.final?.day).toBe(DAY);
+  });
+});
+
+describe('the run', () => {
+  test('the night holds at 148, the gates are held, the column is noise, there is no sleep and the panel is live', () => {
+    expect(holdAt).toBe(148);
+    const l = live();
+    expect(rules(l)).toEqual({ ...FREE_RULES, holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true });
+  });
+
+  test('before the run and after the win the world is free', () => {
+    expect(rules(r)).toEqual(FREE_RULES);
+    choose(r, 'tonight');
+    expect(rules(r)).toEqual(FREE_RULES);
+  });
+
+  test('the column is staged behind the player, highest trust first', () => {
+    const l = live();
+    l.ctx.people.trust.mara = TRUSTED + 10;
+    const calls = stage(l);
+    expect(calls.map((c) => c.id)).toEqual(l.story.final!.column);
+    expect(calls.map((c) => c.role)).toEqual(l.story.final!.column.map((_, index) => ({ kind: 'column', index })));
+  });
+
+  test('a Husk at the back takes one follower, who is dead and stays off stage, and leaves', () => {
+    const l = live();
+    const column = [...l.story.final!.column];
+    const last = column[column.length - 1];
+    const at = poseOf(l, last);
+    l.ctx.husks = [husk(7, at.x + CATCH * 0.5, at.z)];
+    const cues = l.step();
+    expect(kinds(cues, 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 7 }]);
+    expect(kinds(cues, 'sound').map((c) => (c as { id: string }).id)).toEqual(['scream']);
+    expect(isAlive(l.ctx.people, last)).toBe(false);
+    expect(l.story.final!.taken).toEqual([last]);
+    expect(l.story.final!.column).toEqual(column);
+    // The taken are hidden, and the rest close up.
+    const calls = stage(l);
+    expect(calls.find((c) => c.id === last)?.role).toEqual({ kind: 'hidden' });
+    expect(calls.filter((c) => c.role.kind === 'column').map((c) => c.id)).toEqual(column.slice(0, -1));
+    expect(calls.filter((c) => c.role.kind === 'column').map((c) => (c.role as { index: number }).index)).toEqual(column.slice(0, -1).map((_, i) => i));
+    // Nobody is taken twice by a Husk that is gone; the next catch is the new last follower.
+    l.ctx.husks = [];
+    expect(kinds(l.step(), 'removeHusk')).toEqual([]);
+    expect(l.story.final!.taken).toEqual([last]);
+  });
+
+  test('a Husk takes only the one at the back, and only within the catch distance', () => {
+    const l = live();
+    const column = l.story.final!.column;
+    const last = poseOf(l, column[column.length - 1]);
+    // Moved to be clear of one another, so the test does not lean on where the fire slots are.
+    l.ctx.poses = l.ctx.poses.map((p) => (p.id === column[0] ? { ...p, x: 100, z: 100 } : p.id === last.id ? { ...p, x: -100, z: -100 } : p));
+    l.ctx.husks = [husk(1, 100, 100 + CATCH * 0.5), husk(2, -100 + CATCH * 2, -100), husk(3, -100, -100, 'flee')];
+    expect(kinds(l.step(), 'removeHusk')).toEqual([]);
+    expect(l.story.final!.taken).toEqual([]);
+  });
+
+  test('a Husk taken in the dark is gone from the roll call, and two catches take two', () => {
+    const l = live();
+    const column = l.story.final!.column;
+    const at = (id: NpcId) => poseOf(l, id);
+    l.ctx.husks = [husk(1, at(column[column.length - 1]).x, at(column[column.length - 1]).z)];
+    l.step();
+    const next = column[column.length - 2];
+    l.ctx.husks = [husk(2, at(next).x, at(next).z)];
+    const cues = l.step();
+    expect(kinds(cues, 'removeHusk')).toEqual([{ kind: 'removeHusk', id: 2 }]);
+    expect(l.story.final!.taken).toEqual([column[column.length - 1], next]);
+  });
+
+  test('a catch sounds the scream where it happened', () => {
+    const l = live();
+    const last = poseOf(l, l.story.final!.column.at(-1)!);
+    l.ctx.husks = [husk(5, last.x, last.z)];
+    const [scream] = kinds(l.step(), 'sound') as Extract<StoryCue, { kind: 'sound' }>[];
+    expect(scream).toEqual({ kind: 'sound', id: 'scream', at: { x: last.x, z: last.z } });
+  });
+});
+
+describe('the win', () => {
+  test('the exit panel plays the ending, then completes final and end, then ends', () => {
+    const l = live();
+    const column = l.story.final!.column;
+    const cues = l.step({ kind: 'panel', result: 'win' });
+    const [ending] = kinds(cues, 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
+    expect(ending.id).toBe('ending');
+    expect(ending.site?.crowd).toEqual(column);
+    expect(kinds(cues, 'end')).toEqual([]);
+    expect(hasFlag(l.ctx.people, mission('final'))).toBe(false);
+
+    const done = l.step({ kind: 'sceneDone', id: 'ending', skipped: false });
+    expect(hasFlag(l.ctx.people, mission('final'))).toBe(true);
+    expect(hasFlag(l.ctx.people, mission('end'))).toBe(true);
+    expect(kinds(done, 'end')).toEqual([{ kind: 'end', ending: { out: column, stayed: CAST.map((d) => d.id).filter((id) => !column.includes(id)), lost: [] } }]);
+    expect(rules(l)).toEqual(FREE_RULES);
+    // Nothing is ended twice.
+    expect(kinds(l.step({ kind: 'sceneDone', id: 'ending', skipped: false }), 'end')).toEqual([]);
+  });
+
+  test('those a Husk took are lost, not out and not stayed', () => {
+    const l = live();
+    const column = l.story.final!.column;
+    const last = poseOf(l, column.at(-1)!);
+    l.ctx.husks = [husk(1, last.x, last.z)];
+    l.step();
+    l.ctx.husks = [];
+    const win = l.step({ kind: 'panel', result: 'win' });
+    expect((kinds(win, 'scene')[0] as Extract<StoryCue, { kind: 'scene' }>).site?.crowd).toEqual(column.slice(0, -1));
+    const [end] = kinds(l.step({ kind: 'sceneDone', id: 'ending', skipped: true }), 'end') as Extract<StoryCue, { kind: 'end' }>[];
+    expect(end.ending.lost).toEqual([column.at(-1)]);
+    expect(end.ending.out).toEqual(column.slice(0, -1));
+    expect(end.ending.stayed).not.toContain(column.at(-1));
+  });
+
+  test('a wrong code or an unfinished panel ends nothing, and a win with no run live is ignored', () => {
+    const l = live();
+    expect(scenes(l.step({ kind: 'panel', result: 'wrong' }, { kind: 'panel', result: 'incomplete' }))).toEqual([]);
+    expect(scenes(rig().step({ kind: 'panel', result: 'win' }))).toEqual([]);
+  });
+});
+
+test('the final beats are among the story\'s beats', () => {
+  expect(makeBeats().map((b) => b.id)).toEqual(expect.arrayContaining(makeFinalBeats().map((b) => b.id)));
+});
