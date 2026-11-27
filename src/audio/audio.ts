@@ -1,4 +1,6 @@
 import { CONFIG } from '../config';
+import type { StorySound } from '../story/ids';
+import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 
 // Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
 // when to make them is soundscape.ts's job (ruling R16).
@@ -90,6 +92,8 @@ const BELL_FALLOFF: Falloff = { ref: 14, rolloff: 0.5 };
 const TOOL_FALLOFF: Falloff = { ref: 3, rolloff: 1.2 };
 /** The cage's winch, from the hatch. */
 const LIFT_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
+/** A story sound carries about a scene: full level within 6 m, and a steady fall beyond (40 m away is about a seventh). */
+const STORY_FALLOFF: Falloff = { ref: 6, rolloff: 1 };
 
 /**
  * A toll of the dusk bell: [ratio to its strike note `note` Hz, level, seconds to die away] for each partial (the hum
@@ -160,6 +164,17 @@ function shriekCurve(): Float32Array<ArrayBuffer> {
 
 // ---- the graph ----
 
+/** A story sound sounding: the gain it plays through, and the sources still to end. */
+interface StoryVoice {
+  fade: GainNode;
+  live: Set<AudioScheduledSourceNode>;
+  /** hushStory() has cut it: let go of the fade when the last source ends. */
+  hushed: boolean;
+}
+
+/** While story() starts one of the engine's own sounds, every source osc() and noise() make is logged here. */
+let sourceLog: AudioScheduledSourceNode[] | null = null;
+
 /** A long-lived spatial voice in a pool: a grind voice or a breath voice. */
 interface PoolVoice {
   /** The piece or Husk it sounds for, or null while free. */
@@ -220,6 +235,8 @@ export class AudioEngine {
   private nextClink = 0;
   /** The murmur now playing, if any: the next one, or hush(), cuts it off. */
   private talk: { env: GainNode; throat: OscillatorNode } | null = null;
+  /** The story sounds still sounding, so hushStory() can fade and stop them. */
+  private storyVoices: StoryVoice[] = [];
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
 
@@ -281,6 +298,7 @@ export class AudioEngine {
     }
     this.windAt = this.cookAt = 0;
     this.hush();
+    this.hushStory();
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
     glide(h.env.gain, 0, t, GLIDE_FAST);
     h.last = -Infinity;
@@ -777,6 +795,76 @@ export class AudioEngine {
     voice.throat.stop(t + MURMUR.cutStop);
   }
 
+  /**
+   * A sound of the story, at `at` if it has a place (it fades with distance as everything placed does), or in the head
+   * if not. The story's own sounds are made by storySounds.ts; the engine's own ids go to the methods it already has,
+   * with fixed options (STORY_ENGINE), the spatial ones sounding where the listener stands when no place is given.
+   */
+  story(id: StorySound, at?: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const here = (): SoundPos => (Number.isFinite(this.lis.x) ? { x: this.lis.x, z: this.lis.z } : { x: 0, z: 0 });
+    // Everything the sound plays goes through `fade` and every source it starts is logged, so hushStory() can end it.
+    const real = g.master, sources: AudioScheduledSourceNode[] = [];
+    const fade = gain(ctx, 1, ENGINE_SOUNDS.has(id) || !at ? real : panner(ctx, STORY_FALLOFF, at, real));
+    try {
+      switch (id) {
+        // The engine's own: its methods build their nodes on g.master, so for this call that is the fade.
+        case 'scream': case 'bell': case 'cageLift': case 'murmur': case 'horn': case 'doorOpen':
+          g.master = fade;
+          sourceLog = sources;
+          if (id === 'scream') this.scream(at ?? here(), STORY_ENGINE.scream);
+          else if (id === 'bell') this.bell(at ?? here());
+          else if (id === 'cageLift') this.cageLift(at ?? here(), STORY_ENGINE.cageLiftSeconds);
+          else if (id === 'murmur') this.murmur(at ?? here(), STORY_ENGINE.murmur.voice, STORY_ENGINE.murmur.lines);
+          else if (id === 'horn') this.horn();
+          else this.doorOpen();
+          break;
+        default:
+          playStorySound(ctx, fade, id, t, 1, sources);
+      }
+    } finally {
+      g.master = real;
+      sourceLog = null;
+    }
+    const voice: StoryVoice = { fade, live: new Set(sources), hushed: false };
+    // Once every source has ended there is nothing to cut: let the entry go.
+    for (const s of sources) {
+      s.onended = () => {
+        voice.live.delete(s);
+        if (voice.live.size > 0) return;
+        this.storyVoices = this.storyVoices.filter((v) => v !== voice);
+        if (voice.hushed) fade.disconnect();
+      };
+    }
+    if (voice.live.size > 0) this.storyVoices.push(voice);
+  }
+
+  /**
+   * A skipped scene's sounds end: every sound `story()` started and that is still sounding (the story's own, and the
+   * engine's scream, bell, horn, cageLift, doorOpen and murmur when a scene asked for them) fades with a talk's cut
+   * time constant, its sources stop MURMUR.cutStop s on, and its fade is let go once they have. The game's own plays of
+   * those same sounds, outside a story, are not touched.
+   */
+  hushStory(): void {
+    const g = this.g, voices = this.storyVoices;
+    this.storyVoices = [];
+    if (!g) return;
+    const t = g.ctx.currentTime;
+    for (const v of voices) {
+      v.hushed = true;
+      glide(v.fade.gain, 0, t, MURMUR.cut);
+      for (const s of v.live) {
+        try {
+          s.stop(t + MURMUR.cutStop);
+        } catch {
+          // already ended
+        }
+      }
+    }
+  }
+
   /** Taking a page: a crinkle of paper and a soft two-note chime. */
   pickup(): void {
     const g = this.live;
@@ -932,6 +1020,7 @@ function osc(ctx: BaseAudioContext, type: OscillatorType, freq: number): Oscilla
   const o = ctx.createOscillator();
   o.type = type;
   o.frequency.value = freq;
+  sourceLog?.push(o);
   return o;
 }
 
@@ -941,6 +1030,7 @@ function noise(ctx: BaseAudioContext, buffer: AudioBuffer, rate = 1): AudioBuffe
   s.buffer = buffer;
   s.loop = true;
   s.playbackRate.value = rate;
+  sourceLog?.push(s);
   return s;
 }
 

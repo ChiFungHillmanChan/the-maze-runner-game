@@ -2,9 +2,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 
-// src/core and src/people are pure (the plan's Global Constraints): no three, no DOM, randomness only through rngFor,
+// src/core, src/people and src/story are pure (the plan's Global Constraints): no three, no DOM, randomness only through rngFor,
 // no clock of the machine's (time comes in as data), and nothing of the game, render, ui or audio layers above them.
-// A guard: it passed when it was written, and fails the day either folder reaches for the browser.
+// A guard: it passed when it was written, and fails the day any of them reaches for the browser.
 
 function allFiles(dir: string): string[] {
   const out: string[] = [];
@@ -114,5 +114,13 @@ test('core and people stay pure', () => {
   expect(files.length).toBeGreaterThan(20);
   expect(files.some((f) => f.includes(join('src', 'people')))).toBe(true);
   expect(files.some((f) => f.includes(join('src', 'people', 'lines')))).toBe(true);
+  for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
+});
+
+test('src/story is pure', () => {
+  const files = allFiles('src/story');
+  expect(files.length).toBeGreaterThan(10);
+  expect(files.some((f) => f.includes(join('src', 'story', 'beats')))).toBe(true);
+  expect(files.some((f) => f.includes(join('src', 'story', 'scenes')))).toBe(true);
   for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });

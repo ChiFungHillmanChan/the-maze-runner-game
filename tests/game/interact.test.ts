@@ -8,7 +8,8 @@ import { createWorld, type World } from '../../src/core/world';
 import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/baseLayout';
 import { coreDoorSide } from '../../src/core/sealed';
 import type { InputFrame } from '../../src/game/input';
-import { REACH, canSleep, findInteraction, talkAnchors, type UseAnchor } from '../../src/game/interact';
+import { promptText, useLabel, useText } from '../../src/game/gameUi';
+import { REACH, canSleep, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
 import { PeopleSystem } from '../../src/game/people';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
@@ -16,16 +17,29 @@ import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople } from '../../src/people/state';
 import { TASKS, TaskRun } from '../../src/people/tasks';
 import type { CharacterKit } from '../../src/render/characters';
+import { FREE_RULES } from '../../src/story/beat';
+import { exitPrompt } from '../../src/ui/exitPanel';
 
 const W = createWorld(7), day: TimePoint = { day: 1, phase: 'day', t: 10 };
+/** The first page that hangs on a wall: pages 1 and 2 are held by the whisperers. */
+const OPEN_PAGE = W.pages.find((p) => !p.held)!;
 const facing = (cell: number, side: Dir) => { const a = anchorOf(cell, side); const c = cellCenter(cell); const p = newPlayer(cell);
   p.yaw = Math.atan2(a.x - c.x, -(a.z - c.z)); return p; };
 
 test('page in reach and in view', () => {
-  const pp = W.pages[0]; expect(findInteraction(facing(pp.cell, pp.side), W, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  const pp = OPEN_PAGE; expect(findInteraction(facing(pp.cell, pp.side), W, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
+});
+test('a held page has no use anchor', () => {
+  expect(W.pages.slice(0, 2).every((p) => p.held)).toBe(true);
+  // A held page is never given a wall, but the flag alone must keep it off one.
+  const stand = { ...OPEN_PAGE, page: 1, held: true };
+  const world = { ...W, pages: [stand], hideSpots: [] };
+  expect(findInteraction(facing(stand.cell, stand.side), world, newRun(), day)).toBeNull();
+  const free = { ...stand, held: false };
+  expect(findInteraction(facing(free.cell, free.side), { ...world, pages: [free] }, newRun(), day)).toEqual({ kind: 'page', page: 1 });
 });
 test('collected page is ignored; facing away finds nothing', () => {
-  const pp = W.pages[0]; const run = newRun(); run.pages[0] = true;
+  const pp = OPEN_PAGE; const run = newRun(); run.pages[OPEN_PAGE.page - 1] = true;
   expect(findInteraction(facing(pp.cell, pp.side), W, run, day)?.kind).not.toBe('page');
   const p = facing(pp.cell, pp.side); p.yaw += Math.PI; expect(findInteraction(p, W, newRun(), day)?.kind).not.toBe('page');
 });
@@ -60,17 +74,17 @@ test('the bedroll answers only from inside the shelter, never through its walls'
 });
 
 test('reach is 1.6 m and the view cone is ±60°', () => {
-  const pp = W.pages[0];
+  const pp = OPEN_PAGE;
   const world = only({ pages: [pp] });
   const c = cellCenter(pp.cell);
   const [nx, nz] = UNIT[pp.side];
   const back = (m: number) => at(c.x - nx * m, c.z - nz * m, yawTo(c, anchorOf(pp.cell, pp.side)));
-  expect(findInteraction(back(0.05), world, newRun(), day)).toEqual({ kind: 'page', page: 1 }); // 1.55 m away
+  expect(findInteraction(back(0.05), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page }); // 1.55 m away
   expect(findInteraction(back(0.15), world, newRun(), day)).toBeNull(); // 1.65 m away
 
   const turned = (deg: number) => { const p = facing(pp.cell, pp.side); p.yaw += (deg * Math.PI) / 180; return p; };
-  expect(findInteraction(turned(55), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
-  expect(findInteraction(turned(-55), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(turned(55), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
+  expect(findInteraction(turned(-55), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
   expect(findInteraction(turned(65), world, newRun(), day)).toBeNull();
   expect(findInteraction(turned(-65), world, newRun(), day)).toBeNull();
 });
@@ -92,7 +106,7 @@ test('hide spots answer from their own side of the wall only', () => {
 });
 
 test('the exit answers in its cell; the bedroll only when sleep is allowed', () => {
-  expect(findInteraction(facing(W.exit.cell, W.exit.side), only({}), newRun(), day)).toEqual({ kind: 'exit' });
+  expect(findInteraction(facing(W.exit.cell, W.exit.side), only({}), newRun(), day)).toEqual({ kind: 'exit', cold: exitPrompt(day, false) });
 
   const bed = inShelter();
   expect(findInteraction(bed, W, newRun(), { day: 2, phase: 'night', t: 20 })).toEqual({ kind: 'bedroll' });
@@ -113,7 +127,7 @@ test('sleep only after the scream', () => {
 });
 
 test('the nearest target wins', () => {
-  const pp = W.pages[0];
+  const pp = OPEN_PAGE;
   const sides: Dir[] = pp.side === 'N' || pp.side === 'S' ? ['E', 'W'] : ['N', 'S'];
   const world = only({ pages: [pp], hideSpots: [{ id: 0, cell: pp.cell, side: sides[0] }] });
   const c = cellCenter(pp.cell);
@@ -125,33 +139,56 @@ test('the nearest target wins', () => {
     const u = unit(page), v = unit(hide);
     return at(p.x, p.z, yawTo(p, { x: p.x + u.x + v.x, z: p.z + u.z + v.z }));
   };
-  expect(findInteraction(toward(page), world, newRun(), day)).toEqual({ kind: 'page', page: 1 });
+  expect(findInteraction(toward(page), world, newRun(), day)).toEqual({ kind: 'page', page: OPEN_PAGE.page });
   expect(findInteraction(toward(hide), world, newRun(), day)).toEqual({ kind: 'hide', spot: 0 });
 });
 
-test('the sealed door answers at its outer face once every page is held, and never again once it is open', () => {
+test('no core-door anchor without the core', () => {
+  // Phase 1's six-pages door opener is gone (C20): the door opens to a Husk's core in its socket, the story's own use.
   const s = W.base.sealed;
-  const side = coreDoorSide(s);
-  expect(neighbor(s.outside, side)).toBe(s.inside);
   const world = only({}); // nothing else in the cell can answer
-  const atDoor = facing(s.outside, side);
+  const atDoor = facing(s.outside, coreDoorSide(s));
   const run = newRun();
-  expect(findInteraction(atDoor, world, run, day)).toBeNull(); // no pages yet
   run.pages.fill(true);
-  run.pages[5] = false;
-  expect(findInteraction(atDoor, world, run, day)).toBeNull(); // five of six
-  run.pages[5] = true;
-  expect(findInteraction(atDoor, world, run, day)).toEqual({ kind: 'coreDoor' });
-  expect(findInteraction(atDoor, world, run, { day: 2, phase: 'night', t: 40 })).toEqual({ kind: 'coreDoor' });
-  // Not through the door from the inside, and not once it is open.
-  const back: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
-  expect(findInteraction(facing(s.inside, back[side]), world, run, day)).toBeNull();
-  run.coreDoorOpen = true;
-  expect(findInteraction(atDoor, world, run, day)).toBeNull();
+  for (const tp of [day, { day: 2, phase: 'night', t: 40 } as const]) {
+    expect(findInteraction(atDoor, world, run, tp)).toBeNull();
+    expect(findInteraction(atDoor, world, { ...run, coreDoorOpen: true }, tp)).toBeNull();
+  }
+});
+
+describe("the story's rules at the exit and the bedroll (C22, C24)", () => {
+  const atExit = facing(W.exit.cell, W.exit.side);
+  const dusk: TimePoint = { day: 41, phase: 'dusk', t: 5 }, night: TimePoint = { day: 41, phase: 'night', t: 60 };
+  const live = { ...FREE_RULES, exitLive: true, sleep: false };
+
+  test('by day the dial is cold; at night before the run, not without the others; in the run, the panel', () => {
+    const run = newRun();
+    run.pages.fill(true);
+    expect(findInteraction(atExit, only({}), run, day)).toEqual({ kind: 'exit', cold: 'The dial is cold. It wakes only after dark.' });
+    for (const tp of [dusk, night]) {
+      expect(findInteraction(atExit, only({}), run, tp, [], FREE_RULES)).toEqual({ kind: 'exit', cold: 'Not without the others.' });
+      expect(findInteraction(atExit, only({}), run, tp, [], live)).toEqual({ kind: 'exit' });
+    }
+    // E does nothing at a cold dial: its line stands in for the prompt, and the Use button is dimmed.
+    const cold = findInteraction(atExit, only({}), run, night)!;
+    expect(promptText(cold, run.pages, false)).toBe('Not without the others.');
+    expect(promptText(cold, run.pages, true)).toBe('Not without the others.');
+    expect(useLabel(cold, run.pages)).toBeNull();
+    const open = findInteraction(atExit, only({}), run, night, [], live)!;
+    expect(promptText(open, run.pages, false)).toBe('E  Use the panel');
+    expect(useLabel(open, run.pages)).toBe('Panel');
+  });
+
+  test('no bedroll while the story forbids sleep (the final run)', () => {
+    const late: TimePoint = { day: 41, phase: 'night', t: CONFIG.NIGHTS.sleepAfter + 5 };
+    expect(canSleep(late)).toBe(true);
+    expect(findInteraction(inShelter(), W, newRun(), late, [], FREE_RULES)).toEqual({ kind: 'bedroll' });
+    expect(findInteraction(inShelter(), W, newRun(), late, [], live)).toBeNull();
+  });
 });
 
 describe('extra use anchors (run systems)', () => {
-  const pp = W.pages[0];
+  const pp = OPEN_PAGE;
   const world = only({ pages: [pp] });
   /** 1.55 m back from the page's anchor, facing it: the page is in reach and in view. */
   const atPage = (): PlayerState => {
@@ -166,7 +203,7 @@ describe('extra use anchors (run systems)', () => {
   };
   const anchor = (pos: { x: number; z: number }, o: Partial<UseAnchor> = {}): UseAnchor =>
     ({ ...pos, reach: REACH, target: { kind: 'hide', spot: 99 }, priority: 0, ...o });
-  const PAGE = { kind: 'page', page: 1 } as const;
+  const PAGE = { kind: 'page', page: OPEN_PAGE.page } as const;
 
   test('an extra anchor in reach and view wins over a farther page', () => {
     const p = atPage();
@@ -273,5 +310,25 @@ describe('extra use anchors (run systems)', () => {
     expect(people.use(target!, { dt, tp: day, jumped: false, input, player: p, target })).toBe(false);
     expect(opened).toBe(0);
     people.dispose();
+  });
+
+  test("the story's use outranks a talk at the same spot by priority", () => {
+    const p = atPage();
+    const at = off(p, 1, 10);
+    const bram = talkAnchors([pose('bram', at)]);
+    const use = { use: 'cache' as const, x: at.x, z: at.z, reach: 1.5, priority: 2, prompt: 'Settle Ivo in the cache', verb: 'Settle' };
+    const [anchor] = storyAnchors([use]);
+    expect(anchor).toEqual({ x: at.x, z: at.z, reach: 1.5, priority: 2, target: { kind: 'story', use: 'cache', prompt: 'Settle Ivo in the cache', verb: 'Settle' } });
+    // Bram stands on the very spot: the talk alone answers, and with the use beside it the use wins, in either order.
+    expect(findInteraction(p, only({}), newRun(), day, bram)).toEqual({ kind: 'talk', npc: 'bram' });
+    expect(findInteraction(p, only({}), newRun(), day, [...bram, anchor])).toBe(anchor.target);
+    expect(findInteraction(p, only({}), newRun(), day, [anchor, ...bram])).toBe(anchor.target);
+    // At a talk's priority (0) the nearer of the two wins, as any two anchors do: the priority is what puts it first.
+    const level = storyAnchors([{ ...use, x: off(p, 1.4, 10).x, z: off(p, 1.4, 10).z, priority: 0 }]);
+    expect(findInteraction(p, only({}), newRun(), day, [...bram, ...level])).toEqual({ kind: 'talk', npc: 'bram' });
+    // Its prompt and the Use button say the story's words.
+    expect(useText(anchor.target)).toEqual({ prompt: 'Settle Ivo in the cache', verb: 'Settle' });
+    expect(promptText(anchor.target, [false, false, false, false, false, false], false)).toBe('E  Settle Ivo in the cache');
+    expect(useLabel(anchor.target, [false, false, false, false, false, false])).toBe('Settle');
   });
 });

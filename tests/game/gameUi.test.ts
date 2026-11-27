@@ -171,6 +171,36 @@ function boardUi(charted?: MapMemory) {
   return { ui, board, memory, player, viewAt, journal: ui.journal as unknown as InstanceType<typeof fakes.Journal>, mini: fakes.Mini.last };
 }
 
+test('the gates held mid-run reach the Husks on the very next map step, not the next timed tick (Task 16)', () => {
+  const el = { append() {}, classList: { toggle() {} } };
+  const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
+  const given: Uint8Array[] = [];
+  const state = newRun();
+  const run = {
+    world: WORLD, memory: new MapMemory(), run: state, people: livePeople(newPeople()),
+    player: { x: CHART_BOARD.x, z: CHART_BOARD.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 },
+    night: { hideMeter: () => null, setWalls: (w: Uint8Array) => void given.push(w), lanternOn: false, hiddenIn: -1 },
+  } as unknown as UiRun;
+  const ui = new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
+  const tp: TimePoint = { day: 41, phase: 'night', t: 60 };
+  const gates = Object.values(WORLD.base.gateEdges);
+  const gateWalls = () => gates.map((e) => given.at(-1)![e]);
+  ui.stepMap(0.3, tp);
+  ui.stepMap(0.01, tp); // between ticks, nothing changed: no walls worked out
+  expect(given).toHaveLength(1);
+  expect(gateWalls()).toEqual(gates.map(() => 1)); // shut for the night
+  state.gatesHeld = true;
+  ui.stepMap(0.01, tp); // the very next step, long before the next tick
+  expect(given).toHaveLength(2);
+  expect(gateWalls()).toEqual(gates.map(() => 0));
+  ui.stepMap(0.01, tp);
+  expect(given).toHaveLength(2);
+  state.gatesHeld = false;
+  ui.stepMap(0.01, tp);
+  expect(given).toHaveLength(3);
+  expect(gateWalls()).toEqual(gates.map(() => 1));
+});
+
 const DUSK: TimePoint = { day: 8, phase: 'dusk', t: 5 };
 const NIGHTFALL: TimePoint = { day: 8, phase: 'night', t: 1 };
 
@@ -260,6 +290,33 @@ test('the mini map hides on the frame the board opens, and comes back with the n
   expect(mini.shown.at(-1)).toBe(false);
   board.close(); // E, Esc, a walk off, a tap...
   ui.stepMap(0.01, { ...DUSK, t: 8 }); // ...and the very next map step brings it back, off its tick
+  expect(mini.shown.at(-1)).toBe(true);
+});
+
+test('a scene hides the mini map and closes the board at once, and the mini map is back on the next tick after it (holdMap)', () => {
+  const { ui, board, mini, viewAt } = boardUi();
+  ui.stepMap(0.3, DUSK);
+  expect(mini.shown.at(-1)).toBe(true);
+  ui.holdMap(true); // a scene, the board shut: the mini map goes at once, with no map step
+  expect(mini.shown.at(-1)).toBe(false);
+  ui.holdMap(false);
+  ui.stepMap(0.01, { ...DUSK, t: 5.5 });
+  expect(mini.shown.at(-1)).toBe(true);
+  ui.openBoard(viewAt(DUSK), DUSK);
+  expect(board.isOpen).toBe(true);
+  // A scene starts: on that frame the board is put away and the mini map hidden, with no map step between.
+  ui.holdMap(true);
+  expect(board.isOpen).toBe(false);
+  expect(mini.shown.at(-1)).toBe(false);
+  ui.holdMap(true); // said every paused frame: nothing more happens
+  expect(board.isOpen).toBe(false);
+  // While held, the map steps keep it hidden, on the tick and off it.
+  ui.stepMap(0.3, { ...DUSK, t: 7 });
+  ui.stepMap(0.01, { ...DUSK, t: 8 });
+  expect(mini.shown.at(-1)).toBe(false);
+  // The scene is over: the next map step shows it again.
+  ui.holdMap(false);
+  ui.stepMap(0.01, { ...DUSK, t: 9 });
   expect(mini.shown.at(-1)).toBe(true);
 });
 

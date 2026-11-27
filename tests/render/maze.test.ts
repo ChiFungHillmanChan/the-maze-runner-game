@@ -8,7 +8,8 @@ import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
 import { chunkOfPoint } from '../../src/render/chunks';
-import { applyPoses, applyVaultGlyphs, buildMazeMeshes, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { EXIT_DOOR } from '../../src/render/props';
 import { lockChanges, locksAt, shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
@@ -210,6 +211,24 @@ describe('maze meshes', () => {
       const gapLen = Math.max(gap.maxX - gap.minX, gap.maxZ - gap.minZ);
       expect(span).toBeCloseTo(gapLen / 2);
     }
+  });
+
+  test('with gates held, the gate leaves stand open at night', () => {
+    const night: TimePoint = { day: 1, phase: 'night', t: 10 };
+    const open = buildMazeMeshes(w, makeTextures());
+    applyPoses(open, w, night, SHUT_POSE, true);
+    DIRS.forEach((d, i) => {
+      ([-1, 1] as const).forEach((side, j) => {
+        const want = gateLeafCenter(w.base.gateEdges[d], side, 0);
+        expect(open.gateLeaves[i * 2 + j].position.x).toBeCloseTo(want.x);
+        expect(open.gateLeaves[i * 2 + j].position.z).toBeCloseTo(want.z);
+      });
+    });
+    // Shut, the same night puts them in the gap.
+    applyPoses(open, w, night, SHUT_POSE);
+    const shut = gateLeafCenter(w.base.gateEdges.N, -1, 1);
+    expect(open.gateLeaves[0].position.x).toBeCloseTo(shut.x);
+    expect(open.gateLeaves[0].position.z).toBeCloseTo(shut.z);
   });
 
   test('vault doors are closed and full height', () => {
@@ -509,5 +528,37 @@ describe('R17: vault glyphs', () => {
     expect(vaultGlyphGlow(true, 0.1)).toBeCloseTo(vaultGlyphGlow(true, 0.6));
     expect(vaultGlyphGlow(true, 0.1)).not.toBeCloseTo(vaultGlyphGlow(true, 0.35));
     expect(glowAt(10, 0)).toBe(vaultGlyphGlow(false, 0)); // by day too
+  });
+});
+
+describe("the exit's doorway through the outer wall (Task 18)", () => {
+  const { cell, side } = w.exit;
+  const c = cellCenter(cell);
+  const [ux, uz] = side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'E' ? [1, 0] : [-1, 0];
+  /** What a look out of the exit cell at the door, `across` m to its right and `up` m high, meets within a cell's length. */
+  const hits = (mm: ReturnType<typeof buildMazeMeshes>, across: number, up: number) => {
+    mm.group.updateMatrixWorld(true);
+    const from = new THREE.Vector3(c.x - uz * across, up, c.z + ux * across);
+    const ray = new THREE.Raycaster(from, new THREE.Vector3(ux, 0, uz), 0, CONFIG.CELL);
+    const shown = [...mm.boundary, ...(mm.exitDoorway.visible ? [mm.exitDoorway] : [])];
+    return ray.intersectObjects(shown, true).length > 0;
+  };
+
+  test('the wall behind the exit door opens on a door-sized hole for the world beyond it, and shuts again', () => {
+    const mm = buildMazeMeshes(w, makeTextures());
+    const mid = EXIT_DOOR.h / 2, beside = EXIT_DOOR.w / 2 + 0.3, above = EXIT_DOOR.h + 1;
+    // Shut, as every run has it: the outer wall stands whole behind the door.
+    expect(mm.exitDoorway.visible).toBe(false);
+    expect([hits(mm, 0, mid), hits(mm, beside, mid), hits(mm, -beside, mid), hits(mm, 0, above)]).toEqual([true, true, true, true]);
+    // Open: through the doorway nothing stands; beside it and above it the wall still does.
+    openExitWall(mm, true);
+    expect(mm.exitDoorway.visible).toBe(true);
+    expect(hits(mm, 0, mid)).toBe(false);
+    expect(hits(mm, EXIT_DOOR.w / 2 - 0.1, 1)).toBe(false);
+    expect([hits(mm, beside, mid), hits(mm, -beside, mid), hits(mm, 0, above)]).toEqual([true, true, true]);
+    // Shut again: whole.
+    openExitWall(mm, false);
+    expect(mm.exitDoorway.visible).toBe(false);
+    expect(hits(mm, 0, mid)).toBe(true);
   });
 });

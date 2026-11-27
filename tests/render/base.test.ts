@@ -326,6 +326,51 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
+  test('the cage\'s storyPose at lift 0 is 40 m down with the hatch shut, and at lift 1 it is at the ground, the hatch open', () => {
+    const v = new CageView();
+    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
+    const car = v.getObjectByName('cageCar')!;
+    v.storyPose(0, 0);
+    expect(leaves.visible).toBe(true);
+    expect(car.visible).toBe(true);
+    expect(box(car).min.y).toBeCloseTo(-40, 0);
+    const rope = box(v.getObjectByName('cageRope')!); // the rope runs down the shaft to the cage's top
+    expect(rope.min.y).toBeCloseTo(box(car).max.y, 1);
+    v.storyPose(1, 1);
+    expect(leaves.visible).toBe(false);
+    expect(box(car).min.y).toBeGreaterThan(-0.1);
+    expect(box(car).min.y).toBeLessThan(0.5);
+    v.storyPose(0.5, 0.5);
+    expect(box(car).min.y).toBeCloseTo(-20, 0);
+    v.pose(null, false); // base life takes it back to rest
+    expect(car.visible).toBe(false);
+    expect(leaves.visible).toBe(true);
+    v.dispose();
+  });
+
+  test('the shut leaves meet in the middle with no seam between them, and clear the shaft when open', () => {
+    const v = new CageView();
+    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
+    const spans = (open: number) => {
+      v.storyPose(0, open);
+      v.updateMatrixWorld(true);
+      const m = new THREE.Matrix4(), b = new THREE.Box3();
+      leaves.geometry.computeBoundingBox();
+      return Array.from({ length: leaves.count }, (_, i) => {
+        leaves.getMatrixAt(i, m);
+        b.copy(leaves.geometry.boundingBox!).applyMatrix4(m);
+        return [b.min.x, b.max.x] as const;
+      }).sort((p, q) => p[0] - q[0]);
+    };
+    // Shut: the inner edges meet or overlap, so a camera under the leaves sees no sky between them.
+    const [west, east] = spans(0);
+    expect(west[1]).toBeGreaterThanOrEqual(east[0]);
+    // Open: the leaves are gone from the hatch (the mesh is hidden).
+    v.storyPose(0, 1);
+    expect(leaves.visible).toBe(false);
+    v.dispose();
+  });
+
   test('the cage\'s crates are not solid, so they stand clear of every path and walk-graph edge by a person\'s radius', () => {
     const R = CONFIG.PEOPLE.radius;
     const v = new CageView();

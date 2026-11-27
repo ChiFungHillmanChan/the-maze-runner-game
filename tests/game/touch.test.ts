@@ -8,6 +8,7 @@ import {
   zoneAt, type TouchFrame,
 } from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
+import { TouchSource } from '../../src/ui/touchControls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
 import {
   HINT_MAX, HINT_MIN, HINT_STEP, PEOPLE_FIT_MAX, PEOPLE_FIT_MIN, PEOPLE_FIT_STEP, fitDown, hintFloor, journalFoot, peopleFitFloor,
@@ -48,6 +49,7 @@ test('the Crouch button toggles, and its label follows', () => {
   };
   const none: TouchFrame = {
     forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    skipHeld: false,
   };
   const tap: TouchFrame = { ...none, crouch: true };
   const p = newPlayer(0);
@@ -334,13 +336,121 @@ test('fullscreen helper: asks for full screen then a landscape lock; refusals an
 });
 
 test('the controls are up while the run plays, and under the journal while drawing; never under a menu', () => {
-  expect(controlsShown(true, null, false)).toBe(true);
-  expect(controlsShown(true, 'menu', true)).toBe(true); // the pen: up, but under the journal
-  expect(controlsShown(true, 'menu', false)).toBe(false); // settings, the title or the exit panel
-  expect(controlsShown(true, 'focus', false)).toBe(false); // the pause menu
-  expect(controlsShown(true, 'ended', false)).toBe(false); // the end screen
-  expect(controlsShown(true, 'locking', false)).toBe(false);
-  expect(controlsShown(false, null, false)).toBe(false); // desktop
+  expect(controlsShown(true, null, false)).toBe('all');
+  expect(controlsShown(true, 'menu', true)).toBe('all'); // the pen: up, but under the journal
+  expect(controlsShown(true, 'menu', false)).toBe('none'); // settings, the title or the exit panel
+  expect(controlsShown(true, 'focus', false)).toBe('none'); // the pause menu
+  expect(controlsShown(true, 'ended', false)).toBe('none'); // the end screen
+  expect(controlsShown(true, 'locking', false)).toBe('none');
+  expect(controlsShown(true, 'talk', false)).toBe('none');
+  expect(controlsShown(false, null, false)).toBe('none'); // desktop
+});
+
+test('during a scene only Skip shows, and the Skip finger is held until it lifts', () => {
+  expect(controlsShown(true, 'scene', false)).toBe('skip');
+  expect(controlsShown(true, 'scene', true)).toBe('skip');
+  expect(controlsShown(false, 'scene', false)).toBe('none'); // desktop: Space or Esc
+  const f = new FingerTracker();
+  expect(f.skipHeld).toBe(false);
+  expect(f.down(3, 760, 180, 'skip')).toBe(true);
+  expect(f.skipHeld).toBe(true);
+  expect(f.down(4, 770, 190, 'skip')).toBe(false); // one Skip finger at a time
+  expect(f.useHeld).toBe(false); // it is not the Use finger
+  f.up(3);
+  expect(f.skipHeld).toBe(false);
+  f.down(3, 760, 180, 'skip');
+  f.release(); // the controls changed (the scene ended): a finger still down must land again
+  expect(f.skipHeld).toBe(false);
+  // The frame TouchSource sends carries it, and Input ORs it with Space or Esc held.
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
+  expect(touchFrame(move, taps, false, false, true).skipHeld).toBe(true);
+  expect(touchFrame(move, taps, false).skipHeld).toBe(false);
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false, skipHeld: false,
+  };
+  expect(withTouch(keys, touchFrame(move, taps, false, false, true)).skipHeld).toBe(true);
+  expect(withTouch({ ...keys, skipHeld: true }, touchFrame(move, taps, false)).skipHeld).toBe(true);
+  expect(withTouch(keys, touchFrame(move, taps, false)).skipHeld).toBe(false);
+});
+
+// The touch layer itself, on just enough of a DOM to build it (Node has none): elements that are event targets, with a
+// class list, a hidden flag, children and a style.
+class FakeEl extends EventTarget {
+  className = '';
+  textContent = '';
+  type = '';
+  hidden = false;
+  clientWidth = 800;
+  readonly kids: FakeEl[] = [];
+  readonly style = { transform: '', setProperty: (): void => {} };
+  private readonly extra = new Set<string>();
+  readonly classList = {
+    add: (c: string) => void this.extra.add(c),
+    remove: (c: string) => void this.extra.delete(c),
+    toggle: (c: string, on?: boolean) => void ((on ?? !this.has(c)) ? this.extra.add(c) : this.extra.delete(c)),
+    contains: (c: string) => this.has(c),
+  };
+  constructor(readonly ownerDocument: unknown) {
+    super();
+  }
+  has(c: string): boolean {
+    return this.className.split(' ').includes(c) || this.extra.has(c);
+  }
+  appendChild(c: FakeEl): FakeEl {
+    this.kids.push(c);
+    return c;
+  }
+  append(...cs: FakeEl[]): void {
+    for (const c of cs) this.appendChild(c);
+  }
+  setAttribute(): void {}
+  setPointerCapture(): void {}
+  /** Every element below this one with all of a `.a.b` selector's classes. */
+  querySelectorAll(selector: string): FakeEl[] {
+    const want = selector.split('.').filter(Boolean);
+    return this.kids.flatMap((k) => [...(want.every((c) => k.has(c)) ? [k] : []), ...k.querySelectorAll(selector)]);
+  }
+  find(c: string): FakeEl {
+    const hit = this.querySelectorAll(`.${c}`)[0];
+    if (!hit) throw new Error(`no .${c}`);
+    return hit;
+  }
+}
+
+const pointer = (type: string, pointerId: number, clientX = 700, clientY = 180) =>
+  Object.assign(new Event(type, { cancelable: true }), { pointerId, clientX, clientY, button: 0 });
+
+test('in a scene the touch layer is up with only its Skip button: the class hides the rest, and the stick and look do nothing', () => {
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], skip = root.find('touch-skip');
+  expect(root.hidden).toBe(true);
+  touch.show('all');
+  expect([root.hidden, root.has('touch-filming')]).toEqual([false, false]);
+  touch.show('skip');
+  expect([root.hidden, root.has('touch-filming')]).toEqual([false, true]); // CSS hides all but Skip under it
+  skip.dispatchEvent(pointer('pointerdown', 7));
+  expect(skip.has('down')).toBe(true);
+  expect(touch.poll().skipHeld).toBe(true);
+  expect(touch.poll().skipHeld).toBe(true); // held, not tapped
+  // A thumb elsewhere on the glass neither walks nor looks while the scene plays.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 200));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  expect(touch.poll()).toMatchObject({ forward: 0, lookDX: 0, skipHeld: true });
+  root.dispatchEvent(pointer('pointerup', 7)); // the lift bubbles to the layer, which lets go of it
+  expect(touch.poll().skipHeld).toBe(false);
+  // The scene ends with Skip still down: the finger lets go, so the hold never carries on into play or the next scene.
+  skip.dispatchEvent(pointer('pointerdown', 10));
+  touch.show('all');
+  expect(touch.poll().skipHeld).toBe(false);
+  expect([root.hidden, root.has('touch-filming'), skip.has('down')]).toEqual([false, false, false]);
+  touch.show('none');
+  expect(root.hidden).toBe(true);
 });
 
 test('prompt text: touch mode drops the E key hint, and the Use button carries the verb', () => {
@@ -367,9 +477,6 @@ test('prompt text: touch mode drops the E key hint, and the Use button carries t
   expect(useLabel({ kind: 'bedroll' }, none)).toBe('Sleep');
   expect(useLabel({ kind: 'exit' }, all)).toBe('Panel');
   expect(useLabel({ kind: 'exit' }, none)).toBeNull(); // the dark panel: dimmed, nothing to do
-  expect(promptText({ kind: 'coreDoor' }, all, false)).toBe('E  Open the sealed door');
-  expect(promptText({ kind: 'coreDoor' }, all, true)).toBe('Open the sealed door');
-  expect(useLabel({ kind: 'coreDoor' }, all)).toBe('Open');
   expect(useLabel(null, none)).toBeNull();
 });
 

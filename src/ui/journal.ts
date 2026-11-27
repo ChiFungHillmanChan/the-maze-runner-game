@@ -15,11 +15,15 @@ import { clipToWindow, sketchMap, type SketchArgs } from './mapSketch';
 import {
   MAP_SPANS, MapGestures, PenState, clampView, gridToCanvas, mapScale, penExit, type MapView, type PenDone, type PenTool,
 } from './pen';
+import type { MissionRow } from '../story/missions';
+import { missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
 
-export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people';
-const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people'];
-const TAB_NAMES: Record<JournalTab, string> = { map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People' };
+export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions';
+const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions'];
+const TAB_NAMES: Record<JournalTab, string> = {
+  map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions',
+};
 
 const NO_TABS: ReadonlySet<JournalTab> = new Set();
 const NO_MAP: ReadonlySet<JournalTab> = new Set(['map', 'schedule']);
@@ -94,11 +98,20 @@ export function journalFoot(drawing: boolean, touch: boolean): string {
   return touch ? 'Journal button  close  ·  tap a tab to turn' : 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
 }
 
+/** What the story gives the journal: the Missions tab's rows (missions missionRows) and the Pages tab's Overheard lines. */
+export interface JournalStory {
+  missions: readonly MissionRow[];
+  overheard: readonly string[];
+}
+
+const NO_STORY: JournalStory = { missions: [], overheard: [] };
+
 /** What the journal draws from: the map's sketch, the People tab's rows (peopleTab peopleRows), and the time. */
 interface JournalArgs extends SketchArgs {
   people: readonly PeopleRow[];
   /** The Schedule tab's lines say "tonight" by it. */
   tp: TimePoint;
+  story: JournalStory;
 }
 
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
@@ -166,6 +179,8 @@ export class Journal {
   private pagesKey = '';
   /** The People tab's rows as last drawn. */
   private peopleKey = '';
+  /** The Missions tab's rows as last drawn. */
+  private missionsKey = '';
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
   /** People and pane size the People tab's cards were last fitted to. */
@@ -213,6 +228,7 @@ export class Journal {
     this.panes = {
       map: div(doc, 'journal-pane journal-map-pane'), schedule: div(doc, 'journal-pane journal-schedule'),
       pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'), people: div(doc, 'journal-pane journal-people'),
+      missions: div(doc, 'journal-pane journal-missions'),
     };
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
@@ -358,9 +374,9 @@ export class Journal {
   /** Redraws the open tab. Call when the journal opens and a few times a second while it stays open. */
   render(
     world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[], tp: TimePoint,
-    own?: MapMemory,
+    own?: MapMemory, story: JournalStory = NO_STORY,
   ): void {
-    this.args = { world, memory, own, run, player, stateIndex, people, tp, locks: this.boardMarks };
+    this.args = { world, memory, own, run, player, stateIndex, people, tp, story, locks: this.boardMarks };
     this.sketchStale = true;
     this.draw();
   }
@@ -550,6 +566,7 @@ export class Journal {
     if (this.tab === 'map') this.drawMap(this.args);
     else if (this.tab === 'schedule') this.drawSchedule(this.args);
     else if (this.tab === 'people') this.drawPeople(this.args.people);
+    else if (this.tab === 'missions') this.drawMissions(this.args.story.missions);
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
     if (this.tab === 'people') this.fitPeople();
@@ -628,9 +645,17 @@ export class Journal {
     }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
-  /** Pages and code change only when a page is taken, so they are rebuilt only then. */
-  private drawPages({ world, run }: JournalArgs): void {
-    const key = run.pages.join();
+  /** The Missions tab, rebuilt only when its rows change. */
+  private drawMissions(rows: readonly MissionRow[]): void {
+    const key = JSON.stringify(rows);
+    if (key === this.missionsKey) return;
+    this.missionsKey = key;
+    this.panes.missions.innerHTML = missionsHtml(rows);
+  }
+
+  /** Pages and code change only when a page is taken or a fragment heard, so they are rebuilt only then. */
+  private drawPages({ world, run, story }: JournalArgs): void {
+    const key = `${run.pages.join()}|${story.overheard.join('\n')}`;
     if (key === this.pagesKey) return;
     this.pagesKey = key;
     const doc = this.doc;
@@ -648,6 +673,12 @@ export class Journal {
         return card;
       }),
     );
+    const heard = overheardHtml(story.overheard);
+    if (heard) {
+      const overheard = div(doc, 'journal-overheard');
+      overheard.innerHTML = heard;
+      this.panes.pages.append(overheard);
+    }
 
     const slots = div(doc, 'journal-slots');
     for (let i = 0; i < CONFIG.PAGES; i++) {

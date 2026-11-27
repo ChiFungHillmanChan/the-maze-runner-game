@@ -9,6 +9,7 @@ import { FELL_ORDER } from '../people/duties';
 import { PLACE_SLOTS, placeSpot } from '../people/places';
 import { SEAT } from './characters';
 import { mergeParts, part, partsMaterial, partsMesh, type Part } from './props';
+import { SHAFT_DEPTH } from './shaft';
 import { TEXTURE_METRES, type Textures } from './textures';
 
 // The base (spec §5.3), built in code from core/baseLayout: stone and timber buildings with pitched roofs, the hatch
@@ -589,7 +590,8 @@ export function cagePose(s: number | null): { open: number; lift: number } {
 
 /** One leaf, in its own frame: an iron plate running in from its outer edge at x = 0, with a lip along its inner one. */
 function leafParts(): Part[] {
-  const len = SHAFT_HALF - 0.01, deep = 2 * SHAFT_HALF;
+  // Each leaf runs a hair past the shaft's middle, so the shut pair overlap and no seam of sky shows between them from below.
+  const len = SHAFT_HALF + 0.005, deep = 2 * SHAFT_HALF;
   return [
     part(box(len, 0.06, deep), IRON, [-len / 2, 0, 0]),
     part(box(0.07, 0.08, deep), 0x2a2b2c, [-len + 0.035, 0.01, 0]),
@@ -672,28 +674,51 @@ export class CageView extends THREE.Group {
   /** The hatch `s` s into its rise (cagePose; null at rest), and whether the crates stand by it. */
   pose(s: number | null, crates: boolean): void {
     const { open, lift } = cagePose(s), shown = this.shown;
-    if (open !== shown.open) {
-      const o = this.o;
-      for (const [i, side] of [[0, 1], [1, -1]] as const) {
-        o.position.set(side * SHAFT_HALF, LEAF_Y, 0);
-        o.rotation.set(0, side === 1 ? 0 : Math.PI, 0);
-        o.scale.set(Math.max(1e-3, 1 - open), 1, 1);
-        o.updateMatrix();
-        this.leaves.setMatrixAt(i, o.matrix);
-      }
-      this.leaves.instanceMatrix.needsUpdate = true;
-      this.leaves.visible = open < 1;
-    }
+    if (open !== shown.open) this.setLeaves(open);
     if (open !== shown.open || lift !== shown.lift) {
       this.car.visible = lift > 0;
-      this.car.position.y = LEAF_Y - (LEAF_Y + CAR_H + 0.05) * (1 - lift);
-      // The rope hangs from the pulley to the cage's top; with the cage down the shaft, to the leaves or into the dark.
-      const bottom = this.car.visible ? Math.max(0.02, this.car.position.y + CAR_H) : open < 1 ? LEAF_Y + 0.03 : 0.02;
-      this.rope.position.y = bottom;
-      this.rope.scale.y = PULLEY_Y - bottom;
+      this.setCar(LEAF_Y - (LEAF_Y + CAR_H + 0.05) * (1 - lift), open < 1, 0.02);
     }
     this.crates.visible = crates;
     this.shown = { open, lift, crates };
+  }
+
+  /**
+   * The cage as a story scene films it: `lift` 0 has its floor SHAFT_DEPTH m down the shaft and 1 has it up at the
+   * ground, rising evenly; `hatch` 0 is the leaves shut and 1 is them open. The cage is always drawn (the shaft's own
+   * walls, render/shaft, are what the camera sees it in). The crates are left as they are. The next pose() redraws.
+   */
+  storyPose(lift: number, hatch: number): void {
+    const l = clamp01(lift), h = clamp01(hatch);
+    this.setLeaves(h);
+    this.car.visible = true;
+    this.setCar(LEAF_Y - SHAFT_DEPTH * (1 - l), h < 1, -Infinity); // the rope runs down the shaft to it
+    this.shown = { open: -1, lift: -1, crates: this.shown.crates };
+  }
+
+  /** The leaves `open` (0..1) of the way apart. */
+  private setLeaves(open: number): void {
+    const o = this.o;
+    for (const [i, side] of [[0, 1], [1, -1]] as const) {
+      o.position.set(side * SHAFT_HALF, LEAF_Y, 0);
+      o.rotation.set(0, side === 1 ? 0 : Math.PI, 0);
+      o.scale.set(Math.max(1e-3, 1 - open), 1, 1);
+      o.updateMatrix();
+      this.leaves.setMatrixAt(i, o.matrix);
+    }
+    this.leaves.instanceMatrix.needsUpdate = true;
+    this.leaves.visible = open < 1;
+  }
+
+  /**
+   * The cage's floor at `y`, and the rope from the pulley down to its top (but no lower than `ropeFloor`): with the
+   * cage out of sight, to the leaves or into the dark.
+   */
+  private setCar(y: number, leavesShut: boolean, ropeFloor: number): void {
+    this.car.position.y = y;
+    const bottom = this.car.visible ? Math.max(ropeFloor, y + CAR_H) : leavesShut ? LEAF_Y + 0.03 : 0.02;
+    this.rope.position.y = bottom;
+    this.rope.scale.y = PULLEY_Y - bottom;
   }
 
   /** Frees its geometries and materials. */

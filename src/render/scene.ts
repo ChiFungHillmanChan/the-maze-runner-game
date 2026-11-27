@@ -10,6 +10,16 @@ export interface SceneLights {
   sun: THREE.DirectionalLight;
 }
 
+/**
+ * One shot of a story scene's camera: where the eye is, what it looks at, and the vertical field of view in degrees.
+ * Structurally SceneFrame['cam'] (story/scenes), so a frame's cam passes straight in.
+ */
+export interface StoryCam {
+  x: number; y: number; z: number;
+  lookX: number; lookY: number; lookZ: number;
+  fov: number;
+}
+
 export interface SceneKit {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -41,13 +51,26 @@ export interface SceneKit {
   /** The camera's far plane to `far` m: a run sets skyView(sky).far, which comes in only once the background is fog. */
   setFar(far: number): void;
   /**
-   * Puts the camera at the player's eye, `eye` m up (game/player eyeHeight: lower while crouched), shaken by up to
+   * Puts the camera at the player's eye (at VIEW_FOV, whatever a story scene left it at), `eye` m up (game/player eyeHeight: lower while crouched), shaken by up to
    * `shake` metres at real time `seconds`.
    */
   placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number): void;
+  /**
+   * Puts the camera where a story scene films from: at (x, y, z), looking at (lookX, lookY, lookZ). The projection is
+   * rebuilt only when `fov` is not the camera's already.
+   */
+  placeCamera(c: StoryCam): void;
+  /**
+   * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
+   * STORY_DARK_FLOOR of them. Call it after applySky, which sets them afresh each frame.
+   */
+  dimLights(level: number): void;
   /** Stops following the window size and frees every geometry, material, texture and shadow map in the scene. */
   dispose(): void;
 }
+
+/** The share of the sun and the sky's light left at dimLights(0): the story's dark is dark, not black. */
+const STORY_DARK_FLOOR = 0.05;
 
 const SKY = 0xb4cbdc;
 /** The camera's vertical field of view, in degrees. */
@@ -221,6 +244,26 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     );
     // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.
     camera.rotation.set(p.pitch, -p.yaw, 0);
+    // A story scene's fov never outlives it: the player's eye is always VIEW_FOV (resize and setFar rebuild from it).
+    if (camera.fov !== VIEW_FOV) {
+      camera.fov = VIEW_FOV;
+      camera.updateProjectionMatrix();
+    }
+  };
+
+  const placeCamera = (c: StoryCam): void => {
+    camera.position.set(c.x, c.y, c.z);
+    camera.lookAt(c.lookX, c.lookY, c.lookZ);
+    if (camera.fov !== c.fov) {
+      camera.fov = c.fov;
+      camera.updateProjectionMatrix();
+    }
+  };
+
+  const dimLights = (level: number): void => {
+    const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * Math.min(1, Math.max(0, level));
+    hemi.intensity *= k;
+    sun.intensity *= k;
   };
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();
@@ -286,7 +329,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   return {
     renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern,
-    fitFarToFog, setFar, placeEye, dispose,
+    fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };
 }
 

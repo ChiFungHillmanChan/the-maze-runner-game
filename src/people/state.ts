@@ -296,8 +296,8 @@ export type SpecialId =
   | 'sharpTools' | 'gossip' | 'remedy' | 'lateList' | 'schedule' | 'route' | 'resin' | 'wool' | 'ear' | 'cache' | 'rhythm' | 'rival';
 
 /**
- * What a person's trust unlocks at `level` (spec §6.5). Only the `live` ones act in Phase 2 (ruling C11); the rest are
- * hooks. One with `on` unlocks only on that kind of trust event (ruling P2-R43): a duty beside them, say, not a chat.
+ * What a person's trust unlocks at `level` (spec §6.5). Only the `live` ones act (ruling C11: Phase 2's two, and Phase 4's
+ * four, the cache, the route, the resin and the schedule); the rest are hooks. One with `on` unlocks only on that kind of trust event (ruling P2-R43): a duty beside them, say, not a chat.
  */
 export interface Special {
   level: TrustLevel;
@@ -312,17 +312,17 @@ const special = (level: TrustLevel, id: SpecialId, label: string, live = false, 
 
 /**
  * Each person's special, or null for none. A hook's label is what the person has said they will do (ruling P2-R44):
- * true in Act 1, and giving away nothing Phase 4 keeps for later.
+ * true in Act 1, and giving away nothing Phase 4 keeps for later. A live one's names the deed done.
  */
 export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
-  rook: special(2, 'ear', 'Rook hears you out, and takes what you say to heart.'),
-  mara: special(2, 'route', "Mara says she'll show you how she runs her zone once you run."),
-  ivo: special(2, 'cache', "Ivo says he'll show you a trick or two once you're out there."),
+  rook: special(2, 'ear', "Rook says he'll hear you out, and take what you say to heart."),
+  mara: special(2, 'route', 'Mara shows you how she runs her zone.', true),
+  ivo: special(2, 'cache', "Ivo shows you a trick or two for out in the maze.", true),
   cass: special(2, 'rhythm', "Cass says she'll teach you to read how the walls move once you run."),
   oren: special(3, 'rival', 'Oren wants to race you, fair and square.'),
-  pell: special(2, 'schedule', "Pell says she'll walk you through the schedule once you run."),
+  pell: special(2, 'schedule', "Pell says she'll share her forecast of the walls when she can.", true),
   juno: special(1, 'remedy', "Juno says she'll keep a remedy by for you, in case.", false, 'duty'),
-  bram: special(2, 'resin', "Bram says he'll show you which trees give the good resin."),
+  bram: special(2, 'resin', "Bram says he'll show you which trees give the good resin.", true),
   tamsin: special(1, 'gossip', 'Tamsin tells you the kitchen talk.', true, 'duty'),
   ewan: special(2, 'sharpTools', 'Ewan sharpens your tools: fewer strokes for every job.', true),
   fen: special(2, 'wool', "Fen says she'll keep some wool by for you, for the cold nights."),
@@ -335,10 +335,13 @@ export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
   arlo: null,
 });
 
-export type TrustEvent = 'intro' | 'talk' | 'duty' | 'meal' | 'storyStep' | 'spied';
+export type TrustEvent = 'intro' | 'talk' | 'duty' | 'meal' | 'storyStep' | 'spied' | 'rescue' | 'abandon' | 'rule' | 'confront';
 
-/** The events that count once per person per day; `intro` counts once ever, and a story step every time. */
-const ONCE_A_DAY: ReadonlySet<TrustEvent> = new Set(['talk', 'duty', 'meal', 'spied']);
+/**
+ * The events that count once per person per day (`rule`, a rule broken in sight, among them); `intro` counts once ever,
+ * and a story step, a rescue, an abandoning and a confrontation every time.
+ */
+const ONCE_A_DAY: ReadonlySet<TrustEvent> = new Set(['talk', 'duty', 'meal', 'spied', 'rule']);
 
 /** What one trust event did: the trust before and after, a level newly reached, a special newly unlocked. */
 export interface TrustChange {
@@ -350,9 +353,9 @@ export interface TrustChange {
 }
 
 /**
- * Moves `npc`'s trust by event `e` (CONFIG.TRUST) on `day`, the clock's tp.day, within 0..max. `talk`, `duty`, `meal`
- * and `spied` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts the day
- * log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event (of
+ * Moves `npc`'s trust by event `e` (CONFIG.TRUST) on `day`, the clock's tp.day, within 0..max. `talk`, `duty`, `meal`,
+ * `spied` and `rule` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts
+ * the day log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event (of
  * its `on` kind, for one that names it), and stays unlocked whatever trust does later. Null when nothing changed: an
  * event already counted, or trust already at the end it was pushed toward, with no special to unlock.
  */

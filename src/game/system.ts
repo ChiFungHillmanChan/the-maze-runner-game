@@ -34,9 +34,10 @@ export interface StepFrame {
  *   it ends. Game calls it on every system, in order, before the dawn's save, so the save holds what it did.
  * - draw: each drawn frame, once the camera is placed and just before the render, with the draw `dt`: the clamped step
  *   dts summed since the last frame drawn (R20g: a frame the frame-rate limit skips keeps its time), at most one
- *   clampDt, 0 while paused; and the frame's real seconds `realDt`, summed the same way, which run on in a talk but are
+ *   clampDt, 0 while paused; and the frame's real seconds `realDt`, summed the same way, which run on in a talk and a scene but are
  *   0 while the view is held (the pause menu: pause viewHeld).
  * - holding: true while it holds time still.
+ * - filming: true while it films a cutscene, which holds time still too and outranks a talk (pause 'scene').
  * - dispose: the run is over; free what it made.
  */
 export interface RunSystem {
@@ -47,5 +48,6 @@ export interface RunSystem {
   onDawn?(cycle: number): void;
   draw?(dt: number, realDt: number): void;
   holding?(): boolean;
+  filming?(): boolean;
   dispose(): void;
 }

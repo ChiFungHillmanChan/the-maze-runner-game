@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { HideMeter } from '../core/hiding';
+import type { StoryHud } from '../story/beat';
 
 /** A short toast fades this long after it appears. */
 export const TOAST_MS = 2500;
@@ -34,6 +35,8 @@ export interface HudState {
   fed: boolean;
   /** Today's duty under the day (`Duty: Farming with Bram`, then `Duty done`), or null for none. */
   duty: string | null;
+  /** The story's lines: the objective under the duty line, its meter, and the items beside the stamina. Null for none. */
+  story: StoryHud | null;
 }
 
 /** The air timer's label: the seconds of air left, or 'breathing' while out of the spot. */
@@ -97,7 +100,8 @@ function ringPoint(f: number): string {
 /**
  * The in-game HUD: compass strip (top centre), day counter and sun dial with today's duty under them (top left), pages
  * held (top right), stamina bar (ringed in gold on a fed day), air timer and the crouch mark (bottom centre), the
- * interaction prompt and a toast.
+ * interaction prompt and a toast. The story adds its objective under the duty line, a thin labelled meter above the air
+ * timer, and its items beside the stamina; each shows only while the story gives it.
  * update() is cheap to call every frame; it only touches the DOM when something it shows has changed.
  */
 export class Hud {
@@ -113,6 +117,11 @@ export class Hud {
   private readonly hideFill: HTMLElement;
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
+  private readonly objectiveEl: HTMLElement;
+  private readonly storyMeter: HTMLElement;
+  private readonly storyMeterLabel: HTMLElement;
+  private readonly storyMeterFill: HTMLElement;
+  private readonly itemsEl: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
@@ -120,6 +129,7 @@ export class Hud {
   private shown = {
     strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
     prompt: null as string | null,
+    objective: null as string | null, meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
 
   constructor(uiRoot: HTMLElement) {
@@ -178,12 +188,20 @@ export class Hud {
     this.crouchEl.hidden = true;
     this.dutyEl = div(doc, 'hud-duty hud-chip');
     this.dutyEl.hidden = true;
+    this.objectiveEl = div(doc, 'hud-objective hud-chip');
+    this.objectiveEl.hidden = true;
+    this.storyMeter = div(doc, 'hud-meter hud-story-meter');
+    this.storyMeterLabel = this.storyMeter.appendChild(div(doc, 'hud-meter-label', ''));
+    this.storyMeterFill = this.storyMeter.appendChild(div(doc, 'hud-meter-fill'));
+    this.storyMeter.hidden = true;
+    this.itemsEl = div(doc, 'hud-items hud-chip');
+    this.itemsEl.hidden = true;
 
     this.promptEl = div(doc, 'prompt');
     this.promptEl.hidden = true;
     this.toastEl = div(doc, 'toast');
 
-    uiRoot.append(compass, day, this.dutyEl, this.pagesText, this.hideEl, this.stamina, this.crouchEl, this.promptEl, this.toastEl);
+    uiRoot.append(compass, day, this.dutyEl, this.objectiveEl, this.storyMeter, this.itemsEl, this.pagesText, this.hideEl, this.stamina, this.crouchEl, this.promptEl, this.toastEl);
   }
 
   update(s: HudState): void {
@@ -229,6 +247,29 @@ export class Hud {
     if (s.duty !== shown.duty) {
       this.dutyEl.textContent = (shown.duty = s.duty) ?? '';
       this.dutyEl.hidden = s.duty === null;
+    }
+
+    const story = s.story;
+    const objective = story?.objective ?? null;
+    if (objective !== shown.objective) {
+      this.objectiveEl.textContent = (shown.objective = objective) ?? '';
+      this.objectiveEl.hidden = objective === null;
+    }
+    const items = story?.items ?? null;
+    if (items !== shown.items) {
+      this.itemsEl.textContent = (shown.items = items) ?? '';
+      this.itemsEl.hidden = items === null;
+    }
+    const meter = story?.meter ?? null;
+    const label = meter?.label ?? null;
+    if (label !== shown.meterLabel) {
+      this.storyMeter.hidden = label === null;
+      this.storyMeterLabel.textContent = (shown.meterLabel = label) ?? '';
+      shown.meterFill = -1; // a meter coming back redraws its bar
+    }
+    if (meter) {
+      const fill = Math.min(1, Math.max(0, meter.value));
+      if (fill !== shown.meterFill) this.storyMeterFill.style.transform = `scaleX(${(shown.meterFill = fill).toFixed(3)})`;
     }
 
     if (s.prompt !== shown.prompt) {

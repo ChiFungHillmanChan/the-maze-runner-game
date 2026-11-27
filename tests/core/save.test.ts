@@ -6,6 +6,8 @@ import type { Stroke } from '../../src/core/mapMarks';
 import { mulberry32 } from '../../src/core/rng';
 import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
+import { mission } from '../../src/story/ids';
+import { migrateStory, newStory, type StorySave } from '../../src/story/state';
 import { presentAt } from '../../src/people/routine';
 import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
 import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn } from '../../src/people/state';
@@ -778,4 +780,88 @@ test('marks over quota never throw and never stop the game save', () => {
   const refusesSave: KV = { ...kept, setItem: (k, v) => { if (k === slotKey(1)) throw new DOMException('full', 'QuotaExceededError'); kept.setItem(k, v); } };
   expect(saveSlot(refusesSave, 1, data, [])).toBe(false);
   expect(loadSlotMarks(kept, 1, 9)).toEqual([[3, 3]]); // the seed-9 save is still the one Continue loads, with its marks
+});
+
+describe('the story block and the dusk save (Phase 4, C26)', () => {
+  const story: StorySave = {
+    name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
+    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] },
+  };
+
+  test('a story block and a dusk resume round-trip through a slot, still v4', () => {
+    const kv = mem();
+    const save: SaveData = { ...data, cycle: 41, story, resume: 'dusk' };
+    expect(saveSlot(kv, 1, save, [])).toBe(true);
+    const back = loadSlot(kv, 1)!;
+    expect(back).toEqual(save);
+    expect(back.v).toBe(4);
+  });
+
+  test('a dusk save round-trips through exportText and importSave', () => {
+    const save: SaveData = { ...data, cycle: 41, story, resume: 'dusk' };
+    const back = importSave(exportText(save, []))!;
+    expect(back.save).toEqual(save);
+    expect(back.save.resume).toBe('dusk');
+  });
+
+  test('a damaged story block clamps; it never makes the save unreadable', () => {
+    const kv = mem();
+    const damaged = { ...data, story: { ...story, name: '<b>', rescue: { ...story.rescue, ivo: -7 }, items: { traps: 250, swings: 'x' }, gateBlocks: 99999 } };
+    kv.setItem(slotKey(1), JSON.stringify({ ...damaged, seen: encodeRuns(data.seen) }));
+    const back = loadSlot(kv, 1)!;
+    expect(back).not.toBeNull();
+    expect(back.story).toEqual({ ...story, name: null, rescue: null, items: { traps: 99, swings: 0 }, gateBlocks: 1000 });
+    kv.setItem(slotKey(2), JSON.stringify({ ...damaged, story: 'junk', resume: 'noon', seen: encodeRuns(data.seen) }));
+    expect(loadSlot(kv, 2)?.resume).toBeUndefined();
+    expect(loadSlot(kv, 2)?.story).toEqual(newStory());
+    kv.setItem(slotKey(3), JSON.stringify({ ...data, cycle: 0, resume: 'dusk', seen: encodeRuns(data.seen) }));
+    expect(loadSlot(kv, 3)?.resume).toBeUndefined(); // no dusk before day 1 is over
+  });
+
+  test('a v4 save without a story block reads with none, and the version stays 4', () => {
+    const kv = mem();
+    saveSlot(kv, 1, data, []);
+    const back = loadSlot(kv, 1)!;
+    expect(back.v).toBe(4);
+    expect('story' in back).toBe(false);
+    expect('resume' in back).toBe(false);
+  });
+
+  test('a day-40 v3 save, read as v4, marks the opening done', () => {
+    const kv = mem();
+    const v3 = { ...data, v: 3, cycle: 40, seen: encodeRuns(data.seen) } as Record<string, unknown>;
+    delete v3.runner;
+    kv.setItem(slotKey(1), JSON.stringify(v3));
+    const back = loadSlot(kv, 1)!;
+    expect(back.v).toBe(4);
+    expect(back.story).toBeUndefined();
+    migrateStory(back.people, back.cycle, back.coreDoorOpen, back.runner);
+    for (const id of ['trailer', 'arrival', 'night1'] as const) expect(back.people.story.flags[mission(id)]).toBeDefined();
+  });
+
+  test('a v4 save whose runner block has a pass counts place and test done', () => {
+    const runner = newRunner();
+    becomeRunner(runner, 6, 25);
+    const back = importSave(exportText({ ...data, cycle: 9, runner }, []))!.save;
+    migrateStory(back.people, back.cycle, back.coreDoorOpen, back.runner);
+    expect(back.people.story.flags[mission('place')]).toBeDefined();
+    expect(back.people.story.flags[mission('test')]).toBeDefined();
+  });
+
+  test('a save with the core door open counts ready and kill done', () => {
+    const back = importSave(exportText({ ...data, cycle: 30, coreDoorOpen: true }, []))!.save;
+    migrateStory(back.people, back.cycle, back.coreDoorOpen, back.runner);
+    expect(back.people.story.flags[mission('ready')]).toBeDefined();
+    expect(back.people.story.flags[mission('kill')]).toBeDefined();
+  });
+
+  test('the slot of a dusk save reads Day 41 · evening: day is the cycle, and it says evening', () => {
+    const dusk: SaveData = { ...data, cycle: 41, resume: 'dusk' };
+    expect(slotSummary(1, dusk)).toEqual({ slot: 1, day: 41, seed: data.seed, evening: true });
+    expect(slotSummary(1, { ...data, cycle: 41 })).toEqual({ slot: 1, day: 42, seed: data.seed });
+    expect(slotSummary(1, { ...data, cycle: 41 }).evening).toBeFalsy();
+    const kv = mem();
+    saveSlot(kv, 3, dusk, []);
+    expect(slotSummaries(kv)[2]).toEqual({ slot: 3, day: 41, seed: data.seed, evening: true });
+  });
 });

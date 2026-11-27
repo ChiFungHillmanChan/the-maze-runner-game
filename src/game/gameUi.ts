@@ -11,6 +11,8 @@ import { isAlive } from '../people/lives';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { MapStage } from '../people/runnerTypes';
 import type { PeopleSave, PeopleState } from '../people/state';
+import type { StoryHud } from '../story/beat';
+import type { MissionRow } from '../story/missions';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
@@ -41,13 +43,12 @@ const BOARD_WALK_OFF = 1;
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
 /** The uses whose words never change. */
-const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest'>, { prompt: string; verb: string }> = {
+const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest' | 'story'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
   bedroll: { prompt: 'Sleep until dawn', verb: 'Sleep' },
   exit: { prompt: 'Use the panel', verb: 'Panel' },
-  coreDoor: { prompt: 'Open the sealed door', verb: 'Open' },
   board: { prompt: 'Read the duty board', verb: 'Read' },
   chartBoard: { prompt: 'Read the Chart House board', verb: 'Read' },
 };
@@ -57,31 +58,39 @@ const SERVE = { eat: { prompt: 'Eat a meal', verb: 'Eat' }, bowl: { prompt: 'Tak
 
 /**
  * A use's prompt, without its key hint, and its verb on the touch Use button: a talk names who it is with, a station
- * with work says what it begins, a running task's station says what its step does there, and the serving table says
- * Eat or Take a bowl.
+ * with work says what it begins, a running task's station says what its step does there, the serving table says
+ * Eat or Take a bowl, and the story's uses say what the story wrote for them.
  */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
-  if (t.kind === 'task') return { prompt: t.prompt, verb: t.verb };
+  if (t.kind === 'task' || t.kind === 'story') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
   if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the runner test', verb: 'Run' };
   return USE[t.kind];
 }
 
-/** The exit panel stays dark, and does nothing, until every page is held. */
-const panelDark = (t: UseTarget, pages: boolean[]): boolean => t.kind === 'exit' && !exitUnlocked(pages);
+/**
+ * What the exit says while its panel does nothing, or null when it is there to use: its own line while the dial is cold
+ * (C22: by day, or after dark before the final run), else dark until every page is held.
+ */
+function panelShut(t: UseTarget, pages: boolean[]): string | null {
+  if (t.kind !== 'exit') return null;
+  if (t.cold !== undefined) return t.cold;
+  return exitUnlocked(pages) ? null : `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
+}
 
 /** The HUD prompt for `t`: 'E  Take the page' and so on. In touch mode the Use button carries the verb, so no key hint. */
 export function promptText(t: UseTarget, pages: boolean[], touch: boolean): string {
-  if (panelDark(t, pages)) return `The panel is dark (${pages.filter(Boolean).length}/${CONFIG.PAGES} pages)`;
+  const shut = panelShut(t, pages);
+  if (shut !== null) return shut;
   const text = useText(t).prompt;
   return touch ? text : `E  ${text}`;
 }
 
-/** The touch Use button's label for `t`, or null (dimmed) while nothing is in reach or the panel is dark. */
+/** The touch Use button's label for `t`, or null (dimmed) while nothing is in reach or the panel does nothing. */
 export function useLabel(t: UseTarget | null, pages: boolean[]): string | null {
-  return t === null || panelDark(t, pages) ? null : useText(t).verb;
+  return t === null || panelShut(t, pages) !== null ? null : useText(t).verb;
 }
 
 /**
@@ -114,6 +123,13 @@ export function boardKeys(board: { readonly isOpen: boolean; close(): void }, in
 /** The People tab's rows without the dead (C9): peopleTab is frozen, so they are left out here. */
 export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): PeopleRow[] {
   return rows.filter((r) => isAlive(people, r.id));
+}
+
+/** What the story gives the UI each step: see GameUi.storyView. */
+export interface StoryView {
+  hud: StoryHud | null;
+  missions: readonly MissionRow[];
+  overheard: readonly string[];
 }
 
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
@@ -153,6 +169,8 @@ export class GameUi {
   readonly touchSource: TouchSource;
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
   use: UseTarget | null = null;
+  /** What the story shows the player, set by the story system each step: the HUD's lines, the Missions tab and Overheard. */
+  storyView: StoryView = { hud: null, missions: [], overheard: [] };
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
   /**
@@ -188,6 +206,8 @@ export class GameUi {
   private boardShown: { view: BoardView; tonight: boolean } | null = null;
   /** Whether the board was open at the last map step: a change redraws the mini map that frame (it hides while the board is up). */
   private boardWasUp = false;
+  /** A scene holds the map (holdMap): the mini map stays hidden and the board shut until it lets go. */
+  private mapHeld = false;
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
   private pageMoveLatch = false;
 
@@ -239,6 +259,20 @@ export class GameUi {
     this.boardShown = { view, tonight: isTonight(view, tp) };
     this.board.open(boardLines(view, tp, this.r.world));
     this.miniMap.show(false); // from this frame: the mini map's corner would cover the sheet's
+  }
+
+  /**
+   * A scene is filmed (on) or over: on, the board is put away and the mini map hidden at once, and the map steps keep
+   * it hidden while held; off, the next map step shows it again. Only a change does anything, so Game can say it every
+   * frame.
+   */
+  holdMap(on: boolean): void {
+    if (on === this.mapHeld) return;
+    this.mapHeld = on;
+    if (on) {
+      this.board.close();
+      this.miniMap.show(false);
+    } else this.mapTick.reset(); // the mini map back on the next map step
   }
 
   /** Tab opens the journal on its last tab or closes it. The board is put away, as it is when the journal opens. Time runs on either way. */
@@ -294,7 +328,8 @@ export class GameUi {
       this.boardWasUp = this.board.isOpen;
       this.mapTick.reset(); // the mini map hides with the board, and comes back with it, on this step
     }
-    if (!this.mapTick.due(dt, blockingKey(world, tp))) return;
+    // The gates held or let go (the final run) change the walls at once: the tick is due on that frame (Task 16).
+    if (!this.mapTick.due(dt, blockingKey(world, tp, run.gatesHeld === true))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
@@ -309,8 +344,8 @@ export class GameUi {
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
     // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
     const own = this.mapReveal ? seen : memory;
-    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own);
-    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen);
+    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
+    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.mapHeld);
     this.miniMap.show(mini);
     if (mini) {
       const a = this.miniArgs;
@@ -337,6 +372,7 @@ export class GameUi {
       crouched: player.crouched,
       fed: player.sprintScale > 1,
       duty: this.runLine ?? this.duty,
+      story: this.storyView.hud,
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));

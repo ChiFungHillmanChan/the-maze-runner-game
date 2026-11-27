@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
+import { FakeAudioContext, FakeParam, built, lastCtx, made, nodes, resetFake, type FakeNode } from './fakeAudio';
 
 test('heartbeat curve', () => { expect(heartbeatBpm(25)).toBe(60); expect(heartbeatBpm(3)).toBe(140); expect(heartbeatBpm(11.5)).toBeCloseTo(100); });
 
@@ -11,85 +12,9 @@ test('the heartbeat is 60 bpm from 20 m out, 140 from 3 m in, and quickens stead
   for (let d = 3; d < 20; d += 0.5) expect(heartbeatBpm(d)).toBeGreaterThan(heartbeatBpm(d + 0.5));
 });
 
-// ---- a stand-in AudioContext: every node is a proxy whose params remember their last target ----
-
-/** An AudioParam whose value is its last target, and which logs every automation call as [method, value, time]. */
-class FakeParam {
-  value = 0;
-  /** [method, value, time], plus the time constant for setTargetAtTime. */
-  readonly events: [string, number, number, number?][] = [];
-  setValueAtTime(v: number, t: number) { return this.log('setValueAtTime', v, t); }
-  setTargetAtTime(v: number, t: number, tau: number) { return this.log('setTargetAtTime', v, t, tau); }
-  linearRampToValueAtTime(v: number, t: number) { return this.log('linearRampToValueAtTime', v, t); }
-  exponentialRampToValueAtTime(v: number, t: number) { return this.log('exponentialRampToValueAtTime', v, t); }
-  /** Like the real one: every event at or after `t` is dropped. */
-  cancelScheduledValues(t: number) {
-    for (let i = this.events.length - 1; i >= 0; i--) if (this.events[i][2] >= t) this.events.splice(i, 1);
-    return this;
-  }
-  /** The value the automation ends on: the target of the latest event still scheduled. */
-  settles(): number {
-    let last: [string, number, number, number?] | undefined;
-    for (const e of this.events) if (!last || e[2] >= last[2]) last = e;
-    return last ? last[1] : this.value;
-  }
-  private log(method: string, v: number, t: number, tau?: number) {
-    this.value = v;
-    this.events.push(tau === undefined ? [method, v, t] : [method, v, t, tau]);
-    return this;
-  }
-}
-
-const NODE_METHODS = ['connect', 'disconnect', 'start', 'stop', 'setPosition', 'setOrientation'];
-
-/** A fake node as a test reads it: any property not set on it is a FakeParam, and `calls` logs its node methods. */
-type FakeNode = Record<string, unknown> & { calls: [string, unknown[]][] };
-
-/** Any property not set on it reads as an AudioParam, except the node methods, which only log their calls. */
-function fakeNode(): object {
-  nodes++;
-  const calls: [string, unknown[]][] = [];
-  const own: Record<string | symbol, unknown> = { calls };
-  for (const m of NODE_METHODS) own[m] = (...args: unknown[]) => (calls.push([m, args]), args[0]);
-  const node = new Proxy(own, {
-    get: (t, k) => (k in t ? t[k] : (t[k] = new FakeParam())),
-    set: (t, k, v) => ((t[k] = v), true),
-  });
-  made.push(node as FakeNode);
-  return node;
-}
-
-let built = 0;
-let nodes = 0;
-/** Every node made since the last test, in order. */
-let made: FakeNode[] = [];
-let lastCtx: FakeAudioContext;
-
-class FakeAudioContext {
-  state = 'running';
-  currentTime = 1;
-  sampleRate = 8000;
-  destination = fakeNode();
-  listener = fakeNode() as Record<string, FakeParam>;
-  readonly calls: string[] = [];
-  constructor() { built++; lastCtx = this; }
-  resume() { this.calls.push('resume'); return Promise.resolve(); }
-  suspend() { this.calls.push('suspend'); this.state = 'suspended'; return Promise.resolve(); }
-  close() { return Promise.resolve(); }
-  createBuffer(_channels: number, length: number) {
-    const data = new Float32Array(length);
-    return { length, duration: length / this.sampleRate, getChannelData: () => data };
-  }
-}
-for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'createBufferSource', 'createPanner', 'createDelay', 'createDynamicsCompressor', 'createChannelMerger', 'createWaveShaper']) {
-  (FakeAudioContext.prototype as unknown as Record<string, () => object>)[f] = fakeNode;
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
-  built = 0;
-  nodes = 0;
-  made = [];
+  resetFake();
 });
 
 /** Every sound the engine makes, once each. */

@@ -5,7 +5,7 @@ import { CELL_COUNT } from '../../src/core/grid';
 import { slotKey, slotSummaries, type KV, type SlotSummary } from '../../src/core/save';
 import {
   ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
-  endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, sensitivityLabel, SETTINGS_TABS, slotLabel,
+  endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, rollCall, sensitivityLabel, SETTINGS_TABS, slotLabel,
 } from '../../src/ui/menus';
 
 const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
@@ -20,6 +20,21 @@ test('the end screen: "Escaped on day N" or "The maze kept you.", then the run i
   ]);
 });
 
+test('the roll call lists out, stayed and lost, leaving empty ones out', () => {
+  expect(rollCall({ out: ['rook', 'mara', 'ivo'], stayed: ['fen', 'sol'], lost: ['kit'] })).toEqual([
+    'Went out: Rook, Mara and Ivo.',
+    'Stayed: Fen and Sol.',
+    'Lost: Kit.',
+  ]);
+  expect(rollCall({ out: ['rook'], stayed: [], lost: [] })).toEqual(['Went out: Rook.']);
+  expect(rollCall({ out: [], stayed: ['fen'], lost: ['kit', 'oren'] })).toEqual(['Stayed: Fen.', 'Lost: Kit and Oren.']);
+  expect(rollCall({ out: [], stayed: [], lost: [] })).toEqual([]);
+});
+
+test('the roll call shows each person by their cast name, and a name already written is left as it is', () => {
+  expect(rollCall({ out: ['tamsin', 'Ash'], stayed: [], lost: [] })).toEqual(['Went out: Tamsin and Ash.']);
+});
+
 test('M8: the wording of the in-page confirms: Quit asks, a New Game over a save wants a second tap', () => {
   expect(QUIT_CONFIRM).toBe('Quit to title? Progress since dawn is lost.');
   expect(OVERWRITE_PROMPT).toBe('Tap again to overwrite');
@@ -29,6 +44,11 @@ test('slot row labels', () => {
   expect(slotLabel({ slot: 2, day: 14, seed: 7 }, 2)).toBe('Slot 2 · Day 14');
   expect(slotLabel(null, 3)).toBe('Slot 3 · Empty');
   expect(slotLabel({ slot: 1, day: 1, seed: 7 }, 1)).toBe('Slot 1 · Day 1');
+});
+
+test('a dusk save says "evening"; a dawn save, or evening absent, does not', () => {
+  expect(slotLabel({ slot: 2, day: 14, seed: 7, evening: true }, 2)).toBe('Slot 2 · Day 14 · evening');
+  expect(slotLabel({ slot: 2, day: 14, seed: 7, evening: false }, 2)).toBe('Slot 2 · Day 14');
 });
 
 test('M4: a slot that can\'t be read says so, offers no Continue, and New Game or Import over it want the second tap', () => {
@@ -142,7 +162,7 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
   const [thumbs, pen, panel] = touch.map(([, list]) => list);
   expect(thumbs.map((c) => c.keys)).toEqual(
     ['Left thumb', 'Right thumb', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',
-      'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause']);
+      'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)']);
   const left = thumbs[0].action;
   expect(left).toMatch(/^Move/);
   expect(left).toMatch(/edge of the ring to sprint/);

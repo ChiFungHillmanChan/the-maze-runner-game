@@ -53,6 +53,9 @@ export function motionFor(pose: NpcPose): Motion {
   }
 }
 
+/** A pose to draw: the sim's, or one the story staged, which names the motion to play (else motionFor's). */
+export type ShownPose = NpcPose & { readonly motion?: Motion };
+
 /** Who the player is talking to, and where the player stands: that figure turns to (x, z) and talks. */
 export interface TalkPartner {
   id: NpcId;
@@ -154,11 +157,11 @@ export class PeopleView extends THREE.Group {
 
   /**
    * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, facing its way
-   * and playing motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
+   * and playing its `motion`, if it names one, else motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
    * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
    * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
    */
-  update(poses: readonly NpcPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
+  update(poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
     this.frame++;
     this.mixersStepped = 0;
     camera.updateMatrixWorld();
@@ -178,7 +181,7 @@ export class PeopleView extends THREE.Group {
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
       f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
-      this.setMotion(pose.id, talking ? 'talk' : motionFor(pose));
+      this.setMotion(pose.id, talking ? 'talk' : (pose.motion ?? motionFor(pose)));
       if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);

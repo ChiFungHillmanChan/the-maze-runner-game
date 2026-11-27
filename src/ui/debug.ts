@@ -78,7 +78,7 @@ export interface DebugNight {
 }
 
 const MODE_COLOR: Record<HuskMode, string> = {
-  patrol: '#9be89b', investigate: '#ffd84a', chase: '#ff4a4a', search: '#ff9a3c', sniff: '#d68cff', flush: '#ff5cc8', stunned: '#7cc4ff',
+  patrol: '#9be89b', investigate: '#ffd84a', chase: '#ff4a4a', search: '#ff9a3c', sniff: '#d68cff', flush: '#ff5cc8', stunned: '#7cc4ff', flee: '#4af0d8',
 };
 /** A Husk frozen out of the player's range. */
 const FROZEN_COLOR = 'rgba(170, 170, 170, 0.55)';
@@ -207,7 +207,7 @@ export class DebugOverlay {
       g.stroke();
     }
 
-    const gate = gatePoseAt(tp);
+    const gate = gatePoseAt(tp, run.gatesHeld);
     if (gate > 0) {
       g.strokeStyle = '#e0e0e0';
       g.beginPath();
@@ -302,7 +302,7 @@ export class DebugOverlay {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const pp of this.world.pages) {
-      if (pagesTaken[pp.page - 1]) continue;
+      if (pp.held || pagesTaken[pp.page - 1]) continue; // a held page hangs on no wall
       const a = anchorOf(pp.cell, pp.side);
       g.fillStyle = '#ffd84a';
       g.beginPath();

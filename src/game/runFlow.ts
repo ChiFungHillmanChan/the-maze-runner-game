@@ -10,7 +10,9 @@ import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
+import type { Ending } from '../story/beat';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
+import { copyStory, newStory, type StorySave } from '../story/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -78,8 +80,8 @@ export type FlowEvent =
   | { kind: 'caught'; night: number }
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
-  /** The exit door has sunk. */
-  | { kind: 'win' };
+  /** The exit door has sunk, or the story's end has played (with its roll call, `ending`, P4-PF8). */
+  | { kind: 'win'; ending?: Ending };
 
 export interface FlowState {
   status: RunState['status'];
@@ -111,7 +113,8 @@ export type FlowAction =
   /** Autosave, resuming at the dawn of `cycle`. */
   | { kind: 'save'; cycle: number }
   | { kind: 'clearSave' }
-  | { kind: 'end'; won: boolean };
+  /** The end screen; `ending` is the story's roll call, when the story ended the run. */
+  | { kind: 'end'; won: boolean; ending?: Ending };
 
 /** What `e` does to the run, in the order Game carries it out. Nothing follows an `end`. */
 export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
@@ -125,7 +128,7 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'win':
-      return end(true);
+      return end(true, e.ending);
   }
 }
 
@@ -134,7 +137,17 @@ function dawn(cycle: number, status: RunState['status'], nightOutside: boolean):
   return [{ kind: 'dawn', cycle, nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
 }
 
-const end = (won: boolean): FlowAction[] => [{ kind: 'clearSave' }, { kind: 'end', won }];
+const end = (won: boolean, ending?: Ending): FlowAction[] => [{ kind: 'clearSave' }, ending ? { kind: 'end', won, ending } : { kind: 'end', won }];
+
+/**
+ * The game seconds a step of `dt` advances the clock by at `tp`: all of them, except in a night the story holds
+ * (`holdAt`, StoryRules.holdNight's CONFIG.FINAL.holdAt), which runs up to `holdAt` and stands there (C24): the dawn
+ * never comes while the final run is on. `holdAt` null holds nothing.
+ */
+export function holdClock(tp: TimePoint, dt: number, holdAt: number | null): number {
+  if (holdAt === null || tp.phase !== 'night') return dt;
+  return Math.max(0, Math.min(dt, holdAt - tp.t));
+}
 
 /**
  * The cycle of the last dawn a clock jump from `from` to `to` went over, or null when it crossed none. A dawn the
@@ -149,8 +162,12 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
 /** Metres of overlap that still count as only touching. */
 const TOUCH = 1e-6;
 
-/** Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the morning of day 1. */
-export function continueTime(cycle: number): TimePoint {
+/**
+ * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the morning of day 1. The final
+ * run's save (`resume` 'dusk', finalSave) resumes at the dusk of day `cycle`.
+ */
+export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
+  if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
   return cycle === 0 ? { day: 1, phase: 'day', t: 0 } : { day: cycle, phase: 'dawn', t: 0 };
 }
 
@@ -162,24 +179,38 @@ export function continueTime(cycle: number): TimePoint {
 export function startSave(seed: number): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
   const seen = new Array<number>(CELL_COUNT).fill(-1);
-  return { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner() };
+  return { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story: newStory() };
 }
 
 /**
  * The dawn autosave (FlowAction 'save'): the run's pages (copied), counts and core door, the map as seen (`seen`,
  * MapMemory.toJSON()), where the player stands and faces, a snapshot of the run's people (snapshotPeople) and a copy of
- * its runner block (copyRunner), so the live state is never held by a save, resuming at the dawn of `cycle`.
+ * its runner block (copyRunner) and, when the run has one, a copy of its story (copyStory), so the live state is never
+ * held by a save, resuming at the dawn of `cycle`.
  */
 export function dawnSave(
   seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[], people: PeopleState,
-  runner: RunnerSave,
+  runner: RunnerSave, story?: StorySave,
 ): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = run;
   const { x, z, yaw } = player;
-  return {
+  const save: SaveData = {
     v: 4, seed, cycle, pages: [...pages], caught, nightsOutside, seen: [...seen], pos: { x, z, yaw }, coreDoorOpen, people: snapshotPeople(people),
     runner: copyRunner(runner),
   };
+  if (story) save.story = copyStory(story);
+  return save;
+}
+
+/**
+ * The final run's save, taken at its start: the run as it stands, where the player stands (`spot`), and a copy of the
+ * story, resuming at the dusk of day `day` (`cycle` is `day`, `resume` 'dusk': continueTime). A death in the final run
+ * reloads it, so the column is whole again.
+ */
+export function finalSave(
+  seed: number, day: number, run: RunState, spot: SavedSpot, memory: number[], people: PeopleState, runner: RunnerSave, story: StorySave,
+): SaveData {
+  return { ...dawnSave(seed, day, run, spot, memory, people, runner, story), resume: 'dusk' };
 }
 
 /**

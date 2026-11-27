@@ -10,11 +10,13 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
+import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
+import { placeSpot, type Spot } from '../people/places';
 import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
-import { livePeople, type PeopleState } from '../people/state';
+import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { buildLandmarks } from '../render/landmarks';
-import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, type MazeMeshes } from '../render/maze';
+import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
 import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
@@ -23,30 +25,38 @@ import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type
 import type { Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
+import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
+import type { Ending, PropView, StoryRules } from '../story/beat';
+import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { debugRequested } from '../ui/controls';
+import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
+import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
+import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
 import { GameUi, type UiRun } from './gameUi';
-import { Input } from './input';
+import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
-import { viewHeld, type PauseReason } from './pause';
+import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
-import { LOOK_RATE, eyeHeight, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
+import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, runFlow, startSave, startStored, trappedAt, type DeathReload, type FlowAction,
-  type FlowEvent,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
+  type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan } from './scream';
+import { BEYOND_SHOWN, StorySystem } from './story';
+import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
@@ -71,6 +81,8 @@ function freeAll(parts: readonly (() => void)[]): void {
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
+/** The light the ending is drawn in once the slope beyond the door shows: the morning's (render/beyond's dawn). */
+const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
 
@@ -150,6 +162,12 @@ export class Game {
    * newRunner(), from startSave). Every dawn saves a copy of it; a death reloads that dawn's.
    */
   readonly runner: RunnerSave;
+  /**
+   * The story's own block (story/state): the player's name, the gate blocks, the rescue, the trap, the core, the items
+   * and the final run. A copy of the save's; a save without one (Phase 3's) is migrated (migrateStory), which marks the
+   * missions it is past in `people`'s flags. Every dawn saves a copy of it; a death reloads that dawn's.
+   */
+  readonly story: StorySave;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
@@ -164,6 +182,25 @@ export class Game {
   readonly duties: DutySystem;
   /** The runner test, the runners' days and the Chart House board (game/runner). */
   readonly runnerSystem: RunnerSystem;
+  /** The story's cutscenes (game/cutscene): while one plays time stands still, and Game films it from the scene's camera. */
+  readonly cutscene: CutscenePlayer;
+  /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
+  readonly storySystem: StorySystem;
+  /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
+  private nameEntry: NameEntry | null = null;
+  /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
+  private sceneOverlay: CutsceneOverlay | null = null;
+  /** The black a scene that ended faded leaves over the world as it clears (CutsceneHost.fade), built when first needed. */
+  private handBack: HTMLElement | null = null;
+  /** The bar and the subtitles' reach last set on the run's UI for the skip ring and the touch Skip target (showScene). */
+  private sceneLayout = { bar: -1, subs: '' };
+  /** This frame's input (update polls it): a scene's skip hold reads it as the frame is drawn. */
+  private frameInput: Pick<InputFrame, 'skipHeld'> = {};
+  /**
+   * The right code at the live panel (panelWon): from then to the run's end no Husk catches the player, so the run won
+   * at the open door is never lost in the step the beats hear it, nor in the one that hears the ending's sceneDone.
+   */
+  private exitWon = false;
   /** Game seconds per real second. The debug keys Alt+1/2/3 set it. */
   timeScale = 1;
   /** Present with ?debug=1. */
@@ -198,6 +235,8 @@ export class Game {
   private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
   private latest: SaveData;
+  /** The ending's slope beyond the door has shown (BEYOND_SHOWN): it, and the morning light, stay to the run's end. */
+  private beyondShown = false;
   /** The run's one toast for a save storage refused (M5). */
   private readonly saveWarning: SaveWarning;
 
@@ -216,6 +255,7 @@ export class Game {
     this.memory = new MapMemory(save.seen);
     this.people = livePeople(save.people);
     this.runner = copyRunner(save.runner);
+    this.story = save.story ? copyStory(save.story) : migrateStory(this.people, save.cycle, save.coreDoorOpen, this.runner);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, opts.graphics.effective());
@@ -239,15 +279,27 @@ export class Game {
       world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
       timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
     });
+    const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
+    // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
+    // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
+    // end, as the slope itself stays (StorySystem's latch).
+    const showProps = (shown: readonly PropView[]): void => {
+      storyProps.apply(shown);
+      if (this.beyondShown || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
+      this.beyondShown = true;
+      this.exitProp.showBeyond(true);
+      openExitWall(this.maze, true);
+    };
     this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
-    // morning of day 1 at SPAWN, by the hatch. A core door opened before this session stands open from the first frame.
+    // morning of day 1 at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
+    // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
     // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
-    const start = continueTime(save.cycle);
+    const start = continueTime(save.cycle, save.resume);
     this.clock = new GameClock(this.world.vaults, start);
     this.player = newPlayer(YARD_CENTRE);
     const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
-    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose()), trapped));
+    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose(), this.held), trapped));
     this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.pieces.vaultDoors[i] })));
     this.sound = {
       // Only the Husks in range of the player: the frozen ones far off make no sound.
@@ -255,13 +307,15 @@ export class Game {
     };
 
     const run: UiRun = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
-    this.ui = new GameUi(opts.uiRoot, run, () => this.doors.startEscape(), () => this.audio.buzz());
+    this.ui = new GameUi(opts.uiRoot, run, () => this.panelWon(), () => this.panelWrong());
     const canvas = renderer.domElement;
     this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
     this.control = new RunControl({
       input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
       holding: () => this.systems.some((s) => s.holding?.() ?? false),
       drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
+      filming: () => this.systems.some((s) => s.filming?.() ?? false),
+      exitLive: () => this.storySystem.rules().exitLive,
     }, canvas, opts.touch);
     this.peopleSystem = new PeopleSystem({
       seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
@@ -291,6 +345,24 @@ export class Game {
     runnerSys.onBoard = (v) => this.ui.openBoard(v, this.clock.timePoint());
     run.knowledge = (tp) => runnerSys.knowledge(tp);
     this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
+    // The cutscenes, last: a scene's pose of the cage is drawn over base life's, and it starts on a step of play.
+    this.cutscene = new CutscenePlayer({
+      kit: this.view, people: this.peopleSystem, audio: this.audio, cage: life.cage, player: this.player,
+      overlay: { show: (f) => this.showScene(f), hide: () => this.hideScene() },
+      fade: (level) => this.handBackFade(level),
+      anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
+      input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
+    });
+    this.systems.push(this.cutscene);
+    // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
+    this.storySystem = new StorySystem({
+      seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
+      runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
+      props: { apply: showProps, dispose: () => storyProps.dispose() },
+      names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
+      endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
+    }, this.story);
+    this.systems.push(this.storySystem);
 
     // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
     // mouse back when the pen is done).
@@ -364,6 +436,7 @@ export class Game {
       () => this.night.reset(),
       () => this.soundscape.stop(),
       () => this.debug?.dispose(),
+      () => this.nameEntry?.dispose(),
       () => this.ui.dispose(),
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
@@ -435,30 +508,40 @@ export class Game {
   }
 
   private update(dt: number, paused: PauseReason | null): void {
+    this.input.filming = this.cutscene.filming(); // the mouse looks nowhere in a scene
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
+    this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
-    // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses.
-    if (this.control.touch && input.pause) this.control.disengage('pause');
+    // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses. Not in a
+    // scene, where Esc held is the skip.
+    if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');
     this.ui.use = null;
     if (paused) {
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
       // A lost pointer lock (Esc on a desktop) or the Pause button puts the Chart House board away: the pause menu
       // never sits over it.
       if (paused === 'focus') this.ui.board.close();
+      this.ui.holdMap(paused === 'scene'); // a scene puts the board away and hides the mini map at once
       return;
     }
+    this.ui.holdMap(false); // the mini map is back on the next map step
     if (this.ui.blackout.active) {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
     }
-    // The clock also stands still while the door opens, so nothing can end the run under the escape.
+    const rules = this.stepRules();
+    // The clock also stands still while the door opens, so nothing can end the run under the escape; the final run's
+    // night holds at FINAL.holdAt, so its dawn never comes (C24).
+    const holdAt = rules.holdNight ? CONFIG.FINAL.holdAt : null;
+    // The game seconds this step moves the clock: what a step that is no jump moves it by (clockJumped, below).
+    const passed = this.doors.escaping ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
-    else for (const e of this.clock.advance(dt * this.timeScale)) this.onClockEvent(e);
+    else for (const e of this.clock.advance(passed)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
     const tp = this.clock.timePoint();
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
-    const boxes = liveBoxSource(this.world, tp, this.doors.corePose());
+    const boxes = liveBoxSource(this.world, tp, this.doors.corePose(), this.held);
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
@@ -472,9 +555,10 @@ export class Game {
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.journal.isOpen;
-    const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, this.systems.flatMap((s) => s.anchors?.(tp) ?? []));
+    const anchors = this.systems.flatMap((s) => s.anchors?.(tp) ?? []);
+    const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
-    const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, dt * this.timeScale), input, player: this.player, target };
+    const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
     this.stepTp = tp;
     if (hidden) {
       this.ui.use = { kind: 'stepOut' };
@@ -495,7 +579,71 @@ export class Game {
     for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
-    else if (event === 'caught') this.act({ kind: 'catch' });
+    else if (event === 'caught' && !this.exitWon) this.act({ kind: 'catch' });
+    // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
+    // (the scene's gate waits for it), so the fade is never held under a scene.
+    this.cutscene.startNext();
+    if (this.cutscene.filming()) this.ui.holdMap(true); // on the frame it starts, not the next
+  }
+
+  /** Where `id` is now, for a scene's anchors: someone the people leave out cannot anchor a scene, which then cannot be placed. */
+  private npcSpot(id: NpcId): Spot {
+    const pose = this.peopleSystem.poses.find((p) => p.id === id);
+    if (!pose) throw new Error(`${id} is not in the base`);
+    return { x: pose.x, z: pose.z, yaw: pose.yaw };
+  }
+
+  /**
+   * Draws a scene's overlay frame, and keeps two lengths on the run's UI for what sits by it (styles.css): the bar's
+   * height as the overlay draws it (`--cutscene-bar`, which the touch layer cannot read from the overlay's own), and how
+   * far up from the bottom the subtitle rows reach (`--cutscene-subs`). The skip ring and the touch Skip target both
+   * sit over the higher of the two, so they always coincide and no subtitle row ever runs under them. The rows are
+   * measured only when what they say, or the window's size, changes.
+   */
+  private showScene(f: OverlayFrame): void {
+    const root = this.ui.root, win = root.ownerDocument.defaultView, layout = this.sceneLayout;
+    (this.sceneOverlay ??= new CutsceneOverlay(root)).show(f);
+    const height = win?.innerHeight ?? 0;
+    const bar = letterboxPx(height, Math.min(1, Math.max(0, f.letterbox)));
+    if (bar !== layout.bar) {
+      layout.bar = bar;
+      root.style.setProperty('--cutscene-bar', `${bar}px`);
+    }
+    const said = `${f.line?.who}:${f.line?.text}|${f.live?.who}:${f.live?.text}|${win?.innerWidth}x${height}`;
+    if (said !== layout.subs) {
+      layout.subs = said;
+      let top = height;
+      for (const row of root.querySelectorAll('.cutscene-row:not([hidden])')) top = Math.min(top, row.getBoundingClientRect().top);
+      root.style.setProperty('--cutscene-subs', `${Math.ceil(height - top)}px`);
+    }
+  }
+
+  /** Takes a scene's overlay down, and the lengths it kept with it. */
+  private hideScene(): void {
+    this.sceneOverlay?.hide();
+    if (this.sceneLayout.bar < 0) return;
+    this.sceneLayout = { bar: -1, subs: '' };
+    for (const name of ['--cutscene-bar', '--cutscene-subs']) this.ui.root.style.removeProperty(name);
+  }
+
+  /** The black left over the world after a scene that ended faded, `level` 0 (clear) to 1 (black). */
+  private handBackFade(level: number): void {
+    if (level <= 0 && !this.handBack) return;
+    const root = this.ui.root;
+    this.handBack ??= root.appendChild(Object.assign(root.ownerDocument.createElement('div'), { className: 'cutscene-handback' }));
+    this.handBack.style.opacity = String(Math.min(1, Math.max(0, level)));
+  }
+
+  /** What a scene waits for (sceneMayStart): a talk, a menu or overlay, the blackout, a hiding spot, a hidden tab. */
+  private sceneGate(): SceneGate {
+    const ui = this.ui;
+    return {
+      talking: this.systems.some((s) => s.holding?.() ?? false),
+      menuOpen: this.opts.hooks.menuOpen() || ui.journal.isOpen || ui.pageOverlay.isOpen || ui.exitPanel.isOpen || ui.board.isOpen,
+      blackout: ui.blackout.active,
+      hidden: this.night.hiddenIn >= 0,
+      tabHidden: this.view.renderer.domElement.ownerDocument.hidden === true,
+    };
   }
 
   /** E or Use on `t`: the journal closes, then each run system may take the press (RunSystem.use) before Game acts. */
@@ -503,9 +651,8 @@ export class Game {
     this.ui.journal.close();
     if (this.systems.some((s) => s.use?.(t, f))) return;
     if (t.kind === 'page') this.takePage(t.page);
-    else if (t.kind === 'exit' && exitUnlocked(this.run.pages)) this.ui.exitPanel.open(this.run.pages);
+    else if (t.kind === 'exit' && t.cold === undefined && exitUnlocked(this.run.pages)) this.ui.exitPanel.open(this.run.pages);
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
-    else if (t.kind === 'coreDoor') this.doors.openCoreDoor();
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4). The clock jumps there, so waves 2 and 3 and
       // the vault doors are applied under the fade: the walls are read from the time.
@@ -518,12 +665,105 @@ export class Game {
     return this.run.pages.filter(Boolean).length;
   }
 
-  private takePage(page: number): void {
+  /**
+   * Page `page` is the player's: out of the world, open on the screen and counted in a toast. One the story hands over
+   * comes with the story's own `toast`, which then says the count too, so the two never stack (Task 21).
+   */
+  private takePage(page: number, toast: string | null = null): void {
     this.run.pages[page - 1] = true;
     this.syncPages();
     this.ui.openPage(page);
-    this.ui.notify(`Page ${this.pagesFound()}/${CONFIG.PAGES}`);
+    const count = `Page ${this.pagesFound()}/${CONFIG.PAGES}`;
+    this.ui.notify(toast ? `${toast} (${count})` : count);
     this.audio.pickup();
+  }
+
+  /**
+   * The New Game's start save again with the story as it now stands (P4-PF12): the people, the runner block and the
+   * story, so a reload before the first dawn never plays the trailer and the arrival again. Only while the run's latest
+   * save is still that start save (cycle 0): after a dawn, the dawn's save holds all of it.
+   */
+  private rewriteStart(): void {
+    if (this.latest.cycle !== 0) return;
+    const data: SaveData = { ...startSave(this.seed), people: snapshotPeople(this.people), runner: copyRunner(this.runner), story: copyStory(this.story) };
+    this.latest = data;
+    this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
+  }
+
+  /** The final run's save (finalSave), resuming at today's dusk at `spot`: to the slot, and held as the latest, so a death in the run reloads it. */
+  private writeFinal(spot: Spot): void {
+    const day = this.clock.timePoint().day;
+    const data = finalSave(this.seed, day, this.run, spot, this.memory.toJSON(), this.people, this.runner, this.story);
+    this.latest = data;
+    this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
+  }
+
+  /** The story ended the run (its `end` cue), won: the slot is cleared and the session hears it, with the roll call (P4-PF8). */
+  private endRun(e: Ending): void {
+    this.flow({ kind: 'win', ending: e });
+  }
+
+  /** The run's gates are held open (RunWalls.gatesHeld, from the story's rules): the walls, the map and the Husks take them. */
+  private get held(): boolean {
+    return this.run.gatesHeld === true;
+  }
+
+  /**
+   * The story's rules (StorySystem.rules(), from its last step) put on the run for this step: the gates held, the loud
+   * night (the Husks hear the player as if sprinting) and the player's pace and sprint. Returned for the rest the step
+   * reads: the held clock, the bedroll and the live exit panel.
+   */
+  private stepRules(): Readonly<StoryRules> {
+    const rules = this.storySystem.rules();
+    this.run.gatesHeld = rules.gatesHeld;
+    this.night.forceNoise = rules.noisy;
+    followRules(this.player, rules);
+    return rules;
+  }
+
+  /**
+   * The right code on the exit's panel. In the final run (the panel is live) the door goes down at once, under the
+   * glow, and the story hears the win as a `panel` input: its ending opens on the open door, and its `end` cue ends the
+   * run (P4-PF8). Outside it the panel never answers (C22), so the door's own escape is only a fallback.
+   */
+  private panelWon(): void {
+    if (!this.storySystem.rules().exitLive) return this.doors.startEscape();
+    this.exitWon = true;
+    this.exitProp.setOpen(1);
+    this.audio.doorOpen();
+    this.storySystem.panel('win');
+  }
+
+  /** A wrong code: the buzz, and in the final run the story hears it too. */
+  private panelWrong(): void {
+    this.audio.buzz();
+    if (this.storySystem.rules().exitLive) this.storySystem.panel('wrong');
+  }
+
+  /**
+   * The name entry as the story opens it (Task 32): built on first use (after the session's pause menu, which shares
+   * its layer), it takes the keyboard, so every key held is let go of and the mouse freed as it opens, and again as it
+   * closes; the press that closes it takes the pointer lock back.
+   */
+  private namePrompt(): NamePrompt {
+    const isOpen = (): boolean => this.nameEntry?.isOpen ?? false;
+    return {
+      get isOpen() {
+        return isOpen();
+      },
+      open: (suggestion, onDone) => {
+        const entry = (this.nameEntry ??= new NameEntry(this.opts.uiRoot));
+        this.input.releaseAll();
+        this.ui.touchSource.release();
+        this.control.freeLock();
+        entry.open(suggestion, (name) => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.requestLock();
+          onDone(name);
+        });
+      },
+    };
   }
 
   /** Collected pages leave the world, and the exit dials light once every page is held. */
@@ -578,7 +818,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner);
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story);
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
@@ -586,7 +826,7 @@ export class Game {
       case 'clearSave':
         return clearSlot(this.opts.kv, this.opts.slot);
       case 'end':
-        return this.end(a.won);
+        return this.end(a.won, a.ending);
     }
   }
 
@@ -603,14 +843,19 @@ export class Game {
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);
   }
 
-  /** Won or lost (runFlow has cleared the save): every sound stops, the pointer is freed for the end screen's buttons. */
-  private end(won: boolean): void {
+  /**
+   * Won or lost (runFlow has cleared the save): every sound stops, the pointer is freed for the end screen's buttons.
+   * `ending` is the story's roll call, for the end screen.
+   */
+  private end(won: boolean, ending?: Ending): void {
     this.ui.endRun();
     this.run.status = won ? 'won' : 'lost';
     this.soundscape.stop();
     this.control.freeLock();
     const { caught, nightsOutside } = this.run;
-    this.opts.hooks.onEnd({ won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed });
+    const summary: RunSummary = { won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed };
+    if (ending) summary.ending = ending;
+    this.opts.hooks.onEnd(summary);
   }
 
   /**
@@ -621,10 +866,14 @@ export class Game {
   private draw(dt: number, realDt: number, paused: boolean): void {
     const { camera, renderer, scene } = this.view;
     const tp = this.clock.timePoint();
-    applyPoses(this.maze, this.world, tp, this.doors.corePose());
+    const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
+    applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held);
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
-    const sky = skyAt(tp), look = skyView(sky);
+    // From the slope's first frame (under the ending's white flash) the run is drawn in a morning's light, though its
+    // clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
+    const sky = skyAt(this.beyondShown ? ENDING_LIGHT : tp), look = skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
+    if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
     this.view.setFar(look.far);
@@ -637,8 +886,14 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
-    this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
-    this.view.followShadow(p.x, p.z);
+    if (shot) {
+      // A scene films from its own camera, the sun's shadows following it.
+      this.view.placeCamera(shot.cam);
+      this.view.followShadow(shot.cam.x, shot.cam.z);
+    } else {
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
+      this.view.followShadow(p.x, p.z);
+    }
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     renderer.render(scene, camera);
   }
@@ -649,6 +904,8 @@ export class Game {
     addDebugKeys(debug, {
       clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
+      cutscene: this.cutscene,
+      story: { nextMission: () => this.storySystem.nextMission() },
       runnerDebug: {
         passTest: () => becomeRunner(this.runner, clock.day, CONFIG.RUNNER_TEST.limit),
         fullForecast: () => grantForecast(this.runner, 'rescue'),

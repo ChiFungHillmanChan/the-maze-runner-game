@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import type { PagePlacement } from '../../src/core/pages';
 import { MID, cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
 import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
@@ -167,6 +168,7 @@ describe('landmarks', () => {
 describe('props', () => {
   test('pages hang on their wall face at about 1.5 m, with a glow', () => {
     for (const pp of W.pages) {
+      if (pp.cell < 0) continue; // a held page is in no cell (Task 16): the next test
       const o = buildPage(pp, tex);
       const p = centreOf(box(o));
       expect(alongSide(p, pp.cell, pp.side)).toBeCloseTo(FACE, 1);
@@ -175,6 +177,18 @@ describe('props', () => {
       expect(paper.material.emissive.getHex()).not.toBe(0);
       expect(paper.material.emissiveIntensity).toBeGreaterThan(0);
     }
+  });
+
+  test('a held page draws nothing', () => {
+    // Built by hand, so this holds before and after pages 1-2 are held in the world itself.
+    const held = { ...W.pages[0], cell: -1, held: true } as PagePlacement;
+    const o = buildPage(held, tex);
+    expect(o.name).toBe('page1');
+    let meshes = 0;
+    o.traverse((m) => { if (m instanceof THREE.Mesh) meshes++; });
+    expect(meshes).toBe(0);
+    expect(o.visible).toBe(false);
+    expect(Number.isNaN(o.position.x + o.position.z)).toBe(false); // nowhere in particular, but never NaN
   });
 
   test('hide spots: a recess and a vine curtain per spot, on its wall face, instanced per chunk', () => {
@@ -224,6 +238,30 @@ describe('props', () => {
     expect(box(e.door).max.y).toBeLessThanOrEqual(0.01);
     e.setOpen(0);
     expect(box(e.door).max.y).toBeGreaterThan(6);
+  });
+
+  test("exit: the door's light plane makes way for the world beyond it in the ending, and the wash of light stays (Task 18)", () => {
+    const e = buildExit(W.exit);
+    const shown = (name: string) => e.getObjectByName(name)!.visible;
+    expect(shown('exitDaylight')).toBe(false);
+    e.setOpen(1);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([true, true]); // sky-white where the door stood
+    const wash = () => (e.getObjectByName('exitFlood') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity;
+    const full = wash();
+    e.showBeyond(true);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([false, true]); // the slope is seen through the opening
+    // The light still spills in, but thin enough for the slope and the sky to read through it.
+    expect(wash()).toBeGreaterThan(0);
+    expect(wash()).toBeLessThanOrEqual(full / 2);
+    e.setOpen(0.5);
+    expect(shown('exitDaylight')).toBe(false); // still the slope while the ending shows it
+    e.showBeyond(false);
+    expect(shown('exitDaylight')).toBe(true);
+    e.setOpen(1);
+    expect(wash()).toBe(full);
+    e.setOpen(0);
+    e.showBeyond(true);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([false, false]); // a shut door shows nothing of either
   });
 });
 

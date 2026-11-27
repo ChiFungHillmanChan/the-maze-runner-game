@@ -5,7 +5,7 @@ import {
   EDGE_COUNT, MID, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCells, edgeCenter, edgeIsVertical, worldToCell,
 } from '../../src/core/grid';
 import { planThrough } from '../../src/core/layout';
-import { DOOR_BLOCKS_ABOVE, lockChanges, lockPoseAt } from '../../src/core/timeline';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, lockChanges, lockPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SPAWN, TREES, footprint } from '../../src/core/baseLayout';
 import { landmarkSpot } from '../../src/core/placements';
@@ -224,7 +224,7 @@ describe('solid props (ruling R7)', () => {
     for (const w of WORLDS) {
       const spots = [
         ...w.landmarks.map((l) => cellCenter(l.cell)),
-        ...[...w.pages, ...w.hideSpots, w.exit].map((f) => anchorOf(f.cell, f.side)),
+        ...[...w.pages.filter((p) => !p.held), ...w.hideSpots, w.exit].map((f) => anchorOf(f.cell, f.side)),
         BEDROLL_ANCHOR,
         SPAWN,
       ];
@@ -279,6 +279,22 @@ describe('locks', () => {
     for (let k = 0; k <= 60 * D; k++) if (lockPoseAt(LW, edge, { day: night, phase: 'night', t: k / 60 }) > DOOR_BLOCKS_ABOVE) return k;
     throw new Error(`lock ${edge} never rises on night ${night}`);
   };
+
+  test("with gates held, the gate's boxes are gone and the leaves stand open at night", () => {
+    const night: TimePoint = { day: 3, phase: 'night', t: D / 2 };
+    const gates = Object.values(LW.base.gateEdges).map(edgeCenter);
+    /** Moving boxes sitting on a gate's centre: its two half-leaves, shut. */
+    const leaves = (src: BoxSource, c: { x: number; z: number }) => src(c.x, c.z).filter((b) => b.moving && Math.abs((b.minX + b.maxX) / 2 - c.x) < 1.2 && Math.abs((b.minZ + b.maxZ) / 2 - c.z) < 1.2);
+    expect(gatePoseAt(night)).toBe(1);
+    for (const c of gates) {
+      expect(leaves(liveBoxSource(LW, night, SHUT_POSE), c).length).toBeGreaterThan(0); // shut, as ever
+      expect(leaves(liveBoxSource(LW, night, SHUT_POSE, true), c)).toEqual([]);
+      expect(leaves(liveBoxSource(LW, { day: 3, phase: 'dusk', t: CONFIG.DUSK }, SHUT_POSE, true), c)).toEqual([]);
+    }
+    // And a player stands in the gate itself in the dark without being pushed out of it.
+    const c = gates[0];
+    expect(resolveCircle(c.x, c.z, r, liveBoxSource(LW, night, SHUT_POSE, true)(c.x, c.z))).toEqual({ x: c.x, z: c.z });
+  });
 
   test('a lock above DOOR_BLOCKS_ABOVE blocks its passage; below it the player walks through', () => {
     expect(rising.length).toBeGreaterThan(0);

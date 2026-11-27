@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, debugRequested } from '../../src/ui/controls';
+import { skipLabel } from '../../src/ui/cutscene';
 import { controlSections } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
@@ -26,9 +27,21 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
   expect(action('E')).toBe(
-    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, open the sealed door or the exit panel');
+    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
+});
+
+test('the E line says E carries and swings, as vaguely as the README does: Settings is open from day 1, so it spoils no later act', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
+  for (const use of [row(GAME_CONTROLS, 'E'), row(TOUCH_CONTROLS, 'Use')]) {
+    expect(use).toMatch(/carry and set things down, and swing what you hold/);
+    // Act 3's fire, its trap, the Husk's core and the sealed door's socket are the story's to show.
+    expect(use).not.toMatch(/fire|brand|trap|core|socket|sealed|light it/i);
+    expect(use).not.toMatch(/open the sealed door/); // Phase 1's six-pages opener is gone (C20)
+  }
+  // At the panel, a wrong code costs the dial's time (C24).
+  expect(row(PANEL_CONTROLS, 'Click a glyph')).toMatch(/A wrong code locks the dial for 3 s/);
 });
 
 test('a duty step held down has its own row, E (hold) and Use (hold), in the order the keys come', () => {
@@ -109,7 +122,7 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('J')!.action).toMatch(/journal/i);
   expect(row('1–4 or click')!.action).toMatch(/reply/i);
   expect(row('E')!.action).toMatch(/talk to someone/);
-  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People');
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });
@@ -145,4 +158,22 @@ test('Settings lists the Chart House board, the runner test, the mini map and Es
   expect(keys.indexOf('Tap the mini map')).toBe(keys.indexOf('Journal') + 1);
   expect(row(TOUCH_CONTROLS, 'Tap the mini map')).toMatch(/^Open the journal on the map/);
   expect(row(GAME_CONTROLS, 'Esc')).toMatch(/Also closes the exit panel and the Chart House board/);
+});
+
+test('every Skip control is listed in both tables', () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  expect(row(GAME_CONTROLS, 'Space or Esc (hold)')).toEqual({ keys: 'Space or Esc (hold)', action: 'Skip a short movie' });
+  expect(row(TOUCH_CONTROLS, 'Skip (hold)')).toEqual({ keys: 'Skip (hold)', action: 'Skip a short movie' });
+  // The hint over a scene names what the tables list: Space on a keyboard, the Skip button on touch.
+  expect(skipLabel(false)).toMatch(/\bSpace\b/);
+  expect(skipLabel(true)).toMatch(/\bSkip\b/);
+  // Not in the one-line reminder, which stays as it was; a desktop key list never names the touch button, nor the reverse.
+  expect(CONTROLS_LINE).not.toMatch(/skip/i);
+  expect(row(GAME_CONTROLS, 'Skip (hold)')).toBeUndefined();
+  expect(row(TOUCH_CONTROLS, 'Space or Esc (hold)')).toBeUndefined();
+});
+
+test('the story\'s debug keys: Alt+C plays the next scene and Alt+X steps the missions, and Phase 3\'s stay as they were', () => {
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+C': 'play the next scene', 'Alt+X': 'complete the next mission' });
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the runner test', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });

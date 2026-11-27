@@ -2,20 +2,21 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
 import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
-import { exitUnlocked, type RunState } from '../core/rules';
-import { coreDoorSide } from '../core/sealed';
+import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import type { StationId } from '../people/duties';
 import type { NpcPose } from '../people/routine';
+import { FREE_RULES, type StoryRules, type StoryUse, type StoryUseKind } from '../story/beat';
+import { exitPrompt } from '../ui/exitPanel';
 import type { PlayerState } from './player';
 
 export type Interaction =
   | { kind: 'page'; page: number }
   | { kind: 'hide'; spot: number }
-  | { kind: 'exit' }
+  /** The exit's panel; `cold` is the exit's line when it will not answer (C22, exitPrompt), and E then does nothing. */
+  | { kind: 'exit'; cold?: string }
   | { kind: 'bedroll' }
-  | { kind: 'coreDoor' }
   | { kind: 'talk'; npc: NpcId }
   /** The duty board: it says today's duty (game/duties). */
   | { kind: 'board' }
@@ -28,7 +29,9 @@ export type Interaction =
   /** The runner test's start post: take the test, or run the course again once it has been passed. */
   | { kind: 'runnerTest'; again: boolean }
   /** The Chart House board: it says the zones' chart. */
-  | { kind: 'chartBoard' };
+  | { kind: 'chartBoard' }
+  /** Something the story offers here (StoryUse): what E does, in the story's own words, and the Use button's verb. */
+  | { kind: 'story'; use: StoryUseKind; prompt: string; verb: string };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;
@@ -64,9 +67,11 @@ export interface UseAnchor {
  * the nearest. The built-in targets are priority 0 with REACH; `extra` (the run systems' anchors) bring their own. A
  * wall-mounted target answers only from inside its own cell, and the bedroll only from inside the shelter, so nothing is
  * ever used through the wall behind it. (From anywhere else its anchor is out of reach anyway, or behind that wall.)
+ * `rules` are the story's (StorySystem.rules()): the exit's panel answers only while they make it live, and the bedroll
+ * only while they allow sleep.
  */
 export function findInteraction(
-  p: PlayerState, world: World, run: RunState, tp: TimePoint, extra: readonly UseAnchor[] = [],
+  p: PlayerState, world: World, run: RunState, tp: TimePoint, extra: readonly UseAnchor[] = [], rules: Readonly<StoryRules> = FREE_RULES,
 ): Interaction | null {
   const here = worldToCell(p.x, p.z);
   const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
@@ -95,14 +100,15 @@ export function findInteraction(
     return better(a.x, a.z);
   };
 
-  for (const pp of world.pages) if (!run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
+  for (const pp of world.pages) if (!pp.held && !run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
   for (const h of world.hideSpots) if (onWall(h.cell, h.side)) best = { kind: 'hide', spot: h.id };
-  if (onWall(world.exit.cell, world.exit.side)) best = { kind: 'exit' };
-  // Phase 1 placeholder: holding all six pages opens the core door. Phase 4 replaces this with the Husk core.
-  const sealed = world.base.sealed;
-  if (exitUnlocked(run.pages) && !run.coreDoorOpen && onWall(sealed.outside, coreDoorSide(sealed))) best = { kind: 'coreDoor' };
+  if (onWall(world.exit.cell, world.exit.side)) {
+    const cold = exitPrompt(tp, rules.exitLive);
+    best = cold === null ? { kind: 'exit' } : { kind: 'exit', cold };
+  }
+  // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
-  if (canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
+  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
   for (const a of extra) if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
   return best;
 }
@@ -116,4 +122,12 @@ export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
   return poses.filter((p) => p.onStage && p.activity !== 'away').map((p) => ({
     x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
   }));
+}
+
+/**
+ * The story's uses (Beat.uses) as use targets: each where the story puts it, within its own reach and at its own
+ * priority, so a use the story ranks above a talk (priority 0) wins at the same spot.
+ */
+export function storyAnchors(uses: readonly StoryUse[]): UseAnchor[] {
+  return uses.map((u) => ({ x: u.x, z: u.z, reach: u.reach, priority: u.priority, target: { kind: 'story', use: u.use, prompt: u.prompt, verb: u.verb } }));
 }

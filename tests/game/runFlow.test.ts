@@ -9,12 +9,13 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, runFlow, startSave, startStored, trappedAt,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
 import { becomeRunner, grantForecast, newRunner } from '../../src/people/runner';
 import { applyTrust, livePeople, newPeople, peopleAtDawn, setFlag, snapshotPeople } from '../../src/people/state';
+import { newStory, type StorySave } from '../../src/story/state';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -124,7 +125,7 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     const s = startSave(123);
     expect(s).toEqual({
       v: 4, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
-      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(), runner: newRunner(),
+      seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(), runner: newRunner(), story: newStory(),
     });
     expect('pos' in s).toBe(false);
   });
@@ -201,6 +202,38 @@ describe('sleep', () => {
 
 test('a win clears the save and ends the run', () => {
   expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true }]);
+});
+
+test("the final run's win carries its roll call to the end (P4-PF8)", () => {
+  const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
+  expect(runFlow({ kind: 'win', ending }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true, ending }]);
+});
+
+describe('the held night (C24)', () => {
+  const { holdAt } = CONFIG.FINAL;
+
+  test('holdClock stops at night 148 while held and runs otherwise', () => {
+    expect(holdAt).toBe(148);
+    const dt = 1 / 60;
+    // Held: the night runs up to the hold and no further, however long the step.
+    expect(holdClock(night(41, 100), dt, holdAt)).toBe(dt);
+    expect(holdClock(night(41, holdAt - 0.01), dt, holdAt)).toBeCloseTo(0.01, 10);
+    expect(holdClock(night(41, holdAt - 0.01), 6, holdAt)).toBeCloseTo(0.01, 10); // Alt+3's x60 step
+    expect(holdClock(night(41, holdAt), dt, holdAt)).toBe(0);
+    expect(holdClock(night(41, holdAt + 1), dt, holdAt)).toBe(0); // never back in time
+    // Only the night holds: the dusk, the day and the dawn run on, held or not.
+    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(holdClock({ day: 41, phase, t: holdAt + 1 }, dt, holdAt), phase).toBe(dt);
+    // Not held: every night runs to its dawn.
+    expect(holdClock(night(41, holdAt), dt, null)).toBe(dt);
+    expect(holdClock(night(41, holdAt + 1), dt, null)).toBe(dt);
+  });
+
+  test('a clock stepped through the held night stands at 148 and never reaches the dawn', () => {
+    const clock = new GameClock([], { day: 41, phase: 'dusk', t: 0 });
+    for (let i = 0; i < (CONFIG.DUSK + CONFIG.NIGHT) * 10 + 100; i++) clock.advance(holdClock(clock.timePoint(), 0.1, holdAt));
+    expect(clock.timePoint()).toMatchObject({ day: 41, phase: 'night' });
+    expect(clock.timePoint().t).toBeCloseTo(holdAt, 9);
+  });
 });
 
 describe('debug N across a dawn (M4)', () => {
@@ -412,4 +445,45 @@ test('dawnSave copies the runner block', () => {
   becomeRunner(runner, 9, 22);
   grantForecast(runner, 'rescue');
   expect(data.runner).toEqual({ passedOn: 6, best: 25.1, forecast: 0 });
+});
+
+describe('the story in the saves (Phase 4)', () => {
+  const story: StorySave = { ...newStory(), name: 'Ada', gateBlocks: 2, items: { traps: 1, swings: 0 } };
+  const seen = new Array<number>(CELL_COUNT).fill(-1);
+
+  test('continueTime(41, "dusk") is day 41 dusk t 0; no resume is the dawn', () => {
+    expect(continueTime(41, 'dusk')).toEqual({ day: 41, phase: 'dusk', t: 0 });
+    expect(continueTime(41)).toEqual({ day: 41, phase: 'dawn', t: 0 });
+  });
+
+  test('startSave holds a new story, its own to each run', () => {
+    const a = startSave(5);
+    expect(a.story).toEqual(newStory());
+    a.story!.items.traps = 4;
+    expect(startSave(5).story).toEqual(newStory());
+  });
+
+  test('dawnSave takes the story last, copies it, and leaves it out when none is given', () => {
+    const run = newRun();
+    const p = newPlayer(YARD_CENTRE);
+    const withStory = dawnSave(77, 5, run, p, seen, livePeople(newPeople()), newRunner(), story);
+    expect(withStory.story).toEqual(story);
+    expect(withStory.story).not.toBe(story);
+    expect(withStory.resume).toBeUndefined();
+    expect('story' in dawnSave(77, 5, run, p, seen, livePeople(newPeople()), newRunner())).toBe(false);
+  });
+
+  test('finalSave resumes at the dusk of the day: cycle is the day, with the spot and the story', () => {
+    const spot = { x: 3, z: 4, yaw: 1 };
+    const people = livePeople(newPeople());
+    const s = finalSave(77, 41, newRun(), spot, seen, people, newRunner(), story);
+    expect(s.v).toBe(4);
+    expect(s.cycle).toBe(41);
+    expect(s.resume).toBe('dusk');
+    expect(s.pos).toEqual(spot);
+    expect(s.story).toEqual(story);
+    expect(s.story).not.toBe(story);
+    expect(s.people).toEqual(snapshotPeople(people));
+    expect(continueTime(s.cycle, s.resume)).toEqual({ day: 41, phase: 'dusk', t: 0 });
+  });
 });

@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { CAST } from '../people/cast';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
 import {
@@ -19,6 +20,8 @@ export interface RunSummary {
   nightsOutside: number;
   caught: number;
   seed: number;
+  /** After the final run: who went out, who stayed and who was lost, as names (or cast ids). Absent on any other end. */
+  ending?: { out: readonly string[]; stayed: readonly string[]; lost: readonly string[] };
 }
 
 export function endTitle(s: Pick<RunSummary, 'won' | 'day'>): string {
@@ -32,6 +35,19 @@ export function endStats(s: RunSummary): [string, string][] {
     ['Nights survived outside', String(s.nightsOutside)],
     ['Times caught', String(s.caught)],
   ];
+}
+
+/** "Rook", "Rook and Mara" or "Rook, Mara and Ivo". */
+const joinNames = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** A cast id shown as the cast's name; anything else (a name already written) is left as it is. */
+const shownName = (who: string): string => CAST.find((d) => d.id === who)?.name ?? who;
+
+/** The end screen's roll call: a line each for who went out, who stayed and who was lost. A list with nobody in it has no line. */
+export function rollCall(e: NonNullable<RunSummary['ending']>): string[] {
+  return ([['Went out', e.out], ['Stayed', e.stayed], ['Lost', e.lost]] as const)
+    .filter(([, who]) => who.length > 0)
+    .map(([label, who]) => `${label}: ${joinNames(who.map(shownName))}.`);
 }
 
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
@@ -53,9 +69,9 @@ export const resumable = (s: SlotState): s is SlotSummary => s !== null && !('un
  */
 export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 
-/** A title row's label: `Slot 2 · Day 14`, `Slot 1 · Can't be read`, or `Slot 3 · Empty`. */
+/** A title row's label: `Slot 2 · Day 14`, `Slot 2 · Day 14 · evening` for a dusk save, `Slot 1 · Can't be read`, or `Slot 3 · Empty`. */
 export const slotLabel = (s: SlotState, slot: number): string =>
-  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}` : "Can't be read"}`;
+  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
 
 /** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
 export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
@@ -656,10 +672,11 @@ export interface EndActions {
   title(): void;
 }
 
-/** "Escaped on day N" or "The maze kept you.", the run's stats and seed, then New Game or Title. */
+/** "Escaped on day N" or "The maze kept you.", the roll call after the final run, the run's stats and seed, then New Game or Title. */
 export class EndScreen extends Layer {
   private readonly heading: HTMLElement;
   private readonly stats: HTMLElement;
+  private readonly roll: HTMLElement;
   private readonly seedText: HTMLElement;
 
   constructor(uiRoot: HTMLElement, a: EndActions) {
@@ -668,10 +685,11 @@ export class EndScreen extends Layer {
     const box = el(doc, 'div', 'menu-box');
     this.heading = el(doc, 'h2', 'menu-heading menu-end-title');
     this.stats = el(doc, 'dl', 'menu-stats');
+    this.roll = el(doc, 'div', 'menu-roll');
     this.seedText = el(doc, 'p', 'menu-seed-text');
     const row = el(doc, 'div', 'menu-row');
     row.append(button(doc, 'New Game', () => a.newGame(), 'menu-button menu-primary'), button(doc, 'Title', () => a.title()));
-    box.append(this.heading, this.stats, this.seedText, row);
+    box.append(this.heading, this.roll, this.stats, this.seedText, row);
     this.root.append(box);
   }
 
@@ -679,6 +697,9 @@ export class EndScreen extends Layer {
     this.root.classList.toggle('won', s.won);
     this.heading.textContent = endTitle(s);
     this.stats.replaceChildren(...endStats(s).flatMap(([k, v]) => [el(this.doc, 'dt', '', k), el(this.doc, 'dd', '', v)]));
+    const lines = s.ending ? rollCall(s.ending) : [];
+    this.roll.replaceChildren(...lines.map((line) => el(this.doc, 'p', 'menu-roll-line', line)));
+    this.roll.hidden = lines.length === 0;
     this.seedText.textContent = `Seed ${s.seed}`;
     this.reveal();
   }

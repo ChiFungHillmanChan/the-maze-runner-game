@@ -1,9 +1,10 @@
 import { CONFIG } from '../config';
-import { FingerTracker, crouchLabel, touchFrame, zoneAt, type TouchFrame, type TouchInput, type TouchTaps } from '../game/touch';
+import { FingerTracker, crouchLabel, touchFrame, zoneAt, type ControlsShown, type TouchFrame, type TouchInput, type TouchTaps } from '../game/touch';
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
-// Use, Crouch, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). The rules live in
-// game/touch.ts; this is their DOM.
+// Use, Crouch, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). While a scene plays
+// only the Skip button is up, held to skip, under the scene's own skip hint and ring. The rules live in game/touch.ts;
+// this is their DOM.
 
 type Tap = keyof TouchTaps;
 
@@ -12,8 +13,9 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
 
 /**
  * The touch controls, one layer of a run's UI. Every finger is tracked by its pointerId, so the stick, a look drag and
- * a button can all be held at once. Buttons take their own fingers and never start a look. Hidden (show(false)) when
- * not in touch mode and while a menu, the exit panel or the end screen is up; hiding lets go of every finger.
+ * a button can all be held at once. Buttons take their own fingers and never start a look. Hidden (show('none')) when
+ * not in touch mode and while a menu, the exit panel or the end screen is up; in a scene (show('skip')) the layer's
+ * `touch-filming` class leaves only Skip, and a finger anywhere else does nothing. Each change lets go of every finger.
  */
 export class TouchSource implements TouchInput {
   /** The run has the player: Start and Resume engage; Pause and a hidden tab let go. Touch mode's pointer lock. */
@@ -24,6 +26,8 @@ export class TouchSource implements TouchInput {
   private readonly use: HTMLButtonElement;
   private readonly crouch: HTMLButtonElement;
   private readonly fingers = new FingerTracker();
+  /** Which controls are up (show). */
+  private shown: ControlsShown = 'none';
   private readonly taps: Record<Tap, boolean> = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
   /** The Use button's verb; null dims it, and a tap on it does nothing. */
   private useLabel: string | null = null;
@@ -66,6 +70,7 @@ export class TouchSource implements TouchInput {
     button('touch-lantern', 'Lantern', 'lantern');
     button('touch-journal', 'Journal', 'journal');
     button('touch-pause', 'Pause', 'pause');
+    this.skipButton(doc);
     // A tap's click comes after the finger lifts, at the same spot, and by then the pause menu, the journal or the exit
     // panel can be up there: Pause would resume at once. The controls act on the press, so their fingers make no click.
     const noClick = (e: TouchEvent): void => {
@@ -82,8 +87,8 @@ export class TouchSource implements TouchInput {
   }
 
   poll(): TouchFrame {
-    // Crouched, the stick creeps (P2-R20); the Use finger still down holds Use.
-    const frame = touchFrame(this.fingers.take(), this.taps, this.crouched, this.fingers.useHeld);
+    // Crouched, the stick creeps (P2-R20); the Use finger still down holds Use, and the Skip finger holds the skip.
+    const frame = touchFrame(this.fingers.take(), this.taps, this.crouched, this.fingers.useHeld, this.fingers.skipHeld);
     this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = false;
     return frame;
   }
@@ -110,15 +115,46 @@ export class TouchSource implements TouchInput {
     this.crouch.textContent = crouchLabel(on);
   }
 
-  show(on: boolean): void {
-    if (on === !this.root.hidden) return;
-    this.root.hidden = !on;
-    if (!on) this.release();
+  /**
+   * Puts up all the controls, only Skip (a scene) or none. Every change lets go of every finger, so nothing walks on
+   * into a scene and a Skip finger still down never carries out of one.
+   */
+  show(which: ControlsShown): void {
+    if (which === this.shown) return;
+    this.shown = which;
+    this.root.hidden = which === 'none';
+    this.root.classList.toggle('touch-filming', which === 'skip');
+    this.release();
+  }
+
+  /**
+   * The Skip button, up only in a scene: held, not tapped. Its finger is tracked until it lifts, wherever it goes (its
+   * up and cancel bubble to the layer's own listeners, which let go of it). It has no words of its own: the scene's
+   * hint and ring are drawn over it (ui/cutscene, which takes no touches).
+   */
+  private skipButton(doc: Document): void {
+    const b = Object.assign(doc.createElement('button'), { className: 'touch-button touch-skip', textContent: '', type: 'button' });
+    b.setAttribute('aria-label', 'Hold to skip');
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!this.fingers.down(e.pointerId, e.clientX, e.clientY, 'skip')) return;
+      try {
+        b.setPointerCapture(e.pointerId);
+      } catch {
+        this.fingers.cancel(e.pointerId);
+        return;
+      }
+      b.classList.add('down');
+    });
+    const up = (): void => b.classList.remove('down');
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(type, up);
+    this.root.append(b);
   }
 
   private readonly onDown = (e: PointerEvent): void => {
     e.preventDefault();
-    if (e.button !== 0) return;
+    if (e.button !== 0 || this.shown === 'skip') return; // in a scene the stick and look are not there
     // Drawn either way: landing again under a stale pointerId lets go of what that finger held, even when refused.
     if (this.fingers.down(e.pointerId, e.clientX, e.clientY, zoneAt(e.clientX, this.root.clientWidth))) {
       try {

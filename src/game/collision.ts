@@ -107,9 +107,9 @@ class PosesAt {
   private gate?: number;
   /** Every lock standing, by edge: locksAt, once. */
   private locks?: Map<number, number>;
-  constructor(private readonly layout: Layout, private readonly tp: TimePoint, readonly corePose: number) {}
+  constructor(private readonly layout: Layout, private readonly tp: TimePoint, readonly corePose: number, private readonly held: boolean) {}
   shiftPose(id: number): number { return (this.shift ??= shiftPoseAt(this.layout, this.tp))[id]; }
-  gatePose(): number { return (this.gate ??= gatePoseAt(this.tp)); }
+  gatePose(): number { return (this.gate ??= gatePoseAt(this.tp, this.held)); }
   doorPose(vault: number): number { return vaultDoorPoseAt(this.layout.vaults[vault], this.tp); }
   /** The lock on `edge`: 0 while it is down in the floor. */
   lockPose(edge: number): number {
@@ -249,16 +249,17 @@ const PROP_NEAR = CONFIG.CELL;
  * The walls at `tp`: fixed walls, the boundary and the solid props within PROP_NEAR (cached per world, the props
  * bucketed by cell), plus the moving pieces at their poses. Only props and movers listed in the cell of (x, z) are
  * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): 1 while the
- * run has it shut. It is required, never a default (I3).
+ * run has it shut. It is required, never a default (I3). `held` is RunWalls.gatesHeld: the gates stand open all night, so
+ * their leaves have no box (a ruled exception to I3, as the story is the only thing that holds them).
  */
-export function liveBoxSource(world: World, tp: TimePoint, corePose: number): BoxSource {
+export function liveBoxSource(world: World, tp: TimePoint, corePose: number, held = false): BoxSource {
   let parts = liveParts.get(world);
   if (!parts) {
     const props = byCell(propBoxes(world), PROP_NEAR);
     liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props, movers: byCell(buildMovers(world), 0) }));
   }
   const { fixed, props, movers } = parts;
-  const poses = new PosesAt(world, tp, corePose);
+  const poses = new PosesAt(world, tp, corePose, held);
   const g = PROP_NEAR;
   return (x, z) => {
     const out = fixed(x, z);

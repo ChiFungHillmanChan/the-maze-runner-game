@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, toastMs } from '../../src/ui/hud';
+import type { StoryHud } from '../../src/story/beat';
+import {
+  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, toastMs, type HudState,
+} from '../../src/ui/hud';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -51,4 +54,90 @@ test('toastMs: a short toast keeps its 2.5 s, a long one stays to be read, and n
   expect(toastMs('x'.repeat(10_000))).toBe(TOAST_MAX_MS);
   // Never shorter for a longer text.
   expect(toastMs('x'.repeat(120))).toBeGreaterThanOrEqual(toastMs('x'.repeat(60)));
+});
+
+/** A stand-in for the DOM the HUD builds into: it records class names, text, hidden and style, and nothing more. */
+class El {
+  className = '';
+  textContent = '';
+  hidden = false;
+  readonly kids: El[] = [];
+  readonly style: Record<string, string> = {};
+  readonly attrs: Record<string, string> = {};
+  readonly classList = { toggle: () => {}, add: () => {}, remove: () => {} };
+  constructor(readonly ownerDocument: unknown) {}
+  appendChild(c: El): El {
+    this.kids.push(c);
+    return c;
+  }
+  append(...cs: El[]): void {
+    this.kids.push(...cs);
+  }
+  setAttribute(k: string, v: string): void {
+    this.attrs[k] = v;
+  }
+  /** The first element below this one (or itself) with `cls` among its class names. */
+  find(cls: string): El | undefined {
+    if (this.className.split(' ').includes(cls)) return this;
+    for (const k of this.kids) {
+      const f = k.find(cls);
+      if (f) return f;
+    }
+    return undefined;
+  }
+}
+
+const state = (story: StoryHud | null): HudState => ({
+  yaw: 0, stamina: 1, day: 1, phase: 'day', phaseProgress: 0, pages: 0, prompt: null, toast: null, crouched: false, fed: false, duty: null, story,
+});
+
+test('the HUD draws the objective, meter and items only when given', () => {
+  const doc: { createElement(): El; createElementNS(): El } = { createElement: () => new El(doc), createElementNS: () => new El(doc) };
+  const root = new El(doc);
+  const hud = new Hud(root as unknown as HTMLElement);
+  const objective = root.find('hud-objective')!;
+  const meter = root.find('hud-story-meter')!;
+  const items = root.find('hud-items')!;
+
+  // Nothing given, as in every game before the story speaks: all three stay hidden.
+  hud.update(state(null));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([true, true, true]);
+  hud.update(state({ objective: null, meter: null, items: null }));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([true, true, true]);
+
+  hud.update(state({ objective: 'Ask Ewan to build the fire.', meter: { label: 'Listening', value: 0.4 }, items: 'Core 1' }));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([false, false, false]);
+  expect(objective.textContent).toBe('Ask Ewan to build the fire.');
+  expect(meter.find('hud-meter-label')!.textContent).toBe('Listening');
+  expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(0.400)');
+  expect(items.textContent).toBe('Core 1');
+
+  // Only the objective: the meter and items hide again; a meter value past 1 is held at the bar's end.
+  hud.update(state({ objective: 'Find the door.', meter: null, items: null }));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([false, true, true]);
+  hud.update(state({ objective: null, meter: { label: 'Listening', value: 7 }, items: null }));
+  expect([objective.hidden, meter.hidden]).toEqual([true, false]);
+  expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(1.000)');
+});
+
+test('the story meter writes only on change, and a label holding a bar is kept whole', () => {
+  const doc: { createElement(): El; createElementNS(): El } = { createElement: () => new El(doc), createElementNS: () => new El(doc) };
+  const root = new El(doc);
+  const hud = new Hud(root as unknown as HTMLElement);
+  const meter = root.find('hud-story-meter')!;
+  const label = meter.find('hud-meter-label')!;
+  const fill = meter.find('hud-meter-fill')!;
+  let writes = 0;
+  let transform = '';
+  Object.defineProperty(fill.style, 'transform', { get: () => transform, set: (v: string) => ((transform = v), writes++) });
+
+  const given = (value: number): HudState => state({ objective: null, meter: { label: 'Heard | seen', value }, items: null });
+  hud.update(given(0.5));
+  expect(label.textContent).toBe('Heard | seen');
+  expect(transform).toBe('scaleX(0.500)');
+  hud.update(given(0.5));
+  hud.update(given(0.5));
+  expect(writes).toBe(1);
+  hud.update(given(0.75));
+  expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
 });
