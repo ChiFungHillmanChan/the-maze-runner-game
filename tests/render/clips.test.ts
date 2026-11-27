@@ -268,3 +268,39 @@ test("on the pack's rig, chop lifts both fists over the head and strikes down in
   expect(d.below).toBeLessThan(0); // and always below the chest
   expect(d.head).toBeGreaterThan(0.08); // bending over it
 });
+
+// The code clips are pinned: every track's name, times and values, hashed (FNV-1a over the bytes) from the code before
+// the clips were made cheaper, on the pack's real Walk and Idle, so any later change to how they are built shows here.
+
+/** FNV-1a over a typed array's bytes. */
+function fnv(a: ArrayBufferView): number {
+  const bytes = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
+  return h;
+}
+
+const PINNED_CLIPS: Record<string, { duration: number; tracks: number; names: number; times: number; values: number }> = {
+  crouchWalk: {duration: 1.25, tracks: 69, names: 3150629060, times: 3865377283, values: 1554575387},
+  talk: {duration: 3, tracks: 69, names: 3150629060, times: 3984169845, values: 3530736352},
+  chop: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 2169331737},
+  dig: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 3479460200},
+};
+
+test('the code clips on the pack\'s Walk and Idle are the tracks they always were', async () => {
+  const anims = (await parseGlb('anims.glb')).animations;
+  const rig = { walk: anims.find((c) => c.name === 'Walk')!, idle: anims.find((c) => c.name === 'Idle')! };
+  const got: typeof PINNED_CLIPS = {};
+  for (const name of ['crouchWalk', 'talk', 'chop', 'dig'] as const) {
+    const clip = codeClip(name, rig);
+    const sum = (f: (t: THREE.KeyframeTrack) => number) => clip.tracks.reduce((h, t) => (Math.imul(h, 31) + f(t)) >>> 0, 7);
+    got[name] = {
+      duration: clip.duration,
+      tracks: clip.tracks.length,
+      names: fnv(new TextEncoder().encode(clip.tracks.map((t) => t.name).join('|'))),
+      times: sum((t) => fnv(t.times)),
+      values: sum((t) => fnv(t.values)),
+    };
+  }
+  expect(got).toEqual(PINNED_CLIPS);
+});

@@ -183,19 +183,21 @@ function overIdle(idle: THREE.AnimationClip, name: string, seconds: number, gest
     const interpolant = (track as Track & { createInterpolant(): THREE.Interpolant }).createInterpolant();
     const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name);
     const own = propertyName === 'quaternion' ? turns.get(nodeName) : undefined;
-    const values: number[] = [];
-    for (const t of times) {
-      const phase = t / seconds;
+    // Written straight into the track's own buffer (the type KeyframeTrack keeps), not pushed value by value.
+    const size = interpolant.valueSize;
+    const values = new Float32Array(times.length * size);
+    for (let k = 0; k < times.length; k++) {
+      const phase = times[k] / seconds;
       const v = interpolant.evaluate(phase * idle.duration);
       if (!own) {
-        values.push(...v);
+        values.set(v, k * size);
         continue;
       }
       q.fromArray(v);
       for (const g of own) q.multiply(turn.setFromAxisAngle(g.axis, THREE.MathUtils.degToRad(g.degrees(phase))));
-      values.push(q.x, q.y, q.z, q.w);
+      q.toArray(values, k * size);
     }
-    const Kind = track.constructor as new (name: string, times: number[], values: number[]) => Track;
+    const Kind = track.constructor as new (name: string, times: number[], values: Float32Array) => Track;
     return new Kind(track.name, times, values);
   });
   return new THREE.AnimationClip(name, seconds, tracks);
@@ -257,7 +259,7 @@ function bendLeg(
   const atUpper = sampler(upperPos), atUpperRot = sampler(upperRot), atLower = sampler(lowerPos), atLowerRot = sampler(lowerRot);
   const atFoot = sampler(footPos);
   const times = Array.from(upperRot.times);
-  const upperOut: number[] = [], lowerOut: number[] = [];
+  const upperOut = new Float32Array(4 * times.length), lowerOut = new Float32Array(4 * times.length);
   const P = new THREE.Vector3(), Pq = new THREE.Quaternion(), U = new THREE.Vector3(), Uq = new THREE.Quaternion();
   const L = new THREE.Vector3(), Lq = new THREE.Quaternion(), F = new THREE.Vector3();
   const H0 = new THREE.Vector3(), K0 = new THREE.Vector3(), H1 = new THREE.Vector3(), K1 = new THREE.Vector3();
@@ -266,7 +268,8 @@ function bendLeg(
   const to = new THREE.Vector3(), swing = new THREE.Quaternion(), inv = new THREE.Quaternion();
   const shins: number[] = [];
 
-  for (const t of times) {
+  for (let k = 0; k < times.length; k++) {
+    const t = times[k];
     atPelvis(t, P);
     if (atPelvisRot) atPelvisRot(t, Pq);
     else Pq.identity();
@@ -315,8 +318,8 @@ function bendLeg(
     shin1.premultiply(swing.setFromUnitVectors(from, to));
 
     // Back to each bone's own parent: the thigh's is the pelvis, the shin's the thigh.
-    inv.copy(Pq).invert().multiply(thigh1).toArray(upperOut, upperOut.length);
-    inv.copy(thigh1).invert().multiply(shin1).toArray(lowerOut, lowerOut.length);
+    inv.copy(Pq).invert().multiply(thigh1).toArray(upperOut, 4 * k);
+    inv.copy(thigh1).invert().multiply(shin1).toArray(lowerOut, 4 * k);
   }
 
   const shortest = Math.min(...shins), longest = Math.max(...shins);
