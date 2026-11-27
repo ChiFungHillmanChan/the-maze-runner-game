@@ -5,7 +5,7 @@ import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { SECTORS } from '../../src/core/sectors';
 import { npcDef } from '../../src/people/cast';
 import {
-  chartIndexes, lastDusk, movedLastNight, rotaFor, zoneGap, zoneOf, type Rota, type RotaEntry, type RunnerHistory,
+  chartIndexes, lastDusk, movedLastNight, rotaFor, rotaOfDay, zoneGap, zoneOf, type Rota, type RotaEntry, type RunnerHistory,
 } from '../../src/people/rota';
 import { GATE_ZONE, NPC_RUNNERS, type PlayerRun, type RunnerId } from '../../src/people/runnerTypes';
 
@@ -46,9 +46,6 @@ function permutations<T>(a: readonly T[]): T[][] {
 
 /** Everyone alive, and every NPC runner home at every dusk; the player a runner. */
 const HOME: RunnerHistory = { player: () => 'runs', aliveOn: () => true, homeAtDusk: () => true };
-/** Day `d`'s rota as chartIndexes takes it from the history. */
-const rotaOf = (W: Layout, d: number, h: RunnerHistory): Rota =>
-  rotaFor(W.seed, d, movedLastNight(W, d), h.player(d), (id) => h.aliveOn(id, d));
 
 test("movedLastNight is the union of last night's three waves' zones, and nothing on day 1", () => {
   for (const W of WORLDS) {
@@ -195,6 +192,18 @@ test('the same seed and day give the same rota', async () => {
   expect(Object.isFrozen(first[0].unrun)).toBe(true);
 });
 
+test("rotaOfDay is rotaFor on the day's moved zones, the player's status and who the history says can run", () => {
+  const lost: RunnerHistory = { player: () => 'runs', aliveOn: (id) => id !== 'ivo', homeAtDusk: () => true };
+  for (const W of WORLDS) {
+    for (const day of DAYS) {
+      expect(rotaOfDay(W, HOME, day)).toBe(rotaFor(W.seed, day, movedLastNight(W, day), 'runs', ALL_ALIVE));
+      const without = rotaOfDay(W, lost, day);
+      expect(without).toBe(rotaFor(W.seed, day, movedLastNight(W, day), 'runs', (id) => id !== 'ivo'));
+      expect(zoneOf(without, 'ivo')).toBeNull();
+    }
+  }
+});
+
 test("by day the chart stands at yesterday's dusk; from dusk on it holds today's run", () => {
   for (const W of WORLDS) {
     expect(Array.from(chartIndexes(W, { day: 1, phase: 'day', t: 300 }, HOME))).toEqual(ZONES.map(() => 0));
@@ -204,8 +213,8 @@ test("by day the chart stands at yesterday's dusk; from dusk on it holds today's
       const byDay = chartIndexes(W, { day: d, phase: 'day', t: 300 }, HOME);
       const atDusk = chartIndexes(W, { day: d, phase: 'dusk', t: 1 }, HOME);
       expect(byDay).toHaveLength(SECTORS.length);
-      for (const e of npcEntries(rotaOf(W, d - 1, HOME))) expect(byDay[e.zone]).toBe((d - 2) * WAVES);
-      for (const e of npcEntries(rotaOf(W, d, HOME))) expect(atDusk[e.zone]).toBe((d - 1) * WAVES);
+      for (const e of npcEntries(rotaOfDay(W, HOME, d - 1))) expect(byDay[e.zone]).toBe((d - 2) * WAVES);
+      for (const e of npcEntries(rotaOfDay(W, HOME, d))) expect(atDusk[e.zone]).toBe((d - 1) * WAVES);
       expect(Math.max(...byDay)).toBe((d - 2) * WAVES);
       expect(Math.max(...atDusk)).toBe((d - 1) * WAVES);
       // The night and the dawn keep the dusk's chart.
@@ -226,7 +235,7 @@ test('a zone\'s chart is the state of the last day an NPC runner came home from 
     for (const last of [3, 9, 12, 20]) {
       const chart = chartIndexes(W, dusk(last), h);
       for (const z of ZONES) {
-        const chartedBy = (d: number) => npcEntries(rotaOf(W, d, h)).some((e) => e.zone === z && h.homeAtDusk(e.who, d));
+        const chartedBy = (d: number) => npcEntries(rotaOfDay(W, h, d)).some((e) => e.zone === z && h.homeAtDusk(e.who, d));
         const later = Array.from({ length: last }, (_, i) => i + 1).filter((d) => d > chart[z] / WAVES + 1);
         expect(later.some(chartedBy), `zone ${z} by dusk ${last}`).toBe(false);
         // A chart past day 1's state is a day some NPC runner ran the zone and came home.
@@ -238,7 +247,7 @@ test('a zone\'s chart is the state of the last day an NPC runner came home from 
   const W = WORLDS[0];
   const fromDay5: RunnerHistory = { ...HOME, homeAtDusk: (_, d) => d <= 5 };
   const within = chartIndexes(W, dusk(5 + LOOK_BACK - 1), fromDay5);
-  for (const e of npcEntries(rotaOf(W, 5, fromDay5))) expect(within[e.zone]).toBe(4 * WAVES);
+  for (const e of npcEntries(rotaOfDay(W, fromDay5, 5))) expect(within[e.zone]).toBe(4 * WAVES);
   expect(Array.from(chartIndexes(W, dusk(5 + LOOK_BACK), fromDay5))).toEqual(ZONES.map(() => 0));
 });
 
@@ -247,7 +256,7 @@ test("a runner kept out or lost doesn't chart: their zone keeps its older chart"
   const keptOut: RunnerHistory = { ...HOME, homeAtDusk: (id, d) => !(id === 'ivo' && d === D) };
   const lost: RunnerHistory = { ...HOME, aliveOn: (id, d) => !(id === 'ivo' && d > D), homeAtDusk: (id, d) => !(id === 'ivo' && d >= D) };
   for (const W of WORLDS) {
-    const z = zoneOf(rotaOf(W, D, HOME), 'ivo')!;
+    const z = zoneOf(rotaOfDay(W, HOME, D), 'ivo')!;
     const home = chartIndexes(W, dusk(D), HOME);
     const before = chartIndexes(W, dusk(D - 1), HOME);
     expect(home[z]).toBe((D - 1) * WAVES);
@@ -258,7 +267,7 @@ test("a runner kept out or lost doesn't chart: their zone keeps its older chart"
       for (const o of ZONES) if (o !== z) expect(chart[o]).toBe(home[o]);
     }
     // Lost, Ivo is on no rota after that day, so he charts nothing again.
-    for (const d of [D + 1, D + 2]) expect(zoneOf(rotaOf(W, d, lost), 'ivo')).toBeNull();
+    for (const d of [D + 1, D + 2]) expect(zoneOf(rotaOfDay(W, lost, d), 'ivo')).toBeNull();
   }
 });
 

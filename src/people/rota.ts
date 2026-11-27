@@ -145,6 +145,15 @@ export interface RunnerHistory {
   homeAtDusk(id: RunnerId, day: number): boolean;
 }
 
+/**
+ * Day `day`'s rota as the history gives it: who can run is read from the history (`aliveOn`: alive, and not kept out the
+ * dusk before), the player's status from `player`, and the zones that moved the night before from the world. The one place
+ * a day's rota is built from the history; the chart, the runner system and Phase 4 all ask it.
+ */
+export function rotaOfDay(world: Layout, h: RunnerHistory, day: number): Rota {
+  return rotaFor(world.seed, day, movedLastNight(world, day), h.player(day), (id) => h.aliveOn(id, day));
+}
+
 /** The last dusk the runners have come home at: yesterday's by day, today's from dusk on. 0 on day 1 by day. */
 export function lastDusk(tp: TimePoint): number {
   return tp.phase === 'day' ? tp.day - 1 : tp.day;
@@ -160,7 +169,7 @@ export function chartIndexes(world: Layout, tp: TimePoint, h: RunnerHistory): In
   let unset = ZONE_COUNT;
   const last = lastDusk(tp);
   for (let d = last; d >= 1 && d > last - CONFIG.RUNNERS.lookBack && unset > 0; d--) {
-    const rota = rotaFor(world.seed, d, movedLastNight(world, d), h.player(d), (id) => h.aliveOn(id, d));
+    const rota = rotaOfDay(world, h, d);
     for (const e of rota.entries) {
       if (e.who === 'player' || chart[e.zone] >= 0 || !h.homeAtDusk(e.who, d)) continue;
       chart[e.zone] = (d - 1) * WAVES;
