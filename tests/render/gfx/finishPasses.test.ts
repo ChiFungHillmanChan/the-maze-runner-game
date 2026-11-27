@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { COMBINE_FRAGMENT, CONTRAST_PIVOT, FINISH_LOOK, GRADE_FRAGMENT, VIGNETTE_LIGHT, contrastCurve, vignetteFor } from '../../../src/render/gfx/finishPasses';
+import * as passes from '../../../src/render/gfx/finishPasses';
+import { COMBINE_FRAGMENT, CONTRAST_PIVOT, FINISH_LOOK, FULL_LIGHT, GRADE_FRAGMENT, contrastCurve, lightShare, vignetteFor } from '../../../src/render/gfx/finishPasses';
 
 describe('the finishing passes', () => {
   test('the look is the mockup\'s (look C), the bloom threshold at 2.5 (R3-3); AO at half size with 8 + 8 samples (R3-14)', () => {
@@ -44,17 +45,22 @@ describe('the finishing passes', () => {
     expect(GRADE_FRAGMENT).toMatch(/vignette/);
   });
 
-  test('R3-4: the vignette fades with the scene\'s own light: none by night or in the story\'s dark, whole by day', () => {
+  test('R3-17: the vignette follows the light share (1 − night) × dim, squared: whole by day, none by night or in the story\'s dark', () => {
     const whole = FINISH_LOOK.grade.vignette;
-    expect(VIGNETTE_LIGHT).toEqual({ none: 0.36, whole: 1.15 }); // sky.ts: the night's ambient, the morning's and evening's
-    expect(vignetteFor(0.36)).toBe(0); // night
-    expect(vignetteFor(0.1)).toBe(0);
-    expect(vignetteFor(1.15 * 0.05)).toBe(0); // a day scene's lights all the way down (dimLights(0))
-    expect(vignetteFor(1.15)).toBeCloseTo(whole, 12);
-    expect(vignetteFor(1.3)).toBeCloseTo(whole, 12); // noon: never more than whole
-    expect(vignetteFor((0.36 + 1.15) / 2)).toBeCloseTo(whole / 4, 12); // it fades faster than the light: the square of its share
-    const at = [0, 0.2, 0.36, 0.5, 0.8, 1, 1.15, 2].map(vignetteFor);
-    expect(at).toEqual([...at].sort((a, b) => a - b)); // never less vignette in more light
+    expect(whole).toBe(0.32);
+    expect(vignetteFor({ night: 0, dim: 1 })).toBe(whole); // by day, no scene
+    expect(vignetteFor(FULL_LIGHT)).toBe(whole);
+    expect(vignetteFor({ night: 1, dim: 1 })).toBe(0); // night
+    expect(vignetteFor({ night: 0, dim: 0 })).toBe(0); // a story scene at level 0
+    expect(vignetteFor({ night: 0.5, dim: 1 })).toBeCloseTo(whole / 4, 12); // the square of the share: it fades faster than the light
+    expect(vignetteFor({ night: 0, dim: 0.5 })).toBeCloseTo(whole / 4, 12);
+    expect(lightShare({ night: 0.5, dim: 0.5 })).toBeCloseTo(0.25, 12);
+    expect([vignetteFor({ night: -1, dim: 2 }), vignetteFor({ night: 2, dim: 1 }), vignetteFor({ night: 0, dim: -1 })]).toEqual([whole, 0, 0]); // clamped
+    const byNight = [0, 0.2, 0.35, 0.5, 0.8, 1].map((night) => vignetteFor({ night, dim: 1 }));
+    expect(byNight).toEqual([...byNight].sort((a, b) => b - a)); // never more vignette in a darker sky
+    const byDim = [0, 0.2, 0.5, 0.8, 1].map((dim) => vignetteFor({ night: 0, dim }));
+    expect(byDim).toEqual([...byDim].sort((a, b) => a - b));
+    expect('VIGNETTE_LIGHT' in passes).toBe(false); // the lights' intensities are no longer read (Task 5 re-balances them)
   });
 
   test('nothing carries a frame into the next (story rule 1): no history texture in either pass', () => {

@@ -26,21 +26,34 @@ export const FINISH_LOOK = {
 } as const;
 
 /**
- * The hemisphere light's intensity (the Sky's ambient light, times dimLights' share in a story scene) at which the
- * vignette is gone, and at which it is whole: sky.ts's night ambient and its morning's and evening's.
+ * What the grade's vignette reads each frame, written afresh with no allocation (R3-17): the Sky's `night` (0 by day,
+ * 1 at night), which the scene's sky hook writes, setting `dim` back to 1; then `dim`, the frame's dimLights level, which
+ * a story scene's dimLights writes after it. Never the lights' own intensities, which Task 5 re-balances.
  */
-export const VIGNETTE_LIGHT = { none: 0.36, whole: 1.15 } as const;
+export interface LightShare {
+  night: number;
+  dim: number;
+}
+
+/** A frame with all its light: what the vignette reads while no run is bound. */
+export const FULL_LIGHT: Readonly<LightShare> = Object.freeze({ night: 0, dim: 1 });
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+
+/** The frame's share of the full light, 0..1: (1 − night) × dim, each clamped to 0..1. */
+export function lightShare(l: Readonly<LightShare>): number {
+  return (1 - clamp01(l.night)) * clamp01(l.dim);
+}
 
 /**
- * The grade's vignette under a hemisphere light of `intensity` (R3-4): FINISH_LOOK's by day, none by night or in the
- * story's dark, and in between by the square of the light's share of the way, so it fades faster than the light and a
- * dim frame (a lamp-lit story scene, the dusk) loses little light at its edges, where a Husk may stand: they stay as
- * light on Medium and up as on Low. A fixed function of the scene's own light, never measured from the frame.
+ * The grade's vignette for a frame of light `l` (R3-4, R3-17): FINISH_LOOK's by day, none by night or in the story's
+ * dark, and in between by the square of the light's share, so it fades faster than the light and a dim frame (a
+ * lamp-lit story scene, the gloaming) loses little light at its edges, where a Husk may stand. A fixed function of the
+ * Sky's values and the scene's dimming, never measured from the frame.
  */
-export function vignetteFor(intensity: number): number {
-  const { none, whole } = VIGNETTE_LIGHT;
-  const share = Math.min(1, Math.max(0, (intensity - none) / (whole - none)));
-  return FINISH_LOOK.grade.vignette * share * share;
+export function vignetteFor(l: Readonly<LightShare>): number {
+  const s = lightShare(l);
+  return FINISH_LOOK.grade.vignette * s * s;
 }
 
 /** The grade's contrast pivots on this linear value: below it, nothing changes (R3-4). */

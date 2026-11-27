@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FINISH_LOOK, VIGNETTE_LIGHT, combinePass, gradePass, numberDraws, vignetteFor, type QuadPass } from './finishPasses';
+import { FINISH_LOOK, FULL_LIGHT, combinePass, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
 import { ShadowWarm } from './shadowWarm';
 
@@ -49,8 +49,8 @@ export class Finish {
   private height = 1;
   /** The frame being drawn's number (info.render.frame), which every draw in it is numbered as: see draw. */
   private frame = 0;
-  /** The run's hemisphere light, whose intensity the grade's vignette follows (vignetteFor); null while unbound. */
-  private light: THREE.Light | null = null;
+  /** The run's light share, which the grade's vignette follows (vignetteFor, R3-17); null while unbound. */
+  private light: Readonly<LightShare> | null = null;
   /** What GTAO holds while no run is bound, so a run that ended is not kept. */
   private readonly standIn = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() };
   /** The run's scene and camera, which compile's shadow warm draw draws (R3-15); null while unbound. */
@@ -99,9 +99,9 @@ export class Finish {
 
   /**
    * A run's scene and camera are drawn from now on (createScene): GTAO reads the camera's projection at each draw, and
-   * the grade's vignette the hemisphere `light`'s intensity, which the Sky and dimLights set (R3-4).
+   * the grade's vignette `light`, the light share the scene's sky hook and dimLights write each frame (R3-17).
    */
-  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: THREE.Light): void {
+  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>): void {
     this.scene = scene;
     this.camera = camera;
     this.gtao.scene = scene;
@@ -230,8 +230,8 @@ export class Finish {
    * Runs the finishing passes on the scene drawn into `target`, and returns the target holding the finished picture:
    * AO from the scene target's depth, the combine into `a` (whenever AO or bloom runs: bloom must not read the
    * multisampled scene target, nor add itself into it), bloom added onto `a`, then the grade from `a` into `b`, its
-   * vignette from the bound light as it is now. `all`
-   * runs every pass whatever the plan (compile's warm-up). With none to run, `target` itself.
+   * vignette from the bound light share as it is now. `all` runs every pass whatever the plan (compile's warm-up).
+   * With none to run, `target` itself.
    */
   private finishOn(target: THREE.WebGLRenderTarget, swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget], all: boolean): THREE.WebGLRenderTarget {
     const r = this.renderer;
@@ -243,7 +243,7 @@ export class Finish {
     let shown = a;
     if (bloom) this.bloom.render(r, a, a, 0, false); // adds itself onto its read buffer
     if (grade) {
-      this.grade.material.uniforms.vignette.value = vignetteFor(this.light?.intensity ?? VIGNETTE_LIGHT.whole);
+      this.grade.material.uniforms.vignette.value = vignetteFor(this.light ?? FULL_LIGHT);
       this.grade.render(r, b, a);
       shown = b;
     }

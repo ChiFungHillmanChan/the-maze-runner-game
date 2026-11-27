@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
 import { Finish, floatTargets } from '../../../src/render/gfx/finish';
-import { FINISH_LOOK, vignetteFor } from '../../../src/render/gfx/finishPasses';
+import { FINISH_LOOK, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { fakeRenderer } from '../fakeRenderer';
@@ -21,11 +21,11 @@ const materialOf = (d: Drawn): THREE.Material | undefined => d.material;
 /** A uniform's value at the draw, in the material it drew with, by its name: undefined where it has none. */
 const input = (d: Drawn, name: string): unknown => d.uniforms?.[name];
 
-/** A Finish on a fresh fake renderer, bound to a scene and its hemisphere light. */
+/** A Finish on a fresh fake renderer, bound to a scene and its light share (a day's: no night, no dimming). */
 function rig(float = true) {
   const fr = fakeRenderer({ float });
   const f = Finish.for(fr.renderer);
-  const light = new THREE.HemisphereLight(0xffffff, 0x000000, 1.3);
+  const light: LightShare = { night: 0, dim: 1 };
   const scene = new THREE.Scene();
   f.bind(scene, new THREE.PerspectiveCamera(), light);
   return { f, fr, r: fr.renderer, light, scene };
@@ -222,18 +222,20 @@ describe('the Finish', () => {
     expect(r.getRenderTarget()).toBeNull();
   });
 
-  test('R3-4: the grade\'s vignette follows the bound light, read afresh at each draw', () => {
+  test('R3-17: the grade\'s vignette follows the bound light share, read afresh at each draw', () => {
     const { f, fr, r, light } = rig();
     f.apply(finishPlan(high, high, true));
-    const drawAt = (intensity: number): void => {
-      light.intensity = intensity;
+    const drawAt = (night: number, dim: number): void => {
+      light.night = night;
+      light.dim = dim;
       f.draw(() => r.render(new THREE.Scene(), new THREE.PerspectiveCamera()));
     };
-    drawAt(1.3); // day
-    drawAt(0.36); // night
-    drawAt(0.755);
+    drawAt(0, 1); // day
+    drawAt(1, 1); // night
+    drawAt(0, 0); // a story scene's dark
+    drawAt(0.35, 1); // the ember light
     const vignettes = fr.draws.filter((d) => input(d, 'vignette') !== undefined).map((d) => input(d, 'vignette'));
-    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, vignetteFor(0.755)]);
+    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0, 0, vignetteFor({ night: 0.35, dim: 1 })]);
   });
 
   test('Medium: no AO, but the combine still guards the picture for bloom; the grade follows', () => {
@@ -296,14 +298,14 @@ describe('the Finish', () => {
     f.apply(finishPlan(high, high, true));
     const ao = f.passes.ao as GTAOPass;
     const runScene = new THREE.Scene(), runCamera = new THREE.PerspectiveCamera();
-    f.bind(runScene, runCamera, new THREE.HemisphereLight());
+    f.bind(runScene, runCamera, { night: 0, dim: 1 });
     const freed = vi.fn();
     ao.pdRenderTarget.addEventListener('dispose', freed);
     f.unbind();
     expect(freed).toHaveBeenCalled();
     expect([ao.scene === runScene, ao.camera === runCamera]).toEqual([false, false]); // the run that ended is let go
     const camera = new THREE.PerspectiveCamera();
-    f.bind(new THREE.Scene(), camera, new THREE.HemisphereLight());
+    f.bind(new THREE.Scene(), camera, { night: 0, dim: 1 });
     expect(f.passes.ao).toBe(ao);
     expect(ao.camera).toBe(camera);
   });
@@ -329,7 +331,7 @@ describe('the Finish', () => {
     f.unbind();
     expect(f.sceneTarget).toBeNull();
     expect(freed).toHaveBeenCalled();
-    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), new THREE.HemisphereLight());
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), { night: 0, dim: 1 });
     f.apply(finishPlan(high, high, true));
     expect(f.sceneTarget).not.toBeNull();
     expect(f.sceneTarget).not.toBe(old);

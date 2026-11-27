@@ -5,7 +5,7 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish } from '../../src/render/gfx/finish';
-import { FINISH_LOOK } from '../../src/render/gfx/finishPasses';
+import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
 import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
 import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
 import { presetValues } from '../../src/render/gfx/settings';
@@ -440,14 +440,53 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(info.render.frame).toBe(start + 2);
   });
 
-  test('R3-4: the grade\'s vignette follows the hemisphere light the Sky and dimLights set: none in the story\'s dark', () => {
-    const { kit, fake } = rig('high');
-    kit.lights.hemi.intensity = 1.3; // noon's ambient
-    kit.draw();
-    kit.dimLights(0);
-    kit.draw();
-    const vignettes = fake.draws.filter((d) => d.uniforms?.vignette !== undefined).map((d) => d.uniforms?.vignette);
-    expect(vignettes).toEqual([FINISH_LOOK.grade.vignette, 0]);
+  describe('R3-17: the grade\'s vignette follows the Sky\'s night and the scene\'s dimming, never the lights\' intensities', () => {
+    const noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+    const night = skyAt({ day: 1, phase: 'night', t: CONFIG.NIGHT / 2 });
+    const vignettes = (fake: ReturnType<typeof rig>['fake']): unknown[] =>
+      fake.draws.filter((d) => d.uniforms?.vignette !== undefined).map((d) => d.uniforms?.vignette);
+    const frame = (kit: ReturnType<typeof rig>['kit'], sky: typeof noon, ...levels: number[]): void => {
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      for (const l of levels) kit.dimLights(l);
+      kit.draw();
+    };
+
+    test('by day with no scene, the whole of it; at night, none; at a story scene\'s level 0, none', () => {
+      const { kit, fake } = rig('high');
+      expect([noon.night, night.night]).toEqual([0, 1]);
+      frame(kit, noon);
+      frame(kit, night);
+      frame(kit, noon, 0);
+      frame(kit, noon); // the next frame has no scene: the hook sets dim back to 1
+      expect(vignettes(fake)).toEqual([FINISH_LOOK.grade.vignette, 0, 0, FINISH_LOOK.grade.vignette]);
+    });
+
+    test('two dimLights calls in a frame do not compound', () => {
+      const { kit, fake } = rig('high');
+      frame(kit, noon, 0.5, 0.5);
+      frame(kit, noon, 0.5);
+      const v = vignettes(fake);
+      expect(v[0]).toBeCloseTo(vignetteFor({ night: 0, dim: 0.5 }), 12);
+      expect(v[0]).toBe(v[1]);
+    });
+
+    test('the hemisphere light\'s intensity, the ambient, the environment light and the exposure leave it as it is', () => {
+      const { kit, fake } = rig('high');
+      frame(kit, noon);
+      frame(kit, { ...noon, ambient: 0.33, env: 0.05, exposure: 2.4 }); // Task 5's fill-light day, say
+      applySky(noon, kit.lights, kit.scene, skyView(noon).background);
+      kit.lights.hemi.intensity = 0.1;
+      kit.draw();
+      expect(vignettes(fake)).toEqual([FINISH_LOOK.grade.vignette, FINISH_LOOK.grade.vignette, FINISH_LOOK.grade.vignette]);
+    });
+
+    test('the dusk phase\'s values, as the report gives them', () => {
+      const at = (phase: Phase, t: number) => vignetteFor({ night: skyAt({ day: 1, phase, t }).night, dim: 1 });
+      expect(at('dusk', CONFIG.DUSK / 3)).toBeCloseTo(0.32, 12); // dusk: the DUSK keyframe, night 0
+      expect(at('dusk', CONFIG.DUSK - CONFIG.GATE_CLOSE)).toBeCloseTo(0.32 * 0.65 ** 2, 12); // ember: night 0.35
+      expect(at('dusk', 0.92 * CONFIG.DUSK)).toBeCloseTo(0.32 * 0.2 ** 2, 12); // gloam: night 0.8
+      expect(at('dawn', CONFIG.DAWN / 2)).toBeCloseTo(0.32 * 0.5 ** 2, 12); // dawn: night 0.5
+    });
   });
 
   test('R3-15: shadows turned on later ask for a compile, and that compile warms the shadow pass, offscreen', () => {
