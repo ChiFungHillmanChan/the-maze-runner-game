@@ -18,7 +18,7 @@ import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import { ABANDON, NOISE_LURE_EVERY, cacheSpot, makeRescueBeats, slabPose } from '../../src/story/beats/rescue';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
-import { gatesShutIn, homeMetres, rescueSite, rescueWindow, type RescueSite } from '../../src/story/sites';
+import { gateLines, gatesShutIn, homeMetres, insideGate, rescueSite, rescueWindow, type RescueSite } from '../../src/story/sites';
 import { newStory, type RescueState, type StorySave } from '../../src/story/state';
 
 // The rescue (beat 8, C13 to C15): it starts late on a runner's day, Ivo is found and kept out, help carries him to his
@@ -469,7 +469,7 @@ describe('the dawn', () => {
     const there = r.step(r.ctx(day(DAY + 1, 60), cellCenter(cache)));
     expect(there.stage.map((s) => s.role.kind)).toEqual(['follow']);
     // Walked in, he is home.
-    const walked = r.ctx(day(DAY + 1, 90), yard);
+    const walked = r.ctx(day(DAY + 1, 90), yard, { poses: [pose('ivo', yard)] });
     const arrived = r.step(walked);
     expect(scenes(arrived.cues)).toEqual(['rescueHome']);
     expect(hasFlag(r.people, F.home)).toBe(true);
@@ -522,13 +522,83 @@ describe('the dawn', () => {
     setFlag(r.people, F.help, DAY + 2);
     r.step(r.ctx(day(DAY + 2, 60), ivo));
     expect(r.story.rescue!.phase).toBe('carried');
-    r.step(r.ctx(day(DAY + 2, 70), cellCenter(YARD_CENTRE)));
+    r.step(r.ctx(day(DAY + 2, 70), cellCenter(YARD_CENTRE), { poses: [pose('ivo', cellCenter(YARD_CENTRE))] }));
     expect(hasFlag(r.people, F.home)).toBe(true);
     expect(keptOut(r.people, 'ivo', DAY + 2)).toBe(false);
     expect(absentAt(r.people, 'ivo', DAY + 2, CONFIG.RUNNERS.back + 1)).toBe(false);
     expect(homeAtDusk(r.people, 'ivo', DAY + 2)).toBe(true);
     // Earlier days' keep-outs stay as they were.
     expect(keptOut(r.people, 'ivo', DAY + 1)).toBe(true);
+  });
+
+  test('sprint ahead into the base with Ivo trailing out of range: no home; let him catch up: home', () => {
+    // The player is just inside a gate; Ivo trails out in the maze along the way they came, m metres from them.
+    const gate = gateLines()[0];
+    const spot = insideGate(gate, 0.5);
+    const trailing = (m: number) => ({ x: spot.x + gate.out.x * m, z: spot.z + gate.out.z * m });
+    expect(isYard(worldToCell(spot.x, spot.z))).toBe(true);
+    expect(isYard(worldToCell(trailing(CONFIG.ESCORT.guideWait - 1).x, trailing(CONFIG.ESCORT.guideWait - 1).z))).toBe(false);
+    for (const phase of ['carried', 'free'] as const) {
+      const r = rig({ rescue: rescueIn(phase) });
+      if (phase === 'free') r.step(r.ctx(day(DAY + 1, 50), cellCenter(r.story.rescue!.cache))); // fetched: he follows
+      const at = (t: number, ivo: { x: number; z: number } | null) => r.ctx(day(DAY + 1, t), spot, { poses: ivo ? [pose('ivo', ivo)] : [] });
+      // Trailing beyond the escort's range: not with you. No pose for him at all: not either.
+      r.step(at(60, trailing(CONFIG.ESCORT.guideWait + 1)));
+      r.step(at(61, null));
+      expect(r.story.rescue!.phase, phase).toBe(phase);
+      expect(hasFlag(r.people, F.home), phase).toBe(false);
+      // Caught up within range, he is home.
+      expect(scenes(r.step(at(62, trailing(CONFIG.ESCORT.guideWait - 1))).cues), phase).toEqual(['rescueHome']);
+      expect(hasFlag(r.people, F.home), phase).toBe(true);
+    }
+  });
+
+  test('a freed Ivo never visited makes his own way home at the second dawn: alive, alone, the rescue closed', () => {
+    const r = rig({ rescue: rescueIn('cached') });
+    const yard = cellCenter(YARD_CENTRE);
+    const before = { ...r.people.trust };
+    const dawnOf = (d: number) => r.ctx({ day: d, phase: 'dawn', t: 1 }, yard);
+    expect(scenes(r.step(dawnOf(DAY), [{ kind: 'dawn', cycle: DAY }]).cues)).toEqual(['dawnSafe']); // freed
+    // The next dawn is too soon, a day at the cache and a night; he is still waiting.
+    const soon = r.step(dawnOf(DAY + 1), [{ kind: 'dawn', cycle: DAY + 1 }]);
+    expect(r.story.rescue!.phase).toBe('free');
+    expect(kinds(soon.cues, 'toast')).toEqual([]);
+    expect(missionStatus('forecast', r.people.story.flags, DAY + 2)).toBe('locked');
+    // The second dawn after he was freed: he comes home by himself.
+    const c = dawnOf(DAY + 2);
+    const out = r.step(c, [{ kind: 'dawn', cycle: DAY + 2 }]);
+    expect(c.story.rescue).toBeNull();
+    expect(isAlive(r.people, 'ivo')).toBe(true);
+    expect(kinds(out.cues, 'toast')).toEqual([{ kind: 'toast', text: 'Ivo made his own way back at first light.' }]);
+    expect(scenes(out.cues)).toEqual([]);
+    expect(r.people.trust).toEqual(before); // no +15 for anyone, Ivo and his special included
+    expect(hasFlag(r.people, 'special.ivo')).toBe(false);
+    expect(r.runner.forecast).toBe(0); // the rescue's own forecast was not earned
+    expect(hasFlag(r.people, F.home)).toBe(true);
+    expect(missionStatus('rescue', r.people.story.flags, DAY + 2)).toBe('done');
+    expect(missionStatus('forecast', r.people.story.flags, DAY + 2)).toBe('open'); // so it opens, and waits for Pell's
+    expect(keptOut(r.people, 'ivo', DAY + 2)).toBe(false);
+    // Nothing gates Pell's forecast or Act 3 any more: hers comes from her day at her trust.
+    r.people.trust.pell = CONFIG.TRUST.levels[1];
+    expect(pellForecastDue(r.runner, r.people, CONFIG.MAP.pellDay)).toBe(true);
+    expect(missionStatus('whisper', r.people.story.flags, CONFIG.STORY.windows.whisper)).toBe('open');
+  });
+
+  test('a visit before the second dawn takes the normal path', () => {
+    const r = rig({ rescue: rescueIn('cached') });
+    const yard = cellCenter(YARD_CENTRE);
+    const dawnOf = (d: number) => r.ctx({ day: d, phase: 'dawn', t: 1 }, yard);
+    r.step(dawnOf(DAY), [{ kind: 'dawn', cycle: DAY }]);
+    r.step(r.ctx(day(DAY + 1, 60), cellCenter(r.story.rescue!.cache))); // you reach him: he follows
+    r.step(dawnOf(DAY + 1), [{ kind: 'dawn', cycle: DAY + 1 }]);
+    const late = r.step(dawnOf(DAY + 2), [{ kind: 'dawn', cycle: DAY + 2 }]);
+    expect(r.story.rescue!.phase).toBe('free');
+    expect(kinds(late.cues, 'toast')).toEqual([]);
+    expect(hasFlag(r.people, F.home)).toBe(false);
+    const walked = r.ctx(day(DAY + 3, 30), yard, { poses: [pose('ivo', yard)] });
+    expect(scenes(r.step(walked).cues)).toEqual(['rescueHome']);
+    expect(r.runner.forecast).toBe(3);
+    expect(hasFlag(r.people, 'rescue.alone')).toBe(false);
   });
 
   test('lost: the open slab at dawn, Ivo dead, Sol has his flag, the rescue done and no trust moved', () => {
@@ -560,7 +630,7 @@ describe('home and leaving', () => {
       const r = rig({ rescue: rescueIn(phase) });
       const yard = cellCenter(YARD_CENTRE);
       const away = cellCenter(r.story.rescue!.ivo);
-      const poses = [...crowd.map((id) => pose(id, yard)), pose('mara', away), pose('cass', yard, false)];
+      const poses = [...crowd.map((id) => pose(id, yard)), pose('mara', away), pose('cass', yard, false), pose('ivo', yard)];
       if (phase === 'free') r.step(r.ctx(day(DAY + 1, 50), cellCenter(r.story.rescue!.cache))); // out to him: he follows
       const c = r.ctx(day(DAY + 1, 100), yard, { poses });
       const out = r.step(c);
