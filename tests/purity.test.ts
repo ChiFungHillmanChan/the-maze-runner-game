@@ -112,6 +112,6 @@ test('src/story is pure', () => {
   for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });
 
-test("the texture painters are pure, so a worker can run them", () => {
-  for (const f of ['src/render/gfx/painters.ts']) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
+test('the texture painters and their slices are pure, so a worker can run them', () => {
+  for (const f of ['src/render/gfx/painters.ts', 'src/render/gfx/paintSlices.ts']) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });
