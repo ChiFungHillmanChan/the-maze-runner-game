@@ -49,6 +49,53 @@ test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () 
   expect(runs[1]).toBeLessThanOrEqual(3);
 }, 15_000);
 
+/**
+ * `s` with a mark in front of every opener's node and after every reply that has a condition: a node of one reply
+ * (a fault: it shows 1 reply) that leads on to where the opener or the reply led. The walk goes on past each mark as it
+ * did before, and each mark's fault names the first combination that reaches it, so the faults map where the walk goes.
+ */
+const seeded = (s: Script): Script => {
+  const nodes: Record<string, TalkNode> = {};
+  const mark = (id: string, next: string): string => {
+    nodes[id] = { lines: ['Seed.'], replies: [{ text: 'On.', next }] };
+    return id;
+  };
+  const openers = s.openers.map((o, i) => ({ ...o, node: mark(`seed.o${i}`, o.node) }));
+  for (const [id, n] of Object.entries(s.nodes)) {
+    nodes[id] = { lines: n.lines, replies: n.replies.map((r, i) => (r.when ? { ...r, next: mark(`seed.${id}.${i}`, r.next) } : r)) };
+  }
+  return { ...s, openers, nodes };
+};
+/** A list of faults, in order, as a short digest (32-bit FNV-1a). */
+const digest = (faults: readonly string[]): string => {
+  let h = 0x811c9dc5;
+  for (const ch of faults.join('\n')) h = Math.imul(h ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+};
+/**
+ * Each script's seeded faults as checkScript found them without its memo (talk.ts at 4f02c83, the walk of every
+ * combination): how many, and their digest. A script's edit changes its entry. Take the new one only once the walk
+ * without the memo gives the same faults.
+ */
+const SEEDED: Record<NpcId, [number, string]> = {
+  rook: [39, '21f86a69'], mara: [23, '4cf5aa88'], ivo: [34, 'd4842a22'], cass: [30, '28069585'], oren: [32, 'a0b06dd4'],
+  pell: [49, '4dcc5a67'], juno: [25, '806760bb'], bram: [18, '230d7ded'], tamsin: [20, '14dcd640'], ewan: [24, '6b85dc1a'],
+  fen: [19, 'df0d846d'], kit: [21, 'c3bf0c9b'], sol: [8, 'cf91cfce'], dace: [27, '301474de'], lio: [19, '94d9b22c'],
+  wren: [27, '5ec4108d'], tove: [18, '37cf1872'], arlo: [18, '83290784'],
+};
+
+test('a cheaper walk checks no less: every seeded fault is found, at the combination it was found at before', () => {
+  expect(Object.fromEntries(scripts().map(([id, s]) => {
+    const faults = checkScript(seeded(s));
+    return [id, [faults.length, digest(faults)]];
+  }))).toEqual(SEEDED);
+  // The seeding is real: the marks are the only faults.
+  const s = SCRIPTS.sol!;
+  const faults = checkScript(seeded(s));
+  expect(faults.length).toBeGreaterThan(0);
+  for (const f of faults) expect(f).toMatch(/^node "seed\.[^"]+" shows 1 reply at /);
+}, 15_000);
+
 test('each script has the common set', () => {
   for (const [id, s] of scripts()) {
     if (id === 'sol') continue;
