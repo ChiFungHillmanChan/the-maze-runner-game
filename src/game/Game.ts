@@ -118,7 +118,7 @@ export interface GameOptions {
   /** Touch mode: the touch controls instead of the pointer lock. It can also come on later (setTouch). */
   touch: boolean;
   /**
-   * The session's graphics: the values the scene starts at, keep-smooth's steps fed each frame of play, and the
+   * The session's graphics: the values the scene starts at, keep-smooth's steps fed each frame drawn, and the
    * frame-rate limit. The session attaches it to the run's view (`view`), so a change in Settings applies at once.
    */
   graphics: GraphicsController;
@@ -187,6 +187,9 @@ export class Game {
   private last = -1;
   /** Seconds of play since the last frame drawn: keep-smooth hears them with the next frame drawn (keepQuality). */
   private played = 0;
+  /** The view's seconds (`dt`, `realDt`) since the last frame drawn: the frames the limit skips keep theirs for the next. */
+  private drawDt = 0;
+  private drawRealDt = 0;
   /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
   private stepTp: TimePoint | null = null;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
@@ -382,15 +385,20 @@ export class Game {
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
     // The frame's real seconds, which a talk's partner animates by, unless the view holds still (the pause menu).
     const held = viewHeld(paused), realDt = held ? 0 : clampDt(elapsed);
+    // A frame drawn animates by the seconds since the last one drawn, at most one frame's (clampDt); a held view by none,
+    // and what it held is dropped, so the first frame after does not jump.
+    this.drawDt = held ? 0 : this.drawDt + dt;
+    this.drawRealDt = held ? 0 : this.drawRealDt + realDt;
     if (this.control.drawDue(now, held)) {
       this.keepQuality(this.played); // keep-smooth judges the frames drawn, not those the frame-rate limit skips
       this.played = 0;
-      this.draw(dt, realDt, paused !== null);
+      this.draw(clampDt(this.drawDt), clampDt(this.drawRealDt), paused !== null);
+      this.drawDt = this.drawRealDt = 0;
     }
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp);
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
-      const sound = this.sound; // after draw, whose applyPoses lists the pieces moving this frame
+      const sound = this.sound; // after draw: its applyPoses lists the pieces moving as of the last frame drawn
       sound.dt = dt;
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;

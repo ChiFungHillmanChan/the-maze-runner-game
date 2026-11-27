@@ -421,7 +421,7 @@ describe('the figures under a pause', () => {
 });
 
 describe('the run follows the GraphicsController', () => {
-  test('the scene starts at its values, keep-smooth hears each frame of play, and a recompile it asks for compiles', () => {
+  test('the scene starts at its values, keep-smooth hears each frame drawn, and a recompile it asks for compiles', () => {
     const r = rig(), g = r.game;
     expect((g.view as unknown as { start: unknown }).start).toBe(LOW);
     expect(r.renderer.compiled).toBe(1); // the build's own warm-up
@@ -452,6 +452,26 @@ describe('the run follows the GraphicsController', () => {
     r.tick(10);
     r.tick(20);
     expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 30, 70, 40, 0, 30]);
+  });
+
+  test('a frame drawn animates by the time since the last one drawn, at most one frame\'s, and a held view by none', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const draw = vi.spyOn(g as unknown as { draw(dt: number, realDt: number, paused: boolean): void }, 'draw');
+    let n = 0;
+    r.control.due = () => n++ % 2 === 1; // every other frame
+    const ticks = (pause: string | null, ...ms: number[]): void => {
+      r.control.pause = pause;
+      for (const t of ms) r.tick(t);
+    };
+    ticks(null, 10, 20, 30, 40); // play: the skipped frame's time goes with the next one drawn
+    ticks('talk', 15, 25); // a talk: time stands still, but the partner's real seconds add up the same
+    ticks(null, 60, 70); // 130 ms between draws: held to clampDt's 100, as one slow frame is
+    ticks(null, 10); // skipped, then the view holds: what it had is dropped
+    ticks('focus', 50); // a held view draws with no time
+    ticks(null, 20, 30); // so the first frame drawn after does not jump
+    const drawn = draw.mock.calls.map(([dt, realDt]) => [Math.round(dt * 1000), Math.round(realDt * 1000)]);
+    expect(drawn).toEqual([[30, 30], [70, 70], [0, 40], [100, 100], [0, 0], [50, 50]]);
   });
 
   test("the run's draw gate is the frame-rate limit", () => {
