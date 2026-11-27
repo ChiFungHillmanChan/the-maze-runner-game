@@ -71,6 +71,8 @@ export class GraphicsController {
   private chip: string | null = null;
   /** Whether the device can draw into half-float targets (main.ts hands it over once): the Graphics menu greys out what needs them. */
   private float = true;
+  /** The settings keep-smooth may step: `available`, less what needs half-float targets while the device has none. Built once, not per frame. */
+  private steppable: ReadonlySet<SettingKey>;
   /** Whether a view asked for a recompile that frame() has not yet reported. */
   private pending = false;
   /** The frame-rate limit's pacing, and the display's frame period it learns (R22p). */
@@ -101,6 +103,7 @@ export class GraphicsController {
     private readonly available: ReadonlySet<SettingKey> = AVAILABLE,
   ) {
     this.steppedLastSession = s.steppedLastSession;
+    this.steppable = available;
     this.s = s; // steppedLastSession stays as loaded until a run attaches (M17)
     // A record saved before R22a may stand above its chip's cap: bring it down, and the save below keeps it down.
     if (s.auto !== null) this.s = { ...s, auto: cappedRecord(s.auto, d) };
@@ -123,6 +126,8 @@ export class GraphicsController {
   setFloatTargets(ok: boolean): void {
     if (ok === this.float) return;
     this.float = ok;
+    // Without half-float targets nothing of these is drawn, so a step on one would lighten nothing (R4-A15).
+    this.steppable = ok ? this.available : new Set([...this.available].filter((k) => k !== 'ao' && k !== 'glow' && k !== 'smoothing'));
     for (const fn of [...this.subs]) fn();
   }
 
@@ -363,7 +368,7 @@ export class GraphicsController {
     this.drawnCount++;
     if (played > 0 || this.gated) this.playedCount++;
     this.gated = false;
-    const r = this.smooth.frame(played, this.eff, this.blocked, this.available);
+    const r = this.smooth.frame(played, this.eff, this.blocked, this.steppable);
     const watched = this.watching;
     if (watched !== null && this.smooth.pending !== watched) this.judged(watched, r);
     if (r !== null) {

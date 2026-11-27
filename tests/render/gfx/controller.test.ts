@@ -104,8 +104,8 @@ function fpsAnyStep(c: GraphicsController, full: number): number {
 }
 
 /** Plays fpsAnyStep's device, slow enough that it is slow still after every step it can take. */
-function playSlow(c: GraphicsController, until: () => boolean): number {
-  return play(c, 8, until, 300, fpsAnyStep);
+function playSlow(c: GraphicsController, until: () => boolean, limit = 300): number {
+  return play(c, 8, until, limit, fpsAnyStep);
 }
 
 /** Plays a flat frame rate (a cap) for `seconds`. */
@@ -1245,5 +1245,20 @@ describe("the device's half-float targets (R4-A15)", () => {
     c.setFloatTargets(false);
     expect(JSON.stringify(c.settings.values)).toBe(before);
     expect(kv.data.get(GRAPHICS_KEY)).toBe(saved);
+  });
+
+  test('keep-smooth steps only what is drawn: without half-float targets the first step is shadows, never ao or glow', () => {
+    const slowest = (float: boolean): SettingKey[] => {
+      const { c } = rig({ available: new Set<SettingKey>([...STEPPED, 'glow', 'fx']) }); // High
+      c.setFloatTargets(float);
+      playSlow(c, () => c.lowered().includes('fx'), 600);
+      return c.lowered();
+    };
+    expect(slowest(true)[0]).toBe('ao'); // as today
+    const off = slowest(false);
+    expect(off[0]).toBe('shadows');
+    expect(off).not.toContain('ao');
+    expect(off).not.toContain('glow');
+    expect(off).toContain('fx');
   });
 });
