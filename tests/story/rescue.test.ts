@@ -12,7 +12,7 @@ import { CAST, type NpcId } from '../../src/people/cast';
 import { absentAt, homeAtDusk, isAlive, keptOut } from '../../src/people/lives';
 import type { NpcPose } from '../../src/people/routine';
 import { mapStage, newRunner, pellForecastDue, type RunnerSave } from '../../src/people/runner';
-import { hasFlag, livePeople, newPeople, setFlag, trustLevel, type PeopleState } from '../../src/people/state';
+import { hasFlag, livePeople, newPeople, setFlag, SPECIALS, trustLevel, type PeopleState } from '../../src/people/state';
 import type { HuskView, StoryCtx, StoryCue, StoryInput, StoryPlayer } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import { ABANDON, NOISE_LURE_EVERY, cacheSpot, makeRescueBeats, slabPose } from '../../src/story/beats/rescue';
@@ -581,9 +581,16 @@ describe('home and leaving', () => {
       // The rescue is done, and so is the forecast mission, in the same step: either grant completes it.
       expect(missionStatus('rescue', r.people.story.flags, DAY + 1)).toBe('done');
       expect(missionStatus('forecast', r.people.story.flags, DAY + 1)).toBe('done');
-      // Ewan's trust crossed his level: the live special is told.
+      // Everyone whose trust crossed a level with a live special is told, once each (Ewan's, and since Task 13 Bram's
+      // resin and Ivo's cache, P4-PF13).
       expect(trustLevel(r.people.trust.ewan)).toBe(2);
-      expect(out.cues.filter((q) => q.kind === 'toast')).toEqual([{ kind: 'toast', text: expect.stringContaining('Ewan') }]);
+      const told = [...crowd, 'ivo' as NpcId]
+        .map((id) => SPECIALS[id])
+        .filter((s): s is NonNullable<typeof s> => s !== null && s.live && s.level === 2)
+        .map((s) => s.label);
+      const toasts = out.cues.flatMap((q) => (q.kind === 'toast' ? [q.text] : []));
+      expect([...toasts].sort()).toEqual([...told].sort());
+      expect(toasts.some((t) => t.includes('Ewan'))).toBe(true);
     }
   });
 
