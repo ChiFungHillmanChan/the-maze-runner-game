@@ -14,7 +14,7 @@ import { boardView, type BoardView } from '../people/board';
 import type { NpcId } from '../people/cast';
 import { historyOf } from '../people/history';
 import { absentAt, aliveOn } from '../people/lives';
-import { chartIndexes, lastDusk, movedLastNight, rotaFor, zoneOf, type Rota, type RunnerHistory } from '../people/rota';
+import { chartIndexes, lastDusk, rotaOfDay, zoneOf, type Rota, type RunnerHistory } from '../people/rota';
 import { becomeRunner, grantForecast, mapStage, pellForecastDue, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { CHART_BOARD, COURSE } from '../people/runnerPlaces';
 import { mazePoseAt, runnerRoute, type MazeRoute } from '../people/runnerRoute';
@@ -53,8 +53,8 @@ const ROUTE_DAYS_KEPT = 2;
 
 /** A number of nights in words, as the toasts say them. */
 const NIGHTS_IN_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'] as const;
-const PELL_FORECAST = 'Pell hands you a copy of the rota: the moves for the next ' +
-  `${NIGHTS_IN_WORDS[CONFIG.MAP.forecast.pell] ?? CONFIG.MAP.forecast.pell} nights, written down.`;
+const PELL_FORECAST = 'Pell hands you a copy of the rota: the moves for the ' +
+  `${NIGHTS_IN_WORDS[CONFIG.MAP.forecast.pell] ?? CONFIG.MAP.forecast.pell} nights after tonight, written down.`;
 const RUN_MARKED = 'Pell marks your run on the board.';
 
 /** The Chart House board, read at every phase and stage, at the spot before it. */
@@ -62,6 +62,16 @@ const BOARD_ANCHOR: UseAnchor = Object.freeze({
   x: CHART_BOARD.x, z: CHART_BOARD.z, reach: CONFIG.MAP.boardReach, priority: 0, target: Object.freeze({ kind: 'chartBoard' as const }),
 });
 const BOARD_ONLY: readonly UseAnchor[] = Object.freeze([BOARD_ANCHOR]);
+/** The board and the start post, by whether the course has been passed before (the post's `again`), made once. */
+const withPost = (again: boolean): readonly UseAnchor[] => Object.freeze([
+  BOARD_ANCHOR,
+  Object.freeze({
+    x: COURSE.post.x, z: COURSE.post.z, reach: T.reach, priority: 0, target: Object.freeze({ kind: 'runnerTest' as const, again }),
+  }),
+]);
+const BOARD_AND_POST: Readonly<Record<'first' | 'again', readonly UseAnchor[]>> = Object.freeze({
+  first: withPost(false), again: withPost(true),
+});
 
 const isRunner = (id: NpcId): id is RunnerId => (NPC_RUNNERS as readonly NpcId[]).includes(id);
 const sameChart = (a: Int32Array, b: Int32Array | null): boolean => b !== null && a.every((k, i) => k === b[i]);
@@ -119,26 +129,42 @@ const RULES =
   `Mara's course: along the south wall, between each pair of posts, then into the east wall at a sprint. Under ${T.limit} seconds. ` +
   'The clock starts at the line.';
 const DROPPED = 'The course will keep.';
+const NEVER_STARTED = 'You never crossed the start line. The clock starts there.';
+/** The rule in short, on the run line while the test is armed and the line not yet crossed. */
+const ARMED_LINE = 'Runner test · between the posts, then into the east wall at a sprint';
+/**
+ * How far (m) from the course (the stretch of its line from the start post's x to the east wall) the player walks before
+ * the run line stops holding the reason a test failed.
+ */
+export const FAIL_LINE_AWAY = 6;
 
 /** Slack for float error when a time is cut to the digits it is shown with. */
 const EPS = 1e-6;
-/** A time on the run line: tenths, cut down, as a stopwatch shows them running. */
-const tenths = (s: number): string => (Math.floor(s * 10 + EPS) / 10).toFixed(1);
+/** A time on the run line in whole tenths: cut down, as a stopwatch shows them running. */
+const tenths = (s: number): number => Math.floor(s * 10 + EPS);
 /**
  * A finished time in hundredths: cut down for a pass and up for a fail on time, so a pass never reads as the limit and
  * a slow run never reads as inside it.
  */
 const hundredths = (s: number, up: boolean): string => ((up ? Math.ceil(s * 100 - EPS) : Math.floor(s * 100 + EPS)) / 100).toFixed(2);
 
-/** What the run line says while a test runs, armed or under way. */
-const runLine = (run: TestRun): string => `Runner test ${tenths(run.seconds)} s · posts ${run.flags}/${COURSE.flags.length}`;
+/** What the run line says while a test runs, once the clock is going. */
+const runLine = (tenthsRun: number, flags: number): string =>
+  `Runner test ${(tenthsRun / 10).toFixed(1)} s · posts ${flags}/${COURSE.flags.length}`;
+
+/** What a run was, for the words its fail is told in: whether it started, and whether the player sprinted in it. */
+interface RunFacts {
+  started: boolean;
+  sprinted: boolean;
+}
 
 /**
  * The toast for an event of the test but a pass, or null for none (a pair passed only chimes). A slow fail with the
  * player winded (Shift held on an empty bar) says they ran out of breath, so holding Shift all the way teaches saving a
- * sprint for the end.
+ * sprint for the end; one by a walker, who never sprinted, says to sprint. A drop of a run that never started says the
+ * clock starts at the line; one of a run under way (a jump of the clock, or dusk) says the course will keep.
  */
-function eventText(e: Exclude<TestEvent, { kind: 'pass' }>, winded: boolean): string | null {
+function eventText(e: Exclude<TestEvent, { kind: 'pass' }>, winded: boolean, ran: RunFacts): string | null {
   switch (e.kind) {
     case 'go':
       return 'Go!';
@@ -149,6 +175,7 @@ function eventText(e: Exclude<TestEvent, { kind: 'pass' }>, winded: boolean): st
     case 'fail':
       switch (e.reason) {
         case 'slow':
+          if (!ran.sprinted) return `Too slow: ${hundredths(e.seconds, true)} s. You never sprinted. Sprint, and save a burst for the end.`;
           return `Too slow: ${hundredths(e.seconds, true)} s.${winded ? ' You ran out of breath before the finish.' : ''} ` +
             'Save a sprint for the end; let go of Shift to get your breath back.';
         case 'flag':
@@ -156,10 +183,33 @@ function eventText(e: Exclude<TestEvent, { kind: 'pass' }>, winded: boolean): st
         case 'strayed':
           return 'You left the course.';
         case 'dropped':
-          return DROPPED;
+          return ran.started ? DROPPED : NEVER_STARTED;
       }
   }
 }
+
+/**
+ * A failed test's reason in short, for the run line, which holds it after the toast has gone: 'Runner test · too slow.
+ * Save a sprint for the end'. Null for a pass or a pair passed, which leave nothing to hold.
+ */
+function failLine(e: TestEvent, winded: boolean, ran: RunFacts): string | null {
+  if (e.kind !== 'fail') return null;
+  switch (e.reason) {
+    case 'slow':
+      if (!ran.sprinted) return 'Runner test · too slow. Sprint, and save a burst for the end';
+      return `Runner test · too slow${winded ? ', out of breath' : ''}. Save a sprint for the end`;
+    case 'flag':
+      return `Runner test · you missed the ${NTH[(e.flag ?? 1) - 1]} pair of posts`;
+    case 'strayed':
+      return 'Runner test · you left the course';
+    case 'dropped':
+      return ran.started ? 'Runner test · the course will keep' : 'Runner test · never crossed the start line; the clock starts there';
+  }
+}
+
+/** Whether the player is more than FAIL_LINE_AWAY m from the course: its line, from the start post's x to the east wall. */
+const awayFromCourse = (p: PlayerState): boolean =>
+  Math.hypot(Math.max(COURSE.post.x - p.x, 0, p.x - COURSE.wallX), p.z - COURSE.line) > FAIL_LINE_AWAY;
 
 /** What the runner test, and the runners' days after it (Task 12), need of a run (Game). */
 export interface RunnerHost {
@@ -210,7 +260,10 @@ export interface RunnerHost {
 export class RunnerSystem implements RunSystem {
   /** A sprint slam into any wall (Phase 4's name flash): `inBase` when the player stood in the Yard. */
   onSlam: (inBase: boolean) => void = () => {};
-  /** Every event of a test, as it happens: the start, each pair of posts, the wall, then its pass or fail. */
+  /**
+   * Every event of a test, as it happens: the start, each pair of posts, the wall, then its pass or fail, including a
+   * `fail` with reason `dropped` for a test a jump of the clock or dusk ended, or one armed and never started.
+   */
   onTestResult: (e: TestEvent) => void = () => {};
   /** Whether the post may offer the test at `tp` (Phase 4 may hold it back); asked only while testOpen. */
   canOfferTest: (tp: TimePoint) => boolean = () => true;
@@ -243,6 +296,12 @@ export class RunnerSystem implements RunSystem {
   private stepDay = 0;
   /** This step's toasts so far, told as one at its end. */
   private readonly toasts: string[] = [];
+  /** Whether the player sprinted since the start line, in the test armed or under way. */
+  private sprinted = false;
+  /** The last test's reason for failing in short, which the run line holds until a re-arm or a walk away from the course. */
+  private failed: string | null = null;
+  /** The run line made for a test under way: the tenths of a second and the pairs of posts it was made for. */
+  private clockLine: { tenths: number; flags: number; text: string } | null = null;
 
   constructor(private readonly host: RunnerHost) {
     this.props = runnerProps();
@@ -267,8 +326,7 @@ export class RunnerSystem implements RunSystem {
     let rota = this.rotas.get(day);
     if (!rota) {
       if (this.rotas.size >= ROTAS_KEPT) this.rotas.clear();
-      const h = this.history;
-      rota = rotaFor(this.host.seed, day, movedLastNight(this.host.world, day), h.player(day), (id) => h.aliveOn(id, day));
+      rota = rotaOfDay(this.host.world, this.history, day);
       this.rotas.set(day, rota);
     }
     return rota;
@@ -288,8 +346,7 @@ export class RunnerSystem implements RunSystem {
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
     if (!this.offered(tp)) return BOARD_ONLY;
-    const target: Interaction = { kind: 'runnerTest', again: this.host.runner.passedOn !== null };
-    return [BOARD_ANCHOR, { x: COURSE.post.x, z: COURSE.post.z, reach: T.reach, priority: 0, target }];
+    return BOARD_AND_POST[this.host.runner.passedOn !== null ? 'again' : 'first'];
   }
 
   /** The Chart House board: read now (onBoard). The post: the test is armed on this frame's step. */
@@ -321,10 +378,14 @@ export class RunnerSystem implements RunSystem {
       const cell = worldToCell(p.x, p.z);
       this.onSlam(cell >= 0 && isYard(cell));
     }
-    if (!testOpen(f.tp.day, f.tp.phase)) this.drop(f); // the day is over
+    if (!testOpen(f.tp.day, f.tp.phase)) {
+      this.drop(f); // the day is over
+      this.failed = null;
+    }
     if (this.pressed) this.arm(f);
     else if (this.test) this.feed(this.test, slam, f);
-    this.host.setRunLine(this.test ? runLine(this.test) : this.dayLine(f.tp));
+    if (this.failed !== null && awayFromCourse(p)) this.failed = null;
+    this.host.setRunLine(this.test ? this.testLine(this.test) : this.failed ?? this.dayLine(f.tp));
     this.tell();
   }
 
@@ -483,7 +544,7 @@ export class RunnerSystem implements RunSystem {
     this.toasts.push(text);
   }
 
-  /** This step's toasts, as one (GameUi's notify keeps one a frame). */
+  /** This step's toasts, as one (GameUi joins the toasts of a frame, but one toast says it all). */
   private tell(): void {
     if (this.toasts.length === 0) return;
     this.host.notify(this.toasts.join(' '));
@@ -501,6 +562,9 @@ export class RunnerSystem implements RunSystem {
     this.pressed = false;
     if (!this.offered(f.tp)) return;
     this.test = new TestRun();
+    this.sprinted = false;
+    this.failed = null;
+    this.clockLine = null;
     this.say(RULES);
   }
 
@@ -508,7 +572,18 @@ export class RunnerSystem implements RunSystem {
   private feed(run: TestRun, slam: boolean, f: StepFrame): void {
     const e = run.step(f.player.x, f.player.z, slam, f.dt);
     if (run.over) this.test = null;
-    if (e) this.heard(e, f);
+    if (run.started && f.player.noisy) this.sprinted = true;
+    if (e) this.heard(e, f, run);
+  }
+
+  /** The run line of a test armed (the rule, in short) or under way (its seconds and posts, made again only when they change). */
+  private testLine(run: TestRun): string {
+    if (!run.started) return ARMED_LINE;
+    const tenthsRun = tenths(run.seconds), k = this.clockLine;
+    if (k !== null && k.tenths === tenthsRun && k.flags === run.flags) return k.text;
+    const text = runLine(tenthsRun, run.flags);
+    this.clockLine = { tenths: tenthsRun, flags: run.flags, text };
+    return text;
   }
 
   /** Ends a test that is still running, saying so; a test already over (a pass) is left be. */
@@ -516,15 +591,17 @@ export class RunnerSystem implements RunSystem {
     const run = this.test;
     if (!run) return;
     this.test = null;
-    if (!run.over) this.heard(run.drop(), f);
+    if (!run.over) this.heard(run.drop(), f, run);
   }
 
   /** An event of the test: a pass makes a runner of the player; each says what it is, and onTestResult hears it. */
-  private heard(e: TestEvent, f: StepFrame): void {
+  private heard(e: TestEvent, f: StepFrame, run: TestRun): void {
     if (e.kind === 'pass') this.passed(e.seconds, f.tp.day);
     else {
-      const text = eventText(e, f.player.winded);
+      const ran: RunFacts = { started: run.started, sprinted: this.sprinted };
+      const text = eventText(e, f.player.winded, ran);
       if (text !== null) this.say(text);
+      this.failed = failLine(e, f.player.winded, ran);
     }
     if (e.kind === 'flag' || e.kind === 'pass') this.host.audio.pickup();
     this.onTestResult(e);
