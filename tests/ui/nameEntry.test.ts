@@ -39,6 +39,8 @@ test("a cast member's name, and 'newcomer', are refused in any case, with one pl
 interface Ev {
   type: string;
   key?: string;
+  code?: string;
+  repeat?: boolean;
   target?: El;
   stopped: boolean;
   defaultPrevented: boolean;
@@ -81,17 +83,22 @@ class El {
     this.listeners.set(type, (this.listeners.get(type) ?? []).filter((l) => l.fn !== fn || l.capture !== capture));
   }
   focus(): void {
+    const doc = this.ownerDocument as { activeElement?: El | null } | null;
+    if (doc?.activeElement) doc.activeElement.focused = false;
     this.focused = true;
+    if (doc) doc.activeElement = this;
   }
   select(): void {}
   blur(): void {
+    const doc = this.ownerDocument as { activeElement?: El | null } | null;
     this.focused = false;
+    if (doc?.activeElement === this) doc.activeElement = null;
   }
   contains(o: El | null): boolean {
     return o === this || this.kids.some((k) => k.contains(o));
   }
   /** Fires `type` here the way a browser does: down the tree (capture listeners), then up it (the rest), until something stops it. */
-  fire(type: string, init: { key?: string } = {}): Ev {
+  fire(type: string, init: { key?: string; code?: string; repeat?: boolean } = {}): Ev {
     const e: Ev = {
       ...init, type, target: this, stopped: false, defaultPrevented: false,
       stopPropagation() { this.stopped = true; },
@@ -116,8 +123,11 @@ class El {
   }
 }
 
-function build(): { doc: El; ui: El; root: El; entry: NameEntry; input: El; button: El; reason: El; reached: string[]; body: El } {
-  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), { createElement: (tag: string): El => new El(doc, tag) });
+function build(): { doc: El & { activeElement: El | null }; ui: El; root: El; entry: NameEntry; input: El; button: El; reason: El; reached: string[]; body: El } {
+  const doc: El & { createElement(tag: string): El; activeElement: El | null } = Object.assign(new El(null, 'document'), {
+    createElement: (tag: string): El => new El(doc, tag),
+    activeElement: null as El | null,
+  });
   const body = doc.appendChild(new El(doc, 'body'));
   const ui = body.appendChild(new El(doc));
   const reached: string[] = [];
@@ -142,6 +152,40 @@ test('open shows the field with the suggestion in it, and the button says "That\
   entry.open('Robin', () => {});
   expect([entry.isOpen, root.hidden, input.value, input.focused]).toEqual([true, false, 'Robin', true]);
   expect(button.textContent).toBe("That's me");
+});
+
+test('it is a modal dialog, named by its heading, with the hint and the reason describing the field', () => {
+  const { root, input } = build();
+  const box = root.find((e) => e.attrs.role === 'dialog');
+  const title = root.find((e) => e.tag === 'h2'), hint = root.find((e) => e.has('name-entry-hint')), reason = root.find((e) => e.has('name-entry-reason'));
+  expect(box.attrs['aria-modal']).toBe('true');
+  for (const e of [title, hint, reason]) expect(e.id).not.toBe('');
+  expect(box.attrs['aria-labelledby']).toBe(title.id);
+  expect(box.attrs['aria-label']).toBeUndefined(); // the visible heading names it, not a copy of it
+  expect(input.attrs['aria-describedby']).toBe(`${hint.id} ${reason.id}`);
+});
+
+test('Tab keeps focus inside the panel: it moves between the field and the button, either way, and back from the page', () => {
+  const { doc, body, entry, input, button, reached } = build();
+  entry.open('Robin', () => {});
+  expect(doc.activeElement).toBe(input);
+  const tab = input.fire('keydown', { key: 'Tab', code: 'Tab' });
+  expect(tab.defaultPrevented).toBe(true); // the browser's own Tab would walk out to the page
+  expect(doc.activeElement).toBe(button);
+  input.fire('keyup', { key: 'Tab', code: 'Tab' });
+  expect(button.fire('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(true);
+  expect(doc.activeElement).toBe(input);
+  input.fire('keyup', { key: 'Tab', code: 'Tab' });
+  // Two stops, so Shift+Tab goes the same way round.
+  input.fire('keydown', { key: 'Tab', code: 'Tab' });
+  expect(doc.activeElement).toBe(button);
+  input.fire('keyup', { key: 'Tab', code: 'Tab' });
+  // With focus out on the page (a blur, a tap on it), Tab brings it back to the field.
+  button.blur();
+  expect(doc.activeElement).toBeNull();
+  expect(body.fire('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(true);
+  expect(doc.activeElement).toBe(input);
+  expect(reached).toEqual([]);
 });
 
 test('the field turns off autocorrect and autocapitalise, and the browser guesses nothing', () => {
@@ -248,6 +292,31 @@ test('Enter from the page with a refused name keeps the panel open with the reas
   input.value = 'Mara';
   body.fire('keydown', { key: 'Enter' });
   expect([entry.isOpen, reason.textContent]).toEqual([true, 'Someone here already goes by that.']);
+});
+
+test('a key held down from before it opened (the Space that skipped the scene) types and submits nothing as it repeats', () => {
+  const { entry, input, body, reached } = build();
+  const names: string[] = [];
+  entry.open('Robin', (n) => names.push(n));
+  // The skip's Space is still down: the OS repeats it into the focused field, over the selected suggestion.
+  for (let i = 0; i < 5; i++) expect(input.fire('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(true);
+  expect(body.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true }).defaultPrevented).toBe(true); // Esc skips too
+  // An Enter held from before submits nothing either: the suggestion is never taken unasked.
+  expect(input.fire('keydown', { key: 'Enter', code: 'Enter', repeat: true }).defaultPrevented).toBe(true);
+  expect([names, entry.isOpen]).toEqual([[], true]);
+  expect(reached).toEqual([]);
+  // Let go and pressed again, here: a space is typed, and so is its own repeat.
+  input.fire('keyup', { key: ' ', code: 'Space' });
+  expect(input.fire('keydown', { key: ' ', code: 'Space' }).defaultPrevented).toBe(false);
+  expect(input.fire('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(false);
+  // Holding Backspace down to clear the field still deletes as it repeats.
+  expect(input.fire('keydown', { key: 'Backspace', code: 'Backspace' }).defaultPrevented).toBe(false);
+  expect(input.fire('keydown', { key: 'Backspace', code: 'Backspace', repeat: true }).defaultPrevented).toBe(false);
+  // Opened again, it starts afresh: nothing counts as pressed in it yet.
+  entry.open('Kai', (n) => names.push(n));
+  expect(input.fire('keydown', { key: 'Backspace', code: 'Backspace', repeat: true }).defaultPrevented).toBe(true);
+  expect(input.fire('keydown', { key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(true); // a fresh Enter submits
+  expect(names).toEqual(['Kai']);
 });
 
 test('once the panel is closed or disposed the keys go to the game again', () => {

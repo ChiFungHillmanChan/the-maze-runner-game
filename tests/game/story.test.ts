@@ -17,7 +17,7 @@ import { findInteraction, talkAnchors } from '../../src/game/interact';
 import type { NightFlow } from '../../src/game/nightFlow';
 import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/people';
 import { newPlayer } from '../../src/game/player';
-import { StorySystem, mergeProps } from '../../src/game/story';
+import { StorySystem, burnHideAt, mergeProps } from '../../src/game/story';
 import type { StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
@@ -38,6 +38,7 @@ import { F, mission, type SceneId } from '../../src/story/ids';
 import { rescueOutcome } from '../../src/story/missions';
 import { suggestName } from '../../src/story/names';
 import { sceneMayStart, type SceneCall, type SceneFrame } from '../../src/story/scene';
+import { sceneFor } from '../../src/story/scenes/index';
 import { trapCellOk } from '../../src/story/sites';
 import { newStory, type StorySave } from '../../src/story/state';
 import { TOUR_STOPS } from '../../src/story/tour';
@@ -75,6 +76,8 @@ class Cutscene {
   readonly played: SceneCall[] = [];
   readonly said: { who: NpcId | null; text: string }[] = [];
   playing: SceneId | null = null;
+  /** How far into the playing scene it is (CutscenePlayer.sceneTime): a test moves it on. */
+  at = 0;
   acting: SceneFrame['actors'] | null = null;
   props: { apply(scene: readonly PropView[]): void } | null = null;
   onDone: ((id: SceneId, skipped: boolean, ended: SceneFrame['actors']) => void) | null = null;
@@ -88,6 +91,9 @@ class Cutscene {
   get playingId(): SceneId | null {
     return this.playing;
   }
+  sceneTime(): number | null {
+    return this.playing ? this.at : null;
+  }
   actors(): SceneFrame['actors'] | null {
     return this.acting;
   }
@@ -100,6 +106,7 @@ class Cutscene {
   /** The scene starts (CutscenePlayer.start), then later ends where it stands its actors. */
   start(id: SceneId): void {
     this.playing = id;
+    this.at = 0;
     this.onStart?.(id);
   }
   end(ended: SceneFrame['actors'] = []): void {
@@ -442,7 +449,7 @@ test('a wake clears the trail: a follower waits on a fresh one rather than walk 
   expect(walked.after.z).toBeLessThan(walked.before.z);
 });
 
-test("the Husk the burn names is hidden from its scene's first frame until the scene is over (P4-X36)", () => {
+test("the Husk the burn names is seen in the fire until the blaze's flash, then hidden under it until the scene is over (P4-X36)", () => {
   const trap = placeSpot('campfire', 0);
   const p = probe();
   const r = rig({ beats: [p.beat], tp: { day: 22, phase: 'night', t: 40 } });
@@ -456,11 +463,45 @@ test("the Husk the burn names is hidden from its scene's first frame until the s
   r.step();
   expect(r.cutscene.played.at(-1)).toEqual({ id: 'huskBurns', site: { trap } });
   expect(r.night.hideHusk).not.toHaveBeenCalled(); // visible until the scene starts
+  // The scene's own flash says when: the blaze, as the whole dead end goes up.
+  const flash = burnHideAt(sceneFor('huskBurns'));
+  expect(flash).toBe(sceneFor('huskBurns').cues.find((c) => c.kind === 'flash')!.t);
+  expect(flash).toBeGreaterThan(sceneFor('huskBurns').lines[0].t); // after "It's right there"
   r.cutscene.start('huskBurns');
-  expect(r.night.hideHusk).toHaveBeenLastCalledWith(3);
+  r.system.draw();
+  expect(r.night.hideHusk).not.toHaveBeenCalled(); // in the fire for its first line
+  r.cutscene.at = flash - 0.05;
+  r.system.draw();
+  expect(r.night.hideHusk).not.toHaveBeenCalled();
+  r.cutscene.at = flash;
+  r.system.draw(); // the frame the flash is full white
+  expect(r.night.hideHusk).toHaveBeenCalledExactlyOnceWith(3);
+  r.cutscene.at = flash + 1;
+  r.system.draw();
+  expect(r.night.hideHusk).toHaveBeenCalledOnce(); // hidden once, and it stays hidden
   r.cutscene.end();
   r.step(); // the beat's removeHusk comes with this step; the hide is let go of
   expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);
+
+  // Skipped before the flash: hidden as the scene ends, so no frame shows it standing in the spent trap.
+  p.cues.push([{ kind: 'scene', id: 'huskBurns', site: { trap }, husk: 7 }]);
+  r.step();
+  r.night.hideHusk.mockClear();
+  r.cutscene.start('huskBurns');
+  r.cutscene.at = 1;
+  r.system.draw();
+  expect(r.night.hideHusk).not.toHaveBeenCalled();
+  r.cutscene.end();
+  expect(r.night.hideHusk).toHaveBeenCalledExactlyOnceWith(7);
+  r.step();
+  expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);
+});
+
+test('burnHideAt is the scene\'s first flash, and its first frame when it has none', () => {
+  const plain = { ...sceneFor('huskBurns'), cues: sceneFor('huskBurns').cues.filter((c) => c.kind !== 'flash') };
+  expect(burnHideAt(plain)).toBe(0);
+  const twice = { ...plain, cues: [...plain.cues, { t: 5, kind: 'flash' as const, over: 0.2 }, { t: 2, kind: 'flash' as const, over: 0.2 }] };
+  expect(burnHideAt(twice)).toBe(2);
 });
 
 test("a scene's props lie over the beats' by id: the scene's win for what it names, and the rest stay", () => {
@@ -788,9 +829,9 @@ test("the fire beat's lit trap lures and keeps watch, and the Husk its burn hide
   r.step();
   expect(r.cutscene.played.at(-1)?.id).toBe('huskBurns');
   r.cutscene.start('huskBurns');
+  r.cutscene.end(); // hidden by the scene's end at the latest
   const hidden = r.night.hideHusk.mock.lastCall?.[0];
   expect(hidden).toBe(8);
-  r.cutscene.end();
   r.step();
   expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(hidden);
   expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);

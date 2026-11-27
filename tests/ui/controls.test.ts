@@ -27,17 +27,17 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
   expect(action('E')).toBe(
-    "Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, swing a firebrand at a Husk close by, set a fire trap and light it after dark, take up a Husk's core and carry it to the sealed door's socket, or use the exit panel");
+    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });
 
-test('the E line names swinging the firebrand, setting and lighting the trap, and carrying the core', () => {
+test('the E line says E carries and swings, as vaguely as the README does: Settings is open from day 1, so it spoils no later act', () => {
   const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
   for (const use of [row(GAME_CONTROLS, 'E'), row(TOUCH_CONTROLS, 'Use')]) {
-    expect(use).toMatch(/swing a firebrand/);
-    expect(use).toMatch(/set a fire trap and light it/);
-    expect(use).toMatch(/carry it to the sealed door's socket/);
+    expect(use).toMatch(/carry and set things down, and swing what you hold/);
+    // Act 3's fire, its trap, the Husk's core and the sealed door's socket are the story's to show.
+    expect(use).not.toMatch(/fire|brand|trap|core|socket|sealed|light it/i);
     expect(use).not.toMatch(/open the sealed door/); // Phase 1's six-pages opener is gone (C20)
   }
   // At the panel, a wrong code costs the dial's time (C24).

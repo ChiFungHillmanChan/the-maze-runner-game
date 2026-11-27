@@ -34,7 +34,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
   { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
-  { keys: 'E', action: "Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, swing a firebrand at a Husk close by, set a fire trap and light it after dark, take up a Husk's core and carry it to the sealed door's socket, or use the exit panel", short: 'use' },
+  { keys: 'E', action: 'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold', short: 'use' },
   { keys: 'E (hold)', action: 'Hold down for a duty step that asks you to hold, such as picking a crop: each one counts once held long enough, then let go and hold again' },
   { keys: 'E (cookhouse)', action: COOKHOUSE },
   { keys: 'E (to the beat)', action: TO_THE_BEAT },

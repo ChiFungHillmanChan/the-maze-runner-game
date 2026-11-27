@@ -16,9 +16,13 @@ import { livePeople, newPeople } from '../../src/people/state';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { VIEW_FOV } from '../../src/render/scene';
 import { SCENE_IDS, type SceneId } from '../../src/story/ids';
+import { withName } from '../../src/story/names';
 import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
+import { ACT1_SCENES } from '../../src/story/scenes/act1';
+import { ACT2_SCENES } from '../../src/story/scenes/act2';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
+import { cssDepth } from '../ui/css';
 
 // The cutscene player (Task 9): it plays a scene's frames on real seconds while time stands still, films the shaft and
 // the cage, hands the subtitles to the overlay, stages the actors, and hands the player back where the scene ends.
@@ -300,13 +304,18 @@ test("a throw from the story's onDone is the story's: the scene ends once, the p
 // the sizes that matter, and the real rects were checked in headless Chromium: task report, fix round 1) ---------------
 
 const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+const { depth: cssAt } = cssDepth(css);
 
-/** The declarations of every top-level rule with exactly this selector, later ones over earlier (as tests/ui/dialogueLayout). */
+/**
+ * The declarations of every top-level rule with exactly this selector, later ones over earlier (as tests/ui/dialogueLayout).
+ * A rule with that selector inside a block (a media query) is refused: the sizes below hold only for rules at every size.
+ */
 function rule(selector: string): Record<string, string> {
   const out: Record<string, string> = {};
   const head = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{`, 'gm');
   let found = 0;
   for (const m of css.matchAll(head)) {
+    expect(cssAt[m.index], `${selector} at the top level`).toBe(0);
     found++;
     const body = css.slice(m.index + m[0].length, css.indexOf('}', m.index));
     for (const d of body.split(';')) {
@@ -473,11 +482,46 @@ test("a scene tells the story it started, and as it ends where its actors stand,
   }
 });
 
+test("`{name}` is filled in every subtitle the overlay shows, in the real welcome and Ivo's homecoming", () => {
+  const CROWD: NpcId[] = ['tamsin', 'kit', 'fen', 'bram', 'juno'];
+  const site = { site: { x: SPAWN.x, z: SPAWN.z - 6, yaw: Math.PI / 2 }, crowd: CROWD };
+  for (const real of [ACT1_SCENES.welcome!, ACT2_SCENES.rescueHome!]) {
+    const r = rig();
+    written.set(real.id, real);
+    const named = real.lines.map((l) => l.text).filter((t) => t.includes('{name}'));
+    expect(named.length, `${real.id} says the name`).toBeGreaterThan(0);
+    r.cut.play({ id: real.id, site });
+    r.run(real.length + 0.5);
+    expect(r.done, real.id).toEqual([[real.id, false]]); // watched to its end
+    const texts = new Set(r.shown.flatMap((f) => [f.line?.text, f.live?.text, f.card ?? undefined]).filter((t) => t !== undefined));
+    for (const t of named) expect([...texts], real.id).toContain(withName(t, 'Ash'));
+    expect([...texts].filter((t) => t.includes('{')), real.id).toEqual([]);
+  }
+});
+
+test('a card and a say line are filled too, and before a name is set the fallback stands in', () => {
+  const r = rig();
+  scene('gate1', { length: 3, lines: [{ t: 0, who: 'rook', text: 'Over here, {name}.' }], cues: [{ t: 0, kind: 'card', text: 'The day {name} came', for: 3 }] });
+  r.cut.play({ id: 'gate1' });
+  r.run(0.5);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Over here, Ash.' }, card: 'The day Ash came' });
+  r.cut.say('mara', 'Morning, {name}.');
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).toEqual({ who: 'Mara', text: 'Morning, Ash.' });
+  r.name.now = null; // no name yet: the fallback, never the braces
+  r.cut.say('mara', 'Morning, {name}.');
+  r.frame();
+  expect(r.shown.at(-1)).toMatchObject({ line: { text: withName('Over here, {name}.', null) }, card: withName('The day {name} came', null) });
+  expect(r.shown.at(-1)!.live!.text).toBe(withName('Morning, {name}.', null));
+  expect(JSON.stringify(r.shown.at(-1))).not.toContain('{name}');
+});
+
 test("the story's say line goes up on its own strip, for as long as it takes to read, beside a scene or without one", () => {
   const r = rig();
   r.cut.say('rook', 'The cookhouse. Two meals a day.');
   r.cut.draw(0, FRAME);
   expect(r.shown.at(-1)).toMatchObject({ letterbox: 0, line: null, live: { who: 'Rook', text: 'The cookhouse. Two meals a day.' } });
+  expect(r.shown.at(-1)!.filming).toBe(false); // no scene: nothing to skip, so no skip hint
   const read = readFor('The cookhouse. Two meals a day.');
   for (let t = FRAME; t < read - FRAME; t += FRAME) r.cut.draw(0, FRAME);
   expect(r.shown.at(-1)!.live).not.toBeNull();
@@ -493,7 +537,7 @@ test("the story's say line goes up on its own strip, for as long as it takes to 
   r.cut.advance(FRAME);
   r.cut.say(null, 'Somewhere, a bell.');
   r.cut.draw(0, FRAME);
-  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' } });
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' }, filming: true });
 });
 
 test('the overlay gets the frame as it is: the letterbox as eased, the speakers by name, the skip ring', () => {

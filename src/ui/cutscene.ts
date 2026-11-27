@@ -17,6 +17,8 @@ export interface OverlayLine {
  * What to show now. `letterbox` is one bar's share of the screen's height, already eased by the scene (0 with no bars,
  * CONFIG.SCENES.letterbox when they are in): the overlay draws it as given. `fade` is a black veil and `flash` a white
  * one, each 0..1; `skip` is the hold's progress, 0..1. `line` is the scene's own subtitle; `live` is the strip for `say` cues, which can run beside it.
+ * `filming` is whether a scene is playing: only then is there anything to skip, so only then do the skip hint and its
+ * ring show (a `say` line in play has none), and only then does the `filming` class on the overlay hide the crosshair.
  */
 export interface OverlayFrame {
   letterbox: number;
@@ -26,6 +28,7 @@ export interface OverlayFrame {
   card: string | null;
   skip: number;
   live: OverlayLine | null;
+  filming: boolean;
 }
 
 /** The name to show for a speaker: the cast's, yours once you have one, or none. */
@@ -82,7 +85,7 @@ export class CutsceneOverlay {
   private readonly line: SubRow;
   private readonly live: SubRow;
   /** What is on the page now, so a frame that changes nothing touches nothing. */
-  private shown = { bar: -1, fade: -1, flash: -1, skip: -1, card: null as string | null, label: '' };
+  private shown = { bar: -1, fade: -1, flash: -1, skip: -1, card: null as string | null, label: '', filming: null as boolean | null };
 
   constructor(uiRoot: HTMLElement) {
     const doc = (this.doc = uiRoot.ownerDocument);
@@ -139,6 +142,11 @@ export class CutsceneOverlay {
     this.line.set(f.line);
     this.live.set(f.live);
 
+    if (f.filming !== s.filming) {
+      s.filming = f.filming;
+      this.skipEl.hidden = !f.filming;
+      this.root.classList.toggle('filming', f.filming);
+    }
     const skip = clamp01(f.skip);
     if (skip !== s.skip) {
       s.skip = skip;
@@ -155,6 +163,7 @@ export class CutsceneOverlay {
   /** Takes it all down at once and puts it back to nothing. */
   hide(): void {
     this.root.hidden = true;
+    this.root.classList.remove('filming');
     this.topBar.style.height = this.botBar.style.height = '0px';
     this.root.style.setProperty('--cutscene-bar', '0px');
     this.fadeEl.style.opacity = this.flashEl.style.opacity = '0';
@@ -163,7 +172,7 @@ export class CutsceneOverlay {
     this.skipEl.classList.remove('holding');
     this.line.set(null);
     this.live.set(null);
-    this.shown = { bar: -1, fade: -1, flash: -1, skip: -1, card: null, label: '' };
+    this.shown = { bar: -1, fade: -1, flash: -1, skip: -1, card: null, label: '', filming: null };
   }
 
   dispose(): void {
