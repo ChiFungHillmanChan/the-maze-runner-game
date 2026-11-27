@@ -17,6 +17,12 @@ Stage 0, the safety net and the Graphics settings, was merged into `design/the-l
   - `characters.ts` and `clips.ts` belong to the graphics session.
   - Since tf6, `mergeParts` gives a plain `BufferAttribute` index.
 - **Old-tier clean-up:** `SceneKit.setQuality`, the `Tier` overload of `createScene`, `CONFIG.QUALITY.tiers` and their use in `dev/lineup.ts`. Ping the story session before touching `config.ts`.
+- **`render/maze.ts` (Phase 4 Task 35, not yet in design):**
+  - `wallInstances(...)` now returns `{ meshes, at }`;
+  - `buildMazeMeshes` builds a hidden `exitDoorway` and records `exitWall`;
+  - the new `openExitWall(m, open)` shows the doorway.
+
+  If a restyle touches `wallInstances` or the boundary walls, keep `{ meshes, at }` and the exit instance lookup, or tell the story session first.
 - **Ask the story session before touching** `Game.ts`, `runControl.ts`, `interact.ts`, `player.ts`, `runFlow.ts`, `render/props.ts` or `render/storyProps.ts`: Phase 4's Tasks 12 and 35 are in them.
 
 **Recovery and start-up:**
