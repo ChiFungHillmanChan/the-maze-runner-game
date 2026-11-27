@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeAttributes } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
-import { codeClip, codeClipYielding, finish, type CodeClipName, type Steps, type Turn } from './clips';
+import { codeClip, finish, type CodeClipName, type Steps } from './clips';
 
 // The people's figures: the packed bodies (public/characters, scripts/pack-characters.mjs) made into one skinned draw
-// each, tinted per person by vertex colour, and the clips they move with.
+// each, tinted per person by vertex colour, and the clips they move with. The bodies and clips are built here at bake
+// time (npm run bake:kit, scripts/bakeKit.ts); the page loads what that wrote (render/kitLoad).
 
 /** What a figure can be doing. Every animation goes through CLIP_NAMES. */
 export type Motion =
@@ -127,21 +127,6 @@ function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeo
  */
 export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height): BodyTemplate {
   return finish(prepareBodySteps(root, height));
-}
-
-/**
- * The same body as prepareBody (the very same build), but `turn` is awaited inside it: after each part's geometry, after
- * each piece of the merge (each part's indices, each attribute), and between the mesh, the bind and the bounds, so a body is
- * made in several short stretches rather than one.
- */
-export async function prepareBodyYielding(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height, turn: Turn): Promise<BodyTemplate> {
-  const steps = prepareBodySteps(root, height);
-  let r = steps.next();
-  while (!r.done) {
-    await turn();
-    r = steps.next();
-  }
-  return r.value;
 }
 
 /** One part's geometry: the attributes a figure draws with, a `part` and a `color` of its material's colour on every vertex. */
@@ -316,40 +301,6 @@ export interface CharacterKit {
   clips: ReadonlyMap<Motion, THREE.AnimationClip>;
 }
 
-/** Hands the browser a turn: resolves after the next frame (or a short while, where frames are held back). */
-export type YieldNow = () => Promise<void>;
-
-/** The browser's yield: the next animation frame, or 50 ms on if none comes (a hidden tab), or the next task without frames. */
-export const yieldToBrowser: YieldNow = () =>
-  new Promise((resolve) => {
-    if (typeof requestAnimationFrame !== 'function') {
-      setTimeout(resolve, 0);
-      return;
-    }
-    const timer = setTimeout(resolve, 50);
-    requestAnimationFrame(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-
-/** How long a body or a code clip may run between two turns, in ms: a frame is 16.7, so a stretch well inside it costs nothing visible. */
-export const SLICE_MS = 8;
-
-/**
- * A turn for the stops inside a build: it hands the browser a turn (`yieldNow`) only once `sliceMs` have gone by since
- * the last, or since it was made, and otherwise returns at once. The build stops at every twentieth of its work or so,
- * but a frame is waited for only when a slice has really run long: a fast machine takes none and a slow one many.
- */
-export function paced(yieldNow: YieldNow, sliceMs: number = SLICE_MS, now: () => number = () => performance.now()): Turn {
-  let last = now();
-  return async () => {
-    if (now() - last < sliceMs) return;
-    await yieldNow();
-    last = now();
-  };
-}
-
 /** One motion's clip, or null: a pack clip it names (`byName`), or the code clip built over the pack's Walk and Idle. */
 function motionClip(name: string, byName: ReadonlyMap<string, THREE.AnimationClip>): THREE.AnimationClip | null {
   if (!name.startsWith(CODE_PREFIX)) return byName.get(name) ?? null;
@@ -366,62 +317,4 @@ export function motionClips(pack: readonly THREE.AnimationClip[]): Map<Motion, T
     if (clip) out.set(motion, clip);
   }
   return out;
-}
-
-/**
- * The same clips as motionClips, one task at a time: `yieldNow` is awaited before each code clip, and inside it once a
- * slice has run `sliceMs` (paced, at the stops render/clips makes every twentieth of the clip or so).
- */
-export async function motionClipsYielding(
-  pack: readonly THREE.AnimationClip[], yieldNow: YieldNow, sliceMs: number = SLICE_MS,
-): Promise<Map<Motion, THREE.AnimationClip>> {
-  const byName = new Map(pack.map((c) => [c.name, c]));
-  const out = new Map<Motion, THREE.AnimationClip>();
-  for (const [motion, name] of Object.entries(CLIP_NAMES) as [Motion, string][]) {
-    if (!name.startsWith(CODE_PREFIX)) {
-      const clip = byName.get(name);
-      if (clip) out.set(motion, clip);
-      continue;
-    }
-    await yieldNow();
-    const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
-    if (walk && idle) out.set(motion, await codeClipYielding(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }, paced(yieldNow, sliceMs)));
-  }
-  return out;
-}
-
-/**
- * Makes the kit from what was loaded: a template from each body's scene, and the clips. The same kit as doing it all at
- * once, but `yieldNow` is awaited before each body and each code clip, and inside them once a slice has run `sliceMs`,
- * so no one task holds the page for long.
- */
-export async function buildKit(
-  bodies: readonly BodyId[], scenes: readonly THREE.Object3D[], pack: readonly THREE.AnimationClip[], yieldNow: YieldNow,
-  sliceMs: number = SLICE_MS,
-): Promise<CharacterKit> {
-  const templates = new Map<BodyId, BodyTemplate>();
-  for (let i = 0; i < bodies.length; i++) {
-    await yieldNow();
-    templates.set(bodies[i], await prepareBodyYielding(scenes[i], undefined, paced(yieldNow, sliceMs)));
-  }
-  return { bodies: templates, clips: await motionClipsYielding(pack, yieldNow, sliceMs) };
-}
-
-/**
- * Loads `bodies` and the clips from `baseUrl` (ending in `/`): `<BodyId>.glb` each and `anims.glb`. The title waits on
- * this, so the downloads run at once but the parses take turns: each GLB is parsed in a task of its own, after
- * `yieldNow`, rather than all seventeen piling up in a few long ones. Then it hands the browser a turn between the
- * pieces of work that follow (buildKit).
- */
-export async function loadCharacters(baseUrl: string, bodies: readonly BodyId[], yieldNow: YieldNow = yieldToBrowser): Promise<CharacterKit> {
-  const files = new THREE.FileLoader().setResponseType('arraybuffer');
-  const bytes = await Promise.all(['anims', ...bodies].map((name) => files.loadAsync(`${baseUrl}${name}.glb`) as Promise<ArrayBuffer>));
-  const gltf = new GLTFLoader();
-  const parsed: GLTF[] = [];
-  for (const data of bytes) {
-    await yieldNow();
-    parsed.push(await gltf.parseAsync(data, baseUrl));
-  }
-  const [anims, ...loaded] = parsed;
-  return buildKit(bodies, loaded.map((g) => g.scene), anims.animations, yieldNow);
 }

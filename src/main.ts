@@ -10,7 +10,7 @@ import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { WARM_STEPS } from './people/warm';
-import { loadCharacters } from './render/characters';
+import { KIT_URL } from './render/baked/kitUrl';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController, type ReadonlyAutoRecord } from './render/gfx/controller';
@@ -19,6 +19,7 @@ import { START_OK_MS, lastStartLabel, markStarted, markStarting } from './render
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, presetOf, type Device } from './render/gfx/settings';
 import { LoadTest, loadPlan, lostDuringTest, testRecord, warmWhenIdle } from './render/gfx/startup';
+import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer } from './render/scene';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
@@ -109,11 +110,25 @@ const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
- * C8): a run shows them once they are in. A failed load is said here, once; the runs play on without them.
+ * C8): a run shows them once they are in. They are the baked kit (render/kitLoad), one file. A failed load is said
+ * here, once; the runs play on without them.
  */
-const characters = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS);
-characters.catch((e: unknown) => console.warn('[shiftwall] the people could not be loaded; runs go on without them', e));
-/** Settles once the people have loaded, or failed to: loading them holds the page for seconds, so nothing measures before (R22c). */
+const characters = loadKit(KIT_URL, BODY_IDS, yieldToBrowser, import.meta.env.DEV
+  ? (t) => console.info(`[shiftwall] kit: ${t.steps} steps, longest ${t.longestMs.toFixed(1)} ms, ${Math.round(t.totalMs)} ms in all`)
+  : undefined);
+/** Whether the people could not be loaded: the title keeps saying so (PEOPLE_FAILED). */
+let peopleFailed = false;
+// A missing or broken kit is neither a crash the crash guard lowers the preset for nor a startFailed: it is no graphics
+// crash, and a lower preset would not bring the file back. The console names the URL and the reason (a KitError).
+characters.catch((e: unknown) => {
+  console.error('[shiftwall] the people could not be loaded; runs go on without them', e);
+  peopleFailed = true;
+  notify(PEOPLE_FAILED);
+});
+/**
+ * Settles once the people have loaded, or failed to, so nothing measures before (R22c). It waits for the kit's download,
+ * which runs off the main thread, and its decode steps of 8 ms or less (on the M5), not the seconds the GLBs' parse took.
+ */
 const quiet = characters.then(
   () => {},
   () => {},
@@ -312,7 +327,10 @@ const loadTest = new LoadTest(() => {
     if (testMarked) markStarted(kv);
     testMarked = false;
     loadTest.ended(byHiding);
-    if (!loadTest.pending) title.clearStatus(TESTING_LINE);
+    if (!loadTest.pending) {
+      if (peopleFailed) title.setStatus(PEOPLE_FAILED); // the test's line had replaced it, and it still holds
+      else title.clearStatus(TESTING_LINE);
+    }
     refreshCard();
   });
 }, () => document.hidden);

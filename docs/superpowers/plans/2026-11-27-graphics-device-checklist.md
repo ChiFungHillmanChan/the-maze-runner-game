@@ -50,6 +50,7 @@ Use Chrome, and plug the laptop in. If you also want to know how it does on batt
 - Any message that says "Graphics: … turned down to keep the game smooth". These go away quickly, so afterwards also open Settings → Graphics. If anything was turned down, a line starting "Lowered this session…" lists it.
 - Any "Graphics restarting…" or "Graphics restarted" message.
 - How hot the laptop gets (cool, warm or hot), and whether the fan gets loud.
+- Network shows `kit-<hash>.bin` and no `.glb`; copy the console's `kit:` line (dev:lan)
 
 ---
 

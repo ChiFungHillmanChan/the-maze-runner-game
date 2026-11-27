@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Palette } from '../../src/people/bodies';
 import {
-  CLIP_NAMES, FEATURE_COLOUR, FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, disposePerson, figureYaw, makePerson, prepareBody, type Motion,
+  CLIP_NAMES, FEATURE_COLOUR, FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, disposePerson, figureYaw, makePerson, mergeParts, prepareBody, type Motion,
 } from '../../src/render/characters';
 import { PER_PART, SOURCE, skinnedMeshes, synthBody } from './synthBody';
 
@@ -185,4 +186,33 @@ test('CLIP_NAMES covers every Motion', () => {
   }
   expect(CLIP_NAMES.crouchWalk).toBe('code:crouchWalk');
   expect([...HOLD_LAST].sort()).toEqual(['lie', 'sit']);
+});
+
+// The merge is cut into stops, so it is checked on its own against three's mergeGeometries, on parts big enough to need
+// 32-bit indices as well as small ones.
+function part(vertices: number, triangles: number, tag: number): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from({ length: 3 * vertices }, (_, i) => i + tag), 3));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(Uint16Array.from({ length: 4 * vertices }, (_, i) => i % 7), 4));
+  g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(vertices).fill(tag), 1));
+  g.setIndex(Array.from({ length: 3 * triangles }, (_, i) => (i * 7 + tag) % vertices));
+  return g;
+}
+
+test.each([['small parts', [30, 50, 20]], ['parts past 65535 vertices', [40000, 30000, 100]]])('the merge in stops is three\'s mergeGeometries on %s', (_, sizes) => {
+  const make = () => sizes.map((n, i) => part(n, n, i + 1));
+  const want = mergeGeometries(make(), false)!;
+  let stops = 0;
+  const steps = mergeParts(make());
+  let r = steps.next();
+  while (!r.done) { stops++; r = steps.next(); }
+  const got = r.value!;
+  expect(got.index!.array.constructor).toBe(want.index!.array.constructor);
+  expect(Array.from(got.index!.array)).toEqual(Array.from(want.index!.array));
+  expect(Object.keys(got.attributes)).toEqual(Object.keys(want.attributes));
+  for (const name of Object.keys(want.attributes)) {
+    expect(got.getAttribute(name).array.constructor, name).toBe(want.getAttribute(name).array.constructor);
+    expect(Array.from(got.getAttribute(name).array), name).toEqual(Array.from(want.getAttribute(name).array));
+  }
+  expect(stops).toBe(sizes.length + Object.keys(want.attributes).length);
 });

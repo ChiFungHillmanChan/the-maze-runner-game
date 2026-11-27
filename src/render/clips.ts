@@ -107,14 +107,11 @@ const CHOP_GESTURES: readonly Gesture[] = [
   { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 12 + 33 * lift(p) },
 ];
 
-/** Hands the browser a turn (the same as render/characters' YieldNow). */
-export type Turn = () => Promise<void>;
-
 /**
  * How many of an overIdle clip's tracks, and of a crouchWalk leg's keys, are built between two stops: a batch is at most
  * a twentieth of the clip it belongs to (69 tracks, and two legs of 31 keys, on the pack's rig): here a track and a key,
  * the least a pass over them can be cut to, and the set-up before each pass is a stop of its own. A stop only offers the
- * caller a turn; it is for the caller to take one when its time is up (render/characters, paced).
+ * caller a turn. The clips are built at bake time now (npm run bake:kit), so every caller runs the build to its end (finish).
  */
 const TRACK_BATCH = 1;
 const KEY_BATCH = 1;
@@ -149,21 +146,6 @@ function* codeClipSteps(name: CodeClipName, rig: RigClips): Steps<THREE.Animatio
 /** A clip built in code from the rig's own: crouchWalk on Walk; talk, dig and chop over Idle. */
 export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip {
   return finish(codeClipSteps(name, rig));
-}
-
-/**
- * The same clip as codeClip (the very same build), but `turn` is awaited inside it: between a crouchWalk's two legs and
- * every KEY_BATCH keys of a leg, and every TRACK_BATCH tracks of a clip over Idle, so no one stretch between two turns
- * is more than about a twentieth of the clip.
- */
-export async function codeClipYielding(name: CodeClipName, rig: RigClips, turn: Turn): Promise<THREE.AnimationClip> {
-  const steps = codeClipSteps(name, rig);
-  let r = steps.next();
-  while (!r.done) {
-    await turn();
-    r = steps.next();
-  }
-  return r.value;
 }
 
 type Track = THREE.KeyframeTrack;

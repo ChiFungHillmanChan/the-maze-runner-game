@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { TOKENS, codeOnly, isComment } from './codeOnly';
 
 // src/core, src/people and src/story are pure (the plan's Global Constraints): no three, no DOM, randomness only through rngFor,
 // no clock of the machine's (time comes in as data), and nothing of the game, render, ui or audio layers above them.
@@ -15,20 +16,6 @@ function allFiles(dir: string): string[] {
   }
   return out;
 }
-
-/**
- * Comments, then string literals, in one left-to-right pass, so a quote inside a comment or `//` inside a string is
- * read for what it is. A template literal keeps only its `${…}` parts, which are code. Regex literals are read as code,
- * so one holding a quote (none in these folders) would need this pass taught about them.
- */
-const TOKENS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"|`(?:\\[\s\S]|[^`\\])*`/g;
-const isComment = (t: string) => t.startsWith('/*') || t.startsWith('//');
-const codeOnly = (text: string, keepStrings: boolean) =>
-  text.replace(TOKENS, (t) => {
-    if (isComment(t)) return ' ';
-    if (keepStrings) return t;
-    return t.startsWith('`') ? ` ${(t.match(/\$\{[^}]*\}/g) ?? []).join(' ')} ` : '""';
-  });
 
 test('the stripping reads comments and strings for what they are', () => {
   const src = [

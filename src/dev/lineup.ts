@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { BODY_IDS } from '../people/bodies';
 import { CAST, paletteFor } from '../people/cast';
-import { HOLD_LAST, figureYaw, loadCharacters, makePerson, type CharacterKit, type Motion } from '../render/characters';
+import { KIT_URL } from '../render/baked/kitUrl';
+import { HOLD_LAST, figureYaw, makePerson, type CharacterKit, type Motion } from '../render/characters';
+import { loadKit } from '../render/kitLoad';
 import { createRenderer, createScene } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { TEXTURE_METRES, makeTextures } from '../render/textures';
@@ -120,7 +122,7 @@ press('motion', motion);
 press('distance', String(distance));
 press('facing', String(facing));
 
-api.ready = loadCharacters(`${import.meta.env.BASE_URL}characters/`, BODY_IDS).then((k) => {
+api.ready = loadKit(KIT_URL, BODY_IDS).then((k) => {
   kit = k;
   CAST.forEach((def, i) => {
     const row = Math.floor(i / PER_ROW), col = i % PER_ROW;
