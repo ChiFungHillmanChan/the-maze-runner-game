@@ -55,7 +55,10 @@ type Pages = 'trust' | 'sol' | 'ears';
 
 // ---- moving through the days ----
 
-/** Sleeps on to day `d` (each night skipped to its dawn, as a bed does), then stands at `t` of its day, a frame in. */
+/**
+ * Sleeps on to day `d` (each night skipped to its dawn, as a bed does), then stands at `t` of its day, a frame in. A
+ * night the story keeps the bed from the player (Ivo's) cannot be skipped: the rig refuses the jump.
+ */
 function dayOf(r: StoryRig, d: number, t = MORNING): void {
   while (r.day < d || r.tp.phase !== 'day') {
     if (r.tp.phase === 'dawn') r.jump(at(r.day + 1, 0));
@@ -208,12 +211,13 @@ function settleIvo(r: StoryRig): void {
 
 const cacheOf = (r: StoryRig): { x: number; z: number } => cacheSpot(wallsAt(r.world, r.tp, r.run), r.story.rescue!.cache);
 
-/** The night at his side, then the morning: he comes out to the player, follows and is brought in (P4-X19's home). */
+/**
+ * The night at his side, awake (no bed is offered while he is in the cache), then the morning: he comes out to the
+ * player, follows and is brought in (P4-X19's home).
+ */
 function nightAtHisSide(r: StoryRig): void {
   const day = r.day, c = cacheOf(r);
-  r.at(c.x, c.z).jump({ day, phase: 'night', t: 30 });
-  r.step();
-  r.jump({ day, phase: 'dawn', t: 0 });
+  r.at(c.x, c.z).awake({ day, phase: 'dawn', t: 0 });
   r.settle();
   expect(r.story.rescue!.phase).toBe('free');
   r.step();
@@ -232,17 +236,23 @@ function rescue(r: StoryRig, branch: Branch, also: readonly NpcId[]): void {
     nightAtHisSide(r);
   } else if (branch === 'lost') {
     settleIvo(r);
-    // Home without him; a Husk at the cache in the night, with nobody to keep it off.
+    // Home without him, and awake: no bed is offered while he is out there, so the night cannot be slept away. A Husk
+    // drawn to the cache in it finds nobody to keep it off; then the bed is offered again.
     const c = cacheOf(r);
-    r.atCell(YARD_CENTRE).jump({ day, phase: 'night', t: 30 });
+    r.atCell(YARD_CENTRE).awake({ day, phase: 'night', t: CONFIG.NIGHTS.sleepAfter + 1 });
+    expect(() => r.sleep()).toThrow(/no bed/);
+    expect(() => r.jump({ day, phase: 'dawn', t: 0 })).toThrow(/sat out awake/);
+    r.awake({ day, phase: 'night', t: CONFIG.RESCUE.drawEvery + 1 });
+    expect(r.story.rescue!.phase).toBe('cached');
     r.huskAt(c.x, c.z);
     r.step();
     expect(r.story.rescue!.phase).toBe('lost');
-    r.jump({ day, phase: 'dawn', t: 0 });
+    r.sleep();
   } else {
     settleIvo(r);
-    // Home, and never back for him: freed at the dawn, he waits out the next and walks in on his own at the second.
-    r.atCell(YARD_CENTRE).jump({ day, phase: 'dawn', t: 0 });
+    // Home, awake through his night (no bed is offered while he is in the cache), and never back for him: freed at the
+    // dawn, he waits out the next (the bed is the player's again) and walks in on his own at the second.
+    r.atCell(YARD_CENTRE).awake({ day, phase: 'dawn', t: 0 });
     expect(r.story.rescue!.phase).toBe('free');
     for (let d = day + 1; r.story.rescue && d <= day + 3; d++) {
       dayOf(r, d);

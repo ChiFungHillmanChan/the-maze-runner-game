@@ -7,6 +7,7 @@ import { deathSave, loadSlot, saveSlot, type KV, type SaveData } from '../../src
 import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
+import { canSleep } from '../../src/game/interact';
 import { continueTime, dawnCrossed, dawnSave, finalSave, startSave } from '../../src/game/runFlow';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { historyOf } from '../../src/people/history';
@@ -111,6 +112,8 @@ export class StoryRig {
   private skipNext = false;
   private stepDay = 0;
   private gatesHeld = false;
+  /** Whether the story let the player sleep at the last frame (its `sleep` rule): a jump to a dawn needs it. */
+  private sleepOk = true;
   private huskId = 1;
 
   /** A New Game on `seed`, or a run taken up from `from` as it stands. */
@@ -187,13 +190,34 @@ export class StoryRig {
 
   /**
    * A jump of the clock to `tp` (a sleep, a wake or a debug jump): no frame passes between. Like the game, it does the
-   * work of the last dawn it crosses (runFlow dawnCrossed), then one frame stands at `tp`.
+   * work of the last dawn it crosses (runFlow dawnCrossed), then one frame stands at `tp`. A jump that reaches a dawn
+   * sleeps the night away, so the story must allow sleep (its `sleep` rule at the last frame): a night it keeps the bed
+   * from the player (Ivo out in the maze, the final run) is sat out awake, frame by frame (`awake`).
    */
   jump(tp: TimePoint): BeatsOut {
     const from = this.tp;
     if (order(tp) < order(from)) throw new Error(`the clock runs only on: from ${JSON.stringify(from)} to ${JSON.stringify(tp)}`);
+    const dawn = dawnCrossed(from, tp);
+    if (dawn !== null && !this.sleepOk) throw new Error(`the story keeps the bed from the player on day ${this.day}: the night is sat out awake`);
     this.clock.jumpTo(tp);
-    return this.frame([], 0, dawnCrossed(from, tp));
+    return this.frame([], 0, dawn);
+  }
+
+  /** Awake until the clock reaches `tp`: frames of `dt` s, so every rule of the time between runs as it does in play. */
+  awake(tp: TimePoint, dt = 1): BeatsOut {
+    if (order(tp) < order(this.tp)) throw new Error(`the clock runs only on: from ${JSON.stringify(this.tp)} to ${JSON.stringify(tp)}`);
+    let out: BeatsOut | null = null;
+    while (order(this.tp) < order(tp)) out = this.step([], dt);
+    return out ?? this.step([], 0);
+  }
+
+  /** Lies down on the bedroll, as the game offers it: in the base, once the night allows (canSleep) and the story does; then the dawn. */
+  sleep(): BeatsOut {
+    const out = this.step([], 0);
+    if (!this.storyPlayer.inBase || !canSleep(this.tp) || !out.rules.sleep) {
+      throw new Error(`no bed is offered on day ${this.day} (${this.tp.phase} ${this.tp.t})`);
+    }
+    return this.jump({ day: this.day, phase: 'dawn', t: 0 });
   }
 
   /** Frames of no time until no scene waits and no name is asked for. */
@@ -340,6 +364,7 @@ export class StoryRig {
     this.naming = null;
     this.stepDay = 0;
     this.gatesHeld = false;
+    this.sleepOk = true;
     this.husks = [];
     this.asked = null;
     // Missions undone by the reload leave the log; the rest keep their order.
@@ -377,6 +402,7 @@ export class StoryRig {
     const out = runBeats(this.beats, ctx, all);
     this.stageCalls = out.stage;
     this.gatesHeld = out.rules.gatesHeld;
+    this.sleepOk = out.rules.sleep;
     for (const cue of out.cues) this.cue(cue);
     this.logMissions();
     if (dawnCycle !== null) this.dawnWork(dawnCycle);

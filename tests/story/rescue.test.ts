@@ -401,6 +401,58 @@ describe('the night', () => {
     expect(kinds(noon.cues, 'lure')).toEqual([]);
   });
 
+  test('while he is pinned or in the cache the bed is not offered, by day or night; carried, free, lost or done, it is', () => {
+    const late = nightAt(DAY, CONFIG.NIGHTS.sleepAfter + 1);
+    const yard = cellCenter(YARD_CENTRE);
+    // Pinned, the player is out with him (walking into the base leaves him); cached, they may have walked home.
+    for (const [phase, where] of [['pinned', 'ivo'], ['cached', 'yard'], ['cached', 'cache']] as const) {
+      const r = rig({ rescue: rescueIn(phase) });
+      const at = where === 'yard' ? yard : cellCenter(r.story.rescue![where]);
+      for (const tp of [day(DAY, LATE), late]) {
+        expect(r.step(r.ctx(tp, at)).rules.sleep, `${phase} at ${where}, ${tp.phase}`).toBe(false);
+        expect(r.story.rescue!.phase).toBe(phase);
+      }
+    }
+    for (const phase of ['carried', 'free', 'lost'] as const) {
+      const r = rig({ rescue: rescueIn(phase) });
+      expect(r.step(r.ctx(late, yard)).rules.sleep, phase).toBe(true);
+    }
+    const none = rig();
+    expect(none.step(none.ctx(late, yard)).rules.sleep).toBe(true);
+  });
+
+  test('sat out awake at home, the night still ends: drawn to the cache all night, he is free at dawn', () => {
+    const r = rig({ rescue: rescueIn('cached') });
+    const yard = cellCenter(YARD_CENTRE);
+    let lures = 0;
+    for (let t = 1; t < CONFIG.NIGHT; t++) {
+      const out = r.step(r.ctx(nightAt(DAY, t), yard));
+      expect(out.rules.sleep, `t ${t}`).toBe(false);
+      expect(out.rules.holdNight, `t ${t}`).toBe(false); // the clock runs on to the dawn
+      lures += kinds(out.cues, 'lure').length;
+    }
+    expect(r.story.rescue!.phase).toBe('cached');
+    expect(lures).toBe(Math.floor((CONFIG.NIGHT - 1) / R.drawEvery));
+    const c = r.ctx({ day: DAY, phase: 'dawn', t: 0 }, yard);
+    const out = r.step(c, [{ kind: 'dawn', cycle: DAY }]);
+    expect(c.story.rescue!.phase).toBe('free');
+    expect(scenes(out.cues)).toEqual(['dawnSafe']);
+    expect(out.rules.sleep).toBe(true);
+  });
+
+  test('sat out awake at home, a Husk drawn to the cache loses him; the bed is offered again, and the dawn tells it', () => {
+    const r = rig({ rescue: rescueIn('cached') });
+    const yard = cellCenter(YARD_CENTRE);
+    const at = cacheSpot(wallsFor(nightAt(DAY, 1)), r.story.rescue!.cache);
+    for (let t = 1; t <= R.drawEvery; t++) r.step(r.ctx(nightAt(DAY, t), yard));
+    const breach = r.step(r.ctx(nightAt(DAY, R.drawEvery + 1), yard, { husks: [husk(at)] }));
+    expect(r.story.rescue!.phase).toBe('lost');
+    expect(breach.rules.sleep).toBe(true);
+    const c = r.ctx({ day: DAY, phase: 'dawn', t: 0 }, yard);
+    expect(scenes(r.step(c, [{ kind: 'dawn', cycle: DAY }]).cues)).toEqual(['dawnLost']);
+    expect(isAlive(r.people, 'ivo')).toBe(false);
+  });
+
   test('undecided, he is held as the cache holds him: the same night rules, and he stays pinned at dawn', () => {
     const r = rig({ rescue: rescueIn('pinned') });
     const ivo = cellCenter(r.story.rescue!.ivo);
@@ -450,7 +502,7 @@ describe('the dawn', () => {
     expect(out.props.find((p) => p.id === 'slab')?.state).toBe('open');
   });
 
-  test('cache him and sleep at home: dawn frees him wherever you are, he waits at the cache, and is not home until he follows you in', () => {
+  test('cache him and sit the night out at home: dawn frees him wherever you are, he waits at the cache, and is not home until he follows you in', () => {
     const r = rig({ rescue: rescueIn('cached') });
     const cache = r.story.rescue!.cache;
     const yard = cellCenter(YARD_CENTRE);
@@ -801,6 +853,8 @@ describe('what it says on the screen', () => {
     });
     for (const text of objectives) expect(text).toEqual(expect.any(String));
     expect(new Set(objectives).size).toBe(objectives.length);
+    // The bed is not offered while he is in the cache: the line says why, as the night's job is to stay up for him.
+    expect(objectives[3]).toMatch(/\bsleep/i);
     const none = rig();
     expect(runBeats(makeRescueBeats(), none.ctx(day(DAY, 100), away), []).hud.objective).toBeNull();
   });
