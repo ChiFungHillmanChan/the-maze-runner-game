@@ -125,3 +125,12 @@ test('the paint kit, the base builders\' pure modules and the look page\'s helpe
   expect(files).toContain('src/dev/look.ts');
   for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });
+
+test('the maze look page\'s pure helpers and the maze\'s pure modules are pure', () => {
+  // Later stage 3 tasks put pure modules in these places and never edit this test; a place not yet made has none.
+  const paint = existsSync('src/render/gfx/paint') ? readdirSync('src/render/gfx/paint').filter((n) => /^maze.*\.ts$/.test(n)).map((n) => join('src/render/gfx/paint', n)) : [];
+  const dirs = ['src/render/maze/pure'].filter((d) => existsSync(d));
+  const files = ['src/dev/mazeViews.ts', ...paint, ...dirs.flatMap(allFiles)];
+  expect(files).toContain('src/dev/mazeViews.ts');
+  for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
+});
