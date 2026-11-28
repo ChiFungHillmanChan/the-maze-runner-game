@@ -13,6 +13,7 @@ import { PeopleSim } from '../people/sim';
 import { EYE_LINE } from '../render/characters';
 import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
+import { sessionSurfaces } from '../render/gfx/surfaces';
 import { EXIT_DOOR, type ExitProp } from '../render/props';
 import { VIEW_FOV } from '../render/scene';
 import type { SceneSite } from '../story/beat';
@@ -1322,12 +1323,14 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
 }
 
 /**
- * SETTLE_MS and SETTLE_FRAMES of frames, then the reading of the last; for a view with crops, then PULSE_MS more of
- * frames, each read, and the reading of the last with the crops' period means (periodMean). The run's frame was drawn
- * in an animation-frame callback asked for before this one (Game asks for its next at the top of each), so it is on
- * the canvas here.
+ * Once every texture asked for so far is painted and in (Surfaces.settled; the frames go on being drawn meanwhile, so
+ * the pacer can hand the bytes over), SETTLE_MS and SETTLE_FRAMES of frames, then the reading of the last; for a view
+ * with crops, then PULSE_MS more of frames, each read, and the reading of the last with the crops' period means
+ * (periodMean). The run's frame was drawn in an animation-frame callback asked for before this one (Game asks for its
+ * next at the top of each), so it is on the canvas here.
  */
 async function settle(read: () => ShotReading): Promise<ShotReading> {
+  await sessionSurfaces().settled();
   const from = performance.now();
   for (let n = 1; ; n++) {
     await nextFrame();
