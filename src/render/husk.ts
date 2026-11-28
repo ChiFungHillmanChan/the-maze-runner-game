@@ -1,29 +1,30 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Husk } from '../core/husk';
+import { HuskHerd, type HerdFigure } from './husk/herd';
+import { BURY, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pure/frame';
 import { mergeParts, partsMaterial, type Part } from './props';
 
 // The Husk figure: a tall, thin, faceless thing of stone and root with a dim glowing core in its chest. It is built
-// facing local -z with its feet at y = 0, so rotation.y = -heading turns it the way its Husk faces.
+// facing local -z with its feet at y = 0, so rotation.y = -heading turns it the way its Husk faces. In look C a figure
+// draws nothing itself: it is the state (where it stands, its rise, its arms, its glow) that its pool's herd draws
+// (stage 5, H1), so every Husk of a run costs the herd's four draws.
 
 const STONE = 0x6a6258;
 const STONE_DARK = 0x4c4640;
 const ROOT = 0x3e2e22;
 const ROOT_DARK = 0x2a1f17;
-const CORE_COLOR = 0xbfff9a;
 /** The core light: small and close, so a Husk reads in the dark without lighting up the corridor. */
 export const CORE_LIGHT = 3.0;
 export const CORE_RANGE = 6;
 const CORE_AT = new THREE.Vector3(0, 1.68, -0.15);
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
-const LIGHT_AT = new THREE.Vector3(0, 2.5, -0.7);
+const LIGHT_AT = new THREE.Vector3(...FRAME_LIGHT_AT);
 const SHOULDER_Y = 1.97;
 const SHOULDER_X = 0.26;
 
 /** Seconds to sink back into the ground at dawn. The rise at nightfall takes CONFIG.HUSK.emerge, as the Husk's own does. */
 export const SINK_SECONDS = 2;
-/** How far below the floor the figure starts and ends: a little more than its height. */
-const BURY = 2.7;
 
 /** Jerky motion: the figure holds still, then lunges toward where its Husk really is. Seconds and metres. */
 const HOLD_MIN = 0.12;
@@ -143,11 +144,13 @@ export function lagLimit(toPlayer: number): number {
 /**
  * One pooled Husk figure. The group stays in the scene all the time; when idle only `body` is hidden. It owns no
  * light (ruling R7): its glow says how bright its core light would be, and HuskPool's few lights go to the figures
- * nearest the player.
+ * nearest the player. It owns no mesh either: it is a HerdFigure, read by its pool's herd at render time (H15), so a
+ * standalone one draws nothing.
  */
-export class HuskMesh extends THREE.Group {
+export class HuskMesh extends THREE.Group implements HerdFigure {
   readonly body = new THREE.Group();
-  private readonly arms: THREE.Mesh[];
+  /** The arms' pivots at the shoulders: their swing is the herd's armL and armR. */
+  private readonly arms: THREE.Object3D[];
   /** 0 underground, 1 standing. */
   private rise = 1;
   /** Its core light's intensity, pulsing, as the last pose left it. */
@@ -161,21 +164,61 @@ export class HuskMesh extends THREE.Group {
 
   constructor() {
     super();
-    const s = sharedParts();
     this.name = 'husk';
-    const body = new THREE.Mesh(s.body, s.stone);
-    const core = new THREE.Mesh(s.core, s.glow);
+    // Today's parts as plain pivots, in today's order (the torso, the core, the left arm and the right one): the herd
+    // draws them from this state.
+    const torso = new THREE.Object3D(), core = new THREE.Object3D();
     core.position.copy(CORE_AT);
     this.arms = [-1, 1].map((side) => {
-      const arm = new THREE.Mesh(s.arm, s.stone);
+      const arm = new THREE.Object3D();
       arm.position.set(side * SHOULDER_X, SHOULDER_Y, 0);
       arm.scale.x = side; // the left arm is the right one mirrored
       return arm;
     });
-    for (const m of [body, core, ...this.arms]) m.castShadow = m.receiveShadow = true;
-    core.castShadow = false;
-    this.body.add(body, core, ...this.arms);
+    this.body.add(torso, core, ...this.arms);
     this.add(this.body);
+  }
+
+  // ---- HerdFigure: what the herd reads of it each render
+
+  /** Drawn this frame: its group and its body visible. */
+  get shown(): boolean {
+    return this.visible && this.body.visible;
+  }
+
+  get x(): number {
+    return this.position.x;
+  }
+
+  get z(): number {
+    return this.position.z;
+  }
+
+  get yaw(): number {
+    return this.rotation.y;
+  }
+
+  /** Its body's sink: (rise − 1) · BURY. */
+  get bodyY(): number {
+    return this.body.position.y;
+  }
+
+  get armL(): number {
+    return this.arms[0].rotation.x;
+  }
+
+  get armR(): number {
+    return this.arms[1].rotation.x;
+  }
+
+  /** Its glow, 0..1: pulse × rise; 0 underground, idle or hidden. */
+  get core(): number {
+    return this.lightLevel / CORE_LIGHT;
+  }
+
+  /** Its pulse's clock, in its own seconds. */
+  get clock(): number {
+    return this.glowPhase;
   }
 
   /** True once a sink has taken it fully underground. */
@@ -310,6 +353,12 @@ export function nearestLit(
 /**
  * A fixed set of figures and CONFIG.HUSKS.lights point lights, all added to `parent` up front, so the scene's light
  * count never changes, whatever the pool's size (rulings R12, R7). acquire() is null once every figure is out.
+ *
+ * The figures are drawn by one herd (stage 5, H1), its root added to `parent` after the figures and the lights. The
+ * herd reads the figures in its root's own updateMatrixWorld, which three's render() calls before projection uploads
+ * the slots (H15), and places the lights there too (onSync), so a figure hidden or moved anywhere in the frame is drawn,
+ * and lit, as it is on that frame's render. The lights are walked before the herd's root, so each refreshes its own
+ * matrixWorld as it is placed.
  */
 export class HuskPool {
   readonly size: number;
@@ -318,8 +367,12 @@ export class HuskPool {
   private readonly lights: THREE.PointLight[];
   /** The figure lights[k] is on, null when it is dark. */
   private readonly litBy: (HuskMesh | null)[];
-  /** nearestLit's view of every figure, refreshed in place by updateLights. */
+  /** nearestLit's view of every figure, refreshed in place by placeLights. */
   private readonly spots: { x: number; z: number; lit: boolean }[];
+  /** Every figure of the pool, drawn. */
+  private readonly herd: HuskHerd;
+  /** Where the player stood at the last updateLights: the lights go to the figures nearest it. */
+  private readonly player = { x: 0, z: 0 };
 
   constructor(parent: THREE.Object3D, size: number) {
     this.size = size;
@@ -338,26 +391,47 @@ export class HuskPool {
       return l;
     });
     this.litBy = this.lights.map(() => null);
+    const all = this.all;
+    this.herd = new HuskHerd(size, () => all);
+    this.herd.onSync = () => this.placeLights();
+    parent.add(this.herd.root);
   }
 
   /**
-   * Once per drawn frame, after the figures animate: the lights go to the glowing figures (shown, out of the ground)
-   * nearest `player`, each placed and pulsing as that figure's own light would; the lights left over are dark.
+   * Once per drawn frame, after the figures animate: records where the player is and syncs the herd and the lights
+   * now (the render's own sync does it again, as the figures are then).
    */
   updateLights(player: { x: number; z: number }): void {
+    this.player.x = player.x;
+    this.player.z = player.z;
+    this.sync();
+  }
+
+  /**
+   * The lights go to the glowing figures (shown, out of the ground) nearest the player last heard, each placed and
+   * pulsing as that figure's own light would; the lights left over are dark. Run in the herd's sync (onSync).
+   */
+  private placeLights(): void {
     this.all.forEach((m, i) => {
       const s = this.spots[i];
       s.x = m.position.x;
       s.z = m.position.z;
       s.lit = m.lightLevel > 0;
     });
-    const lit = nearestLit(this.spots, player, this.lights.length);
+    const lit = nearestLit(this.spots, this.player, this.lights.length);
     this.lights.forEach((l, k) => {
       const m = k < lit.length ? this.all[lit[k]] : null;
       this.litBy[k] = m;
       l.intensity = m ? m.lightLevel : 0;
       if (m) m.lightPosition(l.position);
+      l.updateMatrixWorld(); // the scene's walk may have passed it already this render
     });
+  }
+
+  /** The herd's slots and the lights from the figures as they are now: what the render's own sync does. */
+  private sync(): void {
+    this.herd.sync(this.all);
+    this.placeLights();
   }
 
   acquire(): HuskMesh | null {
@@ -373,10 +447,21 @@ export class HuskPool {
       this.litBy[k] = null;
     });
     if (!this.free.includes(m)) this.free.push(m);
+    this.herd.sync(this.all);
   }
 
   /** Shows every figure's body (or puts the idle ones back), so renderer.compile sees the Husk materials. */
   revealAll(on: boolean): void {
     for (const m of this.all) if (this.free.includes(m)) m.body.visible = on;
+    this.herd.sync(this.all);
+  }
+
+  /**
+   * Frees the herd: its root out of `parent` first, then the herd's own buffers (HuskHerd.dispose), never the session's
+   * Husk materials, their sets or the shape, so the next run's pool draws on them as they are. A second call does nothing.
+   */
+  dispose(): void {
+    this.herd.root.removeFromParent();
+    this.herd.dispose();
   }
 }
