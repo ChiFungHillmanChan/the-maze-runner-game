@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody } from './mainPages';
@@ -12,6 +13,10 @@ import {
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
   type ShotReading,
 } from '../../src/dev/shots';
+import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
+import { newRun } from '../../src/core/rules';
+import { wallsAt } from '../../src/core/timeline';
+import { createWorld } from '../../src/core/world';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
 import { finishPlan } from '../../src/render/gfx/finishPlan';
@@ -282,6 +287,22 @@ describe('the Husk views\' corridor (M-7): on a maze walled everywhere but where
     expect(huskCorridor(bare, START)).toBeNull();
   });
 
+  test('huskCorridor with the far views\' depths: a straight run past 36 m and a wall level with 30, 34 and 36 m', () => {
+    const walls = shut();
+    // Nine steps east: 36 m, the Husk's cell at 36 m but not the one past it. The near views' corridor all the same.
+    const end = dig(walls, START, 'E', 9);
+    expect(huskCorridor(walls, START, HUSK_FAR_DEPTHS)).toBeNull();
+    expect(huskCorridor(walls, START)).toEqual({ cell: START, d: 'E' });
+    // The tenth: 40 m.
+    dig(walls, end, 'E', 1);
+    expect(huskCorridor(walls, START, HUSK_FAR_DEPTHS)).toEqual({ cell: START, d: 'E' });
+    // No wall level with 34 m and 36 m: open both sides of the cell 9 on (34..38 m), where their crops fall; looking back
+    // west from the run's far end the same is the cell 9 on that way, so it is opened too.
+    for (const col of [19, 11]) walls[edgeOfSide(cellIdx(col, 10), 'N')] = walls[edgeOfSide(cellIdx(col, 10), 'S')] = 0;
+    expect(huskCorridor(walls, START, HUSK_FAR_DEPTHS)).toBeNull();
+    expect(huskCorridor(walls, START)).toEqual({ cell: START, d: 'E' }); // the near views do not look there
+  });
+
   test('nearestBy: the first cell by open steps that the test takes, not the start, and the way the last step went', () => {
     const walls = shut();
     const end = dig(walls, START, 'E', 2);
@@ -295,6 +316,27 @@ describe('the Husk views\' corridor (M-7): on a maze walled everywhere but where
     const inside = dig(yard, gate, 'S', 1), beyond = dig(yard, inside, 'E', 1);
     expect(nearestBy(yard, gate, (c) => c === beyond)).toBeNull();
   });
+});
+
+test("Task 9's far views: a Husk at 30, 34 and 36 m at night with the lantern out (huskAt), down a corridor the bench's seed has", () => {
+  expect(HUSK_FAR_VIEWS).toEqual(['husk-night-30', 'husk-night-34', 'husk-night-36']);
+  expect(HUSK_FAR_DEPTHS).toEqual([30, 34, 36]);
+  // Among the views, once each. scripts/shots.mjs names each picture from its SHOT line, so the order is not pinned.
+  for (const v of HUSK_FAR_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
+  expect(shotsWanted('?shots=1&only=husk-night-36,husk-night-30')).toEqual(['husk-night-30', 'husk-night-36']);
+  // Each is huskAt(NIGHT, m), the near views' night with the lantern out (huskAt's default), and so stage 1b's crops.
+  const src = readFileSync(new URL('../../src/dev/shots.ts', import.meta.url), 'utf8');
+  HUSK_FAR_DEPTHS.forEach((m, i) => expect(src).toContain(`'${HUSK_FAR_VIEWS[i]}': huskAt(NIGHT, ${m}),`));
+  for (const m of [10, 20]) expect(src).toContain(`'husk-night-${m}': huskAt(NIGHT, ${m}),`);
+  // huskAt stands a far view's Husk down a corridor of the far depths, and the near views' down their own as before.
+  for (const m of HUSK_FAR_DEPTHS) expect(huskDepths(m)).toBe(HUSK_FAR_DEPTHS);
+  for (const m of [10, 20]) expect(huskDepths(m)).toEqual([10, 20]);
+  // The bench's seed, at the views' night (day 1, a second after the rise), has one, so no far view is skipped there.
+  const world = createWorld(BENCH_SEED), tp = { day: 1, phase: 'night' as const, t: CONFIG.NIGHTS.riseAt + 1 };
+  const walls = wallsAt(world, tp, newRun()), far = huskCorridor(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), HUSK_FAR_DEPTHS);
+  expect(far).not.toBeNull();
+  expect(openSteps(walls, far!.cell, far!.d)).toBeGreaterThanOrEqual(10);
+  for (const m of HUSK_FAR_DEPTHS) expect(wallBeside(walls, far!.cell, far!.d, m)).not.toBeNull();
 });
 
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
