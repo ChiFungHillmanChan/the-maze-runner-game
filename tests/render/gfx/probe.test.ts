@@ -12,7 +12,7 @@ import { MASK_SPAN, MASK_TEXELS } from '../../../src/render/gfx/paint/baseMask';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { setJob, setShape, type CardSet, type SetSpec } from '../../../src/render/gfx/paint/pbr';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import { PROBE_LOOK, buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { presetValues, type Device, type GraphicsValues, type Preset } from '../../../src/render/gfx/settings';
 import { WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
 import { WARM_STEP_MIN_IDLE_MS } from '../../../src/render/gfx/startup';
@@ -1529,4 +1529,10 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const tablet = await probeFor(rig, undefined, undefined, { touch: true, shortSide: 820 });
     expect(tablet.out.map((m) => m.preset)).toEqual(['medium', 'low']);
   });
+});
+
+test('autostamp: the look the test draws is stamped by a positive integer', () => {
+  expect(Number.isInteger(PROBE_LOOK)).toBe(true);
+  expect(PROBE_LOOK).toBeGreaterThanOrEqual(1);
+  expect(PROBE_LOOK).toBe(1); // bump with a materially costlier test scene, and say why in the commit
 });

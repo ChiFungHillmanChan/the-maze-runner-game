@@ -357,3 +357,18 @@ test('choose and Auto on load keep the saved showFps', () => {
   expect(back.choice).toBe('auto');
   expect(back.values).toEqual({ ...presetValues('high', desk), showFps: true });
 });
+
+test('autostamp: the Auto record\'s look stamp round-trips; one missing or not a positive integer reads as a stale stamp, never a lost record', () => {
+  const kv = mem();
+  const s = loadGraphics(kv, desk, 'auto', 'medium');
+  const rec = { renderer: 'R', preset: 'medium' as const, measured: [{ preset: 'high' as const, ms: 13 }], look: 3 };
+  expect(saveGraphics(kv, { ...s, auto: rec })).toBe(true);
+  expect(loadGraphics(kv, desk, 'auto', 'medium').auto).toEqual(rec);
+  const bare = { renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 13 }] };
+  for (const look of [undefined, 1.5, 0, -2, '1', null, NaN, true]) {
+    const raw = JSON.stringify({ choice: 'auto', auto: { ...bare, look } });
+    const back = loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'medium').auto;
+    expect(back).toEqual(bare); // the rest of the record reads as before
+    expect(back).not.toHaveProperty('look');
+  }
+});

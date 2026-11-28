@@ -4,6 +4,7 @@ import type { Measured } from '../../src/render/gfx/auto';
 import { GraphicsController } from '../../src/render/gfx/controller';
 import { START_KEY } from '../../src/render/gfx/crashGuard';
 import { GRAPHICS_KEY, loadGraphics, type Device } from '../../src/render/gfx/settings';
+import { PROBE_LOOK } from '../../src/render/gfx/probe';
 import { PEOPLE_FAILED } from '../../src/render/kitLoad';
 import { TESTING_LINE } from '../../src/ui/graphicsCard';
 import { createGraphicsFlow, type FlowRun, type GraphicsFlow } from '../../src/ui/graphicsFlow';
@@ -245,7 +246,7 @@ test('when it ends, the mark and the line go, the card names the pick, and the s
   await flush();
   expect(r.mark()).toBeNull();
   expect(r.title.status).toBe('');
-  expect(r.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'medium', measured });
+  expect(r.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'medium', measured, look: PROBE_LOOK });
   expect(r.card.text).toBe(`We tested this computer: ${CHIP}. We picked Medium.`);
   expect(r.logs).toEqual(['graphics test measured: high 20.00 ms (graphics chip), medium 9.00 ms (graphics chip)']);
   expect(r.flow.testing).toBeNull();
@@ -607,4 +608,43 @@ test('once the 10 s are up, Test again measures at once, and the load test has n
   expect(r.timers.length).toBe(timers); // and no timer of its own
   r.probes[0].answer([{ preset: 'high', ms: 8, gpu: true }]);
   await done;
+});
+
+test('autostamp: a re-measure of a stale record writes the new stamp; one that is stopped writes nothing and leaves the stale record', async () => {
+  const stale = { renderer: NVIDIA, preset: 'high' as const, measured: [{ preset: 'high' as const, ms: 9 }] };
+  const a = rig();
+  a.graphics.setAuto(stale);
+  a.flow.armLoadTest(true);
+  a.settleQuiet();
+  await flush();
+  a.idle();
+  a.probes[0].answer([{ preset: 'high', ms: 9, gpu: true }]);
+  await flush();
+  expect(a.graphics.settings.auto).toMatchObject({ preset: 'high', look: PROBE_LOOK });
+  expect(a.mark()).toBeNull();
+
+  const b = rig();
+  b.graphics.setAuto(stale);
+  b.flow.armLoadTest(true);
+  b.settleQuiet();
+  await flush();
+  b.idle();
+  b.flow.stopTests(); // a run began
+  b.probes[0].answer([]);
+  await flush();
+  expect(b.graphics.settings.auto).toEqual(stale); // as for a new chip: tried again next load, the pick stands meanwhile
+  expect(b.graphics.settings.auto).not.toHaveProperty('look');
+});
+
+test('autostamp: Test again stamps the record it writes', async () => {
+  const r = rig();
+  r.flow.armLoadTest(false);
+  r.run = new FakeRun();
+  r.settings.isOpen = true;
+  const done = r.flow.testAgain();
+  r.settleQuiet();
+  await flush();
+  r.probes[0].answer([{ preset: 'high', ms: 9, gpu: true }]);
+  await done;
+  expect(r.graphics.settings.auto).toMatchObject({ preset: 'high', look: PROBE_LOOK });
 });

@@ -145,9 +145,9 @@ test('an empty measurement never fits', () => {
 
 test('retest when the renderer string changes or there is no record', () => {
   const rec: AutoRecord = { renderer: 'A', preset: 'high', measured: [] };
-  expect(needsTest(null, 'A')).toBe(true);
-  expect(needsTest(rec, 'B')).toBe(true);
-  expect(needsTest(rec, 'A')).toBe(false);
+  expect(needsTest(null, 'A', 'auto', 1)).toBe(true);
+  expect(needsTest(rec, 'B', 'auto', 1)).toBe(true);
+  expect(needsTest(rec, 'A', 'auto', 1)).toBe(false);
 });
 
 test('cappedRecord brings a record saved before R22a down to its chip\'s cap, and keeps what it measured', () => {
@@ -159,4 +159,22 @@ test('cappedRecord brings a record saved before R22a down to its chip\'s cap, an
   expect(cappedRecord(ok, desk)).toBe(ok);
   expect(cappedRecord({ ...r, preset: 'low' }, desk).preset).toBe('low');
   expect(cappedRecord(r, phone).preset).toBe('low');
+});
+
+test('autostamp: Auto re-measures a measured record whose look is not the test\'s now; a manual choice never does', () => {
+  const rec: AutoRecord = { renderer: 'A', preset: 'high', measured: [{ preset: 'high', ms: 9 }], look: 2 };
+  expect(needsTest(rec, 'A', 'auto', 2)).toBe(false);
+  expect(needsTest(rec, 'A', 'auto', 3)).toBe(true); // the test draws another look now
+  expect(needsTest({ ...rec, look: undefined }, 'A', 'auto', 2)).toBe(true); // an old record has no stamp
+  for (const choice of ['low', 'medium', 'high', 'ultra', 'custom'] as const) {
+    expect(needsTest(rec, 'A', choice, 3)).toBe(false); // the player's own choice is never touched
+    expect(needsTest({ ...rec, look: undefined }, 'A', choice, 2)).toBe(false);
+  }
+  // The old reasons stand under any choice or look.
+  expect(needsTest(null, 'A', 'high', 2)).toBe(true);
+  expect(needsTest(rec, 'B', 'high', 2)).toBe(true);
+  expect(needsTest({ ...rec, confirm: true }, 'A', 'high', 2)).toBe(true);
+  // A record that measured nothing (a software chip, or a test that crashed or lost its context) has no look to be stale about.
+  const unmeasured: AutoRecord = { renderer: 'A', preset: 'low', measured: [] };
+  expect(needsTest(unmeasured, 'A', 'auto', 3)).toBe(false);
 });

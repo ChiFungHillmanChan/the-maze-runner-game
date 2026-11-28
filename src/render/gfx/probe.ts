@@ -25,6 +25,14 @@ import { sessionSurfaces } from './surfaces';
 // them. The tree's bark wears the session's set as it is when the test measures; the grass's mask and the tree's needle card
 // are the probe's own stand-ins (R12b-1), since at a first start the session's stand in as no grass and clear cards.
 
+/**
+ * The look of the scene the test draws, saved in Auto's record (settings AutoRecord.look). When the stamp saved there is
+ * not this one, Auto measures again at the next load (needsTest), so a pick made on a lighter scene does not stand on a
+ * computer the heavier one would burn. Bump this whenever what the test draws changes its cost materially (a new
+ * kind of thing in the scene, a change of how much of it); leave it for a change that does not move the time.
+ */
+export const PROBE_LOOK = 1;
+
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
   try {
