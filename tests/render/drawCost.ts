@@ -28,8 +28,8 @@ function trianglesIn(geo: THREE.BufferGeometry, start: number, count: number): n
 }
 
 /**
- * What drawing the shown meshes under `root` costs: `draws` (a mesh is one, a material array one per group, an
- * InstancedMesh of count 0 none), `casting` of them that cast a shadow, and `triangles` (times the instance count, within
+ * What drawing the shown meshes under `root` costs: `draws` (a mesh is one, a material array one per group, a transparent
+ * DoubleSide material two, an InstancedMesh of count 0 none), `casting` of them that cast a shadow, and `triangles` (times the instance count, within
  * the draw range).
  */
 export function drawCost(root: THREE.Object3D): { draws: number; casting: number; triangles: number } {
@@ -41,13 +41,23 @@ export function drawCost(root: THREE.Object3D): { draws: number; casting: number
     if (instances <= 0) return;
     const geo = mesh.geometry;
     const parts: number[] = []; // each draw's triangles
+    let materials = 0; // the shadow pass draws a material once, however many passes the colour pass takes
+    // three draws a transparent DoubleSide material twice, BackSide then FrontSide, unless it is forced to one pass.
+    const add = (m: THREE.Material, tris: number): void => {
+      materials++;
+      const passes = m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass ? 2 : 1;
+      for (let i = 0; i < passes; i++) parts.push(tris);
+    };
     if (Array.isArray(mesh.material)) {
-      for (const g of geo.groups) if (mesh.material[g.materialIndex ?? 0]) parts.push(trianglesIn(geo, g.start, g.count));
+      for (const g of geo.groups) {
+        const m = mesh.material[g.materialIndex ?? 0];
+        if (m) add(m, trianglesIn(geo, g.start, g.count));
+      }
     } else {
-      parts.push(trianglesIn(geo, 0, Infinity));
+      add(mesh.material, trianglesIn(geo, 0, Infinity));
     }
     draws += parts.length;
-    if (mesh.castShadow) casting += parts.length;
+    if (mesh.castShadow) casting += materials;
     for (const t of parts) triangles += t * instances;
   });
   return { draws, casting, triangles };
