@@ -133,9 +133,10 @@ interface LiveFigure extends Figure {
 const nearer = (a: LiveFigure, b: LiveFigure): boolean => a.dist < b.dist || (a.dist === b.dist && a.id < b.id);
 
 /**
- * Everyone's figures, under one group in the run's scene, and the face layer, there from the start (with no faces) so
- * the run's compile builds its program before any face is drawn. Without a kit (still loading, or it failed) it has no
- * figures. The view stands at the world's origin: the face layer is put by the heads' world matrices.
+ * Everyone's figures, under one group in the run's scene, and the face layer, there from the start with no faces: its
+ * program is built by the kit's compile, under the hold (holdUntil), before any face is drawn. Without a kit (still
+ * loading, or it failed) it has no figures. The view stands at the world's origin: the face layer is put by the heads'
+ * world matrices. A disposed view is done: nothing is called on it after.
  */
 export class PeopleView extends THREE.Group {
   /** Mixers stepped by the last update. */
@@ -148,6 +149,8 @@ export class PeopleView extends THREE.Group {
   private readonly list: LiveFigure[] = [];
   /** The figures a setKit replaced: freed once the new kit's compile settles (holdUntil), so the body program stays built. */
   private readonly retired: LiveFigure[] = [];
+  /** The update count when the last setKit retired its figures: outside a hold they are freed at the second update on. */
+  private retiredAt = 0;
   /** This update's shown figures, nearest first (by `nearer`), in the first `ranked` places. */
   private readonly ranked: (LiveFigure | null)[] = new Array<LiveFigure | null>(CAST.length).fill(null);
   private frame = 0;
@@ -174,8 +177,9 @@ export class PeopleView extends THREE.Group {
    * One figure per person in CAST, tinted with their palette, each with its own mixer, dressed in its own body material
    * on the session's attire set, with its proportion bones, face anchor, face colours and blink seed made once here;
    * hidden until posed. The figures of a kit before are taken off at once and freed once the new kit's compile settles
-   * (holdUntil), or at the next update outside a hold: freeing all of them first would let the body program go, and
-   * three would build it again. The face layer and its material stay as they are.
+   * (holdUntil), or outside a hold at the second update on, once the first has drawn the new ones: freeing all of them
+   * before any new one has drawn would let the body program go, and three would build it again. The face layer and its
+   * material stay as they are.
    */
   setKit(kit: CharacterKit): void {
     this.retire();
@@ -266,7 +270,7 @@ export class PeopleView extends THREE.Group {
     this.frame++;
     this.mixersStepped = 0;
     this.seconds += dt;
-    if (!this.held && this.retired.length > 0) this.freeRetired();
+    if (!this.held && this.retired.length > 0 && this.frame - this.retiredAt >= 2) this.freeRetired();
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.matrixWorld.elements;
@@ -320,12 +324,13 @@ export class PeopleView extends THREE.Group {
   /**
    * Frees every figure, those a setKit replaced too, and the face layer, and forgets the kit: disposePerson frees a
    * figure's own buffers and bones (the kit's shared buffers and material stay), disposeBodyMaterial its own body
-   * material (the attire textures stay: they are the session's).
+   * material (the attire textures stay: they are the session's). The view is done after: nothing is called on it again.
    */
   dispose(): void {
     this.clearFigures(this.list);
     this.list.length = 0;
     this.figures.clear();
+    this.ranked.fill(null);
     this.freeRetired();
     this.faces.mesh.removeFromParent();
     this.faces.dispose();
@@ -365,7 +370,7 @@ export class PeopleView extends THREE.Group {
     this.faces.end();
   }
 
-  /** Takes the figures off for a new kit; they are freed by freeRetired. */
+  /** Takes the figures off for a new kit, and out of the ranking; they are freed by freeRetired. */
   private retire(): void {
     for (let i = 0; i < this.list.length; i++) {
       const f = this.list[i];
@@ -375,6 +380,8 @@ export class PeopleView extends THREE.Group {
     }
     this.list.length = 0;
     this.figures.clear();
+    this.ranked.fill(null);
+    this.retiredAt = this.frame;
     this.kit = null;
   }
 

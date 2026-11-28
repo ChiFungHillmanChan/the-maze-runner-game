@@ -523,11 +523,13 @@ test("dispose frees the people's materials and the face layer; setKit frees only
   compile();
   await compiled;
   expect(first.every((m) => freed.has(m))).toBe(true);
-  // With no hold, a replaced kit's figures go at the next update.
+  // With no hold, a replaced kit's figures go at the second update: the first draws the new ones, so the program stays.
   const second = watch();
   v.setKit(kit([], { rig: true }));
   expect(second.some((m) => freed.has(m))).toBe(false);
-  v.update([], camera(), 1 / 60, 'high');
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(second.some((m) => freed.has(m))).toBe(false);
+  v.update(arc(3), camera(), 1 / 60, 'high');
   expect(second.every((m) => freed.has(m))).toBe(true);
   expect([faceMaterial, faceGeometry]).toEqual([0, 0]);
 
@@ -539,12 +541,27 @@ test("dispose frees the people's materials and the face layer; setKit frees only
   expect(arrays).toBe(0); // the attire arrays are the session's
 });
 
+/** `fn`'s text as it runs, its comments taken out. */
+const codeOf = (fn: unknown): string => String(fn).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+/** What makes an object in a method's own text: a spy cannot see `new` or a literal, so the text is read for them. */
+const ALLOCATES: readonly (readonly [string, RegExp])[] = [
+  ['new', /\bnew\s/],
+  ['an array literal', /(?:^|[=(,:?[!&|]|\breturn|\bconst|\blet)\s*\[/m],
+  ['an object literal', /(?:[=(,:?[]|\breturn)\s*\{/],
+  ['a closure', /=>|\bfunction\b/],
+  ['a spread', /\.\.\./],
+  ['a template string', /`/],
+  ['an iterator', /\bfor\s*\([^;)]*\bof\b/],
+  ['an allocating call', /\.(?:map|filter|slice|concat|forEach|reduce|flat|flatMap|entries|keys|values|sort)\(|\bArray\.from\b|\bObject\.(?:keys|values|entries|assign)\b/],
+];
+
 test('update makes nothing per frame', () => {
   const v = new PeopleView();
   v.setKit(kit([], { rig: true }));
   const poses = arc(3), cam = camera();
   v.update(poses, cam, 1 / 60, 'high'); // first sight
   const held = [v.faces.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(v, n).array)];
+  // What it calls: no three object cloned, no random number.
   const spies = [
     vi.spyOn(THREE.Matrix4.prototype, 'clone'), vi.spyOn(THREE.Color.prototype, 'clone'), vi.spyOn(THREE.Vector3.prototype, 'clone'),
     vi.spyOn(THREE.Quaternion.prototype, 'clone'), vi.spyOn(Math, 'random'),
@@ -552,8 +569,42 @@ test('update makes nothing per frame', () => {
   for (let k = 0; k < 100; k++) v.update(poses, cam, 1 / 60, 'high');
   for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   expect(v.faces.mesh.count).toBe(CAST.length);
-  expect([v.faces.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(v, n).array)]).toEqual(held);
   held.forEach((a, i) => expect([v.faces.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(v, n).array)][i]).toBe(a));
+  // What it does itself, in every method a frame runs: nothing made, by `new`, a literal, a closure or a copy.
+  const proto = PeopleView.prototype as unknown as Record<string, unknown>;
+  for (const name of ['update', 'rank', 'shadowsAndFaces', 'hide']) {
+    const text = codeOf(proto[name]);
+    expect(text.length, name).toBeGreaterThan(20);
+    for (const [what, re] of ALLOCATES) expect(re.test(text), `${name} makes ${what}`).toBe(false);
+  }
+});
+
+test('the reading for what makes an object finds each kind in a method', () => {
+  const finds = (body: string): string[] => ALLOCATES.filter(([, re]) => re.test(codeOf(`m(a) { ${body} }`))).map(([what]) => what);
+  expect(finds('const v = new THREE.Vector3();')).toEqual(['new']);
+  expect(finds('const x = [a.dist];')).toEqual(['an array literal']);
+  expect(finds('g([a]);')).toEqual(['an array literal']);
+  expect(finds('this.put({ at: a });')).toEqual(['an object literal']);
+  expect(finds('a.list.forEach((f) => f.go());')).toEqual(['a closure', 'an allocating call']);
+  expect(finds('g(...a);')).toEqual(['a spread']);
+  expect(finds('g(`${a}`);')).toEqual(['a template string']);
+  expect(finds('for (const f of a) f.go();')).toEqual(['an iterator']);
+  // What makes nothing: index reads and writes, destructuring an object, a loop by index, comments.
+  expect(finds('const { head } = a.face; a.r[a.n++] = a.l[0]; for (let i = 0; i < a.n; i++) if (a.l[i]) g(a.l[i]); // [new] {x}')).toEqual([]);
+});
+
+test('a setKit and dispose leave no figure in the ranking', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  const ranked = (v as unknown as { ranked: unknown[] }).ranked;
+  expect(ranked.filter((f) => f !== null)).toHaveLength(CAST.length);
+  v.setKit(kit([], { rig: true }));
+  expect(ranked.every((f) => f === null)).toBe(true);
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(ranked.filter((f) => f !== null)).toHaveLength(CAST.length);
+  v.dispose();
+  expect(ranked.every((f) => f === null)).toBe(true);
 });
 
 test("figures and faces stay hidden until the kit's compile settles (ruling (a))", async () => {
