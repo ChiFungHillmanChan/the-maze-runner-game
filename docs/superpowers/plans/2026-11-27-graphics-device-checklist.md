@@ -104,6 +104,7 @@ The game now has a sky that changes through the day, light that comes from that 
 35. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky.
 36. Press **F** to turn the lantern on. Write down whether it lights the corridor ahead clearly.
 37. Still at night, press **Esc**, open **Settings → Graphics**, choose **Low**, go back, and click **Resume**. Look up. Write down whether Low shows the stars and the moon, and any clouds, and the usual counter reading.
+38. **The sound starts early now.** Close the tab, open a new one with the address, and don't touch the mouse or keyboard. Watch the title for its first 3 seconds: write down any jump or freeze in its moving picture about 1 to 2 seconds after it appears. Then click **New Game** on an empty slot, then **Play**, and write down whether you hear chains rattling at the very start of the opening.
 
 ---
 
@@ -186,7 +187,10 @@ The game now has a sky that changes through the day, light that comes from that 
 36. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky. If something catches you, note what you saw up to then.
 37. Tap **Lantern**. Write down whether it lights the corridor ahead clearly.
     - Then, still at night, pause, tap **Settings → Graphics**, choose **Low**, go back, and look up. Write down whether Low shows the stars and the moon, and any clouds.
-38. **An Android phone, if you have one.** Open Chrome on it with the address, turn the sound up, and wait for the title. Tap **New Game** on an empty slot, then **Play**. Write down whether you hear chains rattling at the very start of the opening.
+38. **An Android phone, if you have one.** Open Chrome on it with the address, turn the sound up, and wait for the title. Don't touch the screen until the title has sat for 2 seconds. Tap **New Game** on an empty slot, then **Play**. Write down whether you hear chains rattling at the very start of the opening.
+39. **Sound on the iPhone or iPad.** Start music playing in another app, then open the game's address and wait 2 seconds on the title without touching it. Write down whether your music got quieter (it shouldn't).
+40. Turn the silent switch on (or Silent Mode in Control Centre), tap **New Game**, then **Play**. Write down whether the game made any sound (it shouldn't).
+41. Turn silent off. On the title, switch to another app for a few seconds (or take a call), come back, and tap **New Game**, then **Play**. Write down whether the sound came back.
 
 ---
 
@@ -222,6 +226,8 @@ Copy this table into a message and fill it in, one column per device.
 | The preset the card picked (laptop 27, iPhone or iPad 27) | | |
 | A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter (the line: 30 on Low, 45 on Medium or High); any "turned down" message? | | |
 | Touch New Game (iPhone or iPad 28; Android 38, if tried): chains heard at the very start? | — | |
+| Title untouched for 2 s, then New Game (laptop 38): any jump in the title about 1 to 2 s in? Chains heard? | | — |
+| Sound on the iPhone or iPad (39–41): your music not made quieter by the title? Silent with the silent switch on? Sound back after another app or a call? | — | |
 | Low: leaf and plant-card edges against the sky clean, or a thin bright or coloured outline? Usual frame counter there (iPhone or iPad 31–32) | — | |
 | High, a whole dusk (laptop 33, iPhone or iPad 35): any stutter as the sky changed? Lowest frame counter | | |
 | Night in the maze, lantern off (laptop 35, iPhone or iPad 36): walls and floor visible, nothing pitch black? Moon visible? | | |
