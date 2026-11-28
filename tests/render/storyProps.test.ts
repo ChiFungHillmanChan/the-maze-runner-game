@@ -232,4 +232,26 @@ describe('StoryPropsView', () => {
     v.dispose();
     expect(scene.children).toHaveLength(0);
   });
+
+  test("the core stays green when lit (H13, the rendered story-core check): its crystal is the emissive's green at 0.3 of its linear level, and its emissive 0.9", () => {
+    // A paler crystal at 1.3 went white: the loose core failed C4 at 10 m, and the carried core read white under the
+    // lantern (whose warm light adds about as much red as green). Measured on the maze look page's story exhibits.
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    for (const state of ['loose', 'carried', 'socketed']) {
+      v.apply([view('core', state)]);
+      const body = meshes(scene).find((m) => m.material instanceof THREE.MeshStandardMaterial && m.material.emissiveIntensity > 0)!;
+      const mat = body.material as THREE.MeshStandardMaterial;
+      expect(mat.emissiveIntensity, state).toBe(0.9);
+      expect(mat.emissive.getHex(), state).toBe(0xbfff9a);
+      expect(mat.roughness, state).toBe(0.35);
+      const col = body.geometry.getAttribute('color');
+      for (let i = 0; i < col.count; i++) {
+        expect(col.getX(i), `${state} r ${i}`).toBeCloseTo(mat.emissive.r * 0.3, 2);
+        expect(col.getY(i), `${state} g ${i}`).toBeCloseTo(mat.emissive.g * 0.3, 2);
+        expect(col.getZ(i), `${state} b ${i}`).toBeCloseTo(mat.emissive.b * 0.3, 2);
+      }
+    }
+    v.dispose();
+  });
 });

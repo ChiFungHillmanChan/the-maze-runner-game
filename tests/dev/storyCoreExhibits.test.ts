@@ -109,7 +109,7 @@ test('the exhibits draw storyProps\' own core and glow card: StoryPropsView\'s m
     expect(bodies, e.name).toHaveLength(states[e.name as keyof typeof states].length);
     expect(glows, e.name).toHaveLength(bodies.length);
     for (const b of bodies) expect(b.material, e.name).toBe(v.coreMaterial);
-    expect(v.coreMaterial.emissiveIntensity).toBe(1.3);
+    expect(v.coreMaterial.emissiveIntensity).toBe(0.9);
     expect(v.coreMaterial.emissive.getHex()).toBe(0xbfff9a);
     for (const g of glows) {
       expect([...v.glowMaterials.values()], e.name).toContain(g.material);
@@ -179,7 +179,7 @@ test('the levers are read from the page\'s query and applied to the exhibit\'s o
   // A view of its own (the game's) is untouched.
   const game = new StoryPropsView(new THREE.Scene());
   game.apply([{ id: 'core', state: 'loose', x: 0, z: 0, yaw: 0 }]);
-  expect(inside(game).coreMaterial.emissiveIntensity).toBe(1.3);
+  expect(inside(game).coreMaterial.emissiveIntensity).toBe(0.9);
   const gameCol = (game as unknown as { geometries: Map<unknown, THREE.BufferGeometry> }).geometries.values().next().value!.getAttribute('color');
   expect(gameCol.getX(0)).not.toBeCloseTo(e.r, 3);
   game.dispose();

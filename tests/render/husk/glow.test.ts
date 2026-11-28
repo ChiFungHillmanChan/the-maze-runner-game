@@ -353,7 +353,7 @@ test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sp
   // never answered by widening this test: it is H13's patch, offered to the story session.
   // A lower check only. The model is the core's emissive alone, a uniform disc; the game draws more, and this leaves it
   // out: the crystal is lit and flat-shaded (MeshStandardMaterial, flatShading, so the night's light and the lantern add
-  // to it facet by facet), its vertex colour is a pale green (CORE_CRYSTAL 0xd8ffc0), and an additive glow card with no
+  // to it facet by facet), its vertex colour is its emissive green at 0.3 (CORE_CRYSTAL), and an additive glow card with no
   // hole stands over it (props.ts's glowMaterial, 0.5 to 0.8 of CORE_COLOR, 1.1 to 1.6 m). The rendered core is judged on
   // the maze look page: the story exhibits (src/dev/mazeExhibits/story*.ts), read on the crystal's own silhouette.
   const { view, core } = storyCore(), I = core.emissiveIntensity, SC: Rgb = [core.emissive.r, core.emissive.g, core.emissive.b];
