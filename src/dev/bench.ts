@@ -1,13 +1,14 @@
 import { CONFIG } from '../config';
-import { DIRS, MID, canPass, cellCenter, cellIdx, neighbor, type Dir, type Walls } from '../core/grid';
+import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, type Walls } from '../core/grid';
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
-// a fixed seed, how long its start takes to settle, then three scenes timed frame by frame. Each scene is a spot, a time
-// of day and a view, so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
+// a fixed seed, how long its start takes to settle, then four scenes timed frame by frame. Each scene is a spot, a time
+// of day and a view (the last, maze-run, a path: a sprint and a jump), so a later stage's cost shows as a change from
+// this baseline. It reads only what Game exposes
 // (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find. The maths is
 // pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
 // (scripts/bench.sh makes one): it overwrites the graphics settings and save slot 3 of the profile it runs in.
@@ -259,12 +260,17 @@ interface PhaseCheck extends Effective {
   calls: { avg: number; max: number };
 }
 
-interface Phase {
+export interface Phase {
   name: string;
   /** Puts the run in the scene; may wait for frames first. */
   set(game: Game): Promise<void> | void;
   /** Runs before each timed frame, `progress` going 0 to 1 across the scene. */
   each?(game: Game, progress: number): void;
+  /**
+   * The scene settles standing where `set` put it, and `each` runs in the timed window only: a path walked once, at its
+   * own pace (maze-run), not once in the settle and again in the window.
+   */
+  timedOnly?: boolean;
 }
 
 const at = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
@@ -281,7 +287,89 @@ export const FIRESIDE = { x: 8, z: 8 };
 const NIGHTFALL: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
 const HUSKS = 6;
 
-const PHASES: readonly Phase[] = [
+/** maze-run (F-14): the cells the sprint runs, and how far the jump after it goes in metres: well past the near detail's reach, so it all refills. */
+export const SPRINT_CELLS = 3;
+export const RUN_JUMP = 120;
+/** Day 1's afternoon (dev/shots' corridor-afternoon): the walls stand still all day, so the sprint's path holds across the scene. */
+const RUN_AT: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 };
+const BACK: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
+
+/**
+ * The cells a sprint of `cells` steps runs from `cell`, `cell` first: it sets off the way corridorYaw looks (never toward
+ * `except`), keeps on straight where it can, and turns where it must, the first open way in DIRS order that is not back.
+ * Shorter if it meets a dead end.
+ */
+export function sprintPath(walls: Walls, cell: number, cells: number, except?: Dir): number[] {
+  const yaw = corridorYaw(walls, cell, except);
+  let d = DIRS.find((x) => DIR_YAW[x] === yaw) ?? 'N';
+  const path = [cell];
+  for (let c = cell; path.length <= cells; path.push(c)) {
+    if (!canPass(walls, c, d)) {
+      const turn = DIRS.find((x) => x !== BACK[d] && canPass(walls, c, x));
+      if (turn === undefined) break;
+      d = turn;
+    }
+    c = neighbor(c, d);
+  }
+  return path;
+}
+
+/**
+ * Where a sprint down `path` (sprintPath) is `ms` after it set off, at the player's sprint speed (CONFIG.PLAYER.sprint),
+ * on the line from cell centre to cell centre and facing along it; held at the last cell once it is there. Written into
+ * `out`, which is returned (no object a frame).
+ */
+export function alongPath<T extends { x: number; z: number; yaw: number }>(path: readonly number[], ms: number, out: T): T {
+  const last = path.length - 1;
+  if (last < 1) {
+    const only = cellCenter(path[0]);
+    return Object.assign(out, { x: only.x, z: only.z, yaw: 0 });
+  }
+  const cells = Math.min((CONFIG.PLAYER.sprint * ms) / 1000 / CONFIG.CELL, last);
+  const k = Math.min(Math.floor(cells), last - 1), f = cells - k;
+  const a = cellCenter(path[k]), b = cellCenter(path[k + 1]);
+  out.x = a.x + (b.x - a.x) * f;
+  out.z = a.z + (b.z - a.z) * f;
+  out.yaw = yawToward(a.x, a.z, b.x, b.z);
+  return out;
+}
+
+/**
+ * maze-run (F-14): the afternoon, from just outside the north gate. The player sprints SPRINT_CELLS cells down the
+ * corridor at the game's sprint speed, then a debug jump puts them RUN_JUMP m on across the maze, where they stand
+ * looking down its longest run for the rest of the scene: a cell crossing at a sprint, and the jump's full refill of
+ * the near detail, both in the timed window (timedOnly).
+ */
+export function mazeRunPhase(): Phase {
+  let path: number[] = [];
+  let sprintMs = 0;
+  const landing = { x: 0, z: 0, yaw: 0 };
+  const here = { x: 0, z: 0, yaw: 0 };
+  return {
+    name: 'maze-run',
+    timedOnly: true,
+    set(game) {
+      game.clock.jumpTo(RUN_AT);
+      const walls = wallsAt(game.world, RUN_AT, game.run);
+      path = sprintPath(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), SPRINT_CELLS, 'S');
+      sprintMs = (((path.length - 1) * CONFIG.CELL) / CONFIG.PLAYER.sprint) * 1000;
+      const [col, row] = cellXY(path[path.length - 1]);
+      const far = cellIdx(col + RUN_JUMP / CONFIG.CELL, row);
+      Object.assign(landing, cellCenter(far), { yaw: corridorYaw(walls, far) });
+      alongPath(path, 0, here);
+      at(game, here.x, here.z, here.yaw, 0);
+    },
+    each(game, progress) {
+      const p = progress * PHASE_MS < sprintMs ? alongPath(path, progress * PHASE_MS, here) : landing;
+      game.player.x = p.x;
+      game.player.z = p.z;
+      game.player.yaw = p.yaw;
+      game.player.pitch = 0;
+    },
+  };
+}
+
+export const PHASES: readonly Phase[] = [
   {
     name: 'base-noon',
     set(game) {
@@ -309,6 +397,7 @@ const PHASES: readonly Phase[] = [
       at(game, FIRESIDE.x, FIRESIDE.z, yawToward(FIRESIDE.x, FIRESIDE.z, CAMPFIRE.x, CAMPFIRE.z), -0.12);
     },
   },
+  mazeRunPhase(),
 ];
 
 export interface BenchOptions {
@@ -333,7 +422,7 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
   for (const phase of PHASES) {
     await phase.set(game);
     const each = phase.each && ((p: number): void => phase.each?.(game, p));
-    await collect(SETTLE_MS, each);
+    await collect(SETTLE_MS, phase.timedOnly ? undefined : each);
     const drawnBefore = renderer.info.render.frame;
     const calls: number[] = [];
     phases.push(summarise(phase.name, await collect(PHASE_MS, each, { renderer, out: calls })));

@@ -1,9 +1,16 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { EDGE_COUNT, MID, N, cellIdx, edgeBetween } from '../../src/core/grid';
+import type { TimePoint } from '../../src/core/clock';
+import { EDGE_COUNT, MID, N, cellCenter, cellIdx, cellXY, edgeBetween } from '../../src/core/grid';
+import { wallsAt } from '../../src/core/timeline';
+import { createWorld } from '../../src/core/world';
+import type { Game } from '../../src/game/Game';
 import { isPhone } from '../../src/render/gfx/settings';
 import { pageBody, source } from './mainPages';
-import { asPlayed, benchDevice, benchPreset, benchRequested, callsOf, corridorYaw, longTasksIn, startSettled, summarise, yawToward } from '../../src/dev/bench';
+import {
+  BENCH_SEED, PHASES, PHASE_MS, RUN_JUMP, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
+  corridorYaw, longTasksIn, mazeRunPhase, sprintPath, startSettled, summarise, yawToward,
+} from '../../src/dev/bench';
 
 /** The end time of each interval, from the first starting at 0. */
 const stamps = (intervals: readonly number[]): number[] => {
@@ -157,4 +164,97 @@ test('R3-16: asPlayed turns the shader-error check off, and the bench page does 
   expect(body.indexOf('bench.asPlayed(renderer)')).toBeLessThan(body.indexOf('startRun('));
   expect(source('main.ts').match(/asPlayed\(/g)).toHaveLength(2); // the bench and shots pages only
   expect(source('render/scene.ts')).toContain('renderer.debug.checkShaderErrors = import.meta.env.DEV;');
+});
+
+const opened = (walls: Uint8Array, a: number, b: number): void => void (walls[edgeBetween(a, b)] = 0);
+
+test('sprintPath (F-14): down the longest open way, on straight where it can, round a corner where it must', () => {
+  const walls = new Uint8Array(EDGE_COUNT).fill(1);
+  const cell = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  // east two cells, where the corridor turns north for two more; west one
+  opened(walls, cell, cell + 1);
+  opened(walls, cell + 1, cell + 2);
+  opened(walls, cell + 2, cell + 2 - N);
+  opened(walls, cell + 2 - N, cell + 2 - 2 * N);
+  opened(walls, cell, cell - 1);
+  expect(sprintPath(walls, cell, 3)).toEqual([cell, cell + 1, cell + 2, cell + 2 - N]);
+  expect(sprintPath(walls, cell, 4)).toEqual([cell, cell + 1, cell + 2, cell + 2 - N, cell + 2 - 2 * N]);
+});
+
+test('sprintPath never sets off toward `except` (back through the gate), and stops short at a dead end', () => {
+  const walls = new Uint8Array(EDGE_COUNT).fill(1);
+  const cell = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  for (let i = 0; i < 5; i++) opened(walls, cell + i * N, cell + (i + 1) * N); // south: five cells
+  opened(walls, cell, cell + 1); // east: one, and then nowhere on but back
+  expect(sprintPath(walls, cell, 3)).toEqual([cell, cell + N, cell + 2 * N, cell + 3 * N]);
+  expect(sprintPath(walls, cell, 3, 'S')).toEqual([cell, cell + 1]);
+});
+
+test('alongPath: at the player\'s sprint speed from cell centre to cell centre, facing the way it runs, held at the end', () => {
+  const cell = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const path = [cell, cell + 1, cell + 1 - N]; // east, then north
+  const [a, b, c] = path.map(cellCenter);
+  const perCell = (CONFIG.CELL / CONFIG.PLAYER.sprint) * 1000;
+  const out = { x: 0, z: 0, yaw: 0 };
+  expect(alongPath(path, 0, out)).toBe(out);
+  expect(out).toEqual({ x: a.x, z: a.z, yaw: yawToward(a.x, a.z, b.x, b.z) });
+  alongPath(path, perCell / 2, out);
+  expect([out.x, out.z, out.yaw]).toEqual([(a.x + b.x) / 2, a.z, Math.PI / 2]);
+  alongPath(path, perCell * 1.5, out);
+  expect(out.x).toBeCloseTo(b.x, 9);
+  expect(out.z).toBeCloseTo((b.z + c.z) / 2, 9);
+  expect(out.yaw).toBeCloseTo(0, 9);
+  alongPath(path, perCell * 9, out);
+  expect(out.x).toBeCloseTo(c.x, 9);
+  expect(out.z).toBeCloseTo(c.z, 9);
+});
+
+test('maze-run (F-14), on the bench\'s seed: three cells at a sprint down a corridor from the north gate, then a jump of over 100 m', () => {
+  const world = createWorld(BENCH_SEED);
+  const run = { coreDoorOpen: false };
+  const jumps: TimePoint[] = [];
+  const player = { x: 0, z: 0, yaw: 0, pitch: 0.3 };
+  const game = { clock: { jumpTo: (tp: TimePoint) => void jumps.push(tp) }, world, run, player } as unknown as Game;
+  const phase = mazeRunPhase();
+  expect(phase.name).toBe('maze-run');
+  void phase.set(game);
+  // the afternoon: the walls stand still all day, so the path holds across the scene
+  expect(jumps).toEqual([{ day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }]);
+  const walls = wallsAt(world, jumps[0], run);
+  const gate = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const path = sprintPath(walls, gate, SPRINT_CELLS, 'S');
+  expect(path).toHaveLength(SPRINT_CELLS + 1); // a full three cells on this seed
+  for (let i = 1; i < path.length; i++) expect(walls[edgeBetween(path[i - 1], path[i])], `step ${i}`).toBe(0);
+  const start = alongPath(path, 0, { x: 0, z: 0, yaw: 0 });
+  expect(player).toEqual({ x: start.x, z: start.z, yaw: start.yaw, pitch: 0 });
+  // the sprint, frame by frame across the timed window, then the jump with most of the window left after it
+  const sprintMs = ((SPRINT_CELLS * CONFIG.CELL) / CONFIG.PLAYER.sprint) * 1000;
+  expect(sprintMs).toBeLessThan(PHASE_MS / 4);
+  const want = { x: 0, z: 0, yaw: 0 };
+  for (const ms of [1, sprintMs / 3, sprintMs / 2, sprintMs - 1]) {
+    phase.each?.(game, ms / PHASE_MS);
+    alongPath(path, ms, want);
+    expect([player.x, player.z, player.yaw, player.pitch], `${ms} ms`).toEqual([want.x, want.z, want.yaw, 0]);
+  }
+  const end = cellCenter(path[path.length - 1]);
+  phase.each?.(game, sprintMs / PHASE_MS + 1e-6);
+  const landed = { ...player };
+  expect(Math.hypot(landed.x - end.x, landed.z - end.z)).toBeGreaterThan(100);
+  expect(Math.hypot(landed.x - end.x, landed.z - end.z)).toBeCloseTo(RUN_JUMP, 9);
+  const [col, row] = cellXY(path[path.length - 1] + RUN_JUMP / CONFIG.CELL);
+  const inYard = (v: number): boolean => v >= CONFIG.YARD_MIN && v <= CONFIG.YARD_MAX;
+  expect(inYard(col) && inYard(row)).toBe(false); // in the maze, not the Yard
+  expect([landed.x, landed.z]).toEqual([cellCenter(cellIdx(col, row)).x, cellCenter(cellIdx(col, row)).z]);
+  expect(landed.yaw).toBe(corridorYaw(walls, cellIdx(col, row)));
+  for (const p of [0.5, 0.9, 1]) {
+    phase.each?.(game, p);
+    expect(player, `${p}`).toEqual(landed); // it stays where it landed to the end
+  }
+});
+
+test('the bench\'s scenes: maze-run appended after stage 1b\'s three (F-14), the only one that settles standing still', () => {
+  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run']);
+  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true]);
+  // its path is walked once, in the timed window: the settle before it runs no `each`
+  expect(source('dev/bench.ts')).toContain('await collect(SETTLE_MS, phase.timedOnly ? undefined : each);');
 });
