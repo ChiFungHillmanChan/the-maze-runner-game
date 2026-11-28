@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { WebGLMaterials } from 'three/src/renderers/webgl/WebGLMaterials.js';
 import { CONFIG } from '../../../src/config';
 import { TREES } from '../../../src/core/baseLayout';
-import { FIRE_BED, FIRE_GLOW, FIRE_MOTION, FX, MOTE_LEVEL, SMOKE_GAIN, SMOKE_GREY, buildFireFx, darkness, mistLevel, moteLevel, setFireLit, smokeTint } from '../../../src/render/base/fire';
+import { FIRE_BED, FIRE_GLOW, FIRE_MOTION, FX, MIST_FADE, MOTE_LEVEL, SMOKE_GAIN, SMOKE_GREY, buildFireFx, darkness, groundFade, mistLevel, moteLevel, setFireLit, smokeTint } from '../../../src/render/base/fire';
 import { LOOK_TIMES } from '../../../src/dev/look';
 import { awareIn } from '../../../src/render/gfx/aware';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
@@ -357,7 +357,8 @@ test('uLit lights or darkens the fire at no cost: every program holds it from th
 
 test('faded quads are culled in the vertex shader, as the motes and the mist are (M1)', () => {
   expect(mat(named(fx, 'fireHaze')).vertexShader).toContain('alpha < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 )');
-  expect(mat(named(fx, 'fireSparks')).vertexShader).toContain('vTint.a < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 )');
+  // A spark's life fade is in its rgb, not its alpha, so the cull reads the brightest channel times the alpha.
+  expect(mat(named(fx, 'fireSparks')).vertexShader).toContain('max( max( vTint.r, vTint.g ), vTint.b ) * vTint.a < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 )');
 });
 
 test("the aware callbacks and setFireLit make nothing: no `new` in them (M4); graphics() owns the sparks' count", () => {
@@ -369,4 +370,35 @@ test("the aware callbacks and setFireLit make nothing: no `new` in them (M4); gr
   expect(aware).not.toMatch(/\bnew\b|=>\s*\{|\bfunction\s*\(/); // no object, array nor closure made
   expect(src.match(/\.count =/g)).toHaveLength(2); // the sparks' and the haze's counts, both in graphics()
   expect(aware.match(/\.count =/g)).toHaveLength(2);
+});
+
+test("a mist card is clear at the ground: its alpha ramps from 0 at height 0 to whole at half a metre, so the ground cuts nothing opaque", () => {
+  const frag = mat(named(fx, 'fireHaze')).fragmentShader, vert = mat(named(fx, 'fireHaze')).vertexShader;
+  expect(MIST_FADE).toBe(0.5);
+  expect(frag).toContain('smoothstep( 0.0, MIST_FADE, vH )');
+  expect(frag).toContain('#define MIST_FADE 0.5');
+  expect(frag).toContain('varying float vH;');
+  expect(vert).toContain('varying float vH;');
+  expect(vert).toContain('vH = 1.0;'); // puffs are whole
+  expect(vert).toContain('vH = world.y;'); // a mist card's corner takes its world height
+  expect([groundFade(-2), groundFade(-0.001), groundFade(0)]).toEqual([0, 0, 0]);
+  expect(groundFade(0.25)).toBeCloseTo(0.5, 6);
+  expect([groundFade(0.5), groundFade(3)]).toEqual([1, 1]);
+  // Every card's foot (its lowest corners, MIST_HEIGHT / 2 under its middle) is at or under the ground at the trees: alpha 0 there.
+  const haze = attr(named(fx, 'fireHaze'), 'aSeed');
+  for (let i = FX.puffs * 3; i < FX.puffs * 3 + FX.mist; i++) {
+    const foot = haze.getY(i) - FIRE_MOTION.mistHeight / 2;
+    expect(foot, `mist ${i}`).toBeLessThanOrEqual(0);
+    expect(groundFade(foot), `mist ${i}`).toBe(0);
+  }
+});
+
+test('the haze reads the fog only where there is fog, and is a plain grey where there is none', () => {
+  const frag = mat(named(fx, 'fireHaze')).fragmentShader;
+  const guard = frag.slice(frag.indexOf('#ifdef USE_FOG'), frag.indexOf('#endif', frag.indexOf('#ifdef USE_FOG')));
+  expect(guard).toContain('vec3 haze = fogColor;');
+  expect(guard).toContain('#else');
+  expect(guard).toContain('vec3 haze = vec3( 0.7 );');
+  // fogColor is read nowhere outside the guard (three declares it only under USE_FOG).
+  expect(frag.replace(frag.slice(frag.indexOf('#ifdef USE_FOG'), frag.indexOf('#endif', frag.indexOf('#ifdef USE_FOG')) + 6), '')).not.toMatch(/\bfogColor\b/);
 });

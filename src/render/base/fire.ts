@@ -94,6 +94,18 @@ export function smokeTint(fog: readonly [number, number, number]): [number, numb
   return [mix(fog[0], l, SMOKE_GREY) * SMOKE_GAIN, mix(fog[1], l, SMOKE_GREY) * SMOKE_GAIN, mix(fog[2], l, SMOKE_GREY) * SMOKE_GAIN];
 }
 
+/**
+ * A mist card is clear at the ground and whole this high up its face (metres): its lower half is cut by the ground while it
+ * is still opaque otherwise, a straight line. The ramp is `smoothstep( 0, MIST_FADE, height )` of a point's world height, which
+ * on an upright card is exact; puffs are whole (their height is taken as 1).
+ */
+export const MIST_FADE = 0.5;
+
+/** The share of a mist card's alpha at world height `h`: what HAZE_FRAG multiplies by, for the tests to pin. */
+export function groundFade(h: number): number {
+  return smoothstep(0, MIST_FADE, h);
+}
+
 /** A puff's most opaque (the mockup's smoke is 0.32 for C, from 22 puffs a column; here 14, so a little more). */
 const PUFF_ALPHA = 0.4;
 
@@ -241,7 +253,7 @@ void main() {
 	// Near the eye a dot fades, so none ever fills the view.
 	vTint = vec4( rgb, alpha * smoothstep( 0.3, 1.5, - mvPosition.z ) );
 	// Not drawn at all: motes of a night with no light, the embers and sparks of an unlit fire (uLit 0), and any dot too faint to see.
-	if ( ( aKind > 1.5 && uMote <= 0.0 ) || ( aKind < 1.5 && uLit <= 0.0 ) || vTint.a < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+	if ( ( aKind > 1.5 && uMote <= 0.0 ) || ( aKind < 1.5 && uLit <= 0.0 ) || max( max( vTint.r, vTint.g ), vTint.b ) * vTint.a < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 	#include <fog_vertex>
 }`;
 
@@ -264,6 +276,7 @@ const HAZE_VERT = `#define PUFF_RISE ${f(FIRE_MOTION.puffRise)}
 #define MIST_WIDTH ${f(FIRE_MOTION.mistWidth)}
 #define MIST_HEIGHT ${f(FIRE_MOTION.mistHeight)}
 ${PARS}
+varying float vH;
 uniform float uMist;
 uniform float uDark;
 uniform float uLit;
@@ -275,6 +288,7 @@ void main() {
 	vec4 mvPosition;
 	float alpha;
 	vec3 lift = vec3( 0.0 );
+	vH = 1.0;
 	bool mist = aKind > 0.5 && aKind < 1.5;
 	if ( ! mist ) {
 		// A puff of smoke: up from its source over its life, leaning off down the wind, growing, and fading in and out.
@@ -292,6 +306,7 @@ void main() {
 		float p = ph * 30.0;
 		vec3 world = origin + vec3( sin( uTime * 0.05 + p ) * 0.6, 0.0, cos( uTime * 0.04 + p ) * 0.6 );
 		world += groundRight() * position.x * MIST_WIDTH + vec3( 0.0, position.y * MIST_HEIGHT, 0.0 );
+		vH = world.y; // the card's height at this corner: clear at the ground (HAZE_FRAG)
 		mvPosition = viewMatrix * vec4( world, 1.0 );
 		alpha = uMist * smoothstep( 1.0, 4.0, - mvPosition.z );
 	}
@@ -305,17 +320,24 @@ void main() {
 
 const HAZE_FRAG = `#define SMOKE_GREY ${f(SMOKE_GREY)}
 #define SMOKE_GAIN ${f(SMOKE_GAIN)}
+#define MIST_FADE ${f(MIST_FADE)}
 uniform sampler2D uMap;
 varying vec2 vUv;
 varying vec4 vTint;
+varying float vH;
 #include <fog_pars_fragment>
 void main() {
-	// The scene's fog colour, as three hands it over (in the output space: decoded when that is not linear, as fogFirst does),
+	// The scene fog colour, as three hands it over (in the output space: decoded when that is not linear, as fogFirst does),
 	// so the haze follows the sky and the story's dark; greyed a little and dimmed, so smoke reads.
+	// (three declares that uniform only where the scene has fog: with none, a plain grey.)
+#ifdef USE_FOG
 	vec3 haze = fogColor;
 	if ( linearToOutputTexel( vec4( 0.5 ) ).r != 0.5 ) haze = sRGBTransferEOTF( vec4( fogColor, 1.0 ) ).rgb;
+#else
+	vec3 haze = vec3( 0.7 );
+#endif
 	haze = mix( haze, vec3( dot( haze, vec3( 0.2126, 0.7152, 0.0722 ) ) ), SMOKE_GREY ) * SMOKE_GAIN;
-	gl_FragColor = vec4( haze + vTint.rgb, texture2D( uMap, vUv ).a * vTint.a );
+	gl_FragColor = vec4( haze + vTint.rgb, texture2D( uMap, vUv ).a * vTint.a * smoothstep( 0.0, MIST_FADE, vH ) );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 	#include <fog_fragment>
