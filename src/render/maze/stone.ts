@@ -34,7 +34,7 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 
 // ---- the session's canyon ------------------------------------------------------------------------------------------
 
-/** The Yard's moss: render/maze.ts's YARD_MOSS (not exported there; a test reads the two together). */
+/** The Yard's moss: today's colour, held here alone (render/maze.ts kept a copy it never read until the stage 3 tidy). */
 export const YARD_MOSS = 0x4f6340;
 
 export interface Canyon {
@@ -625,6 +625,11 @@ export interface MazeMaterials {
    * a gate reads darker than the walls round it, as today. `ride` false world-maps it, for a piece that never moves (a plaque).
    */
   piece(color: number, metalness?: number, roughness?: number, ride?: boolean): THREE.MeshStandardMaterial;
+  /**
+   * A static wall's own material, for one mesh that stands in for a wall but is not one of the chunked instances (the exit's
+   * doorway): `wall`'s stone, world-mapped, in `zoneColor`'s tint (M11), as `wall` tints each instance. No piece's gain.
+   */
+  staticWall(zoneColor: number): THREE.MeshStandardMaterial;
   readonly floor: THREE.MeshStandardMaterial;
   readonly rock: THREE.MeshStandardMaterial;
   readonly stones: THREE.MeshStandardMaterial;
@@ -710,6 +715,11 @@ export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials
       m.metalness = metalness;
       m.roughness = roughness;
       return patch(m, ride ? RIDING : WALL);
+    },
+    staticWall: (zoneColor) => {
+      const m = patch(reliefMaterial(wallSet), WALL);
+      tintOf(zoneColor, m.color);
+      return m;
     },
     floor: patch(reliefMaterial(flags, 1.2), FLOOR),
     rock: patch(reliefMaterial(rockSet), { tile: rockSet.metres, scaled: ROCK_UV, weather: 'rubble' }),
