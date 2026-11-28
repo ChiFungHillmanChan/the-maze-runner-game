@@ -8,7 +8,8 @@ import { fogDensity } from '../../../src/render/gfx/skyLook';
 import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
 import { CORE_COLOR, CORE_R } from '../../../src/render/husk/pure/frame';
 import {
-  CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, holeAt, pixelOnScreen, rootGlow, stoneGlow,
+  CORE_GONE, CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreFade, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, holeAt, pixelOnScreen,
+  rootGlow, stoneGlow,
   type Rgb, type Route,
 } from '../../../src/render/husk/pure/glow';
 import { EXHIBIT_PULSE } from '../../../src/render/husk/pure/rig';
@@ -336,7 +337,8 @@ test('the rule\'s reach, for the report: per route, the last whole metre out to 
     const reach = [1, EXHIBIT_PULSE].map((p) => {
       let last = 0;
       for (let m = 10; m <= 32; m++) {
-        if (!green(coreDisc(route, CORE_I * p, haloAt(route) * p, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z()))) break;
+        const k = coreFade(m, d, FOG_TAIL); // the core and its halo fade by it (1 to 31.8 m)
+        if (!green(coreDisc(route, CORE_I * p * k, haloAt(route) * p * k, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z()))) break;
         last = m;
       }
       return last;
@@ -346,18 +348,44 @@ test('the rule\'s reach, for the report: per route, the last whole metre out to 
   }
 });
 
-test('the core is seen to about 32 m and gone by 35 m: at 32 m its centre\'s luma over the fog\'s ≥ 0.05; at FOG_TAIL.to / density, within 1/255', () => {
+test('the core is seen to about 32 m and gone by 34 m: at 32 m its centre\'s luma over the fog\'s ≥ 0.05; at 34 m and on, within 1/255 (Task 9 round 2)', () => {
   const fogOnly = acesFilmic(fog, e, [0, 0, 0]).map(srgbEncode), bare = luma(fogOnly);
+  /** The core's centre `m` out over the fog's luma: the core and its halo by coreFade, then the fog's share left. */
+  const over = (route: Route, p: number, m: number): number => {
+    const k = coreFade(m, d, FOG_TAIL);
+    return luma(coreOnScreen(route, CORE_I * p * k, haloAt(route) * p * k, fogLeft(m, d, FOG_TAIL), G, fog, e, z())) - bare;
+  };
   for (const route of ROUTES) {
     for (const p of [1, EXHIBIT_PULSE]) {
-      const at32 = luma(coreOnScreen(route, CORE_I * p, haloAt(route) * p, fogLeft(32, d, FOG_TAIL), G, fog, e, z())) - bare;
-      console.log(`${route}, pulse ${p}: the core's centre at 32 m is ${at32.toFixed(4)} over the fog's luma`);
+      const at32 = over(route, p, 32);
+      console.log(`${route}, pulse ${p}: the core's centre at 32 m is ${at32.toFixed(4)} over the fog's luma; at 33 m ${over(route, p, 33).toFixed(4)}; at 34 m ${(over(route, p, 34) * 255).toFixed(2)} /255`);
       expect(at32).toBeGreaterThanOrEqual(0.05);
+      // Gone by 34 m, and on through the tail to the far plane: what the shot at 36 m shows, within 1/255.
+      for (const m of [34, 34.4, 34.85, 35]) expect(Math.abs(over(route, p, m)), `${route} ${p} at ${m} m`).toBeLessThanOrEqual(1 / 255);
+      // Without the core's own fade, fog first's tail alone leaves it showing at 34 m: the reason for the fade.
+      const tailOnly = luma(coreOnScreen(route, CORE_I * p, haloAt(route) * p, fogLeft(34, d, FOG_TAIL), G, fog, e, z())) - bare;
+      expect(tailOnly).toBeGreaterThan(1 / 255);
     }
-    const gone = luma(coreOnScreen(route, CORE_I, haloAt(route), fogLeft(FOG_TAIL.to / d, d, FOG_TAIL), G, fog, e, z())) - bare;
-    expect(Math.abs(gone)).toBeLessThanOrEqual(1 / 255);
   }
   expect(FOG_TAIL.to / d).toBeLessThan(35);
+});
+
+test('coreFade: 1 up to FOG_TAIL.from (31.8 m on the night, so 30 m is as it was), 0 from CORE_GONE (34 m or nearer), smooth between; 1 with no tail', () => {
+  expect(CORE_GONE).toBeGreaterThan(FOG_TAIL.from);
+  expect(CORE_GONE).toBeLessThan(FOG_TAIL.to); // ahead of the stone's own tail
+  expect(CORE_GONE / d).toBeLessThanOrEqual(34);
+  expect(CORE_GONE / d).toBeGreaterThan(33.5);
+  for (const m of [0, 10, 20, 30, 31.7]) expect(coreFade(m, d, FOG_TAIL), `${m} m`).toBe(1);
+  for (const m of [CORE_GONE / d, 34, 35, 60]) expect(coreFade(m, d, FOG_TAIL), `${m} m`).toBe(0);
+  let last = 1;
+  for (let m = 31.7; m <= 34.1; m += 0.1) {
+    const k = coreFade(m, d, FOG_TAIL);
+    expect(k).toBeLessThanOrEqual(last);
+    last = k;
+  }
+  const mid = (FOG_TAIL.from + CORE_GONE) / 2 / d;
+  expect(coreFade(mid, d, FOG_TAIL)).toBeCloseTo(0.5, 9);
+  expect(coreFade(40, d, null)).toBe(1);
 });
 
 test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sphere, its disc uniform (coreOnScreen), at 10 m and 20 m on both routes', () => {
@@ -398,7 +426,7 @@ test('glow.ts\'s per-call functions allocate nothing: no array, object or closur
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'pixelOnScreen(', 'haloA(', 'holeAt(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
+  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'coreFade(', 'pixelOnScreen(', 'haloA(', 'holeAt(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);
   expect(code).not.toMatch(/[=(,:?]\s*\[/);
