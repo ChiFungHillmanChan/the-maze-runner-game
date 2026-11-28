@@ -6,16 +6,23 @@ import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import type { Game } from '../../src/game/Game';
 import { isPhone } from '../../src/render/gfx/settings';
+import { completeMission, missionStatus } from '../../src/story/missions';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, PHASES, PHASE_MS, RUN_JUMP, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  corridorYaw, longTasksIn, mazeRunPhase, pathCentres, sprintPath, startSettled, stepLine, summarise, yawToward,
+  corridorYaw, longTasksIn, mazeRunPhase, pathCentres, prepareBench, sprintPath, startSettled, stepLine, summarise, yawToward,
 } from '../../src/dev/bench';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
 vi.mock('../../src/core/grid', async (importOriginal) => {
   const grid = await importOriginal<typeof import('../../src/core/grid')>();
   return { ...grid, cellCenter: vi.fn(grid.cellCenter), cellXY: vi.fn(grid.cellXY) };
+});
+
+// story/missions' completeMission, passed through and counted: the bench's prepare must mark two missions, in order.
+vi.mock('../../src/story/missions', async (importOriginal) => {
+  const missions = await importOriginal<typeof import('../../src/story/missions')>();
+  return { ...missions, completeMission: vi.fn(missions.completeMission) };
 });
 
 /** The end time of each interval, from the first starting at 0. */
@@ -304,4 +311,19 @@ test('the bench logs a BENCH-STEP line at each scene\'s timed start and end, apa
   expect(first).toBeGreaterThan(-1);
   expect(body.indexOf('console.log(stepLine(phase.name, game));', first + 1)).toBeGreaterThan(first); // a second one, after the timed window
   expect(body.indexOf('await collect(PHASE_MS')).toBeGreaterThan(first);
+});
+
+test('the bench marks trailer and night1 seen before its first scene, as the shots page does', () => {
+  const people = { story: { flags: {} as Record<string, number> } };
+  prepareBench({ people } as unknown as Game);
+  expect(vi.mocked(completeMission).mock.calls).toEqual([[people, 'trailer', 1], [people, 'night1', 1]]); // night1 is locked until trailer is done
+  expect(missionStatus('trailer', people.story.flags, 1)).toBe('done');
+  expect(missionStatus('night1', people.story.flags, 1)).toBe('done');
+});
+
+test('the bench marks them before any frame: runBench\'s first act, ahead of the start\'s first frame, when the trailer is cued', () => {
+  const run = source('dev/bench.ts');
+  const body = run.slice(run.indexOf('export async function runBench('));
+  expect(body.indexOf('prepareBench(game);')).toBeGreaterThan(-1);
+  expect(body.indexOf('prepareBench(game);')).toBeLessThan(body.indexOf('await measureStart('));
 });

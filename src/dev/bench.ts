@@ -4,6 +4,7 @@ import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
+import { completeMission } from '../story/missions';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
 // a fixed seed, how long its start takes to settle, then four scenes timed frame by frame. Each scene is a spot, a time
@@ -435,11 +436,22 @@ export interface BenchOptions {
 }
 
 /**
+ * Readies a run that has just been started, before its first frame: the opening and the first night's scene are marked
+ * seen, as dev/shots' prepare does, so no story scene films (and no talk holds) over a scene the bench times. The story
+ * cues the trailer on the run's first frame, then the arrival and Rook's talk after it, and the first night's scene at
+ * its first night; a mission marked here is never cued. The run is the bench's alone, so there is no undoing it.
+ */
+export function prepareBench(game: Game): void {
+  for (const id of ['trailer', 'night1'] as const) completeMission(game.people, id, 1); // trailer first: night1 waits on it
+}
+
+/**
  * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
  * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
  * PHASE_MS. Logs `BENCH {preset, start, phases, checks}` and returns the scenes.
  */
 export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
+  prepareBench(game); // before the first frame, which is when the story cues the trailer
   const start = await measureStart(watch, performance.now());
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];
