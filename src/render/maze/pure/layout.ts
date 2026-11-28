@@ -1,0 +1,290 @@
+import { CONFIG } from '../../../config';
+import {
+  DIRS, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeCells, edgeIsVertical, gridIndex, inBounds, neighbor, type Dir,
+} from '../../../core/grid';
+import { isPermanentWall } from '../../../core/placements';
+import { isYard, sectorOfCell } from '../../../core/sectors';
+import type { World } from '../../../core/world';
+
+// The layout map: what the stone's shaders and the near detail know of a run's maze, cell by cell. Pure: no three, no DOM,
+// no clock and no random. It is a few bytes a cell, written once at build from the run's world.
+
+/** The wall bits of a cell's `cells` red byte; a bare face is the same bit shifted left four. */
+export const WALL_BITS = { N: 1, E: 2, S: 4, W: 8 } as const;
+const BARE_SHIFT = 4;
+const ALL_BARE = 0xf0;
+
+/** How far along a wall ivy may slide from its middle: the wall's face, less the corner squares (as `maze.ts` has it). */
+export const IVY_REACH = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+/** The near detail keeps this far from the centre of every burrow cell: the mark reaches 1.3 to 1.84 m (F-16). */
+export const BURROW_CLEAR = 1.9;
+
+/** The farthest `wallDistance` reports, in metres. */
+const DIST_CAP = 2;
+/** From a cell's centre to its wall's face, and to the wall's outer face. */
+const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+const OUTER = (CONFIG.CELL + CONFIG.WALL_T) / 2;
+
+/** One face's ivy, as `buildIvy` draws it. `scale` is not written to the map: the curtain's width comes from the face's own draws. */
+export interface IvyFace { readonly cell: number; readonly side: Dir; readonly hanging: boolean; readonly slide: number; readonly scale: number }
+
+export interface MazeLayout {
+  /** Cells a side. */
+  readonly n: number;
+  readonly seed: number;
+  /**
+   * n·n·4, row-major by cell: R the wall bits and the bare bits (<< 4); G 0 in the Yard, else the zone + 1; B the cell's own
+   * byte, hashed from the seed; A 255.
+   */
+  readonly cells: Uint8Array;
+  /** n·n·4, a byte a side in N, E, S, W order: 0 none, else 128 | (hanging ? 64 : 0) | the slide in 0..63 over ±IVY_REACH. */
+  readonly ivy: Uint8Array;
+  /** n·n, 1 in a burrow cell. Not part of the texture: the near detail reads it (F-16). */
+  readonly burrows: Uint8Array;
+}
+
+// ---- hashing -------------------------------------------------------------------------------------------------------
+
+/** A 32-bit integer mix, the "lowbias32" shape: the same bits in on every machine. */
+function mix(v: number): number {
+  let h = v | 0;
+  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15; h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+/** Two numbers hashed to one, order mattering. */
+const hash2 = (a: number, b: number): number => mix(mix(a ^ 0x9e3779b9) + (b | 0));
+
+/** The face of a cell's side, as one number. */
+const faceOf = (cell: number, side: Dir): number => cell * 4 + DIRS.indexOf(side);
+
+/**
+ * How far the ivy on a face drops from the wall's top (hanging, 14 to 29 m) or climbs from its foot (3 to 9 m): a hash of the
+ * face (cell · 4 + side) and the seed. There is no stream, so asking for any face in any order gives the same answer (M10).
+ */
+export function ivyReach(seed: number, cell: number, side: Dir, hanging: boolean): number {
+  const u = hash2(hash2(seed, faceOf(cell, side)), hanging ? 1 : 2) / 4294967296; // [0, 1)
+  return hanging ? 14 + u * 15 : 3 + u * 6;
+}
+
+// ---- building ------------------------------------------------------------------------------------------------------
+
+const IVY_STEPS = 63;
+const ivyByte = (f: IvyFace): number => {
+  const t = Math.min(1, Math.max(0, (f.slide / IVY_REACH) * 0.5 + 0.5));
+  return 128 | (f.hanging ? 64 : 0) | Math.round(t * IVY_STEPS);
+};
+
+/** The map from its parts: walls and bare bits per cell, the zone per cell, burrow cells and the ivy. */
+function assemble(
+  seed: number, rgb: Uint8Array, zoneOfCell: (c: number) => number, burrowCells: readonly number[], faces: readonly IvyFace[],
+): MazeLayout {
+  const cells = new Uint8Array(N * N * 4);
+  const ivy = new Uint8Array(N * N * 4);
+  const burrows = new Uint8Array(N * N);
+  for (let c = 0; c < N * N; c++) {
+    const i = c * 4;
+    cells[i] = rgb[c];
+    cells[i + 1] = zoneOfCell(c);
+    cells[i + 2] = hash2(seed, c) & 255;
+    cells[i + 3] = 255;
+  }
+  for (const c of burrowCells) if (c >= 0 && c < N * N) burrows[c] = 1;
+  for (const f of faces) if (f.cell >= 0 && f.cell < N * N) ivy[f.cell * 4 + DIRS.indexOf(f.side)] = ivyByte(f);
+  return { n: N, seed, cells, ivy, burrows };
+}
+
+const bit = (side: Dir): number => WALL_BITS[side];
+
+/** Reads a run's world into its map. `ivy` is every face `buildIvy` clothes. */
+export function mazeLayout(world: World, ivy: readonly IvyFace[]): MazeLayout {
+  const rgb = new Uint8Array(N * N);
+  // A wall that never moves stands on both cells it divides: `fixed` is 1 on a gate, vault door and core door only
+  // where they are not (they are 0 there), and isPermanentWall is the rule the rest of the game keeps.
+  for (let e = 0; e < world.fixed.length; e++) {
+    if (world.fixed[e] !== 1) continue;
+    const [a, b] = edgeCells(e);
+    const side: Dir = edgeIsVertical(e) ? 'E' : 'S';
+    if (!isPermanentWall(world, a, side)) continue;
+    rgb[a] |= bit(side);
+    rgb[b] |= bit(side === 'E' ? 'W' : 'N');
+  }
+  for (let i = 0; i < N; i++) {
+    rgb[cellIdx(i, 0)] |= WALL_BITS.N;
+    rgb[cellIdx(i, N - 1)] |= WALL_BITS.S;
+    rgb[cellIdx(0, i)] |= WALL_BITS.W;
+    rgb[cellIdx(N - 1, i)] |= WALL_BITS.E;
+  }
+  // A face holding a page, a hide spot or the exit stays bare; so does every side of a landmark's cell.
+  for (const f of world.pages) if (f.cell >= 0 && f.cell < N * N) rgb[f.cell] |= bit(f.side) << BARE_SHIFT;
+  for (const f of world.hideSpots) rgb[f.cell] |= bit(f.side) << BARE_SHIFT;
+  rgb[world.exit.cell] |= bit(world.exit.side) << BARE_SHIFT;
+  for (const m of world.landmarks) rgb[m.cell] |= ALL_BARE;
+  const zone = (c: number) => (isYard(c) ? 0 : sectorOfCell(c) + 1);
+  return assemble(world.seed, rgb, zone, world.burrows, ivy);
+}
+
+// ---- reading -------------------------------------------------------------------------------------------------------
+
+const onGrid = (cx: number, cz: number): boolean => Number.isInteger(cx) && Number.isInteger(cz) && inBounds(cx, cz);
+
+/** Whether the cell's side holds a wall that never moves. Off the grid: false. */
+export function wallOn(l: MazeLayout, cx: number, cz: number, side: Dir): boolean {
+  return onGrid(cx, cz) && (l.cells[(cz * l.n + cx) * 4] & bit(side)) !== 0;
+}
+/** Whether the cell's side is kept bare (a page, a hide spot, the exit, a landmark's cell). Off the grid: true. */
+export function bareOn(l: MazeLayout, cx: number, cz: number, side: Dir): boolean {
+  return !onGrid(cx, cz) || (l.cells[(cz * l.n + cx) * 4] & (bit(side) << BARE_SHIFT)) !== 0;
+}
+/** 0 in the Yard and off the grid, else the zone + 1. */
+export function zoneOf(l: MazeLayout, cx: number, cz: number): number {
+  return onGrid(cx, cz) ? l.cells[(cz * l.n + cx) * 4 + 1] : 0;
+}
+/** Whether a Husk rises in this cell. Off the grid: false. */
+export function burrowOn(l: MazeLayout, cx: number, cz: number): boolean {
+  return onGrid(cx, cz) && l.burrows[cz * l.n + cx] === 1;
+}
+/** The ivy on the cell's side, or null. */
+export function ivyOn(l: MazeLayout, cx: number, cz: number, side: Dir): { hanging: boolean; slide: number } | null {
+  if (!onGrid(cx, cz)) return null;
+  const v = l.ivy[(cz * l.n + cx) * 4 + DIRS.indexOf(side)];
+  if (!(v & 128)) return null;
+  return { hanging: (v & 64) !== 0, slide: ((v & IVY_STEPS) / IVY_STEPS - 0.5) * 2 * IVY_REACH };
+}
+
+/** Distance from (px, pz) to the axis-aligned box. */
+const boxDist = (px: number, pz: number, x0: number, x1: number, z0: number, z1: number): number => {
+  const dx = Math.max(x0 - px, px - x1, 0), dz = Math.max(z0 - pz, pz - z1, 0);
+  return Math.sqrt(dx * dx + dz * dz);
+};
+
+/**
+ * Metres to the nearest wall that never moves, at most 2 (the nearest of the cell's walled sides and of the corner squares where a
+ * neighbour's wall ends). 2 anywhere the maze isn't: the Yard, outside the grid, and a point that is not a number.
+ */
+export function wallDistance(l: MazeLayout, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return DIST_CAP;
+  const cx = gridIndex(x), cz = gridIndex(z);
+  if (!onGrid(cx, cz)) return DIST_CAP;
+  const c = cellCenter(cellIdx(cx, cz));
+  const px = x - c.x, pz = z - c.z;
+  let d = DIST_CAP;
+  if (wallOn(l, cx, cz, 'N')) d = Math.min(d, boxDist(px, pz, -OUTER, OUTER, -OUTER, -FACE));
+  if (wallOn(l, cx, cz, 'S')) d = Math.min(d, boxDist(px, pz, -OUTER, OUTER, FACE, OUTER));
+  if (wallOn(l, cx, cz, 'W')) d = Math.min(d, boxDist(px, pz, -OUTER, -FACE, -OUTER, OUTER));
+  if (wallOn(l, cx, cz, 'E')) d = Math.min(d, boxDist(px, pz, FACE, OUTER, -OUTER, OUTER));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    // The four walls at a corner: this cell's two sides (already counted) and the two neighbours' sides that reach it.
+    const alongX = wallOn(l, cx + sx, cz, sz < 0 ? 'N' : 'S');
+    const alongZ = wallOn(l, cx, cz + sz, sx < 0 ? 'W' : 'E');
+    if (!alongX && !alongZ) continue;
+    d = Math.min(d, boxDist(px, pz, sx < 0 ? -OUTER : FACE, sx < 0 ? -FACE : OUTER, sz < 0 ? -OUTER : FACE, sz < 0 ? -FACE : OUTER));
+  }
+  return d;
+}
+
+// ---- the shader ----------------------------------------------------------------------------------------------------
+
+const f = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+
+/**
+ * GLSL for the map, as `wallDistance` and the readers above work it out. The texture is n wide and 2n high, nearest: row y of the
+ * cells above row n + y of the ivy. Needs `uniform sampler2D tLayout; uniform float uLayoutN;` (declared here).
+ *  - `vec4 mazeCell(vec2 xz)`: the cell under a world point, bytes over 255. Off the grid: every face bare, no wall, zone 0.
+ *  - `vec4 mazeIvy(vec2 xz)`: its four ivy bytes over 255 (N, E, S, W); zero off the grid.
+ *  - `float wallDist(vec2 xz)`: metres to the nearest wall that never moves, at most 2.
+ */
+export const LAYOUT_GLSL = /* glsl */ `
+uniform sampler2D tLayout;
+uniform float uLayoutN;
+const float LAYOUT_CELL = ${f(CONFIG.CELL)};
+const float LAYOUT_MID = ${f(MID)};
+const float LAYOUT_FACE = ${f(FACE)};
+const float LAYOUT_OUTER = ${f(OUTER)};
+const float LAYOUT_CAP = ${f(DIST_CAP)};
+bool layoutOnGrid(vec2 g) {
+  return g.x >= 0.0 && g.y >= 0.0 && g.x < uLayoutN && g.y < uLayoutN;
+}
+vec2 layoutGrid(vec2 xz) {
+  return floor(xz / LAYOUT_CELL + 0.5) + LAYOUT_MID;
+}
+vec4 mazeCell(vec2 xz) {
+  vec2 g = layoutGrid(xz);
+  if (!layoutOnGrid(g)) return vec4(${f(ALL_BARE)} / 255.0, 0.0, 0.0, 0.0);
+  return texture2D(tLayout, (g + 0.5) / vec2(uLayoutN, 2.0 * uLayoutN));
+}
+vec4 mazeIvy(vec2 xz) {
+  vec2 g = layoutGrid(xz);
+  if (!layoutOnGrid(g)) return vec4(0.0);
+  return texture2D(tLayout, (g + vec2(0.5, uLayoutN + 0.5)) / vec2(uLayoutN, 2.0 * uLayoutN));
+}
+float layoutWall(vec2 xz, float b) {
+  float v = floor(mazeCell(xz).r * 255.0 + 0.5);
+  return mod(floor(v / b), 2.0) > 0.5 ? 1.0 : 0.0;
+}
+float layoutBox(vec2 p, vec2 lo, vec2 hi) {
+  return length(max(max(lo - p, p - hi), 0.0));
+}
+float wallDist(vec2 xz) {
+  vec2 g = layoutGrid(xz);
+  if (!layoutOnGrid(g) || xz.x != xz.x || xz.y != xz.y) return LAYOUT_CAP;
+  vec2 c = (g - LAYOUT_MID) * LAYOUT_CELL;
+  vec2 p = xz - c;
+  float o = LAYOUT_OUTER, f = LAYOUT_FACE;
+  float d = LAYOUT_CAP;
+  if (layoutWall(c, 1.0) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(o, -f)));
+  if (layoutWall(c, 4.0) > 0.5) d = min(d, layoutBox(p, vec2(-o, f), vec2(o, o)));
+  if (layoutWall(c, 8.0) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(-f, o)));
+  if (layoutWall(c, 2.0) > 0.5) d = min(d, layoutBox(p, vec2(f, -o), vec2(o, o)));
+  for (int i = 0; i < 4; i++) {
+    float sx = (i == 0 || i == 2) ? -1.0 : 1.0;
+    float sz = (i < 2) ? -1.0 : 1.0;
+    float alongX = layoutWall(c + vec2(sx * LAYOUT_CELL, 0.0), sz < 0.0 ? 1.0 : 4.0);
+    float alongZ = layoutWall(c + vec2(0.0, sz * LAYOUT_CELL), sx < 0.0 ? 8.0 : 2.0);
+    if (alongX + alongZ > 0.5) {
+      vec2 lo = vec2(sx < 0.0 ? -o : f, sz < 0.0 ? -o : f);
+      vec2 hi = vec2(sx < 0.0 ? -f : o, sz < 0.0 ? -f : o);
+      d = min(d, layoutBox(p, lo, hi));
+    }
+  }
+  return d;
+}
+`;
+
+// ---- the mockup's corridor -----------------------------------------------------------------------------------------
+
+/**
+ * The approved mockup's corridor in the game's grid, in zone 1 with no Yard: cells centred on x = 0 from z = 8 to z = -28, open
+ * to the west at z = -12 into a dead end two cells deep, open to the east at z = -28 into a branch three cells long, 32 walls,
+ * and five ivy curtains. Its zone is stored 2 (zone + 1) in every cell. Meant for pictures and tests; no world stands behind it.
+ */
+export function fixtureLayout(): { layout: MazeLayout; walls: { x: number; z: number; alongX: boolean }[]; ivy: IvyFace[] } {
+  const open = new Set<number>();
+  const add = (x: number, y: number) => open.add(cellIdx(x, y));
+  for (let y = MID - 7; y <= MID + 2; y++) add(MID, y); // the corridor, z = -28 to 8
+  add(MID - 1, MID - 3); add(MID - 2, MID - 3);          // the dead end, open to the west at z = -12
+  add(MID + 1, MID - 7); add(MID + 2, MID - 7); add(MID + 3, MID - 7); // the branch, open to the east at z = -28
+  const rgb = new Uint8Array(N * N);
+  const walls: { x: number; z: number; alongX: boolean }[] = [];
+  const wall = (cell: number, side: Dir) => {
+    rgb[cell] |= bit(side);
+    const nb = neighbor(cell, side);
+    if (nb >= 0) rgb[nb] |= bit(DIRS[(DIRS.indexOf(side) + 2) % 4]);
+    const o = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    walls.push({ x: o.x + ux * (CONFIG.CELL / 2), z: o.z + uz * (CONFIG.CELL / 2), alongX: side === 'N' || side === 'S' });
+  };
+  for (const cell of [...open].sort((a, b) => a - b)) for (const side of DIRS) {
+    const nb = neighbor(cell, side);
+    if (nb < 0 || !open.has(nb)) wall(cell, side);
+  }
+  const at = (z: number) => MID + z / CONFIG.CELL;
+  const ivy: IvyFace[] = [
+    { cell: cellIdx(MID, at(-4)), side: 'E', hanging: true, slide: 0.35, scale: 1 },
+    { cell: cellIdx(MID, at(-20)), side: 'W', hanging: true, slide: -0.5, scale: 0.9 },
+    { cell: cellIdx(MID, at(-28)), side: 'N', hanging: true, slide: 0.1, scale: 1.1 },
+    { cell: cellIdx(MID, at(4)), side: 'W', hanging: false, slide: -0.2, scale: 1 },
+    { cell: cellIdx(MID, at(-16)), side: 'E', hanging: false, slide: 0.45, scale: 0.8 },
+  ];
+  return { layout: assemble(1, rgb, () => 2, [], ivy), walls, ivy };
+}
