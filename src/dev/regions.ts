@@ -54,25 +54,52 @@ export function rectOf(corners: readonly (readonly [number, number, number])[], 
  * read as zeros with px 0.
  */
 export function regionStats(rgba: ArrayLike<number>, w: number, h: number, r: Rect): RegionReading {
+  return statsOf(rgba, w, h, r, null);
+}
+
+/**
+ * regionStats over the ellipse inscribed in `r` (the core's disc, C4): a pixel counts when its centre is inside it or on
+ * its rim. The ellipse is `r`'s own, before `r` is clamped to the frame, so a disc cut by the frame's edge loses only the
+ * part outside it.
+ */
+export function discStats(rgba: ArrayLike<number>, w: number, h: number, r: Rect): RegionReading {
+  return statsOf(rgba, w, h, r, { cx: (r.x0 + r.x1) / 2, cy: (r.y0 + r.y1) / 2, rx: (r.x1 - r.x0) / 2, ry: (r.y1 - r.y0) / 2 });
+}
+
+/** A region's pixels in `r` as the page reads them: by its disc when it has `disc` (discStats), else its whole rect (regionStats). */
+export function readRegion(region: { readonly disc?: true }, rgba: ArrayLike<number>, w: number, h: number, r: Rect): RegionReading {
+  return region.disc ? discStats(rgba, w, h, r) : regionStats(rgba, w, h, r);
+}
+
+/** The reading of the pixels of `r` (clamped to the frame) whose centres are in `disc`, or all of them without one. */
+function statsOf(
+  rgba: ArrayLike<number>, w: number, h: number, r: Rect, disc: { cx: number; cy: number; rx: number; ry: number } | null,
+): RegionReading {
   const x0 = Math.max(0, r.x0), y0 = Math.max(0, r.y0), x1 = Math.min(w, r.x1), y1 = Math.min(h, r.y1);
-  const n = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-  if (n === 0) return { mean: 0, p10: 0, rgb: [0, 0, 0], px: 0 };
-  const values = new Float64Array(n);
-  let sum = 0, sr = 0, sg = 0, sb = 0, k = 0;
+  const most = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+  const none: RegionReading = { mean: 0, p10: 0, rgb: [0, 0, 0], px: 0 };
+  if (most === 0) return none;
+  const values = new Float64Array(most);
+  let sum = 0, sr = 0, sg = 0, sb = 0, n = 0;
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
+      if (disc) {
+        const u = (x + 0.5 - disc.cx) / disc.rx, v = (y + 0.5 - disc.cy) / disc.ry;
+        if (u * u + v * v > 1) continue;
+      }
       const i = 4 * (y * w + x);
       const red = rgba[i], green = rgba[i + 1], blue = rgba[i + 2];
       const l = luma([red, green, blue]) / 255;
-      values[k++] = l;
+      values[n++] = l;
       sum += l;
       sr += red;
       sg += green;
       sb += blue;
     }
   }
-  values.sort();
-  const p10 = values[Math.max(0, Math.ceil((n * 10) / 100) - 1)];
+  if (n === 0) return none;
+  const read = values.subarray(0, n).sort();
+  const p10 = read[Math.max(0, Math.ceil((n * 10) / 100) - 1)];
   return {
     mean: round4(sum / n),
     p10: round4(p10),

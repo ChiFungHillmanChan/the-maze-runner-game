@@ -14,6 +14,11 @@ export interface LookRegion {
   readonly name: string;
   readonly min: readonly [number, number, number];
   readonly max: readonly [number, number, number];
+  /**
+   * Read as the ellipse inscribed in the box's rect on the screen (regions.ts's discStats), not the whole rect: a sphere's
+   * disc, such as the Husk's core (C4). None: the whole rect.
+   */
+  readonly disc?: true;
 }
 
 export interface Exhibit {

@@ -11,7 +11,7 @@ import type { Exhibit } from './exhibit';
 import { LOOK_DEVICE, LOOK_TIMES, lookWaitMs, type LookTime } from './look';
 import { OneStage, compileInSky } from './lookSky';
 import { MAZE_TIMES, mazeViewTime, mazeViews } from './mazeViews';
-import { boxCorners, rectOf, regionStats, type RegionReading } from './regions';
+import { boxCorners, readRegion, rectOf, type RegionReading } from './regions';
 import { lumaOf, shotPreset } from './shots';
 
 // The maze look page (mazelook.html; the build keeps only index.html): one exhibit of stage 3's maze builders at a time, in the
@@ -19,7 +19,7 @@ import { lumaOf, shotPreset } from './shots';
 // /?look=maze on the dev server (look.ts's rewrite), so scripts/shots.mjs shoots it unchanged: with ?shots=1&preset=<p> it
 // speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles, settled}` per view (?only=<view,view> picks
 // some; settled is whether every texture and load it waited for was in; an exhibit with regions adds regions: {name: {mean,
-// p10, rgb, px} | null}, each region's pixels at the frame's full size, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits
+// p10, rgb, px} | null}, each region's pixels at the frame's full size, a disc region's the ellipse inscribed in its rect, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits
 // ?wait=<s> seconds at most for them (30 by default). There is no ground slab: an exhibit brings its own floor. Before every draw each
 // aware thing is told where the eye is (Aware.eye). Without shots=1 it shows the first exhibit; T changes the light, E the exhibit.
 
@@ -171,7 +171,7 @@ async function run(): Promise<void> {
         return [v.x, v.y, v.z] as [number, number, number];
       });
       const rect = rectOf(corners, w, h);
-      out[r.name] = rect && regionStats(data, w, h, rect);
+      out[r.name] = rect && readRegion(r, data, w, h, rect);
     }
     return out;
   };
