@@ -1,0 +1,204 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, test } from 'vitest';
+import { BUILDING_SETS, masonryP, plasterP, thatchP, tileP, timberP } from '../../../src/render/gfx/paint/buildingSets';
+import type { Texel, TexelPainter, TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
+import { paintAll, paintShape } from '../../../src/render/gfx/painters';
+import { fnv } from '../texturePins';
+
+// The buildings' texture sets: look C's masonry, plaster, timber, roof tile and thatch, ported from the approved mockup's
+// painters (mockup-world.html, stoneP, plasterP, woodP, tileP, thatchP) with the parameters its materialsBC('c') gives.
+
+const NAMES = ['masonry', 'plaster', 'timber', 'rooftile', 'thatch'] as const;
+type Name = (typeof NAMES)[number];
+
+/** The mockup's base colour, where the painter is given one: the painted albedo's mean is near it. */
+const BASE: Record<Name, readonly number[] | null> = {
+  masonry: [0.55, 0.52, 0.47], plaster: null, timber: [0.4, 0.29, 0.19], rooftile: null, thatch: null,
+};
+
+/** The FNV-1a hash of each set's bytes painted at 64, from the first green run: any change to a painter shows here. */
+const PINS: Record<Name, number> = {
+  masonry: 0x976749ae,
+  plaster: 0x389f41b6,
+  timber: 0xb604d1f1,
+  rooftile: 0xe6974ed8,
+  thatch: 0xe3370776,
+};
+
+/** The mean of channel k over the first n bytes (one RGBA map), 0..255. */
+function mean(px: Uint8Array, n: number, k: number): number {
+  let s = 0;
+  for (let i = k; i < n; i += 4) s += px[i];
+  return s / (n / 4);
+}
+
+/**
+ * The mean |Δ| per colour channel between each pair of neighbouring lines of one w × h map, in order: along u, column x
+ * against column x + 1; along v, row y against row y + 1. The last pair is the seam: the last line against the first.
+ */
+function lineSteps(px: Uint8Array, w: number, h: number, along: 'u' | 'v'): number[] {
+  const lines = along === 'u' ? w : h, length = along === 'u' ? h : w, out: number[] = [];
+  const at = (x: number, y: number, k: number): number => px[(y * w + x) * 4 + k];
+  for (let i = 0; i < lines; i++) {
+    const j = (i + 1) % lines;
+    let s = 0;
+    for (let t = 0; t < length; t++) {
+      for (let k = 0; k < 3; k++) s += along === 'u' ? Math.abs(at(j, t, k) - at(i, t, k)) : Math.abs(at(t, j, k) - at(t, i, k));
+    }
+    out.push(s / (3 * length));
+  }
+  return out;
+}
+
+const paint64 = new Map<Name, Uint8Array>();
+const painted = (name: Name): Uint8Array => {
+  let px = paint64.get(name);
+  if (!px) paint64.set(name, (px = paintAll(`${name}@64`)));
+  return px;
+};
+
+describe.each(NAMES)('%s', (name) => {
+  const { w, h, maps } = paintShape(`${name}@64`), n = w * h * 4;
+
+  test('is opaque and whole', () => {
+    const px = painted(name);
+    expect(px.length).toBe(n * maps);
+    for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) expect(px[i], `alpha at byte ${i}`).toBe(255);
+  });
+
+  test('tiles: across each seam neighbours differ no more than three times what they do inside, or than across the roughest line inside', () => {
+    // A course of tiles or thatch starts at v = 0, so its seam is a course's edge, as the roughest rows inside are.
+    const px = painted(name);
+    for (let m = 0; m < maps; m++) {
+      const map = px.subarray(m * n, (m + 1) * n);
+      for (const along of ['u', 'v'] as const) {
+        const steps = lineSteps(map, w, h, along), seam = steps.pop()!;
+        const inner = steps.reduce((a, b) => a + b, 0) / steps.length, roughest = Math.max(...steps);
+        expect(seam, `map ${m} along ${along}`).toBeLessThanOrEqual(Math.max(3 * inner, roughest) + 2);
+      }
+    }
+  });
+
+  test('its normals are unit and face out', () => {
+    const px = painted(name);
+    expect(maps).toBeGreaterThanOrEqual(2);
+    for (let i = n; i < 2 * n; i += 4) {
+      const x = px[i] / 127.5 - 1, y = px[i + 1] / 127.5 - 1, z = px[i + 2] / 127.5 - 1;
+      const len = Math.hypot(x, y, z);
+      if (!(len > 0.95 && z > 0.3)) expect({ i, len, z }).toEqual('a unit normal facing out');
+    }
+  });
+
+  test('is the colour the mockup gives it', () => {
+    const px = painted(name), base = BASE[name];
+    if (base) base.forEach((c, k) => expect(Math.abs(mean(px, n, k) / 255 - c), `channel ${k}`).toBeLessThan(0.12));
+  });
+
+  test('its stand-in is within 12 of the painted mean, so the stand-in does not flash', () => {
+    const px = painted(name), flat = SETS[name].flat;
+    for (let k = 0; k < 3; k++) expect(Math.abs(mean(px, n, k) - flat[k]), `channel ${k}`).toBeLessThanOrEqual(12);
+  });
+
+  test('paints the same bytes every time', () => expect(fnv(painted(name))).toBe(PINS[name]));
+});
+
+test('the five sets are square, 512 a side at High and 256 at Low, with the maps, metres and strength look C gives them (S3, P19)', () => {
+  const want: Record<Name, Pick<TexelSet, 'maps' | 'metres' | 'strength'> & { rough?: number }> = {
+    masonry: { maps: 3, metres: 2, strength: 6 },
+    plaster: { maps: 2, metres: 2, strength: 1.6, rough: 0.9 },
+    timber: { maps: 3, metres: 2, strength: 3 },
+    rooftile: { maps: 3, metres: 2, strength: 4 },
+    thatch: { maps: 2, metres: 2, strength: 2.5, rough: 0.95 },
+  };
+  expect(Object.keys(BUILDING_SETS).sort()).toEqual([...NAMES].sort());
+  for (const name of NAMES) {
+    const spec = BUILDING_SETS[name] as TexelSet;
+    expect(spec, name).toMatchObject({ kind: 'texels', size: 512, ...want[name] });
+    expect(spec.height, name).toBeUndefined(); // square: pbr's normal strength comes from the width for both axes (P19)
+    expect(spec.fixed, name).toBeUndefined();
+    expect(spec.data, name).toBeUndefined();
+    expect(spec.clear, name).toBeUndefined();
+    expect(setKey(name, 'high')).toBe(`${name}@512`);
+    expect(setKey(name, 'low')).toBe(`${name}@256`);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The port, texel for texel: each painter against the mockup's own, run from the mockup's source.
+
+type Factory = (p?: Record<string, unknown>) => TexelPainter;
+type Mockup = { stoneP: Factory; plasterP: Factory; woodP: Factory; tileP: Factory; thatchP: Factory };
+const mockup = ((): Mockup => {
+  const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html', import.meta.url), 'utf8');
+  const cut = (from: string, to: string): string => {
+    const a = html.indexOf(from), b = html.indexOf(to, a);
+    if (a < 0 || b < 0) throw new Error(`the mockup has no ${from} .. ${to}`);
+    return html.slice(a, b);
+  };
+  const maths = cut('function mulberry32', 'const to8');
+  const painters = cut('function stoneP', 'function groundP') + cut('function thatchP', '/** The alpha of a path');
+  return new Function(`${maths}\n${painters}\nreturn { stoneP, plasterP, woodP, tileP, thatchP };`)() as Mockup;
+})();
+
+/** The parameters the mockup's materialsBC('c') paints each with (masonry: the plan's metres 2 and rows 5). */
+const LOOK_C = {
+  masonry: { metres: 2, rows: 5, k: 3, joint: 0.016, bevel: 0.06, chip: 0.05, base: [0.55, 0.52, 0.47], vary: 0.16, hue: 0.06, lichen: 0.38, streak: 0.28, seed: 2 },
+  timber: { planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 },
+};
+
+const theirs: Record<Name, TexelPainter> = {
+  masonry: mockup.stoneP(LOOK_C.masonry),
+  plaster: mockup.plasterP({}),
+  // The mockup's planks run along v; here the grain runs along u (the solid kit puts u along a beam and a log), so the
+  // timber is the mockup's painted with u and v swapped.
+  timber: ((wood) => (u: number, v: number, o: Texel) => wood(v, u, o))(mockup.woodP(LOOK_C.timber)),
+  rooftile: mockup.tileP(),
+  thatch: mockup.thatchP(),
+};
+
+test.each(NAMES)('%s paints what the mockup paints, texel for texel', (name) => {
+  const ours = (BUILDING_SETS[name] as TexelSet).paint;
+  const a: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 }, b: Texel = { ...a };
+  for (let i = 0; i < 400; i++) {
+    const u = ((i * 37 + 0.5) % 401) / 401, v = ((i * 113 + 0.25) % 397) / 397;
+    Object.assign(a, { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
+    Object.assign(b, a);
+    ours(u, v, a);
+    theirs[name](u, v, b);
+    expect(a, `${name} at ${u}, ${v}`).toEqual(b);
+  }
+});
+
+test('the painters are the mockup\'s factories, so a later set can take other parameters', () => {
+  const u = 0.31, v = 0.77, a: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 }, b: Texel = { ...a };
+  masonryP({ seed: 9, rows: 4, metres: 4 })(u, v, a);
+  mockup.stoneP({ seed: 9, rows: 4, metres: 4 })(u, v, b);
+  expect(a).toEqual(b);
+  for (const [ours, mine] of [[plasterP, mockup.plasterP], [tileP, mockup.tileP], [thatchP, mockup.thatchP]] as const) {
+    Object.assign(a, { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
+    Object.assign(b, a);
+    ours({ seed: 5 })(u, v, a);
+    mine({ seed: 5 })(u, v, b);
+    expect(a).toEqual(b);
+  }
+  Object.assign(a, { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
+  Object.assign(b, a);
+  timberP({ planks: 1, gaps: false, seed: 72 })(u, v, a);
+  mockup.woodP({ planks: 1, gaps: false, seed: 72 })(v, u, b);
+  expect(a).toEqual(b);
+});
+
+test('the timber\'s grain runs along u: its streaks change slowly along u and quickly across it, in v', () => {
+  const px = painted('timber'), w = 64, h = 64, at = (x: number, y: number, k: number): number => px[(y * w + x) * 4 + k];
+  let along = 0, across = 0;
+  for (let k = 0; k < 3; k++) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        along += Math.abs(at((x + 1) % w, y, k) - at(x, y, k));
+        across += Math.abs(at(x, (y + 1) % h, k) - at(x, y, k));
+      }
+    }
+  }
+  expect(across).toBeGreaterThan(2 * along);
+});
