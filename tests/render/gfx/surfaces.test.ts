@@ -90,6 +90,9 @@ async function drawFrames(count: number, ...shown: SurfaceSet[]): Promise<void> 
 
 const bytesOf = (t: THREE.DataTexture): number[] => [...(t.image as { data: Uint8Array }).data];
 
+/** initTexture as three's renderer does it: the texture is uploaded now, and its onUpdate is called as it is. */
+const threeInit = () => vi.fn((t: THREE.Texture) => t.onUpdate?.(t));
+
 test('with no bank a set is its stand-ins: real 1 x 1 textures in the flat colour', () => {
   const s = new Surfaces('high', null).set('check');
   expect(s.map.image.width).toBe(1);
@@ -158,20 +161,94 @@ test("the painted bytes land in the same texture objects, as views of the bank's
   expect(map.colorSpace).toBe(THREE.SRGBColorSpace);
 });
 
-test("a texture taking new bytes frees its GPU copy (a new size needs a new one), and that is not a run's end", async () => {
-  const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), init = vi.fn();
+test("a texture taking new bytes frees its GPU copy (a new size needs a new one) and, with the renderer, is uploaded as it takes them; that is not a run's end", async () => {
+  const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), init = threeInit();
   surfaces.useRenderer({ initTexture: init });
   const disposed = vi.fn();
   s.map.addEventListener('dispose', disposed);
-  await paint('check@64'); await drawFrames(4, s);
+  await paint('check@64'); await drawFrames(4); // nothing draws it
   expect(disposed).toHaveBeenCalledTimes(1);
-  expect(init).not.toHaveBeenCalled(); // the draw that shows it uploads it, as every texture
+  expect(init.mock.calls.map(([t]) => t)).toEqual([s.map, s.normalMap, s.roughnessMap]); // each once, as it took its bytes
   expect(s.map.onUpdate).toBeNull(); // heard its upload
   surfaces.setQuality('low'); // painted to painted: the same
-  await paint('check@32'); await drawFrames(4, s);
+  await paint('check@32'); await drawFrames(4);
   expect(disposed).toHaveBeenCalledTimes(2);
   expect(s.map.image.width).toBe(32);
-  expect(init).not.toHaveBeenCalled();
+  expect(init).toHaveBeenCalledTimes(6); // and no run's-end upload besides
+  // With no renderer, the draw that shows it uploads it, as every texture.
+  const lazy = new Surfaces('high', bank), l = lazy.set('testpair');
+  await paint('testpair@64'); await drawFrames(1);
+  expect(l.map.image.width).toBe(64);
+  expect(l.map.onUpdate).not.toBeNull(); // waiting for that draw
+});
+
+test('with the renderer, a frame uploads exactly the cost it is given, whether the sets are on screen or not (they land in the maze, or Texture quality changes away from the yard)', async () => {
+  const surfaces = new Surfaces('high', bank), big = surfaces.set('testbig'), check = surfaces.set('check'), init = threeInit();
+  surfaces.useRenderer({ initTexture: init });
+  await paint('testbig@512'); await paint('check@64');
+  const uploadsPerFrame = async (count: number): Promise<number[]> => {
+    const out: number[] = [];
+    for (let f = 0; f < count; f++) {
+      const from = init.mock.calls.length;
+      await drawFrames(1); // nothing shown
+      out.push(init.mock.calls.length - from);
+    }
+    return out;
+  };
+  expect(await uploadsPerFrame(4)).toEqual([2, 4, 0, 0]); // the big set's maps cost 1 each, the checker's 0.25
+  expect(init.mock.calls.map(([t]) => t)).toEqual([big.map, big.normalMap, big.roughnessMap, check.map, check.normalMap, check.roughnessMap]);
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+  init.mockClear();
+  surfaces.setQuality('low');
+  await paint('testbig@256'); await paint('check@32');
+  expect(await uploadsPerFrame(3)).toEqual([6, 0, 0]); // six maps of 0.25
+  expect(big.map.image.width).toBe(256);
+});
+
+test('High, Low, High in separate ticks while the first landing waits in the pacer: only the last landing is taken, each texture once', async () => {
+  const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), init = threeInit();
+  surfaces.useRenderer({ initTexture: init });
+  const disposed = vi.fn();
+  s.map.addEventListener('dispose', disposed);
+  await paint('check@64'); // landed: its uploads wait in the pacer
+  surfaces.setQuality('low');
+  await Promise.resolve(); // a tick: check@32 goes to the bank
+  surfaces.setQuality('high'); // the bytes are in hand: it lands again at once
+  await drawFrames(4);
+  expect(disposed).toHaveBeenCalledTimes(1);
+  expect(init.mock.calls.map(([t]) => t)).toEqual([s.map, s.normalMap, s.roughnessMap]);
+  expect(s.map.image.width).toBe(64);
+  expect(s.map.image.data!.buffer).toBe(bank.ready('check@64')!.buffer);
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+});
+
+test("a change back to the size it shows cancels the other size's whenReady: a paint already in the worker is dropped as it lands", async () => {
+  const asked: { key: PaintKey; done: (d: Uint8Array<ArrayBuffer>) => void }[] = [];
+  const worker = (): PaintWorker => ({ paint: (key) => new Promise((done) => asked.push({ key, done })), close() {} });
+  let t = 0;
+  const held = new TextureBank({
+    cache: Promise.resolve(null), worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
+  });
+  const inWorker = async (key: PaintKey): Promise<void> => {
+    while (!asked.some((a) => a.key === key)) await flush();
+  };
+  const answer = async (key: PaintKey): Promise<void> => {
+    await inWorker(key);
+    asked.find((a) => a.key === key)!.done(paintAll(key));
+    await flush();
+  };
+  const surfaces = new Surfaces('low', held), s = surfaces.set('check');
+  await answer('check@32'); await drawFrames(2, s);
+  expect(s.map.image.width).toBe(32);
+  surfaces.setQuality('high');
+  await Promise.resolve(); // a tick: check@64 goes to the bank
+  await inWorker('check@64'); // and is being painted
+  surfaces.setQuality('low'); // back to what it shows
+  await answer('check@64'); // the paint finishes
+  expect(held.ready('check@64')).toBeNull();
+  await drawFrames(4, s);
+  for (const tex of [s.map, s.normalMap!, s.roughnessMap!]) expect(tex.image.width).toBe(32);
+  await expect(surfaces.settled()).resolves.toBeUndefined();
 });
 
 test("what a material's builder sets on a texture (Task 5's path edge: wrapT clamped, its second UV set) holds when the bytes land, at a new size, and on a run's end's upload", async () => {

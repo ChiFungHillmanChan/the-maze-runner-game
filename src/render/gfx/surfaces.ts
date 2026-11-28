@@ -9,7 +9,8 @@ import { sessionBank, type TextureBank } from './textureBank';
 //   program when the paint lands: no compile in play.
 // - Its key at the Texture quality in force goes to the bank, the keys asked for in one tick in one prepare, onto the
 //   bank's one worker (P6, P18). When the bytes are in hand, each texture takes a view of its part of them (S2, never a
-//   copy) through the bank's UploadPacer, a few a draw by their cost.
+//   copy) through the bank's UploadPacer, a few a draw by their cost; given the renderer (useRenderer), each is uploaded as
+//   it takes them, so a frame uploads just that cost whether the set is on screen or not.
 // - A quality change asks for the other size; the last choice wins, a paint for an older one that lands late is
 //   dropped, and once the new size is in, the bank lets the other go (P18).
 // - A run's end frees the GPU copies only (S6). Given the renderer (useRenderer), each painted texture is uploaded again
@@ -56,6 +57,8 @@ interface Entry {
   cancel: (() => void) | null;
   /** The asked-for key, once its painter has thrown. */
   failed: PaintKey | null;
+  /** Counts the landings: a want or a landing moves it on, and an upload of an older landing is dropped. */
+  landing: number;
 }
 
 /** A 1 × 1 texture of one texel, set up as the painted texture that takes its place will be. */
@@ -124,7 +127,10 @@ export class Surfaces {
     return new Promise((done) => this.settledWaiters.push(done));
   }
 
-  /** The renderer, which uploads again each painted texture a run's end frees (P8). Until it is given, three does, when it is next drawn. */
+  /**
+   * The renderer, which uploads each texture as it takes its bytes, and again when a run's end frees it (P8), a few a
+   * frame by the pacer. Until it is given, three uploads each when it is next drawn.
+   */
   useRenderer(uploader: TextureUploader | null): void {
     this.uploader = uploader;
   }
@@ -137,7 +143,7 @@ export class Surfaces {
       rough: spec.kind === 'card' ? 1 : spec.rough,
     };
     for (const tex of textures) tex.addEventListener('dispose', () => this.disposed(tex));
-    return { name, set, textures, key: null, shown: null, left: 0, cancel: null, failed: null };
+    return { name, set, textures, key: null, shown: null, left: 0, cancel: null, failed: null, landing: 0 };
   }
 
   /** Asks the bank for the set's key at the quality in force, if that is not what it has asked for already. */
@@ -151,6 +157,7 @@ export class Surfaces {
     e.key = key;
     e.left = 0;
     e.failed = null;
+    e.landing++; // what an older landing still has in the pacer is dropped
     if (key === e.shown) {
       // Back to the size it shows: the other size's uploads still in the pacer are dropped, and its bytes go.
       this.letGo(e, key);
@@ -184,19 +191,23 @@ export class Surfaces {
   private land(e: Entry, key: PaintKey, bytes: Uint8Array<ArrayBuffer>): void {
     if (e.key !== key) return;
     e.cancel = null;
-    const { w, h } = paintShape(key), part = w * h * 4, cost = uploadCost(w, h);
+    const { w, h } = paintShape(key), part = w * h * 4, cost = uploadCost(w, h), landing = ++e.landing;
     e.left = e.textures.length;
     e.textures.forEach((tex, i) => {
       const data = bytes.subarray(i * part, (i + 1) * part);
-      this.bank!.uploads.add((uploaded) => this.take(e, key, tex, data, w, h, uploaded), cost);
+      this.bank!.uploads.add((uploaded) => this.take(e, key, landing, tex, data, w, h, uploaded), cost);
     });
   }
 
-  /** A texture takes its part of the key's bytes, for the next draw that shows it to upload; dropped if the quality has changed since. */
+  /**
+   * A texture takes its part of the key's bytes and is uploaded: now, by the renderer, given one; else by the next draw
+   * that shows it. Dropped if another landing (a quality change) has come since.
+   */
   private take(
-    e: Entry, key: PaintKey, tex: THREE.DataTexture, data: Uint8Array<ArrayBuffer>, w: number, h: number, uploaded: () => void,
+    e: Entry, key: PaintKey, landing: number, tex: THREE.DataTexture, data: Uint8Array<ArrayBuffer>, w: number, h: number,
+    uploaded: () => void,
   ): void {
-    if (e.key !== key) {
+    if (e.landing !== landing) {
       uploaded(); // nothing to upload: the pacer goes on
       return;
     }
@@ -213,6 +224,16 @@ export class Surfaces {
       uploaded();
     };
     tex.needsUpdate = true;
+    try {
+      // Uploaded here, off screen or on, so each frame uploads just the cost the pacer gave it; three calls onUpdate.
+      this.uploader?.initTexture(tex);
+    } finally {
+      this.took(e, key);
+    }
+  }
+
+  /** One of the set's textures holds `key`'s bytes: once all do, the set shows it. */
+  private took(e: Entry, key: PaintKey): void {
     e.shown = null;
     if (--e.left > 0) return;
     e.shown = key;
