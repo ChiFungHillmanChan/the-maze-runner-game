@@ -7,7 +7,7 @@ import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y } from '../../../src/render/husk/pure/frame';
 import { CORE_I, CRACK, HALO, fogLeft, glowPeak, haloA, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
 import {
-  HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, huskHears, huskMaterials, type HuskMaterials,
+  HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, glf, huskHears, huskMaterials, type HuskMaterials,
 } from '../../../src/render/husk/materials';
 import { fixtureLayout } from '../../../src/render/maze/pure/layout';
 import { CANYON, layoutTexture, mazeMaterials } from '../../../src/render/maze/stone';
@@ -180,9 +180,9 @@ describe('the rig', () => {
 
   test('the rig is the mockup\'s, read from the attributes: uArm → aLimb.xy, uSway → (aLean.x, aLean.y, aLimb.z), uHead → (aLimb.w, aLean.z), uTime → aLean.w', () => {
     const pivot = uncomment(HUSK_RIG).replace(/\s+/g, ' ');
-    expect(pivot).toContain(`pivot = vec3( part * ${SH_X.toFixed(3)}, ${SH_Y.toFixed(3)}, 0.0 )`);
+    expect(pivot).toContain(`pivot = vec3( part * ${glf(SH_X)}, ${glf(SH_Y)}, 0.0 )`);
     expect(pivot).toContain('turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w )');
-    expect(pivot).toContain(`pivot = vec3( 0.0, ${NECK_Y.toFixed(3)}, 0.0 )`);
+    expect(pivot).toContain(`pivot = vec3( 0.0, ${glf(NECK_Y)}, 0.0 )`);
     expect(pivot).toContain('turn = vec2( aLimb.w * w, aLean.z * w )');
     expect(pivot).toContain('float part = aRig.x, w = aRig.y;');
     expect(pivot).toContain('abs( part ) > 0.5 && abs( part ) < 1.5');
@@ -462,7 +462,7 @@ describe('the core and the halo', () => {
 
 describe('the settings', () => {
   test('a setting changes uniforms only, twice in a row (Review Focus 3)', () => {
-    const m = huskMaterials(), hears = huskHears(m), before = programsOf(m);
+    const m = huskMaterials(new Surfaces('high', null)), hears = huskHears(m), before = programsOf(m);
     for (const v of [LOW, HIGH, LOW, MEDIUM, MEDIUM]) hears.graphics!(v);
     expect(programsOf(m)).toEqual(before);
     expect(m.stone.normalScale.x).toBe(2.2); // MEDIUM last: relief on
@@ -484,7 +484,7 @@ describe('the settings', () => {
   });
 
   test('Detail distance sets the relief and the wrap; Glow sets the halo; nothing else moves', () => {
-    const m = huskMaterials(), hears = huskHears(m);
+    const m = huskMaterials(new Surfaces('high', null)), hears = huskHears(m);
     hears.graphics!({ ...HIGH, detail: 'near' });
     expect(m.stone.normalScale.x).toBe(0);
     expect(patched(m.stone).uniforms.uGlow.value.toArray()).toEqual(stoneGlow(true, []));
@@ -500,7 +500,6 @@ describe('the settings', () => {
     expect(s.uCore.value.toArray()).toEqual([...CORE_AT]);
     expect(CANYON.uMist.value.toArray()).toEqual(mist);
     for (const x of five(m)) expect(x.visible).toBe(true);
-    hears.graphics!(HIGH);
   });
 
   test('the uniforms a program reads are the objects the Aware writes: one compile and the next see the same', () => {

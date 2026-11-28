@@ -18,8 +18,12 @@ import { huskShape } from './shape';
 // materials and their sets are the session's (huskMaterials). The owner takes `root` out of the scene, then calls
 // dispose(), which lets go of the shape's objects before freeing its own (the face layer's pattern, people.ts), so
 // neither another live herd nor the next run's loses them. A herd freed instead with its scene (disposeObjects) frees the
-// shape's buffers and the session's materials on the GPU; the next draw puts them back, at the cost of uploading them
-// again.
+// shape's buffers and the session's materials on the GPU, and so would anything else drawing the session's shape; the next
+// draw puts them back, at the cost of uploading them again.
+//
+// Uploads: the four written attributes carry no update range, only needsUpdate. three then sends each one's whole array
+// in one bufferSubData (updateRanges.length === 0), with no sort; its own range list allocates (clearUpdateRanges drops
+// the array's backing store, addUpdateRange makes an object), so the update path touches none.
 
 /** What the herd reads of a figure each frame (Task 9 makes HuskMesh one). */
 export interface HerdFigure {
@@ -49,12 +53,6 @@ const RIG: ReadonlySet<string> = new Set(Object.values(HUSK_ATTRS));
 /** The halo draws after the world's other things: additive, over the stone and the mist. */
 const HALO_ORDER = 6;
 
-/** An attribute the herd writes, and its one pooled update range (three's addUpdateRange would make one a call). */
-interface Upload {
-  readonly attr: THREE.BufferAttribute;
-  readonly range: { start: number; count: number };
-}
-
 const dynamic = <T extends THREE.BufferAttribute>(a: T): T => a.setUsage(THREE.DynamicDrawUsage) as T;
 
 /** A geometry of the herd's own: the shape's index and attribute objects (shared, not copied), plus the herd's instance attributes. */
@@ -70,7 +68,10 @@ export class HuskHerd {
   /** Named HERD_NAME: the stone, root, core and halo meshes ('husks:stone' …), its Aware (huskHears) and the canyon's. */
   readonly root: THREE.Group;
   readonly capacity: number;
-  /** Run after each render-time sync, in the same updateMatrixWorld: the pool's lights (Task 9). Set once by the owner. */
+  /**
+   * Run after each render-time sync, in the same updateMatrixWorld: the pool's lights (Task 9). Set once by the owner.
+   * A light moved here reaches this render only if it is walked after the herd's root, or updates its own matrixWorld here.
+   */
   onSync: (() => void) | null = null;
 
   private readonly figures: () => readonly HerdFigure[];
@@ -81,7 +82,8 @@ export class HuskHerd {
   private readonly limb: Float32Array;
   private readonly lean: Float32Array;
   private readonly core: Float32Array;
-  private readonly uploads: readonly Upload[];
+  /** The attributes the herd writes: the matrix and the rig's three. */
+  private readonly uploads: readonly THREE.BufferAttribute[];
   /** The idle layer's scratch, made once. */
   private readonly idle: Idle = { armL: 0, armR: 0, splay: 0, swayX: 0, swayZ: 0, headX: 0, headZ: 0 };
   private n = 0;
@@ -117,7 +119,7 @@ export class HuskHerd {
     this.limb = limb.array as Float32Array;
     this.lean = lean.array as Float32Array;
     this.core = core.array as Float32Array;
-    this.uploads = [instanceMatrix, limb, lean, core].map((attr) => ({ attr, range: { start: 0, count: 0 } }));
+    this.uploads = [instanceMatrix, limb, lean, core];
     const root = new THREE.Group();
     root.name = HERD_NAME;
     root.add(...this.meshes);
@@ -159,7 +161,7 @@ export class HuskHerd {
 
   /**
    * The shown figures, in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four.
-   * It reads only the figures (no clock of its own), so it is idempotent. Allocates nothing.
+   * It reads only the figures (no clock of its own), so it is idempotent. Allocates nothing (nor does three's upload of it: no range).
    */
   sync(figures: readonly HerdFigure[]): void {
     let n = 0;
@@ -172,7 +174,7 @@ export class HuskHerd {
     this.n = n;
     for (let k = 0; k < this.meshes.length; k++) this.meshes[k].count = n;
     if (n === 0) return; // nothing drawn: nothing to upload
-    for (let k = 0; k < this.uploads.length; k++) this.mark(this.uploads[k], n);
+    for (let k = 0; k < this.uploads.length; k++) this.mark(this.uploads[k]);
   }
 
   /** Slot `n` from figure `i`: a turn of its yaw about y at its feet, today's arms plus the idle layer, its clock and core. */
@@ -189,13 +191,9 @@ export class HuskHerd {
     this.core[n] = Math.min(1, Math.max(0, f.core));
   }
 
-  /** Only the shown slots go up: one range over them, in place of any, and the version up. Twice in a frame, one range. */
-  private mark(u: Upload, n: number): void {
-    u.attr.clearUpdateRanges();
-    u.range.start = 0;
-    u.range.count = n * u.attr.itemSize;
-    u.attr.updateRanges.push(u.range);
-    u.attr.needsUpdate = true;
+  /** The whole array goes up on the next render, whatever the count; the version up. Twice in a frame, still one upload. */
+  private mark(a: THREE.BufferAttribute): void {
+    a.needsUpdate = true;
   }
 
   // ---- end of the update path

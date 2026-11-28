@@ -135,19 +135,17 @@ describe('the herd', () => {
     let syncs = 0;
     h.onSync = () => void syncs++;
     scene.updateMatrixWorld(); // the shots tool and compile call it too
-    const once = { count: h.count, slots: [slot(h, 0), slot(h, 1)], ranges: uploads(h).map((a) => [...a.updateRanges]) };
+    const once = { count: h.count, slots: [slot(h, 0), slot(h, 1)], versions: versions(h) };
     scene.updateMatrixWorld();
     expect({ count: h.count, slots: [slot(h, 0), slot(h, 1)] }).toEqual({ count: once.count, slots: once.slots });
     expect(syncs).toBe(2);
-    // One range each, the same object both times: a second sync in the frame neither adds a range nor makes one.
-    uploads(h).forEach((a, k) => {
-      expect(a.updateRanges, `upload ${k}`).toHaveLength(1);
-      expect(a.updateRanges[0], `upload ${k}`).toBe(once.ranges[k][0]);
-      expect(a.updateRanges[0], `upload ${k}`).toEqual({ start: 0, count: 2 * a.itemSize });
-    });
+    // No update range on any upload attribute, ever: three then sends the whole array in one bufferSubData, with no sort and
+    // no list of its own to grow. The version still rises on each sync, so each render uploads.
+    for (const a of uploads(h)) expect(a.updateRanges).toHaveLength(0);
+    for (const [k, v] of Object.entries(versions(h))) expect(v, k).toBeGreaterThan(once.versions[k]);
   });
 
-  test("every herd mesh is frustumCulled false and stays visible through sync([]), a full pool and back; the sync runs with every mesh's bounds behind the eye", () => {
+  test("every herd mesh is frustumCulled false and stays visible through sync([]), a full pool and back, with every mesh's bounds behind the eye", () => {
     const full = Array.from({ length: 8 }, (_, i) => fig({ x: i })), shown: HerdFigure[] = [];
     let now: HerdFigure[] = shown;
     const scene = new THREE.Scene(), h = new HuskHerd(8, () => now);
@@ -167,6 +165,9 @@ describe('the herd', () => {
     check(0);
     now = full;
     check(8);
+    // three's own frustum test, as projectObject runs it, would reject each mesh from here: only frustumCulled false keeps them.
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse));
+    for (const part of PARTS) expect(frustum.intersectsObject(meshOf(h, part)), `${part} would be culled`).toBe(false);
     now = shown;
     check(0);
   });
@@ -356,10 +357,11 @@ describe('nothing is allocated on the update path', () => {
     const from = src.indexOf('// ---- the update path'), to = src.indexOf('// ---- end of the update path');
     expect(from).toBeGreaterThan(0);
     expect(to).toBeGreaterThan(from);
-    const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-      .replace(/\.updateRanges\.push\(/g, '.updateRanges.PUSH('); // a pooled range onto three's own list: the one push allowed
+    const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    // three's own range list allocates (clearUpdateRanges drops its backing store; addUpdateRange makes an object): none is touched.
+    expect(code).not.toMatch(/updateRanges|clearUpdateRanges|addUpdateRange/);
     for (const name of ['sync(', 'write(', 'mark(', 'frame(']) expect(code, name).toContain(name);
-    expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|addUpdateRange)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+    expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     expect(code).not.toMatch(/[=(,:?]\s*\[/);
     expect(code).not.toMatch(/[=(,:?]\s*\{/);
