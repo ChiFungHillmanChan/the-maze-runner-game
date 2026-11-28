@@ -1237,7 +1237,7 @@ test('the worker: an error (a script that will not load, a crash) rejects every 
   await expect(p).rejects.toThrow();
 });
 
-test('close lets the worker finish its cache writes: it is told to, and ended once it says it has, or after WORKER_CLOSE_MS; a broken one is ended at once', async () => {
+test('close lets the worker finish its cache writes: it is told to, and ended once it says it has, or after WORKER_CLOSE_MS; a broken one, or one with a paint still out, is ended at once', async () => {
   vi.useFakeTimers();
   try {
     FakeWorker.made = [];
@@ -1245,8 +1245,9 @@ test('close lets the worker finish its cache writes: it is told to, and ended on
     const w = startPaintWorker(true);
     const fake = FakeWorker.made[0];
     const asked = w.paint('groove');
-    w.close();
-    await expect(asked).rejects.toThrow(); // what was asked is given up, as before
+    fake.answer(0);
+    await asked;
+    w.close(); // nothing out: its last write may still be going in
     expect(fake.sent.at(-1)).toEqual({ close: true });
     expect(fake.terminated).toBe(false); // its last write may still be going in
     fake.onmessage?.({ data: { closed: true } });
@@ -1267,6 +1268,36 @@ test('close lets the worker finish its cache writes: it is told to, and ended on
     w3.close();
     expect(FakeWorker.made[2].terminated).toBe(true);
     expect(FakeWorker.made[2].sent.some((m) => 'close' in m)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    // One with a paint still out (given up on, still painting) is ended at once, and told nothing: what it paints is
+    // not wanted (what was asked is given up, as before), and it is not let finish a paint and its write.
+    const w4 = startPaintWorker(true);
+    const out = w4.paint('stone');
+    w4.close();
+    await expect(out).rejects.toThrow();
+    expect(FakeWorker.made[3].terminated).toBe(true);
+    expect(FakeWorker.made[3].sent.some((m) => 'close' in m)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a run that ends with its worker's paint still out (given up for slowness, its key sliced here) ends that worker at once: not let finish the paint and its write", async () => {
+  vi.useFakeTimers();
+  try {
+    FakeWorker.made = [];
+    vi.stubGlobal('Worker', FakeWorker);
+    const bank = new TextureBank({ worker: () => startPaintWorker(true), now: clock().now, rest: timedRest().rest });
+    let done = false;
+    void bank.prepare(['grass']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS + 2 * CACHE_OPEN_MS); // no answer in its wait: 'grass' in slices
+    const fake = FakeWorker.made[0];
+    expect(fake.terminated).toBe(false); // kept, for its late answer, while the slices paint
+    while (!done) await vi.advanceTimersByTimeAsync(16);
+    expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 1 });
+    expect(fake.terminated).toBe(true); // ended as the run ended, its paint still out
+    expect(fake.sent.some((m) => 'close' in m)).toBe(false); // not told to finish
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();

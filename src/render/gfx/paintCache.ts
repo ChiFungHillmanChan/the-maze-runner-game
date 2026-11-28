@@ -142,6 +142,16 @@ export interface Painted {
   readonly cached: boolean;
 }
 
+/** A copy of the bytes to write, or null when there is no memory for one: that key is then not written, and is painted
+ *  again next start. */
+function copied(data: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> | null {
+  try {
+    return data.slice();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The paint worker's way to a key's bytes (paintWorker.ts), so the page's thread never clones a texture to or from
  * IndexedDB: each key is looked up in the cache first, and read when it holds a whole record of it; else it is painted
@@ -163,7 +173,7 @@ export class CachedPainter {
 
   /**
    * The key's bytes, from the cache or painted; null once close has come before it was painted (it never is). Rejects
-   * only when its painter throws, and then nothing is put.
+   * only when its painter throws, and then nothing is put. A copy that cannot be made costs that key its write alone.
    */
   async get(key: PaintKey): Promise<Painted | null> {
     const cache = await this.cache.catch(() => null);
@@ -171,8 +181,8 @@ export class CachedPainter {
     if (this.closing) return null;
     if (record) return { data: record, cached: true };
     const data = this.paint(key);
-    if (cache) {
-      const copy = data.slice(); // the bytes themselves are handed on (transferred) before the put
+    const copy = cache ? copied(data) : null; // the bytes themselves are handed on (transferred) before the put
+    if (cache && copy) {
       const write = new Promise<void>((done) => {
         setTimeout(() => void cache.put(key, copy).catch(() => undefined).then(done), 0);
       });

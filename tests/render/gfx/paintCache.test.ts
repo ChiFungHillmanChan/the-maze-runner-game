@@ -339,6 +339,21 @@ test('close: no key not yet painted is painted, and it resolves once the writes 
   expect(await painter.get('paper')).toBeNull(); // asked after close: nothing painted
 });
 
+test('a copy that cannot be made (no memory for it) costs its write only: the painted bytes still go back, and nothing is put', async () => {
+  const { idb, log } = fakeIdb();
+  const painter = new CachedPainter(openPaintCache(idb), (key) => {
+    const bytes = paintAll(key);
+    if (key === 'groove') bytes.slice = () => { throw new RangeError('Array buffer allocation failed'); };
+    return bytes;
+  });
+  const got = (await painter.get('groove'))!;
+  expect(got.cached).toBe(false);
+  expect(fnv(got.data)).toBe(PINNED.groove);
+  expect((await painter.get('paper'))!.cached).toBe(false); // the next key is written as ever
+  await painter.close();
+  expect(log.ops.filter((op) => op.startsWith('put'))).toEqual([`put ${cacheKey('paper')}`]);
+});
+
 test('a painter that throws rejects its get alone, and nothing is put for it', async () => {
   const { idb, log } = fakeIdb();
   const painter = new CachedPainter(openPaintCache(idb), (key) => {

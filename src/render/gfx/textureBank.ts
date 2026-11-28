@@ -459,7 +459,8 @@ export const WORKER_CLOSE_MS = 10_000;
  * A module worker running paintWorker.ts, told first whether it keeps the browser's cache (`cache`). A worker that
  * errors (a script that will not load, a crash) fails every paint from then on. Closed, it is told to finish its cache
  * writes and ended once it says it has (or after WORKER_CLOSE_MS), so the last texture painted is not lost to the next
- * start's cache; a worker that has errored is ended at once.
+ * start's cache; a worker that has errored, or still has a paint out (given up for slowness, so its key was painted
+ * in slices), is ended at once: what it is painting is not wanted, and it is not let finish it and write it.
  */
 export function startPaintWorker(cache: boolean): PaintWorker {
   const worker = new Worker(new URL('./paintWorker.ts', import.meta.url), { type: 'module' });
@@ -505,8 +506,9 @@ export function startPaintWorker(cache: boolean): PaintWorker {
       if (closed) return;
       closed = true;
       const failed = broken !== null;
+      const busy = asked.size > 0; // still painting what is now given up: not let finish it and its write
       failAll(new Error('the paint worker was closed'));
-      if (failed) return end();
+      if (failed || busy) return end();
       post({ close: true });
       endTimer = setTimeout(end, WORKER_CLOSE_MS);
     },
