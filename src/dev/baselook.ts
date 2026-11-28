@@ -11,6 +11,7 @@ import { applySky, skyAt } from '../render/sky';
 import { TEXTURE_METRES, makeTextures } from '../render/textures';
 import type { Exhibit } from './exhibit';
 import { LOOK_DEVICE, LOOK_TIMES, LOOK_TIME_NAMES, lookViews, type LookTime } from './look';
+import { compileInSky } from './lookSky';
 import { lumaOf, shotPreset } from './shots';
 
 // The dev look page (baselook.html; the build keeps only index.html): one exhibit of the base's builders at a time, on the
@@ -114,7 +115,7 @@ async function run(): Promise<void> {
     }
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
     view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
-    await view.compile();
+    await compileInSky(view, sky);
   };
 
   if (!shooting) return interactive(stageOf, show);

@@ -9,6 +9,7 @@ import { VIEW_FOV, createRenderer, createScene, type SceneKit } from '../render/
 import { applySky, skyAt } from '../render/sky';
 import type { Exhibit } from './exhibit';
 import { LOOK_DEVICE, LOOK_TIMES, type LookTime } from './look';
+import { compileInSky } from './lookSky';
 import { MAZE_TIMES, mazeViewTime, mazeViews } from './mazeViews';
 import { lumaOf, shotPreset } from './shots';
 
@@ -115,7 +116,7 @@ async function run(): Promise<void> {
     }
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
     view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
-    await view.compile();
+    await compileInSky(view, sky);
   };
 
   if (!shooting) return interactive(stageOf, show, draw);
