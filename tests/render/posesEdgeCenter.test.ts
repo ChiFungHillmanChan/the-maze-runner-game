@@ -66,6 +66,7 @@ test('applyPoses asks edgeCenter for nothing across frames, and every shift wall
 
 test('shiftWallCenter and gateLeafCenter, which collision also asks every step, ask edgeCenter for nothing, and each answer is an object of its own', () => {
   const w = createWorld(7);
+  vi.mocked(edgeCenter).mockClear(); // the world's own calls are not these functions'
   const sw = w.shiftWalls[0], e = w.base.gateEdges.N;
   const first = shiftWallCenter(sw, 0.25), again = shiftWallCenter(sw, 0.75);
   const leafA = gateLeafCenter(e, -1, 0.5), leafB = gateLeafCenter(e, 1, 0.5);
