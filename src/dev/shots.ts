@@ -1531,8 +1531,10 @@ const HUSK_DEPTHS = [10, 20] as const;
 export function huskDepths(metres: number): readonly number[] {
   return (HUSK_FAR_DEPTHS as readonly number[]).includes(metres) ? HUSK_FAR_DEPTHS : HUSK_DEPTHS;
 }
-/** The Husk is held still once it has risen: CONFIG.HUSK.emerge s, and this much more, before the view settles. */
-const RISE_SPARE_MS = 300;
+/** How long, in ms of real time, a Husk view waits for its Husks to stand (untilRisen) before it is skipped. */
+const RISE_LIMIT_MS = 10_000;
+/** Frames drawn before untilRisen first looks: the pool has given a Husk just out of its burrow a figure by then. */
+const RISE_FIRST_FRAMES = 2;
 
 /** The cell `steps` on from `cell` toward `d`. */
 function cellOn(cell: number, d: Dir, steps: number): number {
@@ -1605,9 +1607,31 @@ function holdHusk(game: Game, x: number, z: number, tx: number, tz: number): () 
   };
 }
 
-/** Frames until a Husk just spawned has risen: CONFIG.HUSK.emerge s, and RISE_SPARE_MS more. */
-async function risen(): Promise<void> {
-  for (const from = performance.now(); performance.now() - from < CONFIG.HUSK.emerge * 1000 + RISE_SPARE_MS;) await nextFrame();
+/**
+ * untilRisen's check: every shown Husk figure stands, its body's sink (HuskMesh.bodyY, (rise - 1) x BURY) 0, which
+ * a rise reaches exactly (render/husk clamps it at 1). A hidden figure (an idle one in the pool) is not counted.
+ */
+export function allRisen(figures: readonly { shown: boolean; bodyY: number }[]): boolean {
+  return figures.every((f) => !f.shown || f.bodyY === 0);
+}
+
+/**
+ * Frames until every shown Husk figure in the scene graph stands (allRisen), looked at from the RISE_FIRST_FRAMES-th
+ * frame on, once the pool has given a Husk just spawned its figure; the core Husk has no rise of its own to read (I-4).
+ * After `limitMs` of real time it throws, and the view is skipped with the reason.
+ */
+async function untilRisen(game: Game, limitMs: number): Promise<void> {
+  const from = performance.now();
+  await frames(RISE_FIRST_FRAMES);
+  for (;;) {
+    const figures: HuskMesh[] = [];
+    game.view.scene.traverse((o) => {
+      if (o instanceof HuskMesh) figures.push(o);
+    });
+    if (allRisen(figures)) return;
+    if (performance.now() - from >= limitMs) throw new Error('the Husk did not finish rising');
+    await nextFrame();
+  }
 }
 
 /**
@@ -1731,7 +1755,12 @@ const huskAt = (tp: TimePoint, metres: number, lantern = false, husk = true): Vi
     viewGuard = guard;
     return after;
   }
-  await risen();
+  try {
+    await untilRisen(game, RISE_LIMIT_MS);
+  } catch (e) {
+    stop();
+    throw e;
+  }
   return async () => stop();
 };
 
@@ -1796,7 +1825,7 @@ const huskBurns = (tp: TimePoint, wind = false): View => async (game) => {
   }
   let done: (() => Promise<void>) | null = null;
   try {
-    await risen();
+    await untilRisen(game, RISE_LIMIT_MS);
     done = await filmScene(game, { id: 'huskBurns', site: { trap } }, BURN_AT);
     if (wind) {
       await frames(BURN_PICK_FRAMES);
@@ -1915,6 +1944,7 @@ const emberGate = (tp: TimePoint): View => async (game) => {
   const walls = wallsAt(game.world, tp, game.run), out = cellIdx(MID, CONFIG.YARD_MIN - 1);
   const back = Math.min(openSteps(walls, out, 'N'), 1) * CONFIG.CELL + GATE_BACK, c = cellCenter(out), [nx, nz] = SIDE_UNIT.N;
   stand(game, c.x + nx * back, c.z + nz * back, DIRS.indexOf('S') * (Math.PI / 2), 0);
+  await untilRisen(game, RISE_LIMIT_MS);
 };
 
 /** At EMBER, a cell back from the burrow nearest the north gate by open steps, along the way in, looking down at its mark. */
@@ -1925,6 +1955,7 @@ const emberBurrow = (tp: TimePoint): View => async (game) => {
   if (!near) throw new Error('no burrow is reached from the north gate');
   const b = cellCenter(near.cell), [ux, uz] = SIDE_UNIT[near.from], back = CONFIG.CELL + BURROW_BACK;
   stand(game, b.x - ux * back, b.z - uz * back, DIRS.indexOf(near.from) * (Math.PI / 2), BURROW_PITCH);
+  await untilRisen(game, RISE_LIMIT_MS);
 };
 
 /** The ending's anchors, placed as story/beats/final.ts's exitSites places them: the doorway, and the grass beyond it. */

@@ -17,6 +17,7 @@ import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots
 import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
 import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
 import { envLine, heldAt, hideHerd, leaderFault, viewTurn } from '../../src/dev/shots';
+import { allRisen } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { grassShare } from '../../src/render/gfx/paint/baseMask';
 import type { Game } from '../../src/game/Game';
@@ -1123,4 +1124,36 @@ describe('wholeIn and boxesMeet: a crop wholly on the canvas, and two boxes of i
     expect(boxesMeet(a, { x: 30, y: 10, w: 10, h: 10 })).toBe(false);
     expect(boxesMeet(a, { x: 0, y: 0, w: 5, h: 5 })).toBe(false);
   });
+});
+
+// --- Stage 5 Part B, commit 4: the risen wait ---------------------------------------------------------------------
+
+test('untilRisen\'s check: risen when every shown HuskMesh has bodyY 0, a hidden one not counted', () => {
+  expect(allRisen([])).toBe(true);
+  expect(allRisen([{ shown: true, bodyY: 0 }, { shown: true, bodyY: -0 }])).toBe(true);
+  expect(allRisen([{ shown: true, bodyY: 0 }, { shown: true, bodyY: -0.0001 }])).toBe(false); // still coming out
+  expect(allRisen([{ shown: true, bodyY: -1.9 }])).toBe(false);
+  expect(allRisen([{ shown: true, bodyY: 0 }, { shown: false, bodyY: -1.9 }])).toBe(true); // an idle figure, hidden
+});
+test('every view that shows a Husk waits for it to stand (untilRisen), not a fixed time; a Husk still rising skips it', () => {
+  const text = source('dev/shots.ts');
+  expect(text).not.toContain('function risen(');
+  expect(text).not.toContain('RISE_SPARE_MS');
+  expect(text).toContain('const RISE_LIMIT_MS = 10_000;');
+  expect(text).toContain("throw new Error('the Husk did not finish rising')");
+  const bodyOf = (head: string): string => {
+    const start = text.indexOf(head);
+    expect(start, head).toBeGreaterThan(-1);
+    return text.slice(start, text.indexOf('\n};\n', start));
+  };
+  // huskAt: the four NIGHT_TODAY_VIEWS with a Husk and HUSK_FAR_VIEWS; huskBurns: husk-burns and wind-burn-a; EMBER's two.
+  for (const head of ['const huskAt = ', 'const huskBurns = ', 'const emberGate = ', 'const emberBurrow = ']) {
+    expect(bodyOf(head), head).toContain('await untilRisen(game, RISE_LIMIT_MS);');
+  }
+  expect(NIGHT_TODAY_VIEWS.filter((n) => n.startsWith('husk-'))).toHaveLength(4);
+  for (const n of [...NIGHT_TODAY_VIEWS.filter((v) => v.startsWith('husk-')), ...HUSK_FAR_VIEWS]) {
+    expect(text).toMatch(new RegExp(`'${n}': huskAt\\(`));
+  }
+  expect(text).toContain("'ember-gate': emberGate(EMBER),");
+  expect(text).toContain("'ember-burrow': emberBurrow(EMBER),");
 });
