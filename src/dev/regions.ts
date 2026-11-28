@@ -7,8 +7,15 @@ import { luma } from '../render/gfx/tone';
 /** A pixel box in a frame: top-down rows, x1 and y1 exclusive. */
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
 
-/** What a region's pixels read: luma as shots' lumaOf has it (mean and 10th percentile, 0..1), the mean colour (display, 0..1) and the pixel count. */
-export interface RegionReading { mean: number; p10: number; rgb: [number, number, number]; px: number }
+/**
+ * What a region's pixels read: luma as shots' lumaOf has it (mean and 10th percentile, 0..1), the mean colour (display, 0..1)
+ * and the pixel count. A mask region's (maskStats) adds `all`, the pixels its mask held before its rim was taken off, their
+ * `bounds`, and `centre`, the colour of its centre pixel.
+ */
+export interface RegionReading {
+  mean: number; p10: number; rgb: [number, number, number]; px: number;
+  all?: number; bounds?: Rect | null; centre?: [number, number, number] | null;
+}
 
 /** Absorbs the float noise of a projected edge that lies exactly on a pixel line, so it does not take in the next pixel. */
 const EDGE_EPS = 1e-6;
@@ -63,7 +70,60 @@ export function regionStats(rgba: ArrayLike<number>, w: number, h: number, r: Re
  * (tests/dev/huskExhibits.test.ts pins that every region does): one cut by the frame's edge would read the clamped rect's ellipse.
  */
 export function discStats(rgba: ArrayLike<number>, w: number, h: number, r: Rect): RegionReading {
-  return statsOf(rgba, w, h, r, { cx: (r.x0 + r.x1) / 2, cy: (r.y0 + r.y1) / 2, rx: (r.x1 - r.x0) / 2, ry: (r.y1 - r.y0) / 2 });
+  const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, rx = (r.x1 - r.x0) / 2, ry = (r.y1 - r.y0) / 2;
+  return statsOf(rgba, w, h, r, (x, y) => {
+    const u = (x + 0.5 - cx) / rx, v = (y + 0.5 - cy) / ry;
+    return u * u + v * v <= 1;
+  });
+}
+
+/**
+ * A w × h mask (one byte a pixel, rows top-down, non-zero in) less its 1 px rim: a pixel stays in when it and its eight
+ * neighbours all are. The frame's edge counts as out.
+ */
+export function erode(mask: ArrayLike<number>, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      let all = true;
+      for (let j = -1; j <= 1 && all; j++) for (let i = -1; i <= 1 && all; i++) all = mask[(y + j) * w + x + i] !== 0;
+      if (all) out[y * w + x] = 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * regionStats over the pixels of `r` that `mask` holds less its 1 px rim (erode): an object's own silhouette, as a mask
+ * render of it alone gives it (the story's core crystal, C4). Adds `all`, the pixels of `r` the mask held before the rim
+ * came off, and their `bounds`; and `centre`, the colour of the frame's pixel at `at` (x, y: the object's origin on the
+ * screen), null when `at` is null or out of the frame.
+ */
+export function maskStats(
+  rgba: ArrayLike<number>, w: number, h: number, r: Rect, mask: ArrayLike<number>, at: readonly [number, number] | null,
+): RegionReading {
+  const shrunk = erode(mask, w, h);
+  const x0 = Math.max(0, r.x0), y0 = Math.max(0, r.y0), x1 = Math.min(w, r.x1), y1 = Math.min(h, r.y1);
+  let all = 0, bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      if (mask[y * w + x] === 0) continue;
+      all++;
+      bx0 = Math.min(bx0, x);
+      by0 = Math.min(by0, y);
+      bx1 = Math.max(bx1, x + 1);
+      by1 = Math.max(by1, y + 1);
+    }
+  }
+  let centre: [number, number, number] | null = null;
+  if (at !== null && at[0] >= 0 && at[0] < w && at[1] >= 0 && at[1] < h) {
+    const i = 4 * (at[1] * w + at[0]);
+    centre = [round4(rgba[i] / 255), round4(rgba[i + 1] / 255), round4(rgba[i + 2] / 255)];
+  }
+  return {
+    ...statsOf(rgba, w, h, r, (x, y) => shrunk[y * w + x] !== 0),
+    all, bounds: all > 0 ? { x0: bx0, y0: by0, x1: bx1, y1: by1 } : null, centre,
+  };
 }
 
 /** A region's pixels in `r` as the page reads them: by its disc when it has `disc` (discStats), else its whole rect (regionStats). */
@@ -71,9 +131,9 @@ export function readRegion(region: { readonly disc?: true }, rgba: ArrayLike<num
   return region.disc ? discStats(rgba, w, h, r) : regionStats(rgba, w, h, r);
 }
 
-/** The reading of the pixels of `r` (clamped to the frame) whose centres are in `disc`, or all of them without one. */
+/** The reading of the pixels of `r` (clamped to the frame) that `inside` takes, or all of them without it. */
 function statsOf(
-  rgba: ArrayLike<number>, w: number, h: number, r: Rect, disc: { cx: number; cy: number; rx: number; ry: number } | null,
+  rgba: ArrayLike<number>, w: number, h: number, r: Rect, inside: ((x: number, y: number) => boolean) | null,
 ): RegionReading {
   const x0 = Math.max(0, r.x0), y0 = Math.max(0, r.y0), x1 = Math.min(w, r.x1), y1 = Math.min(h, r.y1);
   const most = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
@@ -83,10 +143,7 @@ function statsOf(
   let sum = 0, sr = 0, sg = 0, sb = 0, n = 0;
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
-      if (disc) {
-        const u = (x + 0.5 - disc.cx) / disc.rx, v = (y + 0.5 - disc.cy) / disc.ry;
-        if (u * u + v * v > 1) continue;
-      }
+      if (inside && !inside(x, y)) continue;
       const i = 4 * (y * w + x);
       const red = rgba[i], green = rgba[i + 1], blue = rgba[i + 2];
       const l = luma([red, green, blue]) / 255;
