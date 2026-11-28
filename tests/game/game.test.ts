@@ -21,7 +21,7 @@ import { mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import { presetValues } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
-import { anchorOf, cellCenter } from '../../src/core/grid';
+import { SIDE_UNIT, anchorOf, cellCenter } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
@@ -267,9 +267,11 @@ vi.mock('../../src/render/scene', async (orig) => {
       const camera = new THREE.PerspectiveCamera();
       scene.add(camera);
       return {
+        keepSkyFog() {}, // the ending's switch (stage 3 Task 15): this fake's fog is the Sky's wherever it stands
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {}, dispose() {},
+        placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         draw: () => renderer.render(scene, camera),
         compile: () => renderer.compileAsync(scene, camera),
       };
@@ -1081,6 +1083,40 @@ describe('the story wired in (Task 12)', () => {
       r.tick(); // the next frame: dimLights writes the fog afresh from that frame's Sky, and the dust follows it
       expect(w.dust[w.dust.length - 1]).toBe((g.view.scene.fog as THREE.Fog).color.getHex());
     });
+
+    test('it is the placed fog where the camera now stands, read once the camera is placed (stage 3 Task 15, SR-5)', () => {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      r.tick();
+      const w = watch(g);
+      const order: string[] = [];
+      // The kit's placed fog: a corridor's colour, not the Sky's, from wherever the camera was last put.
+      const CORRIDOR = 0x5a4f6e;
+      Object.assign(g.view, {
+        placeEye() {
+          order.push('eye');
+        },
+        placeCamera() {
+          order.push('camera');
+        },
+        dimLights() {},
+        placedFogColor(out: THREE.Color) {
+          order.push('fog');
+          return out.setHex(CORRIDOR);
+        },
+      });
+      r.tick();
+      expect(w.dust[w.dust.length - 1]).toBe(CORRIDOR);
+      expect(order).toEqual(['eye', 'fog']); // read after the eye is placed, so a cut's first frame has the new place's haze
+      // In a scene, from the scene's camera.
+      vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+      g.cutscene.play({ id: 'nameFlash' });
+      order.length = 0;
+      r.tick();
+      expect(g.cutscene.filming()).toBe(true);
+      expect(order).toEqual(['camera', 'fog']);
+      expect(w.dust[w.dust.length - 1]).toBe(CORRIDOR);
+    });
   });
 
   test('a scene a talk reply cues waits for the talk to close, and the talk is not cut off by it', () => {
@@ -1349,6 +1385,56 @@ describe('the final run in play (Task 35)', () => {
     s.props.now = [];
     settle(r);
     expect(fog.far).toBe(morning.fogFar);
+  });
+
+  test("the ending's scene: the fog's switch is set from beyondShown as the light is, before the dust and the draw; on from the first frame in the ending's light (stage 3 Task 15)", () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    s.rules.now = { holdNight: true };
+    settle(r);
+    g.clock.jumpTo(night(41, CONFIG.FINAL.holdAt));
+    settle(r);
+    const fog = g.view.scene.fog as unknown as { far: number };
+    const held = skyAt(night(41, CONFIG.FINAL.holdAt)), morning = skyAt({ day: 41, phase: 'day', t: 0 });
+    expect(held.fogFar).not.toBe(morning.fogFar); // the two lights tell apart by the fog's far
+    // Each frame as the game makes it, in order: the switch, the wall dust's fog, then the draw, in the light it is drawn
+    // in, with the slope shown or not.
+    const made: string[][] = [[]];
+    const note = (line: string): void => void made[made.length - 1].push(line);
+    vi.spyOn(WallDust.prototype, 'update').mockImplementation((_dt, _moving, fogColor) => note(`dust ${fogColor.toString(16)}`));
+    // The scene's overlay (DOM) aside; its props go through as the game sends them: the slope shown in its draw.
+    vi.spyOn(g as unknown as { showScene(f: unknown): void }, 'showScene').mockImplementation(() => {});
+    Object.assign(g.view, {
+      placeCamera() {},
+      dimLights() {},
+      keepSkyFog(on: boolean) {
+        note(`sky fog ${on}`);
+      },
+      draw() {
+        const slope = (g as unknown as { beyondShown: boolean }).beyondShown;
+        note(`draw ${fog.far === morning.fogFar ? 'ending' : 'night'}${slope ? ', slope' : ''}`);
+        made.push([]);
+      },
+    });
+    // The ending's site as the final beat gives it (exitSites): the exit door, and the grass beyond it.
+    const { cell, side } = g.world.exit, [ux, uz] = SIDE_UNIT[side], c = cellCenter(cell), half = CONFIG.CELL / 2;
+    const exit = { x: c.x + ux * half, z: c.z + uz * half, yaw: 0 }, beyond = { x: exit.x + ux * 20, z: exit.z + uz * 20, yaw: 0 };
+    g.cutscene.play({ id: 'ending', site: { exit, beyond, crowd: [] } }); // the slope shows at the scene's 0.2 s, under its white flash
+    for (let i = 0; i < 40; i++) r.tick();
+    made.pop();
+    expect(g.cutscene.filming()).toBe(true);
+    const heldDust = `dust ${held.fogColor.toString(16)}`, before = ['sky fog false', heldDust, 'draw night'];
+    const first = made.findIndex((f) => f[f.length - 1].endsWith(', slope'));
+    expect(first).toBeGreaterThan(0); // part way into the scene
+    expect(made.slice(0, first)).toEqual(made.slice(0, first).map(() => before));
+    // The slope shows in the scene's draw (its props), after the frame's light is picked: that frame is the held night's,
+    // its switch off with it, and the night's placed fog is the Sky's at the exit (scene.test.ts), so it has the Sky's fog.
+    expect(made[first]).toEqual(['sky fog false', heldDust, 'draw night, slope']);
+    // From the next, the ending's light, and the switch on with it, before the dust reads the fog and before the draw.
+    const after = ['sky fog true', `dust ${morning.fogColor.toString(16)}`, 'draw ending, slope'];
+    expect(made.length - first).toBeGreaterThan(10);
+    expect(made.slice(first + 1)).toEqual(made.slice(first + 1).map(() => after));
   });
 
   test('the held night is no clock jump, at any speed: the column walks on at Alt+3 (Task 35)', () => {
