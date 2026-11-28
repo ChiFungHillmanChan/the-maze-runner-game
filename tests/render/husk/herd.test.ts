@@ -274,6 +274,41 @@ describe('the herd', () => {
     expect(meshOf(second.herd, 'stone').geometry.getAttribute('position')).toBe(huskShape().stone.getAttribute('position'));
   });
 
+  test("dispose() frees the herd's own and never the session's: the shape's index and attributes let go of first (the face layer's pattern)", () => {
+    const shape = huskShape(), m = huskMaterials();
+    const shared = new Set<unknown>(PARTS.flatMap((p) => [shape[p].index, ...Object.values(shape[p].attributes)]).filter((x) => x !== null)); // stone and root draw unindexed
+    const a = new HuskHerd(4, () => [fig()]), b = new HuskHerd(4, () => [fig({ x: 3 })]);
+    const scene = new THREE.Scene();
+    scene.add(a.root, b.root);
+    scene.updateMatrixWorld();
+    const own = PARTS.map((p) => meshOf(a, p).geometry), rig = uploads(a).slice(1);
+    // What WebGLGeometries frees on a geometry's dispose event: the index and every attribute the geometry still holds.
+    const freed: unknown[] = [], heard: string[] = [];
+    for (const g of own) g.addEventListener('dispose', () => void freed.push(g.index, ...Object.values(g.attributes)));
+    for (const p of PARTS) meshOf(a, p).addEventListener('dispose', () => void heard.push(`mesh:${p}`)); // WebGLObjects frees instanceMatrix here
+    for (const p of PARTS) shape[p].addEventListener('dispose', () => void heard.push(`shape:${p}`));
+    for (const k of ['stone', 'root', 'core', 'halo', 'depth'] as const) m[k].addEventListener('dispose', () => void heard.push(`material:${k}`));
+    a.root.removeFromParent(); // the owner's half: out of the scene first
+    a.dispose();
+    expect(freed.filter((x) => shared.has(x))).toEqual([]);
+    for (const r of rig) expect(freed.filter((x) => x === r)).toHaveLength(PARTS.length); // the rig's attributes go with each own geometry
+    expect(heard).toEqual(PARTS.map((p) => `mesh:${p}`));
+    // The other herd still holds the whole shape, and draws as before.
+    for (const p of PARTS) {
+      const g = meshOf(b, p).geometry;
+      expect(g.index, p).toBe(shape[p].index);
+      for (const [name, attr] of Object.entries(shape[p].attributes)) expect(g.getAttribute(name), `${p}:${name}`).toBe(attr);
+    }
+    scene.updateMatrixWorld();
+    expect(b.count).toBe(1);
+    expect(slot(b, 0)).toEqual(slotOf(fig({ x: 3 }), 0));
+    // A second call does nothing.
+    freed.length = 0;
+    heard.length = 0;
+    a.dispose();
+    expect([freed, heard]).toEqual([[], []]);
+  });
+
   test("the shadow warm draw: stone and root drawn with husk:depth; core and halo only by the warm draw's forced cast", () => {
     // A stub renderer: the shadow map's switch, the render target in use, and each render's meshes as they were drawn.
     let target: THREE.WebGLRenderTarget | null = null;

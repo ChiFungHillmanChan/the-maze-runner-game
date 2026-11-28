@@ -13,11 +13,13 @@ import { huskShape } from './shape';
 // (objects.update), so the root's updateMatrixWorld, overridden once at build, syncs there, and a figure hidden or moved
 // anywhere in the frame's update is drawn as it is on that frame's own render, the shadow pass included.
 //
-// Ownership: the four geometries are this herd's own, holding the session's shape's attribute objects (huskShape, never
-// disposed), so the vertices go up once a session; the instance attributes are this herd's. Disposing a herd frees the
-// shared vertex buffers on the GPU, and the next herd's first draw puts them back (a run after a run, Review Focus 5).
-// Two herds drawn by one renderer at once must be disposed together: one disposed alone would free the buffers the
-// other's vertex state still points at.
+// Ownership: the four geometries are this herd's own, holding the session's shape's index and attribute objects
+// (huskShape, never disposed), so the vertices go up once a session; the instance attributes are this herd's; the
+// materials and their sets are the session's (huskMaterials). The owner takes `root` out of the scene, then calls
+// dispose(), which lets go of the shape's objects before freeing its own (the face layer's pattern, people.ts), so
+// neither another live herd nor the next run's loses them. A herd freed instead with its scene (disposeObjects) frees the
+// shape's buffers and the session's materials on the GPU; the next draw puts them back, at the cost of uploading them
+// again.
 
 /** What the herd reads of a figure each frame (Task 9 makes HuskMesh one). */
 export interface HerdFigure {
@@ -40,6 +42,9 @@ export interface HerdFigure {
 }
 
 export const HERD_NAME = 'husks';
+
+/** The attributes a herd's geometry holds of its own: the rig's. Every other one is the shape's. */
+const RIG: ReadonlySet<string> = new Set(Object.values(HUSK_ATTRS));
 
 /** The halo draws after the world's other things: additive, over the stone and the mist. */
 const HALO_ORDER = 6;
@@ -80,6 +85,7 @@ export class HuskHerd {
   /** The idle layer's scratch, made once. */
   private readonly idle: Idle = { armL: 0, armR: 0, splay: 0, swayX: 0, swayZ: 0, headX: 0, headZ: 0 };
   private n = 0;
+  private disposed = false;
 
   /**
    * figures: the source read at render time (H15), made once by the caller, never per frame. At build the root's
@@ -122,6 +128,24 @@ export class HuskHerd {
   /** How many figures the last sync drew: every mesh's count. */
   get count(): number {
     return this.n;
+  }
+
+  /**
+   * Frees what is the herd's own: its four geometries, with the rig's attributes, and the instance matrix (three's
+   * InstancedMesh dispose). Each geometry lets go of the shape's index and attributes first: the renderer frees all a
+   * geometry still holds when it is disposed (WebGLGeometries). Never the materials or their sets. The owner takes `root`
+   * out of the scene first. A second call does nothing.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const mesh of this.meshes) {
+      const g = mesh.geometry;
+      for (const name of Object.keys(g.attributes)) if (!RIG.has(name)) g.deleteAttribute(name);
+      g.setIndex(null);
+      g.dispose();
+      mesh.dispose();
+    }
   }
 
   // ---- the update path
