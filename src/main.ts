@@ -23,7 +23,7 @@ import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
 import { PROBE_LOOK, rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
-import { loadPlan, warmWhenIdle } from './render/gfx/startup';
+import { loadPlan, warmWhenIdle, type WarmStep } from './render/gfx/startup';
 import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
@@ -420,9 +420,10 @@ function onIdle(fn: () => void, timeout?: number): void {
   else setTimeout(fn, 0);
 }
 // Once the title has painted, the builds a run's first click would pay for are done while it sits idle, one step per
-// idle slice (WARM_STEPS, then one throwaway bake of the light from the sky, so the first run does not pay its shaders'
-// compile), never while the graphics test measures. The dev server logs each step's time.
-const WARM_ALL: readonly (() => void)[] = [...WARM_STEPS, () => warmEnv(renderer)];
+// idle slice (the sound's context, left suspended for the tap to resume; WARM_STEPS; then one throwaway bake of the
+// light from the sky, so the first run does not pay its shaders' compile), never while the graphics test measures. The
+// dev server logs each step's time.
+const WARM_ALL: readonly WarmStep[] = [() => audio.prewarm(), ...WARM_STEPS, () => warmEnv(renderer)];
 requestAnimationFrame(() =>
   warmWhenIdle(
     (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn) : setTimeout(fn, 0)),

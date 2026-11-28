@@ -5,9 +5,9 @@ import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 // Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
 // when to make them is soundscape.ts's job (ruling R16).
 //
-// - Nothing is built until unlock(), which must run inside a user gesture: it makes the context and resumes it there,
-//   and the graph is built a task later, so the tap that starts a run doesn't carry the build. Nothing throws without
-//   WebAudio.
+// - Nothing is built until unlock(), which must run inside a user gesture: it resumes the context there (made at idle
+//   after load by prewarm(), or in the tap if that hasn't run), and the graph is built a task later, so the tap that
+//   starts a run doesn't carry the build. Nothing throws without WebAudio.
 // - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
 // - One-shots build their nodes and let them go. Wind, the heartbeat and the grind and breath pools are built once
 //   and reused.
@@ -66,6 +66,8 @@ const BREATH_LEVEL = 0.45;
 const HEART_LOOKAHEAD = 0.2;
 /** How long doorOpen() rumbles by default: as long as the exit door takes to sink (Doors). */
 const DOOR_SECONDS = 2;
+/** The longest a gesture's resume() still in flight counts as running for one-shots (AudioEngine.waking). */
+const RESUME_GRACE_MS = 250;
 
 /**
  * A voice let go less than HANDOVER s ago is still fading. Handed to a new piece, it first dips to silence with time
@@ -225,7 +227,8 @@ function audioContextClass(): typeof AudioContext | undefined {
 
 /**
  * The game's sound. Long-lived voices (wind, heartbeat, grind pool) follow every call once the graph exists;
- * one-shots also need the context running, so sounds never pile up in a suspended context and burst out on resume.
+ * one-shots also need the context running (or the gesture's own resume in flight, for RESUME_GRACE_MS at most), so
+ * sounds never pile up in a suspended context and burst out on resume.
  */
 export class AudioEngine {
   private g: Graph | null = null;
@@ -236,6 +239,21 @@ export class AudioEngine {
    * (live).
    */
   private pending: { ctx: AudioContext; timer: ReturnType<typeof setTimeout> } | null = null;
+  /**
+   * From prewarm() to unlock(): the context, as the browser made it outside a gesture: suspended, or running if the page
+   * has already had a gesture; silent until unlock. Only unlock() resumes it; suspend() and resume() don't reach it, and
+   * every call behaves as while locked.
+   */
+  private warm: AudioContext | null = null;
+  /**
+   * unlock()'s resume() in the gesture is in flight: until it settles, either way, or RESUME_GRACE_MS on, one-shots take
+   * the context as running (live), and land the build. Chromium reads a context made without a gesture (prewarm) as
+   * suspended until that resume settles, which can be after the run's first frame has asked for its opening sound, asked
+   * only once; the sound is scheduled now and heard as the context starts. The bound keeps a resume that never settles
+   * (iOS 'interrupted') from piling sounds up. Per-frame calls never count it; suspend(), dispose() and a failed build
+   * end it.
+   */
+  private waking: { timer: ReturnType<typeof setTimeout> } | null = null;
   /** dispose() has run: no context is made again. */
   private disposed = false;
   private level = 1;
@@ -258,29 +276,49 @@ export class AudioEngine {
   }
 
   /**
-   * Call from a user gesture. The first time it makes the context and resumes it, which is all a gesture is needed for,
-   * and builds the graph a task later (setTimeout 0): the build takes tens of milliseconds, too long to hold the tap
-   * that starts a run. Later it resumes a context that is not running (suspended, or iOS's 'interrupted' after an app
-   * switch, which only a gesture's resume brings back); a running one is left alone. A call before the build lands
-   * (a second tap inside the window) is such a later call: one context, one build.
+   * Call once at idle after load: makes the context, which takes about 100 ms, so the tap that starts a run doesn't.
+   * It is left as the browser makes it without a gesture: suspended, or running if the page has already had a gesture;
+   * silent until unlock. It is never resumed or suspended here, and nothing is built, until unlock().
+   * Again, or once there is a context, or after dispose(), it does nothing; it never throws, and if the context can't be
+   * made here, unlock() makes it in the tap.
+   */
+  prewarm(): void {
+    if (this.g || this.pending || this.warm || this.disposed) return;
+    const Ctx = audioContextClass();
+    if (!Ctx) return;
+    try {
+      this.warm = new Ctx();
+    } catch {
+      // unlock() tries again in the tap.
+    }
+  }
+
+  /**
+   * Call from a user gesture. The first time it resumes the context, which is all a gesture is needed for (the one
+   * prewarm() made, or one it makes now), and builds the graph a task later (setTimeout 0): the build takes tens of
+   * milliseconds, too long to hold the tap that starts a run. Later it resumes a context that is not running
+   * (suspended, or iOS's 'interrupted' after an app switch, which only a gesture's resume brings back); a running one is
+   * left alone. A call before the build lands (a second tap inside the window) is such a later call: one context, one
+   * build. Till a resume it makes settles (RESUME_GRACE_MS at most), one-shots take the context as running (waking).
    */
   unlock(): void {
     if (this.g) {
-      if (this.g.ctx.state !== 'running') this.resume();
+      if (this.g.ctx.state !== 'running') this.wake(this.g.ctx);
       return;
     }
     if (this.pending) {
-      if (this.pending.ctx.state !== 'running') this.resume();
+      if (this.pending.ctx.state !== 'running') this.wake(this.pending.ctx);
       return;
     }
     const Ctx = audioContextClass();
     if (!Ctx || this.disposed) return;
-    let ctx: AudioContext | null = null;
+    let ctx: AudioContext | null = this.warm;
+    this.warm = null;
     try {
-      ctx = new Ctx();
+      ctx ??= new Ctx();
       // Not only 'suspended': iOS can make a context that is already 'interrupted' (during a call, or while another
       // app holds the audio session), and only this gesture's resume brings it back.
-      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (ctx.state !== 'running') this.wake(ctx);
     } catch {
       // No sound rather than a broken game.
       ctx?.close().catch(() => {});
@@ -302,18 +340,37 @@ export class AudioEngine {
       this.g = build(p.ctx, this.level);
     } catch {
       // No sound rather than a broken game.
+      this.endWaking();
       p.ctx.close().catch(() => {});
     }
   }
 
+  /** Resumes `ctx` in the gesture, and one-shots take it as running till that resume settles (waking). */
+  private wake(ctx: AudioContext): void {
+    const resumed = ctx.resume();
+    this.endWaking();
+    const w = { timer: setTimeout(() => this.endWaking(w), RESUME_GRACE_MS) };
+    this.waking = w;
+    resumed.then(() => this.endWaking(w), () => this.endWaking(w));
+  }
+
+  /** Ends the window `w` opened (by default the one open now), unless a later tap's has taken its place. */
+  private endWaking(w = this.waking): void {
+    if (!w || this.waking !== w) return;
+    clearTimeout(w.timer);
+    this.waking = null;
+  }
+
   /**
-   * The sound ends for good: a build still to come is called off, the context (built, or still waiting for its graph)
-   * is closed, and every later call does nothing, unlock() too. Nothing calls it yet: one engine serves the page.
+   * The sound ends for good: a build still to come is called off, the context (built, waiting for its graph, or made by
+   * prewarm() and waiting for unlock()) is closed, and every later call does nothing, unlock() and prewarm() too.
+   * Nothing calls it yet: one engine serves the page.
    */
   dispose(): void {
-    const ctx = this.ctx;
+    const ctx = this.ctx ?? this.warm;
+    this.endWaking();
     if (this.pending) clearTimeout(this.pending.timer);
-    this.pending = this.g = null;
+    this.pending = this.g = this.warm = null;
     this.disposed = true;
     ctx?.close().catch(() => {});
   }
@@ -324,6 +381,7 @@ export class AudioEngine {
    * build lands they reach the context all the same, so a pause in a run's first moment holds once the graph is there.
    */
   suspend(): void {
+    this.endWaking(); // a sound asked for now would wait in the paused context and burst out on resume
     this.ctx?.suspend().catch(() => {});
   }
 
@@ -1003,10 +1061,11 @@ export class AudioEngine {
   /** The graph, when one-shots can play now. */
   private get live(): Graph | null {
     // A run's first frame can come before the build's task, and a sound it asks for (the opening's chains, at t = 0)
-    // is never asked again: in a context already running, it lands the build here. A context not yet running would
-    // drop the sound anyway, so the build waits for its task.
-    if (this.pending?.ctx.state === 'running') this.land();
-    return this.g?.ctx.state === 'running' ? this.g : null;
+    // is never asked again: in a context already running, or whose gesture's resume is in flight (waking), it lands the
+    // build here. A context neither would drop the sound anyway, so the build waits for its task.
+    const waking = this.waking !== null;
+    if (this.pending && (waking || this.pending.ctx.state === 'running')) this.land();
+    return this.g && (waking || this.g.ctx.state === 'running') ? this.g : null;
   }
 
   /** The context, built or still waiting for its graph. */

@@ -342,6 +342,180 @@ test('a fresh context that reads anything but running is resumed in the gesture:
   expect(lastCtx.created).toEqual([]);
 });
 
+// ---- prewarm: the context made at idle after load, so the tap only resumes it ----
+
+/** The limiters made on the last context: one per graph built. */
+const limiters = (): number => lastCtx.created.filter((m) => m === 'createDynamicsCompressor').length;
+
+test('prewarm makes the context as the browser makes it without a gesture (suspended): no resume, no node, nothing put off', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  expect(built).toBe(1);
+  expect(lastCtx.state).toBe('suspended');
+  expect(lastCtx.calls).toEqual([]); // never resumed, nor suspended or closed
+  expect(lastCtx.created).toEqual([]); // not a node, nor a noise buffer
+  vi.runAllTimers(); // and no build waiting on a timer
+  expect(lastCtx.created).toEqual([]);
+  expect(lastCtx.calls).toEqual([]);
+  expect(a.state).toBe('locked');
+  expect(a.probe().grind).toEqual([]);
+});
+
+test('an unlock after prewarm makes no second context: it resumes the warm one in the gesture, and the build lands a task later', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  const warm = lastCtx;
+  a.unlock();
+  expect(built).toBe(1);
+  expect(lastCtx).toBe(warm);
+  expect(warm.calls).toEqual(['resume']); // in the gesture
+  expect(warm.created).toEqual([]); // and still no node in the tap
+  vi.runAllTimers();
+  expect(limiters()).toBe(1);
+  expect(a.probe().grind).toHaveLength(CONFIG.AUDIO.grindVoices);
+  expect(warm.calls).toEqual(['resume']); // the build neither resumes nor suspends
+});
+
+test('prewarm twice makes one context', () => {
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.prewarm();
+  expect(built).toBe(1);
+  expect(lastCtx.calls).toEqual([]);
+});
+
+test('one context and one build whatever order prewarm and unlock run in, each twice, and a prewarm after the build makes none', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  type Call = 'prewarm' | 'unlock';
+  const orders: Call[][] = [
+    ['prewarm', 'prewarm', 'unlock', 'unlock'],
+    ['prewarm', 'unlock', 'prewarm', 'unlock'],
+    ['unlock', 'prewarm', 'unlock', 'prewarm'],
+    ['unlock', 'unlock', 'prewarm', 'prewarm'],
+  ];
+  for (const order of orders) {
+    resetFake();
+    const a = new AudioEngine();
+    for (const call of order) a[call]();
+    vi.runAllTimers();
+    a.prewarm();
+    a.unlock();
+    vi.runAllTimers();
+    expect(built, order.join()).toBe(1);
+    expect(limiters(), order.join()).toBe(1);
+    // Each unlock resumed the one context (it never reads running here); no prewarm did.
+    expect(lastCtx.calls, order.join()).toEqual(['resume', 'resume', 'resume']);
+  }
+});
+
+test('an unlock with no prewarm still makes the context in the tap, as before; so does one after a prewarm that failed', () => {
+  vi.useFakeTimers();
+  let refuse = true;
+  class Refusing extends SuspendedContext {
+    constructor() {
+      if (refuse) throw new Error('no context at idle');
+      super();
+    }
+  }
+  vi.stubGlobal('AudioContext', Refusing);
+  const a = new AudioEngine();
+  expect(() => a.prewarm()).not.toThrow();
+  expect(built).toBe(0);
+  expect(a.state).toBe('locked');
+  refuse = false;
+  a.unlock();
+  expect(built).toBe(1);
+  expect(lastCtx.calls).toEqual(['resume']);
+  expect(lastCtx.created).toEqual([]);
+  vi.runAllTimers();
+  expect(limiters()).toBe(1);
+});
+
+test('prewarm after dispose makes no context', () => {
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.dispose();
+  a.prewarm();
+  expect(built).toBe(0);
+  expect(a.state).toBe('closed');
+});
+
+test('dispose after prewarm closes the warm context, and nothing is made or built after', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  const warm = lastCtx;
+  a.dispose();
+  expect(warm.calls).toEqual(['close']);
+  expect(a.state).toBe('closed');
+  a.prewarm();
+  a.unlock();
+  vi.runAllTimers();
+  expect(built).toBe(1);
+  expect(warm.created).toEqual([]);
+  expect(warm.calls).toEqual(['close']);
+  expect(a.state).toBe('closed');
+});
+
+test('without an AudioContext, prewarm does nothing and never throws', () => {
+  expect(globalThis.AudioContext).toBeUndefined(); // Node has none
+  const a = new AudioEngine();
+  expect(() => { a.prewarm(); a.prewarm(); a.unlock(); }).not.toThrow();
+  expect(a.state).toBe('unavailable');
+});
+
+test('a warm context is only ever resumed by unlock: suspend and resume before it do not reach it', () => {
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.resume(); // outside a gesture: the warm context stays as the browser made it
+  a.suspend();
+  expect(lastCtx.calls).toEqual([]);
+  expect(a.state).toBe('locked');
+});
+
+test('a warm context that reads interrupted by the tap is resumed in the gesture (iOS, after a call or an app switch)', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  lastCtx.state = 'interrupted';
+  a.unlock();
+  expect(lastCtx.calls).toEqual(['resume']);
+});
+
+test('after prewarm the build window keeps its guarantees: setMaster and a suspend before it hold, and a sound in a running context lands it', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const full = new AudioEngine();
+  unlockNow(full);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.setMaster(0.3); // the settings' volume, set before the tap
+  a.unlock();
+  a.suspend(); // the run's first step, with its sound paused
+  vi.runAllTimers();
+  expect(masterOf(a).settles()).toBeCloseTo(0.3 * masterOf(full).settles(), 6);
+  expect(lastCtx.calls).toEqual(['suspend']); // it read running when made: nothing to resume
+  expect(a.state).toBe('suspended');
+  // A context the browser made running (a page already tapped): a sound before the build's task lands the build there.
+  const b = new AudioEngine();
+  b.prewarm();
+  b.unlock();
+  b.story('chains');
+  expect(limiters()).toBe(1);
+  expect(lastCtx.created.length).toBeGreaterThan(limiters());
+  vi.runAllTimers();
+  expect(limiters()).toBe(1);
+});
+
 test('dispose before the build calls it off and closes the context, and nothing is built after', () => {
   vi.useFakeTimers();
   vi.stubGlobal('AudioContext', FakeAudioContext);
@@ -479,15 +653,168 @@ test('a sound asked for while the build is pending lands the build there and pla
   }
 });
 
-test('a sound asked for while the build is pending in a context not yet running is dropped, as in a suspended one, and the build waits for its task', () => {
+test('a sound asked for while the build is pending in a context the gesture\'s resume has not brought up is dropped, as in a suspended one, and the build waits for its task', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('AudioContext', SuspendedContext);
   const a = new AudioEngine();
   a.unlock();
+  await settle(); // the resume has settled, and the context still reads suspended
   for (const [, play] of ONE_SHOTS) play(a);
   expect(lastCtx.created).toEqual([]);
   vi.runAllTimers();
   expect(a.probe().grind).toHaveLength(CONFIG.AUDIO.grindVoices);
+});
+
+// ---- the gesture's own resume, in flight ----
+
+/** The microtasks queued so far run: a resume() already settled has its handlers called. */
+const settle = (): Promise<void> => Promise.resolve();
+
+/**
+ * Chromium's context made without a gesture (prewarm): it reads suspended, and only once the gesture's resume() has
+ * settled does it read running, after the run's first frame may have asked for its opening sound.
+ */
+class WakingContext extends FakeAudioContext {
+  override state = 'suspended';
+  override resume() {
+    this.calls.push('resume');
+    return Promise.resolve().then(() => {
+      this.state = 'running';
+    });
+  }
+}
+
+/** A resume() that never settles: iOS's, on a context 'interrupted' by a call. */
+class StuckContext extends FakeAudioContext {
+  override state = 'interrupted';
+  override resume() {
+    this.calls.push('resume');
+    return new Promise<void>(() => {});
+  }
+}
+
+/** The nodes and buffers one bare graph makes. */
+function graphSize(): number {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  unlockNow(new AudioEngine());
+  return lastCtx.created.length;
+}
+
+test('a sound asked for while the gesture\'s resume is in flight lands the build and plays once: a prewarmed run\'s first frame loses none', async () => {
+  vi.useFakeTimers();
+  const graph = graphSize();
+  vi.stubGlobal('AudioContext', WakingContext);
+  for (const [name, play] of ONE_SHOTS) {
+    const a = new AudioEngine();
+    a.prewarm();
+    const ctx = lastCtx;
+    a.unlock();
+    expect(ctx.state, name).toBe('suspended'); // the resume has not settled
+    play(a);
+    expect(limiters(), name).toBe(1); // the build, landed now
+    const made = ctx.created.length;
+    expect(made, name).toBeGreaterThan(graph); // and the sound on it
+    a.unlock(); // a second tap inside the window
+    await settle();
+    vi.runAllTimers();
+    expect(ctx.state, name).toBe('running');
+    expect(limiters(), name).toBe(1); // no second build
+    expect(ctx.created.length, name).toBe(made); // played once: nothing held back plays again
+  }
+});
+
+test('the same holds for a context made in the tap that reads suspended until its resume settles', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', WakingContext);
+  const a = new AudioEngine();
+  a.unlock();
+  a.story('chains');
+  expect(limiters()).toBe(1);
+  await settle();
+  vi.runAllTimers();
+  expect(limiters()).toBe(1);
+});
+
+test('per-frame calls while the resume is in flight still wait for the build, as before', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', WakingContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.unlock();
+  a.setListener(2, 3, 1);
+  a.wind(0.7);
+  a.heartbeat(90);
+  a.cookhouse(0.8);
+  a.grindStart(1, { x: 3, z: 4 });
+  a.breathStart(4, { x: 1, z: 2 });
+  expect(lastCtx.created).toEqual([]);
+  expect(a.probe().grind).toEqual([]);
+});
+
+test('a resume that never settles is taken as running for about 250 ms at most: past that, a sound is dropped as before', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', StuckContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.unlock();
+  vi.advanceTimersByTime(200); // the build's task has run; the resume is still pending
+  expect(limiters()).toBe(1);
+  const before = lastCtx.created.length;
+  a.story('chains');
+  expect(lastCtx.created.length).toBeGreaterThan(before); // still inside the bound: it plays
+  vi.advanceTimersByTime(100);
+  const after = lastCtx.created.length;
+  for (const [, play] of ONE_SHOTS) play(a);
+  expect(lastCtx.created.length).toBe(after); // past it: nothing piles up in the interrupted context
+  a.unlock(); // the next tap tries again, with a bound of its own
+  a.story('chains');
+  expect(lastCtx.created.length).toBeGreaterThan(after);
+});
+
+test('a resume that is refused ends the window: a sound after it is dropped, and the build waits for its task', async () => {
+  vi.useFakeTimers();
+  class Refused extends FakeAudioContext {
+    override state = 'suspended';
+    override resume() {
+      this.calls.push('resume');
+      return Promise.reject(new Error('not allowed'));
+    }
+  }
+  vi.stubGlobal('AudioContext', Refused);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.unlock();
+  await settle();
+  await settle();
+  for (const [, play] of ONE_SHOTS) play(a);
+  expect(lastCtx.created).toEqual([]);
+  vi.runAllTimers();
+  expect(limiters()).toBe(1);
+  const built1 = lastCtx.created.length;
+  a.story('chains');
+  expect(lastCtx.created.length).toBe(built1);
+});
+
+test('a suspend, or dispose, ends the window: no sound lands in a context meant to be paused, and nothing builds after dispose', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', StuckContext);
+  const a = new AudioEngine();
+  a.prewarm();
+  a.unlock();
+  a.suspend(); // the run's first step, with its sound paused
+  a.story('chains');
+  expect(lastCtx.created).toEqual([]);
+  const b = new AudioEngine();
+  b.prewarm();
+  const ctx = lastCtx;
+  b.unlock();
+  b.dispose();
+  b.story('chains');
+  await settle();
+  vi.runAllTimers();
+  expect(ctx.created).toEqual([]);
+  expect(ctx.calls).toEqual(['resume', 'close']);
+  expect(b.state).toBe('closed');
 });
 
 test('a build that fails in its task leaves no sound and a closed context, and throws nowhere', () => {

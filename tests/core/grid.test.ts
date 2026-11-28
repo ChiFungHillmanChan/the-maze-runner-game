@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  EDGE_COUNT, MID, N, SIDE_UNIT, WALL_FACE, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCells, edgeOfSide, gridIndex,
-  neighbor, toGrid, worldToCell,
+  EDGE_COUNT, MID, N, SIDE_UNIT, V_EDGES, WALL_FACE, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCells, edgeCenter,
+  edgeCenterInto, edgeIsVertical, edgeOfSide, gridIndex, neighbor, toGrid, worldToCell,
 } from '../../src/core/grid';
 
 /** Half the grid's width in metres: the outer boundary lies this far from the origin. */
@@ -51,4 +51,23 @@ test('M12: the shared geometry: grid middle, Yard centre, wall face, and the one
   }
   expect(worldToCell(-2.0001, 2)).toBe(cellIdx(gridIndex(-2.0001), gridIndex(2)));
   expect(gridIndex(-HALF - 0.1)).toBe(-1); // off the grid
+});
+
+test('edgeCenterInto writes the midpoint of the edge\'s two cell centres into its `out` and returns it, as edgeCenter gives', () => {
+  const out = { x: NaN, z: NaN };
+  let vertical = 0, horizontal = 0;
+  for (let e = 0; e < EDGE_COUNT; e++) {
+    // The midpoint worked out from edgeCells and cellCenter alone, as edgeCenter worked it out before edgeCenterInto.
+    const [a, b] = edgeCells(e);
+    const ca = cellCenter(a), cb = cellCenter(b);
+    const want = { x: (ca.x + cb.x) / 2, z: (ca.z + cb.z) / 2 };
+    expect(edgeCenterInto(e, out)).toBe(out); // the same object, written in place
+    expect(out).toEqual(want);
+    expect(edgeCenter(e)).toEqual(want);
+    if (edgeIsVertical(e)) vertical++;
+    else horizontal++;
+  }
+  expect(vertical).toBe(V_EDGES); // every vertical edge, and every horizontal one
+  expect(horizontal).toBe(EDGE_COUNT - V_EDGES);
+  expect(edgeCenter(0)).not.toBe(edgeCenter(0)); // edgeCenter still hands back an object of its own each call
 });
