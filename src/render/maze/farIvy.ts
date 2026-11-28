@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { DIRS } from '../../core/grid';
+import { CONFIG } from '../../config';
+import { DIRS, SIDE_UNIT, cellCenter } from '../../core/grid';
 import type { Surfaces } from '../gfx/surfaces';
-import { ivyReach as layoutReach } from './pure/layout';
-import { cardGeo } from './shapes';
+import { ivyReach as layoutReach, type IvyFace } from './pure/layout';
+import { CAP_H, PLINTH_OUT, cardGeo } from './shapes';
 import { stonePatch, type LayoutTexture } from './stone';
 
 // The far ivy (stage 3 Task 9): a curtain on every ivied face, read from any distance, the approved mockup's M.ivyCurtain.
@@ -69,6 +70,27 @@ export function ivyReach(face: number, hanging: boolean, seed: number): number {
 /** The curtain's card: cardGeo(true), 1 m wide, hanging 1 m from its top edge (v 0 there, the texture's row 0). */
 export function ivyGeo(): THREE.BufferGeometry {
   return cardGeo(true);
+}
+
+/** Today's ivy patch width at scale 1 (render/maze.ts's, before look C): a curtain is that times its face's scale wide (M10). */
+export const IVY_W = 2.6;
+/** How far a hanging curtain stands off its face (under the coping), and a climbing one (clear of the plinth). */
+export const HANG_OFF = 0.04, CLIMB_OFF = PLINTH_OUT + 0.03;
+/** From a cell's middle to its wall's face. */
+const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+
+/**
+ * Stands `o` as the curtain on face `f` of the run of `seed`: an instance of ivyGeo, facing into the cell, `f.slide` along the
+ * face from its middle, hung under the coping as far as the face drops, or turned over and climbing from the foot as far as
+ * it climbs (ivyReach), IVY_W · `f.scale` wide (M10). Sets `o`'s position, rotation and scale; render/maze.ts and compose.ts
+ * both place their curtains so.
+ */
+export function placeCurtain(f: IvyFace, seed: number, o: THREE.Object3D): void {
+  const c = cellCenter(f.cell), [ux, uz] = SIDE_UNIT[f.side], alongX = f.side === 'N' || f.side === 'S';
+  const out = FACE - (f.hanging ? HANG_OFF : CLIMB_OFF);
+  o.position.set(c.x + ux * out + (alongX ? f.slide : 0), f.hanging ? CONFIG.WALL_H - CAP_H : 0, c.z + uz * out + (alongX ? 0 : f.slide));
+  o.rotation.set(0, Math.atan2(-ux, -uz), f.hanging ? 0 : Math.PI); // facing into the cell; a climbing one turned over
+  o.scale.set(IVY_W * f.scale, ivyReach(f.cell * 4 + DIRS.indexOf(f.side), f.hanging, seed), 1);
 }
 
 /** `src` with its first `needle` replaced by `by`; throws, naming it, when the needle is not there. */

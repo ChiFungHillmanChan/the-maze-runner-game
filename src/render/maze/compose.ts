@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { CONFIG } from '../../config';
-import { DIRS, SIDE_UNIT, cellCenter, gridIndex, type Dir } from '../../core/grid';
+import { DIRS, gridIndex, type Dir } from '../../core/grid';
 import { SECTORS } from '../../core/sectors';
 import { chunkedInstances } from '../chunks';
 import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
-import { ivyGeo, ivyMaterial, ivyReach } from './farIvy';
+import { ivyGeo, ivyMaterial, placeCurtain } from './farIvy';
 import { mistMaterial } from './mist';
 import { NearDetail } from './nearDetail';
 import { WALL_BITS, fixtureLayout, zoneOf, type IvyFace, type MazeLayout } from './pure/layout';
-import { CAP_H, PLINTH_OUT, wallGeo } from './shapes';
+import { wallGeo } from './shapes';
 import { canyonAware, layoutTexture, mazeMaterials, stoneDepthMaterial, type MazeMaterials } from './stone';
 
 // The maze in look C, composed (stage 3 Task 11). mazeLook is what maze.ts takes for a run (Task 14): the run's layout map,
@@ -71,12 +71,6 @@ const WALL_LEN = CONFIG.CELL + CONFIG.WALL_T - 0.03;
 /** maze.ts's thicknesses: collinear neighbours alternate between these, 1 cm apart, so their overlaps share no face. */
 const NUDGE = 0.005;
 const STATIC_T = [CONFIG.WALL_T, CONFIG.WALL_T - 2 * NUDGE] as const;
-/** From a cell's middle to its wall's face. */
-const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
-/** Today's ivy patch width at scale 1 (maze.ts's IVY_W): a curtain's width, at its face's scale (M10). */
-const IVY_W = 2.6;
-/** How far a hanging curtain stands off its face (under the coping), and a climbing one (clear of the plinth). */
-const HANG_OFF = 0.04, CLIMB_OFF = PLINTH_OUT + 0.03;
 /** A bare face's bit is its wall's shifted left four (pure/layout.ts). */
 const BARE_SHIFT = 4;
 
@@ -152,14 +146,10 @@ export function composeCorridor(s: Surfaces = sessionSurfaces(), opts: CorridorO
   });
   for (const m of placed.meshes) m.customDepthMaterial = look.wallDepth;
 
-  // The curtains: one card a face, hung under the coping as far as the face drops, or turned over and climbing (M10).
+  // The curtains: one card a face, hung under the coping as far as the face drops, or turned over and climbing (M10, placeCurtain).
   const ivy: IvyFace[] = fixture.ivy.filter((f) => !kept.has(`${f.cell}${f.side}`));
   const curtains = chunkedInstances(look.ivy.geo, look.ivy.material, ivy.length, (i, o) => {
-    const f = ivy[i], c = cellCenter(f.cell), [ux, uz] = SIDE_UNIT[f.side], alongX = f.side === 'N' || f.side === 'S';
-    const out = FACE - (f.hanging ? HANG_OFF : CLIMB_OFF);
-    o.position.set(c.x + ux * out + (alongX ? f.slide : 0), f.hanging ? CONFIG.WALL_H - CAP_H : 0, c.z + uz * out + (alongX ? 0 : f.slide));
-    o.rotation.set(0, Math.atan2(-ux, -uz), f.hanging ? 0 : Math.PI); // facing into the cell; a climbing one turned over
-    o.scale.set(IVY_W * f.scale, ivyReach(f.cell * 4 + DIRS.indexOf(f.side), f.hanging, layout.seed), 1);
+    placeCurtain(ivy[i], layout.seed, o);
   }, { name: 'ivy', receiveShadow: true });
 
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 48).rotateX(-Math.PI / 2), look.materials.floor);
