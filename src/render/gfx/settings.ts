@@ -26,7 +26,7 @@ export interface GraphicsValues {
   textures: 'low' | 'high';
   smoothing: boolean;
   fx: 'low' | 'high';
-  /** How many faces' worth of detail people get. */
+  /** People detail: metres within which people have faces (§6.1); beyond, their model's own features. */
   faces: number;
   /** Whether the game may step the preset down by itself when the frame rate drops. */
   autoSmooth: boolean;
