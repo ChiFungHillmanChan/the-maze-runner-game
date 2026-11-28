@@ -1,12 +1,15 @@
 import { expect, test } from 'vitest';
-import { BASE_PROPS, footprint } from '../../../src/core/baseLayout';
+import { BASE_PATHS, BASE_PROPS, footprint } from '../../../src/core/baseLayout';
 import { mulberry32 } from '../../../src/core/rng';
+import { LOOK_DEVICE } from '../../../src/dev/look';
 import {
-  BLADE, FORWARD, GRASS, MASK_CUT, bladeFade, bladeHeight, bladeSpot, grassInReach, grownShare, maskShare, maskTexel, maskUv,
-  tileCentre,
+  BLADE, FLOWER, FORWARD, GRASS, MADE, MASK_CUT, NEAR, NEAR_WIDTH, SEED_HASH, bladeAt, bladeFade, bladeHeight, bladeSpot,
+  flowerPatch, flowerShape, flowerShows, grassDraw, grassInReach, grownShare, hash12, maskShare, maskTexel, maskUv,
+  pathDistance, seedHash, tileCentre, type GrassTiers,
 } from '../../../src/render/base/pure/grassField';
 import { MASK_SPAN, YARD_HALF } from '../../../src/render/gfx/paint/baseMask';
 import { paintAll } from '../../../src/render/gfx/painters';
+import { presetValues } from '../../../src/render/gfx/settings';
 
 // The grass's vertex-shader arithmetic, in JS (grass.ts says the same in GLSL, line for line).
 
@@ -33,12 +36,44 @@ test('out in the maze the grass is out of reach', () => {
   expect(grassInReach(0, 6, 20)).toBe(true); expect(grassInReach(YARD_HALF + 23, 0, 20)).toBe(true); expect(grassInReach(YARD_HALF + 25, 0, 20)).toBe(false);
 });
 
-test('what each density draws', () => expect(GRASS).toEqual({ short: { blades: 9000, radius: 8, flowers: false }, normal: { blades: 48000, radius: 20, flowers: true }, dense: { blades: 96000, radius: 28, flowers: true } }));
+test('what each Grass density draws in its main tile, and each Detail distance in the near tier round the eye', () => {
+  expect(GRASS).toEqual({ short: { blades: 9000, radius: 8, flowers: false }, normal: { blades: 41_520, radius: 20, flowers: true }, dense: { blades: 83_040, radius: 28, flowers: true } });
+  expect(NEAR).toEqual({ near: { blades: 1_260, radius: 3 }, medium: { blades: 2_240, radius: 4 }, far: { blades: 6_480, radius: 6 } });
+  // Blades to a square metre of the near tier's tile: about 35 (Low and Medium) and 45 (High and Ultra), 3.4 cm wide.
+  const perM2 = (t: { blades: number; radius: number }): number => t.blades / (2 * t.radius) ** 2;
+  expect(perM2(NEAR.near)).toBeCloseTo(35, 6); expect(perM2(NEAR.medium)).toBeCloseTo(35, 6); expect(perM2(NEAR.far)).toBeCloseTo(45, 6);
+  expect(NEAR_WIDTH).toBe(0.034);
+  // The main tile's ultra is High's twice over, as before; made once, enough for the most any setting draws.
+  expect(GRASS.dense.blades).toBe(2 * GRASS.normal.blades);
+  expect(MADE).toBe(GRASS.dense.blades + NEAR.far.blades);
+});
 
-/** Where a blade of `seed` stands for an eye at (ex, ez) looking along (fx, fz) on the ground, and how far it is grown. */
-function blade(seed: readonly [number, number], ex: number, ez: number, fx: number, fz: number, r: number) {
-  const c = tileCentre(ex, ez, fx, fz, r), p = bladeSpot(seed[0], seed[1], c.x, c.z, r);
-  return { x: p.x, z: p.z, grown: bladeFade(Math.hypot(p.x - c.x, p.z - c.z), r) };
+test('each preset\'s grass: instances and triangles, High\'s no more than before (240,000), Ultra\'s within 480,000', () => {
+  const of = (p: 'low' | 'medium' | 'high' | 'ultra') => {
+    const v = presetValues(p, LOOK_DEVICE), d = grassDraw(v.grass, v.detail);
+    return { ...d, triangles: d.blades * (d.short ? 3 : 5) };
+  };
+  expect(of('low')).toEqual({ near: 1_260, nearRadius: 3, main: 9_000, radius: 8, blades: 10_260, flowers: false, short: true, triangles: 30_780 });
+  expect(of('medium')).toEqual({ near: 2_240, nearRadius: 4, main: 41_520, radius: 20, blades: 43_760, flowers: true, short: false, triangles: 218_800 });
+  expect(of('high')).toEqual({ near: 6_480, nearRadius: 6, main: 41_520, radius: 20, blades: 48_000, flowers: true, short: false, triangles: 240_000 });
+  expect(of('ultra')).toEqual({ near: 6_480, nearRadius: 6, main: 83_040, radius: 28, blades: 89_520, flowers: true, short: false, triangles: 447_600 });
+  // Every setting draws within what is made.
+  for (const g of ['short', 'normal', 'dense'] as const) for (const d of ['near', 'medium', 'far'] as const) {
+    expect(grassDraw(g, d).blades).toBeLessThanOrEqual(MADE);
+  }
+});
+
+/** The tiers of a preset: High's, and Low's. */
+const HIGH_TIERS: GrassTiers = { near: NEAR.far.blades, nearRadius: NEAR.far.radius, radius: GRASS.normal.radius };
+const LOW_TIERS: GrassTiers = { near: NEAR.near.blades, nearRadius: NEAR.near.radius, radius: GRASS.short.radius };
+
+/**
+ * Where instance `index` of `seed` stands for an eye at (ex, ez) looking along (fx, fz) on the ground, and how far it is
+ * grown: bladeAt, as the shader has it.
+ */
+function blade(index: number, tiers: GrassTiers, seed: readonly [number, number], ex: number, ez: number, fx: number, fz: number) {
+  const b = bladeAt(index, seed[0], seed[1], ex, ez, fx, fz, tiers);
+  return { x: b.x, z: b.z, grown: b.fade };
 }
 
 /** The same spot (bladeSpot is worked out afresh from a moved tile, so it agrees to rounding). */
@@ -68,11 +103,13 @@ test('P10: the fade is measured from the tile centre, so a blade is none at ever
  * Follows `all` blades over the eyes `eyes` (x, z, forward x, forward z), frame by frame: the most any grew or shrank in a
  * frame at the same spot, the most any stood at as it changed sides, and how many times one did.
  */
-function follow(all: readonly (readonly [number, number])[], eyes: readonly (readonly [number, number, number, number])[], r: number) {
+function follow(
+  all: readonly (readonly [number, number])[], eyes: readonly (readonly [number, number, number, number])[], index: number, tiers: GrassTiers,
+) {
   let step = 0, atWrap = 0, wraps = 0;
-  let was = all.map((s) => blade(s, ...eyes[0], r));
+  let was = all.map((s) => blade(index, tiers, s, ...eyes[0]));
   for (const eye of eyes.slice(1)) {
-    const now = all.map((s) => blade(s, ...eye, r));
+    const now = all.map((s) => blade(index, tiers, s, ...eye));
     for (let i = 0; i < now.length; i++) {
       const b = now[i], p = was[i];
       if (same(b, p)) step = Math.max(step, Math.abs(b.grown - p.grown));
@@ -86,24 +123,65 @@ function follow(all: readonly (readonly [number, number])[], eyes: readonly (rea
   return { step, atWrap, wraps };
 }
 
-test('turning round on the spot, no blade pops: each grows or shrinks a little a step, and changes sides only when it is none', () => {
+test('turning round on the spot, no blade pops in either tier: each grows or shrinks a little a step, and changes sides only when it is none', () => {
   const all = seeds(1500), eyes: [number, number, number, number][] = [];
   for (let deg = 0; deg <= 360; deg += 0.5) eyes.push([0, 6, Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180)]);
-  for (const r of [GRASS.short.radius, GRASS.normal.radius, GRASS.dense.radius]) {
-    const f = follow(all, eyes, r);
-    expect(f.step, `radius ${r}`).toBeLessThan(0.03);
-    expect(f.atWrap, `radius ${r}`).toBeLessThan(0.01);
-    expect(f.wraps, `radius ${r}`).toBeGreaterThan(0);
+  const cases: [string, number, GrassTiers][] = [];
+  for (const [g, d] of [['short', 'near'], ['normal', 'medium'], ['normal', 'far'], ['dense', 'far']] as const) {
+    const t = grassDraw(g, d), tiers = { near: t.near, nearRadius: t.nearRadius, radius: t.radius };
+    cases.push([`${g}/${d} near`, 0, tiers], [`${g}/${d} main`, t.near, tiers]);
+  }
+  for (const [name, index, tiers] of cases) {
+    const f = follow(all, eyes, index, tiers);
+    expect(f.step, name).toBeLessThan(0.03);
+    expect(f.atWrap, name).toBeLessThan(0.01);
+    expect(f.wraps, name).toBeGreaterThan(0);
   }
 });
 
-test('walking out across the yard, no blade pops either', () => {
+test('walking out across the yard, no blade pops either, in either tier', () => {
   const eyes: [number, number, number, number][] = [];
   for (let k = 0; k <= 600; k++) eyes.push([0.06 * k, 6 - 0.08 * k, 0.6, -0.8]);
-  const f = follow(seeds(1500), eyes, GRASS.normal.radius);
-  expect(f.step).toBeLessThan(0.03);
-  expect(f.atWrap).toBeLessThan(0.01);
-  expect(f.wraps).toBeGreaterThan(500);
+  for (const index of [0, HIGH_TIERS.near]) {
+    const f = follow(seeds(1500), eyes, index, HIGH_TIERS), r = index === 0 ? HIGH_TIERS.nearRadius : HIGH_TIERS.radius;
+    // A step of 0.1 m (a run, at 60 frames a second) grows or shrinks a blade at most as smoothstep's steepest slope, 1.5
+    // over the fade band's width, (1 - FADE_FROM) r, allows: 0.1 of its height in the near tier, 0.03 in the main.
+    expect(f.step).toBeLessThan((1.5 * 0.1) / (0.25 * r) + 0.001);
+    expect(f.atWrap).toBeLessThan(0.01);
+    expect(f.wraps).toBeGreaterThan(index === 0 ? 2000 : 500);
+  }
+});
+
+test('P10 in each tier: the first `near` instances stand in the near tile, the rest in the main one, each none at its own edges', () => {
+  for (const tiers of [HIGH_TIERS, LOW_TIERS]) for (const [index, r] of [[0, tiers.nearRadius], [tiers.near - 1, tiers.nearRadius], [tiers.near, tiers.radius], [MADE - 1, tiers.radius]]) {
+    const eye = [3, 6, 0.6, -0.8] as const, c = tileCentre(eye[0], eye[1], eye[2], eye[3], r);
+    for (const sd of seeds(400)) {
+      const b = bladeAt(index, sd[0], sd[1], ...eye, tiers);
+      expect(b.near).toBe(index < tiers.near);
+      // In its own tile, round its own centre, and faded by its distance from that centre.
+      expect(Math.abs(b.x - c.x)).toBeLessThanOrEqual(r + 1e-9); expect(Math.abs(b.z - c.z)).toBeLessThanOrEqual(r + 1e-9);
+      expect(b.fade).toBe(bladeFade(Math.hypot(b.x - c.x, b.z - c.z), r));
+      if (Math.max(Math.abs(b.x - c.x), Math.abs(b.z - c.z)) > r - 1e-6) expect(b.fade).toBe(0);
+    }
+  }
+});
+
+test('a fade measured from the eye, not the tile centre, would pop blades at the trailing edge', () => {
+  // follow()'s atWrap, with the fade measured from the eye: blades jump from the trailing edge, (1 - FORWARD) r behind the
+  // eye, while still partly grown. The real bladeAt (tested above) keeps them none there.
+  const r = GRASS.normal.radius, all = seeds(1500);
+  let atWrap = 0;
+  const fromEye = (sd: readonly [number, number], ex: number, ez: number, fx: number, fz: number) => {
+    const c = tileCentre(ex, ez, fx, fz, r), p = bladeSpot(sd[0], sd[1], c.x, c.z, r);
+    return { x: p.x, z: p.z, grown: bladeFade(Math.hypot(p.x - ex, p.z - ez), r) };
+  };
+  let was = all.map((sd) => fromEye(sd, 0, 6, 0, -1));
+  for (let k = 1; k <= 200; k++) {
+    const now = all.map((sd) => fromEye(sd, 0, 6 - 0.1 * k, 0, -1));
+    for (let i = 0; i < now.length; i++) if (!same(now[i], was[i])) atWrap = Math.max(atWrap, was[i].grown, now[i].grown);
+    was = now;
+  }
+  expect(atWrap).toBeGreaterThan(0.5);
 });
 
 test('the tile leads the eye by the forward on the ground, shrinking smoothly to the eye as the view turns straight down', () => {
@@ -203,4 +281,127 @@ test('a blade is (0.24 + 0.4 × patch) m tall at the whole share and fade, and n
   expect(bladeHeight(0.5, 0.8, 0.5)).toBeCloseTo(0.44 * 0.8 * 0.5, 12);
   expect(bladeHeight(1, 0, 1)).toBe(0);
   expect(bladeHeight(1, 1, 0)).toBe(0);
+});
+
+test('hash12: Dave Hoskins\' hash, no sine, evenly in [0, 1)', () => {
+  const buckets = new Array(10).fill(0);
+  for (let i = 0; i < 200; i++) for (let j = 0; j < 100; j++) {
+    const h = hash12(i * 1.37 - 80, j * 2.11 + 3);
+    expect(h >= 0 && h < 1).toBe(true);
+    buckets[Math.floor(h * 10)]++;
+  }
+  for (const b of buckets) expect(Math.abs(b / 20_000 - 0.1)).toBeLessThan(0.01);
+  // GLSL: vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z);
+  const fr = (x: number): number => x - Math.floor(x);
+  const p3 = [fr(0.4 * 0.1031), fr(0.7 * 0.1031), fr(0.4 * 0.1031)];
+  const d = p3[0] * (p3[1] + 33.33) + p3[1] * (p3[2] + 33.33) + p3[2] * (p3[0] + 33.33);
+  expect(hash12(0.4, 0.7)).toBeCloseTo(fr((p3[0] + d + p3[1] + d) * (p3[2] + d)), 12);
+});
+
+test('(Minor d) a blade\'s turn, tilt and dry tone are its own draws from its seed\'s x and z, not from its height\'s hash', () => {
+  // seedHash takes the seed's x and z alone: a tall blade and a short one at the same spot would turn alike, and blades of
+  // a height do not.
+  expect(Object.keys(SEED_HASH).sort()).toEqual(['dry', 'size', 'tiltX', 'tiltZ', 'tone', 'yaw']);
+  const rng = mulberry32(4), n = 20_000, draws: Record<string, number[]> = {};
+  const height: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const x = rng(), z = rng(), h = rng();
+    height.push(h);
+    for (const k of Object.keys(SEED_HASH) as (keyof typeof SEED_HASH)[]) (draws[k] ??= []).push(seedHash(x, z, k));
+  }
+  const corr = (a: number[], b: number[]): number => {
+    const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length;
+    let ab = 0, aa = 0, bb = 0;
+    for (let i = 0; i < a.length; i++) { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) ** 2; bb += (b[i] - mb) ** 2; }
+    return ab / Math.sqrt(aa * bb);
+  };
+  const keys = Object.keys(draws);
+  for (const k of keys) {
+    const mean = draws[k].reduce((s, v) => s + v, 0) / n;
+    expect(Math.abs(mean - 0.5), k).toBeLessThan(0.01);
+    expect(Math.abs(corr(draws[k], height)), k).toBeLessThan(0.03);
+    for (const k2 of keys) if (k2 > k) expect(Math.abs(corr(draws[k], draws[k2])), `${k} ${k2}`).toBeLessThan(0.03);
+  }
+});
+
+test('the flowers: a stem and a small diamond head, in patches, one candidate blade in FLOWER.every, clear of the paths', () => {
+  expect(FLOWER).toEqual({ every: 12, patch: 0.55, noise: 0.2, clear: 1.6, head: 0.06, stem: 0.005, least: 0.3, more: 0.2 });
+});
+
+test('pathDistance: how far a spot is from the nearest of BASE_PATHS, 0 on one', () => {
+  expect(pathDistance(0, 20)).toBe(0);                    // on the cross path
+  expect(pathDistance(-20, 2)).toBe(0);
+  expect(pathDistance(-6, 30)).toBeCloseTo(2, 12);         // 2 m west of the cross path's edge
+  const cross = BASE_PATHS[0];
+  expect(pathDistance(cross.maxX + 1.25, -60)).toBeCloseTo(1.25, 12);
+  // Its distance is the nearest box's, corners included.
+  for (let k = 0; k < 500; k++) {
+    const x = -70 + (k * 37) % 140, z = -70 + (k * 53) % 140;
+    const want = Math.min(...BASE_PATHS.map((b) => Math.hypot(Math.max(0, b.minX - x, x - b.maxX), Math.max(0, b.minZ - z, z - b.maxZ))));
+    expect(pathDistance(x, z)).toBeCloseTo(want, 9);
+  }
+});
+
+test('flowerPatch: smooth value noise, about 5 m patches, a third or so of the yard over FLOWER.patch', () => {
+  let over = 0, all = 0, jump = 0;
+  for (let x = -70; x < 70; x += 0.9) for (let z = -70; z < 70; z += 1.1) {
+    const n = flowerPatch(x, z);
+    expect(n >= 0 && n <= 1).toBe(true);
+    all++;
+    if (n >= FLOWER.patch) over++;
+    jump = Math.max(jump, Math.abs(flowerPatch(x + 0.1, z) - n), Math.abs(flowerPatch(x, z + 0.1) - n));
+  }
+  expect(over / all).toBeGreaterThan(0.2); expect(over / all).toBeLessThan(0.5);
+  expect(jump).toBeLessThan(0.05); // no edges: a patch fades in and out
+  // Its lattice is 1 / FLOWER.noise = 5 m: spots 25 m apart are as good as unrelated, spots 1 m apart near alike.
+  let near = 0, far = 0;
+  for (let k = 0; k < 2000; k++) {
+    const x = -60 + (k * 7.31) % 120, z = -60 + (k * 3.17) % 120, n = flowerPatch(x, z);
+    near += Math.abs(flowerPatch(x + 1, z) - n); far += Math.abs(flowerPatch(x + 25, z + 25) - n);
+  }
+  expect(near / 2000).toBeLessThan(0.08); expect(far / 2000).toBeGreaterThan(0.15);
+});
+
+test('flowerShows: only a candidate of the main tier with flowers on, where grass grows, in a patch, 1.6 m or more from a path', () => {
+  const on = { candidate: true, near: false, flowersOn: true, share: 0.8 };
+  let shown = 0, all = 0;
+  for (let x = -70; x < 70; x += 0.37) for (let z = -70; z < 70; z += 0.41) {
+    const yes = flowerShows(on.candidate, on.near, on.flowersOn, grows(x, z), x, z);
+    all++;
+    if (!yes) continue;
+    shown++;
+    expect(pathDistance(x, z), `${x}, ${z}`).toBeGreaterThanOrEqual(FLOWER.clear);
+    expect(flowerPatch(x, z)).toBeGreaterThanOrEqual(FLOWER.patch);
+    expect(grows(x, z)).toBeGreaterThan(0);
+    expect(flowerShows(false, false, true, grows(x, z), x, z)).toBe(false);
+    expect(flowerShows(true, true, true, grows(x, z), x, z)).toBe(false);
+    expect(flowerShows(true, false, false, grows(x, z), x, z)).toBe(false);
+  }
+  // In patches: some fifth or so of the yard's spots could flower, not all and not none.
+  expect(shown / all).toBeGreaterThan(0.1); expect(shown / all).toBeLessThan(0.35);
+});
+
+test('a flower\'s shape in the blade\'s seven vertices: a thin stem from the foot, then a diamond head, FLOWER.head across', () => {
+  const head = 0.4, size = FLOWER.head, v = [0, 1, 2, 3, 4, 5, 6].map((i) => flowerShape(i, head, size));
+  const stem = FLOWER.stem;
+  expect(v[0]).toEqual([-stem / 2, 0]); expect(v[1]).toEqual([stem / 2, 0]);     // the stem's foot
+  expect(v[2]).toEqual([0, head - size / 2]); expect(v[3]).toEqual([0, head - size / 2]); // the head's foot: the stem's top
+  expect(v[4]).toEqual([-size / 2, head]); expect(v[5]).toEqual([size / 2, head]);   // its sides
+  expect(v[6]).toEqual([0, head + size / 2]);                                        // its top
+  expect(v[5][0] - v[4][0]).toBeCloseTo(0.06, 12);
+  // Smaller, the stem thins with the head, so a flower fading at the tile's edge is none at none.
+  expect(flowerShape(1, 0, 0)).toEqual([0, 0]);
+  expect(flowerShape(1, head, size / 2)[0]).toBeCloseTo(stem / 4, 12);
+});
+
+test('High\'s flowers round the spawn: hundreds, in patches, none near the paths', () => {
+  const t = grassDraw('normal', 'far'), rng = mulberry32(21);
+  let shown = 0;
+  const eye = [0, 6, 0, -1] as const;
+  for (let i = 0; i < t.blades; i++) {
+    const x = rng(), z = rng(), b = bladeAt(i, x, z, ...eye, { near: t.near, nearRadius: t.nearRadius, radius: t.radius });
+    if (i % FLOWER.every !== 0 || b.fade === 0) continue;
+    if (flowerShows(true, b.near, t.flowers, grows(b.x, b.z), b.x, b.z)) shown++;
+  }
+  expect(shown).toBeGreaterThan(150); expect(shown).toBeLessThan(1200);
 });

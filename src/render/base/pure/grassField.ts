@@ -1,21 +1,64 @@
+import { BASE_PATHS } from '../../../core/baseLayout';
 import { MASK_SPAN, YARD_HALF } from '../../gfx/paint/baseMask';
 
 // The yard's grass, the arithmetic of its vertex shader (grass.ts says it again in GLSL, step for step): where a blade
-// stands round the eye, how tall it grows, and whether the eye is near enough the yard to draw any. Every blade is made
-// once; the shader stands each in a tile that slides with the eye, at a spot of the world that tile has for it, so the
-// grass round a new eye is right on the frame after a cut, from the eye alone (story rule 1). Pure: no three.js, no DOM,
-// no clock, no Math.random.
+// stands round the eye, how tall it grows, whether it is a flower, and whether the eye is near enough the yard to draw
+// any. Every blade is made once; the shader stands each in a tile that slides with the eye, at a spot of the world that
+// tile has for it, so the grass round a new eye is right on the frame after a cut, from the eye alone (story rule 1).
+// There are two tiles, in the same draw: a near tier of narrower blades close round the eye, and the main tile out to the
+// Grass density's radius. Pure: no three.js, no DOM, no clock, no Math.random.
 
 /**
- * What each Grass density draws: how many blades, out to what radius round the tile's centre, and whether one in
- * FLOWER_EVERY flowers. A lower density sets only the count, the draw range and uniforms: no rebuild, no compile.
+ * What each Grass density draws in the main tile: how many blades, out to what radius round the tile's centre, and
+ * whether flowers show. Ultra's dense is High's normal twice over; normal leaves room for High's near tier within the
+ * 240,000 triangles High drew before it (fix round 1). A lower density sets only the count, the draw range and
+ * uniforms: no rebuild, no compile.
  */
 export const GRASS = {
   short: { blades: 9_000, radius: 8, flowers: false },
-  normal: { blades: 48_000, radius: 20, flowers: true },
-  dense: { blades: 96_000, radius: 28, flowers: true },
+  normal: { blades: 41_520, radius: 20, flowers: true },
+  dense: { blades: 83_040, radius: 28, flowers: true },
 } as const;
 export type GrassDensity = keyof typeof GRASS;
+
+/**
+ * The near tier round the eye for each Detail distance: blades, and the radius of its tile. About 35 blades a square
+ * metre of its tile on Near and Medium, 45 on Far, each NEAR_WIDTH wide, over the main tile's: the sward close to the feet
+ * is thick and fine, as look C's, where the main tile alone was sparse and chunky. Keyed on Detail distance, not the
+ * Grass density, since Medium and High share Normal grass (spec §6.1) while their Detail distances are Medium and Far:
+ * so Low has 3 m, Medium 4 m, High and Ultra 6 m (the fix round's ruling), and the Grass setting alone moves the main
+ * tile. Task 15 tunes these values.
+ */
+export const NEAR = {
+  near: { blades: 1_260, radius: 3 },
+  medium: { blades: 2_240, radius: 4 },
+  far: { blades: 6_480, radius: 6 },
+} as const;
+export type NearDetail = keyof typeof NEAR;
+/** The near tier's blades are this wide at the foot (the main tile's BLADE.width): look C's 3.4 cm. */
+export const NEAR_WIDTH = 0.034;
+/** The blades made, once: as many as the most any setting draws, Dense grass with a Far near tier. */
+export const MADE = GRASS.dense.blades + NEAR.far.blades;
+
+/** What the grass draws at a Grass density and Detail distance: its tiers, all its blades, flowers, and the short blade. */
+export interface GrassDraw {
+  /** Instances [0, near) stand in the near tier, of radius nearRadius. */
+  readonly near: number;
+  readonly nearRadius: number;
+  /** Instances [near, near + main) stand in the main tile, of radius `radius`. */
+  readonly main: number;
+  readonly radius: number;
+  /** near + main: the instances drawn. */
+  readonly blades: number;
+  readonly flowers: boolean;
+  /** Whether the short blade (DRAW.short) is drawn, Short grass's, for both tiers. */
+  readonly short: boolean;
+}
+
+export function grassDraw(grass: GrassDensity, detail: NearDetail): GrassDraw {
+  const g = GRASS[grass], n = NEAR[detail];
+  return { near: n.blades, nearRadius: n.radius, main: g.blades, radius: g.radius, blades: n.blades + g.blades, flowers: g.flowers, short: grass === 'short' };
+}
 
 /** The tile's centre leads the eye by this share of the radius, so more of the grass lies where the eye looks. */
 export const FORWARD = 0.45;
@@ -47,9 +90,13 @@ export const DRAW = { tall: { start: 0, count: 15 }, short: { start: 15, count: 
 export const PALETTE = [0x5a7a2c, 0x6b8a34, 0x4d6a28, 0x7a8f3e, 0x8f9450, 0x9a9558] as const;
 /** The mockup's look C wildflowers: white, yellow, pale violet. */
 export const FLOWER_COLOURS = [0xf2f0e6, 0xe8d36a, 0xd9d4f0] as const;
-/** One blade in this many is a flower: its top third in a flower's colour, FLOWER_WIDE times as wide there. */
-export const FLOWER_EVERY = 107;
-export const FLOWER_WIDE = 2.2;
+/**
+ * The wildflowers (the mockup's, mockup-world.html buildGrass): one instance in `every` is a candidate, and flowers where
+ * flowerShows says (in a patch of flowerPatch's noise over `patch`, on its lattice of 1 / `noise` m, `clear` m or more
+ * from a path); a flower is a stem `stem` m wide at its foot and a diamond head `head` m across (0.7 to 1.3 times, by
+ * its seed), turned to the eye, its middle (`least` + `more` × its height's hash) m up, as the mockup's heads are.
+ */
+export const FLOWER = { every: 12, patch: 0.55, noise: 0.2, clear: 1.6, head: 0.06, stem: 0.005, least: 0.3, more: 0.2 } as const;
 
 /**
  * The mask's share, as the shader samples it from the 256-px `basemask`, is cut: none below MASK_CUT[0], rising to the
@@ -95,6 +142,33 @@ export function bladeSpot(seedX: number, seedZ: number, cx: number, cz: number, 
  */
 export function bladeFade(dist: number, radius: number): number {
   return 1 - smoothstep(FADE_FROM * radius, radius, dist);
+}
+
+/** The tiers the shader stands the blades in (grassDraw's): its uniforms uNear, uNearRadius and uRadius. */
+export interface GrassTiers {
+  readonly near: number;
+  readonly nearRadius: number;
+  readonly radius: number;
+}
+
+/**
+ * Where instance `index`, of seed (seedX, seedZ), stands for an eye at (eyeX, eyeZ) looking along (fwdX, fwdZ) on the
+ * ground, whether it is in the near tier, and how much of it stands: the first `near` instances in the near tier's tile,
+ * the rest in the main tile, each tile round its own centre (tileCentre at its own radius), each blade faded by its
+ * distance from its own tile's centre, so none at its own tile's every edge (P10, in each tier).
+ *   GLSL: float gNear = step(float(gl_InstanceID) + 0.5, uNear);
+ *         float gRadius = mix(uRadius, uNearRadius, gNear);
+ *         vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);
+ *         float gSide = 2.0 * gRadius; vec2 gLo = gCentre - gRadius;
+ *         vec2 gSpot = gLo + mod(aSeed.xy * gSide - gLo, gSide);
+ *         float gFade = 1.0 - smoothstep(FADE_FROM * gRadius, gRadius, distance(gSpot, gCentre));
+ */
+export function bladeAt(
+  index: number, seedX: number, seedZ: number, eyeX: number, eyeZ: number, fwdX: number, fwdZ: number, tiers: GrassTiers,
+): { near: boolean; x: number; z: number; fade: number } {
+  const near = index < tiers.near, r = near ? tiers.nearRadius : tiers.radius;
+  const c = tileCentre(eyeX, eyeZ, fwdX, fwdZ, r), p = bladeSpot(seedX, seedZ, c.x, c.z, r);
+  return { near, x: p.x, z: p.z, fade: bladeFade(Math.hypot(p.x - c.x, p.z - c.z), r) };
 }
 
 /**
@@ -149,4 +223,86 @@ export function grownShare(own: number, sampled: number): number {
  */
 export function bladeHeight(patch: number, share: number, fade: number): number {
   return (BLADE.least + BLADE.more * patch) * share * fade;
+}
+
+const fract = (x: number): number => x - Math.floor(x);
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+/**
+ * Dave Hoskins' hash12, no sine (so a GPU's sin precision does not matter): 0 ≤ h < 1, even.
+ *   GLSL: float gHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33);
+ *                               return fract((p3.x + p3.y) * p3.z); }
+ */
+export function hash12(x: number, y: number): number {
+  const a = fract(x * 0.1031), b = fract(y * 0.1031), c = a;
+  const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+  return fract((a + d + b + d) * (c + d));
+}
+
+/**
+ * The offsets of a blade's own draws from its seed's x and z (seedHash): its turn about the vertical, its tilt about x
+ * and z, whether it wears a dry tone and which, and a flower's size. Each is its own, and none is its height's hash
+ * (aSeed.z): blades of a height do not turn alike (fix round 1, Minor d).
+ */
+export const SEED_HASH = { yaw: [1, 7], tiltX: [11, 2], tiltZ: [3, 13], dry: [7, 19], tone: [17, 5], size: [5, 3] } as const;
+
+/**
+ * A blade's draw `key` from its seed's x and z, 0..1.
+ *   GLSL: gHash(aSeed.xy * 4096.0 + vec2(SEED_HASH[key]))
+ */
+export function seedHash(seedX: number, seedZ: number, key: keyof typeof SEED_HASH): number {
+  const [a, b] = SEED_HASH[key];
+  return hash12(seedX * 4096 + a, seedZ * 4096 + b);
+}
+
+/**
+ * The flowers' patches: value noise of hash12 on a lattice FLOWER.noise a metre (5 m), smoothed, 0..1. A flower shows
+ * where it is FLOWER.patch or more, as the mockup's noise3 at 0.2 does.
+ *   GLSL: float flowerPatch(vec2 p) { vec2 q = p * FLOWER_NOISE; vec2 i = floor(q), f = q - i;
+ *           vec2 s = f * f * (3.0 - 2.0 * f);
+ *           return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), s.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0)), s.x), s.y); }
+ */
+export function flowerPatch(x: number, z: number): number {
+  const u = x * FLOWER.noise, v = z * FLOWER.noise, i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+  const su = fu * fu * (3 - 2 * fu), sv = fv * fv * (3 - 2 * fv);
+  return mix(mix(hash12(i, j), hash12(i + 1, j), su), mix(hash12(i, j + 1), hash12(i + 1, j + 1), su), sv);
+}
+
+/**
+ * How far (x, z) is from the nearest of the yard's paths (BASE_PATHS, their boxes), in metres; 0 on one.
+ *   GLSL: for each path, vec2 q = abs(p - PATHS[k].xy) - PATHS[k].zw; d = min(d, length(max(q, 0.0)));
+ */
+export function pathDistance(x: number, z: number): number {
+  let d = Infinity;
+  for (const b of BASE_PATHS) {
+    const qx = Math.abs(x - (b.minX + b.maxX) / 2) - (b.maxX - b.minX) / 2, qz = Math.abs(z - (b.minZ + b.maxZ) / 2) - (b.maxZ - b.minZ) / 2;
+    d = Math.min(d, Math.hypot(Math.max(qx, 0), Math.max(qz, 0)));
+  }
+  return d;
+}
+
+/**
+ * Whether a blade is a flower: a candidate (one instance in FLOWER.every) of the main tier, flowers on (the density's),
+ * where the grass grows (`share`, grownShare's, over 0), in a patch (flowerPatch at least FLOWER.patch) and FLOWER.clear m
+ * or more from a path (pathDistance), as the mockup keeps them.
+ *   GLSL: if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0)
+ *           gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));
+ */
+export function flowerShows(candidate: boolean, near: boolean, flowersOn: boolean, share: number, x: number, z: number): boolean {
+  return candidate && !near && flowersOn && share > 0 && flowerPatch(x, z) >= FLOWER.patch && pathDistance(x, z) >= FLOWER.clear;
+}
+
+/**
+ * A flower's vertex `vertex` (0–6, the blade's: rows 0, ⅓, ⅔ and the tip) across and up, [x, y] in metres, for a head
+ * `size` across with its middle `head` up: 0 and 1 the stem's foot, FLOWER.stem wide at a FLOWER.head head (thinner with a
+ * smaller one); 2 and 3 both the head's foot, the stem's top (the blade's triangles 1-3-2 and 2-3-4 have none); 4 and 5
+ * the head's sides; 6 its top. So the stem is triangle 0-1-2 and the head 3-5-4 and 4-5-6, a diamond.
+ *   GLSL: gLocal = position.y < 0.1 ? vec3(sign(position.x) * 0.5 * gStem, 0.0, 0.0) : position.y < 0.5 ? ... (grass.ts)
+ */
+export function flowerShape(vertex: number, head: number, size: number): [number, number] {
+  const side = vertex === 0 || vertex === 4 ? -1 : 1, stem = (FLOWER.stem * size) / FLOWER.head;
+  if (vertex <= 1) return [(side * stem) / 2, 0];
+  if (vertex <= 3) return [0, head - size / 2];
+  if (vertex <= 5) return [(side * size) / 2, head];
+  return [0, head + size / 2];
 }

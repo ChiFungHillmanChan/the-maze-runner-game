@@ -199,7 +199,8 @@ export function bandOf({ core, out }: Plot): BandStep[] {
 /**
  * The yard's paths and plots, 'basePaths': one mesh at y 0.006, of `dirt` on UVs in world metres shaded in patches
  * (dirtShade, its vertex colours), its edges' alpha `pathedge` on uv1 (u along in metres, v across, clamped),
- * transparent, writing no depth, drawn over the ground by a polygon offset. It takes shadows and casts none.
+ * transparent, writing no depth, drawn over the ground by a polygon offset and before every other see-through thing
+ * (renderOrder -1). It takes shadows and casts none.
  */
 export function buildPaths(s: Surfaces = sessionSurfaces()): THREE.Mesh {
   const lay = new Lay();
@@ -222,6 +223,8 @@ export function buildPaths(s: Surfaces = sessionSurfaces()): THREE.Mesh {
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   }));
   mesh.name = 'basePaths';
+  // First of the see-through things: the fire's haze, smoke and sparks, drawn after it, lie over the dirt.
+  mesh.renderOrder = -1;
   mesh.position.y = LIFT;
   mesh.castShadow = false;
   mesh.receiveShadow = true;

@@ -46,6 +46,8 @@ test('it wears the dirt, in metres, and the path edge\'s alpha on the second UV 
   expect(m.polygonOffset).toBe(true); expect(m.polygonOffsetFactor).toBe(-2); expect(m.polygonOffsetUnits).toBe(-2);
   expect(paths.receiveShadow).toBe(true); expect(paths.castShadow).toBe(false);
   expect(paths.position.y).toBe(0.006);
+  // (Minor b) drawn first of the see-through things, so the fire's haze, smoke and sparks lie over the dirt, never under it.
+  expect(paths.renderOrder).toBe(-1);
   for (const [x, z] of [[0.3, 20.7], [-31.2, -1.5], [2.5, -40]]) {
     const h = under(x, z)!;
     expect(h.uv.x).toBeCloseTo(x, 4); expect(h.uv.y).toBeCloseTo(-z, 4); // u east, v north, in metres
