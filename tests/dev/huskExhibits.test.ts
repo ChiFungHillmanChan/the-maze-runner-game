@@ -11,6 +11,7 @@ import { CORRIDOR_EYE, CORRIDOR_PITCH, CORRIDOR_YAW, LOOK_ZONE, along } from '..
 import figures, { HIDE, HUSK_AT, PAGE, PEOPLE_AT, PERSON_H, buildFigures } from '../../src/dev/mazeExhibits/figures';
 import figureshusk from '../../src/dev/mazeExhibits/figureshusk';
 import figurestoday from '../../src/dev/mazeExhibits/figurestoday';
+import huskaside, { ASIDE } from '../../src/dev/mazeExhibits/huskaside';
 import huskclose from '../../src/dev/mazeExhibits/huskclose';
 import huskcorridor from '../../src/dev/mazeExhibits/huskcorridor';
 import huskdusk from '../../src/dev/mazeExhibits/huskdusk';
@@ -340,6 +341,24 @@ test('the regions sit as the brief draws them: the core inside the torso, the ch
   }
   expect(figurestoday.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core']);
   expect(threetoday.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core10', 'core20']);
+});
+
+test('huskaside: threehusk\'s 10 m Husk alone, its core 30° off the view axis (Task 8 judges the disc there too), its regions in the frame', () => {
+  expect(ASIDE).toBeCloseTo(Math.PI / 6, 12);
+  expect(huskaside.eye).toEqual(figures.eye);
+  const core = huskaside.regions!.find((r) => r.name === 'core10')!;
+  const c = new THREE.Vector3(...core.min).add(new THREE.Vector3(...core.max)).multiplyScalar(0.5), eye = new THREE.Vector3(...huskaside.eye);
+  const toCore = c.clone().sub(eye).normalize(), axis = new THREE.Vector3(...huskaside.target).sub(eye).normalize();
+  expect(Math.acos(toCore.dot(axis))).toBeCloseTo(ASIDE, 9);
+  expect(huskaside.regions!.map((r) => r.name)).toEqual(huskRegions(figures.eye, THREE_AT[0], '10').map((r) => r.name));
+  for (const far of MAZE_TIMES.map((t) => viewFar(skyAt(LOOK_TIMES[mazeViewTime(`x-${t}`).time]).fogFar))) {
+    for (const r of huskaside.regions!) expect(onScreen(huskaside, r, far).inside, `${r.name} at far ${far}`).toBe(true);
+  }
+  // One look C Husk with its pool light, as threehusk's 10 m one.
+  const root = build(huskaside), h = herdIn(root);
+  expect(stoneOf(h).count).toBe(1);
+  expectPoolLights(lightsIn(root), huskaside.eye, [THREE_AT[0]]);
+  disposeObjects(root);
 });
 
 test('no region is behind a figure nearer the eye: each reads what it is named for', () => {
