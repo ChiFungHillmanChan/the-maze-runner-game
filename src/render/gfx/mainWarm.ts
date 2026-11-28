@@ -136,26 +136,26 @@ export class MainWarm {
           keep(p);
           p.visible = true;
         }
-        // three draws nothing, so builds nothing, for an instanced mesh of none, an empty range or no instances.
+        // three draws nothing, so builds nothing, for an instanced mesh of none, an empty range or no instances. The
+        // instance is given at the draw, after the draw's own hook, as what it draws may be counted within the render:
+        // the Husk herd counts its figures in its own updateMatrixWorld (none on day 1's afternoon), the grass its
+        // reach in its hook.
         const im = o as THREE.InstancedMesh;
-        if (im.isInstancedMesh && im.count === 0 && !counts.has(im)) {
-          counts.set(im, 0);
-          im.count = 1;
-        }
+        if (im.isInstancedMesh && !counts.has(im)) counts.set(im, im.count);
         const g = o.geometry;
         if (g.drawRange.count === 0 && !ranges.has(g)) {
           ranges.set(g, 0);
           g.drawRange.count = Infinity;
         }
         const ig = g as THREE.InstancedBufferGeometry;
-        if (ig.isInstancedBufferGeometry && !hooks.has(o)) {
+        if (ig.isInstancedBufferGeometry && !instances.has(ig)) instances.set(ig, ig.instanceCount);
+        if ((im.isInstancedMesh || ig.isInstancedBufferGeometry) && !hooks.has(o)) {
           const own = o.onBeforeRender;
           hooks.set(o, own);
-          if (!instances.has(ig)) instances.set(ig, ig.instanceCount);
-          // Its own hook (the grass's reach) runs first, as it would, then at least one instance is drawn.
           o.onBeforeRender = function (...args) {
             own.apply(this, args);
-            if (ig.instanceCount === 0) ig.instanceCount = 1;
+            if (im.isInstancedMesh && im.count === 0) im.count = 1;
+            if (ig.isInstancedBufferGeometry && ig.instanceCount === 0) ig.instanceCount = 1;
           };
         }
       }

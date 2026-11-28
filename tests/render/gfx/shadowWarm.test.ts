@@ -5,6 +5,7 @@ import { createWorld } from '../../../src/core/world';
 import { createBeyond } from '../../../src/render/beyond';
 import { ShadowWarm, WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
 import { HuskPool } from '../../../src/render/husk';
+import { HuskHerd } from '../../../src/render/husk/herd';
 import { buildHideVeil } from '../../../src/render/props';
 import { createShaft } from '../../../src/render/shaft';
 import { StoryPropsView } from '../../../src/render/storyProps';
@@ -28,17 +29,21 @@ function flags(root: THREE.Object3D): { name: string; visible: boolean; castShad
 function stub(enabled = true) {
   let target: THREE.WebGLRenderTarget | null = null;
   const shadowMap = { enabled, needsUpdate: false };
-  const drawn: { target: THREE.WebGLRenderTarget | null; due: boolean; cameraMask: number; meshes: { o: THREE.Mesh; shown: boolean; casts: boolean; culled: boolean; seen: boolean }[]; lights: { o: THREE.Light; shown: boolean; seen: boolean; shadowMask: number | null }[] }[] = [];
+  const drawn: { target: THREE.WebGLRenderTarget | null; due: boolean; cameraMask: number; meshes: { o: THREE.Mesh; shown: boolean; casts: boolean; culled: boolean; seen: boolean; count?: number }[]; lights: { o: THREE.Light; shown: boolean; seen: boolean; shadowMask: number | null }[] }[] = [];
   let fail = false;
   const renderer = {
     shadowMap,
     getRenderTarget: () => target,
     setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t; },
     render(scene: THREE.Scene, camera: THREE.Camera) {
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld(); // as three's render begins: the Husk herd counts its figures here
       const meshes: (typeof drawn)[number]['meshes'] = [];
       const lights: (typeof drawn)[number]['lights'] = [];
       scene.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) meshes.push({ o: o as THREE.Mesh, shown: shown(o), casts: o.castShadow, culled: o.frustumCulled, seen: o.layers.test(camera.layers) });
+        const m = o as THREE.Mesh;
+        // The shadow pass calls a caster's onBeforeShadow before its draw (three's WebGLShadowMap.renderObject).
+        if (m.isMesh && shown(o) && o.castShadow) o.onBeforeShadow(renderer as never, scene, camera, camera, m.geometry, m.material as THREE.Material, null as never);
+        if (m.isMesh) meshes.push({ o: m, shown: shown(o), casts: o.castShadow, culled: o.frustumCulled, seen: o.layers.test(camera.layers), count: (o as Partial<THREE.InstancedMesh>).count });
         else if ((o as THREE.Light).isLight) {
           const shadow = (o as THREE.Light & { shadow?: THREE.LightShadow }).shadow;
           lights.push({ o: o as THREE.Light, shown: shown(o), seen: o.layers.test(camera.layers), shadowMask: shadow ? shadow.camera.layers.mask : null });
@@ -123,6 +128,32 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     expect(() => new ShadowWarm().warm(renderer, scene, camera)).toThrow('the draw failed');
     expect(flags(scene)).toEqual(before);
     expect(renderer.getRenderTarget()).toBeNull();
+  });
+
+  test("an instanced caster with none to draw casts one instance in the warm draw, given at its draw after its own hook (the Husk herd counts its figures within the render; the lock slabs and the near detail stand at none), so its depth pipeline is built here, not at its first in play; one with no room for an instance stays at none; counts and hooks put back", () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const herd = new HuskHerd(4, () => []);
+    const box = new THREE.BoxGeometry(), stone = new THREE.MeshStandardMaterial();
+    const slabs = new THREE.InstancedMesh(box, stone, 6);
+    slabs.name = 'slabs';
+    slabs.count = 0;
+    slabs.castShadow = true;
+    const roomless = new THREE.InstancedMesh(box, stone, 0);
+    roomless.name = 'roomless';
+    const sun = new THREE.DirectionalLight();
+    sun.castShadow = true;
+    scene.add(herd.root, slabs, roomless, sun, sun.target, camera);
+    const meshes = herd.root.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
+    const casters = [...meshes, slabs, roomless];
+    const held = () => casters.map((m) => [m.name, m.count, m.onBeforeShadow]);
+    const before = held(), was = flags(scene);
+    const { renderer, drawn } = stub();
+    expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(true);
+    const at = (o: THREE.Object3D) => drawn[0].meshes.find((x) => x.o === o)!;
+    for (const m of [...meshes, slabs]) expect([m.name, at(m).casts, at(m).count]).toEqual([m.name, true, 1]);
+    expect(at(roomless).count).toBe(0); // never drawn over an empty instance buffer
+    expect([held(), flags(scene)]).toEqual([before, was]);
+    expect(herd.count).toBe(0);
   });
 
   test('no warm draw while the shadows are off', () => {

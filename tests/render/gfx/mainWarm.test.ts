@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
 import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { HuskHerd } from '../../../src/render/husk/herd';
 
 /** Whether `o` and every ancestor of it are shown. */
 const shown = (o: THREE.Object3D): boolean => {
@@ -50,6 +51,7 @@ function stub() {
     getContext: () => ({ getError: () => { calls.push(`getError after ${drawn.length}`); return 0; } }),
     render(scene: THREE.Scene, camera: THREE.Camera) {
       info.render.frame++;
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld(); // as three's render begins: the Husk herd counts its figures here
       const meshes: Seen[] = [];
       const lights: (typeof drawn)[number]['lights'] = [];
       scene.traverse((o) => {
@@ -257,6 +259,23 @@ describe("the main pass's warm draw (jank-yard)", () => {
     none.count = 0;
     expect(warm.warm(renderer, scene, camera, of)).toBe(true);
     expect([at(1, none).seen, at(1, none).count]).toEqual([true, 1]);
+  });
+
+  test("the Husk herd at none, which counts its figures in its own updateMatrixWorld within the render, is drawn all the same: each of its four meshes with one instance, given at the draw after the mesh's own hook; its count and hooks put back", () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const herd = new HuskHerd(4, () => []); // day 1's afternoon: no Husk out
+    scene.add(herd.root, camera);
+    const meshes = herd.root.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
+    expect(meshes.map((m) => [m.name, m.count])).toEqual(['stone', 'root', 'core', 'halo'].map((p) => [`${herd.root.name}:${p}`, 0]));
+    const { renderer, drawn } = stub();
+    const before = flags(scene);
+    expect(new MainWarm().warm(renderer, scene, camera, sceneTarget())).toBe(true);
+    for (const m of meshes) {
+      const seen = drawn[0].meshes.find((x) => x.o === m)!;
+      expect([m.name, seen.seen, seen.count]).toEqual([m.name, true, 1]); // its main-pass pipeline is built here, not at the first Husk
+    }
+    expect(flags(scene)).toEqual(before);
+    expect(herd.count).toBe(0);
   });
 
   test('the twin is made again only when the scene target\'s kind changes, or after a restored context (drop); free disposes it', () => {

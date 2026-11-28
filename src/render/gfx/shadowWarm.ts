@@ -5,9 +5,10 @@ import * as THREE from 'three';
 // only. The people's figures and the crops are hidden, or cast nothing, until play shows them, so their depth
 // programs were built mid-play: a one-off hitch, the base-noon stall. So every compile brings one real draw of the
 // scene (within a run's first compile, after compileAsync resolves at a later one: gfx/finish), offscreen, that the
-// shadow pass alone sees: every mesh not yet warmed shown and casting, unculled, with the shadow map due. The main pass
-// draws nothing in it (its camera sees only the lights' layer), so no main-pass program is built for a target it never
-// draws to, and the lights are the frame's own, so the lights' state, and with it every program's key, stays as it is.
+// shadow pass alone sees: every mesh not yet warmed shown and casting, unculled (an instanced one of none with one
+// instance, so its pipeline is built too: jtidy), with the shadow map due. The main pass draws nothing in it (its camera
+// sees only the lights' layer), so no main-pass program is built for a target it never draws to, and the lights are
+// the frame's own, so the lights' state, and with it every program's key, stays as it is.
 // Everything it changes is put back exactly as it was. The draw is a renderer.render, so it counts a frame
 // (info.render.frame), as compile's own warm-up does (2b's known minor).
 //
@@ -81,8 +82,10 @@ export class ShadowWarm {
 
   /**
    * The warm draw of `scene` seen by `camera`, when the renderer's shadow map is on and some mesh is new since the
-   * last: true when it drew. The render target in use is put back, and so is every object's `visible`, `castShadow`
-   * and `frustumCulled`, every light's and shadow camera's layers and the camera's, whether the draw throws or not.
+   * last: true when it drew. An instanced mesh of none (with room for one) casts one instance, given at its draw. The
+   * render target in use is put back, and so is every object's `visible`, `castShadow` and `frustumCulled`, every
+   * instanced mesh's count and hook, every light's and shadow camera's layers and the camera's, whether the draw throws
+   * or not.
    * `kind` (a depthKind): the draw of the new meshes of that kind alone, each new one of another kind casting nothing
    * in it and left new, for a draw of its own.
    */
@@ -113,6 +116,8 @@ export class ShadowWarm {
     }
     const cameraMask = camera.layers.mask;
     const before = renderer.getRenderTarget();
+    const counts = new Map<THREE.InstancedMesh, number>();
+    const hooks = new Map<THREE.Object3D, THREE.Object3D['onBeforeShadow']>();
     try {
       for (const m of meshes) {
         keep(m);
@@ -122,6 +127,20 @@ export class ShadowWarm {
           if (p.visible) continue;
           keep(p);
           p.visible = true;
+        }
+        // three links the depth program of an instanced mesh of none, but draws nothing, so its pipeline waits for its
+        // first instance in play (the first Husk, a lock's rise, the near detail's fill). One instance is given at the
+        // draw, after the mesh's own hook, as the Husk herd counts its figures within the render; never to one with
+        // no room for an instance.
+        const im = m as THREE.InstancedMesh;
+        if (im.isInstancedMesh && im.instanceMatrix.count > 0) {
+          counts.set(im, im.count);
+          const own = im.onBeforeShadow;
+          hooks.set(im, own);
+          im.onBeforeShadow = function (...args) {
+            own.apply(this, args);
+            if (im.count === 0) im.count = 1;
+          };
         }
       }
       for (const m of others) {
@@ -153,6 +172,8 @@ export class ShadowWarm {
         o.frustumCulled = k.frustumCulled;
         o.layers.mask = k.mask;
       }
+      for (const [m, c] of counts) m.count = c;
+      for (const [o, own] of hooks) o.onBeforeShadow = own;
       renderer.setRenderTarget(before);
     }
     return true;
