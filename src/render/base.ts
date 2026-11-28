@@ -7,17 +7,20 @@ import {
 import type { Dir } from '../core/grid';
 import { FELL_ORDER } from '../people/duties';
 import { PLACE_SLOTS, placeSpot } from '../people/places';
+import { composeBase, type BaseLook } from './base/compose';
+import { fireFlicker } from './base/pure/flicker';
 import { SEAT } from './characters';
+import { setWindTime } from './gfx/wind';
 import { mergeParts, part, partsMaterial, partsMesh, type Part } from './props';
 import { SHAFT_DEPTH } from './shaft';
 import { TEXTURE_METRES, type Textures } from './textures';
 
-// The base (spec §5.3), built in code from core/baseLayout: stone and timber buildings with pitched roofs, the hatch
-// and its headframe, the pen, the fields' soil, the bell tower, the campfire, the worn paths and the forest. Every
-// building is drawn in its own frame (x along its front, +z out of it, y up) and turned into place; all of them merge
-// into one stone mesh and one flat-coloured mesh, so the whole base is a handful of draws. What grows in the fields
-// changes with their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage,
-// its rope and the crates it brings (CageView).
+// The base (spec §5.3). What buildBase draws is look C, composed from core/baseLayout in render/base (compose.ts): the
+// houses, the yard things, the forest, the grass, the paths and the fire's flames and air; this file adds the bell and
+// the campfire's light. It still holds today's prop parts (propParts: each building in its own frame, x along its front,
+// +z out of it, y up, turned into place), which no longer reach the game's base. What grows in the fields changes with
+// their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage, its rope and the
+// crates it brings (CageView).
 
 const TIMBER = 0x7a5a3a;
 const TIMBER_DARK = 0x4e3826;
@@ -418,7 +421,8 @@ export function propParts(p: BaseProp): PropParts {
 // ---------------------------------------------------------------------------------------------------------------
 // The base
 
-const FIRE_INTENSITY = 9;
+/** The campfire light's mean intensity: fireFlicker swings it about 0.82..1.18 of this. */
+export const FIRE_INTENSITY = 9;
 const FIRE_RANGE = 11;
 
 /** The bedroll, laid across the shelter by its back wall, BED_OFFSET behind where it is used (BEDROLL_ANCHOR). */
@@ -730,46 +734,30 @@ export class CageView extends THREE.Group {
   }
 }
 
-/** Everything in the base. update() makes the campfire flicker. */
+/**
+ * Everything in the base: look C composed (render/base/compose: the houses, the yard things, the forest, the grass, the
+ * paths and the fire's flames and air), the bell, and the campfire's light, the base's only light. update() moves the
+ * wind and makes the fire flicker. What moves at the hatch (CageView), the crops and the goats are drawn apart.
+ */
 export class BaseProps extends THREE.Group {
   readonly fire: THREE.PointLight;
   /** The bell, hung from its pivot (Phase 2 rings it at dusk). */
   readonly bell: THREE.Group;
-  private readonly flames: THREE.Mesh;
-  private readonly fell: (count: number) => void;
+  private readonly look: BaseLook;
 
-  constructor(tex: Textures) {
+  // The legacy textures are no longer worn here: look C wears the session's texture sets (gfx/surfaces).
+  constructor(_tex: Textures) {
     super();
     this.name = 'base';
-    const stone: Part[] = [], plain: Part[] = [];
-    for (const p of BASE_PROPS) {
-      const parts = propParts(p);
-      stone.push(...parts.stone);
-      plain.push(...parts.plain);
-    }
-    const stoneMesh = partsMesh('baseStone', stone, new THREE.MeshStandardMaterial({ map: tex.stone, vertexColors: true, roughness: 0.92 }), true);
-    const plainMesh = partsMesh('baseTimber', plain, partsMaterial());
-
     const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!;
-    this.flames = new THREE.Mesh(
-      mergeGeometries([
-        new THREE.ConeGeometry(0.3, 0.95, 7).translate(0, 0.47, 0),
-        new THREE.ConeGeometry(0.2, 0.65, 7).translate(0.16, 0.32, 0.1),
-        new THREE.ConeGeometry(0.18, 0.6, 7).translate(-0.14, 0.3, -0.1),
-      ])!,
-      new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.flames.name = 'flames';
-    this.flames.position.set(fire.x, 0.1, fire.z);
     this.fire = new THREE.PointLight(0xff9a4a, FIRE_INTENSITY, FIRE_RANGE, 2);
     this.fire.name = 'campfireLight';
     this.fire.castShadow = false;
     this.fire.position.set(fire.x, 0.9, fire.z);
 
     this.bell = bell();
-    const forest = trees();
-    this.fell = forest.fell;
-    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...forest.meshes, fireSeats(), this.flames, this.fire);
+    this.look = composeBase();
+    this.add(this.look, this.bell, this.fire);
   }
 
   /**
@@ -777,14 +765,16 @@ export class BaseProps extends THREE.Group {
    * past them all fells them all). Their boxes stay in BASE_SOLIDS either way.
    */
   setFelled(count: number): void {
-    this.fell(count);
+    this.look.forest.fell(count);
   }
 
-  /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */
+  /**
+   * The wind and the fire at `seconds` of real time: the same second always looks the same (no chance in it), and the
+   * light breathes with the flames, which read the same time from the wind's uniform. Writes two numbers; makes nothing.
+   */
   update(seconds: number): void {
-    const f = 0.5 + 0.22 * Math.sin(seconds * 11.3) + 0.14 * Math.sin(seconds * 23.7 + 1.1) + 0.14 * Math.random();
-    this.fire.intensity = FIRE_INTENSITY * (0.75 + 0.4 * f);
-    this.flames.scale.set(1, 0.75 + 0.5 * f, 1);
+    setWindTime(seconds);
+    this.fire.intensity = FIRE_INTENSITY * fireFlicker(seconds);
   }
 }
 

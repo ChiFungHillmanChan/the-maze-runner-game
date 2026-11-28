@@ -50,13 +50,13 @@ test('attaching changes no material number; one program key; a page added later 
   const { scene } = world();
   const glows = new PageGlows();
   const before = additive(scene).map((m) => {
-    const b = m as THREE.MeshBasicMaterial;
-    return [b.color.getHex(), b.opacity, b.toneMapped, b.fog, b.blending, b.transparent, b.depthWrite];
+    const b = m as THREE.MeshBasicMaterial; // the base's fire is a ShaderMaterial: no colour of its own
+    return [b.color?.getHex() ?? null, b.opacity, b.toneMapped, b.fog, b.blending, b.transparent, b.depthWrite];
   });
   glows.attach(scene);
   expect(additive(scene).map((m) => {
-    const b = m as THREE.MeshBasicMaterial;
-    return [b.color.getHex(), b.opacity, b.toneMapped, b.fog, b.blending, b.transparent, b.depthWrite];
+    const b = m as THREE.MeshBasicMaterial; // the base's fire is a ShaderMaterial: no colour of its own
+    return [b.color?.getHex() ?? null, b.opacity, b.toneMapped, b.fog, b.blending, b.transparent, b.depthWrite];
   })).toEqual(before);
   for (const m of [...materials(scene)].filter((x) => glows.isGained(x))) expect(m.customProgramCacheKey()).toBe(PAGE_GLOW_KEY);
   const late = buildPage(W.pages.find((pp) => pp.cell >= 0)!, tex);
