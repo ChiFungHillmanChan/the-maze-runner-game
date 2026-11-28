@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -21,6 +22,7 @@ import { createWorld } from '../../src/core/world';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt, type Sky } from '../../src/render/sky';
 import { makeAware } from '../../src/render/gfx/aware';
+import { CANYON } from '../../src/render/maze/stone';
 import { Surfaces, sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { setKey } from '../../src/render/gfx/paint/sets';
 import { ATTIRE_LAYERS } from '../../src/render/gfx/paint/peopleSets';
@@ -798,6 +800,23 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(dome.material.uniforms.skyDim.value).toBe(1);
   });
 
+  test('stage 3 Task 12: the canyon\'s dim is the same k as the fog\'s and the dome\'s, written from the frame, never compounded', () => {
+    const { kit } = rig('high');
+    const dome = kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const sky = skyAt({ day: 2, phase: 'dusk', t: 30 });
+    const k = 0.05 + 0.95 * 0.4;
+    applySky(sky, kit.lights, kit.scene);
+    kit.dimLights(0.4);
+    expect(CANYON.uDim.value).toBeCloseTo(k, 12);
+    expect(CANYON.uDim.value).toBeCloseTo(dome.material.uniforms.skyDim.value, 12); // the dome's k
+    expect(CANYON.uDim.value).toBeCloseTo(kit.lights.sun.intensity / sky.sunIntensity, 12); // the lights' k
+    kit.dimLights(0.4); // a second call in the frame: unchanged
+    expect(CANYON.uDim.value).toBeCloseTo(k, 12);
+    applySky(sky, kit.lights, kit.scene); // the next frame's sky puts it back
+    expect(CANYON.uDim.value).toBe(1);
+    kit.dispose();
+  });
+
   test('R4-A14: the pages\' glows are gained as they join the scene; the sky hook sets the gain from the Sky', () => {
     const { kit } = rig('high');
     const world = createWorld(7), tex = makeTextures();
@@ -1169,6 +1188,68 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.applyGraphics(low, 1);
       expect(n).toEqual({ sky: 1, graphics: 1 });
       expect(listeners(kit.scene)).toEqual(before);
+      kit.dispose();
+    });
+
+    test('an aware thing hears the eye before each draw, from the camera as it stands then (stage 3 Task 12)', () => {
+      const { kit, fake } = rig(presetValues('high', DESKTOP)), eyes: number[][] = [], drawn: number[] = [];
+      kit.scene.add(makeAware(new THREE.Group(), { eye: (x, z) => void (eyes.push([x, z]), drawn.push(fake.draws.length)) }));
+      kit.camera.position.set(3, 1.7, -9);
+      kit.draw();
+      kit.placeCamera({ x: 40, y: 2, z: 80, lookX: 0, lookY: 0, lookZ: 0, fov: 50 });
+      kit.draw();
+      expect(eyes).toEqual([[3, -9], [40, 80]]);
+      expect(drawn[0]).toBe(0); // told before the first frame was drawn, not after
+      expect(drawn[1]).toBeGreaterThan(0);
+      kit.placeEye({ x: -7, z: 12, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      expect(eyes.at(-1)).toEqual([-7, 12]);
+      kit.dispose();
+    });
+
+    test('a thing taken out of the scene hears no more eyes; 1,000 draws make 1,000 calls to each thing', () => {
+      const { kit } = rig(presetValues('low', DESKTOP)), n = { a: 0, b: 0, none: 0 };
+      const a = makeAware(new THREE.Group(), { eye: () => void n.a++ });
+      const b = makeAware(new THREE.Group(), { eye: () => void n.b++ });
+      kit.scene.add(a, b, makeAware(new THREE.Group(), { sky: () => void n.none++ })); // no eye hook: skipped, no throw
+      for (let i = 0; i < 1000; i++) kit.draw();
+      expect(n).toEqual({ a: 1000, b: 1000, none: 0 });
+      kit.scene.remove(a);
+      for (let i = 0; i < 10; i++) kit.draw();
+      expect(n).toEqual({ a: 1000, b: 1010, none: 0 });
+      kit.dispose();
+      kit.draw(); // a disposed scene tells nothing
+      expect(n.b).toBe(1010);
+    });
+
+    test('the eye walk makes no object, array or closure: it is an index loop over the scene\'s own list', () => {
+      const src = readFileSync('src/render/scene.ts', 'utf8');
+      const from = src.indexOf('// ---- the eye walk'), to = src.indexOf('// ---- end of the eye walk');
+      expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
+      const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(code).toContain('.eye?.(');
+      expect(code).toMatch(/for \(let i = 0; i < aware\.length; i\+\+\)/);
+      expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|\bof\b/);
+      expect(code).not.toMatch(/[=(,:?]\s*[[{]/);
+      expect(code).not.toMatch(/\breturn\s*[[{]/);
+    });
+
+    test('a scene\'s dark dims the canyon, and the next sky puts it back (stage 3 Task 12)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      const sky = skyAt({ day: 1, phase: 'night', t: 60 });
+      applySky(sky, kit.lights, kit.scene);
+      expect(CANYON.uDim.value).toBe(1);
+      kit.dimLights(0);
+      expect(CANYON.uDim.value).toBeLessThan(0.3);
+      expect(CANYON.uDim.value).toBeCloseTo(0.05, 12);
+      kit.dimLights(0); // written, not multiplied in
+      expect(CANYON.uDim.value).toBeCloseTo(0.05, 12);
+      kit.dimLights(0.5);
+      expect(CANYON.uDim.value).toBeCloseTo(0.05 + 0.95 * 0.5, 12);
+      applySky(sky, kit.lights, kit.scene);
+      expect(CANYON.uDim.value).toBe(1);
+      kit.dimLights(1);
+      expect(CANYON.uDim.value).toBe(1);
       kit.dispose();
     });
 

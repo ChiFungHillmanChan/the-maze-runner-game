@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { awareIn } from '../render/gfx/aware';
 import { PAINT_NAMES } from '../render/gfx/painters';
 import { presetValues, type GraphicsValues, type Preset } from '../render/gfx/settings';
 import { sessionSurfaces } from '../render/gfx/surfaces';
@@ -20,8 +19,8 @@ import { lumaOf, shotPreset } from './shots';
 // speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles, settled}` per view (?only=<view,view> picks
 // some; settled is whether every texture and load it waited for was in; an exhibit with regions adds regions: {name: {mean,
 // p10, rgb, px} | null}, each region's pixels at the frame's full size, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits
-// ?wait=<s> seconds at most for them (30 by default). There is no ground slab: an exhibit brings its own floor. Before every draw each
-// aware thing is told where the eye is (Aware.eye). Without shots=1 it shows the first exhibit; T changes the light, E the exhibit.
+// ?wait=<s> seconds at most for them (30 by default). There is no ground slab: an exhibit brings its own floor. The scene tells every aware thing
+// where the eye is before each draw (Aware.eye), the values as it joins and the sky at each applySky. Without shots=1 it shows the first exhibit; T changes the light, E the exhibit.
 
 /** Frames drawn before a view is read: the wind moves on, and late textures and shaders are in. */
 const VIEW_FRAMES = 30;
@@ -55,13 +54,12 @@ const exhibits: Exhibit[] = Object.entries(modules)
   .sort((a, b) => a.name.localeCompare(b.name));
 
 /**
- * One exhibit's scene: the kit and the exhibit's root, and the root's aware things, which the page tells where the eye
- * is; the scene tells them the values as they join it and the sky at each applySky (the scene hooks).
+ * One exhibit's scene: the kit and the exhibit's root. The scene tells the root's aware things the values as they join it,
+ * the sky at each applySky and where the eye is before each draw (the scene hooks).
  */
 interface Stage {
   exhibit: Exhibit;
   view: SceneKit;
-  aware: ReturnType<typeof awareIn>;
   dispose(): void;
 }
 
@@ -92,15 +90,11 @@ async function run(): Promise<void> {
     const view = createScene(renderer, values);
     const root = exhibit.build({ values });
     view.scene.add(root);
-    return { exhibit, view, aware: awareIn(root), dispose: () => view.dispose() };
+    return { exhibit, view, dispose: () => view.dispose() };
   });
 
-  /** Draws `stage`'s frame, its aware things first told where the eye is. */
-  const draw = (stage: Stage): void => {
-    const { x, z } = stage.view.camera.position;
-    for (const a of stage.aware) a.eye?.(x, z);
-    stage.view.draw();
-  };
+  /** Draws `stage`'s frame: the scene tells its aware things where the eye is first. */
+  const draw = (stage: Stage): void => stage.view.draw();
 
   /**
    * Puts `stage` in the light of `time` (the lantern lit or not) and the camera at its exhibit's eye; its shaders are

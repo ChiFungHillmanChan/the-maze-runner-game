@@ -16,6 +16,7 @@ import { skyHooks } from './gfx/skyHook';
 import { fogDensity } from './gfx/skyLook';
 import { sessionSurfaces } from './gfx/surfaces';
 import { holdDisplaySets } from './gfx/unlit';
+import { setCanyonDim } from './maze/stone';
 import type { Tier } from './quality';
 import { mixHex, skyAt, type Sky } from './sky';
 
@@ -280,6 +281,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     lightShare.night = s.night;
     lightShare.sun = s.sunDir.y;
     lightShare.dim = 1; // until a scene's dimLights, after applySky
+    setCanyonDim(1); // the canyon's mist, bounce and sheets the same: dimLights, after this, writes their k
     renderer.toneMappingExposure = s.exposure;
     fogHex = s.fogColor;
     fog.color.setHex(fogHex);
@@ -390,6 +392,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     // in, so they cannot compound; the story's held pieces (gfx/unlit) are not dimmed, the shaft's lamps go by setLamp.
     fog.color.setHex(fogHex).multiplyScalar(k);
     sky.dim(k);
+    setCanyonDim(k); // the canyon's mist, bounce and sheets by the same k, written, never multiplied in
     // The light from the sky by the same k. Multiplied in, as the lights are, and as safely: the sky hook's env.update
     // sets it from the Sky every frame, and Game calls applySky, then dimLights, so it cannot compound (R5-2).
     scene.environmentIntensity *= k;
@@ -418,7 +421,17 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
-  const draw = (): void => finish.draw(drawScene);
+  // Made once, as drawScene is. Task 15's placed fog colour is written in this walk's neighbour, from the camera as it stands.
+  const tellEye = (): void => {
+    // ---- the eye walk: by index over the aware list; nothing is made
+    const x = camera.position.x, z = camera.position.z;
+    for (let i = 0; i < aware.length; i++) aware[i].eye?.(x, z);
+    // ---- end of the eye walk
+  };
+  const draw = (): void => {
+    tellEye(); // after placeEye or placeCamera, before the frame: each aware thing hears where the eye is now
+    finish.draw(drawScene);
+  };
   const compileWaiting = (): Promise<unknown> => renderer.compileAsync(scene, camera);
   const compilePlain = (): Set<THREE.Material> => renderer.compile(scene, camera);
   const compileAgain = (): Set<THREE.Material> => finish.compile(compilePlain);
