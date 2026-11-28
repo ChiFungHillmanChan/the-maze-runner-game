@@ -84,6 +84,7 @@ for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'create
 
 /**
  * unlock(), and the graph's build it puts off to the next task, run now: for a test that wants the graph built. The
+ * window in which a one-shot takes a resume still in flight as running (AudioEngine.waking) runs out with it. The
  * timers are faked only around the call, unless the test faked them itself, in which case its other timers due now
  * run too.
  */
