@@ -12,8 +12,10 @@ import {
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
   gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, landmarkView, longIvyView, type ShotReading,
-  S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache,
+  S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
+import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
+import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
 import { placeShare } from '../../src/render/maze/pure/shade';
 import { trapCellOk } from '../../src/story/sites';
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
@@ -456,9 +458,10 @@ test('addedPrograms names the programs made since `before` (by identity), each b
   expect(addedPrograms(before, [wall, p('MeshStandardMaterial', 'a,b,c,mz:wall')])).toHaveLength(1); // a new program, same key
 });
 
-test("stage 3 Task 15's views come last: the dusk deep in a corridor, level and looking up, through a gate, the Yard's wall tops, a north-south corridor at noon and morning, the rescue's dawn at the scene's dark and lighter", () => {
+test("stage 3 Task 15's views come last: the dusk deep in a corridor, level and looking up, through a gate, the Yard's wall tops, a north-south corridor at noon and morning, the rescue's dawn at the scene's dark and lighter, and a long corridor's dusk clear of every door", () => {
   expect(S3_T15_VIEWS).toEqual([
     'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
+    'corridor-dusk-deep',
   ]);
   expect(SHOTS.slice(-S3_T15_VIEWS.length)).toEqual(S3_T15_VIEWS);
   expect(shotsWanted('?shots=1&only=gate-dusk,maze-dusk')).toEqual(['maze-dusk', 'gate-dusk']);
@@ -520,6 +523,55 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     expect(rescueCache(walls, from, 7, () => true)).toBeNull();
     run(walls, end, 'E', 1); // no longer a dead end: its east neighbour is one, but its way out runs a single step
     expect(rescueCache(walls, from, 2, () => true)).toBeNull();
+  });
+
+  test('corridor-dusk-deep is the last view, and no view before it moves, in SHOTS or in the order they are shot (shotOrder)', () => {
+    expect(SHOTS.at(-1)).toBe('corridor-dusk-deep');
+    expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
+    const before = SHOTS.slice(0, -1); // SHOTS as it was
+    expect(shotOrder(SHOTS).slice(-2)).toEqual(['corridor-dusk-deep', 'ending']); // shot last before the ending
+    expect(shotOrder(SHOTS).filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
+  });
+
+  test('deepView takes the cells it may stand in (`ok`); without one, the corridor\'s full fog as before (maze-dusk)', () => {
+    const walls = shut();
+    const a = run(walls, from, 'N', 3); // 12 m in: the full fog
+    run(walls, a, 'W', 3);
+    const b = run(walls, a, 'E', 1);
+    run(walls, b, 'N', 4);
+    expect(deepView(walls, from, 3)).toEqual({ cell: a, d: 'W' });
+    expect(deepView(walls, from, 3, (c) => c !== a)).toEqual({ cell: b, d: 'N' }); // a kept out: the next with a way on
+    expect(deepView(walls, from, 3, () => false)).toBeNull();
+  });
+
+  test('clearOfDoors: in the corridor\'s own placed fog and DEEP_CLEAR m or more from every door; doorsOf: the Yard\'s four gates, the exit and the core door', () => {
+    expect(DEEP_CLEAR).toBe(20);
+    const world = createWorld(BENCH_SEED), doors = doorsOf(world);
+    const { cell, side } = world.exit, e = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const [p, q] = edgeCells(world.base.sealed.door).map(cellCenter);
+    expect(doors).toEqual([...YARD_GATES, { x: e.x + ux * (CONFIG.CELL / 2), z: e.z + uz * (CONFIG.CELL / 2) }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }]);
+    const exitIn = cell, coreIn = edgeCells(world.base.sealed.door)[0];
+    expect(clearOfDoors(doors, exitIn)).toBe(false); // the exit's own cell, 2 m from its door
+    expect(clearOfDoors(doors, coreIn)).toBe(false);
+    expect(clearOfDoors(doors, from)).toBe(false); // outside the north gate
+    expect(clearOfDoors(doors, cellIdx(MID, CONFIG.YARD_MIN - 6))).toBe(true); // 22 m out: the corridor's own fog, the gate 22 m off
+    expect(clearOfDoors(doors, cellIdx(MID, CONFIG.YARD_MIN - 5))).toBe(false); // 18 m out: under 20
+  });
+
+  test('on the shots\' seed, at dusk, corridor-dusk-deep stands 20 m or more from every gate, the exit and the core door, in the corridor\'s own fog, looking down DEEP_LONG steps or more', () => {
+    expect(DEEP_LONG).toBeGreaterThanOrEqual(8); // a long corridor, as maze-dusk.jpg looks down: 32 m or more
+    const world = createWorld(BENCH_SEED), walls = wallsAt(world, { day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }, newRun());
+    const v = deepView(walls, from, DEEP_LONG, (c) => clearOfDoors(doorsOf(world), c))!;
+    expect(v).not.toBeNull();
+    const at = cellCenter(v.cell);
+    // every door, worked out here and not through doorsOf: the Yard's gates, the exit's door on its outer wall, the core door
+    const { cell, side } = world.exit, e = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const [p, q] = edgeCells(world.base.sealed.door).map(cellCenter);
+    const doors = [...YARD_GATES, { x: e.x + ux * 2, z: e.z + uz * 2 }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }];
+    const nearest = Math.min(...doors.map((g) => Math.hypot(at.x - g.x, at.z - g.z)));
+    expect(nearest).toBeGreaterThanOrEqual(20);
+    expect(placedShare(at.x, at.z)).toBe(1);
+    expect(openSteps(walls, v.cell, v.d)).toBeGreaterThanOrEqual(DEEP_LONG);
   });
 
   test('on the shots\' seed, at the views\' times, every one finds its place: so none is skipped', () => {
