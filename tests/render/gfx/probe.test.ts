@@ -1,8 +1,47 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CONFIG } from '../../../src/config';
 import { FRAME_FIT_MS, GPU_FIT_MS, frameMs, medianMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
+import { HELD_DAY, heldIntensity } from '../../../src/render/gfx/envPolicy';
 import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import type { Device } from '../../../src/render/gfx/settings';
+import { SkyDome } from '../../../src/render/gfx/skyDome';
+import { skyLight } from '../../../src/render/gfx/skyLight';
+import { fogDensity } from '../../../src/render/gfx/skyLook';
+import { skyAt } from '../../../src/render/sky';
+
+/**
+ * The light from the sky's baker and its warm step (gfx/envLight): Node has no WebGL to bake with, so each bake is a
+ * map that counts its disposes, and each bake, timed bake and warm step goes into `log` (the rig's, once one is made).
+ */
+const envMock = vi.hoisted(() => ({
+  log: [] as string[],
+  maps: [] as { texture: unknown; disposed: number }[],
+}));
+vi.mock('../../../src/render/gfx/envLight', async (orig) => {
+  const real = await orig<typeof import('../../../src/render/gfx/envLight')>();
+  const THREE = await import('three');
+  return {
+    ...real,
+    warmEnv: () => void envMock.log.push('warmEnv'),
+    pmremBaker: () => ({
+      bake: () => {
+        envMock.log.push('bake');
+        const map = { texture: new THREE.Texture(), disposed: 0, dispose() { this.disposed++; } };
+        envMock.maps.push(map);
+        return map;
+      },
+      timeBake: () => (envMock.log.push('timed'), 1),
+      release: () => void envMock.log.push('release'),
+    }),
+  };
+});
+
+/** The sky the test is drawn under: dusk, as the shots tool's dusk views (spec §6.4). */
+const DUSK = skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 });
+/** The least renderer the test's light from the sky is built on: whether it can draw into half-float targets. */
+const lightOn = (float: boolean): THREE.WebGLRenderer =>
+  ({ extensions: { has: (name: string) => float && name === 'EXT_color_buffer_float' } }) as unknown as THREE.WebGLRenderer;
 
 test('A9: the slabs and the ground come with bounding spheres that hold every instance, so three never computes them', () => {
   const kit = buildProbeScene(16 / 9);
@@ -27,6 +66,53 @@ test('A9: the slabs and the ground come with bounding spheres that hold every in
     }
   } finally {
     kit.dispose();
+  }
+});
+
+test('the test scene is lit as a run is: a sky dome, exponential fog, an environment', () => {
+  envMock.log = [];
+  envMock.maps = [];
+  const s = buildProbeScene(16 / 9);
+  try {
+    expect(s.sky).toBeInstanceOf(SkyDome);
+    expect(s.scene.children).toContain(s.sky.group); // the dome, its stars and its moon
+    const sun = s.sky.dayMaterial.uniforms.sunPosition.value as THREE.Vector3;
+    expect(sun.toArray()).toEqual([DUSK.sunDir.x, DUSK.sunDir.y, DUSK.sunDir.z]); // at dusk
+    expect(s.scene.fog).toBeInstanceOf(THREE.FogExp2);
+    const fog = s.scene.fog as THREE.FogExp2;
+    expect(fog.color.getHex()).toBe(DUSK.fogColor);
+    expect(fog.density).toBeCloseTo(fogDensity(DUSK.fogFar), 12);
+    expect([s.sun.color.getHex(), s.sun.intensity]).toEqual([DUSK.sunColor, DUSK.sunIntensity]); // applySky's lights
+    expect(s.scene.environment).toBeNull(); // the light from the sky is built later (prepare, R6-2)
+    s.light(lightOn(true));
+    // Held: the day map and the night map, and no timed bake; the dome the warm step kept is not let go here (R5-14).
+    expect(envMock.log).toEqual(['bake', 'bake']);
+    expect(s.scene.environment).toBe(envMock.maps[0].texture); // dusk holds the day's map, scaled to dusk's light
+    expect(s.scene.environmentIntensity).toBeCloseTo(heldIntensity(DUSK.env, skyLight(DUSK), skyLight(skyAt(HELD_DAY))), 12);
+    expect(sun.toArray()).toEqual([DUSK.sunDir.x, DUSK.sunDir.y, DUSK.sunDir.z]); // back at dusk after baking the night
+    s.light(lightOn(true));
+    expect(envMock.log).toHaveLength(2); // once
+  } finally {
+    s.dispose();
+  }
+  expect(envMock.maps.map((m) => m.disposed)).toEqual([1, 1]);
+  expect(s.scene.environment).toBeNull();
+});
+
+test('R5-10: without half-float targets the test bakes nothing, as a run there does: the hemisphere carries the sky\'s share', () => {
+  envMock.log = [];
+  envMock.maps = [];
+  const s = buildProbeScene(16 / 9);
+  try {
+    const hemi = s.scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
+    const ambient = hemi.intensity;
+    expect(ambient).toBe(DUSK.ambient);
+    s.light(lightOn(false));
+    expect(envMock.log).toEqual([]);
+    expect(s.scene.environment).toBeNull();
+    expect(hemi.intensity).toBeGreaterThan(ambient);
+  } finally {
+    s.dispose();
   }
 });
 
@@ -94,7 +180,8 @@ const APPLE = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version
  * `gpuMs`: the context is WebGL2 with a GPU timer whose every query reads `gpuMs`, its results ready two looks after the
  * frame ends (they lag, as a real timer's do). Without it the context has no timer.
  */
-function rigProbe(opts: { gpuMs?: number } = {}): Rigged {
+function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
+  const float = opts.float ?? true;
   let frames = [16];
   let hitch: { after: number; ms: number } | null = null;
   const sizes: string[] = [];
@@ -106,6 +193,8 @@ function rigProbe(opts: { gpuMs?: number } = {}): Rigged {
   let drawnSince = 0; // frames drawn since the last compile
   let scene: THREE.Object3D | null = null;
   const log: string[] = [];
+  envMock.log = log;
+  envMock.maps = [];
   const TIMER = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
   /** Each query: how many looks (getQueryParameter for availability) it has had since it ended; -1 while open. */
   const looks = new Map<object, number>();
@@ -153,6 +242,7 @@ function rigProbe(opts: { gpuMs?: number } = {}): Rigged {
     getClearAlpha: () => 1,
     setClearColor: () => {},
     renderLists: { dispose: () => {} },
+    extensions: { has: (name: string) => float && name === 'EXT_color_buffer_float' },
     render: (s: THREE.Object3D) => {
       scene = s;
       log.push(drawnSince === 0 ? 'first' : 'draw');
@@ -190,6 +280,9 @@ function rigProbe(opts: { gpuMs?: number } = {}): Rigged {
     scene: () => scene,
   };
 }
+
+/** Every preset's frames take `ms`. */
+const rigFrames = (rig: Rigged, ms: number): void => rig.setFrameMs(ms);
 
 /** Runs the test to its end on the fake clock; `after` lets something happen at `at` ms. */
 async function probeFor(
@@ -326,15 +419,55 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(after).toEqual(['task', 'task', 'task']);
   });
 
-  test('the test meshes skip frustum culling: each is one draw, always in view', async () => {
+  test('the test meshes skip frustum culling: each is one draw, always in view; the sky\'s are at infinity, unculled too', async () => {
     const rig = rigProbe();
     await probeFor(rig);
     const meshes: THREE.Mesh[] = [];
     rig.scene()!.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
     });
-    expect(meshes).toHaveLength(2); // the slabs and the ground
-    expect(meshes.map((m) => m.frustumCulled)).toEqual([false, false]);
+    const own = meshes.filter((m): m is THREE.InstancedMesh => m instanceof THREE.InstancedMesh);
+    expect(own.map((m) => m.count)).toEqual([2000, 1]); // the slabs and the ground, as before the new look (R6-5)
+    expect(meshes.map((m) => m.name).filter(Boolean)).toEqual(['skyDome', 'skyMoon']);
+    expect(meshes).toHaveLength(4);
+    expect(meshes.map((m) => m.frustumCulled)).toEqual([false, false, false, false]);
+  });
+
+  test('R6-2: the light from the sky is built after the first task break, once the warm step has run, before the first compile', async () => {
+    const rig = rigProbe();
+    let out: Measured[] | null = null;
+    void runProbe(rig.r, { touch: false, shortSide: 900 }, new AbortController().signal).then((m) => (out = m));
+    expect(rig.log).toEqual([]); // nothing in the call's own task: the title paints first
+    for (let i = 0; i < 400 && out === null; i++) await vi.advanceTimersByTimeAsync(100);
+    expect(out).toHaveLength(1);
+    // The warm step first, so the PMREM shaders compile once (warmWhenIdle holds it while the test runs); held, two
+    // bakes and no timed one; then the scene's compile.
+    expect(rig.log.slice(0, 4)).toEqual(['warmEnv', 'bake', 'bake', 'compile']);
+    expect(rig.log.filter((e) => e === 'bake' || e === 'timed' || e === 'release')).toEqual(['bake', 'bake']);
+  });
+
+  test('R6-2: the light from the sky and the sky dome are freed on every way out', async () => {
+    const domes = vi.spyOn(SkyDome.prototype, 'dispose');
+    const done = rigProbe();
+    await probeFor(done);
+    expect(envMock.maps.map((m) => m.disposed)).toEqual([1, 1]);
+    expect(domes).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+    const stop = new AbortController();
+    const aborted = rigProbe();
+    rigFrames(aborted, 34);
+    await probeFor(aborted, stop.signal, { ms: 1000, act: () => stop.abort() });
+    expect(envMock.maps.map((m) => m.disposed)).toEqual([1, 1]);
+    expect(domes).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+    const thrown = rigProbe();
+    thrown.onFirstDraw(() => {
+      throw new Error('a lost draw');
+    });
+    expect((await probeFor(thrown)).out).toEqual([]);
+    expect(envMock.maps.map((m) => m.disposed)).toEqual([1, 1]);
+    expect(domes).toHaveBeenCalledTimes(3);
+    domes.mockRestore();
   });
 
   test('R22b: one 214 ms hitch among fast frames no longer fails a preset', async () => {

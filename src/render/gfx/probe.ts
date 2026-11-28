@@ -1,10 +1,18 @@
 import * as THREE from 'three';
+import { CONFIG } from '../../config';
 import { applyGraphics } from '../scene';
+import { applySky, skyAt } from '../sky';
 import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, medianMs, type Measured } from './auto';
+import { EnvLight, pmremBaker, warmEnv, type EnvBaker } from './envLight';
+import { HELD_DAY, HELD_NIGHT } from './envPolicy';
+import { floatTargets } from './finish';
 import { presetValues, type Device, type Preset } from './settings';
+import { SkyDome } from './skyDome';
+import { fogDensity } from './skyLook';
 
 // Auto's measuring half: draws a fixed test scene into the real canvas (behind the opaque title screen) at each preset and
-// times it. Browser only. The verdict is pure code in auto.ts.
+// times it. Browser only. The verdict is pure code in auto.ts. The scene is lit as a run is (R6-5): the sky dome at dusk
+// (spec §6.4), exponential fog and a held light from the sky.
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -79,7 +87,27 @@ export interface ProbeScene {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   sun: THREE.DirectionalLight;
+  /** The sky dome, at dusk. */
+  sky: SkyDome;
+  /**
+   * Builds the light from the sky on `r`, once (prepare, R6-2): held, as a run on a machine that cannot bake in play,
+   * so its day and night maps are baked and no bake is timed; off where `r` cannot draw into half-float targets, as a
+   * run there is (R5-10), baking nothing.
+   */
+  light(r: THREE.WebGLRenderer): void;
   dispose(): void;
+}
+
+/** The sky the test is drawn under: dusk (spec §6.4), as the shots tool's dusk views. */
+const DUSK_AT = { day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 } as const;
+
+/**
+ * The renderer's baker without its release: the dome warmEnv kept is the first run's to let go, once that run has
+ * baked with its own, so the sky program it compiled is still there for it (R5-14).
+ */
+function keepingBaker(r: THREE.WebGLRenderer): EnvBaker {
+  const baker = pmremBaker(r);
+  return { bake: (s) => baker.bake(s), timeBake: (s) => baker.timeBake(s) };
 }
 
 /** The slabs' grid: COLS across by ROWS deep, PITCH m apart, the first column at x = -160 and the first row at z = 40. */
@@ -91,14 +119,18 @@ const slabX = (col: number): number => (col - COLS / 2) * PITCH;
 const slabZ = (row: number): number => 40 - row * PITCH;
 
 /**
- * 2,000 wall slabs (4 x 30 x 0.5 m) in a corridor grid on a 200 m ground, a shadowed sun, a sky light and fog. Exported
- * for its test.
+ * 2,000 wall slabs (4 x 30 x 0.5 m) in a corridor grid on a 200 m ground, a shadowed sun and a sky light, under the
+ * sky dome at dusk in its exponential fog, as a run's scene has them (createScene's sky hook, set once: the sky is
+ * still). The light from the sky comes later (light). Exported for its test.
  */
 export function buildProbeScene(aspect: number): ProbeScene {
-  const sky = new THREE.Color(0xb4cbdc);
+  const dusk = skyAt(DUSK_AT);
   const scene = new THREE.Scene();
-  scene.background = sky;
-  scene.fog = new THREE.Fog(sky, 15, 150);
+  scene.background = new THREE.Color(); // covered by the dome, as a run's: applySky sets it
+  scene.fog = new THREE.FogExp2(dusk.fogColor, fogDensity(dusk.fogFar));
+  const sky = new SkyDome();
+  sky.set(dusk);
+  scene.add(sky.group);
   const tex = noiseTexture();
   const slabGeo = new THREE.BoxGeometry(4, 30, 0.5);
   const slabMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
@@ -144,13 +176,26 @@ export function buildProbeScene(aspect: number): ProbeScene {
   sun.shadow.camera.far = 250;
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0005;
-  scene.add(sun, sun.target, new THREE.HemisphereLight(0xb4cbdc, 0x554433, 0.8));
+  const hemi = new THREE.HemisphereLight(0xb4cbdc, 0x554433, 0.8);
+  scene.add(sun, sun.target, hemi);
+  applySky(dusk, { hemi, sun }, scene); // the lights' colours and strengths, and the background: the fog is ours
   const camera = new THREE.PerspectiveCamera(70, aspect, 0.1, 250);
   camera.position.set(4, 1.7, 30);
   camera.lookAt(4, 1.7, -200);
+  let env: EnvLight | null = null;
   return {
-    scene, camera, sun,
+    scene, camera, sun, sky,
+    light(r) {
+      if (env !== null) return;
+      env = new EnvLight(scene, sky, keepingBaker(r), floatTargets(r) ? 'held' : 'off');
+      env.build(skyAt(HELD_DAY), skyAt(HELD_NIGHT)); // as a run's first compile: before the lit materials compile for it
+      sky.set(dusk); // the build leaves the dome at the night it baked last
+      env.update(dusk, performance.now()); // the map dusk holds, at dusk's light
+      hemi.intensity = dusk.ambient + env.hemi; // off, the hemisphere carries the sky's share, as the sky hook adds it
+    },
     dispose() {
+      env?.dispose(); // its maps, the PMREM targets
+      sky.dispose();
       slabs.dispose();
       slabGeo.dispose();
       slabMat.dispose();
@@ -263,6 +308,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     let pause: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     let kit: ProbeScene | undefined;
+    /** Whether the light from the sky is built: in the first preset's prepare (R6-2). */
+    let lit = false;
     const timer = makeGpuTimer(r, (tag, ms) => {
       if (tag === idx && measuring) {
         gpuSamples.push(ms);
@@ -327,16 +374,30 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       return true;
     };
     let preparing = false;
+    /** A task break: the title paints, and input is heard. */
+    const breathe = (): Promise<void> => new Promise<void>((go) => setTimeout(go, 0));
     /**
      * Starts a preset: applies it, lets the page breathe, and compiles the scene's programs for it without blocking
-     * (compileAsync), so the frames timed never include a compile; then the frame loop goes on.
+     * (compileAsync), so the frames timed never include a compile; then the frame loop goes on. The first preset's
+     * builds the light from the sky first, each step in a task of its own (R6-2): the warm step's throwaway bake if it
+     * has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM shaders' compile
+     * in its own bakes, and the first run again for its sky's), then the held maps.
      */
     const prepare = async (): Promise<void> => {
       preparing = true;
       try {
         begin();
-        await new Promise<void>((go) => setTimeout(go, 0));
+        await breathe();
         if (stopped()) return;
+        if (!lit) {
+          warmEnv(r); // nothing if it has run, or a run has baked: the shaders are built once
+          await breathe();
+          if (stopped()) return;
+          kit!.light(r);
+          lit = true;
+          await breathe();
+          if (stopped()) return;
+        }
         try {
           await r.compileAsync(kit!.scene, kit!.camera);
         } catch (e) {
