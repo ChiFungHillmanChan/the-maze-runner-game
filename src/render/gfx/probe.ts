@@ -5,7 +5,7 @@ import { applySky, skyAt } from '../sky';
 import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, medianMs, type Measured } from './auto';
 import { EnvLight, pmremBaker, warmEnv, type EnvBaker } from './envLight';
 import { HELD_DAY, HELD_NIGHT } from './envPolicy';
-import { Finish, floatTargets } from './finish';
+import { Finish, floatTargets, type FinishHold } from './finish';
 import { FULL_LIGHT } from './finishPasses';
 import { finishPlan, type FinishPlan } from './finishPlan';
 import { presetValues, type Device, type GraphicsValues, type Preset } from './settings';
@@ -38,12 +38,14 @@ const MEASURE = 60;
 const MIN_EARLY = 10;
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
- * Building the scene, each preset's compile (prepare) and each preset's first frame, which compiles what compileAsync
- * cannot (the shadow depth programs), do not.
+ * Building the scene, each preset's compile (prepare, its warm draws too) and each preset's first frame, which builds
+ * whatever those missed, do not.
  */
 const DEADLINE_MS = 8000;
 /** How long the test may take in all, from the call, however slow its compiles. */
 const WALL_CAP_MS = 20_000;
+/** The longest a step waits for an idle slice: a page never idle still gets its test. */
+const IDLE_WAIT_MS = 200;
 const SLOTS = 6;
 
 /** A 512 px noise texture from an integer hash, so the same every time. */
@@ -278,7 +280,8 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
 /**
  * Draws the test scene at High (or the cap for the chip and the device, R22a), Medium, then Low, stopping at the first
  * preset that fits, and resolves what it measured. Each preset is drawn and compiled through the renderer's Finish on
- * its own plan (finishFor). Always restores the renderer, and the Finish as it found it (R6-1): a run's binding, plan,
+ * its own plan (finishFor), lent to the test meanwhile, so a run's compile then (its people's kit, during Test again)
+ * is still the run's (R6-7). Always restores the renderer, and the Finish as it found it (R6-1): a run's binding, plan,
  * size and compile state during Test again, or nothing bound, its targets freed. What it resolves:
  * - The presets measured, ending at the first that fits or at Low.
  * - Cut short, by DEADLINE_MS of frames that measure or WALL_CAP_MS from the call: the presets measured, then the one in
@@ -319,11 +322,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     let pause: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     let kit: ProbeScene | undefined;
-    /** The session's one Finish, which the frames are drawn through, and what it held when the test took it (R6-1). */
+    /** The session's one Finish, which the frames are drawn through, and what it held when lent to the test (R6-1). */
     const fin = Finish.for(r);
-    const held = fin.hold();
-    /** Whether the test has bound the Finish to its scene, so has it to give back. */
-    let took = false;
+    /** Set once the Finish is lent to the test's scene: the test has it to give back. */
+    let held: FinishHold | null = null;
     const float = floatTargets(r);
     const buffer = new THREE.Vector2();
     /** Made once: a frame allocates nothing. */
@@ -360,7 +362,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       }
       try {
         // Unless a run has bound it since (a run starting stops the test first, so none should have): then it is the run's.
-        if (took && fin.hold().bound?.scene === kit?.scene) fin.restore(held);
+        if (held !== null && fin.hold().bound?.scene === kit?.scene) fin.restore(held);
       } catch (e) {
         console.warn('[shiftwall] graphics test: the frame\'s finish could not be put back as it was', e);
       }
@@ -401,32 +403,43 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       return true;
     };
     let preparing = false;
-    /** A task break: the title paints, and input is heard. */
-    const breathe = (): Promise<void> => new Promise<void>((go) => setTimeout(go, 0));
     /**
-     * Starts a preset: applies it, lets the page breathe, and compiles the scene's programs for it without blocking
-     * (compileAsync), so the frames timed never include a compile; then the frame loop goes on. The first preset's
-     * builds the light from the sky first, each step in a task of its own (R6-2): the warm step's throwaway bake if it
-     * has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM shaders' compile
-     * in its own bakes, and the first run again for its sky's), then the held maps.
+     * A task of its own for the next step, as the warm steps have (warmWhenIdle): the page's next idle slice, at the
+     * latest IDLE_WAIT_MS on, or the next task where the browser has no idle callbacks. The title paints between.
+     */
+    const slice = (): Promise<void> => new Promise<void>((go) => {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(() => go(), { timeout: IDLE_WAIT_MS });
+      else setTimeout(go, 0);
+    });
+    /**
+     * Starts a preset: applies it, and builds every program its frames draw with before the first of them, a step per
+     * idle slice, so no step holds the title (R6-7) and the frames timed never include a compile; then the frame loop
+     * goes on. The first preset's builds the light from the sky first, each a step (R6-2): the warm step's throwaway
+     * bake if it has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM
+     * shaders' compile in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
+     * compile, in its steps (compileSteps): the scene's programs off the page (compileAsync), the passes' too, the
+     * passes' warm draws and the shadow pass's.
      */
     const prepare = async (): Promise<void> => {
       preparing = true;
       try {
         begin();
-        await breathe();
+        await slice();
         if (stopped()) return;
         if (!lit) {
           warmEnv(r); // nothing if it has run, or a run has baked: the shaders are built once
-          await breathe();
+          await slice();
           if (stopped()) return;
           kit!.light(r);
           lit = true;
-          await breathe();
-          if (stopped()) return;
         }
         try {
-          await fin.compile(compileScene); // for the scene target on the passes route, with the passes' and the shadows' warm-up
+          for (const step of fin.compileSteps(compileScene)) {
+            await slice();
+            if (stopped()) return;
+            await step();
+            if (stopped()) return;
+          }
         } catch (e) {
           console.warn('[shiftwall] graphics test: the shaders could not be compiled ahead; they compile as drawn', e);
         }
@@ -513,8 +526,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       kit = buildProbeScene(window.innerWidth / window.innerHeight);
       // With all the light: a frame takes every pass its preset has, the soft corner shadows too, though at dusk a run's
       // share asks none (aoFor). The test is of the preset's whole cost, "at dusk with all finishing passes" (§6.4).
-      fin.bind(kit.scene, kit.camera, FULL_LIGHT);
-      took = true;
+      held = fin.lend(kit.scene, kit.camera, FULL_LIGHT);
       r.setRenderTarget(null);
       void prepare();
     } catch (e) {

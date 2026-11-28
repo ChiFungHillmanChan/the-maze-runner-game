@@ -201,8 +201,17 @@ interface Rigged {
   setHitch(afterDraws: number, ms: number): void;
   /** The pixel ratio and size calls, in order. */
   sizes: string[];
-  /** What happened, in order: 'compile', 'first' (a preset's first frame drawn), 'draw' (any other), 'ask' (a frame asked for). */
+  /**
+   * What happened, in order: 'compile' (the scene's), 'quad' (a pass's program compiled ahead), 'warm' (a pass drawn
+   * into a target before the preset's first frame: the warm-up), 'shadow' (the shadow pass's warm draw), 'first' (a
+   * preset's first frame drawn), 'draw' (any other), 'ask' (a frame asked for), 'idle' (an idle slice asked for, when
+   * the page has idle callbacks: idleSlices).
+   */
   log: string[];
+  /** Gives the page idle callbacks, each logged as 'idle' and called back in a task of its own. */
+  idleSlices(): void;
+  /** The scene of each shadow pass's warm draw, in order. */
+  warmed: THREE.Object3D[];
   /** The scene last drawn. */
   scene(): THREE.Object3D | null;
 }
@@ -227,6 +236,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   let scene: THREE.Object3D | null = null;
   const log: string[] = [];
   const spans: string[] = [];
+  const warmed: THREE.Object3D[] = [];
   envMock.log = log;
   envMock.maps = [];
   const TIMER = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
@@ -290,19 +300,30 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     },
     shadowMap: { enabled: false, type: THREE.PCFShadowMap },
     renderLists: { dispose: () => {} },
-    // A frame's scene is logged; the shadow pass's warm draw (its camera on WARM_LAYER alone) and the passes' quads are not.
+    // A frame's scene is logged, and so are the shadow pass's warm draw (its camera on WARM_LAYER alone) and the
+    // warm-up's pass draws (once a run of them); a frame's pass draws are not.
     render: (s: THREE.Object3D, c: THREE.Camera) => {
       if (s instanceof THREE.Scene && c.layers.mask !== 1 << WARM_LAYER) {
         scene = s;
         log.push(drawnSince === 0 ? 'first' : 'draw');
         spans.push('S');
         if (drawnSince++ === 0) firstAct?.();
+      } else if (s instanceof THREE.Scene) {
+        log.push('shadow');
+        warmed.push(s);
       } else if (fake.renderer.getRenderTarget() === null && (s as Partial<THREE.Mesh>).material !== undefined) {
         spans.push('O');
+      } else if (drawnSince === 0 && log.at(-1) !== 'warm') {
+        log.push('warm');
       }
       baseRender(s, c);
     },
     compileAsync: (s: THREE.Object3D, c: THREE.Camera) => {
+      if (!(s instanceof THREE.Scene)) { // a pass's quad, compiled ahead (compileQuads): at once, as three's with the program ready
+        if (log.at(-1) !== 'quad') log.push('quad');
+        base.compile(s, c);
+        return Promise.resolve(s);
+      }
       log.push('compile');
       drawnSince = 0;
       base.compile(s, c); // recorded with the target in use, as three compiles for it
@@ -335,6 +356,11 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     setHitch: (after, ms) => (hitch = { after, ms }),
     sizes,
     log,
+    warmed,
+    idleSlices: () => vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+      log.push('idle');
+      return setTimeout(cb, 0);
+    }),
     scene: () => scene,
   };
 }
@@ -502,6 +528,52 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     // bakes and no timed one; then the scene's compile.
     expect(rig.log.slice(0, 4)).toEqual(['warmEnv', 'bake', 'bake', 'compile']);
     expect(rig.log.filter((e) => e === 'bake' || e === 'timed' || e === 'release')).toEqual(['bake', 'bake']);
+  });
+
+  test('R6-7: before its first frame the test builds its programs a step per idle slice: the scene\'s, the passes\' ahead, their warm draws, the shadow warm draw', async () => {
+    const rig = rigProbe();
+    rig.idleSlices();
+    rig.setFrameMs(40, 16); // High does not fit: Medium too, whose passes are warmed already
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
+    const firstPreset = rig.log.slice(0, rig.log.indexOf('first'));
+    expect(firstPreset).toEqual([
+      'idle', 'warmEnv', // applied, and the title has painted
+      'idle', 'bake', 'bake',
+      'idle', 'compile', // the scene's, off the page
+      'idle', 'quad', // every pass's program, off the page
+      'idle', 'warm', // the warm-up's draws, the programs ready
+      'idle', 'shadow', // the shadow pass's depth programs
+      'ask',
+    ]);
+    const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
+    expect(second.slice(0, second.indexOf('first'))).toEqual(['idle', 'idle', 'compile', 'idle', 'idle', 'idle', 'ask']); // nothing left to warm
+  });
+
+  test('R6-7: a run\'s kit compiling during Test again compiles for the run and warms the run\'s scene, never the test\'s', async () => {
+    const rig = rigProbe();
+    rig.r.shadowMap.enabled = true; // the run's shadows are on
+    const run = runOn(rig.finish);
+    const figures = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    let into: unknown = 'none';
+    const warmsOf = (s: THREE.Object3D): number => rig.warmed.filter((w) => w === s).length;
+    const { out } = await probeFor(rig, undefined, {
+      ms: 1000,
+      act: () => {
+        run.scene.add(figures); // the people's kit arrives mid-test, and compiles
+        void rig.finish.compile(() => {
+          into = rig.r.getRenderTarget();
+          return Promise.resolve();
+        });
+      },
+    });
+    expect(out).toHaveLength(1);
+    expect(into).not.toBeNull(); // the run's High draws into a scene target: so its kit compiled
+    expect(into).not.toBe('none');
+    const testScene = rig.scene()!;
+    expect(warmsOf(testScene)).toBe(1); // the test's own warm draw alone
+    expect(warmsOf(run.scene)).toBe(1); // the run's kit, warmed for the run once it had it back
+    expect(rig.finish.hold().bound!.scene).toBe(run.scene);
   });
 
   test('R6-2: the light from the sky and the sky dome are freed on every way out', async () => {
