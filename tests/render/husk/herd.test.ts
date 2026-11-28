@@ -6,10 +6,9 @@ import { FOG_TAIL } from '../../../src/render/gfx/fogFirst';
 import { ShadowWarm } from '../../../src/render/gfx/shadowWarm';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { CONFIG } from '../../../src/config';
-import { BASE_PROPS } from '../../../src/core/baseLayout';
 import { CORE_RANGE } from '../../../src/render/husk';
 import {
-  CULL_ASPECT, CULL_FOV, FIGURE_R, HERD_NAME, HuskHerd, SHADOW_REACH, VIEW_EDGE, VIEW_MARGIN, cullReach, inViewCone, type HerdFigure,
+  CULL_ASPECT, CULL_FOV, FIGURE_R, HERD_NAME, HuskHerd, SHADOW_REACH, VIEW_EDGE, VIEW_MARGIN, cullReach, inViewCone, spill, type HerdFigure,
 } from '../../../src/render/husk/herd';
 import { HUSK_ATTRS, HUSK_LOOK, huskMaterials } from '../../../src/render/husk/materials';
 import { BURY, HUSK_H } from '../../../src/render/husk/pure/frame';
@@ -524,7 +523,78 @@ describe('the cull (Task 9 round 2): a figure that could not be seen is not pack
 describe('the view cull (Part B): a figure outside the drawing camera\'s cone, past its shadow margin, is not packed', () => {
   /** A 90° story beat's half-width at 16:9, tan(45°) × 16/9 (the player's eye at 16:9 is about 1.24). */
   const WIDE = 16 / 9;
-  const ahead = (x: number, z: number, halfTan = WIDE): GroundAhead => ({ x, z, halfTan });
+  const ahead = (x: number, z: number, halfTan = WIDE, eyeY: number = CONFIG.PLAYER.eye): GroundAhead => ({ x, z, halfTan, eyeY });
+  /** The player's half-width at 16:9. */
+  const PLAYER_T = Math.tan(THREE.MathUtils.degToRad(VIEW_FOV / 2)) * (16 / 9);
+  /**
+   * How far (dx, dz) lies from the cone about the unit (ax, az) of half-width atan(t), the eye included: 0 inside, else
+   * the distance to the nearer edge ray. Written apart from inViewCone (vectors, a clamped projection), to check it by.
+   */
+  const toCone = (dx: number, dz: number, ax: number, az: number, t: number): number => {
+    const c = 1 / Math.sqrt(1 + t * t), s = t * c, along = dx * ax + dz * az;
+    if (along > 0 && Math.abs(dx * az - dz * ax) <= t * along) return 0;
+    let best = Infinity;
+    for (const side of [1, -1]) {
+      const ex = ax * c - side * az * s, ez = az * c + side * ax * s, k = Math.max(0, dx * ex + dz * ez); // an edge ray
+      best = Math.min(best, Math.hypot(dx - k * ex, dz - k * ez));
+    }
+    return best;
+  };
+  /**
+   * The sweep: the player's VIEW_FOV and every story fov (the literal scan), at 1:1 to 32:9, every pitch from −89° to
+   * 89°, a 33 × 33 grid of screen points, from every eye height a camera at or over the floor takes: the player's,
+   * standing and crouched, and each eye.up in SCENES (so a new high or low shot widens the sweep). Each ray met with the
+   * heights 0, HUSK_H / 2 and HUSK_H gives a point ahead of the eye: where a shadow lands (the ground, a wall) and where a
+   * Husk's body is. Each within cullReach of the night's fog must lie in the cone the cull is told, or within the spill
+   * it adds; and, for H12, within VIEW_MARGIN − FIGURE_R of it, whatever the spill (which the first gives while the spill
+   * is under that). `narrow` scales the half-width the cull is told, as a bug in it would. It stops at `stop` misses: the
+   * misses, how many points were tried, and the eye heights swept.
+   */
+  const sweep = (narrow: number, stop = 12): { misses: string[]; tried: number; ups: number[] } => {
+    const fovs = [...new Set([VIEW_FOV, ...literalFovs()])];
+    const every = [...new Set([CONFIG.PLAYER.eye, CONFIG.CROUCH.eye, ...Object.values(SCENES).flatMap((s) => s!.camera.map((k) => k.eye.up ?? CONFIG.PLAYER.eye))])];
+    const ups = every.filter((up) => up >= 0); // under the floor the scene tells no forward (scene.test.ts): reach alone
+    const heights = [0, HUSK_H / 2, HUSK_H], body = VIEW_MARGIN - FIGURE_R;
+    const reach = cullReach(new THREE.FogExp2(0, NIGHT)), N = 33, YAW = 0.6; // a yaw off the axes
+    const cam = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.1, 1e4), ray = new THREE.Vector3(), fwd = new THREE.Vector3();
+    cam.rotation.order = 'YXZ'; // scene.ts's
+    const misses: string[] = [];
+    let tried = 0;
+    for (const fov of fovs) {
+      for (const aspect of [1, 16 / 9, 2.4, 32 / 9]) {
+        cam.fov = fov;
+        cam.aspect = aspect;
+        cam.updateProjectionMatrix();
+        const t = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * aspect * narrow;
+        for (let pitch = -89; pitch <= 89; pitch++) {
+          cam.rotation.set(THREE.MathUtils.degToRad(pitch), YAW, 0);
+          cam.updateMatrixWorld();
+          cam.getWorldDirection(fwd);
+          const l = Math.hypot(fwd.x, fwd.z), ax = fwd.x / l, az = fwd.z / l;
+          for (let i = 0; i < N; i++) {
+            for (let j = 0; j < N; j++) {
+              ray.set(-1 + (2 * i) / (N - 1), -1 + (2 * j) / (N - 1), 0.5).unproject(cam); // the eye at the origin: a point on the ray
+              for (const up of ups) {
+                const allow = spill(up, t);
+                for (const h of heights) {
+                  const s = (h - up) / ray.y;
+                  if (!(s > 0)) continue; // the height is behind the eye along this ray, or level with it
+                  const dx = s * ray.x, dz = s * ray.z;
+                  if (dx * dx + dz * dz > reach * reach) continue;
+                  tried++;
+                  if (inViewCone(dx, dz, ax, az, t, allow) && (allow <= body || inViewCone(dx, dz, ax, az, t, body))) continue;
+                  misses.push(`fov ${fov} at ${aspect.toFixed(2)}, pitch ${pitch}°, screen (${i}, ${j}), eye ${up} m, at ${h.toFixed(2)} m: ` +
+                    `${toCone(dx, dz, ax, az, t).toFixed(2)} m outside (spill ${allow.toFixed(2)})`);
+                  if (misses.length >= stop) return { misses, tried, ups };
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return { misses, tried, ups };
+  };
   /** Two figures 30 m either way of the eye along z: ahead of a camera facing −z, and behind it. */
   const pair = (): HerdFigure[] => [fig({ z: -30 }), fig({ z: 30, yaw: 1 })];
   /** Slot `i`'s place on the ground: its matrix's translation x and z. */
@@ -559,59 +629,48 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
     expect(SHADOW_REACH).toBeGreaterThanOrEqual(CORE_RANGE); // so VIEW_MARGIN ≥ CORE_RANGE + FIGURE_R
   });
 
-  test('BR1: the cone holds for every camera the game draws with: any point of a Husk on screen, past the margin, is in it', () => {
-    // The player's VIEW_FOV and every story fov (the literal scan), at 1:1 to 32:9, every pitch from −89° to 89°, a
-    // 33 × 33 grid of screen points, from the player's eye and every story camera's height (each eye.up in SCENES, so a
-    // new high or low shot widens the sweep). Each ray met with the heights 0, HUSK_H / 2 and HUSK_H gives a ground point
-    // ahead of the eye; each within cullReach of the night's fog and past VIEW_MARGIN must pass the camera's own cone.
-    const fovs = [...new Set([VIEW_FOV, ...literalFovs()])];
-    const every = [...new Set([CONFIG.PLAYER.eye, ...Object.values(SCENES).flatMap((s) => s!.camera.map((k) => k.eye.up ?? CONFIG.PLAYER.eye))])];
-    const ups = every.filter((up) => up >= 0), under = every.filter((up) => up < 0);
-    // An eye under the floor (the trailer's, in the cage down the shaft) sees what stands on the ground only through the
-    // hatch over it: the eye is in the car, inside the hatch's footprint, so the floor is crossed within the hatch's
-    // diagonal of it, and a Husk's height adds little on that steep a ray. All of it is inside the margin.
-    const hatch = BASE_PROPS.find((p) => p.id === 'cage')!;
-    if (under.length > 0) expect(Math.hypot(hatch.w, hatch.d) * (1 + HUSK_H / -Math.max(...under))).toBeLessThan(VIEW_MARGIN);
-    const rises = [...new Set(ups.flatMap((up) => [0, HUSK_H / 2, HUSK_H].map((h) => h - up)))]; // each plane's height over the eye
-    expect(fovs.length).toBeGreaterThan(2);
-    expect(ups.length).toBeGreaterThan(2);
-    const reach = cullReach(new THREE.FogExp2(0, NIGHT)), M = VIEW_MARGIN, N = 33, YAW = 0.6; // a yaw off the axes
-    const cam = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.1, 1e4), ray = new THREE.Vector3(), fwd = new THREE.Vector3();
-    cam.rotation.order = 'YXZ'; // scene.ts's
-    const misses: string[] = [];
-    let tried = 0;
-    for (const fov of fovs) {
-      for (const aspect of [1, 16 / 9, 2.4, 32 / 9]) {
-        cam.fov = fov;
-        cam.aspect = aspect;
-        cam.updateProjectionMatrix();
-        const t = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * aspect;
-        for (let pitch = -89; pitch <= 89; pitch++) {
-          cam.rotation.set(THREE.MathUtils.degToRad(pitch), YAW, 0);
-          cam.updateMatrixWorld();
-          cam.getWorldDirection(fwd);
-          const l = Math.hypot(fwd.x, fwd.z), ax = fwd.x / l, az = fwd.z / l;
-          for (let i = 0; i < N; i++) {
-            for (let j = 0; j < N; j++) {
-              ray.set(-1 + (2 * i) / (N - 1), -1 + (2 * j) / (N - 1), 0.5).unproject(cam); // the eye at the origin: a point on the ray
-              for (const rise of rises) {
-                const s = rise / ray.y;
-                if (!(s > 0)) continue; // the plane is behind the eye along this ray, or level with it
-                const dx = s * ray.x, dz = s * ray.z, d = Math.sqrt(dx * dx + dz * dz);
-                if (d <= M || d > reach) continue;
-                tried++;
-                if (!inViewCone(dx, dz, ax, az, t, M) && misses.length < 12) {
-                  misses.push(`fov ${fov} at ${aspect.toFixed(2)}, pitch ${pitch}°, screen (${i}, ${j}), ${rise.toFixed(2)} m: ${d.toFixed(1)} m out`);
-                }
-              }
-            }
-          }
-        }
+  test('BR1: the cone holds for every camera the game draws with: any point of a Husk or its shadow on screen is in it, or within the spill the cull adds', () => {
+    const { misses, tried, ups } = sweep(1);
+    console.log(`the view cone's sweep: eye heights ${Math.min(...ups)}–${Math.max(...ups)} m, ${tried} points from the floor to a Husk's height`);
+    expect(ups.length).toBeGreaterThan(3);
+    expect(tried).toBeGreaterThan(1_000_000);
+    expect(misses).toEqual([]);
+  });
+
+  test('BR1: the sweep has teeth: a cone told 0.8 of the half-width fails it', () => {
+    expect(sweep(0.8, 1).misses).toHaveLength(1);
+  });
+
+  test('the spill is the farthest a camera sees outside its cone, from the floor to HUSK_H: looking straight down at CULL_FOV, the bottom corner', () => {
+    const T = Math.tan(THREE.MathUtils.degToRad(CULL_FOV / 2));
+    for (const t of [0.6, 1, PLAYER_T, WIDE, 2.4, 32 / 9]) {
+      for (const eyeY of [0, 1, CONFIG.PLAYER.eye, 2.2, 5, 12]) {
+        // Straight down the view's floor is a rectangle; its corner behind the eye is T drops back and t drops across,
+        // from the eye's height over the floor, or (looking up) under HUSK_H.
+        const drop = Math.max(eyeY, HUSK_H - eyeY);
+        expect(spill(eyeY, t), `${t} at ${eyeY} m`).toBeCloseTo(toCone(drop * t, drop * T, 0, -1, t), 9);
       }
     }
-    console.log(`the view cone's sweep: ${fovs.length} fovs, ${ups.length} eye heights (${Math.min(...ups)}–${Math.max(...ups)} m; ${under.join(', ')} m under the floor), ${tried} ground points past the margin`);
-    expect(tried).toBeGreaterThan(500_000);
-    expect(misses).toEqual([]);
+    // It grows with the eye's height: a higher story camera widens the cull rather than breaking it.
+    expect(spill(8, WIDE)).toBeGreaterThan(spill(2.2, WIDE));
+    expect(spill(CONFIG.PLAYER.eye, PLAYER_T)).toBeGreaterThan(1.82); // the review's 1.82 m at MAX_PITCH, 16:9
+  });
+
+  test('I1: the player looking 80° down, facing −z: a Husk at (12.39, 13.84), whose shadow reaches ground in the screen\'s bottom corner, is packed', () => {
+    // The bottom-right corner of that view meets the ground at (1.91, 0.79) from the eye, 1.82 m outside the cone; the
+    // Husk is 16.74 m from it, inside SHADOW_REACH + FIGURE_R.
+    const cam = new THREE.PerspectiveCamera(VIEW_FOV, 16 / 9, 0.1, 1e3), corner = new THREE.Vector3(1, -1, 0.5);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.set(-THREE.MathUtils.degToRad(80), 0, 0);
+    cam.updateMatrixWorld();
+    corner.unproject(cam).multiplyScalar(CONFIG.PLAYER.eye / -corner.y);
+    expect([corner.x, corner.z].map((v) => Number(v.toFixed(2)))).toEqual([1.91, 0.79]);
+    expect(toCone(corner.x, corner.z, 0, -1, PLAYER_T)).toBeCloseTo(1.82, 2);
+    expect(Math.hypot(12.39 - corner.x, 13.84 - corner.z)).toBeLessThan(VIEW_MARGIN);
+    const f = [fig({ x: 12.39, z: 13.84 })], { scene, h, eye } = inScene(f);
+    eye(0, 0, ahead(0, -1, PLAYER_T));
+    scene.updateMatrixWorld();
+    expect(h.count).toBe(1);
   });
 
   test('a herd that hears no ahead culls by reach alone, as today; told one, then none, it goes back to reach alone', () => {
@@ -691,7 +750,7 @@ describe('nothing is allocated on the update path', () => {
     const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     // three's own range list allocates (clearUpdateRanges drops its backing store; addUpdateRange makes an object): none is touched.
     expect(code).not.toMatch(/updateRanges|clearUpdateRanges|addUpdateRange/);
-    for (const name of ['sync(', 'write(', 'mark(', 'frame(', 'cullReach(', 'fogOf(', 'inViewCone(', 'hearEye(']) expect(code, name).toContain(name);
+    for (const name of ['sync(', 'write(', 'mark(', 'frame(', 'cullReach(', 'fogOf(', 'inViewCone(', 'hearEye(', 'spill(']) expect(code, name).toContain(name);
     expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     expect(code).not.toMatch(/[=(,:?]\s*\[/);

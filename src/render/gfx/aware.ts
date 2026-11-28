@@ -13,13 +13,15 @@ import type { GraphicsValues } from './settings';
 
 /**
  * The camera drawing this frame, on the ground (the herd's view cull): `x` and `z` are its forward on the ground, of unit
- * length, or (0, 0) when it looks within about 0.06° of straight up or down; `halfTan` is the tangent of half its
- * horizontal field of view, tan(fov / 2) × aspect.
+ * length, or (0, 0) when it looks within about 0.06° of straight up or down (or stands under the floor); `halfTan` is
+ * the tangent of half its horizontal field of view, tan(fov / 2) × aspect; `eyeY` is its height over the floor (its
+ * world y: the floor is at 0), which sets how far its view spills onto the ground outside that width.
  */
 export interface GroundAhead {
   x: number;
   z: number;
   halfTan: number;
+  eyeY: number;
 }
 
 export interface Aware {

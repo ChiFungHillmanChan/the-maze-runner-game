@@ -34,9 +34,10 @@ import { huskShape } from './shape';
 // A herd that keeps nothing has count 0, which draws nothing, colour or shadow. H12 and H15 hold: the meshes stay
 // unculled and visible, and the cull is in the render-time sync, so a figure come within reach is drawn on that render.
 //
-// The view cull (Part B), on every preset: when the eye comes with the drawing camera's ground forward and half-width
-// (GroundAhead), a figure is packed only within VIEW_MARGIN of the eye, inside that cone, or within VIEW_MARGIN of one of
-// its edge rays (inViewCone): one out of view whose shadow could fall into it is kept. The numbers are copied from the
+// The view cull (Part B), on every preset: when the eye comes with the drawing camera's ground forward, half-width and
+// height (GroundAhead), a figure is packed only within the margin of the eye, inside that cone, or within the margin of
+// one of its edge rays (inViewCone): one out of view whose shadow could fall into it is kept. The margin is VIEW_MARGIN
+// widened by the camera's spill (a pitched view meets the ground wider than its cone). The numbers are copied from the
 // caller's holder, never the holder kept. An eye heard without them, or with no ground forward, culls by reach alone.
 // The pool's lights are not the herd's: they still choose among every shown figure, culled or not (husk.ts).
 
@@ -78,6 +79,8 @@ export const VIEW_EDGE = Math.cos(THREE.MathUtils.degToRad(CULL_FOV / 2))
 export const SHADOW_REACH = HUSK_H / Math.tan(THREE.MathUtils.degToRad(10));
 /** Room round a figure's feet for its own width, the arms' swing and the sway. */
 export const FIGURE_R = 2;
+/** The tangent of half the widest vertical field of view any camera in the game takes (CULL_FOV): 1. */
+const CULL_HALF_TAN = Math.tan(THREE.MathUtils.degToRad(CULL_FOV / 2));
 /**
  * The view cull's shadow margin: a figure this near the eye, or this near the cone's edge, could cast into view. About
  * 16.75 m. It covers the core light too (CORE_RANGE is under SHADOW_REACH).
@@ -145,6 +148,8 @@ export class HuskHerd {
   private aheadX = 0;
   private aheadZ = 0;
   private halfTan = 1;
+  /** That camera's spill (spill of its height and half-width), which widens the margin. */
+  private spillM = 0;
 
   /**
    * figures: the source read at render time (H15), made once by the caller, never per frame. At build the root's
@@ -219,38 +224,39 @@ export class HuskHerd {
   }
 
   /**
-   * The root's Aware.eye: where the eye is, and the drawing camera's ground forward and half-width when told. The numbers
-   * are copied, the holder never kept; told none, the forward is (0, 0), so the next sync culls by reach alone.
+   * The root's Aware.eye: where the eye is, and the drawing camera's ground forward, half-width and spill when told. The
+   * numbers are copied, the holder never kept; told none, the forward is (0, 0), so the next sync culls by reach alone.
    */
   private hearEye(x: number, z: number, ahead?: Readonly<GroundAhead>): void {
     this.eyeX = x;
     this.eyeZ = z;
     this.eyeHeard = true;
     if (ahead === undefined) {
-      this.aheadX = this.aheadZ = 0;
+      this.aheadX = this.aheadZ = this.spillM = 0;
       return;
     }
     this.aheadX = ahead.x;
     this.aheadZ = ahead.z;
     this.halfTan = ahead.halfTan;
+    this.spillM = spill(ahead.eyeY, ahead.halfTan);
   }
 
   /**
    * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard, then in the
-   * view cone or its margin), in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all
+   * view cone or its margin, VIEW_MARGIN and the spill), in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all
    * four. It reads only the figures, the eye last heard and the scene's fog (no clock of its own), so it is idempotent.
    * Allocates nothing (nor does three's upload of it: no range).
    */
   sync(figures: readonly HerdFigure[]): void {
     const r = this.eyeHeard ? cullReach(this.fogOf()) : Infinity, r2 = r * r;
-    const ax = this.aheadX, az = this.aheadZ, t = this.halfTan;
+    const ax = this.aheadX, az = this.aheadZ, t = this.halfTan, m = VIEW_MARGIN + this.spillM;
     let n = 0;
     for (let i = 0; i < figures.length && n < this.capacity; i++) {
       const f = figures[i];
       if (!f.shown || f.bodyY + HUSK_H <= 0) continue;
       const dx = f.x - this.eyeX, dz = f.z - this.eyeZ;
       if (dx * dx + dz * dz > r2) continue;
-      if (!inViewCone(dx, dz, ax, az, t, VIEW_MARGIN)) continue;
+      if (!inViewCone(dx, dz, ax, az, t, m)) continue;
       this.write(n, f, i);
       n++;
     }
@@ -305,6 +311,21 @@ export function inViewCone(dx: number, dz: number, ax: number, az: number, halfT
   if (along + across * halfTan <= 0) return false;
   const off = across - along * halfTan;
   return off * off <= m2 * (1 + halfTan * halfTan);
+}
+
+/**
+ * How far outside its cone (inViewCone's) a camera `eyeY` m over the floor, of horizontal half-width atan(halfTan), sees
+ * anything from the floor up to HUSK_H, where a shadow lands or a Husk stands. Pitched, the view's bottom corners (its
+ * top ones, looking up) meet those heights wider than the cone, and the more so the steeper it looks; the farthest is
+ * looking straight down (or up), at the widest vertical fov a camera takes (CULL_FOV). There the view's floor is a
+ * rectangle round the point under the eye, and its corner behind the eye lies CULL_HALF_TAN drops back and halfTan drops
+ * across, the drop being the eye's height over the floor (or, looking up, under HUSK_H). The spill is that corner's
+ * distance from the cone: off the edge ray, or from the eye when it lies behind the ray's start. Pure arithmetic: it
+ * runs in the eye handler.
+ */
+export function spill(eyeY: number, halfTan: number): number {
+  const drop = Math.max(eyeY, HUSK_H - eyeY), t2 = halfTan * halfTan, T = CULL_HALF_TAN;
+  return drop * (t2 >= T ? (halfTan * (1 + T)) / Math.sqrt(1 + t2) : Math.sqrt(t2 + T * T));
 }
 
 // ---- end of the update path
