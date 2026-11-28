@@ -47,7 +47,7 @@ export interface HuskMaterials {
 const STONE_SET: keyof typeof HUSK_SETS = 'huskstone', ROOT_SET: keyof typeof HUSK_SETS = 'huskroot';
 
 /** A GLSL float literal. */
-const glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+export const glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
 const vec3Of = (a: V3): string => `vec3( ${a.map(glf).join(', ')} )`;
 
 /** `src` with its first `needle` replaced by `by`; throws, naming it, when the needle is not there. */
@@ -82,8 +82,8 @@ vec3 rigTurn( vec3 q, float ax, float az ) {
 void rigPivot( out vec3 pivot, out vec2 turn ) {
   float part = aRig.x, w = aRig.y;
   pivot = vec3( 0.0 ); turn = vec2( 0.0 );
-  if ( abs( part ) > 0.5 && abs( part ) < 1.5 ) { pivot = vec3( part * ${SH_X.toFixed(3)}, ${SH_Y.toFixed(3)}, 0.0 ); turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w ); }
-  else if ( part > 1.5 ) { pivot = vec3( 0.0, ${NECK_Y.toFixed(3)}, 0.0 ); turn = vec2( aLimb.w * w, aLean.z * w ); }
+  if ( abs( part ) > 0.5 && abs( part ) < 1.5 ) { pivot = vec3( part * ${glf(SH_X)}, ${glf(SH_Y)}, 0.0 ); turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w ); }
+  else if ( part > 1.5 ) { pivot = vec3( 0.0, ${glf(NECK_Y)}, 0.0 ); turn = vec2( aLimb.w * w, aLean.z * w ); }
 }`;
 
 /** After beginnormal_vertex, in the stone and the root: the normal turns with its part. Its own names (rPn, rTn). */
