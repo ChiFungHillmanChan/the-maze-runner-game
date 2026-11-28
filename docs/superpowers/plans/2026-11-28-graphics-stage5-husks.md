@@ -968,7 +968,7 @@ test('the green rule (C4): the core disc\'s average at 10 m and 20 m, at its pul
 test('closer than 10 m the disc stays green-dominant on both routes: G > R and G > B at 2, 3 and 5 m (C4); the centre pixel is printed beside it, not bound', …);
 test('the rule\'s reach, for the report: per route, the last whole metre out to 32 m at which the disc still passes (H16)', …);   // prints; about 25 to 27 m in the scan's model
 test('the core is seen to about 32 m and gone by 35 m: at 32 m its centre\'s luma over the fog\'s ≥ 0.05; at FOG_TAIL.to / density, within 1/255', …);
-test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sphere at 1.3, its disc uniform (coreOnScreen at 1.3), at 10 m and 20 m on both routes', …);
+test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sphere, its disc uniform (coreOnScreen), at 10 m and 20 m on both routes', …);   // a second subject, pinned for good (desktop-3a): its colour and emissive are read from storyProps.ts's own core material (imported, never edited), not written as 0xbfff9a and 1.3, and the night is the live one, so a later change to the night's exposure, fog or grade, or to the story core, fails here. Today's margin is thin (G/R ≈ 1.106 at 10 m). If the night's grade is not in the model, say so in the report and add it. A failure is never answered by widening the test: it is H13's patch, offered to desktop-3a.
 test('the halo fades as the core does: its attenuation is fogLeft with FOG_TAIL\'s two numbers', …);   // the halo's shader text
 test('the summed glow still holds at the tuned values: glowPeak(CRACK) ≤ 1 (H4)', …);
 ```
