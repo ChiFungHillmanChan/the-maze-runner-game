@@ -616,4 +616,84 @@ describe('the Finish', () => {
     expect(fr.draws.at(-1)?.target).toBeNull(); // and the frame reached the canvas
     expect((f.passes!.ao as GTAOPass).depthTexture).toBe(f.sceneTarget!.depthTexture); // the new target's depth
   });
+
+  // hold and restore (R6-1): the graphics test draws through the session's one Finish, and gives it back as it found it.
+
+  /** The pass and output draws `act` made: a pass quad has a material, a scene none. */
+  const passDrawsOf = (fr: ReturnType<typeof fakeRenderer>, act: () => void): Drawn[] => {
+    const from = fr.draws.length;
+    act();
+    return fr.draws.slice(from).filter((d) => materialOf(d) !== undefined);
+  };
+  const noMaterials = (): Set<THREE.Material> => new Set<THREE.Material>();
+  /** Another scene draws through the Finish a while: its own binding, plan, size, compile and frame. */
+  function drawOther(f: Finish, plan = finishPlan(medium, medium, true)): THREE.Scene {
+    const other = new THREE.Scene();
+    f.bind(other, new THREE.PerspectiveCamera(), { night: 1, dim: 0.5, sun: 0 });
+    f.setSize(640, 360);
+    f.apply(plan);
+    f.compile(noMaterials);
+    f.draw(() => {});
+    return other;
+  }
+
+  test('R6-1: restore puts back what hold found: the run, its camera and light, its plan, its size and how far its compiles got', () => {
+    const { f, fr, scene, light } = rig();
+    const camera = new THREE.PerspectiveCamera();
+    f.bind(scene, camera, light);
+    f.setSize(1920, 1080);
+    const plan = finishPlan(high, high, true);
+    f.apply(plan);
+    f.compile(noMaterials); // the run's first compile: the passes warmed
+    const held = f.hold();
+    expect(held.bound).toEqual({ scene, camera, light });
+    expect(held.bound!.scene).toBe(scene);
+    expect([held.plan, held.width, held.height, held.runCompiled, held.passesDue]).toEqual([plan, 1920, 1080, true, false]);
+    const other = drawOther(f, finishPlan({ ...high, smoothing: false }, high, true)); // a target made anew, at another size
+    expect(f.hold().bound!.scene).toBe(other);
+    f.restore(held);
+    const back = f.hold();
+    expect(back.bound!.scene).toBe(scene);
+    expect(back.bound!.camera).toBe(camera);
+    expect(back.bound!.light).toBe(light);
+    expect(back.plan).toBe(plan);
+    expect([back.width, back.height, back.runCompiled, back.passesDue]).toEqual([1920, 1080, true, false]);
+    expect((f.passes!.ao as GTAOPass).camera).toBe(camera); // GTAO reads the run's camera again
+    expect(f.sceneTarget!.samples).toBe(4);
+    expect([f.sceneTarget!.width, f.sceneTarget!.height]).toEqual([1920, 1080]);
+    expect(passDrawsOf(fr, () => f.compile(noMaterials))).toEqual([]); // nothing re-warms: the passes' programs stand
+  });
+
+  test('R6-1: a hold of nothing bound restores to nothing bound, its plan back and every target freed', () => {
+    const { r } = rig();
+    const f = Finish.for(fakeRenderer().renderer); // a fresh one: nothing bound yet
+    expect(Finish.for(r)).not.toBe(f);
+    const held = f.hold();
+    expect(held.bound).toBeNull();
+    drawOther(f, finishPlan(high, high, true));
+    const target = f.sceneTarget!;
+    const freed = vi.fn();
+    target.addEventListener('dispose', freed);
+    f.restore(held);
+    expect(f.hold().bound).toBeNull();
+    expect(f.plan).toBe(held.plan);
+    expect(f.sceneTarget).toBeNull();
+    expect(freed).toHaveBeenCalled();
+    expect(f.passes).not.toBeNull(); // the passes are kept for the session
+  });
+
+  test('R6-1: restore never calls warmed what is not: passes due when it let go are still due', () => {
+    const { f, fr, scene, light } = rig();
+    f.bind(scene, new THREE.PerspectiveCamera(), light);
+    f.setSize(1920, 1080);
+    f.apply(finishPlan(high, high, true));
+    f.compile(noMaterials);
+    const held = f.hold();
+    expect(held.passesDue).toBe(false);
+    drawOther(f);
+    f.contextRestored(); // the programs went: the next compile must build them again
+    f.restore(held);
+    expect(f.hold().passesDue).toBe(true);
+    expect(passDrawsOf(fr, () => f.compile(noMaterials)).length).toBeGreaterThan(0);
+  });
 });

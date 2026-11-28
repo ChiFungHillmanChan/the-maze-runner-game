@@ -37,6 +37,23 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
 
+/**
+ * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
+ * bound, the plan in force, the size, and how far the run's compiles have got.
+ */
+export interface FinishHold {
+  /** bind's scene, camera and light share; null while nothing is bound. */
+  readonly bound: { readonly scene: THREE.Scene; readonly camera: THREE.PerspectiveCamera; readonly light: Readonly<LightShare> } | null;
+  readonly plan: FinishPlan;
+  /** The drawing buffer's size the targets follow. */
+  readonly width: number;
+  readonly height: number;
+  /** The bound run has compiled: a compile now is a later one (see compile). */
+  readonly runCompiled: boolean;
+  /** The next compile on the passes route warms the passes (see compile). */
+  readonly passesDue: boolean;
+}
+
 /** Whether `v` is a promise: compileAsync's, as against the plain compile's set of materials. */
 function isPromise(v: unknown): v is PromiseLike<unknown> {
   return typeof (v as { then?: unknown } | null)?.then === 'function';
@@ -147,6 +164,34 @@ export class Finish {
       this.chain.gtao.camera = this.standIn.camera;
     }
     this.light = null;
+  }
+
+  /** What the Finish holds now, for restore to put back (R6-1). Not for the frame loop: it allocates. */
+  hold(): FinishHold {
+    const { scene, camera, light } = this;
+    return {
+      bound: scene !== null && camera !== null && light !== null ? { scene, camera, light } : null,
+      plan: this.current, width: this.width, height: this.height, runCompiled: this.runCompiled, passesDue: this.passesDue,
+    };
+  }
+
+  /**
+   * Puts back what `held` found (R6-1): its plan and size, then its run, bound again, or nothing bound (unbind: every
+   * target freed). The run gets back how far its compiles had got, so a later compile of it is a later one, as before,
+   * and the passes are not warmed again for it; but passes due a warm-up now (made meanwhile and not yet warmed, or a
+   * restored context) are still due one.
+   */
+  restore(held: FinishHold): void {
+    this.apply(held.plan);
+    this.setSize(held.width, held.height);
+    if (held.bound === null) {
+      this.unbind();
+      return;
+    }
+    const due = this.passesDue;
+    this.bind(held.bound.scene, held.bound.camera, held.bound.light);
+    this.runCompiled = held.runCompiled;
+    this.passesDue = held.passesDue || due;
   }
 
   /**
