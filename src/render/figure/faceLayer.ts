@@ -4,6 +4,7 @@ import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
 import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
+import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator';
 
 // Every person's face as one instance of one InstancedMesh, so all the faces cost one draw (ruling F7). Each instance is
 // put on its person's Head bone (faceAnchor), with that person's skin, hair and iris colours and their blink and fade
@@ -105,6 +106,7 @@ const FACE_UNIFORMS = {
   uFaceWhite: { value: new THREE.Color(0xe6e0d6) },
   uFacePupil: { value: new THREE.Color(0x050403) },
   uFaceLip: { value: new THREE.Color(0x8a3a34) },
+  uTermK: TERM_K, // the one holder the bodies share too (terminator.ts): a lid or the nose turns from the sun as skin does
 };
 
 const glslFloat = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
@@ -199,12 +201,22 @@ function after(src: string, anchor: string, add: string): string {
   return `${parts[0]}${anchor}\n${add}${parts[1]}`;
 }
 
+/** `src` with `anchor`, which must be there exactly once, put in place of by `text`. */
+function instead(src: string, anchor: string, text: string): string {
+  const parts = src.split(anchor);
+  if (parts.length !== 2) throw new Error(`faceLayer: the shader has ${parts.length - 1} of ${anchor}, not one`);
+  return `${parts[0]}${text}${parts[1]}`;
+}
+
 /** The face material's onBeforeCompile: one function for every layer, so every layer's program is the same. */
 function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
   Object.assign(shader.uniforms, FACE_UNIFORMS);
   let v = shader.vertexShader;
   v = after(v, '#include <common>', VERTEX_PARS);
+  v = after(v, '#include <common>', TERMINATOR_PARS);
   v = after(v, '#include <begin_vertex>', VERTEX_BLINK);
+  // three's shadowmap_vertex with its directional offset scaled as the body's is; the point and spot lines (the fire, the lantern) are three's.
+  v = instead(v, '#include <shadowmap_vertex>', terminatorShadowmapVertex());
   let f = shader.fragmentShader;
   f = after(f, '#include <common>', FRAGMENT_PARS);
   f = after(f, '#include <clipping_planes_fragment>', FRAGMENT_FADE);

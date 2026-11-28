@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as THREE from 'three';
@@ -579,4 +580,20 @@ test('dressPerson gives each person the body depth material; it is freed with th
   expect(mesh.customDepthMaterial).toBeUndefined();
   disposeBodyMaterial(person);
   expect(freed).toBe(1);
+});
+
+// ---- The terminator's pieces are shared with the face layer (mini-lane term-face): the body's text did not move ------------
+
+/** A hash of the body program's text, taken before the terminator's pieces moved out to terminator.ts (Casual_Male, three r187). */
+const BODY_TEXT_HASH = {
+  vertex: '1c28bc576325a4232b4d54beee593c2b0f429d2f9a667ece6475df4a955ad980',
+  fragment: 'e23025aa88b7260cc762da543474a3c6f1ccba4489b0daffa5a1b99b3e6ef967',
+} as const;
+
+test("the body program's vertex and fragment text is byte for byte what it was before the terminator's pieces were shared", () => {
+  expect(THREE.REVISION).toBe('187');
+  const s = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub()));
+  const hash = (t: string): string => createHash('sha256').update(t).digest('hex');
+  expect(hash(s.vertexShader)).toBe(BODY_TEXT_HASH.vertex);
+  expect(hash(s.fragmentShader)).toBe(BODY_TEXT_HASH.fragment);
 });
