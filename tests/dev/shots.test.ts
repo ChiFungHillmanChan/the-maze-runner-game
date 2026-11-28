@@ -17,6 +17,8 @@ import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots
 import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
 import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
 import { envLine, heldAt, hideHerd, leaderFault, viewTurn } from '../../src/dev/shots';
+import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
+import { grassShare } from '../../src/render/gfx/paint/baseMask';
 import type { Game } from '../../src/game/Game';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { CORE_COLOR } from '../../src/render/husk/pure/frame';
@@ -348,7 +350,7 @@ test("Task 9's far views: a Husk at 30, 34 and 36 m at night with the lantern ou
 });
 
 /** The views stage 5 Part B appends after S3_T14_VIEWS, block by block: every block before them counts its place from the end past these. */
-const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length;
+const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length + WIND_VIEWS.length;
 
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
   expect(NIGHT_TODAY_VIEWS).toEqual([
@@ -390,7 +392,7 @@ test("stage 3 Task 14's views come next: the maze's first minute (a compile chec
 test("stage 5 Part B's no-Husk twin comes next: husk-night-10 with the herd hidden, shot straight after it", () => {
   expect(NIGHT_TWIN_VIEWS).toEqual(['husk-night-10-twin']);
   expect(SHOTS.slice(-partB(), -partB() + NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
-  expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10' });
+  expect(FOLLOWS['husk-night-10-twin']).toBe('husk-night-10');
   // the same view, huskAt's at the same night, depth and lantern, with no Husk
   const src = source('dev/shots.ts');
   expect(src).toContain("'husk-night-10': huskAt(NIGHT, 10),");
@@ -608,8 +610,8 @@ test('trackFaults: darker than the settled night by over 3 % and over 1/255 fail
   expect(trackFaults([0.1, 0.05], 0.06)).toEqual([{ at: 1, against: 'settled', by: -0.01 }]);
 });
 
-test("the dusk track comes last: every point on day 1, the corridor's then the base's, each at its point on a held clock", () => {
-  expect(SHOTS.slice(-TRACK_VIEWS.length)).toEqual(TRACK_VIEWS);
+test("the dusk track comes next: every point on day 1, the corridor's then the base's, each at its point on a held clock", () => {
+  expect(SHOTS.slice(-TRACK_VIEWS.length - WIND_VIEWS.length, -WIND_VIEWS.length)).toEqual(TRACK_VIEWS);
   expect(TRACK_VIEWS).toHaveLength(32);
   expect([...DUSK_TRACK, DAWN_INFO].every((p) => p.day === 1)).toBe(true);
   expect(DAWN_INFO).toEqual({ day: 1, phase: 'dawn', t: 3 });
@@ -993,5 +995,132 @@ describe('the piece mask (stage 3 Task 14: corridor-night p10 read without the p
       new THREE.Points(box, new THREE.PointsMaterial()),
     );
     expect(maskOccluders(root, [piece], new THREE.Layers()).map((m) => m.name).sort()).toEqual(['husk', 'walls']);
+  });
+});
+
+// --- Stage 5 Part B, commit 3: the wind pairs -------------------------------------------------------------------------
+
+test('windMoved: a frozen crop is the same to the last bit; any change is a move', () => {
+  const c: Rgb = [0.1, 0.2, 0.3];
+  expect(windMoved(c, [...c])).toBe(false);
+  expect(windMoved(c, [0.1, 0.2001, 0.3])).toBe(true);
+});
+test('a wind pair shares one page: asking for -b shoots -a straight before it', () => {
+  expect(shotOrder(shotsWanted('?only=wind-talk-b,wind-burn-b')!)).toEqual(['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b']);
+});
+test('the wind pairs come last, each -b following its -a, and only the -a views are kept up for their -b', () => {
+  expect(WIND_VIEWS).toEqual(['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b']);
+  expect(SHOTS.slice(-WIND_VIEWS.length)).toEqual(WIND_VIEWS);
+  expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10', 'wind-talk-b': 'wind-talk-a', 'wind-burn-b': 'wind-burn-a' });
+  expect([...KEEPS]).toEqual(['wind-talk-a', 'wind-burn-a']); // the twin's pair is undone as before: its Husk let go
+  expect(WIND_GAP_MS).toBe(1000);
+  const src = source('dev/shots.ts');
+  expect(src).toContain("'wind-talk-b': followOn('wind-talk-b'),");
+  expect(src).toContain("'wind-burn-a': huskBurns(NIGHT, true),");
+  expect(src).toContain("'wind-burn-b': followOn('wind-burn-b'),");
+  expect(src).toContain("'husk-burns': huskBurns(NIGHT),"); // husk-burns as it was
+});
+
+describe("wind-talk-a's crops, from FIRESIDE facing CAMPFIRE (the base's own layout)", () => {
+  const crops = (): ReturnType<typeof talkCrops> => talkCrops();
+  const fireRange = Number(/const FIRE_RANGE = ([\d.]+);/.exec(source('render/base.ts'))![1]);
+  test('the fire: a face across the view over the campfire, from its logs to above its flames', () => {
+    const xs = crops().fire.map((p) => p.x), zs = crops().fire.map((p) => p.z), ys = crops().fire.map((p) => p.y);
+    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(CAMPFIRE.x, 6);
+    expect((Math.min(...zs) + Math.max(...zs)) / 2).toBeCloseTo(CAMPFIRE.z, 6);
+    expect([Math.min(...ys), Math.max(...ys)]).toEqual([0.15, 1]);
+  });
+  test('the grass: where blades grow (grassShare), clear of the fire\'s bare ring, right of the fire in the view', () => {
+    for (const p of crops().grass) expect(grassShare(p.x, p.z)).toBeGreaterThan(0.5);
+    expect(grassShare(TALK_GRASS.x, TALK_GRASS.z)).toBeGreaterThan(0.5);
+    expect(Math.hypot(TALK_GRASS.x - CAMPFIRE.x, TALK_GRASS.z - CAMPFIRE.z)).toBeGreaterThan(5);
+    const view = yawToward(8, 8, CAMPFIRE.x, CAMPFIRE.z), at = yawToward(8, 8, TALK_GRASS.x, TALK_GRASS.z);
+    const off = Math.abs(Math.atan2(Math.sin(at - view), Math.cos(at - view))) * (180 / Math.PI);
+    expect(off).toBeGreaterThan(15); // off the fire's flames and smoke
+    expect(off).toBeLessThan(35); // well inside the view's half-width (about 48 degrees on 16:10)
+  });
+  test('still: hut1\'s front wall, every corner beyond the campfire light\'s reach, under its eave', () => {
+    const hut1 = footprint(BASE_PROPS.find((p) => p.id === 'hut1')!);
+    for (const p of crops().still) {
+      expect(Math.hypot(p.x - CAMPFIRE.x, p.y - 0.9, p.z - CAMPFIRE.z)).toBeGreaterThan(fireRange);
+      expect(Math.abs(p.x - hut1.minX)).toBeLessThan(0.15);
+      expect(p.z).toBeGreaterThan(hut1.minZ + 0.3); // clear of the corner post
+      expect(p.y).toBeLessThan(0.55 + 2.2); // the hut's plinth and wall
+    }
+    expect(TALK_STILL.y0).toBeGreaterThan(0.6); // above the grass
+  });
+});
+
+describe('a leader kept up for its follower (KEEPS): viewTurn hands its undo on, and the Handover lets it go', () => {
+  const kept = (leader: ShotName, after: () => Promise<void>): Kept => ({ leader, after, crops: [], discs: [], at: 0 });
+  test('viewTurn: after a kept leader\'s SHOT its undo is handed on, not run; after a failed shot it is run, and the throw goes on', async () => {
+    let undone = 0, handed: unknown = null;
+    const after = async (): Promise<void> => { undone++; };
+    await viewTurn('wind-talk-a', null, async () => after, async () => {}, spoilt, (a) => { handed = a; });
+    expect([undone, handed === after]).toEqual([0, true]);
+    handed = null;
+    await expect(viewTurn('wind-talk-a', null, async () => after, async () => { throw new Error('no picture'); }, spoilt, (a) => { handed = a; }))
+      .rejects.toThrow('no picture');
+    expect([undone, handed]).toEqual([1, null]);
+  });
+  test('Handover: its follower takes the kept view, undo and all; nothing is let go before it', async () => {
+    const handover = new Handover();
+    let undone = 0;
+    const k = kept('wind-talk-a', async () => { undone++; });
+    handover.keep(k);
+    await handover.letGo('wind-talk-b', spoilt);
+    expect(undone).toBe(0);
+    expect(handover.take('wind-burn-b')).toBeNull(); // another's follower takes nothing
+    expect(handover.take('wind-talk-b')).toBe(k);
+    expect(handover.take('wind-talk-b')).toBeNull(); // taken once
+    await handover.letGo(null, spoilt);
+    expect(undone).toBe(0);
+  });
+  test('Handover: let go (its undo run, once) before any view but its follower, and at the run\'s end', async () => {
+    const handover = new Handover();
+    let undone = 0;
+    handover.keep(kept('wind-talk-a', async () => { undone++; }));
+    await handover.letGo('wind-burn-a', spoilt);
+    expect(undone).toBe(1);
+    await handover.letGo('wind-burn-a', spoilt);
+    expect(undone).toBe(1);
+    handover.keep(kept('wind-burn-a', async () => { undone++; }));
+    await handover.letGo(null, spoilt);
+    expect(undone).toBe(2);
+    expect(handover.take('wind-burn-b')).toBeNull();
+  });
+  test('Handover: an undo that throws spoils the run, and the view is let go all the same', async () => {
+    const handover = new Handover();
+    handover.keep(kept('wind-talk-a', async () => { throw new Error('the talk would not end'); }));
+    await expect(handover.letGo(null, spoilt)).rejects.toThrow('spoilt: Error: the talk would not end');
+    expect(handover.take('wind-talk-b')).toBeNull();
+  });
+  test('shoot lets a kept view go before each view and at the end, keeps a KEEPS leader, and a -b reads from its leader\'s SHOT reading', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('export async function runShots(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    expect(body).toContain('await handover.letGo(name, spoilt);');
+    expect(body).toContain('KEEPS.has(name)');
+    expect(body).toContain('await handover.letGo(null, spoilt);');
+    expect(body).toContain('settle(read, viewFrom)');
+  });
+});
+
+describe('wholeIn and boxesMeet: a crop wholly on the canvas, and two boxes of it that overlap', () => {
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  camera.updateMatrixWorld();
+  const vp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+  const square = (x0: number, x1: number, z: number) => [{ x: x0, y: -0.2, z }, { x: x1, y: -0.2, z }, { x: x0, y: 0.2, z }, { x: x1, y: 0.2, z }];
+  test('wholeIn: every corner inside the canvas, none behind the eye', () => {
+    expect(wholeIn(square(-0.5, 0.5, -1), vp, 200, 200)).toBe(true);
+    expect(wholeIn(square(0.5, 1.2, -1), vp, 200, 200)).toBe(false); // runs off the right
+    expect(wholeIn(square(-0.5, 0.5, 1), vp, 200, 200)).toBe(false); // behind
+    expect(wholeIn([], vp, 200, 200)).toBe(false);
+  });
+  test('boxesMeet: an overlap of any pixel, not a shared edge', () => {
+    const a = { x: 10, y: 10, w: 20, h: 20 };
+    expect(boxesMeet(a, { x: 25, y: 25, w: 10, h: 10 })).toBe(true);
+    expect(boxesMeet(a, { x: 30, y: 10, w: 10, h: 10 })).toBe(false);
+    expect(boxesMeet(a, { x: 0, y: 0, w: 5, h: 5 })).toBe(false);
   });
 });
