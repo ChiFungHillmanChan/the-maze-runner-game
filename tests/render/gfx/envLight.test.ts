@@ -381,7 +381,7 @@ test('R5-13: through a whole day of 60 Hz held frames, the light worked out last
   expect(worst).toBeLessThan(0.12);
   expect(over / frames).toBeLessThan(0.002);
   expect(worstTotal).toBeLessThan(0.005);
-});
+}, 15_000); // a whole day of frames: load-bound (1.8 to 5.9 s alone on a busy machine), so not vitest's 5 s default
 
 test('R5-14: warmEnv keeps its dome until the first build on that renderer, which frees it once, after its own bakes', () => {
   const fake = fakeRenderer();

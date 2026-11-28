@@ -78,7 +78,8 @@ export const PART_ROLE: Record<string, PartRole> = {
   Detail: 'accent',
 };
 
-function roleOf(part: string): PartRole {
+/** A part's role: PART_ROLE's, or keep for a name not there. */
+export function roleOf(part: string): PartRole {
   return Object.hasOwn(PART_ROLE, part) ? PART_ROLE[part] : 'keep';
 }
 
@@ -310,9 +311,22 @@ export const FIGURE_BOUNDS = { y: 0.9, radius: 2.2 } as const;
 export const SEAT = { height: 0.251, behind: 0.255 } as const;
 
 /**
+ * A figure's mesh space against its root's: `toRoot`, the matrix from the one to the other, and `metres`, the metres in
+ * one mesh unit (the root's own space is the figure's metres scaled by root.scale). The root's matrices are brought up
+ * to date first. makePerson's culling sphere and the body material's cloth (render/figure/bodyMaterial) both measure by it.
+ */
+export function meshSpace(root: THREE.Object3D, mesh: THREE.Object3D): { toRoot: THREE.Matrix4; metres: number } {
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+  return { toRoot, metres: root.scale.x * toRoot.getMaxScaleOnAxis() };
+}
+
+/**
  * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,
  * except a new per-vertex `color` that paints each part the colour of its role (PART_ROLE). It culls by
  * FIGURE_BOUNDS. Free it with disposePerson, never by disposing its geometry, which would free the shared buffers.
+ * Dressed (render/figure/bodyMaterial's dressPerson), it wears a body material of its own instead of the template's,
+ * which disposeBodyMaterial frees.
  */
 export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
   const root = cloneSkinned(t.root);
@@ -343,18 +357,18 @@ export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
 
   // FIGURE_BOUNDS in the mesh's own space, which the culling sphere is kept in: the root's own space is the figure's
   // metres scaled by root.scale.
-  root.updateMatrixWorld(true);
-  const toRoot = root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
-  const scale = root.scale.x * toRoot.getMaxScaleOnAxis();
+  const { toRoot, metres } = meshSpace(root, mesh);
   const centre = new THREE.Vector3(0, FIGURE_BOUNDS.y / root.scale.x, 0).applyMatrix4(toRoot.invert());
-  mesh.boundingSphere = new THREE.Sphere(centre, FIGURE_BOUNDS.radius / scale);
+  mesh.boundingSphere = new THREE.Sphere(centre, FIGURE_BOUNDS.radius / metres);
   return root;
 }
 
 /**
  * Frees what one person (makePerson) holds on the GPU of its own: its `color` buffer, its geometry and its bones'
- * texture. Every other attribute, the index and the material are the template's, shared by everyone of that body, so
- * the geometry lets go of them first: the renderer frees all a geometry still holds when it is disposed.
+ * texture. Every other attribute and the index are the template's, shared by everyone of that body, so the geometry
+ * lets go of them first: the renderer frees all a geometry still holds when it is disposed. The material is not freed
+ * here: an undressed person wears the template's, and a dressed one its own body material, which
+ * render/figure/bodyMaterial's disposeBodyMaterial frees.
  */
 export function disposePerson(person: THREE.Object3D): void {
   for (const mesh of skinnedMeshes(person)) {

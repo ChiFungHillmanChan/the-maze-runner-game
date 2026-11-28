@@ -24,6 +24,7 @@ import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
+import { sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
@@ -251,6 +252,10 @@ const flow = createGraphicsFlow({
   log: import.meta.env.DEV ? (line) => console.info(`[shiftwall] ${line}`) : undefined,
 });
 guardContext(renderer.domElement, flow.context);
+// The session's sets upload through the pacer, a few a frame, on screen or not, and again after a run's end frees
+// them (gfx/surfaces: useRenderer) — never while the graphics test measures, so no upload is timed as a frame.
+sessionSurfaces().useRenderer(renderer);
+textureBank.holdUploadsWhile(() => flow.testing !== null);
 flow.armLoadTest(plan.test && !harnessPage); // a harness page starts its own run: no test loads under it
 document.addEventListener('visibilitychange', () => flow.visibilityChanged());
 addEventListener('pagehide', () => flow.pageHiding());

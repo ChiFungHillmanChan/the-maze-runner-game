@@ -28,16 +28,32 @@ function trianglesIn(geo: THREE.BufferGeometry, start: number, count: number): n
 }
 
 /**
+ * How many instances three draws of `mesh`: an InstancedMesh's count; for a plain mesh on an InstancedBufferGeometry, its
+ * instanceCount, but no more than its instanced attributes hold (as three's renderBufferDirect caps it); else 1.
+ */
+function instancesOf(mesh: THREE.Mesh): number {
+  if ((mesh as THREE.InstancedMesh).isInstancedMesh) return (mesh as THREE.InstancedMesh).count;
+  const geo = mesh.geometry as THREE.InstancedBufferGeometry;
+  if (!geo.isInstancedBufferGeometry) return 1;
+  let most = Infinity;
+  for (const a of Object.values(geo.attributes)) {
+    const per = (a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute ? (a as THREE.InstancedBufferAttribute).meshPerAttribute : 0;
+    if (per > 0) most = Math.min(most, per * a.count);
+  }
+  return Math.min(geo.instanceCount, most);
+}
+
+/**
  * What drawing the shown meshes under `root` costs: `draws` (a mesh is one, a material array one per group, a transparent
- * DoubleSide material two, an InstancedMesh of count 0 none), `casting` of them that cast a shadow, and `triangles` (times the instance count, within
- * the draw range).
+ * DoubleSide material two, an InstancedMesh of count 0 none, a mesh on instanced geometry of instanceCount 0 none),
+ * `casting` of them that cast a shadow, and `triangles` (times the instances drawn, instancesOf, within the draw range).
  */
 export function drawCost(root: THREE.Object3D): { draws: number; casting: number; triangles: number } {
   let draws = 0, casting = 0, triangles = 0;
   root.traverseVisible((o) => {
     if (!(o as THREE.Mesh).isMesh) return;
     const mesh = o as THREE.Mesh;
-    const instances = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1;
+    const instances = instancesOf(mesh);
     if (instances <= 0) return;
     const geo = mesh.geometry;
     const parts: number[] = []; // each draw's triangles

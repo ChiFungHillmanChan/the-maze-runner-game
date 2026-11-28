@@ -56,3 +56,19 @@ test('HIGH and LOW are the desktop presets, and tell reaches every aware thing u
   tellSky(root, skyAt({ day: 1, phase: 'day', t: 10 }));
   expect(seen).toEqual([LOW.grass, 'sky0']);
 });
+
+test('drawCost counts a plain mesh on instanced geometry by its instanceCount, capped by its instanced attributes, none at 0', () => {
+  const box = new THREE.BoxGeometry(), geo = new THREE.InstancedBufferGeometry();
+  geo.index = box.index;
+  geo.setAttribute('position', box.getAttribute('position'));
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(10), 1));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
+  geo.instanceCount = 4;
+  expect(drawCost(m)).toEqual({ draws: 1, casting: 0, triangles: 12 * 4 });
+  geo.instanceCount = 50; // three draws as many as its instanced attributes hold
+  expect(drawCost(m).triangles).toBe(12 * 10);
+  geo.instanceCount = 0; // three issues no draw at all
+  expect(drawCost(m)).toEqual({ draws: 0, casting: 0, triangles: 0 });
+  geo.instanceCount = Infinity; // InstancedBufferGeometry's own default: all it holds
+  expect(drawCost(m).triangles).toBe(12 * 10);
+});

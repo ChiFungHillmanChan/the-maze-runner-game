@@ -43,7 +43,8 @@ test("a sphere's girth is a whole number of its texture's copies, so its seam me
     let max = 0; // the seam's u, off the poles (three shifts a pole's u by half a segment)
     for (let i = 0; i < uv.count; i++) if (Math.abs(pos.getY(i)) < 0.2) max = Math.max(max, uv.getX(i));
     const copies = max * mat.map!.repeat.x;
-    expect(copies, m.name).toBeCloseTo(Math.round(copies), 9);
+    // UVs are float32: where a copy is not a power-of-two metres (roof tile's 1.2 m) the seam lands within 1e-7 of a copy.
+    expect(copies, m.name).toBeCloseTo(Math.round(copies), 6);
     expect(copies, m.name).toBeGreaterThanOrEqual(1);
   }
 });

@@ -145,10 +145,33 @@ void main() {
   gl_FragColor = vec4(col, c.a);
 }`;
 
+/** The renderers whose quads compile rather than draw for now (compileQuads), with the compiles they have started. */
+const compiling = new WeakMap<THREE.WebGLRenderer, Promise<unknown>[]>();
+/** FullScreenQuad's camera's like: a quad's program does not depend on it (three reads a camera only for clipping). */
+const QUAD_CAMERA = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+/**
+ * Runs `act`, the passes' draws, with every NumberedQuad on `renderer` compiling its material instead of drawing it:
+ * through renderer.compileAsync, for the render target in use at that draw, so each program is built as that draw
+ * would build it, off the page where the browser can (KHR_parallel_shader_compile). Resolves once every one is ready
+ * (R6-7). The passes' own work besides runs as ever: their targets are made and cleared.
+ */
+export function compileQuads(renderer: THREE.WebGLRenderer, act: () => void): Promise<unknown> {
+  const started: Promise<unknown>[] = [];
+  compiling.set(renderer, started);
+  try {
+    act();
+  } finally {
+    compiling.delete(renderer);
+  }
+  return Promise.all(started);
+}
+
 /**
  * A full-screen quad that numbers each draw as the Finish's frame before it (R3-12): `number` sets
  * info.render.frame one short of the frame, and three counts one more as the draw begins. Every pass the Finish runs
- * draws through one, three's own too (numberDraws), so no draw of a frame can see another number.
+ * draws through one, three's own too (numberDraws), so no draw of a frame can see another number. Within compileQuads
+ * it compiles instead, and draws nothing.
  */
 export class NumberedQuad extends FullScreenQuad {
   constructor(material: THREE.Material | null, private readonly number: () => void) {
@@ -156,6 +179,12 @@ export class NumberedQuad extends FullScreenQuad {
   }
 
   override render(renderer: THREE.WebGLRenderer): void {
+    const started = compiling.get(renderer);
+    if (started !== undefined) {
+      // The mesh FullScreenQuad draws, the root of its own render, as compile takes it: the same program's key.
+      started.push(renderer.compileAsync((this as unknown as { _mesh: THREE.Mesh })._mesh, QUAD_CAMERA));
+      return;
+    }
     this.number();
     super.render(renderer);
   }

@@ -124,18 +124,21 @@ async function run(): Promise<void> {
   const exhibitOf = (view: string): Exhibit => exhibits.find((e) => e.name === view.slice(0, view.lastIndexOf('-')))!;
 
   /**
-   * Waits for the painted textures and the texture sets the stage's exhibit asked for, drawing the stage meanwhile: the
-   * pacer hands their bytes over only as frames are drawn. The bank is the session's, so after the first exhibit it is short.
+   * Waits for the painted textures, the texture sets the stage's exhibit asked for and whatever its build started (its
+   * settled(), if it has one), drawing the stage meanwhile: the pacer hands their bytes over only as frames are drawn.
+   * The bank is the session's, so after the first exhibit it is short.
    */
   const settle = async (stage: Stage): Promise<void> => {
     const until = performance.now() + PAINT_WAIT_MS;
     let painted = false;
-    void Promise.all([prepared, surfaces.settled()]).then(() => { painted = true; });
+    void Promise.all([prepared, surfaces.settled(), stage.exhibit.settled?.()])
+      .then(() => { painted = true; })
+      .catch((e: unknown) => console.error('[shiftwall] look: a load the shot waits for failed; shooting what has arrived when the wait is up', e));
     while (!painted && performance.now() < until) {
       await nextFrame();
       stage.view.draw();
     }
-    if (!painted) console.warn(`[shiftwall] look: the textures were not all in after ${PAINT_WAIT_MS / 1000} s; shooting what has arrived`);
+    if (!painted) console.warn(`[shiftwall] look: the textures and the exhibit's loads were not all in after ${PAINT_WAIT_MS / 1000} s; shooting what has arrived`);
   };
 
   const small = Object.assign(document.createElement('canvas'), { width: LUMA_W, height: LUMA_H });

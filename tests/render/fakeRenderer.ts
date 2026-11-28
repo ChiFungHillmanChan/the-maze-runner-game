@@ -27,8 +27,9 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   }[] = [];
   /** Each compile: the target in use while it ran. */
   const compiles: (THREE.WebGLRenderTarget | null)[] = [];
-  /** Each compileAsync: the target in use when it was called. */
+  /** Each compileAsync: the target in use when it was called, and in compileAsyncOf what it was asked to compile. */
   const compileAsyncs: (THREE.WebGLRenderTarget | null)[] = [];
+  const compileAsyncOf: THREE.Object3D[] = [];
   /** Each clear: the target in use (null: the canvas). */
   const clears: (THREE.WebGLRenderTarget | null)[] = [];
   const clearColor = new THREE.Color(0x000000);
@@ -68,6 +69,7 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
     },
     compileAsync(scene: THREE.Object3D, camera: THREE.Camera): Promise<unknown> {
       compileAsyncs.push(target);
+      compileAsyncOf.push(scene);
       this.compile(scene, camera); // at once, before the promise: a throw escapes, as from three's
       return Promise.resolve(scene);
     },
@@ -88,7 +90,7 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   return {
     renderer: renderer as unknown as THREE.WebGLRenderer,
     ratio: () => ratio,
-    sets, sizes, draws, compiles, compileAsyncs, clears,
+    sets, sizes, draws, compiles, compileAsyncs, compileAsyncOf, clears,
     /** Fires the canvas's listeners for `type` (webglcontextrestored, say); how many are listening. */
     fire: (type: string): number => {
       const fns = listeners.get(type) ?? new Set();

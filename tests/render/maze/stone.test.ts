@@ -1,0 +1,451 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../../src/config';
+import { N } from '../../../src/core/grid';
+import { SECTORS } from '../../../src/core/sectors';
+import { makeAware } from '../../../src/render/gfx/aware';
+import { MAZE_SETS, WALL_COURSE } from '../../../src/render/gfx/paint/mazeSets';
+import { setJob, setShape } from '../../../src/render/gfx/paint/pbr';
+import { setSpec } from '../../../src/render/gfx/paint/sets';
+import { paintShape, type PaintKey } from '../../../src/render/gfx/painters';
+import { Surfaces, type SurfaceSet } from '../../../src/render/gfx/surfaces';
+import { TextureBank, type PaintWorker } from '../../../src/render/gfx/textureBank';
+import { WIND } from '../../../src/render/gfx/wind';
+import { LAYOUT_GLSL, fixtureLayout, mazeLayout, wallDistance } from '../../../src/render/maze/pure/layout';
+import { createWorld } from '../../../src/core/world';
+import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
+import {
+  CANYON, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
+} from '../../../src/render/maze/stone';
+import { plantGeo, rockGeo } from '../../../src/render/maze/shapes';
+import { skyAt } from '../../../src/render/sky';
+import { HIGH, LOW, tell, tellSky } from '../drawCost';
+
+const std = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader });
+const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s as never, null as never); return s; };
+const lt = layoutTexture(fixtureLayout().layout), M = mazeMaterials(new Surfaces('high', null), lt);
+/** LAYOUT_GLSL's wallDist as the JS port below follows it. */
+const WALL_DIST_SHA = '5fe97b12c274';
+const all = (): THREE.MeshStandardMaterial[] => [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf];
+
+describe('the patch', () => {
+  test('the patch finds every include it replaces in three 0.187, and says which it did not', () => {
+    for (const m of [M.wall, M.riding, M.floor, M.rock, M.leaf, M.tuft, M.piece(0x5a5550, 0.3, 0.6)]) expect(() => m.onBeforeCompile(std() as never, null as never)).not.toThrow();
+    const broken = std(); broken.fragmentShader = broken.fragmentShader.replace('#include <lights_fragment_begin>', '');
+    expect(() => M.wall.onBeforeCompile(broken as never, null as never)).toThrow(/lights_fragment_begin/);
+    for (const inc of ['color_fragment', 'tonemapping_fragment', 'lights_fragment_end', 'map_fragment']) {
+      const s = std(); s.fragmentShader = s.fragmentShader.replace(`#include <${inc}>`, '');
+      expect(() => M.floor.onBeforeCompile(s as never, null as never), inc).toThrow(new RegExp(inc));
+    }
+    const v = std(); v.vertexShader = v.vertexShader.replace('#include <fog_vertex>', '');
+    expect(() => M.wall.onBeforeCompile(v as never, null as never)).toThrow(/fog_vertex/);
+  });
+
+  test('each kind of stone has its own program key, the same every time', () => {
+    const keys = all().map((m) => m.customProgramCacheKey());
+    expect(new Set(keys).size).toBeGreaterThanOrEqual(6); expect(M.piece(1).customProgramCacheKey()).toBe(M.piece(2).customProgramCacheKey());
+    for (const k of keys) expect(k.startsWith('mz:')).toBe(true);
+    expect(all().map((m) => m.customProgramCacheKey())).toEqual(keys);
+    expect(mazeMaterials(new Surfaces('high', null), lt).wall.customProgramCacheKey()).toBe(M.wall.customProgramCacheKey());
+    expect(M.wall.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
+    expect(M.riding.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, ride: true, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
+    expect(M.floor.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'floor', relief: 0.05 / 4, rough: [0.12, 0.95] }));
+  });
+
+  test('a bumped face turned from a light takes none of it; a leaf keeps both its sides', () => {
+    const s = std(); M.wall.onBeforeCompile(s as never, null as never); expect(s.fragmentShader).toContain('smoothstep( -0.03, 0.1, dot( nonPerturbedNormal, directLight.direction ) )');
+    const l = std(); M.leaf.onBeforeCompile(l as never, null as never); expect(l.fragmentShader).not.toContain('nonPerturbedNormal, directLight.direction');
+    expect(l.fragmentShader).toContain('float faceDirection = 1.0;');
+    expect(s.fragmentShader).not.toContain('float faceDirection = 1.0;');
+  });
+
+  test('the mist is mixed before the tone mapping, and dims with a scene\'s dark', () => {
+    const s = std(); M.floor.onBeforeCompile(s as never, null as never);
+    expect(s.fragmentShader.indexOf('uMistColor')).toBeLessThan(s.fragmentShader.indexOf('#include <tonemapping_fragment>')); expect(s.fragmentShader).toContain('uDim');
+    // The mix itself sits right before the tone mapping (where fog first mixes the fog), toward the mist's colour times the dark.
+    const at = s.fragmentShader.indexOf('#include <tonemapping_fragment>'), before = s.fragmentShader.slice(at - 600, at);
+    expect(before).toContain('mix( gl_FragColor.rgb, uMistColor * uDim');
+    expect(s.fragmentShader).toContain('#include <fog_fragment>'); // fog first's chunks are composed with, never replaced
+  });
+
+  test('the bounce fills the indirect light where the sky does not reach, dimmed with a scene\'s dark', () => {
+    const f = compiled(M.wall).fragmentShader;
+    expect(f).toContain('uBounce * ( 1.0 - skyVis ) * uDim');
+    // Added to the irradiance before three's lights_fragment_end hands it to RE_IndirectDiffuse.
+    expect(f.indexOf('uBounce * ( 1.0 - skyVis )')).toBeGreaterThan(-1);
+    expect(f.indexOf('uBounce * ( 1.0 - skyVis )')).toBeLessThan(f.indexOf('#include <lights_fragment_end>'));
+  });
+
+  test('every uniform is the session\'s object, held by reference: the canyon\'s, the layout\'s, the wind\'s', () => {
+    const s = compiled(M.wall);
+    for (const k of Object.keys(CANYON) as (keyof typeof CANYON)[]) expect(s.uniforms[k], k).toBe(CANYON[k]);
+    expect(s.uniforms.tLayout).toBe(lt.tLayout); expect(s.uniforms.uLayoutN).toBe(lt.uLayoutN);
+    expect(compiled(M.tuft).uniforms.uTime).toBe(WIND.uTime);
+    // LAYOUT_GLSL declares its own two uniforms: the patch never declares them again.
+    expect(s.fragmentShader.match(/uniform sampler2D tLayout;/g)).toHaveLength(1);
+    expect(s.vertexShader.match(/uniform sampler2D tLayout;/g)!.length).toBeLessThanOrEqual(1);
+  });
+
+  test('a 4 m set is sampled at the world\'s metres over 4, in one place; a riding piece takes its own UVs (F-6, M3)', () => {
+    for (const m of [M.wall, M.floor]) {
+      const v = compiled(m).vertexShader;
+      expect(v).toContain('const float STONE_TILE = 4.0;');
+      expect(v).toContain('sUv /= STONE_TILE;');
+      expect(v).toContain('vec2( vWPos.x, - vWPos.z )'); // the mockup's WORLD_UV
+    }
+    const r = compiled(M.riding).vertexShader;
+    expect(r).not.toContain('vec2( vWPos.x, - vWPos.z )');
+    expect(r).toContain('vec2 sUv = uv;');
+    expect(compiled(M.stones).vertexShader).toContain('const float STONE_TILE = 1.5;');
+  });
+
+  test('a cap\'s and a plinth\'s faces wear the wall set\'s one course (M2), and a plinth stands back behind a bare face on a fixed wall only (F-8)', () => {
+    const w = compiled(M.wall).vertexShader, r = compiled(M.riding).vertexShader;
+    for (const v of [w, r]) {
+      expect(v).toContain('attribute float aPart;');
+      expect(v).toContain(`const float STONE_COURSE_MID = ${((WALL_COURSE.lo + WALL_COURSE.hi) / 2).toFixed(6)};`);
+    }
+    expect(w).toContain('STONE_PLINTH_BACK');
+    expect(r).not.toContain('STONE_PLINTH_BACK');
+    for (const m of [M.floor, M.stones, M.rock]) expect(compiled(m).vertexShader).not.toContain('aPart');
+  });
+
+  test('the relief is the set\'s own depth over its metres, on walls and the floor only, faded and switched by uniforms', () => {
+    const f = compiled(M.wall).fragmentShader;
+    expect(f).toContain('vec2 pomUv(');
+    expect(f).toContain('uRelief > 0.0');
+    expect(f).toContain('smoothstep( uReliefFade.x, uReliefFade.y,');
+    expect(f).toContain('for ( int i = 0; i < 40; i ++ )'); expect(f).toContain('for ( int k = 0; k < 6; k ++ )');
+    for (const m of [M.rock, M.stones, M.tuft, M.leaf, M.plant]) expect(compiled(m).fragmentShader).not.toContain('vec2 pomUv(');
+    expect(MAZE_SETS.mazewall.kind === 'texels' && MAZE_SETS.mazewall.relief!.depth / MAZE_SETS.mazewall.metres).toBeCloseTo(0.026 / 4, 12);
+  });
+
+  test('the third map is the roughness and the cavity both, read once', () => {
+    const f = compiled(M.wall).fragmentShader;
+    expect(f.match(/roughnessMap, pUv/g)).toHaveLength(1);
+    expect(f).not.toContain('texture2D( aoMap');
+    expect(f).toContain('stoneOrm.r');
+    const odd = new THREE.MeshStandardMaterial({ roughnessMap: new THREE.Texture(), aoMap: new THREE.Texture() });
+    expect(() => stonePatch(odd, lt, { weather: 'wall' })).toThrow(/roughness/);
+  });
+  test('the salt, the lime and the dirt are the stone\'s own colour weathered: a zone\'s tint carries into them (M11)', () => {
+    const w = compiled(M.wall).fragmentShader, f = compiled(M.floor).fragmentShader, r = compiled(M.rock).fragmentShader;
+    // The mockup's stone was untinted; a zone's tint (as dark as today's Ashen wall) would leave them pale lines on it.
+    expect(w).toContain('vec3( 0.6, 0.58, 0.53 ) * stoneTintC'); expect(w).toContain('vec3( 0.55, 0.53, 0.48 ) * stoneTintC');
+    expect(f).toContain('vec3( 0.15, 0.12, 0.09 ) * stoneTintC'); expect(r).toContain('vec3( 0.16, 0.13, 0.1 ) * stoneTintC');
+    // The tint: the material's colour, times the instance's where it has one.
+    expect(w).toMatch(/vec3 stoneTintC = diffuse;\n#if defined\( USE_COLOR \) \|\| defined\( USE_COLOR_ALPHA \)\nstoneTintC \*= vColor\.rgb;/);
+    expect(THREE.ShaderChunk.color_pars_fragment).toContain('varying vec4 vColor;'); // what it is read as
+  });
+});
+
+describe('fix round 1', () => {
+  test('wet stone is damp, not hammered: the walls\' wet roughness is 0.5, and wetness flattens the normal as moss does (I1)', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550)]) {
+      const f = compiled(m).fragmentShader;
+      expect(f).toContain('roughnessFactor = mix( roughnessFactor, 0.50, wetAmt * 0.8 );');
+      expect(f).toContain('roughnessFactor = mix( roughnessFactor, 0.92, mossAmt );');
+    }
+    expect(compiled(M.floor).fragmentShader).toContain('roughnessFactor = mix( roughnessFactor, 0.12, wetAmt * 0.8 );'); // the puddles keep their shine
+    for (const m of [M.wall, M.floor, M.rock]) {
+      expect(compiled(m).fragmentShader).toContain('normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );');
+    }
+  });
+
+  test('Medium\'s relief costs less than High\'s: its step cap and halvings are uniforms, set per Detail distance, and the steps follow the fade (I2)', () => {
+    const g = canyonAware(new THREE.Group()), text: string[] = [], keys: string[] = [];
+    const at = (v: typeof HIGH) => {
+      tell(g, v); text.push(compiled(M.wall).fragmentShader + compiled(M.floor).fragmentShader); keys.push(M.wall.customProgramCacheKey());
+      return CANYON.uReliefSteps.value.toArray();
+    };
+    expect(at(LOW)).toEqual([0, 0, 0]);
+    expect(at({ ...HIGH, detail: 'medium' })).toEqual([16, 4, 3]);
+    expect(at(HIGH)).toEqual([40, 8, 6]);
+    // No recompile: the same text and key at every level, the loops' bounds constant, no define per level.
+    expect(new Set(text).size).toBe(1); expect(new Set(keys).size).toBe(1);
+    const f = text[0];
+    expect(f).toContain('uniform vec3 uReliefSteps;');
+    expect(f).toContain('float n = max( 1.0, floor( mix( uReliefSteps.x, uReliefSteps.y, clamp( v.z, 0.0, 1.0 ) ) * fade + 0.5 ) ), layer = 1.0 / n;');
+    expect(f).toContain('for ( int i = 0; i < 40; i ++ ) { if ( i >= steps || cur >= depth ) break;');
+    expect(f).toContain('for ( int k = 0; k < 6; k ++ ) {\n    if ( k >= halvings ) break;');
+    expect(f).toContain('int steps = int( n ), halvings = int( uReliefSteps.z );');
+    expect(f).not.toMatch(/#define\s+\w*(STEP|HALV|RELIEF)/);
+    expect(compiled(M.wall).uniforms.uReliefSteps).toBe(CANYON.uReliefSteps);
+  });
+
+  test('the mockup\'s logic is in the text, each piece pinned where it is used', () => {
+    const wv = compiled(M.wall).vertexShader, wf = compiled(M.wall).fragmentShader, ff = compiled(M.floor).fragmentShader;
+    const rf = compiled(M.rock).fragmentShader, lf = compiled(M.leaf).fragmentShader, rv = compiled(M.riding).vertexShader;
+    // F-8: the plinth's pull, and the bit of the side the wall stands on (the cell's W wall when the face looks +x, ...).
+    expect(wv).toContain('if ( layoutHas( red, bit * 16.0 ) > 0.5 ) transformed.z -= side * STONE_PLINTH_BACK;');
+    expect(wv).toContain('float bit = abs( face.x ) > abs( face.z ) ? ( face.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E ) : ( face.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S );');
+    expect(wv).toContain('float red = layoutRed( layoutGrid( bareM[ 3 ].xz + face.xz * ( LAYOUT_CELL * 0.25 ) ) );');
+    // M2: a cap's or plinth's side and top take the course's middle.
+    expect(wv).toContain('sUv.y = STONE_COURSE_MID + transformed.y - ( aPart < 1.5 ? uWallH - STONE_CAP_H * 0.5 : STONE_PLINTH_H * 0.5 );');
+    expect(rv).toContain('sUv.y = STONE_COURSE_MID + transformed.y - ( aPart < 1.5 ? uWallH - STONE_CAP_H * 0.5 : STONE_PLINTH_H * 0.5 );');
+    expect(wv).toContain('STONE_COURSE_MID + transformed.z * min( 1.0, STONE_COURSE_SPAN / w ) );');
+    for (const f of [wf, ff, rf, lf]) {
+      // The cell 0.1 m in front of the face, its zone, the zone's moss, and the Yard open.
+      expect(f).toContain('vec4 sCell = mazeCell( vWPos.xz + normalize( vWNrm ).xz * 0.1 );');
+      expect(f).toContain('float zone = floor( sCell.g * 255.0 + 0.5 );');
+      expect(f).toContain('stoneOpen = zone < 0.5 ? 1.0 : 0.0;');
+      expect(f).toContain('stoneMoss = uMossZone[ int( clamp( zone, 0.0, 6.0 ) ) ];');
+      expect(f).toContain('skyVis = mix( skyVis, 1.0, stoneOpen );');
+      // The sky's share of the light, and the mist, none of it in the Yard.
+      expect(f).toContain('iblIrradiance *= skyVis;');
+      expect(f).toContain('irradiance *= mix( 0.5, 1.0, skyVis );');
+      expect(f).toContain('radiance *= mix( skyVis, 1.0, 0.15 );');
+      expect(f).toContain('float share = 1.0 - exp( - max( uMist.x, 0.0 ) * ( 1.0 - stoneOpen ) * length( vWPos - cameraPosition ) * mean );');
+    }
+    for (const f of [wf, ff]) {
+      expect(f).toContain('float fade = 1.0 - smoothstep( uReliefFade.x, uReliefFade.y, length( cameraPosition - vWPos ) );');
+      expect(f).toContain('if ( uRelief > 0.0 && fade > 0.01 ) pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );');
+    }
+    // F-19: stone is opaque once its joint mask is read; a card keeps its cut-out.
+    for (const f of [wf, ff, rf]) expect(f).toContain('diffuseColor.a = 1.0; // the joint mask is read');
+    expect(lf).not.toContain('diffuseColor.a = 1.0;');
+  });
+
+  test('the sun\'s shadow sees the plinth stand back: a depth material with the same pull, for Task 14 to give the walls', () => {
+    const d = stoneDepthMaterial(lt), s = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.depth.vertexShader, fragmentShader: THREE.ShaderLib.depth.fragmentShader };
+    d.onBeforeCompile(s as never, null as never);
+    expect(d).toBeInstanceOf(THREE.MeshDepthMaterial);
+    expect(d.customProgramCacheKey()).toBe('mz:depth');
+    expect(s.uniforms.tLayout).toBe(lt.tLayout); expect(s.uniforms.uLayoutN).toBe(lt.uLayoutN);
+    const pull = (v: string) => v.slice(v.indexOf('if ( aPart > 1.5 ) {'), v.indexOf('}', v.indexOf('transformed.z -= side * STONE_PLINTH_BACK;')) + 1);
+    expect(pull(s.vertexShader)).toContain('transformed.z -= side * STONE_PLINTH_BACK;');
+    expect(pull(s.vertexShader)).toBe(pull(compiled(M.wall).vertexShader)); // the one pull, word for word
+    expect(s.vertexShader).toContain('attribute float aPart;');
+    const broken = { ...s, vertexShader: THREE.ShaderLib.depth.vertexShader.replace('#include <begin_vertex>', '') };
+    expect(() => d.onBeforeCompile(broken as never, null as never)).toThrow(/begin_vertex/);
+  });
+
+  test('a rock\'s stone is at the set\'s metres whatever the rock\'s size: its UVs taken to metres by its scale', () => {
+    expect(M.rock.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 1.5, scaled: ROCK_UV, weather: 'rubble' }));
+    const v = compiled(M.rock).vertexShader;
+    expect(v).toContain(`const float STONE_SCALED = ${ROCK_UV};`);
+    expect(v).toContain('vec2 sUv = uv * pow( abs( determinant( mat3( stoneM ) ) ), 1.0 / 3.0 ) / STONE_SCALED;');
+    expect(v).toContain('const float STONE_TILE = 1.5;');
+    expect(v).not.toContain('vec2( vWPos.x, - vWPos.z )'); // not world-mapped: each face keeps its own box projection
+    // ROCK_UV is rockGeo's own: every v is 0.45 of one of its vertex's coordinates (the face's box projection).
+    for (const seed of [5, 18]) {
+      const g = rockGeo(seed), p = g.getAttribute('position'), uv = g.getAttribute('uv');
+      for (let i = 0; i < p.count; i++) {
+        const w = uv.getY(i), off = Math.min(...[p.getX(i), p.getY(i), p.getZ(i)].map((c) => Math.abs(w - c * ROCK_UV)));
+        expect(off).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+});
+
+describe('the canyon', () => {
+  test('the canyon follows the Sky and a scene\'s dark (Review Focus 5)', () => {
+    const g = canyonAware(new THREE.Group());
+    tellSky(g, skyAt({ day: 1, phase: 'night', t: 60 })); expect(CANYON.uVisMin.value).toBeCloseTo(0.35); expect(CANYON.uMist.value.x).toBeCloseTo(0.025);
+    setCanyonDim(0.2); expect(CANYON.uDim.value).toBe(0.2); setCanyonDim(1);
+  });
+
+  test('the canyon writes into its own objects: no allocation as the sky changes', () => {
+    const g = canyonAware(new THREE.Group());
+    const objs = [CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value];
+    tellSky(g, skyAt({ day: 1, phase: 'dusk', t: 10 })); tell(g, LOW); tellSky(g, skyAt({ day: 1, phase: 'day', t: 300 })); tell(g, HIGH);
+    expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value]).toEqual(objs);
+    for (let i = 0; i < objs.length; i++) expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value][i]).toBe(objs[i]);
+    expect(CANYON.uWallH.value).toBe(CONFIG.WALL_H);
+  });
+
+  test('Detail distance sets the relief by uniform alone (Review Focus 4)', () => {
+    const g = canyonAware(new THREE.Group()), key = M.floor.customProgramCacheKey(), map = M.floor.map;
+    tell(g, LOW); expect(CANYON.uRelief.value).toBe(0);
+    tell(g, { ...HIGH, detail: 'medium' }); expect(CANYON.uReliefFade.value.toArray()).toEqual([5, 10]);
+    tell(g, HIGH); tell(g, LOW); tell(g, HIGH); expect(CANYON.uRelief.value).toBe(1); expect(CANYON.uReliefFade.value.toArray()).toEqual([7, 14]);
+    expect(M.floor.customProgramCacheKey()).toBe(key); expect(M.floor.map).toBe(map);
+  });
+
+  test('a thing aware already keeps what it hears: the canyon hears through a child of its own (F-4)', () => {
+    const heard: string[] = [], a = { graphics: () => void heard.push('g') };
+    const g = canyonAware(makeAware(new THREE.Group(), a));
+    expect(g.userData.aware).toBe(a);
+    expect(g.children.filter((c) => c.name === 'canyon')).toHaveLength(1);
+    canyonAware(g); expect(g.children.filter((c) => c.name === 'canyon')).toHaveLength(1); // made aware twice, it hears once
+    tell(g, LOW); expect(heard).toEqual(['g']); expect(CANYON.uRelief.value).toBe(0); tell(g, HIGH);
+  });
+
+  test('seven moss colours: the Yard\'s, then each zone\'s', () => {
+    expect(CANYON.uMossZone.value).toHaveLength(7); expect(CANYON.uMossZone.value[2].getHex()).toBe(SECTORS[1].mossColor);
+    expect(CANYON.uMossZone.value[0].getHex()).toBe(YARD_MOSS);
+    // maze.ts's own Yard moss (not exported: it is a hot file), read from its source.
+    expect(readFileSync('src/render/maze.ts', 'utf8')).toContain(`const YARD_MOSS = 0x${YARD_MOSS.toString(16)};`);
+  });
+});
+
+describe('the layout map', () => {
+  test('the layout map is n by 2n, nearest, and frees itself (Review Focus 5)', () => {
+    const own = layoutTexture(fixtureLayout().layout);
+    const t = own.tLayout.value; expect(t.image.width).toBe(N); expect(t.image.height).toBe(2 * N); expect(t.magFilter).toBe(THREE.NearestFilter);
+    expect(t.minFilter).toBe(THREE.NearestFilter); expect(t.generateMipmaps).toBe(false); expect(own.uLayoutN.value).toBe(N);
+    let freed = 0; t.addEventListener('dispose', () => freed++); own.dispose(); expect(freed).toBe(1); own.dispose(); expect(freed).toBe(1);
+  });
+
+  test('its rows are the cells, then the ivy, as LAYOUT_GLSL reads them', () => {
+    const l = fixtureLayout().layout, t = layoutTexture(l).tLayout.value, d = t.image.data as Uint8Array;
+    expect(d.length).toBe(N * 2 * N * 4);
+    expect([...d.subarray(0, N * N * 4)]).toEqual([...l.cells]);
+    expect([...d.subarray(N * N * 4)]).toEqual([...l.ivy]);
+    expect(t.flipY).toBe(false); expect(t.colorSpace).toBe(THREE.NoColorSpace);
+  });
+
+  test('the floor\'s wallDist, ported line for line to JS over the layout map, is wallDistance on the fixture and a run\'s maze', () => {
+    // The GLSL this port follows: if it changes, the port must follow it again (its constants are read from the text).
+    const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist(vec2 xz) {'), LAYOUT_GLSL.indexOf('\n}\n', LAYOUT_GLSL.indexOf('float wallDist(vec2 xz) {')) + 2);
+    expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'LAYOUT_GLSL\'s wallDist changed: port it again').toBe(WALL_DIST_SHA);
+    const C = (name: string): number => Number(LAYOUT_GLSL.match(new RegExp(`const float ${name} = ([-0-9.e]+);`))![1]);
+    const CELL = C('LAYOUT_CELL'), MIDG = C('LAYOUT_MID'), FACE = C('LAYOUT_FACE'), O = C('LAYOUT_OUTER'), CAP = C('LAYOUT_CAP');
+    const WN = C('LAYOUT_WALL_N'), WE = C('LAYOUT_WALL_E'), WS = C('LAYOUT_WALL_S'), WW = C('LAYOUT_WALL_W');
+    const OFF = Number(LAYOUT_GLSL.match(/if \(!layoutOnGrid\(g\)\) return ([0-9.]+);/)![1]);
+    const port = (t: ReturnType<typeof layoutTexture>) => {
+      const n = t.uLayoutN.value, d = t.tLayout.value.image.data as Uint8Array;
+      const onGrid = (gx: number, gy: number) => gx >= 0 && gy >= 0 && gx < n && gy < n;
+      const red = (gx: number, gy: number) => (onGrid(gx, gy) ? d[(gy * n + gx) * 4] : OFF); // texel (g + 0.5) / (n, 2n), unflipped
+      const has = (r: number, b: number) => Math.floor(r / b) % 2;
+      const box = (px: number, pz: number, lx: number, lz: number, hx: number, hz: number) => Math.hypot(Math.max(lx - px, px - hx, 0), Math.max(lz - pz, pz - hz, 0));
+      return (x: number, z: number): number => {
+        const gx = Math.floor(x / CELL + 0.5) + MIDG, gy = Math.floor(z / CELL + 0.5) + MIDG;
+        if (!onGrid(gx, gy) || x !== x || z !== z) return CAP;
+        const px = x - (gx - MIDG) * CELL, pz = z - (gy - MIDG) * CELL;
+        let dd = CAP;
+        const own = red(gx, gy), rN = red(gx, gy - 1), rS = red(gx, gy + 1), rW = red(gx - 1, gy), rE = red(gx + 1, gy);
+        if (has(own, WN) > 0.5) dd = Math.min(dd, box(px, pz, -O, -O, O, -FACE));
+        if (has(own, WS) > 0.5) dd = Math.min(dd, box(px, pz, -O, FACE, O, O));
+        if (has(own, WW) > 0.5) dd = Math.min(dd, box(px, pz, -O, -O, -FACE, O));
+        if (has(own, WE) > 0.5) dd = Math.min(dd, box(px, pz, FACE, -O, O, O));
+        for (let i = 0; i < 4; i++) {
+          const sx = i === 0 || i === 2 ? -1 : 1, sz = i < 2 ? -1 : 1;
+          const alongX = has(sx < 0 ? rW : rE, sz < 0 ? WN : WS), alongZ = has(sz < 0 ? rN : rS, sx < 0 ? WW : WE);
+          if (alongX + alongZ > 0.5) dd = Math.min(dd, box(px, pz, sx < 0 ? -O : FACE, sz < 0 ? -O : FACE, sx < 0 ? -FACE : O, sz < 0 ? -FACE : O));
+        }
+        return dd;
+      };
+    };
+    let seed = 7;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const half = (N / 2 + 1) * CONFIG.CELL;
+    // The fixture's corridor and branches (x -14..14, z -32..12), and a whole run's maze and its edges.
+    const cases = [[fixtureLayout().layout, -14, 14, -32, 12], [mazeLayout(createWorld(7), []), -half, half, -half, half]] as const;
+    for (const [l, x0, x1, z0, z1] of cases) {
+      const t = layoutTexture(l), wd = port(t);
+      let worst = 0, walls = 0;
+      for (let k = 0; k < 40000; k++) {
+        const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0), want = wallDistance(l, x, z);
+        worst = Math.max(worst, Math.abs(wd(x, z) - want));
+        if (want < 0.5) walls++;
+      }
+      expect(worst).toBeLessThan(1e-9);
+      expect(walls).toBeGreaterThan(100); // the points do find walls
+      for (const [x, z] of [[NaN, 0], [0, NaN], [half * 2, 0], [0, -half * 2]]) expect(wd(x, z)).toBe(wallDistance(l, x, z));
+      t.dispose();
+    }
+  });
+});
+
+describe('the materials', () => {
+  test('every stone material wears the session\'s sets: stand-ins with no bank, the same textures for two looks', () => {
+    const s = new Surfaces('high', null), a = mazeMaterials(s, lt), b = mazeMaterials(s, lt), wall = s.set('mazewall'), flags = s.set('mazeflags'), rock = s.set('mazerock');
+    const wears = (m: THREE.MeshStandardMaterial, set: SurfaceSet) => {
+      expect(m.map).toBe(set.map); expect(m.normalMap).toBe(set.normalMap); expect(m.roughnessMap).toBe(set.roughnessMap); expect(m.aoMap).toBe(set.roughnessMap);
+    };
+    for (const k of [a, b]) { wears(k.wall, wall); wears(k.riding, wall); wears(k.floor, flags); wears(k.rock, rock); wears(k.stones, rock); wears(k.piece(0x8e8c88), wall); }
+    expect(a.wall).not.toBe(b.wall); expect(a.wall.map).toBe(b.wall.map);
+    expect(a.wall.map!.image).toMatchObject({ width: 1, height: 1 }); // a stand-in: a real 1 x 1 texture
+    expect(a.floor.normalScale.toArray()).toEqual([1.2, 1.2]); expect(a.wall.normalScale.toArray()).toEqual([1, 1]);
+    expect(compiled(a.wall).uniforms.tDetail.value).toBe(s.set('mazenoise').map);
+    for (const m of [a.leaf, a.plant]) {
+      expect(m.alphaTest).toBe(0.45); expect(m.alphaToCoverage).toBe(true); expect(m.side).toBe(THREE.DoubleSide); expect(m.map).toBeTruthy();
+    }
+    expect(a.tuft.vertexColors).toBe(true); expect(a.tuft.side).toBe(THREE.DoubleSide);
+    expect(compiled(a.tuft).vertexShader).toContain('windAt(');
+  });
+
+  test('a zone\'s tint is stoneTint\'s cast on grey stone, as a colour; a piece is tinted as a wall is (M11 as amended, F-7)', () => {
+    const want: Rgb = [0, 0, 0];
+    for (const z of SECTORS) {
+      stoneTint(z.wallColor, want);
+      const c = M.tint(z.wallColor, new THREE.Color());
+      expect([c.r, c.g, c.b]).toEqual(want);
+    }
+    const gate = M.piece(0x5a5550, 0.3, 0.6), t = M.tint(0x5a5550, new THREE.Color());
+    expect(gate.color.equals(t)).toBe(true); expect(gate.metalness).toBe(0.3); expect(gate.roughness).toBe(0.6);
+    expect(gate.customProgramCacheKey()).toBe(M.riding.customProgramCacheKey()); // the stone rides
+    expect(M.piece(0x7a6248, 0, 1, false).customProgramCacheKey()).toBe(M.wall.customProgramCacheKey()); // the doorway: world-mapped
+  });
+
+  test('a fern\'s tip rows are at the drawn plant\'s tips: its card unflipped, row 0 at v 0, where plantGeo ends each frond', () => {
+    const map = M.plant.map!;
+    expect(map.flipY).toBe(false); // row 0 of the painted card is v 0
+    const g = plantGeo(), p = g.getAttribute('position'), uv = g.getAttribute('uv');
+    let tip = 0;
+    for (let i = 0; i < p.count; i++) {
+      const d = Math.hypot(p.getX(i), p.getY(i), p.getZ(i));
+      if (uv.getY(i) === 0) tip = Math.max(tip, d);
+    }
+    expect(tip).toBeGreaterThan(0.6); // v 0 is the frond's far end, not its root
+    const fern = setSpec('mazefern');
+    if (fern?.kind === 'card') { // once Task 6's fern is in the build: its tip is in its top rows, its rachis down to the foot
+      const { w, h } = setShape(fern, fern.size), job = setJob(fern, w, h);
+      while (job.step()) { /* paint it whole */ }
+      const opaque = (y: number) => { for (let x = 0; x < w; x++) if (job.out[(y * w + x) * 4 + 3] === 255) return true; return false; };
+      let top = 0;
+      while (top < h && !opaque(top)) top++;
+      expect(top).toBeGreaterThan(0); expect(top / h).toBeLessThan(0.05); // the rachis stops short of row 0: its tip
+      expect(opaque(h - 1)).toBe(true); // and runs out of the foot
+    }
+  });
+
+  test('the leaf and the plant wear the maze\'s cards once they are painted (Task 6), and a card of the base until then', () => {
+    const s = new Surfaces('high', null), m = mazeMaterials(s, lt);
+    expect(m.leaf.map).toBe(s.set(setSpec('mazeivyleaf') ? 'mazeivyleaf' : 'leaf').map);
+    expect(m.plant.map).toBe(s.set(setSpec('mazefern') ? 'mazefern' : 'leaf').map);
+  });
+
+  test('Texture quality changed twice while the wall set paints: the last wins, and each material\'s maps are the objects they were (Review Focus 4)', async () => {
+    // A worker that answers every key at once with bytes of its shape, but holds the wall set at 1024 until let go.
+    let release: (() => void) | null = null;
+    const painted: PaintKey[] = [], frames: (() => void)[] = [];
+    const worker = (): PaintWorker => ({
+      paint: (key) => {
+        painted.push(key);
+        const { w, h, maps } = paintShape(key), bytes = new Uint8Array(w * h * 4 * maps).fill(100);
+        if (key !== 'mazewall@1024') return Promise.resolve(bytes);
+        return new Promise((done) => { release = () => done(bytes); });
+      },
+      close: () => undefined,
+    });
+    let t = 0;
+    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn) });
+    const s = new Surfaces('high', bank), m = mazeMaterials(s, lt);
+    s.useRenderer({ initTexture: (tex) => tex.onUpdate?.(tex) });
+    const maps = (x: typeof m) => [x.wall, x.riding, x.floor, x.rock, x.stones, x.leaf, x.plant].flatMap((q) => [q.map, q.normalMap, q.roughnessMap, q.aoMap]);
+    const before = maps(m), keys = [m.wall, m.floor, m.riding].map((q) => q.customProgramCacheKey());
+    const flush = () => new Promise<void>((done) => setImmediate(done));
+    await flush();
+    expect(painted).toContain('mazewall@1024'); // at work
+    s.setQuality('low'); await flush();
+    s.setQuality('high'); await flush();
+    release!();
+    let settled = false;
+    void s.settled().then(() => (settled = true));
+    for (let i = 0; i < 400 && !settled; i++) { // the page keeps drawing while the sets land, a few uploads a frame
+      for (const fn of frames.splice(0)) fn();
+      await flush();
+    }
+    expect(settled).toBe(true);
+    const width = (t: THREE.Texture | null) => (t!.image as { width: number }).width;
+    expect([width(m.wall.map), width(m.wall.normalMap), width(m.wall.roughnessMap), width(m.floor.map)]).toEqual([1024, 1024, 1024, 1024]);
+    expect(maps(m)).toEqual(before); for (let i = 0; i < before.length; i++) expect(maps(m)[i]).toBe(before[i]);
+    expect([m.wall, m.floor, m.riding].map((q) => q.customProgramCacheKey())).toEqual(keys);
+    expect(bank.ready('mazewall@512')).toBeNull(); // the size asked for in between is let go
+  });
+});

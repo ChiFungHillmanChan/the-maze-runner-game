@@ -4,6 +4,7 @@ import { CAST, paletteFor, type NpcId } from '../people/cast';
 import type { PlaceId } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import { FIGURE_BOUNDS, HOLD_LAST, disposePerson, figureYaw, makePerson, type CharacterKit, type Motion } from './characters';
+import { disposeBodyMaterial } from './figure/bodyMaterial';
 import type { Tier } from './quality';
 
 // The people on stage: one figure per person, one skinned draw each (render/characters), posed where the people sim
@@ -204,13 +205,18 @@ export class PeopleView extends THREE.Group {
     for (const f of this.figures.values()) if (f.posedAt !== this.frame) this.hide(f);
   }
 
-  /** Frees every figure (disposePerson: the kit's shared buffers and material stay) and forgets the kit. */
+  /**
+   * Frees every figure and forgets the kit: disposePerson frees its own buffers and bones (the kit's shared buffers and
+   * material stay), disposeBodyMaterial its own body material if it was dressed (the attire textures stay: they are the
+   * session's).
+   */
   dispose(): void {
     for (const f of this.figures.values()) {
       f.mixer.stopAllAction();
       f.mixer.uncacheRoot(f.root);
       f.root.removeFromParent();
       disposePerson(f.root);
+      disposeBodyMaterial(f.root);
     }
     this.figures.clear();
     this.kit = null;

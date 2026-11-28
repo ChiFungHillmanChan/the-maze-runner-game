@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { SECTORS } from '../../../src/core/sectors';
+import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import { skyAt, type Sky } from '../../../src/render/sky';
 import {
-  DUSK_FOG_LUMA, PLACE_BLEND, SHADE_DAY, SHADE_HUE, SHADE_LOW, SHADE_NIGHT, corridorFog, lowSun, mistShare, placeShare, shadeOf, stoneTint,
+  DUSK_FOG_LUMA, PLACE_BLEND, SHADE_DAY, SHADE_HUE, SHADE_LOW, SHADE_NIGHT, STONE_CAST, STONE_GAIN, corridorFog, lowSun, mistShare, placeShare, shadeOf, stoneTint,
   type Rgb, type Shade,
 } from '../../../src/render/maze/pure/shade';
 
@@ -135,18 +136,53 @@ describe('the stone shader\'s mist', () => {
 });
 
 describe('the zone\'s tint', () => {
-  test('a zone on the new stone is as bright as it is on the legacy stone, hue kept (M11)', () => {
-    const legacy = [206, 200, 189], wall = [150, 142, 130];
+  /** The wall set's mean colour in linear light, and a tinted wall's: what a zone's wall is on average. */
+  const WALL = MAZE_SETS.mazewall.flat.slice(0, 3).map(lin) as Rgb;
+  const wallOf = (t: Rgb): Rgb => [t[0] * WALL[0], t[1] * WALL[1], t[2] * WALL[2]];
+  const sat = (c: readonly number[]): number => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+  const hue = (c: readonly number[]): number => {
+    const [r, g, b] = c, max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    const h = max === r ? (g - b) / d : max === g ? 2 + (b - r) / d : 4 + (r - g) / d;
+    return ((h * 60) + 360) % 360;
+  };
+  const order = (c: readonly number[]): number[] => [0, 1, 2].sort((i, j) => c[j] - c[i]);
+
+  test('a zone\'s tint is a partial cast on grey stone: STONE_CAST of its colour at luma 1, times STONE_GAIN (M11 as amended)', () => {
+    expect(STONE_CAST).toBe(0.4);
+    expect(STONE_GAIN).toBeGreaterThanOrEqual(0.6);
     for (const z of SECTORS) {
-      const t = stoneTint(z.wallColor, legacy, wall, [0, 0, 0]);
-      for (let c = 0; c < 3; c++) expect(t[c] * lin(wall[c])).toBeCloseTo(lin(hex(z.wallColor)[c]) * lin(legacy[c]), 4);
+      const t = stoneTint(z.wallColor, [0, 0, 0]), c = linOf(z.wallColor), L = luma(c);
+      for (let k = 0; k < 3; k++) expect(t[k], z.name).toBeCloseTo(STONE_GAIN * (1 - STONE_CAST + STONE_CAST * (c[k] / L)), 10);
+      expect(luma(t), z.name).toBeCloseTo(STONE_GAIN, 10); // the cast is all hue: every zone's tint is as bright
     }
   });
 
-  test('it writes into the array given, and a black wall set gives finite numbers', () => {
+  test('no zone\'s mean wall is under 0.18 in linear luma, nor brighter than the untinted stone, nor saturated past 0.6', () => {
+    for (const z of SECTORS) {
+      const w = wallOf(stoneTint(z.wallColor, [0, 0, 0]));
+      expect(luma(w), z.name).toBeGreaterThanOrEqual(0.18);
+      expect(luma(w), z.name).toBeLessThan(luma(WALL));
+      expect(sat(w), z.name).toBeLessThanOrEqual(0.6); // linear HSV; under M11 as first written Mossdeep was 0.75, Sunscar 0.86
+    }
+    // The floor is met with little to spare: the gain is the least that keeps every zone at 0.18 (to two places).
+    const least = Math.min(...SECTORS.map((z) => luma(wallOf(stoneTint(z.wallColor, [0, 0, 0])))));
+    expect(least).toBeLessThan(0.18 * (1 + 0.01 / 0.6));
+  });
+
+  test('each zone keeps its hue: its channels in the same order, and the zones\' hues exactly the colours\' own', () => {
+    for (const z of SECTORS) {
+      const t = stoneTint(z.wallColor, [0, 0, 0]), c = linOf(z.wallColor);
+      expect(order(t), z.name).toEqual(order(c));
+      expect(hue(t), z.name).toBeCloseTo(hue(c), 6);
+    }
+    const byHue = (f: (z: (typeof SECTORS)[number]) => number[]) => [...SECTORS].sort((a, b) => hue(f(a)) - hue(f(b))).map((z) => z.id);
+    expect(byHue((z) => stoneTint(z.wallColor, [0, 0, 0]))).toEqual(byHue((z) => linOf(z.wallColor)));
+  });
+
+  test('it writes into the array given, and black gives the grey stone at the gain', () => {
     const out: Rgb = [0, 0, 0];
-    expect(stoneTint(0x6a6866, [206, 200, 189], [150, 142, 130], out)).toBe(out);
-    expect(stoneTint(0x6a6866, [206, 200, 189], [0, 0, 0], out).every(Number.isFinite)).toBe(true);
+    expect(stoneTint(0x6a6866, out)).toBe(out);
+    expect(stoneTint(0x000000, out)).toEqual([STONE_GAIN, STONE_GAIN, STONE_GAIN]);
   });
 });
 
