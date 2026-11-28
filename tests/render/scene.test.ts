@@ -1152,6 +1152,24 @@ describe('the scene kit keeps the old Graphics row working', () => {
       b.dispose();
     });
 
+    test('dimLights tells every aware thing its share after the sky, the lights\' own k; a frame with no scene tells none', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
+      const thing = makeAware(new THREE.Group(), { sky: (s) => heard.push(`s:${s.night}`), dim: (k) => heard.push(`d:${k}`) });
+      const plain = makeAware(new THREE.Group(), { sky: () => heard.push('plain s') }); // no dim: dimLights passes it by
+      kit.scene.add(new THREE.Group().add(thing, plain));
+      applySky(NIGHT, kit.lights, kit.scene);
+      expect(heard.splice(0)).toEqual([`s:${NIGHT.night}`, 'plain s']); // applySky alone: no dim
+      applySky(NIGHT, kit.lights, kit.scene);
+      kit.dimLights(0.5);
+      kit.dimLights(0.5); // twice: each told the same k, which the thing writes from its sky, so nothing compounds
+      const k = 0.05 + (1 - 0.05) * 0.5; // STORY_DARK_FLOOR's share at level 0.5, the lights' own, as dimLights works it
+      expect(heard.splice(0)).toEqual([`s:${NIGHT.night}`, 'plain s', `d:${k}`, `d:${k}`]);
+      kit.dimLights(-1); // clamped as the lights are: the floor
+      kit.dimLights(2);
+      expect(heard.splice(0)).toEqual(['d:0.05', 'd:1']);
+      kit.dispose();
+    });
+
     test('the contract, pinned: a thing added under a group already in the scene is never heard, until its root joins again', () => {
       const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
       const root = new THREE.Group();

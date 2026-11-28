@@ -1,23 +1,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
-import {
-  BASE_PATHS, BASE_PROPS, BEDROLL_ANCHOR, BED_OFFSET, SHELTER, SHELTER_WALL, TREES, frontOf, type BaseProp,
-} from '../core/baseLayout';
+import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLayout';
 import type { Dir } from '../core/grid';
-import { FELL_ORDER } from '../people/duties';
-import { PLACE_SLOTS, placeSpot } from '../people/places';
-import { SEAT } from './characters';
+import { composeBase, type BaseLook } from './base/compose';
+import { fireFlicker } from './base/pure/flicker';
+import { setWindTime } from './gfx/wind';
 import { mergeParts, part, partsMaterial, partsMesh, type Part } from './props';
 import { SHAFT_DEPTH } from './shaft';
 import { TEXTURE_METRES, type Textures } from './textures';
 
-// The base (spec §5.3), built in code from core/baseLayout: stone and timber buildings with pitched roofs, the hatch
-// and its headframe, the pen, the fields' soil, the bell tower, the campfire, the worn paths and the forest. Every
-// building is drawn in its own frame (x along its front, +z out of it, y up) and turned into place; all of them merge
-// into one stone mesh and one flat-coloured mesh, so the whole base is a handful of draws. What grows in the fields
-// changes with their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage,
-// its rope and the crates it brings (CageView).
+// The base (spec §5.3). What buildBase draws is look C, composed from core/baseLayout in render/base (compose.ts): the
+// houses, the yard things, the forest, the grass, the paths and the fire's flames and air; this file adds the bell and
+// the campfire's light. It still holds today's prop parts (propParts: each building in its own frame, x along its front,
+// +z out of it, y up, turned into place), which no longer reach the game's base. What grows in the fields changes with
+// their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage, its rope and the
+// crates it brings (CageView).
 
 const TIMBER = 0x7a5a3a;
 const TIMBER_DARK = 0x4e3826;
@@ -33,7 +31,6 @@ const IRON = 0x3a3c3e;
 const ROPE = 0xa08a62;
 const SOIL = 0x4e3a28;
 export const SOIL_RIDGE = 0x644a32;
-const DIRT = 0x7d6a4e;
 const ASH = 0x1a1410;
 const RING_STONE = 0x6b655c;
 
@@ -418,23 +415,9 @@ export function propParts(p: BaseProp): PropParts {
 // ---------------------------------------------------------------------------------------------------------------
 // The base
 
-const FIRE_INTENSITY = 9;
+/** The campfire light's mean intensity: fireFlicker swings it about 0.82..1.18 of this. */
+export const FIRE_INTENSITY = 9;
 const FIRE_RANGE = 11;
-
-/** The bedroll, laid across the shelter by its back wall, BED_OFFSET behind where it is used (BEDROLL_ANCHOR). */
-function bedroll(): THREE.Mesh {
-  const anchor = new THREE.Vector3(BEDROLL_ANCHOR.x, 0, BEDROLL_ANCHOR.z).applyMatrix4(frameMatrix(SHELTER).invert());
-  const bz = anchor.z - BED_OFFSET;
-  const parts = [
-    part(box(1.9, 0.06, 0.8), 0x5d5242, [0, 0.03, bz]),
-    part(box(1.25, 0.1, 0.82), 0x7a3b2e, [0.2, 0.09, bz]),
-    part(box(0.42, 0.14, 0.58), 0xcfc3a5, [-0.68, 0.13, bz]),
-    part(new THREE.CylinderGeometry(0.13, 0.13, 0.78, 10), 0x6a3226, [0.86, 0.15, bz], [Math.PI / 2, 0, 0]),
-  ];
-  const m = frameMatrix(SHELTER);
-  for (const q of parts) q.geo.applyMatrix4(m);
-  return partsMesh('bedroll', parts, partsMaterial());
-}
 
 /** The bronze bell and its clapper, hung from its pivot in the bell tower; turn `rotation.x` to swing it. */
 function bell(): THREE.Group {
@@ -454,111 +437,6 @@ function bell(): THREE.Group {
   g.rotation.y = propYaw(tower);
   g.add(mesh);
   return g;
-}
-
-/** A felled tree's stump: its trunk this tall, its foot the same. */
-const STUMP = 0.4;
-
-/**
- * The forest: one instanced trunk and one instanced canopy for every tree, its foot the trunk's collision circle.
- * `fell(count)` makes the first `count` trees of FELL_ORDER stumps (a trunk STUMP m tall, the canopy gone) and stands
- * the rest up again; a stump keeps its box in BASE_SOLIDS, so collision never changes.
- */
-function trees(): { meshes: THREE.InstancedMesh[]; fell: (count: number) => void } {
-  // Eight sides: the foot reaches its radius along x and z, so it fills the trunk's square box at the middle of each side.
-  const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 8).translate(0, 0.5, 0);
-  // A pine of three cones, in units of the tree's height (y) and its canopy's radius (x, z); the lowest boughs at 0.3.
-  const canopyGeo = mergeGeometries([
-    new THREE.ConeGeometry(1, 0.4, 7).translate(0, 0.5, 0),
-    new THREE.ConeGeometry(0.76, 0.36, 7).translate(0, 0.68, 0),
-    new THREE.ConeGeometry(0.5, 0.32, 7).translate(0, 0.84, 0),
-  ].map((g) => g.toNonIndexed()))!;
-  const n = TREES.length;
-  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), n);
-  const canopies = new THREE.InstancedMesh(canopyGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), n);
-  trunks.name = 'treeTrunks';
-  canopies.name = 'treeCanopies';
-  const o = new THREE.Object3D(), c = new THREE.Color();
-  const greens = [0x3d5e34, 0x4a6b3a, 0x36552f, 0x557544];
-  /** Tree `i`'s trunk `tall` m high (its own height, or a stump's), and its canopy `canopy` times its own size. */
-  const place = (i: number, tall: number | null, canopy: number) => {
-    const t = TREES[i], h = 9 + 5 * jitter(i, 3) + (t.r - 0.25) * 12;
-    o.position.set(t.x, 0, t.z);
-    o.rotation.set(0, jitter(i, 5) * Math.PI * 2, 0);
-    o.scale.set(t.r, tall ?? h * 0.5, t.r);
-    o.updateMatrix();
-    trunks.setMatrixAt(i, o.matrix);
-    const cr = (2.2 + 1.3 * jitter(i, 11)) * canopy;
-    o.scale.set(cr, h * canopy, cr);
-    o.updateMatrix();
-    canopies.setMatrixAt(i, o.matrix);
-  };
-  TREES.forEach((_, i) => {
-    place(i, null, 1);
-    trunks.setColorAt(i, c.setHex(0x5a4330).offsetHSL(0, 0, (jitter(i, 9) - 0.5) * 0.06));
-    canopies.setColorAt(i, c.setHex(greens[Math.floor(jitter(i, 13) * greens.length)]));
-  });
-  for (const m of [trunks, canopies]) {
-    m.receiveShadow = true;
-    m.computeBoundingSphere();
-  }
-  canopies.castShadow = true;
-  let down = 0;
-  const fell = (count: number) => {
-    const to = Math.max(0, Math.min(FELL_ORDER.length, Math.floor(count)));
-    if (to === down) return;
-    for (let k = Math.min(down, to); k < Math.max(down, to); k++) {
-      if (k < to) place(FELL_ORDER[k], STUMP, 0);
-      else place(FELL_ORDER[k], null, 1);
-    }
-    down = to;
-    trunks.instanceMatrix.needsUpdate = canopies.instanceMatrix.needsUpdate = true;
-  };
-  return { meshes: [trunks, canopies], fell };
-}
-
-/** A fire seat's log: LOG_RADIUS round, LOG_LENGTH long, its flat top SEAT.height up. */
-const LOG_RADIUS = 0.13;
-const LOG_LENGTH = 0.85;
-
-/**
- * The fire ring's seats (ruling P2-R15): a log under every campfire slot's sitter, SEAT.behind back from their feet and
- * across their back, so the held sit pose rests on it. One instanced draw; it casts no shadow and is not solid (not in
- * BASE_SOLIDS), so it never touches collision or the walk graph.
- */
-function fireSeats(): THREE.InstancedMesh {
-  // Eight sides turned half a side, so a face lies flat on top; the log's length along x, its top at SEAT.height.
-  const geo = new THREE.CylinderGeometry(LOG_RADIUS, LOG_RADIUS, LOG_LENGTH, 8, 1, false, Math.PI / 8).rotateZ(Math.PI / 2);
-  geo.computeBoundingBox();
-  geo.translate(0, SEAT.height - geo.boundingBox!.max.y, 0);
-  const n = PLACE_SLOTS.campfire;
-  const seats = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: TIMBER, roughness: 0.95, flatShading: true }), n);
-  seats.name = 'fireSeats';
-  const o = new THREE.Object3D();
-  for (let i = 0; i < n; i++) {
-    const s = placeSpot('campfire', i);
-    // Their facing is (sin yaw, -cos yaw); the log lies across it, turned a little either way so the ring looks laid by hand.
-    o.position.set(s.x - Math.sin(s.yaw) * SEAT.behind, 0, s.z + Math.cos(s.yaw) * SEAT.behind);
-    o.rotation.set(0, -s.yaw + (jitter(i, 17) - 0.5) * 0.12, 0);
-    o.updateMatrix();
-    seats.setMatrixAt(i, o.matrix);
-  }
-  seats.receiveShadow = true;
-  seats.computeBoundingSphere();
-  return seats;
-}
-
-/** The worn paths (BASE_PATHS) as one flat mesh just above the grass. */
-function paths(): THREE.Mesh {
-  const geo = mergeGeometries(BASE_PATHS.map((b) => new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ)
-    .rotateX(-Math.PI / 2).translate((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2)))!;
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    color: DIRT, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  }));
-  mesh.name = 'basePaths';
-  mesh.position.y = 0.006;
-  mesh.receiveShadow = true;
-  return mesh;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -730,46 +608,30 @@ export class CageView extends THREE.Group {
   }
 }
 
-/** Everything in the base. update() makes the campfire flicker. */
+/**
+ * Everything in the base: look C composed (render/base/compose: the houses, the yard things, the forest, the grass, the
+ * paths and the fire's flames and air), the bell, and the campfire's light, the base's only light. update() moves the
+ * wind and makes the fire flicker. What moves at the hatch (CageView), the crops and the goats are drawn apart.
+ */
 export class BaseProps extends THREE.Group {
   readonly fire: THREE.PointLight;
   /** The bell, hung from its pivot (Phase 2 rings it at dusk). */
   readonly bell: THREE.Group;
-  private readonly flames: THREE.Mesh;
-  private readonly fell: (count: number) => void;
+  private readonly look: BaseLook;
 
-  constructor(tex: Textures) {
+  // The legacy textures are no longer worn here: look C wears the session's texture sets (gfx/surfaces).
+  constructor(_tex: Textures) {
     super();
     this.name = 'base';
-    const stone: Part[] = [], plain: Part[] = [];
-    for (const p of BASE_PROPS) {
-      const parts = propParts(p);
-      stone.push(...parts.stone);
-      plain.push(...parts.plain);
-    }
-    const stoneMesh = partsMesh('baseStone', stone, new THREE.MeshStandardMaterial({ map: tex.stone, vertexColors: true, roughness: 0.92 }), true);
-    const plainMesh = partsMesh('baseTimber', plain, partsMaterial());
-
     const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!;
-    this.flames = new THREE.Mesh(
-      mergeGeometries([
-        new THREE.ConeGeometry(0.3, 0.95, 7).translate(0, 0.47, 0),
-        new THREE.ConeGeometry(0.2, 0.65, 7).translate(0.16, 0.32, 0.1),
-        new THREE.ConeGeometry(0.18, 0.6, 7).translate(-0.14, 0.3, -0.1),
-      ])!,
-      new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.flames.name = 'flames';
-    this.flames.position.set(fire.x, 0.1, fire.z);
     this.fire = new THREE.PointLight(0xff9a4a, FIRE_INTENSITY, FIRE_RANGE, 2);
     this.fire.name = 'campfireLight';
     this.fire.castShadow = false;
     this.fire.position.set(fire.x, 0.9, fire.z);
 
     this.bell = bell();
-    const forest = trees();
-    this.fell = forest.fell;
-    this.add(paths(), stoneMesh, plainMesh, bedroll(), this.bell, ...forest.meshes, fireSeats(), this.flames, this.fire);
+    this.look = composeBase();
+    this.add(this.look, this.bell, this.fire);
   }
 
   /**
@@ -777,14 +639,16 @@ export class BaseProps extends THREE.Group {
    * past them all fells them all). Their boxes stay in BASE_SOLIDS either way.
    */
   setFelled(count: number): void {
-    this.fell(count);
+    this.look.forest.fell(count);
   }
 
-  /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */
+  /**
+   * The wind and the fire at `seconds` of real time: the same second always looks the same (no chance in it), and the
+   * light breathes with the flames, which read the same time from the wind's uniform. Writes two numbers; makes nothing.
+   */
   update(seconds: number): void {
-    const f = 0.5 + 0.22 * Math.sin(seconds * 11.3) + 0.14 * Math.sin(seconds * 23.7 + 1.1) + 0.14 * Math.random();
-    this.fire.intensity = FIRE_INTENSITY * (0.75 + 0.4 * f);
-    this.flames.scale.set(1, 0.75 + 0.5 * f, 1);
+    setWindTime(seconds);
+    this.fire.intensity = FIRE_INTENSITY * fireFlicker(seconds);
   }
 }
 

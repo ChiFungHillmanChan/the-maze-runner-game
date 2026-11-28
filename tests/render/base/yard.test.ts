@@ -324,7 +324,11 @@ describe('the yard things', () => {
     const num = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(src)![1]);
     const yard = readFileSync(new URL('../../../src/render/base/yard.ts', import.meta.url), 'utf8');
     const mine = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(yard)![1]);
-    for (const name of ['LOG_LENGTH', 'CURB', 'CURB_H', 'PULLEY_Y']) expect(mine(name), name).toBe(num(name));
+    // The hatch's curb and pulley are still base.ts's (its cage parts, propParts).
+    for (const name of ['CURB', 'CURB_H', 'PULLEY_Y']) expect(mine(name), name).toBe(num(name));
+    // The seat's log is the yard's own now (Task 13 took the old fire seats out of base.ts): as long as the old one was.
+    expect(src).not.toMatch(/const LOG_LENGTH = /);
+    expect(mine('LOG_LENGTH')).toBe(0.85);
     // The jitter hash: the same numbers as the old base's, so the herb bed's rows and the seats' turns are as they were.
     for (const [a, b] of [[0, 17], [3, 4], [9, 26], [1.5, 0]]) expect(jitter(a, b)).toBe(baseJitter(a, b));
   });

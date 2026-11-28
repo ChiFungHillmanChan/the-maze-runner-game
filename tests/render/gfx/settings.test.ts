@@ -331,8 +331,10 @@ test('legacyTier maps shadows to the old tiers', () => {
   expect(legacyTier(v('ultra'))).toBe('high');
 });
 
-test('Soft corner shadows and Glow & colour are shown now', () =>
-  expect([...AVAILABLE].sort()).toEqual(['ao', 'autoSmooth', 'dynamicRes', 'fpsLimit', 'glow', 'resScale', 'shadows', 'showFps', 'smoothing']));
+test('Soft corner shadows and Glow & colour are shown, and since stage 2 Grass, Detail distance, Texture quality and Fog, smoke & fireflies', () =>
+  expect([...AVAILABLE].sort()).toEqual([
+    'ao', 'autoSmooth', 'detail', 'dynamicRes', 'fpsLimit', 'fx', 'glow', 'grass', 'resScale', 'shadows', 'showFps', 'smoothing', 'textures',
+  ]));
 
 test('Show frame rate is a display preference: it never makes the choice Custom', () => {
   const high = choose(loadGraphics(mem(), desk, 'auto', 'medium'), 'high', desk, 'medium');

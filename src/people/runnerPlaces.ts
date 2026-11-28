@@ -34,6 +34,8 @@ export const COURSE: {
   wallX: BASE_WALL_FACE - CONFIG.PLAYER.radius,
   post: { x: startX - POST_WEST, z: line - POST_NORTH, yaw: Math.PI / 2 },
 };
+/** The start line's width across the course, in metres: drawn by render/runnerProps, kept bare by the grass mask. */
+export const COURSE_LINE_W = 0.15;
 
 const chartHouse = BASE_PROPS.find((p) => p.kind === 'chartHouse')!;
 const eastFace = toWorld(chartHouse, chartHouse.w / 2, 0);

@@ -58,8 +58,16 @@ export function setKey(name: string, q: Quality): PaintKey {
   return `${name}@${setSide(spec, q)}`;
 }
 
-/** The sets the game draws, which page start paints: the people's attire (stage 2 Task 13 adds the base's sets, Task 14 the maze's). */
-export const DRAWN_SETS: readonly string[] = Object.freeze(Object.keys(PEOPLE_SETS));
+/**
+ * The sets the base in look C wears (render/base/compose), as a new run's first view needs them: the houses' five slots,
+ * the ground (the grass's mask, the paths' dirt and edge), the trees' bark and cards, and the fire's two sprites.
+ */
+export const BASE_SETS: readonly string[] = Object.freeze([
+  'plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot',
+]);
+
+/** The sets the game draws, which page start paints: the people's attire, then the base's (stage 2 Task 14 adds the maze's). */
+export const DRAWN_SETS: readonly string[] = Object.freeze([...Object.keys(PEOPLE_SETS), ...BASE_SETS]);
 
 /** Every set the game wears, keyed at that quality: all but the debug checker. */
 export function setKeys(q: Quality): PaintKey[] {

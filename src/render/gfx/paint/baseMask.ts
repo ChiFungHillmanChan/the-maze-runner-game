@@ -1,5 +1,6 @@
 import { CONFIG } from '../../../config';
 import { BASE_PATHS, BASE_PROPS, TREES, footprint, type BaseBox } from '../../../core/baseLayout';
+import { COURSE, COURSE_LINE_W } from '../../../people/runnerPlaces';
 import { noise3, smooth } from './noise';
 
 // Where the yard's grass grows, and how tall: a share at each spot of the base, 0 for none and 1 for full height, in the
@@ -32,6 +33,14 @@ const PEN_GROW = 0.3;
  * far corners, so no blade stands through a seat.
  */
 export const FIRE_CLEAR = 3.8;
+/** How far past the start line's edge the grass stays off: a blade's bend (0.16 m) and a little, so none leans over it. */
+const START_LINE_LEAN = 0.175;
+/**
+ * No grass this near the runner test's start line, as the mask's texels see it: the line (COURSE_LINE_W wide, drawn by
+ * render/runnerProps) lies across the course at COURSE.startX, halfWidth either side of its line, and is the player's
+ * guide. Its half-width and START_LINE_LEAN: 0.25 m.
+ */
+export const START_LINE_CLEAR = COURSE_LINE_W / 2 + START_LINE_LEAN;
 /** Half-height grass this near a trunk, where the shade is. */
 const TRUNK_NEAR = 1.2;
 const TRUNK_SHARE = 0.5;
@@ -54,6 +63,11 @@ const BARE: readonly BaseBox[] = BASE_PROPS.map((p) => {
   return { minX: b.minX - g, maxX: b.maxX + g, minZ: b.minZ - g, maxZ: b.maxZ + g };
 });
 const FIRE = BASE_PROPS.find((p) => p.kind === 'campfire')!;
+/** The start line's middle: a box of no width across the course. */
+const START_LINE: BaseBox = {
+  minX: COURSE.startX, maxX: COURSE.startX,
+  minZ: COURSE.line - CONFIG.RUNNER_TEST.halfWidth, maxZ: COURSE.line + CONFIG.RUNNER_TEST.halfWidth,
+};
 /** A texel's side, in metres. */
 const TEXEL = MASK_SPAN / MASK_TEXELS;
 /** Each trunk's clear circle's radius: TRUNK_CLEAR at the tree's scale. */
@@ -87,10 +101,18 @@ function texelReaches(x: number, z: number, cx: number, cz: number, r: number): 
   return dx * dx + dz * dz <= r * r;
 }
 
+/** Whether the mask's texel the spot (x, z) stands in comes within `r` of the box `b` (texelReaches, for a box). */
+function texelReachesBox(x: number, z: number, b: BaseBox, r: number): boolean {
+  const x0 = texelFrom(x), z0 = texelFrom(z);
+  const dx = Math.max(b.minX - (x0 + TEXEL), 0, x0 - b.maxX), dz = Math.max(b.minZ - (z0 + TEXEL), 0, z0 - b.maxZ);
+  return dx * dx + dz * dz <= r * r;
+}
+
 /**
  * The grass's share at a spot of the base, 0 (none) to 1 (full height): 0 outside the yard square, on a path (its edge
  * ragged by PATH_RAGGED of noise), on any prop's footprint grown by PROP_GROW (the pen's by PEN_GROW), where its texel
- * reaches within FIRE_CLEAR of the campfire or within TRUNK_CLEAR × s of a trunk (texelReaches); TRUNK_SHARE within
+ * reaches within FIRE_CLEAR of the campfire, within START_LINE_CLEAR of the runner test's start line or within
+ * TRUNK_CLEAR × s of a trunk (texelReaches); TRUNK_SHARE within
  * TRUNK_NEAR of a trunk; elsewhere PATCH_LOW to 1 in patches.
  */
 export function grassShare(x: number, z: number): number {
@@ -99,6 +121,7 @@ export function grassShare(x: number, z: number): number {
   for (const r of BASE_PATHS) if (within(r, x, z, rag)) return 0;
   for (const b of BARE) if (within(b, x, z, 0)) return 0;
   if (texelReaches(x, z, FIRE.x, FIRE.z, FIRE_CLEAR)) return 0;
+  if (texelReachesBox(x, z, START_LINE, START_LINE_CLEAR)) return 0;
   if (within(FOREST, x, z, 0)) {
     // Every trunk's clear first: a spot in one trunk's shade may stand in a texel that reaches the next trunk's clear.
     let shade = false;

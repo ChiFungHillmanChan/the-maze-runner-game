@@ -575,7 +575,7 @@ describe('keeping it smooth', () => {
     expect(notices[0]).toBe(stepNotice('ao'));
   });
 
-  test('with the settings shown now, Soft corner shadows step first and Glow & colour after shadows; the chosen values keep both, so the route never changes', () => {
+  test('with the settings shown now, Soft corner shadows step first, then shadows, grass and detail, and Glow & colour after them; the chosen values keep both, so the route never changes', () => {
     const { c, notices, view } = rig({ available: AVAILABLE }); // High: Smoothing keeps the passes route whatever steps
     const routes = new Set<string>();
     playSlow(c, () => {
@@ -583,10 +583,12 @@ describe('keeping it smooth', () => {
       routes.add(`${chosen.ao}/${chosen.glow}/${chosen.smoothing}`);
       return c.lowered().includes('glow');
     });
-    expect(c.lowered()).toEqual(['ao', 'shadows', 'glow']);
+    expect(c.lowered()).toEqual(['ao', 'shadows', 'grass', 'detail', 'glow']);
     expect(notices.slice(0, 2)).toEqual([stepNotice('ao'), stepNotice('shadows')]);
+    expect(notices).toContain(stepNotice('grass'));
+    expect(notices).toContain(stepNotice('detail'));
     expect(notices.at(-1)).toBe(stepNotice('glow'));
-    expect(c.effective()).toMatchObject({ ao: false, glow: false, shadows: 'low' });
+    expect(c.effective()).toMatchObject({ ao: false, glow: false, shadows: 'low', grass: 'short', detail: 'near' });
     expect([...routes]).toEqual(['true/true/true']); // every apply handed the saved values as chosen
     expect(c.chosen()).toBe(view.calls.at(-1)![2]); // R3-7: what a run's scene starts on (scene.setChosenSource)
     expect(c.chosen()).toMatchObject({ ao: true, glow: true, shadows: 'high' });

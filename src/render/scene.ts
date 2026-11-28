@@ -98,8 +98,8 @@ export interface SceneKit {
   placeCamera(c: StoryCam): void;
   /**
    * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
-   * STORY_DARK_FLOOR of them. The fog's colour, the sky dome and the light from the sky go by the same share, written
-   * from the frame's Sky. Call it after applySky, which sets them all afresh each frame.
+   * STORY_DARK_FLOOR of them. The fog's colour, the sky dome, the light from the sky and every aware thing's `dim` go by
+   * the same share, written from the frame's Sky. Call it after applySky, which sets them all afresh each frame.
    */
   dimLights(level: number): void;
   /**
@@ -396,6 +396,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     // The light from the sky by the same k. Multiplied in, as the lights are, and as safely: the sky hook's env.update
     // sets it from the Sky every frame, and Game calls applySky, then dimLights, so it cannot compound (R5-2).
     scene.environmentIntensity *= k;
+    // The aware things' own glows (the base's motes) by the same k, each written from what this frame's sky set (gfx/aware).
+    for (let i = 0; i < aware.length; i++) aware[i].dim?.(k);
   };
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();

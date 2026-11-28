@@ -17,6 +17,12 @@ export interface Aware {
   /** Called with the graphics values when they change (and once when the thing is added). */
   graphics?(v: Readonly<GraphicsValues>): void;
   /**
+   * Called with a story scene's dimming share `k` (the scene's own floor to 1) when the scene dims the lights: on those frames
+   * only, after the sky. It writes from what this frame's `sky` set, never multiplying in, so two calls never compound and a
+   * frame with no scene is undimmed by the sky alone. It must make no object, array or closure: it runs every frame of a scene.
+   */
+  dim?(k: number): void;
+  /**
    * Called with where the eye is (x and z, in metres) before each draw, by a page that moves the eye (the maze look page).
    * It must make no object, array or closure: it runs every frame.
    */
