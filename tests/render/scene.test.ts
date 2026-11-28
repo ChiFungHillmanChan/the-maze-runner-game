@@ -22,6 +22,7 @@ import { createWorld } from '../../src/core/world';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt, type Sky } from '../../src/render/sky';
 import { makeAware } from '../../src/render/gfx/aware';
+import { HuskHerd, cullReach, type HerdFigure } from '../../src/render/husk/herd';
 import { CANYON } from '../../src/render/maze/stone';
 import { Surfaces, sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { setKey } from '../../src/render/gfx/paint/sets';
@@ -1222,6 +1223,29 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.placeEye({ x: -7, z: 12, yaw: 0, pitch: 0 }, 0, 0, 1.7);
       kit.draw();
       expect(eyes.at(-1)).toEqual([-7, 12]);
+      kit.dispose();
+    });
+
+    test('the Husks\' herd hears the eye from draw(), and packs only the figures within cullReach of it at the next render (stage 5 Task 9 round 2)', () => {
+      const { kit } = rig(presetValues('low', DESKTOP));
+      applySky(NIGHT, kit.lights, kit.scene);
+      const R = cullReach(kit.scene.fog);
+      expect(R).toBeLessThan(120); // the night's fog is one the cull reads
+      const at = (x: number): HerdFigure => ({ shown: true, x, z: 0, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 });
+      const figs = [at(5), at(R + 10)], herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      kit.scene.updateMatrixWorld(); // no draw yet, so no eye heard: both
+      expect(herd.count).toBe(2);
+      kit.camera.position.set(0, 1.7, 0);
+      kit.draw();
+      kit.scene.updateMatrixWorld(); // the render's sync, as three's render() runs it
+      expect(herd.count).toBe(1);
+      kit.camera.position.set(R / 2 + 5, 1.7, 0); // both within reach of it
+      kit.draw();
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(2);
+      kit.scene.remove(herd.root);
+      herd.dispose();
       kit.dispose();
     });
 

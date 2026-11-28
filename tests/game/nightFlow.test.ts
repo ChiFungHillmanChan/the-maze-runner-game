@@ -132,6 +132,7 @@ test('R12: the Husk lights are pooled, always in the scene, and dark when idle',
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
   flow.sync(night(7));
   flow.animate(3); // fully out of the ground
+  scene.updateMatrixWorld(); // the render's sync places the lights
   expect(pointLights(scene)).toEqual(lights);
   expect(lights.filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest of the 90
   flow.sync(dayTime(8));
@@ -146,8 +147,10 @@ test('dawn sinks the Husks over 2 s, and ends a night caught', () => {
   flow.dawn();
   expect(flow.husks).toHaveLength(0); // they no longer hunt while they sink
   flow.animate(1);
+  scene.updateMatrixWorld(); // the render's sync places the lights
   expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest sinking
   flow.animate(1.05);
+  scene.updateMatrixWorld();
   expect(pointLights(scene).every((l) => l.intensity === 0)).toBe(true);
 
   flow.sync(night(3));

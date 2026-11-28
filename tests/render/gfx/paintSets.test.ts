@@ -361,13 +361,15 @@ test('the game is never given the debug checker: setKeys is every other set, at 
   }
 });
 
-test("the sets the game draws, which page start paints: the people's attire, then the base's, each a real set (ruling R12-1)", () => {
+test("the sets the game draws, which page start paints: the people's attire, then the base's, then the Husk's, each a real set (ruling R12-1)", () => {
   expect(DRAWN_SETS).toContain('attire');
   // Stage 2 Task 13 adds the base's (BASE_SETS, which composeBase and the fields' BedsView wear: tests/render/base/compose.test.ts).
-  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS]);
   // Stage 3 Task 14 the maze's (MAZE_DRAWN_SETS, which buildMazeMeshes and the grinding dust wear: tests/render/maze.test.ts).
+  // Stage 5 Task 9 the Husk's stone and root, which every run's herd wears (huskMaterials), so the first night never paints.
+  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, 'huskstone', 'huskroot']);
   expect(MAZE_DRAWN_SETS).toEqual(['mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff']);
   expect(Object.isFrozen(MAZE_DRAWN_SETS)).toBe(true);
+  expect(Object.keys(HUSK_SETS)).toEqual(['huskstone', 'huskroot']);
   expect(BASE_SETS).toEqual(['plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot', 'soil']);
   for (const name of DRAWN_SETS) expect(setSpec(name), name).not.toBeNull();
   expect(DRAWN_SETS).not.toContain('check');
@@ -379,6 +381,8 @@ test("the sets the game draws, which page start paints: the people's attire, the
   // The fields' soil (render/crops' BedsView), painted at page start at either quality, as the others are.
   expect(DRAWN_SETS.map((n) => setKey(n, 'high'))).toContain('soil@512');
   expect(DRAWN_SETS.map((n) => setKey(n, 'low'))).toContain('soil@256');
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high')).slice(-2)).toEqual(['huskstone@512', 'huskroot@512']);
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low')).slice(-2)).toEqual(['huskstone@256', 'huskroot@256']);
 });
 
 test('a set with a height keeps its shape at any side; a card is one map', () => {

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { makeAware } from '../gfx/aware';
+import { FOG_TAIL } from '../gfx/fogFirst';
 import type { Surfaces } from '../gfx/surfaces';
 import { canyonAware } from '../maze/stone';
 import { HUSK_ATTRS, huskHears, huskMaterials } from './materials';
+import { HUSK_H } from './pure/frame';
 import { SPLAY, idleLayer, idlePhase, type Idle } from './pure/rig';
 import { huskShape } from './shape';
 
@@ -24,6 +26,13 @@ import { huskShape } from './shape';
 // Uploads: the four written attributes carry no update range, only needsUpdate. three then sends each one's whole array
 // in one bufferSubData (updateRanges.length === 0), with no sort; its own range list allocates (clearUpdateRanges drops
 // the array's backing store, addUpdateRange makes an object), so the update path touches none.
+//
+// The cull (Task 9 round 2): a slot is packed only for a figure that could be seen, or whose shadow could. One wholly
+// under the floor is not (bodyY + HUSK_H ≤ 0: the rise's first few hundredths, the bench's paused ones). Nor is one past
+// cullReach of the eye: the root hears the eye before each draw (Aware.eye, scene.ts's draw()), and the sync reads the
+// fog of the scene the root stands in, at render time. Before any eye is heard, or with no fog, distance culls nothing.
+// A herd that keeps nothing has count 0, which draws nothing, colour or shadow. H12 and H15 hold: the meshes stay
+// unculled and visible, and the cull is in the render-time sync, so a figure come within reach is drawn on that render.
 
 /** What the herd reads of a figure each frame (Task 9 makes HuskMesh one). */
 export interface HerdFigure {
@@ -46,6 +55,35 @@ export interface HerdFigure {
 }
 
 export const HERD_NAME = 'husks';
+
+/** The widest vertical field of view any camera in the game takes, in degrees: a story beat's 90 (the player's is 70). */
+export const CULL_FOV = 90;
+/** The widest screen the cull holds for at CULL_FOV, width over height: 16:9 (the player's 70° holds past 2.4:1). */
+export const CULL_ASPECT = 16 / 9;
+/**
+ * The least a thing's view depth is of its distance on the ground, anywhere on screen: three's fog, fog first's tail
+ * included, reads the view depth (the distance along the eye's axis), so toward a corner, with the eye pitched to put
+ * the horizon on the top or bottom edge, a thing is fogged as if nearer. At CULL_FOV and CULL_ASPECT:
+ * cos(fov/2) / sqrt(1 + (aspect · sin(fov/2))²), the least over every pitch (the tests walk them). About 0.44.
+ */
+export const VIEW_EDGE = Math.cos(THREE.MathUtils.degToRad(CULL_FOV / 2))
+  / Math.hypot(1, CULL_ASPECT * Math.sin(THREE.MathUtils.degToRad(CULL_FOV / 2)));
+/** The farthest a Husk's shadow falls from its feet: HUSK_H under the lowest light that casts (scene.ts's 10°). About 14.7 m. */
+export const SHADOW_REACH = HUSK_H / Math.tan(THREE.MathUtils.degToRad(10));
+/** Room round a figure's feet for its own width, the arms' swing and the sway. */
+export const FIGURE_R = 2;
+
+/**
+ * The cull's radius round the eye, on the ground, under `fog`. Past the fog's reach in view depth everything is the
+ * fog's colour: FogExp2's tail ends at FOG_TAIL.to / density, a Fog at far. So nothing is seen past reach / VIEW_EDGE,
+ * and a figure past that by its shadow's reach and its own room is unseen, shadow and all. Infinity with no fog, or
+ * a FogExp2 of density 0. About 96 m on the night (reach 34.85 m). Pure arithmetic: it runs in the sync.
+ */
+export function cullReach(fog: THREE.Fog | THREE.FogExp2 | null): number {
+  if (fog === null) return Infinity;
+  const reach = (fog as THREE.FogExp2).isFogExp2 ? FOG_TAIL.to / (fog as THREE.FogExp2).density : (fog as THREE.Fog).far;
+  return reach / VIEW_EDGE + SHADOW_REACH + FIGURE_R;
+}
 
 /** The attributes a herd's geometry holds of its own: the rig's. Every other one is the shape's. */
 const RIG: ReadonlySet<string> = new Set(Object.values(HUSK_ATTRS));
@@ -88,6 +126,10 @@ export class HuskHerd {
   private readonly idle: Idle = { armL: 0, armR: 0, splay: 0, swayX: 0, swayZ: 0, headX: 0, headZ: 0 };
   private n = 0;
   private disposed = false;
+  /** Where the eye was last heard (Aware.eye, before each draw), on the ground, and whether it has been. */
+  private eyeX = 0;
+  private eyeZ = 0;
+  private eyeHeard = false;
 
   /**
    * figures: the source read at render time (H15), made once by the caller, never per frame. At build the root's
@@ -124,7 +166,13 @@ export class HuskHerd {
     root.name = HERD_NAME;
     root.add(...this.meshes);
     root.updateMatrixWorld = (force?: boolean): void => this.frame(force);
-    this.root = canyonAware(makeAware(root, huskHears(m)));
+    // The materials' Aware, and the eye for the cull: made once, here.
+    const eye = (x: number, z: number): void => {
+      this.eyeX = x;
+      this.eyeZ = z;
+      this.eyeHeard = true;
+    };
+    this.root = canyonAware(makeAware(root, { ...huskHears(m), eye }));
   }
 
   /** How many figures the last sync drew: every mesh's count. */
@@ -160,14 +208,19 @@ export class HuskHerd {
   }
 
   /**
-   * The shown figures, in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four.
-   * It reads only the figures (no clock of its own), so it is idempotent. Allocates nothing (nor does three's upload of it: no range).
+   * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard), in order,
+   * packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four. It reads only the figures, the
+   * eye last heard and the scene's fog (no clock of its own), so it is idempotent. Allocates nothing (nor does three's
+   * upload of it: no range).
    */
   sync(figures: readonly HerdFigure[]): void {
+    const r = this.eyeHeard ? cullReach(this.fogOf()) : Infinity, r2 = r * r;
     let n = 0;
     for (let i = 0; i < figures.length && n < this.capacity; i++) {
       const f = figures[i];
-      if (!f.shown) continue;
+      if (!f.shown || f.bodyY + HUSK_H <= 0) continue;
+      const dx = f.x - this.eyeX, dz = f.z - this.eyeZ;
+      if (dx * dx + dz * dz > r2) continue;
       this.write(n, f, i);
       n++;
     }
@@ -175,6 +228,13 @@ export class HuskHerd {
     for (let k = 0; k < this.meshes.length; k++) this.meshes[k].count = n;
     if (n === 0) return; // nothing drawn: nothing to upload
     for (let k = 0; k < this.uploads.length; k++) this.mark(this.uploads[k]);
+  }
+
+  /** The fog of the scene the root stands in: null with none, or out of any scene. */
+  private fogOf(): THREE.Fog | THREE.FogExp2 | null {
+    let o = this.root.parent;
+    while (o !== null && !(o as THREE.Scene).isScene) o = o.parent;
+    return o === null ? null : (o as THREE.Scene).fog;
   }
 
   /** Slot `n` from figure `i`: a turn of its yaw about y at its feet, today's arms plus the idle layer, its clock and core. */

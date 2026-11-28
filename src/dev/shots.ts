@@ -56,6 +56,7 @@ export type ShotName =
   | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
+  | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
@@ -70,6 +71,15 @@ export type ShotName =
 export const NIGHT_TODAY_VIEWS = [
   'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
 ] as const satisfies readonly ShotName[];
+
+/**
+ * Stage 5 Task 9's far views: a Husk at night with the lantern out, 30, 34 and 36 m down a corridor (huskAt, with stage
+ * 1b's crops), all three down one corridor of these depths (huskDepths): the core still seen at 30 m, and faded by 34 m
+ * and 36 m with no pop (the story's cores seen to about 32 m, gone by 35 m). In SHOTS just before NIGHT_TODAY_VIEWS, so
+ * the blocks after it keep their places counted from the end; scripts/shots.mjs takes each picture by its name.
+ */
+export const HUSK_FAR_DEPTHS = [30, 34, 36] as const;
+export const HUSK_FAR_VIEWS = ['husk-night-30', 'husk-night-34', 'husk-night-36'] as const satisfies readonly ShotName[];
 
 /**
  * Task 8's previews, before and after its light: the story's dark at night (the arrival's watchers with its lights all
@@ -125,6 +135,7 @@ export const SHOTS: readonly ShotName[] = [
   'shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day',
   'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast',
   'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
+  ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
   ...T13_VIEWS,
@@ -1134,6 +1145,11 @@ const CORE_R = 0.075;
 const CORE_FWD = 0.15;
 /** How far down the corridor the Husk views hold their Husk (R8-1). */
 const HUSK_DEPTHS = [10, 20] as const;
+
+/** The depths a Husk view at `metres` finds its corridor by: the far views' (HUSK_FAR_DEPTHS) for theirs, else HUSK_DEPTHS. */
+export function huskDepths(metres: number): readonly number[] {
+  return (HUSK_FAR_DEPTHS as readonly number[]).includes(metres) ? HUSK_FAR_DEPTHS : HUSK_DEPTHS;
+}
 /** The Husk is held still once it has risen: CONFIG.HUSK.emerge s, and this much more, before the view settles. */
 const RISE_SPARE_MS = 300;
 
@@ -1160,17 +1176,20 @@ export function wallBeside(walls: ReturnType<typeof wallsAt>, cell: number, d: D
 
 /**
  * The corridor the Husk views stand in (R8-1): the cell nearest `from` by open steps, outside the Yard, with a run
- * toward some side open past the farthest of HUSK_DEPTHS (the Husk's cell and one more) and a closed wall level with
- * each depth (wallBeside). The north gate's own run, which corridor-night looks down, is too short on most seeds.
+ * toward some side open past the farthest of `depths` (HUSK_DEPTHS unless given: the Husk's cell and one more) and a
+ * closed wall level with each depth (wallBeside). The north gate's own run, which corridor-night looks down, is too
+ * short on most seeds.
  */
-export function huskCorridor(walls: ReturnType<typeof wallsAt>, from: number): { cell: number; d: Dir } | null {
-  const far = Math.max(...HUSK_DEPTHS), need = Math.floor((far + CONFIG.CELL / 2) / CONFIG.CELL) + 1;
+export function huskCorridor(
+  walls: ReturnType<typeof wallsAt>, from: number, depths: readonly number[] = HUSK_DEPTHS,
+): { cell: number; d: Dir } | null {
+  const far = Math.max(...depths), need = Math.floor((far + CONFIG.CELL / 2) / CONFIG.CELL) + 1;
   const seen = new Set([from]), queue = [from];
   for (let i = 0; i < queue.length; i++) {
     const cell = queue[i];
     if (!isYard(cell)) {
       for (const d of DIRS) {
-        if (openSteps(walls, cell, d) >= need && HUSK_DEPTHS.every((m) => wallBeside(walls, cell, d, m))) return { cell, d };
+        if (openSteps(walls, cell, d) >= need && depths.every((m) => wallBeside(walls, cell, d, m))) return { cell, d };
       }
     }
     for (const d of DIRS) {
@@ -1244,7 +1263,7 @@ export function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wante
 const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (game) => {
   await jump(game, tp);
   const walls = wallsAt(game.world, tp, game.run);
-  const corridor = huskCorridor(walls, cellIdx(MID, CONFIG.YARD_MIN - 1));
+  const corridor = huskCorridor(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), huskDepths(metres));
   if (!corridor) throw new Error('no corridor near the north gate is long and straight enough');
   const { cell, d } = corridor, [fx, fz] = SIDE_UNIT[d], yaw = DIRS.indexOf(d) * (Math.PI / 2);
   const wall = wallBeside(walls, cell, d, metres)!;
@@ -1716,6 +1735,10 @@ function views(): Record<ShotName, View> {
     'husk-night-20': huskAt(NIGHT, 20),
     'husk-night-10-lantern': huskAt(NIGHT, 10, true),
     'husk-night-20-lantern': huskAt(NIGHT, 20, true),
+    // Task 9's far views: one corridor of the far depths, the lantern out.
+    'husk-night-30': huskAt(NIGHT, 30),
+    'husk-night-34': huskAt(NIGHT, 34),
+    'husk-night-36': huskAt(NIGHT, 36),
     // Task 8's previews: the story's dark at night, the burn's Husk, EMBER's gate and burrow.
     'story-dark-night': async (game) => {
       await jump(game, NIGHT);
