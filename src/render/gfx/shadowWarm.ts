@@ -5,12 +5,15 @@ import * as THREE from 'three';
 // only. The people's figures and the crops are hidden, or cast nothing, until play shows them, so their depth
 // programs were built mid-play: a one-off hitch, the base-noon stall. So every compile brings one real draw of the
 // scene (within a run's first compile, after compileAsync resolves at a later one: gfx/finish), offscreen, that the
-// shadow pass alone sees: every mesh not yet warmed shown and casting, unculled (an instanced one of none with one
-// instance, so its pipeline is built too: jtidy), with the shadow map due. The main pass draws nothing in it (its camera
-// sees only the lights' layer), so no main-pass program is built for a target it never draws to, and the lights are
-// the frame's own, so the lights' state, and with it every program's key, stays as it is.
-// Everything it changes is put back exactly as it was. The draw is a renderer.render, so it counts a frame
-// (info.render.frame), as compile's own warm-up does (2b's known minor).
+// shadow pass alone sees: every mesh not yet warmed that may cast now shown and casting, unculled (an instanced one of
+// none with one instance, so its pipeline is built too: jtidy), with the shadow map due. One that may not (it casts
+// nothing, or its owner says it may not cast on this tier: castsInTurn), or a scene no shown light casts in, has no
+// depth program worth building: it is passed over and stays new, for the warm draw after the change that lets it cast
+// (jtidy item 9: the people's body depth, the run's costliest, is drawn on High alone). The main pass draws nothing in
+// it (its camera sees only the lights' layer), so no main-pass program is built for a target it never draws to, and the
+// lights are the frame's own, so the lights' state, and with it every program's key, stays as it is. Everything it
+// changes is put back exactly as it was. The draw is a renderer.render, so it counts a frame (info.render.frame), as
+// compile's own warm-up does (2b's known minor).
 //
 // A mesh once drawn by a warm draw has its depth program, so a later compile (the people's figures arriving mid-run,
 // R3-20) draws only what is new since: meshes not yet warmed, or warmed with another material. With nothing new, no
@@ -55,34 +58,68 @@ export function depthKind(m: THREE.Mesh): string {
   ].join(' ');
 }
 
+/** The meshes whose castShadow their owner sets frame by frame, each with its owner's word on whether it may cast. */
+const inTurn = new WeakMap<THREE.Object3D, () => boolean>();
+
+/**
+ * `mesh` casts in turn: its owner sets its castShadow frame by frame (the people: on High the nearest few cast), and
+ * `may()` says, by the owner's own rule, whether it may cast at all now. The warm draw goes by it in place of castShadow.
+ */
+export function castsInTurn(mesh: THREE.Object3D, may: () => boolean): void {
+  inTurn.set(mesh, may);
+}
+
 /** Whether `o` and every ancestor of it are shown. */
 function shown(o: THREE.Object3D): boolean {
   for (let p: THREE.Object3D | null = o; p !== null; p = p.parent) if (!p.visible) return false;
   return true;
 }
 
-/** Draws the shadow pass once with every new mesh casting, and puts everything back. One per Finish, for the session. */
+/**
+ * Whether the shadow pass may draw `o` now: it casts, or its owner says it may (castsInTurn). One that may not has no
+ * depth program worth building now (jtidy item 9: the people, who cast only on High); it stays new, so the warm draw
+ * after the change that lets it cast (a compile follows every graphics change) builds it.
+ */
+function mayCast(o: THREE.Object3D): boolean {
+  return o.castShadow || (inTurn.get(o)?.() ?? false);
+}
+
+/** Whether `o` is a light that draws a shadow map: it casts, and it is shown (the warm draw keeps one not shown out). */
+function casting(o: THREE.Object3D): boolean {
+  return (o as THREE.Light).isLight === true && o.castShadow && 'shadow' in o && shown(o);
+}
+
+/**
+ * Draws the shadow pass once with every new mesh that may cast casting, and puts everything back. One per Finish, for
+ * the session.
+ */
 export class ShadowWarm {
   /** 1 x 1, made on the first warm draw: the main pass's clear goes here, never to the canvas. */
   private target: THREE.WebGLRenderTarget | null = null;
   /** Each mesh a warm draw has drawn, with the material it drew with: its depth program stands while the context does. */
   private warmed = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
 
-  /** The kinds (depthKind) of the meshes new since the last warm draw, in the scene's order: none while the shadows are off. */
+  /**
+   * The kinds (depthKind) of the meshes new since the last warm draw that may cast now (mayCast), in the scene's order:
+   * none while the shadows are off, or no light shown casts.
+   */
   kinds(renderer: THREE.WebGLRenderer, scene: THREE.Scene): string[] {
     const out: string[] = [];
     if (!renderer.shadowMap.enabled) return out;
+    let lit = false;
     scene.traverse((o) => {
-      if (!(o as THREE.Mesh).isMesh || this.warmed.get(o) === (o as THREE.Mesh).material) return;
+      if (casting(o)) lit = true;
+      if (!(o as THREE.Mesh).isMesh || this.warmed.get(o) === (o as THREE.Mesh).material || !mayCast(o)) return;
       const kind = depthKind(o as THREE.Mesh);
       if (!out.includes(kind)) out.push(kind);
     });
-    return out;
+    return lit ? out : [];
   }
 
   /**
-   * The warm draw of `scene` seen by `camera`, when the renderer's shadow map is on and some mesh is new since the
-   * last: true when it drew. An instanced mesh of none (with room for one) casts one instance, given at its draw. The
+   * The warm draw of `scene` seen by `camera`, when the renderer's shadow map is on, a light shown casts and some mesh
+   * that may cast now (mayCast) is new since the last: true when it drew. A mesh that may not is left as it is, and new.
+   * An instanced mesh of none (with room for one) casts one instance, given at its draw. The
    * render target in use is put back, and so is every object's `visible`, `castShadow` and `frustumCulled`, every
    * instanced mesh's count and hook, every light's and shadow camera's layers and the camera's, whether the draw throws
    * or not.
@@ -101,14 +138,15 @@ export class ShadowWarm {
     const hiddenLights: THREE.Light[] = [];
     scene.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) { // SkinnedMesh and InstancedMesh are meshes too
-        if (this.warmed.get(o) === (o as THREE.Mesh).material) return;
+        if (this.warmed.get(o) === (o as THREE.Mesh).material || !mayCast(o)) return;
         (kind === undefined || depthKind(o as THREE.Mesh) === kind ? meshes : others).push(o as THREE.Mesh);
       } else if ((o as THREE.Light).isLight) {
         lights.push(o as THREE.Light);
         if (!shown(o)) hiddenLights.push(o as THREE.Light); // asked before any ancestor is shown
       }
     });
-    if (meshes.length === 0) return false; // every mesh's depth program stands
+    if (meshes.length === 0) return false; // every mesh's depth program stands, or none may cast now
+    if (!lights.some(casting)) return false; // no shadow map is drawn: the shadow pass builds no depth program
     const shadowCameras: THREE.Camera[] = [];
     for (const l of lights) {
       const shadowCamera = (l as THREE.Light & { shadow?: THREE.LightShadow }).shadow?.camera;

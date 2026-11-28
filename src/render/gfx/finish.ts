@@ -514,14 +514,14 @@ export class Finish {
    * the programs are built, and Medium's AO buffers are neither made nor freed again (fix 2).
    *
    * The shadow pass's warm draw (gfx/shadowWarm, R3-15), on either route while the shadows are on: one offscreen draw
-   * of the meshes not warmed before, each casting, so each kind's depth program is built here, not mid-play. At a run's
-   * first compile it runs within the call, in NightFlow.warmUp's window. A later compile (the people's kit, a menu
-   * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
-   * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame. In play
-   * (after the run's first frame) it is staged, a depth kind a step, and the main pass's warm draw follows it, a kind a
-   * step too (afterInPlay); the compile's promise, the one returned, settles only once both are done, rejecting as
-   * `plain()`'s does: the people's hold waits on it, so nobody is drawn before their last kind is warm (jtidy). Before
-   * the first frame, or with no promise, `plain()`'s is returned.
+   * of the meshes not warmed before that may cast now (jtidy item 9), each casting, so each kind's depth program is
+   * built here, not mid-play. At a run's first compile it runs within the call, in NightFlow.warmUp's window. A later
+   * compile (the people's kit, a menu change) starts it once `plain()`'s promise resolves, so it never waits on
+   * programs still compiling; at once when `plain()` returns no promise; never when it rejects, or once the run is over
+   * (fix 2). It counts a frame. In play (after the run's first frame) it is staged, a depth kind a step, and the main
+   * pass's warm draw follows it, a kind a step too (afterInPlay); the compile's promise, the one returned, settles only
+   * once both are done, rejecting as `plain()`'s does: the people's hold waits on it, so nobody is drawn before their
+   * last kind is warm (jtidy). Before the first frame, or with no promise, `plain()`'s is returned.
    *
    * A compile before the bound run's first draw is its build's (Game's, and the people's kit's when it is in by then,
    * in a microtask of the same task): it asks for the build's warms at the end of that task (warmBuild), so the

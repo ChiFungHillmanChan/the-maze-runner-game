@@ -263,6 +263,12 @@ describe('the scene kit keeps the old Graphics row working', () => {
     const kit = createScene(renderer, start);
     return { kit, renderer, size, win, sets, ratio: fake.ratio, fake, own };
   }
+  /** A wall of the maze's, casting and taking shadows as its walls do. */
+  const aWall = (): THREE.Mesh => {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    wall.castShadow = wall.receiveShadow = true;
+    return wall;
+  };
   const ratioOf = (preset: 'low' | 'medium' | 'high', scale: number, w = 1920, h = 1080, dpr = 2) =>
     pixelRatioForBudget(w, h, dpr, presetValues(preset, DEVICE).pixelBudget, scale);
 
@@ -425,6 +431,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
     const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's warm draw: tests/render/gfx/finish
     onTestFinished(() => main.mockRestore());
     const { kit, fake } = rig('high');
+    kit.scene.add(aWall()); // a caster: the sky dome and the moon cast nothing, so the warm draw passes over them (jtidy item 9)
     const finish = Finish.for(fake.renderer);
     const done = kit.compile();
     // All of it before compile returns: NightFlow.warmUp shows the hidden pool and the veil only meanwhile.
@@ -595,6 +602,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
     onTestFinished(() => main.mockRestore());
     const off = { ...presetValues('high', DEVICE), shadows: 'off' as const };
     const { kit, fake } = rig(off);
+    kit.scene.add(aWall()); // a caster (jtidy item 9: the sky alone casts nothing)
     expect(fake.renderer.shadowMap.enabled).toBe(false);
     void kit.compile();
     expect(fake.draws.some((d) => d.scene === kit.scene)).toBe(false); // shadows off: no warm draw
