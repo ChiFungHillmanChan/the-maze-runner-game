@@ -9,7 +9,7 @@ import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gf
 import { buildHuskMesh } from '../../../src/render/husk';
 import { CORE_COLOR, CORE_R } from '../../../src/render/husk/pure/frame';
 import {
-  CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, pixelOnScreen, rootGlow, stoneGlow,
+  CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, holeAt, pixelOnScreen, rootGlow, stoneGlow,
   type Rgb, type Route,
 } from '../../../src/render/husk/pure/glow';
 import { EXHIBIT_PULSE } from '../../../src/render/husk/pure/rig';
@@ -42,22 +42,28 @@ function graded(c: readonly number[], out: number[]): number[] {
   for (let i = 0; i < 3; i++) out[i] = contrastCurve(Math.max(0, (l + (Math.max(0, c[i]) - l) * saturation) * gain[i]), contrast);
   return out;
 }
-/** A pixel of the core alone (no halo: the hole keeps it off the disc) on the composed route, through the grade when `grade`. */
-function composedPixel(radiance: number, left: number, colour: Readonly<Rgb>, grade: boolean): Rgb {
+/** A pixel of the core and `halo` over it on the composed route (both in units of `colour`), through the grade when `grade`. */
+function composedPixel(radiance: number, halo: number, left: number, colour: Readonly<Rgb>, grade: boolean): Rgb {
   const s = [0, 0, 0], g = [0, 0, 0], m = [0, 0, 0];
-  for (let c = 0; c < 3; c++) s[c] = colour[c] * radiance * left + fog[c] * (1 - left);
+  for (let c = 0; c < 3; c++) s[c] = colour[c] * (radiance + halo) * left + fog[c] * (1 - left);
   acesFilmic(grade ? graded(s, g) : s, e, m);
   return [srgbEncode(m[0]), srgbEncode(m[1]), srgbEncode(m[2])];
 }
-/** coreDisc's rings (the shading 0.5 + 0.5 f², DISC_N of them) through composedPixel. */
-function composedDisc(radiance: number, left: number, grade: boolean): Rgb {
-  const acc: Rgb = [0, 0, 0];
+/** coreDisc's rings (the shading 0.5 + 0.5 f², the halo's weight at each ring's card radius) through composedPixel. */
+function composedDisc(radiance: number, halo: number, metres: number, left: number, grade: boolean): Rgb {
+  const acc: Rgb = [0, 0, 0], hole = holeAt(metres);
   for (let i = 0; i < DISC_N; i++) {
-    const p = composedPixel(radiance * (0.5 + 0.5 * (i + 0.5) / DISC_N), left, G, grade);
+    const f2 = (i + 0.5) / DISC_N, rho = Math.sqrt(1 - f2);
+    const p = composedPixel(radiance * (0.5 + 0.5 * f2), halo * haloA(rho * hole, hole), left, G, grade);
     for (let c = 0; c < 3; c++) acc[c] += p[c] / DISC_N;
   }
   return acc;
 }
+/** GLSL's smoothstep. */
+const smooth = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
 /** Today's core's emissive (render/husk.ts, read, never edited): where the walk to CORE_I starts (H5). */
 function todayEmissive(): number {
   let found = -1;
@@ -183,14 +189,25 @@ test('the hole is why Low\'s core stays green (H6, C3): with the halo\'s full we
   expect(bare[1] / bare[0]).toBeGreaterThan(cc[1] / cc[0]);
 });
 
-test('the hole covers the core\'s disc from 1 m to 35 m: haloA is 0 at every ring\'s card radius, and HALO.hole is CORE_R / HALO.size', () => {
-  expect(HALO.hole).toBeCloseTo(CORE_R / HALO.size, 12);
-  for (let m = 1; m <= 35; m += 0.5) expect(haloA(CORE_R * (m - Math.min(0.4, m / 2)) / (m * HALO.size))).toBe(0);
-  expect(haloA(1.3 * HALO.hole)).toBeCloseTo(Math.exp(-(0.1625 ** 2) * 6), 12); // the hole's outer edge: the mockup's whole weight at r 0.1625
-  expect(haloA(1)).toBe(0);
-  // The card's weight in between is the mockup's exp(−r² · 6) · (1 − smoothstep(0.55, 1, r²)) times the hole.
-  const r = 0.4, r2 = r * r, t = (r2 - 0.55) / 0.45;
-  expect(haloA(r)).toBeCloseTo(Math.exp(-r2 * 6) * (t <= 0 ? 1 : 1 - t * t * (3 - 2 * t)), 12);
+test('the hole is the core\'s own disc on the card (holeAt), its soft edge just inside it (HALO.edge): no halo inside, all of it at the rim, 1 m to 35 m (ruling 3)', () => {
+  const whole = (r: number): number => Math.exp(-r * r * 6) * (1 - smooth(0.55, 1, r * r));
+  expect(HALO.edge).toBe(0.85);
+  for (let m = 1; m <= 35; m += 0.5) {
+    const pull = Math.min(0.4, m / 2), hole = holeAt(m);
+    // The core's silhouette (a cone of half-angle asin(R / m)) where the card stands, m − pull out, over the card's half-size.
+    expect(hole, `${m} m`).toBeCloseTo((m - pull) * Math.tan(Math.asin(CORE_R / m)) / HALO.size, 12);
+    for (const rho of [0, 0.3, 0.6, HALO.edge]) expect(haloA(rho * hole, hole), `${m} m, ρ ${rho}`).toBe(0);
+    expect(haloA(hole, hole), `${m} m, the rim`).toBeCloseTo(whole(hole), 12); // the halo's whole weight at the rim: no gap
+    expect(haloA(1.2 * hole, hole)).toBeCloseTo(whole(1.2 * hole), 12);
+    const mid = haloA(0.925 * hole, hole);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(whole(0.925 * hole));
+    // Task 5's hole, nothing inside CORE_R / size (0.125) and whole only from 1.3 times it, was wider than the disc: the Low ring.
+    expect(CORE_R / HALO.size, `${m} m`).toBeGreaterThan(hole);
+  }
+  expect(haloA(1, holeAt(10))).toBe(0); // the card's edge
+  // The card's weight beyond the hole is the mockup's exp(−r² · 6) · (1 − smoothstep(0.55, 1, r²)).
+  expect(haloA(0.4, holeAt(10))).toBeCloseTo(whole(0.4), 12);
 });
 
 test('coreOnScreen is the core\'s alone at its centre, on either route: the same pixel with the halo or without', () => {
@@ -223,9 +240,12 @@ test('coreDisc is the shading averaged: between coreOnScreen at half the radianc
   }
   const d = coreDisc('composed', CORE_I, HALO.i, 10, left, G, night.fog, night.exposure, z());
   expect(d[1] / d[0]).toBeCloseTo(1.18, 1);
-  // The hole keeps the halo off the disc, so the two routes show the same disc.
+  // The hole keeps the halo off all but the disc's rim (its soft edge), so the two routes show nearly the same disc.
   const dd = coreDisc('direct', CORE_I, HALO.i * HALO.noGlow, 10, left, G, night.fog, night.exposure, z());
-  dd.forEach((v, i) => expect(v).toBeCloseTo(d[i], 12));
+  expect(Math.abs(dd[1] / dd[0] - d[1] / d[0])).toBeLessThan(0.01);
+  // Inside the soft edge the disc is the core's alone: with no halo the rings there are the same.
+  const bare = coreDisc('direct', CORE_I, 0, 10, left, G, night.fog, night.exposure, z());
+  for (let c = 0; c < 3; c++) expect(dd[c]).toBeGreaterThanOrEqual(bare[c]);
   const o = z();
   expect(coreDisc('composed', 1, 0, 10, 1, G, night.fog, 0.97, o)).toBe(o);
   expect(DISC_N).toBe(16);
@@ -258,9 +278,9 @@ test('High\'s route has the night\'s grade too (finishPasses, not in glow.ts\'s 
   for (const m of [10, 20]) for (const p of [1, EXHIBIT_PULSE]) {
     const left = fogLeft(m, d, FOG_TAIL);
     // The helper without the grade is coreDisc's composed disc, so it is the model's.
-    const plain = composedDisc(CORE_I * p, left, false), model = coreDisc('composed', CORE_I * p, HALO.i * p, m, left, G, fog, e, z());
+    const plain = composedDisc(CORE_I * p, HALO.i * p, m, left, false), model = coreDisc('composed', CORE_I * p, HALO.i * p, m, left, G, fog, e, z());
     plain.forEach((v, i) => expect(v).toBeCloseTo(model[i], 12));
-    const c = composedDisc(CORE_I * p, left, true);
+    const c = composedDisc(CORE_I * p, HALO.i * p, m, left, true);
     console.log(`the Husk's disc, composed and graded, ${m} m, pulse ${p}: ${ratios(c)} (ungraded ${ratios(model)})`);
     expect(green(c), `${m} m, pulse ${p}: ${ratios(c)}`).toBe(true);
   }
@@ -332,7 +352,7 @@ test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sp
       expect(green(c), `${route} ${m} m: ${ratios(c)}`).toBe(true);
     }
     // High's: the grade (not in glow.ts's model) before OutputPass's ACES.
-    const g = composedPixel(I, left, SC, true);
+    const g = composedPixel(I, 0, left, SC, true);
     console.log(`the story's core (emissive ${I}), composed and graded, ${m} m: ${ratios(g)}`);
     expect(green(g), `composed and graded ${m} m: ${ratios(g)}`).toBe(true);
   }
@@ -351,7 +371,7 @@ test('glow.ts\'s per-call functions allocate nothing: no array, object or closur
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'pixelOnScreen(', 'haloA(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
+  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'pixelOnScreen(', 'haloA(', 'holeAt(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);
   expect(code).not.toMatch(/[=(,:?]\s*\[/);

@@ -5,7 +5,7 @@ import type { HUSK_SETS } from '../gfx/paint/huskSets';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { CANYON } from '../maze/stone';
-import { CORE_AT, CORE_COLOR, HUSK_H, NECK_Y, SH_X, SH_Y, type V3 } from './pure/frame';
+import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y, type V3 } from './pure/frame';
 import { CORE_I, HALO, rootGlow, stoneGlow } from './pure/glow';
 
 // The Husk's materials, look C ("Cracked monolith"): the approved Husk mockup's (mockup-husks.html: HUSK_VS_*, HUSK_FS_GLOW,
@@ -226,14 +226,15 @@ export const HALO_FOG = `float haloFog( float z ) {
 
 /**
  * The halo's card: the mockup's, at the core's centre with the sway, pulled toward the eye so the body never cuts it. The hole
- * and the fog read the core's view-space centre c before the pull: the hole stretches by d / −c.z (off the axis the core's
- * sphere projects as an ellipse stretched outward by 1 / cos θ; glow.ts's holeStretch), and the fog by the view depth −c.z,
- * as three's fog does the core's.
+ * and the fog read the core's view-space centre c before the pull: the hole is the core's own disc on the card, vHole (glow.ts's
+ * holeAt: its silhouette, CORE_R / sqrt(d² − CORE_R²), where the card stands, d − pull out, over the card's half-size); off the
+ * axis that disc is an ellipse, stretched by vStretch = d / −c.z along vDir, the way out from the axis (glow.ts's holeStretch);
+ * and the fog is by the view depth −c.z, as three's fog is the core's.
  */
 const HALO_VS = `#include <common>
 uniform float uSize; uniform float fogDensity;
 attribute vec4 aLean; attribute float aCore;
-varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch;
+varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch; varying vec2 vDir; varying float vHole;
 ${HALO_FOG}
 void main() {
   vec3 at = ${vec3Of(CORE_AT)};
@@ -246,6 +247,8 @@ void main() {
   c = modelViewMatrix * c;
   float d = length( c.xyz ), z = max( - c.z, 1e-3 );
   vStretch = d / z;
+  vDir = c.xy / max( length( c.xy ), 1e-4 );
+  vHole = ${glf(CORE_R)} * ( d - min( 0.4, d * 0.5 ) ) / ( sqrt( max( d * d - ${glf(CORE_R)} * ${glf(CORE_R)}, 1e-6 ) ) * uSize );
   vAtt = haloFog( z );
   vCore = aCore;
   c.xyz += normalize( - c.xyz ) * min( 0.4, d * 0.5 );
@@ -253,13 +256,19 @@ void main() {
   gl_Position = projectionMatrix * c;
 }`;
 
-/** The halo: glow.ts's haloA on the axis, its hole stretched off it (H6); additive, so three's stock tone mapping, no fog chunk. */
+/**
+ * The halo: glow.ts's haloA, round the core's disc (H6, ruling 3): none of it inside HALO_EDGE of the disc, its whole at the
+ * disc's rim. r is the card radius with its part along vDir un-stretched, so off the axis the core's ellipse is a circle of
+ * radius vHole; the halo's own fall-off reads the card's true r². Additive, so three's stock tone mapping, no fog chunk.
+ */
 const HALO_FS = `uniform vec3 uCol; uniform float uI;
-varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch;
-const float HALO_HOLE = ${glf(HALO.hole)};
+varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch; varying vec2 vDir; varying float vHole;
+const float HALO_EDGE = ${glf(HALO.edge)};
 void main() {
-  float r2 = dot( vUv, vUv ), r = sqrt( r2 ), hole = HALO_HOLE * vStretch;
-  float a = exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( hole, hole * 1.3, r );
+  float r2 = dot( vUv, vUv );
+  vec2 q = vUv - vDir * dot( vUv, vDir ) * ( 1.0 - 1.0 / vStretch );
+  float r = length( q );
+  float a = exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( vHole * HALO_EDGE, vHole, r );
   gl_FragColor = vec4( uCol * uI * vCore * a * vAtt, 1.0 );
 ${STOCK_TONEMAPPING}
   #include <colorspace_fragment>
