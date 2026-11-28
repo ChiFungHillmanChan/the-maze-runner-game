@@ -66,11 +66,12 @@ test('no sitter\'s thigh or calf goes into the seat log, and every seat rests on
       if (v.y < cy) legs = Math.min(legs, outOfLog(v));
       else seat = Math.min(seat, outOfLog(v));
     }
-    // Measured at Task 11: the calves stand 4.5 to 5.5 cm clear of the log's front.
+    // Measured at stage 4 Task 11, with SEAT.behind 0.245: the calves stand 3.5 to 4.5 cm clear of the log's front.
     expect(legs, `${id}: a leg into the log`).toBeGreaterThan(0.03);
-    // Sunk no more than 3 cm, as characterFiles holds the clip's seat to SEAT.height; afloat 0.1 to 1.8 cm at Task 11 (the
-    // Casual2 and Casual3 bodies the most, measured square to the log's faces, where characterFiles measures height alone).
+    // Sunk no more than 3 cm, as characterFiles holds the clip's seat to SEAT.height, and afloat no more than the 1.5 cm it
+    // allows, here measured square to the log's faces where characterFiles measures height alone: -0.64 to 1.2 cm at
+    // stage 4 Task 11 (Worker_Female the lowest; the Casual2 and Casual3 seats, at 1.8 cm with SEAT.behind 0.255, 1.1 cm).
     expect(seat, `${id}: the seat on the log`).toBeGreaterThan(-0.03);
-    expect(seat, `${id}: the seat on the log`).toBeLessThan(0.02);
+    expect(seat, `${id}: the seat on the log`).toBeLessThan(0.015);
   }
 }, 120_000);

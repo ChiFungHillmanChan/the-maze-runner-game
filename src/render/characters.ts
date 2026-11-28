@@ -304,11 +304,15 @@ export const FIGURE_BOUNDS = { y: 0.9, radius: 2.2 } as const;
 /**
  * Where a sitter rests, in metres from their feet: `height` up and `behind` back. Measured on the SitDown clip's held
  * last frame, the seat of every body's trousers (tests/render/characterFiles); the fire's log seats are built to it.
- * Measured again on the grown bodies (stage 4 Task 3): `behind` is the mean of the sixteen seats' middles. `height` is
- * the old 0.22 grown by PROPORTIONS.grow, not the mean of the sixteen (0.255), which would sink Worker_Female 3.2 cm
- * into the log, past the 3 cm the test allows.
+ * Measured again on the grown bodies (stage 4 Task 3). `height` is the old 0.22 grown by PROPORTIONS.grow, not the mean
+ * of the sixteen (0.255), which would sink Worker_Female 3.2 cm into the log, past the 3 cm the test allows. `behind`
+ * is 1 cm short of the mean of the sixteen seats' middles (0.255), so the log sits under the lowest point of every seat:
+ * the Casual2 and Casual3 seats are lowest 7 cm ahead of the log's axis, past the front of its flat top, and at 0.255
+ * they floated 1.8 cm off the log's sloping face (stage 4 Task 11). At 0.245 every seat rests within 1.2 cm of the
+ * yard's octagonal log (render/base/yard addSeats), measured square to its faces, none sinks more than 0.7 cm, and the
+ * calves stay 3.5 cm clear of its front; on render/base's narrower log the most is 1.4 cm.
  */
-export const SEAT = { height: 0.251, behind: 0.255 } as const;
+export const SEAT = { height: 0.251, behind: 0.245 } as const;
 
 /**
  * A figure's mesh space against its root's: `toRoot`, the matrix from the one to the other, and `metres`, the metres in

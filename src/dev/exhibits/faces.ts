@@ -4,8 +4,7 @@ import { KIT_URL } from '../../render/baked/kitUrl';
 import { EYE_LINE, applyProportions, makePerson, proportionBones, type CharacterKit } from '../../render/characters';
 import { dressPerson, setFaceHidden, type LayeredMaps } from '../../render/figure/bodyMaterial';
 import { FaceLayer, faceAnchor, faceLook } from '../../render/figure/faceLayer';
-import { PEOPLE_SETS } from '../../render/gfx/paint/peopleSets';
-import type { TexelSet } from '../../render/gfx/paint/pbr';
+import { attireStandIns } from '../../render/gfx/paint/peopleSets';
 import { loadKit } from '../../render/kitLoad';
 import type { Exhibit } from '../exhibit';
 
@@ -36,11 +35,11 @@ const SPACING = 0.5;
 const EYE = [0, EYE_LINE.stand, 0.25 + 1.2] as const;
 
 /**
- * The attire set's painted stand-ins (its layerStandIns), the set before the paint lands, as a set of one texel a layer:
+ * The attire set's painted stand-ins (attireStandIns), the set before the paint lands, as a set of one texel a layer:
  * each layer's flat albedo (sRGB) and mean roughness (in G), and a flat normal. In the set's layer order (ATTIRE_LAYERS),
  * which is ROLE_INDEX's: skin, hair, weave, twill, leather.
  */
-const STAND_INS = (PEOPLE_SETS.attire as TexelSet).layerStandIns!;
+const STAND_INS = attireStandIns();
 
 /** The stand-ins as a layered set (LayeredMaps' terms: repeating, mipmapped, the albedo sRGB, the others not). */
 function standInAttire(): LayeredMaps {
