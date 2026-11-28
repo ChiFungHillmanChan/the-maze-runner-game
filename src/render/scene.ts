@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { awareIn, type Aware } from './gfx/aware';
 import { pixelRatioForBudget } from './gfx/budget';
 import { EnvLight, envFixed, pmremBaker } from './gfx/envLight';
 import { HELD_DAY, HELD_NIGHT } from './gfx/envPolicy';
@@ -13,6 +14,7 @@ import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from 
 import { SkyDome } from './gfx/skyDome';
 import { skyHooks } from './gfx/skyHook';
 import { fogDensity } from './gfx/skyLook';
+import { sessionSurfaces } from './gfx/surfaces';
 import { holdDisplaySets } from './gfx/unlit';
 import type { Tier } from './quality';
 import { mixHex, skyAt, type Sky } from './sky';
@@ -270,6 +272,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
   const lightShare: LightShare = { night: 0, dim: 1, sun: 1 }; // the grade's vignette's light, this frame's (R3-17)
+  /** The aware things (gfx/aware) in the scene, as they joined it: the scene hooks tell them the sky and the values. */
+  const aware: Aware[] = [];
   skyHooks.set(scene, (s: Sky): void => {
     lightShare.night = s.night;
     lightShare.sun = s.sunDir.y;
@@ -282,14 +286,30 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     pageGlows.set(s);
     env.update(s, performance.now()); // after the dome: a live bake is of this frame's sky
     hemi.intensity += env.hemi; // off, the hemisphere carries the sky's light: on applySky's ambient, before dimLights
+    for (let i = 0; i < aware.length; i++) aware[i].sky?.(s); // by index: the game applies the sky every frame
   });
   // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold), and the pages' glows take
   // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.
+  // The scene hooks: every aware thing in a group that joins the scene is told the values in force at once, then each
+  // change (applyGraphics) and each sky (the hook above); one in a group that leaves hears no more. Only joining and
+  // leaving allocate.
+  let told: Readonly<GraphicsValues> | null = null; // the values in force, once the first applyGraphics has run
   const onChildAdded = (e: { child: THREE.Object3D }): void => {
     holdDisplaySets(e.child);
     pageGlows.attach(e.child);
+    for (const a of awareIn(e.child)) {
+      aware.push(a);
+      if (told) a.graphics?.(told);
+    }
+  };
+  const onChildRemoved = (e: { child: THREE.Object3D }): void => {
+    for (const a of awareIn(e.child)) {
+      const i = aware.lastIndexOf(a);
+      if (i >= 0) aware.splice(i, 1);
+    }
   };
   scene.addEventListener('childadded', onChildAdded);
+  scene.addEventListener('childremoved', onChildRemoved);
 
   const camera = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.1, VIEW_FAR);
   camera.rotation.order = 'YXZ';
@@ -436,6 +456,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     fitFinish();
     const rerouted = finish.apply(finishPlan(v, chosen, floatTargets(renderer)));
     env.setRoute(finish.plan.route); // the direct route never bakes in play (R5-3)
+    // Texture quality reaches the session's sets (keep-smooth never steps it, so v's is the one chosen); setQuality
+    // returns at once when it is the quality in force, so every apply may call it. Then the aware things hear v.
+    sessionSurfaces().setQuality(v.textures);
+    told = v;
+    for (let i = 0; i < aware.length; i++) aware[i].graphics?.(v);
     return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {
@@ -468,6 +493,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     finish.unbind();
     skyHooks.delete(scene);
     scene.removeEventListener('childadded', onChildAdded);
+    scene.removeEventListener('childremoved', onChildRemoved);
+    aware.length = 0;
     env.dispose();
     sky.dispose();
     disposeObjects(scene);
