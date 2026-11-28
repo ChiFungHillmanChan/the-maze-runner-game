@@ -1,0 +1,135 @@
+# Graphics stage 1b: hand-off to stages 2, 3 and 5
+
+Stage 1b, the sky, the light and the finishing passes, is on `gfx/real-world`. It is **not merged into `design/the-living-maze`**. The story session merges once: all of `gfx/real-world` into design, after this hand-off and the final review of stage 1b. Nothing here was merged by an agent.
+
+- **The build story:** how to build in the new look is `2026-11-27-graphics-new-look-howto.md`, next to this file. The numbers against stage 0 are `2026-11-27-graphics-stage1b-numbers.md`. The device sheet is `2026-11-27-graphics-device-checklist.md`.
+- **Written at** `gfx/real-world` d47c702 (Task 10's merge). The tasks still to land are named under "In flight".
+- **Stage 4 (the people)** is the story session's own, with its own hand-off (`2026-11-28-graphics-stage4-handoff.md`). It is in `gfx/real-world`, and is not repeated here.
+
+## What landed
+
+| Task | What | Where it is |
+|---|---|---|
+| 0 | An Auto record from another graphics chip never draws above today's guess; the kit decode yields every 6 ms of work, not every step | e329a82, 27b0e38 |
+| 1 | The shots tool and today's look on record (`scripts/shots.mjs`, `src/dev/shots.ts`) | 1e298c7, f6742c7, 08ebdd2 |
+| 2 | The draw route (`Finish`), the scene target, and Smoothing that applies at once; fog mixed in display space | ccafdf3, 73c14cd |
+| 2b | The plan's Task 12: Game draws and compiles through the scene kit, so the render wraps are gone. There is no separate Task 12 | 70be5e2 |
+| 7 | Textures painted in a worker and cached in the browser (IndexedDB `shiftwall-textures`) | 44bee71 |
+| 4 | A physical sky with clouds, stars and moon; fog first; ACES with an exposure per phase | 9af4b1e |
+| 9 (A) | Phase 4 fitted to the new look: the dust takes the drawn fog; the texture worker outlasts a blocked page | 61e8f09 |
+| 3 | Soft corner shadows (GTAO), Glow & colour (bloom and grade), the shadow pass warmed at the start | 92bf225 |
+| 4b | The Graphics menu greys out what a device can't draw; keep-smooth skips it | 39084cb |
+| 5 | Light from the sky: the environment baked live where cheap, held where not; daylight ambients as a fill | 71645a2 |
+| 9 (B) | The night shaft, core prop, vault glyph and exit in the shots tool; the ending's sun keeps a bright core on the scene target | 954ad68 |
+| 6 | The first-start graphics test draws the new look, each preset through its own passes and smoothing | 4c10598 |
+| 10 | Stage 1b measured against stage 0: the numbers doc and the device rows | d47c702 |
+| mini-lanes | surfr (paced uploads off screen) ec02611; wkr (a slow paint worker comes back) 6eb5585; opq (the picture on screen is opaque) a2af8cb; term (faces stop shadowing themselves, `TERMINATOR_K` 5) 318c868; term-face (a shared terminator; the face layer's lids and nose) 7103d1a; jank (the title never stalls) 08397bb; audio-defer (the story session's) 53c3463; autostamp (Auto's record carries the look it measured, `PROBE_LOOK`) 4dc7880 | as listed |
+| stage 2, where it touches 1b | Task 12, the scene hooks (7c6daa4), and Task 12b, the grass and a pine in the first-start test (38f43be) | as listed |
+
+**In flight, not landed:**
+- **Task 8, a night that reads,** is in its last re-review on its lane (`lane/gfx-t8`, head e2a03bb). Its rulings are final, and are written below as landed. Its lane commits are f7690f9, 02710fc, bfd74c5, 6bff193, fc541ed, 58650b5, 2002915 and e2a03bb, after its earlier ones (fc8189e, 6f57187, 84c6dcc, 262de6d). Its merge hash isn't known. Until it merges, `sky.ts`'s NIGHT, DUSK, EMBER, GLOAM and MOONSET on `gfx/real-world` are 1b's earlier, darker ones, and the lantern and the Husk's core light are as before.
+- **cachew,** the texture cache moving into the paint worker, so the main thread holds no clone of 15.7 MB.
+
+**What Task 8 landed (its rulings, as final):**
+- **The night:** NIGHT sun 1.6, ambient 0.68, env 2.45, exposure 0.97, fog colour 0x1e2a48. DUSK ambient 1.55, env 0.68, exposure 0.48. MOONSET follows NIGHT, with its env at 0.15 and its ambient at 1.33. GLOAM ambient 0.86, EMBER 0.8. Fog's share left at the far plane is 0.05 by day and 0.12 at night (fog far 25 or less), linear between.
+- **The lantern:** intensity 12 (only while lit), multiplied by the night's exposure over the frame's, so it holds its night strength on screen through dusk (2002915).
+- **The night's fog tail** (02710fc): `fogFactor` is lifted to 1 by `smoothstep(1.85, 2.03, density × depth)`, so a Husk's core fades out between 31.8 m and 34.85 m at night, with no pop.
+- **The Husk's core** stays at emissive 1.3 and `CORE_LIGHT` 3.0 (e2a03bb), matching the story prop's core.
+- **The pages' night glow** gain is 0.34, so a page glow over a dark wall at night reads as Low's does within 0.05 luma.
+- **The bounds** the night had to meet, on Low and High, against today (73c14cd): no night view more than 15 % darker or 10 % brighter, and the lantern's lift within 10 % of today's ratio. After fix round 1 they all pass except the calls listed under "Rulings" and "Open".
+
+## Every ruling, with its cost if wrong
+
+| Ruling | Why | Cost if wrong |
+|---|---|---|
+| The mockup's bloom threshold, 2.5, is kept (R3-3) | Look C's own value | Stage 1's glow is subtle: it shows on the sun and moon only, until stage 2's windows, lamps and fire pass it |
+| The game's 25 m night fog outranks the mockup's far walls | Spec §5.1 keeps today's fog rules | The night shows less far |
+| The light from the sky is held (two maps, swapped where it is lowest) on weak GPUs, and always on Low and where no half-float targets (R5-3, R5-9, R5-10) | "Never burn weak machines" | Low's light changes only at the sun and moon hand-over, with no live sun-angle tint |
+| Held light follows the sky's brightness through a pure twin (R5-8) | A held map must not pop or brighten | The twin drifts from live by a few per cent |
+| Routes are a per-renderer list, the newest active, an undo removing its own (R2-1) | Out-of-order run disposal and the probe both work | More code than a single slot |
+| Fog first: fog mixes in linear light before tone mapping on both routes, and `fogParity` is gone (R4-A1) | Low and Medium+ are equal by construction | A hazier day (`FOG_LEFT_AT_FAR` is tunable); the dimmed story scenes were re-looked |
+| Devices without half-float targets draw direct, whatever the preset (R4-A2) | An 8-bit target clips before ACES | Smoothing has no effect there; the menu greys the row (Task 4b) |
+| `dimLights` also dims the fog colour, the sky dome and the light from the sky by the same factor (R4-A3, R5-2) | The story's dark stays dark, not black | A story scene's dark is a little deeper than the lights alone gave |
+| AO reads the scene target's depth; no second scene draw, no `skipsAO` (R3-2) | The README's 250-draw-call line | AO is a little rougher at edges; the prepass is the documented fallback. It differs from the plan's text: see the how-to's line 4 |
+| AO's values 0.5 / 8 / 8 (R3-14); its strength goes with the light share squared, as the vignette does (R3-17, 8d1f04c) | The 60 fps High budget; the lantern must not be darkened | Slightly softer AO; no contact shadows at night on High |
+| The grade is neutral in the dark: contrast lifts only above its pivot (R3-4) | A Husk must be as easy to see on Medium+ as on Low | None known |
+| The shadow warm is a generic module in the compile path, not hooks in Game or people (R3-15) | No hot story files | A few extra depth programs at load |
+| Page glows get a fixed night gain from the Sky on the scene target only (R4-A14) | Pages are hidden on purpose, so no preset may find them more easily | Pages are a touch easier to spot on Medium+ than at 0.18, at Low's level |
+| The first-start test measures through the new look; its verdict's 12 ms and pixel budgets are unchanged (R6-4, R6-7, R6-8) | The test must not tip a machine that can run Medium down to Low | Medium reads 0.93x (see "Open") |
+| The game's frame is cleared to alpha 1 at the end of each screen draw (opq) | No draw call or program, and it covers every route | One full-screen alpha write per frame (not measured on the iPad) |
+| Night rule: a rise counts only if it is more than 3 % and more than 1/255 (the nightfall rule, R8-7) | A one-level rise is quantisation | A faint lift at nightfall in the corridor |
+| DUSK is a lever: ambient, env and exposure only (R8-5); MOONSET, GLOAM and EMBER's fills are lifted for R8-7 | A player sees a brightening dusk, or a black gloam before a brighter night, as bugs | A re-tune of four presets' ambient and env |
+| **The story session's call:** the Husk's core stays at emissive 1.3 | The highest value at which the core's disc holds G ≥ 1.1 R and G ≥ 1.2 B from 10 m out, and the story prop's own | The margin is 0.4 to 1.1 % at 10 m; another GPU could land under it |
+| **The story session's call:** the wall wash at 10 m is accepted at −14.3 % (Low) and −15.0 % (High) | `CORE_LIGHT` is at its 3.0 cap; about 3.55 would reach −10 % | A Husk lights the wall round a corner a little less than today |
+| **The story session's call:** the lantern's floor pool at dusk 20 s is accepted at −19 / −16 %, and at GLOAM at −11 / −12 % | ACES's slope at dusk's brighter base, which a multiply can't undo; over the whole frame it is within −8 % | The pool the lantern throws at dusk is a little smaller than at night |
+| **The story session's call:** base-night p10 is re-based on the merged content | The drop is the villagers' dark hair (stage 4), not light: pre-merge it was −14.1 / −9.4 % on Low / High | A later change of attire moves it again |
+| The ending's mean is −0.0049 and Medium's base-afternoon p10 is +0.0075, both accepted by the story session | The sun (3b) and the content | None known |
+| The ending sun's core carries its own gain, `SUN_CORE_GAIN` 4.5 (`beyond.ts:47`), applied through the display hold's `DISPLAY_GAIN` define (Task 9) | Without it the core is 251 against 250 by one 8-bit step | A sun that reads white by one step; the ending guard watches it |
+| The paint worker's cache keys hold `PAINT_VERSION`; textures fall back to this thread in slices of 8 ms or less | A browser with no worker, or no storage, still plays | A private window repaints each start |
+| The design merge is one merge, after the final review | Stage 2 and 3's merged work is dormant in play; shared infrastructure goes in whole | A larger single diff for the story session to read |
+
+## Carried
+
+**Into stage 2:**
+- **The PBR painters and Texture quality** (sets in `src/render/gfx/paint/`, the Texture quality setting): painted by Tasks 2a, 4, 5, and followed in play by Task 12's `followTextureQuality`. Their visible use is Task 13's swap in `base.ts`.
+- **Windows, lamps and fire that pass the glow threshold:** the windows and lamps (`windowGlow`, 9 at dusk and 12 at night) are in; the swap in `base.ts` (Task 13) is what shows them.
+- **Mist for Fog, smoke & fireflies:** built in Task 10; shown by Task 13.
+- **Task 13's calibration (R6-9):** re-run Auto's test against the game's views with the grass, trees and fire in them, timed the test's way, with the same statistic on both sides, at least 5 alternating pairs at a load under 8, and Medium judged as strictly as High (the 1.0 to 1.3x band). If Medium's test reads under 1.0x, a layer of alpha-tested cards and one blended sheet joins the test's scene before Auto ships. Save each view's raw frame times.
+- **Task 13/14 grow `DRAWN_SETS`:** `surfaces.ts` withdraws and re-asks a set whose key is the same at both qualities, and loses its queue place. Skip the withdraw when the keys match.
+- **M8** (recompile hidden materials after a restored context) and **M13** (a loading cover that waits for the compile) need `Game.ts`, and stay carried from stage 0. Ask the story session first.
+
+**Into stage 3:**
+- **Task 13, Auto's test corridor:** R6-9's calibration again, with the corridor's cards.
+- **Task 15, the corridor's fog at low sun:** R8-7 Part A (see "Open"). Also dusk's colours: corridor-dusk reads a saturated brick red against the mockup's cool violet shade, and base-dusk a salmon haze against the blue zenith. R8-5 locks them for 1b.
+- **Task 16 and every later stage:** the ending guard (the how-to's line 11).
+
+**Into stage 5:**
+- **Part B's night pass:** dawn 3 s is brighter, base +9 to +11 % and corridor +44 %, because MOONSET sits at the night's level. Accepted: dawn is not a night view.
+- **Task 9's scream picture:** the dip view stays scratch.
+
+**Into stage 4 / the story session:**
+- The `audio.ts` proposal (build the sound graph one task after the gesture) went to its owner. The audio-defer lane has since landed it; the tap's task is now made of the `AudioContext` itself.
+- The face's faint hatch at 1:1 to x3, after term-face (k5 residue), goes to the user as a small optional call with crops.
+
+**Deferred minors** (small, none blocking; the final review triages them):
+- **Task 0:** a kit slice can overrun `KIT_SLICE_MS` by one step (1.3 ms on the M5; the floor laptop's figure comes from the device check). No test of the menu or card with a foreign record.
+- **Task 1:** the ending's anchors mirror `story/beats/final.ts`'s private `exitSites` by hand. `--query bench=1` would run the bench. A corrupt `luma.json` throws. `filmScene`'s catch leaves `cut.play` queued after a 60 s gate block. Skip handling in `shots.mjs` has no unit test.
+- **Task 2:** every draw in a frame must share a frame number (done in Task 12's R12-8). Finish's bind and plan don't stack like routes. A compile routed by the target scene is untested.
+- **Task 2b:** a pass that forgets `numbered()` silently reuses frame + 1. A compile still counts a frame. The commit subject differs from the brief. One step of the R12-5 test can't fail. `SceneKit.compile`'s doc says its fallback twice.
+- **Task 3:** the R3-12 guard covers `_fsQuad` only. The dead 8-bit target branch in `finish.ts` `make()`. The step drill's ao and undo no longer exercise AO at base-dusk. The scoped warm keys on material identity. A throw in the deferred warm's `.then` is an unhandled rejection. The lowFirst test doesn't isolate `make()`. No test for a context loss between the first compile and the deferred warm. The deferred warm adds 1 to `info.render.frame` between frames.
+- **Task 4:** the held-fog test's `mix()` half compares a function with itself. Scene hooks are thicker than thin calls. The night clouds curve about 156 degrees over a night. The moon is additive, so clouds show through its disc.
+- **Task 4b:** the greyed rows use native `disabled`, so keyboard and screen-reader users can't reach the row to hear why (consider `aria-disabled`). A disabled row's stored "On" still reads `aria-pressed`. No menu test of a preset click on a float-less device.
+- **Task 5:** on a live restore frame the `envKey` is short-circuited, so one extra live bake (8 ms or less) can follow a restore. `SKY_LIGHT_MS` runs on real time.
+- **Task 7:** the ivy crown is one 1.34 ms unit. Callbacks from ended runs upload onto disposed textures. The purity guard doesn't follow imports. Test-order dependence on the session bank. `textureBank.ts` mixes four concerns. Untested IndexedDB edge paths. Two 6 ms slices 0.5 ms apart on an idle title. A context restore resets the draw counter.
+- **term:** `THREE_DIR_OFFSET`, `BODY_DIR_OFFSET` and `bodyTerminator` are file-private; the offset is linear in 1 − N·L, so a very thin occluder over a 55 degree surface could be lost. **term-face:** `terminator.ts:16`'s comment refers to a face-only k that is not built; reword at the next touch.
+- **jank:** `probe.ts:642`'s stage-2 call ignores the last step's possible Promise (add `await`). `WARM_ALL` in `main.ts` drops `warmEnv`'s `WarmStep` type. `envLight.ts`'s doc says a part left by a lost context is asked again once it is back, but nothing asks again after a restore. On a lost context `warmEnv` returns undefined and the test goes on as if warm. A context lost between the `lost()` check and the draw consumes that kind's `drawn`. Part 1's first `compileAsync` promise has no handler if the second compile throws.
+- **Task 10:** the moon step lacks "look up". The first bake's timing is 0.8 s against 0.2 s after the build, unreconciled. The audio-defer "7 to 11 ms" is an inference. The dusk pass rests on one run. The Esc clause contradicts "with no opening this time" (checklist step 23). The kit sizes are in the doc but not the report. Low's pass line (30 or more) sits against the spec's "below about 45 turns settings down": a Low device at 30 to 44 fps could pass on the number and still show a message. The calibration's statistic should be labelled "median" against "all frames". "The people's share is none" leans on noisy High rounds.
+- **A stale comment:** `skyDome.ts`'s header says "renderOrder -1"; the code is -3 and -2.
+
+## Open
+
+- **R8-7 Part A: the corridor brightens +20–29 % from EVENING to dusk 12 s on Medium and High (about 5/255). Re-judged under the canyon light in stage 3 Task 15; it must be fixed, or re-ruled by the story session, before stage 3's corridor light reaches design.** On Low the rise is +5 % (+1.22/255).
+- **base-night is re-measured after the people's shadows (c62e15a) merge.** Its p10 was re-based by the story session's ruling on the merged attire, with the 6 x 6 split and the pre-merge −14.1 / −9.4 %. Task 8's lane lacks c62e15a, which has every person cast a shadow on High, so base-night moves again when the lane meets it.
+- **Low base-night p10 sits at −14.1 %,** 0.9 points inside the bound. **The core-green margin is thin:** Medium's G/R is 1.102, and High's and Low's 10 m margin is 0.4 to 1.1 %. Another GPU could land under it; an emissive of 1.15 to 1.2 would buy margin, at a little Husk brightness.
+- **Medium's Auto calibration reads 0.93x** (R6-9; its three quiet pairs 0.54, 0.95 and 0.93; High reads 1.28x), carried to stage 2 Task 13.
+- **Low base-dusk is at its line:** +10.5 % by median over nine rounds against A's Low, −1.3 % by mean. The people's share is 2.3 % or less. The Windows laptop's Low row decides.
+- **Dawn 3 s is brighter** (base +9 to +11 %, corridor +44 %), carried to stage 5 Part B.
+- **The run's first live light bake is 35 to 39 ms,** about 0.2 s after the build, in the start and not in a dusk. Split the bake if the laptop shows it.
+- **The uncapped start settles 540 to 900 ms after stage 0's.** It is one GPU wait as the painted textures go up, and not the people's. With vsync it is within 82 ms. It is not a target miss under the bench's rule.
+- **Two small corridor rises** (EMBER to dusk 50 s, +4.4 to +5.4 %, about 0.6/255; GLOAM to dusk 56.8 s, +2.2 %) pass R8-7 only because they stay under one display level.
+- **Task 8's moonrise** (night 0 to 6 s) is level in the numbers: MOONSET 0.0431 to night 12 s 0.0423 in the corridor. The devices judge it.
+
+## Device results still owed
+
+The user runs the sheet on the older Windows laptop and the iPhone or iPad (`2026-11-27-graphics-device-checklist.md`). Its numbers set what is still open:
+- **The Windows laptop's Low row:** whether Low holds 30 fps or more in the base, at dusk and at night, and whether it sits under the +10 % line.
+- **Auto's pick holds in play** on the laptop and the iPad (R6-8): the counter at 30 or more when Auto picked Low, and 45 or more when it picked Medium or High. If Medium is picked and does not hold, the test under-prices Medium there: raise its overdraw for every preset, and re-pin.
+- **The first-start test on the title:** no freeze while "Testing your graphics…" shows. Keep the long-task observer on the device runs.
+- **The masked alpha clear on the iPad:** time it. If it shows, the follow-up is a pre-made context with `alpha: false` handed to three (`scene.ts:185`, hot: the story session's OK), else the output pass writes alpha 1 on the passes route and the clear stays on the direct route only.
+- **Dusk without a hitch, the night in a corridor, the moonrise, and the `ENV` mode** (expected `held` on the laptop): the sheet's new rows.
+- **On an idle M5,** Auto should pick High. The Mac was never idle during Task 10.
+- **Task 8's own device look,** the night in the corridor on both devices.
+
+## The design merge
+
+The story session merges once, from `gfx/real-world` into `design/the-living-maze`, after this hand-off and the final review of stage 1b. Before it, desktop-3a re-checks its two blockers: the AO's first frame at base-noon (no stall), and the night views within 15 % of today's. The second is settled for the merge by the re-base above. Stage 2 and 3's merged work is dormant in play: nothing outside `render/base`, `render/maze` and the dev tools imports it. Nothing here merges anything.
