@@ -64,9 +64,13 @@ export function mergeParts(parts: Part[], withUv = false): THREE.BufferGeometry 
   return merged;
 }
 
-/** Flat-shaded, vertex-coloured stone, wood and metal for merged props. */
+/**
+ * Smooth-shaded, vertex-coloured stone, wood and metal for merged props: it takes the normals its geometry carries (a
+ * box's faces stay faces, a cone, a lathe or a torus roll), as the base's own materials do, so the runners' and the
+ * story's props sit in the same light as the yard.
+ */
 export function partsMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, side: THREE.DoubleSide });
+  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide });
 }
 
 export function partsMesh(name: string, parts: Part[], material: THREE.Material, withUv = false): THREE.Mesh {
