@@ -434,6 +434,7 @@ export class Game {
       () => this.control.dispose(),
       ...[...this.systems].reverse().map((s) => () => s.dispose()),
       () => this.night.reset(),
+      () => this.night.dispose(), // the Husks' herd out of the scene before view.dispose frees what is left in it
       () => this.soundscape.stop(),
       () => this.debug?.dispose(),
       () => this.nameEntry?.dispose(),
