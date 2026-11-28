@@ -4,6 +4,7 @@ import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
+import { completeMission } from '../story/missions';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
 // a fixed seed, how long its start takes to settle, then four scenes timed frame by frame. Each scene is a spot, a time
@@ -47,7 +48,12 @@ export interface PhaseReport {
   frames: number;
   avgMs: number;
   p95Ms: number;
+  /** The longest frame of all, the by-design one a scene's mark names included. */
   worstMs: number;
+  /** Only for a scene with a `markMs`: the time (ms) of the frame its by-design event landed in. */
+  markMs?: number;
+  /** Only for a scene with a `markMs`: the longest frame without that one. */
+  worstOtherMs?: number;
 }
 
 const round2 = (x: number): number => Math.round(x * 100) / 100;
@@ -59,6 +65,28 @@ export function summarise(name: string, intervalsMs: readonly number[]): PhaseRe
   const sorted = [...intervalsMs].sort((a, b) => a - b);
   const sum = sorted.reduce((a, b) => a + b, 0);
   return { name, frames: n, avgMs: round2(sum / n), p95Ms: round2(sorted[Math.ceil((n * 95) / 100) - 1]), worstMs: round2(sorted[n - 1]) };
+}
+
+/**
+ * A scene's one by-design event (maze-run's jump) on its own: `markMs` is how far into the timed window it falls, the
+ * frame after it is the first interval that starts at or after it (each interval's start is the sum of those before it,
+ * and the event happens between frames), and the result is that frame's time and the longest of all the others. A mark
+ * past the last frame's start has no frame: `markMs` is null (no mark, never a free one of 0), and all of them are the others.
+ */
+export function splitMark(intervalsMs: readonly number[], markMs: number): { markMs: number | null; worstOtherMs: number } {
+  let start = 0, at = -1;
+  for (let i = 0; i < intervalsMs.length; i++) {
+    if (start >= markMs) {
+      at = i;
+      break;
+    }
+    start += intervalsMs[i];
+  }
+  let worstOtherMs = 0;
+  intervalsMs.forEach((v, i) => {
+    if (i !== at) worstOtherMs = Math.max(worstOtherMs, v);
+  });
+  return { markMs: at < 0 ? null : intervalsMs[at], worstOtherMs };
 }
 
 /** The draw calls of each frame of a scene (R3-2): their mean, to a tenth, and the most. Zeros for none. */
@@ -253,11 +281,23 @@ type Effective = Pick<GraphicsValues, 'shadows' | 'pixelBudget' | 'fpsLimit' | '
  * What a scene was drawn with, to show the numbers mean what they say: frames the renderer drew (about the frames
  * timed), the buffer's size, the Husks out, the draw calls per frame (callsOf), and the values in force.
  */
-interface PhaseCheck extends Effective {
+export interface PhaseCheck extends Effective {
   drawn: number;
   megapixels: number;
   husks: number;
   calls: { avg: number; max: number };
+}
+
+/**
+ * One `BENCH-STEP <scene> filming=<b> talking=<b> t=<s>` line (dev only): whether a story scene films (pause's 'scene'),
+ * whether a talk holds time (its 'talk'), and the clock's seconds into its phase. Logged at each scene's timed start and
+ * end, a `t` that did not move between the two shows the scene's run held still, and `filming` or `talking` says by what.
+ * A scene's own `note` (Phase.note) rides on the end of the line.
+ */
+export function stepLine(scene: string, game: Game, note?: string): string {
+  const talking = game.systems.some((s) => s.holding?.() ?? false);
+  const line = `BENCH-STEP ${scene} filming=${game.cutscene.filming()} talking=${talking} t=${game.clock.timePoint().t.toFixed(2)}`;
+  return note ? `${line} ${note}` : line;
 }
 
 export interface Phase {
@@ -271,6 +311,13 @@ export interface Phase {
    * own pace (maze-run), not once in the settle and again in the window.
    */
   timedOnly?: boolean;
+  /**
+   * How far into the timed window (ms) the scene's one by-design event falls: maze-run's jump. Read after the window,
+   * so `set` may work it out. The frame after it is reported on its own (splitMark): never a regression.
+   */
+  markMs?(): number;
+  /** What the scene says of itself on its BENCH-STEP lines (maze-husks: how many Husks came out, where it stands, whether it jumped). */
+  note?(): string;
 }
 
 const at = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
@@ -362,6 +409,7 @@ export function mazeRunPhase(): Phase {
   return {
     name: 'maze-run',
     timedOnly: true,
+    markMs: () => sprintMs,
     set(game) {
       game.clock.jumpTo(RUN_AT);
       const walls = wallsAt(game.world, RUN_AT, game.run);
@@ -380,6 +428,95 @@ export function mazeRunPhase(): Phase {
       game.player.z = p.z;
       game.player.yaw = p.yaw;
       game.player.pitch = 0;
+    },
+  };
+}
+
+/** maze-husks: where, in ms into the timed window, the debug jump among the six lands: well after their rise (CONFIG.HUSK.emerge) and with most of the window left. */
+export const JUMP_AMONG_MS = 5000;
+
+/** How huskStand placed the player: beside the burrow on an edge open through wave 2, open at 72 s only (the wave may wall it off), or on the burrow's cell. */
+export type StandHow = 'through-wave-2' | 'open-at-72s-only' | 'burrow-cell';
+
+/**
+ * Where maze-husks stands the player, so the six rise in view: debugSpawn brings each Husk out of the burrow nearest the
+ * player, so it takes the burrow nearest the north gate's cell and stands on the neighbour of that burrow's cell (the
+ * first, in DIRS order, whose nearest burrow it still is) with no wall between them at 72 s (`walls`) and still none once
+ * wave 2 has moved the walls (`wallsAfter`), looking at the burrow. Failing that, one open at 72 s only (`how` says so: the
+ * wave may wall the rise off in its last second); with no neighbour open, the burrow's own cell, looking down its longest run.
+ */
+export function huskStand(world: Pick<Game['world'], 'burrows'>, walls: Walls, wallsAfter: Walls): { x: number; z: number; yaw: number; how: StandHow } {
+  const nearest = (x: number, z: number): number => {
+    const d = (c: number): number => Math.hypot(cellCenter(c).x - x, cellCenter(c).z - z); // debugSpawn's own reckoning
+    return world.burrows.reduce((a, b) => (d(b) < d(a) ? b : a));
+  };
+  const gate = cellCenter(cellIdx(MID, CONFIG.YARD_MIN - 1));
+  const burrow = nearest(gate.x, gate.z);
+  const b = cellCenter(burrow);
+  let early: { x: number; z: number; yaw: number; how: StandHow } | null = null;
+  for (const d of DIRS) {
+    if (!canPass(walls, burrow, d)) continue;
+    const c = cellCenter(neighbor(burrow, d));
+    if (nearest(c.x, c.z) !== burrow) continue;
+    const stand = { x: c.x, z: c.z, yaw: yawToward(c.x, c.z, b.x, b.z) };
+    if (canPass(wallsAfter, burrow, d)) return { ...stand, how: 'through-wave-2' };
+    early ??= { ...stand, how: 'open-at-72s-only' };
+  }
+  return early ?? { x: b.x, z: b.z, yaw: corridorYaw(walls, burrow), how: 'burrow-cell' };
+}
+
+/**
+ * maze-husks (§7, §11): the wall wave with six Husks. The clock is set to the night's wave 2 less the settle and a
+ * second, so the timed window opens a second before the walls move, and God mode is on. The player stands beside a
+ * burrow (huskStand); on the window's first frame the six come out of it (once: `set` clears that), and their rise
+ * (CONFIG.HUSK.emerge) is timed, then they chase. JUMP_AMONG_MS in, a debug jump puts the player where the first of the
+ * six still out now is, facing back the way it came, once: not a by-design refill, so it counts in the scene's worst frame.
+ *
+ * The six are the Husks that appeared across the spawn, kept by `id` (NightFlow.kill and remove splice the list, so an
+ * index would slip). It stands on nothing else: the night's own Husks are out or not by the scenes before it (nightFlow's
+ * `spawnedFor` is set once: after maze-nightfall, at 72 s the night does not spawn again, so the scene holds just its six;
+ * alone, the night would spawn all 90 of BENCH_SEED's into a pool of 92, and only 2 of the six would fit). With fewer than
+ * six out the note says so, and the jump goes to one of those, or none; never to a Husk that is not its own.
+ */
+export function huskWavePhase(): Phase {
+  const tp: TimePoint = { day: 1, phase: 'night', t: CONFIG.WAVE_TIMES[1] - (SETTLE_MS + 1000) / 1000 };
+  const after: TimePoint = { day: 1, phase: 'night', t: CONFIG.WAVE_TIMES[1] };
+  const stand = { x: 0, z: 0, yaw: 0, how: 'burrow-cell' as StandHow };
+  let spawned = false, jump: 'pending' | 'landed' | 'none' = 'pending';
+  let six: number[] = [];
+  return {
+    name: 'maze-husks',
+    timedOnly: true,
+    note: () => `six=${spawned ? `${six.length}/${HUSKS}` : 'pending'} stand=${stand.how} jump=${jump}`,
+    set(game) {
+      spawned = false;
+      jump = 'pending';
+      six = [];
+      game.clock.jumpTo(tp);
+      game.night.god = true;
+      Object.assign(stand, huskStand(game.world, wallsAt(game.world, tp, game.run), wallsAt(game.world, after, game.run)));
+      at(game, stand.x, stand.z, stand.yaw, 0);
+    },
+    each(game, progress) {
+      if (!spawned) {
+        spawned = true;
+        const before = new Set(game.night.husks.map((h) => h.id));
+        for (let i = 0; i < HUSKS; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
+        six = game.night.husks.filter((h) => !before.has(h.id)).map((h) => h.id);
+      }
+      if (jump !== 'pending' || progress * PHASE_MS < JUMP_AMONG_MS) return;
+      let husk: (typeof game.night.husks)[number] | undefined;
+      for (const id of six) if ((husk = game.night.husks.find((h) => h.id === id))) break;
+      if (!husk) {
+        jump = 'none';
+        return;
+      }
+      jump = 'landed';
+      const { player } = game;
+      if (husk.x !== player.x || husk.z !== player.z) player.yaw = yawToward(husk.x, husk.z, player.x, player.z);
+      player.x = husk.x;
+      player.z = husk.z;
+      player.pitch = 0;
     },
   };
 }
@@ -413,7 +550,41 @@ export const PHASES: readonly Phase[] = [
     },
   },
   mazeRunPhase(),
+  huskWavePhase(),
 ];
+
+/** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
+export interface BenchReport {
+  preset: string;
+  start: StartReport;
+  phases: PhaseReport[];
+  checks: PhaseCheck[];
+}
+
+/**
+ * The rows scripts/bench.sh prints, one place for them: the start row, the header, and a row a scene. A scene with a
+ * mark gets two: its own, whose worst_ms is the worst of the other frames, then its by-design frame on a row of its own.
+ */
+export function benchLines(report: BenchReport): string[] {
+  const { start: s } = report;
+  const name = report.preset.padEnd(7);
+  const ms = (v: number | null): string => (v === null ? 'never (60 s cap)' : `${v} ms`);
+  const lines = [
+    `${name} start            settled ${ms(s.settledMs)} from before the build, ${ms(s.afterStartMs)} from start(); long tasks ${s.longTasks} (${s.longTaskMs} ms)`,
+    `${name} scene            frames   avg_ms   p95_ms worst_ms     fps`,
+  ];
+  report.phases.forEach((p, i) => {
+    const c = report.checks[i];
+    const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : '-';
+    const worst = p.worstOtherMs ?? p.worstMs;
+    lines.push(
+      `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}` +
+        `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
+    );
+    if (p.markMs !== undefined) lines.push(`${name} ${p.name} jump ${p.markMs} ms (the near detail's full refill, by design: never a regression)`);
+  });
+  return lines;
+}
 
 export interface BenchOptions {
   /** The preset's name, for the log. */
@@ -425,11 +596,22 @@ export interface BenchOptions {
 }
 
 /**
+ * Readies a run that has just been started, before its first frame: the opening and the first night's scene are marked
+ * seen, as dev/shots' prepare does, so no story scene films (and no talk holds) over a scene the bench times. The story
+ * cues the trailer on the run's first frame, then the arrival and Rook's talk after it, and the first night's scene at
+ * its first night; a mission marked here is never cued. The run is the bench's alone, so there is no undoing it.
+ */
+export function prepareBench(game: Game): void {
+  for (const id of ['trailer', 'night1'] as const) completeMission(game.people, id, 1); // trailer first: night1 waits on it
+}
+
+/**
  * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
  * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
- * PHASE_MS. Logs `BENCH {preset, start, phases, checks}` and returns the scenes.
+ * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}` and returns the scenes.
  */
 export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
+  prepareBench(game); // before the first frame, which is when the story cues the trailer
   const start = await measureStart(watch, performance.now());
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];
@@ -440,7 +622,16 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     await collect(SETTLE_MS, phase.timedOnly ? undefined : each);
     const drawnBefore = renderer.info.render.frame;
     const calls: number[] = [];
-    phases.push(summarise(phase.name, await collect(PHASE_MS, each, { renderer, out: calls })));
+    console.log(stepLine(phase.name, game, phase.note?.()));
+    const intervals = await collect(PHASE_MS, each, { renderer, out: calls });
+    console.log(stepLine(phase.name, game, phase.note?.()));
+    const report = summarise(phase.name, intervals);
+    const mark = phase.markMs?.();
+    if (mark !== undefined) {
+      const { markMs, worstOtherMs } = splitMark(intervals, mark);
+      if (markMs !== null) Object.assign(report, { markMs: round2(markMs), worstOtherMs: round2(worstOtherMs) }); // no frame after the mark: no jump row
+    }
+    phases.push(report);
     const { width, height } = renderer.domElement;
     const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
     checks.push({
@@ -451,6 +642,7 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
       shadows, pixelBudget, fpsLimit, dynamicRes, grass,
     });
   }
-  console.log(`BENCH ${JSON.stringify({ preset, start, phases, checks })}`);
+  const report: BenchReport = { preset, start, phases, checks };
+  console.log(`BENCH ${JSON.stringify({ ...report, lines: benchLines(report) })}`);
   return phases;
 }
