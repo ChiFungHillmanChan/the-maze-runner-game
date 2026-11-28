@@ -1,6 +1,6 @@
 # Shiftwall graphics check: the real devices
 
-This takes about 30–35 minutes on the laptop and 40–45 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
+This takes about 35 minutes on the laptop and 40–45 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
 
 ## Before you start (on the Mac)
 
@@ -55,24 +55,29 @@ Use Chrome, and plug the laptop in. If you also want to know how it does on batt
 - Once, on `npm run dev:lan`, copy the console's `kit:` line (F12 → Console).
 - Mid-run, move the window to the other screen: the picture stays sharp, and Settings → Graphics names the new screen size.
 
-**The people, on Low, Medium and High (about 12 minutes)**
+**The people, on Low, Medium and High (about 14 minutes)**
 
 The people now have faces, woven clothes and smaller heads. Start these steps in a **new** incognito window, so the people's textures are made from nothing, as on a player's first visit.
 
 14. In a new incognito window, open the address with `?debug=1` again, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **Low**, make sure **Show frame rate** is **On**, and go back to the title.
 15. Click **New Game** on an empty slot, then **Play**. Through the opening scenes and the first seconds of play, watch the people's clothes and skin. They start as plain, flat colours and turn to woven cloth and skin with a fine grain once their textures are made; the game saves those textures in the browser's storage at the same time. It may happen during the opening. Write down when you saw it (during the opening, or about how many seconds into play), and whether the picture froze or jumped then.
 16. At the start of the day everyone walks to the cookhouse for breakfast. It is the building with the serving table, where they stand together to eat. Follow them, and stop about 15 m (about four car lengths) from the nearest person.
-    - Breakfast lasts about a minute and a half of play. If the crowd has gone before you finish step 19, they gather there again for supper near the end of the day, just before the sky turns orange. **Alt+3** speeds the clock there, and **Alt+1** puts it back.
+    - Breakfast lasts about a minute and a half of play. If the crowd has gone before you finish step 19, they gather there again for supper near the end of the day, just before the sky turns orange. **Alt+2** runs the clock 10 times faster, so the wait for supper takes under a minute; press **Alt+1** as soon as they gather, because at that speed supper lasts only about 9 seconds.
 17. Walk slowly toward one person. At about 8 m (about two car lengths) their face appears: eyes, brows, nose and mouth fade in over the last step. Write down whether it appeared at about that distance, and whether the picture hitched or the counter dropped as the first face appeared.
 18. Stand among the people at the cookhouse, facing the crowd, for a minute. Write down the usual and the lowest counter readings. Low's line is 30, so note any reading under 30.
 19. Walk right up to someone and press **E** to talk. With the talk panel up, write down whether their face is clear: both eyes showing, not hidden behind the panel, with no flicker and no black patches.
 20. Press **F5** to reload the page in the same window, wait for the title, and start a **New Game** on another empty slot. This time the people's textures come back from the browser's storage. Write down whether the first seconds of play freeze or stutter, especially as the people come into view.
 21. **Medium's memory.** Open Chrome's Task Manager (**Shift+Esc**). Right-click its column titles and turn on **GPU memory**. In the game, open **Settings → Graphics**, choose **Medium**, and go back. Start a **New Game** on another empty slot and go straight to the cookhouse.
     - Stay among the people there until breakfast ends. It ends about 100 seconds after the day starts, when they leave for work.
-    - Then press **Alt+3** to speed the clock. Press **Alt+1** when they gather at the cookhouse again for supper, just before the sky turns orange.
+    - Then press **Alt+2** to run the clock 10 times faster; the wait for supper takes about 40 seconds. Press **Alt+1** as soon as they gather at the cookhouse again for supper, just before the sky turns orange: at that speed supper lasts only about 9 seconds.
     - Stay through supper (about a minute and a half), until they leave.
     - At the end, write down the game tab's **Memory footprint** and the **GPU Process** row's **GPU memory**. Also note any "Graphics restarting…" message, or a tab that crashed ("Aw, Snap!").
 22. **High, first start.** Close every incognito window, because incognito windows share their storage. Then open a new one with the address and `?debug=1`, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **High**, and go back. Click **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the mouse, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
+23. **Low, Continue.** Press **F5** to reload the page in the same window, and wait for the title. Open **Settings → Graphics**, choose **Low**, and go back. Click **Continue** on the slot you played in step 22. The game puts you in the base, with no opening this time.
+    - Watch the people in view as the base appears. They may be missing for a moment, then all appear at once.
+    - Write down whether they did, and about how long after the base showed: well under half a second, about a second, or longer.
+    - If nobody was in view, write that down instead.
+    - If they appeared more than about half a second late, that is a finding for the story's owner: note it in the table.
 
 ---
 
@@ -129,7 +134,7 @@ The people now have faces, woven clothes and smaller heads. Start these steps in
     - Keep playing in the base. Supper is about 7 minutes later: they gather at the cookhouse again just before the sky turns orange.
     - Stay through supper (about a minute and a half), until they leave.
     - Safari shows no memory figure, so write down whether the page reloaded by itself, whether Safari said "A problem repeatedly occurred", and how warm the device got.
-22. **High, first start.** Close the private tab and open a new private tab with the address. Wait for the graphics test as in step 3. Tap **Settings → Graphics**, choose **High**, and go back. Tap **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the look control, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
+22. **High, first start.** Close every private tab, so nothing from the earlier steps is kept and this is a true first start. Then open a new private tab with the address. Wait for the graphics test as in step 3. Tap **Settings → Graphics**, choose **High**, and go back. Tap **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the look control, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
 
 ---
 
@@ -160,6 +165,7 @@ Copy this table into a message and fill it in, one column per device.
 | People, after a reload (textures from storage): any freeze in the first seconds | | |
 | People, Medium, breakfast to its end (about 100 s), then supper (laptop: the tab's Memory footprint and the GPU Process's GPU memory; iPhone or iPad: a reload, or "A problem repeatedly occurred"?) | | |
 | High, first start (step 22): any hitch or freeze, even a single short one, while turning all the way round in the base by day? | | |
+| People, Low, Continue (laptop, step 23): did the people appear a moment after the base did? About how long (well under half a second, about a second, longer), or nobody in view? | | — |
 | Anything else | | |
 
 When you're done, press Ctrl-C in the Terminal to stop the server.

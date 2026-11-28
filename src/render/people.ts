@@ -140,10 +140,11 @@ interface LiveFigure extends Figure {
 const nearer = (a: LiveFigure, b: LiveFigure): boolean => a.dist < b.dist || (a.dist === b.dist && a.id < b.id);
 
 /**
- * Everyone's figures, under one group in the run's scene, and the face layer, there from the start with no faces: its
- * program is built by the kit's compile, under the hold (holdUntil), before any face is drawn. Without a kit (still
- * loading, or it failed) it has no figures. The view stands at the world's origin: the face layer is put by the heads'
- * world matrices. A disposed view is done: nothing is called on it after.
+ * Everyone's figures, under one group in the run's scene, and the face layer, there from the start with no faces and
+ * hidden while it has none (held, or nobody near): three's draw passes a hidden mesh by and its compile does not, so the
+ * face program is built by the kit's compile, under the hold (holdUntil), before any face is drawn, and not at a frame
+ * drawn before the kit. Without a kit (still loading, or it failed) it has no figures. The view stands at the world's
+ * origin: the face layer is put by the heads' world matrices. A disposed view is done: nothing is called on it after.
  */
 export class PeopleView extends THREE.Group {
   /** Mixers stepped by the last update. */

@@ -11,9 +11,10 @@ Stage 4 rebuilt the eighteen people to the approved option 4: smooth bodies grow
   - Task 10's follow-up, c0a70f7 on `lane/gfx4-t10`;
   - Task 11's two lanes, both from 20be9bf: six commits on `lane/gfx4-t11a` (6225df0, 7dcd6c7, 9044bf8, 9b21881, 4600c39, f5411ab), and the device rows (16f988b) and this hand-off on `lane/gfx4-t11b`.
   - It lands after the graphics session's terminator fix (318c868, below), so it takes both changes to `bodyMaterial.ts`.
-- **Gate:** both tsc configs, the tests and the build, every run green:
-  - at 20be9bf, 3539 tests pass and 1 is skipped. The build has index at 766.65 kB and three at 665.67 kB, with no chunk over 1000 kB; the kit's 3,758.50 kB is an asset.
-  - on `lane/gfx4-t11a`'s head (f5411ab), 3547 pass and 1 is skipped; index is 767.21 kB.
+- **Gate:** both tsc configs, the tests and the build, every run green, with no chunk over 1000 kB (the kit's 3,758.50 kB is an asset):
+  - on `lane/gfx4` with batch 5 merged (f18e00d), 3593 tests pass and 1 is skipped;
+  - after the final review's fix wave on `lane/gfx4-fw` (the face layer's fix, d6ab8f1, and the device rows), 3595 pass and 1 is skipped: the two new tests are the face layer's. The build has index at 769.27 kB and three at 665.68 kB.
+  - Before batch 5: 3539 at 20be9bf, and 3547 on `lane/gfx4-t11a`'s head (f5411ab).
 - **Reviews:** every task had a task review, and the graphics session reviewed every hunk in its files.
   - Each task's findings were fixed in at most one fix round.
   - The one left open, the acne on the heads, is now fixed on the bodies (see Carried).
