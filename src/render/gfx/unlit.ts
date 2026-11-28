@@ -41,9 +41,26 @@ export function beforeToneMapping(shader: { fragmentShader: string }, pars: stri
   shader.fragmentShader = f.replace('void main()', `${pars}\nvoid main()`).replace(TONE_MAPPING_CHUNK, `${line}\n\t${TONE_MAPPING_CHUNK}`);
 }
 
+/**
+ * A held material's own gain on the scene target (R9-4): a `defines` entry its builder sets, a GLSL float literal
+ * (beyond.ts's sun). It multiplies the held colour, behind fogFirst's test of the program's output space, so only where
+ * the output is linear (the scene target); the canvas's test is false and the compiler drops it. three folds a
+ * material's defines into its program key, so a gained material never shares a program with one that is not, and its
+ * own key stays DISPLAY_HOLD_KEY. A constant: nothing runs per frame.
+ */
+export const DISPLAY_GAIN = 'DISPLAY_GAIN';
+
+/** The hold, then the material's own gain where it has one (DISPLAY_GAIN). */
+export const DISPLAY_HELD_LINE = [
+  'gl_FragColor.rgb = displayHeld( gl_FragColor.rgb );',
+  `#ifdef ${DISPLAY_GAIN}`,
+  `\tif ( linearToOutputTexel( vec4( 0.5 ) ).r == 0.5 ) gl_FragColor.rgb *= ${DISPLAY_GAIN}; // R9-4`,
+  '#endif',
+].join('\n');
+
 /** A held material's onBeforeCompile: one function, shared by every held material. */
 export function holdDisplay(shader: THREE.WebGLProgramParametersWithUniforms, _renderer: THREE.WebGLRenderer): void {
-  beforeToneMapping(shader, DISPLAY_HELD_GLSL, 'gl_FragColor.rgb = displayHeld( gl_FragColor.rgb );');
+  beforeToneMapping(shader, DISPLAY_HELD_GLSL, DISPLAY_HELD_LINE);
 }
 
 const holdKey = (): string => DISPLAY_HOLD_KEY;

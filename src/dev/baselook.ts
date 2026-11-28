@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { CONFIG } from '../config';
 import { awareIn } from '../render/gfx/aware';
+import { YARD_HALF } from '../render/gfx/paint/baseMask';
 import { PAINT_NAMES } from '../render/gfx/painters';
 import { presetValues, type GraphicsValues, type Preset } from '../render/gfx/settings';
+import { sessionSurfaces } from '../render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from '../render/gfx/textureBank';
 import { setWindTime } from '../render/gfx/wind';
 import { VIEW_FOV, createRenderer, createScene, type SceneKit } from '../render/scene';
@@ -22,13 +23,12 @@ import { lumaOf, shotPreset } from './shots';
 const VIEW_FRAMES = 30;
 /** The wind's time step per frame, as seconds. */
 const WIND_STEP = 1 / 60;
-/** The longest the page waits for the painted textures before it shoots with what has arrived. */
+/** The longest the page waits for the painted textures and texture sets before it shoots with what has arrived. */
 const PAINT_WAIT_MS = 30_000;
 /** The luma is read from the frame drawn small, into a canvas this size. */
 const LUMA_W = 96;
 const LUMA_H = 54;
-/** Half the yard's side in metres, as maze.ts lays the yard's grass. The ground slab reaches 20 m beyond it all round. */
-const YARD_HALF = ((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) * CONFIG.CELL) / 2;
+/** The ground slab: the yard's square (YARD_HALF, as maze.ts lays the yard's grass) and 20 m beyond it all round. */
 const SLAB = 2 * YARD_HALF + 40;
 
 const app = document.getElementById('app')!;
@@ -75,6 +75,11 @@ async function run(): Promise<void> {
   ));
   const prepared = bank.prepare(PAINT_NAMES);
   const tex = makeTextures();
+  // The texture sets the exhibits wear, on that bank and its one worker, at the preset's Texture quality, told before
+  // anything is built; the renderer uploads again any the page frees.
+  const surfaces = sessionSurfaces();
+  surfaces.setQuality(values.textures);
+  surfaces.useRenderer(renderer);
 
   const stages = new Map<string, Stage>();
   const stageOf = (exhibit: Exhibit): Stage => {
@@ -116,25 +121,32 @@ async function run(): Promise<void> {
 
   const names = exhibits.map((e) => e.name);
   const wanted = lookViews(names, params.get('only'));
-  // The first view drawn while the textures arrive: the uploads go as frames are drawn.
-  const first = stageOf(exhibits[0]);
-  await show(first, 'afternoon');
+  /** A view's exhibit, built once, and its time of day. */
+  const viewOf = (name: string): { stage: Stage; time: LookTime } => {
+    const cut = name.lastIndexOf('-');
+    return { stage: stageOf(exhibits.find((e) => e.name === name.slice(0, cut))!), time: name.slice(cut + 1) as LookTime };
+  };
+  // Every view's exhibit is built before the first shot, so each set it wears is asked for now and in by then.
+  for (const name of wanted) viewOf(name);
+  // The first view, drawn while the textures and sets arrive: the pacer hands their bytes over only as frames are drawn.
+  const first = viewOf(wanted[0]);
+  await show(first.stage, first.time);
   const until = performance.now() + PAINT_WAIT_MS;
   let painted = false;
-  void prepared.then(() => { painted = true; });
+  void Promise.all([prepared, surfaces.settled()]).then(() => { painted = true; });
   while (!painted && performance.now() < until) {
     await nextFrame();
-    first.view.draw();
+    first.stage.view.draw();
   }
+  if (!painted) console.warn(`[shiftwall] look: the textures were not all in after ${PAINT_WAIT_MS / 1000} s; shooting what has arrived`);
 
   const small = Object.assign(document.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
   const ctx = small.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('no 2D canvas to read the luma with');
   let seconds = 0;
   for (const name of wanted) {
-    const cut = name.lastIndexOf('-');
-    const stage = stageOf(exhibits.find((e) => e.name === name.slice(0, cut))!);
-    await show(stage, name.slice(cut + 1) as LookTime);
+    const { stage, time } = viewOf(name);
+    await show(stage, time);
     for (let i = 0; i < VIEW_FRAMES; i++) {
       await nextFrame();
       setWindTime((seconds += WIND_STEP));

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { createWorld } from '../../../src/core/world';
 import { createBeyond } from '../../../src/render/beyond';
 import {
-  DISPLAY_HELD_GLSL, DISPLAY_HOLD_KEY, DISPLAY_SETS, holdDisplay, holdDisplaySets, isHeld,
+  DISPLAY_GAIN, DISPLAY_HELD_GLSL, DISPLAY_HELD_LINE, DISPLAY_HOLD_KEY, DISPLAY_SETS, beforeToneMapping, holdDisplay, holdDisplaySets, isHeld,
 } from '../../../src/render/gfx/unlit';
 import { ACES_IN_INV, ACES_OUT_INV, FIT, EXPOSURE_BASE, glslMat3 } from '../../../src/render/gfx/tone';
 import { createShaft } from '../../../src/render/shaft';
@@ -108,4 +108,63 @@ test('the GLSL\'s numbers are the twin\'s: the inverse matrices, the fit and the
   expect(DISPLAY_HELD_GLSL).toContain(`${EXPOSURE_BASE.toFixed(1)} / toneMappingExposure`);
   // The exposure is three's own uniform, declared only where three's tone mapping has not declared it (the scene target).
   expect(DISPLAY_HELD_GLSL).toMatch(/#ifndef TONE_MAPPING\s+uniform float toneMappingExposure;/);
+});
+
+// R9-4: a held material may carry its own gain on the scene target, as a `defines` entry (DISPLAY_GAIN).
+
+/** The hold's line as it was before R9-4. */
+const HELD_CALL = 'gl_FragColor.rgb = displayHeld( gl_FragColor.rgb );';
+
+/** three's basic shader, run through holdDisplay. */
+function heldBasic(): string {
+  const shader = { fragmentShader: THREE.ShaderLib.basic.fragmentShader, vertexShader: THREE.ShaderLib.basic.vertexShader, uniforms: {} };
+  holdDisplay(shader as unknown as THREE.WebGLProgramParametersWithUniforms, undefined as unknown as THREE.WebGLRenderer);
+  return shader.fragmentShader;
+}
+
+/**
+ * `glsl` as the preprocessor leaves it with DISPLAY_GAIN defined or not: each `#ifdef DISPLAY_GAIN` block is kept or
+ * dropped whole, its own #ifdef and #endif lines dropped either way; every other line is left as it is.
+ */
+function resolveGain(glsl: string, defined: boolean): string {
+  const out: string[] = [];
+  let depth = 0; // inside a DISPLAY_GAIN block: how deep in #if lines, that block's own counted
+  for (const line of glsl.split('\n')) {
+    if (depth === 0) {
+      if (line.trim() === `#ifdef ${DISPLAY_GAIN}`) depth = 1;
+      else out.push(line);
+      continue;
+    }
+    if (/^\s*#if/.test(line)) depth++;
+    else if (/^\s*#endif/.test(line) && --depth === 0) continue;
+    else if (/^\s*#el/.test(line) && depth === 1) throw new Error('a DISPLAY_GAIN block has no #else');
+    if (defined) out.push(line);
+  }
+  if (depth !== 0) throw new Error('a DISPLAY_GAIN block is not closed');
+  return out.join('\n');
+}
+
+test('R9-4: the gain is in the held line, after the hold, inside #ifdef DISPLAY_GAIN, behind the linear-output test', () => {
+  expect(DISPLAY_GAIN).toBe('DISPLAY_GAIN');
+  const lines = DISPLAY_HELD_LINE.split('\n');
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toBe(HELD_CALL);
+  expect(lines[1]).toBe('#ifdef DISPLAY_GAIN');
+  // The compile-time test fogFirst and pageGlow use: false on the canvas (Low), where the compiler drops the line.
+  expect(lines[2]).toMatch(/^\tif \( linearToOutputTexel\( vec4\( 0\.5 \) \)\.r == 0\.5 \) gl_FragColor\.rgb \*= DISPLAY_GAIN;/);
+  expect(lines[3]).toBe('#endif');
+  const f = heldBasic();
+  expect(f.split(DISPLAY_HELD_LINE).length - 1).toBe(1);
+  expect(f.indexOf(lines[2])).toBeGreaterThan(f.indexOf(HELD_CALL));
+  expect(f.indexOf(lines[2])).toBeLessThan(f.indexOf('#include <tonemapping_fragment>'));
+  expect(f.split(DISPLAY_GAIN).length - 1).toBe(2); // its #ifdef and its one use: nothing outside the block reads it
+});
+
+test('R9-4: without the define a held program is what it was (Low byte-identical); with it, the gain follows the hold', () => {
+  const f = heldBasic();
+  const before = { fragmentShader: THREE.ShaderLib.basic.fragmentShader };
+  beforeToneMapping(before, DISPLAY_HELD_GLSL, HELD_CALL); // holdDisplay as it was before R9-4
+  expect(resolveGain(f, false)).toBe(before.fragmentShader);
+  const gain = DISPLAY_HELD_LINE.split('\n')[2];
+  expect(resolveGain(f, true)).toBe(before.fragmentShader.replace(HELD_CALL, `${HELD_CALL}\n${gain}`));
 });

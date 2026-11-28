@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody } from './mainPages';
 import {
-  NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, pixelBox,
-  T8_PREVIEWS, reads, shootEach, shotPreset, shotsRequested, shotsWanted, stepRequested,
+  NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, SHOTS, STEP_FRAMES, T8_PREVIEWS, bareRequested, bareView, centreLuma, longestFrame, lumaOf,
+  oneLine, pixelBox, reads, shootEach, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -68,8 +68,23 @@ test('every base and corridor view comes at afternoon, dusk and night', () => {
 
 test("Phase 4's three views are shot too", () => {
   for (const name of ['ending', 'shaft', 'story-dark']) expect(SHOTS).toContain(name);
-  // Its morning light stays to the run's end: only R8-1's night views are listed after it, shot in runs without it.
-  expect(SHOTS.slice(SHOTS.indexOf('ending') + 1)).toEqual([...NIGHT_TODAY_VIEWS, ...T8_PREVIEWS]);
+});
+
+test("the views Phase 4 needed after the new light come as one block after the ending (R9-3), Task 8's after them", () => {
+  const added = ['shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day'];
+  expect(SHOTS.slice(SHOTS.indexOf('ending') + 1)).toEqual([...added, ...NIGHT_TODAY_VIEWS, ...T8_PREVIEWS]);
+  expect(new Set(SHOTS).size).toBe(SHOTS.length);
+  expect(shotsWanted('?shots=1&only=exit-day,shaft-night')).toEqual(['shaft-night', 'exit-day']);
+});
+
+test('shotOrder: the names as they come, the ending last (its morning light stays to the run\'s end)', () => {
+  expect(shotOrder(SHOTS).at(-1)).toBe('ending');
+  expect(shotOrder(SHOTS).slice(0, 11)).toEqual(SHOTS.slice(0, 11)); // nothing before the ending moves
+  expect(shotOrder(SHOTS)).toEqual([...SHOTS.filter((n) => n !== 'ending'), 'ending']);
+  expect([...shotOrder(SHOTS)].sort()).toEqual([...SHOTS].sort()); // none lost or added
+  expect(shotOrder(['ending', 'base-dusk'])).toEqual(['base-dusk', 'ending']);
+  expect(shotOrder(['base-dusk', 'exit-day'])).toEqual(['base-dusk', 'exit-day']);
+  expect(shotOrder([])).toEqual([]);
 });
 
 test('shotsWanted: every view with no ?only=, the named ones in SHOTS order, null for a name it does not know', () => {
