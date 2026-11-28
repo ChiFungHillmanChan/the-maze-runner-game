@@ -5,7 +5,7 @@ import { SECTORS } from '../../../src/core/sectors';
 import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import { skyAt, type Sky } from '../../../src/render/sky';
 import {
-  DUSK_FOG_LUMA, PLACE_BLEND, SHADE_DAY, SHADE_HUE, SHADE_LOW, SHADE_NIGHT, STONE_CAST, STONE_GAIN, corridorFog, lowSun, mistShare, placeShare, shadeOf, stoneTint,
+  DAY_BOUNCE, DUSK_FOG_LUMA, PLACE_BLEND, SHADE_DAY, SHADE_HUE, SHADE_LOW, SHADE_NIGHT, STONE_CAST, STONE_GAIN, corridorFog, lowSun, mistShare, placeShare, shadeOf, stoneTint,
   type Rgb, type Shade,
 } from '../../../src/render/maze/pure/shade';
 
@@ -28,13 +28,26 @@ describe('the shade of the canyon', () => {
   });
 
   test('the three anchors hold the mockup\'s colours, in linear light', () => {
-    expect(SHADE_DAY.bounce).toEqual(linOf(0x5c5a56));
+    expect(SHADE_DAY.bounce).toEqual(linOf(DAY_BOUNCE));
     expect(SHADE_LOW.bounce).toEqual(linOf(0x1c1c2a));
     expect(SHADE_NIGHT.bounce).toEqual(linOf(0x06080e));
     expect(SHADE_DAY.mistColor).toEqual(linOf(0xb4c2cc));
     expect(SHADE_LOW.sheetColor).toEqual(linOf(0x4a5068));
     expect(SHADE_NIGHT.sheetColor).toEqual(linOf(0x1c2638));
     expect([SHADE_DAY.mistHeight, SHADE_LOW.wet, SHADE_NIGHT.mistHeight, SHADE_NIGHT.sheets]).toEqual([3, 0.35, 1.8, 0.18]);
+  });
+
+  test('the afternoon\'s bounce is the mockup\'s 0x5c5a56 at 2.7 times in linear light, and its visMin the mockup\'s 0.3', () => {
+    // Calibrated on the composed corridor's afternoon (stage 3 Task 11): at 2.7 the corridor view on High measures a mean
+    // luma 6 to 9 % under the mockup's, the wall in deep shade 0 to 4 % under, and nothing more than 8 % over. 2.6 left the
+    // mean 10 % under in one of the two frames High settles on; a higher visMin darkens the walls.
+    expect(DAY_BOUNCE).toBe(0x928f89);
+    const mockup = linOf(0x5c5a56);
+    for (let c = 0; c < 3; c++) expect(SHADE_DAY.bounce[c] / mockup[c]).toBeCloseTo(2.7, 1);
+    expect(luma(SHADE_DAY.bounce) / luma(mockup)).toBeCloseTo(2.7, 1);
+    // Its hue is the mockup's warm grey: red over green over blue, as 0x5c5a56's.
+    expect(SHADE_DAY.bounce[0]).toBeGreaterThan(SHADE_DAY.bounce[1]); expect(SHADE_DAY.bounce[1]).toBeGreaterThan(SHADE_DAY.bounce[2]);
+    expect(SHADE_DAY.visMin).toBe(0.3);
   });
 
   test('it is written into the object given and allocates nothing', () => {

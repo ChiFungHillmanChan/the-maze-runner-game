@@ -42,8 +42,18 @@ const anchor = (visMin: number, bounce: number, wet: number, mist: number, mistH
     sheetColor: Object.freeze(linearHex(sheetColor)) as Rgb,
   });
 
-/** The three anchors are the mockup's `PH`: an afternoon, a dusk and a night. */
-export const SHADE_DAY: Readonly<Shade> = anchor(0.3, 0x5c5a56, 0, 0, 3, 0xb4c2cc, 0, 0xb4c2cc);
+/**
+ * The afternoon's bounce: the mockup's 0x5c5a56 at 2.7 times in linear light, calibrated on the composed corridor (stage 3
+ * Task 11). The mockup lit its canyon with a 1.1 hemisphere and a 0.6 environment; the game's afternoon Sky gives far less,
+ * and the bounce is the canyon's own light that makes the difference up. At 2.7 the corridor view on High measures a mean
+ * luma of 0.143 to 0.146 against the mockup's 0.156 (p50 0.141 to 0.143 against 0.145), the wall in deep shade 0.113 to
+ * 0.117 against 0.117, and no part of the frame more than 8 % brighter than the mockup's. visMin stays the mockup's 0.3: a
+ * higher floor moves light from the bounce to the Sky's weaker term, and the walls darken.
+ */
+export const DAY_BOUNCE = 0x928f89;
+
+/** The three anchors are the mockup's `PH`: an afternoon, a dusk and a night (the afternoon's bounce calibrated, above). */
+export const SHADE_DAY: Readonly<Shade> = anchor(0.3, DAY_BOUNCE, 0, 0, 3, 0xb4c2cc, 0, 0xb4c2cc);
 export const SHADE_LOW: Readonly<Shade> = anchor(0.22, 0x1c1c2a, 0.35, 0.22, 0.8, 0x4a5068, 0.4, 0x4a5068);
 export const SHADE_NIGHT: Readonly<Shade> = anchor(0.35, 0x06080e, 0.6, 0.025, 1.8, 0x121c2e, 0.18, 0x1c2638);
 
