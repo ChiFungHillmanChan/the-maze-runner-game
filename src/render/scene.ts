@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { awareIn, type Aware } from './gfx/aware';
+import { awareIn, type Aware, type GroundAhead } from './gfx/aware';
 import { pixelRatioForBudget } from './gfx/budget';
 import { EnvLight, envFixed, pmremBaker } from './gfx/envLight';
 import { HELD_DAY, HELD_NIGHT } from './gfx/envPolicy';
@@ -448,13 +448,24 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
   finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
+  /** The drawing camera on the ground: forward, half-width, height (gfx/aware's GroundAhead). Made once, tellEye writes it. */
+  const ahead: GroundAhead = { x: 0, z: 0, halfTan: 1, eyeY: 0 };
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
   // Made once, as drawScene is: the eye walk, and the placed fog after it, each from the camera as it stands at the draw.
   const tellEye = (): void => {
     // ---- the eye walk: by index over the aware list; nothing is made
-    const x = camera.position.x, z = camera.position.z;
-    for (let i = 0; i < aware.length; i++) aware[i].eye?.(x, z);
+    const x = camera.position.x, z = camera.position.z, y = camera.position.y;
+    // The camera's forward (its −z) on the ground, from its quaternion, its world rotation (its parent, the scene, never
+    // turns). placeEye and placeCamera both place this one camera, so it is the one that draws, a story shot's fov and all.
+    // Under the floor (the trailer's shaft) it tells none, so the herd culls by reach alone.
+    const q = camera.quaternion, fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+    const l = Math.sqrt(fx * fx + fz * fz), none = l < 1e-3 || y < 0;
+    ahead.x = none ? 0 : fx / l;
+    ahead.z = none ? 0 : fz / l;
+    ahead.halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    ahead.eyeY = y;
+    for (let i = 0; i < aware.length; i++) aware[i].eye?.(x, z, ahead);
     // ---- end of the eye walk
   };
   /**

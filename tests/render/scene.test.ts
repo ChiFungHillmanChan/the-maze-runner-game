@@ -22,8 +22,8 @@ import { createWorld } from '../../src/core/world';
 import { SIDE_UNIT, cellCenter } from '../../src/core/grid';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt, type Sky } from '../../src/render/sky';
-import { makeAware } from '../../src/render/gfx/aware';
-import { HuskHerd, cullReach, type HerdFigure } from '../../src/render/husk/herd';
+import { makeAware, type GroundAhead } from '../../src/render/gfx/aware';
+import { HuskHerd, VIEW_MARGIN, cullReach, shadowReach, type HerdFigure } from '../../src/render/husk/herd';
 import { CANYON } from '../../src/render/maze/stone';
 import { placedFog } from '../../src/render/gfx/placedFog';
 import { Surfaces, sessionSurfaces } from '../../src/render/gfx/surfaces';
@@ -1443,15 +1443,144 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.scene.updateMatrixWorld(); // no draw yet, so no eye heard: both
       expect(herd.count).toBe(2);
       kit.camera.position.set(0, 1.7, 0);
+      kit.camera.lookAt(1, 1.7, 0); // facing +x, both ahead: only the reach can drop the far one (Part B's cone keeps it)
       kit.draw();
       kit.scene.updateMatrixWorld(); // the render's sync, as three's render() runs it
       expect(herd.count).toBe(1);
-      kit.camera.position.set(R / 2 + 5, 1.7, 0); // both within reach of it
+      kit.camera.position.set(R / 2 + 5, 1.7, R / 2); // both within reach of it, and in its view cone facing −z (Part B)
+      kit.camera.lookAt(R / 2 + 5, 1.7, R / 2 - 1);
       kit.draw();
       kit.scene.updateMatrixWorld();
       expect(herd.count).toBe(2);
       kit.scene.remove(herd.root);
       herd.dispose();
+      kit.dispose();
+    });
+
+    /** An aware thing that records what it hears with each eye: the ahead's numbers then, and the holder itself. */
+    const listen = (kit: ReturnType<typeof createScene>) => {
+      const heard = { x: NaN, z: NaN, halfTan: NaN, eyeY: NaN, ref: undefined as Readonly<GroundAhead> | undefined };
+      kit.scene.add(makeAware(new THREE.Group(), {
+        eye: (_x, _z, a) => {
+          heard.ref = a;
+          if (a) [heard.x, heard.z, heard.halfTan, heard.eyeY] = [a.x, a.z, a.halfTan, a.eyeY];
+        },
+      }));
+      return heard;
+    };
+
+    test('BR1: the herd hears the ground forward and half-width of the camera that draws: the player\'s eye, then a story camera (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit), θ = 2.2, close = (v: number) => expect.closeTo(v, 9);
+      const aspect = kit.camera.aspect;
+      expect(aspect).toBeCloseTo(1920 / 1080, 12);
+      kit.placeEye({ x: 0, z: 0, yaw: θ, pitch: 0.3 }, 0, 0, 1.7);
+      kit.draw();
+      expect([heard.x, heard.z]).toEqual([close(Math.sin(θ)), close(-Math.cos(θ))]); // rotation (pitch, −yaw, 0), order YXZ
+      expect(heard.halfTan).toBeCloseTo(Math.tan(THREE.MathUtils.degToRad(VIEW_FOV / 2)) * aspect, 6);
+      expect(heard.eyeY).toBe(1.7); // its height over the floor, which sets its spill
+      // A story camera at the burn, up and looking down the other way, at 90°: its own forward and width, not the player's.
+      const storyCam = { x: 4, y: 3.2, z: -6, lookX: -1, lookY: 0.4, lookZ: 6, fov: 90 };
+      kit.placeCamera(storyCam);
+      kit.draw();
+      const gx = storyCam.lookX - storyCam.x, gz = storyCam.lookZ - storyCam.z, gl = Math.hypot(gx, gz);
+      expect([heard.x, heard.z]).toEqual([close(gx / gl), close(gz / gl)]);
+      expect(heard.halfTan).toBeCloseTo(Math.tan(THREE.MathUtils.degToRad(90 / 2)) * aspect, 6);
+      expect(heard.eyeY).toBe(storyCam.y);
+      // The camera's quaternion is its world rotation: its parent is the scene, which never turns.
+      expect(kit.camera.parent).toBe(kit.scene);
+      const world = kit.camera.getWorldQuaternion(new THREE.Quaternion());
+      expect(world.angleTo(kit.camera.quaternion)).toBeLessThan(1e-9);
+      kit.dispose();
+    });
+
+    test('BR3: one holder, made once: the ahead the herd hears is the same object on every draw (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit);
+      kit.draw();
+      const first = heard.ref;
+      expect(first).toBeDefined();
+      kit.placeCamera({ x: 40, y: 2, z: 80, lookX: 0, lookY: 0, lookZ: 0, fov: 50 });
+      kit.draw();
+      expect(heard.ref).toBe(first);
+      kit.placeEye({ x: -7, z: 12, yaw: 1, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      expect(heard.ref).toBe(first);
+      kit.dispose();
+    });
+
+    test('BR5: a hard cut to a story camera facing a Husk: that draw\'s render packs it (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      applySky(NIGHT, kit.lights, kit.scene);
+      const figs: HerdFigure[] = [{ shown: true, x: 0, z: VIEW_MARGIN + 10, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 }];
+      const herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      kit.placeEye({ x: 0, z: 0, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      kit.scene.updateMatrixWorld(); // the render's sync, as three's render() runs it
+      expect(herd.count).toBe(0); // behind the player's eye, past the margin
+      kit.placeCamera({ x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: 1, fov: 60 });
+      kit.draw();
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(1); // the cut's own draw: no frame late
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    test('the camera looking straight down gives no ground forward: the herd culls by reach alone (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit);
+      applySky(NIGHT, kit.lights, kit.scene);
+      const figs: HerdFigure[] = [{ shown: true, x: 0, z: VIEW_MARGIN + 10, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 }];
+      const herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      kit.placeEye({ x: 0, z: 0, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(0); // level, facing −z: behind, past the margin
+      kit.placeEye({ x: 0, z: 0, yaw: 0, pitch: -Math.PI / 2 }, 0, 0, 1.7);
+      kit.draw();
+      expect([heard.x, heard.z]).toEqual([0, 0]);
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(1); // within reach: kept
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    test('a camera under the floor (the trailer\'s shaft) tells no ground forward: the herd culls by reach alone (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit);
+      applySky(NIGHT, kit.lights, kit.scene);
+      const figs: HerdFigure[] = [{ shown: true, x: 0, z: VIEW_MARGIN + 10, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 }];
+      const herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      // Looking up the shaft as the trailer does (7 m up for 0.5 m on), away from the figure: from the trailer's two key
+      // depths and from just under the floor.
+      for (const y of [-39.65, -38.3, -0.5]) {
+        kit.placeCamera({ x: 0, y, z: 0, lookX: 0, lookY: y + 7, lookZ: -0.5, fov: 70 });
+        kit.draw();
+        expect([heard.x, heard.z], `${y} m`).toEqual([0, 0]);
+        kit.scene.updateMatrixWorld();
+        expect(herd.count, `${y} m`).toBe(1);
+      }
+      // The same shot from just over the floor tells its forward, and the cone drops the figure behind it.
+      kit.placeCamera({ x: 0, y: 0.05, z: 0, lookX: 0, lookY: 7.05, lookZ: -0.5, fov: 70 });
+      kit.draw();
+      expect([heard.x, heard.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(-1, 9)]);
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(0);
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    test('the herd\'s shadow cap is the sun\'s shadow camera as createScene fits it: the scene\'s one directional light, its own child (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      const lights = kit.scene.children.filter((c) => (c as THREE.DirectionalLight).isDirectionalLight);
+      expect(lights).toHaveLength(1);
+      expect(lights[0]).toBe(kit.lights.sun);
+      // Its depth is past the longest shadow the sky casts while Husks are out (the dawn's first light): the cap never cuts one.
+      const cam = kit.lights.sun.shadow.camera, dawn = skyAt({ day: 2, phase: 'dawn', t: 0 }).sunDir;
+      expect(cam.far - cam.near).toBeGreaterThan(shadowReach(dawn, Infinity));
+      expect(shadowReach(dawn, cam.far - cam.near)).toBe(shadowReach(dawn, Infinity));
       kit.dispose();
     });
 
