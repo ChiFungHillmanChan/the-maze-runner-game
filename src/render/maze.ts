@@ -160,7 +160,6 @@ const LOCK_COLOR = 0x8e8c88;
 /** Share of wall faces that get a hanging ivy patch. */
 const IVY_SHARE = 0.3;
 const IVY_W = 2.6;
-const IVY_H = 5.2;
 /** Ivy stays clear of the corner squares, where other walls meet this one. */
 const IVY_REACH = (CELL - T) / 2;
 
@@ -225,7 +224,7 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   }, { name: 'grooves', receiveShadow: true }).meshes;
 
   // Gates, doors, locks and plaques: their own shapes in the stone (pieceGeo: no cap, no plinth, flush wherever they slide,
-  // SR-6), in today's colours through the look's tint (F-7). What moves rides; the plaques are static stone.
+  // SR-6), in today's colours at today's mean (F-7: stone.ts's piece gain). What moves rides; the plaques are static stone.
   const leafGeo = pieceBox(LEN / 2, DOOR_T, LEAF_H);
   const gateMat = materials.piece(GATE_COLOR, 0.3, 0.6);
   const gateLeaves = DIRS.flatMap((d) => {
@@ -545,24 +544,6 @@ export class WallDust {
   }
 }
 
-/** A soft round sprite for the dust, built in plain JS so it works in Node too. */
-function puffTexture(): THREE.DataTexture {
-  const n = 32;
-  const data = new Uint8Array(n * n * 4);
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) / (n / 2);
-      const i = (y * n + x) * 4;
-      data.fill(255, i, i + 3);
-      data[i + 3] = Math.round(255 * Math.max(0, 1 - d) ** 2);
-    }
-  }
-  const tex = new THREE.DataTexture(data, n, n);
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 /** -1 for a wall touching the Yard, else the sector of its first cell (the rule shift walls use too). */
 function sectorOfEdge(e: number): number {
   const [a, b] = edgeCells(e);
@@ -570,11 +551,6 @@ function sectorOfEdge(e: number): number {
 }
 
 const wallColor = (sector: number): number => (sector < 0 ? YARD_WALL : SECTORS[sector].wallColor);
-const mossColor = (sector: number): number => (sector < 0 ? YARD_MOSS : SECTORS[sector].mossColor);
-
-function stoneMaterial(tex: Textures, color: number, metalness = 0, roughness = 0.92): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ map: tex.stone, color, vertexColors: true, metalness, roughness });
-}
 
 /** Metres of damp, darker stone at a wall's foot. */
 const FOOT_GRIME = 6;
@@ -587,31 +563,6 @@ const FOOT_GRIME = 6;
 export function wallShade(y: number, height: number): number {
   if (y < FOOT_GRIME) return 0.55 + 0.45 * Math.sqrt(Math.max(0, y) / FOOT_GRIME);
   return 1 - 0.08 * Math.min(1, (y - FOOT_GRIME) / Math.max(4, height - FOOT_GRIME));
-}
-
-/** A `len` × `height` × `thick` box along x, its base on y = 0, with stone UVs in metres and grime at the foot. */
-function wallGeometry(len: number, thick: number, height: number): THREE.BufferGeometry {
-  return stoneFinish(new THREE.BoxGeometry(len, height, thick, 1, 4, 1).translate(0, height / 2, 0), height);
-}
-
-/**
- * Finishes `g`, a wall-like geometry based on y = 0 and `height` tall, in stone: UVs in metres (each face mapped flat
- * on its plane) and the vertex shade of wallShade. Returns `g`.
- */
-function stoneFinish(g: THREE.BufferGeometry, height: number): THREE.BufferGeometry {
-  const pos = g.getAttribute('position');
-  const nor = g.getAttribute('normal');
-  const uv = g.getAttribute('uv');
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    // Planar mapping in metres, so block courses line up from wall to wall.
-    const [u, v] = Math.abs(nor.getX(i)) > 0.5 ? [z, y] : Math.abs(nor.getY(i)) > 0.5 ? [x, z] : [x, y];
-    uv.setXY(i, u / TEXTURE_METRES.stone, v / TEXTURE_METRES.stone);
-    colors.fill(wallShade(y, height), i * 3, i * 3 + 3);
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return g;
 }
 
 function scaleUVs(g: THREE.BufferGeometry, su: number, sv: number): void {
