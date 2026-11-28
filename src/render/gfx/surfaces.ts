@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { standIns, type Rgba, type SetSpec, type TexelSet } from './paint/pbr';
-import { setKey, setSpec, type Quality } from './paint/sets';
+import { DRAWN_SETS, setKey, setSpec, type Quality } from './paint/sets';
 import { paintShape, type PaintKey } from './painters';
 import { sessionBank, type TextureBank } from './textureBank';
 
@@ -392,4 +392,29 @@ let session: Surfaces | null = null;
 /** The session's surfaces, made at the first call on the session's bank (none in Node: stand-ins), at High until told. */
 export function sessionSurfaces(): Surfaces {
   return (session ??= new Surfaces());
+}
+
+/** What followTextureQuality reads of the graphics controller (gfx/controller): the values chosen, and its changes. */
+export interface ChosenTextures {
+  chosen(): Readonly<{ textures: Quality }>;
+  subscribe(fn: () => void): () => void;
+}
+
+/**
+ * Keeps `surfaces`, and the bank's paints of the sets the game draws (DRAWN_SETS), at the Texture quality chosen: now,
+ * and again whenever the chosen quality changes, at a run or between runs (the load test's result, the first-start card,
+ * the title's menu, a harness's preset), so a run's first ask finds its sets painted at its quality (ruling R12-1). A
+ * change to anything else does nothing. Returns the unsubscribe.
+ */
+export function followTextureQuality(graphics: ChosenTextures, surfaces: Surfaces, bank: Pick<TextureBank, 'prepare'> | null): () => void {
+  let q: Quality | null = null;
+  const follow = (): void => {
+    const now = graphics.chosen().textures;
+    if (now === q) return;
+    q = now;
+    surfaces.setQuality(now);
+    void bank?.prepare(DRAWN_SETS.map((name) => setKey(name, now)));
+  };
+  follow();
+  return graphics.subscribe(follow);
 }

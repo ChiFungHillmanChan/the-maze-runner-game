@@ -20,12 +20,11 @@ import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
 import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
-import { DRAWN_SETS, setKey } from './render/gfx/paint/sets';
 import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
-import { sessionSurfaces } from './render/gfx/surfaces';
+import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
@@ -131,10 +130,9 @@ if (chipClass === 'software') {
 }
 // The sets the game draws at the Texture quality chosen, once the chip and the crash guard have had their say: Surfaces
 // takes it before anything asks, and the sets queue behind the painted textures in this same task, so they paint from the
-// page's start and Low never paints High's first.
-const textures = graphics.chosen().textures;
-sessionSurfaces().setQuality(textures);
-void textureBank.prepare(DRAWN_SETS.map((name) => setKey(name, textures)));
+// page's start and Low never paints High's first. A later change of the chosen quality (the load test, the first-start
+// card, the title's menu, a harness's preset) is followed the same way.
+followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**

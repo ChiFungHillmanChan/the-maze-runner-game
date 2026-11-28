@@ -292,7 +292,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.
   // The scene hooks: every aware thing in a group that joins the scene is told the values in force at once, then each
   // change (applyGraphics) and each sky (the hook above); one in a group that leaves hears no more. Only joining and
-  // leaving allocate.
+  // leaving allocate. The contract (gfx/aware): a thing is under its root before the root joins the scene, the root leaving
+  // stops it, and the handlers never add or remove the scene's children.
   let told: Readonly<GraphicsValues> | null = null; // the values in force, once the first applyGraphics has run
   const onChildAdded = (e: { child: THREE.Object3D }): void => {
     holdDisplaySets(e.child);

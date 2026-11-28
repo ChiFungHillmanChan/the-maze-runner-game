@@ -1112,6 +1112,20 @@ describe('the scene kit keeps the old Graphics row working', () => {
       b.dispose();
     });
 
+    test('the contract, pinned: a thing added under a group already in the scene is never heard, until its root joins again', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
+      const root = new THREE.Group();
+      kit.scene.add(root);
+      root.add(makeAware(new THREE.Group(), { graphics: (v) => heard.push(`g:${v.grass}`), sky: (s) => heard.push(`s:${s.night}`) }));
+      kit.applyGraphics(presetValues('low', DESKTOP), 1);
+      applySky(NIGHT, kit.lights, kit.scene);
+      // Deliberate: three tells only the direct parent, so only the scene's own children are walked (gfx/aware's contract).
+      expect(heard).toEqual([]);
+      kit.scene.add(root); // the root joining again (three takes it out first) is what brings it in
+      expect(heard).toEqual(['g:short']);
+      kit.dispose();
+    });
+
     test('a thing is told once per applySky however many times it is called: nothing stacks', () => {
       const { kit } = rig(presetValues('high', DESKTOP)), n = { sky: 0, graphics: 0 };
       const group = new THREE.Group().add(makeAware(new THREE.Group(), { graphics: () => void n.graphics++, sky: () => void n.sky++ }));
@@ -1152,8 +1166,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
       const surfaces = sessionSurfaces(), bank = setsBank.bank!;
       surfaces.useRenderer({ initTexture: (t) => t.onUpdate?.(t) }); // uploaded as they take their bytes, as three does
       try {
+        const { kit } = rig(presetValues('high', DESKTOP)); // High first, whatever the session's surfaces were left at, so the attire is asked at High
         const attire = surfaces.layers('attire'), side = (q: 'low' | 'high') => Number(setKey('attire', q).split('@')[1]);
-        const { kit } = rig(presetValues('high', DESKTOP));
         await settleSets();
         expect(side('high')).toBe(512);
         expect(attire.map.value.image).toMatchObject({ width: 512, height: 512, depth: ATTIRE_LAYERS.length });
