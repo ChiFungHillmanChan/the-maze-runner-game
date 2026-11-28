@@ -560,10 +560,10 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
    * heights 0, HUSK_H / 2 and HUSK_H gives a point ahead of the eye: where a shadow lands (the ground, a wall) and where a
    * Husk's body is. Each within cullReach of the night's fog must lie in the cone the cull is told, or within the spill
    * it adds; and, for H12, within VIEW_MARGIN − FIGURE_R of it, whatever the spill (which the first gives while the spill
-   * is under that). `narrow` scales the half-width the cull is told, as a bug in it would. It stops at `stop` misses: the
-   * misses, how many points were tried, and the eye heights swept.
+   * is under that). `narrow` scales the half-width the cull is told, as a bug in it would, and `short` the spill. It stops
+   * at `stop` misses: the misses, how many points were tried, and the eye heights swept.
    */
-  const sweep = (narrow: number, stop = 12): { misses: string[]; tried: number; ups: number[] } => {
+  const sweep = (narrow: number, stop = 12, short = 1): { misses: string[]; tried: number; ups: number[] } => {
     const fovs = [...new Set([VIEW_FOV, ...literalFovs()])];
     const every = [...new Set([CONFIG.PLAYER.eye, CONFIG.CROUCH.eye, ...Object.values(SCENES).flatMap((s) => s!.camera.map((k) => k.eye.up ?? CONFIG.PLAYER.eye))])];
     const ups = every.filter((up) => up >= 0); // under the floor the scene tells no forward (scene.test.ts): reach alone
@@ -588,7 +588,7 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
             for (let j = 0; j < N; j++) {
               ray.set(-1 + (2 * i) / (N - 1), -1 + (2 * j) / (N - 1), 0.5).unproject(cam); // the eye at the origin: a point on the ray
               for (const up of ups) {
-                const allow = spill(up, t);
+                const allow = spill(up, t) * short;
                 for (const h of heights) {
                   const s = (h - up) / ray.y;
                   if (!(s > 0)) continue; // the height is behind the eye along this ray, or level with it
@@ -650,8 +650,9 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
     expect(misses).toEqual([]);
   });
 
-  test('BR1: the sweep has teeth: a cone told 0.8 of the half-width fails it', () => {
+  test('BR1: the sweep has teeth: a cone told 0.8 of the half-width fails it, and so does a spill 5% short (it reaches the worst corner)', () => {
     expect(sweep(0.8, 1).misses).toHaveLength(1);
+    expect(sweep(1, 1, 0.95).misses).toHaveLength(1);
   });
 
   test('the spill is the farthest a camera sees outside its cone, from the floor to HUSK_H: looking straight down at CULL_FOV, the bottom corner', () => {

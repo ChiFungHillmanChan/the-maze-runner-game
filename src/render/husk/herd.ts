@@ -258,9 +258,9 @@ export class HuskHerd {
 
   /**
    * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard, then in the
-   * view cone or its margin, VIEW_MARGIN and the spill), in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all
-   * four. It reads only the figures, the eye last heard and the scene's fog (no clock of its own), so it is idempotent.
-   * Allocates nothing (nor does three's upload of it: no range).
+   * view cone or its margin: the shadow's reach, FIGURE_R and the spill), in order, packed into slots 0..n−1 (figure i's
+   * idle phase idlePhase(i)); count n on all four. It reads only the figures, the eye and sky last heard and the scene's
+   * fog (no clock of its own), so it is idempotent. Allocates nothing (nor does three's upload of it: no range).
    */
   sync(figures: readonly HerdFigure[]): void {
     const r = this.eyeHeard ? cullReach(this.fogOf()) : Infinity, r2 = r * r;
