@@ -45,7 +45,7 @@ export interface AnchorCtx {
  */
 export const FACE_UP: { readonly stand: number; readonly sit: number } = { stand: 1.49, sit: 1.31 };
 
-/** `at`, aimed at the face of a person standing (or sitting): for a camera's `look` only, never for a mark, a walk target or an eye. */
+/** `at`, aimed at the face of a person standing (or sitting): for a camera's `look` only, never for a mark, a walk target or an eye. It returns a copy and replaces any `up` already on `at`. */
 export function atFace(at: At, pose: keyof typeof FACE_UP = 'stand'): At {
   return { ...at, up: FACE_UP[pose] };
 }
