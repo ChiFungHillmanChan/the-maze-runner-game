@@ -883,6 +883,41 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     vi.unstubAllGlobals();
   });
 
+  test("1b final review Minor 3: a staged mesh's shadow warm still in flight holds the test: no frame is drawn until it settles", async () => {
+    const rig = rigProbe();
+    rig.idleSlices();
+    rigFrames(rig, 16);
+    // The second compileSteps is the first staged mesh's (the first is the preset's compile): its shadow warm, the last
+    // step, made to stay in flight, as one with a kind a slice does.
+    const real = Finish.prototype.compileSteps;
+    let calls = 0, release: (() => void) | null = null;
+    const held = vi.spyOn(Finish.prototype, 'compileSteps').mockImplementation(function (this: Finish, ...args) {
+      const steps = real.apply(this, args);
+      if (++calls !== 2) return steps;
+      const last = steps.at(-1)!;
+      return [...steps.slice(0, -1), () => {
+        void last();
+        return new Promise<void>((go) => (release = go));
+      }];
+    });
+    try {
+      let out: Measured[] | null = null;
+      void runProbe(rig.r, { touch: false, shortSide: 900 }, new AbortController().signal).then((m) => (out = m));
+      for (let i = 0; i < 200 && release === null; i++) await vi.advanceTimersByTimeAsync(10);
+      expect(release, 'the staged warm was reached').not.toBeNull();
+      const frames = (): number => rig.log.filter((e) => e === 'first' || e === 'draw').length;
+      const before = frames();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(frames()).toBe(before); // nothing drawn, nothing timed, while it is in flight
+      release!();
+      for (let i = 0; i < 400 && out === null; i++) await vi.advanceTimersByTimeAsync(100);
+      expect(out).not.toBeNull();
+      expect(frames()).toBeGreaterThan(before);
+    } finally {
+      held.mockRestore();
+    }
+  });
+
   test('a slow first compile is not counted: fast frames after it still measure and fit', async () => {
     const rig = rigProbe();
     rig.setCompileMs([7500, 0]); // past the old 8 s from the call (the M5 spent about 5 s)

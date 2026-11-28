@@ -376,6 +376,29 @@ test("a draw that throws inside warmEnv's bake (a compile on a context lost just
   }
 });
 
+test("1b final review Minor 4: a compile that throws inside warmEnv's first part leaves none it started to reject unheard", async () => {
+  const fake = threeRenderer();
+  let calls = 0, reject: ((e: unknown) => void) | null = null;
+  (fake.renderer as unknown as { compileAsync: () => Promise<void> }).compileAsync = () => {
+    if (calls++ === 0) return new Promise<void>((_ok, no) => (reject = no)); // started: it rejects later, the context lost
+    throw new TypeError(SHADER_SOURCE_NULL); // the next throws, as three's on a context lost just then
+  };
+  const unheard: unknown[] = [];
+  const hear = (e: unknown): void => void unheard.push(e);
+  process.on('unhandledRejection', hear);
+  pmrem.real = true;
+  try {
+    expect(() => warmEnv(fake.renderer)).toThrow(SHADER_SOURCE_NULL);
+    expect(calls).toBeGreaterThan(1);
+    reject!(new Error('the context was lost'));
+    await new Promise((go) => setTimeout(go, 0)); // past the turn where an unheard rejection is reported
+    expect(unheard).toEqual([]);
+  } finally {
+    pmrem.real = false;
+    process.off('unhandledRejection', hear);
+  }
+});
+
 test("after a draw threw inside warmEnv's bake, the session's generator bakes as a fresh one does: every draw alike, the source's mipmaps updated after the sixth face, and all put back after", () => {
   const thrown = threeRenderer(), fresh = threeRenderer();
   const made = pmrem.made.length;

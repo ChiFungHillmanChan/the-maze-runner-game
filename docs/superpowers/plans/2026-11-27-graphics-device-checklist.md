@@ -74,8 +74,8 @@ The people now have faces, woven clothes and smaller heads. Start these steps in
     - Stay through supper (about a minute and a half), until they leave.
     - At the end, write down the game tab's **Memory footprint** and the **GPU Process** row's **GPU memory**. Also note any "Graphics restarting…" message, or a tab that crashed ("Aw, Snap!").
 22. **High, first start.** Close every incognito window, because incognito windows share their storage. Then open a new one with the address and `?debug=1`, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **High**, and go back. Click **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the mouse, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
-23. **Low, Continue.** Press **F5** to reload the page in the same window, and wait for the title. Open **Settings → Graphics**, choose **Low**, and go back. Click **Continue** on the slot you played in step 22. The game puts you in the base, with no opening this time.
-    - If Rook's opening talk was left with Esc, Continue replays the opening; let it finish once first.
+23. **Low, Continue.** Press **F5** to reload the page in the same window, and wait for the title. Open **Settings → Graphics**, choose **Low**, and go back. Click **Continue** on the slot you played in step 22. If you let Rook's opening talk finish there, the game puts you straight in the base, with no opening this time.
+    - If you left the opening talk with Esc in step 22, Continue plays the opening again. Let it finish, then go on.
     - Watch the people in view as the base appears. They may be missing for a moment, then all appear at once.
     - Write down whether they did, and about how long after the base showed: well under half a second, about a second, or longer.
     - If nobody was in view, write that down instead.
@@ -95,6 +95,7 @@ The game now has a sky that changes through the day, light that comes from that 
 29. Walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
     - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
     - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
+    - On **Low** at 30 to 44, that is still a pass. Low has no setting left to turn down, so the game can only make the picture a little softer, and it should show no message. If a "turned down" message does appear on Low, write it down word for word.
     - With the battery's Energy Saver on, or Chrome held to 30 fps (§7), the counter can't go over 30. If you repeat this step that way, the line is **25 or more** for every preset (§6.5).
 30. Press **Esc**, open **Settings → Graphics**, choose **High**, go back, and click **Resume**.
 31. Walk out through one of the base's gates into the maze, and stay just outside it.
@@ -104,7 +105,7 @@ The game now has a sky that changes through the day, light that comes from that 
 35. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky.
 36. Press **F** to turn the lantern on. Write down whether it lights the corridor ahead clearly.
 37. Still at night, press **Esc**, open **Settings → Graphics**, choose **Low**, go back, and click **Resume**. Look up. Write down whether Low shows the stars and the moon, and any clouds, and the usual counter reading.
-38. **The sound starts early now.** Close the tab, open a new one with the address, and don't touch the mouse or keyboard. Watch the title for its first 3 seconds: write down any jump or freeze in its moving picture about 1 to 2 seconds after it appears. Then click **New Game** on an empty slot, then **Play**, and write down whether you hear chains rattling at the very start of the opening.
+38. **The sound starts early now.** Close the tab, open a new one with the address, and don't click anything yet. About 1 to 2 seconds after the title appears, move the mouse over its buttons, one after another. The highlight may lag once; it must never freeze for longer than clicking **New Game** used to. Write down what you saw. Then click **New Game** on an empty slot, then **Play**, and write down whether you hear chains rattling at the very start of the opening.
 
 ---
 
@@ -177,6 +178,7 @@ The game now has a sky that changes through the day, light that comes from that 
 29. Let the opening finish. Then walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
     - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
     - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
+    - On **Low** at 30 to 44, that is still a pass. Low has no setting left to turn down, so the game can only make the picture a little softer, and it should show no message. If a "turned down" message does appear on Low, write it down word for word.
     - With Low Power Mode on, the counter can't go over 30. If you repeat this step that way, the line is **25 or more** for every preset (§6.5).
 30. Pause, tap **Settings → Graphics**, choose **Low**, and go back.
 31. In the base, stand where trees show against the sky. Look closely at the edges of the leaves and of any flat plant cards against the sky. Write down whether the edges are clean, or show a thin bright or coloured outline. Then look up: write down whether the sky shows on Low, with its clouds.
@@ -224,9 +226,9 @@ Copy this table into a message and fill it in, one column per device.
 | People, Low, Continue (laptop, step 23): did the people appear a moment after the base did? About how long (well under half a second, about a second, longer), or nobody in view? | | — |
 | Light and sky, first start (laptop 25, iPhone or iPad 24): any freeze on the title while "Testing your graphics…" showed? | | |
 | The preset the card picked (laptop 27, iPhone or iPad 27) | | |
-| A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter (the line: 30 on Low, 45 on Medium or High); any "turned down" message? | | |
+| A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter (the line: 30 on Low, 45 on Medium or High); any "turned down" message? (On Low there should be none: write down any, word for word) | | |
 | Touch New Game (iPhone or iPad 28; Android 38, if tried): chains heard at the very start? | — | |
-| Title untouched for 2 s, then New Game (laptop 38): any jump in the title about 1 to 2 s in? Chains heard? | | — |
+| Hovering the title's buttons 1 to 2 s after it appears, then New Game (laptop 38): did the highlight lag, and did it ever freeze for longer than New Game used to? Chains heard? | | — |
 | Sound on the iPhone or iPad (39–41): your music not made quieter by the title? Silent with the silent switch on? Sound back after another app or a call? | — | |
 | Low: leaf and plant-card edges against the sky clean, or a thin bright or coloured outline? Usual frame counter there (iPhone or iPad 31–32) | — | |
 | High, a whole dusk (laptop 33, iPhone or iPad 35): any stutter as the sky changed? Lowest frame counter | | |

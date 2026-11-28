@@ -674,6 +674,8 @@ test('the night is the dimmest time and the moon is cool', () => {
   /** The names of sets whose unlit colours were authored for the screen: they hold steady whatever the exposure. */
   export const DISPLAY_SETS: readonly string[];                 // ['beyond', 'shaft']
   export const DISPLAY_GAIN = 1;                                // tuned in Step 5
+  // As landed: DISPLAY_GAIN is a define's name ('DISPLAY_GAIN'), not a number; beyond.ts sets it on the sun alone,
+  // to SUN_CORE_GAIN (4.5), once at build, and the hold is in the shader (DISPLAY_HELD_GLSL), not on the colours.
   export class DisplayHold {
     /** Finds DISPLAY_SETS under `root` and remembers their MeshBasicMaterials and each one's own colour. Call again when the scene grows. */
     find(root: THREE.Object3D): void;

@@ -6,6 +6,7 @@ import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
+import { ShadowWarm } from '../../../src/render/gfx/shadowWarm';
 import { fakeRenderer } from '../fakeRenderer';
 
 const desk = { touch: false, shortSide: 1080 };
@@ -219,6 +220,31 @@ describe('the Finish', () => {
       void f.compile(waiting); // the next run's first: within the call again
       expect(warms(next)).toHaveLength(1);
       release();
+    }
+  });
+
+  test('1b final review Minor 4: a later compile whose shadow warm throws (a context lost between the two) rejects nowhere unheard', async () => {
+    const { f, r, scene } = rig();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    f.apply(finishPlan(low, low, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    void f.compile(() => Promise.resolve()); // the run's first: its warm within the call
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    const unheard: unknown[] = [];
+    const hear = (e: unknown): void => void unheard.push(e);
+    process.on('unhandledRejection', hear);
+    const lost = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(() => {
+      throw new TypeError('the context was lost');
+    });
+    try {
+      await f.compile(() => Promise.resolve()); // a later one: its warm once compileAsync resolves, and that throws
+      await new Promise((go) => setTimeout(go, 0)); // past the turn where an unheard rejection is reported
+      expect(lost).toHaveBeenCalledOnce();
+      expect(unheard).toEqual([]);
+    } finally {
+      lost.mockRestore();
+      process.off('unhandledRejection', hear);
     }
   });
 
