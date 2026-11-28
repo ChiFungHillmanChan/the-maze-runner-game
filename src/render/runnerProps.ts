@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { BASE_PROPS, BASE_WALL_FACE, toWorld } from '../core/baseLayout';
-import { COURSE } from '../people/runnerPlaces';
+import { COURSE, COURSE_LINE_W } from '../people/runnerPlaces';
 import { propYaw } from './base';
 import { part, partsMaterial, partsMesh, type Part } from './props';
 
@@ -27,8 +27,7 @@ const CLOTH_H = 0.3;
 const START_H = 1.9;
 const SIGN_W = 0.7;
 const SIGN_H = 0.32;
-/** The start line: LINE_W wide, LINE_H high, halfWidth either side of the course's line (the yard's mask keeps grass off it). */
-export const LINE_W = 0.15;
+/** The start line: COURSE_LINE_W wide, LINE_H high, halfWidth either side of the course's line. */
 const LINE_H = 0.02;
 /** The band on the east wall: BAND_LO to BAND_HI up it, BAND_OUT proud of its face and sunk BAND_IN into it. */
 const BAND_LO = 0.9;
@@ -82,7 +81,7 @@ export function runnerProps(): THREE.Mesh {
   post(parts, COURSE.post.x, COURSE.post.z, START_H);
   // The plank stands across the course, its faces looking along it.
   parts.push(part(box(SIGN_W, SIGN_H, 0.05), PALE, [COURSE.post.x, START_H + SIGN_H / 2, COURSE.post.z], [0, Math.PI / 2, 0]));
-  parts.push(part(box(LINE_W, LINE_H, 2 * T.halfWidth), PALE, [startX, LINE_H / 2, line]));
+  parts.push(part(box(COURSE_LINE_W, LINE_H, 2 * T.halfWidth), PALE, [startX, LINE_H / 2, line]));
   for (const x of flags) for (const side of [-1, 1]) post(parts, x, line + side * T.halfWidth, POST_H);
   const band = BAND_OUT + BAND_IN, bandX = BASE_WALL_FACE + BAND_IN - band / 2;
   parts.push(part(box(band, BAND_HI - BAND_LO, 2 * T.halfWidth), PALE, [bandX, (BAND_LO + BAND_HI) / 2, line]));
