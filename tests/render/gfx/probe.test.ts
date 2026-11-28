@@ -8,6 +8,7 @@ import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { presetValues, type Device } from '../../../src/render/gfx/settings';
 import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { WARM_STEP_MIN_IDLE_MS } from '../../../src/render/gfx/startup';
 import { SkyDome } from '../../../src/render/gfx/skyDome';
 import { skyLight } from '../../../src/render/gfx/skyLight';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
@@ -284,8 +285,14 @@ interface Rigged {
    * the page has idle callbacks: idleSlices).
    */
   log: string[];
-  /** Gives the page idle callbacks, each logged as 'idle' and called back in a task of its own. */
-  idleSlices(): void;
+  /**
+   * Gives the page idle callbacks, each logged as 'idle' and called back in a task of its own, with `slices`' deadlines
+   * in turn (the ms left in the slice, whether its timeout fired, and `meanwhile`, called just before it), then 50 ms
+   * left.
+   */
+  idleSlices(slices?: { left: number; timedOut?: boolean; meanwhile?: () => void }[]): void;
+  /** Each idle callback's timeout, as asked. */
+  idleTimeouts: number[];
   /** The scene of each shadow pass's warm draw, in order. */
   warmed: THREE.Object3D[];
   /** The scene last drawn. */
@@ -311,6 +318,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   let drawnSince = 0; // frames drawn since the last compile
   let scene: THREE.Object3D | null = null;
   const log: string[] = [];
+  const idleTimeouts: number[] = [];
   const spans: string[] = [];
   const warmed: THREE.Object3D[] = [];
   envMock.log = log;
@@ -433,9 +441,15 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     sizes,
     log,
     warmed,
-    idleSlices: () => vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+    idleTimeouts,
+    idleSlices: (slices = []) => vi.stubGlobal('requestIdleCallback', (cb: (d: IdleDeadline) => void, o?: IdleRequestOptions) => {
       log.push('idle');
-      return setTimeout(cb, 0);
+      idleTimeouts.push(o?.timeout ?? Infinity);
+      const { left, timedOut = false, meanwhile } = slices.shift() ?? { left: 50 };
+      return setTimeout(() => {
+        meanwhile?.();
+        cb({ didTimeout: timedOut, timeRemaining: () => left });
+      }, 0);
     }),
     scene: () => scene,
   };
@@ -624,6 +638,33 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     ]);
     const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
     expect(second.slice(0, second.indexOf('first'))).toEqual(['idle', 'idle', 'compile', 'idle', 'idle', 'idle', 'ask']); // nothing left to warm
+  });
+
+  test('fix round 1, M-2: a step waits for an idle slice with WARM_STEP_MIN_IDLE_MS left, or for the slice\'s timeout', async () => {
+    const rig = rigProbe();
+    let ahead = 0; // the page's clock, moved on by the waits for the slices
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ahead);
+    const waited = (ms: number) => (): void => void (ahead += ms);
+    // the first two slices are nearly spent, the third has timed out though spent: the first step runs in the third
+    rig.idleSlices([
+      { left: WARM_STEP_MIN_IDLE_MS - 2, meanwhile: waited(60) },
+      { left: 0, meanwhile: waited(60) },
+      { left: 0, timedOut: true, meanwhile: waited(80) },
+    ]);
+    const { out } = await probeFor(rig).finally(() => clock.mockRestore());
+    expect(out).toHaveLength(1);
+    expect(rig.log.slice(0, rig.log.indexOf('warmEnv') + 1)).toEqual(['idle', 'idle', 'idle', 'warmEnv']);
+    expect(rig.log.slice(rig.log.indexOf('warmEnv'), rig.log.indexOf('compile') + 1)).toEqual(['warmEnv', 'idle', 'bake', 'bake', 'idle', 'compile']);
+    // the waits for one step never add up past IDLE_WAIT_MS (200 ms): a page never idle long still gets its test
+    const [a, b, c, d] = rig.idleTimeouts;
+    expect(a).toBeLessThanOrEqual(200);
+    expect(a).toBeGreaterThan(190);
+    expect(b).toBeLessThanOrEqual(140); // the 60 ms the first slice came after are off it
+    expect(b).toBeGreaterThan(130);
+    expect(c).toBeLessThanOrEqual(80);
+    expect(c).toBeGreaterThan(70);
+    expect(d).toBeGreaterThan(190); // the next step's wait starts afresh
   });
 
   test('R6-7: a run\'s kit compiling during Test again compiles for the run and warms the run\'s scene, never the test\'s', async () => {

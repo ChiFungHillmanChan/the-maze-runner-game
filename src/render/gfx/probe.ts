@@ -10,6 +10,7 @@ import { FULL_LIGHT } from './finishPasses';
 import { finishPlan, type FinishPlan } from './finishPlan';
 import { presetValues, type Device, type GraphicsValues, type Preset } from './settings';
 import { SkyDome } from './skyDome';
+import { WARM_STEP_MIN_IDLE_MS } from './startup';
 import { fogDensity } from './skyLook';
 
 // Auto's measuring half: draws a fixed test scene into the real canvas (behind the opaque title screen) at each preset and
@@ -406,12 +407,21 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     };
     let preparing = false;
     /**
-     * A task of its own for the next step, as the warm steps have (warmWhenIdle): the page's next idle slice, at the
-     * latest IDLE_WAIT_MS on, or the next task where the browser has no idle callbacks. The title paints between.
+     * A task of its own for the next step, as the warm steps have (warmWhenIdle): the page's next idle slice with
+     * WARM_STEP_MIN_IDLE_MS left (one nearly spent waits for the next), at the latest IDLE_WAIT_MS from the asking, or
+     * the next task where the browser has no idle callbacks. The title paints between.
      */
     const slice = (): Promise<void> => new Promise<void>((go) => {
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(() => go(), { timeout: IDLE_WAIT_MS });
-      else setTimeout(go, 0);
+      if (typeof requestIdleCallback !== 'function') {
+        setTimeout(go, 0);
+        return;
+      }
+      const asked = performance.now();
+      const wait = (): void => {
+        const timeout = Math.max(1, IDLE_WAIT_MS - (performance.now() - asked));
+        requestIdleCallback((d) => (d.didTimeout || d.timeRemaining() >= WARM_STEP_MIN_IDLE_MS ? go() : wait()), { timeout });
+      };
+      wait();
     });
     /**
      * Starts a preset: applies it, and builds every program its frames draw with before the first of them, a step per
