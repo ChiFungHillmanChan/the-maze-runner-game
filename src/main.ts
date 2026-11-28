@@ -20,7 +20,7 @@ import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
 import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
-import { setKeys } from './render/gfx/paint/sets';
+import { DRAWN_SETS, setKey } from './render/gfx/paint/sets';
 import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
@@ -129,9 +129,12 @@ if (chipClass === 'software') {
   graphics.capSession('low'); // whatever the choice, for this session only: a real graphics card gets the choice back (R22k)
   loadNotice = SOFTWARE_NOTICE;
 }
-// The texture sets at the Texture quality chosen, once the chip and the crash guard have had their say: queued behind the
-// painted textures in this same task, so they paint from the page's start and Low never paints High's sets first.
-void textureBank.prepare(setKeys(graphics.chosen().textures));
+// The sets the game draws at the Texture quality chosen, once the chip and the crash guard have had their say: Surfaces
+// takes it before anything asks, and the sets queue behind the painted textures in this same task, so they paint from the
+// page's start and Low never paints High's first.
+const textures = graphics.chosen().textures;
+sessionSurfaces().setQuality(textures);
+void textureBank.prepare(DRAWN_SETS.map((name) => setKey(name, textures)));
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
