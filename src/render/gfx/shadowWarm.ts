@@ -58,15 +58,34 @@ export function depthKind(m: THREE.Mesh): string {
   ].join(' ');
 }
 
+/** A mesh cast in turn (castsInTurn), as its owner reads it each frame: a field, so the read allocates nothing. */
+export interface InTurn {
+  /**
+   * True from the first warm draw that draws the mesh, so its depth program is built; true for good after, as a
+   * program once built stays (a switch down and back up warms nothing again). Its owner lets it cast only then (jtidy
+   * item 9b), so no frame's draw builds that program.
+   */
+  readonly warmed: boolean;
+}
+
+interface Turn extends InTurn {
+  /** The owner's word on whether the mesh may cast now. */
+  readonly may: () => boolean;
+  warmed: boolean;
+}
+
 /** The meshes whose castShadow their owner sets frame by frame, each with its owner's word on whether it may cast. */
-const inTurn = new WeakMap<THREE.Object3D, () => boolean>();
+const inTurn = new WeakMap<THREE.Object3D, Turn>();
 
 /**
  * `mesh` casts in turn: its owner sets its castShadow frame by frame (the people: on High the nearest few cast), and
  * `may()` says, by the owner's own rule, whether it may cast at all now. The warm draw goes by it in place of castShadow.
+ * Returns what tells the owner once a warm draw has built the mesh's depth (InTurn.warmed).
  */
-export function castsInTurn(mesh: THREE.Object3D, may: () => boolean): void {
-  inTurn.set(mesh, may);
+export function castsInTurn(mesh: THREE.Object3D, may: () => boolean): InTurn {
+  const turn: Turn = { may, warmed: false };
+  inTurn.set(mesh, turn);
+  return turn;
 }
 
 /** Whether `o` and every ancestor of it are shown. */
@@ -81,7 +100,7 @@ function shown(o: THREE.Object3D): boolean {
  * after the change that lets it cast (a compile follows every graphics change) builds it.
  */
 function mayCast(o: THREE.Object3D): boolean {
-  return o.castShadow || (inTurn.get(o)?.() ?? false);
+  return o.castShadow || (inTurn.get(o)?.may() ?? false);
 }
 
 /** Whether `o` is a light that draws a shadow map: it casts, and it is shown (the warm draw keeps one not shown out). */
@@ -201,7 +220,11 @@ export class ShadowWarm {
       this.target ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
-      for (const m of meshes) this.warmed.set(m, m.material);
+      for (const m of meshes) {
+        this.warmed.set(m, m.material);
+        const turn = inTurn.get(m);
+        if (turn) turn.warmed = true; // its owner may let it cast from now on (castsInTurn)
+      }
     } finally {
       camera.layers.mask = cameraMask;
       for (const [o, k] of kept) {
@@ -225,7 +248,9 @@ export class ShadowWarm {
 
   /**
    * After a restored context: the target's GL objects went with the lost one, so it is dropped, not disposed; and so
-   * did every program, so the next warm draw draws every mesh again.
+   * did every program, so the next warm draw draws every mesh again. A mesh cast in turn stays warmed (InTurn): its
+   * owner goes on letting it cast, and its depth program is built again at its first draw, as every program is after
+   * a restore.
    */
   drop(): void {
     this.target = null;

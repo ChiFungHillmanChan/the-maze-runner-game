@@ -151,6 +151,34 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     expect(w.warm(renderer, scene, camera)).toBe(false);
   });
 
+  test("item 9b (jtidy): castsInTurn's handle says when the mesh's depth is built: warmed from the first warm draw that draws it, and for good (a switch down and back up warms nothing again); never while it is passed over, by a draw of another kind, or by a draw that throws", () => {
+    const { scene, camera, rock, body } = castersAnd();
+    const { renderer, drawn, failNext } = stub();
+    const w = new ShadowWarm();
+    let may = false;
+    body.castShadow = false;
+    const turn = castsInTurn(body, () => may);
+    expect(turn.warmed).toBe(false);
+    w.warm(renderer, scene, camera); // the rock; the body may not cast: passed over
+    expect(turn.warmed).toBe(false);
+    may = true;
+    w.warm(renderer, scene, camera, depthKind(rock)); // nothing of the rock's kind is new: no draw
+    rock.material = new THREE.MeshStandardMaterial(); // the rock new again, its kind drawn alone
+    expect(w.warm(renderer, scene, camera, depthKind(rock))).toBe(true);
+    expect(turn.warmed).toBe(false); // a draw of another kind
+    failNext();
+    expect(() => w.warm(renderer, scene, camera)).toThrow('the draw failed');
+    expect(turn.warmed).toBe(false); // a draw that throws builds nothing to count on
+    const ok = stub();
+    expect(w.warm(ok.renderer, scene, camera)).toBe(true);
+    expect(turn.warmed).toBe(true); // drawn: its depth program is built
+    may = false; // a switch down
+    expect([w.warm(ok.renderer, scene, camera), turn.warmed]).toEqual([false, true]);
+    may = true; // and back up: nothing new to draw, and still warmed
+    expect([w.kinds(ok.renderer, scene), w.warm(ok.renderer, scene, camera), turn.warmed]).toEqual([[], false, true]);
+    expect([drawn.length, ok.drawn.length]).toEqual([3, 1]); // the rock's two and the one that threw; the body's
+  });
+
   test("item 9 (jtidy): with no light shown that casts (none draws a shadow map), nothing is a kind and nothing is drawn or marked; once one casts, the new meshes are", () => {
     const { scene, camera, sun, rock, body } = castersAnd();
     const { renderer, drawn } = stub();
