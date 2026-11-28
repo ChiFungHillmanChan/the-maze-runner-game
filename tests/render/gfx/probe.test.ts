@@ -496,6 +496,30 @@ test('R12b-1: the grass grows from the probe\'s own mask, and the cards wear its
   }
 });
 
+test('ledger 249, the card split (dev only): asked for the painted card, the cards wear the session\'s needle card and the probe makes no card of its own nor frees the session\'s', () => {
+  const session = sessionSurfaces().set('needle').map;
+  const freed = vi.fn();
+  session.addEventListener('dispose', freed);
+  const made = vi.spyOn(THREE.DataTexture.prototype, 'dispose');
+  try {
+    const painted = buildProbeScene(16 / 9, 'painted');
+    const cards = grassAndTree(painted.scene).tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+    expect((cards.material as THREE.MeshStandardMaterial).map).toBe(session);
+    painted.dispose();
+    expect(freed).not.toHaveBeenCalled();
+    // Its own textures freed: the slabs' noise and the grass's mask; no card of its own was made to free.
+    const ownFreed = made.mock.instances.map((t) => [(t as THREE.DataTexture).image.width, (t as THREE.DataTexture).image.height]);
+    expect(ownFreed.sort()).toEqual([[512, 512], [64, 64]].sort());
+    // Asked for nothing, its own (R12b-1).
+    const own = buildProbeScene(16 / 9);
+    expect(((grassAndTree(own.scene).tree.getObjectByName('trees:pine:leaves') as THREE.Mesh).material as THREE.MeshStandardMaterial).map).not.toBe(session);
+    own.dispose();
+  } finally {
+    made.mockRestore();
+    session.removeEventListener('dispose', freed);
+  }
+});
+
 test('each preset is measured with its own passes and its own smoothing', () => {
   const s = buildProbeScene(16 / 9);
   try {
@@ -1553,6 +1577,23 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(rig.finish.hold().bound).toBeNull();
     expect(rig.finish.sceneTarget).toBeNull();
     expect(rig.finish.plan).toBe(plan);
+  });
+
+  test('ledger 249, the card split: on the dev server, ?probecard=painted has the test\'s cards wear the session\'s painted needle card; without it, its own', async () => {
+    const session = sessionSurfaces().set('needle').map;
+    const worn: THREE.Texture[] = [];
+    for (const search of ['?probecard=painted', '']) {
+      const rig = rigProbe();
+      vi.stubGlobal('location', { search });
+      rig.onFirstDraw(() => {
+        const cards = grassAndTree(rig.scene()!).tree.getObjectByName('trees:pine:leaves') as THREE.Mesh;
+        worn.push((cards.material as THREE.MeshStandardMaterial).map!);
+      });
+      expect((await probeFor(rig)).out).toHaveLength(1);
+      vi.unstubAllGlobals();
+    }
+    expect(worn[0]).toBe(session);
+    expect(worn[1]).not.toBe(session);
   });
 
   test('R22a: on a phone the test measures Low only, and on a tablet it starts at Medium', async () => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../../config';
+import { probeCardRequested, type ProbeCard } from '../../dev/probeCard';
 import { buildGrass, type GrassUniforms } from '../base/grass';
 import { buildTree, type TreeShape } from '../base/trees';
 import { applyGraphics } from '../scene';
@@ -260,9 +261,10 @@ const TREE_AT = new THREE.Vector3(6, 0, 15);
  * clear cards, which would time bare ground and cards that draw nothing. They are made here, sent up as any texture of
  * the probe's is (the session's upload pacer, which holds the session's sets while the test runs, never holds them), put
  * into no session set, and freed with the scene. Both draw as High until told (graphics). Their materials are made after the slabs', so they draw after the slabs: three orders a frame's opaque
- * draws by material first. Exported for its test.
+ * draws by material first. `cardOf` 'painted' (the dev server's card split, ledger 249: never a player's) leaves the
+ * session's needle card on the cards in place of the probe's own, and makes none. Exported for its test.
  */
-export function buildProbeScene(aspect: number): ProbeScene {
+export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): ProbeScene {
   const dusk = skyAt(DUSK_AT);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(); // covered by the dome, as a run's: applySky sets it
@@ -317,8 +319,9 @@ export function buildProbeScene(aspect: number): ProbeScene {
   const mask = ownTexture(ownMaskTexels(), growth.uMask.value);
   growth.uMask.value = mask;
   const needles = (tree.getObjectByName(`trees:${TREE_SHAPE}:leaves`) as THREE.Mesh).material as THREE.MeshStandardMaterial;
-  const card = ownTexture(ownCardTexels(), needles.map!);
-  needles.map = card; // the tree's own material (buildTree's): no other card changes
+  // The dev server's card split (ledger 249) keeps the session's painted card, which is the session's to free.
+  const card = cardOf === 'own' ? ownTexture(ownCardTexels(), needles.map!) : null;
+  if (card !== null) needles.map = card; // the tree's own material (buildTree's): no other card changes
   scene.add(grass, tree);
   /** Every thing in the scene that hears the sky and the graphics values: the grass and the tree (look page's awareIn). */
   const aware = awareIn(scene);
@@ -368,7 +371,7 @@ export function buildProbeScene(aspect: number): ProbeScene {
       // The grass's and the tree's own: geometries, materials, the tree's instance matrices and colours, and the probe's
       // mask and card. The bark's maps are the session's set (Surfaces owns it, and the next run wears it): never freed here.
       mask.dispose();
-      card.dispose();
+      card?.dispose();
       grass.geometry.dispose();
       (grass.material as THREE.Material).dispose();
       for (const t of treeMeshes) {
@@ -378,6 +381,11 @@ export function buildProbeScene(aspect: number): ProbeScene {
       }
     },
   };
+}
+
+/** The needle card the test's cards wear: its own, but on the dev server the page may ask for the painted one (?probecard=painted, ledger 249). */
+function probeCard(): ProbeCard {
+  return import.meta.env.DEV && typeof location !== 'undefined' ? probeCardRequested(location.search) : 'own';
 }
 
 /** EXT_disjoint_timer_query_webgl2's two constants, which the DOM types lack. */
@@ -744,7 +752,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       }
     };
     try {
-      kit = buildProbeScene(window.innerWidth / window.innerHeight);
+      kit = buildProbeScene(window.innerWidth / window.innerHeight, probeCard());
       // With all the light: a frame takes every pass its preset has, the soft corner shadows too, though at dusk a run's
       // share asks none (aoFor). The test is of the preset's whole cost, "at dusk with all finishing passes" (§6.4).
       held = fin.lend(kit.scene, kit.camera, FULL_LIGHT);
