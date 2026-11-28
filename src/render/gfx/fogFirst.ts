@@ -26,12 +26,25 @@ export const STOCK_FOG = [
   '#endif',
 ].join('\n');
 
-/** tonemapping_fragment, fog first: three's fog factor, the mix in linear light, then three's tone mapping unchanged. */
+/**
+ * FogExp2's tail (Task 8 fix round, F1-2): from `from` of fogDensity x depth to `to`, what exp leaves of a thing is
+ * faded out smoothly, mix(fogFactor, 1, smoothstep(from, to, x)), so it is all fog before the camera's far plane cuts
+ * it and nothing pops out there. Density x far plane is least at the night's fog, 2.0386 (fogDensity(25) x
+ * viewFar(25), 35 m), and 2.0455 or more by day and through dusk; `to` keeps a margin under it. At night the fade runs
+ * from 31.76 m, where exp leaves 3.3 %, to 34.85 m; by day from 118 m to 129 m. A max(fogFactor, smoothstep(...))
+ * would not fade: exp is 0.967 at `from` already, so the smoothstep passes it only at 34.6 m, and the last 1.7 % would
+ * go in 0.25 m. Two constants in the source: no uniform, no program of its own.
+ */
+export const FOG_TAIL = { from: 1.85, to: 2.03 } as const;
+
+/** tonemapping_fragment, fog first: three's fog factor and its tail, the mix in linear light, then three's tone mapping unchanged. */
 export const FOG_FIRST_TONEMAPPING = [
   '#ifdef USE_FOG',
   '\t// Fog first (gfx/fogFirst): mixed in linear light, before tone mapping, on every route.',
   '\t#ifdef FOG_EXP2',
   '\t\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );',
+  '\t\t// The tail (FOG_TAIL): what is left faded out before the far plane, so nothing pops out where it cuts.',
+  `\t\tfogFactor = mix( fogFactor, 1.0, smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * vFogDepth ) );`,
   '\t#else',
   '\t\tfloat fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
   '\t#endif',
