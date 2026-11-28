@@ -66,8 +66,11 @@ export const BASE_SETS: readonly string[] = Object.freeze([
   'plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot',
 ]);
 
-/** The sets the game draws, which page start paints: the people's attire, then the base's (stage 2 Task 14 adds the maze's). */
-export const DRAWN_SETS: readonly string[] = Object.freeze([...Object.keys(PEOPLE_SETS), ...BASE_SETS]);
+/**
+ * The sets the game draws, which page start paints: the people's attire, then the base's (stage 2 Task 14 adds the
+ * maze's), then the Husk's stone and root, which every run's herd wears.
+ */
+export const DRAWN_SETS: readonly string[] = Object.freeze([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...Object.keys(HUSK_SETS)]);
 
 /** Every set the game wears, keyed at that quality: all but the debug checker. */
 export function setKeys(q: Quality): PaintKey[] {
