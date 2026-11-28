@@ -5,7 +5,6 @@ import { makeAware, type Aware } from '../gfx/aware';
 import { MAZE_SETS, WALL_COURSE } from '../gfx/paint/mazeSets';
 import type { TexelSet } from '../gfx/paint/pbr';
 import { setSpec } from '../gfx/paint/sets';
-import { PAINT_FLAT } from '../gfx/painters';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
@@ -584,12 +583,12 @@ export interface MazeMaterials {
   tint(zoneColor: number, out: THREE.Color): THREE.Color;
 }
 
-/** The legacy stone's and the new wall set's mean colours, sRGB bytes: a zone's tint keeps it as bright as today (M11). */
-const LEGACY_FLAT = PAINT_FLAT.stone.slice(0, 3), WALL_FLAT = MAZE_SETS.mazewall.flat.slice(0, 3);
+/** Written by stoneTint, read into a colour: made once. */
 const TINT: Rgb = [0, 0, 0];
 
+/** A zone's tint (M11 as amended: a partial cast on grey stone, every zone's mean wall at 0.18 linear luma or more). */
 function tintOf(zoneColor: number, out: THREE.Color): THREE.Color {
-  stoneTint(zoneColor, LEGACY_FLAT, WALL_FLAT, TINT);
+  stoneTint(zoneColor, TINT);
   return out.setRGB(TINT[0], TINT[1], TINT[2]);
 }
 

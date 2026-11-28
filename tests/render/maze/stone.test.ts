@@ -7,7 +7,7 @@ import { SECTORS } from '../../../src/core/sectors';
 import { makeAware } from '../../../src/render/gfx/aware';
 import { MAZE_SETS, WALL_COURSE } from '../../../src/render/gfx/paint/mazeSets';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
-import { PAINT_FLAT, paintShape, type PaintKey } from '../../../src/render/gfx/painters';
+import { paintShape, type PaintKey } from '../../../src/render/gfx/painters';
 import { Surfaces, type SurfaceSet } from '../../../src/render/gfx/surfaces';
 import { TextureBank, type PaintWorker } from '../../../src/render/gfx/textureBank';
 import { WIND } from '../../../src/render/gfx/wind';
@@ -210,10 +210,10 @@ describe('the materials', () => {
     expect(compiled(a.tuft).vertexShader).toContain('windAt(');
   });
 
-  test('a zone\'s tint is stoneTint of the legacy stone and the new, as a colour; a piece is tinted as a wall is (M11, F-7)', () => {
-    const want: Rgb = [0, 0, 0], legacy = PAINT_FLAT.stone.slice(0, 3), wall = MAZE_SETS.mazewall.flat.slice(0, 3);
+  test('a zone\'s tint is stoneTint\'s cast on grey stone, as a colour; a piece is tinted as a wall is (M11 as amended, F-7)', () => {
+    const want: Rgb = [0, 0, 0];
     for (const z of SECTORS) {
-      stoneTint(z.wallColor, legacy, wall, want);
+      stoneTint(z.wallColor, want);
       const c = M.tint(z.wallColor, new THREE.Color());
       expect([c.r, c.g, c.b]).toEqual(want);
     }
