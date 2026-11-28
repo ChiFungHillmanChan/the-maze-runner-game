@@ -235,6 +235,33 @@ test("a card's stamps draw on one seeded sequence, so its bytes are the same how
   expect(texel(bare.out, 4, 4, 0, 1, 1)).toEqual([9, 8, 7, 0]);
 });
 
+test("a card's stamps are drawn at its size: painted at half the side (Low), the same picture, half as big", () => {
+  // A square from (8, 4) to (16, 12) of a 32 × 64 card, and one texel at its far corner.
+  const card: CardSet = {
+    kind: 'card', size: 32, height: 64, count: 2, seed: 1, flat: [0, 0, 0],
+    stamp: (i, _r, put) => {
+      if (i === 0) for (let y = 4; y < 12; y++) for (let x = 8; x < 16; x++) put(x, y, 40, 160, 60);
+      else put(31.9, 63.9, 200, 10, 10);
+    },
+  };
+  const shown = (side: number) => {
+    const { w, h } = setShape(card, side), job = setJob(card, w, h);
+    while (job.step());
+    const open: string[] = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (texel(job.out, w, h, 0, x, y)[3] === 255) open.push(`${x},${y}`);
+    return { open, at: (x: number, y: number) => texel(job.out, w, h, 0, x, y) };
+  };
+  const full = shown(32), half = shown(16);
+  expect(full.open.length).toBe(8 * 8 + 1);
+  expect(full.at(8, 4)).toEqual([40, 160, 60, 255]);
+  expect(full.at(31, 63)).toEqual([200, 10, 10, 255]);
+  const square: string[] = [];
+  for (let y = 2; y < 6; y++) for (let x = 4; x < 8; x++) square.push(`${x},${y}`);
+  expect(half.open).toEqual([...square, '15,31']);
+  expect(half.at(4, 2)).toEqual([40, 160, 60, 255]);
+  expect(half.at(15, 31)).toEqual([200, 10, 10, 255]);
+});
+
 test("stand-ins: a card's is clear, a surface's opaque; then a flat normal and the set's roughness (P16)", () => {
   expect(standIns(step)).toEqual([[128, 128, 128, 255], [128, 128, 255, 255], [128, 128, 128, 255]]);
   expect(standIns({ ...step, maps: 2, flat: [1, 2, 3] })).toEqual([[1, 2, 3, 255], [128, 128, 255, 255]]);
