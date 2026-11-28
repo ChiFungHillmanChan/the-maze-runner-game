@@ -5,12 +5,25 @@ import { skyAt, type Sky } from '../sky';
 // joins the sky dome to the fog, and the numbers the dome's shader takes. All of it is a function of the Sky alone, so a
 // fixed moment of the day is a still sky, and nothing here reads a clock or a frame.
 
-/** The share of the light the fog lets through from `fogFar` m out (FogExp2, mixed in linear light): 5 %. */
-export const FOG_LEFT_AT_FAR = 0.05;
+/**
+ * The share of the light the fog lets through from `fogFar` m out (FogExp2, mixed in linear light): 5 % by day, and
+ * through dusk, ember, gloam and dawn; 12 % at night (R8-3), where ACES's toe already hides what is far and dark, so the
+ * night's fog leaves at 10 m and 20 m about what the old linear fog did (71 % and 26 %, against 75 % and 25 %).
+ */
+export const FOG_LEFT_AT_FAR = { day: 0.05, night: 0.12 } as const;
+/** The night's share holds up to the night's fogFar, and the day's from gloam's (28 m) out; it blends straight between. */
+export const NIGHT_FOG_TO = CONFIG.FOG_NIGHT;
+export const DAY_FOG_FROM = 28;
 
-/** FogExp2's density for fog that leaves FOG_LEFT_AT_FAR of a thing `fogFar` m out: exp(-(density × fogFar)²). */
+/** The share of the light the fog lets through from `fogFar` m out: a function of fogFar alone, with no step. */
+export function fogLeftAt(fogFar: number): number {
+  const u = Math.min(1, Math.max(0, (fogFar - NIGHT_FOG_TO) / (DAY_FOG_FROM - NIGHT_FOG_TO)));
+  return u === 0 ? FOG_LEFT_AT_FAR.night : u === 1 ? FOG_LEFT_AT_FAR.day : FOG_LEFT_AT_FAR.night + (FOG_LEFT_AT_FAR.day - FOG_LEFT_AT_FAR.night) * u;
+}
+
+/** FogExp2's density for fog that leaves fogLeftAt(fogFar) of a thing `fogFar` m out: exp(-(density × fogFar)²). */
 export function fogDensity(fogFar: number): number {
-  return Math.sqrt(-Math.log(FOG_LEFT_AT_FAR)) / Math.max(1, fogFar);
+  return Math.sqrt(-Math.log(fogLeftAt(fogFar))) / Math.max(1, fogFar);
 }
 
 const clamp01 = (u: number): number => Math.min(1, Math.max(0, u));

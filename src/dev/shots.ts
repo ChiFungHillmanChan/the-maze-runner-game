@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { MID, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, type Dir } from '../core/grid';
+import { DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, neighbor, type Dir } from '../core/grid';
+import { isYard } from '../core/sectors';
 import type { ExitPlacement } from '../core/placements';
 import { wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
@@ -30,7 +31,27 @@ export type ShotName =
   | 'base-afternoon' | 'base-dusk' | 'base-night'
   | 'corridor-afternoon' | 'corridor-dusk' | 'corridor-night' | 'corridor-night-lantern'
   | 'hide-night'
-  | 'shaft' | 'story-dark' | 'ending';
+  | 'shaft' | 'story-dark' | 'ending'
+  | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
+  | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow';
+
+/**
+ * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
+ * 15 m, and a Husk down the corridor at 10 m and 20 m with the lantern out and lit, each read in crops (ShotReading's
+ * crops) as well as whole. Appended to SHOTS after the ending, whose morning light stays to the run's end: shoot them
+ * in a run without it.
+ */
+export const NIGHT_TODAY_VIEWS = [
+  'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
+] as const satisfies readonly ShotName[];
+
+/**
+ * Task 8's previews, before and after its light: the story's dark at night (the arrival's watchers with its lights all
+ * the way down, as story-dark is by day), the trap's burn with its Husk in shot (huskBurns), and EMBER's light as the
+ * gates close, on a gate and on a burrow (two frames: no straight run near the Yard sees both on the shots' seed).
+ * Appended after NIGHT_TODAY_VIEWS, likewise shot in a run without the ending.
+ */
+export const T8_PREVIEWS = ['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow'] as const satisfies readonly ShotName[];
 
 /**
  * Every view, in the order shot: by the time of day, then Phase 4's sets. Breakfast is first: the busiest frame the
@@ -43,6 +64,8 @@ export const SHOTS: readonly ShotName[] = [
   'base-dusk', 'corridor-dusk',
   'base-night', 'corridor-night', 'corridor-night-lantern', 'hide-night',
   'shaft', 'story-dark', 'ending',
+  ...NIGHT_TODAY_VIEWS,
+  ...T8_PREVIEWS,
 ];
 
 /** Whether the page asked for the screenshot tool (?shots=1): the one reading of it, which main.ts shares with shotPreset. */
@@ -152,6 +175,70 @@ export function centreLuma(rgba: Uint8ClampedArray, width: number, height: numbe
 export interface ShotReading extends Luma {
   centre: number;
   calls: number;
+  /** The luma of each of the view's crops (R8-1), by name, and the canvas pixels it was read on; none for a view with no crops. */
+  crops?: Record<string, CropReading>;
+}
+
+/**
+ * A night frame reads (Task 8) when its mean luma is within `mean`, neither black nor a day, and its 90th percentile
+ * stands `spread` or more above its 10th: walls, paths and what stands on them are told apart, not one flat murk. The
+ * floors are today's night's (R8-6): 0.85 x the smallest mean and the smallest spread of the four night views at the
+ * renderer before 1b, rounded down to 0.005.
+ */
+export const NIGHT_FLOORS = { mean: [0.025, 0.25], spread: 0.04 } as const;
+
+/** Whether a night frame of luma `l` reads (NIGHT_FLOORS). */
+export function reads(l: Luma): boolean {
+  const [lo, hi] = NIGHT_FLOORS.mean;
+  return l.mean >= lo && l.mean <= hi && l.p90 - l.p10 >= NIGHT_FLOORS.spread;
+}
+
+/** A crop's luma, and its box on the canvas. */
+export interface CropReading extends Luma {
+  box: PixelBox;
+}
+
+/** A point in the world, in metres. */
+export interface WorldPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** A box of whole canvas pixels: its top-left corner (y down the canvas), its width and its height. */
+export interface PixelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A projection's rounding is not exact: a corner this close to a pixel's edge is on it. */
+const PIXEL_EPS = 1e-6;
+
+/**
+ * The box of a `width` x `height` canvas's pixels that `points` fall in, seen through `viewProjection` (a camera's
+ * projection times its inverse world matrix, column-major as three's Matrix4.elements): every pixel the box round their
+ * projections touches, clipped to the canvas. Null for no points, a point at or behind the camera, or a box off the
+ * canvas.
+ */
+export function pixelBox(points: readonly WorldPoint[], viewProjection: ArrayLike<number>, width: number, height: number): PixelBox | null {
+  if (points.length === 0) return null;
+  const m = viewProjection;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const { x, y, z } of points) {
+    const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+    if (!(w > 0)) return null;
+    const px = (((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) / 2) * width;
+    const py = ((1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) / 2) * height;
+    x0 = Math.min(x0, px);
+    x1 = Math.max(x1, px);
+    y0 = Math.min(y0, py);
+    y1 = Math.max(y1, py);
+  }
+  const left = Math.max(0, Math.floor(x0 + PIXEL_EPS)), top = Math.max(0, Math.floor(y0 + PIXEL_EPS));
+  const right = Math.min(width, Math.ceil(x1 - PIXEL_EPS)), bottom = Math.min(height, Math.ceil(y1 - PIXEL_EPS));
+  return right > left && bottom > top ? { x: left, y: top, w: right - left, h: bottom - top } : null;
 }
 
 /** The line that stops the page early, for the script to report. */
@@ -209,6 +296,8 @@ const HIDE_BACK = 6;
 /** The luma is read from the frame drawn small, into a canvas this size. */
 const LUMA_W = 96;
 const LUMA_H = 54;
+/** A crop is read at the canvas's own pixels, drawn down to this many a side if it is bigger. */
+const CROP_MAX = 256;
 /** How long a story scene may take to start and reach its moment before the run is given up on. */
 const SCENE_WAIT_MS = 60_000;
 /** The moment of each story scene shot: the trailer's car halfway up the shaft, the arrival's watchers, the ending's doorway. */
@@ -244,6 +333,30 @@ async function until(ready: () => boolean, ms: number, what: string): Promise<vo
 const stand = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
   Object.assign(game.player, { x, z, yaw, pitch });
 };
+
+/**
+ * The crops of the view being shot (R8-1), by name: each gives, as its frame is read, the world points whose box on
+ * the canvas (pixelBox) it is. A view adds its own; each view starts with none.
+ */
+const viewCrops = new Map<string, () => readonly WorldPoint[]>();
+
+/** The corners of a box `half` m each side of (x, z) along (ux, uz), from `y0` m up to `y1` m: one face of it. */
+function face(x: number, z: number, ux: number, uz: number, half: number, y0: number, y1: number): WorldPoint[] {
+  return [y0, y1].flatMap((y) => [-half, half].map((s) => ({ x: x + ux * s, y, z: z + uz * s })));
+}
+
+/** The corners of a floor patch round (x, z): `across` m each side along (rx, rz), `along` m each way along (fx, fz). */
+function floorPatch(x: number, z: number, fx: number, fz: number, along: number, across: number): WorldPoint[] {
+  const rx = -fz, rz = fx;
+  return [-along, along].flatMap((a) => [-across, across].map((b) => ({ x: x + fx * a + rx * b, y: 0, z: z + fz * a + rz * b })));
+}
+
+/** The cells straight on from `cell` toward `d` while the way is open: how far a view along it sees, in cells. */
+function openRun(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir): number {
+  let run = 0;
+  for (let c = cell; canPass(walls, c, d); c = neighbor(c, d)) run++;
+  return run;
+}
 
 /**
  * The clock at `tp`, the lantern out, and at night none but the Husks a view asks for: the night's own rise at the first
@@ -297,6 +410,246 @@ const hide = (tp: TimePoint): View => async (game) => {
   const a = anchorOf(spot.cell, spot.side), [nx, nz] = SIDE_UNIT[spot.side];
   const x = a.x - nx * HIDE_BACK, z = a.z - nz * HIDE_BACK;
   stand(game, x, z, yawToward(x, z, a.x, a.z), 0);
+};
+
+/** A Husk's torso, from its hips to its shoulders, and how wide each side of its middle: its crop, the core within. */
+const TORSO = { y0: 1.15, y1: 2.05, half: 0.14 } as const;
+/** How far each way a wall crop runs along the wall, and how far from a cell's corner it stays (the joins are not wall). */
+const WALL_CROP_HALF = 0.6;
+const CORNER_CLEAR = 0.1;
+/** The floor patches the lantern's reach is read on (R8-1): their depths, and their half-length and half-width. */
+const FLOOR_AT = [5, 10] as const;
+const FLOOR_HALF = { along: 0.5, across: 0.4 } as const;
+/** A floor patch this near the Husk is left out: its feet and roots stand on it. */
+const FLOOR_CLEAR = 2;
+/** How far down the corridor the Husk views hold their Husk (R8-1). */
+const HUSK_DEPTHS = [10, 20] as const;
+/** The Husk is held still once it has risen: CONFIG.HUSK.emerge s, and this much more, before the view settles. */
+const RISE_SPARE_MS = 300;
+
+/** The cell `steps` on from `cell` toward `d`. */
+function cellOn(cell: number, d: Dir, steps: number): number {
+  let c = cell;
+  for (let i = 0; i < steps; i++) c = neighbor(c, d);
+  return c;
+}
+
+/**
+ * Where a Husk view's wall crop is, `metres` down a corridor that runs from `cell`'s centre toward `d`: the closed side
+ * (the left first) of the cell just past the Husk, `along` m down, kept clear of that cell's corners; null when that
+ * cell is open on both sides.
+ */
+function wallBeside(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir, metres: number): { side: Dir; along: number } | null {
+  const k = Math.floor((metres + WALL_CROP_HALF + CONFIG.CELL / 2) / CONFIG.CELL), c = cellOn(cell, d, k);
+  const lo = k * CONFIG.CELL - CONFIG.CELL / 2 + WALL_CROP_HALF + CORNER_CLEAR;
+  const hi = k * CONFIG.CELL + CONFIG.CELL / 2 - WALL_CROP_HALF - CORNER_CLEAR;
+  const turn = DIRS.indexOf(d);
+  const side = [DIRS[(turn + 3) % 4], DIRS[(turn + 1) % 4]].find((s) => !canPass(walls, c, s));
+  return side ? { side, along: Math.min(hi, Math.max(lo, metres)) } : null;
+}
+
+/**
+ * The corridor the Husk views stand in (R8-1): the cell nearest `from` by open steps, outside the Yard, with a run
+ * toward some side open past the farthest of HUSK_DEPTHS (the Husk's cell and one more) and a closed wall level with
+ * each depth (wallBeside). The north gate's own run, which corridor-night looks down, is too short on most seeds.
+ */
+function huskCorridor(walls: ReturnType<typeof wallsAt>, from: number): { cell: number; d: Dir } | null {
+  const far = Math.max(...HUSK_DEPTHS), need = Math.floor((far + CONFIG.CELL / 2) / CONFIG.CELL) + 1;
+  const seen = new Set([from]), queue = [from];
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i];
+    if (!isYard(cell)) {
+      for (const d of DIRS) {
+        if (openRun(walls, cell, d) >= need && HUSK_DEPTHS.every((m) => wallBeside(walls, cell, d, m))) return { cell, d };
+      }
+    }
+    for (const d of DIRS) {
+      if (!canPass(walls, cell, d)) continue;
+      const next = neighbor(cell, d);
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * A Husk out of the nearest burrow (debugSpawn), held still at (x, z) facing (tx, tz) each frame until the returned stop
+ * is called: stunned, so it neither walks nor lunges. Throws, holding nothing, if none came out.
+ */
+function holdHusk(game: Game, x: number, z: number, tx: number, tz: number): () => void {
+  game.night.debugSpawn(game.player, game.clock.timePoint());
+  const h = game.night.husks.at(-1);
+  if (!h) throw new Error('no Husk came out');
+  let holding = true;
+  const hold = (): void => {
+    if (!holding) return;
+    Object.assign(h, { x, z, heading: yawToward(x, z, tx, tz), mode: 'stunned', timer: 1e9, path: [] });
+    requestAnimationFrame(hold);
+  };
+  hold();
+  return () => {
+    holding = false;
+  };
+}
+
+/** Frames until a Husk just spawned has risen: CONFIG.HUSK.emerge s, and RISE_SPARE_MS more. */
+async function risen(): Promise<void> {
+  for (const from = performance.now(); performance.now() - from < CONFIG.HUSK.emerge * 1000 + RISE_SPARE_MS;) await nextFrame();
+}
+
+/**
+ * The first cell outside the Yard, by open steps from `from`, that `wanted` takes, and the side the last step came in
+ * by (from the cell before it); null if none is reached.
+ */
+function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wanted: (cell: number) => boolean): { cell: number; from: Dir } | null {
+  const came = new Map<number, Dir>(), queue = [from];
+  const seen = new Set([from]);
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i];
+    const by = came.get(cell);
+    if (by && wanted(cell)) return { cell, from: by };
+    for (const d of DIRS) {
+      if (!canPass(walls, cell, d)) continue;
+      const next = neighbor(cell, d);
+      if (seen.has(next) || isYard(next)) continue;
+      seen.add(next);
+      came.set(next, d);
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+/**
+ * At the start of a long straight corridor near the north gate (huskCorridor), looking down it, with one Husk held still
+ * `metres` down the middle of it, facing the player, the lantern lit if `lantern` (R8-1). Its crops: the Husk's torso
+ * (`husk`), the side wall level with it (`wall`, wallBeside), and the floor down the middle at FLOOR_AT (`floor5`,
+ * `floor10`) where the Husk is not standing on it. The Husk is put back each frame until the picture is taken; the
+ * next view's jump clears it.
+ */
+const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (game) => {
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run);
+  const corridor = huskCorridor(walls, cellIdx(MID, CONFIG.YARD_MIN - 1));
+  if (!corridor) throw new Error('no corridor near the north gate is long and straight enough');
+  const { cell, d } = corridor, [fx, fz] = SIDE_UNIT[d], yaw = DIRS.indexOf(d) * (Math.PI / 2);
+  const wall = wallBeside(walls, cell, d, metres)!;
+  const { x, z } = cellCenter(cell), hx = x + fx * metres, hz = z + fz * metres;
+  const [sx, sz] = SIDE_UNIT[wall.side];
+  const wx = x + fx * wall.along + sx * WALL_FACE, wz = z + fz * wall.along + sz * WALL_FACE;
+  stand(game, x, z, yaw, 0);
+  const stop = holdHusk(game, hx, hz, x, z);
+  game.night.lanternOn = lantern;
+  viewCrops.set('husk', () => face(hx, hz, -fz, fx, TORSO.half, TORSO.y0, TORSO.y1));
+  viewCrops.set('wall', () => face(wx, wz, fx, fz, WALL_CROP_HALF, TORSO.y0, TORSO.y1));
+  for (const at of FLOOR_AT) {
+    if (Math.abs(at - metres) < FLOOR_CLEAR) continue;
+    const patch = floorPatch(x + fx * at, z + fz * at, fx, fz, FLOOR_HALF.along, FLOOR_HALF.across);
+    viewCrops.set(`floor${at}`, () => patch);
+  }
+  await risen();
+  return async () => stop();
+};
+
+/** A page's paper and the glow on the wall round it: its crop (R8-1), a square this many m each side of its centre. */
+const GLOW_HALF = 0.3;
+/** How high a page's centre hangs (render/props' PAGE_Y), and how far out of the wall the glow is. */
+const PAGE_Y = 1.5;
+const GLOW_OUT = 0.015;
+/** A crop of the same wall beside the page, clear of its glow: this far along the wall from its centre, and as big. */
+const PAGE_WALL_ALONG = 1.15;
+
+/**
+ * `metres` straight out from a page on a dark wall at night, facing it, the lantern out (R8-1): the first page that
+ * hangs on a wall (none held, none in a vault) with the way open that far back from it. Its crops: the page and its glow
+ * (`glow`), and the same wall beside it (`wall`).
+ */
+const pageAt = (tp: TimePoint, metres: number): View => async (game) => {
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run);
+  // The spot stands this many cells back from the page's own.
+  const back = Math.floor((metres - WALL_FACE + CONFIG.CELL / 2) / CONFIG.CELL);
+  const pp = game.world.pages.find((p) => p.cell >= 0 && !p.held && p.vault < 0 && openRun(walls, p.cell, AWAY[p.side]) >= back);
+  if (!pp) throw new Error(`no page on a wall has the way open ${metres} m back from it`);
+  const c = cellCenter(pp.cell), [nx, nz] = SIDE_UNIT[pp.side];
+  const px = c.x + nx * WALL_FACE, pz = c.z + nz * WALL_FACE;
+  const x = px - nx * metres, z = pz - nz * metres;
+  stand(game, x, z, yawToward(x, z, px, pz), 0);
+  const gx = px - nx * GLOW_OUT, gz = pz - nz * GLOW_OUT;
+  viewCrops.set('glow', () => face(gx, gz, -nz, nx, GLOW_HALF, PAGE_Y - GLOW_HALF, PAGE_Y + GLOW_HALF));
+  // Beside it on the same wall face, toward whichever end of the face has room (the face is the cell's width).
+  const bx = gx - nz * PAGE_WALL_ALONG, bz = gz + nx * PAGE_WALL_ALONG;
+  viewCrops.set('wall', () => face(bx, bz, -nz, nx, GLOW_HALF / 2, PAGE_Y - GLOW_HALF, PAGE_Y + GLOW_HALF));
+};
+
+/** The burn's moment (huskBurns): its Husk in the fire after "It's right there", before the first flash hides it. */
+const BURN_AT = 2;
+/** How far out of the dead end from the trap's centre the burn's Husk stands: in the fire (FIRE.burnRadius is 1.5 m). */
+const BURN_HUSK_OUT = 1.2;
+/** How far back into the dead end from the trap's centre the scene's camera stands (scenes/act34's BEHIND_FIRE). */
+const BURN_EYE_BACK = 1.3;
+/** The burn's core crop: this many m each side of the core's centre, which is CORE_Y up (render/husk's CORE_AT). */
+const CORE_HALF = 0.12;
+const CORE_Y = 1.68;
+
+/**
+ * The trap's burn at night with its Husk in shot (huskBurns at BURN_AT, Task 8's preview of the core): the trap in the
+ * dead end nearest the north gate, placed as story/beats/fire.ts's trapSpot places it (its centre, facing out through
+ * its one open side), and a Husk held in its fire facing the scene's camera. Its crops: the Husk's torso (`husk`) and
+ * its core (`core`).
+ */
+const huskBurns = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run);
+  const end = nearestBy(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), (cell) => DIRS.filter((d) => canPass(walls, cell, d)).length === 1);
+  if (!end) throw new Error('no dead end near the north gate');
+  const c = cellCenter(end.cell), open = DIRS.find((d) => canPass(walls, end.cell, d))!, [ux, uz] = SIDE_UNIT[open];
+  const trap = { x: c.x, z: c.z, yaw: Math.atan2(ux, -uz) };
+  const ex = c.x - ux * BURN_EYE_BACK, ez = c.z - uz * BURN_EYE_BACK, hx = c.x + ux * BURN_HUSK_OUT, hz = c.z + uz * BURN_HUSK_OUT;
+  stand(game, ex, ez, yawToward(ex, ez, hx, hz), 0);
+  const stop = holdHusk(game, hx, hz, ex, ez);
+  viewCrops.set('husk', () => face(hx, hz, -uz, ux, TORSO.half, TORSO.y0, TORSO.y1));
+  viewCrops.set('core', () => face(hx, hz, -uz, ux, CORE_HALF, CORE_Y - CORE_HALF, CORE_Y + CORE_HALF));
+  try {
+    await risen();
+    const done = await filmScene(game, { id: 'huskBurns', site: { trap } }, BURN_AT);
+    return async () => {
+      stop();
+      await done();
+    };
+  } catch (e) {
+    stop();
+    throw e;
+  }
+};
+
+/** EMBER's previews (R8-5): a second past EMBER's key, the gates closing (they close over CONFIG.GATE_CLOSE s from it). */
+const EMBER_T = CONFIG.DUSK - CONFIG.GATE_CLOSE + 1;
+/** How far out from the north gate's outside cell's centre the gate's preview stands, beyond the cells open before it. */
+const GATE_BACK = 1.5;
+/** How far into the cell before a burrow its preview stands, and how far it looks down to the burrow's mark. */
+const BURROW_BACK = 1;
+const BURROW_PITCH = -0.3;
+
+/** Outside the north gate at EMBER, back from it as far as the way is open (a cell at most), looking at it closing. */
+const emberGate = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run), out = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const back = Math.min(openRun(walls, out, 'N'), 1) * CONFIG.CELL + GATE_BACK, c = cellCenter(out), [nx, nz] = SIDE_UNIT.N;
+  stand(game, c.x + nx * back, c.z + nz * back, DIRS.indexOf('S') * (Math.PI / 2), 0);
+};
+
+/** At EMBER, a cell back from the burrow nearest the north gate by open steps, along the way in, looking down at its mark. */
+const emberBurrow = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run), burrows = new Set(game.world.burrows);
+  const near = nearestBy(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), (cell) => burrows.has(cell));
+  if (!near) throw new Error('no burrow is reached from the north gate');
+  const b = cellCenter(near.cell), [ux, uz] = SIDE_UNIT[near.from], back = CONFIG.CELL + BURROW_BACK;
+  stand(game, b.x - ux * back, b.z - uz * back, DIRS.indexOf(near.from) * (Math.PI / 2), BURROW_PITCH);
 };
 
 /** The ending's anchors, placed as story/beats/final.ts's exitSites places them: the doorway, and the grass beyond it. */
@@ -384,6 +737,7 @@ function views(): Record<ShotName, View> {
   const AFTERNOON: TimePoint = { day: DAY, phase: 'day', t: CONFIG.DAY * 0.7 };
   const DUSK: TimePoint = { day: DAY, phase: 'dusk', t: CONFIG.DUSK / 3 };
   const NIGHT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+  const EMBER: TimePoint = { day: DAY, phase: 'dusk', t: EMBER_T };
   return {
     // The crowd at the cookhouse's eating arc, the cookhouse behind them.
     'base-breakfast': async (game) => {
@@ -417,6 +771,21 @@ function views(): Record<ShotName, View> {
       exit.setOpen(1); // the door is down as the ending begins (Game's panelWon)
       return filmScene(game, { id: 'ending', site: endingSite(game.world.exit) }, ENDING_AT);
     },
+    // R8-1: the night against today's renderer.
+    'page-night-5': pageAt(NIGHT, 5),
+    'page-night-15': pageAt(NIGHT, 15),
+    'husk-night-10': huskAt(NIGHT, 10),
+    'husk-night-20': huskAt(NIGHT, 20),
+    'husk-night-10-lantern': huskAt(NIGHT, 10, true),
+    'husk-night-20-lantern': huskAt(NIGHT, 20, true),
+    // Task 8's previews: the story's dark at night, the burn's Husk, EMBER's gate and burrow.
+    'story-dark-night': async (game) => {
+      await jump(game, NIGHT);
+      return filmScene(game, { id: 'arrival' }, DARK_AT, 0);
+    },
+    'husk-burns': huskBurns(NIGHT),
+    'ember-gate': emberGate(EMBER),
+    'ember-burrow': emberBurrow(EMBER),
   };
 }
 
@@ -427,11 +796,31 @@ function views(): Record<ShotName, View> {
 function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
   const small = Object.assign(canvas.ownerDocument.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
   const ctx = small.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('no 2D canvas to read the luma with');
+  const crop = Object.assign(canvas.ownerDocument.createElement('canvas'), { width: CROP_MAX, height: CROP_MAX });
+  const cropCtx = crop.getContext('2d', { willReadFrequently: true });
+  if (!ctx || !cropCtx) throw new Error('no 2D canvas to read the luma with');
+  /** The view's crops: each one's box of the canvas as the camera stood for this frame, drawn down to CROP_MAX at most. */
+  const crops = (): Record<string, CropReading> | undefined => {
+    if (viewCrops.size === 0) return undefined;
+    const camera = game.view.camera;
+    const vp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+    const out: Record<string, CropReading> = {};
+    for (const [name, points] of viewCrops) {
+      const box = pixelBox(points(), vp, canvas.width, canvas.height);
+      if (!box) throw new Error(`the crop ${name} is not in the frame`);
+      const w = Math.min(box.w, CROP_MAX), h = Math.min(box.h, CROP_MAX);
+      cropCtx.clearRect(0, 0, CROP_MAX, CROP_MAX);
+      cropCtx.drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, w, h);
+      out[name] = { ...lumaOf(cropCtx.getImageData(0, 0, w, h).data), box };
+    }
+    return out;
+  };
   return () => {
     ctx.drawImage(canvas, 0, 0, LUMA_W, LUMA_H);
     const { data } = ctx.getImageData(0, 0, LUMA_W, LUMA_H);
-    return { ...lumaOf(data), centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls };
+    const reading: ShotReading = { ...lumaOf(data), centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls };
+    const c = crops();
+    return c ? { ...reading, crops: c } : reading;
   };
 }
 
@@ -483,6 +872,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
     prepare(game, canvas);
     const read = frameReader(game, canvas), all = views();
     const shoot = async (name: ShotName): Promise<void> => {
+      viewCrops.clear();
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
         await taken(name, await settle(read));

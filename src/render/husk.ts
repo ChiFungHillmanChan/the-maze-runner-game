@@ -128,7 +128,7 @@ function sharedParts(): Shared {
     arm: armGeometry(),
     core: new THREE.SphereGeometry(0.075, 10, 8),
     stone: partsMaterial(),
-    glow: new THREE.MeshStandardMaterial({ color: 0x1a2a18, emissive: CORE_COLOR, emissiveIntensity: 1.3, roughness: 0.4 }),
+    glow: new THREE.MeshStandardMaterial({ color: 0x1a2a18, emissive: CORE_COLOR, emissiveIntensity: 3, roughness: 0.4 }),
   });
 }
 

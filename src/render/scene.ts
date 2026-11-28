@@ -151,7 +151,7 @@ const SUN_ELEVATION = THREE.MathUtils.degToRad(68);
 const SUN_AZIMUTH = THREE.MathUtils.degToRad(150); // clockwise from north
 /** The hand lantern: warm, reaching CONFIG.LANTERN_RANGE, held low and to the right of the eye. */
 const LANTERN_COLOR = 0xffc27a;
-const LANTERN_INTENSITY = 7;
+const LANTERN_INTENSITY = 12;
 const LANTERN_DECAY = 1.3;
 const LANTERN_AT = [0.25, -0.35, -0.15] as const;
 /** Moving walls shake the camera within this many metres. */

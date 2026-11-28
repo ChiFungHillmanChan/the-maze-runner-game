@@ -1,10 +1,11 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody } from './mainPages';
 import {
-  RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, shootEach, shotPreset, shotsRequested, shotsWanted,
-  stepRequested,
+  NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, pixelBox,
+  T8_PREVIEWS, reads, shootEach, shotPreset, shotsRequested, shotsWanted, stepRequested,
 } from '../../src/dev/shots';
+import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
 import { finishPlan } from '../../src/render/gfx/finishPlan';
 import { presetValues, type GraphicsValues } from '../../src/render/gfx/settings';
@@ -67,7 +68,8 @@ test('every base and corridor view comes at afternoon, dusk and night', () => {
 
 test("Phase 4's three views are shot too", () => {
   for (const name of ['ending', 'shaft', 'story-dark']) expect(SHOTS).toContain(name);
-  expect(SHOTS.at(-1)).toBe('ending'); // its morning light stays to the run's end, so nothing is shot after it
+  // Its morning light stays to the run's end: only R8-1's night views are listed after it, shot in runs without it.
+  expect(SHOTS.slice(SHOTS.indexOf('ending') + 1)).toEqual([...NIGHT_TODAY_VIEWS, ...T8_PREVIEWS]);
 });
 
 test('shotsWanted: every view with no ?only=, the named ones in SHOTS order, null for a name it does not know', () => {
@@ -156,4 +158,57 @@ test('R3-16: the shots page turns the shader-error check off before the run is b
   const body = pageBody('runShotsPage');
   expect(body.indexOf('bench.asPlayed(renderer)')).toBeGreaterThan(-1);
   expect(body.indexOf('bench.asPlayed(renderer)')).toBeLessThan(body.indexOf('startRun('));
+});
+
+test('a night frame reads when it is neither black nor flat', () => {
+  expect(reads({ mean: 0.04, p10: 0.01, p90: 0.06 })).toBe(true);
+  expect(reads({ mean: 0.02, p10: 0.005, p90: 0.06 })).toBe(false); // too dark
+  expect(reads({ mean: 0.04, p10: 0.03, p90: 0.05 })).toBe(false); // muddy
+  expect(reads({ mean: 0, p10: 0, p90: 0 })).toBe(false); // black
+  expect(reads({ mean: 0.1, p10: 0.1, p90: 0.1 })).toBe(false); // flat
+  expect(reads({ mean: 0.3, p10: 0.05, p90: 0.6 })).toBe(false); // not a night
+  // R8-6: from today's four night views (73c14cd), 0.85 x the smallest mean (0.0312, hide-night on Low) and the smallest
+  // p90 - p10 (0.0499, corridor-night), each rounded down to 0.005; the top of the range stays.
+  expect(NIGHT_FLOORS).toEqual({ mean: [0.025, 0.25], spread: 0.04 });
+  // The ends of the range and the spread count as reading.
+  expect(reads({ mean: 0.025, p10: 0, p90: 0.04 })).toBe(true);
+  expect(reads({ mean: 0.25, p10: 0.1, p90: 0.14 })).toBe(true);
+});
+
+test('R8-1: the night views measured against today, appended at the end of the views', () => {
+  expect(NIGHT_TODAY_VIEWS).toEqual([
+    'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
+  ]);
+  expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - T8_PREVIEWS.length, -T8_PREVIEWS.length)).toEqual(NIGHT_TODAY_VIEWS);
+  expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
+});
+
+test("Task 8's previews come last: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
+  expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
+  expect(SHOTS.slice(-T8_PREVIEWS.length)).toEqual(T8_PREVIEWS);
+});
+
+describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crops)', () => {
+  // A camera at the origin looking down -z, 90 degrees each way on a square 200 x 200 canvas: a point at depth 1 is
+  // 100 px from the centre for each metre to the side.
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  camera.updateMatrixWorld();
+  const vp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+  const square = (x0: number, y0: number, x1: number, y1: number, z: number) => [
+    { x: x0, y: y0, z }, { x: x1, y: y0, z }, { x: x0, y: y1, z }, { x: x1, y: y1, z },
+  ];
+
+  test('a square in front of the camera: the box round it, y down the canvas, whole pixels', () => {
+    expect(pixelBox(square(-0.5, -0.5, 0.5, 0.5, -1), vp, 200, 200)).toEqual({ x: 50, y: 50, w: 100, h: 100 });
+    expect(pixelBox(square(0.2, 0.1, 0.4, 0.3, -2), vp, 200, 200)).toEqual({ x: 110, y: 85, w: 10, h: 10 });
+    // Off-centre, not on whole pixels: the box takes every pixel it touches.
+    expect(pixelBox(square(0.001, 0.001, 0.104, 0.104, -1), vp, 200, 200)).toEqual({ x: 100, y: 89, w: 11, h: 11 });
+  });
+
+  test('clipped to the canvas, and null off it or behind the camera', () => {
+    expect(pixelBox(square(0.5, -0.5, 2, 0.5, -1), vp, 200, 200)).toEqual({ x: 150, y: 50, w: 50, h: 100 });
+    expect(pixelBox(square(2, -0.5, 3, 0.5, -1), vp, 200, 200)).toBeNull();
+    expect(pixelBox(square(-0.5, -0.5, 0.5, 0.5, 1), vp, 200, 200)).toBeNull(); // behind
+    expect(pixelBox([], vp, 200, 200)).toBeNull();
+  });
 });
