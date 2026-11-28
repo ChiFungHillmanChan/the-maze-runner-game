@@ -15,7 +15,9 @@ import { stoneTint, type Rgb } from './shade';
 //
 // Ruling M12: nothing in a Yard cell, on a bare face (a page, a hide spot, the exit, a lock, a landmark's cell), or within
 // OPEN_CLEAR of a side of the cell with no wall that never moves (a gate, a shift wall or a lock may stand or slide there); a
-// bare face is kept as clear as an open side. F-16: in a burrow cell nothing within BURROW_CLEAR of the centre, measured in plan
+// bare face is kept as clear as an open side, and a cell bare all round (a landmark's) has no floor kinds either. The one
+// exception is the plinth stones' ends (fix round 1's ruling): toward an open side they run on to the corner line, or to the
+// cell's edge where nothing can stand or slide there (stoneEnd). F-16: in a burrow cell nothing within BURROW_CLEAR of the centre, measured in plan
 // to the instance's edge. Pure: no three, no DOM, no clock, no random; the matrices are composed in plain arithmetic, in three's
 // column-major order, as `Matrix4.compose` would.
 
