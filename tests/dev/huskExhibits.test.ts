@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
+import { BODY_IDS } from '../../src/people/bodies';
 import type { Exhibit, LookRegion } from '../../src/dev/exhibit';
 import {
   THREE_AT, facing, figureRegions, huskRegions, standHusks, standToday, type Stand, type V3,
@@ -18,8 +19,10 @@ import threehusk from '../../src/dev/mazeExhibits/threehusk';
 import threetoday from '../../src/dev/mazeExhibits/threetoday';
 import { MAZE_TIMES, mazeViewTime } from '../../src/dev/mazeViews';
 import { boxCorners, rectOf, type Rect } from '../../src/dev/regions';
+import { KIT_URL } from '../../src/render/baked/kitUrl';
 import { presetValues } from '../../src/render/gfx/settings';
 import { CORE_LIGHT, CORE_RANGE, HuskMesh, buildHuskMesh } from '../../src/render/husk';
+import { loadKit } from '../../src/render/kitLoad';
 import { HERD_NAME, type HuskHerd } from '../../src/render/husk/herd';
 import { HUSK_ATTRS } from '../../src/render/husk/materials';
 import { BURY, CORE_AT, CORE_COLOR, CORE_R } from '../../src/render/husk/pure/frame';
@@ -33,11 +36,20 @@ import { makeTextures } from '../../src/render/textures';
 // The Husk's exhibits on the maze look page (stage 5 Task 7): the Husk mockup (option C)'s four views in the maze
 // mockup's corridor, and the figures corridor and three Husks down it, each with today's Husk and with look C's, for the
 // night-readability regions (Task 8). Built in Node: no bank, so the sets are stand-ins, and the people's kit is not
-// fetched (the lineup's person fails to load, and says so).
+// fetched: loadKit is held to a rejection, as Node's fetch of the kit would end (the lineup's person fails to load, and
+// says so), and what it was asked for is checked.
+
+vi.mock('../../src/render/kitLoad', async (actual) => ({
+  ...(await actual<typeof import('../../src/render/kitLoad')>()),
+  loadKit: vi.fn(() => Promise.reject(new Error('no kit in Node'))),
+}));
 
 const values = presetValues('high', LOOK_DEVICE);
 const build = (e: Exhibit): THREE.Object3D => e.build({ values });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(loadKit).mockClear();
+});
 
 /** The herd under `root`, synced as a render would sync it: the root's own updateMatrixWorld. */
 function herdIn(root: THREE.Object3D): THREE.Group {
@@ -330,6 +342,32 @@ test('the regions sit as the brief draws them: the core inside the torso, the ch
   expect(threetoday.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core10', 'core20']);
 });
 
+test('no region is behind a figure nearer the eye: each reads what it is named for', () => {
+  const far = viewFar(skyAt(LOOK_TIMES.night).fogFar);
+  /** A Husk's bounds standing at `s` (its arms and roots well inside ±0.35 m), and a person's (the capsule, PERSON_H tall). */
+  const huskBox = (s: Stand): LookRegion => ({ name: 'a Husk', min: [s.x - 0.35, 0, s.z - 0.2], max: [s.x + 0.35, 2.6, s.z + 0.2] });
+  const personBox = (p: { down: number; x: number }): LookRegion => {
+    const z = CORRIDOR_EYE[2] - p.down;
+    return { name: `person${p.down}`, min: [p.x - 0.25, 0, z - 0.25], max: [p.x + 0.25, PERSON_H, z + 0.25] };
+  };
+  const centre = (r: LookRegion): [number, number] => [(r.min[0] + r.max[0]) / 2, (r.min[2] + r.max[2]) / 2];
+  const away = (e: Exhibit, r: LookRegion): number => Math.hypot(centre(r)[0] - e.eye[0], centre(r)[1] - e.eye[2]);
+  for (const [e, figs] of [
+    [figurestoday, [huskBox({ x: HUSK_AT.x, z: CORRIDOR_EYE[2] - HUSK_AT.down }), ...PEOPLE_AT.map(personBox)]],
+    [threetoday, THREE_AT.map(huskBox)],
+  ] as const) {
+    for (const r of e.regions!) {
+      const rect = onScreen(e, r, far).rect!;
+      for (const f of figs) {
+        if (away(e, f) >= away(e, r) - 0.3) continue; // the figure the region is of, or one behind it
+        const b = onScreen(e, f, far).rect!;
+        const overlaps = rect.x0 < b.x1 && b.x0 < rect.x1 && rect.y0 < b.y1 && b.y0 < rect.y1;
+        expect(overlaps, `${e.name}'s ${r.name} is behind ${f.name} at ${away(e, f).toFixed(1)} m`).toBe(false);
+      }
+    }
+  }
+});
+
 test('huskRegions: world boxes 0.02 m deep from the stand, the core a cube of its radius, the wall on the Husk\'s side', () => {
   const eye: V3 = [0.35, 1.7, 3.2], at = { x: -0.6, z: -8.8 }, regions = huskRegions(eye, at, 'x');
   const by = (n: string): LookRegion => regions.find((r) => r.name === `${n}x`)!;
@@ -351,9 +389,16 @@ test('huskRegions: world boxes 0.02 m deep from the stand, the core a cube of it
   expect(span(by('wall'))).toEqual([0.02, 1, 0.6]); expect(span(by('wallfoot'))).toEqual([0.02, 0.3, 0.6]);
   expect(by('floor').min[2]).toBeCloseTo(at.z + 1.5, 9); expect(by('floor').max[2]).toBeCloseTo(at.z + 2.1, 9);
   expect(span(by('floor'))).toEqual([0.6, 0.01, 0.6]); expect(span(by('foot'))).toEqual([0.3, 0.3, 0.02]);
-  // a Husk east of the middle reads the east wall
+  // a Husk east of the middle reads the east wall; a side asked for is read whatever the Husk's
   const east = huskRegions(eye, { x: 0.5, z: -11.8 }).find((r) => r.name === 'wall')!;
   expect((east.min[0] + east.max[0]) / 2).toBeCloseTo(WALL_FACE, 9);
+  const asked = huskRegions(eye, at, '', 1).filter((r) => /^wall/.test(r.name));
+  for (const r of asked) expect((r.min[0] + r.max[0]) / 2).toBeCloseTo(WALL_FACE, 9);
+  // the three exhibits' 20 m Husk reads the east face: the west one level with it is behind the 10 m Husk
+  const wall20 = threetoday.regions!.find((r) => r.name === 'wall20')!;
+  expect((wall20.min[0] + wall20.max[0]) / 2).toBeCloseTo(WALL_FACE, 9);
+  const wall10 = threetoday.regions!.find((r) => r.name === 'wall10')!;
+  expect((wall10.min[0] + wall10.max[0]) / 2).toBeCloseTo(-WALL_FACE, 9);
   // the person and the hide spot (figureRegions' last two): PEOPLE_AT[0]'s torso, the hide spot's face on its wall
   const [person, hide] = figureRegions().slice(-2);
   expect(person.min).toEqual([PEOPLE_AT[0].x - 0.15, 0.9, CORRIDOR_EYE[2] - PEOPLE_AT[0].down - 0.01]);
@@ -424,6 +469,9 @@ test('the lineup\'s person joins when the kit is in: settled() waits for it, and
   const root = build(husklineup);
   const before = root.children.length;
   await husklineup.settled!();
+  // the kit as the game and bodies.ts fetch it: the whole file's bodies (loadKit refuses a list that is not the file's)
+  expect(vi.mocked(loadKit)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(loadKit).mock.calls[0].slice(0, 2)).toEqual([KIT_URL, BODY_IDS]);
   expect(errors).toHaveBeenCalled();
   expect(root.children.length).toBe(before); // nothing joined: the kit could not be fetched in Node
   disposeObjects(root);

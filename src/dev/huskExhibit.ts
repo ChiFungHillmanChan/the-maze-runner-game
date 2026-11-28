@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SIDE_UNIT, WALL_FACE, cellCenter } from '../core/grid';
+import { BODY_IDS } from '../people/bodies';
 import { CAST, paletteFor } from '../people/cast';
 import { KIT_URL } from '../render/baked/kitUrl';
 import { applyProportions, figureYaw, makePerson, proportionBones } from '../render/characters';
@@ -89,7 +90,8 @@ const IDLE_AT = 0.4;
  */
 export function standPerson(root: THREE.Object3D, eye: V3, x: number, z: number, extra = 0): Promise<void> {
   const who = CAST[0], attire = sessionSurfaces().layers('attire');
-  return loadKit(KIT_URL, [who.body]).then((kit) => {
+  // The kit file holds every body, and loadKit takes only the whole list it holds (as bodies.ts asks for it).
+  return loadKit(KIT_URL, BODY_IDS).then((kit) => {
     const t = kit.bodies.get(who.body);
     if (!t) throw new Error(`the kit has no ${who.body}`);
     const person = makePerson(t, paletteFor(who.id));
@@ -139,16 +141,17 @@ function box(name: string, x: Span, y: Span, z: Span, disc = false): LookRegion 
 /**
  * One Husk's regions, each name + suffix: husk (stage 1b's torso), core (a disc: the core's sphere, CORE_AT turned toward
  * the eye, ±CORE_R each way), chest (the stone to the figure's left of the core), wall (the corridor's face, x ±WALL_FACE,
- * on the Husk's side, level with it), floor (the path 1.5 to 2.1 m toward the eye), foot, and wallfoot (the wall's foot
- * level with it). World boxes 0.02 m deep, from the stand; the body's (husk, core, chest) sink with it.
+ * level with it), floor (the path 1.5 to 2.1 m toward the eye), foot, and wallfoot (the wall's foot level with it). World
+ * boxes 0.02 m deep, from the stand; the body's (husk, core, chest) sink with it. The wall is the face on `wallSide` (−1
+ * west, 1 east): by default the Husk's own side, the nearer face.
  */
-export function huskRegions(eye: V3, at: Stand, suffix = ''): LookRegion[] {
+export function huskRegions(eye: V3, at: Stand, suffix = '', wallSide: -1 | 1 = at.x < 0 ? -1 : 1): LookRegion[] {
   const yaw = facing(eye, at.x, at.z, at.extra), c = Math.cos(yaw), s = Math.sin(yaw), sunk = sunkAt(at);
   /** A point of the figure's frame (x across, its right +x; z ahead, −z) in the world's x and z. */
   const turned = (lx: number, lz: number): [number, number] => [at.x + lx * c + lz * s, at.z - lx * s + lz * c];
   const [cx, cz] = turned(CORE_AT[0], CORE_AT[2]), cy = CORE_AT[1] + sunk;
   const [ax, az] = turned(CORE_AT[0] - CHEST.near, CORE_AT[2]), [bx, bz] = turned(CORE_AT[0] - CHEST.far, CORE_AT[2]);
-  const wallX = at.x < 0 ? -WALL_FACE : WALL_FACE, toward = Math.sign(eye[2] - at.z);
+  const wallX = wallSide * WALL_FACE, toward = Math.sign(eye[2] - at.z);
   const n = (name: string): string => name + suffix;
   return [
     box(n('husk'), about(at.x, TORSO.half), [TORSO.y0 + sunk, TORSO.y1 + sunk], about(at.z, DEEP)),
@@ -200,11 +203,15 @@ export function figuresView(name: string, place: Place): Exhibit {
 /** Three Husks 10, 15 and 20 m down the corridor view, across it as the figures' are. */
 export const THREE_AT: readonly Stand[] = [{ down: 10, x: -0.6 }, { down: 15, x: 0.5 }, { down: 20, x: -0.3 }].map(downCorridor);
 
-/** The plain corridor from the figures exhibit's eye, THREE_AT stood by `place`, no people; the 10 m and 20 m Husks' regions. */
+/**
+ * The plain corridor from the figures exhibit's eye, THREE_AT stood by `place`, no people; the 10 m and 20 m Husks'
+ * regions. The 20 m Husk's wall is the east face: the west face level with it is behind the 10 m Husk from this eye (the
+ * 10 m Husk at x −0.6 stands on the line from the eye to it), and the east face's line passes the 15 m Husk 0.5 m clear.
+ */
 export function threeView(name: string, place: Place): Exhibit {
   return {
     name, eye: figures.eye, target: figures.target,
-    regions: [...huskRegions(figures.eye, THREE_AT[0], '10'), ...huskRegions(figures.eye, THREE_AT[2], '20')],
+    regions: [...huskRegions(figures.eye, THREE_AT[0], '10'), ...huskRegions(figures.eye, THREE_AT[2], '20', 1)],
     build: corridorWith((root) => { place(root, figures.eye, THREE_AT); }),
   };
 }
