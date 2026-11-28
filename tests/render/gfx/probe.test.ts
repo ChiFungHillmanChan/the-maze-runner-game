@@ -7,7 +7,7 @@ import { Finish, type FinishHold } from '../../../src/render/gfx/finish';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { presetValues, type Device } from '../../../src/render/gfx/settings';
-import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { ShadowWarm, WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
 import { WARM_STEP_MIN_IDLE_MS } from '../../../src/render/gfx/startup';
 import { SkyDome } from '../../../src/render/gfx/skyDome';
 import { skyLight } from '../../../src/render/gfx/skyLight';
@@ -20,17 +20,24 @@ const desk = { touch: false, shortSide: 1080 };
 /**
  * The light from the sky's baker and its warm step (gfx/envLight): Node has no WebGL to bake with, so each bake is a
  * map that counts its disposes, and each bake, timed bake and warm step goes into `log` (the rig's, once one is made).
+ * The warm step hands back `parts` parts to come (WarmStep), each logged as it runs: none unless a test says.
  */
 const envMock = vi.hoisted(() => ({
   log: [] as string[],
   maps: [] as { texture: unknown; disposed: number }[],
+  parts: 0,
 }));
 vi.mock('../../../src/render/gfx/envLight', async (orig) => {
   const real = await orig<typeof import('../../../src/render/gfx/envLight')>();
   const THREE = await import('three');
   return {
     ...real,
-    warmEnv: () => void envMock.log.push('warmEnv'),
+    warmEnv: () => {
+      envMock.log.push('warmEnv');
+      let left = envMock.parts;
+      const part = (): unknown => (envMock.log.push('warmEnv part'), --left > 0 ? part : undefined);
+      return left > 0 ? part : undefined;
+    },
     pmremBaker: () => ({
       bake: () => {
         envMock.log.push('bake');
@@ -348,6 +355,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   const warmed: THREE.Object3D[] = [];
   envMock.log = log;
   envMock.maps = [];
+  envMock.parts = 0;
   const TIMER = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
   /** Each query: how many looks (getQueryParameter for availability) it has had since it ended; -1 while open. */
   const looks = new Map<object, number>();
@@ -648,6 +656,17 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(rig.log.filter((e) => e === 'bake' || e === 'timed' || e === 'release')).toEqual(['bake', 'bake']);
   });
 
+  test("the warm step's parts to come (its staged draws), each in an idle slice of its own, before the light's bakes", async () => {
+    const rig = rigProbe();
+    envMock.parts = 2;
+    rig.idleSlices();
+    const { out } = await probeFor(rig);
+    expect(out).toHaveLength(1);
+    expect(rig.log.slice(0, rig.log.indexOf('compile') + 1)).toEqual([
+      'idle', 'warmEnv', 'idle', 'warmEnv part', 'idle', 'warmEnv part', 'idle', 'bake', 'bake', 'idle', 'compile',
+    ]);
+  });
+
   test('R6-7: before its first frame the test builds its programs a step per idle slice: the scene\'s, the passes\' ahead, their warm draws, the shadow warm draw', async () => {
     const rig = rigProbe();
     rig.idleSlices();
@@ -655,15 +674,24 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
     const firstPreset = rig.log.slice(0, rig.log.indexOf('first'));
-    expect(firstPreset).toEqual([
+    const head = [
       'idle', 'warmEnv', // applied, and the title has painted
       'idle', 'bake', 'bake',
       'idle', 'compile', // the scene's, off the page
       'idle', 'quad', // every pass's program, off the page
-      'idle', 'warm', // the warm-up's draws, the programs ready
-      'idle', 'shadow', // the shadow pass's depth programs
-      'ask',
-    ]);
+    ];
+    expect(firstPreset.slice(0, head.length)).toEqual(head);
+    expect(firstPreset.at(-1)).toBe('ask');
+    // Each pass's draw alone (its pipeline), a slice each, then the warm-up's draws in a slice of their own; then the
+    // shadow pass's depth programs, a kind a slice (its slabs and ground, its sky's meshes).
+    const rest = firstPreset.slice(head.length, -1);
+    const warms = rest.slice(0, rest.indexOf('shadow') - 1), shadows = rest.slice(warms.length);
+    expect(warms.length / 2).toBeGreaterThan(2);
+    expect(warms).toEqual(warms.map((_, i) => (i % 2 === 0 ? 'idle' : 'warm')));
+    const shadowsOn = { shadowMap: { enabled: true } } as unknown as THREE.WebGLRenderer;
+    expect(shadows.length / 2).toBe(new ShadowWarm().kinds(shadowsOn, rig.scene()!).length);
+    expect(shadows.length / 2).toBeGreaterThan(1);
+    expect(shadows).toEqual(shadows.map((_, i) => (i % 2 === 0 ? 'idle' : 'shadow')));
     const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
     expect(second.slice(0, second.indexOf('first'))).toEqual(['idle', 'idle', 'compile', 'idle', 'idle', 'idle', 'ask']); // nothing left to warm
   });
@@ -716,7 +744,10 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(into).not.toBeNull(); // the run's High draws into a scene target: so its kit compiled
     expect(into).not.toBe('none');
     const testScene = rig.scene()!;
-    expect(warmsOf(testScene)).toBe(1); // the test's own warm draw alone
+    // The test's own warm draws alone, one a kind of depth program (its slabs and ground, its sky's meshes).
+    const testKinds = new ShadowWarm().kinds(rig.r, testScene).length;
+    expect(testKinds).toBeGreaterThan(1);
+    expect(warmsOf(testScene)).toBe(testKinds);
     expect(warmsOf(run.scene)).toBe(1); // the run's kit, warmed for the run once it had it back
     expect(rig.finish.hold().bound!.scene).toBe(run.scene);
   });

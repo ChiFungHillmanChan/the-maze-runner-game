@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { MID, cellCenter, cellIdx } from '../../../src/core/grid';
 import { createWorld } from '../../../src/core/world';
 import { createBeyond } from '../../../src/render/beyond';
-import { ShadowWarm, WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { ShadowWarm, WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
 import { HuskPool } from '../../../src/render/husk';
 import { buildHideVeil } from '../../../src/render/props';
 import { createShaft } from '../../../src/render/shaft';
@@ -159,6 +159,45 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     warm.drop(); // a restored context: every program went with the lost one
     expect(warm.warm(renderer, scene, camera)).toBe(true);
     expect(drawn[3].meshes.every((m) => m.shown && m.casts && !m.culled)).toBe(true);
+  });
+
+  test("depthKind: what a mesh's depth program depends on (three's getDepthMaterial and the program's key), and nothing else", () => {
+    const box = new THREE.BoxGeometry(), tex = new THREE.Texture();
+    const plain = new THREE.Mesh(box, new THREE.MeshStandardMaterial());
+    const kind = depthKind(plain);
+    expect(depthKind(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial({ color: 0xff0000, map: tex })))).toBe(kind); // a map without a cut-out
+    expect(depthKind(new THREE.Mesh(box, new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5 })))).not.toBe(kind); // a cut-out
+    expect(depthKind(new THREE.Mesh(box, new THREE.MeshStandardMaterial({ alphaToCoverage: true })))).not.toBe(kind);
+    expect(depthKind(new THREE.Mesh(box, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })))).not.toBe(kind);
+    expect(depthKind(new THREE.Mesh(box, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, shadowSide: THREE.FrontSide })))).not.toBe(kind);
+    expect(depthKind(new THREE.InstancedMesh(box, plain.material, 2))).not.toBe(kind);
+    expect(depthKind(new THREE.SkinnedMesh(box, plain.material))).not.toBe(kind);
+    const own = new THREE.Mesh(box, plain.material);
+    own.customDepthMaterial = new THREE.MeshDepthMaterial();
+    expect(depthKind(own)).not.toBe(kind);
+  });
+
+  test('a warm draw of one kind: only the new meshes of that kind cast in it, those of other kinds cast nothing and are left new; kinds lists what is left, in the scene\'s order', () => {
+    const { scene, camera, wall, page, figure, crowd } = smallScene();
+    const { renderer, drawn } = stub();
+    const warm = new ShadowWarm();
+    const before = flags(scene);
+    const kinds = warm.kinds(renderer, scene);
+    expect(kinds).toEqual([depthKind(wall), depthKind(figure), depthKind(crowd)]); // the wall and the page are one kind
+    expect(warm.warm(renderer, scene, camera, kinds[1])).toBe(true);
+    const casts = (d: (typeof drawn)[number]): string[] => d.meshes.filter((m) => m.shown && m.casts).map((m) => m.o.name);
+    expect(casts(drawn[0])).toEqual(['figure']);
+    expect(drawn[0].meshes.find((m) => m.o === figure)!.shown).toBe(true); // shown, as ever, though its pool is hidden
+    expect(flags(scene)).toEqual(before); // the crowd casting again, as it does
+    expect(warm.kinds(renderer, scene)).toEqual([kinds[0], kinds[2]]);
+    expect(warm.warm(renderer, scene, camera, kinds[2])).toBe(true);
+    expect(casts(drawn[1])).toEqual(['crowd']);
+    expect(warm.warm(renderer, scene, camera)).toBe(true); // the rest, all of it
+    expect(casts(drawn[2])).toEqual(['wall', 'page']);
+    expect(warm.kinds(renderer, scene)).toEqual([]);
+    expect(warm.warm(renderer, scene, camera, kinds[0])).toBe(false); // nothing new
+    expect(new ShadowWarm().kinds(stub(false).renderer, scene)).toEqual([]); // the shadows off: no warm draw to come
+    expect([page.visible, flags(scene)]).toEqual([false, before]);
   });
 
   test('a draw that throws warms nothing: the next draws it all again', () => {

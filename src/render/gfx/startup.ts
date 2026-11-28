@@ -142,6 +142,30 @@ export interface IdleSlice {
 /** Calls `fn` when the page is next idle, with the slice where the browser has one (a setTimeout fallback has none). */
 export type Idle = (fn: (slice?: IdleSlice) => void) => void;
 
+/** The longest idleSlice waits for an idle slice: a page never idle still goes on. */
+export const IDLE_SLICE_WAIT_MS = 200;
+
+/**
+ * Resolves in a task of its own for the next part of a staged warm-up: the page's next idle slice with
+ * WARM_STEP_MIN_IDLE_MS left (one nearly spent waits for the next), at the latest IDLE_SLICE_WAIT_MS from the asking,
+ * or the next task where the browser has no idle callbacks. The title paints between. The graphics test's steps are
+ * given theirs the same way (gfx/probe).
+ */
+export function idleSlice(): Promise<void> {
+  return new Promise<void>((go) => {
+    if (typeof requestIdleCallback !== 'function') {
+      setTimeout(go, 0);
+      return;
+    }
+    const asked = performance.now();
+    const wait = (): void => {
+      const timeout = Math.max(1, IDLE_SLICE_WAIT_MS - (performance.now() - asked));
+      requestIdleCallback((d) => (d.didTimeout || d.timeRemaining() >= WARM_STEP_MIN_IDLE_MS ? go() : wait()), { timeout });
+    };
+    wait();
+  });
+}
+
 /**
  * A warm-up step: a build put off until first use, or the first part of one. A part that returns a function hands back
  * the rest of its work: that runs as a part of its own, at a later idle slice under the same rules, before the next

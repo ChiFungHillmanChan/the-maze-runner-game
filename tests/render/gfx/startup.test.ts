@@ -1,7 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import { FRAME_FIT_MS, needsTest, type Measured } from '../../../src/render/gfx/auto';
 import type { AutoRecord, Device } from '../../../src/render/gfx/settings';
-import { LoadTest, QUIET_TIMEOUT_MS, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, settleWithin, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
+import {
+  IDLE_SLICE_WAIT_MS, LoadTest, QUIET_TIMEOUT_MS, WARM_STEP_MIN_IDLE_MS, idleSlice, loadPlan, lostDuringTest, settleWithin, testRecord, warmWhenIdle,
+  type IdleSlice,
+} from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
@@ -388,6 +391,47 @@ test('the rest of a step waits out a graphics test and a short slice, as a step 
     expect(r.pending()).toBe(0);
   } finally {
     warn.mockRestore();
+  }
+});
+
+test('idleSlice: the next idle slice with WARM_STEP_MIN_IDLE_MS left, or the one that timed out, its waits within IDLE_SLICE_WAIT_MS of the asking; the next task with no idle callbacks', async () => {
+  const asked: { fn: (d: { didTimeout: boolean; timeRemaining: () => number }) => void; timeout: number }[] = [];
+  vi.stubGlobal('requestIdleCallback', (fn: (typeof asked)[number]['fn'], o: { timeout: number }) => void asked.push({ fn, timeout: o.timeout }));
+  let ahead = 0;
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ahead);
+  try {
+    let went = false;
+    void idleSlice().then(() => (went = true));
+    expect(asked).toHaveLength(1);
+    expect(asked[0].timeout).toBeGreaterThan(IDLE_SLICE_WAIT_MS - 5);
+    ahead += 60;
+    asked[0].fn({ didTimeout: false, timeRemaining: () => WARM_STEP_MIN_IDLE_MS - 1 }); // nearly spent: the next
+    await Promise.resolve();
+    expect(went).toBe(false);
+    expect(asked).toHaveLength(2);
+    expect(asked[1].timeout).toBeLessThanOrEqual(IDLE_SLICE_WAIT_MS - 60); // the 60 ms waited are off it
+    asked[1].fn({ didTimeout: true, timeRemaining: () => 0 }); // timed out: it goes, spent or not
+    await Promise.resolve();
+    expect(went).toBe(true);
+    void idleSlice().then(() => (went = false));
+    asked[2].fn({ didTimeout: false, timeRemaining: () => WARM_STEP_MIN_IDLE_MS });
+    await Promise.resolve();
+    expect(went).toBe(false);
+  } finally {
+    clock.mockRestore();
+    vi.unstubAllGlobals();
+  }
+  vi.stubGlobal('requestIdleCallback', undefined);
+  vi.useFakeTimers();
+  try {
+    let went = false;
+    void idleSlice().then(() => (went = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(went).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });
 

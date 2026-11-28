@@ -426,9 +426,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     /**
      * Starts a preset: applies it, and builds every program its frames draw with before the first of them, a step per
      * idle slice, so no step holds the title (R6-7) and the frames timed never include a compile; then the frame loop
-     * goes on. The first preset's builds the light from the sky first, each a step (R6-2): the warm step's throwaway
-     * bake if it has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM
-     * shaders' compile in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
+     * goes on. The first preset's builds the light from the sky first, each a step (R6-2): the warm step's parts
+     * (warmEnv) if it has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM
+     * shaders' first costs in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
      * compile, in its steps (compileSteps): the scene's programs off the page (compileAsync), the passes' too, the
      * passes' warm draws and the shadow pass's.
      */
@@ -439,7 +439,11 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         await slice();
         if (stopped()) return;
         if (!lit) {
-          warmEnv(r); // nothing if it has run, or a run has baked: the shaders are built once
+          // Nothing if it has run, or a run has baked: the shaders are built once. Its parts, a slice each (WarmStep).
+          for (let part = warmEnv(r); part !== undefined; part = part() ?? undefined) {
+            await slice();
+            if (stopped()) return;
+          }
           await slice();
           if (stopped()) return;
           kit!.light(r);

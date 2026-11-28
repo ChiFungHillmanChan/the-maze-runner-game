@@ -145,8 +145,18 @@ void main() {
   gl_FragColor = vec4(col, c.a);
 }`;
 
-/** The renderers whose quads compile rather than draw for now (compileQuads), with the compiles they have started. */
-const compiling = new WeakMap<THREE.WebGLRenderer, Promise<unknown>[]>();
+/** A quad's draw as compileQuads saw it: the quad, the material it was to draw with, and the render target in use then. */
+export interface QuadDraw {
+  readonly quad: NumberedQuad;
+  readonly material: THREE.Material;
+  readonly target: THREE.WebGLRenderTarget | null;
+}
+
+/**
+ * The renderers whose quads compile rather than draw for now (compileQuads), with the compiles they have started and,
+ * when asked, the draws they stood for.
+ */
+const compiling = new WeakMap<THREE.WebGLRenderer, { started: Promise<unknown>[]; seen: QuadDraw[] | undefined }>();
 /** FullScreenQuad's camera's like: a quad's program does not depend on it (three reads a camera only for clipping). */
 const QUAD_CAMERA = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -154,11 +164,12 @@ const QUAD_CAMERA = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
  * Runs `act`, the passes' draws, with every NumberedQuad on `renderer` compiling its material instead of drawing it:
  * through renderer.compileAsync, for the render target in use at that draw, so each program is built as that draw
  * would build it, off the page where the browser can (KHR_parallel_shader_compile). Resolves once every one is ready
- * (R6-7). The passes' own work besides runs as ever: their targets are made and cleared.
+ * (R6-7). The passes' own work besides runs as ever: their targets are made and cleared. `seen`, when given, gets each
+ * draw it stood for, in order (warmQuad draws them one at a time).
  */
-export function compileQuads(renderer: THREE.WebGLRenderer, act: () => void): Promise<unknown> {
+export function compileQuads(renderer: THREE.WebGLRenderer, act: () => void, seen?: QuadDraw[]): Promise<unknown> {
   const started: Promise<unknown>[] = [];
-  compiling.set(renderer, started);
+  compiling.set(renderer, { started, seen });
   try {
     act();
   } finally {
@@ -173,6 +184,46 @@ export function targetKind(t: THREE.WebGLRenderTarget): string {
   return [x.type, x.format, x.internalFormat, x.colorSpace, t.textures.length, t.samples, t.depthBuffer, t.stencilBuffer, d?.type, d?.format].join();
 }
 
+/** A 1 x 1 render target of `t`'s kind (targetKind): the same formats, samples and attachments. */
+function twinOf(t: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget {
+  const x = t.texture, d = t.depthTexture;
+  return new THREE.WebGLRenderTarget(1, 1, {
+    type: x.type, format: x.format as THREE.PixelFormat, internalFormat: x.internalFormat, colorSpace: x.colorSpace as THREE.ColorSpace,
+    count: t.textures.length,
+    samples: t.samples, depthBuffer: t.depthBuffer, stencilBuffer: t.stencilBuffer, generateMipmaps: false,
+    depthTexture: d ? new THREE.DepthTexture(1, 1, d.type, undefined, undefined, undefined, undefined, undefined, undefined, d.format) : null,
+  });
+}
+
+/**
+ * Draws one of compileQuads' draws (`d`) on its own: its quad's mesh with that material, into a 1 x 1 target of the
+ * kind it was to draw into (`twins` keeps one a kind, for its caller to free), never into the canvas, so a slice of its
+ * own takes that draw's first cost (its pipeline, built on a cold driver at a program's first draw into a target of
+ * that kind) ahead of the warm-up that draws them all. Its quad's material, the target in use and the frame count are
+ * put back: the draw is no frame. False for a draw into the canvas, which it leaves.
+ */
+export function warmQuad(renderer: THREE.WebGLRenderer, d: QuadDraw, twins: Map<string, THREE.WebGLRenderTarget>): boolean {
+  if (d.target === null) return false;
+  const kind = targetKind(d.target);
+  let twin = twins.get(kind);
+  if (twin === undefined) {
+    twin = twinOf(d.target);
+    twins.set(kind, twin);
+  }
+  const mesh = (d.quad as unknown as { _mesh: THREE.Mesh })._mesh;
+  const material = mesh.material, before = renderer.getRenderTarget(), render = renderer.info.render, frame = render.frame;
+  mesh.material = d.material;
+  try {
+    renderer.setRenderTarget(twin);
+    renderer.render(mesh, QUAD_CAMERA);
+  } finally {
+    mesh.material = material;
+    renderer.setRenderTarget(before);
+    render.frame = frame;
+  }
+  return true;
+}
+
 /**
  * A full-screen quad that numbers each draw as the Finish's frame before it (R3-12): `number` sets
  * info.render.frame one short of the frame, and three counts one more as the draw begins. Every pass the Finish runs
@@ -185,10 +236,12 @@ export class NumberedQuad extends FullScreenQuad {
   }
 
   override render(renderer: THREE.WebGLRenderer): void {
-    const started = compiling.get(renderer);
-    if (started !== undefined) {
+    const asked = compiling.get(renderer);
+    if (asked !== undefined) {
       // The mesh FullScreenQuad draws, the root of its own render, as compile takes it: the same program's key.
-      started.push(renderer.compileAsync((this as unknown as { _mesh: THREE.Mesh })._mesh, QUAD_CAMERA));
+      const mesh = (this as unknown as { _mesh: THREE.Mesh })._mesh;
+      asked.started.push(renderer.compileAsync(mesh, QUAD_CAMERA));
+      asked.seen?.push({ quad: this, material: mesh.material as THREE.Material, target: renderer.getRenderTarget() });
       return;
     }
     this.number();
