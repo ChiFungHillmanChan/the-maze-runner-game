@@ -43,8 +43,9 @@ export const ROLE_LOOK: readonly RoleLook[] = Object.freeze([
 ]);
 
 /**
- * The three maps of a layered set, as uniform holders: whoever lands the paint changes `.value`, and every material
- * holding them sees it. What the shader expects of them (a DataArrayTexture's defaults are none of it):
+ * The three maps of a layered set, as uniform holders: each `.value` is one DataArrayTexture for good: the paint lands
+ * in that texture's image (marked for upload), so every material holding them sees it with no new program. What the
+ * shader expects of them (a DataArrayTexture's defaults are none of it):
  * - each `.value` a DataArrayTexture, RepeatWrapping on S and T, with mipmaps (generateMipmaps, LinearMipmapLinearFilter);
  * - the albedo sRGB (SRGB8_ALPHA8, decoded by the sampler), the normal and roughness maps NoColorSpace;
  * - roughness read from G, as three reads a roughness map; the normal map's green means +v, up the body (red, +u, is
