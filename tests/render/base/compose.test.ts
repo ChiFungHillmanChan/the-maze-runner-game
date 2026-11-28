@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { BASE_PROPS } from '../../../src/core/baseLayout';
 import { FELL_ORDER } from '../../../src/people/duties';
 import { BASE_CALLS_HIGH, composeBase, type BaseLook } from '../../../src/render/base/compose';
 import { HOUSE_KINDS, chimneyTops } from '../../../src/render/base/houses';
 import { YARD_KINDS } from '../../../src/render/base/yard';
+import { BASE_SETS } from '../../../src/render/gfx/paint/sets';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, drawCost, tell, tellSky } from '../drawCost';
@@ -121,4 +122,17 @@ test('nothing in it is a light, and every geometry is finite', () => {
     }
   });
   expect(meshes).toBeGreaterThanOrEqual(17);
+});
+
+test('the sets it wears are the base\'s in DRAWN_SETS, which page start paints (R12-1): none missing, none extra', () => {
+  const s = new Surfaces('high', null), asked = new Set<string>();
+  const set = s.set.bind(s);
+  vi.spyOn(s, 'set').mockImplementation((name: string) => {
+    asked.add(name);
+    return set(name);
+  });
+  const layers = vi.spyOn(s, 'layers');
+  composeBase(s);
+  expect([...asked].sort()).toEqual([...BASE_SETS].sort());
+  expect(layers).not.toHaveBeenCalled();
 });
