@@ -3,7 +3,9 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass } from './finishPasses';
+import {
+  FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, compileQuads, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass,
+} from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
 import { ShadowWarm } from './shadowWarm';
 
@@ -399,24 +401,87 @@ export class Finish {
       const compiled = plain();
       this.runCompiled = true;
       this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
-      if (this.passesDue) this.warmPasses(target);
+      if (this.passesDue) this.warmPasses();
       return compiled;
     } finally {
       r.setRenderTarget(before);
     }
   }
 
-  /** compile's warm-up of the passes and the output pass, into targets of their own (see compile). */
-  private warmPasses(target: THREE.WebGLRenderTarget): void {
+  /**
+   * compile's work for the binding in force, as steps, for a drawer that must keep the page painting meanwhile (the
+   * graphics test on the title, R6-7): run them in order, each in a task of its own (an idle slice), awaiting what each
+   * returns; the frames drawn after them compile nothing. The steps:
+   * 1. `plain()` (compileAsync: the programs build off the page where the browser can) for the target the scene is drawn into.
+   * 2. On the passes route while the passes are due: every pass's and the output pass's programs, through compileAsync
+   *    too (compileQuads: the warm-up, every quad compiling and none drawing).
+   * 3. Then the warm-up itself (compile's), whose draws find those programs built.
+   * 4. The shadow pass's warm draw of the bound scene, its main-pass programs ready by then.
+   * A step finds the state as it is when it runs: one whose work is done meanwhile does nothing.
+   */
+  compileSteps(plain: () => Promise<unknown>): readonly (() => Promise<unknown> | void)[] {
     const r = this.renderer;
+    const passesDue = (): boolean => this.current.route === 'passes' && this.passesDue;
+    return [
+      () => {
+        const before = r.getRenderTarget();
+        if (this.current.route === 'passes') {
+          if (this.target === null) this.make();
+          r.setRenderTarget(this.target);
+        }
+        try {
+          const compiled = plain();
+          this.runCompiled = true;
+          return compiled;
+        } finally {
+          r.setRenderTarget(before);
+        }
+      },
+      () => (passesDue() ? this.compilePasses() : undefined),
+      () => {
+        if (!passesDue()) return;
+        const before = r.getRenderTarget();
+        try {
+          this.warmPasses();
+        } finally {
+          r.setRenderTarget(before);
+        }
+      },
+      () => {
+        this.runCompiled = true;
+        if (this.scene !== null && this.camera !== null) this.shadowWarm.warm(r, this.scene, this.camera);
+      },
+    ];
+  }
+
+  /** The warm-up's programs, through compileAsync, none drawn (compileSteps' second step). */
+  private compilePasses(): Promise<unknown> {
+    const r = this.renderer;
+    const before = r.getRenderTarget();
+    try {
+      return compileQuads(r, () => this.runWarmUp());
+    } finally {
+      r.setRenderTarget(before);
+    }
+  }
+
+  /** compile's warm-up of the passes and the output pass, into targets of their own (see compile). */
+  private warmPasses(): void {
+    this.frame = this.renderer.info.render.frame + 1;
+    this.runWarmUp();
+    if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
+    this.passesDue = false;
+  }
+
+  /** Every pass once, whatever the plan, on the scene target, and the output pass into the 1 x 1 scratch. */
+  private runWarmUp(): void {
+    if (this.target === null) this.make();
+    const target = this.target!;
     this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
-    this.frame = r.info.render.frame + 1;
     const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
     const output = this.output!;
     output.renderToScreen = false;
-    output.render(r, this.scratch, shown, 0, false);
-    if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
-    this.passesDue = false;
+    output.render(this.renderer, this.scratch, shown, 0, false);
   }
 
   /**

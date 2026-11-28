@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
 import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
-import { FINISH_LOOK, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
+import { FINISH_LOOK, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { fakeRenderer } from '../fakeRenderer';
@@ -680,6 +680,107 @@ describe('the Finish', () => {
     expect(f.sceneTarget).toBeNull();
     expect(freed).toHaveBeenCalled();
     expect(f.passes).not.toBeNull(); // the passes are kept for the session
+  });
+
+  // R6-7: the graphics test compiles in steps, each a task of its own on the title.
+
+  test('R6-7: within compileQuads a numbered quad compiles its own mesh, for the target in use, and draws nothing', async () => {
+    const fr = fakeRenderer();
+    const r = fr.renderer;
+    const material = new THREE.ShaderMaterial();
+    const numbered = vi.fn();
+    const quad = new NumberedQuad(material, numbered);
+    const mesh = (quad as unknown as { _mesh: unknown })._mesh; // three's FullScreenQuad draws this: a rename fails here
+    expect(mesh).toBeInstanceOf(THREE.Mesh);
+    const target = new THREE.WebGLRenderTarget(4, 4);
+    r.setRenderTarget(target);
+    const ready = compileQuads(r, () => quad.render(r));
+    expect(fr.draws).toEqual([]);
+    expect(numbered).not.toHaveBeenCalled();
+    expect(fr.compileAsyncOf).toEqual([mesh]);
+    expect((mesh as THREE.Mesh).material).toBe(material);
+    expect(fr.compileAsyncs).toEqual([target]);
+    await expect(ready).resolves.toBeDefined();
+    quad.render(r); // outside it, a draw as ever, numbered
+    expect(fr.draws.map((d) => d.scene)).toEqual([mesh]);
+    expect(numbered).toHaveBeenCalledOnce();
+  });
+
+  test('R6-7: compileSteps is compile\'s work in four steps: the scene, the passes\' programs ahead with none drawn, the warm-up\'s draws, the shadow warm draw', async () => {
+    // compile's own work, on a twin, to compare with
+    const twin = rig();
+    twin.scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    twin.f.apply(finishPlan(high, high, true));
+    twin.f.setSize(1920, 1080);
+    twin.r.shadowMap.enabled = true;
+    twin.f.compile(noMaterials);
+    const twinPasses = twin.fr.draws.filter((d) => materialOf(d) !== undefined).map((d) => d.material!.type + d.material!.uuid.length);
+
+    const { f, fr, r, scene } = rig();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    const plain = vi.fn(() => r.compileAsync(scene, new THREE.PerspectiveCamera()));
+    // What each compileAsync was asked for, as it was asked: a quad's mesh takes each pass's material in turn.
+    const asked: { material: unknown; into: THREE.WebGLRenderTarget | null }[] = [];
+    const compileAsync = r.compileAsync.bind(r);
+    r.compileAsync = (o, c) => {
+      asked.push({ material: (o as THREE.Mesh).material, into: r.getRenderTarget() });
+      return compileAsync(o, c);
+    };
+    const steps = f.compileSteps(plain);
+    expect(steps).toHaveLength(4);
+    expect(plain).not.toHaveBeenCalled(); // nothing till a step runs
+
+    await steps[0]();
+    expect(plain).toHaveBeenCalledOnce();
+    expect(fr.compileAsyncs).toEqual([f.sceneTarget]); // for the scene target, as compile's
+    expect(fr.draws).toEqual([]);
+    expect(r.getRenderTarget()).toBeNull();
+    expect(f.hold().runCompiled).toBe(true);
+
+    const from = asked.length;
+    await steps[1]();
+    expect(fr.draws).toEqual([]); // the passes' programs compile, and nothing is drawn
+    const ahead = asked.slice(from).map((a) => a.material);
+    const aheadInto = asked.slice(from).map((a) => a.into);
+    expect(ahead.length).toBeGreaterThan(5);
+    expect(r.getRenderTarget()).toBeNull();
+
+    await steps[2]();
+    const drawn = fr.draws.filter((d) => materialOf(d) !== undefined);
+    // the warm-up's draws, each material compiled ahead for the very target it draws into, in the same order
+    expect(drawn.map((d) => d.material)).toEqual(ahead);
+    expect(drawn.map((d) => d.target)).toEqual(aheadInto);
+    expect(drawn.map((d) => d.material!.type + d.material!.uuid.length)).toEqual(twinPasses); // the same as compile's
+    expect(drawn.some((d) => d.target === null)).toBe(false); // never the canvas
+    expect(f.hold().passesDue).toBe(false);
+    expect(fr.draws.some((d) => d.scene === scene)).toBe(false);
+
+    await steps[3]();
+    const warm = fr.draws.filter((d) => d.scene === scene);
+    expect(warm).toHaveLength(1); // the shadow pass's warm draw, offscreen
+    expect([warm[0].target!.width, warm[0].target!.height]).toEqual([1, 1]);
+    expect(r.getRenderTarget()).toBeNull();
+
+    // a second round finds the work done: the scene compiles again, and no pass, no warm draw
+    const after = fr.draws.length;
+    for (const step of f.compileSteps(plain)) await step();
+    expect(fr.draws.length).toBe(after);
+    expect(plain).toHaveBeenCalledTimes(2);
+  });
+
+  test('R6-7: on the direct route compileSteps compiles for the canvas, and warms no pass', async () => {
+    const { f, fr, r, scene } = rig();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    f.apply(finishPlan(low, low, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    for (const step of f.compileSteps(() => r.compileAsync(scene, new THREE.PerspectiveCamera()))) await step();
+    expect(fr.compileAsyncs).toEqual([null]);
+    expect(fr.draws.filter((d) => materialOf(d) !== undefined)).toEqual([]);
+    expect(fr.draws.filter((d) => d.scene === scene)).toHaveLength(1); // the shadow warm draw
   });
 
   test('R6-1: restore never calls warmed what is not: passes due when it let go are still due', () => {
