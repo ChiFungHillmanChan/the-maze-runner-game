@@ -69,11 +69,19 @@ export interface SceneKit {
   draw(): void;
   /**
    * The fog's colour this frame's draw writes, into `out`, which it returns: placedFog from the Sky last applied and the
-   * camera as it stands now (where placeEye or placeCamera put it), times a scene's dark (dimLights). Changes nothing and
-   * makes nothing; before the first applySky, the scene's fog colour as it is. For what draws its own haze from the fog
-   * (the wall dust) after the camera is placed, so it never lags the draw by a frame (SR-5).
+   * camera as it stands now (where placeEye or placeCamera put it), or the Sky's own while keepSkyFog holds, times a
+   * scene's dark (dimLights). Changes nothing and makes nothing; before the first applySky, the scene's fog colour as it
+   * is. For what draws its own haze from the fog (the wall dust) after the camera is placed, so it never lags the draw by
+   * a frame (SR-5).
    */
   placedFogColor(out: THREE.Color): THREE.Color;
+  /**
+   * The ending's switch (stage 3 Task 15, desktop-3a's ruling (b)): on, the fog, the sky dome's low haze and
+   * placedFogColor are the Sky's own colour wherever the camera stands, times a scene's dark as ever; off, they are placed
+   * by where it stands (placedFog). It holds until it is changed. Game sets it each frame as it picks the ending's light
+   * (beyondShown), so the slope beyond the exit keeps its Sky's fog, not the exit door's corridor colour.
+   */
+  keepSkyFog(on: boolean): void;
   /**
    * Compiles every material in the scene, a hidden mesh's too, for the target it is drawn into, and the Finish's
    * passes, without waiting on each shader where the browser can (renderer.compileAsync, through the Finish). In three
@@ -288,6 +296,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   let skyNow: Sky | null = null; // the Sky last applied, by reference: the draw places the fog from it (Task 15)
   let fogK = 1; // a scene's dark on the fog this frame (dimLights' k), written, never multiplied in; 1 with none
   const placed = new THREE.Color(); // the placed fog's colour: made once, written each draw
+  let skyFog = false; // the ending's (keepSkyFog): the fog the Sky's own wherever the camera stands, not placed
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
   const lightShare: LightShare = { night: 0, dim: 1, sun: 1 }; // the grade's vignette's light, this frame's (R3-17)
   /** The aware things (gfx/aware) in the scene, as they joined it: the scene hooks tell them the sky and the values. */
@@ -456,12 +465,14 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
    */
   const placeFog = (): void => {
     if (skyNow === null) return;
-    placedFog(skyNow, camera.position.x, camera.position.z, placed);
+    fogHere(skyNow, placed);
     sky.setLow(placed);
     fog.color.copy(placed).multiplyScalar(fogK);
   };
-  const placedFogColor = (out: THREE.Color): THREE.Color =>
-    skyNow === null ? out.copy(fog.color) : placedFog(skyNow, camera.position.x, camera.position.z, out).multiplyScalar(fogK);
+  /** The fog's colour where the camera stands, undimmed, into `out`: placedFog, or the Sky's own while keepSkyFog holds. */
+  const fogHere = (s: Sky, out: THREE.Color): THREE.Color => (skyFog ? out.setHex(s.fogColor) : placedFog(s, camera.position.x, camera.position.z, out));
+  const placedFogColor = (out: THREE.Color): THREE.Color => (skyNow === null ? out.copy(fog.color) : fogHere(skyNow, out).multiplyScalar(fogK));
+  const keepSkyFog = (on: boolean): void => void (skyFog = on);
   const draw = (): void => {
     tellEye(); // after placeEye or placeCamera, before the frame: each aware thing hears where the eye is now
     placeFog(); // and the fog is the new place's on a cut's first frame (story rule 1)
@@ -558,7 +569,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   return {
     renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern,
-    draw, placedFogColor, compile,
+    draw, placedFogColor, keepSkyFog, compile,
     fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };
 }
