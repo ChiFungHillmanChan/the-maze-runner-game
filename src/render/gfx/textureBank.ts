@@ -177,7 +177,7 @@ export class TextureBank {
    */
   private async pump(): Promise<void> {
     this.pumping = true;
-    const started = this.deps.now();
+    let since = this.deps.now(); // the run's time is counted as each key is in, so a prepare that resolves sees its own
     try {
       const cache = await this.deps.cache.catch(() => null);
       let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
@@ -233,12 +233,15 @@ export class TextureBank {
           if (data) this.settle(key, data);
           else this.fail(key);
         }
+        const now = this.deps.now();
+        this.tookMs += now - since;
+        since = now;
         job.finish();
       }
       worker?.close();
       closeLate?.();
     } finally {
-      this.tookMs += this.deps.now() - started;
+      this.tookMs += this.deps.now() - since;
       this.pumping = false;
     }
   }

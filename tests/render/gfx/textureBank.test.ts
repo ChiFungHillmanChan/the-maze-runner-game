@@ -641,6 +641,24 @@ test("a painter that throws fails its key alone (P18): its whenReady hears so, p
   expect(fnv(here.ready('groove')!)).toBe(PINNED.groove);
 });
 
+test("the dev console's line counts a run's time as each key is in: the textures' prepare sees theirs while a set still paints on its worker", async () => {
+  const { worker, answer } = heldWorker();
+  const { cache } = memoryCache(Object.fromEntries(PAINT_NAMES.map((k) => [k, paintAll(k)])));
+  let t = 0;
+  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now: () => (t += 5), rest: async () => {} });
+  const ms = (line: string): number => Number(/\((\d+) ms\)$/.exec(line)![1]);
+  let line = '';
+  const legacy = bank.prepare(PAINT_NAMES).then(() => (line = bank.summary())); // main.ts's line
+  const sets = bank.prepare(['check@64']); // joins the same run, held in the worker
+  await legacy;
+  expect(line).toMatch(/^7 cached \(\d+ ms\)$/);
+  expect(ms(line)).toBeGreaterThan(0);
+  await settle();
+  answer(0);
+  await sets;
+  expect(ms(bank.summary())).toBeGreaterThan(ms(line));
+});
+
 test("the session's bank: none until one is started", () => {
   expect(sessionBank()).toBeNull();
   const { now, rest } = clock();
