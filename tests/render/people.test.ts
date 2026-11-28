@@ -347,8 +347,8 @@ test('eighteen people near cost eighteen draws and one for their faces; far, eig
   v.update(arc(3), camera(), 1 / 60, 'high');
   expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
   expect(v.faces.mesh.count).toBe(CAST.length);
-  // Every one of them is within draw.shadow, so the SHADOW_CASTERS nearest cast; the faces cast nothing.
-  expect(drawCost(v)).toMatchObject({ draws: CAST.length + 1, casting: SHADOW_CASTERS });
+  // Every one of them is within draw.shadow, and the cap is the whole cast, so all of them cast; the faces cast nothing.
+  expect(drawCost(v)).toMatchObject({ draws: CAST.length + 1, casting: CAST.length });
   v.update(arc(40), camera(), 1 / 60, 'high');
   expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
   expect(v.faces.mesh.count).toBe(0);
@@ -667,19 +667,33 @@ test("faces go on nearest first, each at its head as posed this frame", () => {
   expect(new THREE.Vector3().setFromMatrixPosition(now).x - was.x).toBeGreaterThan(0.5);
 });
 
-test('on High the twelve nearest cast a shadow, ties by id', () => {
+test('the shadow cap is the whole cast (stage 4 Task 11): it never binds, so nobody swaps a shadow in a crowd', () => {
+  expect(SHADOW_CASTERS).toBe(CAST.length);
   const v = new PeopleView();
+  v.setKit(kit());
+  const ids = CAST.map((d) => d.id);
+  // Everyone on one spot 5 m out, and then the last by id a metre nearer: everyone casts both times.
+  const poses = ids.map((id) => standing(id, 0, -5));
+  v.update(poses, camera(), 1 / 60, 'high');
+  expect(ids.filter((id) => v.figure(id)!.mesh.castShadow)).toEqual(ids);
+  v.update(poses.map((p, i) => (i === ids.length - 1 ? standing(p.id, 0, -4) : p)), camera(), 1 / 60, 'high');
+  expect(ids.filter((id) => v.figure(id)!.mesh.castShadow)).toEqual(ids);
+});
+
+// The ranking is the lever (SHADOW_CASTERS' take-back): proved at 12, Task 10's cap.
+test.each([12])('on High, with the cap at %i, the nearest cast a shadow, ties by id', (cap) => {
+  const v = new PeopleView(cap);
   v.setKit(kit());
   const ids = CAST.map((d) => d.id), byId = [...ids].sort();
   const casting = () => ids.filter((id) => v.figure(id)!.mesh.castShadow).sort();
   // Everyone on one spot 5 m out: all as near, so the ids decide.
   const poses = ids.map((id) => standing(id, 0, -5));
   v.update(poses, camera(), 1 / 60, 'high');
-  expect(casting()).toEqual(byId.slice(0, SHADOW_CASTERS));
-  // The last by id steps a metre nearer: now the nearest, they cast, and the twelfth by id no longer does.
+  expect(casting()).toEqual(byId.slice(0, cap));
+  // The last by id steps a metre nearer: now the nearest, they cast, and the cap-th by id no longer does.
   const last = byId.at(-1)!;
   v.update(poses.map((p) => (p.id === last ? standing(last, 0, -4) : p)), camera(), 1 / 60, 'high');
-  expect(casting()).toEqual([...byId.slice(0, SHADOW_CASTERS - 1), last].sort());
+  expect(casting()).toEqual([...byId.slice(0, cap - 1), last].sort());
   // Beyond draw.shadow nobody casts, nor anyone off High.
   v.update(ids.map((id) => standing(id, 0, -(DRAW.shadow + 1))), camera(), 1 / 60, 'high');
   expect(casting()).toEqual([]);
