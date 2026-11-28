@@ -1,0 +1,261 @@
+import * as THREE from 'three';
+import { CONFIG } from '../../config';
+import { MID } from '../../core/grid';
+import { makeAware } from '../gfx/aware';
+import { ivyLeafUV } from '../gfx/paint/mazeCards';
+import type { GraphicsValues } from '../gfx/settings';
+import { KIT, KIT_KINDS, LEAF_BOX, ROCK_SEED, STONE_SEED, fillCell, slotOf, type KitKind, type KitLevel } from './pure/kit';
+import type { MazeLayout } from './pure/layout';
+import { chunkyBox, plantGeo, rockGeo, tuftGeo } from './shapes';
+
+// The near detail (stage 3 Task 8, ruling M1): rubble against the plinth, the plinth's stones, grass tufts and plants at the
+// wall's foot and in the floor, ivy leaves on the face's own ivy and mist sheets, in the cells round the eye. Each kind is
+// one InstancedMesh, one draw (rocks and leaves cast, so two more in the shadow pass), sized for the farthest level: 49
+// cells, each a block of the kind's `per` instances. A cell's block is its slot, slotOf of the cell: toroidal, so a cell
+// keeps its block while it stays in reach, and a step into the next cell rewrites only the row or column that came into
+// reach (seven blocks a kind; thirteen on a diagonal). A jump, or a change of Detail distance, rewrites every block.
+//
+// Weak machines (Global Constraints): the eye runs every frame and makes nothing — the matrices, the tints, the held cells
+// and the upload ranges are all made here, once. A crossing writes 2,030 instances at `far` (seven cells of 290), a jump or
+// a change of level 14,210; between them it writes none. Only the blocks written go up to the GPU: each block has its own
+// range object, pushed onto three's list once until the renderer takes the list (three merges and clears it in place). A
+// change of level marks one range over all it draws. Nothing compiles in play: every mesh is built with its colour
+// attribute, so the program it draws with is the one it is first drawn with, and a count of 0 still draws (and compiles) at
+// the warm draw.
+//
+// Culling: every mesh has frustumCulled false. Its instances lie in the 7 × 7 cells round the eye, a square 28 m wide with
+// the eye in its middle cell, so any bounds would hold the camera and no frustum would ever leave them out; and the bounds
+// would cost a pass over up to 9,800 matrices at each refill. Each light's shadow pass draws the two that cast as well.
+
+/** What each kind wears. The caller owns them (they may be shared); `owned` is what dispose frees. */
+export interface NearMaterials {
+  readonly rocks: THREE.Material;
+  readonly stones: THREE.Material;
+  readonly tufts: THREE.Material;
+  readonly plants: THREE.Material;
+  readonly leaves: THREE.Material;
+  readonly mist: THREE.Material;
+}
+
+/** Each kind's mesh, by name. */
+export const NEAR_MESH: Readonly<Record<KitKind, string>> = Object.freeze({
+  rocks: 'nearRocks', stones: 'nearStones', tufts: 'nearTufts', plants: 'nearPlants', leaves: 'nearLeaves', mist: 'mazeMist',
+});
+
+/** Cells a kind's mesh holds: the farthest level's square. */
+const SLOTS = (2 * KIT.far.reach + 1) ** 2;
+const MIST = KIT_KINDS.indexOf('mist');
+
+/**
+ * The ivy leaf's quad: the blade's box of Task 6's leaf card (IVY_LEAF_BOX, 162 × 148 texels), LEAF_BOX.w wide and LEAF_BOX.h
+ * high at card size 1, facing +z, the blade's base at the origin and its tip up. Its UVs are ivyLeafUV's, for the game's
+ * DataTexture (flipY false, row 0 at v = 0, so v0 is the tip): the quad's v runs up, so its foot is v1 and its top v0. The
+ * petiole below the box is left out (LEAF_BOX).
+ */
+export function leafGeo(): THREE.BufferGeometry {
+  const { u0, v0, u1, v1 } = ivyLeafUV(), w = LEAF_BOX.w / 2, h = LEAF_BOX.h;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, w, h, 0, -w, h, 0], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([u0, v1, u1, v1, u1, v0, u0, v0], 2));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+}
+
+/** A range of an attribute that is to go up, made once: three's list holds it until the renderer takes the list. */
+interface Range { start: number; count: number }
+
+/** One attribute's uploads: a range for each slot's block, one for all, and which of them are on three's list. */
+interface Uploads {
+  readonly attr: THREE.InstancedBufferAttribute;
+  readonly size: number;
+  readonly slot: readonly Range[];
+  readonly all: Range;
+  readonly onList: Uint8Array;
+  allOnList: boolean;
+}
+
+function uploads(attr: THREE.InstancedBufferAttribute): Uploads {
+  const slot: Range[] = [];
+  for (let i = 0; i < SLOTS; i++) slot.push({ start: 0, count: 0 });
+  return { attr, size: attr.itemSize, slot, all: { start: 0, count: 0 }, onList: new Uint8Array(SLOTS), allOnList: false };
+}
+
+export class NearDetail extends THREE.Group {
+  /** Instances the last eye wrote (filled or cleared), of every kind. */
+  get written(): number { return this.wrote; }
+
+  private readonly meshes: THREE.InstancedMesh[] = [];
+  private readonly matrices: Float32Array[] = [];
+  private readonly tints: Float32Array[] = [];
+  private readonly marks: Uploads[] = [];
+  /** The cell each slot holds; NaN when it holds none. */
+  private readonly heldX = new Float64Array(SLOTS).fill(NaN);
+  private readonly heldZ = new Float64Array(SLOTS).fill(NaN);
+  /** The level told, the level drawn (null until the first eye), whether the sheets draw. */
+  private want: KitLevel = KIT.near;
+  private level: KitLevel | null = null;
+  private sheets = false;
+  /** The eye's cell; NaN when it is nowhere. Whether everything is cleared. */
+  private cx = NaN;
+  private cz = NaN;
+  private blank = true;
+  private wrote = 0;
+  private disposed = false;
+
+  constructor(private readonly layout: MazeLayout, materials: NearMaterials, private readonly owned?: { dispose(): void }) {
+    super();
+    this.name = 'nearDetail';
+    const geos: Record<KitKind, THREE.BufferGeometry> = {
+      rocks: rockGeo(ROCK_SEED), stones: chunkyBox(STONE_SEED), tufts: tuftGeo(), plants: plantGeo(), leaves: leafGeo(),
+      mist: new THREE.PlaneGeometry(1, 1),
+    };
+    for (const k of KIT_KINDS) {
+      const cap = SLOTS * KIT.far.per[k], mesh = new THREE.InstancedMesh(geos[k], materials[k], cap);
+      mesh.name = NEAR_MESH[k];
+      (mesh.instanceMatrix.array as Float32Array).fill(0); // the constructor set them to the identity: none stands yet
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      mesh.castShadow = k === 'rocks' || k === 'leaves';
+      mesh.receiveShadow = k !== 'mist';
+      this.meshes.push(mesh);
+      this.matrices.push(mesh.instanceMatrix.array as Float32Array);
+      this.tints.push(mesh.instanceColor.array as Float32Array);
+      this.marks.push(uploads(mesh.instanceMatrix), uploads(mesh.instanceColor));
+      this.add(mesh);
+    }
+    makeAware(this, { graphics: (v) => this.graphics(v), eye: (x, z) => this.eye(x, z) });
+  }
+
+  /** Detail distance picks the level (drawn from the next eye on); fx low hides the sheets at once. Writes nothing. */
+  graphics(v: Readonly<GraphicsValues>): void {
+    this.want = KIT[v.detail];
+    this.sheets = v.fx !== 'low';
+    this.countSheets();
+  }
+
+  /** The sheets drawn: all the level's, or none at fx low (they are filled either way, so turning them on writes nothing). */
+  private countSheets(): void {
+    const l = this.level, w = l === null ? 0 : 2 * l.reach + 1;
+    this.meshes[MIST].count = this.sheets && l !== null ? w * w * l.per.mist : 0;
+  }
+
+  // ---- the update path: eye and everything it calls. It makes no object, array, closure or string. -------------------------
+
+  /** Where the eye is, before each draw: refills the slots that now hold another cell, or all of them after a jump or a change of level. */
+  eye(x: number, z: number): void {
+    this.wrote = 0;
+    const want = this.want, r = want.reach, n = this.layout.n;
+    const cx = Math.floor(x / CONFIG.CELL + 0.5) + MID, cz = Math.floor(z / CONFIG.CELL + 0.5) + MID;
+    // Nowhere (not a number, or so far that no cell in reach is on the grid): nothing stands. Cleared once.
+    if (!Number.isFinite(cx) || !Number.isFinite(cz) || cx + r < 0 || cz + r < 0 || cx - r > n - 1 || cz - r > n - 1) {
+      if (want !== this.level) this.apply();
+      if (!this.blank) this.clearAll();
+      return;
+    }
+    if (want !== this.level) this.apply();
+    else if (cx === this.cx && cz === this.cz) return;
+    this.cx = cx;
+    this.cz = cz;
+    this.blank = false;
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const s = slotOf(cx + dx, cz + dz, r);
+        if (this.heldX[s] === cx + dx && this.heldZ[s] === cz + dz) continue;
+        this.refill(s, cx + dx, cz + dz);
+      }
+    }
+  }
+
+  /** Draws the level told: its counts, every slot empty, one range over all it draws. The eye then fills every slot. */
+  private apply(): void {
+    const l = this.want, w = 2 * l.reach + 1;
+    this.level = l;
+    for (let k = 0; k < KIT_KINDS.length; k++) {
+      const per = l.per[KIT_KINDS[k]];
+      this.meshes[k].count = w * w * per;
+      this.markWhole(this.marks[k * 2], w * w * per);
+      this.markWhole(this.marks[k * 2 + 1], w * w * per);
+    }
+    this.countSheets();
+    this.heldX.fill(NaN);
+    this.heldZ.fill(NaN);
+    this.cx = NaN;
+    this.cz = NaN;
+  }
+
+  /** Writes cell (x, z) into slot `s` of every kind, and marks the blocks for upload. */
+  private refill(s: number, x: number, z: number): void {
+    const l = this.level!;
+    for (let k = 0; k < KIT_KINDS.length; k++) {
+      const per = l.per[KIT_KINDS[k]];
+      if (per === 0) continue;
+      fillCell(KIT_KINDS[k], this.layout, x, z, per, this.matrices[k], s * per, this.tints[k]);
+      this.mark(this.marks[k * 2], s, per);
+      this.mark(this.marks[k * 2 + 1], s, per);
+      this.wrote += per;
+    }
+    this.heldX[s] = x;
+    this.heldZ[s] = z;
+  }
+
+  /** Puts slot `s`'s block (of `per` instances) on three's list, unless it, or the range over all, is on it already. */
+  private mark(u: Uploads, s: number, per: number): void {
+    if (u.attr.updateRanges.length === 0) { // the renderer has taken the list (or none was made): nothing of ours is on it
+      u.onList.fill(0);
+      u.allOnList = false;
+    }
+    u.attr.needsUpdate = true;
+    if (u.allOnList || u.onList[s] === 1) return;
+    const range = u.slot[s];
+    range.start = s * per * u.size; // set again each time: three's merge changes a range's count in place
+    range.count = per * u.size;
+    u.attr.updateRanges.push(range);
+    u.onList[s] = 1;
+  }
+
+  /** Puts one range over the first `instances` on three's list, in place of any there. */
+  private markWhole(u: Uploads, instances: number): void {
+    u.attr.clearUpdateRanges();
+    u.onList.fill(0);
+    u.all.start = 0;
+    u.all.count = instances * u.size;
+    u.attr.updateRanges.push(u.all);
+    u.allOnList = true;
+    u.attr.needsUpdate = true;
+  }
+
+  /** Nothing stands: every instance sixteen zeros, every slot empty. */
+  private clearAll(): void {
+    const l = this.level!, w = 2 * l.reach + 1;
+    for (let k = 0; k < KIT_KINDS.length; k++) {
+      const per = l.per[KIT_KINDS[k]];
+      this.matrices[k].fill(0);
+      this.tints[k].fill(0);
+      this.markWhole(this.marks[k * 2], w * w * per);
+      this.markWhole(this.marks[k * 2 + 1], w * w * per);
+      this.wrote += w * w * per;
+    }
+    this.heldX.fill(NaN);
+    this.heldZ.fill(NaN);
+    this.cx = NaN;
+    this.cz = NaN;
+    this.blank = true;
+  }
+
+  // ---- end of the update path --------------------------------------------------------------------------------------------
+
+  /** Frees the meshes, their geometries and `owned`, once. The materials are the caller's. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const m of this.meshes) {
+      m.geometry.dispose();
+      m.dispose();
+    }
+    this.owned?.dispose();
+  }
+}
