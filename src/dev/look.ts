@@ -34,6 +34,21 @@ export function lookViews(exhibits: readonly string[], only: string | null): str
   return all.filter((v) => wanted.includes(v));
 }
 
+/** The longest a look page waits for its textures and an exhibit's loads before it shoots with what has arrived, by default. */
+export const LOOK_WAIT_MS = 30_000;
+
+/**
+ * ?wait= (seconds, as given; null when absent): how long the page waits for its textures before it shoots with what has
+ * arrived. LOOK_WAIT_MS when absent; under load that is too short and stand-ins are shot, so a run that must not shoot
+ * them asks for longer. Anything but a positive number of seconds is an error naming it.
+ */
+export function lookWaitMs(wait: string | null): number {
+  if (wait === null) return LOOK_WAIT_MS;
+  const s = Number(wait);
+  if (wait.trim() === '' || !Number.isFinite(s) || s <= 0) throw new Error(`?wait= is seconds to wait for the textures, not '${wait}'`);
+  return s * 1000;
+}
+
 /** The look pages, by ?look= value: 1 is the base look page, maze the maze look page (src/dev/mazelook.ts). */
 const LOOK_PAGES: Readonly<Record<string, string>> = { '1': '/baselook.html', maze: '/mazelook.html' };
 
