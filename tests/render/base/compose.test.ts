@@ -6,8 +6,9 @@ import { FELL_ORDER } from '../../../src/people/duties';
 import { BASE_CALLS_HIGH, composeBase, type BaseLook } from '../../../src/render/base/compose';
 import { HOUSE_KINDS, chimneyTops } from '../../../src/render/base/houses';
 import { YARD_KINDS } from '../../../src/render/base/yard';
+import { BedsView } from '../../../src/render/crops';
 import { BASE_SETS } from '../../../src/render/gfx/paint/sets';
-import { Surfaces } from '../../../src/render/gfx/surfaces';
+import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, drawCost, tell, tellSky } from '../drawCost';
 
@@ -124,7 +125,7 @@ test('nothing in it is a light, and every geometry is finite', () => {
   expect(meshes).toBeGreaterThanOrEqual(17);
 });
 
-test('the sets it wears are the base\'s in DRAWN_SETS, which page start paints (R12-1): none missing, none extra', () => {
+test('the sets it and the fields wear are the base\'s in DRAWN_SETS, which page start paints (R12-1): none missing, none extra', () => {
   const s = new Surfaces('high', null), asked = new Set<string>();
   const set = s.set.bind(s);
   vi.spyOn(s, 'set').mockImplementation((name: string) => {
@@ -133,6 +134,14 @@ test('the sets it wears are the base\'s in DRAWN_SETS, which page start paints (
   });
   const layers = vi.spyOn(s, 'layers');
   composeBase(s);
-  expect([...asked].sort()).toEqual([...BASE_SETS].sort());
   expect(layers).not.toHaveBeenCalled();
+  // The fields' beds (render/crops' BedsView, which the run's duties build) wear the session's sets.
+  const session = sessionSurfaces(), own = session.set.bind(session);
+  const spy = vi.spyOn(session, 'set').mockImplementation((name: string) => {
+    asked.add(name);
+    return own(name);
+  });
+  new BedsView();
+  spy.mockRestore();
+  expect([...asked].sort()).toEqual([...BASE_SETS].sort());
 });

@@ -59,11 +59,13 @@ export function setKey(name: string, q: Quality): PaintKey {
 }
 
 /**
- * The sets the base in look C wears (render/base/compose), as a new run's first view needs them: the houses' five slots,
- * the ground (the grass's mask, the paths' dirt and edge), the trees' bark and cards, and the fire's two sprites.
+ * The sets the base in look C wears (render/base/compose, and the fields' beds, render/crops' BedsView), as a new run's first
+ * view needs them: the houses' five slots, the ground (the grass's mask, the paths' dirt and edge), the trees' bark and cards,
+ * the fire's two sprites, and the fields' soil.
  */
 export const BASE_SETS: readonly string[] = Object.freeze([
   'plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot',
+  'soil',
 ]);
 
 /**
