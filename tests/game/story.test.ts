@@ -158,7 +158,7 @@ function rig(o: RigOptions = {}) {
   const panel = new Panel();
   const host: PeopleHost = {
     seed: SEED, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130), characters: new Promise(() => {}),
-    compile: () => {}, timePoint: () => tp, timeScale: () => 1, tier: () => 'high', player, people, dialogue: panel,
+    compile: () => Promise.resolve(), timePoint: () => tp, timeScale: () => 1, tier: () => 'high', player, people, dialogue: panel,
     audio: { murmur: () => {}, hush: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {}, journalOpen: () => false,
   };
   const crowd = new PeopleSystem(host);

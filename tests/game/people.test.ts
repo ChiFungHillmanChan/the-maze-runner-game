@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { COMPILE_DEADLINE_MS, PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { QUIET_TIMEOUT_MS } from '../../src/render/gfx/startup';
 import { talkAnchors } from '../../src/game/interact';
 import type { StepFrame } from '../../src/game/system';
 import { BODY_IDS } from '../../src/people/bodies';
@@ -43,7 +44,7 @@ class FakePanel implements TalkPanel {
 /** A run as the people system sees it: `h` is what a test moves, `ph` the host the system is given. */
 function host(characters: Promise<CharacterKit>) {
   const h = {
-    tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn(),
+    tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn((): Promise<unknown> => Promise.resolve()),
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130),
     people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), hush: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
     touch: false, journal: false,
@@ -57,6 +58,7 @@ function host(characters: Promise<CharacterKit>) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -86,6 +88,93 @@ test('the figures join once the characters are in, and the scene is compiled onc
   expect(h.compile).toHaveBeenCalledTimes(1);
   people.dispose();
   expect(h.scene.children).not.toContain(people.view);
+});
+
+test("nobody is drawn or answers until the kit's compile settles (ruling (a))", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  let compiled!: () => void;
+  h.compile.mockImplementation(() => new Promise<void>((done) => (compiled = done)));
+  const people = new PeopleSystem(ph);
+  await settle();
+  expect(h.compile).toHaveBeenCalledTimes(1);
+  // Rook staged in front of the camera (at the origin, looking north), 3 m out.
+  people.stage('scene', [{ id: 'rook', x: 0, z: -3, yaw: 0, motion: 'idle' }]);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(false);
+  expect(people.anchors()).toEqual([]);
+  compiled();
+  await settle();
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(true);
+  expect(people.anchors().some((a) => a.target.kind === 'talk' && a.target.npc === 'rook')).toBe(true);
+  people.dispose();
+});
+
+/** Rook staged 3 m in front of the host's camera (at the origin, looking north): in view and answering once the figures are in. */
+function rookInFront(people: PeopleSystem): void {
+  people.stage('scene', [{ id: 'rook', x: 0, z: -3, yaw: 0, motion: 'idle' }]);
+}
+const rookAnswers = (people: PeopleSystem): boolean => people.anchors().some((a) => a.target.kind === 'talk' && a.target.npc === 'rook');
+
+test("a compile that never settles holds the figures COMPILE_DEADLINE_MS of page time, the graphics load test's bound, logged once", async () => {
+  expect(COMPILE_DEADLINE_MS).toBe(QUIET_TIMEOUT_MS);
+  expect(COMPILE_DEADLINE_MS).toBe(10_000);
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { h, ph } = host(Promise.resolve(kit()));
+  h.compile.mockImplementation(() => new Promise<void>(() => {})); // never settles
+  const people = new PeopleSystem(ph);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.compile).toHaveBeenCalledTimes(1);
+  rookInFront(people);
+  await vi.advanceTimersByTimeAsync(COMPILE_DEADLINE_MS - 1);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(false);
+  expect(rookAnswers(people)).toBe(false);
+  expect(warn).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(true);
+  expect(rookAnswers(people)).toBe(true);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0][0])).toContain('10 s');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(warn).toHaveBeenCalledTimes(1); // once
+  people.dispose();
+});
+
+test('a compile that settles in time leaves no deadline behind, and an ended run hears nothing from one', async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const settled = host(Promise.resolve(kit()));
+  const a = new PeopleSystem(settled.ph);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0); // the compile settled first: settleWithin cleared the timer
+  a.dispose();
+  const never = host(Promise.resolve(kit()));
+  never.h.compile.mockImplementation(() => new Promise<void>(() => {}));
+  const b = new PeopleSystem(never.ph);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  b.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(COMPILE_DEADLINE_MS * 2);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('a compile that throws counts as settled: the figures show and answer, and the throw is logged once', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { h, ph } = host(Promise.resolve(kit()));
+  h.compile.mockImplementation(() => { throw new Error('no context'); });
+  const people = new PeopleSystem(ph);
+  await settle();
+  expect(h.compile).toHaveBeenCalledTimes(1);
+  expect(error).toHaveBeenCalledTimes(1);
+  rookInFront(people);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(true);
+  expect(rookAnswers(people)).toBe(true);
+  people.dispose();
 });
 
 test('a failed load leaves the run playing on without figures', async () => {
