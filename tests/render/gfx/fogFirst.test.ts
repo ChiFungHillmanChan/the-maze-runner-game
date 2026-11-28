@@ -151,9 +151,11 @@ function worstGap(canvasOf: typeof canvas): number {
 }
 
 test('with the twin: the canvas\'s arithmetic equals the scene target\'s, at every colour, fog amount and exposure', () => {
-  // The order alone: with the fog colour handed over exactly, the two routes are one sum.
-  const exact = (L: readonly number[], F: readonly number[], f: number, e: number): number[] => encode(acesFilmic(mix(L, F, f), e, []));
-  expect(worstGap(exact)).toBeLessThan(1e-9);
+  // The scene target's sum, pinned at one point of the night (its fog and exposure, a warm dark, two thirds fogged), so
+  // a change to the mix, the tone mapping or the encode shows here, not only as the two routes moving together.
+  const night = MOMENTS[4], warmDark = [0.02, 0.012, 0.006];
+  expect(night).toEqual({ fog: 0x0c1424, e: 1.6 });
+  target(warmDark, linearOf(night.fog), 0.66, night.e).forEach((c, i) => expect(c).toBeCloseTo([0.0556016, 0.0520740, 0.0852054][i], 6));
   // As three runs it: the colour encoded in JS (exponent 0.41666) and decoded in GLSL (2.4) is not quite itself again,
   // by under 1e-5 of display range (a four-hundredth of an 8-bit step). That is all that parts the routes.
   expect(worstGap(canvas)).toBeLessThan(2e-5);

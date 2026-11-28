@@ -11,8 +11,8 @@ import {
 // and gone at night, and the mockup's painted night dome, then mixes in the haze, which is the fog's own colour toward
 // the horizon (R4-4), all in linear light before tone mapping (R4-3). Over it, 2,400 stars and a moon, both faded by
 // the same haze. All of it is at infinity: a rotation-only view and depth on the far plane, so the night's 35 m far
-// plane never cuts it, and it writes no depth, takes no fog, and is drawn first, behind the world and the ending's dawn
-// sky (renderOrder -1). Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a
+// plane never cuts it, and it writes no depth, takes no fog, and is drawn first (the dome at DOME_ORDER -3, the stars and
+// the moon at OVER_DOME_ORDER -2), behind the world and the ending's dawn sky (which draws at -1). Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a
 // still sky. envScene holds a second dome on the same uniforms with no sun disc, moon or stars, for the environment
 // light (Task 5).
 

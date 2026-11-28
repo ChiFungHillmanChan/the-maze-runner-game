@@ -655,11 +655,15 @@ export class Finish {
       this.shadowWarm.warm(this.renderer, scene, camera);
       return;
     }
-    compiled.then(() => {
-      if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
-      // In flight when the Finish was lent (the people's kit, as Test again begins): the run's, warmed at restore.
-      else if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) this.lentCompiles.push(true);
-    }, () => {}); // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
+    compiled
+      .then(() => {
+        if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+        // In flight when the Finish was lent (the people's kit, as Test again begins): the run's, warmed at restore.
+        else if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) this.lentCompiles.push(true);
+      }, () => {}) // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
+      // A throw from the warm draw itself (a context lost between the compile and the warm) has no one to hear it: the
+      // warm only builds programs ahead, and a restored context builds its programs again as they are drawn.
+      .then(undefined, () => {}); // (a PromiseLike: no catch)
   }
 
   /**

@@ -176,9 +176,10 @@ export const BAKE_WAIT_SLICES = 30;
  * (EnvBaker.release: they are built) ends there. Asked again meanwhile, warmEnv hands back the part to come (a test that
  * stopped midway leaves the rest to the start-up warm). The dome is kept until the first build on the renderer has
  * baked with its own (EnvBaker.release), so the sky program it compiled is still there for it (R5-14). On a lost context
- * warmEnv and its parts do nothing (undefined); once it is back, warmEnv begins, or hands back the part to come. A draw
- * that throws in a part's bake throws from that part once the bake has put all back (bakeThrough); in the first, with
- * its dome freed.
+ * warmEnv and its parts do nothing (undefined); once it is back, a call of warmEnv begins, or hands back the part to come.
+ * Only the graphics test calls it again (probe.ts); the start-up warm does not, so in play the first build pays the
+ * rest. A draw that throws in a part's bake throws from that part once the bake has put all back (bakeThrough); in the
+ * first, with its dome freed.
  */
 export function warmEnv(renderer: THREE.WebGLRenderer): WarmStep | undefined {
   if (warmed.has(renderer) || envFixed(renderer) === 'off' || lost(renderer)) return undefined;
@@ -194,6 +195,9 @@ export function warmEnv(renderer: THREE.WebGLRenderer): WarmStep | undefined {
       started.push(renderer.compileAsync(what, camera));
     });
   } catch (error) {
+    // The compiles already started are heard here, so none rejects unheard later (a context lost just then): the
+    // throw below is what the caller hears.
+    void Promise.allSettled(started);
     dome.dispose();
     throw error;
   }
@@ -209,7 +213,7 @@ export function warmEnv(renderer: THREE.WebGLRenderer): WarmStep | undefined {
   const part = (): WarmStep | undefined => {
     if (compiled.get(renderer)?.dome !== dome) return undefined; // a build's release freed it: its bakes drew everything
     if (warmed.has(renderer)) return end(); // a bake since: its draws built the rest
-    if (lost(renderer)) return undefined; // nothing to draw on: asked again once it is back, warmEnv hands this back
+    if (lost(renderer)) return undefined; // nothing to draw on: once it is back, a call of warmEnv hands this back
     if (!ready && ++waits < BAKE_WAIT_SLICES) return part;
     const kind = kinds[next++];
     let drawn = false;

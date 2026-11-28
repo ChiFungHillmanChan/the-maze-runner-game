@@ -647,7 +647,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
               await slice();
               if (stopped()) return;
               putBack(one);
-              fin.compileSteps(compileScene).at(-1)!(); // its shadow warm draw alone: only `one.m` is new to it
+              // Its shadow warm draw alone: only `one.m` is new to it. Awaited, as the steps above are: with more than one
+              // kind new it draws a kind a slice, and none of those may land in the frames the test times.
+              await fin.compileSteps(compileScene).at(-1)!();
               if (stopped()) return;
             }
           } finally {

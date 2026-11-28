@@ -8,7 +8,8 @@ import { ACES_IN_INV, ACES_OUT_INV, EXPOSURE_BASE, FIT, glslMat3 } from './tone'
 // The same code on both routes: on the canvas the material tone-maps, in the scene target OutputPass does, and both use
 // the renderer's toneMappingExposure, which three sets by name on any program that declares it. Nothing runs per frame,
 // and the materials' colours are never touched (shaft.setLamp writes them as a scene flickers the lamps). The hold
-// reaches the story's materials only at runtime: render/beyond.ts and render/shaft.ts are not edited (R4-A7).
+// reaches the story's materials at runtime, by their groups' names: render/shaft.ts is not edited (R4-A7), and
+// render/beyond.ts only gives its sun a gain of its own, as a define set once at build (DISPLAY_GAIN, Task 9).
 
 /** The groups whose MeshBasicMaterials are held: Phase 4's world beyond the exit door and the lift shaft. */
 export const DISPLAY_SETS = ['beyond', 'shaft'] as const;
