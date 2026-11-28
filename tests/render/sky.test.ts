@@ -160,6 +160,8 @@ describe('sky', () => {
     expect(gloam.ambient).toBeCloseTo(0.86, 9);
     expect(gloam.env).toBeCloseTo(0.03, 9);
     expect(gloam.exposure).toBeCloseTo(1.35, 9);
+    // EMBER, the gates' red warning as they start to close: its colours stay; its fill keeps the corridor over the night's.
+    expect(at('dusk', CONFIG.DUSK - CONFIG.GATE_CLOSE)).toMatchObject({ ambient: 0.8, env: 0.04, exposure: 1.15, sunColor: 0xe8582e, fogColor: 0x7a3c38, background: 0x5a2838 });
     // The afternoon, NOON's and EVENING's blend, is as it was.
     const afternoon = at('day', CONFIG.DAY * 0.7);
     expect(afternoon.ambient).toBeCloseTo(0.314, 12);
