@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeAttributes } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeAttributes, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
@@ -90,9 +90,17 @@ export interface BodyTemplate {
   parts: readonly string[];
 }
 
-/** A body's one material: flat-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
+/**
+ * The figure's proportions. `head` and `fist`: the scale the Head bone and both Fist bones take, set on them after the
+ * mixer (ruling F6). `grow`: the bind pose stands this many times CONFIG.PEOPLE.height, baked (prepareBody's default
+ * height). It is measured so that, with the head and fists shrunk, the sixteen bodies stand 1.75 m on average in the
+ * Idle clip's first frame (ruling F-4; tests/render/characterFiles): 1.1 left them 1.684 m, below the player's eye.
+ */
+export const PROPORTIONS = { head: 0.68, fist: 0.8, grow: 1.143 } as const;
+
+/** A body's one material: smooth-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
 export function figureMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true });
+  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false });
 }
 
 function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
@@ -103,6 +111,28 @@ function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
 
 /** The attributes a figure draws with; anything else a primitive carries is dropped. */
 const KEPT = ['position', 'normal', 'skinIndex', 'skinWeight'] as const;
+
+/** How near two of a part's vertices are, in every value, to be welded: three's mergeVertices's own default. */
+const WELD_TOLERANCE = 1e-4;
+
+/**
+ * One part welded smooth (ruling F5), as the option-4 mockup's smoothGeo: its position, skinIndex and skinWeight
+ * welded by three's mergeVertices with the normal dropped, so the vertices its flat triangles share at one place on one
+ * bone become one, and the normals recomputed, each the area-weighted mean of its triangles'. The attributes come back
+ * in KEPT order; anything else `g` carries is dropped, and `g` itself is not changed. Parts are welded apart, so the
+ * edge where one meets another keeps its crease.
+ */
+export function weldPart(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const flat = new THREE.BufferGeometry();
+  for (const name of KEPT) if (name !== 'normal') flat.setAttribute(name, g.getAttribute(name));
+  flat.setIndex(g.index);
+  const welded = mergeVertices(flat, WELD_TOLERANCE);
+  welded.computeVertexNormals();
+  const out = new THREE.BufferGeometry();
+  for (const name of KEPT) out.setAttribute(name, welded.getAttribute(name));
+  out.setIndex(welded.index);
+  return out;
+}
 
 /**
  * The bounds of the merged bind pose. GLTFLoader gives each part the box of its POSITION accessor's min and max, and
@@ -120,26 +150,31 @@ function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeo
 }
 
 /**
- * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, merged into one
- * SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's material name in `parts`) and a
- * per-vertex `color` holding the part's source colour; one flat-shaded vertex-colour material. The root is scaled so
- * the bind pose stands `height` m tall.
+ * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, each welded smooth
+ * (weldPart) and merged into one SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's
+ * material name in `parts`) and a per-vertex `color` holding the part's source colour; one smooth-shaded vertex-colour
+ * material. The root is scaled so the bind pose stands `height` m tall: by default PROPORTIONS.grow times the people's
+ * height, the grow baked into the kit.
  */
-export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height): BodyTemplate {
+export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height * PROPORTIONS.grow): BodyTemplate {
   return finish(prepareBodySteps(root, height));
 }
 
-/** One part's geometry: the attributes a figure draws with, a `part` and a `color` of its material's colour on every vertex. */
+/**
+ * One part's geometry: the attributes a figure draws with, welded (weldPart), then a `part` and a `color` of its
+ * material's colour on every welded vertex.
+ */
 function partGeometry(m: THREE.SkinnedMesh, part: number): THREE.BufferGeometry {
   const mat = m.material as THREE.MeshStandardMaterial;
-  const g = new THREE.BufferGeometry();
+  const source = new THREE.BufferGeometry();
   for (const name of KEPT) {
     const a = m.geometry.getAttribute(name);
     if (!a) throw new Error(`prepareBody: part ${mat.name} has no ${name}`);
-    g.setAttribute(name, a);
+    source.setAttribute(name, a);
   }
+  source.setIndex(m.geometry.index ?? [...Array(source.getAttribute('position').count).keys()]);
+  const g = weldPart(source);
   const n = g.getAttribute('position').count;
-  g.setIndex(m.geometry.index ?? [...Array(n).keys()]);
   g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
   const c = mat.color ?? new THREE.Color(1, 1, 1);
   const color = new Float32Array(3 * n);
@@ -230,8 +265,11 @@ export const FIGURE_BOUNDS = { y: 0.9, radius: 2.2 } as const;
 /**
  * Where a sitter rests, in metres from their feet: `height` up and `behind` back. Measured on the SitDown clip's held
  * last frame, the seat of every body's trousers (tests/render/characterFiles); the fire's log seats are built to it.
+ * Measured again on the grown bodies (stage 4 Task 3): `behind` is the mean of the sixteen seats' middles. `height` is
+ * the old 0.22 grown by PROPORTIONS.grow, not the mean of the sixteen (0.255), which would sink Worker_Female 3.2 cm
+ * into the log, past the 3 cm the test allows.
  */
-export const SEAT = { height: 0.22, behind: 0.22 } as const;
+export const SEAT = { height: 0.251, behind: 0.255 } as const;
 
 /**
  * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,

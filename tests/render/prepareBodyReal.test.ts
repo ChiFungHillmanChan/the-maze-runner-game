@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { expect, test, vi } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { prepareBody } from '../../src/render/characters';
+import { prepareBody, weldPart } from '../../src/render/characters';
 
 // prepareBody on the real packed bodies: the template it makes is pinned, so making it cheaper cannot change it.
 
@@ -32,24 +33,28 @@ function fingerprint(scene: THREE.Object3D) {
   };
 }
 
-/** Measured on the code before prepareBody was made cheaper (FNV-1a of each array's bytes). */
+/**
+ * FNV-1a of each array's bytes. First measured on the code before prepareBody was made cheaper; measured again after
+ * the weld and the grow (stage 4 Task 3): each part welded and its normals recomputed, the bind pose PROPORTIONS.grow
+ * times as tall.
+ */
 const PINNED: Record<string, unknown> = {
-  Casual_Male: {"attributes":{"position":[8804,3,2216267681],"normal":[8804,3,1552969535],"skinIndex":[8804,4,4247446605],"skinWeight":[8804,4,1877337225],"part":[8804,1,3163517333],"color":[8804,3,3300778337]},"index":[19476,702061679],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.5262974191118852},
-  Casual_Female: {"attributes":{"position":[8958,3,1400545322],"normal":[8958,3,635726240],"skinIndex":[8958,4,803665405],"skinWeight":[8958,4,2462944713],"part":[8958,1,1808975015],"color":[8958,3,3564659553]},"index":[19872,2429539613],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.5461342441285031},
-  Casual2_Male: {"attributes":{"position":[5390,3,3392084963],"normal":[5390,3,1640303863],"skinIndex":[5390,4,2799185601],"skinWeight":[5390,4,4210945265],"part":[5390,1,1800779427],"color":[5390,3,1827577657]},"index":[9648,1104635815],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.5460972687309351},
-  Casual2_Female: {"attributes":{"position":[9090,3,3285511695],"normal":[9090,3,1117813504],"skinIndex":[9090,4,880092193],"skinWeight":[9090,4,2072884593],"part":[9090,1,4193422847],"color":[9090,3,1609194225]},"index":[20256,1646148211],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.5461342441285031},
-  Casual3_Male: {"attributes":{"position":[7098,3,3806774407],"normal":[7098,3,1504493927],"skinIndex":[7098,4,1363295961],"skinWeight":[7098,4,3496447253],"part":[7098,1,1928767751],"color":[7098,3,385488081]},"index":[14760,2717892186],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.5460972687309351},
-  Casual3_Female: {"attributes":{"position":[10758,3,1469039123],"normal":[10758,3,4233654295],"skinIndex":[10758,4,4115811705],"skinWeight":[10758,4,2045541525],"part":[10758,1,335665387],"color":[10758,3,413849697]},"index":[25332,3085088532],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.5461342847635623},
-  Worker_Male: {"attributes":{"position":[4620,3,104340442],"normal":[4620,3,3936626299],"skinIndex":[4620,4,2847750385],"skinWeight":[4620,4,4110583373],"part":[4620,1,374639041],"color":[4620,3,2368612125]},"index":[7572,4219949770],"parts":["Skin","Shirt","Vest","Pants","Hat","Face"],"scale":0.5246533241316359},
-  Worker_Female: {"attributes":{"position":[8374,3,2483759181],"normal":[8374,3,4198645917],"skinIndex":[8374,4,526809889],"skinWeight":[8374,4,2223841421],"part":[8374,1,2326788479],"color":[8374,3,950673897]},"index":[17568,2385308025],"parts":["Skin","Shirt","Vest","Pants","Hat","Face","Hair"],"scale":0.5103883893501389},
-  Doctor_Male: {"attributes":{"position":[8814,3,944013267],"normal":[8814,3,793844033],"skinIndex":[8814,4,837806115],"skinWeight":[8814,4,3852099009],"part":[8814,1,3114188405],"color":[8814,3,1849029101]},"index":[19494,1086363997],"parts":["Hair","Face","Skin","Main","Black","Brown"],"scale":0.5262974188170668},
-  Doctor_Female: {"attributes":{"position":[10924,3,848457852],"normal":[10924,3,4119916040],"skinIndex":[10924,4,3928389747],"skinWeight":[10924,4,1536998273],"part":[10924,1,1361335277],"color":[10924,3,2410719233]},"index":[25590,873226563],"parts":["Hair","Face","Skin","Main","Black","Brown"],"scale":0.5461342438110417},
-  Chef_Male: {"attributes":{"position":[8014,3,2429129122],"normal":[8014,3,3944823050],"skinIndex":[8014,4,1570292597],"skinWeight":[8014,4,3615404082],"part":[8014,1,657624161],"color":[8014,3,1225765217]},"index":[16356,237479191],"parts":["Skin","Clothes","Band","DarkClothes","Face","Hair"],"scale":0.5460972281013841},
-  Chef_Female: {"attributes":{"position":[11240,3,4135923212],"normal":[11240,3,807290909],"skinIndex":[11240,4,4270853669],"skinWeight":[11240,4,769808242],"part":[11240,1,970243203],"color":[11240,3,2556417257]},"index":[26304,1993360012],"parts":["Skin","Clothes","Band","DarkClothes","Face","Hair"],"scale":0.5461342441285031},
-  Suit_Male: {"attributes":{"position":[8854,3,3644854433],"normal":[8854,3,1784065998],"skinIndex":[8854,4,185945443],"skinWeight":[8854,4,3820068037],"part":[8854,1,1368896639],"color":[8854,3,3654568721]},"index":[19554,4128801692],"parts":["Skin","Black","Belt","Shirt","Details","Face","Hair"],"scale":0.5262974191118852},
-  Suit_Female: {"attributes":{"position":[9200,3,1416789043],"normal":[9200,3,374556237],"skinIndex":[9200,4,671085075],"skinWeight":[9200,4,1351797765],"part":[9200,1,1816134823],"color":[9200,3,3506472557]},"index":[20430,3885103007],"parts":["Skin","Black","Belt","Shirt","Details","Face","Hair"],"scale":0.5461342441285031},
-  OldClassy_Male: {"attributes":{"position":[7519,3,2679374233],"normal":[7519,3,2863439370],"skinIndex":[7519,4,3555971194],"skinWeight":[7519,4,2610518156],"part":[7519,1,3523590819],"color":[7519,3,3193137807]},"index":[15720,1301402103],"parts":["Skin","Pants","Shirt","Detail","Belt","Face","Hair"],"scale":0.5460972687309351},
-  OldClassy_Female: {"attributes":{"position":[9210,3,1998597319],"normal":[9210,3,3587237176],"skinIndex":[9210,4,4195376381],"skinWeight":[9210,4,3950383825],"part":[9210,1,243817703],"color":[9210,3,2201514049]},"index":[20448,1966095518],"parts":["Skin","Pants","Shirt","Detail","Belt","Face","Hair"],"scale":0.5461342441285031},
+  Casual_Male: {"attributes":{"position":[3423,3,3615315988],"normal":[3423,3,1697662716],"skinIndex":[3423,4,270576234],"skinWeight":[3423,4,1833998026],"part":[3423,1,3893838981],"color":[3423,3,3313881363]},"index":[19476,3609119326],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.6015579500448848},
+  Casual_Female: {"attributes":{"position":[3469,3,1105667861],"normal":[3469,3,4147186221],"skinIndex":[3469,4,3158392698],"skinWeight":[3469,4,2764600202],"part":[3469,1,2197603619],"color":[3469,3,1791550147]},"index":[19872,433226672],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.624231441038879},
+  Casual2_Male: {"attributes":{"position":[1724,3,474625999],"normal":[1724,3,4112544421],"skinIndex":[1724,4,3068282710],"skinWeight":[1724,4,884492156],"part":[1724,1,198607478],"color":[1724,3,875596589]},"index":[9648,2607633846],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.6241891781594587},
+  Casual2_Female: {"attributes":{"position":[3530,3,2284372819],"normal":[3530,3,1838108530],"skinIndex":[3530,4,2942792806],"skinWeight":[3530,4,1834496060],"part":[3530,1,4218004216],"color":[3530,3,2478353005]},"index":[20256,2535696722],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.624231441038879},
+  Casual3_Male: {"attributes":{"position":[2614,3,3731846798],"normal":[2614,3,4204410048],"skinIndex":[2614,4,3495717506],"skinWeight":[2614,4,3399624373],"part":[2614,1,2183075421],"color":[2614,3,955935557]},"index":[14760,4183281100],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.6241891781594587},
+  Casual3_Female: {"attributes":{"position":[4407,3,2296651055],"normal":[4407,3,1664320152],"skinIndex":[4407,4,2752271829],"skinWeight":[4407,4,1288191528],"part":[4407,1,1490261384],"color":[4407,3,2660048462]},"index":[25332,3432804491],"parts":["Skin","Shirt","Pants","Belt","Face","Hair"],"scale":0.6242314874847517},
+  Worker_Male: {"attributes":{"position":[1446,3,1192668716],"normal":[1446,3,3850569526],"skinIndex":[1446,4,2235289517],"skinWeight":[1446,4,1151191165],"part":[1446,1,853246634],"color":[1446,3,2096687062]},"index":[7572,3115127416],"parts":["Skin","Shirt","Vest","Pants","Hat","Face"],"scale":0.5996787494824598},
+  Worker_Female: {"attributes":{"position":[3150,3,1771314840],"normal":[3150,3,2843405797],"skinIndex":[3150,4,4100483181],"skinWeight":[3150,4,1365242237],"part":[3150,1,2496263098],"color":[3150,3,4065938486]},"index":[17568,1992596735],"parts":["Skin","Shirt","Vest","Pants","Hat","Face","Hair"],"scale":0.5833739290272086},
+  Doctor_Male: {"attributes":{"position":[3430,3,1624871865],"normal":[3430,3,4055849402],"skinIndex":[3430,4,2578877538],"skinWeight":[3430,4,3006317329],"part":[3430,1,3816775893],"color":[3430,3,2628311263]},"index":[19494,1299687215],"parts":["Hair","Face","Skin","Main","Black","Brown"],"scale":0.6015579497079074},
+  Doctor_Female: {"attributes":{"position":[4448,3,653922417],"normal":[4448,3,2818930665],"skinIndex":[4448,4,3664299442],"skinWeight":[4448,4,2291264593],"part":[4448,1,2788098813],"color":[4448,3,172168970]},"index":[25590,3436036625],"parts":["Hair","Face","Skin","Main","Black","Brown"],"scale":0.6242314406760207},
+  Chef_Male: {"attributes":{"position":[2888,3,3966111577],"normal":[2888,3,1841221637],"skinIndex":[2888,4,1869184315],"skinWeight":[2888,4,2498096351],"part":[2888,1,1169580572],"color":[2888,3,4093258804]},"index":[16356,3633503714],"parts":["Skin","Clothes","Band","DarkClothes","Face","Hair"],"scale":0.6241891317198819},
+  Chef_Female: {"attributes":{"position":[4575,3,2000575975],"normal":[4575,3,1022837882],"skinIndex":[4575,4,3588520140],"skinWeight":[4575,4,514216126],"part":[4575,1,1326991977],"color":[4575,3,3563457926]},"index":[26304,3907224439],"parts":["Skin","Clothes","Band","DarkClothes","Face","Hair"],"scale":0.624231441038879},
+  Suit_Male: {"attributes":{"position":[3504,3,3676474628],"normal":[3504,3,39771964],"skinIndex":[3504,4,3045858054],"skinWeight":[3504,4,2792931182],"part":[3504,1,2708288064],"color":[3504,3,3127856934]},"index":[19554,2914212896],"parts":["Skin","Black","Belt","Shirt","Details","Face","Hair"],"scale":0.6015579500448848},
+  Suit_Female: {"attributes":{"position":[3627,3,1130407274],"normal":[3627,3,3971739863],"skinIndex":[3627,4,2850260417],"skinWeight":[3627,4,2393264239],"part":[3627,1,2004743902],"color":[3627,3,3662383607]},"index":[20430,2900128642],"parts":["Skin","Black","Belt","Shirt","Details","Face","Hair"],"scale":0.624231441038879},
+  OldClassy_Male: {"attributes":{"position":[2834,3,287722348],"normal":[2834,3,3182404380],"skinIndex":[2834,4,2495404722],"skinWeight":[2834,4,1382694499],"part":[2834,1,1746977424],"color":[2834,3,574986142]},"index":[15720,1761051171],"parts":["Skin","Pants","Shirt","Detail","Belt","Face","Hair"],"scale":0.6241891781594587},
+  OldClassy_Female: {"attributes":{"position":[3626,3,524390712],"normal":[3626,3,2620490791],"skinIndex":[3626,4,3839816690],"skinWeight":[3626,4,3227430243],"part":[3626,1,3877369696],"color":[3626,3,3039760686]},"index":[20448,1855886371],"parts":["Skin","Pants","Shirt","Detail","Belt","Face","Hair"],"scale":0.624231441038879},
 };
 
 test('each real body makes the template it always made', async () => {
@@ -97,5 +102,63 @@ test('no real body\'s bind bounds are read from its vertices: every part has its
     expect(vertexPass).not.toHaveBeenCalled();
   } finally {
     vertexPass.mockRestore();
+  }
+});
+
+/** A real body's skinned parts, as GLTFLoader gives them. */
+function partsOf(scene: THREE.Object3D): THREE.SkinnedMesh[] {
+  const prims: THREE.SkinnedMesh[] = [];
+  scene.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) prims.push(o as THREE.SkinnedMesh); });
+  return prims;
+}
+
+/** A part as prepareBody takes it: the attributes a figure draws with, on the part's own index. */
+function kept(m: THREE.SkinnedMesh): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'skinIndex', 'skinWeight']) g.setAttribute(name, m.geometry.getAttribute(name));
+  g.setIndex(m.geometry.index);
+  return g;
+}
+
+function withoutNormal(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const out = g.clone();
+  out.deleteAttribute('normal');
+  return out;
+}
+
+test('the weld is three\'s mergeVertices at 1e-4 on every part of every body', async () => {
+  for (const id of BODY_IDS) {
+    const { scene } = await parseGlb(`${id}.glb`);
+    let welded = 0, flat = 0, corners = 0;
+    for (const m of partsOf(scene)) {
+      const name = `${id} ${(m.material as THREE.Material).name}`;
+      const g = kept(m);
+      const got = weldPart(g), want = mergeVertices(withoutNormal(g), 1e-4);
+      expect(got.getAttribute('position').count, name).toBe(want.getAttribute('position').count);
+      for (const a of ['position', 'skinIndex', 'skinWeight']) {
+        expect(Array.from(got.getAttribute(a).array), `${name} ${a}`).toEqual(Array.from(want.getAttribute(a).array));
+      }
+      expect(Array.from(got.index!.array), name).toEqual(Array.from(want.index!.array));
+      welded += got.getAttribute('position').count;
+      flat += g.getAttribute('position').count;
+      corners += g.index!.count;
+    }
+    // The whole template is the welded parts: fewer vertices than the parts as stored, the same triangles.
+    const t = prepareBody(scene);
+    expect(t.mesh.geometry.getAttribute('position').count, id).toBe(welded);
+    expect(welded, id).toBeLessThan(flat);
+    expect(t.mesh.geometry.index!.count, id).toBe(corners);
+  }
+});
+
+test('every real body\'s normals are unit length and finite', async () => {
+  for (const id of BODY_IDS) {
+    const normal = prepareBody((await parseGlb(`${id}.glb`)).scene).mesh.geometry.getAttribute('normal');
+    const bad: number[] = [];
+    for (let v = 0; v < normal.count; v++) {
+      const length = Math.hypot(normal.getX(v), normal.getY(v), normal.getZ(v));
+      if (!(Math.abs(length - 1) <= 1e-3)) bad.push(v); // NaN fails too
+    }
+    expect(bad.slice(0, 10), `${id}: ${bad.length} of ${normal.count}`).toEqual([]);
   }
 });
