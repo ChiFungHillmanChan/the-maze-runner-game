@@ -1,0 +1,312 @@
+import { fbm, mix, mulberry32, smooth, vnoise } from './noise';
+import type { SetSpec, TexelPainter, TexelSet } from './pbr';
+
+// The maze's texture sets, by name: the walls' coursed ashlar, the floor's flagstones and the dressed rock of caps,
+// plinths and rubble, each a relief set (pbr.ts: a mask, a normal with its height for parallax, cavity and roughness);
+// and the noise the maze's shaders weather the stone with. Look C's, ported line for line from the approved mockup's
+// worker (mockup-maze.html: courses, wallPainter, flagPainter, rockPainter, detail, and paint for the relief) with the
+// sizes, seeds and reliefs it paints them at; the tests run the mockup's own source against these, byte for byte. Two
+// changes, neither in a texel painted: a painter's `o.m` is `o.a`, and the courses wrap in Y as they do in X, so a
+// painter is the same a copy over in v. The wall and the flagstones are 1024 px over 4 m at High, the rock 512 over
+// 1.5 m; all square (P19).
+// SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
+// clock, no Math.random.
+
+type Rgb = readonly [number, number, number];
+
+/** The block under a point of a course of stones: its distances to its four sides (metres), its ids, its row and its place. */
+export interface Block { dx0: number; dx1: number; dy0: number; dy1: number; ids: readonly number[]; r: number; j: number }
+
+/** Finds the block under (X, Y) metres, writing it into `c`; `ys` are the courses' bounds up the copy, from 0 to M. */
+export interface Courses {
+  (X: number, Y: number, c: Block): void;
+  readonly ys: readonly number[];
+}
+
+/**
+ * Courses of varying height, each split into blocks of random length; all of it tiles over `M` metres (the mockup's
+ * courses). n courses of hMin + R · hVar, scaled to fill M; blocks of lMin + R · lVar, each course's scaled to fill M
+ * and slid by a random offset.
+ */
+export function courses(R: () => number, M: number, n: number, hMin: number, hVar: number, lMin: number, lVar: number): Courses {
+  const hs: number[] = [];
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const h = hMin + R() * hVar;
+    hs.push(h);
+    s += h;
+  }
+  const ys = [0];
+  for (const h of hs) ys.push(ys[ys.length - 1] + (h * M) / s);
+  const rows = hs.map(() => {
+    const L: number[] = [];
+    let t = 0;
+    while (t < M - lMin * 0.9) {
+      const l = lMin + R() * lVar;
+      L.push(l);
+      t += l;
+    }
+    const xs = [0];
+    for (const l of L) xs.push(xs[xs.length - 1] + (l * M) / t);
+    return { xs, off: R() * M, ids: L.map(() => [R(), R(), R()]) };
+  });
+  const find = (X: number, Y: number, c: Block): void => {
+    // The mockup reads Y as it comes, in [0, M) for every texel; taken modulo M (the same Y there), it wraps.
+    const yy = Y - M * Math.floor(Y / M);
+    let r = 0;
+    while (r < rows.length - 1 && yy >= ys[r + 1]) r++;
+    const row = rows[r], xx = (((X + row.off) % M) + M) % M;
+    let j = 0;
+    while (j < row.xs.length - 2 && xx >= row.xs[j + 1]) j++;
+    c.dx0 = xx - row.xs[j];
+    c.dx1 = row.xs[j + 1] - xx;
+    c.dy0 = yy - ys[r];
+    c.dy1 = ys[r + 1] - yy;
+    c.ids = row.ids[j];
+    c.r = r;
+    c.j = j;
+  };
+  return Object.assign(find, { ys });
+}
+
+const block = (): Block => ({ dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0], r: 0, j: 0 });
+
+/** The metres one copy of the wall and of the flagstones covers. */
+const TILE = 4;
+
+/** The wall's courses for a seed: 7 courses of 0.42–0.76 (before scaling), blocks of 0.7–1.55 m (the mockup's). */
+const wallCourses = (seed: number): Courses => courses(mulberry32(seed), TILE, 7, 0.42, 0.34, 0.7, 0.85);
+
+const WALL_PALETTE: readonly Rgb[] = [[0.63, 0.6, 0.55], [0.66, 0.61, 0.53], [0.6, 0.59, 0.57], [0.58, 0.55, 0.5], [0.67, 0.64, 0.58], [0.62, 0.58, 0.52]];
+const LICHEN_YELLOW: Rgb = [0.72, 0.68, 0.48], LICHEN_GREY: Rgb = [0.74, 0.74, 0.7];
+
+/**
+ * Coursed ashlar: flat-dressed faces with fine grain, crisp arrises chipped here and there, and dark lime joints recessed
+ * behind them. A few spalls and lichen colonies; value varies block to block far more than hue (the mockup's wallPainter).
+ */
+export function wallPainter(seed: number): TexelPainter {
+  const M = TILE, find = wallCourses(seed), c = block(), pal = WALL_PALETTE;
+  return (u, v, o) => {
+    find(u * M, v * M, c);
+    const [id, id2, id3] = c.ids;
+    const d0 = Math.min(c.dx0, c.dx1, c.dy0, c.dy1), jw = 0.007 + (vnoise(u, v, 90, 90, seed + 4) - 0.5) * 0.003;
+    const surf = fbm(u, v, 12, 12, 5, seed + 5), med = fbm(u, v, 48, 48, 3, seed + 6), fine = fbm(u, v, 192, 192, 2, seed + 7);
+    const grain = vnoise(u, v, 640, 640, seed + 8);
+    // Chips: irregular bites out of the arris, up to 3.5 cm deep into the face, only where the noise says so.
+    const cn = fbm(u, v, 40, 40, 4, seed + 3);
+    const chipW = Math.max(0, cn - 0.52) * 0.16 + Math.max(0, vnoise(u, v, 160, 160, seed + 13) - 0.7) * 0.03;
+    const jt = smooth(jw - 0.003, jw + 0.003, d0); // 0 in the joint, 1 on the stone
+    const er = fbm(u, v, 64, 64, 3, seed + 12), jm = 0.62 + 0.25 * er + 0.08 * grain;
+    const jh = 0.04 + 0.1 * er + 0.03 * grain, jr = 0.4 * jm, jg = 0.38 * jm, jb = 0.34 * jm;
+    if (jt <= 0) {
+      o.h = jh;
+      o.r = jr;
+      o.g = jg;
+      o.b = jb;
+      o.ro = 0.97;
+      o.a = 0;
+      return;
+    }
+    const face = 0.86 + (surf - 0.5) * 0.05 + (med - 0.5) * 0.035 + (fine - 0.5) * 0.045 + (grain - 0.5) * 0.035 + (id - 0.5) * 0.025;
+    const arris = smooth(jw - 0.002, jw + 0.005 + 0.004 * id3, d0); // a crisp, slightly worn edge
+    let h = mix(0.42, face, arris);
+    if (d0 < jw + chipW) {
+      // Inside a chip: a rough fracture sloping up to the face.
+      const t = Math.max(0, d0 - jw) / Math.max(chipW, 1e-4);
+      h = Math.min(h, mix(0.3, face, Math.pow(t, 0.7)) + (fine - 0.5) * 0.08 + (grain - 0.5) * 0.05);
+    }
+    const pit = vnoise(u, v, 220, 220, seed + 9) * (0.6 + 0.6 * surf), pitD = pit > 0.88 ? smooth(0.88, 0.98, pit) : 0;
+    h -= pitD * 0.04;
+    let fresh = 0;
+    if (id3 > 0.8) {
+      const sp = fbm(u, v, 14, 14, 3, seed + 10 + c.r * 7 + c.j);
+      if (sp > 0.6) {
+        fresh = smooth(0.6, 0.62, sp);
+        h -= fresh * 0.06 * (0.7 + 0.6 * fine);
+      }
+    }
+    const p = pal[Math.floor(id2 * pal.length) % pal.length];
+    let val = 1 + (id - 0.5) * 0.2;
+    val *= 0.88 + 0.24 * surf;
+    val *= 0.94 + 0.12 * med;
+    val *= 0.94 + 0.12 * fine;
+    val *= 0.95 + 0.1 * grain;
+    val *= 1 - pitD * 0.15;
+    val *= 1 + fresh * 0.07;
+    val *= 1 - (1 - arris) * 0.25;
+    let r = p[0] * val, g = p[1] * val, bb = p[2] * val;
+    const lc = vnoise(u, v, 80, 80, seed + 15), ly = vnoise(u, v, 13, 13, seed + 16);
+    if (lc > 0.84 && ly > 0.55) {
+      const t = smooth(0.84, 0.92, lc) * 0.3, lcol = ly > 0.72 ? LICHEN_YELLOW : LICHEN_GREY;
+      r = mix(r, lcol[0], t);
+      g = mix(g, lcol[1], t);
+      bb = mix(bb, lcol[2], t);
+    }
+    o.r = mix(jr, r, jt);
+    o.g = mix(jg, g, jt);
+    o.b = mix(jb, bb, jt);
+    o.h = mix(jh, h, jt);
+    o.ro = mix(0.97, 0.82 + 0.1 * surf + 0.06 * grain, jt);
+    o.a = smooth(jw, jw + 0.006, d0) * (1 - pitD * 0.6);
+  };
+}
+
+const FLAG_PALETTE: readonly Rgb[] = [[0.53, 0.51, 0.47], [0.56, 0.52, 0.46], [0.5, 0.49, 0.47], [0.54, 0.51, 0.45], [0.52, 0.5, 0.46]];
+
+/**
+ * Flagstones in random-length rows: flat, foot-polished slabs with narrow worn arrises, slight tilts, a few hairline
+ * cracks and stains, and soil, grit and moss packed in the joints (the mockup's flagPainter).
+ */
+export function flagPainter(seed: number): TexelPainter {
+  const M = TILE, find = courses(mulberry32(seed), M, 5, 0.6, 0.45, 0.75, 0.8), c = block(), pal = FLAG_PALETTE;
+  return (u, v, o) => {
+    find(u * M, v * M, c);
+    const [id, id2, id3] = c.ids;
+    const wob = (fbm(u, v, 10, 10, 3, seed + 3) - 0.5) * 0.06 + (vnoise(u, v, 80, 80, seed + 4) - 0.5) * 0.02;
+    const d0 = Math.min(c.dx0, c.dx1, c.dy0, c.dy1), e = d0 + wob, jw = 0.016;
+    const surf = fbm(u, v, 8, 8, 5, seed + 5), med = fbm(u, v, 32, 32, 3, seed + 6), fine = fbm(u, v, 160, 160, 2, seed + 7);
+    const grain = vnoise(u, v, 640, 640, seed + 8);
+    const jt = smooth(jw - 0.004, jw + 0.004, e); // 0 in the joint, 1 on the slab
+    const pb = vnoise(u, v, 300, 300, seed + 11), grit = pb > 0.66 ? smooth(0.66, 0.9, pb) : 0;
+    const g2 = fbm(u, v, 16, 16, 3, seed + 12), jm = 0.8 + 0.4 * med;
+    let jr = 0.2 * jm, jg = 0.17 * jm, jb = 0.13 * jm;
+    jr = mix(jr, 0.36, grit * 0.6);
+    jg = mix(jg, 0.34, grit * 0.6);
+    jb = mix(jb, 0.31, grit * 0.6);
+    if (g2 > 0.58) {
+      const t = smooth(0.58, 0.7, g2) * 0.85;
+      jr = mix(jr, 0.22, t);
+      jg = mix(jg, 0.27, t);
+      jb = mix(jb, 0.12, t);
+    }
+    const jh = 0.14 + grit * 0.05 + med * 0.04;
+    if (jt <= 0) {
+      o.r = jr;
+      o.g = jg;
+      o.b = jb;
+      o.h = jh;
+      o.ro = 1;
+      o.a = 0;
+      return;
+    }
+    const worn = smooth(jw - 0.004, jw + 0.045 + 0.03 * id3, e);
+    const fx = c.dx0 / (c.dx0 + c.dx1) - 0.5, fy = c.dy0 / (c.dy0 + c.dy1) - 0.5;
+    const tilt = (id - 0.5) * 0.06 + fx * (id2 - 0.5) * 0.06 + fy * (id3 - 0.5) * 0.06;
+    let h = 0.4 + 0.35 * Math.sqrt(worn) + tilt + (surf - 0.5) * 0.12 + (med - 0.5) * 0.06 + (fine - 0.5) * 0.045 + (grain - 0.5) * 0.015;
+    const pit = vnoise(u, v, 200, 200, seed + 9) * (0.6 + 0.6 * surf), pitD = pit > 0.88 ? smooth(0.88, 0.98, pit) : 0;
+    h -= pitD * 0.06;
+    let crack = 0;
+    if (id3 > 0.86) {
+      const cr = Math.abs(fbm(u, v, 4, 4, 4, seed + 20 + c.r * 5 + c.j) - 0.5);
+      if (cr < 0.006) crack = 1 - cr / 0.006;
+    }
+    h -= crack * 0.15;
+    const p = pal[Math.floor(id2 * pal.length) % pal.length];
+    let val = 0.95 + (id - 0.5) * 0.18;
+    val *= 0.8 + 0.4 * surf;
+    val *= 0.9 + 0.2 * med;
+    val *= 0.93 + 0.14 * fine;
+    val *= 0.94 + 0.12 * grain;
+    val *= 1 - pitD * 0.3;
+    val *= 1 - crack * 0.35;
+    let r = p[0] * val, g = p[1] * val, b = p[2] * val;
+    const lk = fbm(u, v, 24, 24, 3, seed + 30) * (0.55 + 0.6 * fbm(u, v, 5, 5, 3, seed + 31));
+    if (lk > 0.62) {
+      const t = smooth(0.62, 0.78, lk) * 0.22;
+      r *= 1 - t;
+      g *= 1 - t * 0.95;
+      b *= 1 - t * 0.9;
+    }
+    const d = (1 - smooth(jw, jw + 0.08, e)) * 0.4;
+    r = mix(r, 0.32, d);
+    g = mix(g, 0.27, d);
+    b = mix(b, 0.21, d);
+    const st = fbm(u, v, 5, 5, 4, seed + 13);
+    if (st > 0.6) {
+      const t = smooth(0.6, 0.74, st) * 0.22;
+      r *= 1 - t;
+      g *= 1 - t;
+      b *= 1 - t * 1.1;
+    }
+    o.r = mix(jr, r, jt);
+    o.g = mix(jg, g, jt);
+    o.b = mix(jb, b, jt);
+    o.h = mix(jh, h, jt);
+    o.ro = mix(1, 0.86 + 0.08 * fine - 0.13 * smooth(0.08, 0.3, d0) * (0.6 + 0.4 * surf), jt);
+    o.a = (1 - crack * 0.8) * smooth(jw - 0.002, jw + 0.004, e);
+  };
+}
+
+/** Dressed stone with no joints, for caps, plinths, quoins and rubble (the mockup's rockPainter). */
+export function rockPainter(seed: number): TexelPainter {
+  return (u, v, o) => {
+    const a = fbm(u, v, 3, 3, 5, seed), rg = 1 - Math.abs(2 * fbm(u, v, 7, 7, 4, seed + 1) - 1), f = vnoise(u, v, 160, 160, seed + 2);
+    const med = fbm(u, v, 24, 24, 3, seed + 3);
+    let h = 0.5 + (a - 0.5) * 0.3 + rg * 0.08 + (med - 0.5) * 0.08 + (f - 0.5) * 0.07;
+    const pit = vnoise(u, v, 90, 90, seed + 4) * (0.6 + 0.6 * a), pitD = pit > 0.88 ? smooth(0.88, 0.98, pit) : 0;
+    h -= pitD * 0.06;
+    const val = (0.84 + 0.32 * a) * (0.92 + 0.16 * med) * (0.95 + 0.1 * f) * (1 - pitD * 0.25);
+    let r = 0.6 * val, g = 0.57 * val, b = 0.52 * val;
+    const li = fbm(u, v, 6, 6, 4, seed + 5);
+    if (li > 0.62) {
+      const t = smooth(0.62, 0.72, li) * 0.4;
+      r = mix(r, 0.6, t);
+      g = mix(g, 0.61, t);
+      b = mix(b, 0.5, t);
+    }
+    o.r = r;
+    o.g = g;
+    o.b = b;
+    o.h = h;
+    o.ro = 0.8 + 0.14 * med;
+    o.a = smooth(0.25, 0.45, h);
+  };
+}
+
+/** Four tiling noises for the shaders, each spread about 0.5: R vertical streaks, G blotches, B fine, A macro (the mockup's detail). */
+export function detailPainter(seed: number): TexelPainter {
+  return (u, v, o) => {
+    o.r = (fbm(u, v, 36, 2, 4, seed) - 0.5) * 1.6 + 0.5;
+    o.g = (fbm(u, v, 6, 6, 5, seed + 1) - 0.5) * 1.5 + 0.5;
+    o.b = (fbm(u, v, 24, 24, 3, seed + 2) - 0.5) * 1.5 + 0.5;
+    o.a = (fbm(u, v, 3, 3, 4, seed + 3) - 0.5) * 1.5 + 0.5;
+  };
+}
+
+/** The seed the wall is painted with (the mockup's). */
+const WALL_SEED = 2;
+/** How far a bed joint reaches into the course either side of its line, at most (the wall's jw is 0.0055–0.0085 m). */
+const BED_JOINT = 0.01;
+
+/**
+ * Metres up the wall's 4 m copy: its tallest course, less the bed joint's 1 cm at either side, read off the wall's own
+ * courses. A cap's or a plinth's faces show this band of the wall set, so they wear one whole course and no joint (M2).
+ */
+export const WALL_COURSE: { readonly lo: number; readonly hi: number } = (() => {
+  const { ys } = wallCourses(WALL_SEED);
+  let tallest = 0;
+  for (let r = 1; r < ys.length - 1; r++) if (ys[r + 1] - ys[r] > ys[tallest + 1] - ys[tallest]) tallest = r;
+  return Object.freeze({ lo: ys[tallest] + BED_JOINT, hi: ys[tallest + 1] - BED_JOINT });
+})();
+
+/**
+ * A relief set (pbr.ts). strength is ignored by a relief; rough is the painted roughness's mean and flat the painted
+ * albedo's, at High: what its stand-ins wear (F-19).
+ */
+const relief = (
+  size: number, metres: number, depth: number, cavity: readonly [number, number], rough: number, flat: Rgb, paint: TexelPainter,
+): TexelSet => ({ kind: 'texels', maps: 3, size, metres, strength: 0, rough, flat, relief: { depth, cavity }, paint });
+
+export const MAZE_SETS: Readonly<Record<string, SetSpec>> = {
+  // The walls' ashlar and the floor's flagstones, 4 m a copy; Low paints them at 512.
+  mazewall: relief(1024, TILE, 0.026, [1.8, 0.9], 0.9, [154, 146, 133], wallPainter(WALL_SEED)),
+  mazeflags: relief(1024, TILE, 0.05, [1.4, 1.0], 0.87, [115, 110, 99], flagPainter(9)),
+  // Caps, plinths, quoins and rubble: dressed stone with no joints, 1.5 m a copy.
+  mazerock: relief(512, 1.5, 0.022, [1.2, 1.0], 0.87, [158, 151, 137], rockPainter(5)),
+  // The shaders' weathering noise: data, the same 512 at every quality. Its alpha is a channel of noise too, so it stands
+  // in at its mean, as the others do, not at 1.
+  mazenoise: {
+    kind: 'texels', maps: 1, size: 512, fixed: true, data: true, metres: 1, strength: 0, rough: 1, flat: [119, 109, 125, 128],
+    paint: detailPainter(13),
+  },
+};
