@@ -240,8 +240,9 @@ export class AudioEngine {
    */
   private pending: { ctx: AudioContext; timer: ReturnType<typeof setTimeout> } | null = null;
   /**
-   * From prewarm() to unlock(): the context, as the browser made it outside a gesture (suspended). Only unlock() resumes
-   * it; suspend() and resume() don't reach it, and every call behaves as while locked.
+   * From prewarm() to unlock(): the context, as the browser made it outside a gesture: suspended, or running if the page
+   * has already had a gesture; silent until unlock. Only unlock() resumes it; suspend() and resume() don't reach it, and
+   * every call behaves as while locked.
    */
   private warm: AudioContext | null = null;
   /**
@@ -276,7 +277,8 @@ export class AudioEngine {
 
   /**
    * Call once at idle after load: makes the context, which takes about 100 ms, so the tap that starts a run doesn't.
-   * It is left as the browser makes it without a gesture (suspended): never resumed and nothing built, until unlock().
+   * It is left as the browser makes it without a gesture: suspended, or running if the page has already had a gesture;
+   * silent until unlock. It is never resumed or suspended here, and nothing is built, until unlock().
    * Again, or once there is a context, or after dispose(), it does nothing; it never throws, and if the context can't be
    * made here, unlock() makes it in the tap.
    */
