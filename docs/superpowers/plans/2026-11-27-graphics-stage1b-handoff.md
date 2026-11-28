@@ -25,9 +25,9 @@ Stage 1b, the sky, the light and the finishing passes, is on `gfx/real-world`. I
 | 10 | Stage 1b measured against stage 0: the numbers doc and the device rows | d47c702 |
 | mini-lanes | surfr (paced uploads off screen) ec02611; wkr (a slow paint worker comes back) 6eb5585; opq (the picture on screen is opaque) a2af8cb; term (faces stop shadowing themselves, `TERMINATOR_K` 5; cost: a slightly flatter neck shadow) 318c868; term-face (a shared terminator; the face layer's lids and nose; cost: the faint hatch stays until the user calls it) 7103d1a; jank (the title never stalls) 08397bb; audio-defer (the story session's) 53c3463; autostamp (Auto's record carries the look it measured, `PROBE_LOOK`) 4dc7880 | as listed |
 | stage 2, where it touches 1b | Task 12, the scene hooks (7c6daa4), and Task 12b, the grass and a pine in the first-start test (38f43be) | as listed |
+| 8 | A night that reads: the night and dusk's fills, the lantern held at its night strength, the night fog's tail, and the Husk's core green from 10 m. Its lane commits are fc8189e, 6f57187, 84c6dcc, 262de6d, f7690f9, 02710fc, bfd74c5, 6bff193, fc541ed, 58650b5, 2002915 and e2a03bb, met with `gfx/real-world` at a2a62bf | 95e5747 |
 
 **In flight, not landed:**
-- **Task 8, a night that reads,** is in its last re-review on its lane (`lane/gfx-t8`, head e2a03bb). Its rulings are final, and are written below as landed. Its lane commits are f7690f9, 02710fc, bfd74c5, 6bff193, fc541ed, 58650b5, 2002915 and e2a03bb, after its earlier ones (fc8189e, 6f57187, 84c6dcc, 262de6d). Its merge hash isn't known. Until it merges, `sky.ts`'s NIGHT, DUSK, EMBER, GLOAM and MOONSET on `gfx/real-world` are 1b's earlier, darker ones, and the lantern and the Husk's core light are as before.
 - **cachew,** the texture cache moving into the paint worker, so the main thread holds no clone of 15.7 MB.
 
 **What Task 8 landed (its rulings, as final):**

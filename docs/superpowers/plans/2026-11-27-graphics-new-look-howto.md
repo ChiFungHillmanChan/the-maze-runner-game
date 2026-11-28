@@ -2,7 +2,7 @@
 
 For the story session, when you add a prop, a scene or a set to the game. Each line says what the code does today, with the line that does it. Where a line gives a number, a test or a picture holds it.
 
-**Quick rules:** light everything with `MeshStandardMaterial`, not `MeshBasicMaterial`. Glow needs an emissive over 2.5 in linear light (the code's own windows use 9 to 12). Call `dimLights` once per frame, right after `applySky`, and never add or remove a light.
+**Quick rules:** light everything with `MeshStandardMaterial`, not `MeshBasicMaterial`. Glow needs the emissive's luminance (its colour times `emissiveIntensity`) over 2.5 in linear light (the code's own windows use an intensity of 9 to 12). Call `dimLights` once per frame, right after `applySky`, and never add or remove a light.
 
 ## Making things
 
