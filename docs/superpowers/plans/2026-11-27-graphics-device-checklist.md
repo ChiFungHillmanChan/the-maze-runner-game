@@ -1,6 +1,6 @@
 # Shiftwall graphics check: the real devices
 
-This takes 15–20 minutes per device. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
+This takes 25–30 minutes per device. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
 
 ## Before you start (on the Mac)
 
@@ -55,6 +55,20 @@ Use Chrome, and plug the laptop in. If you also want to know how it does on batt
 - Once, on `npm run dev:lan`, copy the console's `kit:` line (F12 → Console).
 - Mid-run, move the window to the other screen: the picture stays sharp, and Settings → Graphics names the new screen size.
 
+**The people, on Low and then Medium (about 8 minutes)**
+
+The people now have faces, woven clothes and smaller heads. Start these steps in a **new** incognito window, so the people's textures are made from nothing, as on a player's first visit.
+
+14. In a new incognito window, open the address with `?debug=1` again, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **Low**, make sure **Show frame rate** is **On**, and go back to the title.
+15. Click **New Game** on an empty slot, then **Play**. Through the opening scenes and the first seconds of play, watch the people's clothes and skin. They start as plain, flat colours and turn to woven cloth and skin with a fine grain once their textures are made; the game saves those textures in the browser's storage at the same time. It may happen during the opening. Write down when you saw it (during the opening, or about how many seconds into play), and whether the picture froze or jumped then.
+16. At the start of the day everyone walks to the cookhouse for breakfast. It is the building with the serving table, where they stand together to eat. Follow them, and stop about 15 m (about four car lengths) from the nearest person.
+    - Breakfast lasts about a minute and a half of play. If the crowd has gone before you finish step 19, they gather there again for supper near the end of the day, just before the sky turns orange. **Alt+3** speeds the clock there, and **Alt+1** puts it back.
+17. Walk slowly toward one person. At about 8 m (about two car lengths) their face appears: eyes, brows, nose and mouth fade in over the last step. Write down whether it appeared at about that distance, and whether the picture hitched or the counter dropped as the first face appeared.
+18. Stand among the people at the cookhouse, facing the crowd, for a minute. Write down the usual and the lowest counter readings. Low's line is 30, so note any reading under 30.
+19. Walk right up to someone and press **E** to talk. With the talk panel up, write down whether their face is clear: both eyes showing, not hidden behind the panel, with no flicker and no black patches.
+20. Press **F5** to reload the page in the same window, wait for the title, and start a **New Game** on another empty slot. This time the people's textures come back from the browser's storage. Write down whether the first seconds of play freeze or stutter, especially as the people come into view.
+21. **Medium's memory.** Open Chrome's Task Manager (**Shift+Esc**). Right-click its column titles and turn on **GPU memory**. In the game, open **Settings → Graphics**, choose **Medium**, and go back. Start a **New Game** on another empty slot and stand at the cookhouse at breakfast for 2 minutes. Write down the game tab's **Memory footprint** and the **GPU Process** row's **GPU memory**. Also note any "Graphics restarting…" message, or a tab that crashed ("Aw, Snap!").
+
 ---
 
 ## 2. The iPhone or iPad
@@ -93,6 +107,20 @@ Use Safari. For the first pass, turn **Low Power Mode off** (Settings → Batter
 - Whether the page reloaded by itself, or Safari said "a problem repeatedly occurred".
 - How warm the device gets (cool, warm or hot).
 
+**The people, on Low and then Medium (about 8 minutes)**
+
+The people now have faces, woven clothes and smaller heads. Start these steps in a **new** private tab, so the people's textures are made from nothing, as on a player's first visit.
+
+14. Open a new private tab with the address, and wait for the graphics test as in step 3. Tap **Settings → Graphics**, choose **Low**, make sure **Show frame rate** is **On**, and go back to the title.
+15. Tap **New Game** on an empty slot, then **Play**. Through the opening scenes and the first seconds of play, watch the people's clothes and skin. They start as plain, flat colours and turn to woven cloth and skin with a fine grain once their textures are made; the game saves those textures in Safari's storage at the same time. It may happen during the opening. Write down when you saw it (during the opening, or about how many seconds into play), and whether the picture froze or jumped then.
+16. At the start of the day everyone walks to the cookhouse for breakfast. It is the building with the serving table, where they stand together to eat. Follow them, and stop about 15 m (about four car lengths) from the nearest person.
+    - Breakfast lasts about a minute and a half of play. If the crowd has gone before you finish step 19, they gather there again for supper near the end of the day, just before the sky turns orange (about 8 minutes later).
+17. Walk slowly toward one person. At about 8 m (about two car lengths) their face appears: eyes, brows, nose and mouth fade in over the last step. Write down whether it appeared at about that distance, and whether the picture hitched or the counter dropped as the first face appeared.
+18. Stand among the people at the cookhouse, facing the crowd, for a minute. Write down the usual and the lowest counter readings. Low's line is 30, so note any reading under 30.
+19. Walk right up to someone and tap **Talk**. With the talk panel up, write down whether their face is clear: both eyes showing, not hidden behind the panel, with no flicker and no black patches.
+20. Reload the page in the same tab (the reload arrow in the address bar), wait for the title, and start a **New Game** on another empty slot. This time the people's textures come back from Safari's storage. Write down whether the first seconds of play freeze or stutter, especially as the people come into view.
+21. **Medium's memory.** Tap **Settings → Graphics**, choose **Medium**, and go back. Start a **New Game** on another empty slot and stand at the cookhouse at breakfast for 2 minutes. Safari shows no memory figure, so write down whether the page reloaded by itself, whether Safari said "A problem repeatedly occurred", and how warm the device got.
+
 ---
 
 ## Fill in the table
@@ -115,6 +143,12 @@ Copy this table into a message and fill it in, one column per device.
 | "Turned down to keep smooth" messages, or the "Lowered this session…" line | | |
 | "Graphics restarted" messages | | |
 | How hot or loud (cool / warm / hot, fan) | | |
+| People, Low, first start: when the flat colours turned to cloth (during the opening, or seconds into play); any freeze then | | |
+| People, Low: did faces appear at about 8 m? Any hitch as the first face appeared | | |
+| People, Low, cookhouse at breakfast: usual and lowest frame counter (Low's line is 30) | | |
+| People, Low, talking close up: face clear of the panel, eyes showing, no flicker or black patches? | | |
+| People, after a reload (textures from storage): any freeze in the first seconds | | |
+| People, Medium, 2 minutes at breakfast (laptop: the tab's Memory footprint and the GPU Process's GPU memory; iPhone or iPad: a reload, or "A problem repeatedly occurred"?) | | |
 | Anything else | | |
 
 When you're done, press Ctrl-C in the Terminal to stop the server.
