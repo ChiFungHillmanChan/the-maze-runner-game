@@ -316,7 +316,7 @@ function memoryKv(): KV & { writes: number } {
  * A New Game on seed 5 in slot 3 (or a Continue of `save`, on `kv`), driven a frame at a time; `writes` counts what went
  * into storage.
  */
-function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
+function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown> } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
   const ended: RunSummary[] = [], deaths: SaveData[] = [];
@@ -324,15 +324,22 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
     info: { render: { calls: 0, triangles: 0 } }, compiled: 0,
-    compileAsync(): Promise<void> {
+    /** At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard). */
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean }[],
+    compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
+      const beds = scene.getObjectByName('beds');
+      this.compiledWith.push({
+        cageCar: scene.getObjectByName('cageCar') !== undefined, goats: scene.getObjectByName('goats') !== undefined,
+        bed: beds !== undefined && beds.children.some((o) => (o as THREE.Mesh).isMesh),
+      });
       return Promise.resolve();
     },
   };
   const graphics = fakeGraphics();
   const audio = new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     hooks: { menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e), onDeath: (last: SaveData) => void deaths.push(last) },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -552,11 +559,26 @@ describe('the figures under a pause', () => {
   });
 });
 
+describe("jank-yard: the run's compile takes in the meshes its build adds after the early one", () => {
+  for (const [kit, characters] of [
+    ['never settles', () => new Promise<never>(() => {})],
+    ['rejects', () => Promise.reject(new Error('the kit failed to load'))],
+  ] as const) {
+    test(`a kit that ${kit}: before the first frame the run has asked to compile with the cage's car, a bed and the goats in the scene`, async () => {
+      const r = rig({ characters: characters() });
+      await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false }); // the early one, overlapping the build
+      expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
+      expect(frames).toHaveLength(1); // and no frame has run: the first is still asked for
+    });
+  }
+});
+
 describe('the run follows the GraphicsController', () => {
   test('the scene starts at its values, keep-smooth hears each frame drawn, and a recompile it asks for compiles', () => {
     const r = rig(), g = r.game;
     expect((g.view as unknown as { start: unknown }).start).toBe(LOW);
-    expect(r.renderer.compiled).toBe(1); // the build's own warm-up
+    expect(r.renderer.compiled).toBe(2); // the build's own warm-up: early, then once every system is built (jank-yard)
     r.tick(0);
     r.tick(50);
     r.control.pause = 'focus';
@@ -565,7 +587,7 @@ describe('the run follows the GraphicsController', () => {
     r.graphics.recompile = true; // shadows turned on or off
     r.tick(20);
     expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 50, 0, 20]);
-    expect(r.renderer.compiled).toBe(2);
+    expect(r.renderer.compiled).toBe(3);
   });
 
   test('keep-smooth hears only the frames drawn, each with the play since the last one drawn', () => {
