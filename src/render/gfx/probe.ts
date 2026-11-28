@@ -133,6 +133,11 @@ export interface ProbeScene {
    * runProbe gives each a frame of its own (stageFirstFrames). Shown as built.
    */
   readonly staged: readonly THREE.Mesh[];
+  /**
+   * Those of `staged` that never cast in the test: the grass (R12b-2). The shadow pass's warm draws never see them, so
+   * none builds a depth program that no draw of the test would use.
+   */
+  readonly neverCast: readonly THREE.Mesh[];
   /** Frees what the scene made, the grass's and the tree's geometries and materials and the probe's own mask and card among it; never the session's texture sets. */
   dispose(): void;
 }
@@ -338,6 +343,7 @@ export function buildProbeScene(aspect: number): ProbeScene {
       for (const a of aware) a.graphics?.(values);
     },
     staged: [grass, ...treeMeshes],
+    neverCast: [grass],
     dispose() {
       env?.dispose(); // its maps, the PMREM targets
       sky.dispose();
@@ -478,7 +484,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const compileScene = (): Promise<unknown> => r.compileAsync(kit!.scene, kit!.camera);
     /** Whether the light from the sky is built: in the first preset's prepare (R6-2). */
     let lit = false;
-    /** Whether stage 2's meshes have had their shadow warm draws, a mesh a slice (P9): the first preset's prepare gives them. */
+    /** Whether stage 2's meshes, the grass aside (R12b-2), have had their shadow warm draws, a mesh a slice (P9): the first preset's prepare gives them. */
     let shadowsStaged = false;
     const timer = makeGpuTimer(r, (tag, ms) => {
       if (tag === idx && measuring) {
@@ -597,10 +603,14 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           const steps = fin.compileSteps(compileScene);
           // The shadow pass's warm draw (the last step) builds every new mesh's depth programs within its one draw, on the
           // page. So the first preset's draws the scene as it was before stage 2's meshes, and each of them then has a
-          // draw of its own, a slice each (P9): the grass, the bark, the cards, put back in their places in that order.
-          const staged = shadowsStaged ? [] : kit!.staged.map((m) => ({ m, parent: m.parent!, at: m.parent!.children.indexOf(m) }));
+          // draw of its own, a slice each (P9): the bark, then the cards, put back in their places in that order. The
+          // grass never casts in the test (neverCast): it is out of every preset's warm draws, and back once they are done
+          // (R12b-2). Every compile still builds its own programs: it is out of the last step alone.
+          const place = (m: THREE.Mesh) => ({ m, parent: m.parent!, at: m.parent!.children.indexOf(m) });
+          const staged = shadowsStaged ? [] : kit!.staged.filter((m) => !kit!.neverCast.includes(m)).map(place);
+          const kept = kit!.neverCast.map(place);
           /** `m` back in `parent` at its place (`at`, among the children it had): the staged go back in their order. */
-          const putBack = ({ m, parent, at }: (typeof staged)[number]): void => {
+          const putBack = ({ m, parent, at }: ReturnType<typeof place>): void => {
             parent.add(m);
             parent.children.splice(parent.children.indexOf(m), 1);
             parent.children.splice(at, 0, m);
@@ -610,7 +620,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
             for (let i = 0; i < steps.length; i++) {
               await slice();
               if (stopped()) return;
-              if (i === steps.length - 1) for (const { m } of staged) m.removeFromParent();
+              if (i === steps.length - 1) for (const { m } of [...staged, ...kept]) m.removeFromParent();
               await steps[i]();
               if (stopped()) return;
             }
@@ -622,7 +632,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
               if (stopped()) return;
             }
           } finally {
-            for (const one of staged) if (one.m.parent === null) putBack(one); // back whatever happened, in order
+            for (const one of [...staged, ...kept]) if (one.m.parent === null) putBack(one); // back whatever happened, in order
           }
         } catch (e) {
           console.warn('[shiftwall] graphics test: the shaders could not be compiled ahead; they compile as drawn', e);
