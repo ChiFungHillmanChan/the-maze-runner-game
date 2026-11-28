@@ -78,8 +78,8 @@ Stage 4 rebuilt the eighteen people to the approved option 4: smooth bodies grow
 
 From the stage's ledger, each with its cost if wrong:
 
-- **People stand 1.75 m (F-4):** the grow is 1.143, measured, not 1.1. Cost: a 4 % height change and one re-bake.
-- **The eye line's band is 8 cm (F-5)** and the talk window −0.5 < ndcY < 0.05 at 0.8, 1.2 and 2.0 m (F-6). Cost: Worker_Female's eyes sit 7.2 cm under `EYE_LINE.stand`; at the closest talk the five lowest faces fall at ndcY −0.57 to −0.67. Task 11 shot it: at 0.8 m the dialogue panel covers them (only Fen's cap shows above it, and even Rook, a taller body, shows only his hair and forehead). The remedy is the next ruling.
+- **People stand 1.75 m:** the grow is 1.143, measured, not 1.1. Cost: a 4 % height change and one re-bake.
+- **The eye line's band is 8 cm,** and the talk view's window for the eyes is −0.5 < ndcY < 0.05 at 0.8, 1.2 and 2.0 m. Cost: Worker_Female's eyes sit 7.2 cm under `EYE_LINE.stand`; at the closest talk the five lowest faces fall at ndcY −0.57 to −0.67. Task 11 shot it: at 0.8 m the dialogue panel covers them (only Fen's cap shows above it, and even Rook, a taller body, shows only his hair and forehead). The remedy is the next ruling.
 - **A talk pitches the look toward the talker's eyes (remedy A), with an ease.** When a talk opens, the pitch moves to atan2(`EYE_LINE.stand` − the camera's eye, distance − 0.2) over 0.25 s with a smoothstep, the same as the talk's open grace, on the frame's real seconds.
   - Story talks (`talkTo`) open the same way, so they ease too.
   - A talk pauses the run, so nothing else moves the pitch meanwhile.
@@ -89,8 +89,8 @@ From the stage's ledger, each with its cost if wrong:
   - Cost: a small view move as each talk opens.
   - **The `people-talk` view plays it too:** its talk opens with `talkTo`, so the view eases to about −0.13 rad at 1.8 m. Pictures of that view taken after 4600c39 frame lower than Task 10's set. That is expected, not a regression. Compare pictures or counts of that view only from the same side of 4600c39.
 - **`SEAT.height` is the old 0.22 times the grow,** not the mean of the bodies' lows, which sinks Worker_Female 3.2 cm into the log. Cost: a few millimetres of sit height.
-- **Figures and faces wait for the kit's compile (graphics item 5),** at most 10 s, then show and say so once. Cost: a pop-in or a compile hitch at a run's start. Measured in Task 10: the figures show about 9.5 s before the opening's first actor shot, under the black.
-- **Only the 12 nearest people cast shadows on High (graphics item 9),** ties by id, decided afresh each frame. Cost: a shadow can pop when the ranking changes (measured below).
+- **Figures and faces wait for the kit's compile (the graphics session's ruling),** at most 10 s, then show and say so once. Cost: a pop-in or a compile hitch at a run's start. Measured in Task 10: the figures show about 9.5 s before the opening's first actor shot, under the black.
+- **Only the 12 nearest people cast shadows on High (the graphics session's draw-call lever),** ties by id, decided afresh each frame. Cost: a shadow can pop when the ranking changes (measured below).
 - **The cap lifted above the cast (graphics, Task 11).** `SHADOW_CASTERS` is `CAST.length`, so everyone within 25 m casts on High and nothing pops today. The ranking code and its test stay as the lever.
   - Calls on High: people-cast 205 → 211, base-breakfast 229, unchanged.
   - **Take it back** if base-breakfast or people-cast passes 245 calls on High after stage 2 Task 13's new base. Then take it back as hysteresis, not a hard swap: a caster leaves only 2 places past the cap, or once it is 1.5 m further. Add a fade of its foot patch over about 0.3 s.
@@ -130,7 +130,8 @@ The weld shrinks each body's vertex arrays to 38.5 % (136,867 vertices to 52,695
   | Sitters | Yard log, 0.255 | Yard log, 0.245 | Today's base log, 0.245 |
   |---|---:|---:|---:|
   | Casual2, Casual3 | 1.81 cm afloat | 1.10 | 1.40 |
-  | Worker_Female, the lowest | | 0.64 cm sunk | 0.34 cm sunk |
+  | Worker_Female, the lowest on the yard's log | | 0.64 cm sunk | |
+  | The lowest overall | | | 0.34 cm sunk |
 
   - The calves clear the log's front by 3.53 to 4.54 cm, against the 3 cm the seat test wants. The character test is unchanged.
 - **`FIGURE_BOUNDS`:** `{ y: 0.9, radius: 2.2 }`, unchanged. Its worst pose reaches 0.996 of the radius without the proportions and 0.896 with them, as they run in play. `radius: 2.3` would give back 5 % if a later clip needs it.
@@ -138,7 +139,7 @@ The weld shrinks each body's vertex arrays to 38.5 % (136,867 vertices to 52,695
 
 ### Draw calls and triangles (Task 11, Step 4)
 
-Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in headless Chrome (ANGLE Metal), on today's base (the game still draws it; the new camp is on the look page until stage 2 Task 13). Calls count every pass; the shadow column counts the draws inside the shadow pass. These numbers are from 20be9bf, before remedy A (4600c39), so `people-talk`'s are from its level view.
+Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the development Mac in headless Chrome, on today's base (the game still draws it; the new camp is on the look page until stage 2 Task 13). Calls count every pass; the shadow column counts the draws inside the shadow pass. These numbers are from 20be9bf, before remedy A (4600c39), so `people-talk`'s are from its level view.
 
 | View | Calls | Shadow | Faces drawn | Casters | Frame triangles | People's triangles (shadow, faces) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -183,7 +184,7 @@ Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in h
 | people-cast (the most in any view) | 16 | 82.4k | 588.4k |
 
 - **Triangles:** 5,152 a face, so eighteen are 92.7k, as estimated.
-- **Time:** the face draw, timed alone between two `gl.finish` calls and less an empty bracket, takes about 0.02 ms on the M5 at Low and at High, for 2 to 18 faces, which is at the limit of the page's timer. A whole-frame comparison with the faces shown and hidden is lost in the noise (±0.3 ms).
+- **Time:** the face draw, timed alone between two `gl.finish` calls and less an empty bracket, takes about 0.02 ms on the development Mac at Low and at High, for 2 to 18 faces, which is at the limit of the page's timer. A whole-frame comparison with the faces shown and hidden is lost in the noise (±0.3 ms).
 - **The estimate stands untested on the floor devices:** 0.3–0.5 ms on a UHD 620 and 0.2–0.4 ms on an iPhone 11, about 1–1.5 % of Low's 33 ms. The device rows check it.
 - **Levers, in order, not taken:** Low's face distance 8 → 5 m (`settings.ts`, one number), then a coarser face for Low and phones (12 × 8 spheres, about 3.1k triangles, 40 % fewer; the lid's ray test re-run).
 
@@ -222,7 +223,7 @@ The eye walked at the player's walking speed (4 m/s) along lines through two cro
 **To the graphics session:**
 - **The acne on the heads: fixed on the bodies; the face layer follows as term-face.**
   - **The fault:** a fine cross-hatch on foreheads and cheeks at talk distance on High, where the people shadow themselves at the sun's terminator.
-  - **Task 10 shipped at ruling (c), with the hatch.** An inward push along the normal changed nothing up to its 6 cm bound. k = 0, 0.25, 0.5, 0.75 and 1 shadow texels (High's texel is 5.86 cm) all left the 1 m forehead hatched. 18 cm halved it, and 25 cm cleared it but darkened the whole face and fattened the leg shadows.
+  - **Task 10 shipped with the hatch, accepted for now.** An inward push along the normal changed nothing up to its 6 cm bound. k = 0, 0.25, 0.5, 0.75 and 1 shadow texels (High's texel is 5.86 cm) all left the 1 m forehead hatched. 18 cm halved it, and 25 cm cleared it but darkened the whole face and fattened the leg shadows.
   - **The fix is the graphics session's receiver-side terminator change,** merged into `gfx/real-world` as 318c868.
     - The directional shadow's normal bias grows as N·L falls: `shadowNormalBias × (1 + TERMINATOR_K × (1 − sat(N·L)))`, with `TERMINATOR_K` 5 and no fade.
     - Only the body program's directional lines change; the fire's and the lantern's lines stay three's own.
