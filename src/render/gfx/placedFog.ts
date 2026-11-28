@@ -24,13 +24,14 @@ import type { Sky } from '../sky';
 export const HAZE_LOW_FROM = Math.sin((24 * Math.PI) / 180), HAZE_LOW_TO = Math.sin((34 * Math.PI) / 180);
 
 /**
- * The gate's hold, in metres from a Yard gate's middle: the placed share is 0, the Sky's fog, to GATE_NEAR (3 cells of
- * CONFIG.CELL, gate-dusk's spot: the doorway reads warm from there), and ramps linearly to placeShare's by GATE_FAR
- * (about 5 cells). The ramp is 9 m, not 8: at 8 m the colour steps by a just-visible display level per 0.1 m at its far
- * end at the worst low sun (1.03 levels; 9 m, 0.91), where the colour is darkest and sRGB is steepest. Tuned from the
- * pictures: the walk-in test in placedFog.test.ts keeps any tuning under one level.
+ * The gate's hold, in metres from a Yard gate's middle: the placed share is 0, the Sky's fog, to GATE_NEAR (2 cells of
+ * CONFIG.CELL), and ramps linearly to placeShare's by GATE_FAR (5 cells, desktop-3a's "done by about 20 m"). The ramp is
+ * PLACE_BLEND long, the plan's 1/12 a metre, never steeper than the Yard's own edge: so the hold is 8 m, not 12 (a 12 to
+ * 20 m ramp would be 1/8 a metre, and steps by a just-visible display level per 0.1 m at the worst low sun). gate-dusk's
+ * spot, 12 m out, has a third of the corridor's colour: warm still, red over green over blue. Tuned from the pictures:
+ * the tests in placedFog.test.ts keep any tuning at 1/12 a metre and under one display level per 0.1 m.
  */
-export const GATE_NEAR = 12, GATE_FAR = 21;
+export const GATE_NEAR = 8, GATE_FAR = 20;
 
 /**
  * The Yard's four gates: the middle of each gate's edge, in world metres. The edges are mazeGen's gateEdges (the Yard's

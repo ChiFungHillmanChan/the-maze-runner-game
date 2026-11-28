@@ -977,8 +977,8 @@ export function gateView(gates: Readonly<Record<Dir, number>>, walls: ReturnType
 }
 
 /**
- * How far out from a gate's line gate-dusk stands (gateView): placeShare is 1 there, but the fog is still the Yard's, held
- * off to placedFog's GATE_NEAR, so the doorway is judged warm from here.
+ * How far out from a gate's line gate-dusk stands (gateView): placeShare is 1 there, but placedFog's gate hold leaves the
+ * fog a third of the corridor's (GATE_NEAR to GATE_FAR), so the doorway is judged warm from here.
  */
 export const GATE_DUSK_SEEN = 12;
 /** maze-dusk's way on, in open steps, at the least; and how far maze-dusk-up and yard-dusk-tops look up, in radians. */
