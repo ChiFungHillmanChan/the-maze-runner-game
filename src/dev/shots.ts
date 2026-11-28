@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import {
   CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, edgeCenter, edgeOfSide, neighbor, type Dir,
@@ -6,12 +7,18 @@ import {
 import type { ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
+import { CAST, type NpcId } from '../people/cast';
+import { PeopleSim } from '../people/sim';
+import { EYE_LINE } from '../render/characters';
 import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
 import { EXIT_DOOR, type ExitProp } from '../render/props';
+import { VIEW_FOV } from '../render/scene';
 import type { SceneSite } from '../story/beat';
+import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
 import type { SceneCall } from '../story/scene';
+import { SCENES } from '../story/scenes';
 import { trapCellOk } from '../story/sites';
 import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
 
@@ -34,7 +41,9 @@ export type ShotName =
   | 'corridor-afternoon' | 'corridor-dusk' | 'corridor-night' | 'corridor-night-lantern'
   | 'hide-night'
   | 'shaft' | 'story-dark' | 'ending'
-  | 'shaft-night' | 'core-prop-night' | 'vault-glyph-night' | 'exit-day';
+  | 'shaft-night' | 'core-prop-night' | 'vault-glyph-night' | 'exit-day'
+  | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
+  | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream';
 
 /**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
@@ -48,6 +57,8 @@ export const SHOTS: readonly ShotName[] = [
   'base-night', 'corridor-night', 'corridor-night-lantern', 'hide-night',
   'shaft', 'story-dark', 'ending',
   'shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day',
+  'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast',
+  'people-dusk', 'people-sit', 'people-night', 'people-scream',
 ];
 
 /**
@@ -57,6 +68,174 @@ export const SHOTS: readonly ShotName[] = [
  */
 export function shotOrder(names: readonly ShotName[]): ShotName[] {
   return [...names.filter((n) => n !== 'ending'), ...names.filter((n) => n === 'ending')];
+}
+
+/**
+ * Staged poses for `ids` in rows facing `from`, motion 'idle': row r is `ahead + r * rowGap` m out along `yaw` (0 faces
+ * north, -z), its people `gap` m apart, centred, left to right as `from` sees them, `perRow` to a row (all in one by
+ * default). Each is turned back to the eye. Pure: the people views stage them (PeopleSystem.stage).
+ */
+export function lineUp(
+  from: { x: number; z: number }, yaw: number, ids: readonly NpcId[], ahead: number, gap: number, perRow = ids.length, rowGap = 2,
+): StagePose[] {
+  const per = Math.max(1, perRow);
+  const fx = Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = Math.sin(yaw);
+  return ids.map((id, i) => {
+    const row = Math.floor(i / per), inRow = Math.min(per, ids.length - row * per);
+    const side = ((i % per) - (inRow - 1) / 2) * gap, out = ahead + row * rowGap;
+    const x = from.x + fx * out + rx * side, z = from.z + fz * out + rz * side;
+    return { id, x, z, yaw: yawToward(x, z, from.x, from.z), motion: 'idle' as const };
+  });
+}
+
+/** Where people-day, people-dusk and people-night stand: the fireside spot, looking at the campfire. */
+export const PEOPLE_AT: { readonly x: number; readonly z: number; readonly yaw: number } = {
+  x: FIRESIDE.x, z: FIRESIDE.z, yaw: yawToward(FIRESIDE.x, FIRESIDE.z, CAMPFIRE.x, CAMPFIRE.z),
+};
+
+/**
+ * Where people-cast stands: on the north-south cross path, 30 m south of the hatch and looking up it, so its two rows of
+ * nine (5 m and 7 m out, 8 m wide) fill the path's width with every building at least 4 m to either side.
+ */
+export const CAST_AT: { readonly x: number; readonly z: number; readonly yaw: number } = { x: 0, z: 30, yaw: 0 };
+
+/** The distance from `p` to the nearest point of `b` (0 inside it). */
+export function distanceToBox(p: { x: number; z: number }, b: BaseBox): number {
+  return Math.hypot(Math.max(b.minX - p.x, 0, p.x - b.maxX), Math.max(b.minZ - p.z, 0, p.z - b.maxZ));
+}
+
+/** How near a prop's footprint, and the campfire's middle, a person or the eye of a people view may stand. */
+const PROP_CLEAR = 0.6;
+const FIRE_CLEAR = 2;
+
+/** Whether (x, z) is open ground: clear of every prop by PROP_CLEAR m and of the campfire by FIRE_CLEAR m. */
+function openGround(x: number, z: number): boolean {
+  return BASE_PROPS.every((p) => distanceToBox({ x, z }, footprint(p)) > PROP_CLEAR) && Math.hypot(x - CAMPFIRE.x, z - CAMPFIRE.z) > FIRE_CLEAR;
+}
+
+/** A view's eye, from where a person stands: the ground position, the yaw (0 faces north, -z) and pitch (up is positive). */
+export interface Eye {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+/**
+ * Where a point `up` m high over the ground at (x, z) falls in the frame of the player's camera at `eye` (CONFIG.PLAYER.eye
+ * up, VIEW_FOV tall, `aspect` wide): its depth in front of the lens and its place in the frame, each -1..1 edge to edge;
+ * null at or behind the lens. Pure; the shots tool's breakfast view is chosen by it.
+ */
+export function project(eye: Eye, aspect: number, x: number, z: number, up: number): { depth: number; nx: number; ny: number } | null {
+  const dx = x - eye.x, dz = z - eye.z, y = up - CONFIG.PLAYER.eye;
+  const along = dx * Math.sin(eye.yaw) - dz * Math.cos(eye.yaw), side = dx * Math.cos(eye.yaw) + dz * Math.sin(eye.yaw);
+  const depth = along * Math.cos(eye.pitch) + y * Math.sin(eye.pitch), rise = y * Math.cos(eye.pitch) - along * Math.sin(eye.pitch);
+  if (depth < 0.1) return null;
+  const tan = Math.tan((VIEW_FOV * Math.PI) / 360);
+  return { depth, nx: side / (depth * tan * aspect), ny: rise / (depth * tan) };
+}
+
+/** What a view that shows people's faces keeps clear: nobody this near the lens, and bodies this wide (radius, m: arms and hair). */
+const FACE_MIN_DIST = 1.2;
+const BODY_RADIUS = 0.5;
+/** Someone walking is not where they were when the picture is taken: keep this far from them (m). */
+const MOVER_MIN_DIST = 4;
+/** A mover this near is a body the frame's sides must not cut; further out they are small, and the tool cannot place them to the metre. */
+const MOVER_CUT_DIST = 10;
+/** A person's forward vector must point this near the camera (dot of it with the way to the camera) to show their face. */
+const FACE_DOT = 0.5;
+const BREAKFAST_FACES = 3;
+/** The candidate spots round the eaters: rings of these radii (m), a spot every 10 degrees on each. */
+const BREAKFAST_RINGS: readonly number[] = [3, 4, 5, 6, 7, 8, 9, 10];
+const BREAKFAST_BEARINGS = 36;
+
+/** The people at `poses` who are on stage, with where they stand: the figures a view could see. */
+type Standing = { id: NpcId; x: number; z: number; yaw: number; activity: string; gait: string; onStage: boolean };
+
+/** Whether a person's body is cut by the left or right edge of the frame, in the middle 80 % of its height. */
+export function cutBySide(eye: Eye, aspect: number, p: { x: number; z: number }): boolean {
+  const rx = Math.cos(eye.yaw) * BODY_RADIUS, rz = Math.sin(eye.yaw) * BODY_RADIUS;
+  const a = project(eye, aspect, p.x - rx, p.z - rz, 0.9), b = project(eye, aspect, p.x + rx, p.z + rz, 0.9);
+  if (!a || !b) return false;
+  const feet = project(eye, aspect, p.x, p.z, 0), head = project(eye, aspect, p.x, p.z, 1.75);
+  if (!feet || !head || Math.max(feet.ny, head.ny) < -0.8 || Math.min(feet.ny, head.ny) > 0.8) return false;
+  return (Math.abs(a.nx) < 1) !== (Math.abs(b.nx) < 1);
+}
+
+/**
+ * The eaters (activity 'eat', on stage, standing still: one on the way to the cookhouse is moving) whose faces `eye` sees:
+ * head in the frame, forward vector within FACE_DOT of the camera.
+ */
+export function facesSeen(eye: Eye, aspect: number, poses: readonly Standing[]): Standing[] {
+  return poses.filter((p) => {
+    if (p.activity !== 'eat' || p.gait !== 'still' || !p.onStage) return false;
+    const to = Math.hypot(eye.x - p.x, eye.z - p.z) || 1;
+    const dot = (Math.sin(p.yaw) * (eye.x - p.x) - Math.cos(p.yaw) * (eye.z - p.z)) / to;
+    const head = project(eye, aspect, p.x, p.z, EYE_LINE.stand);
+    return dot >= FACE_DOT && head !== null && Math.abs(head.nx) < 1 && Math.abs(head.ny) < 1;
+  });
+}
+
+/** How long after the jump the breakfast view's picture may be taken, in game seconds (SETTLE_MS, and a slow machine's frames). */
+const BREAKFAST_SPAN = 8;
+/** The sim steps this many game seconds at a time when the track is played (a frame's worth is finer; walkers yield at this grain). */
+const TRACK_STEP = 0.25;
+
+/**
+ * Everyone's poses at `tp` and each second after it for `seconds` (from a new sim on `seed`, the player standing at
+ * `player`, whom walkers stop for): where the people are when a view jumped to `tp` is shot, whenever in its settling
+ * that is. The first is the jump's own.
+ */
+export function posesTrack(seed: number, tp: TimePoint, seconds: number, player: { x: number; z: number } = { x: 1e6, z: 1e6 }): Standing[][] {
+  const sim = new PeopleSim(seed), out: Standing[][] = [];
+  sim.step(tp, 0, player);
+  out.push([...sim.poses]);
+  for (let k = 1; k <= seconds; k++) {
+    for (let i = 1; i <= 1 / TRACK_STEP; i++) sim.step({ ...tp, t: tp.t + k - 1 + i * TRACK_STEP }, TRACK_STEP, player);
+    out.push([...sim.poses]);
+  }
+  return out;
+}
+
+/** The fewest faces `eye` shows over `track`, or 0 when at any moment someone is too near, a body is cut at a side, or a view is spoilt. */
+function facesOver(eye: Eye, aspect: number, track: readonly (readonly Standing[])[]): number {
+  let faces = Infinity;
+  for (const poses of track) {
+    const here = poses.filter((p) => p.onStage);
+    if (here.some((p) => Math.hypot(p.x - eye.x, p.z - eye.z) < (p.gait === 'still' ? FACE_MIN_DIST : MOVER_MIN_DIST))) return 0;
+    if (here.some((p) => (p.gait === 'still' || Math.hypot(p.x - eye.x, p.z - eye.z) < MOVER_CUT_DIST) && cutBySide(eye, aspect, p))) return 0;
+    faces = Math.min(faces, facesSeen(eye, aspect, poses).length);
+  }
+  return faces;
+}
+
+/**
+ * The breakfast view's eye, from where the player could stand at the cookhouse's eating arc: a spot on rings round the
+ * standing eaters' middle (nearest ring first, then by bearing, so the choice is the same every time) that is open
+ * ground. The spots are ranked by the faces they show with nobody in the way, and the first whose own track (posesTrack
+ * with the player standing there: walkers yield to them) keeps all of it, at every moment the picture may be taken, wins:
+ * nobody within FACE_MIN_DIST (a mover, MOVER_MIN_DIST), no body cut at either side of the frame, at least
+ * BREAKFAST_FACES faces. It looks at the group's middle at the height of a standing face (EYE_LINE.stand). Throws when
+ * none does.
+ */
+export function breakfastEye(seed: number, tp: TimePoint, aspect: number): Eye {
+  const free = posesTrack(seed, tp, BREAKFAST_SPAN);
+  const eaters = free[0].filter((p) => p.onStage && p.activity === 'eat' && p.gait === 'still');
+  if (eaters.length < BREAKFAST_FACES) throw new Error(`only ${eaters.length} are eating at the cookhouse`);
+  const mx = eaters.reduce((n, p) => n + p.x, 0) / eaters.length, mz = eaters.reduce((n, p) => n + p.z, 0) / eaters.length;
+  const spots: { eye: Eye; faces: number }[] = [];
+  for (const r of BREAKFAST_RINGS) {
+    for (let k = 0; k < BREAKFAST_BEARINGS; k++) {
+      const a = (k / BREAKFAST_BEARINGS) * 2 * Math.PI, x = mx + Math.sin(a) * r, z = mz - Math.cos(a) * r;
+      if (!openGround(x, z)) continue;
+      const eye: Eye = { x, z, yaw: yawToward(x, z, mx, mz), pitch: Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, r) };
+      const faces = facesOver(eye, aspect, free);
+      if (faces >= BREAKFAST_FACES) spots.push({ eye, faces });
+    }
+  }
+  spots.sort((a, b) => b.faces - a.faces); // stable: ring, then bearing, among equals
+  for (const { eye } of spots) if (facesOver(eye, aspect, posesTrack(seed, tp, BREAKFAST_SPAN, eye)) >= BREAKFAST_FACES) return eye;
+  throw new Error(`no spot near the eaters shows ${BREAKFAST_FACES} faces with nobody close and no body cut at the sides`);
 }
 
 /** Whether the page asked for the screenshot tool (?shots=1): the one reading of it, which main.ts shares with shotPreset. */
@@ -447,6 +626,76 @@ function exitView(game: Game, tp: TimePoint): () => Promise<void> {
   return async () => exit.setOpen(0);
 }
 
+// --- The people views (stage 4) --------------------------------------------------------------------------------------
+
+/** Rook, Tamsin and Mara: the three the day, dusk and night views line up, and how far ahead of PEOPLE_AT, and how far apart. */
+const TRIO: readonly NpcId[] = ['rook', 'tamsin', 'mara'];
+const TRIO_AHEAD = 2.4;
+const TRIO_GAP = 0.9;
+/** The talk's eye from Rook, the sitter's and the scream's from Mara, in metres. */
+const TALK_FROM = 1.8;
+const SITTER_FROM = 2.5;
+const SCREAM_FROM = 3;
+/** The low view's pair, and how far ahead of PEOPLE_AT and apart; its pitch (up, from a crouch). */
+const LOW_AHEAD = 1.5;
+const LOW_GAP = 0.8;
+const LOW_PITCH = 0.35;
+/** The turns from someone's front (rad, nearest first, either side) a view may stand at when their front is not open ground. */
+const FRONT_TURNS: readonly number[] = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6];
+
+/** Who is on stage now, as they are drawn and met (PeopleSystem.poses), with a figure to see; a throw says why not. */
+function onStage(game: Game, id: NpcId): { x: number; z: number; yaw: number } {
+  const pose = game.peopleSystem.poses.find((p) => p.id === id);
+  if (!pose?.onStage) throw new Error(`${id} is not on stage`);
+  if (!game.peopleSystem.view.figure(id)) throw new Error(`${id} has no figure`);
+  return { x: pose.x, z: pose.z, yaw: pose.yaw };
+}
+
+/**
+ * Where the eye stands `dist` m from `who`, looking at them: straight out from their front, or the nearest turn from it
+ * (FRONT_TURNS) where that is open ground (a sitter's front is the fire, a worker's the wall they work at).
+ */
+function eyeFacing(who: { x: number; z: number; yaw: number }, dist: number): { x: number; z: number; yaw: number } {
+  for (const turn of FRONT_TURNS) {
+    const a = who.yaw + turn, x = who.x + Math.sin(a) * dist, z = who.z - Math.cos(a) * dist;
+    if (openGround(x, z)) return { x, z, yaw: yawToward(x, z, who.x, who.z) };
+  }
+  throw new Error(`no open ground ${dist} m in front of (${who.x.toFixed(1)}, ${who.z.toFixed(1)})`);
+}
+
+/**
+ * Puts a people view in at `tp`, the sim having placed everyone as the clock says (the sim steps in the frame's draw),
+ * then `set` it up (it may hand back a cleanup of its own, run first). The cleanup returned, which a throw in `set` runs
+ * first too, ends a talk, clears the scene stage and stands the player up from a crouch.
+ */
+async function peopleAt(game: Game, tp: TimePoint, set: () => void | Promise<void | (() => Promise<void>)>): Promise<() => Promise<void>> {
+  await jump(game, tp);
+  await frames(2);
+  let own: void | (() => Promise<void>);
+  const undo = async (): Promise<void> => {
+    try {
+      await own?.();
+    } finally {
+      game.peopleSystem.endTalk();
+      game.peopleSystem.stage('scene', null);
+      game.player.crouched = false;
+    }
+  };
+  try {
+    own = await set();
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  return undo;
+}
+
+/** From PEOPLE_AT, the trio lined up TRIO_AHEAD m ahead (the day, dusk and night views). */
+const trio = (tp: TimePoint): View => (game) => peopleAt(game, tp, () => {
+  game.peopleSystem.stage('scene', lineUp(PEOPLE_AT, PEOPLE_AT.yaw, TRIO, TRIO_AHEAD, TRIO_GAP));
+  stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, 0);
+});
+
 /** Whether the page asked for the dusk run (?dusk=1, Task 5) instead of the views. */
 export function duskRequested(search: string): boolean {
   return new URLSearchParams(search).get('dusk') === '1';
@@ -537,6 +786,52 @@ function views(): Record<ShotName, View> {
       await jump(game, AFTERNOON);
       return exitView(game, AFTERNOON);
     },
+    // The people (stage 4), one block: the cast as today's look draws them, by day, dusk and night, close and far.
+    // The cookhouse's eaters from where the player could stand at the arc, picked (breakfastEye) to show faces: nobody
+    // within 1.2 m, no body cut at the frame's sides, at least three faces toward the lens, at every second the picture
+    // may be taken in (the people walk about while it settles: posesTrack).
+    'people-breakfast': (game) => peopleAt(game, BREAKFAST, () => {
+      const eye = breakfastEye(game.seed, BREAKFAST, game.view.camera.aspect);
+      stand(game, eye.x, eye.z, eye.yaw, eye.pitch);
+    }),
+    'people-day': trio(AFTERNOON),
+    // Rook's talk open, the panel up, the player facing him from 1.8 m.
+    // A real talkTo: it changes the run's trust with Rook and sets met.rook, which is harmless for a shot (slot 3, a throwaway run).
+    'people-talk': (game) => peopleAt(game, AFTERNOON, () => {
+      const rook = onStage(game, 'rook'), eye = eyeFacing(rook, TALK_FROM);
+      stand(game, eye.x, eye.z, eye.yaw, 0);
+      if (!game.peopleSystem.talkTo('rook')) throw new Error('the talk with rook did not open');
+    }),
+    // The backs of two heads from a crouch.
+    'people-low': (game) => peopleAt(game, AFTERNOON, () => {
+      const pair = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, ['bram', 'juno'], LOW_AHEAD, LOW_GAP).map((p) => ({ ...p, yaw: PEOPLE_AT.yaw }));
+      game.peopleSystem.stage('scene', pair);
+      stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, LOW_PITCH);
+      game.player.crouched = true;
+    }),
+    // All eighteen in two rows of nine (the two who arrive later too), on the cross path.
+    'people-cast': (game) => peopleAt(game, AFTERNOON, () => {
+      game.peopleSystem.stage('scene', lineUp(CAST_AT, CAST_AT.yaw, CAST.map((c) => c.id), 5, 1, 9, 2));
+      stand(game, CAST_AT.x, CAST_AT.z, CAST_AT.yaw, 0);
+    }),
+    'people-dusk': trio(DUSK),
+    // Someone sitting at the fire, from 2.5 m, a little above. The first at the fire who has sat down: at dusk some are
+    // still on their way (their activity is the fire's already).
+    'people-sit': (game) => peopleAt(game, DUSK, () => {
+      const sitter = game.peopleSystem.poses.find((p) => p.activity === 'fire' && p.gait === 'still' && p.onStage);
+      if (!sitter) throw new Error('nobody is sitting at the fire');
+      const eye = eyeFacing(onStage(game, sitter.id), SITTER_FROM);
+      stand(game, eye.x, eye.z, eye.yaw, -0.15);
+    }),
+    'people-night': trio(NIGHT),
+    // The first night's scream, cut to Mara as she speaks: the player 3 m from her, facing her.
+    'people-scream': (game) => peopleAt(game, NIGHT, () => {
+      const line = SCENES.firstNight?.lines[1];
+      if (!line) throw new Error('the first night scene, or its second line (Mara\'s first), is not written');
+      const mara = onStage(game, 'mara'), eye = eyeFacing(mara, SCREAM_FROM);
+      stand(game, eye.x, eye.z, eye.yaw, 0);
+      return filmScene(game, { id: 'firstNight' }, line.t + 0.5);
+    }),
   };
 }
 
