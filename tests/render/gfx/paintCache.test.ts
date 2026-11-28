@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { CACHE_OPEN_MS, TEXTURE_DB, TEXTURE_STORE, cacheKey, openPaintCache } from '../../../src/render/gfx/paintCache';
-import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll } from '../../../src/render/gfx/painters';
+import {
+  CACHE_OPEN_MS, CachedPainter, TEXTURE_DB, TEXTURE_STORE, cacheKey, openPaintCache, type PaintCache, type Painted,
+} from '../../../src/render/gfx/paintCache';
+import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, type PaintKey } from '../../../src/render/gfx/painters';
 import { PINNED, fnv } from '../texturePins';
+import { fakeIdb } from './fakeIdb';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -9,102 +12,6 @@ afterEach(() => {
 
 /** This version's key suffix, and an older one's: the records' keys are pinned in these terms, never a number. */
 const V = `@v${PAINT_VERSION}`, OLD = `@v${PAINT_VERSION - 1}`;
-
-/**
- * A small in-memory IndexedDB: one database holding one store, with the requests, transactions and events the cache
- * uses, each answering a microtask later as the real one answers a task later. Values are structured-cloned in and out.
- */
-function fakeIdb(records: Record<string, unknown> = {}, opts: { refusePuts?: boolean; hangReads?: boolean } = {}) {
-  const store = new Map<string, unknown>(Object.entries(records));
-  let hasStore = Object.keys(records).length > 0;
-  const log = { opens: 0, closes: 0, upgrades: 0, names: [] as string[] };
-  const later = (fn: () => void) => void Promise.resolve().then(fn);
-
-  function transaction(): unknown {
-    const tx = {
-      oncomplete: null as (() => void) | null, onerror: null as (() => void) | null, onabort: null as (() => void) | null,
-      error: null as unknown, objectStore: () => objectStore,
-    };
-    let pending = 0, ended = false;
-    const settle = () => later(() => {
-      if (ended || pending > 0) return;
-      ended = true;
-      tx.oncomplete?.();
-    });
-    const request = (work: () => unknown, hang = false) => {
-      const req = { onsuccess: null as (() => void) | null, onerror: null as (() => void) | null, result: undefined as unknown, error: null as unknown };
-      if (hang) return req;
-      pending++;
-      later(() => {
-        try {
-          req.result = work();
-          req.onsuccess?.();
-        } catch (e) {
-          req.error = tx.error = e;
-          req.onerror?.();
-          if (!ended) {
-            ended = true;
-            tx.onerror?.();
-            tx.onabort?.();
-          }
-        }
-        pending--;
-        settle();
-      });
-      return req;
-    };
-    const objectStore = {
-      get: (key: string) => request(() => structuredClone(store.get(key)), opts.hangReads),
-      put: (value: unknown, key: string) => request(() => {
-        if (opts.refusePuts) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-        store.set(key, structuredClone(value));
-      }),
-      delete: (key: string) => request(() => void store.delete(key)),
-      getAllKeys: () => request(() => [...store.keys()]),
-    };
-    settle();
-    return tx;
-  }
-
-  let closed = false;
-  const db = {
-    objectStoreNames: { contains: (name: string) => hasStore && name === TEXTURE_STORE },
-    createObjectStore: (name: string) => {
-      expect(name).toBe(TEXTURE_STORE);
-      hasStore = true;
-    },
-    transaction: (name: string) => {
-      if (closed) throw new DOMException('The database connection is closing.', 'InvalidStateError');
-      if (!hasStore || name !== TEXTURE_STORE) throw new DOMException('No such store.', 'NotFoundError');
-      return transaction();
-    },
-    close: () => {
-      closed = true;
-      log.closes++;
-    },
-    onversionchange: null as (() => void) | null,
-  };
-  const idb = {
-    open: (name: string) => {
-      log.opens++;
-      log.names.push(name);
-      closed = false;
-      const req = {
-        onsuccess: null as (() => void) | null, onerror: null as (() => void) | null, onupgradeneeded: null as (() => void) | null,
-        onblocked: null as (() => void) | null, result: db,
-      };
-      later(() => {
-        if (!hasStore) {
-          log.upgrades++;
-          req.onupgradeneeded?.();
-        }
-        req.onsuccess?.();
-      });
-      return req;
-    },
-  } as unknown as IDBFactory;
-  return { idb, store, log, db };
-}
 
 test('the database, the store and the key, as the plan names them', () => {
   expect(TEXTURE_DB).toBe('shiftwall-textures');
@@ -282,4 +189,160 @@ test('a key no painter knows opens no transaction: its record key is worked out 
   await cache.put('groove', paintAll('groove'));
   expect(fnv((await cache.get('groove'))!)).toBe(PINNED.groove);
   expect(opened).toHaveBeenCalledTimes(2);
+});
+
+// The paint worker's own cache (CachedPainter, run in paintWorker.ts): the page's thread never clones a texture to or
+// from IndexedDB, so every read and write of one is here.
+
+/** A painter that notes each key it paints, in `ops` beside the store's own (the fake's log), and paints it. */
+function notingPainter(ops: string[]) {
+  const painted: PaintKey[] = [];
+  const paint = (key: PaintKey) => {
+    ops.push(`paint ${key}`);
+    painted.push(key);
+    return paintAll(key);
+  };
+  return { paint, painted };
+}
+
+/** Lets every promise of the moment run (the fake's answers, a microtask each). */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+
+test('the worker looks a key up before it paints it and puts it after; the next start reads it, and paints nothing', async () => {
+  const { idb, store, log } = fakeIdb();
+  const { paint, painted } = notingPainter(log.ops);
+  const record = cacheKey('check@64');
+  const first = new CachedPainter(openPaintCache(idb), paint);
+  const got = (await first.get('check@64'))!;
+  expect(got.cached).toBe(false);
+  expect(fnv(got.data)).toBe(fnv(paintAll('check@64')));
+  expect(log.ops).toEqual(['getAllKeys', `get ${record}`, 'paint check@64', `put ${record}`]); // read, paint, write
+  await first.close();
+  expect(fnv(new Uint8Array(store.get(record) as ArrayBuffer))).toBe(fnv(paintAll('check@64')));
+  // The next start: another worker opens the cache, reads the set, and paints nothing.
+  const next = new CachedPainter(openPaintCache(idb), paint);
+  const hit = (await next.get('check@64'))!;
+  expect(hit.cached).toBe(true);
+  expect(fnv(hit.data)).toBe(fnv(paintAll('check@64')));
+  expect(hit.data.byteLength).toBe(hit.data.buffer.byteLength); // its own buffer: whole, to transfer
+  expect(painted).toEqual(['check@64']);
+  expect(log.ops.slice(4)).toEqual(['getAllKeys', `get ${record}`]); // no paint, no put
+  await next.close();
+});
+
+test("the bytes are the caller's to hand over once get resolves: the put took its copy as it was made", async () => {
+  const { idb, store } = fakeIdb();
+  const painter = new CachedPainter(openPaintCache(idb), paintAll);
+  const got = (await painter.get('groove'))!;
+  structuredClone(got.data.buffer, { transfer: [got.data.buffer] }); // transferred to the page: gone from the worker
+  expect(got.data.byteLength).toBe(0);
+  await painter.close();
+  expect(fnv(new Uint8Array(store.get(cacheKey('groove')) as ArrayBuffer))).toBe(PINNED.groove);
+});
+
+test('a key the cache holds whole is read, never painted; a record of the wrong length is painted, and put over', async () => {
+  const { idb, store, log } = fakeIdb({
+    [cacheKey('grass')]: paintAll('grass').buffer,
+    [cacheKey('stone')]: new ArrayBuffer(16),
+  });
+  const { paint, painted } = notingPainter(log.ops);
+  const painter = new CachedPainter(openPaintCache(idb), paint);
+  const grass = (await painter.get('grass'))!;
+  expect(grass.cached).toBe(true);
+  expect(fnv(grass.data)).toBe(PINNED.grass);
+  const stone = (await painter.get('stone'))!;
+  expect(stone.cached).toBe(false);
+  expect(fnv(stone.data)).toBe(PINNED.stone);
+  expect(painted).toEqual(['stone']);
+  await painter.close();
+  expect(fnv(new Uint8Array(store.get(cacheKey('stone')) as ArrayBuffer))).toBe(PINNED.stone);
+});
+
+test('a failed open falls back to painting: no IndexedDB, an open that throws, fails, is blocked, or never answers; nothing throws', async () => {
+  const throwing = { open: () => { throw new DOMException('The operation is insecure.', 'SecurityError'); } } as unknown as IDBFactory;
+  const answering = (event: 'onerror' | 'onblocked') => ({
+    open: () => {
+      const req: Record<string, (() => void) | null> = {};
+      void Promise.resolve().then(() => req[event]?.());
+      return req;
+    },
+  }) as unknown as IDBFactory;
+  for (const [what, idb] of [['none', undefined], ['throws', throwing], ['fails', answering('onerror')], ['blocked', answering('onblocked')]] as const) {
+    const painter = new CachedPainter(openPaintCache(idb), paintAll);
+    const got = (await painter.get('groove'))!;
+    expect(got.cached, what).toBe(false);
+    expect(fnv(got.data), what).toBe(PINNED.groove);
+    await expect(painter.close(), what).resolves.toBeUndefined();
+  }
+  // A cache whose reads and writes reject is passed by the same way.
+  const failing: PaintCache = { get: () => Promise.reject(new Error('gone')), put: () => Promise.reject(new Error('gone')) };
+  const passed = new CachedPainter(Promise.resolve(failing), paintAll);
+  expect(fnv((await passed.get('groove'))!.data)).toBe(PINNED.groove);
+  await expect(passed.close()).resolves.toBeUndefined();
+  // An open that never answers: painted once CACHE_OPEN_MS has gone, and not before.
+  vi.useFakeTimers();
+  const hanging = { open: () => ({}) } as unknown as IDBFactory;
+  const slow = new CachedPainter(openPaintCache(hanging), paintAll);
+  let answer: Painted | null | 'not yet' = 'not yet';
+  void slow.get('groove').then((p) => (answer = p));
+  await vi.advanceTimersByTimeAsync(CACHE_OPEN_MS - 1);
+  expect(answer).toBe('not yet');
+  await vi.advanceTimersByTimeAsync(1);
+  expect((answer as unknown as Painted).cached).toBe(false);
+  expect(fnv((answer as unknown as Painted).data)).toBe(PINNED.groove);
+});
+
+test("the keys and dropOtherVersions as before: the worker's open drops the other versions once, however many keys it gets", async () => {
+  const { idb, store, log } = fakeIdb({
+    [`paper@256x256${OLD}`]: paintAll('paper').buffer,
+    [`check@64@64x64x3${OLD}`]: new ArrayBuffer(64 * 64 * 4 * 3),
+    [`grass@256x256${V}`]: paintAll('grass').buffer,
+  });
+  const painter = new CachedPainter(openPaintCache(idb), paintAll);
+  for (const key of ['grass', 'groove', 'check@32', 'paper'] as const) await painter.get(key);
+  await painter.close();
+  expect(log.opens).toBe(1);
+  expect(log.ops.filter((op) => op === 'getAllKeys')).toHaveLength(1);
+  expect(log.ops.filter((op) => op.startsWith('delete'))).toEqual([`delete paper@256x256${OLD}`, `delete check@64@64x64x3${OLD}`]);
+  expect([...store.keys()].sort()).toEqual([`check@32@32x32x3${V}`, `grass@256x256${V}`, `groove@128x128${V}`, `paper@256x256${V}`]);
+});
+
+test('close: no key not yet painted is painted, and it resolves once the writes begun are in', async () => {
+  // A key still waiting on the open when close comes is not painted.
+  const { idb } = fakeIdb();
+  const { paint, painted } = notingPainter([]);
+  const early = new CachedPainter(openPaintCache(idb), paint);
+  const asked = early.get('groove');
+  await early.close();
+  expect(await asked).toBeNull();
+  expect(painted).toEqual([]);
+  // A write begun before close is waited for.
+  let stored: () => void = () => {};
+  const puts: PaintKey[] = [];
+  const slowPut: PaintCache = { get: async () => null, put: (key) => (puts.push(key), new Promise<void>((done) => (stored = done))) };
+  const painter = new CachedPainter(Promise.resolve(slowPut), paintAll);
+  expect((await painter.get('groove'))!.cached).toBe(false);
+  expect(puts).toEqual(['groove']);
+  let closed = false;
+  void painter.close().then(() => (closed = true));
+  await flush();
+  expect(closed).toBe(false);
+  stored();
+  await flush();
+  expect(closed).toBe(true);
+  expect(await painter.get('paper')).toBeNull(); // asked after close: nothing painted
+});
+
+test('a painter that throws rejects its get alone, and nothing is put for it', async () => {
+  const { idb, log } = fakeIdb();
+  const painter = new CachedPainter(openPaintCache(idb), (key) => {
+    if (key === 'paper') throw new Error('paper: a painter threw');
+    return paintAll(key);
+  });
+  await expect(painter.get('paper')).rejects.toThrow('paper: a painter threw');
+  expect((await painter.get('groove'))!.cached).toBe(false);
+  await painter.close();
+  expect(log.ops.filter((op) => op.startsWith('put'))).toEqual([`put ${cacheKey('groove')}`]);
 });

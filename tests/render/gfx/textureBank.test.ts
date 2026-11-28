@@ -1,12 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { PaintCache } from '../../../src/render/gfx/paintCache';
+import { CACHE_OPEN_MS, CachedPainter, type PaintCache, type Painted } from '../../../src/render/gfx/paintCache';
 import { PAINT_NAMES, paintAll, paintShape, type PaintKey, type PaintName } from '../../../src/render/gfx/painters';
 import { SLICE_MS } from '../../../src/render/gfx/paintSlices';
 import {
-  PainterError, TextureBank, UPLOAD_WAIT_DRAWS, UPLOADS_PER_DRAW, UploadPacer, WORKER_PAINT_MS, WORKER_PATIENCE_MAX, WORKER_TURN_MS, pageBankDeps, paintWait, sessionBank,
-  startPaintWorker, startSessionBank,
+  PainterError, TextureBank, UPLOAD_WAIT_DRAWS, UPLOADS_PER_DRAW, UploadPacer, WORKER_CLOSE_MS, WORKER_PAINT_MS, WORKER_PATIENCE_MAX, WORKER_TURN_MS,
+  pageBankDeps, paintWait, sessionBank, startPaintWorker, startSessionBank,
   type PaintWorker,
 } from '../../../src/render/gfx/textureBank';
+import type { PaintMessage, PaintRequest } from '../../../src/render/gfx/paintWorker';
 import { PINNED, fnv } from '../texturePins';
 
 afterEach(() => {
@@ -50,34 +52,51 @@ function countingWorker() {
   const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
   const worker = (): PaintWorker => {
     n.starts++;
-    return { paint: async (name) => (n.paints.push(name), paintAll(name)), close: () => void n.closes++ };
+    return { paint: async (name) => (n.paints.push(name), { data: paintAll(name), cached: false }), close: () => void n.closes++ };
   };
   return { worker, n };
 }
 
-test('from the cache when it is there: the worker is never started', async () => {
+/**
+ * A worker that keeps `cache` as the paint worker keeps the browser's (its CachedPainter: a key is read there, else
+ * painted and put in), counting its starts, paints and closes.
+ */
+function cachingWorker(cache: Promise<PaintCache | null>) {
+  const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
+  const worker = (): PaintWorker => {
+    n.starts++;
+    const painter = new CachedPainter(cache, (key) => (n.paints.push(key), paintAll(key)));
+    return {
+      paint: async (key) => (await painter.get(key)) ?? Promise.reject(new Error('the paint worker was closed')),
+      close: () => (n.closes++, void painter.close()),
+    };
+  };
+  return { worker, n };
+}
+
+test("from the worker's cache when it is there: every key is read there, none painted, nothing put", async () => {
   const { cache, gets, puts } = memoryCache(Object.fromEntries(PAINT_NAMES.map((n) => [n, paintAll(n)])));
-  const { worker, n } = countingWorker();
+  const { worker, n } = cachingWorker(Promise.resolve(cache));
   const { now, rest, sliceLengths } = clock();
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+  const bank = new TextureBank({ worker, now, rest });
   await bank.prepare(PAINT_NAMES);
   for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
   expect(gets).toEqual(PAINT_NAMES);
   expect(puts).toEqual([]);
-  expect(n.starts).toBe(0);
+  expect(n).toEqual({ starts: 1, paints: [], closes: 1 }); // started to read its cache, it painted nothing
   expect(sliceLengths).toEqual([]);
   expect(bank.from).toEqual({ cache: 7, worker: 0, slices: 0 });
   expect(bank.summary()).toMatch(/^7 cached \(\d+ ms\)$/);
 });
 
-test('painted by the worker, then put in the cache', async () => {
+test('painted by the worker, then put in its cache', async () => {
   const { cache, held, puts } = memoryCache({ stone: paintAll('stone') });
-  const { worker, n } = countingWorker();
+  const { worker, n } = cachingWorker(Promise.resolve(cache));
   const { now, rest, sliceLengths } = clock();
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+  const bank = new TextureBank({ worker, now, rest });
   await bank.prepare(PAINT_NAMES);
   for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-  expect(n).toEqual({ starts: 1, paints: PAINT_NAMES.slice(1), closes: 1 }); // one worker, for the six not cached, closed when done
+  expect(n).toEqual({ starts: 1, paints: PAINT_NAMES.slice(1), closes: 1 }); // one worker, painting the six not cached, closed when done
   expect(puts).toEqual(PAINT_NAMES.slice(1));
   for (const name of PAINT_NAMES) expect(fnv(held.get(name)!), name).toBe(PINNED[name]);
   expect(sliceLengths).toEqual([]); // nothing painted on this thread
@@ -86,7 +105,7 @@ test('painted by the worker, then put in the cache', async () => {
 });
 
 test('Review Focus 4: no Worker, a worker that throws on start, and one whose paint rejects all fall back to slices', async () => {
-  const wrongLength = () => ({ paint: async () => new Uint8Array(16), close() {} });
+  const wrongLength = () => ({ paint: async () => ({ data: new Uint8Array(16), cached: false }), close() {} });
   for (const worker of [
     null,
     () => { throw new Error('blocked'); },
@@ -94,7 +113,7 @@ test('Review Focus 4: no Worker, a worker that throws on start, and one whose pa
     wrongLength,
   ]) {
     const { now, rest, sliceLengths } = clock();
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now, rest });
+    const bank = new TextureBank({ worker, now, rest });
     await bank.prepare(['grass']);
     expect(fnv(bank.ready('grass')!)).toBe(PINNED.grass);
     expect(Math.max(...sliceLengths)).toBeLessThanOrEqual(SLICE_MS);
@@ -103,34 +122,33 @@ test('Review Focus 4: no Worker, a worker that throws on start, and one whose pa
   }
 });
 
-test('a worker that fails once is closed and not asked again; what it could not paint is still cached', async () => {
-  const { cache, puts } = memoryCache();
+test("a worker that fails once is closed and not asked again; what is painted here instead is not cached (its put would be this thread's clone)", async () => {
+  const { cache, gets, puts } = memoryCache();
   const n = { starts: 0, paints: 0, closes: 0 };
   const worker = (): PaintWorker => {
     n.starts++;
     return { paint: () => (n.paints++, Promise.reject(new Error('died'))), close: () => void n.closes++ };
   };
   const { now, rest } = clock();
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+  const bank = new TextureBank({ worker, now, rest });
   await bank.prepare(['groove', 'paper']);
   expect(n).toEqual({ starts: 1, paints: 1, closes: 1 });
   expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
   expect(fnv(bank.ready('paper')!)).toBe(PINNED.paper);
-  expect(puts).toEqual(['groove', 'paper']);
+  expect([gets, puts]).toEqual([[], []]); // the cache is the worker's: this thread neither reads nor writes it
   expect(bank.summary()).toMatch(/^2 painted in slices on the page's thread \(\d+ ms\)$/);
 });
 
 test('a worker that never answers (its script stalled on a poor network) is given up after WORKER_PAINT_MS: closed, never asked again, and the rest painted in slices', async () => {
   vi.useFakeTimers();
   try {
-    const { cache, puts } = memoryCache();
     const n = { starts: 0, paints: 0, closes: 0 };
     const worker = (): PaintWorker => {
       n.starts++;
       return { paint: () => (n.paints++, new Promise<never>(() => {})), close: () => void n.closes++ };
     };
     const { now, rest } = clock();
-    const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+    const bank = new TextureBank({ worker, now, rest });
     let done = false;
     void bank.prepare(['groove', 'paper', 'grass']).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS - 1);
@@ -140,7 +158,6 @@ test('a worker that never answers (its script stalled on a poor network) is give
     expect(done).toBe(true); // the rest went to slices at once: one wait in all, not one a texture
     expect(n).toEqual({ starts: 1, paints: 1, closes: 1 });
     for (const name of ['groove', 'paper', 'grass'] as const) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-    expect(puts).toEqual(['groove', 'paper', 'grass']);
     expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 3 });
     expect(WORKER_PAINT_MS).toBe(3000);
   } finally {
@@ -152,11 +169,11 @@ test('a worker that answers in time is waited for, and its timer does not outliv
   vi.useFakeTimers();
   try {
     const worker = (): PaintWorker => ({
-      paint: (name) => new Promise((done) => setTimeout(() => done(paintAll(name)), WORKER_PAINT_MS - 10)),
+      paint: (name) => new Promise((done) => setTimeout(() => done({ data: paintAll(name), cached: false }), WORKER_PAINT_MS - 10)),
       close() {},
     });
     const { now, rest } = clock();
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now, rest });
+    const bank = new TextureBank({ worker, now, rest });
     const preparing = bank.prepare(['groove', 'paper']);
     await vi.advanceTimersByTimeAsync(2 * (WORKER_PAINT_MS - 10));
     await preparing;
@@ -169,11 +186,11 @@ test('a worker that answers in time is waited for, and its timer does not outliv
 
 /**
  * A worker whose answers the test gives, in the order it was asked: `answer(i)` answers the i-th ask, with `data` or its
- * painted bytes, and `fail(i)` fails it.
+ * painted bytes (read from its cache when `cached`), and `fail(i)` fails it.
  */
 function heldWorker() {
   const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
-  const asked: { name: PaintKey; done: (data: Uint8Array<ArrayBuffer>) => void; fail: (e: Error) => void }[] = [];
+  const asked: { name: PaintKey; done: (got: Painted) => void; fail: (e: Error) => void }[] = [];
   const worker = (): PaintWorker => {
     n.starts++;
     return {
@@ -184,7 +201,7 @@ function heldWorker() {
       close: () => void n.closes++,
     };
   };
-  const answer = (i: number, data?: Uint8Array<ArrayBuffer>) => asked[i]?.done(data ?? paintAll(asked[i].name));
+  const answer = (i: number, data?: Uint8Array<ArrayBuffer>, cached = false) => asked[i]?.done({ data: data ?? paintAll(asked[i].name), cached });
   const fail = (i: number) => asked[i]?.fail(new Error('the paint worker failed'));
   return { worker, n, asked, answer, fail };
 }
@@ -194,7 +211,7 @@ test("the failure of 27 Nov: a page held up 47 s, the worker's answer waiting si
   try {
     const { worker, n, asked, answer } = heldWorker();
     let rests = 0;
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: () => Date.now(), rest: async () => void rests++ });
+    const bank = new TextureBank({ worker, now: () => Date.now(), rest: async () => void rests++ });
     const heard: PaintName[] = [];
     for (const name of PAINT_NAMES) bank.whenReady(name, (d) => fnv(d) === PINNED[name] && heard.push(name));
     let done = false;
@@ -234,7 +251,7 @@ test("a set of three 512 x 512 maps keeps its worker through the failure of 27 N
     for (const holds of [1, paintWait('check@512') / WORKER_TURN_MS - 1]) {
       const { worker, n, asked, answer } = heldWorker();
       let rests = 0;
-      const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: () => Date.now(), rest: async () => void rests++ });
+      const bank = new TextureBank({ worker, now: () => Date.now(), rest: async () => void rests++ });
       const heard: PaintKey[] = [];
       for (const key of keys) bank.whenReady(key, (d) => fnv(d) === want.get(key) && heard.push(key));
       let done = false;
@@ -272,10 +289,9 @@ test("a worker that never answers is given up after WORKER_PAINT_MS of the page'
   try {
     expect(WORKER_PAINT_MS / WORKER_TURN_MS).toBe(30);
     for (const held of [false, true]) {
-      const { cache, puts } = memoryCache();
       const { worker, n } = heldWorker();
       const { now, rest } = clock();
-      const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+      const bank = new TextureBank({ worker, now, rest });
       let done = false;
       void bank.prepare(['groove', 'paper', 'grass']).then(() => (done = true));
       await vi.advanceTimersByTimeAsync(0);
@@ -294,7 +310,6 @@ test("a worker that never answers is given up after WORKER_PAINT_MS of the page'
       expect(done, `held ${held}`).toBe(true); // the rest went to slices at once
       expect(n).toEqual({ starts: 1, paints: ['groove'], closes: 1 });
       for (const name of ['groove', 'paper', 'grass'] as const) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-      expect(puts).toEqual(['groove', 'paper', 'grass']);
       expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 3 });
       expect(vi.getTimerCount()).toBe(0);
     }
@@ -312,11 +327,10 @@ function timedRest() {
 test('an answer that comes after the worker was given up, while its texture is painted in slices, is used: the slices stop, it is settled once, and the worker that came back is asked for the next', async () => {
   vi.useFakeTimers();
   try {
-    const { cache, puts } = memoryCache();
     const { worker, n, answer } = heldWorker();
     const { now } = clock();
     const r = timedRest();
-    const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest: r.rest });
+    const bank = new TextureBank({ worker, now, rest: r.rest });
     const heard: Uint8Array[] = [];
     bank.whenReady('grass', (d) => heard.push(d));
     let done = false;
@@ -345,7 +359,6 @@ test('an answer that comes after the worker was given up, while its texture is p
     expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
     expect(bank.ready('grass')).toBe(late); // settled once: the slices' bytes, had they finished, were not put in
     expect(heard).toEqual([late]);
-    expect(puts).toEqual(['grass', 'groove']);
     // The slices for 'grass' stopped, and 'groove' was never sliced: no idle moment was asked for after its answer.
     expect(r.asked - restsBefore).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
@@ -361,7 +374,7 @@ test('a late answer of the wrong length or a failure is dropped, and the worker 
       const { worker, n, answer, fail } = heldWorker();
       const { now } = clock();
       const r = timedRest();
-      const bank = new TextureBank({ cache: Promise.resolve(null), worker, now, rest: r.rest });
+      const bank = new TextureBank({ worker, now, rest: r.rest });
       const heard: Uint8Array[] = [];
       bank.whenReady('grass', (d) => heard.push(d));
       let done = false;
@@ -396,7 +409,7 @@ test('a worker that answers late, before the next key begins, comes back: the ne
   try {
     const { worker, n, asked, answer } = heldWorker();
     const r = timedRest();
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: clock().now, rest: r.rest });
+    const bank = new TextureBank({ worker, now: clock().now, rest: r.rest });
     let done = false;
     void bank.prepare(['grass', 'groove']).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS + 3 * 16); // 'grass' missed its wait and is in slices
@@ -421,41 +434,37 @@ test('a worker that answers late, before the next key begins, comes back: the ne
   }
 });
 
-test('a late answer that comes after its texture was painted in slices is dropped (settled once), and the worker still comes back for the next key', async () => {
+test('a late answer that comes after its texture was painted in slices is dropped (settled once), and the worker still comes back for the next key to begin', async () => {
   vi.useFakeTimers();
   try {
-    const { cache } = memoryCache();
-    let release: () => void = () => {};
-    const gate = new Promise<void>((go) => (release = go));
-    // 'groove' is only looked for in the cache once the test lets it, so the late answer can come between the keys.
-    const gated: PaintCache = { ...cache, get: async (key) => (key === 'groove' ? (await gate, null) : cache.get(key)) };
     const { worker, n, asked, answer } = heldWorker();
     const r = timedRest();
-    const bank = new TextureBank({ cache: Promise.resolve(gated), worker, now: clock().now, rest: r.rest });
+    const bank = new TextureBank({ worker, now: clock().now, rest: r.rest });
     const heard: Uint8Array[] = [];
     bank.whenReady('grass', (d) => heard.push(d));
     let done = false;
-    void bank.prepare(['grass', 'groove']).then(() => (done = true));
+    void bank.prepare(['grass', 'groove', 'paper']).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS);
     while (!bank.ready('grass')) await vi.advanceTimersByTimeAsync(16);
     const sliced = bank.ready('grass')!;
     expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 1 });
     expect(n.closes).toBe(0);
-    answer(0, paintAll('grass')); // after the slices finished
+    // 'groove' began at once, in slices (no answer yet); the late answer for 'grass' comes while they paint it.
+    answer(0, paintAll('grass'));
     await vi.advanceTimersByTimeAsync(0);
     expect(bank.ready('grass')).toBe(sliced); // the late bytes were dropped
     expect(n.closes).toBe(0); // and the worker not closed
-    release();
+    while (!bank.ready('groove')) await vi.advanceTimersByTimeAsync(16);
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked.map((a) => a.name)).toEqual(['grass', 'groove']); // 'groove' is asked of it
+    expect(asked.map((a) => a.name)).toEqual(['grass', 'paper']); // 'paper', the next to begin, is asked of it
     answer(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(done).toBe(true);
     expect(bank.ready('grass')).toBe(sliced);
     expect(heard).toEqual([sliced]); // settled once
-    expect(bank.from).toEqual({ cache: 0, worker: 1, slices: 1 });
+    expect(bank.from).toEqual({ cache: 0, worker: 1, slices: 2 });
     expect(bank.revived).toBe(1);
-    expect(n).toEqual({ starts: 1, paints: ['grass', 'groove'], closes: 1 });
+    expect(n).toEqual({ starts: 1, paints: ['grass', 'paper'], closes: 1 });
   } finally {
     vi.useRealTimers();
   }
@@ -465,7 +474,7 @@ test('a worker that never answers stays given up: the rest are sliced, nothing c
   vi.useFakeTimers();
   try {
     const { worker, n } = heldWorker();
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: clock().now, rest: timedRest().rest });
+    const bank = new TextureBank({ worker, now: clock().now, rest: timedRest().rest });
     let done = false;
     void bank.prepare(['groove', 'paper', 'grass']).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS);
@@ -487,7 +496,7 @@ test('a worker whose answer after its wait is a failure or of the wrong length i
     for (const when of ['of the wrong length', 'a failure'] as const) {
       const { worker, n, asked, answer, fail } = heldWorker();
       const r = timedRest();
-      const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: clock().now, rest: r.rest });
+      const bank = new TextureBank({ worker, now: clock().now, rest: r.rest });
       let done = false;
       void bank.prepare(['grass', 'groove', 'paper']).then(() => (done = true));
       await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS + 3 * 16);
@@ -505,10 +514,10 @@ test('a worker whose answer after its wait is a failure or of the wrong length i
     // A painter that threw still throws, and its worker is well: it is asked the rest at ×1, as before.
     const n = { paints: [] as PaintKey[], closes: 0 };
     const threw = (): PaintWorker => ({
-      paint: async (key) => (n.paints.push(key), key === 'paper' ? Promise.reject(new PainterError('paper threw')) : paintAll(key)),
+      paint: async (key) => (n.paints.push(key), key === 'paper' ? Promise.reject(new PainterError('paper threw')) : { data: paintAll(key), cached: false }),
       close: () => void n.closes++,
     });
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker: threw, now: clock().now, rest: timedRest().rest });
+    const bank = new TextureBank({ worker: threw, now: clock().now, rest: timedRest().rest });
     const preparing = bank.prepare(['paper', 'groove']);
     await vi.runAllTimersAsync();
     await preparing;
@@ -527,7 +536,7 @@ test('patience grows with each comeback: the waits are x1, x2, x4, x8, then stay
     const keys = PAINT_NAMES.slice(0, 6);
     const { worker, n, asked, answer } = heldWorker();
     const r = timedRest();
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: clock().now, rest: r.rest });
+    const bank = new TextureBank({ worker, now: clock().now, rest: r.rest });
     let done = false;
     void bank.prepare(keys).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(0);
@@ -570,7 +579,7 @@ test("no double ask: while a worker's late answer is outstanding the next key go
   try {
     const { worker, n, asked, answer } = heldWorker();
     const r = timedRest();
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: clock().now, rest: r.rest });
+    const bank = new TextureBank({ worker, now: clock().now, rest: r.rest });
     let done = false;
     void bank.prepare(['grass', 'groove', 'paper']).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS);
@@ -588,18 +597,19 @@ test("no double ask: while a worker's late answer is outstanding the next key go
   }
 });
 
-test('a cache whose read fails, or that will not open, is passed by; prepare never rejects', async () => {
+test("a worker's cache whose read fails, or that will not open, is passed by (the key is painted there); prepare never rejects", async () => {
   const failing: PaintCache = { get: () => Promise.reject(new Error('gone')), put: () => Promise.reject(new Error('gone')) };
-  const { worker } = countingWorker();
   const { now, rest } = clock();
-  const a = new TextureBank({ cache: Promise.resolve(failing), worker, now, rest });
+  const a = new TextureBank({ worker: cachingWorker(Promise.resolve(failing)).worker, now, rest });
   await expect(a.prepare(['groove'])).resolves.toBeUndefined();
   expect(fnv(a.ready('groove')!)).toBe(PINNED.groove);
-  const b = new TextureBank({ cache: Promise.reject(new Error('never')), worker, now, rest });
+  expect(a.from).toEqual({ cache: 0, worker: 1, slices: 0 });
+  const b = new TextureBank({ worker: cachingWorker(Promise.reject(new Error('never'))).worker, now, rest });
   await expect(b.prepare(['groove'])).resolves.toBeUndefined();
   expect(fnv(b.ready('groove')!)).toBe(PINNED.groove);
+  expect(b.from).toEqual({ cache: 0, worker: 1, slices: 0 });
   // A name no painter knows (a bug) leaves that one unpainted, and the rest go on.
-  const c = new TextureBank({ cache: Promise.resolve(null), worker: null, now, rest });
+  const c = new TextureBank({ worker: null, now, rest });
   await expect(c.prepare(['bogus' as PaintName, 'groove'])).resolves.toBeUndefined();
   expect(c.ready('bogus' as PaintName)).toBeNull();
   expect(fnv(c.ready('groove')!)).toBe(PINNED.groove);
@@ -609,8 +619,8 @@ test('whenReady answers at once for bytes in hand, later for bytes still being p
   const { now, rest } = clock();
   let release: () => void = () => {};
   const held = new Promise<void>((done) => (release = done));
-  const worker = (): PaintWorker => ({ paint: async (name) => (await held, paintAll(name)), close() {} });
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker, now, rest });
+  const worker = (): PaintWorker => ({ paint: async (name) => (await held, { data: paintAll(name), cached: false }), close() {} });
+  const bank = new TextureBank({ worker, now, rest });
   const heard: string[] = [];
   const preparing = bank.prepare(['groove', 'paper']);
   expect(bank.ready('groove')).toBeNull();
@@ -625,7 +635,7 @@ test('whenReady answers at once for bytes in hand, later for bytes still being p
   expect(heard).toEqual(['groove true', 'paper true', 'at once']);
   // A texture already in hand is not painted again.
   const again = vi.fn(paintAll);
-  const b = new TextureBank({ cache: Promise.resolve(null), worker: () => ({ paint: async (n) => again(n), close() {} }), now, rest });
+  const b = new TextureBank({ worker: () => ({ paint: async (n) => ({ data: again(n), cached: false }), close() {} }), now, rest });
   await b.prepare(['groove']);
   await b.prepare(['groove']);
   expect(again).toHaveBeenCalledTimes(1);
@@ -633,9 +643,9 @@ test('whenReady answers at once for bytes in hand, later for bytes still being p
 
 test('a key asked for twice is painted once: twice in one list, in two prepares at once, or again once it is in hand', async () => {
   const { cache, gets, puts } = memoryCache();
-  const { worker, n } = countingWorker();
+  const { worker, n } = cachingWorker(Promise.resolve(cache));
   const { now, rest } = clock();
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+  const bank = new TextureBank({ worker, now, rest });
   const heard: number[] = [];
   bank.whenReady('check@64', (d) => heard.push(d.length));
   await Promise.all([bank.prepare(['check@64', 'groove', 'check@64']), bank.prepare(['groove', 'check@64'])]);
@@ -649,13 +659,10 @@ test('a key asked for twice is painted once: twice in one list, in two prepares 
   expect(bank.from).toEqual({ cache: 0, worker: 2, slices: 0 });
 });
 
-test("a set's bytes are checked against its whole shape: an answer or a record of one map only is refused", async () => {
+test("a set's bytes are checked against its whole shape: an answer of one map only, painted or read, is refused", async () => {
   const { length } = paintAll('check@32');
-  const { cache } = memoryCache({ 'check@32': new Uint8Array(32 * 32 * 4) });
   const { now, rest } = clock();
-  const bank = new TextureBank({
-    cache: Promise.resolve(cache), worker: () => ({ paint: async () => new Uint8Array(32 * 32 * 4), close() {} }), now, rest,
-  });
+  const bank = new TextureBank({ worker: () => ({ paint: async () => ({ data: new Uint8Array(32 * 32 * 4), cached: true }), close() {} }), now, rest });
   await bank.prepare(['check@32']);
   expect(bank.ready('check@32')!.length).toBe(length);
   expect(length).toBe(32 * 32 * 4 * 3);
@@ -678,7 +685,7 @@ test("a big set's worker is waited for in proportion, in the page's free time: k
     expect(wait / WORKER_TURN_MS).toBe(90);
     // It answers at 2.5 waits of a texture: its own wait is three, so it is kept.
     const kept = heldWorker();
-    const a = new TextureBank({ cache: Promise.resolve(null), worker: kept.worker, ...clock() });
+    const a = new TextureBank({ worker: kept.worker, ...clock() });
     let doneA = false;
     void a.prepare(['check@512']).then(() => (doneA = true));
     await vi.advanceTimersByTimeAsync(2.5 * WORKER_PAINT_MS);
@@ -690,7 +697,7 @@ test("a big set's worker is waited for in proportion, in the page's free time: k
     expect(vi.getTimerCount()).toBe(0);
     // It never answers: given up on the ninetieth turn, and painted in slices.
     const silent = heldWorker();
-    const b = new TextureBank({ cache: Promise.resolve(null), worker: silent.worker, ...clock() });
+    const b = new TextureBank({ worker: silent.worker, ...clock() });
     let doneB = false;
     void b.prepare(['check@512']).then(() => (doneB = true));
     await vi.advanceTimersByTimeAsync(wait - 1);
@@ -712,7 +719,7 @@ const settle = (): Promise<void> => new Promise((done) => setImmediate(done));
 
 test('a cancelled whenReady never fires; the others for that key still do, and a cancel twice or after it fired does nothing', async () => {
   const { worker } = countingWorker();
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  const bank = new TextureBank({ worker, ...clock() });
   const heard: string[] = [];
   const cancelA = bank.whenReady('groove', () => heard.push('a'));
   bank.whenReady('groove', () => heard.push('b'));
@@ -736,7 +743,7 @@ test("one bank, one worker (P18): a prepare while another is at work is painted 
     most = Math.max(most, ++open);
     return { paint: w.paint, close: () => (open--, w.close()) };
   };
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  const bank = new TextureBank({ worker, ...clock() });
   const done: string[] = [];
   void bank.prepare(PAINT_NAMES).then(() => done.push('legacy')); // main.ts, at the page's start
   await settle();
@@ -765,8 +772,7 @@ test("one bank, one worker (P18): a prepare while another is at work is painted 
 
 test('free lets a key go: its bytes, a paint not yet begun, or one in the worker as it lands; asked again it is got again; one a whenReady waits for is kept', async () => {
   const { worker, n, asked, answer } = heldWorker();
-  const { cache, puts } = memoryCache();
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, ...clock() });
+  const bank = new TextureBank({ worker, ...clock() });
   const all = bank.prepare(['groove', 'paper', 'grass']);
   await settle();
   answer(0);
@@ -783,15 +789,18 @@ test('free lets a key go: its bytes, a paint not yet begun, or one in the worker
   expect(bank.ready('paper')).toBeNull(); // dropped as it landed
   expect(bank.ready('grass')).toBeNull();
   expect(n.paints).toEqual(['groove', 'paper']); // grass never begun
-  expect(puts).toEqual(['groove', 'paper']); // what was painted is still cached
-  await bank.prepare(['groove']); // asked again: from the cache
+  const again = bank.prepare(['groove']); // asked again: of the worker, which has it in its cache by now
+  await settle();
+  answer(2, undefined, true);
+  await again;
   expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
+  expect(bank.from.cache).toBe(1);
   const heard: number[] = [];
   bank.whenReady('stone', (d) => heard.push(d.length));
   const stone = bank.prepare(['stone']);
   await settle();
   bank.free('stone'); // someone waits for it: kept
-  answer(2);
+  answer(3);
   await stone;
   expect(heard).toEqual([512 * 512 * 4]);
   expect(bank.ready('stone')).not.toBeNull();
@@ -800,7 +809,7 @@ test('free lets a key go: its bytes, a paint not yet begun, or one in the worker
 
 test('withdraw drops a queued key nothing asks for: never begun, its prepare resolves, and asked again it is got again', async () => {
   const { worker, n, answer } = heldWorker();
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  const bank = new TextureBank({ worker, ...clock() });
   let first = false, second = false;
   void bank.prepare(['groove']).then(() => (first = true)); // in the worker
   await settle();
@@ -826,7 +835,7 @@ test('withdraw drops a queued key nothing asks for: never begun, its prepare res
 
 test('withdraw never touches a key at work, one a whenReady waits for, one in hand, or one never asked', async () => {
   const { worker, n, answer } = heldWorker();
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  const bank = new TextureBank({ worker, ...clock() });
   const heard: number[] = [];
   bank.whenReady('paper', (d) => heard.push(d.length));
   void bank.prepare(['groove', 'paper', 'grass']);
@@ -849,7 +858,7 @@ test('withdraw never touches a key at work, one a whenReady waits for, one in ha
 
 test("withdraw of a key a whenReady gave up on (cancelled) drops it: a cancelled ask is no ask", async () => {
   const { worker, n, answer } = heldWorker();
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  const bank = new TextureBank({ worker, ...clock() });
   void bank.prepare(['groove']);
   await settle();
   const cancel = bank.whenReady('paper', () => undefined);
@@ -869,14 +878,13 @@ test("a painter that throws fails its key alone (P18): its whenReady hears so, p
       paint: async (key) => {
         n.paints.push(key);
         if (key === 'paper') throw new PainterError('paper: a painter threw');
-        return paintAll(key);
+        return { data: paintAll(key), cached: false };
       },
       close: () => void n.closes++,
     };
   };
-  const { cache, puts } = memoryCache();
   const { now, rest, sliceLengths } = clock();
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+  const bank = new TextureBank({ worker, now, rest });
   const heard: string[] = [];
   bank.whenReady('paper', () => heard.push('painted'), () => heard.push('failed'));
   await expect(bank.prepare(['groove', 'paper', 'grass'])).resolves.toBeUndefined();
@@ -885,13 +893,12 @@ test("a painter that throws fails its key alone (P18): its whenReady hears so, p
   expect(n).toEqual({ starts: 1, paints: ['groove', 'paper', 'grass'], closes: 1 }); // the worker was kept
   expect(sliceLengths).toEqual([]); // and nothing was painted on the page's thread
   expect(bank.from).toEqual({ cache: 0, worker: 2, slices: 0 });
-  expect(puts).toEqual(['groove', 'grass']);
   await bank.prepare(['paper']);
   bank.whenReady('paper', () => heard.push('painted'), () => heard.push('failed again'));
   expect(heard).toEqual(['failed', 'failed again']); // at once
   expect(n.paints.length).toBe(3);
   // On the page's thread, a key no painter knows fails the same way.
-  const here = new TextureBank({ cache: Promise.resolve(null), worker: null, ...clock() });
+  const here = new TextureBank({ worker: null, ...clock() });
   const failed = vi.fn();
   here.whenReady('bogus' as PaintName, () => {}, failed);
   await here.prepare(['bogus' as PaintName, 'groove']);
@@ -900,10 +907,16 @@ test("a painter that throws fails its key alone (P18): its whenReady hears so, p
 });
 
 test("the dev console's line counts a run's time as each key is in: the textures' prepare sees theirs while a set still paints on its worker", async () => {
-  const { worker, answer } = heldWorker();
-  const { cache } = memoryCache(Object.fromEntries(PAINT_NAMES.map((k) => [k, paintAll(k)])));
+  // A worker that has the seven in its cache, and holds the set until answered.
+  const held = heldWorker();
+  const legacyNames: readonly PaintKey[] = PAINT_NAMES;
+  const worker = (): PaintWorker => {
+    const w = held.worker();
+    return { ...w, paint: (key) => (legacyNames.includes(key) ? Promise.resolve({ data: paintAll(key), cached: true }) : w.paint(key)) };
+  };
+  const answer = held.answer;
   let t = 0;
-  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now: () => (t += 5), rest: async () => {} });
+  const bank = new TextureBank({ worker, now: () => (t += 5), rest: async () => {} });
   const ms = (line: string): number => Number(/\((\d+) ms\)$/.exec(line)![1]);
   let line = '';
   const legacy = bank.prepare(PAINT_NAMES).then(() => (line = bank.summary())); // main.ts's line
@@ -920,7 +933,7 @@ test("the dev console's line counts a run's time as each key is in: the textures
 test("the session's bank: none until one is started", () => {
   expect(sessionBank()).toBeNull();
   const { now, rest } = clock();
-  const bank = startSessionBank({ cache: Promise.resolve(null), worker: null, now, rest });
+  const bank = startSessionBank({ worker: null, now, rest });
   expect(sessionBank()).toBe(bank);
 });
 
@@ -1138,7 +1151,7 @@ test('Test again mid-run holds uploads too: the same predicate the game gives, t
 
 test('holdUploadsWhile on the session bank reaches its pacer', () => {
   const frames: (() => void)[] = [];
-  const bank = new TextureBank({ cache: Promise.resolve(null), worker: null, now: () => 0, rest: () => Promise.resolve(), draws: () => 0, frame: (fn) => frames.push(fn) });
+  const bank = new TextureBank({ worker: null, now: () => 0, rest: () => Promise.resolve(), draws: () => 0, frame: (fn) => frames.push(fn) });
   let held = true;
   bank.holdUploadsWhile(() => held);
   const taken: number[] = [];
@@ -1150,56 +1163,63 @@ test('holdUploadsWhile on the session bank reaches its pacer', () => {
   expect(taken).toEqual([1]);
 });
 
-/** A stand-in for the browser's Worker: answers each message as the paint worker would, or fails as told. */
+/** A stand-in for the browser's Worker: answers each request as the paint worker would, or fails as told. */
 class FakeWorker {
   static made: FakeWorker[] = [];
   onmessage: ((e: { data: unknown }) => void) | null = null;
   onerror: ((e: { message?: string; preventDefault(): void }) => void) | null = null;
   onmessageerror: (() => void) | null = null;
-  readonly sent: { id: number; name: PaintName }[] = [];
+  readonly sent: PaintMessage[] = [];
   terminated = false;
   constructor(readonly url: URL, readonly options: WorkerOptions) {
     FakeWorker.made.push(this);
   }
-  postMessage(msg: { id: number; name: PaintName }): void {
+  postMessage(msg: PaintMessage): void {
     this.sent.push(msg);
   }
-  answer(i: number): void {
-    const { id, name } = this.sent[i];
-    this.onmessage?.({ data: { id, data: paintAll(name) } });
+  /** Answers the i-th paint asked (the start and close messages are not counted): read from its cache, or painted. */
+  answer(i: number, cached = false): void {
+    const { id, name } = this.sent.filter((m): m is PaintRequest => 'id' in m)[i];
+    this.onmessage?.({ data: { id, data: paintAll(name), cached } });
   }
   terminate(): void {
     this.terminated = true;
   }
 }
 
-test('the worker: a module worker of paintWorker.ts, each answer matched to its question by id', async () => {
+test('the worker: a module worker of paintWorker.ts, told first whether to keep the cache, each answer matched to its question by id', async () => {
   FakeWorker.made = [];
   vi.stubGlobal('Worker', FakeWorker);
-  const w = startPaintWorker();
+  const w = startPaintWorker(true);
   const fake = FakeWorker.made[0];
   expect(fake.url.pathname).toMatch(/\/src\/render\/gfx\/paintWorker\.ts$/);
   expect(fake.options).toEqual({ type: 'module' });
   const a = w.paint('groove'), b = w.paint('paper');
-  expect(fake.sent).toEqual([{ id: 0, name: 'groove' }, { id: 1, name: 'paper' }]);
-  fake.answer(1);
+  expect(fake.sent).toEqual([{ cache: true }, { id: 0, name: 'groove' }, { id: 1, name: 'paper' }]);
+  fake.answer(1, true);
   fake.answer(0);
-  expect(fnv(await a)).toBe(PINNED.groove);
-  expect(fnv(await b)).toBe(PINNED.paper);
+  const [ga, gb] = [await a, await b];
+  expect(fnv(ga.data)).toBe(PINNED.groove);
+  expect(ga.cached).toBe(false); // painted there
+  expect(fnv(gb.data)).toBe(PINNED.paper);
+  expect(gb.cached).toBe(true); // read from its cache
   // A worker's own error answer rejects that paint only.
   const c = w.paint('grass');
   fake.onmessage?.({ data: { id: 2, error: 'no such texture' } });
   await expect(c).rejects.toThrow('no such texture');
   await expect(c).rejects.toBeInstanceOf(PainterError); // the worker is well: its painter threw
   w.close();
-  expect(fake.terminated).toBe(true);
   await expect(w.paint('grass')).rejects.toThrow();
+  // Without the cache (?nocache=1) it is told so.
+  const off = startPaintWorker(false);
+  void off.paint('stone');
+  expect(FakeWorker.made[1].sent).toEqual([{ cache: false }, { id: 0, name: 'stone' }]);
 });
 
 test('the worker: an error (a script that will not load, a crash) rejects every paint waiting, and every one after', async () => {
   FakeWorker.made = [];
   vi.stubGlobal('Worker', FakeWorker);
-  const w = startPaintWorker();
+  const w = startPaintWorker(true);
   const fake = FakeWorker.made[0];
   const a = w.paint('groove'), b = w.paint('paper');
   const prevented = vi.fn();
@@ -1209,77 +1229,158 @@ test('the worker: an error (a script that will not load, a crash) rejects every 
   await expect(w.paint('grass')).rejects.toThrow();
   expect(prevented).toHaveBeenCalled();
   await expect(a).rejects.not.toBeInstanceOf(PainterError); // the worker itself failed
-  const w2 = startPaintWorker();
+  const w2 = startPaintWorker(true);
   const p = w2.paint('groove');
   FakeWorker.made[1].onmessageerror?.();
   await expect(p).rejects.toThrow();
 });
 
-test('the worker script paints what it is asked, and hands the bytes over rather than copying them', async () => {
-  const posted: { msg: { id: number; data?: Uint8Array; error?: string }; transfer: Transferable[] }[] = [];
-  const scope: { onmessage: ((e: { data: { id: number; name: PaintName } }) => void) | null; postMessage: (m: never, t: Transferable[]) => void } = {
-    onmessage: null,
-    postMessage: (msg, transfer) => posted.push({ msg, transfer }),
-  };
-  vi.stubGlobal('self', scope);
-  vi.resetModules();
-  await import('../../../src/render/gfx/paintWorker');
-  scope.onmessage!({ data: { id: 4, name: 'groove' } });
-  expect(posted[0].msg.id).toBe(4);
-  expect(fnv(posted[0].msg.data!)).toBe(PINNED.groove);
-  expect(posted[0].transfer).toEqual([posted[0].msg.data!.buffer]);
-  scope.onmessage!({ data: { id: 5, name: 'bogus' as PaintName } });
-  expect(posted[1].msg).toMatchObject({ id: 5 });
-  expect(typeof posted[1].msg.error).toBe('string');
-  expect(posted[1].transfer).toEqual([]);
+test('close lets the worker finish its cache writes: it is told to, and ended once it says it has, or after WORKER_CLOSE_MS; a broken one is ended at once', async () => {
+  vi.useFakeTimers();
+  try {
+    FakeWorker.made = [];
+    vi.stubGlobal('Worker', FakeWorker);
+    const w = startPaintWorker(true);
+    const fake = FakeWorker.made[0];
+    const asked = w.paint('groove');
+    w.close();
+    await expect(asked).rejects.toThrow(); // what was asked is given up, as before
+    expect(fake.sent.at(-1)).toEqual({ close: true });
+    expect(fake.terminated).toBe(false); // its last write may still be going in
+    fake.onmessage?.({ data: { closed: true } });
+    expect(fake.terminated).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    // One that never says so (busy, or its script never came) is ended after WORKER_CLOSE_MS.
+    const w2 = startPaintWorker(true);
+    w2.close();
+    w2.close(); // twice: told once
+    expect(FakeWorker.made[1].sent.filter((m) => 'close' in m)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(WORKER_CLOSE_MS - 1);
+    expect(FakeWorker.made[1].terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeWorker.made[1].terminated).toBe(true);
+    // A broken one (its script failed, it crashed) is ended at once, and told nothing.
+    const w3 = startPaintWorker(true);
+    FakeWorker.made[2].onerror?.({ preventDefault() {} });
+    w3.close();
+    expect(FakeWorker.made[2].terminated).toBe(true);
+    expect(FakeWorker.made[2].sent.some((m) => 'close' in m)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
-test('the worker script paints a set: its maps back to back, handed over whole', async () => {
-  const posted: { msg: { id: number; data?: Uint8Array; error?: string }; transfer: Transferable[] }[] = [];
-  const scope: { onmessage: ((e: { data: { id: number; name: PaintKey } }) => void) | null; postMessage: (m: never, t: Transferable[]) => void } = {
-    onmessage: null,
-    postMessage: (msg, transfer) => posted.push({ msg, transfer }),
+test("the worker's cache: a key it read is counted cached, one it painted painted in a worker, and the bank keeps no cache of its own", async () => {
+  const cached = new Set<PaintKey>(['stone', 'groove']);
+  const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
+  const worker = (): PaintWorker => {
+    n.starts++;
+    return { paint: async (key) => (n.paints.push(key), { data: paintAll(key), cached: cached.has(key) }), close: () => void n.closes++ };
   };
-  vi.stubGlobal('self', scope);
-  vi.resetModules();
-  await import('../../../src/render/gfx/paintWorker');
-  scope.onmessage!({ data: { id: 1, name: 'check@64' } });
-  expect(posted[0].msg.data!.length).toBe(64 * 64 * 4 * 3);
-  expect(fnv(posted[0].msg.data!)).toBe(fnv(paintAll('check@64')));
-  expect(posted[0].transfer).toEqual([posted[0].msg.data!.buffer]);
-  scope.onmessage!({ data: { id: 2, name: 'nosuch@64' } });
-  expect(typeof posted[1].msg.error).toBe('string');
+  const { now, rest, sliceLengths } = clock();
+  const bank = new TextureBank({ worker, now, rest });
+  await bank.prepare(PAINT_NAMES);
+  for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
+  expect(n).toEqual({ starts: 1, paints: PAINT_NAMES, closes: 1 }); // every key asked of the one worker, which owns the cache
+  expect(sliceLengths).toEqual([]);
+  expect(bank.from).toEqual({ cache: 2, worker: 5, slices: 0 });
+  expect(bank.summary()).toMatch(/^2 cached, 5 painted in a worker \(\d+ ms\)$/);
+  // All of them in its cache: a reload's line.
+  cached.clear();
+  for (const name of PAINT_NAMES) cached.add(name);
+  const reload = new TextureBank({ worker, ...clock() });
+  await reload.prepare(PAINT_NAMES);
+  expect(reload.from).toEqual({ cache: 7, worker: 0, slices: 0 });
+  expect(reload.summary()).toMatch(/^7 cached \(\d+ ms\)$/);
 });
 
-test("the page's deps: IndexedDB and a worker where there are; the dev server's ?nocache=1 and ?noworker=1 turn them off", async () => {
-  const opened: string[] = [];
-  vi.stubGlobal('indexedDB', { open: (name: string) => (opened.push(name), {}) });
+test("the page's thread never asks IndexedDB for a texture: the page's deps open nothing, the worker is told to keep the cache, and a hit lands as a paint does", async () => {
+  const asked: string[] = [];
+  // Any use of IndexedDB on this thread is noted (and fails).
+  vi.stubGlobal('indexedDB', new Proxy({}, { get: (_, p) => (asked.push(String(p)), () => { throw new Error('the page asked IndexedDB'); }) }));
+  FakeWorker.made = [];
+  vi.stubGlobal('Worker', FakeWorker);
+  for (const [search, cache] of [['', true], ['?nocache=1', false]] as const) {
+    const bank = new TextureBank(pageBankDeps(async () => {}, () => 0, search));
+    const heard: Uint8Array[] = [];
+    bank.whenReady('groove', (d) => heard.push(d));
+    const preparing = bank.prepare(['groove']);
+    await settle();
+    const fake = FakeWorker.made.at(-1)!;
+    expect(fake.sent, search).toEqual([{ cache }, { id: 0, name: 'groove' }]);
+    fake.answer(0, cache); // with the cache: read from it
+    await preparing;
+    expect(fnv(heard[0]), search).toBe(PINNED.groove); // through the same whenReady as a paint
+    expect(bank.from, search).toEqual(cache ? { cache: 1, worker: 0, slices: 0 } : { cache: 0, worker: 1, slices: 0 });
+    expect(fake.sent.at(-1), search).toEqual({ close: true }); // the run's end: it finishes its writes, then ends
+  }
+  expect(asked).toEqual([]);
+  // Nor does the bank's module name it: the cache is opened, read and written in the worker only.
+  const src = readFileSync(new URL('../../../src/render/gfx/textureBank.ts', import.meta.url), 'utf8');
+  expect(src).not.toMatch(/openPaintCache|indexedDB|IDBFactory|\bPaintCache\b/);
+});
+
+test("a worker with a cache is waited for its look-up too: its lookupMs on top of its paint's wait, in the page's free time", async () => {
+  vi.useFakeTimers();
+  try {
+    const held = heldWorker();
+    const worker = (): PaintWorker => ({ ...held.worker(), lookupMs: 2 * CACHE_OPEN_MS });
+    const bank = new TextureBank({ worker, ...clock() });
+    let done = false;
+    void bank.prepare(['groove']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS + 2 * CACHE_OPEN_MS - 1);
+    expect(held.n.closes).toBe(0); // still waited for
+    expect(bank.ready('groove')).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runAllTimersAsync();
+    expect(done).toBe(true); // given up, and painted in slices
+    expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 1 });
+    // startPaintWorker's: two of CACHE_OPEN_MS (its open, then a read) with the cache, none without.
+    vi.stubGlobal('Worker', FakeWorker);
+    expect(startPaintWorker(true).lookupMs).toBe(2 * CACHE_OPEN_MS);
+    expect(startPaintWorker(false).lookupMs).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a late answer the worker read from its cache, while its key is in slices, is the key's and counted cached", async () => {
+  vi.useFakeTimers();
+  try {
+    const { worker, answer } = heldWorker();
+    const bank = new TextureBank({ worker, now: clock().now, rest: timedRest().rest });
+    let done = false;
+    void bank.prepare(['grass']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS + 3 * 16); // given up: in slices
+    const late = paintAll('grass');
+    answer(0, late, true);
+    await vi.runAllTimersAsync();
+    expect(done).toBe(true);
+    expect(bank.ready('grass')).toBe(late);
+    expect(bank.from).toEqual({ cache: 1, worker: 0, slices: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the page's deps: a worker where there is one, with the cache unless the dev server's ?nocache=1; ?noworker=1 turns the worker off", async () => {
+  FakeWorker.made = [];
   vi.stubGlobal('Worker', FakeWorker);
   const rest = async () => {};
   const draws = () => 7;
   const on = pageBankDeps(rest, draws, '');
-  expect(on.worker).toBe(startPaintWorker);
   expect(on.rest).toBe(rest);
   expect(on.draws).toBe(draws);
   expect(typeof on.now()).toBe('number');
-  expect(opened).toEqual(['shiftwall-textures']);
-  const off = pageBankDeps(rest, draws, '?nocache=1&noworker=1');
-  expect(off.worker).toBeNull();
-  await expect(off.cache).resolves.toBeNull();
-  expect(opened.length).toBe(1);
-  // A browser with neither.
+  expect(FakeWorker.made).toEqual([]); // started only once a texture is asked for
+  void on.worker!().paint('groove');
+  expect(FakeWorker.made[0].sent[0]).toEqual({ cache: true });
+  void pageBankDeps(rest, draws, '?nocache=1').worker!().paint('groove');
+  expect(FakeWorker.made[1].sent[0]).toEqual({ cache: false });
+  expect(pageBankDeps(rest, draws, '?nocache=1&noworker=1').worker).toBeNull();
+  // A browser with no Worker: no worker, and so no cache (the slices on this thread keep none: see the bank's doc).
   vi.unstubAllGlobals();
   vi.stubGlobal('Worker', undefined);
-  vi.stubGlobal('indexedDB', undefined);
-  const none = pageBankDeps(rest, draws, '');
-  expect(none.worker).toBeNull();
-  await expect(none.cache).resolves.toBeNull();
-  // One where even asking for IndexedDB throws (storage blocked).
-  vi.unstubAllGlobals();
-  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get: () => { throw new DOMException('denied', 'SecurityError'); } });
-  try {
-    await expect(pageBankDeps(rest, draws, '').cache).resolves.toBeNull();
-  } finally {
-    delete (globalThis as { indexedDB?: unknown }).indexedDB;
-  }
+  expect(pageBankDeps(rest, draws, '').worker).toBeNull();
 });

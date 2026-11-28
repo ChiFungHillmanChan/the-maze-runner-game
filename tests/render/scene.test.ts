@@ -97,12 +97,11 @@ vi.mock('../../src/render/gfx/surfaces', async (orig) => {
   const { paintShape } = await import('../../src/render/gfx/painters');
   let t = 0;
   const bank = new TextureBank({
-    cache: Promise.resolve(null),
     worker: () => ({
       paint: async (key) => {
         setsBank.paints.push(key);
         const { w, h, maps } = paintShape(key);
-        return new Uint8Array(w * h * 4 * maps);
+        return { data: new Uint8Array(w * h * 4 * maps), cached: false };
       },
       close: () => {},
     }),

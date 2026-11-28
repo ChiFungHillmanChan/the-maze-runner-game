@@ -418,13 +418,13 @@ describe('the materials', () => {
       paint: (key) => {
         painted.push(key);
         const { w, h, maps } = paintShape(key), bytes = new Uint8Array(w * h * 4 * maps).fill(100);
-        if (key !== 'mazewall@1024') return Promise.resolve(bytes);
-        return new Promise((done) => { release = () => done(bytes); });
+        if (key !== 'mazewall@1024') return Promise.resolve({ data: bytes, cached: false });
+        return new Promise((done) => { release = () => done({ data: bytes, cached: false }); });
       },
       close: () => undefined,
     });
     let t = 0;
-    const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn) });
+    const bank = new TextureBank({ worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn) });
     const s = new Surfaces('high', bank), m = mazeMaterials(s, lt);
     s.useRenderer({ initTexture: (tex) => tex.onUpdate?.(tex) });
     const maps = (x: typeof m) => [x.wall, x.riding, x.floor, x.rock, x.stones, x.leaf, x.plant].flatMap((q) => [q.map, q.normalMap, q.roughnessMap, q.aoMap]);

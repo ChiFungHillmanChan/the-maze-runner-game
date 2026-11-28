@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LayeredMaps } from '../../../src/render/figure/bodyMaterial';
 import type { CardSet, TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
+import type { Painted } from '../../../src/render/gfx/paintCache';
 import { PAINT_NAMES, paintAll, type PaintKey } from '../../../src/render/gfx/painters';
 import {
   SET_ANISOTROPY, Surfaces, sessionSurfaces, uploadCost, type LayeredSet, type SurfaceSet,
@@ -66,7 +67,7 @@ function instantWorker() {
       paint: async (key) => {
         n.paints.push(key);
         try {
-          return paintAll(key);
+          return { data: paintAll(key), cached: false };
         } catch (e) {
           throw new PainterError(String(e));
         }
@@ -99,7 +100,7 @@ function rig() {
   const w = instantWorker(), n = w.n, frames: (() => void)[] = [];
   let t = 0;
   const bank = new TextureBank({
-    cache: Promise.resolve(null), worker: w.worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
+    worker: w.worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
   });
   /** The bank gets the key ready (asking for it if no one has), and what waits for it hears. */
   const paint = async (key: PaintKey): Promise<void> => {
@@ -259,18 +260,18 @@ test('High, Low, High in separate ticks while the first landing waits in the pac
 
 test("a change back to the size it shows cancels the other size's whenReady: a paint already in the worker is dropped as it lands", async () => {
   const { frames, paint, drawFrames } = rig();
-  const asked: { key: PaintKey; done: (d: Uint8Array<ArrayBuffer>) => void }[] = [];
+  const asked: { key: PaintKey; done: (d: Painted) => void }[] = [];
   const worker = (): PaintWorker => ({ paint: (key) => new Promise((done) => asked.push({ key, done })), close() {} });
   let t = 0;
   const held = new TextureBank({
-    cache: Promise.resolve(null), worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
+    worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
   });
   const inWorker = async (key: PaintKey): Promise<void> => {
     while (!asked.some((a) => a.key === key)) await flush();
   };
   const answer = async (key: PaintKey): Promise<void> => {
     await inWorker(key);
-    asked.find((a) => a.key === key)!.done(paintAll(key));
+    asked.find((a) => a.key === key)!.done({ data: paintAll(key), cached: false });
     await flush();
   };
   const surfaces = new Surfaces('low', held), s = surfaces.set('check');

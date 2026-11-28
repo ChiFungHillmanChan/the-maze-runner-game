@@ -49,7 +49,7 @@ test('with a bank not ready yet, a texture starts as its flat colour and takes i
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
   try {
     let t = 0;
-    const bank = startSessionBank({ cache: Promise.resolve(null), worker: null, now: () => (t += 1), rest: () => Promise.resolve() });
+    const bank = startSessionBank({ worker: null, now: () => (t += 1), rest: () => Promise.resolve() });
     const tex = makeTextures();
     const versions = new Map<PaintName, number>();
     for (const name of PAINT_NAMES) {
