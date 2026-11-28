@@ -719,7 +719,8 @@ export class Finish {
    * progress (a microtask, so the rest of the build is in the scene, and no frame between), the shadow warm draw of what
    * is new since the compile's own (the systems built after it, the people's kit), then the main pass's warm draw
    * (gfx/mainWarm) of every kind not drawn yet: into a twin of the scene target on the passes route, one pixel of the
-   * canvas on the direct. compileAsync's programs still linking are waited on there, in the build. One ask a task; none
+   * canvas on the direct; on the passes route, then, the output pass's first draw to the canvas (warmOutputOnCanvas).
+   * compileAsync's programs still linking are waited on there, in the build. One ask a task; none
    * when the run has ended, another is bound or the Finish is lent by then. A throw (a context lost meanwhile) has no
    * one to hear it: the warms only build ahead, and a restored context builds its programs again as they are drawn. The
    * dev server warns of it, as it could be a bug in a warm.
@@ -737,12 +738,42 @@ export class Finish {
       try {
         this.shadowWarm.warm(this.renderer, scene, camera);
         if (this.current.route === 'direct' || into !== null) this.mainWarm.warm(this.renderer, scene, camera, into);
+        if (into !== null) this.warmOutputOnCanvas(into);
       } catch (e) {
         // As warmShadowsAfter's: nothing to do. But a bug in a warm would bring the cold first frame back unseen, so
         // the dev server says so (jank-yard review, Minor 6); a production build says nothing.
         if (import.meta.env.DEV) console.warn('[shiftwall] the build\'s warm draw threw: its programs build at their first draw', e);
       }
     });
+  }
+
+  /**
+   * The output pass's draw to the canvas, at the build's end on the passes route (warmBuild; jtidy review 1, Important 3):
+   * compile's warm-up draws it into the 1 x 1 scratch, a target of another format than the canvas, so its pipeline for
+   * the canvas was built at the run's first frame. One pixel of the canvas, scissored, as the direct route's main warm
+   * draws its own (the first frame draws the canvas whole after it), of `shown`, the scene target; a round trip after,
+   * as MainWarm's; the scissor, its test, the viewport, the render target and the pass's own switch put back, whatever
+   * happens.
+   */
+  private warmOutputOnCanvas(shown: THREE.WebGLRenderTarget): void {
+    const r = this.renderer, output = this.output;
+    if (output === null) return;
+    const before = r.getRenderTarget(), toScreen = output.renderToScreen, scissorTest = r.getScissorTest();
+    const scissor = r.getScissor(new THREE.Vector4()), viewport = r.getViewport(new THREE.Vector4());
+    try {
+      r.setRenderTarget(null);
+      r.setScissor(0, 0, 1, 1);
+      r.setScissorTest(true);
+      output.renderToScreen = true;
+      output.render(r, shown, shown, 0, false);
+      r.getContext().getError(); // the GPU process has built what the draw needed
+    } finally {
+      output.renderToScreen = toScreen;
+      r.setScissor(scissor);
+      r.setScissorTest(scissorTest);
+      r.setViewport(viewport);
+      r.setRenderTarget(before);
+    }
   }
 
   /**

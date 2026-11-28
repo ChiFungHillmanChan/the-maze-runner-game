@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
 import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
@@ -1148,6 +1149,58 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       } finally {
         restore();
       }
+    }
+  });
+
+  test("on the passes route the build's warm draws the output pass once to the canvas, scissored to one pixel, so its canvas pipeline is built in the build, not at the first frame; the scissor, its test, the viewport and the target put back, even on a throw; the direct route draws none (jtidy review 1, Important 3)", async () => {
+    const onCanvas = (fr: ReturnType<typeof fakeRenderer>) => fr.draws.map((d, i) => ({ d, i })).filter(({ d }) => d.target === null && d.material?.name === 'OutputShader');
+    for (const plan of [finishPlan(high, high, true), finishPlan(low, low, true)]) {
+      const { f, fr, r, restore } = built(plan);
+      try {
+        r.setScissor(5, 6, 7, 8);
+        r.setViewport(1, 2, 3, 4);
+        const before = fr.view();
+        f.compile(() => Promise.resolve());
+        expect(onCanvas(fr)).toEqual([]); // nothing on the canvas within the call: compile's warm-up is the scratch's
+        await taskEnds();
+        const drawn = onCanvas(fr);
+        if (plan.route === 'direct') {
+          expect(drawn).toEqual([]);
+          continue;
+        }
+        expect(drawn).toHaveLength(1);
+        expect(fr.scissors[drawn[0].i]).toEqual([0, 0, 1, 1]); // one pixel, which the first frame draws over
+        expect(fr.view()).toEqual(before);
+        expect(r.getRenderTarget()).toBeNull();
+        let frame: number[] = [];
+        f.draw(() => {});
+        frame = onCanvas(fr).map(({ i }) => i).filter((i) => i > drawn[0].i);
+        expect(frame).toHaveLength(1); // the frame's own output draw, the whole canvas
+        expect(fr.scissors[frame[0]]).toBeNull();
+      } finally {
+        restore();
+      }
+    }
+    const { f, fr, r, restore } = built();
+    const broken = vi.spyOn(OutputPass.prototype, 'render');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      r.setScissor(5, 6, 7, 8);
+      r.setViewport(1, 2, 3, 4);
+      const before = fr.view();
+      f.compile(() => Promise.resolve()); // its warm-up draws the output pass into the scratch: before the throw is armed
+      broken.mockImplementationOnce(() => {
+        throw new TypeError('the context was lost');
+      });
+      await taskEnds();
+      expect(broken).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(fr.view()).toEqual(before);
+      expect(r.getRenderTarget()).toBeNull();
+    } finally {
+      broken.mockRestore();
+      warn.mockRestore();
+      restore();
     }
   });
 
