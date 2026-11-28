@@ -1,12 +1,20 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { CardSet, TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PAINT_NAMES, paintAll, type PaintKey } from '../../../src/render/gfx/painters';
-import { SET_ANISOTROPY, Surfaces, sessionSurfaces, uploadCost, type SurfaceSet } from '../../../src/render/gfx/surfaces';
+import {
+  SET_ANISOTROPY, Surfaces, sessionSurfaces, uploadCost, type LayeredSet, type SurfaceSet,
+} from '../../../src/render/gfx/surfaces';
 import { PainterError, TextureBank, type PaintWorker } from '../../../src/render/gfx/textureBank';
+import { disposeObjects } from '../../../src/render/scene';
+
+/** While on, testlayers' painter throws: a layered set whose paint fails at one size only. */
+const layerBug = vi.hoisted(() => ({ on: false }));
 
 // A few sets beside the checker, for this file only: a big one (its maps cost the pacer 1 each), one whose painter
-// throws, a card, a set of two maps, and a fixed data set. The real families' sets are kept.
+// throws, a card, a set of two maps, a fixed data set, a small layered set (whose painter throws while layerBug is
+// on), a layered set of two maps, and one with no layer stand-ins. The real families' sets are kept.
 vi.mock('../../../src/render/gfx/paint/fxCards', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../../src/render/gfx/paint/fxCards')>();
   const testbig: TexelSet = {
@@ -29,7 +37,23 @@ vi.mock('../../../src/render/gfx/paint/fxCards', async (importOriginal) => {
     kind: 'texels', maps: 1, size: 32, metres: 1, strength: 0, rough: 1, fixed: true, data: true, flat: [128, 128, 128],
     paint: (u, _v, o) => { o.r = o.g = o.b = u; },
   };
-  return { ...real, FX_CARDS: { ...real.FX_CARDS, testbig, testboom, testcard, testpair, testdata } };
+  const testlayers: TexelSet = {
+    kind: 'texels', maps: 3, size: 64, height: 128, layers: 2, metres: 0.5, strength: 1, rough: 0.5, flat: [80, 80, 80],
+    layerStandIns: [{ flat: [60, 60, 60], rough: 0.4 }, { flat: [100, 100, 100], rough: 0.6 }],
+    paint: (u, _v, o, layer = 0) => {
+      if (layerBug.on) throw new Error('this layered painter has a bug');
+      o.h = u; o.r = o.g = o.b = 0.2 + 0.4 * layer;
+    },
+  };
+  const testlayerpair: TexelSet = {
+    kind: 'texels', maps: 2, size: 32, height: 64, layers: 2, metres: 1, strength: 2, rough: 0.5, flat: [70, 70, 70],
+    paint: (u, _v, o) => { o.h = u; o.r = o.g = o.b = 0.3; },
+  };
+  const testlayerbare: TexelSet = { ...testlayers, layerStandIns: undefined };
+  return {
+    ...real,
+    FX_CARDS: { ...real.FX_CARDS, testbig, testboom, testcard, testpair, testdata, testlayers, testlayerpair, testlayerbare },
+  };
 });
 
 /** A worker that paints at once, as paintWorker.ts does: a painter that throws is its own error answer. */
@@ -57,6 +81,7 @@ let n: ReturnType<typeof instantWorker>['n'];
 let frames: (() => void)[];
 
 beforeEach(() => {
+  layerBug.on = false;
   const w = instantWorker();
   n = w.n;
   frames = [];
@@ -79,16 +104,21 @@ async function paint(key: PaintKey): Promise<void> {
   await flush();
 }
 
+/** A layered set's three arrays, in the order of its maps in the bytes. */
+const arrays = (l: LayeredSet): THREE.DataArrayTexture[] => [l.map.value, l.normalMap.value, l.roughnessMap.value];
+
 /** `count` animation frames, each a draw of the sets `shown` (three calls onUpdate on what it uploads). */
-async function drawFrames(count: number, ...shown: SurfaceSet[]): Promise<void> {
+async function drawFrames(count: number, ...shown: (SurfaceSet | LayeredSet)[]): Promise<void> {
   for (let i = 0; i < count; i++) {
     for (const fn of frames.splice(0)) fn();
-    for (const s of shown) for (const t of [s.map, s.normalMap, s.roughnessMap]) t?.onUpdate?.(t);
+    for (const s of shown) {
+      for (const t of 'layers' in s ? arrays(s) : [s.map, s.normalMap, s.roughnessMap]) t?.onUpdate?.(t);
+    }
     await flush();
   }
 }
 
-const bytesOf = (t: THREE.DataTexture): number[] => [...(t.image as { data: Uint8Array }).data];
+const bytesOf = (t: THREE.Texture): number[] => [...(t.image as { data: Uint8Array }).data];
 
 /** initTexture as three's renderer does it: the texture is uploaded now, and its onUpdate is called as it is. */
 const threeInit = () => vi.fn((t: THREE.Texture) => t.onUpdate?.(t));
@@ -457,7 +487,243 @@ test("a run's end (P8): each painted texture freed on the GPU is uploaded again 
   expect(boom).toHaveBeenCalledTimes(1);
 });
 
+// ---- Layered sets: layers(), each map of a set's tiles as one texture array ------------------------------------------
+
+/**
+ * The body material's LayeredMaps (render/figure/bodyMaterial), as that file has it; until the two meet, a copy of its
+ * shape, so the typecheck holds a LayeredSet to it.
+ */
+interface BodyLayeredMaps {
+  readonly map: THREE.IUniform<THREE.Texture>;
+  readonly normalMap: THREE.IUniform<THREE.Texture>;
+  readonly roughnessMap: THREE.IUniform<THREE.Texture>;
+  readonly metres: number;
+}
+
+const attire = PEOPLE_SETS.attire as TexelSet;
+
+/** Every texture each map of a layered set is set up as, stand-in or painted. */
+function expectSetUp(l: LayeredSet): void {
+  for (const t of arrays(l)) {
+    expect(t).toBeInstanceOf(THREE.DataArrayTexture);
+    expect([t.wrapS, t.wrapT]).toEqual([THREE.RepeatWrapping, THREE.RepeatWrapping]);
+    expect(t.generateMipmaps).toBe(true);
+    expect(t.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+    expect(t.magFilter).toBe(THREE.LinearFilter);
+    expect(t.anisotropy).toBe(SET_ANISOTROPY);
+  }
+  expect(arrays(l).map((t) => t.colorSpace)).toEqual([THREE.SRGBColorSpace, THREE.NoColorSpace, THREE.NoColorSpace]);
+}
+
+/** The holders and the arrays they hold are the ones `l` had when `pinned` was taken. */
+function expectPinned(l: LayeredSet, pinned: readonly unknown[]): void {
+  const now = [l.map, l.normalMap, l.roughnessMap, ...arrays(l)];
+  now.forEach((o, i) => expect(o).toBe(pinned[i]));
+}
+const pin = (l: LayeredSet): unknown[] => [l.map, l.normalMap, l.roughnessMap, ...arrays(l)];
+
+test("a layered set stands in as 1 x 1 x 5, each layer at its own painted mean, and is the same object every time", async () => {
+  const surfaces = new Surfaces('high', null), l = surfaces.layers('attire');
+  const asMaps: BodyLayeredMaps = l; // the body material takes it as it is
+  expect(asMaps).toBe(l);
+  expect(surfaces.layers('attire')).toBe(l);
+  expect([l.layers, l.metres]).toEqual([5, 0.25]);
+  expectSetUp(l);
+  for (const t of arrays(l)) {
+    expect([t.image.width, t.image.height, t.image.depth]).toEqual([1, 1, 5]);
+    expect(t.version).toBeGreaterThan(0); // marked for its first upload
+  }
+  // Skin, hair, weave, twill and leather, each at its own means (layerStandIns), not the set's one flat colour: nothing
+  // pops as the paint lands.
+  const [map, normal, rough] = arrays(l);
+  expect(bytesOf(map)).toEqual([241, 238, 236, 255, 244, 244, 244, 255, 223, 223, 223, 255, 234, 234, 234, 255, 240, 240, 240, 255]);
+  expect(bytesOf(map)).toEqual(attire.layerStandIns!.flatMap((s) => [...s.flat, 255]));
+  expect(bytesOf(normal)).toEqual([0, 1, 2, 3, 4].flatMap(() => [128, 128, 255, 255]));
+  expect(bytesOf(rough)).toEqual([141, 128, 227, 227, 160].flatMap((ro) => [ro, ro, ro, 255]));
+  expect(bytesOf(rough).filter((_, i) => i % 4 === 0)).toEqual(attire.layerStandIns!.map((s) => Math.round(s.rough * 255)));
+  // S5: with no bank it keeps its stand-ins, whatever the quality.
+  const pinned = pin(l);
+  surfaces.setQuality('low');
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+  expectPinned(surfaces.layers('attire'), pinned);
+  expect(map.image.width).toBe(1);
+});
+
+test("painted, each map is a 512 x 512 x 5 array that views the bank's bytes: the same holders and arrays, a new image", async () => {
+  const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), init = threeInit();
+  surfaces.useRenderer({ initTexture: init });
+  const pinned = pin(l), versions = arrays(l).map((t) => t.version);
+  let done = false;
+  void surfaces.settled().then(() => (done = true));
+  await paint('attire@512');
+  expect(done).toBe(false); // painted; no frame has handed it over yet
+  await drawFrames(3); // a map a frame (each costs the pacer 5), uploaded as it takes its bytes
+  expect(done).toBe(true);
+  expect(init.mock.calls.map(([t]) => t)).toEqual(arrays(l));
+  // A landing changes each array's image (and marks it for upload), never a holder's value: no material sees a new texture.
+  expect(surfaces.layers('attire')).toBe(l);
+  expectPinned(l, pinned);
+  expectSetUp(l);
+  const bytes = bank.ready('attire@512')!, part = 512 * 2560 * 4;
+  arrays(l).forEach((t, i) => {
+    expect(t.version).toBeGreaterThan(versions[i]);
+    expect([t.image.width, t.image.height, t.image.depth]).toEqual([512, 512, 5]);
+    const data = t.image.data as Uint8Array;
+    expect(data.buffer).toBe(bytes.buffer); // a view, not a copy
+    expect([data.byteOffset, data.length]).toEqual([i * part, part]);
+  });
+  expect(arrays(l).map((t) => t.image.data!.byteOffset)).toEqual([0, 512 * 2560 * 4, 2 * 512 * 2560 * 4]);
+});
+
+test('Texture quality Low swaps every holder to 256 x 256 x 5; the holders are the same objects', async () => {
+  const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), pinned = pin(l);
+  await paint('attire@512'); await drawFrames(6, l); // no renderer: the draw that shows it uploads it
+  expect(arrays(l).map((t) => t.image.width)).toEqual([512, 512, 512]);
+  surfaces.setQuality('low');
+  await paint('attire@256');
+  expect(bank.ready('attire@512')).not.toBeNull(); // still what the arrays hold
+  await drawFrames(6, l);
+  expect(surfaces.layers('attire')).toBe(l);
+  expectPinned(l, pinned);
+  expectSetUp(l);
+  const low = bank.ready('attire@256')!, part = 256 * 1280 * 4;
+  arrays(l).forEach((t, i) => {
+    expect([t.image.width, t.image.height, t.image.depth]).toEqual([256, 256, 5]);
+    expect(t.image.data!.buffer).toBe(low.buffer);
+    expect([t.image.data!.byteOffset, t.image.data!.length]).toEqual([i * part, part]);
+  });
+  expect(bank.ready('attire@512')).toBeNull(); // P18: High's bytes let go once Low's are in
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+  // And back to High, painted again into the same arrays.
+  surfaces.setQuality('high');
+  await paint('attire@512'); await drawFrames(6, l);
+  expectPinned(l, pinned);
+  expect(arrays(l).map((t) => [t.image.width, t.image.height, t.image.depth])).toEqual([[512, 512, 5], [512, 512, 5], [512, 512, 5]]);
+  expect(bank.ready('attire@256')).toBeNull();
+  expect(n.paints).toEqual(['attire@512', 'attire@256', 'attire@512']);
+});
+
+test('layers() of a set with no layers, or of no set, throws; so does set() of a layered set, and neither asks the bank for anything', async () => {
+  const prepare = vi.spyOn(bank, 'prepare');
+  const surfaces = new Surfaces('high', bank);
+  expect(() => surfaces.layers('check')).toThrow(/check has no layers/);
+  expect(() => surfaces.layers('testcard')).toThrow(/testcard has no layers/);
+  expect(() => surfaces.layers('nosuch')).toThrow(/nosuch/);
+  expect(() => surfaces.layers('testlayerpair')).toThrow(/testlayerpair has 2 maps/); // a LayeredSet holds three
+  expect(() => surfaces.layers('testlayerbare')).toThrow(/testlayerbare has 2 layers and 0 layer stand-ins/);
+  // Not one 2D texture of 512 x 2560, its tiles mipmapped into each other.
+  expect(() => surfaces.set('attire')).toThrow(/attire has 5 layers/);
+  await flush();
+  expect(prepare).not.toHaveBeenCalled();
+  // The same once each is made.
+  const check = surfaces.set('check'), l = surfaces.layers('attire');
+  expect(() => surfaces.layers('check')).toThrow(/check has no layers/);
+  expect(() => surfaces.set('attire')).toThrow(/attire has 5 layers/);
+  expect(surfaces.set('check')).toBe(check);
+  expect(surfaces.layers('attire')).toBe(l);
+  await flush();
+  expect(prepare.mock.calls).toEqual([[['check@64', 'attire@512']]]);
+});
+
+test("an array costs the pacer w × h × depth / 512²: attire's maps 5 each at High (one a frame), 1.25 at Low, and as much again if something frees them on the GPU", async () => {
+  expect([uploadCost(512, 512, 5), uploadCost(256, 256, 5), uploadCost(1, 1, 5), uploadCost(512, 512)]).toEqual([5, 1.25, 0.25, 1]);
+  const add = vi.spyOn(bank.uploads, 'add');
+  const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), init = threeInit();
+  surfaces.useRenderer({ initTexture: init });
+  for (const t of arrays(l)) t.dispose(); // a stand-in of one texel a layer: three uploads it when it is next drawn
+  expect(add).not.toHaveBeenCalled();
+  const uploadsPerFrame = async (count: number): Promise<number[]> => {
+    const out: number[] = [];
+    for (let f = 0; f < count; f++) {
+      const from = init.mock.calls.length;
+      await drawFrames(1);
+      out.push(init.mock.calls.length - from);
+    }
+    return out;
+  };
+  await paint('attire@512');
+  expect(add.mock.calls.map(([, cost]) => cost)).toEqual([5, 5, 5]); // the first landing: 5 layers a map
+  expect(await uploadsPerFrame(4)).toEqual([1, 1, 1, 0]); // each over a draw's budget of 2: alone in its frame
+  add.mockClear();
+  init.mockClear();
+  for (const t of arrays(l)) t.dispose(); // freed on the GPU (no run's end does: they are the session's)
+  expect(add.mock.calls.map(([, cost]) => cost)).toEqual([5, 5, 5]); // not 1, as 512 x 512 alone would cost
+  expect(await uploadsPerFrame(4)).toEqual([1, 1, 1, 0]);
+  expect(init.mock.calls.map(([t]) => t)).toEqual(arrays(l));
+  add.mockClear();
+  surfaces.setQuality('low');
+  await paint('attire@256');
+  expect(add.mock.calls.map(([, cost]) => cost)).toEqual([1.25, 1.25, 1.25]);
+  expect(await uploadsPerFrame(4)).toEqual([1, 1, 1, 0]); // 2.5 for two is over 2: one a frame still
+  add.mockClear();
+  for (const t of arrays(l)) t.dispose();
+  expect(add.mock.calls.map(([, cost]) => cost)).toEqual([1.25, 1.25, 1.25]);
+});
+
+test("a layered set is the session's and stays on the GPU from run to run: a run's end (disposeObjects) frees a set's maps through the material that wears them, never the arrays in its shader's uniforms", async () => {
+  const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), s = surfaces.set('check'), init = threeInit();
+  surfaces.useRenderer({ initTexture: init });
+  await paint('attire@512'); await paint('check@64'); await drawFrames(5);
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+  const pinned = pin(l), freed: THREE.Texture[] = [];
+  for (const t of [s.map, s.normalMap!, s.roughnessMap!, ...arrays(l)]) t.addEventListener('dispose', () => freed.push(t));
+  // A material made as the people's body material is: a set's maps its own, the arrays in its shader's uniforms.
+  const m = new THREE.MeshPhysicalMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap });
+  const uniforms = { uAttireMap: l.map, uAttireNormal: l.normalMap, uAttireRough: l.roughnessMap };
+  m.onBeforeCompile = (shader) => void Object.assign(shader.uniforms, uniforms);
+  init.mockClear();
+  disposeObjects(new THREE.Mesh(new THREE.BoxGeometry(), m)); // the run's end, on the scene
+  expect(freed).toHaveLength(3);
+  [s.map, s.normalMap, s.roughnessMap].forEach((t, i) => expect(freed[i]).toBe(t)); // the set's maps; not the arrays
+  await drawFrames(3);
+  expect(init.mock.calls.map(([t]) => t)).toEqual([s.map, s.normalMap, s.roughnessMap]); // only they go up again
+  // The arrays were never freed: the same holders and arrays hold the same bytes, with nothing to upload again.
+  expectPinned(l, pinned);
+  for (const t of arrays(l)) {
+    expect(t.image.data!.buffer).toBe(bank.ready('attire@512')!.buffer);
+    expect([t.image.width, t.image.height, t.image.depth]).toEqual([512, 512, 5]);
+  }
+});
+
+test("a layered set whose paint fails at the new size is reported once and keeps what it shows: the other size's bytes are not let go, and the holders keep their arrays (P18)", async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const surfaces = new Surfaces('high', bank), l = surfaces.layers('testlayers'), pinned = pin(l);
+  await paint('testlayers@64'); await drawFrames(4, l);
+  const high = bank.ready('testlayers@64')!, part = 64 * 128 * 4;
+  const shows = (): void => {
+    expectPinned(l, pinned);
+    arrays(l).forEach((t, i) => {
+      expect([t.image.width, t.image.height, t.image.depth]).toEqual([64, 64, 2]);
+      expect(t.image.data!.buffer).toBe(high.buffer);
+      expect(t.image.data!.byteOffset).toBe(i * part);
+    });
+  };
+  shows();
+  layerBug.on = true;
+  surfaces.setQuality('low');
+  await flush(); await drawFrames(4, l); // the tick's prepare goes, and the paint throws
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+  expect(error).toHaveBeenCalledTimes(1);
+  expect(String(error.mock.calls[0][0])).toMatch(/testlayers@32/);
+  expect(bank.ready('testlayers@64')).toBe(high); // not let go: it is what the arrays show
+  shows();
+  // Back to High, what it shows: nothing is painted or taken again.
+  surfaces.setQuality('high');
+  await flush(); await drawFrames(4, l);
+  shows();
+  expect(n.paints).toEqual(['testlayers@64', 'testlayers@32']);
+  // A first paint that fails keeps the stand-ins, each layer at its own means.
+  const low = new Surfaces('low', bank), fl = low.layers('testlayers');
+  await flush(); await drawFrames(4, fl);
+  await expect(low.settled()).resolves.toBeUndefined();
+  expect(arrays(fl).map((t) => [t.image.width, t.image.height, t.image.depth])).toEqual([[1, 1, 2], [1, 1, 2], [1, 1, 2]]);
+  expect(bytesOf(fl.map.value)).toEqual([60, 60, 60, 255, 100, 100, 100, 255]);
+  expect(error).toHaveBeenCalledTimes(2);
+});
+
 test("the session's surfaces: one for the session, on the session's bank (none in Node: stand-ins)", () => {
   expect(sessionSurfaces()).toBe(sessionSurfaces());
   expect(sessionSurfaces().set('check').map.image.width).toBe(1);
+  expect(sessionSurfaces().layers('attire')).toBe(sessionSurfaces().layers('attire'));
+  expect(sessionSurfaces().layers('attire').map.value.image.depth).toBe(5);
 });
