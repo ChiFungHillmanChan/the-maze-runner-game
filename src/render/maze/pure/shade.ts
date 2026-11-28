@@ -98,16 +98,27 @@ export function mistShare(density: number, height: number, eyeY: number, y: numb
   return share > 0 ? (share < 1 ? share : 1) : 0;
 }
 
+/** How much of a zone's own colour the grey stone takes (M11 as amended): a cast, not a paint. */
+export const STONE_CAST = 0.4;
 /**
- * A zone's tint for the stone set's instance colour: today's zone colour scaled so the new stone's mean matches the legacy
- * stone's (M11). `legacyFlat` and `wallFlat` are the two stones' mean colours as 0..255 sRGB bytes; `zoneColor` is the
- * zone's 0xRRGGBB. In linear light each channel of the tint times the new stone's equals the zone's times the legacy stone's.
+ * The tinted stone's brightness against the untinted: the least gain, to two places, that keeps every zone's mean wall (the
+ * wall set's mean colour times its tint) at 0.18 or more in linear luma. The cast moves hue only, so every zone is as bright.
  */
-export function stoneTint(zoneColor: number, legacyFlat: readonly number[], wallFlat: readonly number[], out: Rgb): Rgb {
-  for (let c = 0; c < 3; c++) {
-    const wall = Math.max(linear(wallFlat[c] / 255), 1e-6);
-    out[c] = (lin8(zoneColor, 16 - 8 * c) * linear(legacyFlat[c] / 255)) / wall;
-  }
+export const STONE_GAIN = 0.63;
+
+/**
+ * A zone's tint for the stone set's instance colour (M11, as amended in Task 7's review): grey stone with a partial cast of
+ * the zone's colour. The colour, in linear light, is scaled to a luma of 1 (its hue and saturation kept, its brightness
+ * dropped), mixed into white by STONE_CAST, and the whole scaled by STONE_GAIN: `g · mix(1, c / luma(c), s)`. A zone's
+ * hue is exactly its colour's; its green, for Mossdeep, comes from the moss, not the stone. Black gives the grey at the
+ * gain. Linear light, and a channel may pass 1.
+ */
+export function stoneTint(zoneColor: number, out: Rgb): Rgb {
+  const r = lin8(zoneColor, 16), g = lin8(zoneColor, 8), b = lin8(zoneColor, 0);
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b, cast = l > 1e-6 ? STONE_CAST : 0, k = cast > 0 ? cast / l : 0;
+  out[0] = STONE_GAIN * (1 - cast + k * r);
+  out[1] = STONE_GAIN * (1 - cast + k * g);
+  out[2] = STONE_GAIN * (1 - cast + k * b);
   return out;
 }
 
