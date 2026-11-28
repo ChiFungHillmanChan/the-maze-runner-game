@@ -149,6 +149,7 @@ Copy this table into a message and fill it in, one column per device.
 | People, Low, talking close up: face clear of the panel, eyes showing, no flicker or black patches? | | |
 | People, after a reload (textures from storage): any freeze in the first seconds | | |
 | People, Medium, 2 minutes at breakfast (laptop: the tab's Memory footprint and the GPU Process's GPU memory; iPhone or iPad: a reload, or "A problem repeatedly occurred"?) | | |
+| High, base by day, first start (new incognito window or private tab, Settings → Graphics → **High**, New Game, turn a full circle on the spot in the first minute of play): any single hitch or freeze? | | |
 | Anything else | | |
 
 When you're done, press Ctrl-C in the Terminal to stop the server.

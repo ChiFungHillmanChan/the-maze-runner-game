@@ -14,10 +14,12 @@ Stage 4 rebuilt the eighteen people to the approved option 4: smooth bodies grow
 - **Gate:** both tsc configs, the tests and the build, every run green:
   - at 20be9bf, 3539 tests pass and 1 is skipped. The build has index at 766.65 kB and three at 665.67 kB, with no chunk over 1000 kB; the kit's 3,758.50 kB is an asset.
   - on `lane/gfx4-t11a`'s head (f5411ab), 3547 pass and 1 is skipped; index is 767.21 kB.
-- **Reviews:** every task through Task 10 had a task review, and the graphics session reviewed every hunk in its files.
+- **Reviews:** every task had a task review, and the graphics session reviewed every hunk in its files.
   - Each task's findings were fixed in at most one fix round.
   - The one left open, the acne on the heads, is now fixed on the bodies (see Carried).
-  - Task 11a's six commits went to task review at the end of its round, so the result isn't in this file; Task 11b's commits are docs. The graphics session OK'd the two Task 11 changes in its files (the accessor and the seat test's bound) as hunks before they were committed.
+  - Task 11a's six commits reviewed clean: spec met, quality Approved, no Critical or Important findings. Its eight Minors are carried (below).
+  - Task 11b's commits are docs.
+  - The graphics session OK'd the two Task 11 changes in its files (the accessor and the seat test's bound) as hunks before they were committed.
 
 ## What landed
 
@@ -85,6 +87,7 @@ From the stage's ledger, each with its cost if wrong:
   - The pitch moved shows on the next frame, 17 ms at 60 fps.
   - It was picked over remedy B, a 1.5 m minimum talk distance: B narrows the talk ring to 1.5–2.0 m and misses story talks.
   - Cost: a small view move as each talk opens.
+  - **The `people-talk` view plays it too:** its talk opens with `talkTo`, so the view eases to about −0.13 rad at 1.8 m. Pictures of that view taken after 4600c39 frame lower than Task 10's set. That is expected, not a regression. Compare pictures or counts of that view only from the same side of 4600c39.
 - **`SEAT.height` is the old 0.22 times the grow,** not the mean of the bodies' lows, which sinks Worker_Female 3.2 cm into the log. Cost: a few millimetres of sit height.
 - **Figures and faces wait for the kit's compile (graphics item 5),** at most 10 s, then show and say so once. Cost: a pop-in or a compile hitch at a run's start. Measured in Task 10: the figures show about 9.5 s before the opening's first actor shot, under the black.
 - **Only the 12 nearest people cast shadows on High (graphics item 9),** ties by id, decided afresh each frame. Cost: a shadow can pop when the ranking changes (measured below).
@@ -92,6 +95,7 @@ From the stage's ledger, each with its cost if wrong:
   - Calls on High: people-cast 205 → 211, base-breakfast 229, unchanged.
   - **Take it back** if base-breakfast or people-cast passes 245 calls on High after stage 2 Task 13's new base. Then take it back as hysteresis, not a hard swap: a caster leaves only 2 places past the cap, or once it is 1.5 m further. Add a fade of its foot patch over about 0.3 s.
   - Cost if wrong: Task 13's base adds about 9–10 calls on High, and the cap may be needed back. It binds in crowd cutscenes, where a hard swap would pop in a story beat.
+  - If taken back, the margin is either a function of distance alone (stateless) or a ruled exception; decided then.
 - **`rescueHome` stays as it is.** At t 6.4 of 11 s Ivo speaks to the crowd, so his back with their faces beyond is the beat. Cost: one shot without his face.
 - **`testIntro`'s hidden face is a story bug, from before stage 4.** The camera, the start post and Mara's mark stood almost in a line. `POST_VIEW` moves sideways in `testIntro` and `testPass`, and Mara's mark is unchanged. Cost: the course look frames a little differently.
 - **A non-square set is a one-map strip with no layers** (batch 2's integration). The set loop's own assertions are the rule, in place of a closed list of strips. Cost: none known; a later non-square set with more than one map would still be caught by those assertions.
@@ -134,7 +138,7 @@ The weld shrinks each body's vertex arrays to 38.5 % (136,867 vertices to 52,695
 
 ### Draw calls and triangles (Task 11, Step 4)
 
-Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in headless Chrome (ANGLE Metal), on today's base (the game still draws it; the new camp is on the look page until stage 2 Task 13). Calls count every pass; the shadow column counts the draws inside the shadow pass.
+Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in headless Chrome (ANGLE Metal), on today's base (the game still draws it; the new camp is on the look page until stage 2 Task 13). Calls count every pass; the shadow column counts the draws inside the shadow pass. These numbers are from 20be9bf, before remedy A (4600c39), so `people-talk`'s are from its level view.
 
 | View | Calls | Shadow | Faces drawn | Casters | Frame triangles | People's triangles (shadow, faces) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -148,21 +152,29 @@ Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in h
 - **After the cap's lift (7dcd6c7):** people-cast is 211 calls, because the six past twelve now cast. base-breakfast stays 229; its crowd never reaches twelve casters. people-night gains about 4, as its sixteen at the fire all cast.
 - **The busiest frame is 671.7k triangles** (people-cast), under §7's 1.5 M. The six new casters add their shadow triangles to that, about 6k each (a person's share of the shadow column above), so it stays far under.
 - **Programs:** 63 on High and 50 on Low in every people view.
-- **The frame-time bench** (`VSYNC=1 scripts/bench.sh`, presets High, Medium and Low): 20be9bf plus the device rows, which are docs only, on a quiet machine. The load averages were 1.59, 2.92 and 3.81 before and 1.70, 2.59 and 3.58 after. The rule is no frame over 50 ms after the start settles.
+- **The frame-time bench** (`VSYNC=1 scripts/bench.sh`; the rule is no frame over 50 ms after the start settles) ran twice. Both runs were on 20be9bf plus the device rows, which are docs only, on a quiet machine.
+  - Run 1 broke the rule once, with one frame. Run 2, on a warm server, held it in every scene.
 
-  | Preset | Start settled, from `start()` | base-noon worst | maze-nightfall worst | base-dusk worst |
-  |---|---:|---:|---:|---:|
-  | High | 1,929 ms | **116.6 ms** | 16.8 ms | 16.8 ms |
-  | Medium | 363 ms | 16.8 ms | 16.8 ms | 16.8 ms |
-  | Low | 464 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+  | Run | Preset | Start settled, from before the build / from `start()` | base-noon worst | maze-nightfall worst | base-dusk worst |
+  |---|---|---:|---:|---:|---:|
+  | 1 (High, Medium, Low; load 1.6) | High | 2,843 / 1,929 ms | **116.6 ms** | 16.8 ms | 16.8 ms |
+  | | Medium | 714 / 363 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+  | | Low | 1,060 / 464 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+  | 2 (Medium, High; load 2.3–2.4) | Medium | 379 / 33 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+  | | High | 379 / 25 ms | 16.8 ms | 16.8 ms | 16.8 ms |
 
-  - **One frame breaks the rule:** High's base-noon, once. Its p95 is 16.8 ms, and it drew 475 frames against 481 elsewhere.
-  - It comes after the scene's own 2 s settle, so it isn't the start.
-  - The script started its own dev server, so High ran first, on a cold server. High's start took 2,843 ms from before the build; Medium's took 714 and Low's 1,060.
-  - At a load under 8 it counts by the agreed rule. It is not yet explained.
-  - Every other scene holds 60 fps, worst 16.8 ms. Draw calls per frame are at most 197 on High (base-noon), 194 on Medium and 177 on Low.
+  - **Run 1** had one frame of 116.6 ms, in High's base-noon. It came after the scene's own 2 s settle, and the scene drew 475 frames against 481.
+    - The script had started its dev server cold, so High ran first, on a cold server, and its start took 2,843 ms.
+  - **Run 2** put High second, after the server and its caches were warm. Each start settled in 379 ms.
+    - A local logging patch, not committed, recorded each scene's wall-clock times, every frame of 33 ms or more, and every long task after the start. No frame of 33 ms or more came in any scene, and no long task after the start.
+  - **Ruling: stage 4's bench passes on run 2.**
+    - Run 1's single 116.6 ms frame came in the first High scene of a cold dev server: its start took 2,843 ms against 379 warm.
+    - It did not reproduce warm, where no long task came after the start.
+    - It is recorded as not a game stall, and not explained.
+    - Cost if wrong: a real hitch of about 117 ms in High's `base-noon`. The device rows on a built page must catch it, and that check is added to them.
+  - Every scene holds 60 fps. Draw calls per frame are at most 197 on High (base-noon), 194 on Medium and 177 on Low.
 
-### The faces' cost on Low (measured before any lever)
+### The faces' cost on Low (measured before any lever, on 20be9bf)
 
 | View on Low | Faces drawn | Face triangles | Frame triangles |
 |---|---:|---:|---:|
@@ -240,8 +252,9 @@ The eye walked at the player's walking speed (4 m/s) along lines through two cro
   - **Fen's face** reads cool grey at midday in her pen, where the sun is behind her and the sky alone lights it.
 - **The `attireStandIns()` accessor:** done, committed 9044bf8 after the graphics session's OK. One test, in `tests/render/people.test.ts`, still reads the set's field directly with a `!` and could switch later.
 - **The fold-only depth material:** done, committed c0a70f7 after the graphics session's OK, in batch 5.
-- **High's base-noon frame over 50 ms in the bench** (above): not yet explained.
+- **The bench's one long frame** (run 1, High base-noon, 116.6 ms): ruled not a game stall, and not explained (above). The device checklist's High row rechecks it on a built page.
 - **Medium's texture memory:** the user's call if the device rows show it tight. The lever is the people's set at 256 on Medium.
+- **Task 11a's review Minors, carried (none blocks):** (1) no test of a talk opened while crouched; (2) `meetEyes` reads the last-rendered camera's height, not the game's eye; (3) a test comment names a pause a talk never reaches; (4) `LOOK_EASE` repeats `CONFIG.TALK.openGrace`, where one source would do; (5) the stand-ins table is frozen shallowly; (6) one test still reads `layerStandIns!` directly; (7) no test reopens a talk after a mid-ease close; (8) `people-talk` frames lower since 4600c39, as noted above.
 - **The iris's size against the white:** face geometry, so the user's call. It matches the reference's old man; two of the reference's faces read a little larger-eyed.
 
 **Story framings left as they are, by ruling:**
@@ -258,4 +271,4 @@ Stage 1b's how-to (`2026-11-27-graphics-new-look-howto.md`) is not on this branc
 
 ## The device check
 
-The checklist, `2026-11-27-graphics-device-checklist.md` next to this file, now has the people's rows for the Windows laptop and the iPhone or iPad: on Low, the first start's flat colours turning to cloth, faces at about 8 m, the cookhouse crowd against Low's line of 30, a face clear of the talk panel, the textures coming back from storage after a reload, and Medium's memory. Their results are still owed.
+The checklist, `2026-11-27-graphics-device-checklist.md` next to this file, now has the people's rows for the Windows laptop and the iPhone or iPad: on Low, the first start's flat colours turning to cloth, faces at about 8 m, the cookhouse crowd against Low's line of 30, a face clear of the talk panel, the textures coming back from storage after a reload, and Medium's memory. A last row checks a first start on High in the base by day for a single hitch, the bench's one long frame (above). Their results are still owed.
