@@ -1214,3 +1214,25 @@ describe('a dawn track point is clear of the night before it, on a held light (r
     }
   });
 });
+
+describe('a preset\'s time scales with the views the page plans (review 2, minor 5)', () => {
+  const script = readFileSync(new URL('../../scripts/shots.mjs', import.meta.url), 'utf8');
+  test('the page says how many views it will shoot, in the order it will shoot them, before the first', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('export async function runShots(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    const plan = body.indexOf('console.log(`SHOTS planned ${order.length}`);'), shootAt = body.indexOf('await shootEach(order, shoot, skip)');
+    expect(plan).toBeGreaterThan(-1);
+    expect(shootAt).toBeGreaterThan(plan);
+    expect(body).toContain('const order = shotOrder(wanted);');
+  });
+  test('the script: START_S and VIEW_S a planned view (the measured ones), the old 240 s until a plan comes; --timeout fixes it', () => {
+    expect(script).toContain('const START_S = 30;');
+    expect(script).toContain('const VIEW_S = 10;');
+    expect(script).toContain('const UNPLANNED_S = 240;');
+    expect(script).toMatch(/\/\^SHOTS planned \(\\d\+\)\$\/\.exec\(text\)/);
+    expect(script).toContain('if (plan && opts.timeout === null) arm(START_S + VIEW_S * Number(plan[1]));');
+    expect(script).toContain('arm(opts.timeout ?? UNPLANNED_S);');
+    expect(script).toContain('timeout: null,');
+  });
+});

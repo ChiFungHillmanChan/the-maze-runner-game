@@ -2526,7 +2526,8 @@ function prepare(game: Game, canvas: HTMLCanvasElement): void {
 
 /**
  * Shoots the `wanted` views on a run that has just been started (call it straight after `startRun`, before the run's
- * first frame), readied by prepare. A view that cannot be reached is skipped (`SHOT-SKIPPED <name> <why>`) and the
+ * first frame), readied by prepare. It logs `SHOTS planned <n>`, the views it will shoot (the leaders of those asked for
+ * included), before the first. A view that cannot be reached is skipped (`SHOT-SKIPPED <name> <why>`) and the
  * rest are shot; it ends with `SHOTS done`, or `SHOTS failed <why>` when the run cannot be set up or a view cannot be
  * undone once shot.
  */
@@ -2556,7 +2557,12 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
         handover.keep({ leader: name, after, crops: [...viewCrops], discs: [...discCrops], at: readAt });
       } : undefined);
     };
-    if (duskRequested(location.search)) await duskRun(game); else await shootEach(shotOrder(wanted), shoot, skip);
+    if (duskRequested(location.search)) await duskRun(game);
+    else {
+      const order = shotOrder(wanted);
+      console.log(`SHOTS planned ${order.length}`); // the script's time for the preset scales with it
+      await shootEach(order, shoot, skip);
+    }
     await handover.letGo(null, spoilt);
   } catch (e) {
     return fail(oneLine(e));

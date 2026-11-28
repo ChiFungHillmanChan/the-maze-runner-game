@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The screenshot tool (dev only). Usage:
 //   node scripts/shots.mjs --out <dir> [--presets low,medium,high] [--port 5199] [--size 1512,945] [--dpr 2]
-//                          [--timeout 240] [--only <view,view>] [--query 'k=v&k2=v2'] [--chrome <path>]
+//                          [--timeout <s>] [--only <view,view>] [--query 'k=v&k2=v2'] [--chrome <path>]
 //
 // Starts the dev server on the port if none answers there (one that does must serve this checkout), then for each
 // preset opens src/dev/shots.ts's page (?shots=1&preset=<p>) in headless Chrome and, over the DevTools protocol, takes a
@@ -13,7 +13,9 @@
 // printed with its reason, and goes to luma.json's "skipped" ({"<preset>-<view>": why}); its picture and luma from an
 // earlier run are removed. The step drill's STEP line (--query 'step=1') is printed as it comes. --only shoots some
 // views (the page's ?only=); --query adds flags
-// to the page's URL; --timeout is the seconds a preset may take (240 by default). Chrome gets a fresh temporary profile
+// to the page's URL; --timeout is the seconds a preset may take. By default that scales with the views the page plans
+// (its SHOTS planned line): START_S, and VIEW_S for each; UNPLANNED_S for a page that plans none (the step drill, the
+// dusk run). Chrome gets a fresh temporary profile
 // for each preset (removed after), so the real profile and its save slots are never opened; the run plays in slot 3.
 // Node only, no dependencies.
 //
@@ -29,7 +31,17 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRESETS = ['low', 'medium', 'high', 'ultra'];
 /** Another session's port: never used. */
 const NOT_OURS = 5391;
-const USAGE = 'usage: node scripts/shots.mjs --out <dir> [--presets low,medium,high] [--port 5199] [--size 1512,945] [--dpr 2] [--timeout 240] [--only <views>] [--query <k=v&...>] [--chrome <path>]';
+const USAGE = 'usage: node scripts/shots.mjs --out <dir> [--presets low,medium,high] [--port 5199] [--size 1512,945] [--dpr 2] [--timeout <s>] [--only <views>] [--query <k=v&...>] [--chrome <path>]';
+/**
+ * A preset's time by default, from the views its page plans (SHOTS planned <n>): START_S and VIEW_S for each. Both are
+ * measured, from the 712 preset runs of this script the graphics work had logged by stage 5 Part B ("<preset> <n> pictures in <s> s"):
+ * no run of four views or more took over 10 s a view (High's four Husk views: 40 s, its start included), and no run of
+ * one view over 12 s with its start, so START_S leaves the start more than twice that. A page that plans none (the step
+ * drill, the dusk run) has the old UNPLANNED_S.
+ */
+const START_S = 30;
+const VIEW_S = 10;
+const UNPLANNED_S = 240;
 
 function usage(problem) {
   console.error(`shots: ${problem}\n${USAGE}`);
@@ -38,7 +50,7 @@ function usage(problem) {
 
 function parseArgs(argv) {
   const o = {
-    out: null, presets: ['low', 'medium', 'high'], port: 5199, size: [1512, 945], dpr: 2, timeout: 240, only: null, query: '',
+    out: null, presets: ['low', 'medium', 'high'], port: 5199, size: [1512, 945], dpr: 2, timeout: null, only: null, query: '',
     chrome: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   };
   for (let i = 0; i < argv.length; i++) {
@@ -251,6 +263,9 @@ async function shootPreset(preset, record) {
   const { chrome, ws, profile } = await launchChrome(log);
   let c = null;
   let timer = null;
+  /** (Re)sets the preset's time to `s` s from its start (`from`); armed below, before the page loads. */
+  let arm = () => {};
+  const from = Date.now();
   try {
     c = devtools(ws);
     const { targetInfos } = await c.send('Target.getTargets');
@@ -296,6 +311,9 @@ async function shootPreset(preset, record) {
         const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
         log.push(`console.${msg.params.type}: ${text}`);
         if (/^(ENV|DUSK) \{/.test(text)) console.log(`${preset.padEnd(7)} ${text}`); // the light's bakes and the dusk run (?dusk=1)
+        const plan = /^SHOTS planned (\d+)$/.exec(text);
+        if (plan && opts.timeout === null) arm(START_S + VIEW_S * Number(plan[1]));
+        if (plan) console.log(`${preset.padEnd(7)} ${plan[1]} views planned${opts.timeout === null ? `: up to ${START_S + VIEW_S * Number(plan[1])} s` : ''}`);
         const m = /^SHOT (\S+) (\{.*\})$/.exec(text), s = /^SHOT-SKIPPED (\S+) (.*)$/.exec(text);
         if (m) queue = queue.then(() => take(m[1], JSON.parse(m[2]))).catch(failed);
         else if (s) queue = queue.then(() => skip(s[1], s[2])).catch(failed);
@@ -305,7 +323,11 @@ async function shootPreset(preset, record) {
       });
     });
     const timeout = new Promise((_, failed) => {
-      timer = setTimeout(() => failed(new Error(`no 'SHOTS done' within ${opts.timeout} s`)), opts.timeout * 1000);
+      arm = (s) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => failed(new Error(`no 'SHOTS done' within ${s} s`)), Math.max(0, s * 1000 - (Date.now() - from)));
+      };
+      arm(opts.timeout ?? UNPLANNED_S);
     });
     await c.send('Runtime.enable', {}, sessionId);
     await c.send('Page.enable', {}, sessionId);
