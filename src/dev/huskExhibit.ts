@@ -6,7 +6,7 @@ import { KIT_URL } from '../render/baked/kitUrl';
 import { applyProportions, figureYaw, makePerson, proportionBones } from '../render/characters';
 import { dressPerson } from '../render/figure/bodyMaterial';
 import { sessionSurfaces } from '../render/gfx/surfaces';
-import { CORE_LIGHT, CORE_RANGE, buildHuskMesh } from '../render/husk';
+import { CORE_LIGHT, CORE_RANGE } from '../render/husk';
 import { HuskHerd, type HerdFigure } from '../render/husk/herd';
 import { BURY, CORE_AT, CORE_COLOR, CORE_R, LIGHT_AT, type V3 } from '../render/husk/pure/frame';
 import { EXHIBIT_CLOCK, EXHIBIT_PULSE } from '../render/husk/pure/rig';
@@ -18,8 +18,9 @@ import figures, { HIDE, HUSK_AT, PEOPLE_AT, buildFigures } from './mazeExhibits/
 
 // The Husk's exhibits' helpers (stage 5 Task 7), for the maze look page's mazeExhibits/husk*.ts, figures*.ts and three*.ts.
 // Not in that folder, so the page does not take it for an exhibit. A Husk stands where the Husk mockup (option C) stands
-// its figures (its VIEWS: [x, z, extra yaw], turned to face the eye), as today's figure (render/husk's HuskMesh) or as
-// look C's (render/husk/herd's HuskHerd), held still, each with the one light HuskPool would give it: no new lights.
+// its figures (its VIEWS: [x, z, extra yaw], turned to face the eye), as look C's (render/husk/herd's HuskHerd), held
+// still, each with the one light HuskPool would give it: no new lights. Today's figure stood beside it until the swap
+// (stage 5 Task 9); its numbers and pictures are kept in Task 8's report.
 
 export type { V3 };
 
@@ -64,19 +65,6 @@ export function standHusks(root: THREE.Object3D, eye: V3, at: readonly Stand[]):
   const herd = new HuskHerd(at.length, () => figs);
   root.add(herd.root, ...at.map((s) => poolLight(eye, s)));
   return herd;
-}
-
-/** Today's figures (buildHuskMesh) at the same stands, facing the eye and sunk as the pool's, with the same lights, added to `root`. */
-export function standToday(root: THREE.Object3D, eye: V3, at: readonly Stand[]): THREE.Object3D[] {
-  const figs = at.map((s) => {
-    const m = buildHuskMesh();
-    m.position.set(s.x, 0, s.z);
-    m.rotation.y = facing(eye, s.x, s.z, s.extra);
-    m.body.position.y = sunkAt(s); // as its pose() would leave it at this rise; nothing animates it here
-    return m;
-  });
-  root.add(...figs, ...at.map((s) => poolLight(eye, s)));
-  return figs;
 }
 
 /** The idle clip's time a person is held at: the bodies exhibit's first. */
@@ -184,7 +172,7 @@ export function figureRegions(): LookRegion[] {
 
 // ---- the views -------------------------------------------------------------------------------------------------------
 
-/** standToday or standHusks. */
+/** standHusks, or a stand-in for it. */
 type Place = (root: THREE.Object3D, eye: V3, at: readonly Stand[]) => unknown;
 
 /** A build of the maze mockup's corridor (mazeView's own, in LOOK_ZONE) with `more` in it. */

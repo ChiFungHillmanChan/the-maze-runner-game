@@ -4,20 +4,18 @@ import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
 import { BODY_IDS } from '../../src/people/bodies';
 import type { Exhibit, LookRegion } from '../../src/dev/exhibit';
 import {
-  THREE_AT, facing, figureRegions, huskRegions, standHusks, standToday, type Stand, type V3,
+  THREE_AT, facing, figureRegions, huskRegions, standHusks, type Stand, type V3,
 } from '../../src/dev/huskExhibit';
 import { LOOK_DEVICE, LOOK_TIMES } from '../../src/dev/look';
 import { CORRIDOR_EYE, CORRIDOR_PITCH, CORRIDOR_YAW, LOOK_ZONE, along } from '../../src/dev/mazeExhibits/corridor';
 import figures, { HIDE, HUSK_AT, PAGE, PEOPLE_AT, PERSON_H, buildFigures } from '../../src/dev/mazeExhibits/figures';
 import figureshusk from '../../src/dev/mazeExhibits/figureshusk';
-import figurestoday from '../../src/dev/mazeExhibits/figurestoday';
 import huskaside, { ASIDE } from '../../src/dev/mazeExhibits/huskaside';
 import huskclose from '../../src/dev/mazeExhibits/huskclose';
 import huskcorridor from '../../src/dev/mazeExhibits/huskcorridor';
 import huskdusk from '../../src/dev/mazeExhibits/huskdusk';
 import husklineup from '../../src/dev/mazeExhibits/husklineup';
 import threehusk from '../../src/dev/mazeExhibits/threehusk';
-import threetoday from '../../src/dev/mazeExhibits/threetoday';
 import { MAZE_TIMES, mazeViewTime } from '../../src/dev/mazeViews';
 import { boxCorners, rectOf, type Rect } from '../../src/dev/regions';
 import { KIT_URL } from '../../src/render/baked/kitUrl';
@@ -35,8 +33,8 @@ import { skyAt } from '../../src/render/sky';
 import { makeTextures } from '../../src/render/textures';
 
 // The Husk's exhibits on the maze look page (stage 5 Task 7): the Husk mockup (option C)'s four views in the maze
-// mockup's corridor, and the figures corridor and three Husks down it, each with today's Husk and with look C's, for the
-// night-readability regions (Task 8). Built in Node: no bank, so the sets are stand-ins, and the people's kit is not
+// mockup's corridor, and the figures corridor and three Husks down it, in look C, for the night-readability regions
+// (Task 8; today's Husk stood beside them until the swap, Task 9). Built in Node: no bank, so the sets are stand-ins, and the people's kit is not
 // fetched: loadKit is held to a rejection, as Node's fetch of the kit would end (the lineup's person fails to load, and
 // says so), and what it was asked for is checked.
 
@@ -81,7 +79,7 @@ const lightsIn = (root: THREE.Object3D): THREE.PointLight[] => {
   return out;
 };
 
-/** Where HuskPool would put the light of a today's figure standing at `s`, facing the eye: HuskMesh.lightPosition. */
+/** Where HuskPool would put the light of a figure standing at `s`, facing the eye: HuskMesh.lightPosition. */
 function poolLightAt(eye: V3, s: Stand): THREE.Vector3 {
   const m = new HuskMesh();
   m.position.set(s.x, 0, s.z);
@@ -107,7 +105,7 @@ function expectPoolLights(lights: readonly THREE.PointLight[], eye: V3, at: read
 test('each exhibit is named for its file, and stands where the Husk mockup (option C)\'s view does', async () => {
   const modules = import.meta.glob<{ default: Exhibit }>('../../src/dev/mazeExhibits/*.ts', { eager: true });
   const names = Object.entries(modules).map(([path, m]) => [/\/([^/]+)\.ts$/.exec(path)![1], m.default.name]);
-  for (const n of ['husklineup', 'huskcorridor', 'huskclose', 'huskdusk', 'figurestoday', 'figureshusk', 'threetoday', 'threehusk']) {
+  for (const n of ['husklineup', 'huskcorridor', 'huskclose', 'huskdusk', 'figureshusk', 'threehusk']) {
     expect(names).toContainEqual([n, n]);
   }
   for (const [file, name] of names) expect(name).toBe(file);
@@ -254,62 +252,28 @@ test('the look page\'s glob takes figures.ts before huskExhibit.ts: it loads tha
   disposeObjects(root);
 });
 
-test('figurestoday and figureshusk differ only in the Husk: the same people, hide spot, page, lights and regions', () => {
-  for (const e of [figurestoday, figureshusk]) {
-    expect(e.eye).toEqual(figures.eye); expect(e.target).toEqual(figures.target); expect(e.fov).toBeUndefined();
-  }
-  expect(figureshusk.regions).toEqual(figurestoday.regions);
-  expect(figurestoday.regions).toEqual(figureRegions());
-  const today = build(figurestoday), husk = build(figureshusk);
-  today.updateMatrixWorld();
-  const h = herdIn(husk);
-  expect(drawn(husk, isHusk)).toEqual(drawn(today, isHusk));
-  // the people, hide spot and page are the figures exhibit's own
-  const plain = build(figures);
-  expect(drawn(today, (o) => isHusk(o) || (o as THREE.Light).isLight)).toEqual(drawn(plain, (o) => isHusk(o) || (o as THREE.Light).isLight));
-  // one Husk each, at HUSK_AT facing the eye, with the pool's light
-  const stand = { x: HUSK_AT.x, z: CORRIDOR_EYE[2] - HUSK_AT.down };
-  const figs: HuskMesh[] = [];
-  today.traverse((o) => { if (o instanceof HuskMesh) figs.push(o); });
-  expect(figs).toHaveLength(1);
-  expect([figs[0].position.x, figs[0].position.z]).toEqual([stand.x, stand.z]);
-  expect(figs[0].rotation.y).toBe(facing(CORRIDOR_EYE, stand.x, stand.z));
-  expect(stoneOf(h).count).toBe(1);
-  const s = slot(h, 0);
-  expect(s.x).toBeCloseTo(stand.x, 5); expect(s.z).toBeCloseTo(stand.z, 5);
-  expect(wrap(s.yaw - figs[0].rotation.y)).toBeCloseTo(0, 6);
-  expectPoolLights(lightsIn(today), CORRIDOR_EYE, [stand]);
-  expectPoolLights(lightsIn(husk), CORRIDOR_EYE, [stand]);
-  disposeObjects(today, husk, plain);
+test('figureshusk is the figures exhibit with its regions: the same eye, people, hide spot, page, Husk and light', () => {
+  expect(figureshusk.eye).toEqual(figures.eye); expect(figureshusk.target).toEqual(figures.target); expect(figureshusk.fov).toBeUndefined();
+  expect(figureshusk.regions).toEqual(figureRegions());
+  const husk = build(figureshusk), plain = build(figures);
+  herdIn(husk); herdIn(plain);
+  expect(drawn(husk)).toEqual(drawn(plain));
+  disposeObjects(husk, plain);
 });
 
-test('threetoday and threehusk stand three Husks with three lights, and differ only in the Husks', () => {
+test('threehusk stands three Husks at THREE_AT, facing the eye, with three lights, and no people, hide spot or page', () => {
   const eyeZ = CORRIDOR_EYE[2];
   expect(THREE_AT.map((s) => [s.x, eyeZ - s.z].map((v) => Math.round(v * 1e6) / 1e6))).toEqual([[-0.6, 10], [0.5, 15], [-0.3, 20]]);
-  for (const e of [threetoday, threehusk]) {
-    expect(e.eye).toEqual(figures.eye); expect(e.target).toEqual(figures.target); expect(e.fov).toBeUndefined();
-  }
-  expect(threehusk.regions).toEqual(threetoday.regions);
-  const today = build(threetoday), husk = build(threehusk);
-  today.updateMatrixWorld();
-  const h = herdIn(husk);
-  expect(drawn(husk, isHusk)).toEqual(drawn(today, isHusk));
-  // no people, hide spot or page: the corridor, the Husks and their lights
-  for (const root of [today, husk]) {
-    expect(root.getObjectByName('person8')).toBeUndefined(); expect(root.getObjectByName('hideSpots')).toBeUndefined();
-  }
-  const figs: HuskMesh[] = [];
-  today.traverse((o) => { if (o instanceof HuskMesh) figs.push(o); });
-  expect(figs).toHaveLength(3); expect(stoneOf(h).count).toBe(3);
+  expect(threehusk.eye).toEqual(figures.eye); expect(threehusk.target).toEqual(figures.target); expect(threehusk.fov).toBeUndefined();
+  const husk = build(threehusk), h = herdIn(husk);
+  expect(husk.getObjectByName('person8')).toBeUndefined(); expect(husk.getObjectByName('hideSpots')).toBeUndefined();
+  expect(stoneOf(h).count).toBe(3);
   THREE_AT.forEach((at, i) => {
-    expect([figs[i].position.x, figs[i].position.z]).toEqual([at.x, at.z]);
-    expect(figs[i].rotation.y).toBe(facing(CORRIDOR_EYE, at.x, at.z));
     const s = slot(h, i);
-    expect(s.x).toBeCloseTo(at.x, 5); expect(s.z).toBeCloseTo(at.z, 5); expect(wrap(s.yaw - figs[i].rotation.y)).toBeCloseTo(0, 6);
+    expect(s.x).toBeCloseTo(at.x, 5); expect(s.z).toBeCloseTo(at.z, 5); expect(wrap(s.yaw - facing(CORRIDOR_EYE, at.x, at.z))).toBeCloseTo(0, 6);
   });
-  expectPoolLights(lightsIn(today), CORRIDOR_EYE, THREE_AT);
   expectPoolLights(lightsIn(husk), CORRIDOR_EYE, THREE_AT);
-  disposeObjects(today, husk);
+  disposeObjects(husk);
 });
 
 // ---- the regions -----------------------------------------------------------------------------------------------------
@@ -332,11 +296,11 @@ function onScreen(e: Exhibit, r: LookRegion, far: number): { rect: Rect | null; 
 }
 
 test('every region of the figures and three exhibits is in the frame from their eye at 1512 × 945 (rectOf is not null)', () => {
-  expect(figurestoday.regions!.map((r) => r.name)).toEqual([...HUSK_REGIONS, 'person', 'hide']);
-  expect(threetoday.regions!.map((r) => r.name)).toEqual([...HUSK_REGIONS.map((n) => `${n}10`), ...HUSK_REGIONS.map((n) => `${n}20`)]);
+  expect(figureshusk.regions!.map((r) => r.name)).toEqual([...HUSK_REGIONS, 'person', 'hide']);
+  expect(threehusk.regions!.map((r) => r.name)).toEqual([...HUSK_REGIONS.map((n) => `${n}10`), ...HUSK_REGIONS.map((n) => `${n}20`)]);
   // the far plane each light draws to (the page's fitFarToFog): the nearest is the night's
   const fars = MAZE_TIMES.map((t) => viewFar(skyAt(LOOK_TIMES[mazeViewTime(`x-${t}`).time]).fogFar));
-  for (const e of [figurestoday, figureshusk, threetoday, threehusk]) {
+  for (const e of [figureshusk, threehusk]) {
     for (const r of e.regions!) {
       for (const far of fars) {
         const { rect, inside } = onScreen(e, r, far);
@@ -349,7 +313,7 @@ test('every region of the figures and three exhibits is in the frame from their 
 
 test('the regions sit as the brief draws them: the core inside the torso, the chest beside the core, the wall on the Husk\'s side', () => {
   const far = viewFar(skyAt(LOOK_TIMES.night).fogFar);
-  for (const [e, suffix] of [[figurestoday, ''], [threetoday, '10'], [threetoday, '20']] as const) {
+  for (const [e, suffix] of [[figureshusk, ''], [threehusk, '10'], [threehusk, '20']] as const) {
     const at = (n: string): Rect => onScreen(e, e.regions!.find((r) => r.name === n + suffix)!, far).rect!;
     const husk = at('husk'), core = at('core'), chest = at('chest');
     expect(core.x0 >= husk.x0 && core.x1 <= husk.x1 && core.y0 >= husk.y0 && core.y1 <= husk.y1, `${e.name}${suffix} core in husk`).toBe(true);
@@ -359,8 +323,8 @@ test('the regions sit as the brief draws them: the core inside the torso, the ch
     expect(e.regions!.find((r) => r.name === `core${suffix}`)!.disc).toBe(true);
     expect(e.regions!.filter((r) => r.disc).map((r) => r.name)).toContain(`core${suffix}`);
   }
-  expect(figurestoday.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core']);
-  expect(threetoday.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core10', 'core20']);
+  expect(figureshusk.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core']);
+  expect(threehusk.regions!.filter((r) => r.disc).map((r) => r.name)).toEqual(['core10', 'core20']);
 });
 
 test('huskaside: threehusk\'s 10 m Husk alone, its core 30° off the view axis (Task 8 judges the disc there too), its regions in the frame', () => {
@@ -392,8 +356,8 @@ test('no region is behind a figure nearer the eye: each reads what it is named f
   const centre = (r: LookRegion): [number, number] => [(r.min[0] + r.max[0]) / 2, (r.min[2] + r.max[2]) / 2];
   const away = (e: Exhibit, r: LookRegion): number => Math.hypot(centre(r)[0] - e.eye[0], centre(r)[1] - e.eye[2]);
   for (const [e, figs] of [
-    [figurestoday, [huskBox({ x: HUSK_AT.x, z: CORRIDOR_EYE[2] - HUSK_AT.down }), ...PEOPLE_AT.map(personBox)]],
-    [threetoday, THREE_AT.map(huskBox)],
+    [figureshusk, [huskBox({ x: HUSK_AT.x, z: CORRIDOR_EYE[2] - HUSK_AT.down }), ...PEOPLE_AT.map(personBox)]],
+    [threehusk, THREE_AT.map(huskBox)],
   ] as const) {
     for (const r of e.regions!) {
       const rect = onScreen(e, r, far).rect!;
@@ -434,9 +398,9 @@ test('huskRegions: world boxes 0.02 m deep from the stand, the core a cube of it
   const asked = huskRegions(eye, at, '', 1).filter((r) => /^wall/.test(r.name));
   for (const r of asked) expect((r.min[0] + r.max[0]) / 2).toBeCloseTo(WALL_FACE, 9);
   // the three exhibits' 20 m Husk reads the east face: the west one level with it is behind the 10 m Husk
-  const wall20 = threetoday.regions!.find((r) => r.name === 'wall20')!;
+  const wall20 = threehusk.regions!.find((r) => r.name === 'wall20')!;
   expect((wall20.min[0] + wall20.max[0]) / 2).toBeCloseTo(WALL_FACE, 9);
-  const wall10 = threetoday.regions!.find((r) => r.name === 'wall10')!;
+  const wall10 = threehusk.regions!.find((r) => r.name === 'wall10')!;
   expect((wall10.min[0] + wall10.max[0]) / 2).toBeCloseTo(-WALL_FACE, 9);
   // the person and the hide spot (figureRegions' last two): PEOPLE_AT[0]'s torso, the hide spot's face on its wall
   const [person, hide] = figureRegions().slice(-2);
@@ -462,20 +426,6 @@ test('standHusks holds each figure still: core EXHIBIT_PULSE × rise, clock EXHI
     // arms 0: the rig's swing is the idle layer's alone, at the exhibit's clock
     expect(s.limb).toEqual(Array.from(new Float32Array([idle.armL, idle.armR, SPLAY + idle.splay, idle.headX])));
     expect(s.lean[3]).toBeCloseTo(EXHIBIT_CLOCK, 6);
-  });
-  expectPoolLights(lightsIn(root), eye, at);
-  disposeObjects(root);
-});
-
-test('standToday stands today\'s figures at the same stands, sunk as the pool\'s, with the same lights', () => {
-  const eye: V3 = [0.2, 1.7, 2], at: Stand[] = [{ x: -0.4, z: -6 }, { x: 0.5, z: -9, extra: 0.3, rise: 0.25 }];
-  const root = new THREE.Group(), figs = standToday(root, eye, at);
-  expect(figs).toHaveLength(2);
-  figs.forEach((f, i) => {
-    expect(f).toBeInstanceOf(HuskMesh); expect(f.parent).toBe(root);
-    expect([f.position.x, f.position.y, f.position.z]).toEqual([at[i].x, 0, at[i].z]);
-    expect(f.rotation.y).toBe(facing(eye, at[i].x, at[i].z, at[i].extra));
-    expect((f as HuskMesh).body.position.y).toBeCloseTo(((at[i].rise ?? 1) - 1) * BURY, 9);
   });
   expectPoolLights(lightsIn(root), eye, at);
   disposeObjects(root);
@@ -535,6 +485,6 @@ test('buildFigures stands its Husk where placeHusk is told: HUSK_AT down the cor
 });
 
 test('the figures exhibits\' eye is the corridor view\'s', () => {
-  const d = new THREE.Vector3(...figurestoday.target).sub(new THREE.Vector3(...figurestoday.eye)).normalize();
+  const d = new THREE.Vector3(...figureshusk.target).sub(new THREE.Vector3(...figureshusk.eye)).normalize();
   expect(Math.atan2(-d.x, -d.z)).toBeCloseTo(CORRIDOR_YAW, 6); expect(Math.asin(d.y)).toBeCloseTo(CORRIDOR_PITCH, 6);
 });
