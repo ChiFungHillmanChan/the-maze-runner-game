@@ -1577,6 +1577,20 @@ input {
   color: #f2e8cc;
 }
 
+/* While a run started from a menu builds (a second or more on a cold start): over every menu, under the lost cover and
+   the rotate card, taking the clicks so the menu under it can't start the run again. */
+.menu-entering {
+  z-index: 90;
+  background: rgba(6, 5, 4, 0.88);
+  cursor: progress;
+}
+
+.menu-entering-text {
+  margin: 0;
+  font: italic 22px Georgia, 'Times New Roman', serif;
+  color: #f2e8cc;
+}
+
 /* Show frame rate: under the mini map (top 52px, 132px square), so it never covers the map (R22q). */
 .fps-counter {
   position: absolute;
