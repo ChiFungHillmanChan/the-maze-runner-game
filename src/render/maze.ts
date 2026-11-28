@@ -10,7 +10,14 @@ import { gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } fro
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
 import { chunkedInstances, type Chunked } from './chunks';
+import { makeAware } from './gfx/aware';
+import { sessionSurfaces } from './gfx/surfaces';
 import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
+import { mazeLook, type MazeLook } from './maze/compose';
+import { placeCurtain } from './maze/farIvy';
+import type { NearDetail } from './maze/nearDetail';
+import { mazeLayout, type IvyFace } from './maze/pure/layout';
+import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
 import { EXIT_DOOR } from './props';
 import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
@@ -35,7 +42,8 @@ export interface Piece {
 /**
  * The maze's meshes. The static kinds and the shift walls are instanced per 16-cell chunk (render/chunks), one mesh per
  * chunk that holds any, so three.js culls the chunks off screen; gates and doors are few and stay meshes of their own,
- * and the locks standing are the instances of one mesh (render/locks).
+ * and the locks standing are the instances of one mesh (render/locks). Drawn in look C (stage 3): the stone of the run's
+ * look (render/maze/compose's mazeLook), each wall with its cap and plinth in its own draw, and the near detail round the eye.
  */
 export interface MazeMeshes {
   group: THREE.Group;
@@ -63,7 +71,7 @@ export interface MazeMeshes {
   coreDoor: THREE.Mesh;
   /** A slab on each lock standing (locksAt), in a neutral stone of no zone's; applyPoses places them. */
   locks: LockSlabs;
-  /** Hanging ivy on fixed and boundary walls, tinted with the sector's moss colour, across the chunks. */
+  /** The ivy's curtains on fixed and boundary walls (render/maze/farIvy), one a clothed face, across the chunks. */
   ivy: THREE.InstancedMesh[];
   /**
    * Where every moving piece stands, indexed like the meshes (shift walls like `world.shiftWalls`); `locks` holds one
@@ -76,6 +84,12 @@ export interface MazeMeshes {
   vaultGlyphs: VaultGlyph[];
   /** The plaque over the core door, a plain ring on it, glowing steady. */
   coreGlyph: VaultGlyph;
+  /**
+   * The near detail (render/maze/nearDetail): rubble, plinth stones, weeds, ferns, ivy leaves and mist sheets in the cells
+   * round the eye, in the group. It hears the eye, the graphics values and (through its canyon) the sky as the scene tells
+   * them; its dispose frees the run's layout map with it.
+   */
+  near: NearDetail;
 }
 
 /**
@@ -154,34 +168,40 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const group = new THREE.Group();
   group.name = 'maze';
 
-  group.add(buildFloor(tex), buildYardGrass(tex));
-
-  const staticGeo = wallGeometry(VISUAL_LEN, T, H);
-  const wallMat = stoneMaterial(tex, 0xffffff);
-
   const fixedEdges: number[] = [];
   for (let e = 0; e < world.fixed.length; e++) if (world.fixed[e] === 1) fixedEdges.push(e);
   const fixedBoxes = fixedEdges.map(edgeBox);
-  const fixed = wallInstances(staticGeo, wallMat, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls').meshes;
-
   const boundarySides: { cell: number; side: Dir }[] = [];
   for (let c = 0; c < CELL_COUNT; c++) for (const d of DIRS) if (edgeOfSide(c, d) < 0) boundarySides.push({ cell: c, side: d });
   const boundaryBoxes = boundarySides.map((s) => boundaryBox(s.cell, s.side));
-  const bounds = wallInstances(staticGeo, wallMat, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
+
+  // The ivy's faces first (today's seeded draws, in today's order: M10), then the run's look on its layout map, which they are
+  // part of; every wall after wears the look's stone.
+  const ivyFaces = ivyFacesOf(world, fixedEdges, boundarySides);
+  const look = mazeLook(mazeLayout(world, ivyFaces));
+  const { materials } = look;
+
+  group.add(buildFloor(look), buildYardGrass(tex));
+
+  const staticGeo = wallGeo(VISUAL_LEN, T, H, true);
+  const fixed = wallInstances(staticGeo, look, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls').meshes;
+
+  const bounds = wallInstances(staticGeo, look, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
   const boundary = bounds.meshes;
   const exitAt = bounds.at[boundarySides.findIndex((s) => s.cell === world.exit.cell && s.side === world.exit.side)];
   const exitWall = { mesh: boundary[exitAt.chunk], index: exitAt.index, matrix: new THREE.Matrix4() };
   exitWall.mesh.getMatrixAt(exitWall.index, exitWall.matrix);
-  const exitDoorway = buildExitDoorway(tex, world, exitWall.matrix);
+  const exitDoorway = buildExitDoorway(look, world, exitWall.matrix);
 
-  // Shift walls share one stone, tinted per instance with their zone's wall colour, and start on edges[0].
-  const shift = chunkedInstances(wallGeometry(VISUAL_LEN, SHIFT_T, H), stoneMaterial(tex, 0xffffff), world.shiftWalls.length, (i, o) => {
+  // Shift walls share one riding stone, tinted per instance with their zone's wall colour, and start on edges[0]. Their cap
+  // and plinth are a NUDGE narrower and lower than a static wall's, so they never share a face with one (F-22).
+  const shift = chunkedInstances(wallGeo(VISUAL_LEN, SHIFT_T, H, true, NUDGE), materials.riding, world.shiftWalls.length, (i, o) => {
     const sw = world.shiftWalls[i];
     const at = edgeCenter(sw.edges[0]);
     o.position.set(at.x, 0, at.z);
     o.rotation.y = edgeIsVertical(sw.edges[0]) ? Math.PI / 2 : 0;
-    return SECTORS[sw.sector].wallColor;
   }, { name: 'shiftWalls', castShadow: true, receiveShadow: true });
+  tintAll(shift, look, world.shiftWalls.map((sw) => SECTORS[sw.sector].wallColor));
   // A wall may slide out of its chunk: each mesh's sphere is widened to hold its walls on edges[1] too, so it is never
   // culled mid-slide (a sphere holding both rests holds every pose between).
   const atRest = shift.meshes.map((mesh) => mesh.boundingSphere!.clone());
@@ -204,8 +224,10 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     o.rotation.y = edgeIsVertical(sw.edges[0]) ? Math.PI / 2 : 0;
   }, { name: 'grooves', receiveShadow: true }).meshes;
 
-  const leafGeo = wallGeometry(LEN / 2, DOOR_T, LEAF_H);
-  const gateMat = stoneMaterial(tex, GATE_COLOR, 0.3, 0.6);
+  // Gates, doors, locks and plaques: their own shapes in the stone (pieceGeo: no cap, no plinth, flush wherever they slide,
+  // SR-6), in today's colours through the look's tint (F-7). What moves rides; the plaques are static stone.
+  const leafGeo = pieceBox(LEN / 2, DOOR_T, LEAF_H);
+  const gateMat = materials.piece(GATE_COLOR, 0.3, 0.6);
   const gateLeaves = DIRS.flatMap((d) => {
     const e = world.base.gateEdges[d];
     return ([-1, 1] as const).map((side) => {
@@ -215,8 +237,8 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     });
   });
 
-  const doorGeo = wallGeometry(VISUAL_LEN, DOOR_T, H);
-  const doorMat = stoneMaterial(tex, VAULT_DOOR_COLOR, 0.35, 0.55);
+  const doorGeo = pieceBox(VISUAL_LEN, DOOR_T, H);
+  const doorMat = materials.piece(VAULT_DOOR_COLOR, 0.35, 0.55);
   const vaultDoors = world.vaults.map((v, i) => {
     const mesh = wallMesh(doorGeo, doorMat, v.door, edgeCenter(v.door));
     mesh.name = `vaultDoor${i}`;
@@ -225,19 +247,20 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   // The core door: a full-height slab built like a vault door, in the same stone.
   const sealed = world.base.sealed;
-  const coreDoor = wallMesh(wallGeometry(VISUAL_LEN, CORE_DOOR_T, H), doorMat, sealed.door, edgeCenter(sealed.door));
+  const coreDoor = wallMesh(pieceBox(VISUAL_LEN, CORE_DOOR_T, H), doorMat, sealed.door, edgeCenter(sealed.door));
   coreDoor.name = 'coreDoor';
 
-  const locks = new LockSlabs(stoneFinish(lockGeometry(), H), stoneMaterial(tex, LOCK_COLOR));
+  const locks = new LockSlabs(pieceGeo(lockGeometry()), materials.piece(LOCK_COLOR));
 
-  const plaqueGeo = wallGeometry(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
+  const plaqueGeo = pieceBox(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
+  const plaqueMat = materials.piece(VAULT_DOOR_COLOR, 0.35, 0.55, false);
   const ringGeo = new THREE.RingGeometry(0.34, 0.46, 40);
   const markGeo = mergeGeometries([ringGeo, new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)]);
-  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, doorMat, markGeo, `vaultGlyph${i}`));
+  const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, plaqueMat, markGeo, `vaultGlyph${i}`));
   // The same plaque over the core door, with an empty ring: no warning mark, as the door never shuts on anyone.
-  const coreGlyph = buildVaultGlyph(sealed.inside, sealed.door, plaqueGeo, doorMat, ringGeo, 'coreGlyph');
+  const coreGlyph = buildVaultGlyph(sealed.inside, sealed.door, plaqueGeo, plaqueMat, ringGeo, 'coreGlyph');
 
-  const ivy = buildIvy(world, tex, fixedEdges, fixedBoxes, boundarySides, boundaryBoxes);
+  const ivy = buildIvy(look, ivyFaces, world.seed);
 
   // The moving pieces, each with an id of its own: the shift walls by their id, then the gate leaves, the doors and the
   // passages' locks, each of those down in the floor until it first rises.
@@ -252,11 +275,11 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   group.add(
     ...fixed, ...boundary, exitDoorway, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor, locks.mesh,
-    ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]),
+    ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]), look.near,
   );
   return {
     group, fixed, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [],
-    vaultGlyphs, coreGlyph,
+    vaultGlyphs, coreGlyph, near: look.near,
   };
 }
 
@@ -277,22 +300,35 @@ export function openExitWall(m: MazeMeshes, open: boolean): void {
 
 /**
  * The exit's stretch of outer wall (standing at `at`, its boundary instance's matrix) with EXIT_DOOR's opening cut in it,
- * at the foot of the wall's middle: the jamb either side and the wall over the door, in the wall's own stone and tint.
+ * at the foot of the wall's middle: the jamb either side and the wall over the door, in the wall's own stone and tint,
+ * dressed as the wall it stands in for (F-32): the jambs on their plinths, and the cap whole along the top, over the door too.
  */
-function buildExitDoorway(tex: Textures, world: World, at: THREE.Matrix4): THREE.Mesh {
+function buildExitDoorway(look: MazeLook, world: World, at: THREE.Matrix4): THREE.Mesh {
   const { w, h } = EXIT_DOOR;
   const jamb = (VISUAL_LEN - w) / 2;
+  const cap = pieceGeo(new THREE.BoxGeometry(w, CAP_H, CAP_W).translate(0, H - CAP_H / 2, 0));
+  (cap.getAttribute('aPart').array as Float32Array).fill(1); // the cap over the door: one course of the wall set, as the jambs' caps
   const pieces = [
-    ...[-1, 1].map((s) => wallGeometry(jamb, T, H).translate(s * (w + jamb) / 2, 0, 0)),
-    stoneFinish(new THREE.BoxGeometry(w, H - h, T, 1, 4, 1).translate(0, h + (H - h) / 2, 0), H),
+    ...[-1, 1].map((s) => wallGeo(jamb, T, H, true).translate(s * (w + jamb) / 2, 0, 0)),
+    pieceGeo(new THREE.BoxGeometry(w, H - CAP_H - h, T).translate(0, h + (H - CAP_H - h) / 2, 0)),
+    cap,
   ];
-  const mesh = new THREE.Mesh(mergeGeometries(pieces)!, stoneMaterial(tex, wallColor(sectorOfCell(world.exit.cell))));
+  // World-mapped static stone, in the tint of the wall it stands in for (a wall's, M11), not a piece's colour (F-7).
+  const mat = look.materials.piece(0xffffff, 0, 1, false);
+  look.materials.tint(wallColor(sectorOfCell(world.exit.cell)), mat.color);
+  const mesh = new THREE.Mesh(mergeGeometries(pieces)!, mat);
   for (const g of pieces) g.dispose();
   at.decompose(mesh.position, mesh.quaternion, mesh.scale);
   mesh.name = 'exitDoorway';
   mesh.castShadow = mesh.receiveShadow = true;
+  mesh.customDepthMaterial = look.wallDepth; // a static wall's shadow: its plinth stands back behind the exit's bare face (F-8)
   mesh.visible = false;
   return mesh;
+}
+
+/** A `len` × `height` × `thick` box along x, its base on y = 0, made to wear the maze's stone (pieceGeo). */
+function pieceBox(len: number, thick: number, height: number): THREE.BufferGeometry {
+  return pieceGeo(new THREE.BoxGeometry(len, height, thick).translate(0, height / 2, 0));
 }
 
 /** A piece `len` long and `thick` thick on `edge`'s line, standing at `at` (the edge's centre unless given). */
@@ -420,10 +456,13 @@ const DUST_COLOR = 0xb4a68e;
 /** Share of the fog colour mixed into the (unlit) dust, so it darkens and cools with the light. */
 const DUST_HAZE = 0.45;
 const DUST_ALPHA = 0.5;
+/** The share of the puffs drawn at Fog, smoke & fireflies `low` (§6.1). */
+const DUST_LOW_SHARE = 0.35;
 
 /**
- * Grit kicked up at the base of moving walls: one Points object over a fixed pool, recycled in spawn order.
- * Nothing is allocated per frame.
+ * Grit kicked up at the base of moving walls: one Points object over a fixed pool, recycled in spawn order, each puff the
+ * session's `mazepuff` sprite. The points hear the graphics values (gfx/aware): at Fog, smoke & fireflies `low` they puff
+ * DUST_LOW_SHARE as often. Nothing is allocated per frame.
  */
 export class WallDust {
   readonly points: THREE.Points;
@@ -439,6 +478,8 @@ export class WallDust {
   private readonly rgbaAttr: THREE.BufferAttribute;
   private next = 0;
   private owed = 0;
+  /** The share of DUST_RATE puffed: 1, or DUST_LOW_SHARE at fx low. */
+  private share = 1;
 
   constructor() {
     for (let i = 0; i < DUST_POOL; i++) this.rgba[i * 4 + 3] = 0;
@@ -448,18 +489,19 @@ export class WallDust {
     geo.setAttribute('position', this.posAttr);
     geo.setAttribute('color', this.rgbaAttr);
     this.material = new THREE.PointsMaterial({
-      size: 0.6, map: puffTexture(), color: DUST_COLOR, vertexColors: true, transparent: true, depthWrite: false,
+      size: 0.6, map: sessionSurfaces().set('mazepuff').map, color: DUST_COLOR, vertexColors: true, transparent: true, depthWrite: false,
     });
     this.points = new THREE.Points(geo, this.material);
     this.points.frustumCulled = false; // the puffs move every frame; their bounds are never computed
     this.points.name = 'wallDust';
+    makeAware(this.points, { graphics: (v) => void (this.share = v.fx === 'low' ? DUST_LOW_SHARE : 1) });
   }
 
   /** Spawns puffs along the base of each moving piece and ages the rest. Real seconds, not clock time. */
   update(dt: number, moving: readonly Piece[], fogColor: number): void {
     this.material.color.setHex(mixHex(DUST_COLOR, fogColor, DUST_HAZE));
     if (moving.length === 0) this.owed = 0;
-    else this.owed += Math.min(moving.length * DUST_RATE, DUST_MAX_RATE) * dt;
+    else this.owed += Math.min(moving.length * DUST_RATE, DUST_MAX_RATE) * this.share * dt;
     // Cosmetic randomness, so Math.random is allowed here.
     for (; this.owed >= 1; this.owed--) this.spawn(moving[Math.floor(Math.random() * moving.length)]);
 
@@ -578,19 +620,35 @@ function scaleUVs(g: THREE.BufferGeometry, su: number, sv: number): void {
 }
 
 /**
- * Static walls on `boxes`, coloured by sector, across the chunks. Thickness alternates along each line so overlaps
- * never share a face.
+ * Static walls on `boxes`, in the look's world-mapped stone, tinted by sector, across the chunks; each casts with the look's
+ * wall depth, so its plinth stands back in the shadow where it does in the frame (F-8). Thickness alternates along each
+ * line so overlaps never share a face.
  */
-function wallInstances(geo: THREE.BufferGeometry, mat: THREE.Material, boxes: WallBox[], sectors: number[], name: string): Chunked {
-  return chunkedInstances(geo, mat, boxes.length, (i, o) => {
+function wallInstances(geo: THREE.BufferGeometry, look: MazeLook, boxes: WallBox[], sectors: number[], name: string): Chunked {
+  const walls = chunkedInstances(geo, look.materials.wall, boxes.length, (i, o) => {
     const b = boxes[i];
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     const parity = Math.abs(Math.round((b.line === 'x' ? cx : cz) / CELL)) % 2;
     o.position.set(cx, 0, cz);
     o.rotation.y = b.line === 'z' ? Math.PI / 2 : 0;
     o.scale.z = STATIC_T[parity] / T;
-    return wallColor(sectors[i]);
   }, { name, castShadow: true, receiveShadow: true });
+  tintAll(walls, look, sectors.map(wallColor));
+  for (const mesh of walls.meshes) mesh.customDepthMaterial = look.wallDepth;
+  return walls;
+}
+
+/**
+ * Tints instance i of `c` with the look's tint of `colors[i]` (M11 as amended: linear, and a channel may pass 1, so it is set
+ * as a colour, not a hex). Every instance gets one at build (P5).
+ */
+function tintAll(c: Chunked, look: MazeLook, colors: readonly number[]): void {
+  const tints = new Map<number, THREE.Color>();
+  c.at.forEach(({ chunk, index }, i) => {
+    let t = tints.get(colors[i]);
+    if (!t) tints.set(colors[i], (t = look.materials.tint(colors[i], new THREE.Color())));
+    c.meshes[chunk].setColorAt(index, t);
+  });
 }
 
 /** A wall-like mesh on `edge`'s line, centred at `at`. Later tasks move it by setting its position. */
@@ -602,11 +660,11 @@ function wallMesh(geo: THREE.BufferGeometry, mat: THREE.Material, edge: number, 
   return mesh;
 }
 
-function buildFloor(tex: Textures): THREE.Mesh {
+/** One plane over the grid in the look's flags, mapped in world metres. */
+function buildFloor(look: MazeLook): THREE.Mesh {
   const size = CONFIG.GRID * CELL;
   const geo = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
-  scaleUVs(geo, size / TEXTURE_METRES.floor, size / TEXTURE_METRES.floor);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex.floor, roughness: 0.95 }));
+  const mesh = new THREE.Mesh(geo, look.materials.floor);
   mesh.receiveShadow = true;
   mesh.name = 'floor';
   return mesh;
@@ -631,49 +689,35 @@ function buildYardGrass(tex: Textures): THREE.Mesh {
 const OPPOSITE: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
 
 /**
- * Seeded ivy patches, one per chosen wall face, hanging from the top or climbing from the foot. Faces that
- * hold a page, a hide spot or the exit stay bare so nothing covers them.
+ * The faces that wear ivy, and how (M10): one per chosen wall face, hanging from the top or climbing from the foot, its
+ * scale and its slide along the face, by the same seeded draws in the same order as before look C. Faces that hold a page, a
+ * hide spot or the exit stay bare so nothing covers them.
  */
-function buildIvy(
-  world: World, tex: Textures, fixedEdges: number[], fixedBoxes: WallBox[],
-  boundarySides: { cell: number; side: Dir }[], boundaryBoxes: WallBox[],
-): THREE.InstancedMesh[] {
+function ivyFacesOf(world: World, fixedEdges: readonly number[], boundarySides: readonly { cell: number; side: Dir }[]): IvyFace[] {
   const reserved = new Set([...world.pages, ...world.hideSpots, world.exit].map((f) => `${f.cell}${f.side}`));
-  // A face is the side of a wall seen from one cell; `out` is its outward normal.
-  const faces: { box: WallBox; cell: number; side: Dir; out: number; sector: number }[] = [];
-  fixedEdges.forEach((e, i) => {
+  // A face is the side of a wall seen from one cell.
+  const faces: { cell: number; side: Dir }[] = [];
+  for (const e of fixedEdges) {
     const [a, b] = edgeCells(e);
     const v = edgeIsVertical(e);
-    const sector = sectorOfEdge(e);
-    faces.push({ box: fixedBoxes[i], cell: a, side: v ? 'E' : 'S', out: -1, sector });
-    faces.push({ box: fixedBoxes[i], cell: b, side: OPPOSITE[v ? 'E' : 'S'], out: 1, sector });
-  });
-  boundarySides.forEach((s, i) => {
-    faces.push({ box: boundaryBoxes[i], cell: s.cell, side: s.side, out: s.side === 'N' || s.side === 'W' ? 1 : -1, sector: sectorOfCell(s.cell) });
-  });
+    faces.push({ cell: a, side: v ? 'E' : 'S' }, { cell: b, side: OPPOSITE[v ? 'E' : 'S'] });
+  }
+  for (const s of boundarySides) faces.push({ cell: s.cell, side: s.side });
 
   const rng = rngFor(world.seed, 'ivy');
   const chosen = faces.filter((f) => !reserved.has(`${f.cell}${f.side}`) && rng.next() < IVY_SHARE);
-
-  const geo = new THREE.PlaneGeometry(IVY_W, IVY_H);
-  const mat = new THREE.MeshStandardMaterial({ map: tex.vine, alphaTest: 0.5, roughness: 0.85 });
-  // The seeded draws stay in face order: chunkedInstances places each instance once, in order.
-  return chunkedInstances(geo, mat, chosen.length, (i, o) => {
-    const f = chosen[i];
+  // The seeded draws stay in face order: three a face, in this order, as each instance was once placed.
+  return chosen.map((f) => {
     const s = 0.7 + rng.next() * 0.6;
     const hanging = rng.next() < 0.7;
     const slide = (rng.next() * 2 - 1) * Math.max(0, IVY_REACH - (IVY_W * s) / 2);
-    const cx = (f.box.minX + f.box.maxX) / 2, cz = (f.box.minZ + f.box.maxZ) / 2;
-    const off = f.out * (T / 2 + 0.02);
-    const y = hanging ? H - (IVY_H * s) / 2 : (IVY_H * s) / 2;
-    if (f.box.line === 'x') {
-      o.position.set(cx + slide, y, cz + off);
-      o.rotation.set(0, f.out > 0 ? 0 : Math.PI, hanging ? 0 : Math.PI);
-    } else {
-      o.position.set(cx + off, y, cz + slide);
-      o.rotation.set(0, f.out > 0 ? Math.PI / 2 : -Math.PI / 2, hanging ? 0 : Math.PI);
-    }
-    o.scale.setScalar(s);
-    return mossColor(f.sector);
-  }, { name: 'ivy', receiveShadow: true }).meshes;
+    return { cell: f.cell, side: f.side, hanging, slide, scale: s };
+  });
+}
+
+/** The ivy's curtains (render/maze/farIvy), one on each of `faces`, in the look's curtain card, across the chunks. */
+function buildIvy(look: MazeLook, faces: readonly IvyFace[], seed: number): THREE.InstancedMesh[] {
+  return chunkedInstances(look.ivy.geo, look.ivy.material, faces.length, (i, o) => placeCurtain(faces[i], seed, o), {
+    name: 'ivy', receiveShadow: true,
+  }).meshes;
 }
