@@ -78,10 +78,11 @@ test('the figures join once the characters are in, and the scene is compiled onc
   const { h, ph } = host(Promise.resolve(kit()));
   const people = new PeopleSystem(ph);
   expect(h.scene.children).toContain(people.view);
-  expect(people.view.children).toHaveLength(0);
+  // The face layer is there from the start (render/people); the figures join it.
+  expect(people.view.children).toEqual([people.view.faces.mesh]);
   await Promise.resolve();
   await Promise.resolve();
-  expect(people.view.children).toHaveLength(CAST.length);
+  expect(people.view.children).toHaveLength(CAST.length + 1);
   expect(h.compile).toHaveBeenCalledTimes(1);
   people.dispose();
   expect(h.scene.children).not.toContain(people.view);
@@ -91,7 +92,7 @@ test('a failed load leaves the run playing on without figures', async () => {
   const { h, ph } = host(Promise.reject(new Error('offline')));
   const people = new PeopleSystem(ph);
   await new Promise((r) => setTimeout(r, 0));
-  expect(people.view.children).toHaveLength(0);
+  expect(people.view.children).toEqual([people.view.faces.mesh]); // no figures; the face layer, with no faces
   expect(h.compile).not.toHaveBeenCalled();
   people.step(frame(h.tp, 0));
   expect(() => people.draw(0, 1 / 60)).not.toThrow();
