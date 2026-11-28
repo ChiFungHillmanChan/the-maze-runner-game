@@ -1,0 +1,511 @@
+import * as THREE from 'three';
+import { describe, expect, test } from 'vitest';
+import { LOOK_DEVICE } from '../../../src/dev/look';
+import { STOCK_TONEMAPPING } from '../../../src/render/gfx/fogFirst';
+import { presetValues } from '../../../src/render/gfx/settings';
+import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
+import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y } from '../../../src/render/husk/pure/frame';
+import { CORE_I, CRACK, HALO, fogLeft, glowPeak, haloA, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
+import {
+  HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, huskHears, huskMaterials, type HuskMaterials,
+} from '../../../src/render/husk/materials';
+import { fixtureLayout } from '../../../src/render/maze/pure/layout';
+import { CANYON, layoutTexture, mazeMaterials } from '../../../src/render/maze/stone';
+import { HIGH, LOW } from '../drawCost';
+
+// Each patch is run on three's own standard and depth shaders: m.onBeforeCompile({ vertexShader, fragmentShader, uniforms: {} }).
+// The core and the halo are ShaderMaterials: their own text and uniforms are what three compiles.
+
+const MEDIUM = presetValues('medium', LOOK_DEVICE);
+
+interface Shader { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }
+
+const libOf = (m: THREE.Material) => (m instanceof THREE.MeshDepthMaterial ? THREE.ShaderLib.depth : THREE.ShaderLib.standard);
+const fresh = (m: THREE.Material): Shader => ({ uniforms: {}, vertexShader: libOf(m).vertexShader, fragmentShader: libOf(m).fragmentShader });
+
+function patched(m: THREE.Material, s: Shader = fresh(m)): Shader {
+  if (m instanceof THREE.ShaderMaterial) return { uniforms: m.uniforms, vertexShader: m.vertexShader, fragmentShader: m.fragmentShader };
+  m.onBeforeCompile(s as never, null as never);
+  return s;
+}
+
+const five = (m: HuskMaterials): THREE.Material[] => [m.stone, m.root, m.core, m.halo, m.depth];
+
+/** What decides each material's program and how it draws: its key, defines, version, shader text and textures. */
+const programsOf = (m: HuskMaterials) => five(m).map((x) => {
+  const s = patched(x), t = x as unknown as Record<string, THREE.Texture | null | undefined>;
+  return {
+    key: x.customProgramCacheKey(), defines: JSON.stringify((x as { defines?: object }).defines ?? null), version: x.version,
+    vs: s.vertexShader, fs: s.fragmentShader, maps: ['map', 'normalMap', 'roughnessMap', 'aoMap'].map((k) => t[k]?.uuid ?? null),
+    visible: x.visible, transparent: x.transparent, blending: x.blending, depthWrite: x.depthWrite,
+  };
+});
+
+/** A shader's text with every #include put in, as three does at compile. */
+const resolve = (src: string): string =>
+  src.replace(/#include <(\w+)>/g, (_, n: string) => resolve((THREE.ShaderChunk as unknown as Record<string, string>)[n] ?? ''));
+const uncomment = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+/** The names declared at the top of main() (nested blocks left out), in order. */
+function mainNames(src: string): string[] {
+  const code = uncomment(resolve(src)), at = code.indexOf('void main() {');
+  expect(at).toBeGreaterThan(0);
+  let depth = 0, top = '';
+  for (let i = at + 'void main() {'.length; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') { if (depth === 0) break; depth--; }
+    else if (depth === 0) top += ch;
+  }
+  const out: string[] = [];
+  for (const line of top.split(';')) {
+    const d = /^\s*(?:#[^\n]*\n\s*)*(?:float|int|bool|[iu]?vec[234]|mat[234])\s+([A-Za-z_]\w*)/.exec(line);
+    if (d) out.push(d[1]);
+  }
+  return out;
+}
+
+/**
+ * The names a patch declares at the top of main(), in order: what `patched` declares there beyond `stock`. Each must be new
+ * (three's own may repeat a name in two #if branches, which never both compile), and none declared twice: no redeclaration.
+ */
+function added(patchedSrc: string, stock: string): string[] {
+  const theirs = mainNames(stock), out = mainNames(patchedSrc);
+  for (const n of theirs) out.splice(out.indexOf(n), 1);
+  for (const n of out) expect(theirs, n).not.toContain(n);
+  expect(new Set(out).size, out.join(' ')).toBe(out.length);
+  return out;
+}
+
+/** The text a patch put right after `#include <name>`, up to three's next include. */
+function after(src: string, name: string): string {
+  const needle = `#include <${name}>\n`, at = src.indexOf(needle);
+  expect(at, name).toBeGreaterThanOrEqual(0);
+  const rest = src.slice(at + needle.length), next = rest.search(/^\s*#include </m);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+/** GLSL's smoothstep, for evaluating the halo's own text. */
+const smoothstep = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+describe('the programs', () => {
+  test('five programs, each keyed apart', () => {
+    const m = huskMaterials(), keys = five(m).map((x) => x.customProgramCacheKey());
+    expect(keys).toEqual(Object.values(HUSK_KEYS));
+    expect(new Set(keys).size).toBe(5);
+    expect(HUSK_KEYS).toEqual({ stone: 'husk:stone', root: 'husk:root', core: 'husk:core', halo: 'husk:halo', depth: 'husk:depth' });
+    expect(five(m).map((x) => x.customProgramCacheKey())).toEqual(keys); // the same every time
+  });
+
+  test('look C\'s surfaces: the stone 0xcfc8be at normalScale 2.2, the root 0xe6dccf at 1.3, each on its own set, roughness map = ao map', () => {
+    expect(HUSK_LOOK).toEqual({ stone: { tint: 0xcfc8be, rough: 1, nScale: 2.2 }, root: { tint: 0xe6dccf, rough: 1, nScale: 1.3 } });
+    const s = new Surfaces('high', null), m = huskMaterials(s);
+    for (const [mat, look, name] of [[m.stone, HUSK_LOOK.stone, 'huskstone'], [m.root, HUSK_LOOK.root, 'huskroot']] as const) {
+      const set = s.set(name);
+      expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect(mat.color.getHex()).toBe(new THREE.Color(look.tint).getHex());
+      expect(mat.normalScale.toArray()).toEqual([look.nScale, look.nScale]);
+      expect(mat.roughness).toBe(1);
+      expect(mat.metalness).toBe(0);
+      expect(mat.map).toBe(set.map);
+      expect(mat.normalMap).toBe(set.normalMap);
+      expect(mat.roughnessMap).toBe(set.roughnessMap);
+      expect(mat.aoMap).toBe(set.roughnessMap); // the set's third map: cavity in R, roughness in G
+      expect(mat.normalMap).not.toBeNull(); // the stand-ins from the first frame: a texture never goes from none to some
+    }
+    expect(m.stone.map).not.toBe(m.root.map);
+  });
+
+  test('the session\'s materials: the same objects twice; another Surfaces has its own', () => {
+    const a = huskMaterials(), b = huskMaterials(), c = huskMaterials(sessionSurfaces());
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    for (const k of ['stone', 'root', 'core', 'halo', 'depth'] as const) expect(b[k]).toBe(a[k]);
+    const s = new Surfaces('high', null), o = huskMaterials(s);
+    expect(o).not.toBe(a);
+    expect(o.stone).not.toBe(a.stone);
+    expect(o.stone.map).toBe(s.set('huskstone').map);
+    expect(huskMaterials(s)).toBe(o);
+  });
+
+  test('a patch whose chunk three no longer has throws, naming it', () => {
+    const m = huskMaterials();
+    for (const [mat, stage, inc] of [
+      [m.stone, 'vertexShader', 'common'], [m.stone, 'vertexShader', 'beginnormal_vertex'], [m.stone, 'vertexShader', 'begin_vertex'],
+      [m.root, 'fragmentShader', 'common'], [m.root, 'fragmentShader', 'emissivemap_fragment'], [m.stone, 'fragmentShader', 'lights_fragment_begin'],
+      [m.stone, 'fragmentShader', 'tonemapping_fragment'], [m.depth, 'vertexShader', 'begin_vertex'], [m.depth, 'vertexShader', 'common'],
+    ] as const) {
+      const s = fresh(mat);
+      s[stage] = s[stage].replace(`#include <${inc}>`, '');
+      expect(() => mat.onBeforeCompile(s as never, null as never), `${mat.customProgramCacheKey()} ${inc}`).toThrow(new RegExp(inc));
+    }
+    // three's lights_fragment_begin itself without the line the terminator goes in front of.
+    const chunks = THREE.ShaderChunk as unknown as Record<string, string>, was = chunks.lights_fragment_begin;
+    chunks.lights_fragment_begin = was.replaceAll('RE_Direct( directLight,', 'RE_Direct(directLight,');
+    try {
+      expect(() => patched(m.stone)).toThrow(/lights_fragment_begin/);
+    } finally {
+      chunks.lights_fragment_begin = was;
+    }
+    for (const x of five(m)) expect(() => patched(x)).not.toThrow();
+  });
+});
+
+describe('the rig', () => {
+  test('the stone, the root and their shadow move by one rig: HUSK_RIG after common in each program, reading aRig, aLimb, aLean', () => {
+    const m = huskMaterials();
+    expect(HUSK_ATTRS).toEqual({ limb: 'aLimb', lean: 'aLean', core: 'aCore' });
+    for (const a of [`attribute vec4 aRig;`, `attribute vec4 ${HUSK_ATTRS.limb};`, `attribute vec4 ${HUSK_ATTRS.lean};`, `attribute float ${HUSK_ATTRS.core};`]) {
+      expect(HUSK_RIG).toContain(a);
+    }
+    expect(HUSK_RIG).toContain('vec3 rigTurn( vec3 q, float ax, float az ) {');
+    expect(HUSK_RIG).toContain('void rigPivot( out vec3 pivot, out vec2 turn ) {');
+    // The declarations only: no statement of main() is in it.
+    const code = uncomment(HUSK_RIG);
+    expect(code).not.toMatch(/\bmain\b|\btransformed\b|\bobjectNormal\b|\bv[A-Z]\w*\s*=/);
+    for (const x of [m.stone, m.root, m.depth]) {
+      const vs = patched(x).vertexShader;
+      expect(vs, x.customProgramCacheKey()).toContain(`#include <common>\n${HUSK_RIG}`);
+      expect(vs.split(HUSK_RIG)).toHaveLength(2); // once
+    }
+    // The mockup's figure uniforms are gone: each figure's own numbers ride in its instance's attributes.
+    for (const x of five(m)) {
+      const s = patched(x);
+      expect(s.vertexShader + s.fragmentShader, x.customProgramCacheKey()).not.toMatch(/\b(?:uArm|uSway|uHead|uMove|uPulse|uTime)\b/);
+    }
+  });
+
+  test('the rig is the mockup\'s, read from the attributes: uArm → aLimb.xy, uSway → (aLean.x, aLean.y, aLimb.z), uHead → (aLimb.w, aLean.z), uTime → aLean.w', () => {
+    const pivot = uncomment(HUSK_RIG).replace(/\s+/g, ' ');
+    expect(pivot).toContain(`pivot = vec3( part * ${SH_X.toFixed(3)}, ${SH_Y.toFixed(3)}, 0.0 )`);
+    expect(pivot).toContain('turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w )');
+    expect(pivot).toContain(`pivot = vec3( 0.0, ${NECK_Y.toFixed(3)}, 0.0 )`);
+    expect(pivot).toContain('turn = vec2( aLimb.w * w, aLean.z * w )');
+    expect(pivot).toContain('float part = aRig.x, w = aRig.y;');
+    expect(pivot).toContain('abs( part ) > 0.5 && abs( part ) < 1.5');
+    expect(pivot).toContain('else if ( part > 1.5 )');
+    const pos = after(patched(huskMaterials().depth).vertexShader, 'begin_vertex');
+    expect(pos).toContain('transformed = rP + rigTurn( transformed - rP, rT.x, rT.y );');
+    expect(pos).toContain(`float hy = clamp( transformed.y / ${HUSK_H.toFixed(1)}, 0.0, 1.2 );`);
+    expect(pos).toContain('transformed.x += aLean.x * hy * hy;');
+    expect(pos).toContain('transformed.z += aLean.y * hy * hy;');
+    expect(pos).toContain('float cr = aRig.z;');
+    expect(pos).toContain('float ph = aLean.w * 1.6 - aRig.z * 6.0 + aRig.w * 6.283;');
+    expect(pos).toContain('transformed.x += sin( ph ) * 0.03 * cr; transformed.z += cos( ph * 0.8 ) * 0.02 * cr;');
+    expect(pos).toContain('transformed.y += max( 0.0, sin( ph * 0.5 ) ) * 0.012 * cr;');
+    // The turn before the sway, as the mockup's HUSK_VS_POS has them.
+    expect(pos.indexOf('rigTurn(')).toBeLessThan(pos.indexOf('aLean.x * hy * hy'));
+  });
+
+  test('the pivot is worked out in each program\'s position block; the normal turns in stone and root only', () => {
+    const m = huskMaterials();
+    for (const x of [m.stone, m.root]) {
+      const vs = patched(x).vertexShader, normal = after(vs, 'beginnormal_vertex'), pos = after(vs, 'begin_vertex');
+      expect(normal).toContain('vec3 rPn; vec2 rTn; rigPivot( rPn, rTn ); objectNormal = rigTurn( objectNormal, rTn.x, rTn.y );');
+      expect(pos).toContain('vec3 rP; vec2 rT; rigPivot( rP, rT );');
+      expect(normal).not.toContain('transformed');
+      // beginnormal_vertex comes first in three's standard vertex shader, so the normal is turned before defaultnormal_vertex reads it.
+      expect(vs.indexOf('rigPivot( rPn, rTn )')).toBeLessThan(vs.indexOf('#include <defaultnormal_vertex>'));
+      expect(vs.indexOf('rigPivot( rP, rT )')).toBeLessThan(vs.indexOf('#include <project_vertex>'));
+      expect(added(vs, THREE.ShaderLib.standard.vertexShader), x.customProgramCacheKey()).toEqual(['rPn', 'rTn', 'rP', 'rT']);
+    }
+    const vs = patched(m.depth).vertexShader;
+    expect(after(vs, 'begin_vertex')).toContain('vec3 rP; vec2 rT; rigPivot( rP, rT );');
+    expect(vs).not.toContain('rPn');
+    expect(vs).not.toContain('objectNormal = rigTurn');
+    // Nothing of the patch between `#ifdef USE_DISPLACEMENTMAP` and its `#endif` (three's depth program wraps beginnormal_vertex there).
+    const from = vs.indexOf('#ifdef USE_DISPLACEMENTMAP'), to = vs.indexOf('#endif', from);
+    expect(from).toBeGreaterThan(0);
+    expect(vs.slice(from, to)).toBe(THREE.ShaderLib.depth.vertexShader.slice(
+      THREE.ShaderLib.depth.vertexShader.indexOf('#ifdef USE_DISPLACEMENTMAP'),
+      THREE.ShaderLib.depth.vertexShader.indexOf('#endif', THREE.ShaderLib.depth.vertexShader.indexOf('#ifdef USE_DISPLACEMENTMAP')),
+    ));
+    expect(added(vs, THREE.ShaderLib.depth.vertexShader)).toEqual(['rP', 'rT']);
+  });
+
+  test('the shadow follows the idle sway: the depth\'s position block is the stone\'s, word for word, sway and creep included', () => {
+    const m = huskMaterials();
+    const depth = after(patched(m.depth).vertexShader, 'begin_vertex').trim();
+    for (const x of [m.stone, m.root]) expect(after(patched(x).vertexShader, 'begin_vertex').trim().startsWith(depth), x.customProgramCacheKey()).toBe(true);
+    expect(depth).toContain('rigTurn(');
+    expect(depth).toContain('aLean.x * hy * hy'); // the sway
+    expect(depth).toContain('aLean.w * 1.6'); // the creep's clock
+    // What the stone adds after it is its varyings only: it moves nothing the shadow does not.
+    const rest = after(patched(m.stone).vertexShader, 'begin_vertex').trim().slice(depth.length);
+    expect(uncomment(rest)).not.toMatch(/\btransformed(?:\.\w+)?\s*[-+*/]?=[^=]/);
+    expect(rest).toContain('vObj = transformed;');
+    expect(rest).toContain('vObjN = objectNormal;');
+    expect(rest).toContain('vCore = aCore;');
+    expect(rest).toContain('vHW = (');
+    // The depth is three's own, packed as RGBA, with nothing patched in its fragment.
+    expect(m.depth).toBeInstanceOf(THREE.MeshDepthMaterial);
+    expect(m.depth.depthPacking).toBe(THREE.RGBADepthPacking);
+    expect(patched(m.depth).fragmentShader).toBe(THREE.ShaderLib.depth.fragmentShader);
+    expect(patched(m.depth).uniforms).toEqual({});
+  });
+});
+
+describe('the glow', () => {
+  test('the cracks glow the core\'s green and no brighter than the core (H4)', () => {
+    const m = huskMaterials(), u = patched(m.stone).uniforms, core = patched(m.core).uniforms;
+    expect(u.uGlowCol).toBe(core.uCol);
+    expect(u.uCoreI).toBe(core.uI);
+    expect(u.uGlowCol.value.getHex()).toBe(new THREE.Color(CORE_COLOR).getHex());
+    expect(core.uI.value).toBe(CORE_I);
+    expect(u.uGlow.value.toArray()).toEqual(stoneGlow(false, []));
+    expect(glowPeak(CRACK)).toBeLessThanOrEqual(1);
+    const fs = patched(m.stone).fragmentShader;
+    expect(fs).toContain('clamp( hg + hw, 0.0, 1.0 )'); // glowShare's twin
+    // The root's: the core's colour and intensity too, its own shares.
+    const r = patched(m.root).uniforms;
+    expect(r.uGlowCol).toBe(core.uCol);
+    expect(r.uCoreI).toBe(core.uI);
+    expect(r.uGlow).not.toBe(u.uGlow);
+    expect(r.uGlow.value.toArray()).toEqual(rootGlow(false, []));
+    expect(u.uCore.value.toArray()).toEqual([...CORE_AT]);
+    expect(r.uCore).toBe(u.uCore);
+  });
+
+  test('the glow is the mockup\'s HUSK_FS_GLOW after emissivemap_fragment, each term in the core\'s colour, summed and clamped', () => {
+    const fs = patched(huskMaterials().stone).fragmentShader, glow = after(fs, 'emissivemap_fragment');
+    for (const line of [
+      'float hd = distance( vObj, uCore );',
+      'float crack = 1.0 - texture2D( map, vMapUv ).a;',
+      'float hg = crack * ( uGlow.x * exp( - hd / max( uGlow.y, 0.01 ) ) + uGlow.w );',
+      'vec3 toC = ( uCore - vObj ) / max( hd, 1e-3 );',
+      'float hw = uGlow.z * exp( - hd / 0.1 ) * clamp( dot( normalize( vObjN ), toC ) * 0.6 + 0.4, 0.0, 1.0 );',
+      'totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * clamp( hg + hw, 0.0, 1.0 );',
+    ]) expect(glow, line).toContain(line);
+    // Added once, after three's emissive and before the lights read it.
+    expect(fs.indexOf('totalEmissiveRadiance += uGlowCol')).toBeLessThan(fs.indexOf('RE_Direct( directLight,'));
+    expect(fs.indexOf('#include <emissivemap_fragment>')).toBeLessThan(fs.indexOf('totalEmissiveRadiance += uGlowCol'));
+    expect(fs.match(/totalEmissiveRadiance \+=/g)).toHaveLength(1);
+  });
+
+  test('a bumped face turned from a light gets none of it, as stone.ts\'s', () => {
+    const fs = patched(huskMaterials().stone).fragmentShader;
+    expect(fs).toContain('directLight.color *= smoothstep( -0.03, 0.1, dot( nonPerturbedNormal, directLight.direction ) );');
+    expect(fs).not.toContain('#include <lights_fragment_begin>');
+    expect(patched(huskMaterials().root).fragmentShader).toContain('dot( nonPerturbedNormal, directLight.direction )');
+  });
+
+  test('the Husk stands in the canyon\'s mist, not its shade (H7): stone.ts\'s mist block without the Yard, CANYON\'s uniforms, no uVisMin or uBounce', () => {
+    // stone.ts's own block, as its floor compiles it.
+    const floor = mazeMaterials(new Surfaces('high', null), layoutTexture(fixtureLayout().layout)).floor, f = fresh(floor);
+    floor.onBeforeCompile(f as never, null as never);
+    const mistAt = (fs: string): string => {
+      const from = fs.indexOf('{ // the mist'), to = fs.indexOf('#include <tonemapping_fragment>');
+      expect(from).toBeGreaterThan(0);
+      expect(to).toBeGreaterThan(from);
+      return fs.slice(from, to);
+    };
+    const theirs = mistAt(f.fragmentShader);
+    expect(theirs).toContain(' * ( 1.0 - stoneOpen )');
+    const want = theirs.replace(' * ( 1.0 - stoneOpen )', '').replaceAll('vWPos', 'vHW');
+    const m = huskMaterials();
+    for (const x of [m.stone, m.root]) {
+      const s = patched(x);
+      expect(mistAt(s.fragmentShader), x.customProgramCacheKey()).toBe(want);
+      expect(s.uniforms.uMist).toBe(CANYON.uMist);
+      expect(s.uniforms.uMistColor).toBe(CANYON.uMistColor);
+      expect(s.uniforms.uDim).toBe(CANYON.uDim);
+      expect(s.uniforms).not.toHaveProperty('uVisMin');
+      expect(s.uniforms).not.toHaveProperty('uBounce');
+      expect(s.fragmentShader).not.toMatch(/uVisMin|uBounce|skyVis|stoneOpen/);
+      expect(s.fragmentShader).toContain('#include <fog_fragment>'); // fog first's chunks composed with, never replaced
+      // vHW is the world position, written in the vertex stage from the rigged position.
+      expect(s.vertexShader).toContain('vHW = ( hM * vec4( transformed, 1.0 ) ).xyz;');
+    }
+  });
+});
+
+describe('the core and the halo', () => {
+  test('the core fades with the fog: fog on, UniformsLib.fog\'s four uniforms cloned in, three\'s tone mapping, encode and fog chunks, in that order', () => {
+    const { core } = huskMaterials();
+    expect(core).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(core.fog).toBe(true);
+    for (const k of Object.keys(THREE.UniformsLib.fog) as (keyof typeof THREE.UniformsLib.fog)[]) {
+      expect(core.uniforms[k], k).toBeDefined();
+      expect(core.uniforms[k], k).not.toBe(THREE.UniformsLib.fog[k]);
+      expect(core.uniforms[k].value, k).toEqual(THREE.UniformsLib.fog[k].value);
+    }
+    expect(core.uniforms.uCol.value.getHex()).toBe(new THREE.Color(CORE_COLOR).getHex());
+    expect(core.uniforms.uI.value).toBe(CORE_I);
+    const fs = core.fragmentShader, ends = ['#include <tonemapping_fragment>', '#include <colorspace_fragment>', '#include <fog_fragment>'].map((s) => fs.indexOf(s));
+    expect(ends.every((i) => i > 0)).toBe(true);
+    expect(ends).toEqual([...ends].sort((a, b) => a - b));
+    expect(fs).toContain('#include <fog_pars_fragment>');
+    expect(core.vertexShader).toContain('#include <fog_pars_vertex>');
+    expect(core.vertexShader).toContain('#include <fog_vertex>');
+    // H5: no white. The shading is the core's own green, half at the rim, at the core's intensity and the pulse.
+    expect(fs).toContain('float f = clamp( dot( n, v ), 0.0, 1.0 );');
+    expect(fs).toContain('vec3 c = mix( uCol * 0.5, uCol, f * f ) * uI * vCore;');
+    expect(fs).not.toMatch(/vec3\( 1\.0, 1\.0, 0\.92 \)/);
+    // The instance's matrix, and the sway at the core's own height.
+    expect(core.vertexShader).toContain('mvPosition = instanceMatrix * mvPosition;');
+    expect(core.vertexShader).toContain(`float hy = ${CORE_AT[1]} / ${HUSK_H.toFixed(1)};`);
+    expect(core.vertexShader).toContain('transformed.x += aLean.x * hy * hy; transformed.z += aLean.y * hy * hy;');
+    expect(core.vertexShader).toContain('vCore = aCore;');
+  });
+
+  test('the halo is added, never fogged toward the fog\'s colour: additive, no depth write, STOCK_TONEMAPPING and no tonemapping_fragment, attenuated by fogDensity', () => {
+    const { halo } = huskMaterials();
+    expect(halo).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(halo.transparent).toBe(true);
+    expect(halo.depthWrite).toBe(false);
+    expect(halo.blending).toBe(THREE.AdditiveBlending);
+    expect(halo.fog).toBe(true);
+    const fs = halo.fragmentShader;
+    expect(fs).toContain(STOCK_TONEMAPPING);
+    expect(fs).not.toContain('#include <tonemapping_fragment>');
+    expect(fs).not.toContain('#include <fog_fragment>');
+    expect(fs).not.toContain('fog_pars_fragment');
+    expect(fs).not.toContain('fogColor');
+    expect(fs.indexOf(STOCK_TONEMAPPING)).toBeLessThan(fs.indexOf('#include <colorspace_fragment>'));
+    expect(fs).toContain('gl_FragColor = vec4( uCol * uI * vCore * a * vAtt, 1.0 );');
+    expect(halo.vertexShader).toContain('uniform float fogDensity;');
+    expect(halo.vertexShader).toContain(HALO_FOG);
+    expect(halo.vertexShader).toContain('vAtt = haloFog( z );');
+    // HALO_FOG is three's FogExp2 factor at the view depth: fogLeft without a tail (Task 8 adds FOG_TAIL here).
+    const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
+    const haloFog = new Function('fogDensity', 'z', body) as (d: number, z: number) => number;
+    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z)).toBeCloseTo(fogLeft(z, d, null), 12);
+    expect(HALO_FOG).toMatch(/^float haloFog\( float z \) \{/);
+  });
+
+  test('the halo has fog uniforms to write: fogColor, fogDensity, fogNear and fogFar are its own clones, not UniformsLib\'s objects', () => {
+    const { halo, core } = huskMaterials();
+    for (const k of ['fogColor', 'fogDensity', 'fogNear', 'fogFar'] as const) {
+      expect(halo.uniforms[k], k).toBeDefined();
+      expect(halo.uniforms[k], k).not.toBe(THREE.UniformsLib.fog[k]);
+      expect(halo.uniforms[k], k).not.toBe(core.uniforms[k]);
+    }
+    expect(halo.uniforms.fogColor.value).toBeInstanceOf(THREE.Color);
+    expect(halo.uniforms.fogColor.value).not.toBe(THREE.UniformsLib.fog.fogColor.value);
+    // What three's refreshFogUniforms does on every material with fog on: it must find somewhere to write.
+    const fog = new THREE.FogExp2(0x1e2a48, 0.0582);
+    expect(() => { fog.color.getRGB(halo.uniforms.fogColor.value); halo.uniforms.fogDensity.value = fog.density; }).not.toThrow();
+    expect(THREE.UniformsLib.fog.fogDensity.value).toBe(0.00025);
+    halo.uniforms.fogDensity.value = 0.00025;
+    expect(halo.uniforms.uCol).toBe(core.uniforms.uCol); // one green for the core, its cracks and its halo
+    expect(halo.uniforms.uI).not.toBe(core.uniforms.uI);
+    expect(halo.uniforms.uI.value).toBe(HALO.i);
+    expect(halo.uniforms.uSize.value).toBe(HALO.size);
+  });
+
+  test('the halo has its hole over the core\'s disc: HALO.hole written into its shader, the weight haloA\'s at r 0, the hole, 1.3 × the hole and 1', () => {
+    const { halo } = huskMaterials(), fs = halo.fragmentShader;
+    const hole = Number(/const float HALO_HOLE = ([\d.]+);/.exec(fs)![1]);
+    expect(hole).toBe(HALO.hole);
+    expect(fs).toContain('hole = HALO_HOLE * vStretch;');
+    // The weight, evaluated from the shader's own line, on the view axis (vStretch 1).
+    const expr = /float a = ([^;]+);/.exec(fs)![1];
+    expect(expr).toBe('exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( hole, hole * 1.3, r )');
+    const weight = new Function('r', 'r2', 'hole', 'exp', 'smoothstep', `return ${expr};`) as
+      (r: number, r2: number, hole: number, exp: (x: number) => number, s: typeof smoothstep) => number;
+    const a = (r: number): number => weight(r, r * r, hole, Math.exp, smoothstep);
+    for (const r of [0, HALO.hole, 1.3 * HALO.hole, 0.3, 0.5, 0.8, 1]) expect(a(r), `r ${r}`).toBeCloseTo(haloA(r), 12);
+    expect(a(0)).toBe(0);
+    expect(a(HALO.hole)).toBe(0);
+    // The hole's outer edge (ruling 2): at 1.3 × the hole the weight is the mockup's whole exp(−r² · 6), r = 0.1625.
+    expect(1.3 * HALO.hole).toBeCloseTo(0.1625, 12);
+    expect(haloA(1.3 * HALO.hole)).toBeCloseTo(Math.exp(-(0.1625 ** 2) * 6), 12);
+    expect(a(1)).toBe(0);
+    expect(HALO.hole).toBeCloseTo(CORE_R / HALO.size, 12);
+  });
+
+  test('off the view axis the hole and the fog follow the core (ruling 1): the hole stretched by d / −c.z, the fog by the view depth', () => {
+    const vs = huskMaterials().halo.vertexShader;
+    expect(vs).toContain('float d = length( c.xyz ), z = max( - c.z, 1e-3 );');
+    expect(vs).toContain('vStretch = d / z;');
+    expect(vs).toContain('vAtt = haloFog( z );');
+    // Both read the core's centre before it is pulled toward the eye.
+    expect(vs.indexOf('vStretch = d / z;')).toBeLessThan(vs.indexOf('c.xyz += normalize( - c.xyz ) * min( 0.4, d * 0.5 );'));
+    expect(vs.indexOf('vAtt = haloFog( z );')).toBeLessThan(vs.indexOf('c.xyz += normalize( - c.xyz )'));
+    expect(vs).toContain('vUv = uv * 2.0 - 1.0; c.xy += vUv * uSize;');
+    expect(vs).toContain(`vec3 at = vec3( ${CORE_AT.map((x) => (Number.isInteger(x) ? `${x}.0` : String(x))).join(', ')} );`);
+    expect(vs).toContain('c = instanceMatrix * c;');
+    // The pure twin.
+    expect(holeStretch(0, 0, -10)).toBe(1);
+    expect(holeStretch(10 * Math.sin(Math.PI / 4), 0, -10 * Math.cos(Math.PI / 4))).toBeCloseTo(Math.SQRT2, 12);
+  });
+
+  test('the stretched hole covers every pixel of the core\'s disc out to 60° off the axis, from 1 m to 35 m; on the axis\'s hole alone it does not at 45°', () => {
+    // The core's sphere at distance m, θ off the view axis: its silhouette's rays (half-angle asin(R / m) about its centre) meet
+    // the halo's card, which faces the image plane at the pulled centre. Each lands at a card radius ρ; the disc is covered when
+    // every ρ is inside the hole (haloA's smoothstep is 0 there). A convex disc about the card's centre: its rim bounds it.
+    const worst = (m: number, th: number): number => {
+      const c = [m * Math.sin(th), 0, -m * Math.cos(th)], k = 1 - Math.min(0.4, m * 0.5) / m, cp = c.map((v) => v * k);
+      const al = Math.asin(CORE_R / m), u0 = c.map((v) => v / m), e1 = [Math.cos(th), 0, Math.sin(th)], e2 = [0, 1, 0];
+      let most = 0;
+      for (let i = 0; i < 256; i++) {
+        const ph = (i / 256) * 2 * Math.PI;
+        const u = [0, 1, 2].map((j) => Math.cos(al) * u0[j] + Math.sin(al) * (Math.cos(ph) * e1[j] + Math.sin(ph) * e2[j]));
+        const t = cp[2] / u[2], x = (u[0] * t - cp[0]) / HALO.size, y = (u[1] * t - cp[1]) / HALO.size;
+        most = Math.max(most, Math.sqrt(x * x + y * y));
+      }
+      return most;
+    };
+    for (const m of [1, 2, 5, 10, 20, 35]) {
+      for (const deg of [0, 10, 16, 30, 45, 60]) {
+        const th = (deg * Math.PI) / 180, hole = HALO.hole * holeStretch(m * Math.sin(th), 0, -m * Math.cos(th));
+        expect(worst(m, th), `${m} m, ${deg}°`).toBeLessThanOrEqual(hole);
+      }
+    }
+    expect(worst(10, Math.PI / 4)).toBeGreaterThan(HALO.hole); // why the stretch: the unstretched hole leaves the rim under the halo
+    expect(worst(10, (15 * Math.PI) / 180)).toBeLessThan(HALO.hole); // and within about 16° it did not need it
+  });
+});
+
+describe('the settings', () => {
+  test('a setting changes uniforms only, twice in a row (Review Focus 3)', () => {
+    const m = huskMaterials(), hears = huskHears(m), before = programsOf(m);
+    for (const v of [LOW, HIGH, LOW, MEDIUM, MEDIUM]) hears.graphics!(v);
+    expect(programsOf(m)).toEqual(before);
+    expect(m.stone.normalScale.x).toBe(2.2); // MEDIUM last: relief on
+    expect(m.root.normalScale.x).toBe(1.3);
+    hears.graphics!(LOW);
+    expect(programsOf(m)).toEqual(before);
+    expect(m.stone.normalScale.x).toBe(0);
+    expect(m.stone.normalScale.y).toBe(0);
+    expect(m.root.normalScale.toArray()).toEqual([0, 0]);
+    expect(patched(m.stone).uniforms.uGlow.value.z).toBe(0);
+    expect(patched(m.root).uniforms.uGlow.value.z).toBe(0);
+    expect(patched(m.halo).uniforms.uI.value).toBeCloseTo(HALO.i * HALO.noGlow, 9);
+    hears.graphics!(HIGH);
+    expect(programsOf(m)).toEqual(before);
+    expect(m.stone.normalScale.toArray()).toEqual([2.2, 2.2]);
+    expect(patched(m.stone).uniforms.uGlow.value.toArray()).toEqual(stoneGlow(false, []));
+    expect(patched(m.root).uniforms.uGlow.value.toArray()).toEqual(rootGlow(false, []));
+    expect(patched(m.halo).uniforms.uI.value).toBe(HALO.i);
+  });
+
+  test('Detail distance sets the relief and the wrap; Glow sets the halo; nothing else moves', () => {
+    const m = huskMaterials(), hears = huskHears(m);
+    hears.graphics!({ ...HIGH, detail: 'near' });
+    expect(m.stone.normalScale.x).toBe(0);
+    expect(patched(m.stone).uniforms.uGlow.value.toArray()).toEqual(stoneGlow(true, []));
+    expect(patched(m.halo).uniforms.uI.value).toBe(HALO.i); // Glow still on
+    hears.graphics!({ ...LOW, detail: 'far' });
+    expect(m.stone.normalScale.x).toBe(2.2);
+    expect(patched(m.stone).uniforms.uGlow.value.z).toBe(CRACK.wrap);
+    expect(patched(m.halo).uniforms.uI.value).toBeCloseTo(HALO.i * HALO.noGlow, 9); // Glow off
+    // What they never touch: the core's intensity, the colour, the core's centre, the canyon's mist.
+    const s = patched(m.stone).uniforms, mist = CANYON.uMist.value.toArray();
+    expect(s.uCoreI.value).toBe(CORE_I);
+    expect(s.uGlowCol.value.getHex()).toBe(new THREE.Color(CORE_COLOR).getHex());
+    expect(s.uCore.value.toArray()).toEqual([...CORE_AT]);
+    expect(CANYON.uMist.value.toArray()).toEqual(mist);
+    for (const x of five(m)) expect(x.visible).toBe(true);
+    hears.graphics!(HIGH);
+  });
+
+  test('the uniforms a program reads are the objects the Aware writes: one compile and the next see the same', () => {
+    const m = huskMaterials(), a = patched(m.stone).uniforms, b = patched(m.stone).uniforms;
+    for (const k of ['uCore', 'uGlowCol', 'uCoreI', 'uGlow', 'uMist', 'uMistColor', 'uDim']) expect(b[k], k).toBe(a[k]);
+    expect(patched(m.halo).uniforms.uI).toBe(m.halo.uniforms.uI);
+  });
+});
