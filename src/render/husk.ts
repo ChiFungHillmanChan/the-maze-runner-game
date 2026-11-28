@@ -332,23 +332,49 @@ export function animateHusk(g: HuskMesh, h: Husk, dt: number, player?: { x: numb
 
 /**
  * The indices of the (at most) `n` entries with `lit` set that stand nearest `player`, nearest first; the earlier
- * entry wins a tie. Which figures get HuskPool's lights.
+ * entry wins a tie. Which figures get HuskPool's lights. It makes its list: the pool's own frame uses nearestLitInto.
  */
 export function nearestLit(
   figures: readonly { x: number; z: number; lit: boolean }[], player: { x: number; z: number }, n: number,
 ): number[] {
-  const d = (i: number): number => Math.hypot(figures[i].x - player.x, figures[i].z - player.z);
-  const out: number[] = [];
+  const out = new Array<number>(Math.max(0, n)).fill(0);
+  return out.slice(0, nearestLitInto(figures, player, n, out));
+}
+
+/** A point on the ground. */
+type Ground = { readonly x: number; readonly z: number };
+/** nearestLit's view of a figure: where it stands, and whether it glows. */
+type Spot = Ground & { readonly lit: boolean };
+
+// ---- the lights' update path (nothing in it makes an array, object, closure or string)
+
+/** The squared distance from `a` to `b` on the ground: the order nearestLitInto ranks by. */
+function groundDistSq(a: Ground, b: Ground): number {
+  const dx = a.x - b.x, dz = a.z - b.z;
+  return dx * dx + dz * dz;
+}
+
+/**
+ * nearestLit into `out` (at least `n` long, made once by its owner): its first entries are the indices, and the count
+ * is returned; the rest of `out` is left as it was. Insertion into the short sorted list: ahead of every entry farther
+ * off, behind every one as near or nearer, the last falling off once `n` are held.
+ */
+export function nearestLitInto(figures: readonly Spot[], player: Ground, n: number, out: number[]): number {
+  let count = 0;
   for (let i = 0; i < figures.length; i++) {
     if (!figures[i].lit) continue;
-    // Insertion into the short sorted list: ahead of every entry farther off, behind every one as near or nearer.
-    let k = out.length;
-    while (k > 0 && d(out[k - 1]) > d(i)) k--;
-    if (k < n) out.splice(k, 0, i);
-    if (out.length > n) out.pop();
+    const d = groundDistSq(figures[i], player);
+    let k = count;
+    while (k > 0 && groundDistSq(figures[out[k - 1]], player) > d) k--;
+    if (k >= n) continue;
+    for (let j = count < n ? count : n - 1; j > k; j--) out[j] = out[j - 1];
+    out[k] = i;
+    if (count < n) count++;
   }
-  return out;
+  return count;
 }
+
+// ---- end of the lights' update path
 
 /**
  * A fixed set of figures and CONFIG.HUSKS.lights point lights, all added to `parent` up front, so the scene's light
@@ -369,6 +395,8 @@ export class HuskPool {
   private readonly litBy: (HuskMesh | null)[];
   /** nearestLit's view of every figure, refreshed in place by placeLights. */
   private readonly spots: { x: number; z: number; lit: boolean }[];
+  /** The figures the lights go to, nearest first (nearestLitInto's list): made once, one entry a light. */
+  private readonly lit: number[];
   /** Every figure of the pool, drawn. */
   private readonly herd: HuskHerd;
   /** Where the player stood at the last updateLights: the lights go to the figures nearest it. */
@@ -391,6 +419,7 @@ export class HuskPool {
       return l;
     });
     this.litBy = this.lights.map(() => null);
+    this.lit = this.lights.map(() => 0);
     const all = this.all;
     this.herd = new HuskHerd(size, () => all);
     this.herd.onSync = () => this.placeLights();
@@ -398,41 +427,40 @@ export class HuskPool {
   }
 
   /**
-   * Once per drawn frame, after the figures animate: records where the player is and syncs the herd and the lights
-   * now (the render's own sync does it again, as the figures are then).
+   * Once per drawn frame, after the figures animate: records where the player is, nothing more. The render's own sync
+   * packs the herd and places the lights from it, as the figures are then (one pack a drawn frame); nothing reads
+   * either between here and the render.
    */
   updateLights(player: { x: number; z: number }): void {
     this.player.x = player.x;
     this.player.z = player.z;
-    this.sync();
   }
+
+  // ---- the lights' update path, the pool's part (nothing in it makes an array, object, closure or string)
 
   /**
    * The lights go to the glowing figures (shown, out of the ground) nearest the player last heard, each placed and
    * pulsing as that figure's own light would; the lights left over are dark. Run in the herd's sync (onSync).
    */
   private placeLights(): void {
-    this.all.forEach((m, i) => {
-      const s = this.spots[i];
+    const all = this.all, spots = this.spots, lights = this.lights, lit = this.lit;
+    for (let i = 0; i < all.length; i++) {
+      const m = all[i], s = spots[i];
       s.x = m.position.x;
       s.z = m.position.z;
       s.lit = m.lightLevel > 0;
-    });
-    const lit = nearestLit(this.spots, this.player, this.lights.length);
-    this.lights.forEach((l, k) => {
-      const m = k < lit.length ? this.all[lit[k]] : null;
+    }
+    const count = nearestLitInto(spots, this.player, lights.length, lit);
+    for (let k = 0; k < lights.length; k++) {
+      const l = lights[k], m = k < count ? all[lit[k]] : null;
       this.litBy[k] = m;
       l.intensity = m ? m.lightLevel : 0;
       if (m) m.lightPosition(l.position);
       l.updateMatrixWorld(); // the scene's walk may have passed it already this render
-    });
+    }
   }
 
-  /** The herd's slots and the lights from the figures as they are now: what the render's own sync does. */
-  private sync(): void {
-    this.herd.sync(this.all);
-    this.placeLights();
-  }
+  // ---- end of the lights' update path, the pool's part
 
   acquire(): HuskMesh | null {
     return this.free.pop() ?? null;

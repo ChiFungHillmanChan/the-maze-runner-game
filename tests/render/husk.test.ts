@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -6,7 +7,7 @@ import { newHusk, type Husk } from '../../src/core/husk';
 import { HUSK_POOL } from '../../src/game/nightFlow';
 import {
   CATCH_LAG, CLOSE_RANGE, CORE_LIGHT, CORE_RANGE, HuskMesh, HuskPool, MAX_LAG, SINK_SECONDS, animateHusk, buildHuskMesh, lagLimit,
-  nearestLit,
+  nearestLit, nearestLitInto,
 } from '../../src/render/husk';
 import { HERD_NAME, HuskHerd, type HerdFigure } from '../../src/render/husk/herd';
 import { HUSK_ATTRS, huskMaterials } from '../../src/render/husk/materials';
@@ -179,6 +180,18 @@ test('nearestLit: the n lit figures nearest the player, nearest first, the earli
   expect(nearestLit(figs, { x: 0, z: 0 }, 0)).toEqual([]);
 });
 
+test('nearestLitInto writes nearestLit\'s list into an array of its owner\'s and returns its count: the same array every call', () => {
+  const at = (x: number, lit = true) => ({ x, z: 0, lit });
+  const figs = [at(9), at(-2), at(5, false), at(3), at(2), at(-9), at(1, false), at(4)];
+  const out = [7, 7, 7, 7, 7, 7];
+  for (const [p, n] of [[0, 3], [0, 6], [10, 2], [0, 0], [-3, 6]] as const) {
+    const count = nearestLitInto(figs, { x: p, z: 0 }, n, out);
+    expect(out.slice(0, count), `from ${p}, ${n}`).toEqual(nearestLit(figs, { x: p, z: 0 }, n));
+    expect(out).toHaveLength(6); // written in place, never grown or cut
+  }
+  expect(nearestLitInto([], { x: 0, z: 0 }, 6, out)).toBe(0);
+});
+
 /** A pool of `n` figures standing in a row east of the origin, every 3 m, fully out of the ground. */
 const standingPool = (n: number) => {
   const scene = new THREE.Scene();
@@ -188,9 +201,10 @@ const standingPool = (n: number) => {
 };
 
 test('the lights go to the nearest shown figures, where each figure\'s light sat, as bright as its glow', () => {
-  const { pool, figs, lights } = standingPool(10);
+  const { scene, pool, figs, lights } = standingPool(10);
   figs[1].body.visible = false; // frozen out of range: hidden, so never lit
   pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld(); // the render's sync places them
   const lit = [0, 2, 3, 4, 5, 6];
   const at = new THREE.Vector3();
   lit.forEach((f, i) => {
@@ -211,21 +225,62 @@ test('the lights go to the nearest shown figures, where each figure\'s light sat
   for (const g of figs.slice(3)) pool.release(g);
   expect(lights.filter((l) => l.intensity > 0)).toHaveLength(2); // a figure's light goes dark the moment it is released
   pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld();
   expect(lights.filter((l) => l.intensity > 0)).toHaveLength(2);
   for (const g of figs.slice(0, 3)) pool.release(g);
   pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld();
   expect(lights.every((l) => l.intensity === 0)).toBe(true);
 });
 
 test('a light follows its figure out of the ground', () => {
-  const { pool, figs, lights } = standingPool(1);
+  const { scene, pool, figs, lights } = standingPool(1);
   const h = newHusk(0, YARD_CENTRE);
   figs[0].emerge(h);
   animateHusk(figs[0], h, 0.5); // a quarter of the way up
   pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld();
   expect(lights[0].position.y).toBeLessThan(2.5 - 1);
   expect(lights[0].intensity).toBeLessThan(CORE_LIGHT * 0.5);
   expect(lights[0].intensity).toBeGreaterThan(0);
+});
+
+test('one pack a drawn frame: updateLights only records the player; the render\'s own sync packs the herd and places the lights, once', () => {
+  const { scene, pool, figs, lights } = standingPool(4);
+  const sync = vi.spyOn((pool as unknown as { herd: HuskHerd }).herd, 'sync');
+  pool.updateLights({ x: 0, z: 0 }); // NightFlow, after the figures animate
+  expect(sync).not.toHaveBeenCalled();
+  expect(lights.every((l) => l.intensity === 0)).toBe(true); // nothing placed yet: nothing reads them before the render
+  scene.updateMatrixWorld(); // the render
+  expect(sync).toHaveBeenCalledTimes(1);
+  expect(lightOn(scene, figs[0])).toBe(true);
+  pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld(); // the next drawn frame: one more
+  expect(sync).toHaveBeenCalledTimes(2);
+  pool.dispose();
+});
+
+test('placeLights allocates nothing: the nearest-lit list is one array, the same across frames, and the lights\' path makes no array, object, closure or string', () => {
+  const { scene, pool } = standingPool(8);
+  const held = (): number[] => (pool as unknown as { lit: number[] }).lit;
+  const lit = held();
+  expect(lit).toHaveLength(CONFIG.HUSKS.lights);
+  for (let f = 0; f < 3; f++) {
+    pool.updateLights({ x: f, z: 0 });
+    scene.updateMatrixWorld();
+    expect(held()).toBe(lit);
+  }
+  expect(Array.from(lit)).toEqual(nearestLit((pool as unknown as { spots: { x: number; z: number; lit: boolean }[] }).spots, { x: 2, z: 0 }, CONFIG.HUSKS.lights));
+  const src = readFileSync(new URL('../../src/render/husk.ts', import.meta.url), 'utf8');
+  const parts = [...src.matchAll(/\/\/ ---- the lights' update path([\s\S]*?)\/\/ ---- end of the lights' update path/g)].map((m) => m[1]);
+  expect(parts).toHaveLength(2); // nearestLitInto's, and the pool's placeLights
+  const code = parts.join('\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const name of ['nearestLitInto(', 'groundDistSq(', 'placeLights(']) expect(code, name).toContain(name);
+  expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|pop)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+  expect(code).not.toMatch(/\breturn\s*[[{]/);
+  expect(code).not.toMatch(/[=(,:?]\s*\[/);
+  expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  pool.dispose();
 });
 
 // ---- the pool's herd --------------------------------------------------------------------------------------------------
@@ -234,6 +289,7 @@ test('the pool\'s herd draws exactly the shown figures after updateLights (Revie
   const parent = new THREE.Group(), pool = new HuskPool(parent, 5), [a, b] = outOf(pool, 2);
   b.body.visible = false; // b frozen
   pool.updateLights({ x: 0, z: 0 });
+  parent.updateMatrixWorld(); // the render's sync
   const h = herdOf(parent);
   expect(h.count).toBe(1);
   expect(slot(h, 0)).toEqual(slotOf(a, 0));
@@ -289,6 +345,7 @@ test('revealAll(true) puts every figure in the herd for the compile; revealAll(f
   const scene = new THREE.Scene(), pool = new HuskPool(scene, 5);
   outOf(pool, 2);
   pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld();
   const h = herdOf(scene);
   expect(h.count).toBe(2);
   pool.revealAll(true); // nightFlow's warmUp, before renderer.compile: no scene walk needed
