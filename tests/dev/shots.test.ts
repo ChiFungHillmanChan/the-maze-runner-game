@@ -15,6 +15,7 @@ import {
 } from '../../src/dev/shots';
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
 import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
+import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
 import { newRun } from '../../src/core/rules';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
@@ -342,46 +343,49 @@ test("Task 9's far views: a Husk at 30, 34 and 36 m at night with the lantern ou
   for (const m of HUSK_FAR_DEPTHS) expect(wallBeside(walls, far!.cell, far!.d, m)).not.toBeNull();
 });
 
+/** The views stage 5 Part B appends after S3_T14_VIEWS, block by block: every block before them counts its place from the end past these. */
+const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length;
+
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + partB();
   expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
 test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + partB();
   expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
 });
 
 test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
   expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
-  const later = T14_VIEWS.length + S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length + partB();
   expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
   expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
 });
 
 test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
   expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
-  const later = S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
+  const later = S3_T14_VIEWS.length + partB();
   expect(SHOTS.slice(-T14_VIEWS.length - later, -later)).toEqual(T14_VIEWS);
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
 });
 
 test("stage 3 Task 14's views come next: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
   expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
-  expect(SHOTS.slice(-S3_T14_VIEWS.length - NIGHT_TWIN_VIEWS.length, -NIGHT_TWIN_VIEWS.length)).toEqual(S3_T14_VIEWS);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length - partB(), -partB())).toEqual(S3_T14_VIEWS);
   expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
   expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
   expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
 });
 
-test("stage 5 Part B's no-Husk twin comes last: husk-night-10 with the herd hidden, shot straight after it", () => {
+test("stage 5 Part B's no-Husk twin comes next: husk-night-10 with the herd hidden, shot straight after it", () => {
   expect(NIGHT_TWIN_VIEWS).toEqual(['husk-night-10-twin']);
-  expect(SHOTS.slice(-NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
+  expect(SHOTS.slice(-partB(), -partB() + NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
   expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10' });
   // the same view, huskAt's at the same night, depth and lantern, with no Husk
   const src = source('dev/shots.ts');
@@ -438,6 +442,45 @@ describe('twinFault: the twin\'s guard on each frame it reads, the first reading
     const reader = text.slice(text.indexOf('function frameReader('), text.indexOf('\n}\n', text.indexOf('function frameReader(')));
     expect(reader).toContain('viewGuard?.();');
   });
+});
+
+test('DUSK_TRACK is stage 1b R8-7 track, in order', () => {
+  expect(DUSK_TRACK.map((p) => `${p.phase} ${p.t}`)).toEqual([
+    'dusk 0', 'dusk 6', 'dusk 12', 'dusk 20', 'dusk 28', 'dusk 36', 'dusk 45', 'dusk 50',
+    'dusk 55.2', 'dusk 56.8', 'dusk 58.4', 'dusk 60', 'night 3', 'night 6', 'night 12',
+  ]);
+});
+test('trackName and TRACK_VIEWS: the literal names are the computed ones, in order', () => {
+  expect(trackName('corridor', { day: 1, phase: 'dusk', t: 55.2 })).toBe('track-corridor-dusk-55.2');
+  expect(trackName('base', { day: 1, phase: 'night', t: 3 })).toBe('track-base-night-3');
+  const points = [...DUSK_TRACK, DAWN_INFO];
+  expect([...TRACK_VIEWS]).toEqual([...points.map((p) => trackName('corridor', p)), ...points.map((p) => trackName('base', p))]);
+  for (const v of TRACK_VIEWS) expect(SHOTS).toContain(v);
+});
+test('trackFaults: a rise over 3 % and over 1/255 fails, against the previous and the darkest', () => {
+  expect(trackFaults([0.1, 0.1, 0.104], 0.05)).toEqual([{ at: 2, against: 'previous', by: 0.004 }, { at: 2, against: 'darkest', by: 0.004 }]);
+  expect(trackFaults([0.1, 0.1, 0.1038], 0.05)).toEqual([]); // 3.8 % but under 1/255
+  expect(trackFaults([0.01, 0.0103], 0.005)).toEqual([]);    // 3 % exactly, and under 1/255
+});
+test('trackFaults: darker than the settled night by over 3 % and over 1/255 fails', () => {
+  expect(trackFaults([0.1, 0.05], 0.06)).toEqual([{ at: 1, against: 'settled', by: -0.01 }]);
+});
+
+test("the dusk track comes last: every point on day 1, the corridor's then the base's, each at its point on a held clock", () => {
+  expect(SHOTS.slice(-TRACK_VIEWS.length)).toEqual(TRACK_VIEWS);
+  expect(TRACK_VIEWS).toHaveLength(32);
+  expect([...DUSK_TRACK, DAWN_INFO].every((p) => p.day === 1)).toBe(true);
+  expect(DAWN_INFO).toEqual({ day: 1, phase: 'dawn', t: 3 });
+  expect(shotsWanted('?only=track-corridor-night-12,track-corridor-dusk-0')).toEqual(['track-corridor-dusk-0', 'track-corridor-night-12']);
+});
+test('clockOff: a track view\'s clock at its point within TRACK_SLACK s is none; off it, or another phase or day, says why', () => {
+  const tp = { day: 1, phase: 'dusk', t: 55.2 } as const;
+  expect(TRACK_SLACK).toBe(0.05);
+  expect(clockOff(tp, tp)).toBeNull();
+  expect(clockOff(tp, { ...tp, t: 55.25 })).toBeNull();
+  expect(clockOff(tp, { ...tp, t: 55.26 })).toBe('the clock read day 1 dusk 55.26 at the shot, not day 1 dusk 55.2');
+  expect(clockOff(tp, { ...tp, phase: 'night' })).toBe('the clock read day 1 night 55.2 at the shot, not day 1 dusk 55.2');
+  expect(clockOff(tp, { ...tp, day: 2 })).toBe('the clock read day 2 dusk 55.2 at the shot, not day 1 dusk 55.2');
 });
 
 describe('stage 3 Task 14\'s picture checks (fix round 1): on a maze walled everywhere but where opened', () => {

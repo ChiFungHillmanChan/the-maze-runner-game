@@ -61,6 +61,7 @@ export type ShotName =
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'husk-night-10-twin'
+  | (typeof TRACK_VIEWS)[number]
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
@@ -89,6 +90,38 @@ export const NIGHT_TWIN_VIEWS = ['husk-night-10-twin'] as const satisfies readon
  * brings its leader (shotsWanted), it is shot straight after it (shotOrder), and it skips itself if its leader was not.
  */
 export const FOLLOWS: Readonly<Partial<Record<ShotName, ShotName>>> = { 'husk-night-10-twin': 'husk-night-10' };
+
+/**
+ * Stage 1b's R8-7 track (F1-4): from EVENING (dusk 0) through DUSK, EMBER, GLOAM and MOONSET to the night's settled
+ * level (night 12 s), on day 1. And dawn's first seconds (M-5), read alongside it, outside the rule.
+ */
+export const DUSK_TRACK: readonly TimePoint[] = [
+  ...[0, 6, 12, 20, 28, 36, 45, 50, 55.2, 56.8, 58.4, 60].map((t) => ({ day: 1, phase: 'dusk' as const, t })),
+  ...[3, 6, 12].map((t) => ({ day: 1, phase: 'night' as const, t })),
+];
+export const DAWN_INFO: TimePoint = { day: 1, phase: 'dawn', t: 3 };
+
+/** A track view's name: where it stands (corridor-dusk's eye or base-dusk's) and its time point, e.g. track-corridor-dusk-55.2. */
+export function trackName(where: 'corridor' | 'base', tp: TimePoint): string {
+  return `track-${where}-${tp.phase}-${tp.t}`;
+}
+
+/**
+ * Stage 5 Part B's dusk track (PB7, in place of stage 1b's scratch driver): corridor-dusk's and base-dusk's views at each
+ * point of DUSK_TRACK and at DAWN_INFO, the corridor's first (trackName's names, written out so they are ShotNames),
+ * each on a clock held at its point to its SHOT. Their frame means are R8-7's track (trackFaults). Appended to SHOTS after
+ * NIGHT_TWIN_VIEWS.
+ */
+export const TRACK_VIEWS = [
+  'track-corridor-dusk-0', 'track-corridor-dusk-6', 'track-corridor-dusk-12', 'track-corridor-dusk-20', 'track-corridor-dusk-28',
+  'track-corridor-dusk-36', 'track-corridor-dusk-45', 'track-corridor-dusk-50', 'track-corridor-dusk-55.2', 'track-corridor-dusk-56.8',
+  'track-corridor-dusk-58.4', 'track-corridor-dusk-60', 'track-corridor-night-3', 'track-corridor-night-6', 'track-corridor-night-12',
+  'track-corridor-dawn-3',
+  'track-base-dusk-0', 'track-base-dusk-6', 'track-base-dusk-12', 'track-base-dusk-20', 'track-base-dusk-28',
+  'track-base-dusk-36', 'track-base-dusk-45', 'track-base-dusk-50', 'track-base-dusk-55.2', 'track-base-dusk-56.8',
+  'track-base-dusk-58.4', 'track-base-dusk-60', 'track-base-night-3', 'track-base-night-6', 'track-base-night-12',
+  'track-base-dawn-3',
+] as const;
 
 /**
  * Stage 5 Task 9's far views: a Husk at night with the lantern out, 30, 34 and 36 m down a corridor (huskAt, with stage
@@ -160,6 +193,7 @@ export const SHOTS: readonly ShotName[] = [
   ...T14_VIEWS,
   ...S3_T14_VIEWS,
   ...NIGHT_TWIN_VIEWS,
+  ...TRACK_VIEWS,
 ];
 
 /**
@@ -483,6 +517,8 @@ export interface ShotReading extends Luma {
    * of a Husk's core pulse, so a crop a core lights does not read the pulse's phase (F1-3); `frames` is how many.
    */
   period?: { frames: number; crops: Record<string, { mean: number; rgb: Rgb }> };
+  /** A track view (TRACK_VIEWS): the clock as its frame was read, held at its time point (clockOff). Absent for every other view. */
+  clock?: TimePoint;
 }
 
 /**
@@ -568,6 +604,51 @@ export function twinFault(readings: readonly TwinReading[]): string | null {
     }
   }
   return null;
+}
+
+/** How far a track view's clock may read from its time point at its SHOT, in game seconds (clockOff). */
+export const TRACK_SLACK = 0.05;
+
+/** Why a track view's `clock` at its SHOT is not its time point `tp` (another day or phase, or over TRACK_SLACK s off), or null. */
+export function clockOff(tp: TimePoint, clock: TimePoint): string | null {
+  if (clock.day === tp.day && clock.phase === tp.phase && Math.abs(clock.t - tp.t) <= TRACK_SLACK + 1e-9) return null;
+  return `the clock read ${clockText(clock)} at the shot, not ${clockText(tp)}`;
+}
+
+/** A point of a track that breaks R8-7 (trackFaults): its index, what it is held against, and its luma less that, to 4 places. */
+export interface TrackFault {
+  at: number;
+  against: 'previous' | 'darkest' | 'settled';
+  by: number;
+}
+
+/** R8-7's tolerance (F1-4): a difference counts when it is over 3 % of what it is held against and over one display level. */
+const TRACK_SHARE = 0.03;
+const TRACK_LEVEL = 1 / 255;
+
+/**
+ * R8-7 (stage 1b F1-4) on a track's frame `means`, in time order: a point fails when it is brighter than the point
+ * before it, or than the darkest so far, by over TRACK_SHARE and over TRACK_LEVEL; and when it is darker than `settled`
+ * (the night 12 s mean) by the same. Each point's faults in that order.
+ */
+export function trackFaults(means: readonly number[], settled: number): TrackFault[] {
+  const out: TrackFault[] = [];
+  const over = (a: number, b: number): number | null => {
+    const by = round4(a - b);
+    return by > TRACK_SHARE * b && by > TRACK_LEVEL ? by : null;
+  };
+  let darkest = Infinity;
+  means.forEach((m, at) => {
+    if (at > 0) {
+      const rise = over(m, means[at - 1]), lift = over(m, darkest);
+      if (rise !== null) out.push({ at, against: 'previous', by: rise });
+      if (lift !== null) out.push({ at, against: 'darkest', by: lift });
+    }
+    const under = over(settled, m);
+    if (under !== null) out.push({ at, against: 'settled', by: -under });
+    darkest = Math.min(darkest, m);
+  });
+  return out;
 }
 
 /**
@@ -899,6 +980,8 @@ let viewMask: (() => readonly THREE.Mesh[]) | null = null;
 let viewGuard: (() => void) | null = null;
 /** The view whose SHOT line was the last on this page just before the view being shot, or null (none, or it was skipped). */
 let shotBefore: ShotName | null = null;
+/** A track view's time point: each frame read carries the clock (ShotReading.clock), and one off it skips the view (clockOff). Each view starts with none. */
+let viewAt: TimePoint | null = null;
 
 /** The corners of a box `half` m each side of (x, z) along (ux, uz), from `y0` m up to `y1` m: one face of it. */
 function face(x: number, z: number, ux: number, uz: number, half: number, y0: number, y1: number): WorldPoint[] {
@@ -1168,6 +1251,32 @@ const fieldsAs = (stage: 'sown' | 'ripe'): View => async (game) => {
 const base = (tp: TimePoint): View => async (game) => {
   await jump(game, tp);
   stand(game, FIRESIDE.x, FIRESIDE.z, yawToward(FIRESIDE.x, FIRESIDE.z, CAMPFIRE.x, CAMPFIRE.z), -0.12);
+};
+
+/**
+ * A track view (TRACK_VIEWS): `view` at `tp` on a held clock, its scale 0 from just before the view's jump, so the jump
+ * lands on `tp` (a night's three frames to its clear included) and the clock stands there until the SHOT; each frame
+ * read carries the clock and is checked against `tp` (viewAt). Returns the view's own undo, then the scale put back; a
+ * throw in the view puts it back first.
+ */
+const heldAt = (tp: TimePoint, view: (tp: TimePoint) => View): View => async (game) => {
+  const scale = game.timeScale;
+  game.timeScale = 0;
+  let after: (() => Promise<void>) | void;
+  try {
+    after = await view(tp)(game);
+  } catch (e) {
+    game.timeScale = scale;
+    throw e;
+  }
+  viewAt = tp;
+  return async () => {
+    try {
+      await after?.();
+    } finally {
+      game.timeScale = scale;
+    }
+  };
 };
 
 /**
@@ -1753,6 +1862,10 @@ function views(): Record<ShotName, View> {
   const DUSK: TimePoint = { day: DAY, phase: 'dusk', t: CONFIG.DUSK / 3 };
   const NIGHT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
   const EMBER: TimePoint = { day: DAY, phase: 'dusk', t: EMBER_T };
+  // Stage 5 Part B's dusk track: corridor-dusk's view and base-dusk's at each point, the clock held (TRACK_VIEWS).
+  const track = Object.fromEntries((['corridor', 'base'] as const).flatMap((where) => [...DUSK_TRACK, DAWN_INFO].map((tp) => [
+    trackName(where, tp), heldAt(tp, where === 'corridor' ? (t) => withoutPieces(corridor(t)) : base),
+  ]))) as Record<(typeof TRACK_VIEWS)[number], View>;
   return {
     // The crowd at the cookhouse's eating arc, the cookhouse behind them.
     'base-breakfast': async (game) => {
@@ -1884,6 +1997,7 @@ function views(): Record<ShotName, View> {
       if (shotBefore !== FOLLOWS['husk-night-10-twin']) throw new Error('the twin must follow husk-night-10');
       return huskAt(NIGHT, 10, false, false)(game);
     },
+    ...track,
     // Task 8's previews: the story's dark at night, the burn's Husk, EMBER's gate and burrow.
     'story-dark-night': async (game) => {
       await jump(game, NIGHT);
@@ -1994,6 +2108,11 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
       reading.programs.drawn = programsSeen.drawn;
       reading.programs.added = addedPrograms(programsSeen.programs, programsOf(game).programs);
     }
+    if (viewAt) {
+      const clock = game.clock.timePoint(), why = clockOff(viewAt, clock);
+      if (why) throw new Error(why);
+      reading.clock = clock;
+    }
     if (viewMask) { // after the frame's counts: the mask's own draw is not the frame's
       const r = game.view.renderer;
       pieceMask ??= new PieceMask(r);
@@ -2072,6 +2191,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       programsSeen = null;
       viewMask = null;
       viewGuard = null;
+      viewAt = null;
       shotBefore = last;
       last = null;
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
