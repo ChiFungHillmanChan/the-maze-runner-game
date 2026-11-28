@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { CONFIG } from '../../config';
+import { buildGrass } from '../base/grass';
+import { buildTree, type TreeShape } from '../base/trees';
 import { applyGraphics } from '../scene';
 import { applySky, skyAt } from '../sky';
 import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, medianMs, type Measured } from './auto';
+import { awareIn } from './aware';
 import { EnvLight, pmremBaker, warmEnv, type EnvBaker } from './envLight';
 import { HELD_DAY, HELD_NIGHT } from './envPolicy';
 import { Finish, floatTargets, type FinishHold } from './finish';
@@ -12,11 +15,14 @@ import { presetValues, type Device, type GraphicsValues, type Preset } from './s
 import { SkyDome } from './skyDome';
 import { WARM_STEP_MIN_IDLE_MS } from './startup';
 import { fogDensity } from './skyLook';
+import { sessionSurfaces } from './surfaces';
 
 // Auto's measuring half: draws a fixed test scene into the real canvas (behind the opaque title screen) at each preset and
 // times it. Browser only. The verdict is pure code in auto.ts. It draws what the game draws: the scene is lit as a run
 // is (R6-5), the sky dome at dusk (spec §6.4), exponential fog and a held light from the sky, and each preset goes
-// through the session's Finish on its own plan, so its finishing passes and its smoothing are in its time.
+// through the session's Finish on its own plan, so its finishing passes and its smoothing are in its time. Stage 2's
+// main cost is in it too (P9): the yard's grass round the eye and one tree, each told the preset's values as a run tells
+// them, wearing the session's texture sets as they are when it measures.
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -43,6 +49,15 @@ const MIN_EARLY = 10;
  * whatever those missed, do not.
  */
 const DEADLINE_MS = 8000;
+/**
+ * Shows stage 2's meshes (`staged`) as a preset's frame `drawn` (0: its first) draws them (P9): none in its first, which
+ * draws the scene as it was before them, then one more a frame, all from the fourth on. A mesh's first draw is where the
+ * driver readies its programs for the frame's target, tens of ms each on a fast chip, so no frame (each a task of its
+ * own) holds more than one's. Those frames are warm-up frames (WARMUP is more), so every measured frame draws them all.
+ */
+function stageFirstFrames(staged: readonly THREE.Object3D[], drawn: number): void {
+  for (let i = 0; i < staged.length; i++) staged[i].visible = i < drawn;
+}
 /** How long the test may take in all, from the call, however slow its compiles. */
 const WALL_CAP_MS = 20_000;
 /** The longest a step waits for an idle slice: a page never idle still gets its test. */
@@ -106,6 +121,18 @@ export interface ProbeScene {
    * run there is (R5-10), baking nothing.
    */
   light(r: THREE.WebGLRenderer): void;
+  /**
+   * Tells the grass and the tree the graphics values `values` (P9), as a run tells its aware things: each one's
+   * graphics(v), which sets counts, draw ranges and uniforms only, so no program changes. Until told, both draw as High.
+   */
+  graphics(values: Readonly<GraphicsValues>): void;
+  /**
+   * Stage 2's meshes, in the order a preset's first frames bring them in (P9): the grass, the tree's bark, its cards.
+   * Each one's first draw, where the driver readies its programs for the frame's target, is the cost of a warm step, so
+   * runProbe gives each a frame of its own (stageFirstFrames). Shown as built.
+   */
+  readonly staged: readonly THREE.Mesh[];
+  /** Frees what the scene made, the grass's and the tree's geometries and materials among it; never the session's texture sets. */
   dispose(): void;
 }
 
@@ -129,10 +156,28 @@ const SLAB_Y = 15;
 const slabX = (col: number): number => (col - COLS / 2) * PITCH;
 const slabZ = (row: number): number => 40 - row * PITCH;
 
+/** The tree's shape: the forest's commonest, the one buildForest stands the most of (trees.ts's mix). */
+const TREE_SHAPE: TreeShape = 'pine';
+/**
+ * Where the tree stands: 15 m ahead of the camera and 2 m to its right, its foot on the ground. The pine is 12 m tall, and
+ * the camera's 70° view, its eye 1.7 m up, holds that height whole only from 14.7 m out; 2 m off the corridor's middle, its
+ * crown still shows mostly down the corridor rather than behind the slabs either side.
+ */
+const TREE_AT = new THREE.Vector3(6, 0, 15);
+
 /**
  * 2,000 wall slabs (4 x 30 x 0.5 m) in a corridor grid on a 200 m ground, a shadowed sun and a sky light, under the
  * sky dome at dusk in its exponential fog, as a run's scene has them (createScene's sky hook, set once: the sky is
- * still). The light from the sky comes later (light). Exported for its test.
+ * still). The light from the sky comes later (light). Then stage 2's main cost (P9):
+ * - the yard's grass (buildGrass), at the world's origin as grass.ts draws it: its blades stand in a tile round the eye,
+ *   so the camera at (4, 30), inside the yard, stands in it as a player does there, blades out to the preset's grass
+ *   radius. They grow from the session's mask: the yard's own paths are bare (the camera is at the north-south path's
+ *   east edge), and the slabs are not cleared from it, since a blade inside a slab is hidden in it: its vertices run
+ *   either way, and its few fragments fail the depth test behind the slab drawn before it.
+ * - one tree of the commonest shape (buildTree) at TREE_AT, whole in the view, its cards casting and taking shadows.
+ * Both wear the session's sets (sessionSurfaces: stand-ins until painted, never freed here) and draw as High until told
+ * (graphics). Their materials are made after the slabs', so they draw after the slabs: three orders a frame's opaque
+ * draws by material first. Exported for its test.
  */
 export function buildProbeScene(aspect: number): ProbeScene {
   const dusk = skyAt(DUSK_AT);
@@ -178,6 +223,17 @@ export function buildProbeScene(aspect: number): ProbeScene {
   groundGeo.computeBoundingSphere();
   ground.boundingSphere = groundGeo.boundingSphere!.clone().applyMatrix4(m); // the plane's sphere where it lies
   scene.add(ground);
+  const surfaces = sessionSurfaces();
+  const grass = buildGrass(surfaces); // never culled, as built
+  const tree = buildTree(TREE_SHAPE, surfaces);
+  tree.position.copy(TREE_AT);
+  /** The tree's two meshes, its bark and its cards: one instance each, unculled as every mesh of the test is (R15j). */
+  const treeMeshes = tree.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh);
+  for (const t of treeMeshes) t.frustumCulled = false;
+  scene.add(grass, tree);
+  /** Every thing in the scene that hears the sky and the graphics values: the grass and the tree (look page's awareIn). */
+  const aware = awareIn(scene);
+  for (const a of aware) a.sky?.(dusk);
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   sun.position.set(40, 70, 10);
   sun.target.position.set(4, 0, -30);
@@ -205,6 +261,10 @@ export function buildProbeScene(aspect: number): ProbeScene {
       env.update(dusk, performance.now()); // the map dusk holds, at dusk's light
       hemi.intensity = dusk.ambient + env.hemi; // off, the hemisphere carries the sky's share, as the sky hook adds it
     },
+    graphics(values) {
+      for (const a of aware) a.graphics?.(values);
+    },
+    staged: [grass, ...treeMeshes],
     dispose() {
       env?.dispose(); // its maps, the PMREM targets
       sky.dispose();
@@ -215,6 +275,15 @@ export function buildProbeScene(aspect: number): ProbeScene {
       groundGeo.dispose();
       tex.dispose();
       sun.shadow.dispose(); // its map and map pass
+      // The grass's and the tree's own: geometries, materials, the tree's instance matrices and colours. Their maps and
+      // the grass's mask are the session's sets (Surfaces owns them, and the next run wears them): never freed here.
+      grass.geometry.dispose();
+      (grass.material as THREE.Material).dispose();
+      for (const t of treeMeshes) {
+        t.dispose();
+        t.geometry.dispose();
+        (t.material as THREE.Material).dispose();
+      }
     },
   };
 }
@@ -334,6 +403,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const compileScene = (): Promise<unknown> => r.compileAsync(kit!.scene, kit!.camera);
     /** Whether the light from the sky is built: in the first preset's prepare (R6-2). */
     let lit = false;
+    /** Whether stage 2's meshes have had their shadow warm draws, a mesh a slice (P9): the first preset's prepare gives them. */
+    let shadowsStaged = false;
     const timer = makeGpuTimer(r, (tag, ms) => {
       if (tag === idx && measuring) {
         gpuSamples.push(ms);
@@ -430,7 +501,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
      * bake if it has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM
      * shaders' compile in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
      * compile, in its steps (compileSteps): the scene's programs off the page (compileAsync), the passes' too, the
-     * passes' warm draws and the shadow pass's.
+     * passes' warm draws and the shadow pass's; at the first preset, the shadow pass's of the scene as before stage 2,
+     * then one for each of stage 2's meshes (P9). Its first frames then bring those meshes in one a frame
+     * (stageFirstFrames).
      */
     const prepare = async (): Promise<void> => {
       preparing = true;
@@ -446,11 +519,35 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           lit = true;
         }
         try {
-          for (const step of fin.compileSteps(compileScene)) {
-            await slice();
-            if (stopped()) return;
-            await step();
-            if (stopped()) return;
+          const steps = fin.compileSteps(compileScene);
+          // The shadow pass's warm draw (the last step) builds every new mesh's depth programs within its one draw, on the
+          // page. So the first preset's draws the scene as it was before stage 2's meshes, and each of them then has a
+          // draw of its own, a slice each (P9): the grass, the bark, the cards, put back in their places in that order.
+          const staged = shadowsStaged ? [] : kit!.staged.map((m) => ({ m, parent: m.parent!, at: m.parent!.children.indexOf(m) }));
+          /** `m` back in `parent` at its place (`at`, among the children it had): the staged go back in their order. */
+          const putBack = ({ m, parent, at }: (typeof staged)[number]): void => {
+            parent.add(m);
+            parent.children.splice(parent.children.indexOf(m), 1);
+            parent.children.splice(at, 0, m);
+          };
+          shadowsStaged = true;
+          try {
+            for (let i = 0; i < steps.length; i++) {
+              await slice();
+              if (stopped()) return;
+              if (i === steps.length - 1) for (const { m } of staged) m.removeFromParent();
+              await steps[i]();
+              if (stopped()) return;
+            }
+            for (const one of staged) {
+              await slice();
+              if (stopped()) return;
+              putBack(one);
+              fin.compileSteps(compileScene).at(-1)!(); // its shadow warm draw alone: only `one.m` is new to it
+              if (stopped()) return;
+            }
+          } finally {
+            for (const one of staged) if (one.m.parent === null) putBack(one); // back whatever happened, in order
           }
         } catch (e) {
           console.warn('[shiftwall] graphics test: the shaders could not be compiled ahead; they compile as drawn', e);
@@ -470,6 +567,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       const h = window.innerHeight;
       const values = presetValues(presets[idx], d);
       applyGraphics(r, kit!.sun, values, 1, w, h);
+      // The grass's count and range, the cards' Detail distance (P9); the wind's time is left where it is, so the grass
+      // holds still: its sway's cost is in its vertex shader moving or not. Stage 2 Task 12's scene hooks will do this.
+      kit!.graphics(values);
+      for (const m of kit!.staged) m.visible = true; // shown while the preset's programs are built: its first frames bring them in
       r.setSize(w, h, false); // nothing has sized the renderer at first start (300 x 150): draw at the window's real size
       r.getDrawingBufferSize(buffer);
       fin.setSize(buffer.x, buffer.y);
@@ -506,6 +607,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       try {
         timer?.poll();
         const timed = measuring && timer !== null && timer.begin(idx);
+        stageFirstFrames(kit!.staged, drawn);
         try {
           fin.draw(drawScene); // the scene, the preset's passes and the output pass: the whole frame is timed
         } finally {
