@@ -5,7 +5,7 @@ import { makeAware } from '../gfx/aware';
 import { ivyLeafUV } from '../gfx/paint/mazeCards';
 import type { GraphicsValues } from '../gfx/settings';
 import { KIT, KIT_KINDS, LEAF_BOX, ROCK_SEED, STONE_SEED, fillCell, slotOf, type KitKind, type KitLevel } from './pure/kit';
-import type { MazeLayout } from './pure/layout';
+import { zoneOf, type MazeLayout } from './pure/layout';
 import { chunkyBox, plantGeo, rockGeo, tuftGeo } from './shapes';
 
 // The near detail (stage 3 Task 8, ruling M1): rubble against the plinth, the plinth's stones, grass tufts and plants at the
@@ -100,6 +100,8 @@ export class NearDetail extends THREE.Group {
   private cx = NaN;
   private cz = NaN;
   private blank = true;
+  /** Whether every cell in reach of the eye is in the Yard or off the grid (nothing is drawn). */
+  private empty = false;
   private wrote = 0;
   private disposed = false;
 
@@ -134,13 +136,7 @@ export class NearDetail extends THREE.Group {
   graphics(v: Readonly<GraphicsValues>): void {
     this.want = KIT[v.detail];
     this.sheets = v.fx !== 'low';
-    this.countSheets();
-  }
-
-  /** The sheets drawn: all the level's, or none at fx low (they are filled either way, so turning them on writes nothing). */
-  private countSheets(): void {
-    const l = this.level, w = l === null ? 0 : 2 * l.reach + 1;
-    this.meshes[MIST].count = this.sheets && l !== null ? w * w * l.per.mist : 0;
+    this.recount();
   }
 
   // ---- the update path: eye and everything it calls. It makes no object, array, closure or string. -------------------------
@@ -153,6 +149,10 @@ export class NearDetail extends THREE.Group {
     // Nowhere (not a number, or so far that no cell in reach is on the grid): nothing stands. Cleared once.
     if (!Number.isFinite(cx) || !Number.isFinite(cz) || cx + r < 0 || cz + r < 0 || cx - r > n - 1 || cz - r > n - 1) {
       if (want !== this.level) this.apply();
+      if (!this.empty) {
+        this.empty = true;
+        this.recount();
+      }
       if (!this.blank) this.clearAll();
       return;
     }
@@ -161,6 +161,12 @@ export class NearDetail extends THREE.Group {
     this.cx = cx;
     this.cz = cz;
     this.blank = false;
+    // Every cell in reach in the Yard or off the grid: the slots are filled (with nothing) as anywhere, and nothing is drawn (M-3).
+    const empty = this.emptyAround(cx, cz, r);
+    if (empty !== this.empty) {
+      this.empty = empty;
+      this.recount();
+    }
     for (let dz = -r; dz <= r; dz++) {
       for (let dx = -r; dx <= r; dx++) {
         const s = slotOf(cx + dx, cz + dz, r);
@@ -176,15 +182,33 @@ export class NearDetail extends THREE.Group {
     this.level = l;
     for (let k = 0; k < KIT_KINDS.length; k++) {
       const per = l.per[KIT_KINDS[k]];
-      this.meshes[k].count = w * w * per;
       this.markWhole(this.marks[k * 2], w * w * per);
       this.markWhole(this.marks[k * 2 + 1], w * w * per);
     }
-    this.countSheets();
+    this.recount();
     this.heldX.fill(NaN);
     this.heldZ.fill(NaN);
     this.cx = NaN;
     this.cz = NaN;
+  }
+
+  /** Whether every cell within `r` of (cx, cz) is in the Yard or off the grid: no kind writes a thing there. */
+  private emptyAround(cx: number, cz: number, r: number): boolean {
+    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (zoneOf(this.layout, cx + dx, cz + dz) !== 0) return false;
+    return true;
+  }
+
+  /**
+   * Each kind's count: the level's slots times its `per`; none before the first eye, none while every cell in reach is empty
+   * (M-3: High's vertices and shadow pass saved in the Yard), and no sheets at fx low (they are filled either way, so turning
+   * them on writes nothing). Counts only: nothing compiles.
+   */
+  private recount(): void {
+    const l = this.level, w = l === null ? 0 : 2 * l.reach + 1;
+    for (let k = 0; k < KIT_KINDS.length; k++) {
+      const on = l !== null && !this.empty && (k !== MIST || this.sheets);
+      this.meshes[k].count = on ? w * w * l!.per[KIT_KINDS[k]] : 0;
+    }
   }
 
   /** Writes cell (x, z) into slot `s` of every kind, and marks the blocks for upload. */

@@ -10,7 +10,8 @@ import {
   ROCK_SEED, ROCK_SINK, ROCK_TOP, RUBBLE_MAX, STONE_SEED, TUFT_REACH, fillCell, slotOf, type KitKind,
 } from '../../../src/render/maze/pure/kit';
 import { IVY_LEAF_BOX, ivyLeafUV } from '../../../src/render/gfx/paint/mazeCards';
-import { fixtureLayout } from '../../../src/render/maze/pure/layout';
+import { createWorld } from '../../../src/core/world';
+import { fixtureLayout, mazeLayout } from '../../../src/render/maze/pure/layout';
 import { PLINTH_H, PLINTH_OUT, ROCK_RADIUS, chunkyBox, plantGeo, rockBed, rockGeo, rockTop, tuftGeo } from '../../../src/render/maze/shapes';
 import { disposeObjects } from '../../../src/render/scene';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
@@ -104,6 +105,26 @@ describe('the slots as the eye moves', () => {
     // From inside the maze to nowhere: what was there is gone in the same call.
     n.eye(0, 0); expect(allZero(n)).toBe(false); n.eye(NaN, NaN); expect(allZero(n)).toBe(true);
     n.eye(0, 0); expect(allZero(n)).toBe(false); n.eye(0, 0); expect(n.written).toBe(0);
+  });
+
+  test('while every cell in reach is in the Yard or off the grid, nothing is drawn: counts only, the same meshes and buffers (M-3)', () => {
+    const world = mazeLayout(createWorld(7), []), n = new NearDetail(world, mats); tell(n, HIGH);
+    const meshes = KIT_KINDS.map((k) => mesh(n, NEAR_MESH[k])), programs = meshes.map((m) => [m.material, m.geometry, m.instanceMatrix, m.instanceColor]);
+    n.eye(0, 0); // the Yard's middle: 49 Yard cells round it
+    expect(drawCost(n)).toEqual({ draws: 0, casting: 0, triangles: 0 });
+    for (const m of meshes) expect(m.count).toBe(0);
+    // Out to the maze (the Yard is cells 60 to 94; the eye at cell 100 has none in reach): all of it drawn again, nothing rebuilt.
+    n.eye((100 - MID) * 4, 0);
+    expect(drawCost(n)).toMatchObject({ draws: 6, casting: 2 });
+    KIT_KINDS.forEach((k, j) => { expect(meshes[j].count, k).toBe(49 * KIT.far.per[k]); expect([meshes[j].material, meshes[j].geometry, meshes[j].instanceMatrix, meshes[j].instanceColor]).toEqual(programs[j]); });
+    // At the Yard's edge (cell 96: cells 93 to 99 in reach), some are the maze's: drawn.
+    n.eye((96 - MID) * 4, 0); expect(meshes[0].count).toBe(49 * KIT.far.per.rocks);
+    n.eye((92 - MID) * 4, 0); expect(meshes[0].count).toBe(49 * KIT.far.per.rocks); // 89 to 95: cell 95 is the maze's
+    n.eye((91 - MID) * 4, 0); expect(meshes[0].count).toBe(0); // 88 to 94: all the Yard's
+    // Off the grid and back; fx low keeps the sheets off however the counts come back.
+    n.eye(NaN, 0); expect(drawCost(n).draws).toBe(0);
+    tell(n, { ...HIGH, fx: 'low' }); n.eye((100 - MID) * 4, 0); expect(drawCost(n).draws).toBe(5); expect(meshes[5].count).toBe(0);
+    n.eye(0, 0); expect(drawCost(n).draws).toBe(0); tell(n, HIGH); expect(drawCost(n).draws).toBe(0);
   });
 
   test('the level changed twice before a frame: the last wins, one refill (Review Focus 4)', () => {
