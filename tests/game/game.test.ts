@@ -270,6 +270,7 @@ vi.mock('../../src/render/scene', async (orig) => {
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {}, dispose() {},
+        placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         draw: () => renderer.render(scene, camera),
         compile: () => renderer.compileAsync(scene, camera),
       };
@@ -1080,6 +1081,40 @@ describe('the story wired in (Task 12)', () => {
       expect(fogHex).not.toBe(w.skies[w.skies.length - 1].fogColor); // dimmed: not the undimmed Sky's
       r.tick(); // the next frame: dimLights writes the fog afresh from that frame's Sky, and the dust follows it
       expect(w.dust[w.dust.length - 1]).toBe((g.view.scene.fog as THREE.Fog).color.getHex());
+    });
+
+    test('it is the placed fog where the camera now stands, read once the camera is placed (stage 3 Task 15, SR-5)', () => {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      r.tick();
+      const w = watch(g);
+      const order: string[] = [];
+      // The kit's placed fog: a corridor's colour, not the Sky's, from wherever the camera was last put.
+      const CORRIDOR = 0x5a4f6e;
+      Object.assign(g.view, {
+        placeEye() {
+          order.push('eye');
+        },
+        placeCamera() {
+          order.push('camera');
+        },
+        dimLights() {},
+        placedFogColor(out: THREE.Color) {
+          order.push('fog');
+          return out.setHex(CORRIDOR);
+        },
+      });
+      r.tick();
+      expect(w.dust[w.dust.length - 1]).toBe(CORRIDOR);
+      expect(order).toEqual(['eye', 'fog']); // read after the eye is placed, so a cut's first frame has the new place's haze
+      // In a scene, from the scene's camera.
+      vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+      g.cutscene.play({ id: 'nameFlash' });
+      order.length = 0;
+      r.tick();
+      expect(g.cutscene.filming()).toBe(true);
+      expect(order).toEqual(['camera', 'fog']);
+      expect(w.dust[w.dust.length - 1]).toBe(CORRIDOR);
     });
   });
 
