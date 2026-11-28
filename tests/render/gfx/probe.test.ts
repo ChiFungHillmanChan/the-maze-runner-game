@@ -2,12 +2,16 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { buildGrass, type GrassUniforms } from '../../../src/render/base/grass';
-import { grassDraw, grassInReach } from '../../../src/render/base/pure/grassField';
+import { bladeAt, bladeHeight, grassDraw, grassInReach, grownShare, maskTexel, maskUv } from '../../../src/render/base/pure/grassField';
 import { LEAF_SHARE, TREE_SHAPES, buildForest, buildTree } from '../../../src/render/base/trees';
 import { FRAME_FIT_MS, GPU_FIT_MS, frameMs, medianMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
 import { HELD_DAY, heldIntensity } from '../../../src/render/gfx/envPolicy';
 import { Finish, type FinishHold } from '../../../src/render/gfx/finish';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
+import { MASK_SPAN, MASK_TEXELS } from '../../../src/render/gfx/paint/baseMask';
+import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
+import { setJob, setShape, type CardSet, type SetSpec } from '../../../src/render/gfx/paint/pbr';
+import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { presetValues, type Device, type GraphicsValues, type Preset } from '../../../src/render/gfx/settings';
 import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
@@ -330,11 +334,110 @@ test('P9: the grass stands round the eye as round a player in the yard; the tree
     }
     // Both are the probe's to show and free; their culling off, as every probe mesh's (R15j).
     expect(shownMeshes(tree).map((o) => o.frustumCulled)).toEqual([false, false]);
-    // The session's sets, never copies: the mask the grass grows from, the bark and the needles.
+    // The bark wears the session's set, never a copy; the mask the grass grows from and the needle card are the probe's
+    // own (R12b-1, the next test).
     const s = sessionSurfaces();
-    expect(((grass.material as THREE.Material).userData.grass as GrassUniforms).uMask.value).toBe(s.set('basemask').map);
     expect((bark.material as THREE.MeshStandardMaterial).map).toBe(s.set('bark').map);
-    expect((leaves.material as THREE.MeshStandardMaterial).map).toBe(s.set('needle').map);
+    expect((bark.material as THREE.MeshStandardMaterial).normalMap).toBe(s.set('bark').normalMap);
+  } finally {
+    kit.dispose();
+  }
+});
+
+/** A texture's texels' red or alpha, 0..1, at (i, j), wrapping round as RepeatWrapping does. */
+function texelsOf(t: THREE.Texture, channel: 0 | 3): { n: number; h: number; at(i: number, j: number): number } {
+  const { data, width, height } = t.image as { data: Uint8Array; width: number; height: number };
+  const wrap = (k: number, n: number): number => ((k % n) + n) % n;
+  return { n: width, h: height, at: (i, j) => data[(wrap(j, height) * width + wrap(i, width)) * 4 + channel] / 255 };
+}
+
+/** The share of a `width` × `height` RGBA alpha's boxes of `box` texels a side whose mean alpha passes the cards' alphaTest, 0.45. */
+function coverage(alpha: (i: number, j: number) => number, width: number, height: number, box: number): number {
+  let boxes = 0, pass = 0;
+  for (let y = 0; y + box <= height; y += box) for (let x = 0; x + box <= width; x += box) {
+    let sum = 0;
+    for (let j = 0; j < box; j++) for (let i = 0; i < box; i++) sum += alpha(x + i, y + j);
+    boxes++;
+    if (sum / (box * box) >= 0.45) pass++;
+  }
+  return pass / boxes;
+}
+
+/**
+ * The share of the probe's blades in view at `values` that grow from a mask (`texels`, its red), as grass.ts's shader
+ * grows them: its tiers round the probe's eye, its own texel bare or not, the filtered share sampled where it stands.
+ */
+function grownInView(kit: ReturnType<typeof buildProbeScene>, grass: THREE.Mesh, values: GraphicsValues, texels: ReturnType<typeof texelsOf>): number {
+  const seeds = (grass.geometry.getAttribute('aSeed') as THREE.InstancedBufferAttribute).array as Float32Array;
+  const cam = kit.camera, n = texels.n, d = grassDraw(values.grass, values.detail);
+  cam.updateMatrixWorld();
+  const fwd = cam.getWorldDirection(new THREE.Vector3()), p = new THREE.Vector3();
+  const shown = (x: number, y: number, z: number): boolean => {
+    p.set(x, y, z).project(cam);
+    return Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z < 1;
+  };
+  const sampled = (x: number, z: number): number => { // bilinear, as the shader's textureLod at level 0
+    const { u, v } = maskUv(x, z), fx = u * n - 0.5, fy = v * n - 0.5, i = Math.floor(fx), j = Math.floor(fy), a = fx - i, b = fy - j;
+    return (texels.at(i, j) * (1 - a) + texels.at(i + 1, j) * a) * (1 - b) + (texels.at(i, j + 1) * (1 - a) + texels.at(i + 1, j + 1) * a) * b;
+  };
+  let inView = 0, grown = 0;
+  for (let k = 0; k < d.blades; k++) {
+    const b = bladeAt(k, seeds[k * 4], seeds[k * 4 + 1], cam.position.x, cam.position.z, fwd.x, fwd.z, d);
+    if (!shown(b.x, 0, b.z) && !shown(b.x, bladeHeight(seeds[k * 4 + 2], 1, b.fade), b.z)) continue;
+    inView++;
+    const { i, j } = maskTexel(b.x, b.z, n);
+    const share = Math.max(Math.abs(b.x), Math.abs(b.z)) <= MASK_SPAN / 2 ? grownShare(texels.at(i, j), sampled(b.x, b.z)) : 0;
+    if (bladeHeight(seeds[k * 4 + 2], share, b.fade) > 0) grown++;
+  }
+  return grown / inView;
+}
+
+/** A set painted whole at w × h, as the painters paint it: its RGBA bytes. */
+function painted(spec: SetSpec, w: number, h: number): Uint8Array {
+  const job = setJob(spec, w, h);
+  while (job.step());
+  return job.out;
+}
+
+test('R12b-1: the grass grows from the probe\'s own mask, and the cards wear its own needle card, standing in for the painted ones at their coverage', () => {
+  const s = sessionSurfaces();
+  const sessionMask = s.set('basemask').map, sessionNeedle = s.set('needle').map;
+  const kit = buildProbeScene(16 / 9);
+  try {
+    const { grass, tree } = grassAndTree(kit.scene);
+    const mask = ((grass.material as THREE.Material).userData.grass as GrassUniforms).uMask.value;
+    const leaves = tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+    const cards = (leaves.material as THREE.MeshStandardMaterial).map!;
+    // Its own: small CPU textures, never the session's sets, which stay as they were (none was put into them).
+    for (const [own, session] of [[mask, sessionMask], [cards, sessionNeedle]] as const) {
+      expect(own).toBeInstanceOf(THREE.DataTexture);
+      expect(own).not.toBe(session);
+      expect([(own.image as ImageData).width, (own.image as ImageData).height]).toEqual([64, 64]);
+      // Sampled as the session's is, so its programs and its filtering are a run's.
+      expect([own.wrapS, own.wrapT, own.magFilter, own.minFilter, own.generateMipmaps, own.anisotropy, own.colorSpace, own.channel, own.flipY])
+        .toEqual([session.wrapS, session.wrapT, session.magFilter, session.minFilter, session.generateMipmaps, session.anisotropy, session.colorSpace, session.channel, session.flipY]);
+      expect(own.repeat.equals(session.repeat)).toBe(true);
+      expect(own.version, 'marked for upload').toBeGreaterThan(0);
+    }
+    expect([s.set('basemask').map, s.set('needle').map]).toEqual([sessionMask, sessionNeedle]);
+    // The mask grows as much of the view as the painted yard mask does from the probe's eye, at High and Medium (whose
+    // times Auto picks by), within a tenth: about two blades in five.
+    const yard = painted(GROUND_SETS.basemask, MASK_TEXELS, MASK_TEXELS);
+    const yardTex = { image: { data: yard, width: MASK_TEXELS, height: MASK_TEXELS } } as unknown as THREE.Texture;
+    for (const preset of ['high', 'medium'] as const) {
+      const v = presetValues(preset, desk), want = grownInView(kit, grass, v, texelsOf(yardTex, 0)), got = grownInView(kit, grass, v, texelsOf(mask, 0));
+      expect(want, preset).toBeGreaterThan(0.3);
+      expect(got / want, preset).toBeGreaterThan(0.9);
+      expect(got / want, preset).toBeLessThan(1.1);
+    }
+    // The card covers the painted needle card's share (alpha past the alphaTest), and keeps it at every mip level a
+    // card is drawn at, as the painted card does: its cover is solid, not a fine dither that a mip would blur away.
+    const needle = PLANT_CARDS.needle as CardSet, { w, h } = setShape(needle, needle.size), paintedCard = painted(needle, w, h);
+    const want = coverage((i, j) => paintedCard[(j * w + i) * 4 + 3] / 255, w, h, 1);
+    expect(want).toBeGreaterThan(0.25);
+    const own = texelsOf(cards, 3);
+    for (const box of [1, 2, 4, 8]) expect(coverage(own.at, own.n, own.h, box), `mip ${Math.log2(box)}`).toBeCloseTo(want, 1);
+    expect(Math.abs(coverage(own.at, own.n, own.h, 1) - want)).toBeLessThan(0.01);
   } finally {
     kit.dispose();
   }
@@ -1051,7 +1154,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     rig.compiled.forEach((c) => expect(grassAndTree(c.scene).meshes.every((m) => c.meshes.some((x) => x.mesh === m))).toBe(true));
   });
 
-  test('P9: the grass and the tree are freed on every way out (finished, aborted, a lost context, hidden, thrown), and no session texture with them', async () => {
+  test('P9: the grass and the tree are freed on every way out (finished, aborted, a lost context, hidden, thrown), their own mask and card with them (R12b-1), and no session texture', async () => {
     const s = sessionSurfaces();
     const shared: [string, THREE.Texture][] = [
       ['basemask', s.set('basemask').map], ['bark', s.set('bark').map], ['bark normals', s.set('bark').normalMap!], ['needle', s.set('needle').map],
@@ -1066,6 +1169,15 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
       });
       rig.onCompile((scene) => {
         if (expected.length > 0) return; // the first compile's: the scene as built
+        const { grass, tree } = grassAndTree(scene);
+        const own: [string, THREE.Texture][] = [
+          ['probe mask', ((grass.material as THREE.Material).userData.grass as GrassUniforms).uMask.value],
+          ['probe card', ((tree.getObjectByName('trees:pine:leaves') as THREE.Mesh).material as THREE.MeshStandardMaterial).map!],
+        ];
+        for (const [name, t] of own) {
+          t.addEventListener('dispose', () => void freed.push(name));
+          expected.push(name);
+        }
         for (const mesh of grassAndTree(scene).meshes) {
           const name = mesh.name;
           mesh.geometry.addEventListener('dispose', () => void freed.push(`${name} geometry`));
@@ -1087,7 +1199,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
         : () => stop.abort();
       const { out } = await probeFor(rig, stop.signal, way === 'finished' || way === 'thrown' ? undefined : { ms: 1000, act });
       expect(out.length > 0, way).toBe(way === 'finished');
-      expect(expected, way).toHaveLength(8); // the grass's two, the bark's three, the cards' three
+      expect(expected, way).toHaveLength(10); // the probe's mask and card, the grass's two, the bark's three, the cards' three
       expect([...freed].sort(), way).toEqual([...expected].sort()); // each once
       expect(texturesFreed, way).toEqual([]);
       for (const off of onTexture) off();

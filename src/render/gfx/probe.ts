@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../../config';
-import { buildGrass } from '../base/grass';
+import { buildGrass, type GrassUniforms } from '../base/grass';
 import { buildTree, type TreeShape } from '../base/trees';
 import { applyGraphics } from '../scene';
 import { applySky, skyAt } from '../sky';
@@ -22,7 +22,8 @@ import { sessionSurfaces } from './surfaces';
 // is (R6-5), the sky dome at dusk (spec §6.4), exponential fog and a held light from the sky, and each preset goes
 // through the session's Finish on its own plan, so its finishing passes and its smoothing are in its time. Stage 2's
 // main cost is in it too (P9): the yard's grass round the eye and one tree, each told the preset's values as a run tells
-// them, wearing the session's texture sets as they are when it measures.
+// them. The tree's bark wears the session's set as it is when the test measures; the grass's mask and the tree's needle card
+// are the probe's own stand-ins (R12b-1), since at a first start the session's stand in as no grass and clear cards.
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -132,7 +133,7 @@ export interface ProbeScene {
    * runProbe gives each a frame of its own (stageFirstFrames). Shown as built.
    */
   readonly staged: readonly THREE.Mesh[];
-  /** Frees what the scene made, the grass's and the tree's geometries and materials among it; never the session's texture sets. */
+  /** Frees what the scene made, the grass's and the tree's geometries and materials and the probe's own mask and card among it; never the session's texture sets. */
   dispose(): void;
 }
 
@@ -146,6 +147,69 @@ const DUSK_AT = { day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 } as const;
 function keepingBaker(r: THREE.WebGLRenderer): EnvBaker {
   const baker = pmremBaker(r);
   return { bake: (s) => baker.bake(s), timeBake: (s) => baker.timeBake(s) };
+}
+
+/** The probe's own mask's and card's side, in texels (R12b-1): small, so each is made and sent up in a moment. */
+const OWN_TEXELS = 64;
+/**
+ * The probe's mask's grass: 5 m squares (two of its 2.5 m texels a side, over MASK_SPAN) grow, chequered with bare ones, at
+ * 0.9 of a blade's full height, the square ahead of the eye bare. From the camera it grows about as many of the blades
+ * in view as the painted yard mask does there (its paths, props and patches, the eye on a path's edge), two in five at
+ * High and Medium, nine tenths as tall in all (its test pins the share).
+ */
+const OWN_GRASS = { squareTexels: 2, share: 230 } as const;
+/**
+ * The probe's card's cover: an ellipse round the card's middle, OWN_CARD.across of its width and OWN_CARD.along of its
+ * length from the middle, opaque inside and clear out: about the painted needle card's share, 0.32 (its test pins it).
+ * Solid, as the painted card's needles are at a distance: its share holds at every mip level a card is drawn at, where a
+ * fine dither would blur under the alphaTest. Its colour, a needle's dark green, is not its cost.
+ */
+const OWN_CARD = { across: 0.25, along: 0.41, rgb: [49, 70, 40] } as const;
+
+/** A texture of the probe's own, OWN_TEXELS a side, sampled as `like` (the session set's it stands in for) is, marked for upload. */
+function ownTexture(data: Uint8Array<ArrayBuffer>, like: THREE.Texture): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, OWN_TEXELS, OWN_TEXELS, THREE.RGBAFormat);
+  t.wrapS = like.wrapS;
+  t.wrapT = like.wrapT;
+  t.magFilter = like.magFilter;
+  t.minFilter = like.minFilter;
+  t.generateMipmaps = like.generateMipmaps;
+  t.anisotropy = like.anisotropy;
+  t.colorSpace = like.colorSpace;
+  t.channel = like.channel;
+  t.flipY = like.flipY;
+  t.repeat.copy(like.repeat);
+  t.offset.copy(like.offset);
+  t.needsUpdate = true;
+  return t;
+}
+
+/** The probe's mask's texels (OWN_GRASS), RGBA with the share in every colour channel, as the painted mask's. */
+function ownMaskTexels(): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(OWN_TEXELS * OWN_TEXELS * 4), sq = OWN_GRASS.squareTexels;
+  for (let j = 0; j < OWN_TEXELS; j++) {
+    for (let i = 0; i < OWN_TEXELS; i++) {
+      const v = (Math.floor(i / sq) + Math.floor(j / sq)) % 2 === 0 ? OWN_GRASS.share : 0, k = (j * OWN_TEXELS + i) * 4;
+      out[k] = out[k + 1] = out[k + 2] = v;
+      out[k + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/** The probe's card's texels (OWN_CARD), RGBA. */
+function ownCardTexels(): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(OWN_TEXELS * OWN_TEXELS * 4), [r, g, b] = OWN_CARD.rgb;
+  for (let j = 0; j < OWN_TEXELS; j++) {
+    for (let i = 0; i < OWN_TEXELS; i++) {
+      const x = ((i + 0.5) / OWN_TEXELS - 0.5) / OWN_CARD.across, y = ((j + 0.5) / OWN_TEXELS - 0.5) / OWN_CARD.along, k = (j * OWN_TEXELS + i) * 4;
+      out[k] = r;
+      out[k + 1] = g;
+      out[k + 2] = b;
+      out[k + 3] = x * x + y * y <= 1 ? 255 : 0;
+    }
+  }
+  return out;
 }
 
 /** The slabs' grid: COLS across by ROWS deep, PITCH m apart, the first column at x = -160 and the first row at z = 40. */
@@ -171,12 +235,15 @@ const TREE_AT = new THREE.Vector3(6, 0, 15);
  * still). The light from the sky comes later (light). Then stage 2's main cost (P9):
  * - the yard's grass (buildGrass), at the world's origin as grass.ts draws it: its blades stand in a tile round the eye,
  *   so the camera at (4, 30), inside the yard, stands in it as a player does there, blades out to the preset's grass
- *   radius. They grow from the session's mask: the yard's own paths are bare (the camera is at the north-south path's
- *   east edge), and the slabs are not cleared from it, since a blade inside a slab is hidden in it: its vertices run
- *   either way, and its few fragments fail the depth test behind the slab drawn before it.
+ *   radius. They grow from the probe's own mask (OWN_GRASS), as much of the view as the painted yard mask grows, and
+ *   the slabs are not cleared from it, since a blade inside a slab is hidden in it: its vertices run either way, and its
+ *   few fragments fail the depth test behind the slab drawn before it.
  * - one tree of the commonest shape (buildTree) at TREE_AT, whole in the view, its cards casting and taking shadows.
- * Both wear the session's sets (sessionSurfaces: stand-ins until painted, never freed here) and draw as High until told
- * (graphics). Their materials are made after the slabs', so they draw after the slabs: three orders a frame's opaque
+ * The bark wears the session's set (sessionSurfaces: a stand-in until painted, never freed here). The mask and the needle
+ * card are the probe's own (R12b-1, ownTexture): at a first start the session's are still stand-ins of no grass and
+ * clear cards, which would time bare ground and cards that draw nothing. They are made here, sent up as any texture of
+ * the probe's is (the session's upload pacer, which holds the session's sets while the test runs, never holds them), put
+ * into no session set, and freed with the scene. Both draw as High until told (graphics). Their materials are made after the slabs', so they draw after the slabs: three orders a frame's opaque
  * draws by material first. Exported for its test.
  */
 export function buildProbeScene(aspect: number): ProbeScene {
@@ -230,6 +297,12 @@ export function buildProbeScene(aspect: number): ProbeScene {
   /** The tree's two meshes, its bark and its cards: one instance each, unculled as every mesh of the test is (R15j). */
   const treeMeshes = tree.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh);
   for (const t of treeMeshes) t.frustumCulled = false;
+  const growth = (grass.material as THREE.Material).userData.grass as GrassUniforms;
+  const mask = ownTexture(ownMaskTexels(), growth.uMask.value);
+  growth.uMask.value = mask;
+  const needles = (tree.getObjectByName(`trees:${TREE_SHAPE}:leaves`) as THREE.Mesh).material as THREE.MeshStandardMaterial;
+  const card = ownTexture(ownCardTexels(), needles.map!);
+  needles.map = card; // the tree's own material (buildTree's): no other card changes
   scene.add(grass, tree);
   /** Every thing in the scene that hears the sky and the graphics values: the grass and the tree (look page's awareIn). */
   const aware = awareIn(scene);
@@ -275,8 +348,10 @@ export function buildProbeScene(aspect: number): ProbeScene {
       groundGeo.dispose();
       tex.dispose();
       sun.shadow.dispose(); // its map and map pass
-      // The grass's and the tree's own: geometries, materials, the tree's instance matrices and colours. Their maps and
-      // the grass's mask are the session's sets (Surfaces owns them, and the next run wears them): never freed here.
+      // The grass's and the tree's own: geometries, materials, the tree's instance matrices and colours, and the probe's
+      // mask and card. The bark's maps are the session's set (Surfaces owns it, and the next run wears it): never freed here.
+      mask.dispose();
+      card.dispose();
       grass.geometry.dispose();
       (grass.material as THREE.Material).dispose();
       for (const t of treeMeshes) {
