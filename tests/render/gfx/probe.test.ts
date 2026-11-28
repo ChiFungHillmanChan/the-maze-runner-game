@@ -79,10 +79,12 @@ test('A9: the slabs and the ground come with bounding spheres that hold every in
 /**
  * The layers of slab a pixel of the test's view is covered by, from the slab layout alone: a ray through each pixel's
  * centre on a `w` x `h` grid, and each slab whose front face it meets between the camera's near and far planes (each
- * slab, turned or not, is a box aligned with the axes, so a slab test suffices). The mean over the pixels, and the share
- * of the pixels any slab covers.
+ * slab, turned or not, is a box aligned with the axes, so a slab test suffices). The mean over the pixels (`mean`), the
+ * share of the pixels any slab covers (`covered`), and the mean of the layers shaded (`shaded`): those that pass the
+ * depth test as the one draw meets them, in the instances' order, each nearer than every one before it (three's
+ * LessEqualDepth).
  */
-function slabLayers(kit: ReturnType<typeof buildProbeScene>, w: number, h: number): { mean: number; covered: number } {
+function slabLayers(kit: ReturnType<typeof buildProbeScene>, w: number, h: number): { mean: number; covered: number; shaded: number } {
   const camera = kit.camera;
   camera.updateMatrixWorld();
   const slabs = kit.scene.children.find((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh && o.castShadow)!;
@@ -99,13 +101,13 @@ function slabLayers(kit: ReturnType<typeof buildProbeScene>, w: number, h: numbe
   const ahead = camera.getWorldDirection(new THREE.Vector3());
   const o = camera.position.toArray();
   const d = new THREE.Vector3();
-  let layers = 0, covered = 0;
+  let layers = 0, covered = 0, shaded = 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       d.set(((x + 0.5) / w) * 2 - 1, 1 - ((y + 0.5) / h) * 2, 0.5).unproject(camera).sub(camera.position).normalize();
       const dir = d.toArray();
       const depthPer = d.dot(ahead); // view depth per unit along the ray
-      let n = 0;
+      let n = 0, nearest = Infinity;
       for (let i = 0; i < slabs.count; i++) {
         let near = -Infinity, far = Infinity;
         for (let k = 0; k < 3; k++) {
@@ -114,19 +116,26 @@ function slabLayers(kit: ReturnType<typeof buildProbeScene>, w: number, h: numbe
           far = Math.min(far, Math.max(a, b));
         }
         const depth = near * depthPer;
-        if (near <= far && near > 0 && depth >= camera.near && depth <= camera.far) n++;
+        if (near <= far && near > 0 && depth >= camera.near && depth <= camera.far) {
+          n++;
+          if (depth <= nearest) {
+            shaded++;
+            nearest = depth;
+          }
+        }
       }
       layers += n;
       if (n > 0) covered++;
     }
   }
-  return { mean: layers / (w * h), covered: covered / (w * h) };
+  return { mean: layers / (w * h), covered: covered / (w * h), shaded: shaded / (w * h) };
 }
 
-test('R6-8: the calibrated scene stays as calibrated: its draws, its triangles and the layers a pixel is covered by', () => {
+test('R6-8: the calibrated scene stays as calibrated: its draws, its triangles, the layers a pixel is covered by and shades, its material, its shadow and its ground', () => {
   // Calibrated against the game's own views timed as the test times its frames (R6-8): the test's High at 1.07 times
-  // the game's, Medium at 0.86. A change to the slabs' count, size, height or spacing, or to the view, moves its cost:
-  // it is calibrated again (the like-for-like table in the task 6 report) and these numbers are pinned anew.
+  // the game's, Medium at 0.86. A change to the slabs' count, size, height, spacing or order, their material or its
+  // map, the sun's shadow box, the ground, or the view, moves its cost: it is calibrated again (the like-for-like table
+  // in the task 6 report) and these numbers are pinned anew.
   const kit = buildProbeScene(16 / 9);
   try {
     const drawn = (cast: boolean): { name: string; triangles: number }[] => {
@@ -144,9 +153,25 @@ test('R6-8: the calibrated scene stays as calibrated: its draws, its triangles a
     expect(drawn(true)).toEqual([{ name: 'slabs', triangles: 24_000 }]); // the shadow pass's one draw
     // The overdraw: the camera stands in a clear corridor four metres wide, which shows the sky and the ground far
     // off down its middle; either side, wall behind wall.
-    const { mean, covered } = slabLayers(kit, 128, 72);
+    const { mean, covered, shaded } = slabLayers(kit, 128, 72);
     expect(mean).toBeCloseTo(3.536, 2); // layers of slab, over every pixel
     expect(covered).toBeCloseTo(0.629, 2); // the pixels any slab covers
+    expect(shaded).toBeCloseTo(0.629, 2); // the layers shaded: one where any, the near rows drawn first, so the rest fail the depth test
+    // What each shaded layer costs: the slabs' one material and its map, and the ground's share of the same.
+    const slabs = kit.scene.children.find((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh && o.castShadow)!;
+    const ground = kit.scene.children.find((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh && !o.castShadow)!;
+    const mat = slabs.material as THREE.MeshStandardMaterial;
+    expect(mat.type).toBe('MeshStandardMaterial');
+    expect(ground.material).toBe(mat);
+    const map = (mat.map as THREE.DataTexture).image;
+    expect([map.width, map.height]).toEqual([512, 512]);
+    expect((ground.geometry as THREE.PlaneGeometry).parameters).toMatchObject({ width: 200, height: 200 });
+    const at = new THREE.Matrix4();
+    ground.getMatrixAt(0, at);
+    expect(new THREE.Vector3().setFromMatrixPosition(at).toArray()).toEqual([4, 0, -60]);
+    // The shadow pass's box: what of the slabs it draws, and at what texels to the metre.
+    const box = kit.sun.shadow.camera;
+    expect([box.left, box.right, box.bottom, box.top, box.near, box.far]).toEqual([-60, 60, -60, 60, 1, 250]);
   } finally {
     kit.dispose();
   }
