@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
+import { ATTIRE_LAYERS, PEOPLE_SETS } from '../gfx/paint/peopleSets';
+import type { TexelSet } from '../gfx/paint/pbr';
 import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
 
@@ -51,8 +53,10 @@ export const LID_LIFT = 0.002;
  */
 export const PUPIL_SINK = 0.004;
 
-/** Task 2's painted stand-ins (its layerStandIns): the skin and hair layers' mean roughness and the hair's flat albedo (sRGB, 0-255). */
-const PAINTED = { skinRough: 0.5548, hairRough: 0.5012, hairFlat: 244 } as const;
+/** The attire set's painted stand-in of a layer (its layerStandIns), by the layer's name: its mean roughness and flat albedo (sRGB, 0-255). */
+const standIn = (layer: (typeof ATTIRE_LAYERS)[number]) => (PEOPLE_SETS.attire as TexelSet).layerStandIns![ATTIRE_LAYERS.indexOf(layer)];
+/** The skin and hair layers' mean roughness and the hair's flat albedo (its grey's one channel), as the attire set paints them. */
+const PAINTED = { skinRough: standIn('skin').rough, hairRough: standIn('hair').rough, hairFlat: standIn('hair').flat[0] } as const;
 
 /**
  * A kind of the face's look, as the body's RoleLook takes it: roughness, three's specular intensity (F0 0.04 · spec, F90

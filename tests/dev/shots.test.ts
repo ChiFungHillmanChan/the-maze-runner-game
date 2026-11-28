@@ -181,7 +181,10 @@ test('R3-16: the shots page turns the shader-error check off before the run is b
 });
 
 test('the people views are one block after every view before them, and the ending is still shot last', () => {
-  const PEOPLE = ['people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast', 'people-dusk', 'people-sit', 'people-night', 'people-scream'] as const;
+  const PEOPLE = [
+    'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast', 'people-dusk', 'people-sit', 'people-night', 'people-scream',
+    'people-crown',
+  ] as const;
   const i = SHOTS.indexOf('people-breakfast');
   expect(SHOTS.slice(i, i + PEOPLE.length)).toEqual(PEOPLE);
   expect(i).toBeGreaterThan(SHOTS.indexOf('exit-day'));   // stage 1b Task 9's block stays before it, unchanged

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { LayeredMaps } from '../../../src/render/figure/bodyMaterial';
 import type { CardSet, TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PAINT_NAMES, paintAll, type PaintKey } from '../../../src/render/gfx/painters';
@@ -505,17 +506,6 @@ test("a run's end (P8): each painted texture freed on the GPU is uploaded again 
 
 // ---- Layered sets: layers(), each map of a set's tiles as one texture array ------------------------------------------
 
-/**
- * The body material's LayeredMaps (render/figure/bodyMaterial), as that file has it; until the two meet, a copy of its
- * shape, so the typecheck holds a LayeredSet to it.
- */
-interface BodyLayeredMaps {
-  readonly map: THREE.IUniform<THREE.Texture>;
-  readonly normalMap: THREE.IUniform<THREE.Texture>;
-  readonly roughnessMap: THREE.IUniform<THREE.Texture>;
-  readonly metres: number;
-}
-
 const attire = PEOPLE_SETS.attire as TexelSet;
 
 /** Every texture each map of a layered set is set up as, stand-in or painted. */
@@ -540,7 +530,7 @@ const pin = (l: LayeredSet): unknown[] => [l.map, l.normalMap, l.roughnessMap, .
 
 test("a layered set stands in as 1 x 1 x 5, each layer at its own painted mean, and is the same object every time", async () => {
   const surfaces = new Surfaces('high', null), l = surfaces.layers('attire');
-  const asMaps: BodyLayeredMaps = l; // the body material takes it as it is
+  const asMaps: LayeredMaps = l; // the body material (render/figure/bodyMaterial) takes it as it is: the typecheck holds the two together
   expect(asMaps).toBe(l);
   expect(surfaces.layers('attire')).toBe(l);
   expect([l.layers, l.metres]).toEqual([5, 0.25]);

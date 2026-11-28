@@ -290,7 +290,7 @@ export class Game {
       this.exitProp.showBeyond(true);
       openExitWall(this.maze, true);
     };
-    this.compileAll();
+    void this.compileAll();
     // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
     // morning of day 1 at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
     // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
@@ -494,15 +494,16 @@ export class Game {
    * off change every lit shader.
    */
   private keepQuality(played: number): void {
-    if (this.opts.graphics.frame(played)) this.compileAll();
+    if (this.opts.graphics.frame(played)) void this.compileAll();
   }
 
   /**
    * Compiles every material in the scene, the Husks' and the veil's too, so nightfall and the first hide never stall
-   * on a shader compile, without waiting on each shader where the browser can (compileAsync).
+   * on a shader compile, without waiting on each shader where the browser can (compileAsync). Settles once the shaders
+   * are ready: the people show their figures only then (PeopleSystem).
    */
-  private compileAll(): void {
-    void this.night.warmUp(() => this.view.compile());
+  private compileAll(): Promise<unknown> {
+    return this.night.warmUp(() => this.view.compile());
   }
 
   private update(dt: number, paused: PauseReason | null): void {

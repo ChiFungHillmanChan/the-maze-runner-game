@@ -10,6 +10,7 @@ import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleSta
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
 import type { NpcPose } from '../people/routine';
 import type { CharacterKit } from '../render/characters';
+import { QUIET_TIMEOUT_MS, settleWithin } from '../render/gfx/startup';
 import { PeopleView, type ShownPose } from '../render/people';
 import type { Tier } from '../render/quality';
 import type { StagePose } from '../story/director';
@@ -22,6 +23,12 @@ import type { RunSystem, StepFrame } from './system';
 /** What a talk needs of its panel (ui/dialogue DialoguePanel). */
 export type TalkPanel = Pick<DialoguePanel, 'open' | 'close' | 'isOpen' | 'onChoose' | 'onClose'>;
 
+/**
+ * The longest the figures wait for the kit's compile, in ms of page time: the graphics load test's bound (R22c), so a
+ * compile that never settles holds the people no longer than it holds the load's test.
+ */
+export const COMPILE_DEADLINE_MS = QUIET_TIMEOUT_MS;
+
 /** What the people need of a run (Game). */
 export interface PeopleHost {
   readonly seed: number;
@@ -30,8 +37,11 @@ export interface PeopleHost {
   readonly camera: THREE.Camera;
   /** The characters, loading since the page opened (ruling C8). The figures join once they are in; a failure leaves none. */
   readonly characters: Promise<CharacterKit>;
-  /** Compiles every material in the scene (Game.compileAll), so the figures' first sight doesn't stall. */
-  compile(): void;
+  /**
+   * Compiles every material in the scene (Game.compileAll), so the figures' first sight doesn't stall; settles once the
+   * programs are built. Nobody is shown until it has (ruling (a)), or COMPILE_DEADLINE_MS on.
+   */
+  compile(): Promise<unknown>;
   /** The clock's time now. */
   timePoint(): TimePoint;
   /** Game seconds per real second (Game.timeScale): a step's dt is real seconds. */
@@ -122,6 +132,8 @@ export class PeopleSystem implements RunSystem {
   readonly sim: PeopleSim;
   readonly view = new PeopleView();
   private ended = false;
+  /** Clears the compile deadline's timer (compiledWithin), so an ended run hears nothing from it. */
+  private stopDeadline: () => void = () => {};
   /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
   private figuresIn = false;
   /** The talk open now: who with, its session, and where they stand. */
@@ -145,11 +157,38 @@ export class PeopleSystem implements RunSystem {
     host.characters.then((kit) => {
       if (this.ended) return;
       this.view.setKit(kit);
-      this.figuresIn = true;
-      host.compile();
+      // Nobody is drawn, or answers, until the kit's programs are built (ruling (a)): their compile would hitch in play.
+      const ready = this.compiledWithin(host);
+      this.view.holdUntil(ready);
+      void ready.then(() => {
+        if (!this.ended) this.figuresIn = true;
+      });
     }, () => {});
     host.dialogue.onChoose = (shown) => this.choose(shown);
     host.dialogue.onClose = () => this.walkAway();
+  }
+
+  /**
+   * The kit's compile (host.compile), settled, or COMPILE_DEADLINE_MS of page time on, whichever comes first: a compile
+   * that never settles must not keep the people away for the run. A compile that throws counts as settled at once. Either
+   * is logged, once; the figures then show and answer, their programs built as they are first drawn.
+   */
+  private compiledWithin(host: PeopleHost): Promise<void> {
+    let compiled: Promise<unknown>;
+    try {
+      compiled = host.compile();
+    } catch (e) {
+      console.error('people: the kit\'s compile threw; the figures show without it', e);
+      return Promise.resolve();
+    }
+    return settleWithin(compiled, COMPILE_DEADLINE_MS, (fn, ms) => {
+      const timer = setTimeout(() => {
+        if (!this.ended) console.warn(`people: the kit's compile has not settled in ${ms / 1000} s; the figures show without it`);
+        fn();
+      }, ms);
+      this.stopDeadline = () => clearTimeout(timer);
+      return this.stopDeadline;
+    });
   }
 
   /**
@@ -297,6 +336,7 @@ export class PeopleSystem implements RunSystem {
 
   dispose(): void {
     this.ended = true;
+    this.stopDeadline();
     this.end();
     // Out of the scene first: the run's scene disposal frees every geometry it holds, the figures' shared buffers too.
     this.view.removeFromParent();
