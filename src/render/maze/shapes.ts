@@ -17,6 +17,8 @@ export const CAP_W = 0.94;
 /** The plinth stands from the floor this high, and this far proud of each face. */
 export const PLINTH_H = 0.44;
 export const PLINTH_OUT = 0.07;
+/** The plinth stops this far short of the body's end at each end. */
+export const PLINTH_END_GAP = 0.002;
 /** The stone's courses repeat every TILE metres (the cap and plinth's course maths); UVs themselves are in metres. */
 export const TILE = 4;
 
@@ -44,10 +46,12 @@ function part(len: number, bottom: number, top: number, width: number, aPart: nu
 /**
  * A wall `len` long along x, `thick` thick and `height` tall, from y = -SUNK to `height`, centred on x = z = 0. UVs are in
  * metres (sides along and up, ends across and up, tops x and z), each face flat on its plane as render/maze.ts's stone is
- * mapped, so courses line up from wall to wall. The attribute `aPart` marks 0 the wall, 1 the cap, 2 the plinth.
+ * mapped. They are local to the piece (its own x, y and z): whether a mesh samples the stone by these or by its world position,
+ * so courses line up from wall to wall, is Task 7's patch to decide. The attribute `aPart` marks 0 the wall, 1 the cap, 2 the plinth.
  *
  * `dressed` adds the cap over the top CAP_H (the top stays at `height`), CAP_W · `thick` / WALL_T wide, and the plinth from the
- * floor to PLINTH_H, `thick` + 2 · PLINTH_OUT wide, so a wall costs 12 triangles bare and 36 dressed; the body then ends where
+ * floor to PLINTH_H, `thick` + 2 · PLINTH_OUT wide and PLINTH_END_GAP shorter at each end (so its end faces are never coplanar with the
+ * body's: no z-fight on a free end or beside a gate gap), so a wall costs 12 triangles bare and 36 dressed; the body then ends where
  * the cap begins, so no two faces share a plane. `trim` makes the cap and plinth that much narrower each side and lower, for
  * a piece that moves: it never shares a face with a static neighbour's. The plinth is part of the wall's own geometry, so it
  * rides the piece wherever applyPoses takes it (SR-6a); a gate, a door or a lock, which have none, are pieceGeo.
@@ -59,7 +63,7 @@ export function wallGeo(len: number, thick: number, height: number, dressed: boo
     const capTop = height - trim, capBottom = capTop - CAP_H;
     parts.push(part(len, -SUNK, capBottom, thick, 0));
     parts.push(part(len, capBottom, capTop, (CAP_W * thick) / CONFIG.WALL_T - 2 * trim, 1));
-    parts.push(part(len, 0, PLINTH_H - trim, thick + 2 * PLINTH_OUT - 2 * trim, 2));
+    parts.push(part(len - 2 * PLINTH_END_GAP, 0, PLINTH_H - trim, thick + 2 * PLINTH_OUT - 2 * trim, 2));
   }
   const g = parts.length === 1 ? parts[0] : mergeGeometries(parts)!;
   for (const p of parts) if (p !== g) p.dispose();
@@ -79,9 +83,18 @@ export function pieceGeo<G extends THREE.BufferGeometry>(g: G): G {
   return g;
 }
 
+/** Every rock fits in a sphere this big about its origin (the mockup's noise pushes a vertex out by at most 1 + lump, 1.22; the
+ * cuts and the squash only pull in). In practice a rock reaches about 1.14 across and 0.94 up, so this is the safe size. */
+export const ROCK_RADIUS = 1.22;
+
 /**
  * The mockup's rockGeo(seed, 0.85, 0.22, 1, 6): an icosahedron of 80 triangles pushed about by noise, cut by six planes and a
  * flat bed to lie on, squashed to 0.85 high, with smooth normals and UVs box-projected per triangle (no smearing).
+ *
+ * Its origin is the lump's CENTRE, not the floor, and its size is within ROCK_RADIUS of it (never "radius 1"). The flat bed it
+ * lies on is below the origin by a distance that differs from seed to seed (about 0.26 to 0.42): it is `rockBed(geometry)`, in
+ * the unscaled geometry's units, so a rock scaled by `s` stands on the floor with its origin `s · rockBed(g)` up, and its top is
+ * `s · rockTop(g)` above that origin. Wall clearance, rubble sizes and burrow clearance use ROCK_RADIUS · s from the origin.
  */
 export function rockGeo(seed: number): THREE.BufferGeometry {
   const flat = 0.85, lump = 0.22, cuts = 6;
@@ -120,8 +133,16 @@ export function rockGeo(seed: number): THREE.BufferGeometry {
     }
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.computeBoundingBox();
+  g.userData.rockBed = -g.boundingBox!.min.y;
+  g.userData.rockTop = g.boundingBox!.max.y;
   return g;
 }
+
+/** How far below its origin the rock `g` (a rockGeo's geometry or a clone of it) has its flat bed, unscaled: always positive. */
+export const rockBed = (g: THREE.BufferGeometry): number => g.userData.rockBed as number;
+/** How far above its origin the rock `g`'s top is, unscaled. */
+export const rockTop = (g: THREE.BufferGeometry): number => g.userData.rockTop as number;
 
 /**
  * The mockup's chunkyBox on a RoundedBoxGeometry(1, 1, 1, 1, 0.035) (108 triangles): a unit stone, its corners rounded, its

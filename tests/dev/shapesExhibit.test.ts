@@ -26,7 +26,7 @@ test('everything stands on the floor, in front of the wall, in the eye\'s view',
   for (const m of meshes) {
     if (m.name === 'shapes:floor' || m.name === 'shapes:wall') continue;
     const b = new THREE.Box3().setFromObject(m);
-    expect(b.min.y, m.name).toBeCloseTo(0, 5);
+    expect(b.min.y, m.name).toBeCloseTo(0, 5); // standOn lifts each by its own bed (rockBed for a rock): none floats or sinks
     expect(b.min.z, m.name).toBeGreaterThan(named('wall').position.z + 0.37); // clear of the plinth's face
   }
   expect(shapes.eye[2]).toBeGreaterThan(named('wall').position.z);

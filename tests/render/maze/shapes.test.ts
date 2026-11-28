@@ -3,7 +3,8 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { lockGeometry } from '../../../src/render/locks';
 import {
-  CAP_H, CAP_W, PLINTH_H, PLINTH_OUT, SUNK, TILE, cardGeo, chunkyBox, pieceGeo, plantGeo, rockGeo, tuftGeo, wallGeo,
+  CAP_H, CAP_W, PLINTH_END_GAP, PLINTH_H, PLINTH_OUT, ROCK_RADIUS, SUNK, TILE, cardGeo, chunkyBox, pieceGeo, plantGeo, rockBed,
+  rockGeo, rockTop, tuftGeo, wallGeo,
 } from '../../../src/render/maze/shapes';
 
 // The maze's shapes: the sunk wall with its cap and plinth, rocks, stones, tufts and cards. What each costs, where it stands,
@@ -215,4 +216,85 @@ test('a card is a unit quad, its origin at the bottom centre, or its top centre 
       expect(uv.getY(i)).toBeCloseTo(p.getY(i) - foot, 6);
     }
   }
+});
+
+test('the plinth stops short of the body\'s ends, so no two end faces share a plane (a free end, a gate gap)', () => {
+  const g = wallGeo(4.57, 0.6, 30, true), plinth = partBox(g, 2), body = partBox(g, 0), cap = partBox(g, 1);
+  expect(PLINTH_END_GAP).toBeGreaterThanOrEqual(0.0015);
+  expect(body.max.x - plinth.max.x).toBeGreaterThanOrEqual(0.0015);
+  expect(plinth.min.x - body.min.x).toBeGreaterThanOrEqual(0.0015);
+  expect(plinth.max.x - plinth.min.x).toBeCloseTo(4.57 - 2 * PLINTH_END_GAP, 5);
+  // the cap is over the body's top and never beside its end faces: it has no coplanar end face to fight with either
+  expect(cap.min.y).toBeGreaterThanOrEqual(body.max.y - 1e-5);
+});
+
+test('a rock\'s extents are a contract: within ROCK_RADIUS of its origin, its bed and top known per seed', () => {
+  expect(ROCK_RADIUS).toBe(1.22);
+  const beds: number[] = [];
+  for (let seed = 1; seed <= 60; seed++) {
+    const g = rockGeo(seed), b = box(g), p = g.getAttribute('position');
+    expect(rockBed(g)).toBeCloseTo(-b.min.y, 6);
+    expect(rockTop(g)).toBeCloseTo(b.max.y, 6);
+    expect(rockBed(g)).toBeGreaterThan(0.2); // the origin is the lump's centre: the bed lies below it, never at it
+    expect(rockTop(g)).toBeLessThan(ROCK_RADIUS);
+    let reach = 0;
+    for (let i = 0; i < p.count; i++) reach = Math.max(reach, Math.hypot(p.getX(i), p.getY(i), p.getZ(i)));
+    expect(reach).toBeLessThanOrEqual(ROCK_RADIUS);
+    beds.push(rockBed(g));
+  }
+  expect(new Set(beds.map((v) => v.toFixed(3))).size).toBeGreaterThan(10); // the bed differs from seed to seed
+  expect(rockBed(rockGeo(5).clone())).toBe(rockBed(rockGeo(5))); // a clone keeps it
+});
+
+/** The triangles' own face normals (from the winding) agree with the normals stored on the vertices (a triangle the cuts have flattened to nothing has no side to disagree). */
+function windingDisagreements(g: THREE.BufferGeometry): number {
+  let bad = 0;
+  const p = g.getAttribute('position'), n = g.getAttribute('normal'), idx = g.index;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), f = new THREE.Vector3(), s = new THREE.Vector3();
+  for (let t = 0; t < (idx ? idx.count : p.count) / 3; t++) {
+    const [i, j, k] = idx ? [idx.getX(3 * t), idx.getX(3 * t + 1), idx.getX(3 * t + 2)] : [3 * t, 3 * t + 1, 3 * t + 2];
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, j); c.fromBufferAttribute(p, k);
+    f.crossVectors(b.sub(a), c.sub(a));
+    if (f.lengthSq() < 1e-10) continue;
+    s.fromBufferAttribute(n, i).add(new THREE.Vector3().fromBufferAttribute(n, j)).add(new THREE.Vector3().fromBufferAttribute(n, k));
+    if (f.dot(s) <= 0) bad++;
+  }
+  return bad;
+}
+const windingAgrees = (g: THREE.BufferGeometry): boolean => windingDisagreements(g) === 0;
+
+test('normals point out: a wall\'s winding agrees with its stored normals, a rock\'s and a stone\'s face away from the centre', () => {
+  for (const g of [wallGeo(4.57, 0.6, 30, true), wallGeo(4.57, 0.6, 30, false), wallGeo(4.57, 0.58, 30, true, 0.005)]) expect(windingAgrees(g)).toBe(true);
+  const outward = (g: THREE.BufferGeometry): number => {
+    const p = g.getAttribute('position'), n = g.getAttribute('normal');
+    let worst = Infinity;
+    for (let i = 0; i < p.count; i++) worst = Math.min(worst, n.getX(i) * p.getX(i) + n.getY(i) * p.getY(i) + n.getZ(i) * p.getZ(i));
+    return worst;
+  };
+  for (const seed of [1, 5, 18, 31, 44, 60]) {
+    expect(outward(rockGeo(seed))).toBeGreaterThanOrEqual(0);
+  }
+  // The mockup's plane cuts fold a triangle or two on 3 seeds in 60 (never more than 2 of the 80): pinned, not fixed (the rock is verbatim).
+  for (let seed = 1; seed <= 60; seed++) expect(windingDisagreements(rockGeo(seed))).toBeLessThanOrEqual(2);
+  for (const seed of [3, 11]) {
+    expect(outward(chunkyBox(seed))).toBeGreaterThanOrEqual(0);
+    expect(windingAgrees(chunkyBox(seed))).toBe(true);
+  }
+});
+
+test('a tuft\'s hand-written normals lean up (y > 0) and are unit, as the blades they sit on face', () => {
+  const g = tuftGeo(), n = g.getAttribute('normal');
+  for (let i = 0; i < n.count; i++) {
+    expect(n.getY(i)).toBeGreaterThan(0);
+    expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 2);
+  }
+});
+
+test('a plant\'s normals are unit and each card\'s face looks up and out: its stored normal agrees with its winding', () => {
+  const g = plantGeo(), n = g.getAttribute('normal');
+  expect(windingAgrees(g)).toBe(true);
+  for (let i = 0; i < n.count; i++) expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 5);
+  // at each card's root (v = 0) the card rises steeply and arches over, so its normal looks mostly outward from the root
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < n.count; i++) if (uv.getY(i) === 0) expect(Math.hypot(n.getX(i), n.getZ(i))).toBeGreaterThan(0.5);
 });
