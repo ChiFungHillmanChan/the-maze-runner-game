@@ -5,9 +5,9 @@ import { FOG_FIRST_TONEMAPPING, FOG_TAIL, STOCK_TONEMAPPING } from '../../../src
 import { presetValues } from '../../../src/render/gfx/settings';
 import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y } from '../../../src/render/husk/pure/frame';
-import { CORE_I, CRACK, HALO, fogLeft, glowPeak, haloA, holeAt, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
+import { CORE_GONE, CORE_I, CRACK, HALO, coreFade, fogLeft, glowPeak, haloA, holeAt, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
 import {
-  HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, glf, huskHears, huskMaterials, type HuskMaterials,
+  CORE_FADE, HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, glf, huskHears, huskMaterials, type HuskMaterials,
 } from '../../../src/render/husk/materials';
 import { fixtureLayout } from '../../../src/render/maze/pure/layout';
 import { CANYON, layoutTexture, mazeMaterials } from '../../../src/render/maze/stone';
@@ -90,6 +90,14 @@ const smoothstep = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 };
+
+/** HALO_FOG run as JS (fogDensity, z), with CORE_FADE's coreFade and GLSL's smoothstep in scope. */
+function haloFogJs(): (d: number, z: number) => number {
+  const js = (src: string): string => /\{([\s\S]*)\}/.exec(src)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
+  const fade = new Function('x', 'smoothstep', js(CORE_FADE)) as (x: number, s: typeof smoothstep) => number;
+  const fog = new Function('fogDensity', 'z', 'smoothstep', 'coreFade', js(HALO_FOG)) as (d: number, z: number, s: typeof smoothstep, c: (x: number) => number) => number;
+  return (d, z) => fog(d, z, smoothstep, (x) => fade(x, smoothstep));
+}
 
 describe('the programs', () => {
   test('five programs, each keyed apart', () => {
@@ -277,7 +285,8 @@ describe('the glow', () => {
       'float hg = crack * ( uGlow.x * exp( - hd / max( uGlow.y, 0.01 ) ) + uGlow.w );',
       'vec3 toC = ( uCore - vObj ) / max( hd, 1e-3 );',
       'float hw = uGlow.z * exp( - hd / 0.1 ) * clamp( dot( normalize( vObjN ), toC ) * 0.6 + 0.4, 0.0, 1.0 );',
-      'totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * clamp( hg + hw, 0.0, 1.0 );',
+      'float hs = clamp( hg + hw, 0.0, 1.0 );',
+      'totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * hs;',
     ]) expect(glow, line).toContain(line);
     // Added once, after three's emissive and before the lights read it.
     expect(fs.indexOf('totalEmissiveRadiance += uGlowCol')).toBeLessThan(fs.indexOf('RE_Direct( directLight,'));
@@ -370,9 +379,8 @@ describe('the core and the halo', () => {
     expect(halo.vertexShader).toContain(HALO_FOG);
     expect(halo.vertexShader).toContain('vAtt = haloFog( z );');
     // HALO_FOG is three's FogExp2 factor at the view depth, short of the tail (Task 8's tail: the next test).
-    const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
-    const haloFog = new Function('fogDensity', 'z', 'smoothstep', body) as (d: number, z: number, s: typeof smoothstep) => number;
-    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z, smoothstep)).toBeCloseTo(fogLeft(z, d, null), 12);
+    const haloFog = haloFogJs();
+    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z)).toBeCloseTo(fogLeft(z, d, null), 12);
     expect(HALO_FOG).toMatch(/^float haloFog\( float z \) \{/);
   });
 
@@ -383,16 +391,74 @@ describe('the core and the halo', () => {
     expect(FOG_FIRST_TONEMAPPING).toContain(`smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * vFogDepth )`);
     expect(halo.vertexShader).toContain(HALO_FOG);
     expect(Object.keys(halo.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI', 'uSize']);
-    // The shader's own function, run: fogLeft(z, density, FOG_TAIL) at every depth, through the tail and past it.
-    const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
-    const haloFog = new Function('fogDensity', 'z', 'smoothstep', body) as (d: number, z: number, s: typeof smoothstep) => number;
+    // The shader's own function, run: fogLeft(z, density, FOG_TAIL) times the core's own fade at every depth, through the tail and past it.
+    expect(HALO_FOG).toContain('* coreFade( x );');
+    expect(halo.vertexShader.indexOf(CORE_FADE)).toBeGreaterThan(0);
+    expect(halo.vertexShader.indexOf(CORE_FADE)).toBeLessThan(halo.vertexShader.indexOf(HALO_FOG));
+    const haloFog = haloFogJs();
     const night = 0.05824;
     for (const [d, z] of [[night, 3], [night, 10], [night, 20], [night, 31.7], [night, 32], [night, 33.5], [night, 34.8], [night, 40], [0.03, 31], [0.00025, 5]]) {
-      expect(haloFog(d, z, smoothstep), `${d} at ${z} m`).toBeCloseTo(fogLeft(z, d, FOG_TAIL), 12);
+      expect(haloFog(d, z), `${d} at ${z} m`).toBeCloseTo(fogLeft(z, d, FOG_TAIL) * coreFade(z, d, FOG_TAIL), 12);
     }
-    expect(haloFog(night, FOG_TAIL.to / night, smoothstep)).toBe(0); // gone where the core is
+    expect(haloFog(night, CORE_GONE / night)).toBe(0); // gone where the core is
+    expect(haloFog(night, FOG_TAIL.to / night)).toBe(0);
     expect(fogLeft(FOG_TAIL.to / night, night, FOG_TAIL)).toBe(0);
     expect(core.fragmentShader).toContain('#include <tonemapping_fragment>'); // the core takes the tail through fog first's chunk
+  });
+
+  test('the core fades by its own tail, ahead of fog first\'s (Task 9 round 2): coreFade(fogDensity · vFogDepth) on c under FOG_EXP2, before the tone mapping, FOG_TAIL.from and CORE_GONE as constants', () => {
+    const { core } = huskMaterials();
+    const fs = core.fragmentShader;
+    expect(CORE_FADE).toBe(`float coreFade( float x ) {\n  return 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(CORE_GONE)}, x );\n}`);
+    expect(fs).toContain(CORE_FADE);
+    const fade = '#if defined( USE_FOG ) && defined( FOG_EXP2 )\n  c *= coreFade( fogDensity * vFogDepth );\n  #endif';
+    expect(fs).toContain(fade);
+    expect(fs.indexOf('vec3 c = mix(')).toBeLessThan(fs.indexOf(fade));
+    expect(fs.indexOf(fade)).toBeLessThan(fs.indexOf('gl_FragColor = vec4( c, 1.0 );'));
+    expect(fs.indexOf(fade)).toBeLessThan(fs.indexOf('#include <tonemapping_fragment>')); // fog first mixes the fog in there, after
+    expect(fs.indexOf(CORE_FADE)).toBeLessThan(fs.indexOf('void main()'));
+    expect(fs.indexOf('#include <fog_pars_fragment>')).toBeLessThan(fs.indexOf(fade)); // fogDensity and vFogDepth declared
+    // No new uniform, define or key: the same five programs (the programs' tests), the core's uniforms as they were.
+    expect(Object.keys(core.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI']);
+    expect(core.defines ?? {}).toEqual({});
+    expect(core.customProgramCacheKey()).toBe(HUSK_KEYS.core);
+    // The shader's own function, run, is glow.ts's coreFade at every depth.
+    const fn = new Function('x', 'smoothstep', /\{([\s\S]*)\}/.exec(CORE_FADE)![1]) as (x: number, s: typeof smoothstep) => number;
+    const night = 0.05824;
+    for (const z of [0, 10, 30, 31.7, 32, 33, 33.9, 34, 35, 40]) expect(fn(night * z, smoothstep), `${z} m`).toBeCloseTo(coreFade(z, night, FOG_TAIL), 12);
+  });
+
+  test('the cracks and the wrap fade with the core (Task 9 fix round 1, H4): the stone\'s and the root\'s glow × coreFade(fogDensity · vFogDepth) under FOG_EXP2, before the lights and the mist, CORE_FADE as constants', () => {
+    const m = huskMaterials(), night = 0.05824;
+    const fade = '#if defined( USE_FOG ) && defined( FOG_EXP2 )\n  hs *= coreFade( fogDensity * vFogDepth );\n  #endif';
+    for (const [name, mat, key] of [['stone', m.stone, HUSK_KEYS.stone], ['root', m.root, HUSK_KEYS.root]] as const) {
+      const s = patched(mat), fs = s.fragmentShader, glow = after(fs, 'emissivemap_fragment');
+      // No new uniform, define or key: the patch's uniforms, three's own define and the key as they were.
+      expect(Object.keys(s.uniforms).sort(), name).toEqual(['uCore', 'uCoreI', 'uDim', 'uGlow', 'uGlowCol', 'uMist', 'uMistColor']);
+      expect(mat.defines, name).toEqual({ STANDARD: '' });
+      expect(mat.customProgramCacheKey(), name).toBe(key);
+      // The fade on the glow's clamped sum, once, then the sum into the emissive: the same factor the core's light takes.
+      expect(glow, name).toContain(fade);
+      expect(fs.split(fade), name).toHaveLength(2);
+      expect(glow.indexOf('float hs = clamp( hg + hw, 0.0, 1.0 );'), name).toBeLessThan(glow.indexOf(fade));
+      expect(glow.indexOf(fade), name).toBeLessThan(glow.indexOf('totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * hs;'));
+      expect(fs.indexOf(fade), name).toBeLessThan(fs.indexOf('RE_Direct( directLight,'));
+      expect(fs.indexOf(fade), name).toBeLessThan(fs.indexOf('#include <tonemapping_fragment>')); // fog first mixes the fog in there
+      // CORE_FADE once, before main(); fogDensity and vFogDepth are three's (fog_pars_fragment), written by fog_vertex.
+      expect(fs.split(CORE_FADE), name).toHaveLength(2);
+      expect(fs.indexOf(CORE_FADE), name).toBeLessThan(fs.indexOf('void main()'));
+      expect(fs.indexOf('#include <fog_pars_fragment>'), name).toBeLessThan(fs.indexOf(fade));
+      expect(THREE.ShaderChunk.fog_pars_fragment).toMatch(/varying float vFogDepth;[\s\S]*uniform float fogDensity;/);
+      expect(s.vertexShader, name).toContain('#include <fog_vertex>');
+      // The shader's own function, run, is glow.ts's coreFade at every depth: the cracks go where the core does.
+      const own = /float coreFade\( float x \) \{([\s\S]*?)\n\}/.exec(fs);
+      expect(own, name).not.toBeNull();
+      const fn = new Function('x', 'smoothstep', own![1]) as (x: number, s: typeof smoothstep) => number;
+      for (const z of [0, 10, 30, 31.7, 32, 33, 33.9, 34, 34.5, 34.85, 40]) {
+        expect(fn(night * z, smoothstep), `${name} at ${z} m`).toBeCloseTo(coreFade(z, night, FOG_TAIL), 12);
+      }
+      expect(fn(CORE_GONE, smoothstep), name).toBe(0);
+    }
   });
 
   test('the halo has fog uniforms to write: fogColor, fogDensity, fogNear and fogFar are its own clones, not UniformsLib\'s objects', () => {

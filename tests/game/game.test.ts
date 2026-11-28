@@ -27,6 +27,12 @@ import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
 import { WallDust } from '../../src/render/maze';
 import type { RunSummary } from '../../src/ui/menus';
+import { HUSK_POOL } from '../../src/game/nightFlow';
+import { HUSK_H } from '../../src/render/husk/pure/frame';
+import { HERD_NAME } from '../../src/render/husk/herd';
+import { huskMaterials } from '../../src/render/husk/materials';
+import { huskShape } from '../../src/render/husk/shape';
+import { disposeObjects } from '../../src/render/scene';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
 // layer (GameUi), the input and the pointer lock (Input, RunControl), the WebGL scene kit and the soundscape. A frame
@@ -316,7 +322,7 @@ function memoryKv(): KV & { writes: number } {
  * A New Game on seed 5 in slot 3 (or a Continue of `save`, on `kv`), driven a frame at a time; `writes` counts what went
  * into storage.
  */
-function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
+function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown> } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
   const ended: RunSummary[] = [], deaths: SaveData[] = [];
@@ -324,15 +330,22 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number } } = {}) {
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
     info: { render: { calls: 0, triangles: 0 } }, compiled: 0,
-    compileAsync(): Promise<void> {
+    /** At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard). */
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean }[],
+    compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
+      const beds = scene.getObjectByName('beds');
+      this.compiledWith.push({
+        cageCar: scene.getObjectByName('cageCar') !== undefined, goats: scene.getObjectByName('goats') !== undefined,
+        bed: beds !== undefined && beds.children.some((o) => (o as THREE.Mesh).isMesh),
+      });
       return Promise.resolve();
     },
   };
   const graphics = fakeGraphics();
   const audio = new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     hooks: { menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e), onDeath: (last: SaveData) => void deaths.push(last) },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -479,6 +492,96 @@ describe('Game.dispose', () => {
     for (const d of own) expect(d).toHaveBeenCalledOnce(); // the systems before the broken one were freed too
     expect(frames).toEqual([]); // and the frames stopped
   });
+
+  test("frees the Husks' herd after the systems, at the night's reset, before the scene goes; the next run draws on the session's Husk materials as they were", () => {
+    const m = huskMaterials(), shape = huskShape(), parts = ['stone', 'root', 'core', 'halo'] as const;
+    const mats: THREE.Material[] = [m.stone, m.root, m.core, m.halo, m.depth];
+    const maps = mats.flatMap((x) => Object.values(x).filter((v): v is THREE.Texture => (v as THREE.Texture | null)?.isTexture === true));
+    expect(maps.length).toBeGreaterThan(0);
+    const heard: string[] = [];
+    [...mats, ...maps].forEach((x, i) => x.addEventListener('dispose', () => void heard.push(`session ${i}`)));
+    const version = (): number[] => mats.map((x) => x.version);
+    const before = version();
+    const herdIn = (g: Game) => {
+      const root = g.view.scene.getObjectByName(HERD_NAME);
+      expect(root, 'the herd in the scene').toBeDefined();
+      return { root: root!, meshes: parts.map((p) => root!.getObjectByName(`${HERD_NAME}:${p}`) as THREE.InstancedMesh) };
+    };
+    /** A run on night 1, its Husks risen. */
+    const risen = () => {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      g.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt + 1));
+      r.tick();
+      expect(g.night.views().length).toBeGreaterThan(0);
+      return { r, g };
+    };
+
+    const { g } = risen(), herd = herdIn(g), own = herd.meshes.map((x) => x.geometry);
+    own.forEach((geo) => geo.addEventListener('dispose', () => void heard.push('own geometry')));
+    // Game.dispose's order, as it runs: the systems, the night's reset and dispose, then the scene (scene.ts's dispose
+    // frees what is left in it: disposeObjects(scene), stood in for here as the kit is).
+    const order: string[] = [];
+    for (const s of g.systems) vi.spyOn(s, 'dispose').mockImplementation(() => void order.push('system'));
+    const reset = g.night.reset.bind(g.night), free = g.night.dispose.bind(g.night);
+    vi.spyOn(g.night, 'reset').mockImplementation(() => (order.push('night.reset'), reset()));
+    vi.spyOn(g.night, 'dispose').mockImplementation(() => (order.push(`night.dispose, herd ${herd.root.parent ? 'in' : 'out'}`), free()));
+    vi.spyOn(g.view, 'dispose').mockImplementation(() => {
+      order.push(`view.dispose, herd ${herd.root.parent ? 'in' : 'out'}`);
+      disposeObjects(g.view.scene);
+    });
+    g.dispose();
+    expect(order).toEqual([...g.systems.map(() => 'system'), 'night.reset', 'night.dispose, herd in', 'view.dispose, herd out']);
+    expect(heard).toEqual(own.map(() => 'own geometry')); // the herd's own, never the session's
+    expect(herd.root.parent).toBeNull();
+    own.forEach((geo, k) => {
+      expect(geo.index, parts[k]).toBeNull(); // the shape's index and attributes let go of before the geometry's dispose
+      for (const a of Object.values(shape[parts[k]].attributes)) expect(Object.values(geo.attributes)).not.toContain(a);
+    });
+    // Idempotent: a second free does nothing.
+    heard.length = 0;
+    expect(() => g.night.dispose()).not.toThrow();
+    expect(heard).toEqual([]);
+    // A run put away before any Husk rose.
+    const early = rig();
+    early.tick(0);
+    const idle = herdIn(early.game).root;
+    expect(() => early.game.dispose()).not.toThrow();
+    expect(idle.parent).toBeNull();
+
+    // The next run: its herd draws on the session's materials and shape, not disposed and at the same version, so its
+    // compileAll finds their programs as they were (three acquires a program anew only for a material disposed, or at a
+    // new version or cache key); the shape's vertices are the same objects.
+    const next = rig(), h2 = herdIn(next.game);
+    next.tick(0);
+    expect(h2.root).not.toBe(herd.root);
+    expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
+    h2.meshes.forEach((x, k) => expect(x.geometry.getAttribute('position'), parts[k]).toBe(shape[parts[k]].getAttribute('position')));
+    // Its compileAll as at its start (Game's constructor runs one): every figure in the herd, on the session's materials.
+    let atCompile: { count: number; materials: unknown[] } | null = null;
+    next.renderer.compileAsync = function (this: { compiled: number }): Promise<void> {
+      this.compiled++;
+      atCompile = { count: h2.meshes[0].count, materials: h2.meshes.map((x) => x.material) };
+      return Promise.resolve();
+    };
+    void (next.game as unknown as { compileAll(): Promise<unknown> }).compileAll();
+    expect(atCompile).toEqual({ count: HUSK_POOL, materials: [m.stone, m.root, m.core, m.halo] });
+    // Its Husks rise and are drawn: half a second in, the rising ones are out of the floor.
+    next.game.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt + 1));
+    for (let i = 0; i < 30; i++) next.tick();
+    expect(next.game.night.views().length).toBeGreaterThan(0);
+    next.game.view.scene.updateMatrixWorld(); // the render's sync
+    type Fig = THREE.Object3D & { shown: boolean; bodyY: number };
+    const shown = next.game.view.scene.children.filter((o) => o.name === 'husk' && (o as Fig).shown) as Fig[];
+    // The herd's cull keeps those out of the floor; this rig's view tells no eye (its draw is renderer.render alone), so
+    // distance culls none here.
+    const seen = shown.filter((f) => f.bodyY + HUSK_H > 0);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(h2.meshes[0].count).toBe(seen.length); // the figures the night shows, drawn by the next run's herd
+    expect(heard).toEqual([]);
+    expect(version()).toEqual(before);
+    next.game.dispose();
+  });
 });
 
 describe('a catch', () => {
@@ -552,11 +655,26 @@ describe('the figures under a pause', () => {
   });
 });
 
+describe("jank-yard: the run's compile takes in the meshes its build adds after the early one", () => {
+  for (const [kit, characters] of [
+    ['never settles', () => new Promise<never>(() => {})],
+    ['rejects', () => Promise.reject(new Error('the kit failed to load'))],
+  ] as const) {
+    test(`a kit that ${kit}: before the first frame the run has asked to compile with the cage's car, a bed and the goats in the scene`, async () => {
+      const r = rig({ characters: characters() });
+      await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false }); // the early one, overlapping the build
+      expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
+      expect(frames).toHaveLength(1); // and no frame has run: the first is still asked for
+    });
+  }
+});
+
 describe('the run follows the GraphicsController', () => {
   test('the scene starts at its values, keep-smooth hears each frame drawn, and a recompile it asks for compiles', () => {
     const r = rig(), g = r.game;
     expect((g.view as unknown as { start: unknown }).start).toBe(LOW);
-    expect(r.renderer.compiled).toBe(1); // the build's own warm-up
+    expect(r.renderer.compiled).toBe(2); // the build's own warm-up: early, then once every system is built (jank-yard)
     r.tick(0);
     r.tick(50);
     r.control.pause = 'focus';
@@ -565,7 +683,7 @@ describe('the run follows the GraphicsController', () => {
     r.graphics.recompile = true; // shadows turned on or off
     r.tick(20);
     expect(r.graphics.played.map((s) => Math.round(s * 1000))).toEqual([0, 50, 0, 20]);
-    expect(r.renderer.compiled).toBe(2);
+    expect(r.renderer.compiled).toBe(3);
   });
 
   test('keep-smooth hears only the frames drawn, each with the play since the last one drawn', () => {

@@ -379,6 +379,10 @@ export class Game {
     this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
     if (opts.reload) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
     this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
+    // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
+    // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
+    // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
+    void this.compileAll();
   }
 
   /**
@@ -439,6 +443,7 @@ export class Game {
       () => this.control.dispose(),
       ...[...this.systems].reverse().map((s) => () => s.dispose()),
       () => this.night.reset(),
+      () => this.night.dispose(), // the Husks' herd out of the scene before view.dispose frees what is left in it
       () => this.soundscape.stop(),
       () => this.debug?.dispose(),
       () => this.nameEntry?.dispose(),

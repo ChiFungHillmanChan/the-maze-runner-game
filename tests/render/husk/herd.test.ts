@@ -1,14 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { awareIn } from '../../../src/render/gfx/aware';
+import { FOG_TAIL } from '../../../src/render/gfx/fogFirst';
 import { ShadowWarm } from '../../../src/render/gfx/shadowWarm';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
-import { HERD_NAME, HuskHerd, type HerdFigure } from '../../../src/render/husk/herd';
+import {
+  CULL_ASPECT, CULL_FOV, FIGURE_R, HERD_NAME, HuskHerd, SHADOW_REACH, VIEW_EDGE, cullReach, type HerdFigure,
+} from '../../../src/render/husk/herd';
 import { HUSK_ATTRS, HUSK_LOOK, huskMaterials } from '../../../src/render/husk/materials';
+import { BURY, HUSK_H } from '../../../src/render/husk/pure/frame';
 import { SPLAY, idleLayer, idlePhase, type Idle } from '../../../src/render/husk/pure/rig';
 import { huskShape } from '../../../src/render/husk/shape';
-import { disposeObjects } from '../../../src/render/scene';
+import { VIEW_FOV, disposeObjects } from '../../../src/render/scene';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 // The herd (stage 5 Task 6): every Husk of a run in four instanced meshes, synced from the figures in its root's own
@@ -351,6 +355,162 @@ describe('the herd', () => {
   });
 });
 
+describe('the cull (Task 9 round 2): a figure that could not be seen is not packed', () => {
+  /** The night's FogExp2 density (fogDensity(25), the live night). */
+  const NIGHT = 0.05824;
+  /** A herd of `f` in a scene under `fog`, and its root's eye hook, which scene.ts's draw() calls before each frame. */
+  const inScene = (f: HerdFigure[], fog: THREE.Fog | THREE.FogExp2 | null = new THREE.FogExp2(0x1e2a48, NIGHT)) => {
+    const scene = new THREE.Scene(), h = new HuskHerd(16, () => f);
+    scene.fog = fog;
+    scene.add(h.root);
+    const hooks = awareIn(h.root).filter((a) => a.eye);
+    expect(hooks, 'one eye hook, on the root').toHaveLength(1);
+    expect(h.root.userData.aware.eye).toBe(hooks[0].eye);
+    return { scene, h, eye: (x: number, z: number): void => hooks[0].eye!(x, z) };
+  };
+  /** `n` figures round (x, z), each `r` m out, every way round. */
+  const ring = (n: number, r: number, x = 0, z = 0): HerdFigure[] =>
+    Array.from({ length: n }, (_, i) => fig({ x: x + r * Math.cos((2 * Math.PI * i) / n), z: z + r * Math.sin((2 * Math.PI * i) / n), yaw: i }));
+
+  test('a figure wholly under the floor is not packed: bodyY + HUSK_H ≤ 0 drops it, a hair above it is drawn', () => {
+    const f = [fig({ bodyY: -HUSK_H }), fig({ x: 1, bodyY: -HUSK_H + 0.01 }), fig({ x: 2, bodyY: -BURY }), fig({ x: 3 })];
+    const h = new HuskHerd(8, () => f);
+    h.sync(f);
+    expect(h.count).toBe(2);
+    expect([slot(h, 0), slot(h, 1)]).toEqual([slotOf(f[1], 1), slotOf(f[3], 3)]); // each keeps its own idle phase
+    // The floor hides the whole of it: the stone, the root, the core and the halo's card all stand within HUSK_H of its feet.
+    for (const part of PARTS) {
+      const g = huskShape()[part];
+      g.computeBoundingBox();
+      expect(g.boundingBox!.max.y, part).toBeLessThanOrEqual(HUSK_H);
+    }
+    expect(BURY).toBeGreaterThan(HUSK_H); // a figure at the start of its rise is wholly under
+  });
+
+  test('cullReach is the fog\'s reach over VIEW_EDGE, plus SHADOW_REACH and FIGURE_R: the tail\'s end over the density (FogExp2), far (Fog); Infinity with no fog', () => {
+    const night = cullReach(new THREE.FogExp2(0, NIGHT));
+    expect(night).toBeCloseTo(FOG_TAIL.to / NIGHT / VIEW_EDGE + SHADOW_REACH + FIGURE_R, 9);
+    console.log(`the cull's reach at night: ${night.toFixed(1)} m (the fog's ${(FOG_TAIL.to / NIGHT).toFixed(2)} m)`);
+    expect(cullReach(new THREE.Fog(0, 5, 40))).toBeCloseTo(40 / VIEW_EDGE + SHADOW_REACH + FIGURE_R, 9);
+    expect(cullReach(null)).toBe(Infinity);
+    expect(cullReach(new THREE.FogExp2(0, 0))).toBe(Infinity);
+  });
+
+  test('VIEW_EDGE: the least view depth over ground distance of anything on the eye\'s level on screen, for every camera the game takes', () => {
+    // three's fog, and fog first's tail, read the view depth (the distance along the eye's axis): toward a corner, with the
+    // eye pitched to put the horizon on an edge, a thing is fogged by less than its distance. The least, by brute force.
+    const least = (fov: number, aspect: number): number => {
+      const cam = new THREE.PerspectiveCamera(fov, aspect, 0.1, 1e4), p = new THREE.Vector3(), q = new THREE.Vector3();
+      let low = Infinity;
+      for (let pitch = -80; pitch <= 80; pitch += 0.5) {
+        cam.rotation.set(THREE.MathUtils.degToRad(pitch), 0, 0);
+        cam.updateMatrixWorld();
+        for (let yaw = -89.5; yaw <= 89.5; yaw += 0.25) {
+          const a = THREE.MathUtils.degToRad(yaw);
+          p.set(100 * Math.sin(a), 0, -100 * Math.cos(a)); // 100 m out on the eye's level
+          q.copy(p).project(cam);
+          if (Math.abs(q.x) > 1 || Math.abs(q.y) > 1 || Math.abs(q.z) > 1) continue; // off screen
+          low = Math.min(low, -p.applyMatrix4(cam.matrixWorldInverse).z / 100);
+        }
+      }
+      return low;
+    };
+    const widest = least(CULL_FOV, CULL_ASPECT);
+    expect(widest).toBeGreaterThanOrEqual(VIEW_EDGE - 1e-9);
+    expect(widest).toBeLessThan(VIEW_EDGE + 0.01); // the corner is reached: the bound is tight
+    expect(least(VIEW_FOV, 2.4)).toBeGreaterThanOrEqual(VIEW_EDGE); // the player's eye, to 2.4:1 (21:9 and a little)
+    expect(least(CULL_FOV, 1)).toBeGreaterThanOrEqual(VIEW_EDGE);
+    // CULL_FOV is the widest any camera in the game takes: the player's VIEW_FOV and every story beat's fov.
+    expect(VIEW_FOV).toBeLessThanOrEqual(CULL_FOV);
+    const fovs: number[] = [];
+    for (const dir of ['src/story', 'src/game']) {
+      for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+        if (!name.endsWith('.ts')) continue;
+        for (const m of readFileSync(`${dir}/${name}`, 'utf8').matchAll(/\bfov:\s*(\d+(?:\.\d+)?)/g)) fovs.push(Number(m[1]));
+      }
+    }
+    expect(fovs.length).toBeGreaterThan(3);
+    expect(Math.max(...fovs)).toBeLessThanOrEqual(CULL_FOV);
+  });
+
+  test('SHADOW_REACH is the farthest a Husk\'s shadow falls from its feet: HUSK_H under scene.ts\'s lowest casting light (10°); FIGURE_R holds the figure round its feet', () => {
+    expect(SHADOW_REACH).toBeCloseTo(HUSK_H / Math.tan(THREE.MathUtils.degToRad(10)), 9);
+    expect(readFileSync('src/render/scene.ts', 'utf8')).toContain('const SHADOW_MIN_ELEVATION = THREE.MathUtils.degToRad(10);');
+    let r = 0;
+    const v = new THREE.Vector3();
+    for (const part of PARTS) {
+      const pos = huskShape()[part].getAttribute('position');
+      for (let i = 0; i < pos.count; i++) r = Math.max(r, Math.hypot(v.fromBufferAttribute(pos, i).x, v.z));
+    }
+    console.log(`the Husk's widest, round its feet: ${r.toFixed(2)} m`);
+    expect(r * 1.5).toBeLessThanOrEqual(FIGURE_R); // room for the arms' swing and the sway
+  });
+
+  test('before any eye is heard, every shown figure above the floor is packed, however far', () => {
+    const f = [fig({ x: 1 }), fig({ x: 500 }), fig({ z: -5000 })], { scene, h } = inScene(f);
+    scene.updateMatrixWorld();
+    expect(h.count).toBe(3);
+  });
+
+  test('past cullReach from the eye last heard a figure is not packed, within it it is, every way round; the eye moved, the next sync follows', () => {
+    const f: HerdFigure[] = [], { scene, h, eye } = inScene(f), R = cullReach(scene.fog);
+    const near = ring(8, R - 0.05, 10, -5), far = ring(8, R + 0.05, 10, -5);
+    for (let i = 0; i < 8; i++) f.push(far[i], near[i]); // interleaved: the kept ones are figures 1, 3, 5 …
+    eye(10, -5);
+    scene.updateMatrixWorld(); // the render's sync
+    expect(h.count).toBe(8);
+    for (let i = 0; i < 8; i++) expect(slot(h, i), `slot ${i}`).toEqual(slotOf(f[2 * i + 1], 2 * i + 1));
+    eye(10 + 3 * R, -5); // the eye gone far off: none (2R out, the ring's far side)
+    scene.updateMatrixWorld();
+    expect(h.count).toBe(0);
+    eye(10, -5);
+    h.sync(f); // release's and revealAll's own sync cull the same way
+    expect(h.count).toBe(8);
+  });
+
+  test('under a linear Fog the reach is its far; with no fog the eye culls nothing', () => {
+    const f = [fig({ x: 0 }), fig({ x: 300 })];
+    const lin = inScene(f, new THREE.Fog(0, 1, 30));
+    lin.eye(0, 0);
+    lin.scene.updateMatrixWorld();
+    expect(lin.h.count).toBe(1);
+    const clear = inScene(f, null);
+    clear.eye(0, 0);
+    clear.scene.updateMatrixWorld();
+    expect(clear.h.count).toBe(2);
+  });
+
+  test('a herd that keeps nothing packs count 0 and draws nothing: its 4 draws and 2 casting go to 0, and nothing is uploaded', () => {
+    const f = ring(6, 300), { scene, h, eye } = inScene(f);
+    tell(h.root, HIGH);
+    scene.updateMatrixWorld(); // no eye yet: all six
+    expect(drawCost(h.root)).toEqual({ draws: 4, casting: 2, triangles: 7_688 * 6 });
+    eye(0, 0);
+    const v = versions(h);
+    scene.updateMatrixWorld();
+    expect(h.count).toBe(0);
+    for (const part of PARTS) expect(meshOf(h, part).count, part).toBe(0);
+    expect(drawCost(h.root)).toEqual({ draws: 0, casting: 0, triangles: 0 });
+    expect(castTriangles(h.root)).toBe(0);
+    expect(versions(h)).toEqual(v); // count 0: nothing to send
+    for (const part of PARTS) { // H12: still visible and never frustum culled, so the next one in reach is drawn at once
+      expect(meshOf(h, part).visible, part).toBe(true);
+      expect(meshOf(h, part).frustumCulled, part).toBe(false);
+    }
+  });
+
+  test('zero-frame lag kept (H15): the eye heard, then the render, and a figure come within reach is packed on that render', () => {
+    const R = cullReach(new THREE.FogExp2(0, NIGHT)), f = [fig({ x: R + 5 })], { scene, h, eye } = inScene(f);
+    eye(0, 0);
+    scene.updateMatrixWorld();
+    expect(h.count).toBe(0);
+    eye(10, 0); // the eye walks 10 m toward it; draw() tells the eye, then render() syncs
+    scene.updateMatrixWorld();
+    expect(h.count).toBe(1);
+    expect(slot(h, 0)).toEqual(slotOf(f[0], 0));
+  });
+});
+
 describe('nothing is allocated on the update path', () => {
   const src = readFileSync('src/render/husk/herd.ts', 'utf8');
   test('sync and everything it calls make no array, object, closure or string', () => {
@@ -360,7 +520,7 @@ describe('nothing is allocated on the update path', () => {
     const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     // three's own range list allocates (clearUpdateRanges drops its backing store; addUpdateRange makes an object): none is touched.
     expect(code).not.toMatch(/updateRanges|clearUpdateRanges|addUpdateRange/);
-    for (const name of ['sync(', 'write(', 'mark(', 'frame(']) expect(code, name).toContain(name);
+    for (const name of ['sync(', 'write(', 'mark(', 'frame(', 'cullReach(', 'fogOf(']) expect(code, name).toContain(name);
     expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     expect(code).not.toMatch(/[=(,:?]\s*\[/);

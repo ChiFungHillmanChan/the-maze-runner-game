@@ -7,9 +7,9 @@ import { N } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
 import { makeAware } from '../../../src/render/gfx/aware';
 import { MAZE_SETS, WALL_COURSE } from '../../../src/render/gfx/paint/mazeSets';
-import { setJob, setShape } from '../../../src/render/gfx/paint/pbr';
+import { setJob, setShape, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
-import { paintShape, type PaintKey } from '../../../src/render/gfx/painters';
+import { PAINT_FLAT, paintShape, type PaintKey } from '../../../src/render/gfx/painters';
 import { Surfaces, type SurfaceSet } from '../../../src/render/gfx/surfaces';
 import { TextureBank, type PaintWorker } from '../../../src/render/gfx/textureBank';
 import { WIND } from '../../../src/render/gfx/wind';
@@ -369,15 +369,30 @@ describe('the materials', () => {
     expect(compiled(a.tuft).vertexShader).toContain('windAt(');
   });
 
-  test('a zone\'s tint is stoneTint\'s cast on grey stone, as a colour; a piece is tinted as a wall is (M11 as amended, F-7)', () => {
+  test('a zone\'s tint is stoneTint\'s cast on grey stone, as a colour (M11 as amended)', () => {
     const want: Rgb = [0, 0, 0];
     for (const z of SECTORS) {
       stoneTint(z.wallColor, want);
       const c = M.tint(z.wallColor, new THREE.Color());
       expect([c.r, c.g, c.b]).toEqual(want);
     }
-    const gate = M.piece(0x5a5550, 0.3, 0.6), t = M.tint(0x5a5550, new THREE.Color());
-    expect(gate.color.equals(t)).toBe(true); expect(gate.metalness).toBe(0.3); expect(gate.roughness).toBe(0.6);
+  });
+
+  test('a piece wears today\'s colour at today\'s mean: on the wall set\'s stone, as bright as on the legacy stone, channel by channel (F-7)', () => {
+    // Today a piece is its colour on the legacy stone paint; in look C it is its colour, restored by the two stones' means.
+    const srgb = (rgb: readonly number[]) => new THREE.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+    const legacy = srgb(PAINT_FLAT.stone), wall = srgb((MAZE_SETS.mazewall as TexelSet).flat);
+    const lum = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    const walls = Math.min(...[...SECTORS.map((z) => z.wallColor), 0x9c968c].map((hex) => lum(M.tint(hex, new THREE.Color()).multiply(wall))));
+    // The gates, the vault and core doors and the plaques, and the locks: today's colours in maze.ts.
+    for (const hex of [0x5a5550, 0x7a6248, 0x8e8c88]) {
+      const today = new THREE.Color(hex).multiply(legacy), now = M.piece(hex).color.clone().multiply(wall);
+      for (const k of ['r', 'g', 'b'] as const) expect(now[k], `${hex.toString(16)} ${k}`).toBeCloseTo(today[k], 6);
+      expect(lum(now), hex.toString(16)).toBeLessThan(walls); // a gate, a door and a lock read darker than the walls round them, as today
+    }
+    const gate = M.piece(0x5a5550, 0.3, 0.6);
+    expect(gate.metalness).toBe(0.3); expect(gate.roughness).toBe(0.6);
+    expect(M.piece(0x5a5550, 0, 1, false).color.equals(gate.color)).toBe(true); // a static piece (a plaque) too
     expect(gate.customProgramCacheKey()).toBe(M.riding.customProgramCacheKey()); // the stone rides
     expect(M.piece(0x7a6248, 0, 1, false).customProgramCacheKey()).toBe(M.wall.customProgramCacheKey()); // the doorway: world-mapped
   });

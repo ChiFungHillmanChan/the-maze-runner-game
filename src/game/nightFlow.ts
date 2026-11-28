@@ -278,6 +278,14 @@ export class NightFlow {
     this.lanternOn = false;
   }
 
+  /**
+   * Frees the Husks' herd (HuskPool.dispose): out of the scene, then its own buffers, before the scene's disposeObjects,
+   * so the session's Husk materials and shape stay as they are for the next run. A second call does nothing.
+   */
+  dispose(): void {
+    this.pool.dispose();
+  }
+
   /** Every Husk gone at once, sinking ones too. */
   clear(): void {
     for (const m of this.meshes) this.pool.release(m);

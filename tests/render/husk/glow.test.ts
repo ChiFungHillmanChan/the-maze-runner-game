@@ -6,10 +6,10 @@ import { FOG_TAIL } from '../../../src/render/gfx/fogFirst';
 import { FINISH_LOOK, contrastCurve, vignetteFor } from '../../../src/render/gfx/finishPasses';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
 import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
-import { buildHuskMesh } from '../../../src/render/husk';
 import { CORE_COLOR, CORE_R } from '../../../src/render/husk/pure/frame';
 import {
-  CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, holeAt, pixelOnScreen, rootGlow, stoneGlow,
+  CORE_GONE, CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreFade, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, holeAt, pixelOnScreen,
+  rootGlow, stoneGlow,
   type Rgb, type Route,
 } from '../../../src/render/husk/pure/glow';
 import { EXHIBIT_PULSE } from '../../../src/render/husk/pure/rig';
@@ -64,15 +64,20 @@ const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 };
-/** Today's core's emissive (render/husk.ts, read, never edited): where the walk to CORE_I starts (H5). */
-function todayEmissive(): number {
-  let found = -1;
-  buildHuskMesh().traverse((o) => {
-    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-    if (m?.isMeshStandardMaterial && m.emissive.getHex() === CORE_COLOR && m.emissiveIntensity > 0) found = m.emissiveIntensity;
-  });
-  return found;
+/**
+ * Today's core's emissive, where the walk to CORE_I starts (H5): 1.3, as Task 8 read it from render/husk.ts's
+ * buildHuskMesh. After the swap (Task 9) that figure draws nothing, so the value is kept here, and husk.ts's own core
+ * material, while it has one, must say the same (todayFrom).
+ */
+const TODAY_EMISSIVE = 1.3;
+/** TODAY_EMISSIVE, once `src` (husk.ts's text) holds no emissiveIntensity other than it; throws naming one that differs. */
+function todayFrom(src: string): number {
+  for (const m of src.matchAll(/emissiveIntensity:\s*(-?[\d.]+)/g)) {
+    if (Number(m[1]) !== TODAY_EMISSIVE) throw new Error(`husk.ts's core emissive is ${m[1]}, not today's ${TODAY_EMISSIVE}`);
+  }
+  return TODAY_EMISSIVE;
 }
+const todayEmissive = (): number => todayFrom(readFileSync(new URL('../../../src/render/husk.ts', import.meta.url), 'utf8'));
 /** A StoryPropsView of its own (storyProps.ts's, imported, never edited) and its core material; the caller disposes the view. */
 function storyCore(): { view: StoryPropsView; core: THREE.MeshStandardMaterial } {
   const view = new StoryPropsView(new THREE.Scene());
@@ -295,6 +300,14 @@ test('High\'s route has the night\'s grade too (finishPasses, not in glow.ts\'s 
   }
 });
 
+test('the walk starts from today\'s emissive, 1.3, whether or not husk.ts still holds today\'s core: its literal, while there, must say 1.3', () => {
+  expect(TODAY_EMISSIVE).toBe(1.3);
+  expect(todayFrom("glow: new THREE.MeshStandardMaterial({ color: 0x1a2a18, emissive: CORE_COLOR, emissiveIntensity: 1.3, roughness: 0.4 }),")).toBe(1.3);
+  expect(todayFrom('')).toBe(1.3); // after the swap's clean-up: no core material of its own
+  expect(() => todayFrom('emissiveIntensity: 1.6,')).toThrow(/1\.6/);
+  expect(todayFrom(readFileSync(new URL('../../../src/render/husk.ts', import.meta.url), 'utf8'))).toBe(1.3);
+});
+
 test('CORE_I is the walk\'s (H5, C4): from today\'s core emissive (render/husk.ts), down in steps of 0.05 to the first that passes the green rule on both routes', () => {
   const today = todayEmissive(), passes = (I: number): boolean => ROUTES.every((route) => [10, 20].every((m) => [1, EXHIBIT_PULSE].every((p) =>
     green(coreDisc(route, I * p, haloAt(route) * p, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z())))));
@@ -324,7 +337,8 @@ test('the rule\'s reach, for the report: per route, the last whole metre out to 
     const reach = [1, EXHIBIT_PULSE].map((p) => {
       let last = 0;
       for (let m = 10; m <= 32; m++) {
-        if (!green(coreDisc(route, CORE_I * p, haloAt(route) * p, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z()))) break;
+        const k = coreFade(m, d, FOG_TAIL); // the core and its halo fade by it (1 to 31.8 m)
+        if (!green(coreDisc(route, CORE_I * p * k, haloAt(route) * p * k, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z()))) break;
         last = m;
       }
       return last;
@@ -334,18 +348,67 @@ test('the rule\'s reach, for the report: per route, the last whole metre out to 
   }
 });
 
-test('the core is seen to about 32 m and gone by 35 m: at 32 m its centre\'s luma over the fog\'s ≥ 0.05; at FOG_TAIL.to / density, within 1/255', () => {
+test('the core is seen to about 32 m and gone by 34 m: at 32 m its centre\'s luma over the fog\'s ≥ 0.05; at 34 m and on, within 1/255 (Task 9 round 2)', () => {
   const fogOnly = acesFilmic(fog, e, [0, 0, 0]).map(srgbEncode), bare = luma(fogOnly);
+  /** The core's centre `m` out over the fog's luma: the core and its halo by coreFade, then the fog's share left. */
+  const over = (route: Route, p: number, m: number): number => {
+    const k = coreFade(m, d, FOG_TAIL);
+    return luma(coreOnScreen(route, CORE_I * p * k, haloAt(route) * p * k, fogLeft(m, d, FOG_TAIL), G, fog, e, z())) - bare;
+  };
   for (const route of ROUTES) {
     for (const p of [1, EXHIBIT_PULSE]) {
-      const at32 = luma(coreOnScreen(route, CORE_I * p, haloAt(route) * p, fogLeft(32, d, FOG_TAIL), G, fog, e, z())) - bare;
-      console.log(`${route}, pulse ${p}: the core's centre at 32 m is ${at32.toFixed(4)} over the fog's luma`);
+      const at32 = over(route, p, 32);
+      console.log(`${route}, pulse ${p}: the core's centre at 32 m is ${at32.toFixed(4)} over the fog's luma; at 33 m ${over(route, p, 33).toFixed(4)}; at 34 m ${(over(route, p, 34) * 255).toFixed(2)} /255`);
       expect(at32).toBeGreaterThanOrEqual(0.05);
+      // Gone by 34 m, and on through the tail to the far plane: what the shot at 36 m shows, within 1/255.
+      for (const m of [34, 34.4, 34.85, 35]) expect(Math.abs(over(route, p, m)), `${route} ${p} at ${m} m`).toBeLessThanOrEqual(1 / 255);
+      // Without the core's own fade, fog first's tail alone leaves it showing at 34 m: the reason for the fade.
+      const tailOnly = luma(coreOnScreen(route, CORE_I * p, haloAt(route) * p, fogLeft(34, d, FOG_TAIL), G, fog, e, z())) - bare;
+      expect(tailOnly).toBeGreaterThan(1 / 255);
     }
-    const gone = luma(coreOnScreen(route, CORE_I, haloAt(route), fogLeft(FOG_TAIL.to / d, d, FOG_TAIL), G, fog, e, z())) - bare;
-    expect(Math.abs(gone)).toBeLessThanOrEqual(1 / 255);
   }
   expect(FOG_TAIL.to / d).toBeLessThan(35);
+});
+
+test('the cracks go with the core (H4, Task 9 fix round 1): at 32 to 34.5 m a crack pixel at its brightest is no brighter over the fog than the core\'s centre; from 34 m within 1/255 of the fog', () => {
+  const fogOnly = acesFilmic(fog, e, [0, 0, 0]).map(srgbEncode), bare = luma(fogOnly);
+  const peak = glowPeak(CRACK); // the brightest crack pixel, at the core's rim, as a share of the core's light
+  /** Over the fog's luma, `m` out: the core's centre and a crack pixel at its peak share, each × `k` (the shaders' fade). */
+  const over = (route: Route, p: number, m: number, crackFade: boolean): { core: number; crack: number } => {
+    const k = coreFade(m, d, FOG_TAIL), left = fogLeft(m, d, FOG_TAIL);
+    const core = luma(coreOnScreen(route, CORE_I * p * k, haloAt(route) * p * k, left, G, fog, e, z())) - bare;
+    const crack = luma(pixelOnScreen(route, CORE_I * p * peak * (crackFade ? k : 1), 0, left, G, fog, e, z())) - bare;
+    return { core, crack };
+  };
+  for (const route of ROUTES) for (const p of [1, EXHIBIT_PULSE]) {
+    for (const m of [32, 33, 34, 34.5]) {
+      const { core, crack } = over(route, p, m, true);
+      expect(crack, `${route} ${p} at ${m} m`).toBeLessThanOrEqual(core + 1e-12);
+      if (m >= 34) expect(Math.abs(crack), `${route} ${p} at ${m} m`).toBeLessThanOrEqual(1 / 255);
+    }
+    // The finding: with fog first's tail alone on the cracks (as e720924 left them), a crack outlasts the core at 34 m.
+    const was = over(route, p, 34, false), was345 = over(route, p, 34.5, false);
+    console.log(`${route}, pulse ${p}: a crack at its peak over the fog at 34 m, tail alone ${(was.crack * 255).toFixed(2)} /255, faded ${(over(route, p, 34, true).crack * 255).toFixed(2)} /255; at 34.5 m tail alone ${(was345.crack * 255).toFixed(2)} /255; the core's ${(was.core * 255).toFixed(2)} /255`);
+    expect(was.crack).toBeGreaterThan(was.core);
+  }
+});
+
+test('coreFade: 1 up to FOG_TAIL.from (31.8 m on the night, so 30 m is as it was), 0 from CORE_GONE (34 m or nearer), smooth between; 1 with no tail', () => {
+  expect(CORE_GONE).toBeGreaterThan(FOG_TAIL.from);
+  expect(CORE_GONE).toBeLessThan(FOG_TAIL.to); // ahead of the stone's own tail
+  expect(CORE_GONE / d).toBeLessThanOrEqual(34);
+  expect(CORE_GONE / d).toBeGreaterThan(33.5);
+  for (const m of [0, 10, 20, 30, 31.7]) expect(coreFade(m, d, FOG_TAIL), `${m} m`).toBe(1);
+  for (const m of [CORE_GONE / d, 34, 35, 60]) expect(coreFade(m, d, FOG_TAIL), `${m} m`).toBe(0);
+  let last = 1;
+  for (let m = 31.7; m <= 34.1; m += 0.1) {
+    const k = coreFade(m, d, FOG_TAIL);
+    expect(k).toBeLessThanOrEqual(last);
+    last = k;
+  }
+  const mid = (FOG_TAIL.from + CORE_GONE) / 2 / d;
+  expect(coreFade(mid, d, FOG_TAIL)).toBeCloseTo(0.5, 9);
+  expect(coreFade(40, d, null)).toBe(1);
 });
 
 test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sphere, its disc uniform (coreOnScreen), at 10 m and 20 m on both routes', () => {
@@ -386,7 +449,7 @@ test('glow.ts\'s per-call functions allocate nothing: no array, object or closur
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'pixelOnScreen(', 'haloA(', 'holeAt(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
+  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'coreFade(', 'pixelOnScreen(', 'haloA(', 'holeAt(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);
   expect(code).not.toMatch(/[=(,:?]\s*\[/);

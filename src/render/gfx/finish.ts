@@ -8,6 +8,8 @@ import {
   type QuadDraw, type QuadPass,
 } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
+import { markInPlay } from './inPlay';
+import { MainWarm } from './mainWarm';
 import { ShadowWarm } from './shadowWarm';
 import { idleSlice } from './startup';
 
@@ -58,6 +60,8 @@ export interface FinishHold {
   readonly passesDue: boolean;
   /** The renderer's shadow map switch, which the run's programs are built for (a lent compile builds them so, R6-7). */
   readonly shadows: boolean;
+  /** The bound run has drawn a frame: a compile now is in play, not in its build (see compile). */
+  readonly runDrawn: boolean;
 }
 
 /** Whether `v` is a promise: compileAsync's, as against the plain compile's set of materials. */
@@ -111,12 +115,17 @@ export class Finish {
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
   private readonly shadowWarm = new ShadowWarm();
+  private readonly mainWarm = new MainWarm();
   /** The finishing passes: null until a half-float passes plan is first applied (make), then kept for the session. */
   private chain: Chain | null = null;
   /** Whether GTAO has drawn into its buffers since they were last freed: they are freed while AO is off (R3-18). */
   private aoHeld = false;
   /** Whether the bound run has compiled yet: its first compile warms the shadow pass within the call (fix 2). */
   private runCompiled = false;
+  /** Whether the bound run has drawn a frame: until then its compiles are its build's, and end it with the warms (jank-yard). */
+  private runDrawn = false;
+  /** Whether the build's warms are asked for at the end of the task in progress (warmBuild): one ask a task. */
+  private buildWarmAsked = false;
   /**
    * Whether compile warms the passes: at a run's first compile, the first after a restored context and the first after
    * the passes or the output pass are made. Their programs are built then, so later compiles skip the warm-up (fix 2).
@@ -163,15 +172,18 @@ export class Finish {
     }
     this.light = light;
     this.runCompiled = false;
+    this.runDrawn = false;
     this.passesDue = true;
     this.lent = null; // bound for good: no longer lent
     this.lentCompiles = [];
+    markInPlay(this, true); // the texture bank paints nothing on the page's thread while a scene is bound (ledger 168)
   }
 
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
   unbind(): void {
     this.free();
     this.shadowWarm.free();
+    this.mainWarm.free();
     this.scene = null;
     this.camera = null;
     if (this.chain !== null) {
@@ -181,6 +193,7 @@ export class Finish {
     this.light = null;
     this.lent = null;
     this.lentCompiles = [];
+    markInPlay(this, false);
   }
 
   /** What the Finish holds now, for restore to put back (R6-1). Not for the frame loop: it allocates. */
@@ -189,7 +202,7 @@ export class Finish {
     return {
       bound: scene !== null && camera !== null && light !== null ? { scene, camera, light } : null,
       plan: this.current, width: this.width, height: this.height, runCompiled: this.runCompiled, passesDue: this.passesDue,
-      shadows: this.renderer.shadowMap.enabled,
+      shadows: this.renderer.shadowMap.enabled, runDrawn: this.runDrawn,
     };
   }
 
@@ -232,6 +245,7 @@ export class Finish {
     const due = this.passesDue;
     this.bind(held.bound.scene, held.bound.camera, held.bound.light);
     this.runCompiled = held.runCompiled || compiled.length > 0;
+    this.runDrawn = held.runDrawn;
     this.passesDue = held.passesDue || due;
     for (const c of compiled) this.warmShadowsAfter(c, false);
   }
@@ -309,6 +323,7 @@ export class Finish {
     this.scratch = null;
     this.aoHeld = false; // the passes' own buffers went with the context too
     this.shadowWarm.drop();
+    this.mainWarm.drop();
     this.passesDue = true; // and the programs: the next compile builds them again
   }
 
@@ -325,6 +340,7 @@ export class Finish {
     const info = this.renderer.info; // read each frame: a restored context makes a new one
     const autoReset = info.autoReset;
     this.frame = info.render.frame + 1;
+    this.runDrawn = this.scene !== null; // a bound run plays from its first frame
     info.autoReset = false;
     info.reset();
     try {
@@ -457,11 +473,16 @@ export class Finish {
    * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
    * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame.
    *
+   * A compile before the bound run's first draw is its build's (Game's, and the people's kit's when it is in by then,
+   * in a microtask of the same task): it asks for the build's warms at the end of that task (warmBuild), so the
+   * systems the build makes after its compile are in them, and no frame is drawn between (jank-yard).
+   *
    * While the Finish is lent (lend), a compile is the run's, and compiles for it alone (compileLent, R6-7).
    */
   compile<T>(plain: () => T): T {
     if (this.lent !== null) return this.compileLent(plain, this.lent);
     const first = !this.runCompiled;
+    if (!this.runDrawn) this.warmBuild();
     if (this.current.route === 'direct') {
       const compiled = plain();
       this.runCompiled = true;
@@ -641,6 +662,34 @@ export class Finish {
     const output = this.output!;
     output.renderToScreen = false;
     output.render(this.renderer, this.scratch, shown, 0, false);
+  }
+
+  /**
+   * The build's warms (jank-yard), asked for by a compile before the bound run's first draw: at the end of the task in
+   * progress (a microtask, so the rest of the build is in the scene, and no frame between), the shadow warm draw of what
+   * is new since the compile's own (the systems built after it, the people's kit), then the main pass's warm draw
+   * (gfx/mainWarm) of every kind not drawn yet: into a twin of the scene target on the passes route, one pixel of the
+   * canvas on the direct. compileAsync's programs still linking are waited on there, in the build. One ask a task; none
+   * when the run has ended, another is bound or the Finish is lent by then. A throw (a context lost meanwhile) has no
+   * one to hear it: the warms only build ahead, and a restored context builds its programs again as they are drawn.
+   * None either once the run has drawn meanwhile: its frames are play, and a later compile's shadow warm is as before.
+   */
+  private warmBuild(): void {
+    if (this.buildWarmAsked) return;
+    const scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null) return;
+    this.buildWarmAsked = true;
+    queueMicrotask(() => {
+      this.buildWarmAsked = false;
+      if (this.scene !== scene || this.camera !== camera || this.lent !== null || this.runDrawn) return;
+      const into = this.current.route === 'direct' ? null : this.target;
+      try {
+        this.shadowWarm.warm(this.renderer, scene, camera);
+        if (this.current.route === 'direct' || into !== null) this.mainWarm.warm(this.renderer, scene, camera, into);
+      } catch {
+        // as warmShadowsAfter's: nothing to do
+      }
+    });
   }
 
   /**

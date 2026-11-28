@@ -33,6 +33,13 @@ export const ROOT = { fall: 0.1, wrap: 0.286 } as const;
 export const HALO = { i: 0.16, size: 0.6, noGlow: 1.5, edge: 0.85 } as const;
 /** Rings the core's disc is sampled in. */
 export const DISC_N = 16;
+/**
+ * Where the core's own fade ends, in the tail's units (density × metres): 1.98, 34 m on the night (Task 9 round 2). The
+ * core and its halo fade by coreFade from fog first's FOG_TAIL.from (31.8 m) to here, ahead of the tail's end (2.03,
+ * 34.85 m), so the brightest thing in the fog is gone by 34 m: fog first's tail alone left 0.37 % of it there, a few
+ * /255 that dropped at the far plane. Written into the core's and the halo's shaders as a constant.
+ */
+export const CORE_GONE = 1.98;
 
 /**
  * How a frame reaches the screen (finish.ts, finishPlan.ts):
@@ -88,6 +95,15 @@ export function fogLeft(metres: number, density: number, tail: FogTail | null): 
   let left = Math.exp(-x * x);
   if (tail !== null) left *= 1 - smooth(tail.from, tail.to, x);
   return left;
+}
+
+/**
+ * What the core's own fade leaves of the core and its halo `metres` out: 1 up to tail.from, 0 from CORE_GONE, GLSL's
+ * smoothstep between, in density × metres as the tail is; 1 with no tail. The core's light is multiplied by it before
+ * the fog is mixed in, so on screen it is coreOnScreen's radiance and halo times this, with fogLeft's share left.
+ */
+export function coreFade(metres: number, density: number, tail: FogTail | null): number {
+  return tail === null ? 1 : 1 - smooth(tail.from, CORE_GONE, density * metres);
 }
 
 /** GLSL's smoothstep. */

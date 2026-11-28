@@ -6,6 +6,7 @@ import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
+import { MainWarm } from '../../../src/render/gfx/mainWarm';
 import { ShadowWarm } from '../../../src/render/gfx/shadowWarm';
 import { fakeRenderer } from '../fakeRenderer';
 
@@ -192,6 +193,7 @@ describe('the Finish', () => {
       void f.compile(waiting); // the run's first (NightFlow.warmUp's window): within the call, though not yet resolved
       expect(warms()).toHaveLength(1);
       release();
+      f.draw(() => {}); // the run's first frame: play from here (before it, a compile is the build's: jank-yard)
       scene.add(mesh()); // the people's kit comes in during play
       const late = f.compile(waiting);
       expect(warms()).toHaveLength(1); // not while compileAsync's programs may still be compiling
@@ -230,6 +232,7 @@ describe('the Finish', () => {
     f.setSize(1920, 1080);
     r.shadowMap.enabled = true;
     void f.compile(() => Promise.resolve()); // the run's first: its warm within the call
+    f.draw(() => {}); // in play from here
     scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
     const unheard: unknown[] = [];
     const hear = (e: unknown): void => void unheard.push(e);
@@ -1001,6 +1004,7 @@ describe('the Finish', () => {
       f.apply(finishPlan(high, high, true));
       r.shadowMap.enabled = true;
       f.compile(noMaterials); // the run's first: warmed within the call
+      f.draw(() => {}); // in play from here: Test again is the pause menu's
       const warms = (s: THREE.Object3D): number => fr.draws.filter((d) => d.scene === s).length;
       expect(warms(scene)).toBe(1);
       // The people's kit arrives and compiles; the same moment lets Test again go on, which lends the Finish before
@@ -1065,4 +1069,146 @@ describe('the Finish', () => {
     expect(f.hold().passesDue).toBe(true);
     expect(passDrawsOf(fr, () => f.compile(noMaterials)).length).toBeGreaterThan(0);
   });
+});
+
+describe("jank-yard: the main pass's warm draw ends a run's build", () => {
+  const noMaterials = (): Set<THREE.Material> => new Set<THREE.Material>();
+  /** A Finish on `plan`, its shadows on, a mesh in its scene; MainWarm.warm spied: each call's target and how many meshes the scene held. */
+  function built(plan = finishPlan(high, high, true)) {
+    const { f, fr, r, scene, light } = rig();
+    const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    scene.add(mesh());
+    f.apply(plan);
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    const warmed: { into: THREE.WebGLRenderTarget | null; meshes: number }[] = [];
+    const spy = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation((_r, s, _c, into) => {
+      warmed.push({ into, meshes: s.children.filter((o) => (o as THREE.Mesh).isMesh).length });
+      return true;
+    });
+    return { f, fr, r, scene, light, mesh, warmed, spy };
+  }
+  /** The end of the task: the microtasks queued in it have run. */
+  const taskEnds = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
+
+  test('a compile before the run\'s first draw asks for it at the end of the build\'s task, never within the call: for the scene target on the passes route, the canvas on the direct; what the build adds after its compile is in it', async () => {
+    for (const plan of [finishPlan(high, high, true), finishPlan(low, low, true)]) {
+      const { f, scene, mesh, warmed, spy } = built(plan);
+      try {
+        f.compile(() => Promise.resolve()); // Game's compileAll, early in its constructor
+        expect(warmed).toEqual([]);
+        scene.add(mesh(), mesh()); // the systems built after it (the goats, the board), in the same task
+        await taskEnds();
+        expect(warmed).toEqual([{ into: plan.route === 'passes' ? f.sceneTarget : null, meshes: 3 }]);
+        if (plan.route === 'passes') expect(f.sceneTarget).not.toBeNull();
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  test('a later compile before the first draw (the people\'s kit, in a microtask of the build\'s task) warms again at its end, its shadow warm too, without waiting on its promise; once the run has drawn, a compile warms no main pass', async () => {
+    const { f, fr, scene, mesh, warmed, spy } = built();
+    try {
+      const warms = (): number => fr.draws.filter((d) => d.scene === scene).length;
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      expect([warmed.length, warms()]).toEqual([1, 1]); // the first compile's shadow warm, within its call
+      scene.add(mesh());
+      void f.compile(() => new Promise<void>(() => {})); // a compileAsync still building when the task ends
+      await taskEnds();
+      expect([warmed.length, warms()]).toEqual([2, 2]); // both warms, in the build
+      f.draw(() => {}); // the run's first frame: play
+      scene.add(mesh());
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      expect(warmed).toHaveLength(2);
+      expect(warms()).toBe(3); // the shadow warm once the compile resolved, as before (fix 2)
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('two compiles in one task ask for one warm; a run ended, another bound, or the Finish lent before the task ends: none', async () => {
+    const { f, scene, light, warmed, spy } = built();
+    try {
+      f.compile(noMaterials);
+      f.compile(noMaterials);
+      await taskEnds();
+      expect(warmed).toHaveLength(1);
+      f.bind(scene, new THREE.PerspectiveCamera(), light); // the next run, before its first draw
+      f.compile(noMaterials);
+      f.unbind();
+      await taskEnds();
+      expect(warmed).toHaveLength(1);
+      f.bind(scene, new THREE.PerspectiveCamera(), light);
+      f.compile(noMaterials);
+      f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the graphics test takes it
+      await taskEnds();
+      expect(warmed).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a warm that throws (a context lost meanwhile) is heard nowhere; restore keeps whether the run had drawn', async () => {
+    const { f, light, scene, spy } = built();
+    spy.mockImplementation(() => {
+      throw new TypeError('the context was lost');
+    });
+    const unheard: unknown[] = [];
+    const hear = (e: unknown): void => void unheard.push(e);
+    process.on('uncaughtException', hear);
+    try {
+      f.compile(noMaterials);
+      await taskEnds();
+      expect(spy).toHaveBeenCalledOnce();
+      expect(unheard).toEqual([]);
+      f.draw(() => {});
+      const held = f.hold();
+      expect(held.runDrawn).toBe(true);
+      f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
+      f.restore(held);
+      f.compile(noMaterials); // in play still
+      await taskEnds();
+      expect(spy).toHaveBeenCalledOnce();
+      expect(f.hold().bound!.scene).toBe(scene);
+    } finally {
+      process.off('uncaughtException', hear);
+      spy.mockRestore();
+    }
+  });
+
+  test('a restored context makes every kind new again; a run\'s end frees the twin', () => {
+    const { f, spy } = built();
+    spy.mockRestore();
+    const drop = vi.spyOn(MainWarm.prototype, 'drop'), free = vi.spyOn(MainWarm.prototype, 'free');
+    try {
+      f.contextRestored();
+      expect(drop).toHaveBeenCalledOnce();
+      f.unbind();
+      expect(free).toHaveBeenCalledOnce();
+    } finally {
+      drop.mockRestore();
+      free.mockRestore();
+    }
+  });
+});
+
+test('ledger 168: a scene bound to the Finish is a run in play for the texture bank (inPlay), from bind to unbind; a lend and its restore to nothing bound too', async () => {
+  vi.resetModules(); // the Finishes of the tests above stay bound: this one's modules are its own
+  const { Finish: OwnFinish } = await import('../../../src/render/gfx/finish');
+  const { inPlay } = await import('../../../src/render/gfx/inPlay');
+  const fr = fakeRenderer();
+  const f = OwnFinish.for(fr.renderer);
+  const light: LightShare = { night: 0, dim: 1, sun: 1 };
+  expect(inPlay()).toBe(false);
+  f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
+  expect(inPlay()).toBe(true);
+  f.unbind();
+  expect(inPlay()).toBe(false);
+  const held = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the graphics test on the title
+  expect(inPlay()).toBe(true);
+  f.restore(held);
+  expect(inPlay()).toBe(false);
 });

@@ -1,27 +1,85 @@
 import * as THREE from 'three';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { DIRS, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeIsVertical } from '../../src/core/grid';
+import {
+  CELL_COUNT, DIRS, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeIsVertical, edgeOfSide, gridIndex, type Dir,
+} from '../../src/core/grid';
 import { planThrough } from '../../src/core/layout';
+import { rngFor } from '../../src/core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
-import { createWorld } from '../../src/core/world';
+import { createWorld, type World } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
 import { chunkOfPoint } from '../../src/render/chunks';
-import { applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { MAZE_SETS } from '../../src/render/gfx/paint/mazeSets';
+import type { TexelSet } from '../../src/render/gfx/paint/pbr';
+import { DRAWN_SETS, MAZE_DRAWN_SETS } from '../../src/render/gfx/paint/sets';
+import { PAINT_FLAT } from '../../src/render/gfx/painters';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
+import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { MAZE_ADDED_CALLS_HIGH } from '../../src/render/maze/compose';
+import { ivyReach } from '../../src/render/maze/farIvy';
+import { NEAR_MESH } from '../../src/render/maze/nearDetail';
+import { KIT_KINDS, LEAF_BOX, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, ROCK_REACH, TUFT_REACH, type KitKind } from '../../src/render/maze/pure/kit';
+import { mazeLayout, type IvyFace } from '../../src/render/maze/pure/layout';
+import { stoneTint, type Rgb } from '../../src/render/maze/pure/shade';
+import { CAP_H, PLINTH_H, PLINTH_OUT } from '../../src/render/maze/shapes';
 import { EXIT_DOOR } from '../../src/render/props';
 import { lockChanges, locksAt, shiftPoseAt, vaultWarningAt } from '../../src/core/timeline';
 import { cellCenter } from '../../src/core/grid';
 import { makeTextures } from '../../src/render/textures';
 import { VIEW_FOV } from '../../src/render/scene';
 import { MAX_PITCH } from '../../src/game/player';
+import { fnv } from './texturePins';
+import { HIGH, drawCost, tell } from './drawCost';
+import { lockGeometry } from '../../src/render/locks';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
 const SHUT_POSE = 1;
 
 const w = createWorld(7);
-const m = buildMazeMeshes(w, makeTextures());
+const tex0 = makeTextures();
+const m = buildMazeMeshes(w, tex0);
 m.group.updateMatrixWorld(true);
+
+/** Today's colours of the maze's stone (maze.ts keeps them; it does not export them). */
+const YARD_WALL = 0x9c968c, GATE_COLOR = 0x5a5550, VAULT_DOOR_COLOR = 0x7a6248, LOCK_COLOR = 0x8e8c88;
+/** Today's ivy patch at scale 1 (maze.ts's IVY_W): a curtain is that times the face's scale wide (M10). */
+const IVY_W = 2.6;
+/** Half of a gate's or a vault door's thickness (maze.ts's DOOR_T, WALL_T - 0.1), and of the core door's (WALL_T - 6 NUDGE). */
+const DOOR_T_HALF = (CONFIG.WALL_T - 0.1) / 2, CORE_DOOR_T_HALF = (CONFIG.WALL_T - 0.03) / 2;
+const HALF = CONFIG.CELL / 2, FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+/** The look's tint of a colour (stoneTint, M11 as amended), as the instance colour or material colour holds it. */
+const tintOf = (hex: number): Rgb => stoneTint(hex, [0, 0, 0]);
+const expectTint = (c: THREE.Color, hex: number, what: string) => {
+  const t = tintOf(hex);
+  expect([c.r, c.g, c.b].map((v, i) => Math.abs(v - t[i])).every((d) => d < 1e-5), `${what}: ${c.r},${c.g},${c.b} against ${t}`).toBe(true);
+};
+/** sRGB 0..255 to a linear colour. */
+const srgb = (rgb: readonly number[]) => new THREE.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+const lum = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+/** The stone's mean under a piece: today's (the legacy stone paint) and look C's (the wall set's). */
+const TODAY_STONE = srgb(PAINT_FLAT.stone), WALL_STONE = srgb((MAZE_SETS.mazewall as TexelSet).flat);
+/** A piece's colour `c` on look C's stone is today's mean for `hex` (its colour on today's stone) within 10 % (F-7). */
+const expectToday = (c: THREE.Color, hex: number, what: string) => {
+  const today = lum(new THREE.Color(hex).multiply(TODAY_STONE)), now = lum(c.clone().multiply(WALL_STONE));
+  expect(Math.abs(now / today - 1), `${what}: ${now} against today's ${today}`).toBeLessThanOrEqual(0.1);
+};
+/** A material's uniforms as its patch sets them (onBeforeCompile on three's standard shader). */
+const uniformsOf = (mat: THREE.Material): Record<string, THREE.IUniform> => {
+  const s = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  mat.onBeforeCompile(s as never, null as never);
+  return s.uniforms;
+};
+/** The run's layout map as the stone reads it: the texture on the floor's material. */
+const layoutMap = (mm: ReturnType<typeof buildMazeMeshes>): THREE.DataTexture =>
+  uniformsOf((mm.group.getObjectByName('floor') as THREE.Mesh).material as THREE.Material).tLayout.value as THREE.DataTexture;
+/** A geometry's vertices of part `p` (aPart: 0 the wall, 1 the cap, 2 the plinth): their box. */
+const partBox = (g: THREE.BufferGeometry, p: number): THREE.Box3 => {
+  const pos = g.getAttribute('position'), part = g.getAttribute('aPart'), b = new THREE.Box3(), v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) if (part.getX(i) === p) b.expandByPoint(v.fromBufferAttribute(pos, i));
+  return b;
+};
 
 const fixedEdges = [...w.fixed.keys()].filter((e) => w.fixed[e] === 1);
 const boxOf = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o);
@@ -119,7 +177,7 @@ describe('chunked walls', () => {
 });
 
 describe('maze meshes', () => {
-  test('fixed walls sit on their edges, tinted by sector, the Yard neutral', () => {
+  test('fixed walls stand on their edges, tinted by zone as the look tints today\'s colours, the Yard neutral', () => {
     const c = new THREE.Color();
     fixedEdges.forEach((e) => {
       const { mesh, index, pos: p } = fixedOn(e);
@@ -127,32 +185,103 @@ describe('maze meshes', () => {
       expect(p.z).toBeCloseTo(edgeCenter(e).z);
       mesh.getColorAt(index, c);
       const [a, b] = edgeCells(e);
-      if (isYard(a) || isYard(b)) expect(SECTORS.map((s) => s.wallColor)).not.toContain(c.getHex());
-      else expect(c.getHex()).toBe(SECTORS[sectorOfCell(a)].wallColor);
+      // The same colour as before, through the look's tint (M11 as amended): a cast of the zone on grey stone.
+      expectTint(c, isYard(a) || isYard(b) ? YARD_WALL : SECTORS[sectorOfCell(a)].wallColor, `edge ${e}`);
     });
+    // The Yard's grey has no zone's cast: its tint is none of theirs.
+    const yard = tintOf(YARD_WALL);
+    for (const s of SECTORS) expect(tintOf(s.wallColor)).not.toEqual(yard);
   });
 
-  test('walls tower WALL_H', () => {
+  test('walls tower WALL_H from a metre under the floor, capped and on a plinth', () => {
+    for (const meshes of [m.fixed, m.boundary]) {
+      const g = meshes[0].geometry;
+      g.computeBoundingBox();
+      expect(g.boundingBox!.max.y).toBeCloseTo(CONFIG.WALL_H, 5);
+      expect(g.boundingBox!.min.y).toBe(-1);
+      expect(new Set(g.getAttribute('aPart').array)).toEqual(new Set([0, 1, 2]));
+    }
     const b = boxOfAll(m.fixed);
-    expect(b.min.y).toBeCloseTo(0);
+    expect(b.min.y).toBeCloseTo(-1);
     expect(b.max.y).toBeCloseTo(CONFIG.WALL_H);
   });
 
-  test('a wall is darker at the foot and only a touch darker at its top, however tall it stands', () => {
+  test('wallShade: darker at the foot and only a touch darker at the top, however tall the wall (kept for its callers)', () => {
     for (const h of [10, CONFIG.WALL_H]) {
       expect(wallShade(0, h)).toBeCloseTo(0.55);
       expect(wallShade(6, h)).toBeCloseTo(1);
       expect(wallShade(h, h)).toBeCloseTo(0.92);
       for (let y = 6; y < h; y += 0.5) expect(wallShade(y + 0.5, h)).toBeLessThanOrEqual(wallShade(y, h));
     }
-    // The built walls carry it: the top of a fixed wall is the weathered 0.92, not as dark as its foot.
-    const geo = m.fixed[0].geometry;
-    const pos = geo.getAttribute('position'), color = geo.getAttribute('color');
-    const top = Math.max(...Array.from({ length: pos.count }, (_, i) => pos.getY(i)));
-    for (let i = 0; i < pos.count; i++) {
-      expect(color.getX(i)).toBeCloseTo(wallShade(pos.getY(i), CONFIG.WALL_H));
-      if (pos.getY(i) === top) expect(color.getX(i)).toBeGreaterThan(0.9);
+    // A foot a hair under the floor (float32, as in a lock slab's) shades as the floor line does, never NaN.
+    expect(wallShade(-1e-7, CONFIG.WALL_H)).toBeCloseTo(wallShade(0, CONFIG.WALL_H));
+  });
+
+  test('the maze is drawn in look C\'s stone: walls, shift walls, gates, doors, locks, plaques, the doorway and the floor', () => {
+    const plaques = [...m.vaultGlyphs, m.coreGlyph].flatMap((g) => [g.group, g.inner]).map((g) => g.children[0] as THREE.Mesh);
+    for (const mesh of [m.fixed[0], m.boundary[0], m.shift.meshes[0], m.gateLeaves[0], m.vaultDoors[0], m.coreDoor, m.locks.mesh, m.exitDoorway, ...plaques]) {
+      expect((mesh.material as THREE.Material).customProgramCacheKey(), mesh.name).toMatch(/^mz:/);
+      expect(mesh.geometry.getAttribute('aPart'), mesh.name).toBeDefined();
     }
+    expect(((m.group.getObjectByName('floor') as THREE.Mesh).material as THREE.Material).customProgramCacheKey()).toMatch(/^mz:/);
+    expect(m.near.parent).toBe(m.group);
+    // The grooves and the Yard's grass keep their legacy textures.
+    const mapOf = (mesh: THREE.Mesh) => (mesh.material as THREE.MeshStandardMaterial).map;
+    expect(mapOf(m.grooves[0])).toBe(tex0.groove);
+    expect(mapOf(m.group.getObjectByName('yardGrass') as THREE.Mesh)).toBe(tex0.grass);
+    for (const mesh of [m.grooves[0], m.group.getObjectByName('yardGrass') as THREE.Mesh]) {
+      expect((mesh.material as THREE.Material).customProgramCacheKey(), mesh.name).not.toMatch(/^mz:/);
+    }
+  });
+
+  test('static walls map their stone in the world; what moves rides; the plaques and the doorway are static stone', () => {
+    const key = (mesh: THREE.Mesh) => (mesh.material as THREE.Material).customProgramCacheKey();
+    const wall = key(m.fixed[0]), riding = key(m.shift.meshes[0]);
+    expect(wall).not.toBe(riding);
+    for (const mesh of [...m.boundary, m.exitDoorway, m.vaultGlyphs[0].group.children[0] as THREE.Mesh]) expect(key(mesh), mesh.name).toBe(wall);
+    for (const mesh of [...m.gateLeaves, ...m.vaultDoors, m.coreDoor, m.locks.mesh]) expect(key(mesh), mesh.name).toBe(riding);
+    // A fixed wall's shadow stands its plinth back where its face is bare (F-8): the look's depth material, on every static wall.
+    const depth = m.fixed[0].customDepthMaterial!;
+    expect(depth.customProgramCacheKey()).toBe('mz:depth');
+    for (const mesh of [...m.fixed, ...m.boundary, m.exitDoorway]) expect(mesh.customDepthMaterial, mesh.name).toBe(depth);
+    for (const mesh of [...m.shift.meshes, ...m.gateLeaves, ...m.vaultDoors, m.coreDoor, m.locks.mesh]) expect(mesh.customDepthMaterial, mesh.name).toBeUndefined();
+  });
+
+  test('gates, doors, plaques and locks keep today\'s colours at today\'s mean, darker than the walls round them (F-7)', () => {
+    const colour = (mesh: THREE.Mesh) => (mesh.material as THREE.MeshStandardMaterial).color;
+    for (const leaf of m.gateLeaves) expectToday(colour(leaf), GATE_COLOR, leaf.name);
+    for (const door of [...m.vaultDoors, m.coreDoor]) expectToday(colour(door), VAULT_DOOR_COLOR, door.name);
+    for (const g of [...m.vaultGlyphs, m.coreGlyph]) expectToday(colour(g.group.children[0] as THREE.Mesh), VAULT_DOOR_COLOR, g.group.name);
+    expectToday(colour(m.locks.mesh), LOCK_COLOR, 'locks');
+    // A player reads a gate by its darker stone: every piece is darker than the Yard's walls and every zone's.
+    const walls = Math.min(...[YARD_WALL, ...SECTORS.map((z) => z.wallColor)].map((hex) => lum(new THREE.Color(...tintOf(hex)).multiply(WALL_STONE))));
+    for (const mesh of [...m.gateLeaves, ...m.vaultDoors, m.coreDoor, m.locks.mesh]) expect(lum(colour(mesh).clone().multiply(WALL_STONE)), mesh.name).toBeLessThan(walls);
+    // Today's metal and roughness stay: a gate's a little metal, a door's a little more.
+    expect((m.gateLeaves[0].material as THREE.MeshStandardMaterial).metalness).toBe(0.3);
+    expect((m.gateLeaves[0].material as THREE.MeshStandardMaterial).roughness).toBe(0.6);
+    expect((m.vaultDoors[0].material as THREE.MeshStandardMaterial).metalness).toBe(0.35);
+    expect((m.vaultDoors[0].material as THREE.MeshStandardMaterial).roughness).toBe(0.55);
+  });
+
+  test('a shift wall\'s cap and plinth stand inside a static wall\'s, the thinner parity\'s too, so no face is shared (F-22)', () => {
+    const s = m.shift.meshes[0].geometry, f = m.fixed[0].geometry, thinner = (CONFIG.WALL_T - 0.01) / CONFIG.WALL_T;
+    for (const p of [1, 2]) {
+      const a = partBox(s, p), b = partBox(f, p);
+      expect(a.max.z, `part ${p}`).toBeLessThan(b.max.z * thinner - 1e-4);
+      expect(a.min.z, `part ${p}`).toBeGreaterThan(b.min.z * thinner + 1e-4);
+      expect(a.max.y, `part ${p}`).toBeLessThan(b.max.y - 1e-4);
+    }
+    // A shift wall rides: its plinth never stands back. No shift wall rests on a page's, a hide spot's, the exit's or a lock's
+    // face, which a pull keeps bare; a few rest on a landmark's cell, every side of which is bare, and keep their plinth there.
+    const reads = new Set([...w.pages, ...w.hideSpots, w.exit].map((f) => `${f.cell}${f.side}`)), locks = new Set(w.passages.map((p) => p.edge));
+    const marks = new Set(w.landmarks.map((l) => l.cell));
+    let onLandmark = 0;
+    for (const sw of w.shiftWalls) for (const e of sw.edges) {
+      const [a, b] = edgeCells(e), v = edgeIsVertical(e);
+      expect(reads.has(`${a}${v ? 'E' : 'S'}`) || reads.has(`${b}${v ? 'W' : 'N'}`) || locks.has(e), `shift wall ${sw.id} on edge ${e}`).toBe(false);
+      if (marks.has(a) || marks.has(b)) onLandmark++;
+    }
+    expect(onLandmark).toBeLessThan(20); // 8 of seed 7's 4318 rests
   });
 
   test('boundary walls ring the grid', () => {
@@ -162,8 +291,9 @@ describe('maze meshes', () => {
 
   test('shift walls stand on edges[0], their grooves span both edges', () => {
     const grooves = bySpot(m.grooves);
-    const shiftGeo = m.shift.meshes[0].geometry, grooveGeo = m.grooves[0].geometry;
-    shiftGeo.computeBoundingBox();
+    const grooveGeo = m.grooves[0].geometry;
+    // The wall itself (aPart 0) stands in its collision box; its cap and plinth stand proud of it by a few centimetres.
+    const body = partBox(m.shift.meshes[0].geometry, 0);
     grooveGeo.computeBoundingBox();
     w.shiftWalls.forEach((sw) => {
       const at = edgeCenter(sw.edges[0]);
@@ -171,10 +301,10 @@ describe('maze meshes', () => {
       const p = new THREE.Vector3().setFromMatrixPosition(mat);
       expect(p.x).toBeCloseTo(at.x);
       expect(p.z).toBeCloseTo(at.z);
-      expect(insideXZ(shiftGeo.boundingBox!.clone().applyMatrix4(mat), edgeBox(sw.edges[0]))).toBe(true);
-      // Tinted with its zone's wall colour, like the fixed walls there.
+      expect(insideXZ(body.clone().applyMatrix4(mat), edgeBox(sw.edges[0]))).toBe(true);
+      // Tinted with its zone's wall colour through the look's tint, like the fixed walls there.
       const { chunk, index } = m.shift.at[sw.id];
-      expect(m.shift.meshes[chunk].getColorAt(index, new THREE.Color()).getHex()).toBe(SECTORS[sw.sector].wallColor);
+      expectTint(m.shift.meshes[chunk].getColorAt(index, new THREE.Color()), SECTORS[sw.sector].wallColor, `shift wall ${sw.id}`);
 
       const other = edgeCenter(sw.edges[1]);
       const groove = grooves.get(spot((at.x + other.x) / 2, (at.z + other.z) / 2))!;
@@ -359,20 +489,18 @@ describe('lock slabs', () => {
     const { shift, gateLeaves, vaultDoors, coreDoor, locks } = lm.pieces;
     const all = [...shift, ...gateLeaves, ...vaultDoors, coreDoor, ...locks.values()];
     expect(new Set(all.map((p) => p.id)).size).toBe(all.length);
-    // The tint of no zone: one stone colour, not set per instance.
-    const color = (lm.locks.mesh.material as THREE.MeshStandardMaterial).color.getHex();
-    expect(SECTORS.map((s) => s.wallColor)).not.toContain(color);
+    // The tint of no zone: one stone colour (today's grey at today's mean, F-7), not set per instance.
+    const color = (lm.locks.mesh.material as THREE.MeshStandardMaterial).color;
+    for (const s of SECTORS) expect(tintOf(s.wallColor)).not.toEqual([color.r, color.g, color.b]);
+    expectToday(color, LOCK_COLOR, 'locks');
     expect(lm.locks.mesh.instanceColor).toBeNull();
   });
 
-  test("every vertex of a slab has a stone shade, its foot too: none is black", () => {
-    // A box built round its middle and moved up keeps its foot a hair under the floor in float32 (the slab's lowest box
-    // is 1.1 m tall), which must shade as the floor line does.
-    expect(wallShade(-1e-7, CONFIG.WALL_H)).toBeCloseTo(wallShade(0, CONFIG.WALL_H));
-    const geo = lm.locks.mesh.geometry, pos = geo.getAttribute('position'), color = geo.getAttribute('color');
-    for (let i = 0; i < color.count; i++) {
-      expect(color.getX(i), `vertex ${i}, ${pos.getY(i)} m up`).toBeGreaterThanOrEqual(wallShade(0, CONFIG.WALL_H) - 1e-6);
-    }
+  test('a slab is the lock\'s own shape made to wear the stone: no vertex moved, no cap and no plinth (SR-6)', () => {
+    const geo = lm.locks.mesh.geometry, own = lockGeometry();
+    expect([...geo.getAttribute('position').array]).toEqual([...own.getAttribute('position').array]);
+    expect(new Set(geo.getAttribute('aPart').array)).toEqual(new Set([0]));
+    expect(geo.getAttribute('aPart').count).toBe(own.getAttribute('position').count);
   });
 
   test('applyPoses stands a slab on each lock, its top pose × WALL_H up', () => {
@@ -560,5 +688,277 @@ describe("the exit's doorway through the outer wall (Task 18)", () => {
     openExitWall(mm, false);
     expect(mm.exitDoorway.visible).toBe(false);
     expect(hits(mm, 0, mid)).toBe(true);
+  });
+
+  test('the doorway is dressed as the wall it stands in for: its cap whole over the door, its plinth on the jambs only (F-32)', () => {
+    const g = m.exitDoorway.geometry, cap = partBox(g, 1), plinth = partBox(g, 2), whole = partBox(m.boundary[0].geometry, 1);
+    expect(cap.max.y).toBeCloseTo(CONFIG.WALL_H, 5);
+    expect(cap.min.y).toBeCloseTo(CONFIG.WALL_H - CAP_H, 5);
+    expect(cap.max.x - cap.min.x).toBeCloseTo(whole.max.x - whole.min.x, 5);
+    expect(cap.max.z).toBeCloseTo(whole.max.z, 5);
+    expect(plinth.max.y).toBeCloseTo(PLINTH_H, 5);
+    expect(plinth.max.z).toBeCloseTo(CONFIG.WALL_T / 2 + PLINTH_OUT, 5);
+    const pos = g.getAttribute('position'), part = g.getAttribute('aPart');
+    let feet = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (part.getX(i) !== 2) continue;
+      feet++;
+      expect(Math.abs(pos.getX(i)), `plinth vertex ${i}`).toBeGreaterThanOrEqual(EXIT_DOOR.w / 2 - 1e-6);
+    }
+    expect(feet).toBeGreaterThan(0);
+    // Its jambs sink a metre under the floor, as the wall's own stone does; nothing stands in the opening below the lintel.
+    expect(partBox(g, 0).min.y).toBe(-1);
+    for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) < EXIT_DOOR.w / 2 - 1e-6) expect(pos.getY(i), `vertex ${i}`).toBeGreaterThanOrEqual(EXIT_DOOR.h - 1e-6);
+    // In the tint of the wall it stands in for: its cell's zone.
+    expectTint((m.exitDoorway.material as THREE.MeshStandardMaterial).color, SECTORS[sectorOfCell(w.exit.cell)].wallColor, 'exitDoorway');
+  });
+});
+
+/** Today's ivy faces for a world, as 9c503cd's buildIvy drew them: the same seeded draws in the same order. */
+function todaysIvy(world: World): (IvyFace & { readonly s: number })[] {
+  const reserved = new Set([...world.pages, ...world.hideSpots, world.exit].map((f) => `${f.cell}${f.side}`));
+  const faces: { cell: number; side: Dir }[] = [];
+  for (let e = 0; e < world.fixed.length; e++) {
+    if (world.fixed[e] !== 1) continue;
+    const [a, b] = edgeCells(e), v = edgeIsVertical(e);
+    faces.push({ cell: a, side: v ? 'E' : 'S' }, { cell: b, side: v ? 'W' : 'N' });
+  }
+  for (let c = 0; c < CELL_COUNT; c++) for (const d of DIRS) if (edgeOfSide(c, d) < 0) faces.push({ cell: c, side: d });
+  const rng = rngFor(world.seed, 'ivy'), reach = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+  const chosen = faces.filter((f) => !reserved.has(`${f.cell}${f.side}`) && rng.next() < 0.3);
+  return chosen.map((f) => {
+    const s = 0.7 + rng.next() * 0.6, hanging = rng.next() < 0.7, slide = (rng.next() * 2 - 1) * Math.max(0, reach - (IVY_W * s) / 2);
+    return { ...f, s, scale: s, hanging, slide };
+  });
+}
+
+describe('the far ivy (M10)', () => {
+  const today = todaysIvy(w);
+
+  test('today\'s draws, as recorded from 9c503cd\'s buildIvy for this world', () => {
+    // Recorded against that build's instances (each face's slide, width and hang matched to 1e-4) before the swap.
+    const text = today.map((f) => `${f.cell}${f.side}${f.hanging ? 1 : 0}${f.s.toFixed(9)}${f.slide.toFixed(9)};`).join('');
+    expect(today).toHaveLength(11143);
+    expect(fnv(new TextEncoder().encode(text))).toBe(512427551);
+  });
+
+  test('ivy hangs where it hung: the same faces, slides and widths, as far as its face drops or climbs, as curtains', () => {
+    const want = new Map(today.map((f) => [`${f.cell}${f.side}`, f]));
+    const mat = new THREE.Matrix4(), e = mat.elements, seen = new Set<string>();
+    for (const mesh of m.ivy) {
+      expect((mesh.material as THREE.Material).customProgramCacheKey(), mesh.name).toContain('curtain');
+      expect(mesh.instanceColor, mesh.name).toBeNull(); // the curtain's own green and the zone's moss in the stone: no tint of today's
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, mat);
+        const x = e[12], y = e[13], z = e[14], cell = cellIdx(gridIndex(x), gridIndex(z)), c = cellCenter(cell);
+        const alongX = Math.abs(e[0]) > Math.abs(e[2]), across = alongX ? z - c.z : x - c.x;
+        const side: Dir = alongX ? (across < 0 ? 'N' : 'S') : (across < 0 ? 'W' : 'E');
+        const f = want.get(`${cell}${side}`)!, key = `${cell}${side}`;
+        expect(f, key).toBeDefined();
+        seen.add(key);
+        expect(Math.hypot(e[0], e[1], e[2]), key).toBeCloseTo(IVY_W * f.s, 4);          // the width (F-21): IVY_W · s
+        expect(alongX ? x - c.x : z - c.z, key).toBeCloseTo(f.slide, 4);                 // the slide along the face
+        expect(e[5] > 0, key).toBe(f.hanging);                                           // a climbing curtain is turned over
+        expect(Math.hypot(e[4], e[5], e[6]), key).toBeCloseTo(ivyReach(cell * 4 + DIRS.indexOf(side), f.hanging, w.seed), 4);
+        expect(y, key).toBeCloseTo(f.hanging ? CONFIG.WALL_H - CAP_H : 0, 5);            // from under the coping, or from the foot
+        expect(Math.abs(across), key).toBeLessThan(FACE);                               // in front of the face it clothes
+        expect(Math.abs(across), key).toBeGreaterThan(FACE - 0.15);
+      }
+    }
+    expect(seen.size).toBe(today.length);
+  });
+
+  test('the layout map holds the same ivy, a byte a side, so the near leaves hang on the curtains', () => {
+    const n = CONFIG.GRID, map = layoutMap(m), want = mazeLayout(w, today).ivy, got = (map.image.data as Uint8Array).subarray(n * n * 4);
+    expect(got.length).toBe(want.length);
+    let differ = 0;
+    for (let i = 0; i < want.length; i++) if (got[i] !== want[i]) differ++;
+    expect(differ).toBe(0);
+    expect(want.some((v) => v !== 0)).toBe(true);
+  });
+});
+
+/** A plan footprint: the points of an instance's reach on the ground, as the kit's test reads them. */
+type Standing = { kind: KitKind; x: number; z: number; pts: [number, number][] };
+
+/** The near detail's instances in `cell`, with the eye there, but the mist's, each with its plan footprint. */
+function standingIn(cell: number): Standing[] {
+  const c = cellCenter(cell), out: Standing[] = [];
+  m.near.eye(c.x, c.z);
+  for (const kind of KIT_KINDS) {
+    if (kind === 'mist') continue; // a sheet hangs in the cell's middle and veils what is behind it: no obstacle (M5)
+    const mesh = m.near.getObjectByName(NEAR_MESH[kind]) as THREE.InstancedMesh, a = mesh.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < mesh.count; i++) {
+      const o = i * 16, px = a[o + 12], pz = a[o + 14];
+      if (Math.abs(px - c.x) > HALF || Math.abs(pz - c.z) > HALF) continue; // another cell's
+      let any = false;
+      for (let k = 0; k < 16; k++) if (a[o + k] !== 0) any = true;
+      if (!any) continue;
+      const pts: [number, number][] = [];
+      const len = (k: number) => Math.hypot(a[o + k], a[o + k + 1], a[o + k + 2]);
+      const local = (lx: number, ly: number, lz: number): [number, number] => [
+        a[o] * lx + a[o + 4] * ly + a[o + 8] * lz + px, a[o + 2] * lx + a[o + 6] * ly + a[o + 10] * lz + pz,
+      ];
+      const ring = (r: number, y: number, upright: boolean) => {
+        for (let q = 0; q < 32; q++) {
+          const cx = r * Math.cos((q / 32) * 2 * Math.PI), cz = r * Math.sin((q / 32) * 2 * Math.PI);
+          pts.push(upright ? [px + cx, pz + cz] : local(cx, y, cz));
+        }
+      };
+      if (kind === 'rocks') ring(ROCK_REACH * Math.max(len(0), len(8)), 0, true);
+      else if (kind === 'tufts' || kind === 'plants') for (const y of [0, kind === 'tufts' ? 1 : PLANT_TOP]) ring(kind === 'tufts' ? TUFT_REACH : PLANT_REACH, y, false);
+      else if (kind === 'stones') for (let k = 0; k <= 10; k++) for (const [u, v] of [[k / 10 - 0.5, -0.5], [k / 10 - 0.5, 0.5], [-0.5, k / 10 - 0.5], [0.5, k / 10 - 0.5]]) pts.push(local(u, 0, v));
+      else for (const [u, v] of [[-LEAF_BOX.w / 2, 0], [LEAF_BOX.w / 2, 0], [-LEAF_BOX.w / 2, LEAF_BOX.h], [LEAF_BOX.w / 2, LEAF_BOX.h]]) pts.push(local(u, v, 0));
+      out.push({ kind, x: px, z: pz, pts });
+    }
+  }
+  return out;
+}
+
+/** How near any point of `p`'s footprint comes to `cell`'s `side` edge, in metres (negative past it). */
+function nearest(p: Standing, cell: number, side: Dir): number {
+  const c = cellCenter(cell);
+  let least = Infinity;
+  for (const [x, z] of p.pts) {
+    const u = x - c.x, v = z - c.z;
+    least = Math.min(least, side === 'N' ? v + HALF : side === 'S' ? HALF - v : side === 'W' ? u + HALF : HALF - u);
+  }
+  return least;
+}
+
+/** What of the near detail in `cell` comes within OPEN_CLEAR of its `side`'s edge, but the kinds `skip`. */
+function within(cell: number, side: Dir, skip: readonly KitKind[] = []): string[] {
+  const hits: string[] = [];
+  for (const p of standingIn(cell)) {
+    if (skip.includes(p.kind)) continue;
+    const d = nearest(p, cell, side);
+    if (d < OPEN_CLEAR - 1e-4) hits.push(`${p.kind} at ${p.x.toFixed(2)},${p.z.toFixed(2)}: ${d.toFixed(3)} m from cell ${cell}'s ${side}`);
+  }
+  return hits;
+}
+
+/** The two faces of an edge: each of its cells, and the side it is on. */
+const facesOf = (e: number): [number, Dir][] => {
+  const [a, b] = edgeCells(e), v = edgeIsVertical(e);
+  return [[a, v ? 'E' : 'S'], [b, v ? 'W' : 'N']];
+};
+
+/** The first `n` of a list, enough to see the wiring while the test stays quick (the kit's own tests sweep every cell). */
+const first = <T,>(list: readonly T[], n = 30): T[] => list.slice(0, n);
+
+describe('the near detail in the run', () => {
+  const l = mazeLayout(w, []);
+  const bit = (cell: number, side: Dir, shift: number) => (l.cells[cell * 4] & ({ N: 1, E: 2, S: 4, W: 8 }[side] << shift)) !== 0;
+
+  test('the maze adds 8 calls where the player stands', () => {
+    tell(m.group, HIGH);
+    m.near.eye(0, 300);
+    const c = drawCost(m.near);
+    expect(c.draws).toBeGreaterThan(0);
+    expect(c.draws + c.casting).toBeLessThanOrEqual(MAZE_ADDED_CALLS_HIGH);
+  });
+
+  test('nothing stands on the exit wall, a page, a hide spot or a landmark (Review Focus 3, M12)', () => {
+    tell(m.group, HIGH);
+    const faces: [string, number, Dir][] = [
+      ...first(w.pages.filter((p) => p.cell >= 0)).map((p, i): [string, number, Dir] => [`page ${i}`, p.cell, p.side]),
+      ...first(w.hideSpots).map((h, i): [string, number, Dir] => [`hide spot ${i}`, h.cell, h.side]),
+      ['exit', w.exit.cell, w.exit.side],
+      ...first(w.landmarks, 12).flatMap((lm, i) => DIRS.map((d): [string, number, Dir] => [`landmark ${i}`, lm.cell, d])),
+    ];
+    expect(faces.length).toBeGreaterThan(40);
+    for (const [what, cell, side] of faces) expect(bit(cell, side, 4), `${what} is kept bare`).toBe(true);
+    const bad = faces.flatMap(([what, cell, side]) => within(cell, side).map((h) => `${what}: ${h}`));
+    expect(bad, bad.slice(0, 5).join('\n')).toEqual([]);
+  });
+
+  test('nothing stands in a lock\'s, a gate\'s, a shift wall\'s or a door\'s way (Review Focus 3, M12)', () => {
+    tell(m.group, HIGH);
+    const edges: [string, number][] = [
+      ...first(w.passages).map((p, i): [string, number] => [`lock ${i}`, p.edge]),
+      ...DIRS.map((d): [string, number] => [`gate ${d}`, w.base.gateEdges[d]]),
+      ...first(w.shiftWalls).flatMap((sw) => sw.edges.map((e, k): [string, number] => [`shift wall ${sw.id} rest ${k}`, e])),
+      ...first(w.vaults).map((v, i): [string, number] => [`vault door ${i}`, v.door]),
+      ['core door', w.base.sealed.door],
+    ];
+    // Each is an open side in the map (no wall that never moves), so the kit keeps OPEN_CLEAR off it; a lock's and a door's
+    // are bare too, so a plinth stone's end keeps off them as well.
+    const kept = (what: string) => /^(lock|vault door|core door)/.test(what);
+    for (const [what, e] of edges) for (const [cell, side] of facesOf(e)) {
+      expect(bit(cell, side, 0), `${what}: cell ${cell}'s ${side} has no wall`).toBe(false);
+      expect(bit(cell, side, 4), `${what}: cell ${cell}'s ${side} is bare`).toBe(kept(what));
+    }
+    // The plinth stones are the kit's ruling: they run to the corner, or to the cell's edge at an open side; at a bare one, not.
+    const bad = edges.flatMap(([what, e]) => facesOf(e).flatMap(([cell, side]) =>
+      within(cell, side, kept(what) ? [] : ['stones']).map((h) => `${what}: ${h}`)));
+    expect(bad, `${bad.length} in the way:\n${bad.slice(0, 8).join('\n')}`).toEqual([]);
+  });
+
+  /** The plinth stones in either cell of edge `e` nearer its line than `clear` metres: what a piece standing there would cut. */
+  const stonesIn = (e: number, clear: number): string[] => facesOf(e).flatMap(([cell, side]) => standingIn(cell)
+    .filter((p) => p.kind === 'stones' && nearest(p, cell, side) < clear)
+    .map((p) => `stone at ${p.x.toFixed(2)},${p.z.toFixed(2)}: ${nearest(p, cell, side).toFixed(3)} m from cell ${cell}'s ${side}`));
+
+  test('the stones that run toward a gate, a shift wall or a door stop short of the piece and its plinth (M12\'s stone ruling)', () => {
+    tell(m.group, HIGH);
+    const plinth = partBox(m.shift.meshes[0].geometry, 2).max.z;             // a shift wall's plinth, out from its line
+    const edges: [string, number, number][] = [
+      ...DIRS.map((d): [string, number, number] => [`gate ${d}`, w.base.gateEdges[d], DOOR_T_HALF]),
+      ...first(w.shiftWalls).flatMap((sw) => sw.edges.map((e, k): [string, number, number] => [`shift wall ${sw.id} rest ${k}`, e, plinth])),
+      ...first(w.vaults).map((v, i): [string, number, number] => [`vault door ${i}`, v.door, DOOR_T_HALF]),
+      ['core door', w.base.sealed.door, CORE_DOOR_T_HALF],
+    ];
+    expect(plinth).toBeGreaterThan(CONFIG.WALL_T / 2);
+    const bad = edges.flatMap(([what, e, half]) => stonesIn(e, half + 1e-3).map((h) => `${what}: ${h}`));
+    expect(bad, bad.slice(0, 5).join('\n')).toEqual([]);
+  });
+
+  // Found at Task 14's Step 6 stop (carry 131/136): a vault door's edge read, to the kit, as an open side with walls either way,
+  // so its plinth stones ran on to the cell's edge and the shut door stood over their last quarter metre. A door's faces are
+  // bare now (pure/layout.ts), so its stones keep OPEN_CLEAR off it.
+  test('a shut vault door stands over no plinth stone: its stones keep OPEN_CLEAR off its line', () => {
+    tell(m.group, HIGH);
+    const bad = first(w.vaults).flatMap((v, i) => stonesIn(v.door, OPEN_CLEAR - 1e-4).map((h) => `vault door ${i}: ${h}`));
+    expect(bad, bad.join('\n')).toEqual([]);
+  });
+});
+
+describe('a run\'s own look (Review Focus 5)', () => {
+  test('two runs, one after the other: each its own layout map; disposing the first frees it and leaves the second', () => {
+    const w2 = createWorld(8), a = buildMazeMeshes(w, makeTextures()), b = buildMazeMeshes(w2, makeTextures());
+    const ma = layoutMap(a), mb = layoutMap(b), n = CONFIG.GRID;
+    expect(ma).not.toBe(mb);
+    for (const [map, world] of [[ma, w], [mb, w2]] as const) {
+      const cells = mazeLayout(world, []).cells, got = (map.image.data as Uint8Array).subarray(0, n * n * 4);
+      let differ = 0;
+      for (let i = 0; i < cells.length; i++) if (got[i] !== cells[i]) differ++;
+      expect(differ, `seed ${world.seed}`).toBe(0);
+    }
+    // Every stone of a run reads its own map: walls, shift walls, a gate, a lock, the doorway, the curtains.
+    for (const mesh of [a.fixed[0], a.boundary[0], a.shift.meshes[0], a.gateLeaves[0], a.locks.mesh, a.exitDoorway, a.ivy[0]]) {
+      expect(uniformsOf(mesh.material as THREE.Material).tLayout.value, mesh.name).toBe(ma);
+    }
+    let freedA = 0, freedB = 0, depthFreed = 0;
+    ma.addEventListener('dispose', () => freedA++);
+    mb.addEventListener('dispose', () => freedB++);
+    a.fixed[0].customDepthMaterial!.addEventListener('dispose', () => depthFreed++);
+    a.near.dispose();
+    a.near.dispose();
+    expect([freedA, freedB, depthFreed]).toEqual([1, 0, 1]);
+    b.near.dispose();
+    expect(freedB).toBe(1);
+  });
+
+  test('the sets the maze wears are the maze\'s in DRAWN_SETS, which page start paints (R12-1): none missing, none extra', () => {
+    const s = sessionSurfaces(), asked = new Set<string>(), set = s.set.bind(s);
+    const spy = vi.spyOn(s, 'set').mockImplementation((name: string) => {
+      asked.add(name);
+      return set(name);
+    });
+    buildMazeMeshes(w, makeTextures()).near.dispose();
+    new WallDust();
+    spy.mockRestore();
+    expect([...asked].sort()).toEqual([...MAZE_DRAWN_SETS].sort());
+    for (const name of MAZE_DRAWN_SETS) expect(DRAWN_SETS, name).toContain(name);
   });
 });
