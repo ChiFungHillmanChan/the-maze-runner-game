@@ -229,8 +229,13 @@ export class Game {
   private drawRealDt = 0;
   /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
   private stepTp: TimePoint | null = null;
-  /** Real seconds of play, for what the view animates on its own (glyph pulse, fire, shake); still while paused. */
+  /** Real seconds of play, for what the view animates on its own (glyph pulse, shake); still while paused. */
   private viewSeconds = 0;
+  /**
+   * The view's real seconds (the sum of `realDt`), for the base's wind and fire: they move in play, in a scene and in a
+   * talk, and hold only while the view is held.
+   */
+  private windSeconds = 0;
   /** The camera's height: down while crouched, easing (eyeHeight). */
   private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
@@ -858,9 +863,9 @@ export class Game {
   }
 
   /**
-   * Paused, the view still draws but holds still: no glyph pulse, fire flicker or shake. `realDt` is the frame's real
-   * seconds (clamped as dt is), which the run systems may animate by even while time stands still (a talk), and 0
-   * while the view is held (pause viewHeld: every pause but a talk).
+   * Paused, the view still draws but holds still: no glyph pulse or shake. `realDt` is the frame's real seconds
+   * (clamped as dt is), which the run systems and the base's wind and fire animate by even while time stands still (a
+   * scene, a talk), and 0 while the view is held (pause viewHeld: every pause but a scene and a talk).
    */
   private draw(dt: number, realDt: number, paused: boolean): void {
     const { scene } = this.view;
@@ -880,7 +885,10 @@ export class Game {
     // The fog as drawn this frame: the Sky's colour, or in a scene the same dimmed with the lights (dimLights writes it
     // from the Sky's, once, so the hex is the Sky's own whenever nothing is dimmed). getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, scene.fog?.color.getHex() ?? sky.fogColor);
-    if (!paused) this.base.update(this.viewSeconds); // the fire's flicker has a random part, so frozen time is not enough
+    // The wind and the fire on the view's real seconds: a scene's campfire flickers and its grass sways. The flicker is
+    // a pure sum of sines (fireFlicker), so the same second always looks the same.
+    this.windSeconds += realDt;
+    this.base.update(this.windSeconds);
     this.night.animate(dt);
     this.view.setLantern(this.night.lanternOn);
 

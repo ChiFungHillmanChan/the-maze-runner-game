@@ -1257,3 +1257,26 @@ describe('the final run in play (Task 35)', () => {
     expect(steps.at(-1)!.jumped).toBe(true);
   });
 });
+
+describe("the base's wind and fire", () => {
+  test('move on the view\'s real seconds: in play, in a scene and in a talk, and hold only while the view is held', () => {
+    // BaseProps.update is the one writer of WIND.uTime (the grass, the trees, the flames, sparks and smoke, the maze's
+    // tufts and mist) and the campfire's flicker: frozen in a scene, the council's fire would hang mid-spark.
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const update = vi.spyOn((g as unknown as { base: { update(seconds: number): void } }).base, 'update');
+    const moved = (pause: string | null): number => {
+      r.control.pause = pause;
+      const before = update.mock.calls.at(-1)?.[0] ?? 0;
+      r.tick(50);
+      return Math.round((update.mock.calls.at(-1)![0] - before) * 1000) / 1000;
+    };
+    moved(null);
+    expect(moved(null)).toBe(0.05); // in play
+    expect(moved('scene')).toBe(0.05); // a scene moves
+    expect(moved('talk')).toBe(0.05); // time stands still in a talk, but the yard around it does not
+    for (const held of ['focus', 'menu', 'locking']) expect(moved(held), held).toBe(0); // the view holds still
+    expect(moved(null)).toBe(0.05);
+  });
+});
