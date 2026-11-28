@@ -4,10 +4,12 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
-  FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, compileQuads, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass,
+  FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, compileQuads, gradePass, numberDraws, targetKind, vignetteFor, warmQuad, type LightShare,
+  type QuadDraw, type QuadPass,
 } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
 import { ShadowWarm } from './shadowWarm';
+import { idleSlice } from './startup';
 
 // The frame's finish (ruling R1): our own pass runner, not EffectComposer, which multisamples both of its buffers. One
 // per renderer, for the session (R9): its pass materials compile once, and a run's end frees only its render targets.
@@ -512,14 +514,20 @@ export class Finish {
    * returns; the frames drawn after them compile nothing. The steps:
    * 1. `plain()` (compileAsync: the programs build off the page where the browser can) for the target the scene is drawn into.
    * 2. On the passes route while the passes are due: every pass's and the output pass's programs, through compileAsync
-   *    too (compileQuads: the warm-up, every quad compiling and none drawing).
-   * 3. Then the warm-up itself (compile's), whose draws find those programs built.
-   * 4. The shadow pass's warm draw of the bound scene, its main-pass programs ready by then.
+   *    too (compileQuads: the warm-up, every quad compiling and none drawing), noting each draw it stood for.
+   * 3. Then each of those draws alone, a material into a kind of target once, in their order, one per idle slice
+   *    (`slice`; the first in the step's own): its first draw, which on a cold driver builds its pipeline (warmQuad).
+   *    Then, in one slice more, the warm-up itself (compile's), whose draws find all that built. It resolves once the
+   *    warm-up is drawn, or once the Finish's lending has changed meanwhile (the drawer let it go, or a run took it):
+   *    then it stops, and the passes stay due for the next compile.
+   * 4. The shadow pass's warm draw of the bound scene, its main-pass programs ready by then: a kind of depth program a
+   *    draw, one per slice, the first in the step's own (warmShadowsStaged); within the call where one kind is new.
    * A step finds the state as it is when it runs: one whose work is done meanwhile does nothing.
    */
-  compileSteps(plain: () => Promise<unknown>): readonly (() => Promise<unknown> | void)[] {
+  compileSteps(plain: () => Promise<unknown>, slice: () => Promise<void> = idleSlice): readonly (() => Promise<unknown> | void)[] {
     const r = this.renderer;
     const passesDue = (): boolean => this.current.route === 'passes' && this.passesDue;
+    const seen: QuadDraw[] = [];
     return [
       () => {
         const before = r.getRenderTarget();
@@ -535,31 +543,84 @@ export class Finish {
           r.setRenderTarget(before);
         }
       },
-      () => (passesDue() ? this.compilePasses() : undefined),
-      () => {
-        if (!passesDue()) return;
-        const before = r.getRenderTarget();
-        try {
-          this.warmPasses();
-        } finally {
-          r.setRenderTarget(before);
-        }
-      },
+      () => (passesDue() ? this.compilePasses(seen) : undefined),
+      () => (passesDue() ? this.warmPassesStaged(seen.splice(0), slice) : undefined),
       () => {
         this.runCompiled = true;
-        if (this.scene !== null && this.camera !== null) this.shadowWarm.warm(r, this.scene, this.camera);
+        return this.warmShadowsStaged(slice);
       },
     ];
   }
 
-  /** The warm-up's programs, through compileAsync, none drawn (compileSteps' second step). */
-  private compilePasses(): Promise<unknown> {
+  /**
+   * compileSteps' last step: the shadow pass's warm draw of the bound scene, a kind of depth program (depthKind) a draw,
+   * the first now and each after in the next `slice`, so no slice builds more than one kind's (a link, then its
+   * pipeline, at its first draw). With one kind new, or none, it is all done within the call, as ever, and returns
+   * nothing. The later kinds stop once the lending is not the one it began under, or the binding has changed.
+   */
+  private warmShadowsStaged(slice: () => Promise<void>): Promise<void> | undefined {
+    const r = this.renderer, scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null) return undefined;
+    const kinds = this.shadowWarm.kinds(r, scene);
+    if (kinds.length <= 1) {
+      this.shadowWarm.warm(r, scene, camera);
+      return undefined;
+    }
+    const lent = this.lent;
+    this.shadowWarm.warm(r, scene, camera, kinds[0]);
+    return (async () => {
+      for (const kind of kinds.slice(1)) {
+        await slice();
+        if (this.lent !== lent || this.scene !== scene || this.camera !== camera) return;
+        this.shadowWarm.warm(r, scene, camera, kind);
+      }
+    })();
+  }
+
+  /** The warm-up's programs, through compileAsync, none drawn, each draw noted in `seen` (compileSteps' second step). */
+  private compilePasses(seen: QuadDraw[]): Promise<unknown> {
     const r = this.renderer;
     const before = r.getRenderTarget();
     try {
-      return compileQuads(r, () => this.runWarmUp());
+      return compileQuads(r, () => this.runWarmUp(), seen);
     } finally {
       r.setRenderTarget(before);
+    }
+  }
+
+  /**
+   * compileSteps' third step: each of `seen`'s draws alone, a material into a kind of target once, the first now and
+   * each after in the next `slice`, then the warm-up in one slice more (see compileSteps). Stops, the passes still due,
+   * once the lending is not the one it began under, or the passes are no longer due; the 1 x 1 targets are freed.
+   */
+  private async warmPassesStaged(seen: readonly QuadDraw[], slice: () => Promise<void>): Promise<void> {
+    const r = this.renderer;
+    const lent = this.lent;
+    const goOn = (): boolean => this.lent === lent && this.current.route === 'passes' && this.passesDue;
+    const twins = new Map<string, THREE.WebGLRenderTarget>();
+    const done = new Set<string>();
+    let first = true;
+    try {
+      for (const d of seen) {
+        if (d.target === null) continue;
+        const key = `${d.material.uuid} ${targetKind(d.target)}`;
+        if (done.has(key)) continue;
+        done.add(key);
+        if (!first) await slice();
+        first = false;
+        if (!goOn()) return;
+        warmQuad(r, d, twins);
+      }
+      if (!first) await slice();
+      if (!goOn()) return;
+      const before = r.getRenderTarget();
+      try {
+        this.warmPasses();
+      } finally {
+        r.setRenderTarget(before);
+      }
+    } finally {
+      for (const t of twins.values()) t.dispose();
     }
   }
 

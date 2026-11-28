@@ -750,7 +750,25 @@ describe('the Finish', () => {
     expect(r.getRenderTarget()).toBeNull();
 
     await steps[2]();
-    const drawn = fr.draws.filter((d) => materialOf(d) !== undefined);
+    // Each draw compiled ahead first drawn once on its own, into a 1 x 1 target of its target's kind (its pipeline, on a
+    // cold driver), in the order compiled, a material and kind once; then the warm-up's draws, as compile's.
+    const quads = fr.draws.filter((d) => materialOf(d) !== undefined);
+    const firsts = new Map<string, { material: unknown; into: THREE.WebGLRenderTarget | null }>();
+    for (const a of asked.slice(from)) {
+      const t = a.into!;
+      const kind = [t.texture.type, t.texture.format, t.samples, t.depthBuffer, t.depthTexture?.type].join();
+      firsts.set(`${(a.material as THREE.Material).uuid} ${kind}`, a);
+    }
+    const alone = quads.slice(0, firsts.size), drawn = quads.slice(firsts.size);
+    expect(alone.map((d) => d.material)).toEqual([...firsts.values()].map((a) => a.material));
+    alone.forEach((d, i) => {
+      const like = [...firsts.values()][i].into!;
+      expect([d.target!.width, d.target!.height]).toEqual([1, 1]);
+      expect([d.target!.texture.type, d.target!.texture.format, d.target!.samples, d.target!.depthBuffer])
+        .toEqual([like.texture.type, like.texture.format, like.samples, like.depthBuffer]);
+      expect(d.target).not.toBe(like);
+    });
+    expect(new Set(alone.map((d) => d.frame)).size).toBe(1); // no frame counted for them
     // the warm-up's draws, each material compiled ahead for the very target it draws into, in the same order
     expect(drawn.map((d) => d.material)).toEqual(ahead);
     expect(drawn.map((d) => d.target)).toEqual(aheadInto);
@@ -770,6 +788,119 @@ describe('the Finish', () => {
     for (const step of f.compileSteps(plain)) await step();
     expect(fr.draws.length).toBe(after);
     expect(plain).toHaveBeenCalledTimes(2);
+  });
+
+  test("the passes' first draws, one per idle slice: the third step draws one alone each slice it is given, then the warm-up in one more; the 1 x 1 targets are freed", async () => {
+    const { f, fr, r, scene } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    const held = f.lend(scene, new THREE.PerspectiveCamera(), FULL_LIGHT); // as the graphics test draws
+    const slices: (() => void)[] = [];
+    const slice = (): Promise<void> => new Promise<void>((go) => slices.push(go));
+    const steps = f.compileSteps(() => r.compileAsync(scene, new THREE.PerspectiveCamera()), slice);
+    // The targets the passes draw into (the Finish's own, its 1 x 1 scratch among them), as compiled for.
+    const theirs = new Set<THREE.WebGLRenderTarget | null>();
+    const compileAsync = r.compileAsync.bind(r);
+    r.compileAsync = (o, c) => (theirs.add(r.getRenderTarget()), compileAsync(o, c));
+    await steps[0]();
+    await steps[1]();
+    const quads = (): number => fr.draws.filter((d) => materialOf(d) !== undefined).length;
+    const made: THREE.WebGLRenderTarget[] = [];
+    const freed: THREE.WebGLRenderTarget[] = [];
+    const own = r.render.bind(r);
+    r.render = (o, c) => {
+      const t = r.getRenderTarget();
+      if (t && !theirs.has(t) && !made.includes(t)) {
+        expect([t.width, t.height]).toEqual([1, 1]);
+        made.push(t);
+        t.addEventListener('dispose', () => freed.push(t));
+      }
+      own(o, c);
+    };
+    const done = steps[2]();
+    expect(quads()).toBe(1); // the first in the step's own slice
+    const counts = [quads()];
+    while (slices.length > 0) {
+      slices.shift()!();
+      await Promise.resolve();
+      await Promise.resolve();
+      counts.push(quads());
+    }
+    await done;
+    const alone = made.length > 0 ? counts.findIndex((n, i) => i > 0 && n - counts[i - 1] > 1) : -1;
+    // One more each slice, until the last slice, which holds the whole warm-up.
+    for (let i = 1; i < alone; i++) expect(counts[i] - counts[i - 1], `slice ${i}`).toBe(1);
+    expect(alone).toBe(counts.length - 1);
+    expect(f.hold().passesDue).toBe(false);
+    expect(made.length).toBeGreaterThan(0);
+    expect(new Set(freed)).toEqual(new Set(made)); // every 1 x 1 target freed after
+    expect(freed).toHaveLength(made.length);
+    f.restore(held);
+  });
+
+  test("the passes' staged draws stop when the lending ends meanwhile (the test stopped, a run took the Finish): nothing more is drawn, the passes stay due", async () => {
+    const { f, fr, r, scene } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    const held = f.lend(scene, new THREE.PerspectiveCamera(), FULL_LIGHT);
+    const slices: (() => void)[] = [];
+    const slice = (): Promise<void> => new Promise<void>((go) => slices.push(go));
+    const steps = f.compileSteps(() => r.compileAsync(scene, new THREE.PerspectiveCamera()), slice);
+    await steps[0]();
+    await steps[1]();
+    const done = steps[2]();
+    const quads = fr.draws.filter((d) => materialOf(d) !== undefined).length;
+    f.restore(held); // the test ends
+    slices.shift()!();
+    await done;
+    expect(fr.draws.filter((d) => materialOf(d) !== undefined).length).toBe(quads);
+    expect(slices).toHaveLength(0);
+    expect(f.hold().passesDue).toBe(true); // a run's first compile warms them, as ever
+  });
+
+  test("the shadow warm step draws a kind of depth program a slice (depthKind), the first in the step's own; with one kind, within the call, as ever", async () => {
+    const { f, fr, r, scene } = rig();
+    const plain = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    const crowd = new THREE.InstancedMesh(new THREE.BoxGeometry(), plain.material, 3);
+    const other = new THREE.Mesh(new THREE.BoxGeometry(), plain.material);
+    scene.add(plain, crowd, other);
+    f.apply(finishPlan(low, low, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    const held = f.lend(scene, new THREE.PerspectiveCamera(), FULL_LIGHT);
+    const slices: (() => void)[] = [];
+    const slice = (): Promise<void> => new Promise<void>((go) => slices.push(go));
+    const steps = f.compileSteps(() => r.compileAsync(scene, new THREE.PerspectiveCamera()), slice);
+    for (const step of steps.slice(0, -1)) await step();
+    const warms = (): number => fr.draws.filter((d) => d.scene === scene).length;
+    const done = steps.at(-1)!();
+    expect(warms()).toBe(1); // the plain meshes' kind, now
+    expect(slices).toHaveLength(1);
+    slices.shift()!();
+    await done;
+    expect(warms()).toBe(2); // the instanced one's, a slice later
+    expect(steps.at(-1)!()).toBeUndefined(); // nothing new: no draw, nothing to wait for
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })));
+    expect(f.compileSteps(() => Promise.resolve()).at(-1)!()).toBeUndefined(); // one kind new: drawn within the call
+    expect(warms()).toBe(3);
+    f.restore(held);
+  });
+
+  test("the shadow warm step's later kinds stop when the lending ends meanwhile", async () => {
+    const { f, fr, r, scene } = rig();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    scene.add(new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2));
+    f.apply(finishPlan(low, low, true));
+    r.shadowMap.enabled = true;
+    const held = f.lend(scene, new THREE.PerspectiveCamera(), FULL_LIGHT);
+    const slices: (() => void)[] = [];
+    const steps = f.compileSteps(() => Promise.resolve(), () => new Promise<void>((go) => slices.push(go)));
+    const done = steps.at(-1)!();
+    f.restore(held);
+    slices.shift()!();
+    await done;
+    expect(fr.draws.filter((d) => d.scene === scene)).toHaveLength(1);
   });
 
   test('R6-7: on the direct route compileSteps compiles for the canvas, and warms no pass', async () => {

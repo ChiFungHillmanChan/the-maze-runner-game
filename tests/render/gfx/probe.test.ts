@@ -14,7 +14,7 @@ import { setJob, setShape, type CardSet, type SetSpec } from '../../../src/rende
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { presetValues, type Device, type GraphicsValues, type Preset } from '../../../src/render/gfx/settings';
-import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
 import { WARM_STEP_MIN_IDLE_MS } from '../../../src/render/gfx/startup';
 import { SkyDome } from '../../../src/render/gfx/skyDome';
 import { skyLight } from '../../../src/render/gfx/skyLight';
@@ -50,17 +50,24 @@ vi.mock('../../../src/render/gfx/aware', async (orig) => {
 /**
  * The light from the sky's baker and its warm step (gfx/envLight): Node has no WebGL to bake with, so each bake is a
  * map that counts its disposes, and each bake, timed bake and warm step goes into `log` (the rig's, once one is made).
+ * The warm step hands back `parts` parts to come (WarmStep), each logged as it runs: none unless a test says.
  */
 const envMock = vi.hoisted(() => ({
   log: [] as string[],
   maps: [] as { texture: unknown; disposed: number }[],
+  parts: 0,
 }));
 vi.mock('../../../src/render/gfx/envLight', async (orig) => {
   const real = await orig<typeof import('../../../src/render/gfx/envLight')>();
   const THREE = await import('three');
   return {
     ...real,
-    warmEnv: () => void envMock.log.push('warmEnv'),
+    warmEnv: () => {
+      envMock.log.push('warmEnv');
+      let left = envMock.parts;
+      const part = (): unknown => (envMock.log.push('warmEnv part'), --left > 0 ? part : undefined);
+      return left > 0 ? part : undefined;
+    },
     pmremBaker: () => ({
       bake: () => {
         envMock.log.push('bake');
@@ -609,6 +616,11 @@ interface Rigged {
   setCompileMs(ms: number[]): void;
   /** How long each preset's first frame takes (it compiles what compileAsync missed): the next frame comes that much later. */
   setFirstFrameMs(ms: number): void;
+  /**
+   * How long each of a preset's frames 1 to `frames` takes (stageFirstFrames: each brings one of stage 2's meshes in,
+   * its first draw): the frame after each comes that much later.
+   */
+  setStagedFrameMs(ms: number, frames: number): void;
   /** Runs inside each preset's first frame. */
   onFirstDraw(act: () => void): void;
   /** Runs inside every frame's scene draw (not the shadow pass's warm draw), with the frame's number since its preset's compile (0: its first). */
@@ -645,6 +657,20 @@ interface Rigged {
 }
 
 /** The meshes shown under `root` (each of its ancestors shown too), in traversal order. */
+/**
+ * How many kinds of depth program (depthKind) the test scene's meshes as it was before stage 2 have (P9): its sky's,
+ * its slabs' and ground's. Its shadow warm draws them a kind a draw, a slice each, more than one.
+ */
+function kindsBeforeStage2(scene: THREE.Object3D): number {
+  const { meshes } = grassAndTree(scene);
+  const kinds = new Set<string>();
+  scene.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !meshes.includes(o as THREE.Mesh)) kinds.add(depthKind(o as THREE.Mesh));
+  });
+  expect(kinds.size).toBeGreaterThan(1);
+  return kinds.size;
+}
+
 function shownMeshes(root: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   root.traverseVisible((o) => {
@@ -667,6 +693,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   let ratio = 2;
   let compiles = [0];
   let firstMs: number | null = null;
+  let staged: { ms: number; frames: number } | null = null;
   let firstAct: (() => void) | null = null;
   let drawAct: ((scene: THREE.Scene, since: number) => void) | null = null;
   let compiled = 0;
@@ -681,6 +708,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   let compileAct: ((scene: THREE.Scene) => void) | null = null;
   envMock.log = log;
   envMock.maps = [];
+  envMock.parts = 0;
   heard.rigLog = log;
   const TIMER = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
   /** Each query: how many looks (getQueryParameter for availability) it has had since it ended; -1 while open. */
@@ -786,6 +814,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
     log.push('ask');
     let ms = drawnSince === 1 && firstMs !== null ? firstMs : frames[Math.min(Math.max(compiled - 1, 0), frames.length - 1)];
+    if (staged && drawnSince >= 2 && drawnSince <= 1 + staged.frames) ms = staged.ms; // asked after staged frame drawnSince - 1
     if (hitch && compiled === 1 && drawnSince === hitch.after) {
       ms = hitch.ms;
       hitch = null;
@@ -802,6 +831,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     setFrameMs: (...ms) => (frames = ms),
     setCompileMs: (ms) => (compiles = ms),
     setFirstFrameMs: (ms) => (firstMs = ms),
+    setStagedFrameMs: (ms, n) => (staged = { ms, frames: n }),
     onFirstDraw: (act) => (firstAct = act),
     onDraw: (act) => (drawAct = act),
     setHitch: (after, ms) => (hitch = { after, ms }),
@@ -864,7 +894,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('frames too slow for 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    rig.setFrameMs(34); // under twice the limit, so no preset stops early: each takes 80 frames, 2.7 s
+    // Under twice the limit, so no preset stops early: each takes 80 frames that count, 2.9 s (its first frame and those
+    // that bring stage 2's meshes in do not count).
+    rig.setFrameMs(36);
     const { out, ms } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     const low = out[2];
@@ -873,7 +905,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(low.ms).toBeCloseTo(2 * FRAME_FIT_MS, 5);
     expect(low.cut).toBe(true); // so the answer is confirmed on the next load (R22d)
     expect(out[0]).not.toHaveProperty('cut');
-    expect(ms).toBeLessThan(8500); // ended by the measuring deadline, not by running Low to its end
+    // Ended by the measuring deadline (8 s of frames that count, then each preset's few that do not), not by running Low
+    // to its end (about 9.2 s).
+    expect(ms).toBeLessThan(8800);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
@@ -918,6 +952,18 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
     expect(out[1].ms).toBeLessThanOrEqual(FRAME_FIT_MS);
     expect(out[1].ms).toBeCloseTo(16, 5); // measured, not the cut's 2 x the limit
+  });
+
+  test("P9: a preset's staged first frames are not counted against the deadline: each 3 s, the preset still gets its whole measured window", async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(16); // High's frames fit
+    rig.setStagedFrameMs(3000, 3); // the grass's, the bark's and the cards' first draws, a frame each: 9 s, past the 8 s
+    const { out, ms } = await probeFor(rig);
+    expect(out).toHaveLength(1);
+    expect(out[0].preset).toBe('high');
+    expect(out[0]).not.toHaveProperty('cut'); // measured in full: the deadline's clock starts after the last staged frame
+    expect(out[0].ms).toBeCloseTo(16, 5);
+    expect(ms).toBeGreaterThan(9000 + 80 * 16); // the staged frames, then the warm-up and measured frames
   });
 
   test("a slow first frame of each preset is not counted: the test still walks to an answer", async () => {
@@ -991,6 +1037,17 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(rig.log.filter((e) => e === 'bake' || e === 'timed' || e === 'release')).toEqual(['bake', 'bake']);
   });
 
+  test("the warm step's parts to come (its staged draws), each in an idle slice of its own, before the light's bakes", async () => {
+    const rig = rigProbe();
+    envMock.parts = 2;
+    rig.idleSlices();
+    const { out } = await probeFor(rig);
+    expect(out).toHaveLength(1);
+    expect(rig.log.slice(0, rig.log.indexOf('compile') + 1)).toEqual([
+      'idle', 'warmEnv', 'idle', 'warmEnv part', 'idle', 'warmEnv part', 'idle', 'bake', 'bake', 'idle', 'compile',
+    ]);
+  });
+
   test('R6-7: before its first frame the test builds its programs a step per idle slice: the scene\'s, the passes\' ahead, their warm draws, the shadow warm draw', async () => {
     const rig = rigProbe();
     rig.idleSlices();
@@ -998,16 +1055,23 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
     const firstPreset = rig.log.slice(0, rig.log.indexOf('first'));
-    expect(firstPreset).toEqual([
+    const head = [
       'idle', 'warmEnv', // applied, and the title has painted
       'idle', 'bake', 'bake',
       'idle', 'compile', // the scene's, off the page
       'idle', 'quad', // every pass's program, off the page
-      'idle', 'warm', // the warm-up's draws, the programs ready
-      'idle', 'shadow', // the shadow pass's depth programs: the scene's as it was before stage 2 (P9)
-      'idle', 'shadow', // then the cards', a slice of their own: the grass and the bark, which never cast, have none
-      'ask',
-    ]);
+    ];
+    expect(firstPreset.slice(0, head.length)).toEqual(head);
+    expect(firstPreset.at(-1)).toBe('ask');
+    // Each pass's draw alone (its pipeline), a slice each, then the warm-up's draws in a slice of their own; then the
+    // shadow pass's depth programs, a slice a draw: the scene's as it was before stage 2, a kind of depth program a draw
+    // (its sky's meshes, its slabs and ground), then the cards' (P9); the grass and the bark, which never cast, have none.
+    const rest = firstPreset.slice(head.length, -1);
+    const warms = rest.slice(0, rest.indexOf('shadow') - 1), shadows = rest.slice(warms.length);
+    expect(warms.length / 2).toBeGreaterThan(2);
+    expect(warms).toEqual(warms.map((_, i) => (i % 2 === 0 ? 'idle' : 'warm')));
+    expect(shadows.length / 2).toBe(kindsBeforeStage2(rig.scene()!) + 1);
+    expect(shadows).toEqual(shadows.map((_, i) => (i % 2 === 0 ? 'idle' : 'shadow')));
     const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
     expect(second.slice(0, second.indexOf('first'))).toEqual(['idle', 'idle', 'compile', 'idle', 'idle', 'idle', 'ask']); // nothing left to warm
   });
@@ -1060,7 +1124,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(into).not.toBeNull(); // the run's High draws into a scene target: so its kit compiled
     expect(into).not.toBe('none');
     const testScene = rig.scene()!;
-    expect(warmsOf(testScene)).toBe(2); // the test's own warm draws alone: its scene's, then the cards' (P9)
+    // The test's own warm draws alone: its scene's, a kind of depth program a draw, then the cards' (P9).
+    expect(warmsOf(testScene)).toBe(kindsBeforeStage2(testScene) + 1);
     expect(warmsOf(run.scene)).toBe(1); // the run's kit, warmed for the run once it had it back
     expect(rig.finish.hold().bound!.scene).toBe(run.scene);
   });
@@ -1157,16 +1222,18 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     // As built, and as every frame draws them: the cards cast, the bark and the grass receive only.
     expect([cards.castShadow, cards.receiveShadow, bark.castShadow, bark.receiveShadow, grass.castShadow, grass.receiveShadow])
       .toEqual([true, true, false, true, false, true]);
-    // Every warm draw, at every preset: the slabs among its casters; the cards in the draw that brings them in; the
-    // grass and the bark in none, so no depth program is built for either that no draw of the test would use. Two
-    // draws in all: the scene as it was before stage 2, then the cards.
-    expect(rig.casters).toHaveLength(2);
+    // Every warm draw, at every preset: the slabs among the casters of their kind's draw and of the cards'; the cards in
+    // the draw that brings them in; the grass and the bark in none, so no depth program is built for either that no
+    // draw of the test would use. The scene as it was before stage 2, a kind of depth program a draw, then the cards.
+    expect(rig.casters).toHaveLength(kindsBeforeStage2(rig.scene()!) + 1);
+    expect(rig.casters.filter((c) => c.includes(slabs as THREE.Mesh))).toHaveLength(2);
     for (const c of rig.casters) {
-      expect(c).toContain(slabs);
       expect(c).not.toContain(grass);
       expect(c).not.toContain(bark);
     }
+    expect(rig.casters.at(-1)).toContain(slabs);
     expect(rig.casters.at(-1)).toContain(cards);
+    for (const c of rig.casters.slice(0, -1)) expect(c).not.toContain(cards);
     // Yet every compile still builds their own programs, and every frame draws them in their places.
     expect(compiledWithGrass).toEqual([true, true, true]);
     expect(compiledWithBark).toEqual([true, true, true]);
@@ -1199,17 +1266,18 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
       }
     });
     // The shadow pass's warm draws, before the first frame, each a step of its own: the scene as it was before stage 2,
-    // then the cards, casting, in a draw of their own, so no draw builds more than one's depth programs (the cards'
-    // alpha-tested one). The grass and the bark, which never cast, are in none (the next test). The later presets have
-    // nothing new to warm.
+    // a kind of depth program a draw, then the cards, casting, in a draw of their own, so no draw builds more than one
+    // kind's depth programs (the cards' alpha-tested one). The grass and the bark, which never cast, are in none (the
+    // next test). The later presets have nothing new to warm.
     const [grassMesh, barkMesh, cardsMesh] = meshes;
-    expect(rig.casters).toHaveLength(2);
-    for (const mesh of meshes) expect(rig.casters[0], mesh.name).not.toContain(mesh);
-    expect(rig.casters[1], 'the staged draw: the cards').toContain(cardsMesh);
+    const before = kindsBeforeStage2(rig.scene()!);
+    expect(rig.casters).toHaveLength(before + 1);
+    for (const c of rig.casters.slice(0, -1)) for (const mesh of meshes) expect(c, mesh.name).not.toContain(mesh);
+    expect(rig.casters.at(-1), 'the staged draw: the cards').toContain(cardsMesh);
     for (const c of rig.casters) expect(c).not.toContain(grassMesh);
     for (const c of rig.casters) expect(c).not.toContain(barkMesh);
     const shadows = rig.log.flatMap((e, i) => (e === 'shadow' ? [i] : []));
-    expect(shadows).toHaveLength(2);
+    expect(shadows).toHaveLength(before + 1);
     for (const i of shadows) expect(rig.log[i - 1]).toBe('idle');
     expect(shadows.at(-1)!).toBeLessThan(rig.log.indexOf('first'));
     expect(rig.log.slice(shadows.at(-1)! - 1, shadows.at(-1)! + 2)).toEqual(['idle', 'shadow', 'ask']);

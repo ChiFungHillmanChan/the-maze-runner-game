@@ -46,8 +46,9 @@ const MEASURE = 60;
 const MIN_EARLY = 10;
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
- * Building the scene, each preset's compile (prepare, its warm draws too) and each preset's first frame, which builds
- * whatever those missed, do not.
+ * Building the scene, each preset's compile (prepare, its warm draws too), each preset's first frame, which builds
+ * whatever those missed, and the frames that bring stage 2's meshes in after it (stageFirstFrames), each one's first
+ * draw, do not.
  */
 const DEADLINE_MS = 8000;
 /**
@@ -580,9 +581,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     /**
      * Starts a preset: applies it, and builds every program its frames draw with before the first of them, a step per
      * idle slice, so no step holds the title (R6-7) and the frames timed never include a compile; then the frame loop
-     * goes on. The first preset's builds the light from the sky first, each a step (R6-2): the warm step's throwaway
-     * bake if it has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM
-     * shaders' compile in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
+     * goes on. The first preset's builds the light from the sky first, each a step (R6-2): the warm step's parts
+     * (warmEnv) if it has not run (warmWhenIdle holds it while a test runs, so the test would otherwise pay the PMREM
+     * shaders' first costs in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
      * compile, in its steps (compileSteps): the scene's programs off the page (compileAsync), the passes' too, the
      * passes' warm draws and the shadow pass's; at the first preset, the shadow pass's of the scene as before stage 2,
      * then one for each of stage 2's meshes (P9). Its first frames then bring those meshes in one a frame
@@ -595,7 +596,11 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         await slice();
         if (stopped()) return;
         if (!lit) {
-          warmEnv(r); // nothing if it has run, or a run has baked: the shaders are built once
+          // Nothing if it has run, or a run has baked: the shaders are built once. Its parts, a slice each (WarmStep).
+          for (let part = warmEnv(r); part !== undefined; part = part() ?? undefined) {
+            await slice();
+            if (stopped()) return;
+          }
           await slice();
           if (stopped()) return;
           kit!.light(r);
@@ -689,9 +694,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const tick = (now: number): void => {
       if (done) return;
       if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
-      // A frame's time is the time since the frame before it. So the first frame's time (prepare's) and the second's (the
-      // first frame's compile, and the task break after it) are not spent measuring; every frame's after those is.
-      if (drawn >= 2) {
+      // A frame's time is the time since the frame before it. So the first frame's time (prepare's), the second's (the
+      // first frame's compile, and the task break after it) and those of the frames that bring stage 2's meshes in, one
+      // more each (stageFirstFrames: each one's first draw) are not spent measuring; every frame's after those is.
+      if (drawn >= 2 + kit!.staged.length) {
         spent += now - last;
         if (spent > DEADLINE_MS) return cutShort();
       }

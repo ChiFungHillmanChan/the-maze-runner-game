@@ -26,6 +26,34 @@ interface Kept {
   mask: number;
 }
 
+/**
+ * The side a material casts with when it names no shadowSide, as three's shadow pass has it (but for VSM shadows, which
+ * cast with the material's own side: there two kinds may share a key, and so a draw, as before kinds were drawn apart).
+ */
+const CAST_SIDE: Record<THREE.Side, THREE.Side> = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+
+/**
+ * What a mesh's depth program depends on, as a key (three's WebGLShadowMap.getDepthMaterial and the program's key): its
+ * own depth material, instancing (and instance colours), skinning and morphs, and of each material the side it casts
+ * with and what makes three give it a depth material of its own (a cut-out, alpha-to-coverage, a displacement, clipping
+ * planes). Meshes of one kind share their depth program; a warm draw of one kind (ShadowWarm.warm) builds only its own.
+ */
+export function depthKind(m: THREE.Mesh): string {
+  const i = m as Partial<THREE.InstancedMesh>;
+  const materials = Array.isArray(m.material) ? m.material : [m.material];
+  const of = (x: THREE.Material): string => {
+    const t = x as THREE.Material & Partial<THREE.MeshStandardMaterial>;
+    return [
+      x.shadowSide ?? CAST_SIDE[x.side], !!t.map && x.alphaTest > 0, !!t.alphaMap && x.alphaTest > 0, x.alphaToCoverage,
+      !!t.displacementMap && t.displacementScale !== 0, x.clipShadows && (x.clippingPlanes?.length ?? 0), !!t.wireframe,
+    ].join();
+  };
+  return [
+    m.customDepthMaterial?.uuid ?? '', i.isInstancedMesh === true, !!i.instanceColor, (m as Partial<THREE.SkinnedMesh>).isSkinnedMesh === true,
+    Object.keys(m.geometry.morphAttributes).join('+'), materials.map(of).join('|'),
+  ].join(' ');
+}
+
 /** Whether `o` and every ancestor of it are shown. */
 function shown(o: THREE.Object3D): boolean {
   for (let p: THREE.Object3D | null = o; p !== null; p = p.parent) if (!p.visible) return false;
@@ -39,23 +67,39 @@ export class ShadowWarm {
   /** Each mesh a warm draw has drawn, with the material it drew with: its depth program stands while the context does. */
   private warmed = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
 
+  /** The kinds (depthKind) of the meshes new since the last warm draw, in the scene's order: none while the shadows are off. */
+  kinds(renderer: THREE.WebGLRenderer, scene: THREE.Scene): string[] {
+    const out: string[] = [];
+    if (!renderer.shadowMap.enabled) return out;
+    scene.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh || this.warmed.get(o) === (o as THREE.Mesh).material) return;
+      const kind = depthKind(o as THREE.Mesh);
+      if (!out.includes(kind)) out.push(kind);
+    });
+    return out;
+  }
+
   /**
    * The warm draw of `scene` seen by `camera`, when the renderer's shadow map is on and some mesh is new since the
    * last: true when it drew. The render target in use is put back, and so is every object's `visible`, `castShadow`
    * and `frustumCulled`, every light's and shadow camera's layers and the camera's, whether the draw throws or not.
+   * `kind` (a depthKind): the draw of the new meshes of that kind alone, each new one of another kind casting nothing
+   * in it and left new, for a draw of its own.
    */
-  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): boolean {
+  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, kind?: string): boolean {
     if (!renderer.shadowMap.enabled) return false;
     const kept = new Map<THREE.Object3D, Kept>();
     const keep = (o: THREE.Object3D): void => {
       if (!kept.has(o)) kept.set(o, { visible: o.visible, castShadow: o.castShadow, frustumCulled: o.frustumCulled, mask: o.layers.mask });
     };
     const meshes: THREE.Mesh[] = [];
+    const others: THREE.Mesh[] = []; // new, of another kind than `kind`
     const lights: THREE.Light[] = [];
     const hiddenLights: THREE.Light[] = [];
     scene.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) { // SkinnedMesh and InstancedMesh are meshes too
-        if (this.warmed.get(o) !== (o as THREE.Mesh).material) meshes.push(o as THREE.Mesh);
+        if (this.warmed.get(o) === (o as THREE.Mesh).material) return;
+        (kind === undefined || depthKind(o as THREE.Mesh) === kind ? meshes : others).push(o as THREE.Mesh);
       } else if ((o as THREE.Light).isLight) {
         lights.push(o as THREE.Light);
         if (!shown(o)) hiddenLights.push(o as THREE.Light); // asked before any ancestor is shown
@@ -79,6 +123,10 @@ export class ShadowWarm {
           keep(p);
           p.visible = true;
         }
+      }
+      for (const m of others) {
+        keep(m);
+        m.castShadow = false;
       }
       for (const l of lights) {
         keep(l);

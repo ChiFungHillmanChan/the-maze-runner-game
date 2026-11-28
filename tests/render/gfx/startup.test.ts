@@ -1,7 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import { FRAME_FIT_MS, needsTest, type Measured } from '../../../src/render/gfx/auto';
 import type { AutoRecord, Device } from '../../../src/render/gfx/settings';
-import { LoadTest, QUIET_TIMEOUT_MS, WARM_STEP_MIN_IDLE_MS, loadPlan, lostDuringTest, settleWithin, testRecord, warmWhenIdle, type IdleSlice } from '../../../src/render/gfx/startup';
+import {
+  IDLE_SLICE_WAIT_MS, LoadTest, QUIET_TIMEOUT_MS, WARM_STEP_MIN_IDLE_MS, idleSlice, loadPlan, lostDuringTest, settleWithin, testRecord, warmWhenIdle,
+  type IdleSlice,
+} from '../../../src/render/gfx/startup';
 
 const desktop: Device = { touch: false, shortSide: 900 };
 const phone: Device = { touch: true, shortSide: 390 };
@@ -326,6 +329,109 @@ test('a step that throws is warned of once, and the rest still run', () => {
     expect(r.pending()).toBe(0);
   } finally {
     warn.mockRestore();
+  }
+});
+
+test('a step that hands back the rest of its work runs that next, each part in an idle slice of its own, before the next step', () => {
+  const ran: string[] = [];
+  const queue: ((slice?: IdleSlice) => void)[] = [];
+  const idle = (fn: (slice?: IdleSlice) => void): void => void queue.push(fn);
+  const goIdle = (ms?: number): void => queue.splice(0).forEach((fn) => fn(ms === undefined ? undefined : { timeRemaining: () => ms }));
+  const steps = [
+    () => void ran.push('a'),
+    // The bake's two halves (envLight's warmEnv): its programs compiled, then its draw; the second waits a slice more.
+    () => {
+      ran.push('b1');
+      let asked = 0;
+      const draw = () => (++asked < 2 ? (ran.push('b2 waits'), draw) : void ran.push('b2'));
+      return draw;
+    },
+    () => void ran.push('c'),
+  ];
+  const reported: [number, number][] = [];
+  warmWhenIdle(idle, () => null, steps, (i, ms) => void reported.push([i, ms >= 0 ? i : -1]));
+  const order: string[][] = [];
+  for (let i = 0; i < 8; i++) {
+    goIdle(50);
+    order.push([...ran]);
+  }
+  // One part per slice, in order: a, b's first half, its second (asked twice), then c.
+  expect(order.slice(0, 5)).toEqual([['a'], ['a', 'b1'], ['a', 'b1', 'b2 waits'], ['a', 'b1', 'b2 waits', 'b2'], ['a', 'b1', 'b2 waits', 'b2', 'c']]);
+  expect(queue).toHaveLength(0);
+  expect(reported.map(([i]) => i)).toEqual([0, 1, 1, 1, 2]); // each part reported under its step's index
+});
+
+test('the rest of a step waits out a graphics test and a short slice, as a step does; one that throws is warned of and the next step goes on', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const r = idleRig(0);
+    const ran: string[] = [];
+    const steps = [
+      () => (ran.push('a1'), () => (ran.push('a2'), () => { ran.push('a3'); throw new Error('a3 broke'); })),
+      () => void ran.push('b'),
+    ];
+    warmWhenIdle(r.idle, r.testing, steps);
+    r.goIdle(50);
+    expect(ran).toEqual(['a1']);
+    r.startTest();
+    r.goIdle(50);
+    expect(ran).toEqual(['a1']); // the rest waits for the test
+    r.endTest();
+    await settled();
+    r.goIdle(3);
+    expect(ran).toEqual(['a1']); // and for a slice with room
+    r.goIdle(50);
+    expect(ran).toEqual(['a1', 'a2']);
+    r.goIdle(50);
+    expect(ran).toEqual(['a1', 'a2', 'a3']);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toContain('warm-up step 0');
+    r.goIdle(50);
+    expect(ran).toEqual(['a1', 'a2', 'a3', 'b']);
+    expect(r.pending()).toBe(0);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('idleSlice: the next idle slice with WARM_STEP_MIN_IDLE_MS left, or the one that timed out, its waits within IDLE_SLICE_WAIT_MS of the asking; the next task with no idle callbacks', async () => {
+  const asked: { fn: (d: { didTimeout: boolean; timeRemaining: () => number }) => void; timeout: number }[] = [];
+  vi.stubGlobal('requestIdleCallback', (fn: (typeof asked)[number]['fn'], o: { timeout: number }) => void asked.push({ fn, timeout: o.timeout }));
+  let ahead = 0;
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ahead);
+  try {
+    let went = false;
+    void idleSlice().then(() => (went = true));
+    expect(asked).toHaveLength(1);
+    expect(asked[0].timeout).toBeGreaterThan(IDLE_SLICE_WAIT_MS - 5);
+    ahead += 60;
+    asked[0].fn({ didTimeout: false, timeRemaining: () => WARM_STEP_MIN_IDLE_MS - 1 }); // nearly spent: the next
+    await Promise.resolve();
+    expect(went).toBe(false);
+    expect(asked).toHaveLength(2);
+    expect(asked[1].timeout).toBeLessThanOrEqual(IDLE_SLICE_WAIT_MS - 60); // the 60 ms waited are off it
+    asked[1].fn({ didTimeout: true, timeRemaining: () => 0 }); // timed out: it goes, spent or not
+    await Promise.resolve();
+    expect(went).toBe(true);
+    void idleSlice().then(() => (went = false));
+    asked[2].fn({ didTimeout: false, timeRemaining: () => WARM_STEP_MIN_IDLE_MS });
+    await Promise.resolve();
+    expect(went).toBe(false);
+  } finally {
+    clock.mockRestore();
+    vi.unstubAllGlobals();
+  }
+  vi.stubGlobal('requestIdleCallback', undefined);
+  vi.useFakeTimers();
+  try {
+    let went = false;
+    void idleSlice().then(() => (went = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(went).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });
 
