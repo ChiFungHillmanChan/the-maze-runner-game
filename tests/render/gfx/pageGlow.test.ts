@@ -67,6 +67,8 @@ test('attaching changes no material number; one program key; a page added later 
 test('the gain is a function of the Sky alone: 1 by day, PAGE_GLOW_NIGHT_GAIN at night, set with no allocation', () => {
   expect(PAGE_GLOW_NIGHT_GAIN).toBeGreaterThan(0);
   expect(PAGE_GLOW_NIGHT_GAIN).toBeLessThan(1); // the linear add reads brighter at night: the gain takes it down
+  // Re-calibrated at the night's new exposure (1.6 → 0.97, Task 8) so High's page glow still reads as Low's (R4-A14).
+  expect(PAGE_GLOW_NIGHT_GAIN).toBe(0.34);
   const noon = skyAt({ day: 1, phase: 'day', t: 300 }), night = skyAt({ day: 1, phase: 'night', t: 60 });
   expect(pageGlowGainOf(noon)).toBe(1);
   expect(pageGlowGainOf(night)).toBeCloseTo(PAGE_GLOW_NIGHT_GAIN, 12);
