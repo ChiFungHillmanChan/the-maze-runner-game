@@ -4,7 +4,7 @@ import { paintAll, type PaintKey } from './painters';
 // The paint worker (a module worker, started by textureBank's startPaintWorker): it gets each texture it is asked for,
 // by its key (a legacy name or a texture set's), and hands the bytes back, transferring their buffer rather than copying
 // it. It keeps the browser's cache of painted textures (paintCache) when the page's first message says so: a key the
-// cache holds is read from it, and any other is painted and put in it before it is handed back, so the page's thread
+// cache holds is read from it, and any other is painted, handed back, and put in it from a copy, so the page's thread
 // never clones a texture to or from IndexedDB. A cache that will not open (no IndexedDB, a private window, blocked
 // storage, an error, a blocked or slow open) is no cache: the keys are painted. It imports the painters and the
 // cache only.

@@ -58,11 +58,11 @@ test('told to keep the cache, the worker reads a key before it paints, writes it
   expect(fnv(bytesOf(a.posted[0]))).toBe(PINNED.groove);
   expect(a.posted[0].transfer).toHaveLength(1); // its buffer, transferred rather than copied
   expect((a.posted[0].transfer[0] as ArrayBuffer).byteLength).toBe(0); // gone from the worker
-  expect(log.ops).toEqual(['getAllKeys', `get ${record}`, `put ${record}`]); // read first, then the paint's write
   a.send({ close: true });
   await until(() => a.closes() === 1);
+  expect(log.ops).toEqual(['getAllKeys', `get ${record}`, `put ${record}`]); // read first, then the paint's write
   expect(a.posted[1].msg).toEqual({ closed: true }); // its writes are in: it says so, and ends
-  expect(fnv(new Uint8Array(store.get(record) as ArrayBuffer))).toBe(PINNED.groove); // the copy put before the transfer
+  expect(fnv(new Uint8Array(store.get(record) as ArrayBuffer))).toBe(PINNED.groove); // its copy, put after the transfer
   // The next start's worker: the same key comes from the cache, with no write.
   const b = await workerScript(idb);
   b.send({ cache: true });

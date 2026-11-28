@@ -145,9 +145,11 @@ export interface Painted {
 /**
  * The paint worker's way to a key's bytes (paintWorker.ts), so the page's thread never clones a texture to or from
  * IndexedDB: each key is looked up in the cache first, and read when it holds a whole record of it; else it is painted
- * and put in the cache. The put takes its copy as it is made, so the bytes are the caller's to transfer once get
- * resolves. A cache that is null (no IndexedDB, refused, failed, blocked, or not open within CACHE_OPEN_MS) or whose
- * reads and writes fail is passed by: the key is painted, and only its painter can make get reject.
+ * and put in the cache. The put is of a copy, made a task later: the answer goes first, not held up by IndexedDB's
+ * clone (about 20 ms for High's attire set natively, measured against a write first), and its bytes are the caller's
+ * to transfer at once. Either way the worker holds two copies at most. A cache that is null (no IndexedDB, refused,
+ * failed, blocked, or not open within CACHE_OPEN_MS) or whose reads and writes fail is passed by: the key is painted,
+ * and only its painter can make get reject.
  */
 export class CachedPainter {
   /** The writes begun and not yet stored or refused: close waits for them. */
@@ -170,14 +172,17 @@ export class CachedPainter {
     if (record) return { data: record, cached: true };
     const data = this.paint(key);
     if (cache) {
-      const write = cache.put(key, data).catch(() => undefined); // its copy is taken here, before the bytes go on
+      const copy = data.slice(); // the bytes themselves are handed on (transferred) before the put
+      const write = new Promise<void>((done) => {
+        setTimeout(() => void cache.put(key, copy).catch(() => undefined).then(done), 0);
+      });
       this.writes.add(write);
       void write.then(() => this.writes.delete(write));
     }
     return { data, cached: false };
   }
 
-  /** Paints nothing more; resolves once every write begun is stored or refused (each always settles: see put). */
+  /** Paints nothing more; resolves once every write due is stored or refused (each always settles: see put). */
   close(): Promise<void> {
     this.closing = true;
     return Promise.all(this.writes).then(() => undefined);

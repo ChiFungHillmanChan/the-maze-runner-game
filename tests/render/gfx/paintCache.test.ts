@@ -218,8 +218,8 @@ test('the worker looks a key up before it paints it and puts it after; the next 
   const got = (await first.get('check@64'))!;
   expect(got.cached).toBe(false);
   expect(fnv(got.data)).toBe(fnv(paintAll('check@64')));
-  expect(log.ops).toEqual(['getAllKeys', `get ${record}`, 'paint check@64', `put ${record}`]); // read, paint, write
   await first.close();
+  expect(log.ops).toEqual(['getAllKeys', `get ${record}`, 'paint check@64', `put ${record}`]); // read, paint, write
   expect(fnv(new Uint8Array(store.get(record) as ArrayBuffer))).toBe(fnv(paintAll('check@64')));
   // The next start: another worker opens the cache, reads the set, and paints nothing.
   const next = new CachedPainter(openPaintCache(idb), paint);
@@ -232,13 +232,15 @@ test('the worker looks a key up before it paints it and puts it after; the next 
   await next.close();
 });
 
-test("the bytes are the caller's to hand over once get resolves: the put took its copy as it was made", async () => {
-  const { idb, store } = fakeIdb();
+test("the answer does not wait on the write: the cache is written a task later, from a copy, so the bytes are the caller's to hand over at once", async () => {
+  const { idb, store, log } = fakeIdb();
   const painter = new CachedPainter(openPaintCache(idb), paintAll);
   const got = (await painter.get('groove'))!;
+  expect(log.ops).toEqual(['getAllKeys', `get ${cacheKey('groove')}`]); // answered: nothing put yet
   structuredClone(got.data.buffer, { transfer: [got.data.buffer] }); // transferred to the page: gone from the worker
   expect(got.data.byteLength).toBe(0);
-  await painter.close();
+  await painter.close(); // the write still comes, and close waits for it
+  expect(log.ops.at(-1)).toBe(`put ${cacheKey('groove')}`);
   expect(fnv(new Uint8Array(store.get(cacheKey('groove')) as ArrayBuffer))).toBe(PINNED.groove);
 });
 
@@ -318,15 +320,17 @@ test('close: no key not yet painted is painted, and it resolves once the writes 
   await early.close();
   expect(await asked).toBeNull();
   expect(painted).toEqual([]);
-  // A write begun before close is waited for.
+  // A write due before close is waited for: one not yet made (it is made a task after the answer), and one at work.
   let stored: () => void = () => {};
   const puts: PaintKey[] = [];
   const slowPut: PaintCache = { get: async () => null, put: (key) => (puts.push(key), new Promise<void>((done) => (stored = done))) };
   const painter = new CachedPainter(Promise.resolve(slowPut), paintAll);
   expect((await painter.get('groove'))!.cached).toBe(false);
-  expect(puts).toEqual(['groove']);
+  expect(puts).toEqual([]); // not yet: the answer goes first
   let closed = false;
   void painter.close().then(() => (closed = true));
+  await new Promise((done) => setTimeout(done, 0));
+  expect(puts).toEqual(['groove']);
   await flush();
   expect(closed).toBe(false);
   stored();

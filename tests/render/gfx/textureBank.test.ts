@@ -97,6 +97,7 @@ test('painted by the worker, then put in its cache', async () => {
   await bank.prepare(PAINT_NAMES);
   for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
   expect(n).toEqual({ starts: 1, paints: PAINT_NAMES.slice(1), closes: 1 }); // one worker, painting the six not cached, closed when done
+  await new Promise((done) => setTimeout(done, 5)); // the last write is made a task after its answer
   expect(puts).toEqual(PAINT_NAMES.slice(1));
   for (const name of PAINT_NAMES) expect(fnv(held.get(name)!), name).toBe(PINNED[name]);
   expect(sliceLengths).toEqual([]); // nothing painted on this thread
@@ -650,6 +651,7 @@ test('a key asked for twice is painted once: twice in one list, in two prepares 
   bank.whenReady('check@64', (d) => heard.push(d.length));
   await Promise.all([bank.prepare(['check@64', 'groove', 'check@64']), bank.prepare(['groove', 'check@64'])]);
   await bank.prepare(['check@64', 'groove']);
+  await new Promise((done) => setTimeout(done, 5)); // the last write is made a task after its answer
   expect(n).toEqual({ starts: 1, paints: ['check@64', 'groove'], closes: 1 });
   expect(gets).toEqual(['check@64', 'groove']);
   expect(puts).toEqual(['check@64', 'groove']);
