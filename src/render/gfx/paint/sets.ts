@@ -66,8 +66,17 @@ export const BASE_SETS: readonly string[] = Object.freeze([
   'plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot',
 ]);
 
-/** The sets the game draws, which page start paints: the people's attire, then the base's (stage 2 Task 14 adds the maze's). */
-export const DRAWN_SETS: readonly string[] = Object.freeze([...Object.keys(PEOPLE_SETS), ...BASE_SETS]);
+/**
+ * The sets the maze in look C wears (render/maze's buildMazeMeshes, through render/maze/compose's mazeLook, and its grinding
+ * dust), as a run's first view of a corridor needs them: the wall's and the flags' stone, the rubble's, the weathering noise,
+ * the ivy's curtain and leaf, the fern, and the dust's puff.
+ */
+export const MAZE_DRAWN_SETS: readonly string[] = Object.freeze([
+  'mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff',
+]);
+
+/** The sets the game draws, which page start paints: the people's attire, then the base's, then the maze's (stage 3 Task 14). */
+export const DRAWN_SETS: readonly string[] = Object.freeze([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS]);
 
 /** Every set the game wears, keyed at that quality: all but the debug checker. */
 export function setKeys(q: Quality): PaintKey[] {

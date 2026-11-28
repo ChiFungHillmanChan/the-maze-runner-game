@@ -11,7 +11,7 @@ import { HUSK_SETS } from '../../../src/render/gfx/paint/huskSets';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
-import { BASE_SETS, DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
+import { BASE_SETS, DRAWN_SETS, MAZE_DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
 import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
@@ -364,7 +364,10 @@ test('the game is never given the debug checker: setKeys is every other set, at 
 test("the sets the game draws, which page start paints: the people's attire, then the base's, each a real set (ruling R12-1)", () => {
   expect(DRAWN_SETS).toContain('attire');
   // Stage 2 Task 13 adds the base's (BASE_SETS, which composeBase wears: tests/render/base/compose.test.ts), Task 14 the maze's.
-  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS]);
+  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS]);
+  // Stage 3 Task 14 the maze's (MAZE_DRAWN_SETS, which buildMazeMeshes and the grinding dust wear: tests/render/maze.test.ts).
+  expect(MAZE_DRAWN_SETS).toEqual(['mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff']);
+  expect(Object.isFrozen(MAZE_DRAWN_SETS)).toBe(true);
   expect(BASE_SETS).toEqual(['plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot']);
   for (const name of DRAWN_SETS) expect(setSpec(name), name).not.toBeNull();
   expect(DRAWN_SETS).not.toContain('check');
