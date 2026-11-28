@@ -833,6 +833,47 @@ describe('the Finish', () => {
     }
   });
 
+  test('fix round 1, I-1: a run\'s compile in flight when the Finish is lent warms the run\'s scene, once it is the run\'s again', async () => {
+    for (const resolves of ['while lent', 'after restore'] as const) {
+      const { f, fr, r, scene, light } = rig();
+      const camera = new THREE.PerspectiveCamera();
+      const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+      scene.add(mesh());
+      f.bind(scene, camera, light);
+      f.setSize(1920, 1080);
+      f.apply(finishPlan(high, high, true));
+      r.shadowMap.enabled = true;
+      f.compile(noMaterials); // the run's first: warmed within the call
+      const warms = (s: THREE.Object3D): number => fr.draws.filter((d) => d.scene === s).length;
+      expect(warms(scene)).toBe(1);
+      // The people's kit arrives and compiles; the same moment lets Test again go on, which lends the Finish before
+      // compileAsync resolves.
+      scene.add(mesh());
+      let release = (): void => {};
+      const kit = f.compile(() => new Promise<void>((done) => { release = done; }));
+      const test = new THREE.Scene();
+      test.add(mesh());
+      const held = f.lend(test, new THREE.PerspectiveCamera(), FULL_LIGHT);
+      if (resolves === 'while lent') {
+        release();
+        await kit;
+        await Promise.resolve();
+        expect(warms(scene), resolves).toBe(1); // not while lent: the test's scene is bound
+      }
+      f.restore(held);
+      if (resolves === 'after restore') {
+        await Promise.resolve();
+        expect(warms(scene), resolves).toBe(1); // not before compileAsync resolves
+        release();
+        await kit;
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(warms(scene), resolves).toBe(2); // the kit's figures, warmed for the run
+      expect(warms(test), resolves).toBe(0); // and never the test's scene for it
+    }
+  });
+
   test('R6-7: a bind ends the lending: a compile after it is that run\'s own', () => {
     const { f, fr, r, light } = rig();
     f.apply(finishPlan(high, high, true));

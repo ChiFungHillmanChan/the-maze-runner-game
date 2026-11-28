@@ -122,7 +122,10 @@ export class Finish {
   private passesDue = true;
   /** What the Finish held when lend gave it to another drawer, till restore; null while it is not lent (R6-7). */
   private lent: FinishHold | null = null;
-  /** What each compile made while lent returned (compileAsync's promise, say): the run's, warmed for it at restore. */
+  /**
+   * The run's compiles to warm for it at restore: what each compile made while lent returned (compileAsync's promise,
+   * say), and `true` for one in flight at the lend that resolved while lent (warmShadowsAfter).
+   */
   private lentCompiles: unknown[] = [];
 
   private constructor(private readonly renderer: THREE.WebGLRenderer) {}
@@ -541,7 +544,8 @@ export class Finish {
 
   /**
    * The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15): `now` (a run's first compile) or
-   * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2).
+   * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2), or
+   * at restore if it resolved while that run had the Finish lent (fix round 1, I-1).
    */
   private warmShadowsAfter(compiled: unknown, now: boolean): void {
     const scene = this.scene, camera = this.camera;
@@ -552,6 +556,8 @@ export class Finish {
     }
     compiled.then(() => {
       if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+      // In flight when the Finish was lent (the people's kit, as Test again begins): the run's, warmed at restore.
+      else if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) this.lentCompiles.push(true);
     }, () => {}); // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
   }
 
