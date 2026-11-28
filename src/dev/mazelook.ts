@@ -11,13 +11,15 @@ import type { Exhibit } from './exhibit';
 import { LOOK_DEVICE, LOOK_TIMES, lookWaitMs, type LookTime } from './look';
 import { OneStage, compileInSky } from './lookSky';
 import { MAZE_TIMES, mazeViewTime, mazeViews } from './mazeViews';
+import { boxCorners, rectOf, regionStats, type RegionReading } from './regions';
 import { lumaOf, shotPreset } from './shots';
 
 // The maze look page (mazelook.html; the build keeps only index.html): one exhibit of stage 3's maze builders at a time, in the
 // game's own light and shadows (createScene, the sky), at afternoon, dusk, night and night with the lantern lit. Reached at
 // /?look=maze on the dev server (look.ts's rewrite), so scripts/shots.mjs shoots it unchanged: with ?shots=1&preset=<p> it
 // speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles, settled}` per view (?only=<view,view> picks
-// some; settled is whether every texture and load it waited for was in), then `SHOTS done`, or `SHOTS failed <why>`. It waits
+// some; settled is whether every texture and load it waited for was in; an exhibit with regions adds regions: {name: {mean,
+// p10, rgb, px} | null}, each region's pixels at the frame's full size, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits
 // ?wait=<s> seconds at most for them (30 by default). There is no ground slab: an exhibit brings its own floor. Before every draw each
 // aware thing is told where the eye is (Aware.eye). Without shots=1 it shows the first exhibit; T changes the light, E the exhibit.
 
@@ -113,7 +115,7 @@ async function run(): Promise<void> {
     view.setLantern(lantern);
     view.followShadow(exhibit.target[0], exhibit.target[2]);
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
-    view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
+    view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: exhibit.fov ?? VIEW_FOV });
     await compileInSky(view, sky);
   };
 
@@ -145,6 +147,34 @@ async function run(): Promise<void> {
   const small = Object.assign(document.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
   const ctx = small.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('no 2D canvas to read the luma with');
+  // The regions are read at the frame's full size, from a canvas made when an exhibit first asks for one.
+  let full: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  /** The exhibit's regions as the last frame shows them: each region's eight corners projected with the camera, and the pixels in their box read. */
+  const regionsOf = (stage: Stage, regions: NonNullable<Exhibit['regions']>): Record<string, RegionReading | null> => {
+    const source = renderer.domElement;
+    const { width: w, height: h } = source;
+    if (!full) {
+      const canvas = document.createElement('canvas');
+      const c = canvas.getContext('2d', { willReadFrequently: true });
+      if (!c) throw new Error('no 2D canvas to read the regions with');
+      full = { canvas, ctx: c };
+    }
+    if (full.canvas.width !== w || full.canvas.height !== h) Object.assign(full.canvas, { width: w, height: h });
+    full.ctx.drawImage(source, 0, 0, w, h);
+    const { data } = full.ctx.getImageData(0, 0, w, h);
+    const camera = stage.view.camera;
+    camera.updateMatrixWorld();
+    const out: Record<string, RegionReading | null> = {};
+    for (const r of regions) {
+      const corners = boxCorners(r.min, r.max).map((p) => {
+        const v = new THREE.Vector3(...p).project(camera);
+        return [v.x, v.y, v.z] as [number, number, number];
+      });
+      const rect = rectOf(corners, w, h);
+      out[r.name] = rect && regionStats(data, w, h, rect);
+    }
+    return out;
+  };
   let seconds = 0;
   let settled: Stage | null = null;
   let inTime = false;
@@ -166,7 +196,11 @@ async function run(): Promise<void> {
     // Read in the task of the frame just drawn, before the browser clears the buffer.
     ctx.drawImage(renderer.domElement, 0, 0, LUMA_W, LUMA_H);
     const { calls, triangles } = renderer.info.render;
-    const reading = { ...lumaOf(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data), calls, triangles, settled: inTime };
+    const regions = stage.exhibit.regions;
+    const reading = {
+      ...lumaOf(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data), calls, triangles, settled: inTime,
+      ...(regions?.length ? { regions: regionsOf(stage, regions) } : {}),
+    };
     let taken = false;
     const win = window as unknown as { __shotTaken?: () => void };
     win.__shotTaken = () => {

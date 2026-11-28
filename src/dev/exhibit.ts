@@ -9,11 +9,25 @@ export interface LookContext {
   readonly values: Readonly<GraphicsValues>;
 }
 
+/** A box in the world whose pixels the page measures at each shot. */
+export interface LookRegion {
+  readonly name: string;
+  readonly min: readonly [number, number, number];
+  readonly max: readonly [number, number, number];
+}
+
 export interface Exhibit {
   /** The file's name, and the prefix of its views. */
   readonly name: string;
   readonly eye: readonly [number, number, number];
   readonly target: readonly [number, number, number];
+  /** The camera's vertical field of view, in degrees; VIEW_FOV when absent. */
+  readonly fov?: number;
+  /**
+   * Boxes in the world the maze look page measures at each shot (src/dev/regions.ts): the SHOT line gains
+   * `regions: { [name]: {mean, p10, rgb, px} | null }`, null for a region with no pixels in the frame. None: the line is as ever.
+   */
+  readonly regions?: readonly LookRegion[];
   build(ctx: LookContext): THREE.Object3D;
   /**
    * Resolves once whatever the last build() started (a fetch, a decode) is in or has failed; the page waits for it, as
