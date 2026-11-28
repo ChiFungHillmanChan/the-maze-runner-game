@@ -98,8 +98,8 @@ const maskPaint: TexelPainter = (u, v, o) => {
   o.r = o.g = o.b = grassShare((u - 0.5) * MASK_SPAN, (v - 0.5) * MASK_SPAN);
 };
 
-/** Paths' dirt: 3 m a copy. */
-const dirt: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 3, strength: 3, rough: 0.95, flat: [117, 97, 75], paint: dirtPaint };
+/** Paths' dirt: 2 m a copy, as the mockup lays it along its paths (its pbr's 3 is the normal's strength, not metres). */
+const dirt: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 2, strength: 3, rough: 0.95, flat: [117, 97, 75], paint: dirtPaint };
 /** The fields' and the herb bed's furrowed soil: 4 m a copy. */
 const soil: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 4, strength: 3, rough: 1, flat: [84, 70, 54], paint: soilPaint };
 /** Trunks' and logs' bark, its grain along u: 1.5 m a copy. */

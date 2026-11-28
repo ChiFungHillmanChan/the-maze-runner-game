@@ -105,7 +105,8 @@ test.each(['dirt', 'soil', 'bark', 'pathedge'])('%s wraps exactly: a copy over i
 });
 
 test('the surfaces as the table gives them: size, maps, metres, strength and roughness', () => {
-  expect(GROUND_SETS.dirt).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 3, strength: 3, rough: 0.95 });
+  // Dirt is 2 m a copy, as the mockup lays it on its paths (its pbr's third argument, 3, is the normal's strength, not metres).
+  expect(GROUND_SETS.dirt).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 2, strength: 3, rough: 0.95 });
   expect(GROUND_SETS.soil).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 4, strength: 3, rough: 1 });
   expect(GROUND_SETS.bark).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 1.5, strength: 4, rough: 0.9 });
   expect(setKey('dirt', 'high')).toBe('dirt@512');
