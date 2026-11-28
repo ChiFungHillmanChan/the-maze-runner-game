@@ -53,6 +53,9 @@ const DOOR_PLANK = 0.2;
 /** A window's frame, and its pane's distance out of the plaster. */
 const FR = 0.09;
 const PANE_Z = 0.02;
+/** Open shutters, flat to the wall either side of a window (the mockup's windowAt): their thickness and how far out they stand. */
+const SHUTTER_T = 0.05;
+const SHUTTER_OUT = 0.015;
 /** The lamp: a glass box LAMP a side, its middle LAMP_Y up and LAMP_OUT out, LAMP_SIDE beyond the door's jamb. */
 const LAMP = 0.18;
 const LAMP_Y = 2.36;
@@ -63,10 +66,13 @@ const OVER = 0.5;
 const TILE_T = 0.14;
 const THATCH_T = 0.3;
 const GABLE_OVER = 0.35;
-/** The chimney: its stack and cap, a side; how far its stack rises over the ridge; its cap's and pots' heights. */
+/**
+ * The chimney: its stack and cap, a side; how far its stack rises over the ridge (the mockup's stands 1.6 m over it, its
+ * pots' tops 2.2 m); its cap's and pots' heights.
+ */
 const STACK = 0.9;
 const CAP = 1.1;
-const OVER_RIDGE = 0.3;
+const OVER_RIDGE = 1.5;
 const CAP_H = 0.1;
 const POT = 0.22;
 /** The timber set's planks: 2 m a copy, five planks (render/gfx/paint/buildingSets.ts). */
@@ -78,6 +84,8 @@ const INK = 0x3a3026;
 const PALE = 0xece6d6;
 const DARK_OAK = 0x9c8068;
 const DOOR = 0xf0e0d0;
+/** The shutters' planks (the mockup's M.shutter). */
+export const SHUTTER = 0x8a9e86;
 const PLANKS = 0xf2ece4;
 const LEAVES: readonly number[] = [0x4f7a3a, 0x5f8a45];
 const HERBS: readonly number[] = [0x6f9a4a, 0x8a9a5a, 0x8a7aa8, 0xa89a5a];
@@ -86,8 +94,8 @@ type Range = readonly [number, number];
 type Side = 'front' | 'back' | 'left' | 'right';
 const SIDES: readonly Side[] = ['front', 'back', 'left', 'right'];
 
-/** A window on a wall: its pane's middle `u` along the wall and `y` up, `w` × `h`; a flower box under it if asked. */
-interface Win { readonly u: number; readonly y: number; readonly w: number; readonly h: number; readonly flowers?: boolean }
+/** A window on a wall: its pane's middle `u` along the wall and `y` up, `w` × `h`; a flower box and open shutters if asked. */
+interface Win { readonly u: number; readonly y: number; readonly w: number; readonly h: number; readonly flowers?: boolean; readonly shutters?: boolean }
 /** A part of a wall (u0..u1 along it, y0..y1 up it) the frame's studs and rail keep out of. */
 interface Area { readonly u0: number; readonly u1: number; readonly y0: number; readonly y1: number }
 /** One wall's windows, the areas kept clear, and anything else on it, built in the wall's frame. */
@@ -230,8 +238,11 @@ function flowerBox(s: Solid, x0: number, x1: number, under: number): number {
   return y0;
 }
 
-/** A window in a wall's frame: the pane, an oak frame with a cross, a sill, and a flower box if asked; the area it fills. */
-function windowAt(s: Solid, w: Win): Area {
+/**
+ * A window in a wall's frame: the pane, an oak frame with a cross, a sill, and a flower box and open shutters if asked;
+ * the areas it fills (the window, and each shutter).
+ */
+function windowAt(s: Solid, w: Win): Area[] {
   const { u, y, w: ww, h: wh } = w, x0 = u - ww / 2, x1 = u + ww / 2, y0 = y - wh / 2, y1 = y + wh / 2;
   s.quad('glass', [{ x: x0, y: y0, z: PANE_Z }, { x: x1, y: y0, z: PANE_Z }, { x: x1, y: y1, z: PANE_Z }, { x: x0, y: y1, z: PANE_Z }]);
   oakSpan(s, x0 - FR, x1 + FR, y1, y1 + FR, -0.02, 0.12);
@@ -244,8 +255,17 @@ function windowAt(s: Solid, w: Win): Area {
   oakSpan(s, u + bar, x1, y - bar, y + bar, bz, 0.1);
   const sill = y0 - FR, out = FR + 0.08;
   oakSpan(s, x0 - out, x1 + out, sill - 0.08, sill, -0.02, 0.2);
-  const foot = w.flowers ? flowerBox(s, x0 - FR, x1 + FR, sill - 0.08) : sill - 0.08;
-  return { u0: x0 - out, u1: x1 + out, y0: foot, y1: y1 + FR };
+  const foot = w.flowers ? flowerBox(s, x0 - FR, x1 + FR, sill - 0.08) : sill - 0.08, areas: Area[] = [{ u0: x0 - out, u1: x1 + out, y0: foot, y1: y1 + FR }];
+  if (w.shutters) {
+    // Two shutters folded back flat to the wall, each half the window and a little more, a plank of the timber set.
+    const half = ww / 4 + 0.025, off = ww / 2 + FR + ww / 4 + 0.05, sy0 = y - wh / 2 - 0.05, sy1 = y + wh / 2 + 0.05;
+    for (const side of [-1, 1]) {
+      const c = u + side * off;
+      span(s, 'wood', c - half, c + half, sy0, sy1, SHUTTER_OUT, SHUTTER_OUT + SHUTTER_T, { band: plank(side > 0 ? 1 : 3), color: SHUTTER });
+      areas.push({ u0: c - half, u1: c + half, y0: sy0, y1: sy1 });
+    }
+  }
+  return areas;
 }
 
 /** The lamp by a door, `u` along the wall: a glass box on an iron (stone-slot) base, under a cap, hung from an arm. */
@@ -303,7 +323,8 @@ function roofOf(s: Solid, c: Cottage, W: number, D: number, top: number): void {
 
 /**
  * Where a cottage's chimney stands in its frame, and the top of its pots (the smoke's start): astride the ridge near one
- * end, so it shows over the roof from either side while the house stays within 0.5 m of today's height.
+ * end, so it shows over the roof from either side, standing as tall over it as the mockup's. The house's mass and roof
+ * stay within 0.5 m of today's height; a thin stack is not held to it.
  */
 function chimneyOf(p: BaseProp, c: Cottage): Vec3 | null {
   if (!c.chimney) return null;
@@ -336,7 +357,7 @@ function cottage(s: Solid, F: THREE.Matrix4, p: BaseProp, c: Cottage): void {
   for (const side of SIDES) {
     s.at(faceFrame(F, side, W, D), true);
     const f = c.faces[side] ?? {}, cut: Area[] = [...(f.keep ?? [])];
-    for (const w of f.windows ?? []) cut.push(windowAt(s, w));
+    for (const w of f.windows ?? []) cut.push(...windowAt(s, w));
     if (side === 'front') {
       cut.push(doorAt(s, c.door));
       lampAt(s, c.lamp * (doorHalf(c.door) + LAMP_SIDE));
@@ -396,14 +417,16 @@ const COTTAGES: Readonly<Record<'cookhouse' | 'healer' | 'workshop' | 'chartHous
   cookhouse: {
     wallH: 2.85, walls: 'plaster', wallColor: 0xf6efe4, roof: 'tile', rise: 2.4, door: { w: 1.3 }, lamp: 1, chimney: 1,
     faces: {
-      front: { windows: [{ u: -3.2, y: 1.75, w: 1.0, h: 0.9, flowers: true }, { u: 3.2, y: 1.75, w: 1.0, h: 0.9, flowers: true }] },
+      front: {
+        windows: [{ u: -3.2, y: 1.75, w: 1.0, h: 0.9, flowers: true, shutters: true }, { u: 3.2, y: 1.75, w: 1.0, h: 0.9, flowers: true, shutters: true }],
+      },
       left: { windows: [{ u: 0, y: 1.75, w: 1.0, h: 0.9 }] },
     },
   },
   // Today: walls 3.0 m, a roof rising 2.0 m, a green door and a sign by it.
   healer: {
     wallH: 2.45, walls: 'plaster', roof: 'tile', roofColor: 0xcfd3d6, rise: 2.0, door: { w: 1.1, color: 0xc8e0b0 }, lamp: -1,
-    faces: { front: { windows: [{ u: -2.6, y: 1.75, w: 0.9, h: 0.9, flowers: true }], extra: healerFront } },
+    faces: { front: { windows: [{ u: -2.6, y: 1.75, w: 0.9, h: 0.9, flowers: true, shutters: true }], extra: healerFront } },
   },
   // Today: plank walls 3.6 m, a roof rising 2.4 m, a braced double door with a board over it, a window at each end. Its
   // footprint is solid, so it stays closed (P2).
@@ -421,13 +444,15 @@ const COTTAGES: Readonly<Record<'cookhouse' | 'healer' | 'workshop' | 'chartHous
   chartHouse: {
     wallH: 3.05, walls: 'plaster', wallColor: 0xeef0ec, roof: 'tile', rise: 2.2, door: { w: 1.2 }, lamp: 1, chimney: -1,
     faces: {
-      front: { windows: [{ u: -2.8, y: 1.75, w: 0.8, h: 1.5 }], keep: [{ u0: MAP_U - 1.1, u1: MAP_U + 1.1, y0: MAP_Y - 0.75, y1: MAP_Y + 0.75 }], extra: mapBoard },
+      front: {
+        windows: [{ u: -2.8, y: 1.75, w: 0.8, h: 1.5, shutters: true }], keep: [{ u0: MAP_U - 1.1, u1: MAP_U + 1.1, y0: MAP_Y - 0.75, y1: MAP_Y + 0.75 }], extra: mapBoard,
+      },
       left: { windows: [{ u: 0, y: 1.75, w: 1.0, h: 0.9 }] },
       right: { keep: [RUNNER_BOARD], extra: runnerBacking },
     },
   },
   // Today: walls 2.6 m under thatch rising 1.6 m. The eave is 2.75 m here, so the door's lintel and the head beam fit over
-  // a door people clear.
+  // a door people clear. No shutters: the window's would meet the corner post on one side and the door's jamb on the other.
   hut: {
     wallH: 2.2, walls: 'plaster', wallColor: 0xf2ead8, roof: 'thatch', rise: 1.6, door: { w: 0.95 }, lamp: -1,
     faces: { front: { windows: [{ u: 1.45, y: 1.75, w: 0.7, h: 0.7, flowers: true }] } },
