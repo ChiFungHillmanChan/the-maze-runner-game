@@ -33,9 +33,16 @@ export const FACES_BY_TIER: Readonly<Record<Tier, number>> = Object.freeze({ low
 
 /**
  * At most this many people cast a shadow, on High and within draw.shadow: the nearest to the eye, ties by id, decided
- * afresh each frame (the graphics session's call lever for breakfast's draw calls).
+ * afresh each frame. Today it is the whole cast, one figure each, so it never binds: at 12 (stage 4 Task 10) the
+ * twelfth and thirteenth trading places in a crowd (the people-cast line-up, a crowd cutscene) popped a foot shadow on
+ * and off, and breakfast, which it was for, never reached it (229 calls on High).
+ *
+ * The ranking stays as the graphics session's lever on the shadow pass's calls (PeopleView's `casters`). Take back if
+ * base-breakfast or people-cast passes 245 calls on High after stage 2 Task 13's new base. The form then is
+ * hysteresis, a caster leaving only 2 places past the cap or once 1.5 m further than the last in, and a fade of its foot
+ * patch over about 0.3 s, never a hard swap.
  */
-export const SHADOW_CASTERS = 12;
+export const SHADOW_CASTERS = CAST.length;
 
 export type AnimTier = 'full' | 'slow' | 'hidden';
 
@@ -165,7 +172,8 @@ export class PeopleView extends THREE.Group {
   private readonly viewProjection = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), FIGURE_BOUNDS.radius);
 
-  constructor() {
+  /** `casters`: at most this many cast a shadow on High, the nearest first, ties by id (SHADOW_CASTERS, the lever). */
+  constructor(private readonly casters = SHADOW_CASTERS) {
     super();
     this.name = 'people';
     this.faces = new FaceLayer(CAST.length);
@@ -260,7 +268,7 @@ export class PeopleView extends THREE.Group {
    * and playing its `motion`, if it names one, else motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
    * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
    * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
-   * Each mixer step is followed by the proportions. Then, nearest first: on High the SHADOW_CASTERS nearest within
+   * Each mixer step is followed by the proportions. Then, nearest first: on High the `casters` nearest within
    * draw.shadow cast; a face goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for
    * `tier`), at its head as posed this frame, its blink on the view's own seconds, its fade by distance alone, and the
    * model's own features fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes
@@ -357,7 +365,7 @@ export class PeopleView extends THREE.Group {
     this.faces.begin();
     for (let i = 0; i < n; i++) {
       const f = this.ranked[i]!;
-      f.mesh.castShadow = tier === 'high' && f.dist <= DRAW.shadow && i < SHADOW_CASTERS;
+      f.mesh.castShadow = tier === 'high' && f.dist <= DRAW.shadow && i < this.casters;
       const fade = f.face ? faceFade(f.dist, metres) : 0;
       if (fade > 0) {
         const { head, anchor, look } = f.face!;

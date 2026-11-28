@@ -8,8 +8,8 @@ import { CAST, paletteFor } from '../../../src/people/cast';
 import { PART_ROLE, makePerson, type BodyTemplate, type CharacterKit } from '../../../src/render/characters';
 import * as bodyModule from '../../../src/render/figure/bodyMaterial';
 import {
-  BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyFrame, bodyMaterial, disposeBodyMaterial, dressPerson, faceTable,
-  roleTable, setFaceHidden, type RoleLook,
+  BODY_DEPTH_PROGRAM, BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyDepthMaterial, bodyFrame, bodyMaterial,
+  disposeBodyMaterial, dressPerson, faceTable, roleTable, setFaceHidden, type RoleLook,
 } from '../../../src/render/figure/bodyMaterial';
 import { PAGE_GLOW_KEY } from '../../../src/render/gfx/pageGlow';
 import { DISPLAY_HOLD_KEY } from '../../../src/render/gfx/unlit';
@@ -486,4 +486,97 @@ test("TERMINATOR_K is every body's uTermK, one holder set once; graphics values 
   expect(sa.uniforms.uTermK.value).toBe(TERMINATOR_K);
   high.dispose();
   low.dispose();
+});
+
+// ---- The body's depth: a part the colour pass folds away casts nothing either ------------------------------------------
+
+/** `m`'s onBeforeCompile run on a copy of three's depth shaders, as the shadow pass hands them to it. */
+function depthCompiled(m: THREE.Material): Shader {
+  const s: Shader = {
+    vertexShader: THREE.ShaderLib.depth.vertexShader,
+    fragmentShader: THREE.ShaderLib.depth.fragmentShader,
+    uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.depth.uniforms),
+  };
+  m.onBeforeCompile(s as unknown as THREE.WebGLProgramParametersWithUniforms, undefined as unknown as THREE.WebGLRenderer);
+  return s;
+}
+
+const FOLD = 'transformed *= 1.0 - uFaceHidden * uFaceOfPart[ bodyPart ];';
+
+test("eighteen people's depth materials share one program, keyed apart, each folding with its own body's switch", () => {
+  const maps = layeredStub();
+  const bodies = CAST.map((d) => bodyMaterial(kitBodies().get(d.body)!, maps));
+  const depths = bodies.map(bodyDepthMaterial);
+  for (const d of depths) expect(d).toBeInstanceOf(THREE.MeshDepthMaterial);
+  expect(new Set(depths.map((d) => d.customProgramCacheKey()))).toEqual(new Set([BODY_DEPTH_PROGRAM]));
+  const keys = [BODY_DEPTH_PROGRAM, BODY_PROGRAM, PAGE_GLOW_KEY, DISPLAY_HOLD_KEY, new THREE.MeshDepthMaterial().customProgramCacheKey()];
+  expect(new Set(keys).size).toBe(keys.length);
+  // One text, and nothing else a program is keyed by differs from three's own depth material: one program for all.
+  const shaders = depths.map(depthCompiled);
+  expect(new Set(shaders.map((sh) => sh.vertexShader)).size).toBe(1);
+  expect(shaders[0].fragmentShader).toBe(THREE.ShaderLib.depth.fragmentShader);
+  expect(new Set(depths.map((d) => d.onBeforeCompile.toString())).size).toBe(1);
+  const plain = new THREE.MeshDepthMaterial();
+  for (const d of depths) {
+    expect(d.defines).toEqual(plain.defines);
+    expect([d.depthPacking, d.side, d.shadowSide, d.alphaTest, d.map, d.alphaMap, d.displacementMap, d.wireframe]).toEqual(
+      [plain.depthPacking, plain.side, plain.shadowSide, plain.alphaTest, plain.map, plain.alphaMap, plain.displacementMap, plain.wireframe],
+    );
+  }
+  // A material each, since the switch is each body's own: the very holders its colour pass reads, and nothing more.
+  shaders.forEach((sh, i) => {
+    const colour = compiled(bodies[i]);
+    expect(sh.uniforms.uFaceHidden, CAST[i].id).toBe(colour.uniforms.uFaceHidden);
+    expect(sh.uniforms.uFaceOfPart, CAST[i].id).toBe(colour.uniforms.uFaceOfPart);
+    expect(Object.keys(sh.uniforms).sort(), CAST[i].id).toEqual([...Object.keys(THREE.ShaderLib.depth.uniforms), 'uFaceHidden', 'uFaceOfPart'].sort());
+  });
+  expect(() => bodyDepthMaterial(new THREE.MeshPhysicalMaterial())).toThrow(/not a body material/);
+});
+
+test("the depth pass folds the model's face features as the colour pass does, after skinning, and changes nothing else", () => {
+  const body = bodyMaterial(kitBodies().get('Casual3_Male')!, layeredStub()), depth = bodyDepthMaterial(body);
+  const sh = depthCompiled(depth), v = sh.vertexShader;
+  const at = (x: string): number => v.indexOf(x);
+  expect(at('#include <skinning_vertex>')).toBeGreaterThan(0);
+  expect(at(FOLD)).toBeGreaterThan(at('#include <skinning_vertex>'));
+  expect(at('#include <project_vertex>')).toBeGreaterThan(at(FOLD));
+  expect(compiled(body).vertexShader).toContain(FOLD); // the colour pass's own line
+  // Three's depth shader and the fold, nothing more: no push, no normal, no other uniform.
+  const declarations = `#include <common>
+
+attribute float part;
+uniform float uFaceOfPart[ 8 ];
+uniform float uFaceHidden;`;
+  const fold = `#include <skinning_vertex>
+
+int bodyPart = clamp( int( part + 0.5 ), 0, 7 );
+${FOLD}`;
+  expect(v.split(declarations).length).toBe(2);
+  expect(v.split(fold).length).toBe(2);
+  expect(v.replace(declarations, '#include <common>').replace(fold, '#include <skinning_vertex>')).toBe(THREE.ShaderLib.depth.vertexShader);
+  // On the body's own switch: setFaceHidden folds the face out of the shadow with it, a uniform, no new program.
+  const version = depth.version;
+  setFaceHidden(body, true);
+  expect(sh.uniforms.uFaceHidden.value).toBe(1);
+  setFaceHidden(body, false);
+  expect(sh.uniforms.uFaceHidden.value).toBe(0);
+  expect(depth.version).toBe(version);
+  expect(depthCompiled(depth).vertexShader).toBe(v);
+});
+
+test('dressPerson gives each person the body depth material; it is freed with the body material, once', () => {
+  const t = kitBodies().get('Worker_Male')!, maps = layeredStub();
+  const person = makePerson(t, paletteFor(CAST[2].id)), mesh = figureOf(person);
+  const body = dressPerson(person, t, maps), depth = mesh.customDepthMaterial as THREE.MeshDepthMaterial;
+  expect(depth).toBeInstanceOf(THREE.MeshDepthMaterial);
+  expect(depth.customProgramCacheKey()).toBe(BODY_DEPTH_PROGRAM);
+  expect(depthCompiled(depth).uniforms.uFaceHidden).toBe(compiled(body).uniforms.uFaceHidden);
+  expect(t.mesh.customDepthMaterial).toBeUndefined(); // the template's is left as it was
+  let freed = 0;
+  depth.addEventListener('dispose', () => freed++);
+  disposeBodyMaterial(person);
+  expect(freed).toBe(1);
+  expect(mesh.customDepthMaterial).toBeUndefined();
+  disposeBodyMaterial(person);
+  expect(freed).toBe(1);
 });

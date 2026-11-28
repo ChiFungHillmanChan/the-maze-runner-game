@@ -746,7 +746,7 @@ async function crowd() {
   const panel = new Panel();
   const host: PeopleHost = {
     seed: 4, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130), characters: Promise.resolve(figures()),
-    compile: () => Promise.resolve(), timePoint: () => tp, timeScale: () => 1, tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: livePeople(newPeople()),
+    compile: () => Promise.resolve(), timePoint: () => tp, timeScale: () => 1, tier: () => 'high', player: { x: 1e6, z: 1e6, pitch: 0 }, people: livePeople(newPeople()),
     dialogue: panel, audio: { murmur: () => {}, hush: () => {} }, notify: () => {}, touch: () => false, freeLock: () => {}, requestLock: () => {},
     journalOpen: () => false,
   };

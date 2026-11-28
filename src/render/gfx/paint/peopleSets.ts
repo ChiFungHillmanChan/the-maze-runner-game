@@ -78,6 +78,8 @@ const LAYER: Record<(typeof ATTIRE_LAYERS)[number], { paint: TexelPainter; stren
   leather: { paint: leatherP, strength: 2, standIn: { flat: [240, 240, 240], rough: 0.6282 } },
 };
 const PAINT = ATTIRE_LAYERS.map((name) => LAYER[name].paint), STRENGTH = ATTIRE_LAYERS.map((name) => LAYER[name].strength);
+/** Each layer's stand-in, in ATTIRE_LAYERS order: the set's layerStandIns, made once and frozen. */
+const STAND_INS: readonly LayerStandIn[] = Object.freeze(ATTIRE_LAYERS.map((name) => LAYER[name].standIn));
 
 /**
  * The five layers, 0.25 m a copy (the cloth's density). Every layer paints its own roughness, so the 0.9 the mockup's
@@ -87,7 +89,7 @@ const PAINT = ATTIRE_LAYERS.map((name) => LAYER[name].paint), STRENGTH = ATTIRE_
  */
 const attire: TexelSet = {
   kind: 'texels', maps: 3, size: 512, height: 2560, layers: ATTIRE_LAYERS.length, metres: 0.25, strength: 1, rough: 0.6924,
-  flat: [236, 236, 235], layerStandIns: ATTIRE_LAYERS.map((name) => LAYER[name].standIn),
+  flat: [236, 236, 235], layerStandIns: STAND_INS,
   paint: (u: number, v: number, o: Texel, layer = 0) => {
     PAINT[layer](u, v, o);
     o.h *= STRENGTH[layer];
@@ -95,3 +97,12 @@ const attire: TexelSet = {
 };
 
 export const PEOPLE_SETS: Readonly<Record<string, SetSpec>> = { attire };
+
+/**
+ * The attire set's stand-ins (its layerStandIns), typed, for a reader that needs them before the paint lands: the one
+ * frozen table the set holds, in ATTIRE_LAYERS order (the body material's ROLE_INDEX order), so it needs neither a cast
+ * to TexelSet nor a `!`. Pure: the same table every call, nothing made.
+ */
+export function attireStandIns(): readonly LayerStandIn[] {
+  return STAND_INS;
+}

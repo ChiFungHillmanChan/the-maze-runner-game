@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { ATTIRE_LAYERS, PEOPLE_SETS, clothP, hairP, leatherP, skinP } from '../../../src/render/gfx/paint/peopleSets';
+import { ATTIRE_LAYERS, PEOPLE_SETS, attireStandIns, clothP, hairP, leatherP, skinP } from '../../../src/render/gfx/paint/peopleSets';
 import { setShape, standIns, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
@@ -216,6 +216,16 @@ test('attire is opaque, and its normals unit and facing out', () => {
     const len = Math.hypot(x, y, z);
     if (!(len > 0.95 && z > 0.3)) expect({ i, len, z }).toEqual('a unit normal facing out');
   }
+});
+
+test("attireStandIns() is the set's own stand-ins: one frozen table, the same every call, at the values measured at 512", () => {
+  const table = attireStandIns();
+  expect(table).toBe(attire.layerStandIns);
+  expect(attireStandIns()).toBe(table); // nothing made per call
+  expect(Object.isFrozen(table)).toBe(true);
+  expect(table.map((s) => [...s.flat, s.rough])).toEqual([
+    [241, 238, 236, 0.5548], [244, 244, 244, 0.5012], [223, 223, 223, 0.8889], [234, 234, 234, 0.8887], [240, 240, 240, 0.6282],
+  ]);
 });
 
 test("each tile stands in at its painted mean at 512, and the set at the mean of all five: colour within 12, roughness within 0.03", () => {

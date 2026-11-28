@@ -7,7 +7,7 @@ import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { blinkAmount, blinkSeed } from '../../src/people/faces';
 import { poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
 import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
-import { BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
+import { BODY_DEPTH_PROGRAM, BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
 import { FACE_KIND } from '../../src/render/figure/faceGeometry';
 import { FACE_KIND_LOOK, PUPIL_SINK, faceAnchor } from '../../src/render/figure/faceLayer';
 import { ATTIRE_LAYERS, PEOPLE_SETS } from '../../src/render/gfx/paint/peopleSets';
@@ -347,8 +347,8 @@ test('eighteen people near cost eighteen draws and one for their faces; far, eig
   v.update(arc(3), camera(), 1 / 60, 'high');
   expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
   expect(v.faces.mesh.count).toBe(CAST.length);
-  // Every one of them is within draw.shadow, so the SHADOW_CASTERS nearest cast; the faces cast nothing.
-  expect(drawCost(v)).toMatchObject({ draws: CAST.length + 1, casting: SHADOW_CASTERS });
+  // Every one of them is within draw.shadow, and the cap is the whole cast, so all of them cast; the faces cast nothing.
+  expect(drawCost(v)).toMatchObject({ draws: CAST.length + 1, casting: CAST.length });
   v.update(arc(40), camera(), 1 / 60, 'high');
   expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
   expect(v.faces.mesh.count).toBe(0);
@@ -667,19 +667,33 @@ test("faces go on nearest first, each at its head as posed this frame", () => {
   expect(new THREE.Vector3().setFromMatrixPosition(now).x - was.x).toBeGreaterThan(0.5);
 });
 
-test('on High the twelve nearest cast a shadow, ties by id', () => {
+test('the shadow cap is the whole cast (stage 4 Task 11): it never binds, so nobody swaps a shadow in a crowd', () => {
+  expect(SHADOW_CASTERS).toBe(CAST.length);
   const v = new PeopleView();
+  v.setKit(kit());
+  const ids = CAST.map((d) => d.id);
+  // Everyone on one spot 5 m out, and then the last by id a metre nearer: everyone casts both times.
+  const poses = ids.map((id) => standing(id, 0, -5));
+  v.update(poses, camera(), 1 / 60, 'high');
+  expect(ids.filter((id) => v.figure(id)!.mesh.castShadow)).toEqual(ids);
+  v.update(poses.map((p, i) => (i === ids.length - 1 ? standing(p.id, 0, -4) : p)), camera(), 1 / 60, 'high');
+  expect(ids.filter((id) => v.figure(id)!.mesh.castShadow)).toEqual(ids);
+});
+
+// The ranking is the lever (SHADOW_CASTERS' take-back): proved at 12, Task 10's cap.
+test.each([12])('on High, with the cap at %i, the nearest cast a shadow, ties by id', (cap) => {
+  const v = new PeopleView(cap);
   v.setKit(kit());
   const ids = CAST.map((d) => d.id), byId = [...ids].sort();
   const casting = () => ids.filter((id) => v.figure(id)!.mesh.castShadow).sort();
   // Everyone on one spot 5 m out: all as near, so the ids decide.
   const poses = ids.map((id) => standing(id, 0, -5));
   v.update(poses, camera(), 1 / 60, 'high');
-  expect(casting()).toEqual(byId.slice(0, SHADOW_CASTERS));
-  // The last by id steps a metre nearer: now the nearest, they cast, and the twelfth by id no longer does.
+  expect(casting()).toEqual(byId.slice(0, cap));
+  // The last by id steps a metre nearer: now the nearest, they cast, and the cap-th by id no longer does.
   const last = byId.at(-1)!;
   v.update(poses.map((p) => (p.id === last ? standing(last, 0, -4) : p)), camera(), 1 / 60, 'high');
-  expect(casting()).toEqual([...byId.slice(0, SHADOW_CASTERS - 1), last].sort());
+  expect(casting()).toEqual([...byId.slice(0, cap - 1), last].sort());
   // Beyond draw.shadow nobody casts, nor anyone off High.
   v.update(ids.map((id) => standing(id, 0, -(DRAW.shadow + 1))), camera(), 1 / 60, 'high');
   expect(casting()).toEqual([]);
@@ -701,4 +715,34 @@ test("the face layer's vertex shader sinks the pupil as the lid shuts (PUPIL_SIN
 
 test('FACES_BY_TIER is the face distance on each tier, Low under Medium under High', () => {
   expect(FACES_BY_TIER).toEqual({ low: 8, medium: 15, high: 25 });
+});
+
+test("a figure's shadow folds its face with its colour pass, frame after frame, with nothing new made", () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const depth = v.figure('rook')!.mesh.customDepthMaterial as THREE.MeshDepthMaterial;
+  expect(depth).toBeInstanceOf(THREE.MeshDepthMaterial);
+  expect(depth.customProgramCacheKey()).toBe(BODY_DEPTH_PROGRAM);
+  const lib = THREE.ShaderLib.depth;
+  const sh = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: THREE.UniformsUtils.clone(lib.uniforms) };
+  depth.onBeforeCompile(sh as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  const version = depth.version, seen: number[] = [];
+  for (let k = 0; k < 40; k++) {
+    v.update([standing('rook', 0, k % 4 < 2 ? -10 : -30)], camera(), 1 / 60, 'high'); // the face in, then out
+    expect(v.figure('rook')!.mesh.customDepthMaterial).toBe(depth);
+    expect(sh.uniforms.uFaceHidden.value).toBe(faceHidden(v, 'rook'));
+    seen.push(sh.uniforms.uFaceHidden.value as number);
+  }
+  expect(new Set(seen)).toEqual(new Set([0, 1]));
+  expect(depth.version).toBe(version); // a uniform each time: no program, no needsUpdate
+  // A new kit retires the figure: its depth material is freed with it, at the second update, once.
+  let freed = 0;
+  depth.addEventListener('dispose', () => freed++);
+  v.setKit(kit([], { rig: true }));
+  v.update([], camera(), 1 / 60, 'high');
+  v.update([], camera(), 1 / 60, 'high');
+  v.update([], camera(), 1 / 60, 'high');
+  expect(freed).toBe(1);
+  expect(v.figure('rook')!.mesh.customDepthMaterial).not.toBe(depth);
+  v.dispose();
 });

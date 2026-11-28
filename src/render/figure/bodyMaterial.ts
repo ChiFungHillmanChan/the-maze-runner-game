@@ -301,22 +301,81 @@ export function setFaceHidden(m: THREE.MeshPhysicalMaterial, hidden: boolean): v
   u.uFaceHidden.value = hidden ? 1 : 0;
 }
 
-/** Gives `person` (makePerson's) its own body material, keeping its geometry; returns the material. */
+/**
+ * Gives `person` (makePerson's) its own body material, and the body's depth material for the shadow pass
+ * (bodyDepthMaterial), keeping its geometry; returns the body material.
+ */
 export function dressPerson(person: THREE.Object3D, t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhysicalMaterial {
   const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
   if (!mesh) throw new Error('dressPerson: the person has no skinned mesh');
   const m = bodyMaterial(t, maps);
   mesh.material = m;
+  mesh.customDepthMaterial = bodyDepthMaterial(m);
+  return m;
+}
+
+// ---- The body's depth, for the shadow pass ------------------------------------------------------------------------------
+
+/**
+ * Every person's depth customProgramCacheKey: one depth program for all of them, keyed apart from three's own. A part
+ * the colour pass folds away casts nothing either: three's own depth material would still draw the model's eyes and
+ * brows into the shadow map while the face layer stands in for them.
+ */
+export const BODY_DEPTH_PROGRAM = 'peopleBodyDepth';
+const bodyDepthKey = (): string => BODY_DEPTH_PROGRAM;
+
+const DEPTH_DECLARATIONS = /* glsl */ `
+attribute float part;
+uniform float uFaceOfPart[ ${PART_SLOTS} ];
+uniform float uFaceHidden;`;
+
+/** After skinning: the colour pass's own fold (VERTEX_SKINNED), on the same part table and switch. */
+const DEPTH_SKINNED = /* glsl */ `
+int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );${VERTEX_SKINNED}`;
+
+function bodyDepthVertex(src: string): string {
+  return edit(edit(src, '#include <common>', DEPTH_DECLARATIONS, true), '#include <skinning_vertex>', DEPTH_SKINNED, true);
+}
+
+/** Every depth material bodyDepthMaterial made, until it is freed. */
+const DEPTHS = new WeakSet<THREE.Material>();
+
+/**
+ * `body`'s depth material for the shadow pass (the mesh's customDepthMaterial): three's MeshDepthMaterial, skinned as
+ * the mesh is, with the face features folded on `body`'s own switch (setFaceHidden), so a hidden part never casts. A
+ * material each, since each body's switch is its own, but every one has the same text and key, so all of them share one
+ * program, which the run's compile builds in its warm draw (gfx/shadowWarm draws each new mesh with its own depth
+ * material), as it builds the body program.
+ */
+export function bodyDepthMaterial(body: THREE.MeshPhysicalMaterial): THREE.MeshDepthMaterial {
+  const u = UNIFORMS.get(body);
+  if (!u) throw new Error('bodyDepthMaterial: not a body material');
+  const m = new THREE.MeshDepthMaterial();
+  m.name = 'bodyDepth';
+  const uniforms = { uFaceOfPart: u.uFaceOfPart, uFaceHidden: u.uFaceHidden };
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = bodyDepthVertex(shader.vertexShader);
+  };
+  m.customProgramCacheKey = bodyDepthKey;
+  DEPTHS.add(m);
   return m;
 }
 
 /**
- * Frees `person`'s body material (dressPerson's), if it wears one: the renderer lets go of its use of the one program.
+ * Frees `person`'s body material and its depth material (dressPerson's), if it wears them: the renderer lets go of its
+ * use of each one program.
  * Never the attire textures, which are the session's, and never a material that is not a body material (an undressed
  * person's is the template's, shared). A second call does nothing.
  */
 export function disposeBodyMaterial(person: THREE.Object3D): void {
   const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
+  const depth = mesh?.customDepthMaterial;
+  if (mesh && depth && DEPTHS.has(depth)) {
+    DEPTHS.delete(depth);
+    depth.dispose();
+    mesh.customDepthMaterial = undefined;
+  }
   const m = mesh?.material;
   if (!(m instanceof THREE.Material) || !UNIFORMS.has(m)) return;
   UNIFORMS.delete(m);
