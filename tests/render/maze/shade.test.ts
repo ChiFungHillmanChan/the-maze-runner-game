@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { SECTORS } from '../../../src/core/sectors';
@@ -123,9 +124,9 @@ describe('the stone shader\'s mist', () => {
 
   test('it has no seam where the stone is level with the eye, and no NaN on a zero height or a bad number', () => {
     const at = (y: number): number => mistShare(0.22, 0.8, 1.7, y, 20);
-    // The stone shader takes the eye's own density inside 2 cm of level, as the mockup does: a step well under a hundredth.
-    expect(Math.abs(at(1.7 + 0.0199) - at(1.7 + 0.0201))).toBeLessThan(0.01);
-    expect(Math.abs(at(1.7 - 0.0199) - at(1.7 - 0.0201))).toBeLessThan(0.01);
+    // The stone shader takes the eye's own density inside 2 cm of level, as the mockup does: a step under 0.006 (the worst is 0.0046).
+    expect(Math.abs(at(1.7 + 0.0199) - at(1.7 + 0.0201))).toBeLessThan(0.006);
+    expect(Math.abs(at(1.7 - 0.0199) - at(1.7 - 0.0201))).toBeLessThan(0.006);
     expect(Number.isFinite(mistShare(0.22, 0, 1.7, 0, 20))).toBe(true);
     expect(mistShare(0.22, 0.8, 1.7, 0, NaN)).toBe(0);
     expect(mistShare(NaN, 0.8, 1.7, 0, 20)).toBe(0);
@@ -193,6 +194,34 @@ describe('the place', () => {
     let last = placeShare(60, 0);
     for (let x = 60.1; x <= 330; x += 0.1) {
       const p = placeShare(x, 0); expect(Math.abs(p - last), `${x} m`).toBeLessThan(0.01); last = p;
+    }
+  });
+});
+
+describe('nothing is allocated on a per-frame path', () => {
+  const src = readFileSync('src/render/maze/pure/shade.ts', 'utf8');
+  /** A function's body, from its `export function` line to the closing brace at the start of a line. */
+  const body = (name: string): string => {
+    const at = src.indexOf(`export function ${name}(`);
+    expect(at, name).toBeGreaterThanOrEqual(0);
+    return src.slice(at, src.indexOf('\n}', at) + 2);
+  };
+
+  test('the exported functions make no array, object, closure or helper that does', () => {
+    for (const name of ['lowSun', 'shadeOf', 'mistShare', 'stoneTint', 'corridorFog', 'placeShare']) {
+      const code = body(name).replace(/\/\/.*$/gm, '');
+      expect(code, name).not.toMatch(/linearHex\(|\bnew\s|=>|\bfunction\s*\(|\.(?:slice|map|concat|from|assign)\(|\.\.\.|\bObject\./);
+      // No array or object literal after the parameter list: a `[` that is not an index (`x[c]`), a `{` that is not a block.
+      const inner = code.slice(code.indexOf('{', code.indexOf(')')));
+      expect(inner, name).not.toMatch(/[=(,:?]\s*\[/);
+      expect(inner, name).not.toMatch(/[=(,:?]\s*\{/);
+    }
+  });
+
+  test('the anchors are frozen all the way down', () => {
+    for (const a of [SHADE_DAY, SHADE_LOW, SHADE_NIGHT]) {
+      expect(Object.isFrozen(a)).toBe(true);
+      for (const c of [a.bounce, a.mistColor, a.sheetColor]) expect(Object.isFrozen(c)).toBe(true);
     }
   });
 });

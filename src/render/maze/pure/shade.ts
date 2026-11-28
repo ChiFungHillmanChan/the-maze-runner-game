@@ -3,7 +3,7 @@ import type { Sky } from '../../sky';
 
 // The canyon's light, from the Sky: how much sky reaches down between 30 m walls, and the warm and cool balance, as
 // pure functions of the Sky value and the place. Nothing here keeps a frame's state (story rule 1) or reads the clock or
-// an exposure (story rule 2). Pure: no three, no DOM, no clock and no random. Every `out` is written and returned.
+// an exposure (story rule 2). Pure: no three, no DOM, no clock and no random. Every `out` is written and returned, and no function a frame calls makes an array or an object.
 
 /** Linear light, 0..1 a channel (as three's Color holds it). */
 export type Rgb = [number, number, number];
@@ -26,7 +26,10 @@ export interface Shade {
 
 /** An sRGB channel (0..1) in linear light, as three's Color.setHex makes it. */
 const linear = (c: number): number => (c < 0.04045 ? c * 0.0773993808 : Math.pow(c * 0.9478672986 + 0.0521327014, 2.4));
-const linearHex = (hex: number): Rgb => [linear(((hex >> 16) & 255) / 255), linear(((hex >> 8) & 255) / 255), linear((hex & 255) / 255)];
+/** One channel of a 0xRRGGBB (`shift` 16, 8 or 0) in linear light: a number, so the per-frame paths make no array. */
+const lin8 = (hex: number, shift: number): number => linear(((hex >> shift) & 255) / 255);
+/** A colour in linear light, made new: for constants built once at load, never for a per-frame path. */
+const linearHex = (hex: number): Rgb => [lin8(hex, 16), lin8(hex, 8), lin8(hex, 0)];
 /** The luminance of a linear colour. */
 const luma = (c: readonly number[]): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 /** `u` held in 0..1; NaN is 0. */
@@ -34,7 +37,10 @@ const clamp01 = (u: number): number => (u > 0 ? (u < 1 ? u : 1) : 0);
 const mix = (a: number, b: number, u: number): number => a * (1 - u) + b * u;
 
 const anchor = (visMin: number, bounce: number, wet: number, mist: number, mistHeight: number, mistColor: number, sheets: number, sheetColor: number): Readonly<Shade> =>
-  Object.freeze({ visMin, bounce: linearHex(bounce), wet, mist, mistHeight, mistColor: linearHex(mistColor), sheets, sheetColor: linearHex(sheetColor) });
+  Object.freeze({
+    visMin, bounce: Object.freeze(linearHex(bounce)) as Rgb, wet, mist, mistHeight, mistColor: Object.freeze(linearHex(mistColor)) as Rgb, sheets,
+    sheetColor: Object.freeze(linearHex(sheetColor)) as Rgb,
+  });
 
 /** The three anchors are the mockup's `PH`: an afternoon, a dusk and a night. */
 export const SHADE_DAY: Readonly<Shade> = anchor(0.3, 0x5c5a56, 0, 0, 3, 0xb4c2cc, 0, 0xb4c2cc);
@@ -98,10 +104,9 @@ export function mistShare(density: number, height: number, eyeY: number, y: numb
  * zone's 0xRRGGBB. In linear light each channel of the tint times the new stone's equals the zone's times the legacy stone's.
  */
 export function stoneTint(zoneColor: number, legacyFlat: readonly number[], wallFlat: readonly number[], out: Rgb): Rgb {
-  const zone = linearHex(zoneColor);
   for (let c = 0; c < 3; c++) {
     const wall = Math.max(linear(wallFlat[c] / 255), 1e-6);
-    out[c] = (zone[c] * linear(legacyFlat[c] / 255)) / wall;
+    out[c] = (lin8(zoneColor, 16 - 8 * c) * linear(legacyFlat[c] / 255)) / wall;
   }
   return out;
 }
@@ -115,10 +120,11 @@ const HUE = linearHex(SHADE_HUE), HUE_LUMA = luma(HUE);
 
 /** The Sky's fog turned by lowSun · (1 − night) to SHADE_HUE at DUSK_FOG_LUMA of the Sky fog's luma. */
 export function corridorFog(sky: Sky, out: Rgb): Rgb {
-  const fog = linearHex(sky.fogColor);
+  const hex = sky.fogColor;
+  const r = lin8(hex, 16), g = lin8(hex, 8), b = lin8(hex, 0);
   const k = lowSun(sky) * (1 - clamp01(sky.night));
-  const scale = (DUSK_FOG_LUMA * luma(fog)) / HUE_LUMA;
-  for (let c = 0; c < 3; c++) out[c] = mix(fog[c], HUE[c] * scale, k);
+  const scale = (DUSK_FOG_LUMA * (0.2126 * r + 0.7152 * g + 0.0722 * b)) / HUE_LUMA;
+  out[0] = mix(r, HUE[0] * scale, k); out[1] = mix(g, HUE[1] * scale, k); out[2] = mix(b, HUE[2] * scale, k);
   return out;
 }
 
