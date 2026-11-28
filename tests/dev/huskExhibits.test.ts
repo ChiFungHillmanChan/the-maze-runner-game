@@ -225,14 +225,34 @@ function drawn(root: THREE.Object3D, skip: (o: THREE.Object3D) => boolean = () =
   return out;
 }
 
-test('figures draws exactly as before the refactor: the same meshes, names, positions and materials', () => {
+const isHusk = (o: THREE.Object3D): boolean => o instanceof HuskMesh || o.name === HERD_NAME;
+
+test('figures draws its people, hide spot and page as before, and one Husk through the herd', () => {
   const before = figuresBefore(), after = build(figures);
-  expect(drawn(after)).toEqual(drawn(before));
-  expect(lightsIn(after)).toHaveLength(0); // still no light: its Husk is today's, without the pool's
+  // Everything but the Husk as before the refactor: the same meshes, names, positions and materials.
+  expect(drawn(after, (o) => isHusk(o) || (o as THREE.Light).isLight)).toEqual(drawn(before, isHusk));
+  // Its Husk is a herd of one at HUSK_AT, facing the eye, with the light HuskPool would give it (standHusks).
+  const found: HuskMesh[] = [];
+  after.traverse((o) => { if (o instanceof HuskMesh) found.push(o); });
+  expect(found).toEqual([]);
+  const stand = { x: HUSK_AT.x, z: CORRIDOR_EYE[2] - HUSK_AT.down }, h = herdIn(after), s = slot(h, 0);
+  expect(stoneOf(h).count).toBe(1);
+  expect(s.x).toBeCloseTo(stand.x, 5); expect(s.z).toBeCloseTo(stand.z, 5);
+  expect(wrap(s.yaw - facing(CORRIDOR_EYE, stand.x, stand.z))).toBeCloseTo(0, 6);
+  expectPoolLights(lightsIn(after), CORRIDOR_EYE, [stand]);
   disposeObjects(before, after);
 });
 
-const isHusk = (o: THREE.Object3D): boolean => o instanceof HuskMesh || o.name === HERD_NAME;
+test('the look page\'s glob takes figures.ts before huskExhibit.ts: it loads that way round too (the two import each other)', async () => {
+  vi.resetModules();
+  const first = (await import('../../src/dev/mazeExhibits/figures')).default;
+  const { THREE_AT: three } = await import('../../src/dev/huskExhibit');
+  expect(first.eye).toEqual(CORRIDOR_EYE);
+  expect(three.map((s) => s.z)).toEqual(THREE_AT.map((s) => s.z));
+  const root = first.build({ values });
+  expect(root.getObjectByName(HERD_NAME)).toBeDefined();
+  disposeObjects(root);
+});
 
 test('figurestoday and figureshusk differ only in the Husk: the same people, hide spot, page, lights and regions', () => {
   for (const e of [figurestoday, figureshusk]) {
@@ -246,7 +266,7 @@ test('figurestoday and figureshusk differ only in the Husk: the same people, hid
   expect(drawn(husk, isHusk)).toEqual(drawn(today, isHusk));
   // the people, hide spot and page are the figures exhibit's own
   const plain = build(figures);
-  expect(drawn(today, (o) => isHusk(o) || (o as THREE.Light).isLight)).toEqual(drawn(plain, isHusk));
+  expect(drawn(today, (o) => isHusk(o) || (o as THREE.Light).isLight)).toEqual(drawn(plain, (o) => isHusk(o) || (o as THREE.Light).isLight));
   // one Husk each, at HUSK_AT facing the eye, with the pool's light
   const stand = { x: HUSK_AT.x, z: CORRIDOR_EYE[2] - HUSK_AT.down };
   const figs: HuskMesh[] = [];

@@ -13,7 +13,7 @@ import { EXHIBIT_CLOCK, EXHIBIT_PULSE } from '../render/husk/pure/rig';
 import { loadKit } from '../render/kitLoad';
 import { composeCorridor, type MazeCorridor } from '../render/maze/compose';
 import type { Exhibit, LookRegion } from './exhibit';
-import { LOOK_ZONE } from './mazeExhibits/corridor';
+import { CORRIDOR_EYE, LOOK_ZONE } from './mazeExhibits/corridor';
 import figures, { HIDE, HUSK_AT, PEOPLE_AT, buildFigures } from './mazeExhibits/figures';
 
 // The Husk's exhibits' helpers (stage 5 Task 7), for the maze look page's mazeExhibits/husk*.ts, figures*.ts and three*.ts.
@@ -164,8 +164,12 @@ export function huskRegions(eye: V3, at: Stand, suffix = '', wallSide: -1 | 1 = 
   ];
 }
 
-/** A figure `down` metres down the corridor view from its eye, `x` across. */
-const downCorridor = (p: { down: number; x: number }): Stand => ({ x: p.x, z: figures.eye[2] - p.down });
+/**
+ * A figure `down` metres down the corridor view from its eye (figures.eye, which is CORRIDOR_EYE), `x` across. It reads
+ * CORRIDOR_EYE: THREE_AT is made as this file loads, and figures.ts, which imports standHusks from here, may still be
+ * loading then.
+ */
+const downCorridor = (p: { down: number; x: number }): Stand => ({ x: p.x, z: CORRIDOR_EYE[2] - p.down });
 
 /** The figures exhibits' regions: huskRegions at HUSK_AT, then person (PEOPLE_AT[0]'s torso) and hide (the hide spot's face). */
 export function figureRegions(): LookRegion[] {
