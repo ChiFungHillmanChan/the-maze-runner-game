@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { PAINT_FLAT, PAINT_SIZE, paintAll, type PaintName } from './gfx/painters';
 import { sessionBank } from './gfx/textureBank';
 
+/**
+ * The legacy textures still worn: the grooves, the Yard's grass, a burrow's mark, the ivy and a page. The legacy stone and
+ * floor are neither built nor painted: look C's sets (gfx/surfaces) dress the maze, and nothing wears them (s3 ledger 204).
+ */
 export interface Textures {
-  stone: THREE.Texture;
-  floor: THREE.Texture;
   grass: THREE.Texture;
   groove: THREE.Texture;
   /** A Husk burrow's mark on the floor, on a transparent ground (M10). */
@@ -25,8 +27,6 @@ export const TEXTURE_METRES = { stone: 4, floor: 4, grass: 2, groove: 2 } as con
  */
 export function makeTextures(): Textures {
   return {
-    stone: bankTexture('stone', true),
-    floor: bankTexture('floor', true),
     grass: bankTexture('grass', true),
     groove: bankTexture('groove', true),
     burrow: bankTexture('burrow', false),
