@@ -234,7 +234,11 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
  * made once at its capacity.
  */
 export class FaceLayer {
-  /** Named 'faces'; `capacity` instances, count 0 until a face is put; never culled; casts no shadow, takes them. */
+  /**
+   * Named 'faces'; `capacity` instances, count 0 until a face is put, and hidden while its count is 0; never culled;
+   * casts no shadow, takes them. Hidden, it is passed by at the draw (three reaches no setProgram for it), yet three's
+   * compile, which visits every mesh shown or not, still builds its program: an empty layer costs nothing a frame.
+   */
   readonly mesh: THREE.InstancedMesh;
   private readonly capacity: number;
   private readonly shared: readonly string[];
@@ -266,6 +270,7 @@ export class FaceLayer {
     const mesh = new THREE.InstancedMesh(geo, faceMaterial(), capacity);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.count = 0;
+    mesh.visible = false;
     mesh.name = 'faces';
     mesh.frustumCulled = false;
     mesh.castShadow = false;
@@ -274,9 +279,10 @@ export class FaceLayer {
     this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade];
   }
 
-  /** A frame's faces start: none yet. */
+  /** A frame's faces start: none yet, so hidden. */
   begin(): void {
     this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   /**
@@ -300,6 +306,7 @@ export class FaceLayer {
     bf[2 * i] = clamp01(blink);
     bf[2 * i + 1] = clamp01(fade);
     this.mesh.count = i + 1;
+    this.mesh.visible = true;
   }
 
   /** The frame's faces are written: what was put goes up with the next draw. With none put, nothing needs to. */

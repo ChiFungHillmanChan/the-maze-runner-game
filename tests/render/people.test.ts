@@ -9,13 +9,14 @@ import { poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
 import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { BODY_DEPTH_PROGRAM, BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
 import { FACE_KIND } from '../../src/render/figure/faceGeometry';
-import { FACE_KIND_LOOK, PUPIL_SINK, faceAnchor } from '../../src/render/figure/faceLayer';
+import { FACE_KIND_LOOK, FACE_PROGRAM, PUPIL_SINK, faceAnchor } from '../../src/render/figure/faceLayer';
 import { ATTIRE_LAYERS, PEOPLE_SETS } from '../../src/render/gfx/paint/peopleSets';
 import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { FACES_BY_TIER, PeopleView, SHADOW_CASTERS, animTier, motionFor } from '../../src/render/people';
 import type { Tier } from '../../src/render/quality';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
+import { fakeGl } from './fakeGl';
 import { RIG_BONES, synthBody } from './synthBody';
 
 const { draw: DRAW } = CONFIG.PEOPLE;
@@ -637,6 +638,57 @@ test("figures and faces stay hidden until the kit's compile settles (ruling (a))
   await latest.catch(() => {});
   v.update(rook, camera(), 1 / 60, 'high');
   expect([v.figure('rook')!.root.visible, v.faces.mesh.count]).toEqual([true, 1]);
+});
+
+/**
+ * three 0.187's own WebGLRenderer on the fake GL (fakeGl), its shader checks off: enough for three's compile and render
+ * to choose, key and build programs in Node, though nothing is drawn. `programs` are the keys it has built so far.
+ */
+function threeOnFakeGl() {
+  const { gl, methods } = fakeGl(() => null, () => 0);
+  methods.getContextAttributes = () => ({ alpha: false, antialias: false, depth: true, stencil: false, premultipliedAlpha: true });
+  methods.getShaderPrecisionFormat = () => ({ precision: 23, rangeMin: 127, rangeMax: 127 });
+  methods.getExtension = () => null;
+  for (const make of ['createProgram', 'createShader', 'createBuffer', 'createVertexArray']) methods[make] = () => ({});
+  const canvas = { addEventListener() {}, removeEventListener() {}, width: 300, height: 150, style: {} };
+  const renderer = new THREE.WebGLRenderer({ canvas: canvas as unknown as HTMLCanvasElement, context: gl });
+  renderer.debug.checkShaderErrors = false;
+  return { renderer, programs: () => (renderer.info.programs ?? []).map((p) => p.cacheKey) };
+}
+
+test("the face program is built by the kit's compile, under the hold, with the empty face layer hidden; an empty layer is never drawn", async () => {
+  const { renderer, programs } = threeOnFakeGl();
+  const scene = new THREE.Scene(), cam = camera(), v = new PeopleView();
+  scene.add(v);
+  v.setKit(kit([], { rig: true }));
+  let settle!: () => void;
+  const compiled = new Promise<void>((done) => (settle = done));
+  v.holdUntil(compiled);
+  const rook = [standing('rook', 0, -3)];
+  v.update(rook, cam, 1 / 60, 'high'); // held: no face
+  expect([v.faces.mesh.count, v.faces.mesh.visible]).toEqual([0, false]);
+  // The kit's compile (Game.compileAll, through the Finish, is three's compileAsync, which runs three's compile) builds
+  // the face program though the layer is hidden: three's compile visits every mesh, shown or not.
+  const keyed = (key: string) => programs().filter((k) => k.split(',').at(-1) === key);
+  expect(keyed(FACE_PROGRAM)).toEqual([]);
+  renderer.compile(scene, cam);
+  expect(keyed(FACE_PROGRAM)).toHaveLength(1);
+  expect(keyed(BODY_PROGRAM)).toHaveLength(1);
+  // An empty layer is passed by: three calls a mesh's onBeforeRender just before its draw's setProgram.
+  const drawn = vi.fn();
+  v.faces.mesh.onBeforeRender = drawn;
+  renderer.render(scene, cam);
+  expect(drawn).not.toHaveBeenCalled();
+  settle();
+  await compiled;
+  v.update(rook, cam, 1 / 60, 'high');
+  expect([v.faces.mesh.count, v.faces.mesh.visible]).toEqual([1, true]);
+  // Once a face is put the layer is drawn, on the program the compile built: no other face program is made at the draw.
+  renderer.render(scene, cam);
+  expect(drawn).toHaveBeenCalledTimes(1);
+  expect(keyed(FACE_PROGRAM)).toHaveLength(1);
+  v.dispose();
+  renderer.dispose();
 });
 
 test("faces go on nearest first, each at its head as posed this frame", () => {

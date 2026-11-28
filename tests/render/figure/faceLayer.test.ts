@@ -184,6 +184,24 @@ test('a face faded out, or with a fade that is no number, takes no instance', ()
   expect(layer.mesh.count).toBe(1);
 });
 
+test('a layer with no face is hidden, from the start and every frame it has none; a face put shows it', () => {
+  // Hidden, three's draw passes it by (no setProgram for an empty layer), and three's compile still builds its program.
+  const layer = new FaceLayer(4), m = layer.mesh;
+  expect([m.count, m.visible]).toEqual([0, false]);
+  layer.begin(); layer.end();
+  expect(m.visible).toBe(false);
+  layer.begin(); layer.put(head, anchor, look, 0, 0); layer.end(); // faded out: no instance
+  expect([m.count, m.visible]).toEqual([0, false]);
+  layer.begin(); layer.put(head, anchor, look, 0, 1);
+  expect([m.count, m.visible]).toEqual([1, true]);
+  layer.end();
+  expect(m.visible).toBe(true);
+  layer.begin(); // a frame starts with none, so a layer left un-ended draws nothing stale
+  expect([m.count, m.visible]).toEqual([0, false]);
+  layer.end();
+  expect(m.visible).toBe(false);
+});
+
 test('a look is the palette\'s skin and hair and the iris, in linear light', () => {
   const l = faceLook(PALETTE, 0x4a6878);
   expect(l.skin.getHex()).toBe(PALETTE.skin);
