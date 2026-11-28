@@ -138,8 +138,10 @@ describe('sky', () => {
     expect(pick(at('dusk', CONFIG.DUSK / 3))).toEqual([0xff9050, 3.2, 0xc08a70]);
     expect(pick(at('night', CONFIG.NIGHT / 2))).toEqual([0x9fb6ff, 1.6, 0x1e2a48]); // the fog lighter and bluer than the walls (Task 8)
     // The hemisphere is a fill now that the sky lights the scene (Task 5): a quarter of what it was by day, more at dusk
-    // as the sky dims; the night's is Task 8's, as it was.
-    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([0.33, 0.62, 0.68]);
+    // as the sky dims; dusk's and the night's are Task 8's.
+    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([0.33, 1.55, 0.68]);
+    // R8-5: dusk's fill lifts its shade to today's, and its exposure takes the sunlit side down to it (Task 8).
+    expect(at('dusk', CONFIG.DUSK / 3)).toMatchObject({ ambient: 1.55, env: 0.68, exposure: 0.48 });
     // ACES at these exposures takes the sun up: it is brighter at every keyframe than it was under no tone mapping.
     for (const [phase, t, before] of [['day', 0, 2.1], ['day', CONFIG.DAY, 2.3], ['dawn', CONFIG.DAWN / 2, 1.0], ['night', CONFIG.NIGHT / 2, 0.62]] as const) {
       expect(at(phase, t).sunIntensity, `${phase} ${t}`).toBeGreaterThan(before);

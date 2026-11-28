@@ -32,7 +32,7 @@ type Look = Omit<Sky, 'sunDir' | 'isMoon'>;
 const MORNING: Look = { sunColor: 0xffd8ae, sunIntensity: 3.4, ambient: 0.35, fogColor: 0xc4c8ca, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.15, night: 0 };
 const NOON: Look = { sunColor: 0xfff1dc, sunIntensity: 4.2, ambient: 0.33, fogColor: 0xb4c2cc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY, exposure: 0.78, env: 0.15, night: 0 };
 const EVENING: Look = { sunColor: 0xffc690, sunIntensity: 3.7, ambient: 0.29, fogColor: 0xc8b49c, background: 0xb4c2cc, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.16, night: 0 };
-const DUSK: Look = { sunColor: 0xff9050, sunIntensity: 3.2, ambient: 0.62, fogColor: 0xc08a70, background: 0xb85e46, fogFar: 48, exposure: 1.0, env: 0.05, night: 0 };
+const DUSK: Look = { sunColor: 0xff9050, sunIntensity: 3.2, ambient: 1.55, fogColor: 0xc08a70, background: 0xb85e46, fogFar: 48, exposure: 0.48, env: 0.68, night: 0 };
 /** The last red light, as the gates start to close. */
 const EMBER: Look = { sunColor: 0xe8582e, sunIntensity: 1.7, ambient: 0.45, fogColor: 0x7a3c38, background: 0x5a2838, fogFar: 36, exposure: 1.15, env: 0.04, night: 0.35 };
 /** Violet afterglow while the gates finish closing. */
