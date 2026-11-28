@@ -141,7 +141,9 @@ ${SURFACE_VARYINGS}`;
 /**
  * After emissivemap_fragment: the mockup's HUSK_FS_GLOW in shares of the core (H4). The core's light where the stone is split
  * (A = 0 in the painter's cracks), falling off from the core, and the core lighting whatever faces it from close by, summed
- * and clamped to 1 (glowShare's twin) in the core's own colour and intensity. No pow: exp and clamps only.
+ * and clamped to 1 (glowShare's twin) in the core's own colour and intensity. Under the night's FogExp2 the sum takes the
+ * core's own fade (CORE_FADE), as the core's light does, so the fog takes the cracks no later than the core (H4; Task 9 fix
+ * round 1: fog first's tail alone left them glowing round a dark core from 34 to 34.85 m). No pow: exp and clamps only.
  */
 const GLOW = `{ // the core's light through the cracks and on what faces it: a share of the core's own, never more (H4)
   float hd = distance( vObj, uCore );
@@ -149,7 +151,11 @@ const GLOW = `{ // the core's light through the cracks and on what faces it: a s
   float hg = crack * ( uGlow.x * exp( - hd / max( uGlow.y, 0.01 ) ) + uGlow.w );
   vec3 toC = ( uCore - vObj ) / max( hd, 1e-3 );
   float hw = uGlow.z * exp( - hd / 0.1 ) * clamp( dot( normalize( vObjN ), toC ) * 0.6 + 0.4, 0.0, 1.0 );
-  totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * clamp( hg + hw, 0.0, 1.0 );
+  float hs = clamp( hg + hw, 0.0, 1.0 );
+  #if defined( USE_FOG ) && defined( FOG_EXP2 )
+  hs *= coreFade( fogDensity * vFogDepth );
+  #endif
+  totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * hs;
 }`;
 
 /**
@@ -166,7 +172,7 @@ const MIST = `{ // the mist (pure/shade.ts's mistShare; the floor is y 0), towar
 `;
 
 function surfaceFragment(src: string): string {
-  let fs = swap(src, '#include <common>', `#include <common>\n${SURFACE_PARS}`);
+  let fs = swap(src, '#include <common>', `#include <common>\n${SURFACE_PARS}\n${CORE_FADE}`);
   fs = swap(fs, '#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${GLOW}`);
   // A bumped face turned from a light gets none of it, whatever its normal map says (stone.ts's line).
   fs = swap(fs, '#include <lights_fragment_begin>', chunkWith('lights_fragment_begin', 'RE_Direct( directLight,',
@@ -201,8 +207,9 @@ void main() {
 
 /**
  * The core's own fade (glow.ts's coreFade), at x = density × view depth: 1 to FOG_TAIL.from, 0 from CORE_GONE, both written
- * in as constants (no uniform), so the core and its halo are gone by 34 m on the night, ahead of fog first's tail (Task 9
- * round 2). The core's fragment and the halo's vertex stage each hold it once.
+ * in as constants (no uniform), so the core, its halo and the cracks it lights are gone by 34 m on the night, ahead of fog
+ * first's tail (Task 9 round 2 and fix round 1). The core's fragment, the halo's vertex stage and the stone's and the
+ * root's fragment (GLOW) each hold it once.
  */
 export const CORE_FADE = `float coreFade( float x ) {
   return 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(CORE_GONE)}, x );

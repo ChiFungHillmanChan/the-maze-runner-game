@@ -285,7 +285,8 @@ describe('the glow', () => {
       'float hg = crack * ( uGlow.x * exp( - hd / max( uGlow.y, 0.01 ) ) + uGlow.w );',
       'vec3 toC = ( uCore - vObj ) / max( hd, 1e-3 );',
       'float hw = uGlow.z * exp( - hd / 0.1 ) * clamp( dot( normalize( vObjN ), toC ) * 0.6 + 0.4, 0.0, 1.0 );',
-      'totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * clamp( hg + hw, 0.0, 1.0 );',
+      'float hs = clamp( hg + hw, 0.0, 1.0 );',
+      'totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * hs;',
     ]) expect(glow, line).toContain(line);
     // Added once, after three's emissive and before the lights read it.
     expect(fs.indexOf('totalEmissiveRadiance += uGlowCol')).toBeLessThan(fs.indexOf('RE_Direct( directLight,'));
@@ -425,6 +426,39 @@ describe('the core and the halo', () => {
     const fn = new Function('x', 'smoothstep', /\{([\s\S]*)\}/.exec(CORE_FADE)![1]) as (x: number, s: typeof smoothstep) => number;
     const night = 0.05824;
     for (const z of [0, 10, 30, 31.7, 32, 33, 33.9, 34, 35, 40]) expect(fn(night * z, smoothstep), `${z} m`).toBeCloseTo(coreFade(z, night, FOG_TAIL), 12);
+  });
+
+  test('the cracks and the wrap fade with the core (Task 9 fix round 1, H4): the stone\'s and the root\'s glow × coreFade(fogDensity · vFogDepth) under FOG_EXP2, before the lights and the mist, CORE_FADE as constants', () => {
+    const m = huskMaterials(), night = 0.05824;
+    const fade = '#if defined( USE_FOG ) && defined( FOG_EXP2 )\n  hs *= coreFade( fogDensity * vFogDepth );\n  #endif';
+    for (const [name, mat, key] of [['stone', m.stone, HUSK_KEYS.stone], ['root', m.root, HUSK_KEYS.root]] as const) {
+      const s = patched(mat), fs = s.fragmentShader, glow = after(fs, 'emissivemap_fragment');
+      // No new uniform, define or key: the patch's uniforms, three's own define and the key as they were.
+      expect(Object.keys(s.uniforms).sort(), name).toEqual(['uCore', 'uCoreI', 'uDim', 'uGlow', 'uGlowCol', 'uMist', 'uMistColor']);
+      expect(mat.defines, name).toEqual({ STANDARD: '' });
+      expect(mat.customProgramCacheKey(), name).toBe(key);
+      // The fade on the glow's clamped sum, once, then the sum into the emissive: the same factor the core's light takes.
+      expect(glow, name).toContain(fade);
+      expect(fs.split(fade), name).toHaveLength(2);
+      expect(glow.indexOf('float hs = clamp( hg + hw, 0.0, 1.0 );'), name).toBeLessThan(glow.indexOf(fade));
+      expect(glow.indexOf(fade), name).toBeLessThan(glow.indexOf('totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * hs;'));
+      expect(fs.indexOf(fade), name).toBeLessThan(fs.indexOf('RE_Direct( directLight,'));
+      expect(fs.indexOf(fade), name).toBeLessThan(fs.indexOf('#include <tonemapping_fragment>')); // fog first mixes the fog in there
+      // CORE_FADE once, before main(); fogDensity and vFogDepth are three's (fog_pars_fragment), written by fog_vertex.
+      expect(fs.split(CORE_FADE), name).toHaveLength(2);
+      expect(fs.indexOf(CORE_FADE), name).toBeLessThan(fs.indexOf('void main()'));
+      expect(fs.indexOf('#include <fog_pars_fragment>'), name).toBeLessThan(fs.indexOf(fade));
+      expect(THREE.ShaderChunk.fog_pars_fragment).toMatch(/varying float vFogDepth;[\s\S]*uniform float fogDensity;/);
+      expect(s.vertexShader, name).toContain('#include <fog_vertex>');
+      // The shader's own function, run, is glow.ts's coreFade at every depth: the cracks go where the core does.
+      const own = /float coreFade\( float x \) \{([\s\S]*?)\n\}/.exec(fs);
+      expect(own, name).not.toBeNull();
+      const fn = new Function('x', 'smoothstep', own![1]) as (x: number, s: typeof smoothstep) => number;
+      for (const z of [0, 10, 30, 31.7, 32, 33, 33.9, 34, 34.5, 34.85, 40]) {
+        expect(fn(night * z, smoothstep), `${name} at ${z} m`).toBeCloseTo(coreFade(z, night, FOG_TAIL), 12);
+      }
+      expect(fn(CORE_GONE, smoothstep), name).toBe(0);
+    }
   });
 
   test('the halo has fog uniforms to write: fogColor, fogDensity, fogNear and fogFar are its own clones, not UniformsLib\'s objects', () => {

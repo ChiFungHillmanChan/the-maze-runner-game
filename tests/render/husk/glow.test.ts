@@ -370,6 +370,29 @@ test('the core is seen to about 32 m and gone by 34 m: at 32 m its centre\'s lum
   expect(FOG_TAIL.to / d).toBeLessThan(35);
 });
 
+test('the cracks go with the core (H4, Task 9 fix round 1): at 32 to 34.5 m a crack pixel at its brightest is no brighter over the fog than the core\'s centre; from 34 m within 1/255 of the fog', () => {
+  const fogOnly = acesFilmic(fog, e, [0, 0, 0]).map(srgbEncode), bare = luma(fogOnly);
+  const peak = glowPeak(CRACK); // the brightest crack pixel, at the core's rim, as a share of the core's light
+  /** Over the fog's luma, `m` out: the core's centre and a crack pixel at its peak share, each × `k` (the shaders' fade). */
+  const over = (route: Route, p: number, m: number, crackFade: boolean): { core: number; crack: number } => {
+    const k = coreFade(m, d, FOG_TAIL), left = fogLeft(m, d, FOG_TAIL);
+    const core = luma(coreOnScreen(route, CORE_I * p * k, haloAt(route) * p * k, left, G, fog, e, z())) - bare;
+    const crack = luma(pixelOnScreen(route, CORE_I * p * peak * (crackFade ? k : 1), 0, left, G, fog, e, z())) - bare;
+    return { core, crack };
+  };
+  for (const route of ROUTES) for (const p of [1, EXHIBIT_PULSE]) {
+    for (const m of [32, 33, 34, 34.5]) {
+      const { core, crack } = over(route, p, m, true);
+      expect(crack, `${route} ${p} at ${m} m`).toBeLessThanOrEqual(core + 1e-12);
+      if (m >= 34) expect(Math.abs(crack), `${route} ${p} at ${m} m`).toBeLessThanOrEqual(1 / 255);
+    }
+    // The finding: with fog first's tail alone on the cracks (as e720924 left them), a crack outlasts the core at 34 m.
+    const was = over(route, p, 34, false), was345 = over(route, p, 34.5, false);
+    console.log(`${route}, pulse ${p}: a crack at its peak over the fog at 34 m, tail alone ${(was.crack * 255).toFixed(2)} /255, faded ${(over(route, p, 34, true).crack * 255).toFixed(2)} /255; at 34.5 m tail alone ${(was345.crack * 255).toFixed(2)} /255; the core's ${(was.core * 255).toFixed(2)} /255`);
+    expect(was.crack).toBeGreaterThan(was.core);
+  }
+});
+
 test('coreFade: 1 up to FOG_TAIL.from (31.8 m on the night, so 30 m is as it was), 0 from CORE_GONE (34 m or nearer), smooth between; 1 with no tail', () => {
   expect(CORE_GONE).toBeGreaterThan(FOG_TAIL.from);
   expect(CORE_GONE).toBeLessThan(FOG_TAIL.to); // ahead of the stone's own tail
