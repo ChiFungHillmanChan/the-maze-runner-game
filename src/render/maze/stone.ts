@@ -653,7 +653,12 @@ const reliefOf = (name: string): number => {
   return spec.relief!.depth / spec.metres;
 };
 
-/** The maze's cards (stage 3 Task 6), and the base's leaf card each stands in with until they are painted on this branch. */
+/**
+ * The maze's cards (stage 3 Task 6), and the base's leaf card each stands in with until they are painted on this branch.
+ * A card's geometry carries the card texture's own row order: a set is painted row 0 first and uploaded unflipped (a
+ * DataTexture, flipY false), so the painted card's top row, a fern's tip, is at v 0 and its foot at v 1 (plantGeo's).
+ * The patch takes a card's `uv` as it is.
+ */
 const LEAF_CARD = 'mazeivyleaf', PLANT_CARD = 'mazefern', STAND_IN_CARD = 'leaf';
 const cardOf = (s: Surfaces, name: string): SurfaceSet => s.set(setSpec(name) ? name : STAND_IN_CARD);
 

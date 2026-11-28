@@ -189,7 +189,7 @@ test('a tuft is six blades from one root, with the wind\'s aT (0 at the root) an
   expect(dirs.size).toBe(6);
 });
 
-test('a plant is six arched cards: uv 0..1 on each card, v from base to tip, rising from one root', () => {
+test('a plant is six arched cards: uv 0..1 on each card, v from tip (0) to base (1), the card\'s own row order, rising from one root', () => {
   const g = plantGeo(), p = g.getAttribute('position'), uv = g.getAttribute('uv');
   expect(p.count).toBe(6 * 2 * 5); // 4 segments: five rungs of two vertices a card
   for (let k = 0; k < 6; k++) {
@@ -197,9 +197,16 @@ test('a plant is six arched cards: uv 0..1 on each card, v from base to tip, ris
     for (let i = k * 10; i < k * 10 + 10; i++) { us.add(uv.getX(i)); vs.add(uv.getY(i)); }
     expect([...us].sort()).toEqual([0, 1]);
     expect([...vs].sort()).toEqual([0, 0.25, 0.5, 0.75, 1]);
+    // Along the frond, v falls from the root to the tip: the card's row 0 (its tip, a texture unflipped) is the frond's end.
+    const far = (v: number) => {
+      let d = 0;
+      for (let i = k * 10; i < k * 10 + 10; i++) if (uv.getY(i) === v) d = Math.max(d, Math.hypot(p.getX(i), p.getY(i), p.getZ(i)));
+      return d;
+    };
+    for (const [a, b] of [[1, 0.75], [0.75, 0.5], [0.5, 0.25], [0.25, 0]]) expect(far(b), `card ${k}`).toBeGreaterThan(far(a));
   }
   let rootMax = 0;
-  for (let i = 0; i < p.count; i++) if (uv.getY(i) === 0) rootMax = Math.max(rootMax, Math.hypot(p.getX(i), p.getY(i), p.getZ(i)));
+  for (let i = 0; i < p.count; i++) if (uv.getY(i) === 1) rootMax = Math.max(rootMax, Math.hypot(p.getX(i), p.getY(i), p.getZ(i)));
   expect(rootMax).toBeLessThan(0.17); // the cards' bases are half a card (0.16) from the root at most
   // it arches over: a tip is lower than the crest
   expect(box(g).max.y).toBeGreaterThan(0.5);
@@ -294,7 +301,7 @@ test('a plant\'s normals are unit and each card\'s face looks up and out: its st
   const g = plantGeo(), n = g.getAttribute('normal');
   expect(windingAgrees(g)).toBe(true);
   for (let i = 0; i < n.count; i++) expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 5);
-  // at each card's root (v = 0) the card rises steeply and arches over, so its normal looks mostly outward from the root
+  // at each card's root (v = 1) the card rises steeply and arches over, so its normal looks mostly outward from the root
   const uv = g.getAttribute('uv');
-  for (let i = 0; i < n.count; i++) if (uv.getY(i) === 0) expect(Math.hypot(n.getX(i), n.getZ(i))).toBeGreaterThan(0.5);
+  for (let i = 0; i < n.count; i++) if (uv.getY(i) === 1) expect(Math.hypot(n.getX(i), n.getZ(i))).toBeGreaterThan(0.5);
 });

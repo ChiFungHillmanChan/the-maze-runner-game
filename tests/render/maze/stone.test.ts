@@ -6,6 +6,7 @@ import { N } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
 import { makeAware } from '../../../src/render/gfx/aware';
 import { MAZE_SETS, WALL_COURSE } from '../../../src/render/gfx/paint/mazeSets';
+import { setJob, setShape } from '../../../src/render/gfx/paint/pbr';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
 import { paintShape, type PaintKey } from '../../../src/render/gfx/painters';
 import { Surfaces, type SurfaceSet } from '../../../src/render/gfx/surfaces';
@@ -16,7 +17,7 @@ import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
 import {
   CANYON, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
 } from '../../../src/render/maze/stone';
-import { rockGeo } from '../../../src/render/maze/shapes';
+import { plantGeo, rockGeo } from '../../../src/render/maze/shapes';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, tell, tellSky } from '../drawCost';
 
@@ -323,6 +324,28 @@ describe('the materials', () => {
     expect(gate.color.equals(t)).toBe(true); expect(gate.metalness).toBe(0.3); expect(gate.roughness).toBe(0.6);
     expect(gate.customProgramCacheKey()).toBe(M.riding.customProgramCacheKey()); // the stone rides
     expect(M.piece(0x7a6248, 0, 1, false).customProgramCacheKey()).toBe(M.wall.customProgramCacheKey()); // the doorway: world-mapped
+  });
+
+  test('a fern\'s tip rows are at the drawn plant\'s tips: its card unflipped, row 0 at v 0, where plantGeo ends each frond', () => {
+    const map = M.plant.map!;
+    expect(map.flipY).toBe(false); // row 0 of the painted card is v 0
+    const g = plantGeo(), p = g.getAttribute('position'), uv = g.getAttribute('uv');
+    let tip = 0;
+    for (let i = 0; i < p.count; i++) {
+      const d = Math.hypot(p.getX(i), p.getY(i), p.getZ(i));
+      if (uv.getY(i) === 0) tip = Math.max(tip, d);
+    }
+    expect(tip).toBeGreaterThan(0.6); // v 0 is the frond's far end, not its root
+    const fern = setSpec('mazefern');
+    if (fern?.kind === 'card') { // once Task 6's fern is in the build: its tip is in its top rows, its rachis down to the foot
+      const { w, h } = setShape(fern, fern.size), job = setJob(fern, w, h);
+      while (job.step()) { /* paint it whole */ }
+      const opaque = (y: number) => { for (let x = 0; x < w; x++) if (job.out[(y * w + x) * 4 + 3] === 255) return true; return false; };
+      let top = 0;
+      while (top < h && !opaque(top)) top++;
+      expect(top).toBeGreaterThan(0); expect(top / h).toBeLessThan(0.05); // the rachis stops short of row 0: its tip
+      expect(opaque(h - 1)).toBe(true); // and runs out of the foot
+    }
   });
 
   test('the leaf and the plant wear the maze\'s cards once they are painted (Task 6), and a card of the base until then', () => {

@@ -197,7 +197,10 @@ export function tuftGeo(): THREE.BufferGeometry {
 
 /**
  * A plant: six cards fanned from one root, each arched over as the mockup's frond (rising along +z and bending down, 0.32 m
- * wide) in 4 segments, 48 triangles. uv is 0..1 over a card, u across and v from its base to its tip.
+ * wide) in 4 segments, 48 triangles. uv is 0..1 over a card, u across and v from its tip (0) to its base (1).
+ *
+ * A card's geometry carries the card texture's own row order: the sets are painted row 0 first and uploaded unflipped
+ * (flipY false), so row 0, the top of the painted card (a fern's tip), is at v 0.
  */
 export function plantGeo(): THREE.BufferGeometry {
   const segs = 4, half = 0.5 * 0.32, pos: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -207,7 +210,7 @@ export function plantGeo(): THREE.BufferGeometry {
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       for (const x of [-half, half]) pos.push(x * c + z * s, y, -x * s + z * c);
-      uv.push(0, t, 1, t);
+      uv.push(0, 1 - t, 1, 1 - t); // the tip at v 0: the card's row 0
       if (i < segs) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       y += Math.sin(ang) / segs;
       z += Math.cos(ang) / segs;
