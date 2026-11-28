@@ -5,7 +5,7 @@ import { isPermanentWall } from '../../../src/core/placements';
 import { isYard, sectorOfCell } from '../../../src/core/sectors';
 import { createWorld } from '../../../src/core/world';
 import {
-  BURROW_CLEAR, IVY_REACH, LAYOUT_GLSL, bareOn, burrowOn, fixtureLayout, ivyOn, ivyReach, mazeLayout, wallDistance, wallOn, zoneOf,
+  BURROW_CLEAR, IVY_REACH, IVY_STEPS, WALL_BITS, LAYOUT_GLSL, bareOn, burrowOn, fixtureLayout, ivyOn, ivyReach, mazeLayout, wallDistance, wallOn, zoneOf,
   type IvyFace,
 } from '../../../src/render/maze/pure/layout';
 
@@ -68,6 +68,21 @@ describe('what stays bare', () => {
     for (let i = 0; i < l.cells.length; i += 4) for (const b of [16, 32, 64, 128]) if (l.cells[i] & b) bare++;
     expect(bare).toBeGreaterThan(0);
     expect(bare).toBeLessThan(N * N);
+  });
+});
+
+describe('lock faces (SR-6b)', () => {
+  test('both cells of every border passage are bare on the facing side, and the passage is no wall', () => {
+    expect(world.passages.length).toBeGreaterThan(0);
+    for (const p of world.passages) {
+      const [a, b] = edgeCells(p.edge);
+      const side: Dir = edgeIsVertical(p.edge) ? 'E' : 'S', back: Dir = edgeIsVertical(p.edge) ? 'W' : 'N';
+      const [ax, ay] = cellXY(a), [bx, by] = cellXY(b);
+      expect(bareOn(l, ax, ay, side), `${p.edge}`).toBe(true);
+      expect(bareOn(l, bx, by, back), `${p.edge}`).toBe(true);
+      expect(wallOn(l, ax, ay, side)).toBe(false);
+      expect(wallOn(l, bx, by, back)).toBe(false);
+    }
   });
 });
 
@@ -252,9 +267,36 @@ describe('the shader', () => {
     expect(LAYOUT_GLSL).toContain('uniform sampler2D tLayout');
     expect(LAYOUT_GLSL).toContain('uniform float uLayoutN');
     expect(LAYOUT_GLSL).toContain('vec4 mazeCell(vec2 xz)');
+    expect(LAYOUT_GLSL).toContain('vec4 mazeIvy(vec2 xz)');
     expect(LAYOUT_GLSL).toContain('float wallDist(vec2 xz)');
     expect(LAYOUT_GLSL).toContain(String(MID));
     expect(LAYOUT_GLSL).toContain('1.7');
     expect(LAYOUT_GLSL).not.toContain('NaN');
+    expect(LAYOUT_GLSL.match(/uniform /g)).toHaveLength(2); // exactly the two the caller must not declare again
+  });
+
+  test('the bit masks are the TypeScript ones, in N 1, E 2, S 4, W 8 order, and wallDist uses only the names', () => {
+    const consts = [...LAYOUT_GLSL.matchAll(/const float LAYOUT_WALL_([NESW]) = ([0-9.]+);/g)].map((m) => [m[1], Number(m[2])]);
+    expect(consts).toEqual([['N', WALL_BITS.N], ['E', WALL_BITS.E], ['S', WALL_BITS.S], ['W', WALL_BITS.W]]);
+    expect(consts.map(([, v]) => v)).toEqual([1, 2, 4, 8]);
+    const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist('));
+    expect(body).not.toMatch(/layoutHas\([^)]*, [0-9]/);
+    // Each side is read with its own mask, from its own cell: the walls of this cell, then the neighbours' that end at a corner.
+    for (const s of ['N', 'S', 'W', 'E']) expect(body).toContain(`layoutHas(own, LAYOUT_WALL_${s})`);
+    expect(body).toContain('layoutHas(sx < 0.0 ? rW : rE, sz < 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S)');
+    expect(body).toContain('layoutHas(sz < 0.0 ? rN : rS, sx < 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E)');
+  });
+
+  test('wallDist makes five texture fetches: the cell and its four neighbours', () => {
+    const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist('));
+    expect(body.match(/layoutRed\(/g)).toHaveLength(5);
+    expect(body).not.toContain('texture2D');
+    expect(body).not.toContain('mazeCell');
+  });
+
+  test('the ivy constants are written from the TypeScript ones', () => {
+    expect(LAYOUT_GLSL).toContain(`const float LAYOUT_IVY_REACH = ${IVY_REACH};`);
+    expect(LAYOUT_GLSL).toContain(`const float LAYOUT_IVY_STEPS = ${IVY_STEPS}.0;`);
+    expect(IVY_STEPS).toBe(63);
   });
 });

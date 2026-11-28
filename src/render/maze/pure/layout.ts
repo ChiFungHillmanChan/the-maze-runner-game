@@ -2,7 +2,6 @@ import { CONFIG } from '../../../config';
 import {
   DIRS, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeCells, edgeIsVertical, gridIndex, inBounds, neighbor, type Dir,
 } from '../../../core/grid';
-import { isPermanentWall } from '../../../core/placements';
 import { isYard, sectorOfCell } from '../../../core/sectors';
 import type { World } from '../../../core/world';
 
@@ -70,7 +69,8 @@ export function ivyReach(seed: number, cell: number, side: Dir, hanging: boolean
 
 // ---- building ------------------------------------------------------------------------------------------------------
 
-const IVY_STEPS = 63;
+/** The slide is written in this many steps (0..63) over ±IVY_REACH. */
+export const IVY_STEPS = 63;
 const ivyByte = (f: IvyFace): number => {
   const t = Math.min(1, Math.max(0, (f.slide / IVY_REACH) * 0.5 + 0.5));
   return 128 | (f.hanging ? 64 : 0) | Math.round(t * IVY_STEPS);
@@ -100,15 +100,15 @@ const bit = (side: Dir): number => WALL_BITS[side];
 /** Reads a run's world into its map. `ivy` is every face `buildIvy` clothes. */
 export function mazeLayout(world: World, ivy: readonly IvyFace[]): MazeLayout {
   const rgb = new Uint8Array(N * N);
-  // A wall that never moves stands on both cells it divides: `fixed` is 1 on a gate, vault door and core door only
-  // where they are not (they are 0 there), and isPermanentWall is the rule the rest of the game keeps.
+  // A wall that never moves stands on both cells it divides. `fixed` is already 0 on every gate, vault door and the core
+  // door, and a shift wall's edges are 0 at the base and at every rest but the one it stands on; so `fixed[e] === 1` is
+  // `isPermanentWall` (a test keeps the two equal on every side of every cell).
   for (let e = 0; e < world.fixed.length; e++) {
     if (world.fixed[e] !== 1) continue;
     const [a, b] = edgeCells(e);
-    const side: Dir = edgeIsVertical(e) ? 'E' : 'S';
-    if (!isPermanentWall(world, a, side)) continue;
-    rgb[a] |= bit(side);
-    rgb[b] |= bit(side === 'E' ? 'W' : 'N');
+    const vertical = edgeIsVertical(e);
+    rgb[a] |= vertical ? WALL_BITS.E : WALL_BITS.S;
+    rgb[b] |= vertical ? WALL_BITS.W : WALL_BITS.N;
   }
   for (let i = 0; i < N; i++) {
     rgb[cellIdx(i, 0)] |= WALL_BITS.N;
@@ -121,6 +121,14 @@ export function mazeLayout(world: World, ivy: readonly IvyFace[]): MazeLayout {
   for (const f of world.hideSpots) rgb[f.cell] |= bit(f.side) << BARE_SHIFT;
   rgb[world.exit.cell] |= bit(world.exit.side) << BARE_SHIFT;
   for (const m of world.landmarks) rgb[m.cell] |= ALL_BARE;
+  // Lock faces are bare (SR-6b): a lock may stand on any border passage on any night, so every passage's two facing sides are,
+  // and no plinth step or rubble stands in front of the carved groove bars. The passage itself is open: it is no wall.
+  for (const p of world.passages) {
+    const [a, b] = edgeCells(p.edge);
+    const vertical = edgeIsVertical(p.edge);
+    rgb[a] |= (vertical ? WALL_BITS.E : WALL_BITS.S) << BARE_SHIFT;
+    rgb[b] |= (vertical ? WALL_BITS.W : WALL_BITS.N) << BARE_SHIFT;
+  }
   const zone = (c: number) => (isYard(c) ? 0 : sectorOfCell(c) + 1);
   return assemble(world.seed, rgb, zone, world.burrows, ivy);
 }
@@ -190,10 +198,17 @@ const f = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
 
 /**
  * GLSL for the map, as `wallDistance` and the readers above work it out. The texture is n wide and 2n high, nearest: row y of the
- * cells above row n + y of the ivy. Needs `uniform sampler2D tLayout; uniform float uLayoutN;` (declared here).
+ * cells above row n + y of the ivy.
+ *
+ * It declares `uniform sampler2D tLayout` and `uniform float uLayoutN` itself: the caller adds those two uniforms to the material
+ * and must not declare them again.
  *  - `vec4 mazeCell(vec2 xz)`: the cell under a world point, bytes over 255. Off the grid: every face bare, no wall, zone 0.
- *  - `vec4 mazeIvy(vec2 xz)`: its four ivy bytes over 255 (N, E, S, W); zero off the grid.
- *  - `float wallDist(vec2 xz)`: metres to the nearest wall that never moves, at most 2.
+ *  - `vec4 mazeIvy(vec2 xz)`: its four ivy bytes over 255 (N, E, S, W); zero off the grid. An ivy byte is 128 | hanging 64 | the
+ *    slide in 0..LAYOUT_IVY_STEPS over ±LAYOUT_IVY_REACH metres.
+ *  - `float wallDist(vec2 xz)`: metres to the nearest wall that never moves, at most 2. Five texture fetches: the cell and its four
+ *    neighbours.
+ *  - the constants `LAYOUT_WALL_N/E/S/W` (1, 2, 4, 8; bare faces are the same << 4), `LAYOUT_IVY_REACH`, `LAYOUT_IVY_STEPS`,
+ *    written from the TypeScript constants.
  */
 export const LAYOUT_GLSL = /* glsl */ `
 uniform sampler2D tLayout;
@@ -203,11 +218,25 @@ const float LAYOUT_MID = ${f(MID)};
 const float LAYOUT_FACE = ${f(FACE)};
 const float LAYOUT_OUTER = ${f(OUTER)};
 const float LAYOUT_CAP = ${f(DIST_CAP)};
+const float LAYOUT_WALL_N = ${f(WALL_BITS.N)};
+const float LAYOUT_WALL_E = ${f(WALL_BITS.E)};
+const float LAYOUT_WALL_S = ${f(WALL_BITS.S)};
+const float LAYOUT_WALL_W = ${f(WALL_BITS.W)};
+const float LAYOUT_IVY_REACH = ${f(IVY_REACH)};
+const float LAYOUT_IVY_STEPS = ${f(IVY_STEPS)};
 bool layoutOnGrid(vec2 g) {
   return g.x >= 0.0 && g.y >= 0.0 && g.x < uLayoutN && g.y < uLayoutN;
 }
 vec2 layoutGrid(vec2 xz) {
   return floor(xz / LAYOUT_CELL + 0.5) + LAYOUT_MID;
+}
+// The red byte of the cell at grid position g: the walls and bare bits, 0xF0 (all bare, no wall) off the grid.
+float layoutRed(vec2 g) {
+  if (!layoutOnGrid(g)) return ${f(ALL_BARE)};
+  return floor(texture2D(tLayout, (g + 0.5) / vec2(uLayoutN, 2.0 * uLayoutN)).r * 255.0 + 0.5);
+}
+float layoutHas(float red, float b) {
+  return mod(floor(red / b), 2.0);
 }
 vec4 mazeCell(vec2 xz) {
   vec2 g = layoutGrid(xz);
@@ -219,29 +248,29 @@ vec4 mazeIvy(vec2 xz) {
   if (!layoutOnGrid(g)) return vec4(0.0);
   return texture2D(tLayout, (g + vec2(0.5, uLayoutN + 0.5)) / vec2(uLayoutN, 2.0 * uLayoutN));
 }
-float layoutWall(vec2 xz, float b) {
-  float v = floor(mazeCell(xz).r * 255.0 + 0.5);
-  return mod(floor(v / b), 2.0) > 0.5 ? 1.0 : 0.0;
-}
 float layoutBox(vec2 p, vec2 lo, vec2 hi) {
   return length(max(max(lo - p, p - hi), 0.0));
 }
 float wallDist(vec2 xz) {
   vec2 g = layoutGrid(xz);
   if (!layoutOnGrid(g) || xz.x != xz.x || xz.y != xz.y) return LAYOUT_CAP;
-  vec2 c = (g - LAYOUT_MID) * LAYOUT_CELL;
-  vec2 p = xz - c;
+  vec2 p = xz - (g - LAYOUT_MID) * LAYOUT_CELL;
   float o = LAYOUT_OUTER, f = LAYOUT_FACE;
   float d = LAYOUT_CAP;
-  if (layoutWall(c, 1.0) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(o, -f)));
-  if (layoutWall(c, 4.0) > 0.5) d = min(d, layoutBox(p, vec2(-o, f), vec2(o, o)));
-  if (layoutWall(c, 8.0) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(-f, o)));
-  if (layoutWall(c, 2.0) > 0.5) d = min(d, layoutBox(p, vec2(f, -o), vec2(o, o)));
+  float own = layoutRed(g);
+  float rN = layoutRed(g + vec2(0.0, -1.0)), rS = layoutRed(g + vec2(0.0, 1.0));
+  float rW = layoutRed(g + vec2(-1.0, 0.0)), rE = layoutRed(g + vec2(1.0, 0.0));
+  if (layoutHas(own, LAYOUT_WALL_N) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(o, -f)));
+  if (layoutHas(own, LAYOUT_WALL_S) > 0.5) d = min(d, layoutBox(p, vec2(-o, f), vec2(o, o)));
+  if (layoutHas(own, LAYOUT_WALL_W) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(-f, o)));
+  if (layoutHas(own, LAYOUT_WALL_E) > 0.5) d = min(d, layoutBox(p, vec2(f, -o), vec2(o, o)));
+  // The corner squares where a neighbour's wall ends: the east or west neighbour's north or south wall, the north or south
+  // neighbour's west or east wall.
   for (int i = 0; i < 4; i++) {
     float sx = (i == 0 || i == 2) ? -1.0 : 1.0;
     float sz = (i < 2) ? -1.0 : 1.0;
-    float alongX = layoutWall(c + vec2(sx * LAYOUT_CELL, 0.0), sz < 0.0 ? 1.0 : 4.0);
-    float alongZ = layoutWall(c + vec2(0.0, sz * LAYOUT_CELL), sx < 0.0 ? 8.0 : 2.0);
+    float alongX = layoutHas(sx < 0.0 ? rW : rE, sz < 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S);
+    float alongZ = layoutHas(sz < 0.0 ? rN : rS, sx < 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E);
     if (alongX + alongZ > 0.5) {
       vec2 lo = vec2(sx < 0.0 ? -o : f, sz < 0.0 ? -o : f);
       vec2 hi = vec2(sx < 0.0 ? -f : o, sz < 0.0 ? -f : o);
