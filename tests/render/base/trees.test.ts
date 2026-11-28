@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { TREES } from '../../../src/core/baseLayout';
 import { FELL_ORDER } from '../../../src/people/duties';
-import { LEAF_SHARE, STUMP, SWAY, TREE_SHAPES, TRUNK_R, buildForest, buildTree, treeKind, type Forest } from '../../../src/render/base/trees';
+import { LOOK_DEVICE } from '../../../src/dev/look';
+import { CUT, LEAF_SHARE, STUMP, SWAY, TREE_SHAPES, TRUNK_R, buildForest, buildTree, treeKind, type Forest } from '../../../src/render/base/trees';
+import { presetValues } from '../../../src/render/gfx/settings';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { WIND } from '../../../src/render/gfx/wind';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
@@ -128,14 +130,15 @@ test('felling makes stumps in FELL_ORDER and takes the trees away; unfelling bri
   m.getMatrixAt(0, _m);
   _m.decompose(_p, _q, _s);
   expect(r * _s.x).toBeCloseTo(TREES[FELL_ORDER[0]].r);
-  // Every leaf of a felled tree is gone too.
+  // Every leaf of a felled tree is gone too: each shape's leaves draw the same instances as its bark.
   for (const leaves of leafMeshes(forest)) {
     const bark = forest.getObjectByName(leaves.name.replace(':leaves', ':bark')) as THREE.InstancedMesh;
+    expect(leaves.count, leaves.name).toBe(bark.count);
+    const l = new THREE.Matrix4();
     for (let i = 0; i < leaves.count; i++) {
-      leaves.getMatrixAt(i, _m);
-      const gone = Math.abs(_m.determinant()) < 1e-12;
+      leaves.getMatrixAt(i, l);
       bark.getMatrixAt(i, _m);
-      expect(gone).toBe(Math.abs(_m.determinant()) < 1e-12);
+      expect(l.equals(_m)).toBe(true);
     }
   }
   forest.fell(0);
@@ -155,6 +158,49 @@ test('a felled count at the edges (Review Focus 4)', () => {
   forest.fell(5); // the same count again uploads nothing
   expect(matrixVersions(forest)).toEqual(before);
   forest.fell(0);
+});
+
+test('felling sets each shape\'s count from a table: its felled trees are its last instances, nothing written or uploaded', () => {
+  const f = buildForest(new Surfaces('high', null)), at = (x: number, z: number) => `${x.toFixed(4)},${z.toFixed(4)}`;
+  // Each tree's shape, read off the instances while all stand.
+  const shapeAt = new Map<string, string>();
+  for (const m of barkMeshes(f)) for (let i = 0; i < m.count; i++) {
+    m.getMatrixAt(i, _m);
+    _m.decompose(_p, _q, _s);
+    shapeAt.set(at(_p.x, _p.z), m.name);
+  }
+  const shapeOf = TREES.map((t) => shapeAt.get(at(f32(t.x), f32(t.z)))!);
+  const uploads = () => instanced(f).flatMap((m) => [m.instanceMatrix.version, m.instanceColor!.version]);
+  const before = uploads();
+  for (const k of [1, 6, 40, FELL_ORDER.length, 3, 0, FELL_ORDER.length - 1]) {
+    f.fell(k);
+    const down = new Set(FELL_ORDER.slice(0, k));
+    for (const bark of barkMeshes(f)) {
+      const leaves = f.getObjectByName(bark.name.replace(':bark', ':leaves')) as THREE.InstancedMesh;
+      expect(bark.count, `${bark.name} at ${k}`).toBe(TREES.filter((_, i) => shapeOf[i] === bark.name && !down.has(i)).length);
+      expect(leaves.count).toBe(bark.count);
+    }
+    // The instances drawn are the trees standing.
+    const seen = new Set(placedTrees(f).map((p) => at(p.x, p.z)));
+    expect(seen.size).toBe(TREES.length - k);
+    TREES.forEach((t, i) => expect(seen.has(at(f32(t.x), f32(t.z)))).toBe(!down.has(i)));
+    expect(stumpMesh(f).count).toBe(k);
+    expect(uploads()).toEqual(before); // no instance attribute flagged for upload
+  }
+});
+
+test('the forest\'s triangles at each preset: a pine 960 at High, a broadleaf 1,104; the forest 187,920, 148,680 and 116,100', () => {
+  const f = buildForest(new Surfaces('high', null));
+  // Each shape: the pine's trunk one tube of 8 sides (96) and its 432 bough cards; a broadleaf's bark 480 and 312 leaf cards.
+  for (const shape of TREE_SHAPES) {
+    const tree = buildTree(shape, new Surfaces('high', null)), bark = barkMeshes(tree)[0], leaves = leafMeshes(tree)[0];
+    expect(bark.geometry.index!.count / 3, shape).toBe(shape === 'pine' ? 96 : 480);
+    expect(leaves.geometry.index!.count / 6, shape).toBe(shape === 'pine' ? 432 : 312);
+  }
+  for (const [preset, want] of [['high', 187_920], ['medium', 148_680], ['low', 116_100]] as const) {
+    tell(f, presetValues(preset, LOOK_DEVICE));
+    expect(drawCost(f).triangles, preset).toBe(want);
+  }
 });
 
 test('Detail distance thins the leaves by draw range and a uniform, nothing else (Review Focus 3)', () => {
@@ -187,7 +233,9 @@ test('any leading share of the cards is an even thinning: each height of a crown
     const c = m.geometry.getAttribute('aCentre'), n = cards(m.geometry);
     let lo = Infinity, hi = -Infinity;
     for (let k = 0; k < n; k++) { lo = Math.min(lo, c.getY(4 * k)); hi = Math.max(hi, c.getY(4 * k)); }
-    const BANDS = 5, inBand = new Array(BANDS).fill(0), keptIn = new Array(BANDS).fill(0);
+    // Four bands, each about a card deep on a broadleaf (its cards' centres span about 4 m; a card is 1.5 to 2.3 m): a tip
+    // holds 2 or 3 cards scattered 1.6 m about it, so a thinner band would weigh which of a tip's cards stays, not the crown.
+    const BANDS = 4, inBand = new Array(BANDS).fill(0), keptIn = new Array(BANDS).fill(0);
     for (const share of [0.45, 0.7]) {
       inBand.fill(0);
       keptIn.fill(0);
@@ -221,7 +269,9 @@ test('the sway is tied to the limb: aSway is 0 where a card meets it and never o
     const sh = patched(material(m));
     expect(sh.uniforms.uTime).toBe(WIND.uTime);
     expect(sh.vertexShader).toContain('float windAt(vec3 p)');
-    expect(sh.vertexShader).toMatch(/clamp\(\s*windAt\(/); // at most SWAY m (S10)
+    // windAt held to ±1 (at most SWAY m, S10), and the move taken into the shape's frame: Mᵀ undoes its turn, |M₀|² its scale.
+    expect(sh.vertexShader).toMatch(/clamp\(\s*windAt\(\s*swayAt\.xyz\s*\)\s*,\s*-1\.0\s*,\s*1\.0\s*\)/);
+    expect(sh.vertexShader).toMatch(/transpose\(\s*swayFrame\s*\)\s*\*\s*swayMove\s*\/\s*max\(\s*dot\(\s*swayFrame\[\s*0\s*\]\s*,\s*swayFrame\[\s*0\s*\]\s*\)\s*,\s*1e-8\s*\)/);
     expect(sh.vertexShader).toContain(SWAY.toFixed(3));
     expect(sh.vertexShader).toContain('aSway');
     expect(sh.vertexShader).toContain('aCentre');
@@ -329,12 +379,67 @@ test('the bark meets itself round every limb and the stump: a whole number of co
     }
     expect(seams, m.name).toBeGreaterThan(0);
   }
-  // The stump's side: u is its height in metres, from its foot.
+  // The stump's side: u is its height in metres, from its foot; two copies round, as the trunk's foot.
   const stump = stumpMesh(f).geometry, pos = stump.getAttribute('position'), uv = stump.getAttribute('uv'), nrm = stump.getAttribute('normal');
-  for (let i = 0; i < pos.count; i++) if (Math.abs(nrm.getY(i)) < 0.5) expect(uv.getX(i)).toBeCloseTo(pos.getY(i), 5);
+  let round = 0;
+  for (let i = 0; i < pos.count; i++) if (Math.abs(nrm.getY(i)) < 0.5) {
+    expect(uv.getX(i)).toBeCloseTo(pos.getY(i), 5);
+    round = Math.max(round, uv.getY(i));
+  }
+  expect(round / metres).toBeCloseTo(2, 5);
+  // The copies round a limb are the mockup's, max(1, round(8 r)) at its foot: the trunk's foot (u = 0) takes 2.
+  expect(Math.max(1, Math.round(TRUNK_R * 8))).toBe(2);
+  for (const shape of TREE_SHAPES) {
+    const geo = barkMeshes(buildTree(shape, s))[0].geometry, tv = geo.getAttribute('uv');
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < tv.count; i++) if (tv.getX(i) === 0) { lo = Math.min(lo, tv.getY(i)); hi = Math.max(hi, tv.getY(i)); }
+    expect((hi - lo) / metres, shape).toBeCloseTo(2, 5);
+  }
 });
 
-test('a needle card\'s stem end (row 0, v = 0) is at the trunk; a leaf card is mapped as the look page\'s cards, its v flipped', () => {
+/** The edges of `geo`'s triangles that only one triangle has, its vertices welded by place (to 10 µm): where it is open. */
+function openEdges(geo: THREE.BufferGeometry): [THREE.Vector3, THREE.Vector3][] {
+  const pos = geo.getAttribute('position'), idx = geo.index!, at5 = (x: number) => Math.round(x * 1e5) + 0;
+  const key = (i: number) => `${at5(pos.getX(i))},${at5(pos.getY(i))},${at5(pos.getZ(i))}`;
+  const seen = new Map<string, { n: number; a: number; b: number }>();
+  for (let t = 0; t < idx.count; t += 3) for (let e = 0; e < 3; e++) {
+    const a = idx.getX(t + e), b = idx.getX(t + ((e + 1) % 3)), ka = key(a), kb = key(b), k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    const s = seen.get(k);
+    if (s) s.n++;
+    else seen.set(k, { n: 1, a, b });
+  }
+  const v = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i);
+  return [...seen.values()].filter((s) => s.n === 1).map((s) => [v(s.a), v(s.b)]);
+}
+
+test('every trunk and limb is one tube, closed at its joints: each segment\'s end ring is the next one\'s start (I1)', () => {
+  // Welded by place, a tube is open only at its two ends' rings: a pine's trunk one tube of 8 sides; a broadleaf's trunk
+  // (8), its 4 limbs (6) and their 12 branches (4). Segments drawn apart would each be open at both ends.
+  const tubes: Record<string, number[]> = { pine: [8], broadleaf: [8, 6, 6, 6, 6, ...new Array(12).fill(4)] };
+  for (const shape of TREE_SHAPES) {
+    const geo = barkMeshes(buildTree(shape, new Surfaces('high', null)))[0].geometry, open = openEdges(geo);
+    expect(open.length, shape).toBe(2 * tubes[shape === 'pine' ? 'pine' : 'broadleaf'].reduce((a, b) => a + b, 0));
+    if (shape !== 'pine') continue;
+    // The pine's trunk is open at its foot and its top, nowhere between.
+    for (const [a, b] of open) for (const p of [a, b]) expect(p.y < 0.01 || p.y > 11.99, `${p.y}`).toBe(true);
+  }
+});
+
+test('the stump\'s cut face is pale: its colour 32-bit floats, not normalised, CUT over its top and the bark\'s own on its side', () => {
+  const geo = stumpMesh(forest).geometry, col = geo.getAttribute('color') as THREE.BufferAttribute, nrm = geo.getAttribute('normal');
+  expect(col.array).toBeInstanceOf(Float32Array);
+  expect(col.normalized).toBe(false);
+  expect(Math.min(...CUT)).toBeGreaterThan(1); // over 1: paler than the bark's own colour
+  let top = 0;
+  for (let i = 0; i < col.count; i++) {
+    const cut = nrm.getY(i) > 0.99;
+    if (cut) top++;
+    expect([col.getX(i), col.getY(i), col.getZ(i)]).toEqual((cut ? CUT : [1, 1, 1]).map(f32));
+  }
+  expect(top).toBe(36); // 12 wedges, three corners each
+});
+
+test('a needle card\'s stem end (row 0, v = 0) is at the trunk; a leaf card is mapped as the mockup\'s quadInto', () => {
   const tree = buildTree('pine', new Surfaces('high', null)), pine = (tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh).geometry;
   const pos = pine.getAttribute('position'), uv = pine.getAttribute('uv');
   for (let k = 0; k < cards(pine); k++) {
@@ -347,8 +452,8 @@ test('a needle card\'s stem end (row 0, v = 0) is at the trunk; a leaf card is m
   for (const shape of TREE_SHAPES.filter((t) => t !== 'pine')) {
     const geo = (buildTree(shape, new Surfaces('high', null)).getObjectByName(`trees:${shape}:leaves`) as THREE.InstancedMesh).geometry, luv = geo.getAttribute('uv');
     for (let k = 0; k < cards(geo); k++) {
-      // The mockup's quadInto corners (u, v) were (0,0) (1,0) (1,1) (0,1), on a canvas texture that flips v; a DataTexture does not.
-      expect([0, 1, 2, 3].map((j) => [luv.getX(4 * k + j), luv.getY(4 * k + j)])).toEqual([[0, 1], [1, 1], [1, 0], [0, 0]]);
+      // The mockup's quadInto corners (u, v): both its foliage textures and these sets are DataTextures, row 0 at v = 0.
+      expect([0, 1, 2, 3].map((j) => [luv.getX(4 * k + j), luv.getY(4 * k + j)])).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
     }
   }
 });

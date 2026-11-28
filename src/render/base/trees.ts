@@ -9,16 +9,19 @@ import { WIND, WIND_GLSL } from '../gfx/wind';
 
 // The forest in look C (the mockup's pineC and broadleafC): three tree shapes, one pine and two broadleaf, each a bark mesh
 // (trunk and limbs, the `bark` set) and a foliage mesh (leaf or needle cards), instanced at every tree of TREES, turned,
-// scaled and tinted (S9). Six draws on High, three of them casting: bark casts no shadow. A felled tree's instances take a
-// matrix of scale 0 and its stump joins one more mesh.
+// scaled and tinted (S9). Six draws on High, three of them casting: bark casts no shadow. Each shape's instances are in
+// the order the trees fall, last to fall first, so felling sets the meshes' counts from a table (no matrix is written, no
+// upload) and the stumps' count: one more mesh.
 // - The cards sway with the session's wind in the vertex shader (WIND, WIND_GLSL), at most SWAY m; their shadows hold
 //   still (S10: three's own depth material draws them).
 // - Detail distance thins the cards by a draw range and grows those left by a uniform (LEAF_SHARE): no rebuild, no upload,
 //   no compile, never `visible`. The cards are written in a seeded order in which every leading share is an even
 //   thinning, each tip's (or whorl's) cards taking their turns.
 // - Built at load, never per frame; `fell` with the count it has does nothing.
-// - Every card maps its texture's row 0 (the needle bough's stem end) where it meets its limb: at the trunk for a bough.
-//   A DataTexture has no flipY, so where the mockup's canvas put its top row at v = 1, these cards put it at v = 0.
+// - The cards are mapped as the mockup's: a bough card's v runs from 0 at the trunk (the needle set's row 0, the stem's
+//   end) to 1 at its tip, and a leaf card's corners are quadInto's. The mockup's foliage textures were DataTextures, as
+//   these sets are, so row 0 is at v = 0 in both: nothing is flipped.
+// - Each trunk and limb is one tube, its joints shared rings, so no light shows between its segments.
 
 /** A trunk's radius at its foot in the shapes as built: an instance is scaled by TREES[i].r / TRUNK_R, its foot the collision circle. */
 export const TRUNK_R = 0.3;
@@ -66,20 +69,23 @@ const PINE = {
 } as const;
 
 /**
- * The broadleaf: a 3.6 m trunk from 0.3 m under the ground, three segments to a limb, each 0.86 the radius of the last; 4
- * limbs off the trunk and 3 off each of those. The mockup forks once more, to 36 twigs and 132 tips, about 6,000 triangles
- * a tree: this forest's hundred-odd broadleaves alone would be three times its 200,000. So these stop a fork sooner, at
- * 12 branches, each with the mockup's tips two thirds along and at its end (24 tips; the mockup also laid a second at
- * each twig's end, on the first). Each tip holds 13 leaf cards, 1.5 + R · 0.8 m a side.
+ * The broadleaf, grown as the mockup's: a 3.6 m trunk from 0.3 m under the ground, three segments to a limb, each 0.86 the
+ * radius of the last; 4 limbs off the trunk, 3 branches off each limb and 3 twigs off each branch. Its tips are the
+ * mockup's 132: two thirds along and at the end of every branch and twig, and a twig's end once more. The mockup drew
+ * every twig and hung 13 cards at each tip, about 6,000 triangles a tree, where this forest's hundred-odd broadleaves have
+ * 200,000 between them. So the twigs are not drawn (the bark ends at the branches: 480 triangles), and 312 cards are
+ * shared out over the tips, 2 or 3 each, 1.5 + R · 0.8 m a side.
  */
 const BROAD = {
-  trunk: 3.6, under: 0.3, taper: 0.86, jitter: 0.35, forks: [4, 3], tilt: [0.65, 0.55], tiltMore: 0.35, follow: 0.25,
-  shorter: 0.68, shorterMore: 0.12, thinner: 0.68, tipDepth: 2, lastDepth: 2,
-  cards: 13, scatter: 1.6, lean: 1.2, size: 1.5, sizeMore: 0.8, bias: 0.75,
+  trunk: 3.6, under: 0.3, taper: 0.86, jitter: 0.35, forks: [4, 3, 3], tilt: [0.65, 0.55, 0.55], tiltMore: 0.35, follow: 0.25,
+  shorter: 0.68, shorterMore: 0.12, thinner: 0.68, tipDepth: 2, lastDepth: 3, barkDepth: 2,
+  cards: 312, scatter: 1.6, lean: 1.2, size: 1.5, sizeMore: 0.8, bias: 0.75,
 } as const;
 
-/** Sides of a limb of radius r: round where it is seen, a box where it is thin and up in the leaves. */
+/** Sides of a limb of radius r at its foot: round where it is seen, a box where it is thin and up in the leaves. */
 const sidesFor = (r: number): number => (r >= 0.15 ? 8 : r >= 0.07 ? 6 : 4);
+/** The bark's copies round a limb of radius r at its foot, the mockup's: its ridges about 8 cm apart on the trunk. */
+const copiesRound = (r: number): number => Math.max(1, Math.round(r * 8));
 /**
  * The stump's sides; and its cut face's mapping: the bark's v runs out from the middle, RINGS m of it to a metre out, from
  * PITH m (so the middle is not a ridge's crest). The bark's ridges, ten a copy, then run round as rings, about four.
@@ -88,11 +94,12 @@ const STUMP_SIDES = 12;
 const RINGS = 2;
 const PITH = 0.12;
 /** The stump's cut face: pale wood, the bark's colour this many times over (a vertex colour over 1, linear, as three takes it). */
-const CUT: readonly [number, number, number] = [4.4, 3.7, 2.7];
+export const CUT: readonly [number, number, number] = [4.4, 3.7, 2.7];
 /** The way the wind blows the cards: the mockup's grass leans toward +x and a little +z. */
 const WIND_DIR = new THREE.Vector3(1, 0, 0.35).normalize();
 
 const UP = new THREE.Vector3(0, 1, 0);
+const GOLDEN = (Math.sqrt(5) - 1) / 2;
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 const v3 = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -100,35 +107,45 @@ const v3 = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 interface BarkBuf { pos: number[]; nrm: number[]; uv: number[]; col: number[]; idx: number[] }
 
 /**
- * A limb from `a` to `b`, radius `ra` to `rb`, open at both ends (the mockup's `limb`). u runs up it in metres from `u0`
- * (the grain), v round it in metres, a whole number of the bark's copies round (at its mean girth), so it meets itself.
- * Returns u at `b`.
+ * A run of limb segments through `pts`, radius `radii[k]` at each (the mockup's `limb`, one a segment), as one tube open
+ * at its two ends: each joint is one ring, shared by the segments either side of it and square to the mean of their ways
+ * (I1), so no light shows between them. Its sides are its foot's all the way. u runs up it in metres from `u0` (the
+ * grain), v round it in metres, the mockup's copies of the bark round (at its foot), whole so it meets itself. Returns u
+ * at its end.
  */
-function limb(buf: BarkBuf, a: THREE.Vector3, b: THREE.Vector3, ra: number, rb: number, u0: number, metres: number): number {
-  const dir = v3().subVectors(b, a), len = dir.length();
-  dir.divideScalar(len);
-  // e1 across the limb, e2 = dir × e1: going round from e1 to e2 is counter-clockwise seen from the limb's end.
-  const ref = Math.abs(dir.x) < 0.9 ? v3(1, 0, 0) : v3(0, 0, 1);
-  const e1 = ref.addScaledVector(dir, -ref.dot(dir)).normalize(), e2 = v3().crossVectors(dir, e1);
-  const sides = sidesFor(ra), slant = Math.hypot(len, ra - rb), nr = len / slant, ny = (ra - rb) / slant;
-  const round = Math.max(1, Math.round((Math.PI * (ra + rb)) / metres)) * metres;
-  const base = buf.pos.length / 3, off = v3(), n = v3();
-  for (let i = 0; i <= sides; i++) {
-    const phi = (Math.PI * 2 * i) / sides, v = (i / sides) * round;
-    off.copy(e1).multiplyScalar(Math.cos(phi)).addScaledVector(e2, Math.sin(phi));
-    n.copy(off).multiplyScalar(nr).addScaledVector(dir, ny);
-    for (const [p, r, u] of [[a, ra, u0], [b, rb, u0 + len]] as const) {
-      buf.pos.push(p.x + off.x * r, p.y + off.y * r, p.z + off.z * r);
-      buf.nrm.push(n.x, n.y, n.z);
-      buf.uv.push(u, v);
+function tube(buf: BarkBuf, pts: readonly THREE.Vector3[], radii: readonly number[], u0: number, metres: number): number {
+  const n = pts.length, sides = sidesFor(radii[0]), round = copiesRound(radii[0]) * metres, base = buf.pos.length / 3;
+  const ways = pts.slice(1).map((p, k) => v3().subVectors(p, pts[k]).normalize());
+  // e1 across the tube, carried up ring to ring without a twist; e2 = axis × e1: going round from e1 to e2 is
+  // counter-clockwise seen from the tube's end.
+  const axis = v3(), e1 = v3(), e2 = v3(), off = v3(), nrm = v3();
+  let u = u0;
+  for (let k = 0; k < n; k++) {
+    axis.copy(ways[Math.min(k, n - 2)]);
+    if (k > 0 && k < n - 1) axis.add(ways[k - 1]).normalize();
+    if (k === 0) e1.set(Math.abs(axis.x) < 0.9 ? 1 : 0, 0, Math.abs(axis.x) < 0.9 ? 0 : 1);
+    e1.addScaledVector(axis, -e1.dot(axis)).normalize();
+    e2.crossVectors(axis, e1);
+    if (k > 0) u += pts[k].distanceTo(pts[k - 1]);
+    // The normals lean up the tube as it tapers: the slope of its radius across this ring.
+    const lo = Math.max(0, k - 1), hi = Math.min(n - 1, k + 1), slope = (radii[lo] - radii[hi]) / pts[lo].distanceTo(pts[hi]);
+    for (let j = 0; j <= sides; j++) {
+      const phi = (Math.PI * 2 * j) / sides;
+      off.copy(e1).multiplyScalar(Math.cos(phi)).addScaledVector(e2, Math.sin(phi));
+      nrm.copy(axis).multiplyScalar(slope).add(off).normalize();
+      buf.pos.push(pts[k].x + off.x * radii[k], pts[k].y + off.y * radii[k], pts[k].z + off.z * radii[k]);
+      buf.nrm.push(nrm.x, nrm.y, nrm.z);
+      buf.uv.push(u, (j / sides) * round);
       buf.col.push(1, 1, 1);
     }
   }
-  for (let i = 0; i < sides; i++) {
-    const b0 = base + 2 * i, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
-    buf.idx.push(b0, b1, t0, b1, t1, t0);
+  for (let k = 0; k < n - 1; k++) {
+    for (let j = 0; j < sides; j++) {
+      const b0 = base + k * (sides + 1) + j, b1 = b0 + 1, t0 = b0 + sides + 1, t1 = t0 + 1;
+      buf.idx.push(b0, b1, t0, b1, t1, t0);
+    }
   }
-  return u0 + len;
+  return u;
 }
 
 /** One card: four corners counter-clockwise, and what each carries. */
@@ -157,8 +174,7 @@ function pineParts(metres: number): ShapeParts {
     const t = i / P.segments;
     pts.push(v3((R() - 0.5) * P.wander * t, t * H, (R() - 0.5) * P.wander * t));
   }
-  let u = 0;
-  for (let i = 1; i < pts.length; i++) u = limb(bark, pts[i - 1], pts[i], TRUNK_R * (1 - (i - 1) / P.taper), TRUNK_R * (1 - i / P.taper), u, metres);
+  tube(bark, pts, pts.map((_, i) => TRUNK_R * (1 - i / P.taper)), 0, metres);
 
   /** A bough card from `o` along `dir`, `side` across it, its tip `droop` down; the stem end (v = 0) at the trunk. */
   const card = (o: THREE.Vector3, dir: THREE.Vector3, side: THREE.Vector3, L: number, W: number, droop: number, shade: number, group: number): void => {
@@ -194,21 +210,25 @@ function pineParts(metres: number): ShapeParts {
   return { bark, cards, seed: SEED.pine };
 }
 
-/** The mockup's broadleafC at scale 1 (one fork fewer, see BROAD), its cards by quadInto. */
+/** The mockup's broadleafC at scale 1 (its twigs undrawn and fewer cards, see BROAD), its cards by quadInto. */
 function broadleafParts(shape: 'broadleaf1' | 'broadleaf2', metres: number): ShapeParts {
   const R = mulberry32(SEED[shape]), B = BROAD, bark: BarkBuf = { pos: [], nrm: [], uv: [], col: [], idx: [] }, tips: THREE.Vector3[] = [];
   const grow = (p: THREE.Vector3, d: THREE.Vector3, len: number, r: number, depth: number, u0: number): void => {
-    const cur = p.clone(), dir = d.clone();
-    let rr = r, u = u0;
+    const cur = p.clone(), dir = d.clone(), pts = [p.clone()], radii = [r];
+    let rr = r;
     for (let i = 0; i < 3; i++) {
       dir.add(v3(R() - 0.5, (R() - 0.3) * 0.4, R() - 0.5).multiplyScalar(B.jitter)).normalize();
-      const nxt = cur.clone().addScaledVector(dir, len / 3), r2 = rr * B.taper;
-      u = limb(bark, cur, nxt, rr, r2, u, metres);
-      cur.copy(nxt);
-      rr = r2;
+      cur.addScaledVector(dir, len / 3);
+      rr *= B.taper;
+      pts.push(cur.clone());
+      radii.push(rr);
       if (depth >= B.tipDepth && i > 0) tips.push(cur.clone());
     }
-    if (depth >= B.lastDepth) return;
+    const u = depth <= B.barkDepth ? tube(bark, pts, radii, u0, metres) : u0;
+    if (depth >= B.lastDepth) {
+      tips.push(cur.clone());
+      return;
+    }
     const kids = B.forks[depth];
     for (let k = 0; k < kids; k++) {
       const yaw = (k / kids) * Math.PI * 2 + R() * 1.2, tilt = B.tilt[depth] + R() * B.tiltMore;
@@ -226,7 +246,9 @@ function broadleafParts(shape: 'broadleaf1' | 'broadleaf2', metres: number): Sha
   };
   const cards: Card[] = [];
   tips.forEach((tip, group) => {
-    for (let i = 0; i < B.cards; i++) {
+    // The cards shared out evenly along the tips, 2 or 3 to each.
+    const here = Math.floor(((group + 1) * B.cards) / tips.length) - Math.floor((group * B.cards) / tips.length);
+    for (let i = 0; i < here; i++) {
       const p = tip.clone().add(v3(R() - 0.5, R() - 0.4, R() - 0.5).multiplyScalar(B.scatter));
       const n = p.clone().sub(centre).normalize().add(v3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(B.lean)).normalize();
       const size = B.size + R() * B.sizeMore;
@@ -245,8 +267,7 @@ function broadleafParts(shape: 'broadleaf1' | 'broadleaf2', metres: number): Sha
       // 0 at the corner nearest the tip it hangs from, 1 at the farthest.
       const near = Math.min(...far), span = Math.max(...far) - near;
       const sway = far.map((d) => (span > 1e-9 ? (d - near) / span : d === near ? 0 : 1));
-      // The mockup's corners were (0,0) (1,0) (1,1) (0,1) on a canvas texture, which flips v: these flip it back.
-      cards.push({ pos, nrm, uv: [[0, 1], [1, 1], [1, 0], [0, 0]], col, sway, group });
+      cards.push({ pos, nrm, uv: [[0, 0], [1, 0], [1, 1], [0, 1]], col, sway, group });
     }
   });
   return { bark, cards, seed: SEED[shape] };
@@ -258,7 +279,9 @@ function partsOf(shape: TreeShape, metres: number): ShapeParts {
 
 /**
  * The order the cards are written in: each group's cards in a seeded shuffle, the k-th of a group of n placed at
- * (k + a jitter) / n, so any leading share of the whole takes about that share of every group.
+ * (k + the group's offset) / n, so any leading share of the whole takes about that share of every group. A group's odd
+ * card (a tip holds 2 or 3) goes by its offset: the offsets step by the golden ratio through the groups from the lowest
+ * to the highest, so the odd cards are kept in turn up the crown, not as chance falls.
  */
 function evenOrder(cards: readonly Card[], seed: number): number[] {
   const R = mulberry32(hashKey('treeCards', seed)), groups = new Map<number, number[]>(), key = new Float64Array(cards.length);
@@ -267,13 +290,17 @@ function evenOrder(cards: readonly Card[], seed: number): number[] {
     if (list) list.push(k);
     else groups.set(c.group, [k]);
   });
-  for (const list of groups.values()) {
+  const height = (list: readonly number[]): number => list.reduce((t, k) => t + cards[k].pos.reduce((y, p) => y + p.y, 0), 0) / list.length;
+  const lists = [...groups.values()].map((list) => ({ list, y: height(list) })).sort((a, b) => a.y - b.y);
+  const start = R();
+  lists.forEach(({ list }, g) => {
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(R() * (i + 1));
       [list[i], list[j]] = [list[j], list[i]];
     }
-    list.forEach((k, rank) => { key[k] = (rank + R()) / list.length; });
-  }
+    const off = (start + g * GOLDEN) % 1;
+    list.forEach((k, rank) => { key[k] = (rank + off) / list.length; });
+  });
   return cards.map((_, k) => k).sort((a, b) => key[a] - key[b]);
 }
 
@@ -326,12 +353,12 @@ function cardGeometry(cards: readonly Card[], seed: number): { geo: THREE.Buffer
 }
 
 /**
- * The stump, TRUNK_R round and STUMP tall: its side bark (u up it in metres, a whole copy round), open at its foot, and its
- * cut face pale, mapped so the bark's ridges run round it as rings.
+ * The stump, TRUNK_R round and STUMP tall: its side bark (u up it in metres, the trunk's foot's copies round), open at its
+ * foot, and its cut face pale, mapped so the bark's ridges run round it as rings.
  */
 function stumpGeometry(metres: number): THREE.BufferGeometry {
   const buf: BarkBuf = { pos: [], nrm: [], uv: [], col: [], idx: [] }, n = STUMP_SIDES;
-  const round = Math.max(1, Math.round((2 * Math.PI * TRUNK_R) / metres)) * metres, arc = (2 * Math.PI * TRUNK_R) / n;
+  const round = copiesRound(TRUNK_R) * metres, arc = (2 * Math.PI * TRUNK_R) / n;
   for (let i = 0; i <= n; i++) {
     const phi = (Math.PI * 2 * i) / n, c = Math.cos(phi), s = Math.sin(phi), v = (i / n) * round;
     for (const y of [0, STUMP]) {
@@ -473,12 +500,6 @@ function thin(shapes: readonly ShapeMeshes[], uCard: { value: number }, detail: 
   uCard.value = scale;
 }
 
-/** A matrix of scale 0: a felled tree's instances draw nothing. */
-const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
-
-/** Where tree `i` is drawn: its shape, its instance in that shape's meshes, and its matrix standing. */
-interface Placed { readonly shape: number; readonly slot: number; readonly matrix: THREE.Matrix4; readonly tint: THREE.Color }
-
 /** Tree `i`'s matrix, turned by a seeded yaw and scaled so its trunk is its collision circle; `tall` scales its height (a stump's 1). */
 function treeMatrix(i: number, tall?: number): THREE.Matrix4 {
   const t = TREES[i], s = t.r / TRUNK_R, yaw = mulberry32(hashKey('treeYaw', i))() * Math.PI * 2;
@@ -494,7 +515,8 @@ function treeTint(i: number): THREE.Color {
 class ForestGroup extends THREE.Group implements Forest {
   private down = 0;
 
-  constructor(private readonly shapes: readonly ShapeMeshes[], private readonly placed: readonly Placed[], private readonly stumps: THREE.InstancedMesh) {
+  /** `standing[k][s]`: how many of shape s's instances stand with the first k of FELL_ORDER felled. */
+  constructor(private readonly shapes: readonly ShapeMeshes[], private readonly standing: readonly (readonly number[])[], private readonly stumps: THREE.InstancedMesh) {
     super();
   }
 
@@ -505,12 +527,7 @@ class ForestGroup extends THREE.Group implements Forest {
   fell(count: number): void {
     const to = Number.isNaN(count) ? 0 : Math.max(0, Math.min(FELL_ORDER.length, Math.floor(count)));
     if (to === this.down) return;
-    for (let k = Math.min(this.down, to); k < Math.max(this.down, to); k++) {
-      const p = this.placed[FELL_ORDER[k]], s = this.shapes[p.shape], m = k < to ? GONE : p.matrix;
-      s.bark.setMatrixAt(p.slot, m);
-      s.leaves.setMatrixAt(p.slot, m);
-      s.bark.instanceMatrix.needsUpdate = s.leaves.instanceMatrix.needsUpdate = true;
-    }
+    this.shapes.forEach((s, k) => { s.bark.count = s.leaves.count = this.standing[to][k]; });
     this.stumps.count = to;
     this.down = to;
   }
@@ -525,16 +542,19 @@ export function buildForest(s: Surfaces = sessionSurfaces()): Forest {
   const uCard = { value: 1 }, m = materials(s, uCard);
   const shapeOf = TREES.map((_, i) => TREE_SHAPES.indexOf(treeShape(i)));
   const shapes = TREE_SHAPES.map((shape, k) => shapeMeshes(shape, m, shapeOf.filter((x) => x === k).length));
-  const slots = TREE_SHAPES.map(() => 0);
-  const placed: Placed[] = TREES.map((_, i) => ({ shape: shapeOf[i], slot: slots[shapeOf[i]]++, matrix: treeMatrix(i), tint: treeTint(i) }));
-  for (const p of placed) {
-    const sm = shapes[p.shape];
+  // Each shape's instances: its trees never felled, then those of FELL_ORDER from the last felled to the first. The first
+  // k felled are then every shape's last instances, and felling k draws each shape's first standing[k][shape].
+  const falls = new Set(FELL_ORDER), slots = TREE_SHAPES.map(() => 0), tints = TREES.map((_, i) => treeTint(i));
+  for (const i of [...TREES.keys()].filter((i) => !falls.has(i)).concat(FELL_ORDER.slice().reverse())) {
+    const sm = shapes[shapeOf[i]], slot = slots[shapeOf[i]]++, at = treeMatrix(i);
     for (const mesh of [sm.bark, sm.leaves]) {
-      mesh.setMatrixAt(p.slot, p.matrix);
-      mesh.setColorAt(p.slot, p.tint);
+      mesh.setMatrixAt(slot, at);
+      mesh.setColorAt(slot, tints[i]);
     }
   }
   shapes.forEach(fixSpheres);
+  const standing = [slots];
+  FELL_ORDER.forEach((i, k) => standing.push(standing[k].map((n, sh) => (sh === shapeOf[i] ? n - 1 : n))));
 
   const stumps = new THREE.InstancedMesh(stumpGeometry(m.metres), m.bark, FELL_ORDER.length);
   stumps.name = 'trees:stumps';
@@ -542,12 +562,12 @@ export function buildForest(s: Surfaces = sessionSurfaces()): Forest {
   stumps.receiveShadow = true;
   FELL_ORDER.forEach((i, k) => {
     stumps.setMatrixAt(k, treeMatrix(i, 1));
-    stumps.setColorAt(k, placed[i].tint);
+    stumps.setColorAt(k, tints[i]);
   });
   fixSphere(stumps, stumps.geometry.boundingSphere!, 0);
   stumps.count = 0;
 
-  const forest = new ForestGroup(shapes, placed, stumps);
+  const forest = new ForestGroup(shapes, standing, stumps);
   forest.name = 'trees';
   for (const sm of shapes) forest.add(sm.bark, sm.leaves);
   forest.add(stumps);

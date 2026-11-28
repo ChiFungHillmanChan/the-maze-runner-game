@@ -5,7 +5,8 @@ import type { Exhibit } from '../exhibit';
 
 // The forest (Task 8) at its own place in the north-west, the first FELLED trees of FELL_ORDER felled, seen from the
 // yard's middle 1.7 m up, looking north-west at the trees. Built on the session's texture sets as the exhibit is built,
-// never at import. `forestView` is the same forest from another eye: the trees-cards and trees-stump close-ups.
+// never at import. `forestView` is the same forest from another eye: the trees-cards, trees-trunk and trees-stump
+// close-ups.
 
 /** How many trees of FELL_ORDER the exhibits fell: their stumps stand nearest the yard. */
 export const FELLED = 6;
