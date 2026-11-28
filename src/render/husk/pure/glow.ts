@@ -116,6 +116,16 @@ export function haloA(r: number): number {
   return Math.exp(-r2 * 6) * (1 - smooth(0.55, 1, r2)) * smooth(HALO.hole, 1.3 * HALO.hole, r);
 }
 
+/**
+ * How far the halo's hole is stretched for a core whose view-space centre is (x, y, z), z < 0 ahead of the eye: d / −z, 1 on
+ * the view axis (Task 5's halo vertex, its twin). The card faces the image plane, and off the axis the core's sphere projects
+ * as an ellipse stretched outward by 1 / cos θ = d / −z, so the hole is HALO.hole times this. haloA is the weight on the axis.
+ * The halo's fog reads the same −z: three's FogExp2 is by view depth, not distance, so it is fogLeft(−z, …), as the core's.
+ */
+export function holeStretch(x: number, y: number, z: number): number {
+  return Math.sqrt(x * x + y * y + z * z) / Math.max(-z, 1e-3);
+}
+
 /** The core's centre pixel: pixelOnScreen(route, radiance, halo · haloA(0), …). The hole leaves it the core's alone. */
 export function coreOnScreen(route: Route, radiance: number, halo: number, left: number, colour: Readonly<Rgb>, fog: Readonly<Rgb>, exposure: number, out: Rgb): Rgb {
   return pixelOnScreen(route, radiance, halo * haloA(0), left, colour, fog, exposure, out);

@@ -1,14 +1,19 @@
 // The Husk's idle layer, as numbers: the mockup's HuskFig.update, each figure on its own clock. Pure (no three, no DOM, no
 // clock of its own: the caller hands in the time), so the rig's tests and the shader's uniforms read the same lines.
-// Radians. The arms swing about z (outward is today's sign, H3), the sway leans the whole body, the head nods and turns.
+// Radians, but for the sway. The arms swing about x (added to today's arm pivot rotation.x: the mockup's uArm, the rig's
+// turn about x); only the splay is about z (outward is today's sign, H3). The sway shifts the whole body along x and z,
+// more toward its top; the head nods and turns.
 
 export interface Idle {
-  /** Each arm's swing, added to its rest angle (SPLAY outward). */
+  /** Each arm's swing about x, added to today's arm pivot rotation.x (the mockup's uArm.x and uArm.y). */
   armL: number;
   armR: number;
-  /** Both arms' share of outward spread, on top of SPLAY. */
+  /** Both arms' share of outward spread, about z, on top of SPLAY. */
   splay: number;
-  /** The body's lean about x and z. */
+  /**
+   * The body's sway: shifts along x and z in metres, not angles, by height (the mockup's `transformed.x += uSway.x · hy²`,
+   * hy the height over HUSK_H).
+   */
   swayX: number;
   swayZ: number;
   /** The head's nod about x, and its small sharp turn about z. */

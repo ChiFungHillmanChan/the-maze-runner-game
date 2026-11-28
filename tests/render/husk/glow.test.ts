@@ -116,7 +116,7 @@ test('the hole is why Low\'s core stays green (H6, C3): with the halo\'s full we
 test('the hole covers the core\'s disc from 1 m to 35 m: haloA is 0 at every ring\'s card radius, and HALO.hole is CORE_R / HALO.size', () => {
   expect(HALO.hole).toBeCloseTo(CORE_R / HALO.size, 12);
   for (let m = 1; m <= 35; m += 0.5) expect(haloA(CORE_R * (m - Math.min(0.4, m / 2)) / (m * HALO.size))).toBe(0);
-  expect(haloA(1.3 * HALO.hole)).toBeGreaterThan(0);
+  expect(haloA(1.3 * HALO.hole)).toBeCloseTo(Math.exp(-(0.1625 ** 2) * 6), 12); // the hole's outer edge: the mockup's whole weight at r 0.1625
   expect(haloA(1)).toBe(0);
   // The card's weight in between is the mockup's exp(−r² · 6) · (1 − smoothstep(0.55, 1, r²)) times the hole.
   const r = 0.4, r2 = r * r, t = (r2 - 0.55) / 0.45;
@@ -181,7 +181,7 @@ test('glow.ts\'s per-call functions allocate nothing: no array, object or closur
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'pixelOnScreen(', 'haloA(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
+  for (const name of ['stoneGlow(', 'rootGlow(', 'glowShare(', 'glowPeak(', 'fogLeft(', 'pixelOnScreen(', 'haloA(', 'holeStretch(', 'coreOnScreen(', 'coreDisc(']) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);
   expect(code).not.toMatch(/[=(,:?]\s*\[/);
