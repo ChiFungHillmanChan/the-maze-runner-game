@@ -1,0 +1,321 @@
+import * as THREE from 'three';
+import type { Palette } from '../../people/bodies';
+import type { BodyTemplate } from '../characters';
+import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
+import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
+
+// Every person's face as one instance of one InstancedMesh, so all the faces cost one draw (ruling F7). Each instance is
+// put on its person's Head bone (faceAnchor), with that person's skin, hair and iris colours and their blink and fade
+// as instance attributes. One MeshPhysicalMaterial draws every piece of the face (faceGeometry's FACE_KIND), each with
+// its kind's look, chosen in the shader. The program is the same for every layer and every face: nothing per face is a
+// define (one compile, at the kit's compileAll, before any face is drawn). A face fades in and out by a screen door, not
+// by blending, so it stays opaque and needs no sort (ruling F10).
+
+/** A person's face colours, in linear light: made once a person, read each frame. */
+export interface FaceLook { readonly skin: THREE.Color; readonly hair: THREE.Color; readonly iris: THREE.Color }
+
+/** A person's face colours from their palette and iris colour (sRGB hex), in linear light. */
+export function faceLook(p: Palette, iris: number): FaceLook {
+  // THREE.Color takes sRGB hex into the linear working space.
+  return { skin: new THREE.Color(p.skin), hair: new THREE.Color(p.hair), iris: new THREE.Color(iris) };
+}
+
+/**
+ * Face space to the Head bone's space: boneInverses[Head] × bindMatrix × faceFit(t), so the Head bone's matrixWorld
+ * times it puts the face where the body's own Face part was at the bind pose, and the face then follows the head in
+ * every clip. Null without a Head bone or a Face part. Set-up only: it makes a matrix.
+ */
+export function faceAnchor(mesh: THREE.SkinnedMesh, t: BodyTemplate): THREE.Matrix4 | null {
+  const head = mesh.skeleton.bones.findIndex((b) => b.name === 'Head');
+  const fit = faceFit(t);
+  if (head < 0 || !fit) return null;
+  return mesh.skeleton.boneInverses[head].clone().multiply(mesh.bindMatrix).multiply(fit);
+}
+
+/** The face material's program cache key: one program for every face layer. */
+export const FACE_PROGRAM = 'peopleFace';
+
+/**
+ * How far a shut upper lid stands out along its normal, in the face's units: a hair, so the iris's lowest ring, which
+ * sits about 0.0001 to 0.0006 proud of the faceted shut lid (Task 5's review), never shows through a shut eye. The
+ * least that covers it from in front and half a radian off is about 0.001 (the tests); this is twice that.
+ */
+export const LID_LIFT = 0.002;
+
+/**
+ * How far a pupil sinks along the eye's axis (face space -z) with the eye shut, in the face's units; blink times it
+ * part-way. A pupil stands 0.003 proud of its iris (faceGeometry: 0.527 against 0.524), and the closing lid passes it
+ * nearly level with the iris, so a pupil left proud shows through the lid half-way shut. This is that 0.003 and a margin
+ * of 0.001, the least (in steps of 0.0005) at which the sweep finds no pupil in front of the lid (the tests). The cost:
+ * the pupil's rim, only 0.0003 proud, slips under the iris early in a blink, so a half-shut eye's pupil is drawn smaller.
+ */
+export const PUPIL_SINK = 0.004;
+
+/** Task 2's painted stand-ins (its layerStandIns): the skin and hair layers' mean roughness and the hair's flat albedo (sRGB, 0-255). */
+const PAINTED = { skinRough: 0.5548, hairRough: 0.5012, hairFlat: 244 } as const;
+
+/**
+ * A kind of the face's look, as the body's RoleLook takes it: roughness, three's specular intensity (F0 0.04 · spec, F90
+ * spec), clearcoat and its roughness, and the sheen (mix(colour, sheenTo, sheenMix) · sheen, and its roughness).
+ */
+export interface FaceKindLook {
+  readonly rough: number; readonly spec: number; readonly coat: number; readonly coatRough: number;
+  readonly sheen: number; readonly sheenRough: number; readonly sheenTo: readonly [number, number, number]; readonly sheenMix: number;
+}
+
+const SKIN = ROLE_LOOK[ROLE_INDEX.skin], HAIR = ROLE_LOOK[ROLE_INDEX.hair];
+/** No sheen: the wet parts of the eye have a clearcoat instead. */
+const WET = { spec: 1, sheen: 0, sheenRough: 1, sheenTo: [0, 0, 0], sheenMix: 0 } as const;
+/** The body's look of a role on its painted layer: its roughness times the layer's mean, its sheen and specular as they are. */
+const asBody = (r: (typeof ROLE_LOOK)[number], paintedRough: number): FaceKindLook => ({
+  rough: r.rough * paintedRough, spec: r.spec, coat: 0, coatRough: 1,
+  sheen: r.sheen, sheenRough: r.sheenRough, sheenTo: r.sheenTo, sheenMix: r.sheenMix,
+});
+
+/**
+ * Each kind's look, by FACE_KIND: the eye's wet parts the mockup's, the lids and nose the body's skin and the brows its
+ * hair (so they match the head round them), the lips their own.
+ */
+export const FACE_KIND_LOOK: readonly FaceKindLook[] = Object.freeze([
+  { rough: 0.25, coat: 1, coatRough: 0.05, ...WET }, // white
+  { rough: 0.3, coat: 1, coatRough: 0.03, ...WET }, // iris
+  { rough: 0.2, coat: 1, coatRough: 0.02, ...WET }, // pupil
+  asBody(SKIN, PAINTED.skinRough), // skin: the lids and the nose
+  asBody(HAIR, PAINTED.hairRough), // brow
+  { rough: 0.4, spec: 1, coat: 0, coatRough: 1, sheen: 0.3, sheenRough: 1, sheenTo: [0, 0, 0], sheenMix: 0 }, // lip
+]);
+
+/**
+ * A brow's colour is the person's hair times this: the mockup's 0.8, times the painted hair layer's flat albedo (in
+ * linear light), which the body's hair is drawn with.
+ */
+export const BROW_TONE = 0.8 * new THREE.Color().setRGB(PAINTED.hairFlat / 255, 0, 0, THREE.SRGBColorSpace).r;
+
+/**
+ * The 4 × 4 Bayer matrix the fade's screen door is cut by, row by row: a pixel at (x, y) mod 4 is drawn while the fade
+ * is at least (SCREEN_DOOR[x + 4 y] + 0.5) / 16, so a fade of k / 16 keeps k of every 16, spread evenly.
+ */
+export const SCREEN_DOOR = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5] as const;
+
+/** The looks' fixed colours (sRGB hex), handed to the shader in linear light. */
+const FACE_UNIFORMS = {
+  uFaceWhite: { value: new THREE.Color(0xe6e0d6) },
+  uFacePupil: { value: new THREE.Color(0x050403) },
+  uFaceLip: { value: new THREE.Color(0x8a3a34) },
+};
+
+const glslFloat = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+const floats = (name: string, values: readonly number[]): string =>
+  `const float ${name}[ ${values.length} ] = float[ ${values.length} ]( ${values.map(glslFloat).join(', ')} );`;
+const vec3s = (name: string, values: readonly (readonly number[])[]): string =>
+  `const vec3 ${name}[ ${values.length} ] = vec3[ ${values.length} ]( ${values.map((v) => `vec3( ${v.map(glslFloat).join(', ')} )`).join(', ')} );`;
+const LAST_KIND = FACE_KIND_LOOK.length - 1;
+/** A kind as an index: the attribute and varying are floats (never flat), so each stage rounds it, as the body's role. */
+const kindAt = (of: string): string => `clamp( int( ${of} + 0.5 ), 0, ${LAST_KIND} )`;
+
+const VERTEX_PARS = /* glsl */ `
+attribute vec3 closed;
+attribute float faceKind;
+attribute vec3 aSkin;
+attribute vec3 aHair;
+attribute vec3 aIris;
+attribute vec2 aBlinkFade;
+uniform vec3 uFaceWhite;
+uniform vec3 uFacePupil;
+uniform vec3 uFaceLip;
+varying vec3 vFaceColour;
+varying float vFaceKind;
+varying float vFaceFade;
+${floats('FACE_SINK', FACE_KIND_LOOK.map((_, k) => (k === FACE_KIND.pupil ? PUPIL_SINK : 0)))}`;
+
+const VERTEX_BLINK = /* glsl */ `
+	// The blink: each vertex toward where it is with the eyes shut (only the upper lids' differ), a shut lid a hair out
+	// along its normal, so no iris shows through it (faceLayer LID_LIFT), and a pupil sunk toward its iris as the lid
+	// comes over it (PUPIL_SINK).
+	int faceKindAt = ${kindAt('faceKind')};
+	float faceLid = float( any( notEqual( closed, position ) ) );
+	transformed = mix( position, closed, aBlinkFade.x ) + normal * ( ${LID_LIFT.toFixed(4)} * aBlinkFade.x * faceLid );
+	transformed.z -= aBlinkFade.x * FACE_SINK[ faceKindAt ];
+	// The kind's colour, chosen here so one colour goes to the fragment stage.
+	vec3 faceColour = aSkin;
+	if ( faceKindAt == ${FACE_KIND.white} ) faceColour = uFaceWhite;
+	else if ( faceKindAt == ${FACE_KIND.iris} ) faceColour = aIris;
+	else if ( faceKindAt == ${FACE_KIND.pupil} ) faceColour = uFacePupil;
+	else if ( faceKindAt == ${FACE_KIND.brow} ) faceColour = aHair * ${BROW_TONE.toFixed(4)};
+	else if ( faceKindAt == ${FACE_KIND.lip} ) faceColour = mix( aSkin, uFaceLip, 0.45 ) * 0.85;
+	vFaceColour = faceColour;
+	vFaceKind = faceKind;
+	vFaceFade = aBlinkFade.y;`;
+
+const FRAGMENT_PARS = /* glsl */ `
+varying vec3 vFaceColour;
+varying float vFaceKind;
+varying float vFaceFade;
+${floats('FACE_ROUGH', FACE_KIND_LOOK.map((l) => l.rough))}
+${floats('FACE_SPEC', FACE_KIND_LOOK.map((l) => l.spec))}
+${floats('FACE_COAT', FACE_KIND_LOOK.map((l) => l.coat))}
+${floats('FACE_COAT_ROUGH', FACE_KIND_LOOK.map((l) => l.coatRough))}
+${floats('FACE_SHEEN', FACE_KIND_LOOK.map((l) => l.sheen))}
+${floats('FACE_SHEEN_ROUGH', FACE_KIND_LOOK.map((l) => l.sheenRough))}
+${vec3s('FACE_SHEEN_TO', FACE_KIND_LOOK.map((l) => l.sheenTo))}
+${floats('FACE_SHEEN_MIX', FACE_KIND_LOOK.map((l) => l.sheenMix))}
+// The screen door's threshold at a pixel: the 4 × 4 Bayer matrix (faceLayer SCREEN_DOOR).
+float faceDoor( vec2 fragCoord ) {
+	const float DOOR[ 16 ] = float[ 16 ]( ${SCREEN_DOOR.map((d) => d.toFixed(1)).join(', ')} );
+	ivec2 p = ivec2( fragCoord ) & 3;
+	return ( DOOR[ p.x + 4 * p.y ] + 0.5 ) / 16.0;
+}`;
+
+const FRAGMENT_FADE = /* glsl */ `
+	// The fade: a screen door, so a face comes and goes with no blending (ruling F10).
+	if ( vFaceFade < faceDoor( gl_FragCoord.xy ) ) discard;`;
+
+/** The kind's colour (the vertex stage's) and, from here on, its look (FACE_KIND_LOOK). */
+const FRAGMENT_LOOK = /* glsl */ `
+	int faceKindAt = ${kindAt('vFaceKind')};
+	diffuseColor.rgb = vFaceColour;`;
+
+const FRAGMENT_ROUGH = /* glsl */ `
+	roughnessFactor = FACE_ROUGH[ faceKindAt ];`;
+
+/** After three's own: the kind's clearcoat, sheen and specular, with three 0.187's clamps (lights_physical_fragment). */
+const FRAGMENT_LAYERS = /* glsl */ `
+	material.clearcoat = FACE_COAT[ faceKindAt ];
+	material.clearcoatRoughness = min( max( FACE_COAT_ROUGH[ faceKindAt ], 0.045 ) + geometryRoughness, 1.0 );
+	material.sheenColor = mix( vFaceColour, FACE_SHEEN_TO[ faceKindAt ], FACE_SHEEN_MIX[ faceKindAt ] ) * FACE_SHEEN[ faceKindAt ];
+	material.sheenRoughness = clamp( FACE_SHEEN_ROUGH[ faceKindAt ], 0.0001, 1.0 );
+	float faceSpec = FACE_SPEC[ faceKindAt ];
+	material.specularColor = vec3( 0.04 * faceSpec );
+	material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, metalnessFactor );
+	material.specularF90 = faceSpec;`;
+
+/** `src` with `add` on the line after `anchor`, which must be there exactly once. */
+function after(src: string, anchor: string, add: string): string {
+  const parts = src.split(anchor);
+  if (parts.length !== 2) throw new Error(`faceLayer: the shader has ${parts.length - 1} of ${anchor}, not one`);
+  return `${parts[0]}${anchor}\n${add}${parts[1]}`;
+}
+
+/** The face material's onBeforeCompile: one function for every layer, so every layer's program is the same. */
+function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  Object.assign(shader.uniforms, FACE_UNIFORMS);
+  let v = shader.vertexShader;
+  v = after(v, '#include <common>', VERTEX_PARS);
+  v = after(v, '#include <begin_vertex>', VERTEX_BLINK);
+  let f = shader.fragmentShader;
+  f = after(f, '#include <common>', FRAGMENT_PARS);
+  f = after(f, '#include <clipping_planes_fragment>', FRAGMENT_FADE);
+  f = after(f, '#include <color_fragment>', FRAGMENT_LOOK);
+  f = after(f, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH);
+  f = after(f, '#include <lights_physical_fragment>', FRAGMENT_LAYERS);
+  shader.vertexShader = v;
+  shader.fragmentShader = f;
+}
+
+const programKey = (): string => FACE_PROGRAM;
+
+/** One layer's material: clearcoat and sheen on (so the shader has both to write), each kind's look in the shader. */
+function faceMaterial(): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial({ clearcoat: 1, sheen: 1 });
+  m.name = 'faces';
+  m.onBeforeCompile = compileFace;
+  m.customProgramCacheKey = programKey;
+  return m;
+}
+
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+/**
+ * The faces of everyone near enough, one InstancedMesh. Each frame: begin, a put for each face, end. Its geometry is
+ * its own, holding faceGeometry()'s attributes and index (shared, never freed here) and its own instance attributes,
+ * made once at its capacity.
+ */
+export class FaceLayer {
+  /** Named 'faces'; `capacity` instances, count 0 until a face is put; never culled; casts no shadow, takes them. */
+  readonly mesh: THREE.InstancedMesh;
+  private readonly capacity: number;
+  private readonly shared: readonly string[];
+  private readonly skin: THREE.InstancedBufferAttribute;
+  private readonly hair: THREE.InstancedBufferAttribute;
+  private readonly iris: THREE.InstancedBufferAttribute;
+  private readonly blinkFade: THREE.InstancedBufferAttribute;
+  private readonly perFace: readonly THREE.BufferAttribute[];
+  /** head × anchor, for each put. */
+  private readonly scratch = new THREE.Matrix4();
+
+  constructor(capacity: number) {
+    this.capacity = capacity;
+    const face = faceGeometry();
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(face.index);
+    this.shared = Object.keys(face.attributes);
+    for (const name of this.shared) geo.setAttribute(name, face.getAttribute(name));
+    const instanced = (size: number): THREE.InstancedBufferAttribute =>
+      new THREE.InstancedBufferAttribute(new Float32Array(capacity * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.skin = instanced(3);
+    this.hair = instanced(3);
+    this.iris = instanced(3);
+    this.blinkFade = instanced(2);
+    geo.setAttribute('aSkin', this.skin);
+    geo.setAttribute('aHair', this.hair);
+    geo.setAttribute('aIris', this.iris);
+    geo.setAttribute('aBlinkFade', this.blinkFade);
+    const mesh = new THREE.InstancedMesh(geo, faceMaterial(), capacity);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.count = 0;
+    mesh.name = 'faces';
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    this.mesh = mesh;
+    this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade];
+  }
+
+  /** A frame's faces start: none yet. */
+  begin(): void {
+    this.mesh.count = 0;
+  }
+
+  /**
+   * One face: at `head` (the Head bone's matrix in the layer mesh's parent space, its matrixWorld with the layer at the
+   * world's origin) × `anchor` (faceAnchor), in `look`'s colours, its eyes `blink` shut (0 open, 1 shut) and `fade` in
+   * (0 gone, 1 whole), each held to 0..1. A face faded out (or a fade that is not a number) takes no instance; past
+   * capacity a face is dropped.
+   *
+   * `head` must be this frame's: read after the person's mixer has posed them and applyProportions has scaled their head
+   * and fists, and after `head.updateWorldMatrix(true, false)`, or the face sits where the head was.
+   */
+  put(head: THREE.Matrix4, anchor: THREE.Matrix4, look: FaceLook, blink: number, fade: number): void {
+    if (!(fade > 0)) return;
+    const i = this.mesh.count;
+    if (i >= this.capacity) return;
+    this.scratch.multiplyMatrices(head, anchor).toArray(this.mesh.instanceMatrix.array, 16 * i);
+    look.skin.toArray(this.skin.array, 3 * i);
+    look.hair.toArray(this.hair.array, 3 * i);
+    look.iris.toArray(this.iris.array, 3 * i);
+    const bf = this.blinkFade.array;
+    bf[2 * i] = clamp01(blink);
+    bf[2 * i + 1] = clamp01(fade);
+    this.mesh.count = i + 1;
+  }
+
+  /** The frame's faces are written: what was put goes up with the next draw. With none put, nothing needs to. */
+  end(): void {
+    if (this.mesh.count === 0) return;
+    for (let k = 0; k < this.perFace.length; k++) this.perFace[k].needsUpdate = true;
+  }
+
+  /**
+   * Frees the layer's material, its instance matrix and attributes and its own geometry. faceGeometry()'s attributes and
+   * index are let go of first, so the renderer, which frees all a geometry still holds when it is disposed
+   * (WebGLGeometries), leaves them for every other layer.
+   */
+  dispose(): void {
+    const geo = this.mesh.geometry;
+    for (const name of this.shared) geo.deleteAttribute(name);
+    geo.setIndex(null);
+    geo.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.dispose();
+  }
+}

@@ -131,7 +131,9 @@ async function run(): Promise<void> {
   const settle = async (stage: Stage): Promise<void> => {
     const until = performance.now() + PAINT_WAIT_MS;
     let painted = false;
-    void Promise.all([prepared, surfaces.settled(), stage.exhibit.settled?.()]).then(() => { painted = true; });
+    void Promise.all([prepared, surfaces.settled(), stage.exhibit.settled?.()])
+      .then(() => { painted = true; })
+      .catch((e: unknown) => console.error('[shiftwall] look: a load the shot waits for failed; shooting what has arrived when the wait is up', e));
     while (!painted && performance.now() < until) {
       await nextFrame();
       stage.view.draw();
