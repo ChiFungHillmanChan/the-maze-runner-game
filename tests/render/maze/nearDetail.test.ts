@@ -36,8 +36,26 @@ const sortedMatrices = (n: NearDetail, name: string) => {
 };
 const allZero = (n: NearDetail) => KIT_KINDS.every((k) => (mesh(n, NEAR_MESH[k]).instanceMatrix.array as Float32Array).every((v) => v === 0));
 const ranged = (a: THREE.BufferAttribute) => a.updateRanges.reduce((s, r) => s + r.count, 0);
-/** What the renderer does when it uploads: the ranges go up and are cleared. */
-const upload = (n: NearDetail) => { for (const k of KIT_KINDS) { const m = mesh(n, NEAR_MESH[k]); m.instanceMatrix.clearUpdateRanges(); m.instanceColor!.clearUpdateRanges(); } };
+/** What the renderer does when it uploads (WebGLAttributes.updateBuffer): the ranges go up and are cleared, then the attribute is told. */
+const upload = (n: NearDetail) => {
+  for (const k of KIT_KINDS) for (const a of [mesh(n, NEAR_MESH[k]).instanceMatrix, mesh(n, NEAR_MESH[k]).instanceColor!]) { a.clearUpdateRanges(); a.onUploadCallback(); }
+};
+/** WebGLAttributes, the renderer's, over a gl that records what it sends: the first take makes the buffer, the rest send what was asked. */
+const gpu = (a: THREE.BufferAttribute) => {
+  const sent: [number, number][] = [];
+  const gl = {
+    FLOAT: 5126, ARRAY_BUFFER: 34962, createBuffer: () => ({}), bindBuffer: () => {}, bufferData: () => {},
+    bufferSubData: (_t: number, offset: number, _a: Float32Array, from: number, count: number) => { sent.push([offset / 4, count ?? -1]); void from; },
+  } as unknown as WebGL2RenderingContext;
+  const attrs = new WebGLAttributes(gl), shadow = new Float32Array(a.array.length); // what the GPU holds
+  let made = false;
+  const take = () => {
+    sent.length = 0; attrs.update(a, gl.ARRAY_BUFFER);
+    if (!made) { made = true; shadow.set(a.array as Float32Array); } // the buffer is made with all of it
+    for (const [o, c] of sent) shadow.set((a.array as Float32Array).subarray(o, o + (c < 0 ? a.array.length : c)), o);
+  };
+  return { sent, shadow, take };
+};
 
 describe('what it draws at each level', () => {
   test('at far it draws 49 cells of each kind, in five draws and a sheet, two of them casting', () => {
@@ -180,34 +198,39 @@ describe('what goes up to the GPU', () => {
   });
 
   test('three\'s own upload sends exactly the blocks written, crossing after crossing, though it merges our ranges in place', () => {
-    // WebGLAttributes, the renderer's, over a gl that records what it sends: the first update makes the buffer, the rest send ranges.
-    const sent: [number, number][] = [];
-    const gl = {
-      FLOAT: 5126, ARRAY_BUFFER: 34962, createBuffer: () => ({}), bindBuffer: () => {}, bufferData: () => {},
-      bufferSubData: (_t: number, offset: number, _a: Float32Array, from: number, count: number) => { sent.push([offset / 4, count ?? -1]); void from; },
-    } as unknown as WebGL2RenderingContext;
-    const attrs = new WebGLAttributes(gl), n = near(), m = mesh(n, 'nearRocks'), a = m.instanceMatrix, per = 40 * 16;
-    const shadow = new Float32Array(a.array.length); // what the GPU holds
-    const take = () => { sent.length = 0; attrs.update(a, gl.ARRAY_BUFFER); for (const [o, c] of sent) shadow.set((a.array as Float32Array).subarray(o, o + (c < 0 ? a.array.length : c)), o); };
-    n.eye(0, 0); take(); shadow.set(a.array as Float32Array); // the buffer is made with all of it
+    const n = near(), a = mesh(n, 'nearRocks').instanceMatrix, per = 40 * 16, { sent, shadow, take } = gpu(a);
+    n.eye(0, 0); take();
     let z = 0;
     for (let step = 0; step < 12; step++) {
       z -= 4; n.eye(0, z); if (step % 3 === 0) { z -= 4; n.eye(1, z); } // now and then two crossings before a frame
       take();
       expect(sent.length).toBeGreaterThan(0);
       for (const [o, c] of sent) { expect(o % per).toBe(0); expect(c % per).toBe(0); }
-      // Three keeps the list through the buffer's making, so the first crossing after it sends the level's range over all, once.
-      expect(sent.reduce((t, [, c]) => t + c, 0)).toBeLessThanOrEqual(step === 0 ? 49 * per : (step % 3 === 0 ? 14 : 7) * per);
+      // The buffer's making sent all of it and left nothing on the list, so every crossing sends its own blocks, the first too.
+      expect(sent.reduce((t, [, c]) => t + c, 0)).toBeLessThanOrEqual((step % 3 === 0 ? 14 : 7) * per);
       expect(shadow).toEqual(a.array); // the GPU holds what is drawn
       expect(a.updateRanges).toHaveLength(0);
     }
   });
 
-  test('a change of level marks one range over what it draws', () => {
-    const n = near(); n.eye(0, 0); upload(n); tell(n, LOW); n.eye(0, 0);
-    const r = mesh(n, 'nearRocks').instanceMatrix.updateRanges;
-    expect(r).toHaveLength(1); expect(r[0]).toMatchObject({ start: 0, count: 9 * 12 * 16 });
-    n.eye(0, -4); expect(mesh(n, 'nearRocks').instanceMatrix.updateRanges).toHaveLength(1); // the one range covers it
+  test('a change of level, or the eye gone nowhere, pushes nothing onto three\'s list: three sends the whole buffer in one call (ledger 166)', () => {
+    // three empties the list after every ranged upload, and a push onto an emptied list makes its backing store again (V8
+    // drops it at length 0): so a whole refill leaves the list empty, and three's empty-list path sends the array in one call.
+    const n = near(), a = mesh(n, 'nearRocks').instanceMatrix, list = a.updateRanges, { sent, shadow, take } = gpu(a);
+    n.eye(0, 0); take(); upload(n);
+    const v = a.version;
+    tell(n, LOW); n.eye(0, 0);
+    expect(a.updateRanges).toBe(list); expect(list).toHaveLength(0); expect(a.version).toBeGreaterThan(v);
+    n.eye(0, -4); expect(list).toHaveLength(0); // a crossing before the frame: the whole covers it
+    take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
+    // After the upload, a crossing marks its own blocks again.
+    n.eye(0, -8); expect(ranged(a)).toBe(3 * 12 * 16); take(); expect(list).toHaveLength(0); expect(shadow).toEqual(a.array);
+    // Blocks marked, then a change of level before the frame: the list is emptied, the whole covers them.
+    n.eye(0, -12); expect(list.length).toBeGreaterThan(0); tell(n, HIGH); n.eye(0, -12); expect(list).toHaveLength(0);
+    take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
+    // Nowhere: every instance zero, the whole buffer.
+    n.eye(NaN, 0); expect(list).toHaveLength(0); take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
+    expect(a.updateRanges).toBe(list);
   });
 });
 
@@ -360,16 +383,26 @@ test('dispose frees what it was given, once', () => {
 
 describe('nothing is allocated on the eye\'s path', () => {
   const src = readFileSync('src/render/maze/nearDetail.ts', 'utf8');
+  const from = src.indexOf('// ---- the update path'), to = src.indexOf('// ---- end of the update path');
+  const path = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  /** A method's body on the update path, from its name to its closing brace. */
+  const body = (name: string) => { const at = path.indexOf(`  private ${name}(`); expect(at, name).toBeGreaterThan(0); return path.slice(at, path.indexOf('\n  }\n', at)); };
   test('eye and everything it calls make no array, object, closure or string', () => {
-    const from = src.indexOf('// ---- the update path'), to = src.indexOf('// ---- end of the update path');
     expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
-    const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-      .replace(/\.updateRanges\.push\(/g, '.updateRanges.PUSH('); // a pooled range onto three's own list: the one push allowed
+    const code = path.replace(/\.updateRanges\.push\(/g, '.updateRanges.PUSH('); // a pooled range onto three's own list: the one push allowed
     for (const name of ['eye(', 'apply(', 'refill(', 'mark(', 'markWhole(', 'clearAll(']) expect(code, name).toContain(name);
     expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|addUpdateRange)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     expect(code).not.toMatch(/[=(,:?]\s*\[/);
     expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  });
+  test('the one push onto three\'s list is mark()\'s, of a slot\'s pooled range; markWhole (a change of level, the eye gone nowhere) pushes none (ledger 166)', () => {
+    // three empties the list after every ranged upload, and a push onto an emptied list makes its backing store again: so the
+    // whole refill touches no range, and leaves the list empty for three's one-call path.
+    expect(path.match(/\.updateRanges\.push\(/g)).toHaveLength(1);
+    expect(body('mark')).toMatch(/\.updateRanges\.push\(range\);/);
+    for (const name of ['markWhole', 'apply', 'clearAll', 'refill']) expect(body(name), name).not.toMatch(/\.push\(|addUpdateRange/);
+    expect(body('markWhole')).not.toMatch(/\.all\b/); // no range over all is kept: the empty list is the whole
   });
   test('the eye is told through the aware hook made at build, not per frame', () => {
     expect(src).toMatch(/makeAware\(this,/);
