@@ -16,6 +16,9 @@ import { EYE_LINE } from '../render/characters';
 import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
 import { sessionSurfaces } from '../render/gfx/surfaces';
+import { HuskMesh } from '../render/husk';
+import { HERD_NAME } from '../render/husk/herd';
+import { CORE_COLOR } from '../render/husk/pure/frame';
 import { EXIT_DOOR, type ExitProp } from '../render/props';
 import { VIEW_FOV } from '../render/scene';
 import type { SceneSite } from '../story/beat';
@@ -57,6 +60,7 @@ export type ShotName =
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
+  | 'husk-night-10-twin'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
@@ -71,6 +75,20 @@ export type ShotName =
 export const NIGHT_TODAY_VIEWS = [
   'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
 ] as const satisfies readonly ShotName[];
+
+/**
+ * Stage 5 Part B's no-Husk twin (B3, the floor's N3): husk-night-10 with the herd hidden, the same eye and the same
+ * `wall` and floor crops, shot straight after it in the same page load (FOLLOWS), so the difference of the two (washOf)
+ * is the core light's own wash on the wall, and High's bake noise cancels in it. No jump, so no bake of its own: the
+ * night is cleared on its pair's clock, held still (hideHerd). Appended to SHOTS after the blocks before it.
+ */
+export const NIGHT_TWIN_VIEWS = ['husk-night-10-twin'] as const satisfies readonly ShotName[];
+
+/**
+ * The follow-on rule: a view that reads against the one shot just before it on the page (its leader). Asking for it
+ * brings its leader (shotsWanted), it is shot straight after it (shotOrder), and it skips itself if its leader was not.
+ */
+export const FOLLOWS: Readonly<Partial<Record<ShotName, ShotName>>> = { 'husk-night-10-twin': 'husk-night-10' };
 
 /**
  * Stage 5 Task 9's far views: a Husk at night with the lantern out, 30, 34 and 36 m down a corridor (huskAt, with stage
@@ -141,15 +159,24 @@ export const SHOTS: readonly ShotName[] = [
   ...T13_VIEWS,
   ...T14_VIEWS,
   ...S3_T14_VIEWS,
+  ...NIGHT_TWIN_VIEWS,
 ];
 
 /**
- * The views in the order they are shot: `names` as they come, the ending last. The run keeps its morning light, and the
- * outer wall open on the slope, from the ending to its end (Game's beyondShown), so a view shot after it, at night or in
+ * The views in the order they are shot: `names` as they come, each follower straight after its leader (FOLLOWS; one
+ * whose leader is not in `names` stays where it is), the ending last. The run keeps its morning light, and the outer
+ * wall open on the slope, from the ending to its end (Game's beyondShown), so a view shot after it, at night or in
  * front of the shut exit, would show the ending's light and doorway instead of its own.
  */
 export function shotOrder(names: readonly ShotName[]): ShotName[] {
-  return [...names.filter((n) => n !== 'ending'), ...names.filter((n) => n === 'ending')];
+  const led = (n: ShotName): boolean => names.some((l) => FOLLOWS[n] === l);
+  const out: ShotName[] = [];
+  const put = (n: ShotName): void => {
+    out.push(n);
+    for (const f of names) if (FOLLOWS[f] === n) put(f);
+  };
+  for (const n of names) if (n !== 'ending' && !led(n)) put(n);
+  return [...out, ...names.filter((n) => n === 'ending')];
 }
 
 /**
@@ -332,13 +359,16 @@ export function shotPreset(search: string): Preset | null {
   return PRESETS.find((x) => x === p) ?? null;
 }
 
-/** The views ?only=<a,b> names, in SHOTS order (every view without it), or null when it names one there is not, or none. */
+/**
+ * The views ?only=<a,b> names, each follower's leader with it (FOLLOWS), in SHOTS order (every view without it), or null
+ * when it names one there is not, or none.
+ */
 export function shotsWanted(search: string): ShotName[] | null {
   const only = new URLSearchParams(search).get('only');
   if (only === null) return [...SHOTS];
   const names = only.split(',').map((s) => s.trim());
   if (names.some((n) => !SHOTS.some((s) => s === n))) return null;
-  return SHOTS.filter((s) => names.includes(s));
+  return SHOTS.filter((s) => names.includes(s) || names.some((n) => FOLLOWS[n as ShotName] === s));
 }
 
 /** Whether the page asked to draw bare (?bare=1, R3-11): the preset's route, but no finishing pass on it. */
@@ -485,6 +515,59 @@ export function rgbOf(rgba: Uint8ClampedArray): Rgb {
   const sum = [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) sum[k] += rgba[4 * i + k];
   return [round4(sum[0] / n / 255), round4(sum[1] / n / 255), round4(sum[2] / n / 255)];
+}
+
+/**
+ * The Husk's own contribution to a crop (the floor's N3): its colour in a view with the Husk (`withHusk`, husk-night-10's)
+ * less the same crop in its no-Husk twin (`twin`), channel by channel, to 4 places.
+ */
+export function washOf(withHusk: Rgb, twin: Rgb): Rgb {
+  return [round4(withHusk[0] - twin[0]), round4(withHusk[1] - twin[1]), round4(withHusk[2] - twin[2])];
+}
+
+/**
+ * The floor's hue rule (N3, binding) on a colour, a wash (washOf): it passes when G > 0, G ≥ 1.10 R and G ≥ 1.20 B, as
+ * products, so no channel at or under 0 is divided by. `gr` and `gb` are G/R and G/B to 3 places, null for a channel at
+ * or under 0.
+ */
+export function greenRule(c: Rgb): { gr: number | null; gb: number | null; pass: boolean } {
+  const [r, g, b] = c;
+  const over = (d: number): number | null => (d > 0 ? Math.round((g / d) * 1e3) / 1e3 : null);
+  return { gr: over(r), gb: over(b), pass: g > 0 && g >= 1.1 * r && g >= 1.2 * b };
+}
+
+/**
+ * What the no-Husk twin reads of the night on a frame (hideHerd): the night's Husks, the Husk figures shown and the
+ * herd's packed ones (its count) in the scene graph, the Husks' pool lights lit, and the clock.
+ */
+export interface TwinReading {
+  husks: number;
+  shown: number;
+  packed: number;
+  lit: number;
+  clock: TimePoint;
+}
+
+const clockText = (tp: TimePoint): string => `day ${tp.day} ${tp.phase} ${tp.t}`;
+
+/**
+ * The first fault in the twin's `readings` (the first taken just after the night's clear(), then one a frame read), by
+ * the frames in order, then the checks: a Husk in the night, a figure shown, a figure packed, a light lit, the clock
+ * moved since the clear. Null when there is none: no Husk has come back or risen, and the clock has stood still.
+ */
+export function twinFault(readings: readonly TwinReading[]): string | null {
+  if (readings.length === 0) return null;
+  const at = readings[0].clock;
+  for (const r of readings) {
+    if (r.husks > 0) return `a Husk is in the twin: the night has ${r.husks}`;
+    if (r.shown > 0) return `a Husk is in the twin: ${r.shown} figure${r.shown === 1 ? '' : 's'} shown`;
+    if (r.packed > 0) return `a Husk is in the twin: the herd packs ${r.packed}`;
+    if (r.lit > 0) return `a Husk is in the twin: ${r.lit} of its lights lit`;
+    if (r.clock.day !== at.day || r.clock.phase !== at.phase || r.clock.t !== at.t) {
+      return `the clock moved in the twin: ${clockText(at)} to ${clockText(r.clock)}`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -812,6 +895,10 @@ const viewCrops = new Map<string, () => readonly WorldPoint[]>();
 const discCrops = new Set<string>();
 /** The meshes the view's frame is read without as well (ShotReading.masked), if it asks; each view starts with none. */
 let viewMask: (() => readonly THREE.Mesh[]) | null = null;
+/** A check the view's every frame read runs first (the twin's, hideHerd): a throw skips the view with its reason. Each view starts with none. */
+let viewGuard: (() => void) | null = null;
+/** The view whose SHOT line was the last on this page just before the view being shot, or null (none, or it was skipped). */
+let shotBefore: ShotName | null = null;
 
 /** The corners of a box `half` m each side of (x, z) along (ux, uz), from `y0` m up to `y1` m: one face of it. */
 function face(x: number, z: number, ux: number, uz: number, half: number, y0: number, y1: number): WorldPoint[] {
@@ -1230,6 +1317,55 @@ async function risen(): Promise<void> {
 }
 
 /**
+ * What the no-Husk twin reads of the night now (TwinReading): the night's Husks and the clock, and from the scene graph
+ * the Husk figures shown, the herd's count (its meshes' instance count: what its last sync packed) and the pool's lights
+ * lit (the point lights of the core's colour, HuskPool's alone). Throws when the herd or its lights are not in the scene.
+ */
+function twinReading(game: Game): TwinReading {
+  const scene = game.view.scene, herd = scene.getObjectByName(HERD_NAME), core = new THREE.Color(CORE_COLOR);
+  if (!herd) throw new Error('the herd is not in the scene');
+  let shown = 0, packed = 0, lights = 0, lit = 0;
+  scene.traverse((o) => {
+    if (o instanceof HuskMesh && o.shown) shown++;
+    const l = o as THREE.PointLight;
+    if (!l.isPointLight || !l.color.equals(core)) return;
+    lights++;
+    if (l.intensity > 0) lit++;
+  });
+  if (lights === 0) throw new Error('the Husks\' lights are not in the scene');
+  for (const m of herd.children) if ((m as THREE.InstancedMesh).isInstancedMesh) packed = Math.max(packed, (m as THREE.InstancedMesh).count);
+  return { husks: game.night.husks.length, shown, packed, lit, clock: game.clock.timePoint() };
+}
+
+/**
+ * The no-Husk twin's herd hidden (the controller's ruling on I-1): the clock held (timeScale 0), then the night cleared,
+ * so no Husk is left to draw or light. Held, the clock stands at the night's t its pair left it at, short of the next
+ * wave (CONFIG.WAVE_TIMES), and the night's own Husks never come back: clear() keeps the night's spawned mark, and
+ * sync spawns a night's Husks once. Every frame read is checked against the first reading, taken just after the clear
+ * (twinFault, through viewGuard), so the earliest the twin can be shot on is the frame after it. Returns the clock's
+ * scale put back, which the run calls whatever becomes of the shot; a throw here puts it back first.
+ */
+function hideHerd(game: Game): () => Promise<void> {
+  const scale = game.timeScale;
+  try {
+    game.timeScale = 0;
+    game.night.clear();
+    const seen = [twinReading(game)];
+    viewGuard = () => {
+      seen.push(twinReading(game));
+      const why = twinFault(seen);
+      if (why) throw new Error(why);
+    };
+  } catch (e) {
+    game.timeScale = scale;
+    throw e;
+  }
+  return async () => {
+    game.timeScale = scale;
+  };
+}
+
+/**
  * The first cell outside the Yard, by open steps from `from`, that `wanted` takes, and the side the last step came in
  * by (from the cell before it); null if none is reached.
  */
@@ -1258,10 +1394,11 @@ export function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wante
  * (`husk`), the side wall level with it (`wall`, wallBeside), its core's middle (`coreMid`, F1-3) and its core's whole
  * disc (`coreDisc`, read as a disc), and the floor down
  * the middle at FLOOR_AT (`floor5`, `floor10`) where the Husk is not standing on it. The Husk is put back each frame until the picture is taken; the
- * next view's jump clears it.
+ * next view's jump clears it. Without `husk` (the no-Husk twin), the same view on the clock its pair left, with no jump,
+ * no Husk held and no rise waited for: the same eye, its `wall` and floor crops alone, and the herd hidden (hideHerd).
  */
-const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (game) => {
-  await jump(game, tp);
+const huskAt = (tp: TimePoint, metres: number, lantern = false, husk = true): View => async (game) => {
+  if (husk) await jump(game, tp);
   const walls = wallsAt(game.world, tp, game.run);
   const corridor = huskCorridor(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), huskDepths(metres));
   if (!corridor) throw new Error('no corridor near the north gate is long and straight enough');
@@ -1271,19 +1408,22 @@ const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (
   const [sx, sz] = SIDE_UNIT[wall.side];
   const wx = x + fx * wall.along + sx * WALL_FACE, wz = z + fz * wall.along + sz * WALL_FACE;
   stand(game, x, z, yaw, 0);
-  const stop = holdHusk(game, hx, hz, x, z);
+  const stop = husk ? holdHusk(game, hx, hz, x, z) : null;
   game.night.lanternOn = lantern;
-  viewCrops.set('husk', () => face(hx, hz, -fz, fx, TORSO.half, TORSO.y0, TORSO.y1));
+  if (husk) viewCrops.set('husk', () => face(hx, hz, -fz, fx, TORSO.half, TORSO.y0, TORSO.y1));
   viewCrops.set('wall', () => face(wx, wz, fx, fz, WALL_CROP_HALF, TORSO.y0, TORSO.y1));
-  viewCrops.set('coreMid', () => face(hx, hz, -fz, fx, CORE_MID_HALF, CORE_Y - CORE_MID_HALF, CORE_Y + CORE_MID_HALF));
-  const cx = hx - fx * CORE_FWD, cz = hz - fz * CORE_FWD; // the Husk faces the player, back up the corridor
-  viewCrops.set('coreDisc', () => face(cx, cz, -fz, fx, CORE_R, CORE_Y - CORE_R, CORE_Y + CORE_R));
-  discCrops.add('coreDisc');
+  if (husk) {
+    viewCrops.set('coreMid', () => face(hx, hz, -fz, fx, CORE_MID_HALF, CORE_Y - CORE_MID_HALF, CORE_Y + CORE_MID_HALF));
+    const cx = hx - fx * CORE_FWD, cz = hz - fz * CORE_FWD; // the Husk faces the player, back up the corridor
+    viewCrops.set('coreDisc', () => face(cx, cz, -fz, fx, CORE_R, CORE_Y - CORE_R, CORE_Y + CORE_R));
+    discCrops.add('coreDisc');
+  }
   for (const at of FLOOR_AT) {
     if (Math.abs(at - metres) < FLOOR_CLEAR) continue;
     const patch = floorPatch(x + fx * at, z + fz * at, fx, fz, FLOOR_HALF.along, FLOOR_HALF.across);
     viewCrops.set(`floor${at}`, () => patch);
   }
+  if (!stop) return hideHerd(game);
   await risen();
   return async () => stop();
 };
@@ -1739,6 +1879,11 @@ function views(): Record<ShotName, View> {
     'husk-night-30': huskAt(NIGHT, 30),
     'husk-night-34': huskAt(NIGHT, 34),
     'husk-night-36': huskAt(NIGHT, 36),
+    // Stage 5 Part B's no-Husk twin: husk-night-10 with the herd hidden, shot straight after it (FOLLOWS).
+    'husk-night-10-twin': async (game) => {
+      if (shotBefore !== FOLLOWS['husk-night-10-twin']) throw new Error('the twin must follow husk-night-10');
+      return huskAt(NIGHT, 10, false, false)(game);
+    },
     // Task 8's previews: the story's dark at night, the burn's Husk, EMBER's gate and burrow.
     'story-dark-night': async (game) => {
       await jump(game, NIGHT);
@@ -1839,6 +1984,7 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
     return out;
   };
   return () => {
+    viewGuard?.();
     ctx.drawImage(canvas, 0, 0, LUMA_W, LUMA_H);
     const { data } = ctx.getImageData(0, 0, LUMA_W, LUMA_H);
     const luma = lumaOf(data);
@@ -1918,15 +2064,20 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
   try {
     prepare(game, canvas);
     const read = frameReader(game, canvas), all = views();
+    let last: ShotName | null = null;
     const shoot = async (name: ShotName): Promise<void> => {
       viewCrops.clear();
       discCrops.clear();
       programsBefore = null;
       programsSeen = null;
       viewMask = null;
+      viewGuard = null;
+      shotBefore = last;
+      last = null;
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
         await taken(name, await settle(read));
+        last = name;
       } finally {
         // what the view left running (a scene held still) is put back on every path, the skip's too
         await after?.().catch((e: unknown) => {

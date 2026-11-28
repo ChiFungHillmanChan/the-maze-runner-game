@@ -14,6 +14,7 @@ import {
   gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, landmarkView, longIvyView, type ShotReading,
 } from '../../src/dev/shots';
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
+import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
 import { newRun } from '../../src/core/rules';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
@@ -91,10 +92,12 @@ test("the views Phase 4 needed after the new light come as one block after the v
   expect(shotsWanted('?shots=1&only=exit-day,shaft-night')).toEqual(['shaft-night', 'exit-day']);
 });
 
-test('shotOrder: the names as they come, the ending last (its morning light stays to the run\'s end)', () => {
+test('shotOrder: the names as they come, a follower straight after its leader, the ending last (its morning light stays to the run\'s end)', () => {
   expect(shotOrder(SHOTS).at(-1)).toBe('ending');
   expect(shotOrder(SHOTS).slice(0, 11)).toEqual(SHOTS.slice(0, 11)); // nothing before the ending moves
-  expect(shotOrder(SHOTS)).toEqual([...SHOTS.filter((n) => n !== 'ending'), 'ending']);
+  const led = (n: ShotName): boolean => FOLLOWS[n] !== undefined;
+  expect(shotOrder(SHOTS).filter((n) => !led(n))).toEqual([...SHOTS.filter((n) => n !== 'ending' && !led(n)), 'ending']);
+  expect(shotOrder(['husk-night-10-twin'])).toEqual(['husk-night-10-twin']); // a follower without its leader stays (and skips itself)
   expect([...shotOrder(SHOTS)].sort()).toEqual([...SHOTS].sort()); // none lost or added
   expect(shotOrder(['ending', 'base-dusk'])).toEqual(['base-dusk', 'ending']);
   expect(shotOrder(['base-dusk', 'exit-day'])).toEqual(['base-dusk', 'exit-day']);
@@ -343,36 +346,98 @@ test('R8-1: the night views measured against today, appended at the end of the v
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
   expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
 test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
   expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
 });
 
 test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
   expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
-  const later = T14_VIEWS.length + S3_T14_VIEWS.length;
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
   expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
   expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
 });
 
 test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
   expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
-  expect(SHOTS.slice(-T14_VIEWS.length - S3_T14_VIEWS.length, -S3_T14_VIEWS.length)).toEqual(T14_VIEWS);
+  const later = S3_T14_VIEWS.length + NIGHT_TWIN_VIEWS.length;
+  expect(SHOTS.slice(-T14_VIEWS.length - later, -later)).toEqual(T14_VIEWS);
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
 });
 
-test("stage 3 Task 14's views come last: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
+test("stage 3 Task 14's views come next: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
   expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
-  expect(SHOTS.slice(-S3_T14_VIEWS.length)).toEqual(S3_T14_VIEWS);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length - NIGHT_TWIN_VIEWS.length, -NIGHT_TWIN_VIEWS.length)).toEqual(S3_T14_VIEWS);
   expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
   expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
   expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
+});
+
+test("stage 5 Part B's no-Husk twin comes last: husk-night-10 with the herd hidden, shot straight after it", () => {
+  expect(NIGHT_TWIN_VIEWS).toEqual(['husk-night-10-twin']);
+  expect(SHOTS.slice(-NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
+  expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10' });
+  // the same view, huskAt's at the same night, depth and lantern, with no Husk
+  const src = source('dev/shots.ts');
+  expect(src).toContain("'husk-night-10': huskAt(NIGHT, 10),");
+  expect(src).toContain('huskAt(NIGHT, 10, false, false)(game)');
+});
+
+test('washOf: the Husk\'s own share of a crop, channel by channel', () => {
+  expect(washOf([0.05, 0.09, 0.14], [0.03, 0.06, 0.13])).toEqual([0.02, 0.03, 0.01]);
+});
+test('greenRule: G ≥ 1.10 R and G ≥ 1.20 B, never dividing by a dark channel', () => {
+  expect(greenRule([0.02, 0.03, 0.01])).toEqual({ gr: 1.5, gb: 3, pass: true });
+  expect(greenRule([0.049, 0.095, 0.142]).pass).toBe(false);          // G/B 0.669
+  expect(greenRule([0.02, 0.0221, 0.0184]).pass).toBe(true);          // just over 1.10 and 1.20
+  expect(greenRule([-0.002, 0.02, 0])).toEqual({ gr: null, gb: null, pass: true });
+  expect(greenRule([0.01, 0, 0.01]).pass).toBe(false);                // no green at all
+});
+test('a twin and its pair share one page: asking for the twin shoots both, back to back', () => {
+  expect(shotOrder(shotsWanted('?only=husk-night-10-twin')!)).toEqual(['husk-night-10', 'husk-night-10-twin']);
+  const all = shotOrder([...SHOTS]);
+  expect(all.indexOf('husk-night-10-twin')).toBe(all.indexOf('husk-night-10') + 1);
+  expect(shotsWanted('?only=husk-night-10')).toEqual(['husk-night-10']); // the pair alone is as before
+});
+
+describe('twinFault: the twin\'s guard on each frame it reads, the first reading taken just after the night\'s clear()', () => {
+  const at = { day: 1, phase: 'night', t: 12 } as const;
+  const clean: TwinReading = { husks: 0, shown: 0, packed: 0, lit: 0, clock: at };
+
+  test('none on a clean twin: no Husk, no figure shown or packed, no light lit, the clock where the clear left it', () => {
+    expect(twinFault([clean, { ...clean, clock: { ...at } }, clean])).toBeNull();
+  });
+  test.each([
+    ['the night has a Husk', { husks: 1 }, 'a Husk is in the twin: the night has 1'],
+    ['a figure is shown', { shown: 1 }, 'a Husk is in the twin: 1 figure shown'],
+    ['a figure is packed', { packed: 2 }, 'a Husk is in the twin: the herd packs 2'],
+    ['a light is lit', { lit: 1 }, 'a Husk is in the twin: 1 of its lights lit'],
+    ['the clock moved since the clear', { clock: { ...at, t: 12.02 } }, 'the clock moved in the twin: day 1 night 12 to day 1 night 12.02'],
+  ] as const)('a fault when %s, on any frame read', (_, fault, why) => {
+    expect(twinFault([clean, clean])).toBeNull();
+    expect(twinFault([clean, { ...clean, ...fault }, clean])).toBe(why);
+  });
+  test('the first fault: by the frames in order, then the checks in order', () => {
+    expect(twinFault([clean, { ...clean, clock: { ...at, t: 13 } }, { ...clean, lit: 1 }])).toBe('the clock moved in the twin: day 1 night 12 to day 1 night 13');
+    expect(twinFault([clean, { ...clean, lit: 1, husks: 1 }])).toBe('a Husk is in the twin: the night has 1');
+  });
+  test('the capture moment: the clock held, then the night cleared, then its first reading; every frame read after it checked', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('function hideHerd(');
+    expect(start).toBeGreaterThan(-1);
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    const steps = ['game.timeScale = 0;', 'game.night.clear();', 'const seen = [twinReading(game)];', 'viewGuard = '].map((s) => body.indexOf(s));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    const reader = text.slice(text.indexOf('function frameReader('), text.indexOf('\n}\n', text.indexOf('function frameReader(')));
+    expect(reader).toContain('viewGuard?.();');
+  });
 });
 
 describe('stage 3 Task 14\'s picture checks (fix round 1): on a maze walled everywhere but where opened', () => {
