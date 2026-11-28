@@ -4,11 +4,12 @@ import { paintSliced } from './paintSlices';
 import type { PaintReply, PaintRequest } from './paintWorker';
 
 // The session's painted textures and texture sets, each by its key, got ready from page start so a run's start never
-// paints (makeTextures reads them here). Each texture comes from the browser's cache if it is there; else a worker
-// paints it, and it is put in the cache for the next start; else (no worker, or one that fails) it is painted on this
-// thread in short slices, in the page's idle moments. Whatever fails, prepare() goes on to the next way, and never
+// paints (makeTextures and the Surfaces read them here). Each texture comes from the browser's cache if it is there; else
+// a worker paints it, and it is put in the cache for the next start; else (no worker, or one that fails) it is painted on
+// this thread in short slices, in the page's idle moments. Whatever fails, prepare() goes on to the next way, and never
 // rejects. A worker slow to answer is waited for in the page's free time, not the wall clock's, and an answer that comes
-// after it was given up is still used.
+// after it was given up is still used. Every prepare's keys join one queue, got ready one at a time by one worker: a
+// prepare while another is at work (the Surfaces' sets while main.ts's textures paint) never starts a second.
 
 export interface PaintWorker {
   paint(key: PaintKey): Promise<Uint8Array<ArrayBuffer>>;
@@ -27,11 +28,21 @@ export interface BankDeps {
    * the uploads are paced by. Without it (Node) each animation frame counts as a draw.
    */
   draws?(): number;
+  /** Runs `fn` on the next animation frame, for the uploads: requestAnimationFrame by default (a test gives its own). */
+  frame?(fn: () => void): void;
+}
+
+/**
+ * Why a worker's paint failed when the worker is well and its painter threw (its own error answer): that key alone
+ * fails, as it would on this thread, and the worker paints the rest.
+ */
+export class PainterError extends Error {
+  override name = 'PainterError';
 }
 
 /**
  * How long one paint of up to 512 × 512 texels may take in the worker, its script's download included, before the
- * worker is given up for the session and the textures are painted in slices here: a worker that never answers (a fetch
+ * worker is given up and the textures still to come are painted in slices here: a worker that never answers (a fetch
  * stalled on a poor network) would otherwise hold every texture at its stand-in colour. It is the page's free time,
  * counted in turns (WORKER_TURN_MS), not the wall clock's. A bigger texture set is given longer, in proportion
  * (paintWait).
@@ -85,6 +96,26 @@ function within(answer: Answer, ms: number): Promise<Uint8Array<ArrayBuffer> | n
   });
 }
 
+/** A whenReady's two ways to hear: the bytes, or that the key failed. */
+interface Listener {
+  readonly ready: (data: Uint8Array<ArrayBuffer>) => void;
+  readonly failed: (() => void) | undefined;
+}
+
+/** A key being got ready: `done` resolves once it is in hand, has failed, or was let go (free). */
+interface Pending {
+  readonly done: Promise<void>;
+  readonly finish: () => void;
+}
+
+function pending(): Pending {
+  let finish: () => void = () => {};
+  const done = new Promise<void>((resolve) => (finish = resolve));
+  return { done, finish };
+}
+
+const NOTHING = (): void => {};
+
 /** Whether bytes are a whole texture of that shape: w · h · 4 for each of its maps. */
 const fits = (data: Uint8Array, { w, h, maps }: PaintShape): boolean => data.length === w * h * 4 * maps;
 
@@ -101,75 +132,118 @@ function closeOnce(worker: PaintWorker): () => void {
 export class TextureBank {
   /** How many textures came from each way, for the dev console's line. */
   readonly from = { cache: 0, worker: 0, slices: 0 };
+  /** The keys in hand. */
   private readonly bytes = new Map<PaintKey, Uint8Array<ArrayBuffer>>();
-  private readonly waiting = new Map<PaintKey, ((data: Uint8Array<ArrayBuffer>) => void)[]>();
-  /** Every key a prepare has been given: each is got ready once, however often it is asked for. */
-  private readonly asked = new Set<PaintKey>();
-  /** Textures that started in their stand-in colour take their pixels through this, a pair to a draw (UploadPacer). */
+  /** The keys whose painter threw: not tried again, unless let go (free) and asked for anew. */
+  private readonly failed = new Set<PaintKey>();
+  /** The keys asked for and not yet in hand: queued, or at work. */
+  private readonly pending = new Map<PaintKey, Pending>();
+  /** The keys still to begin, in the order they were asked for. */
+  private readonly queue: PaintKey[] = [];
+  private pumping = false;
+  private readonly waiting = new Map<PaintKey, Listener[]>();
+  /** Textures that started in their stand-in colour take their pixels through this, a few a draw by their cost (UploadPacer). */
   readonly uploads: UploadPacer;
   private tookMs = 0;
 
   constructor(private readonly deps: BankDeps) {
-    this.uploads = new UploadPacer(deps.draws ? () => deps.draws!() : null);
+    this.uploads = new UploadPacer(deps.draws ? () => deps.draws!() : null, deps.frame ? (fn) => deps.frame!(fn) : nextFrame);
   }
 
   /**
-   * Gets each texture ready, one at a time: the cache, then the worker, then slices on this thread. A key asked for
-   * already (earlier in the list, or by a prepare before, done or still at work) is passed by. Never rejects.
+   * Gets each key ready that no prepare has been given yet: they join the one queue, got ready in order by one run (the
+   * cache, then the worker, then slices on this thread), which a prepare while it is at work adds to. Resolves once every
+   * key in the list is in hand, has failed, or was let go: a key another prepare asked for is waited for, not painted
+   * again. Never rejects.
    */
-  async prepare(keys: readonly PaintKey[]): Promise<void> {
-    const mine: PaintKey[] = [];
+  prepare(keys: readonly PaintKey[]): Promise<void> {
+    const waits: Promise<void>[] = [];
     for (const key of keys) {
-      if (this.asked.has(key)) continue;
-      this.asked.add(key);
-      mine.push(key);
-    }
-    if (mine.length === 0) return;
-    const started = this.deps.now();
-    const cache = await this.deps.cache.catch(() => null);
-    let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
-    let closeLate: (() => void) | null = null; // closes a worker given up on, once its answer is in or prepare ends
-    for (const key of mine) {
-      try {
-        const shape = paintShape(key); // a key no painter knows (a bug) throws here, and asks nothing of the worker
-        let data = cache ? await cache.get(key).catch(() => null) : null;
-        if (data && fits(data, shape)) {
-          this.from.cache++;
-        } else {
-          data = null;
-          let late: Answer | null = null;
-          if (worker === undefined) worker = this.startWorker();
-          if (worker) {
-            const answer: Answer = worker.paint(key).then((d) => (fits(d, shape) ? d : null), () => null);
-            const heard = await within(answer, paintWait(key, shape));
-            if (heard && heard !== NO_ANSWER) {
-              data = heard;
-              this.from.worker++;
-            } else {
-              // Not asked again. A failure or an answer of the wrong length closes it now. With no answer in its
-              // wait it is kept open for that one, which this texture still takes if it comes while the slices paint
-              // it (a worker that was only slow): closed once it is in, or when prepare ends.
-              if (heard === NO_ANSWER) {
-                late = answer;
-                closeLate = closeOnce(worker);
-                void answer.then(closeLate);
-              } else {
-                worker.close();
-              }
-              worker = null;
-            }
-          }
-          if (!data) data = await this.paintHere(key, late);
-          cache?.put(key, data).catch(() => undefined);
-        }
-        this.settle(key, data);
-      } catch {
-        // A painter that throws (a bug): that texture keeps its stand-in colour, and the rest go on.
+      let job = this.pending.get(key);
+      if (!job && !this.bytes.has(key) && !this.failed.has(key)) {
+        job = pending();
+        this.pending.set(key, job);
+        this.queue.push(key);
       }
+      if (job) waits.push(job.done);
     }
-    worker?.close();
-    closeLate?.();
-    this.tookMs += this.deps.now() - started;
+    if (this.queue.length > 0 && !this.pumping) void this.pump();
+    return Promise.all(waits).then(NOTHING);
+  }
+
+  /**
+   * Gets the queue's keys ready, one at a time, until it is empty: the keys a prepare adds while it runs go on the same
+   * worker, which is started once a key is not in the cache and closed when the queue is done.
+   */
+  private async pump(): Promise<void> {
+    this.pumping = true;
+    let since = this.deps.now(); // the run's time is counted as each key is in, so a prepare that resolves sees its own
+    try {
+      const cache = await this.deps.cache.catch(() => null);
+      let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
+      let closeLate: (() => void) | null = null; // closes a worker given up on, once its answer is in or the run ends
+      for (let key = this.queue.shift(); key !== undefined; key = this.queue.shift()) {
+        const job = this.pending.get(key);
+        if (!job) continue; // let go before its turn
+        let data: Uint8Array<ArrayBuffer> | null = null;
+        try {
+          const shape = paintShape(key); // a key no painter knows (a bug) throws here, and asks nothing of the worker
+          data = cache ? await cache.get(key).catch(() => null) : null;
+          if (data && fits(data, shape)) {
+            this.from.cache++;
+          } else {
+            data = null;
+            let late: Answer | null = null;
+            if (worker === undefined) worker = this.startWorker();
+            if (worker) {
+              let threw = false; // the worker is well; its painter threw
+              const answer: Answer = worker.paint(key).then(
+                (d) => (fits(d, shape) ? d : null),
+                (e: unknown) => ((threw = e instanceof PainterError), null),
+              );
+              const heard = await within(answer, paintWait(key, shape));
+              if (heard && heard !== NO_ANSWER) {
+                data = heard;
+                this.from.worker++;
+              } else if (threw) {
+                throw new Error(`${key}: its painter threw in the worker`); // painted here it would throw the same
+              } else {
+                // Not asked again. A failure or an answer of the wrong length closes it now. With no answer in its
+                // wait it is kept open for that one, which this texture still takes if it comes while the slices
+                // paint it (a worker that was only slow): closed once it is in, or when the run ends.
+                if (heard === NO_ANSWER) {
+                  late = answer;
+                  closeLate = closeOnce(worker);
+                  void answer.then(closeLate);
+                } else {
+                  worker.close();
+                }
+                worker = null;
+              }
+            }
+            if (!data) data = await this.paintHere(key, late);
+            cache?.put(key, data).catch(() => undefined);
+          }
+        } catch {
+          data = null; // a painter that throws (a bug): that texture keeps its stand-in colour, and the rest go on
+        }
+        if (this.pending.get(key) === job) {
+          // Still wanted (not let go while it painted): in hand, or failed.
+          this.pending.delete(key);
+          if (data) this.settle(key, data);
+          else this.fail(key);
+        }
+        const now = this.deps.now();
+        this.tookMs += now - since;
+        since = now;
+        job.finish();
+      }
+      worker?.close();
+      closeLate?.();
+    } finally {
+      this.tookMs += this.deps.now() - since;
+      this.pumping = false;
+    }
   }
 
   /** The texture's bytes, when they are in hand. */
@@ -177,13 +251,46 @@ export class TextureBank {
     return this.bytes.get(key) ?? null;
   }
 
-  /** Calls `fn` with the texture's bytes: now, when they are in hand, else once they are. */
-  whenReady(key: PaintKey, fn: (data: Uint8Array<ArrayBuffer>) => void): void {
+  /**
+   * Calls `fn` with the texture's bytes: now, when they are in hand, else once they are; or `failed` (now, or once it
+   * is so) if its painter throws. Returns a function that cancels it: neither is called after.
+   */
+  whenReady(key: PaintKey, fn: (data: Uint8Array<ArrayBuffer>) => void, failed?: () => void): () => void {
     const data = this.bytes.get(key);
-    if (data) return fn(data);
+    if (data) {
+      fn(data);
+      return NOTHING;
+    }
+    if (this.failed.has(key)) {
+      failed?.();
+      return NOTHING;
+    }
+    const one: Listener = { ready: fn, failed };
     const list = this.waiting.get(key);
-    if (list) list.push(fn);
-    else this.waiting.set(key, [fn]);
+    if (list) list.push(one);
+    else this.waiting.set(key, [one]);
+    return () => {
+      const now = this.waiting.get(key);
+      const at = now ? now.indexOf(one) : -1;
+      if (at < 0) return;
+      now!.splice(at, 1);
+      if (now!.length === 0) this.waiting.delete(key);
+    };
+  }
+
+  /**
+   * Lets a key go, the other size of a set once a Texture quality change is in: its bytes, or its failure; a paint not
+   * yet begun is not begun, and one at work is dropped as it lands (its cache record is still written). Asked for again,
+   * it is got again, from the cache if it is there. Kept while a whenReady waits for it.
+   */
+  free(key: PaintKey): void {
+    if (this.waiting.has(key)) return;
+    this.bytes.delete(key);
+    this.failed.delete(key);
+    const job = this.pending.get(key);
+    if (!job) return;
+    this.pending.delete(key);
+    job.finish();
   }
 
   /** What prepare did, for the dev console: "7 cached (3 ms)". */
@@ -237,15 +344,25 @@ export class TextureBank {
 
   private settle(key: PaintKey, data: Uint8Array<ArrayBuffer>): void {
     this.bytes.set(key, data);
+    this.tell(key, (one) => one.ready(data));
+  }
+
+  private fail(key: PaintKey): void {
+    this.failed.add(key);
+    this.tell(key, (one) => one.failed?.());
+  }
+
+  /** Tells everyone waiting for `key`, once: one that throws is reported as uncaught, and the others still hear. */
+  private tell(key: PaintKey, how: (one: Listener) => void): void {
     const list = this.waiting.get(key);
     if (!list) return;
     this.waiting.delete(key);
-    for (const fn of list) {
+    for (const one of list) {
       try {
-        fn(data);
+        how(one);
       } catch (e) {
         queueMicrotask(() => {
-          throw e; // reported as uncaught, and the other textures still take their bytes
+          throw e;
         });
       }
     }
@@ -280,7 +397,7 @@ export function startPaintWorker(): PaintWorker {
     if (!one) return;
     asked.delete(reply.id);
     if ('data' in reply) one.done(reply.data);
-    else one.fail(new Error(reply.error));
+    else one.fail(new PainterError(reply.error)); // the worker's own answer: its painter threw, the worker is well
   };
   worker.onerror = (e) => {
     e.preventDefault(); // the textures are painted here instead: not an error of the page's
@@ -326,7 +443,10 @@ export function pageBankDeps(rest: () => Promise<void>, draws: () => number, dev
   };
 }
 
-/** At most this many of the bank's late textures are uploaded on one draw (§5.3). */
+/**
+ * The most upload one draw takes of the bank's late textures (§5.3), in cost: a legacy texture costs 1, so two a draw;
+ * a set's map costs max(0.25, w·h / 512²) (Surfaces' uploadCost), so two maps of 512 × 512 or eight of 256 × 256.
+ */
 export const UPLOADS_PER_DRAW = 2;
 /**
  * Draws a released texture may go without being uploaded before the next ones go ahead of it: nothing draws it (the
@@ -336,14 +456,14 @@ export const UPLOADS_PER_DRAW = 2;
 export const UPLOAD_WAIT_DRAWS = 3;
 
 /**
- * Lets textures take their pixels a pair at a time, in order: the next pair only once the last pair has been uploaded
- * (three calls Texture.onUpdate as the renderer uploads one, on a draw that shows it) or UPLOAD_WAIT_DRAWS draws have
- * gone without it. It counts draws, not animation frames: a capped frame rate draws on some frames only, and a held view
+ * Lets textures take their pixels a few at a time, in order, at most UPLOADS_PER_DRAW of cost a draw (one dearer than
+ * that goes alone): the next few only once the last have been uploaded (three calls Texture.onUpdate as the renderer
+ * uploads one, on a draw that shows it) or UPLOAD_WAIT_DRAWS draws have gone without it. It counts draws, not animation frames: a capped frame rate draws on some frames only, and a held view
  * now and then, so a texture released on a frame with no draw waits for the next draw with no more than one other.
  * Checked once an animation frame while textures wait; nothing is allocated per frame.
  */
 export class UploadPacer {
-  private readonly queue: ((uploaded: () => void) => void)[] = [];
+  private readonly queue: { readonly take: (uploaded: () => void) => void; readonly cost: number }[] = [];
   /** Released and not uploaded yet. */
   private waiting = 0;
   /** Which release the waiting ones belong to: an upload heard after its pair was given up on counts for nothing. */
@@ -358,9 +478,12 @@ export class UploadPacer {
     private readonly frame: (fn: () => void) => void = nextFrame,
   ) {}
 
-  /** Queues `take`, which puts a texture's pixels in, marks it for upload, and calls `uploaded` once it is uploaded. */
-  add(take: (uploaded: () => void) => void): void {
-    this.queue.push(take);
+  /**
+   * Queues `take`, which puts a texture's pixels in, marks it for upload, and calls `uploaded` once it is uploaded.
+   * `cost`: its share of a draw's UPLOADS_PER_DRAW (a texture of up to 512 × 512 is 1).
+   */
+  add(take: (uploaded: () => void) => void, cost = 1): void {
+    this.queue.push({ take, cost });
     if (this.asked) return;
     this.asked = true;
     this.frame(this.tick);
@@ -377,10 +500,15 @@ export class UploadPacer {
       this.waiting = 0;
       const batch = ++this.batch;
       this.releasedAt = this.drawn();
-      for (let n = 0; n < UPLOADS_PER_DRAW && this.queue.length > 0; n++) {
+      let spent = 0;
+      while (this.queue.length > 0) {
+        const { take, cost } = this.queue[0];
+        if (spent > 0 && spent + cost > UPLOADS_PER_DRAW) break;
+        this.queue.shift();
+        spent += cost;
         this.waiting++;
         try {
-          this.queue.shift()!(() => {
+          take(() => {
             if (batch === this.batch && this.waiting > 0) this.waiting--;
           });
         } catch (e) {
