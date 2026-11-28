@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
@@ -16,11 +16,12 @@ import {
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
 import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
 import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
-import { envLine, heldAt, hideHerd, leaderFault, viewTurn } from '../../src/dev/shots';
+import { envLine, heldAt, hideHerd, jump, leaderFault, twinReading, viewTurn } from '../../src/dev/shots';
 import { allRisen } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { grassShare } from '../../src/render/gfx/paint/baseMask';
 import type { Game } from '../../src/game/Game';
+import type { TimePoint } from '../../src/core/clock';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { CORE_COLOR } from '../../src/render/husk/pure/frame';
 import { newRun } from '../../src/core/rules';
@@ -1156,4 +1157,60 @@ test('every view that shows a Husk waits for it to stand (untilRisen), not a fix
   }
   expect(text).toContain("'ember-gate': emberGate(EMBER),");
   expect(text).toContain("'ember-burrow': emberBurrow(EMBER),");
+});
+
+// --- Stage 5 Part B, fix round 2 --------------------------------------------------------------------------------
+
+describe('a dawn track point is clear of the night before it, on a held light (review 2, Important 1)', () => {
+  /**
+   * A game as the track's corridor leaves it on a held light (no far jump): the clock at the time point jumped to, and
+   * a night whose debugSpawn puts a Husk out with its figure packed and its light lit, and whose clear() takes them all
+   * back, as HuskPool.release does (the twin's run read 0 shown, packed and lit just after a clear).
+   */
+  function trackGame(): Game {
+    const t = twinGame();
+    const mesh = t.game.view.scene.getObjectByName(HERD_NAME)!.children[0] as THREE.InstancedMesh;
+    let at: { day: number; phase: string; t: number } = { day: 1, phase: 'day', t: 0 };
+    Object.assign(t.game, {
+      clock: { jumpTo: (tp: typeof at) => { at = { ...tp }; }, timePoint: () => ({ ...at }) },
+      night: {
+        husks: t.husks,
+        lanternOn: false,
+        debugSpawn: () => { t.husks.push({}); mesh.count = t.husks.length; t.light.intensity = 2; },
+        clear: () => { t.husks.length = 0; mesh.count = 0; t.light.intensity = 0; },
+      },
+    });
+    return t.game;
+  }
+  /** corridor()'s way at a point: the jump, then at night its two Husks, never taken back. */
+  const corridorLike = (tp: TimePoint) => async (game: Game): Promise<void> => {
+    await jump(game, tp);
+    if (tp.phase === 'night') for (let i = 0; i < 2; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
+  };
+  const night: TimePoint = { day: 1, phase: 'night', t: 12 };
+  const read = (game: Game) => {
+    const { husks, shown, packed, lit } = twinReading(game, 0);
+    return { husks, shown, packed, lit };
+  };
+  const shoot = async (game: Game, tp: TimePoint): Promise<void> => {
+    const after = await heldAt(tp, corridorLike)(game);
+    await after?.();
+  };
+
+  test('night 12, then dawn 3: no Husk shown, packed or lit at dawn, the same as dawn shot first', async () => {
+    vi.stubGlobal('requestAnimationFrame', (f: (t: number) => void) => setTimeout(() => f(performance.now()), 0));
+    try {
+      const after = trackGame();
+      await shoot(after, night);
+      expect(read(after)).toEqual({ husks: 2, shown: 0, packed: 2, lit: 1 }); // the night point's two, left behind
+      await shoot(after, DAWN_INFO);
+      const first = trackGame();
+      await shoot(first, DAWN_INFO);
+      expect(read(after)).toEqual({ husks: 0, shown: 0, packed: 0, lit: 0 });
+      expect(read(after)).toEqual(read(first));
+      expect(after.clock.timePoint()).toEqual(DAWN_INFO);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

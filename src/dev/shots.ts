@@ -1213,13 +1213,14 @@ const FAR_FRAMES = 2;
 
 /**
  * The clock at `tp`, the lantern out, and at night none but the Husks a view asks for: the night's own rise at the first
- * step after the jump (NightFlow.sync), and are cleared after it, so each view is the same whatever was shot before it.
+ * step after the jump (NightFlow.sync), and are cleared after it, so each view is the same whatever was shot before it;
+ * at dawn none at all (a day or a dusk sync clears them itself).
  * A live light from the sky (envSeen) bakes `tp`'s sky afresh: the clock goes to farFrom(tp) for FAR_FRAMES first, so
  * the jump to `tp` is a jump to it too, and no map of the view before is left on the scene (M-3); held, the maps are
  * the build's whatever the order. The bakes told of as it ends are marked (jumpBakes): at night, after its three
  * frames, so a live jump's own two (each told of on the frame after it) are in the mark.
  */
-async function jump(game: Game, tp: TimePoint): Promise<void> {
+export async function jump(game: Game, tp: TimePoint): Promise<void> {
   if (envSeen === 'live') {
     game.clock.jumpTo(farFrom(tp));
     await frames(FAR_FRAMES);
@@ -1230,6 +1231,9 @@ async function jump(game: Game, tp: TimePoint): Promise<void> {
     await frames(3);
     game.night.clear();
   }
+  // A dawn is cleared too: NightFlow.sync leaves the Husks alone at dawn (the game's own dawn sends them down), and a
+  // jump brings no dawn, so a night view's Husks would stand in a dawn view after it (review 2).
+  if (tp.phase === 'dawn') game.night.clear();
   jumpBakes = envBakes;
 }
 
@@ -1635,12 +1639,12 @@ async function untilRisen(game: Game, limitMs: number): Promise<void> {
 }
 
 /**
- * What the no-Husk twin reads of the night now (TwinReading): the night's Husks and the clock, and from the scene graph
+ * What the no-Husk twin (and a dawn view's test) reads of the night now (TwinReading): the night's Husks and the clock, and from the scene graph
  * the Husk figures shown, the herd's count (its meshes' instance count: what its last sync packed) and the pool's lights
  * lit (the point lights of the core's colour, HuskPool's alone), with `bakes` as told. Throws when the herd or its
  * lights are not in the scene.
  */
-function twinReading(game: Game, bakes: number): TwinReading {
+export function twinReading(game: Game, bakes: number): TwinReading {
   const scene = game.view.scene, herd = scene.getObjectByName(HERD_NAME), core = new THREE.Color(CORE_COLOR);
   if (!herd) throw new Error('the herd is not in the scene');
   let shown = 0, packed = 0, lights = 0, lit = 0;
