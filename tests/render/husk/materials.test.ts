@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { LOOK_DEVICE } from '../../../src/dev/look';
-import { STOCK_TONEMAPPING } from '../../../src/render/gfx/fogFirst';
+import { FOG_FIRST_TONEMAPPING, FOG_TAIL, STOCK_TONEMAPPING } from '../../../src/render/gfx/fogFirst';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y } from '../../../src/render/husk/pure/frame';
-import { CORE_I, CRACK, HALO, fogLeft, glowPeak, haloA, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
+import { CORE_I, CRACK, HALO, fogLeft, glowPeak, haloA, holeAt, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
 import {
   HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, glf, huskHears, huskMaterials, type HuskMaterials,
 } from '../../../src/render/husk/materials';
@@ -369,11 +369,30 @@ describe('the core and the halo', () => {
     expect(halo.vertexShader).toContain('uniform float fogDensity;');
     expect(halo.vertexShader).toContain(HALO_FOG);
     expect(halo.vertexShader).toContain('vAtt = haloFog( z );');
-    // HALO_FOG is three's FogExp2 factor at the view depth: fogLeft without a tail (Task 8 adds FOG_TAIL here).
+    // HALO_FOG is three's FogExp2 factor at the view depth, short of the tail (Task 8's tail: the next test).
     const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
-    const haloFog = new Function('fogDensity', 'z', body) as (d: number, z: number) => number;
-    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z)).toBeCloseTo(fogLeft(z, d, null), 12);
+    const haloFog = new Function('fogDensity', 'z', 'smoothstep', body) as (d: number, z: number, s: typeof smoothstep) => number;
+    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z, smoothstep)).toBeCloseTo(fogLeft(z, d, null), 12);
     expect(HALO_FOG).toMatch(/^float haloFog\( float z \) \{/);
+  });
+
+  test('the halo fades as the core does: its attenuation is fogLeft with FOG_TAIL\'s two numbers', () => {
+    const { halo, core } = huskMaterials();
+    // FOG_TAIL written in as constants (no new uniform), the same two numbers fog first's chunk fades the core by.
+    expect(HALO_FOG).toContain(`* ( 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(FOG_TAIL.to)}, x ) )`);
+    expect(FOG_FIRST_TONEMAPPING).toContain(`smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * vFogDepth )`);
+    expect(halo.vertexShader).toContain(HALO_FOG);
+    expect(Object.keys(halo.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI', 'uSize']);
+    // The shader's own function, run: fogLeft(z, density, FOG_TAIL) at every depth, through the tail and past it.
+    const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
+    const haloFog = new Function('fogDensity', 'z', 'smoothstep', body) as (d: number, z: number, s: typeof smoothstep) => number;
+    const night = 0.05824;
+    for (const [d, z] of [[night, 3], [night, 10], [night, 20], [night, 31.7], [night, 32], [night, 33.5], [night, 34.8], [night, 40], [0.03, 31], [0.00025, 5]]) {
+      expect(haloFog(d, z, smoothstep), `${d} at ${z} m`).toBeCloseTo(fogLeft(z, d, FOG_TAIL), 12);
+    }
+    expect(haloFog(night, FOG_TAIL.to / night, smoothstep)).toBe(0); // gone where the core is
+    expect(fogLeft(FOG_TAIL.to / night, night, FOG_TAIL)).toBe(0);
+    expect(core.fragmentShader).toContain('#include <tonemapping_fragment>'); // the core takes the tail through fog first's chunk
   });
 
   test('the halo has fog uniforms to write: fogColor, fogDensity, fogNear and fogFar are its own clones, not UniformsLib\'s objects', () => {
@@ -396,35 +415,40 @@ describe('the core and the halo', () => {
     expect(halo.uniforms.uSize.value).toBe(HALO.size);
   });
 
-  test('the halo has its hole over the core\'s disc: HALO.hole written into its shader, the weight haloA\'s at r 0, the hole, 1.3 × the hole and 1', () => {
-    const { halo } = huskMaterials(), fs = halo.fragmentShader;
-    const hole = Number(/const float HALO_HOLE = ([\d.]+);/.exec(fs)![1]);
-    expect(hole).toBe(HALO.hole);
-    expect(fs).toContain('hole = HALO_HOLE * vStretch;');
-    // The weight, evaluated from the shader's own line, on the view axis (vStretch 1).
+  test('the halo\'s hole is the core\'s own disc (ruling 3): HALO_EDGE written in, vHole holeAt\'s from the shader\'s own line, the weight haloA\'s on the axis', () => {
+    const { halo } = huskMaterials(), fs = halo.fragmentShader, vs = halo.vertexShader;
+    expect(Number(/const float HALO_EDGE = ([\d.]+);/.exec(fs)![1])).toBe(HALO.edge);
+    expect(fs).not.toContain('HALO_HOLE');
+    // The hole's radius, the vertex shader's own line run: holeAt at every distance. No uniform: CORE_R written in, uSize the card's.
+    const holeExpr = /vHole = ([^;]+);/.exec(vs)![1];
+    const holeOf = new Function('d', 'uSize', 'sqrt', 'max', 'min', `return ${holeExpr};`) as
+      (d: number, size: number, sq: typeof Math.sqrt, mx: typeof Math.max, mn: typeof Math.min) => number;
+    for (const m of [1, 1.5, 3, 10, 12, 20, 35]) expect(holeOf(m, HALO.size, Math.sqrt, Math.max, Math.min), `${m} m`).toBeCloseTo(holeAt(m), 12);
+    // The weight, the fragment's own line run, on the view axis (q = vUv, r its length).
     const expr = /float a = ([^;]+);/.exec(fs)![1];
-    expect(expr).toBe('exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( hole, hole * 1.3, r )');
-    const weight = new Function('r', 'r2', 'hole', 'exp', 'smoothstep', `return ${expr};`) as
-      (r: number, r2: number, hole: number, exp: (x: number) => number, s: typeof smoothstep) => number;
-    const a = (r: number): number => weight(r, r * r, hole, Math.exp, smoothstep);
-    for (const r of [0, HALO.hole, 1.3 * HALO.hole, 0.3, 0.5, 0.8, 1]) expect(a(r), `r ${r}`).toBeCloseTo(haloA(r), 12);
-    expect(a(0)).toBe(0);
-    expect(a(HALO.hole)).toBe(0);
-    // The hole's outer edge (ruling 2): at 1.3 × the hole the weight is the mockup's whole exp(−r² · 6), r = 0.1625.
-    expect(1.3 * HALO.hole).toBeCloseTo(0.1625, 12);
-    expect(haloA(1.3 * HALO.hole)).toBeCloseTo(Math.exp(-(0.1625 ** 2) * 6), 12);
-    expect(a(1)).toBe(0);
-    expect(HALO.hole).toBeCloseTo(CORE_R / HALO.size, 12);
+    expect(expr).toBe('exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( vHole * HALO_EDGE, vHole, r )');
+    const weight = new Function('r', 'r2', 'vHole', 'HALO_EDGE', 'exp', 'smoothstep', `return ${expr};`) as
+      (r: number, r2: number, hole: number, edge: number, exp: (x: number) => number, s: typeof smoothstep) => number;
+    for (const m of [3, 12]) {
+      const hole = holeAt(m);
+      for (const r of [0, 0.5 * hole, HALO.edge * hole, 0.9 * hole, hole, 1.3 * hole, 0.3, 0.5, 0.8, 1]) {
+        expect(weight(r, r * r, hole, HALO.edge, Math.exp, smoothstep), `${m} m, r ${r}`).toBeCloseTo(haloA(r, hole), 12);
+      }
+    }
+    expect(Object.keys(halo.uniforms)).not.toContain('uHole');
   });
 
-  test('off the view axis the hole and the fog follow the core (ruling 1): the hole stretched by d / −c.z, the fog by the view depth', () => {
-    const vs = huskMaterials().halo.vertexShader;
+  test('off the view axis the hole follows the core\'s ellipse (ruling 1, ledger 98): stretched by d / −c.z along the way out from the axis only; the fog by the view depth', () => {
+    const { halo } = huskMaterials(), vs = halo.vertexShader, fs = halo.fragmentShader;
     expect(vs).toContain('float d = length( c.xyz ), z = max( - c.z, 1e-3 );');
     expect(vs).toContain('vStretch = d / z;');
+    expect(vs).toContain('vDir = c.xy / max( length( c.xy ), 1e-4 );');
     expect(vs).toContain('vAtt = haloFog( z );');
-    // Both read the core's centre before it is pulled toward the eye.
-    expect(vs.indexOf('vStretch = d / z;')).toBeLessThan(vs.indexOf('c.xyz += normalize( - c.xyz ) * min( 0.4, d * 0.5 );'));
-    expect(vs.indexOf('vAtt = haloFog( z );')).toBeLessThan(vs.indexOf('c.xyz += normalize( - c.xyz )'));
+    expect(fs).toContain('vec2 q = vUv - vDir * dot( vUv, vDir ) * ( 1.0 - 1.0 / vStretch );');
+    expect(fs).toContain('r = length( q )');
+    // All read the core's centre before it is pulled toward the eye.
+    const pull = vs.indexOf('c.xyz += normalize( - c.xyz ) * min( 0.4, d * 0.5 );');
+    for (const line of ['vStretch = d / z;', 'vDir = c.xy', 'vHole = ', 'vAtt = haloFog( z );']) expect(vs.indexOf(line), line).toBeLessThan(pull);
     expect(vs).toContain('vUv = uv * 2.0 - 1.0; c.xy += vUv * uSize;');
     expect(vs).toContain(`vec3 at = vec3( ${CORE_AT.map((x) => (Number.isInteger(x) ? `${x}.0` : String(x))).join(', ')} );`);
     expect(vs).toContain('c = instanceMatrix * c;');
@@ -433,30 +457,39 @@ describe('the core and the halo', () => {
     expect(holeStretch(10 * Math.sin(Math.PI / 4), 0, -10 * Math.cos(Math.PI / 4))).toBeCloseTo(Math.SQRT2, 12);
   });
 
-  test('the stretched hole covers every pixel of the core\'s disc out to 60° off the axis, from 1 m to 35 m; on the axis\'s hole alone it does not at 45°', () => {
+  test('the hole meets the core\'s rim on and off the axis: every silhouette point within 15 % of it out to 60°, 1 m to 35 m, within 2 % from 3 m out to 30°', () => {
     // The core's sphere at distance m, θ off the view axis: its silhouette's rays (half-angle asin(R / m) about its centre) meet
-    // the halo's card, which faces the image plane at the pulled centre. Each lands at a card radius ρ; the disc is covered when
-    // every ρ is inside the hole (haloA's smoothstep is 0 there). A convex disc about the card's centre: its rim bounds it.
-    const worst = (m: number, th: number): number => {
+    // the halo's card, which faces the image plane at the pulled centre. Each lands at a card point p; the shader un-stretches
+    // p's radial part (along c.xy) by vStretch, and its length over vHole says where the rim falls against the hole.
+    const rim = (m: number, th: number, radial: boolean): [number, number] => {
       const c = [m * Math.sin(th), 0, -m * Math.cos(th)], k = 1 - Math.min(0.4, m * 0.5) / m, cp = c.map((v) => v * k);
+      const stretch = holeStretch(c[0], c[1], c[2]), hole = holeAt(m), dir = th > 0 ? [1, 0] : [0, 0];
       const al = Math.asin(CORE_R / m), u0 = c.map((v) => v / m), e1 = [Math.cos(th), 0, Math.sin(th)], e2 = [0, 1, 0];
-      let most = 0;
+      let lo = Infinity, hi = 0;
       for (let i = 0; i < 256; i++) {
         const ph = (i / 256) * 2 * Math.PI;
         const u = [0, 1, 2].map((j) => Math.cos(al) * u0[j] + Math.sin(al) * (Math.cos(ph) * e1[j] + Math.sin(ph) * e2[j]));
         const t = cp[2] / u[2], x = (u[0] * t - cp[0]) / HALO.size, y = (u[1] * t - cp[1]) / HALO.size;
-        most = Math.max(most, Math.sqrt(x * x + y * y));
+        const rad = x * dir[0] + y * dir[1], f = radial ? 1 - 1 / stretch : 0;
+        const r = radial ? Math.hypot(x - dir[0] * rad * f, y - dir[1] * rad * f) / hole : Math.hypot(x, y) / (hole * stretch);
+        lo = Math.min(lo, r);
+        hi = Math.max(hi, r);
       }
-      return most;
+      return [lo, hi];
     };
-    for (const m of [1, 2, 5, 10, 20, 35]) {
+    for (const m of [1, 2, 3, 5, 10, 20, 35]) {
       for (const deg of [0, 10, 16, 30, 45, 60]) {
-        const th = (deg * Math.PI) / 180, hole = HALO.hole * holeStretch(m * Math.sin(th), 0, -m * Math.cos(th));
-        expect(worst(m, th), `${m} m, ${deg}°`).toBeLessThanOrEqual(hole);
+        const [lo, hi] = rim(m, (deg * Math.PI) / 180, true);
+        expect(lo, `${m} m, ${deg}°`).toBeGreaterThanOrEqual(HALO.edge);
+        expect(hi, `${m} m, ${deg}°`).toBeLessThanOrEqual(1.15);
+        if (m >= 3 && deg <= 30) {
+          expect(lo, `${m} m, ${deg}°`).toBeGreaterThanOrEqual(0.98);
+          expect(hi, `${m} m, ${deg}°`).toBeLessThanOrEqual(1.02);
+        }
       }
     }
-    expect(worst(10, Math.PI / 4)).toBeGreaterThan(HALO.hole); // why the stretch: the unstretched hole leaves the rim under the halo
-    expect(worst(10, (15 * Math.PI) / 180)).toBeLessThan(HALO.hole); // and within about 16° it did not need it
+    // Why only the radial part: a hole stretched every way leaves the rim's sides 13 % inside it at 30°, a dark gap.
+    expect(rim(10, Math.PI / 6, false)[0]).toBeLessThan(0.87);
   });
 });
 

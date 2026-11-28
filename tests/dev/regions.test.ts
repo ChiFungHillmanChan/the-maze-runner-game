@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { boxCorners, discStats, readRegion, rectOf, regionStats } from '../../src/dev/regions';
+import { boxCorners, discStats, erode, maskStats, readRegion, rectOf, regionStats } from '../../src/dev/regions';
 import { lumaOf } from '../../src/dev/shots';
 
 test('a box straight ahead is a box round the frame\'s middle', () => {
@@ -128,8 +128,7 @@ test('discStats clamps to the frame as regionStats does, and reads no pixels as 
   expect(discStats(frame, 4, 4, { x0: 2, y0: 2, x1: 2, y1: 3 })).toEqual({ mean: 0, p10: 0, rgb: [0, 0, 0], px: 0 });
   // a disc whose rect runs off the frame: only its pixels inside the frame are read, all of them in the disc
   const clipped = discStats(frame, 4, 4, { x0: 2, y0: 0, x1: 6, y1: 4 });
-  expect(clipped.px).toBeGreaterThan(0);
-  expect(clipped.px).toBeLessThan(8);
+  expect(clipped.px).toBe(6); // of the frame's 2 × 4 in the rect, the two corners at (2, 0) and (2, 3) are outside the ellipse
 });
 
 test('a region with disc is read by discStats, one without by regionStats, as before', () => {
@@ -137,4 +136,46 @@ test('a region with disc is read by discStats, one without by regionStats, as be
   expect(readRegion({ disc: true }, frame, 8, 8, r)).toEqual(discStats(frame, 8, 8, r));
   expect(readRegion({}, frame, 8, 8, r)).toEqual(regionStats(frame, 8, 8, r));
   expect(readRegion({ disc: true }, frame, 8, 8, r)).not.toEqual(readRegion({}, frame, 8, 8, r));
+});
+
+// ---- the mask regions (stage 5 Task 8, fix round 1: the story's core read on its own silhouette) ----
+
+/** A w × h mask, 1 inside the rect x0..x1, y0..y1 (exclusive). */
+function maskRect(w: number, h: number, x0: number, y0: number, x1: number, y1: number): Uint8Array {
+  const m = new Uint8Array(w * h);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1;
+  return m;
+}
+
+test('erode takes a mask\'s 1 px rim off: a pixel stays when it and its eight neighbours are all in; the frame\'s edge is out', () => {
+  const m = maskRect(8, 6, 1, 1, 6, 5); // 5 × 4
+  const e = erode(m, 8, 6);
+  const kept = [...e.keys()].filter((i) => e[i]).map((i) => [i % 8, Math.floor(i / 8)]);
+  expect(kept).toEqual([[2, 2], [3, 2], [4, 2], [2, 3], [3, 3], [4, 3]]); // 3 × 2
+  // a mask touching the frame's edge loses its edge row too
+  expect([...erode(maskRect(4, 4, 0, 0, 4, 4), 4, 4)].reduce((a, b) => a + b, 0)).toBe(4);
+  // a diagonal neighbour out is enough to drop a pixel
+  const d = maskRect(5, 5, 0, 0, 5, 5);
+  d[0] = 0;
+  expect(erode(d, 5, 5)[6]).toBe(0);
+  expect(erode(d, 5, 5)[12]).toBe(1);
+});
+
+test('maskStats reads the eroded mask inside the rect, with the raw mask\'s count and bounds and the centre pixel', () => {
+  const w = 8, h = 6, f = new Uint8ClampedArray(4 * w * h);
+  for (let i = 0; i < w * h; i++) f.set([0, 0, 255, 255], 4 * i); // blue all over
+  for (let y = 2; y < 4; y++) for (let x = 2; x < 5; x++) f.set([0, 255, 0, 255], 4 * (y * w + x)); // green on the eroded core
+  const m = maskRect(w, h, 1, 1, 6, 5);
+  const r = maskStats(f, w, h, { x0: 0, y0: 0, x1: w, y1: h }, m, [3, 2]);
+  expect(r).toEqual({ mean: 0.7152, p10: 0.7152, rgb: [0, 1, 0], px: 6, all: 20, bounds: { x0: 1, y0: 1, x1: 6, y1: 5 }, centre: [0, 1, 0] });
+  // the rect clips both counts; the centre out of the frame is null
+  const c = maskStats(f, w, h, { x0: 0, y0: 0, x1: 3, y1: h }, m, null);
+  expect(c.px).toBe(2);
+  expect(c.all).toBe(8);
+  expect(c.bounds).toEqual({ x0: 1, y0: 1, x1: 3, y1: 5 });
+  expect(c.centre).toBeNull();
+  expect(maskStats(f, w, h, { x0: 0, y0: 0, x1: w, y1: h }, m, [9, 2]).centre).toBeNull();
+  // nothing held: zeros, as regionStats with no pixels
+  expect(maskStats(f, w, h, { x0: 0, y0: 0, x1: w, y1: h }, new Uint8Array(w * h), [3, 2]))
+    .toEqual({ mean: 0, p10: 0, rgb: [0, 0, 0], px: 0, all: 0, bounds: null, centre: [0, 1, 0] });
 });

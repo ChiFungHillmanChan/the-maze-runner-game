@@ -11,18 +11,26 @@ export type GlowTerms = Readonly<{ near: number; fall: number; wrap: number; flo
 /** Fog first's tail, in units of density × metres (FOG_TAIL, stage 1b Task 8). */
 export type FogTail = Readonly<{ from: number; to: number }>;
 
-/** The core's radiance at the pulse's peak, as CORE_COLOR × CORE_I. Task 8 sets it (H5, C4). */
-export const CORE_I = 1.1;
-/** The stone's glow, as shares of the core's radiance: look C's sGlow [2.4, 0.26, 2.0, 0.01] over its core's 2.8 (H4); fall is metres. */
-export const CRACK = { near: 0.857, fall: 0.26, wrap: 0.714, floor: 0.0036 } as const;
+/**
+ * The core's radiance at the pulse's peak, as CORE_COLOR × CORE_I (H5, C4; Task 8): today's core emissive (render/husk.ts,
+ * 1.3 since stage 1b Task 8), never above it, and the disc rule holds there on both routes at 10 m and 20 m on the night.
+ */
+export const CORE_I = 1.3;
+/**
+ * The stone's glow, as shares of the core's radiance (H4); fall is metres. Look C's sGlow [2.4, 0.26, 2.0, 0.01] over its
+ * core's 2.8 lit only the chest; Task 8 (ruling 2) carries the cracks down the limbs as the mockup's pictures do: fall 0.26 → 0.8,
+ * near 0.857 → 0.715 so the sum's peak stays a share of the core's (glowPeak 0.992 ≤ 1). Wrap and floor are look C's.
+ */
+export const CRACK = { near: 0.715, fall: 0.8, wrap: 0.714, floor: 0.0036 } as const;
 /** The root's: look C's rGlow [0, 0.1, 0.8, 0]: no crack light, the core's wrap only. */
 export const ROOT = { fall: 0.1, wrap: 0.286 } as const;
 /**
  * The halo: the mockup's uI 0.16 and card half-size 0.6; with Glow off it is noGlow times as strong (H6).
- * hole: the hole over the core's disc, in the card's r (uv · 2 − 1): CORE_R / size = 0.125. The halo's weight is
- * × smoothstep(hole, 1.3 · hole, r), written into Task 5's halo shader as constants.
+ * Its hole is the core's own disc on the card (holeAt), so the halo meets the core's rim with no gap (Task 8, ruling 3: Task
+ * 5's fixed hole, CORE_R / size, was wider than the disc, a dark ring on Low). The weight is × smoothstep(edge · hole, hole, r):
+ * none inside `edge` of the disc, the halo's whole at its rim. `edge` is written into the halo shader as a constant.
  */
-export const HALO = { i: 0.16, size: 0.6, noGlow: 1.5, hole: 0.125 } as const;
+export const HALO = { i: 0.16, size: 0.6, noGlow: 1.5, edge: 0.85 } as const;
 /** Rings the core's disc is sampled in. */
 export const DISC_N = 16;
 
@@ -110,41 +118,55 @@ export function pixelOnScreen(route: Route, core: number, halo: number, left: nu
   return out;
 }
 
-/** The halo's weight at card radius r (1 is the card's edge): the twin of Task 5's halo, exp(−r² · 6) · (1 − smoothstep(0.55, 1, r²)) · the hole. */
-export function haloA(r: number): number {
+/**
+ * The core's disc on the halo's card, `metres` out, in the card's r (1 is its edge): the halo vertex's vHole, its twin. The
+ * card stands at the core's centre pulled min(0.4, m / 2) toward the eye; the core's silhouette, a cone of half-angle
+ * asin(CORE_R / m), meets it (m − pull) · tan of that from its centre, the same every way round on the view axis and across
+ * the way out from it off the axis.
+ */
+export function holeAt(metres: number): number {
+  return CORE_R * (metres - Math.min(0.4, metres * 0.5)) / (Math.sqrt(Math.max(metres * metres - CORE_R * CORE_R, 1e-6)) * HALO.size);
+}
+
+/**
+ * The halo's weight at card radius r (1 is the card's edge) round a hole of radius `hole` (holeAt): the twin of the halo's
+ * fragment, exp(−r² · 6) · (1 − smoothstep(0.55, 1, r²)) · smoothstep(HALO.edge · hole, hole, r).
+ */
+export function haloA(r: number, hole: number): number {
   const r2 = r * r;
-  return Math.exp(-r2 * 6) * (1 - smooth(0.55, 1, r2)) * smooth(HALO.hole, 1.3 * HALO.hole, r);
+  return Math.exp(-r2 * 6) * (1 - smooth(0.55, 1, r2)) * smooth(HALO.edge * hole, hole, r);
 }
 
 /**
  * How far the halo's hole is stretched for a core whose view-space centre is (x, y, z), z < 0 ahead of the eye: d / −z, 1 on
- * the view axis (Task 5's halo vertex, its twin). The card faces the image plane, and off the axis the core's sphere projects
- * as an ellipse stretched outward by 1 / cos θ = d / −z, so the hole is HALO.hole times this. haloA is the weight on the axis.
+ * the view axis (the halo vertex's vStretch, its twin). The card faces the image plane, and off the axis the core's sphere
+ * projects as an ellipse stretched by 1 / cos θ = d / −z along the way out from the axis only (ledger 98): the shader
+ * un-stretches that part of r before it weighs it, so haloA is the weight on and off the axis.
  * The halo's fog reads the same −z: three's FogExp2 is by view depth, not distance, so it is fogLeft(−z, …), as the core's.
  */
 export function holeStretch(x: number, y: number, z: number): number {
   return Math.sqrt(x * x + y * y + z * z) / Math.max(-z, 1e-3);
 }
 
-/** The core's centre pixel: pixelOnScreen(route, radiance, halo · haloA(0), …). The hole leaves it the core's alone. */
+/** The core's centre pixel: pixelOnScreen(route, radiance, halo · haloA(0, …), …). The hole leaves it the core's alone. */
 export function coreOnScreen(route: Route, radiance: number, halo: number, left: number, colour: Readonly<Rgb>, fog: Readonly<Rgb>, exposure: number, out: Rgb): Rgb {
-  return pixelOnScreen(route, radiance, halo * haloA(0), left, colour, fog, exposure, out);
+  return pixelOnScreen(route, radiance, halo * haloA(0, holeAt(1)), left, colour, fog, exposure, out);
 }
 
 /**
  * The core's disc on screen, averaged (C4's green rule), from `metres` out.
  * - Over the disc, the sphere's shading mix(0.5, 1, f²) is uniform in [0.5, 1] by area. DISC_N rings sample it, each ring a pixel of
- *   pixelOnScreen with the halo's weight at that ring's card radius: ρ · CORE_R · (m − min(0.4, m / 2)) / (m · HALO.size).
+ *   pixelOnScreen with the halo's weight at that ring's card radius, ρ · holeAt(m): none inside HALO.edge, some on the rim.
  * - Allocates nothing a call: the rings use one module scratch, made once, and the mean goes into out.
  */
 export function coreDisc(route: Route, radiance: number, halo: number, metres: number, left: number, colour: Readonly<Rgb>, fog: Readonly<Rgb>, exposure: number, out: Rgb): Rgb {
-  const reach = CORE_R * (metres - Math.min(0.4, metres / 2)) / (metres * HALO.size);
+  const reach = holeAt(metres);
   let r = 0, g = 0, b = 0;
   for (let i = 0; i < DISC_N; i++) {
     const f2 = (i + 0.5) / DISC_N;
     // The ring at f² has screen radius ρ = sqrt(1 − f²), and the shading 0.5 + 0.5 f².
     const rho = Math.sqrt(1 - f2);
-    pixelOnScreen(route, radiance * (0.5 + 0.5 * f2), halo * haloA(rho * reach), left, colour, fog, exposure, RING);
+    pixelOnScreen(route, radiance * (0.5 + 0.5 * f2), halo * haloA(rho * reach, reach), left, colour, fog, exposure, RING);
     r += RING[0];
     g += RING[1];
     b += RING[2];
