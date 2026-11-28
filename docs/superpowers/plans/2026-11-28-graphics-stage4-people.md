@@ -4,7 +4,7 @@
 
 **Goal:** Draw the eighteen people as option 4: smooth bodies in skin, weave, twill, leather and hair, heads a third smaller and fists a fifth smaller on figures grown to stand about 1.75 m, real faces (whites, an iris in their own colour, a pupil, lids, brows, nose and mouth) that blink, on every preset, for one more draw call in all.
 
-**Architecture:** The plan runs as **parallel lanes**. Six tasks are lane-ready now; three more open when one earlier task merges; the last two put it together and tune it. Each body stays one skinned draw: one `MeshPhysicalMaterial` per person, all sharing one program, picks its look per vertex from the `part` attribute the kit already carries, and reads its cloth, leather, skin and hair from one layered texture set painted by the stage 2 worker. Smoothing and the 1.1 grow are baked into `kit.bin`; the head and fist scales are set on the bones after every mixer step. Every face is one instance of one `InstancedMesh`, placed on the Head bone each frame, so all faces together cost one draw.
+**Architecture:** The plan runs as **parallel lanes**. Five tasks are lane-ready now and a sixth (the views) opens when stage 1b Task 9 is in; three more open when one earlier task merges; the last two put it together and tune it. Each body stays one skinned draw: one `MeshPhysicalMaterial` per person, all sharing one program, picks its look per vertex from the `part` attribute the kit already carries, and reads its cloth, leather, skin and hair from one layered texture set painted by the stage 2 worker. Smoothing and the 1.1 grow are baked into `kit.bin`; the head and fist scales are set on the bones after every mixer step. Every face is one instance of one `InstancedMesh`, placed on the Head bone each frame, so all faces together cost one draw.
 
 **Tech Stack:** TypeScript, three.js 0.187 (WebGL2 only: `MeshPhysicalMaterial` with `onBeforeCompile`, `DataArrayTexture`, `sampler2DArray`, `textureGrad`, `InstancedMesh` with `InstancedBufferAttribute`s, `mergeVertices`), the stage 2 paint kit (`TexelSet`, `setJob`, the `TextureBank` and its worker, `Surfaces`), the stage 1a kit bake (`npm run bake:kit`), Vite, vitest (Node, no DOM).
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Where:** each task has its own worktree and branch, `lane/gfx4-tN`, cut from the head of `gfx/real-world`. Never the main checkout; never another lane's worktree. The controller merges lanes **in batches** and runs the gate after each batch: batch 1 is Tasks 1–6, batch 2 is Tasks 7–9, then Task 10, then Task 11. Never push; never merge into `design/the-living-maze` or `main`.
+- **Where:** each task has its own worktree and branch, `lane/gfx4-tN`, cut from the head of `gfx/real-world`. Never the main checkout; never another lane's worktree. The controller merges lanes **in batches** into its integration branch `lane/gfx4` (cut from the head of `gfx/real-world`) and runs the gate after each batch: batch 1 is Tasks 1–6, batch 2 is Tasks 7–9, then Task 10, then Task 11. After each batch's gate it hands `lane/gfx4`'s head to the graphics session, who merges it into `gfx/real-world`; a later lane is cut from `gfx/real-world` once that merge is in. Never push; never merge into `design/the-living-maze` or `main`.
 - **Lane-ready now** means the task needs nothing from another task of this plan and edits no file another lane-ready task edits. **After Task N** means the lane is cut after Task N has merged. A lane that finds it needs a file outside its own list stops and tells the controller.
 - **Ownership.** The story session, which runs this plan, owns `characters.ts` and `clips.ts` for this stage. The graphics session reviews hunks before commit in these files: `src/render/kitFile.ts` (the kit file), `scripts/bake-kit*`, the kit's size gate (2.5 % raw / 2.6 % gzip), `src/render/gfx/**`, and the finish passes. Each such step below says **hunk to the graphics session first**: send `git diff -- <paths>` to the controller for the graphics session and commit only on their OK, each in its own commit.
 - **Hot files** edited by both sessions also need a hunk sent first: `main.ts`, `render/scene.ts`, `render/quality.ts`, `game/Game.ts`, `game/nightFlow.ts`, `game/runControl.ts`, `ui/menus.ts`, `ui/styles.css`. No task in this plan edits them.
@@ -31,7 +31,7 @@
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   Claude-Session: https://claude.ai/code/session_01ERkp71oLSVRHJVaJLPUbTd
   ```
-- **The machine:** dev servers only on ports 5198–5199, never 5173 or 5391; throwaway Chrome profiles only (`mktemp -d`, removed after); never read or write the localStorage keys `shiftwall.save.v2.slot1`, `shiftwall.save.v2.slot2` or `shiftwall.save.v1`: use slot 3.
+- **The machine:** dev servers only on port 5199 or 5201–5209, one port a lane, never 5173, 5191–5197 (the graphics session's), 5198 (the user's preview) or 5391; throwaway Chrome profiles only (`mktemp -d`, removed after); never read or write the localStorage keys `shiftwall.save.v2.slot1`, `shiftwall.save.v2.slot2` or `shiftwall.save.v1`: use slot 3.
 - **Pictures:** the story session's own headless Chrome renders very slowly, so the graphics session shoots the picture checks through `scripts/shots.mjs`. A picture step below names the views and presets; the lane sends its head SHA to the controller, the graphics session shoots `--only <views> --presets high,low` into its scratch folder under `shots/s4-<task>/`, and the lane compares them with the option-4 references and says in its report what differs. Task 1 adds the views.
 - No new dependencies, no binary assets but the re-baked `kit.bin`, three.js stays 0.187. Modules named *pure* import no `three` and no DOM.
 - **The gate, at every commit:** `npm run typecheck`, `npx vitest run --maxWorkers=3` and `npm run build`, with no chunk over 1000 kB.
@@ -67,8 +67,9 @@
 ## Order
 
 ```
-now, in parallel:   1 people views   2 attire paint set   3 smooth, grown bodies (the re-bake)
+now, in parallel:   2 attire paint set   3 smooth, grown bodies (the re-bake)
                     4 eyes, blinks, face band   5 face shape and fit   6 body material
+soon:               1 people views (after stage 1b Task 9 Phase B is in gfx/real-world)
 then, in parallel:  7 proportions and measures (after 3)   8 face layer (after 5)
                     9 layered surfaces (after 2, and stage 2 Task 2b's Surfaces)
 then:               10 the people view puts it together (after 1, 4, 6, 7, 8, 9)
@@ -79,9 +80,9 @@ In the tests below, a helper that no Interfaces block names (`skinnedTop`, `face
 
 ---
 
-### Task 1: The people views — lane-ready now
+### Task 1: The people views — after stage 1b Task 9 Phase B merges into `gfx/real-world`
 
-Nine views of people for `scripts/shots.mjs`, so the graphics session can shoot today's people as the "before" and each later task's pictures.
+Nine views of people for `scripts/shots.mjs`, so the graphics session can shoot today's people as the "before" and each later task's pictures. The lane is cut once stage 1b Task 9 Phase B is in `gfx/real-world`: it brings four story views at the end of `SHOTS` and the pure `shotOrder(names)`, which shoots `ending` last whatever `SHOTS` lists (once the ending has played, the run keeps its morning light). Stage 1b Task 8 also appends a block of views; whichever merges second keeps both blocks.
 
 **Files:**
 - Modify: `src/dev/shots.ts`
@@ -122,14 +123,12 @@ Nine views of people for `scripts/shots.mjs`, so the graphics session can shoot 
 
 ```ts
 // tests/dev/shots.test.ts
-test('the people views are shot with their time of day, breakfast still first and the ending still last', () => {
-  const at = (n: ShotName) => SHOTS.indexOf(n);
-  for (const n of ['people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast', 'people-dusk', 'people-sit', 'people-night', 'people-scream'] as const)
-    expect(at(n), n).toBeGreaterThan(0);
-  expect(at('people-breakfast')).toBeLessThan(at('base-afternoon'));
-  expect(at('people-day')).toBeGreaterThan(at('base-afternoon')); expect(at('people-day')).toBeLessThan(at('base-dusk'));
-  expect(at('people-sit')).toBeLessThan(at('base-night')); expect(at('people-scream')).toBeLessThan(at('shaft'));
-  expect(SHOTS[0]).toBe('base-breakfast'); expect(SHOTS.at(-1)).toBe('ending');
+test('the people views are one block after every view before them, and the ending is still shot last', () => {
+  const PEOPLE = ['people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast', 'people-dusk', 'people-sit', 'people-night', 'people-scream'] as const;
+  const i = SHOTS.indexOf('people-breakfast');
+  expect(SHOTS.slice(i, i + PEOPLE.length)).toEqual(PEOPLE);
+  expect(i).toBeGreaterThan(SHOTS.indexOf('exit-day'));   // stage 1b Task 9's block stays before it, unchanged
+  expect(SHOTS[0]).toBe('base-breakfast'); expect(shotOrder(SHOTS).at(-1)).toBe('ending');
 });
 test('lineUp puts people in rows facing the eye, centred, gap apart', () => {
   const p = lineUp({ x: 0, z: 0 }, 0, ['rook', 'mara', 'kit'], 2, 1);
@@ -149,7 +148,7 @@ test('nobody is staged inside a building, a pen or the fire', () => {
 ```
 
 - [ ] **Step 2: Run them.** `npx vitest run tests/dev/shots.test.ts` — FAIL: no such views, no `lineUp`.
-- [ ] **Step 3: Write `lineUp`, `PEOPLE_AT`, `CAST_AT` and the nine views** in `shots.ts`. `PEOPLE_AT` is `FIRESIDE` facing `CAMPFIRE` unless Step 1's last test refuses it; `CAST_AT` is the first open spot you find for two rows of nine (the test is the judge). Each view's cleanup puts back what it changed, on every path.
+- [ ] **Step 3: Write `lineUp`, `PEOPLE_AT`, `CAST_AT` and the nine views** in `shots.ts`, appended as one block at the end of the `ShotName` union, `SHOTS` and the views map; each view reaches its own time of day (as stage 1b Task 9's `exit-day` does after the night views), and `runShots` keeps `shootEach(shotOrder(wanted), …)`. `PEOPLE_AT` is `FIRESIDE` facing `CAMPFIRE` unless Step 1's last test refuses it; `CAST_AT` is the first open spot you find for two rows of nine (the test is the judge). Each view's cleanup puts back what it changed, on every path.
 - [ ] **Step 4: Run the tests and the gate.** PASS.
 - [ ] **Step 5: Hunk to the graphics session first** (they shoot through this file): `git diff -- src/dev/shots.ts tests/dev/shots.test.ts`. On their OK, commit `feat(dev): nine people views for the shots script — close by day, dusk and night, breakfast, a talk, a sitter, from below, the whole cast, the scream`.
 - [ ] **Step 6: Pictures** ("before"): all nine views on High and Low into `shots/s4-1-before/`. They are today's look; keep the folder for Task 11.
