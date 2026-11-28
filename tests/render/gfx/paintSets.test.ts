@@ -69,6 +69,36 @@ test('the normal reads v the way the rows run: row 0 is v = 0, and its neighbour
   expect(texel(wide.out, 128, 64, 1, 8, 32)[1]).toBeLessThan(at(8, 32)[1]);
 });
 
+test('the same height leans the same at any side: a ramp up and back down, painted at 64 and at 32, gives equal normals', () => {
+  const tri = (t: number) => (t < 0.5 ? 2 * t : 2 - 2 * t);
+  const ramp: TexelSet = { ...step, strength: 128, paint: (u, v, o) => void (o.h = 0.5 * tri(u) + 0.25 * tri(v)) };
+  const normals = (side: number) => {
+    const job = setJob(ramp, side, side);
+    while (job.step());
+    return (x: number, y: number) => texel(job.out, side, side, 1, x, y);
+  };
+  const at64 = normals(64), at32 = normals(32);
+  // The lean strength · (w / 512) gives a slope of 1 in u and 0.5 in v: normalize(−0.5, −0.25, 1) on the rising halves.
+  expect(at32(5, 5)).toEqual([72, 100, 239, 255]);
+  expect(at64(10, 10)).toEqual([72, 100, 239, 255]);
+  expect(at32(20, 20)).toEqual([183, 155, 239, 255]); // and leaning the other way on the falling halves
+  // Every texel at 32 against the four at 64 it covers, but where a neighbour lies over the ramp's top or its foot.
+  const kinks = new Set([0, 15, 16, 31]);
+  let compared = 0;
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      if (kinks.has(x) || kinks.has(y)) continue;
+      const low = at32(x, y);
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const high = at64(2 * x + dx, 2 * y + dy);
+        for (let k = 0; k < 4; k++) expect(Math.abs(low[k] - high[k]), `${x}, ${y}`).toBeLessThanOrEqual(1);
+      }
+      compared++;
+    }
+  }
+  expect(compared).toBe(28 * 28);
+});
+
 test('a set of one map keeps its painted alpha; a set of two is opaque, with no roughness image', () => {
   const cut: TexelSet = {
     kind: 'texels', maps: 1, size: 32, metres: 1, strength: 1, rough: 0.9, flat: [10, 20, 30],

@@ -271,3 +271,15 @@ test("a set is kept whole, its maps back to back; a record of one map's length, 
   await expect(cache.put('nosuch@64', check)).resolves.toBeUndefined();
   expect(store.size).toBe(2);
 });
+
+test('a key no painter knows opens no transaction: its record key is worked out first', async () => {
+  const { idb, db } = fakeIdb();
+  const cache = (await openPaintCache(idb))!;
+  const opened = vi.spyOn(db, 'transaction');
+  await expect(cache.put('nosuch@64', new Uint8Array(4))).resolves.toBeUndefined();
+  expect(await cache.get('nosuch@64')).toBeNull();
+  expect(opened).not.toHaveBeenCalled();
+  await cache.put('groove', paintAll('groove'));
+  expect(fnv((await cache.get('groove'))!)).toBe(PINNED.groove);
+  expect(opened).toHaveBeenCalledTimes(2);
+});

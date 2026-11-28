@@ -99,7 +99,8 @@ function cacheOn(db: IDBDatabase): PaintCache {
         done(data);
       };
       try {
-        const req = db.transaction(TEXTURE_STORE, 'readonly').objectStore(TEXTURE_STORE).get(cacheKey(key));
+        const record = cacheKey(key); // first: a key no painter knows throws here, before a transaction is opened
+        const req = db.transaction(TEXTURE_STORE, 'readonly').objectStore(TEXTURE_STORE).get(record);
         req.onsuccess = () => answer(bytesOf(req.result, key));
         req.onerror = () => answer(null);
       } catch {
@@ -109,8 +110,9 @@ function cacheOn(db: IDBDatabase): PaintCache {
     put: (key, data) => new Promise((done) => {
       if (gone) return done();
       try {
+        const record = cacheKey(key); // first: a key no painter knows throws here, before a transaction is opened
         const tx = db.transaction(TEXTURE_STORE, 'readwrite');
-        tx.objectStore(TEXTURE_STORE).put(ownBuffer(data), cacheKey(key));
+        tx.objectStore(TEXTURE_STORE).put(ownBuffer(data), record);
         tx.oncomplete = tx.onerror = tx.onabort = () => done(); // a full quota aborts the transaction: swallowed
       } catch {
         done();

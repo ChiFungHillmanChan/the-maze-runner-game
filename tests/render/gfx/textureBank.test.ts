@@ -225,6 +225,48 @@ test("the failure of 27 Nov: a page held up 47 s, the worker's answer waiting si
   }
 });
 
+test("a set of three 512 x 512 maps keeps its worker through the failure of 27 Nov, and through 89 turns each held up 47 s: its late answer lands once", async () => {
+  vi.useFakeTimers();
+  try {
+    expect(paintWait('check@512')).toBe(3 * WORKER_PAINT_MS);
+    const keys: PaintKey[] = ['check@512', 'groove', 'paper'];
+    const want = new Map(keys.map((k) => [k, fnv(paintAll(k))]));
+    for (const holds of [1, paintWait('check@512') / WORKER_TURN_MS - 1]) {
+      const { worker, n, asked, answer } = heldWorker();
+      let rests = 0;
+      const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: () => Date.now(), rest: async () => void rests++ });
+      const heard: PaintKey[] = [];
+      for (const key of keys) bank.whenReady(key, (d) => fnv(d) === want.get(key) && heard.push(key));
+      let done = false;
+      void bank.prepare(keys).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked.length).toBe(1); // the set is asked of the worker
+      // The page's thread is held up 47 s before each of `holds` turns, the worker's answer waiting all the while.
+      for (let t = 0; t < holds; t++) {
+        vi.setSystemTime(Date.now() + 47_000);
+        await vi.advanceTimersToNextTimerAsync();
+      }
+      expect(n.closes, `${holds} held`).toBe(0); // still waited for: its wait is ninety turns, not thirty
+      expect(bank.ready('check@512'), `${holds} held`).toBeNull();
+      answer(0);
+      // The rest are each answered 1 s after they are asked, the page free.
+      for (let i = 1; i < keys.length; i++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        answer(i);
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done, `${holds} held`).toBe(true);
+      expect(bank.from, `${holds} held`).toEqual({ cache: 0, worker: keys.length, slices: 0 });
+      expect(n, `${holds} held`).toEqual({ starts: 1, paints: keys, closes: 1 }); // kept for every texture, closed when done
+      expect(rests, `${holds} held`).toBe(0); // nothing painted on the page's thread
+      expect(heard, `${holds} held`).toEqual(keys); // each landed once, the set's bytes its own
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a worker that never answers is given up after WORKER_PAINT_MS of the page's free time: thirty turns, whether each came on time or after the page was held up 47 s", async () => {
   vi.useFakeTimers();
   try {
