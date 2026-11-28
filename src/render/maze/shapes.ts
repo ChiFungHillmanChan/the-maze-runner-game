@@ -226,9 +226,14 @@ export function plantGeo(): THREE.BufferGeometry {
 }
 
 /**
- * A unit quad facing +z with u across and v up (a texture's top at the card's top): its origin at the bottom centre, or, with
- * `top`, at the top centre, hanging down.
+ * A unit quad facing +z, u across (0 on the left) and v down from its top edge (0) to its foot (1): its origin at the bottom
+ * centre, or, with `top`, at the top centre, hanging down. Two triangles.
+ *
+ * v carries the card texture's own row order, as plantGeo's does: the sets are painted row 0 first and uploaded unflipped
+ * (a DataTexture, flipY false), so row 0, the top of the painted card (a curtain's hanging edge), is at the drawn card's top.
  */
 export function cardGeo(top = false): THREE.BufferGeometry {
-  return new THREE.PlaneGeometry(1, 1).translate(0, top ? -0.5 : 0.5, 0);
+  const g = new THREE.PlaneGeometry(1, 1).translate(0, top ? -0.5 : 0.5, 0), uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); // PlaneGeometry's v runs up: the card's top at v 0
+  return g;
 }
