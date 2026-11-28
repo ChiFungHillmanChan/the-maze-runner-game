@@ -1,5 +1,6 @@
 import { CACHE_OPEN_MS, type Painted } from './paintCache';
 import { paintJob, paintShape, type PaintKey, type PaintShape } from './painters';
+import { inPlay } from './inPlay';
 import { paintSliced } from './paintSlices';
 import type { PaintMessage, PaintReply } from './paintWorker';
 
@@ -40,6 +41,11 @@ export interface BankDeps {
   draws?(): number;
   /** Runs `fn` on the next animation frame, for the uploads: requestAnimationFrame by default (a test gives its own). */
   frame?(fn: () => void): void;
+  /**
+   * Whether a run is in play (main.ts: a scene bound to the Finish, gfx/inPlay): then nothing is painted on this
+   * thread, and a worker given up on is waited for instead (ledger 168). Without it, never.
+   */
+  playing?(): boolean;
 }
 
 /**
@@ -128,6 +134,8 @@ interface Lent {
   readonly worker: PaintWorker;
   readonly close: () => void;
   back: boolean;
+  /** Settles once its answer has come, whatever it is. */
+  readonly heard: Promise<void>;
 }
 
 /** A key being got ready: `done` resolves once it is in hand, has failed, or was let go (free). */
@@ -229,6 +237,8 @@ export class TextureBank {
         try {
           const shape = paintShape(key); // a key no painter knows (a bug) throws here, and asks nothing of the worker
           let late: Answer | null = null;
+          // In play, a worker given up on is waited for (its answer, or the run's end), not passed by for slices here.
+          if (worker === null && lent !== null && !lent.back && this.playing()) await this.offPlay(lent.heard);
           if (worker === undefined) {
             worker = this.startWorker();
           } else if (worker === null && lent?.back) {
@@ -259,12 +269,12 @@ export class TextureBank {
               // the answer comes. A worker that never answers is closed when the run ends.
               if (heard === NO_ANSWER) {
                 late = answer;
-                const one: Lent = { worker, close: closeOnce(worker), back: false };
-                lent = one;
-                void answer.then((got) => {
+                const heard = answer.then((got) => {
                   if (got) one.back = true;
                   else one.close();
                 });
+                const one: Lent = { worker, close: closeOnce(worker), back: false, heard };
+                lent = one;
               } else {
                 worker.close();
               }
@@ -379,9 +389,12 @@ export class TextureBank {
     const job = paintJob(key);
     return new Promise((done, fail) => {
       let over = false;
+      let taken: () => void = NOTHING;
+      const answered = new Promise<void>((go) => (taken = go));
       const take = (data: Uint8Array<ArrayBuffer>, way: keyof TextureBank['from']): void => {
         if (over) return;
         over = true;
+        taken();
         this.from[way]++;
         done(data);
       };
@@ -389,7 +402,20 @@ export class TextureBank {
         if (got) take(got.data, got.cached ? 'cache' : 'worker');
       });
       // Asked before each slice: once the answer is in, no more idle moments are asked for, and the slices end there.
-      const rest = (): Promise<void> => (over ? Promise.reject(new Error('painted in the worker')) : this.deps.rest());
+      // No slice in play (ledger 168): while a run plays they wait for its end (or the answer), and an idle moment
+      // that comes once a run has begun (asked for on the title, given after the click) is passed by.
+      const rest = async (): Promise<void> => {
+        for (;;) {
+          if (over) throw new Error('painted in the worker');
+          if (this.playing()) {
+            await this.offPlay(answered);
+            continue;
+          }
+          await this.deps.rest();
+          if (over) throw new Error('painted in the worker');
+          if (!this.playing()) return;
+        }
+      };
       paintSliced(job, this.deps.now, rest).then(
         (data) => take(data, 'slices'),
         (e: unknown) => {
@@ -398,6 +424,34 @@ export class TextureBank {
           fail(e);
         },
       );
+    });
+  }
+
+  /** Whether a run is in play (BankDeps.playing). */
+  private playing(): boolean {
+    return this.deps.playing?.() ?? false;
+  }
+
+  /**
+   * Resolves once no run is in play, looked at every WORKER_TURN_MS (at once when none is), or once `heard` settles,
+   * whichever is first; no timer outlives it.
+   */
+  private offPlay(heard: Promise<void>): Promise<void> {
+    return new Promise((done) => {
+      let over = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (): void => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        done();
+      };
+      const look = (): void => {
+        if (!this.playing()) finish();
+        else if (!over) timer = setTimeout(look, WORKER_TURN_MS);
+      };
+      void heard.then(finish, finish);
+      look();
     });
   }
 
@@ -529,6 +583,7 @@ export function pageBankDeps(rest: () => Promise<void>, draws: () => number, dev
     now: () => performance.now(),
     rest,
     draws,
+    playing: inPlay, // no slice on this thread while a run plays (ledger 168)
   };
 }
 

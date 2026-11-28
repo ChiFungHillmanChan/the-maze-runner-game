@@ -1194,3 +1194,21 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 });
+
+test('ledger 168: a scene bound to the Finish is a run in play for the texture bank (inPlay), from bind to unbind; a lend and its restore to nothing bound too', async () => {
+  vi.resetModules(); // the Finishes of the tests above stay bound: this one's modules are its own
+  const { Finish: OwnFinish } = await import('../../../src/render/gfx/finish');
+  const { inPlay } = await import('../../../src/render/gfx/inPlay');
+  const fr = fakeRenderer();
+  const f = OwnFinish.for(fr.renderer);
+  const light: LightShare = { night: 0, dim: 1, sun: 1 };
+  expect(inPlay()).toBe(false);
+  f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
+  expect(inPlay()).toBe(true);
+  f.unbind();
+  expect(inPlay()).toBe(false);
+  const held = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the graphics test on the title
+  expect(inPlay()).toBe(true);
+  f.restore(held);
+  expect(inPlay()).toBe(false);
+});

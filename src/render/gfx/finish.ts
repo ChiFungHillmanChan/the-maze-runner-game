@@ -8,6 +8,7 @@ import {
   type QuadDraw, type QuadPass,
 } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
+import { markInPlay } from './inPlay';
 import { MainWarm } from './mainWarm';
 import { ShadowWarm } from './shadowWarm';
 import { idleSlice } from './startup';
@@ -175,6 +176,7 @@ export class Finish {
     this.passesDue = true;
     this.lent = null; // bound for good: no longer lent
     this.lentCompiles = [];
+    markInPlay(this, true); // the texture bank paints nothing on the page's thread while a scene is bound (ledger 168)
   }
 
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
@@ -191,6 +193,7 @@ export class Finish {
     this.light = null;
     this.lent = null;
     this.lentCompiles = [];
+    markInPlay(this, false);
   }
 
   /** What the Finish holds now, for restore to put back (R6-1). Not for the frame loop: it allocates. */

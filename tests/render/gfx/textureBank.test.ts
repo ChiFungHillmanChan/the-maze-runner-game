@@ -9,6 +9,7 @@ import {
   type PaintWorker,
 } from '../../../src/render/gfx/textureBank';
 import type { PaintMessage, PaintRequest } from '../../../src/render/gfx/paintWorker';
+import { markInPlay } from '../../../src/render/gfx/inPlay';
 import { PINNED, fnv } from '../texturePins';
 
 afterEach(() => {
@@ -1416,4 +1417,127 @@ test("the page's deps: a worker where there is one, with the cache unless the de
   vi.unstubAllGlobals();
   vi.stubGlobal('Worker', undefined);
   expect(pageBankDeps(rest, draws, '').worker).toBeNull();
+});
+
+// Ledger 168 (jank-yard): during a run the bank never paints on the page's thread. It waits for the worker, or keeps
+// the stand-in colour; the slices here are the title's alone, in its idle moments.
+
+test('ledger 168: a worker given up on during a run is not replaced by slices: its late answer is waited for, and the worker that came back paints the next', async () => {
+  vi.useFakeTimers();
+  try {
+    const { worker, n, answer } = heldWorker();
+    const { now } = clock();
+    const r = timedRest();
+    const play = { on: true };
+    const bank = new TextureBank({ worker, now, rest: r.rest, playing: () => play.on });
+    let done = false;
+    void bank.prepare(['grass', 'groove', 'paper']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS); // given up, as before
+    await vi.advanceTimersByTimeAsync(20 * WORKER_PAINT_MS); // a slow worker under load: a minute on
+    expect(r.asked).toBe(0); // not one idle moment asked for: no slice on this thread in play
+    expect(bank.ready('grass')).toBeNull(); // the stand-in colour meanwhile
+    expect(n.paints).toEqual(['grass']); // and no second ask while its answer is out
+    answer(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fnv(bank.ready('grass')!)).toBe(PINNED.grass);
+    expect(n.paints).toEqual(['grass', 'groove']); // it came back
+    answer(1);
+    await vi.advanceTimersByTimeAsync(0);
+    answer(2);
+    await vi.runAllTimersAsync();
+    expect(done).toBe(true);
+    expect(bank.from).toEqual({ cache: 0, worker: 3, slices: 0 });
+    expect(r.asked).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('ledger 168: a key after a give-up waits for the late answer in play, where it went to slices at once before; a late failure leaves it to the title', async () => {
+  vi.useFakeTimers();
+  try {
+    const { worker, n, fail } = heldWorker();
+    const { now } = clock();
+    const r = timedRest();
+    const play = { on: true };
+    const bank = new TextureBank({ worker, now, rest: r.rest, playing: () => play.on });
+    let done = false;
+    void bank.prepare(['grass', 'groove']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS);
+    fail(0); // the late answer is a failure: the worker is closed
+    await vi.advanceTimersByTimeAsync(10 * WORKER_PAINT_MS);
+    expect([r.asked, n.closes, n.paints]).toEqual([0, 1, ['grass']]);
+    expect([bank.ready('grass'), bank.ready('groove')]).toEqual([null, null]); // both keep their stand-in colours in play
+    play.on = false; // the run is over: the title
+    await vi.runAllTimersAsync();
+    expect(done).toBe(true);
+    expect(fnv(bank.ready('grass')!)).toBe(PINNED.grass);
+    expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
+    expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 2 }); // painted here, on the title
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('ledger 168: no worker at all, a run in play: no slice until it is over; then slices in idle moments, as ever', async () => {
+  vi.useFakeTimers();
+  try {
+    const { now } = clock();
+    const r = timedRest();
+    const play = { on: true };
+    const bank = new TextureBank({ worker: null, now, rest: r.rest, playing: () => play.on });
+    let done = false;
+    void bank.prepare(['grass']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([r.asked, bank.ready('grass'), done]).toEqual([0, null, false]);
+    play.on = false;
+    await vi.runAllTimersAsync();
+    expect([done, bank.from.slices]).toEqual([true, 1]);
+    expect(r.asked).toBeGreaterThan(10);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('ledger 168: an idle moment that comes after a run began (asked for on the title, given after the click) paints no slice: the slices wait for the run to end', async () => {
+  vi.useFakeTimers();
+  try {
+    const { now } = clock();
+    const play = { on: false };
+    let slicesInPlay = 0, painted = 0;
+    const later: (() => void)[] = [];
+    const rest = (): Promise<void> => new Promise<void>((done) => later.push(done));
+    const t = { now: () => (painted++, play.on && slicesInPlay++, now()) };
+    const bank = new TextureBank({ worker: null, now: t.now, rest, playing: () => play.on });
+    let done = false;
+    void bank.prepare(['groove']).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(later).toHaveLength(1); // the first slice's idle moment, asked for on the title
+    play.on = true; // New Game: the run builds and plays
+    slicesInPlay = 0;
+    later.shift()!(); // the idle moment comes now, in play
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(slicesInPlay).toBe(0);
+    expect(bank.ready('groove')).toBeNull();
+    play.on = false;
+    for (let i = 0; i < 10_000 && !done; i++) {
+      await vi.advanceTimersByTimeAsync(WORKER_TURN_MS);
+      while (later.length > 0) later.shift()!();
+    }
+    expect(done).toBe(true);
+    expect(slicesInPlay).toBe(0);
+    expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("ledger 168: the page's deps say a run is in play while the Finish has a scene bound (inPlay), and never otherwise", () => {
+  const deps = pageBankDeps(async () => {}, () => 0, '');
+  const by = {};
+  expect(deps.playing!()).toBe(false);
+  markInPlay(by, true);
+  expect(deps.playing!()).toBe(true);
+  markInPlay(by, false);
+  expect(deps.playing!()).toBe(false);
 });
