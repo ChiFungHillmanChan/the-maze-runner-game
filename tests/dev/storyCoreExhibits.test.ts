@@ -9,6 +9,7 @@ import storycore from '../../src/dev/mazeExhibits/storycore';
 import storydoor3 from '../../src/dev/mazeExhibits/storydoor3';
 import storydoor5 from '../../src/dev/mazeExhibits/storydoor5';
 import storyhand from '../../src/dev/mazeExhibits/storyhand';
+import storyloose5 from '../../src/dev/mazeExhibits/storyloose5';
 import { MAZE_TIMES, mazeViewTime } from '../../src/dev/mazeViews';
 import { boxCorners, rectOf } from '../../src/dev/regions';
 import { HAND, buildStoryCores, storyOverrides, type StoryCore } from '../../src/dev/storyCoreExhibit';
@@ -23,7 +24,7 @@ import { StoryPropsView } from '../../src/render/storyProps';
 // of the crystal alone, lookMask.ts) for C4's disc rule.
 
 const values = presetValues('high', LOOK_DEVICE);
-const STORY = [storycore, storydoor3, storydoor5, storyhand];
+const STORY = [storycore, storydoor3, storydoor5, storyhand, storyloose5];
 const W = 1512, H = 945;
 
 /** StoryPropsView's own materials and geometry, which it keeps private. */
@@ -59,7 +60,7 @@ function crystalAt(root: THREE.Object3D, r: LookRegion): THREE.Vector3 {
 test('the story exhibits\' regions lie wholly in the frame at every light\'s far plane; each core has a mask region', () => {
   const fars = MAZE_TIMES.map((t) => viewFar(skyAt(LOOK_TIMES[mazeViewTime(`x-${t}`).time]).fogFar));
   expect(storycore.regions!.map((r) => r.name)).toEqual(['core10', 'core20', 'wall10', 'wall20']);
-  for (const e of [storydoor3, storydoor5, storyhand]) expect(e.regions!.map((r) => r.name), e.name).toEqual(['core']);
+  for (const e of [storydoor3, storydoor5, storyhand, storyloose5]) expect(e.regions!.map((r) => r.name), e.name).toEqual(['core']);
   for (const e of STORY) {
     expect(e.eye, e.name).toEqual(figures.eye);
     for (const r of e.regions!) for (const far of fars) expect(wholly(e, r, far), `${e.name} ${r.name} at far ${far}`).toBe(true);
@@ -77,13 +78,15 @@ test('each look stands where the review asks: loose 10 m and 20 m, socketed 3 m 
   expect(at(storycore, 'core20')).toBeCloseTo(20, 6);
   expect(at(storydoor3, 'core')).toBeCloseTo(3, 6);
   expect(at(storydoor5, 'core')).toBeCloseTo(5, 6);
+  // By day, near: the loose core 5 m out (the story session's day view).
+  expect(at(storyloose5, 'core')).toBeCloseTo(5, 6);
   // In the hand (act34.ts's door scene: the core `player(0.5)`, 0.5 m ahead, at the carried look's height, 1.0 m; the
   // eye 1.7 m up): sqrt(0.5² + 0.7²).
   expect(HAND.fwd).toBe(0.5);
   expect(at(storyhand, 'core')).toBeCloseTo(Math.hypot(0.5, figures.eye[1] - 1.0), 6);
   // The door and the hand look at the core; the loose ones are seen from the figures' view.
   expect(storycore.target).toEqual(figures.target);
-  for (const e of [storydoor3, storydoor5, storyhand]) {
+  for (const e of [storydoor3, storydoor5, storyhand, storyloose5]) {
     const root = e.build({ values }), c = crystalAt(root, e.regions![0]);
     expect(new THREE.Vector3(...e.target).distanceTo(c), e.name).toBeLessThan(1e-9);
     disposeObjects(root);
@@ -100,7 +103,9 @@ test('each look stands where the review asks: loose 10 m and 20 m, socketed 3 m 
 });
 
 test('the exhibits draw storyProps\' own core and glow card: StoryPropsView\'s material, glow material and planes, not copies', () => {
-  const states = { storycore: ['loose', 'loose'], storydoor3: ['socketed'], storydoor5: ['socketed'], storyhand: ['carried'] } as const;
+  const states = {
+    storycore: ['loose', 'loose'], storydoor3: ['socketed'], storydoor5: ['socketed'], storyhand: ['carried'], storyloose5: ['loose'],
+  } as const;
   const opacity = { loose: 0.5, carried: 0.7, socketed: 0.8 } as const;
   for (const e of STORY) {
     const root = e.build({ values }), view = viewOf(root);
@@ -158,10 +163,42 @@ test('the mask covers the crystal parts and nothing else: each region\'s mask is
   }
 });
 
+test('crystaltone scales the crystal\'s vertex colour after the mix, crystalrough sets its roughness: on the exhibit\'s own view only', () => {
+  const cores: StoryCore[] = [{ key: 'a', state: 'carried', x: 0, z: -1 }];
+  const colours = (root: THREE.Object3D): number[] => [...(meshesNamed(root, 'story-core')[0].geometry.getAttribute('color').array as Float32Array)];
+  const plain = buildStoryCores(cores, storyOverrides('')), base = colours(plain);
+  expect(inside(viewOf(plain)).coreMaterial.roughness).toBe(0.35); // storyProps' own
+  // tone alone: every channel of every vertex × s; roughness as asked
+  const toned = buildStoryCores(cores, storyOverrides('?crystaltone=0.3&crystalrough=0.7'));
+  colours(toned).forEach((c, i) => expect(c).toBeCloseTo(base[i] * 0.3, 6));
+  expect(inside(viewOf(toned)).coreMaterial.roughness).toBe(0.7);
+  // after the mix: the mixed colour (the core's own green) × s
+  const both = buildStoryCores(cores, storyOverrides('?crystalmix=1&crystaltone=0.5')), e = inside(viewOf(both)).coreMaterial.emissive;
+  const col = meshesNamed(both, 'story-core')[0].geometry.getAttribute('color');
+  for (let i = 0; i < col.count; i++) {
+    expect(col.getX(i)).toBeCloseTo(e.r * 0.5, 6);
+    expect(col.getY(i)).toBeCloseTo(e.g * 0.5, 6);
+    expect(col.getZ(i)).toBeCloseTo(e.b * 0.5, 6);
+  }
+  // A view of its own (the game's) is untouched.
+  const game = new StoryPropsView(new THREE.Scene());
+  game.apply([{ id: 'core', state: 'carried', x: 0, z: 0, yaw: 0 }]);
+  expect(inside(game).coreMaterial.roughness).toBe(0.35);
+  const gameCol = (game as unknown as { geometries: Map<unknown, THREE.BufferGeometry> }).geometries.values().next().value!.getAttribute('color');
+  for (let i = 0; i < gameCol.count; i++) expect(gameCol.getX(i)).toBeCloseTo(base[3 * i], 6);
+  game.dispose();
+  for (const r of [plain, toned, both]) {
+    viewOf(r).dispose();
+    disposeObjects(r);
+  }
+});
+
 test('the levers are read from the page\'s query and applied to the exhibit\'s own view only (H13: measured here, patched by the story)', () => {
-  expect(storyOverrides('')).toEqual({ glow: true, glowOpacity: null, glowColor: null, crystalMix: 0, emissive: null });
-  expect(storyOverrides('?look=maze&storyglow=0&glowop=0.3&glowcol=a0ff60&crystalmix=0.5&emissive=1.1'))
-    .toEqual({ glow: false, glowOpacity: 0.3, glowColor: 0xa0ff60, crystalMix: 0.5, emissive: 1.1 });
+  expect(storyOverrides('')).toEqual({
+    glow: true, glowOpacity: null, glowColor: null, crystalMix: 0, crystalTone: 1, crystalRough: null, emissive: null,
+  });
+  expect(storyOverrides('?look=maze&storyglow=0&glowop=0.3&glowcol=a0ff60&crystalmix=0.5&crystaltone=0.3&crystalrough=0.7&emissive=1.1'))
+    .toEqual({ glow: false, glowOpacity: 0.3, glowColor: 0xa0ff60, crystalMix: 0.5, crystalTone: 0.3, crystalRough: 0.7, emissive: 1.1 });
   const cores: StoryCore[] = [{ key: 'a', state: 'loose', x: 0, z: -5 }];
   const root = buildStoryCores(cores, storyOverrides('?storyglow=0&glowop=0.3&glowcol=a0ff60&crystalmix=1&emissive=1.1'));
   const v = inside(viewOf(root)), [body] = meshesNamed(root, 'story-core'), [glow] = meshesNamed(root, 'storyGlow');

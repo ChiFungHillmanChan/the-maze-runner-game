@@ -50,13 +50,20 @@ function crystalAt(c: StoryCore): V3 {
   return [c.x, y, c.z + dz];
 }
 
-/** The levers (H13), from the page's query: storyglow=0 hides the glow cards; glowop, glowcol (hex), crystalmix (0..1), emissive. */
+/**
+ * The levers (H13), from the page's query: storyglow=0 hides the glow cards; glowop, glowcol (hex), crystalmix (0..1),
+ * crystaltone, crystalrough, emissive.
+ */
 export interface StoryOverrides {
   glow: boolean;
   glowOpacity: number | null;
   glowColor: number | null;
   /** How far the crystal's vertex colour is moved toward its own emissive green (0: storyProps' CORE_CRYSTAL). */
   crystalMix: number;
+  /** The crystal's vertex colour, after the mix, times this (1: as mixed). */
+  crystalTone: number;
+  /** The core material's roughness (null: storyProps' own). */
+  crystalRough: number | null;
   emissive: number | null;
 }
 
@@ -68,6 +75,8 @@ export function storyOverrides(search: string): StoryOverrides {
     glowOpacity: num('glowop'),
     glowColor: q.has('glowcol') ? parseInt(q.get('glowcol')!, 16) : null,
     crystalMix: num('crystalmix') ?? 0,
+    crystalTone: num('crystaltone') ?? 1,
+    crystalRough: num('crystalrough'),
     emissive: num('emissive'),
   };
 }
@@ -86,11 +95,13 @@ function applyOverrides(holder: THREE.Object3D, o: StoryOverrides): void {
     } else if (c.name === 'story-core') {
       const mat = m.material as THREE.MeshStandardMaterial;
       if (o.emissive !== null) mat.emissiveIntensity = o.emissive;
-      if (o.crystalMix > 0 && !mixed.has(m.geometry)) {
+      if (o.crystalRough !== null) mat.roughness = o.crystalRough;
+      if ((o.crystalMix > 0 || o.crystalTone !== 1) && !mixed.has(m.geometry)) {
         mixed.add(m.geometry);
-        const col = m.geometry.getAttribute('color') as THREE.BufferAttribute, e = mat.emissive, t = o.crystalMix;
+        const col = m.geometry.getAttribute('color') as THREE.BufferAttribute, e = mat.emissive, t = o.crystalMix, k = o.crystalTone;
         for (let i = 0; i < col.count; i++) {
-          col.setXYZ(i, col.getX(i) + (e.r - col.getX(i)) * t, col.getY(i) + (e.g - col.getY(i)) * t, col.getZ(i) + (e.b - col.getZ(i)) * t);
+          const r = col.getX(i) + (e.r - col.getX(i)) * t, g = col.getY(i) + (e.g - col.getY(i)) * t, b = col.getZ(i) + (e.b - col.getZ(i)) * t;
+          col.setXYZ(i, r * k, g * k, b * k);
         }
         col.needsUpdate = true;
       }
