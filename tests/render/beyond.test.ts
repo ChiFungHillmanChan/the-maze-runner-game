@@ -3,7 +3,10 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { SIDE_UNIT, WALL_FACE, cellCenter } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
-import { createBeyond } from '../../src/render/beyond';
+import { SUN_CORE_GAIN, createBeyond } from '../../src/render/beyond';
+import { DISPLAY_GAIN, DISPLAY_HOLD_KEY, holdDisplay, holdDisplaySets, isHeld } from '../../src/render/gfx/unlit';
+import { createShaft } from '../../src/render/shaft';
+import { WebGLPrograms } from 'three/src/renderers/webgl/WebGLPrograms.js';
 
 const W = createWorld(7);
 
@@ -86,5 +89,78 @@ describe('the world beyond the exit', () => {
     });
     b.dispose();
     expect(disposed).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// Task 3b (R9-4): on the scene target (Medium and up) the sun's light is added in linear light and tone-mapped with the
+// sky behind it, so it read as a soft glow with no core. A fixed gain, carried by DisplayHold's DISPLAY_GAIN define,
+// brings the white core back there; the canvas (Low) never sees it.
+describe('the ending\'s sun keeps a bright core on the scene target (Task 3b)', () => {
+  const sunOf = (root: THREE.Object3D): THREE.MeshBasicMaterial =>
+    (root.getObjectByName('dawnSun') as THREE.Mesh).material as THREE.MeshBasicMaterial;
+
+  /** Every material under `root`, once each. */
+  function materials(root: THREE.Object3D): Set<THREE.Material> {
+    const out = new Set<THREE.Material>();
+    root.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m) for (const x of [m].flat()) out.add(x);
+    });
+    return out;
+  }
+
+  test('the sun carries DISPLAY_GAIN = SUN_CORE_GAIN as a float literal, from its build; no other held material does', () => {
+    expect(SUN_CORE_GAIN).toBeGreaterThan(1); // it brightens the sun
+    const beyond = createBeyond(W.exit), shaft = createShaft();
+    const sun = sunOf(beyond.group);
+    expect(sun.defines).toEqual({ [DISPLAY_GAIN]: SUN_CORE_GAIN.toFixed(3) });
+    expect(sun.defines?.[DISPLAY_GAIN]).toMatch(/^\d+\.\d{3}$/); // GLSL reads it as a float
+    const scene = new THREE.Scene();
+    scene.add(beyond.group, shaft.group);
+    holdDisplaySets(scene);
+    const held = [...materials(scene)].filter(isHeld);
+    expect(held).toContain(sun);
+    for (const m of materials(scene)) if (m !== sun) expect(m.defines?.[DISPLAY_GAIN], m.name || m.type).toBeUndefined();
+    beyond.dispose();
+    shaft.dispose();
+  });
+
+  test('the sun stays held, its define as built: held again or not, it is never changed (that would recompile in play)', () => {
+    const beyond = createBeyond(W.exit);
+    const sun = sunOf(beyond.group), defines = sun.defines;
+    const scene = new THREE.Scene();
+    scene.add(beyond.group);
+    expect(holdDisplaySets(scene)).toBe(2); // the sky and the sun
+    expect(isHeld(sun)).toBe(true);
+    expect(sun.onBeforeCompile).toBe(holdDisplay);
+    expect(sun.customProgramCacheKey()).toBe(DISPLAY_HOLD_KEY);
+    expect(holdDisplaySets(scene)).toBe(0);
+    expect(sun.defines).toBe(defines);
+    expect(sun.defines).toEqual({ [DISPLAY_GAIN]: SUN_CORE_GAIN.toFixed(3) });
+    beyond.dispose();
+  });
+
+  test('the sun\'s program key is its own: three\'s key differs from that of the same held material without the define', () => {
+    const scene = new THREE.Scene();
+    const gained = createBeyond(W.exit), plain = createBeyond(W.exit);
+    const sun = sunOf(gained.group), twin = sunOf(plain.group);
+    twin.defines = undefined;
+    scene.add(gained.group, plain.group);
+    holdDisplaySets(scene);
+    expect(isHeld(twin)).toBe(true);
+    // three's own getProgramCacheKey. getParameters hands it the material's defines and customProgramCacheKey() as
+    // they are, beside the parameters the two materials share (same type, map, blending and the rest).
+    const programs = new WebGLPrograms(
+      { outputColorSpace: THREE.SRGBColorSpace } as unknown as THREE.WebGLRenderer, {} as never, {} as never,
+      { logarithmicDepthBuffer: false } as never, {} as never, {} as never,
+    );
+    const key = (m: THREE.Material): string => programs.getProgramCacheKey({
+      shaderID: 'basic', isRawShaderMaterial: false, defines: m.defines, customProgramCacheKey: m.customProgramCacheKey(),
+    } as unknown as THREE.WebGLProgramParameters);
+    expect(key(sun)).not.toBe(key(twin));
+    expect(key(sun)).toContain(`${DISPLAY_GAIN},${SUN_CORE_GAIN.toFixed(3)}`);
+    for (const k of [key(sun), key(twin)]) expect(k.endsWith(`,${DISPLAY_HOLD_KEY}`)).toBe(true);
+    gained.dispose();
+    plain.dispose();
   });
 });
