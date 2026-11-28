@@ -293,7 +293,7 @@ export const WALL_COURSE: { readonly lo: number; readonly hi: number } = (() => 
  * A relief set (pbr.ts). strength is ignored by a relief; rough is the painted roughness's mean and flat the painted
  * albedo's, at High: what its stand-ins wear (F-19).
  */
-const relief = (
+export const relief = (
   size: number, metres: number, depth: number, cavity: readonly [number, number], rough: number, flat: Rgb, paint: TexelPainter,
 ): TexelSet => ({ kind: 'texels', maps: 3, size, metres, strength: 0, rough, flat, relief: { depth, cavity }, paint });
 

@@ -2,6 +2,7 @@ import type { PaintKey } from '../painters';
 import { BUILDING_SETS } from './buildingSets';
 import { FX_CARDS } from './fxCards';
 import { GROUND_SETS } from './groundSets';
+import { HUSK_SETS } from './huskSets';
 import { MAZE_CARDS } from './mazeCards';
 import { MAZE_SETS } from './mazeSets';
 import type { SetSpec, TexelSet } from './pbr';
@@ -36,7 +37,7 @@ const check: TexelSet = {
 
 /** The checker and every family's sets. */
 export const SETS: Readonly<Record<string, SetSpec>> = Object.freeze({
-  check, ...BUILDING_SETS, ...GROUND_SETS, ...PLANT_CARDS, ...FX_CARDS, ...MAZE_SETS, ...MAZE_CARDS, ...PEOPLE_SETS,
+  check, ...BUILDING_SETS, ...GROUND_SETS, ...PLANT_CARDS, ...FX_CARDS, ...MAZE_SETS, ...MAZE_CARDS, ...PEOPLE_SETS, ...HUSK_SETS,
 });
 
 /** The set of that name, or null for a name no set has. */
