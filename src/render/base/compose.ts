@@ -1,0 +1,74 @@
+import * as THREE from 'three';
+import { BASE_PROPS } from '../../core/baseLayout';
+import { makeAware } from '../gfx/aware';
+import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
+import { buildFireFx } from './fire';
+import { buildGrass } from './grass';
+import { HOUSE_KINDS, addHouse, chimneyTops, glassAware } from './houses';
+import { baseMaterials } from './materials';
+import { buildPaths } from './paths';
+import { Solid } from './solid';
+import { buildForest, type Forest } from './trees';
+import { YARD_KINDS, addBedroll, addSeats, addYardThing } from './yard';
+
+// The whole base in look C, composed (Task 11): every house and yard thing of BASE_PROPS on one Solid, its meshes one a
+// material slot on one baseMaterials (S1), the fire's seats and the bedroll among them; the forest; the yard's grass and
+// its paths; and the fire's effects at the campfire, with smoke from every chimney. One group, 'baseLook', aware of the
+// sky through its glass (each part hears the graphics values and the sky through its own makeAware). It holds everything
+// of the base but the bell, what moves at the hatch (CageView), the crops and the goats, which base.ts keeps, and the
+// campfire's light, the base's only light. Built at load, never per frame. Nothing in the game uses it yet: Task 13
+// swaps it into base.ts.
+
+/**
+ * The draw calls the base may cost on High: the ledger in the plan's Global Constraints. The structures' five slots, each
+ * drawn and casting (10); the glass (1); three tree shapes, each bark and foliage, the foliage casting (9); the stumps (1);
+ * the grass (1); the paths (1); the fire's flames, sparks and haze (3); and the bell, drawn and casting (2), which base.ts
+ * keeps.
+ */
+export const BASE_CALLS_HIGH = 28;
+
+export interface BaseLook extends THREE.Group {
+  /** The forest: felling is `forest.fell(count)`. */
+  readonly forest: Forest;
+  /** The one material of every window and lamp in the base, lit from the sky alone (glassAware). */
+  readonly glass: THREE.MeshStandardMaterial;
+}
+
+class BaseLookGroup extends THREE.Group implements BaseLook {
+  constructor(readonly forest: Forest, readonly glass: THREE.MeshStandardMaterial) {
+    super();
+  }
+}
+
+const isHouse = (kind: string): boolean => (HOUSE_KINDS as readonly string[]).includes(kind);
+const isYard = (kind: string): boolean => (YARD_KINDS as readonly string[]).includes(kind);
+
+/**
+ * The base in look C on `s`'s texture sets (the session's by default): new meshes and materials every call, sharing the
+ * session's textures, so a second run's base is its own (its trees stand) and uploads nothing new. Until told the
+ * graphics values every part draws as High; until told the sky the glass is dark.
+ */
+export function composeBase(s: Surfaces = sessionSurfaces()): BaseLook {
+  const m = baseMaterials(s), solid = new Solid();
+  for (const p of BASE_PROPS) {
+    if (isHouse(p.kind)) addHouse(solid, p);
+    else if (isYard(p.kind)) addYardThing(solid, p);
+    else throw new Error(`composeBase: ${p.id} is a ${p.kind}, neither a house nor a yard thing`);
+  }
+  addSeats(solid);
+  addBedroll(solid);
+
+  const fire = BASE_PROPS.find((p) => p.kind === 'campfire');
+  if (!fire) throw new Error('composeBase: the base has no campfire');
+  const forest = buildForest(s);
+  const look = new BaseLookGroup(forest, m.glass);
+  look.name = 'baseLook';
+  look.add(
+    ...solid.meshes(m),
+    forest,
+    buildGrass(s),
+    buildPaths(s),
+    buildFireFx({ fire: { x: fire.x, y: 0, z: fire.z }, chimneys: chimneyTops() }, s),
+  );
+  return makeAware(look, glassAware(m));
+}
