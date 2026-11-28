@@ -12,6 +12,7 @@ import { HELD_DAY, HELD_NIGHT } from './envPolicy';
 import { Finish, floatTargets, type FinishHold } from './finish';
 import { FULL_LIGHT } from './finishPasses';
 import { finishPlan, type FinishPlan } from './finishPlan';
+import { buildProbeCards, buildProbeSheet } from './probeParts';
 import { presetValues, type Device, type GraphicsValues, type Preset } from './settings';
 import { SkyDome } from './skyDome';
 import { WARM_STEP_MIN_IDLE_MS } from './startup';
@@ -24,7 +25,8 @@ import { sessionSurfaces } from './surfaces';
 // through the session's Finish on its own plan, so its finishing passes and its smoothing are in its time. Stage 2's
 // main cost is in it too (P9): the yard's grass round the eye and one tree, each told the preset's values as a run tells
 // them. The tree's bark wears the session's set as it is when the test measures; the grass's mask and the tree's needle card
-// are the probe's own stand-ins (R12b-1), since at a first start the session's stand in as no grass and clear cards.
+// are the probe's own stand-ins (R12b-1), since at a first start the session's stand in as no grass and clear cards. And
+// what the yard draws beyond those (R6-9, gfx/probeParts): a layer of the tree's cut-out cards and one blended sheet.
 
 /**
  * The look of the scene the test draws, saved in Auto's record (settings AutoRecord.look). When the stamp saved there is
@@ -32,7 +34,7 @@ import { sessionSurfaces } from './surfaces';
  * computer the heavier one would burn. Bump this whenever what the test draws changes its cost materially (a new
  * kind of thing in the scene, a change of how much of it); leave it for a change that does not move the time.
  */
-export const PROBE_LOOK = 1;
+export const PROBE_LOOK = 2; // 2: R6-9, the card layer and the blended sheet (gfx/probeParts)
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -56,15 +58,16 @@ const MIN_EARLY = 10;
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
  * Building the scene, each preset's compile (prepare, its warm draws too), each preset's first frame, which builds
- * whatever those missed, and the frames that bring stage 2's meshes in after it (stageFirstFrames), each one's first
+ * whatever those missed, and the frames that bring the staged meshes in after it (stageFirstFrames), each one's first
  * draw, do not.
  */
 const DEADLINE_MS = 8000;
 /**
- * Shows stage 2's meshes (`staged`) as a preset's frame `drawn` (0: its first) draws them (P9): none in its first, which
- * draws the scene as it was before them, then one more a frame, all from the fourth on. A mesh's first draw is where the
- * driver readies its programs for the frame's target, tens of ms each on a fast chip, so no frame (each a task of its
- * own) holds more than one's. Those frames are warm-up frames (WARMUP is more), so every measured frame draws them all.
+ * Shows the staged meshes (`staged`: stage 2's and R6-9's) as a preset's frame `drawn` (0: its first) draws them (P9):
+ * none in its first, which draws the scene as it was before them, then one more a frame, all from the sixth on. A mesh's
+ * first draw is where the driver readies its programs for the frame's target, tens of ms each on a fast chip, so no
+ * frame (each a task of its own) holds more than one's. Those frames are warm-up frames (WARMUP is more), so every
+ * measured frame draws them all.
  */
 function stageFirstFrames(staged: readonly THREE.Object3D[], drawn: number): void {
   for (let i = 0; i < staged.length; i++) staged[i].visible = i < drawn;
@@ -138,17 +141,20 @@ export interface ProbeScene {
    */
   graphics(values: Readonly<GraphicsValues>): void;
   /**
-   * Stage 2's meshes, in the order a preset's first frames bring them in (P9): the grass, the tree's bark, its cards.
-   * Each one's first draw, where the driver readies its programs for the frame's target, is the cost of a warm step, so
-   * runProbe gives each a frame of its own (stageFirstFrames). Shown as built.
+   * Stage 2's meshes and R6-9's, in the order a preset's first frames bring them in (P9): the grass, the tree's bark, its
+   * cards, the card layer, the sheet. Each one's first draw, where the driver readies its programs for the frame's target,
+   * is the cost of a warm step, so runProbe gives each a frame of its own (stageFirstFrames). Shown as built.
    */
   readonly staged: readonly THREE.Mesh[];
   /**
-   * Those of `staged` that never cast in the test, as built: the grass and the bark (R12b-2). The shadow pass's warm
-   * draws never see them, so none builds a depth program that no draw of the test would use.
+   * Those of `staged` that never cast in the test, as built: the grass, the bark (R12b-2) and the sheet. The shadow pass's
+   * warm draws never see them, so none builds a depth program that no draw of the test would use.
    */
   readonly neverCast: readonly THREE.Mesh[];
-  /** Frees what the scene made, the grass's and the tree's geometries and materials and the probe's own mask and card among it; never the session's texture sets. */
+  /**
+   * Frees what the scene made, the grass's, the tree's and the sheet's geometries and materials, the card layer's
+   * instances, and the probe's own mask and card among it; never the session's texture sets.
+   */
   dispose(): void;
 }
 
@@ -256,6 +262,9 @@ const TREE_AT = new THREE.Vector3(6, 0, 15);
  *   the slabs are not cleared from it, since a blade inside a slab is hidden in it: its vertices run either way, and its
  *   few fragments fail the depth test behind the slab drawn before it.
  * - one tree of the commonest shape (buildTree) at TREE_AT, whole in the view, its cards casting and taking shadows.
+ * - R6-9's two parts (gfx/probeParts), the yard's cost the grass and the tree did not foretell: the card layer, a stand of
+ *   the tree's own cards down the corridor (its geometry and material), and the sheet, one blended quad across the view
+ *   over the slabs' noise.
  * The bark wears the session's set (sessionSurfaces: a stand-in until painted, never freed here). The mask and the needle
  * card are the probe's own (R12b-1, ownTexture): at a first start the session's are still stand-ins of no grass and
  * clear cards, which would time bare ground and cards that draw nothing. They are made here, sent up as any texture of
@@ -322,7 +331,10 @@ export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): Prob
   // The dev server's card split (ledger 249) keeps the session's painted card, which is the session's to free.
   const card = cardOf === 'own' ? ownTexture(ownCardTexels(), needles.map!) : null;
   if (card !== null) needles.map = card; // the tree's own material (buildTree's): no other card changes
-  scene.add(grass, tree);
+  const leaves = tree.getObjectByName(`trees:${TREE_SHAPE}:leaves`) as THREE.InstancedMesh;
+  const cards = buildProbeCards(leaves); // the tree's cards and material: its card, its program, its Detail distance
+  const sheet = buildProbeSheet(tex);
+  scene.add(grass, tree, cards, sheet);
   /** Every thing in the scene that hears the sky and the graphics values: the grass and the tree (look page's awareIn). */
   const aware = awareIn(scene);
   for (const a of aware) a.sky?.(dusk);
@@ -356,8 +368,8 @@ export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): Prob
     graphics(values) {
       for (const a of aware) a.graphics?.(values);
     },
-    staged: [grass, ...treeMeshes],
-    neverCast: [grass, ...treeMeshes].filter((m) => !m.castShadow), // the grass and the bark: the cards cast
+    staged: [grass, ...treeMeshes, cards, sheet],
+    neverCast: [grass, ...treeMeshes, cards, sheet].filter((m) => !m.castShadow), // the grass, the bark, the sheet: the cards cast
     dispose() {
       env?.dispose(); // its maps, the PMREM targets
       sky.dispose();
@@ -379,6 +391,11 @@ export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): Prob
         t.geometry.dispose();
         (t.material as THREE.Material).dispose();
       }
+      // R6-9's parts: the card layer's own instances (its geometry and material are the tree's, freed above); the
+      // sheet's quad and material (its map is the slabs', freed above).
+      cards.dispose();
+      sheet.geometry.dispose();
+      (sheet.material as THREE.Material).dispose();
     },
   };
 }
@@ -503,7 +520,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const compileScene = (): Promise<unknown> => r.compileAsync(kit!.scene, kit!.camera);
     /** Whether the light from the sky is built: in the first preset's prepare (R6-2). */
     let lit = false;
-    /** Whether stage 2's casters, the cards (R12b-2), have had their shadow warm draw, a slice of their own (P9): the first preset's prepare gives it. */
+    /** Whether the staged casters, the cards (R12b-2) and the card layer (R6-9), have had their shadow warm draws, a slice each (P9): the first preset's prepare gives them. */
     let shadowsStaged = false;
     const timer = makeGpuTimer(r, (tag, ms) => {
       if (tag === idx && measuring) {
@@ -602,8 +619,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
      * shaders' first costs in its own bakes, and the first run again for its sky's), then the held maps. Then the Finish's
      * compile, in its steps (compileSteps): the scene's programs off the page (compileAsync), the passes' too, the
      * passes' warm draws and the shadow pass's; at the first preset, the shadow pass's of the scene as before stage 2,
-     * then one for each of stage 2's meshes (P9). Its first frames then bring those meshes in one a frame
-     * (stageFirstFrames).
+     * then one for each staged mesh that casts (P9: the tree's cards, then R6-9's card layer). Its first frames then bring
+     * the staged meshes in one a frame (stageFirstFrames).
      */
     const prepare = async (): Promise<void> => {
       preparing = true;
@@ -625,10 +642,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         try {
           const steps = fin.compileSteps(compileScene);
           // The shadow pass's warm draw (the last step) builds every new mesh's depth programs within its one draw, on the
-          // page. So the first preset's draws the scene as it was before stage 2's meshes, and the cards then have a draw
-          // of their own, a slice (P9). The grass and the bark never cast in the test (neverCast): they are out of every
-          // preset's warm draws, and back once they are done (R12b-2). Every compile still builds their own programs:
-          // they are out of the last step alone.
+          // page. So the first preset's draws the scene as it was before the staged meshes, and the cards then have a draw
+          // of their own, a slice, and the card layer one after (P9, R6-9). The grass, the bark and the sheet never cast in
+          // the test (neverCast): they are out of every preset's warm draws, and back once they are done (R12b-2). Every
+          // compile still builds their own programs: they are out of the last step alone.
           const place = (m: THREE.Mesh) => ({ m, parent: m.parent!, next: m.parent!.children.slice(m.parent!.children.indexOf(m) + 1) });
           const staged = shadowsStaged ? [] : kit!.staged.filter((m) => !kit!.neverCast.includes(m)).map(place);
           const kept = kit!.neverCast.map(place);
@@ -713,7 +730,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       if (done) return;
       if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
       // A frame's time is the time since the frame before it. So the first frame's time (prepare's), the second's (the
-      // first frame's compile, and the task break after it) and those of the frames that bring stage 2's meshes in, one
+      // first frame's compile, and the task break after it) and those of the frames that bring the staged meshes in, one
       // more each (stageFirstFrames: each one's first draw) are not spent measuring; every frame's after those is.
       if (drawn >= 2 + kit!.staged.length) {
         spent += now - last;
