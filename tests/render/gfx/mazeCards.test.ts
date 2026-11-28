@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { MAZE_CARDS, curtainStamp } from '../../../src/render/gfx/paint/mazeCards';
+import { CURTAIN_STAMPS, IVY_LEAF_BOX, MAZE_CARDS, curtainStamp, work } from '../../../src/render/gfx/paint/mazeCards';
 import { mulberry32 } from '../../../src/render/gfx/paint/noise';
 import { setJob, setShape, standIns, type CardSet, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys } from '../../../src/render/gfx/paint/sets';
@@ -86,17 +87,21 @@ test("the maze's cards: names, sizes at each Texture quality, and one map each",
 
 test("the cards are the mockup's: stamps and seeds (8, 21 and 4 for the mass, the curtain and the fern)", () => {
   const want: Record<Card, Partial<CardSet>> = {
-    mazeivyleaf: { size: 256, count: 256 + 5 + 1 }, // 256 rows, the five veins, the stalk
-    mazeivymass: { size: 512, count: 7 + 70, seed: 8 },
-    mazeivycurtain: { size: 256, height: 768, count: 9 + 520, seed: 21 },
-    mazefern: { size: 128, height: 512, count: 29 + 1, seed: 4 }, // 29 pairs of pinnae, the rachis
+    // A heavy unit is given stamps to itself (`paced`): a step paints eight stamps, so it holds 8 / stride of the units.
+    mazeivyleaf: { size: 256, count: 256 + 8 * 5 + 1 }, // 256 rows, then one to a step the five veins and the stalk
+    mazeivymass: { size: 512, count: 4 * (7 + 70), seed: 8 },
+    mazeivycurtain: { size: 256, height: 768, count: 4 * (9 + 520), seed: 21 },
+    mazefern: { size: 128, height: 512, count: 4 * (29 + 1), seed: 4 }, // 29 pairs of pinnae, the rachis
     mazeweed: { size: 64, height: 256, count: 256 + 1 }, // 256 rows, the midrib
   };
   for (const name of CARDS) expect(MAZE_CARDS[name], name).toMatchObject({ kind: 'card', ...want[name] });
+  expect(CURTAIN_STAMPS).toBe(4 * 529);
 });
 
-// The shares are what the mockup's shapes cover: its five-lobed leaf fills about 15 % of its card, its curtain of 520 leaves
-// about 83 %. (The plan's first guesses, 0.3 to 0.6 and 0.4 to 0.75, were not measured against the mockup's shapes.)
+// The shares are what the mockup's shapes cover, measured (the plan's first guesses were not): the mass 0.43 and the
+// curtain of 520 leaves 0.83. The leaf is the one deviation: the mockup's rAt wraps its angle wrongly (see the mockup
+// tests below), so its drawn leaf is a lopsided blob of 0.37 clipped by the card, where the five-lobed leaf its comment
+// describes, and this card draws, fills 0.15.
 test('each card covers its share and is green', () => {
   const share: Record<string, [number, number]> = {
     mazeivyleaf: [0.1, 0.22], mazeivymass: [0.35, 0.55], mazeivycurtain: [0.7, 0.92], mazefern: [0.2, 0.45], mazeweed: [0.25, 0.5],
@@ -277,12 +282,41 @@ test('no step of any card puts more than 32,000 texels (the page thread paints a
   }
 });
 
+/** The most candidate texels any step of the card looks at (the stamps' loops, written or not), painted at its High size. */
+function worstStepTicks(spec: CardSet): number {
+  const { w, h } = setShape(spec, spec.size), job = setJob(spec, w, h);
+  let worst = 0;
+  for (;;) {
+    work.ticks = 0;
+    const more = job.step();
+    worst = Math.max(worst, work.ticks);
+    if (!more) break;
+  }
+  return worst;
+}
+
+test('no step of any card scans more than 15,000 candidate texels: the work a step does, not the texels it writes', () => {
+  // On a page with no worker a step must stay well under the 2 ms slice (paintSlices), and a weak machine is about five
+  // times slower than the one this was measured on. A diagonal line's bounding box is mostly empty, and is what a count
+  // of texels written misses. Before the leaf, the mass and the curtain were paced and the lines scanned by row, the
+  // worst step scanned 50,452 (the mass); it is now under a quarter of that, and the leaf's veins are one to a step.
+  for (const name of CARDS) expect(worstStepTicks(MAZE_CARDS[name] as CardSet), name).toBeLessThanOrEqual(15_000);
+  const veins = MAZE_CARDS.mazeivyleaf as CardSet;
+  const { w, h } = setShape(veins, 256), job = setJob(veins, w, h);
+  for (let k = 0; k < 32; k++) job.step(); // the 256 rows, eight a step
+  work.ticks = 0;
+  job.step(); // the first vein, alone in its step
+  const veinStep = work.ticks;
+  expect(veinStep).toBeGreaterThan(0);
+  expect(veinStep).toBeLessThan(3_000); // one vein: its row spans, not its box
+});
+
 test('the curtain stamp is exported for the legacy vine, drawn at the height it is given', () => {
   const tall = curtainStamp(768), short = curtainStamp(512);
   const spec = MAZE_CARDS.mazeivycurtain as CardSet;
   const trace = (stamp: CardSet['stamp']): number[] => {
     const rand = mulberry32(21), out: number[] = [];
-    for (let i = 0; i < 9 + 520; i++) stamp(i, rand, (x, y, r, g, b) => out.push(x, y, r, g, b));
+    for (let i = 0; i < CURTAIN_STAMPS; i++) stamp(i, rand, (x, y, r, g, b) => out.push(x, y, r, g, b));
     return out;
   };
   expect(trace(spec.stamp)).toEqual(trace(tall)); // the card's own stamp is the 768 one
@@ -290,7 +324,7 @@ test('the curtain stamp is exported for the legacy vine, drawn at the height it 
   const rows = (stamp: CardSet['stamp']): number => {
     const rand = mulberry32(21);
     let max = 0;
-    for (let i = 0; i < 9 + 520; i++) stamp(i, rand, (_x, y) => { if (y >= 0) max = Math.max(max, y); });
+    for (let i = 0; i < CURTAIN_STAMPS; i++) stamp(i, rand, (_x, y) => { if (y >= 0) max = Math.max(max, y); });
     return max;
   };
   expect(rows(tall)).toBeGreaterThan(700);
@@ -320,5 +354,203 @@ describe('the cards are the mockup\'s, stamp by stamp', () => {
     expect(r).toBeGreaterThan(20);
     expect(Math.abs(l - r)).toBeLessThan(12);
     expect(reach(60)[0]).toBeLessThan(reach(430)[0]);
+  });
+});
+
+describe('the ivy leaf', () => {
+  const px = (): Uint8Array => high('mazeivyleaf');
+  const opaque = (x: number, y: number): boolean => px()[(y * 256 + x) * 4 + 3] === 255;
+
+  test('has five lobes, and is the same either side of its midrib', () => {
+    // Round the centre at radius 50 (the lobes between 66 and 116 long, the sinuses 40 deep), clear of the petiole: five arcs.
+    for (const r of [50, 58]) {
+      let arcs = 0, prev = false;
+      for (let k = 0; k <= 4000; k++) {
+        const th = -Math.PI + 0.15 + ((2 * Math.PI - 0.3) * k) / 4000;
+        const on = opaque(Math.floor(128 + Math.sin(th) * r), Math.floor(128 - Math.cos(th) * r));
+        if (on && !prev) arcs++;
+        prev = on;
+      }
+      expect(arcs, `radius ${r}`).toBe(5);
+    }
+    // Mirrored about the midrib (column 127.5 | 128.5), blade and veins agree texel for texel but for a rounding at an edge.
+    let differ = 0, open = 0;
+    for (let y = 0; y < 162; y++) {
+      for (let x = 0; x < 128; x++) {
+        if (opaque(x, y)) open++;
+        if (opaque(x, y) !== opaque(255 - x, y)) differ++;
+      }
+    }
+    expect(open).toBeGreaterThan(4000);
+    expect(differ).toBeLessThanOrEqual(open * 0.002);
+  });
+
+  test('IVY_LEAF_BOX holds the blade and its veins exactly; below it only the petiole', () => {
+    const { x0, y0, x1, y1 } = IVY_LEAF_BOX;
+    let lx = 999, ly = 999, hx = -1, hy = -1;
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        if (!opaque(x, y)) continue;
+        const petiole = Math.abs(x - 127.5) <= 6 && y >= 163;
+        if (petiole) continue;
+        lx = Math.min(lx, x);
+        ly = Math.min(ly, y);
+        hx = Math.max(hx, x);
+        hy = Math.max(hy, y);
+      }
+    }
+    expect([lx, ly, hx + 1, hy + 1]).toEqual([x0, y0, x1, y1]);
+    // The petiole reaches the card's last row, down the middle, from just under the box.
+    expect(opaque(128, 255)).toBe(true);
+    expect(opaque(128, y1 + 5)).toBe(true);
+    expect((x1 - x0) * (y1 - y0) / (256 * 256)).toBeLessThan(0.4);
+  });
+});
+
+// The mockup's own functions (mockup-maze.html: ivyLeafTex, ivyClusterTex, ivyCurtainTex, fernTex, weedLeafTex), run
+// unchanged against a recording canvas that rasterises what they draw (paths filled by the non-zero rule, strokes as
+// capsules; colour and gradients ignored), and the cards held to what they cover.
+const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-maze.html', import.meta.url), 'utf8');
+const mockupSource = (): string => {
+  const from = html.indexOf('function ivyLeafTex'), tail = html.indexOf('function fernTex');
+  return `${html.match(/function mulberry32\(a\)[^\n]*/)![0]}\n${html.match(/const rgb = [^\n]*/)![0]}\n${html.slice(from, html.indexOf('\n// ---', tail))}`;
+};
+
+/** A canvas 2D context that remembers the texels covered (alpha at least one half) and nothing else. */
+class Coverage {
+  readonly alpha: Uint8Array;
+  fillStyle: unknown = '';
+  strokeStyle: unknown = '';
+  lineWidth = 1;
+  lineCap = 'butt';
+  private m = [1, 0, 0, 1, 0, 0];
+  private stack: number[][] = [];
+  private path: number[][] = [];
+  constructor(readonly w: number, readonly h: number) { this.alpha = new Uint8Array(w * h); }
+  save(): void { this.stack.push([...this.m]); }
+  restore(): void { this.m = this.stack.pop()!; }
+  translate(x: number, y: number): void { this.m[4] += this.m[0] * x + this.m[2] * y; this.m[5] += this.m[1] * x + this.m[3] * y; }
+  rotate(a: number): void {
+    const [a0, b0, c0, d0] = this.m, c = Math.cos(a), s = Math.sin(a);
+    this.m[0] = a0 * c + c0 * s; this.m[1] = b0 * c + d0 * s; this.m[2] = -a0 * s + c0 * c; this.m[3] = -b0 * s + d0 * c;
+  }
+  private pt(x: number, y: number): number[] { return [this.m[0] * x + this.m[2] * y + this.m[4], this.m[1] * x + this.m[3] * y + this.m[5]]; }
+  beginPath(): void { this.path = []; }
+  closePath(): void { /* a fill closes its subpaths */ }
+  moveTo(x: number, y: number): void { this.path.push([...this.pt(x, y)]); }
+  private last(): number[] { return this.path[this.path.length - 1].slice(-2); }
+  lineTo(x: number, y: number): void { this.path[this.path.length - 1].push(...this.pt(x, y)); }
+  bezierCurveTo(ax: number, ay: number, bx: number, by: number, x: number, y: number): void {
+    const [x0, y0] = this.last(), [p1x, p1y] = this.pt(ax, ay), [p2x, p2y] = this.pt(bx, by), [p3x, p3y] = this.pt(x, y), sub = this.path[this.path.length - 1];
+    for (let k = 1; k <= 16; k++) {
+      const t = k / 16, u = 1 - t;
+      sub.push(u * u * u * x0 + 3 * u * u * t * p1x + 3 * u * t * t * p2x + t * t * t * p3x, u * u * u * y0 + 3 * u * u * t * p1y + 3 * u * t * t * p2y + t * t * t * p3y);
+    }
+  }
+  quadraticCurveTo(ax: number, ay: number, x: number, y: number): void {
+    const [x0, y0] = this.last(), [qx, qy] = this.pt(ax, ay), [x1, y1] = this.pt(x, y), sub = this.path[this.path.length - 1];
+    for (let k = 1; k <= 16; k++) {
+      const t = k / 16, u = 1 - t;
+      sub.push(u * u * x0 + 2 * u * t * qx + t * t * x1, u * u * y0 + 2 * u * t * qy + t * t * y1);
+    }
+  }
+  ellipse(cx: number, cy: number, rx: number, ry: number, rot: number): void {
+    const sub: number[] = [];
+    for (let k = 0; k < 64; k++) {
+      const t = (k / 64) * Math.PI * 2, x = Math.cos(t) * rx, y = Math.sin(t) * ry;
+      sub.push(...this.pt(cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)));
+    }
+    this.path.push(sub);
+  }
+  createLinearGradient(): { addColorStop(): void } { return { addColorStop() {} }; }
+  createRadialGradient(): { addColorStop(): void } { return { addColorStop() {} }; }
+  /** The non-zero rule, by the centre of each texel. */
+  fill(): void {
+    for (let y = 0; y < this.h; y++) {
+      const yc = y + 0.5, hits: [number, number][] = [];
+      for (const sub of this.path) {
+        const n = sub.length / 2;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const x0 = sub[2 * j], y0 = sub[2 * j + 1], x1 = sub[2 * i], y1 = sub[2 * i + 1];
+          if (y0 <= yc !== y1 <= yc) hits.push([x0 + ((yc - y0) / (y1 - y0)) * (x1 - x0), y1 > y0 ? 1 : -1]);
+        }
+      }
+      hits.sort((a, b) => a[0] - b[0]);
+      let wind = 0;
+      for (let k = 0; k + 1 < hits.length; k++) {
+        wind += hits[k][1];
+        if (wind === 0) continue;
+        for (let x = Math.max(0, Math.ceil(hits[k][0] - 0.5)); x + 0.5 < hits[k + 1][0] && x < this.w; x++) this.alpha[y * this.w + x] = 1;
+      }
+    }
+  }
+  /** Each segment a capsule of the line's width. */
+  stroke(): void {
+    const r = this.lineWidth / 2;
+    for (const sub of this.path) {
+      for (let i = 0; i + 3 < sub.length; i += 2) {
+        const x0 = sub[i], y0 = sub[i + 1], dx = sub[i + 2] - x0, dy = sub[i + 3] - y0, len2 = dx * dx + dy * dy;
+        for (let y = Math.max(0, Math.floor(Math.min(y0, y0 + dy) - r)); y <= Math.min(this.h - 1, Math.max(y0, y0 + dy) + r); y++) {
+          for (let x = Math.max(0, Math.floor(Math.min(x0, x0 + dx) - r)); x <= Math.min(this.w - 1, Math.max(x0, x0 + dx) + r); x++) {
+            const px = x + 0.5 - x0, py = y + 0.5 - y0, t = len2 > 0 ? Math.min(1, Math.max(0, (px * dx + py * dy) / len2)) : 0;
+            if (Math.hypot(px - t * dx, py - t * dy) <= r) this.alpha[y * this.w + x] = 1;
+          }
+        }
+      }
+    }
+  }
+}
+
+/** The texels the mockup's function `fn` covers on its `w` × `h` card, its source first passed through `patch`. */
+function mockupCoverage(fn: string, w: number, h: number, patch: (src: string) => string = (src) => src): Uint8Array {
+  const cov = new Function('THREE', 'Coverage', `${patch(mockupSource())}\nlet cov;\nfunction canvasTex(w, h, draw) { cov = new Coverage(w, h); draw(cov, w, h); return {}; }\n${fn}();\nreturn cov;`)({ RepeatWrapping: 1 }, Coverage) as Coverage;
+  expect([cov.w, cov.h]).toEqual([w, h]);
+  return cov.alpha;
+}
+
+/** Of the texels either covers, the share only one does, and each coverage. */
+function compare(card: Uint8Array, ref: Uint8Array): { mine: number; mockup: number; differ: number } {
+  let mine = 0, mockup = 0, differ = 0;
+  for (let i = 0; i < ref.length; i++) {
+    const a = card[i * 4 + 3] === 255, b = ref[i] === 1;
+    if (a) mine++;
+    if (b) mockup++;
+    if (a !== b) differ++;
+  }
+  return { mine: mine / ref.length, mockup: mockup / ref.length, differ: differ / ref.length };
+}
+
+describe("the cards are held to the mockup's own functions, run on a recording canvas", () => {
+  test.each([
+    ['ivyClusterTex', 'mazeivymass', 512, 512],
+    ['ivyCurtainTex', 'mazeivycurtain', 256, 768],
+    ['fernTex', 'mazefern', 128, 512],
+    ['weedLeafTex', 'mazeweed', 64, 256],
+  ] as const)('%s: the same texels, but at the edges', (fn, card, w, h) => {
+    const { mine, mockup, differ } = compare(high(card), mockupCoverage(fn, w, h));
+    expect(Math.abs(mine - mockup), `${card} ${mine} against ${mockup}`).toBeLessThan(0.003);
+    expect(differ, card).toBeLessThan(0.005); // texels one covers and the other does not: edges, and round caps against butt
+  });
+
+  test("the ivy leaf: the mockup's rAt wraps the angle as min(d, 2π − d) while th sweeps 0..2π, so for the lobes at −1.08 and −2.05 it goes negative past th = 5.2 and the lobe term overshoots", () => {
+    const fix = (src: string): string => {
+      const wrapped = src.split('d = Math.min(d, Math.PI * 2 - d);');
+      expect(wrapped.length - 1, 'the two wraps in rAt').toBe(2);
+      // d is the angle between th and a, wrapped to [0, π]: atan2 of the difference's sine and cosine.
+      return src
+        .replace('let d = Math.abs(th - a); d = Math.min(d, Math.PI * 2 - d);', 'let d = Math.abs(Math.atan2(Math.sin(th - a), Math.cos(th - a)));')
+        .replace('let d = Math.abs(th - Math.PI); d = Math.min(d, Math.PI * 2 - d);', 'let d = Math.abs(Math.atan2(Math.sin(th - Math.PI), Math.cos(th - Math.PI)));');
+    };
+    // As drawn, the mockup's leaf is a lopsided blob, 0.37 of its card, that spikes off the top left and is clipped.
+    const drawn = compare(high('mazeivyleaf'), mockupCoverage('ivyLeafTex', 256, 256));
+    expect(drawn.mockup).toBeGreaterThan(0.34);
+    expect(drawn.mockup).toBeLessThan(0.4);
+    // With the wrap fixed it is the five-lobed leaf its comment describes, and this card's.
+    const fixed = compare(high('mazeivyleaf'), mockupCoverage('ivyLeafTex', 256, 256, fix));
+    expect(fixed.mockup).toBeGreaterThan(0.12);
+    expect(fixed.mockup).toBeLessThan(0.2);
+    expect(Math.abs(fixed.mine - fixed.mockup)).toBeLessThan(0.003);
+    expect(fixed.differ).toBeLessThan(0.002);
+    expect(fixed.mine).toBeLessThan(drawn.mockup / 2);
   });
 });

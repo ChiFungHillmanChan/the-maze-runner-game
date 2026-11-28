@@ -14,19 +14,44 @@ type Put = (x: number, y: number, r: number, g: number, b: number) => void;
 /** The colour of the texel whose centre is (x, y), in a scratch array that is read before the next call. */
 type Colour = (x: number, y: number) => Rgb;
 
+/**
+ * Test instrumentation: the candidate texels the stamps have visited so far (each texel a shape's scan looks at, written
+ * or not), so a test can bound the work of a step, which a count of texels written cannot (a diagonal line's bounding
+ * box is mostly empty).
+ */
+export const work = { ticks: 0 };
+
 /** The mockup's rgb(c, s): each channel scaled, at most 255, floored. */
 const shade = (c: Rgb, s: number): Rgb => [Math.min(255, c[0] * s) | 0, Math.min(255, c[1] * s) | 0, Math.min(255, c[2] * s) | 0];
 const hex = (n: number): Rgb => [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 
-/** A line `w` wide from (x0, y0) to (x1, y1), round at both ends, in one colour. */
+/**
+ * A line `w` wide from (x0, y0) to (x1, y1), round at both ends, in one colour. Each row looks only at the texels the
+ * segment's part within that row's band (the row's centre, r either way) can reach, so a diagonal line costs about the
+ * texels it covers, not its bounding box.
+ */
 function line(put: Put, x0: number, y0: number, x1: number, y1: number, w: number, c: Rgb | Colour): void {
   const r = w / 2, dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
   for (let y = Math.floor(Math.min(y0, y1) - r); y <= Math.max(y0, y1) + r; y++) {
-    for (let x = Math.floor(Math.min(x0, x1) - r); x <= Math.max(x0, x1) + r; x++) {
-      const px = x + 0.5 - x0, py = y + 0.5 - y0, t = len2 > 0 ? clamp01((px * dx + py * dy) / len2) : 0;
+    const yc = y + 0.5;
+    // The parameters t of the segment whose points lie within r of this row's centre line.
+    let t0 = 0, t1 = 1;
+    if (dy === 0) {
+      if (Math.abs(y0 - yc) > r) continue;
+    } else {
+      const a = (yc - r - y0) / dy, b = (yc + r - y0) / dy;
+      t0 = Math.max(0, Math.min(a, b));
+      t1 = Math.min(1, Math.max(a, b));
+      if (t0 > t1) continue;
+    }
+    const xa = x0 + t0 * dx, xb = x0 + t1 * dx;
+    const lo = Math.floor(Math.min(xa, xb) - r), hi = Math.max(xa, xb) + r;
+    work.ticks += Math.max(0, Math.floor(hi) - lo + 1);
+    for (let x = lo; x <= hi; x++) {
+      const px = x + 0.5 - x0, py = yc - y0, t = len2 > 0 ? clamp01((px * dx + py * dy) / len2) : 0;
       const ex = px - t * dx, ey = py - t * dy;
       if (ex * ex + ey * ey > r * r) continue;
-      const k = typeof c === 'function' ? c(x + 0.5, y + 0.5) : c;
+      const k = typeof c === 'function' ? c(x + 0.5, yc) : c;
       put(x, y, k[0], k[1], k[2]);
     }
   }
@@ -40,6 +65,7 @@ function ellipse(put: Put, cx: number, cy: number, a: number, b: number, rot: nu
   const co = Math.cos(rot), si = Math.sin(rot), ex = Math.hypot(a * co, b * si), ey = Math.hypot(a * si, b * co);
   for (let y = Math.floor(cy - ey); y <= cy + ey; y++) {
     for (let x = Math.floor(cx - ex); x <= cx + ex; x++) {
+      work.ticks++;
       const px = x + 0.5 - cx, py = y + 0.5 - cy, lx = px * co + py * si, ly = -px * si + py * co;
       if ((lx * lx) / (a * a) + (ly * ly) / (b * b) <= 1) put(x, y, c[0], c[1], c[2]);
     }
@@ -57,8 +83,10 @@ function fillRow(put: Put, pts: readonly number[], y: number, colour: Colour): v
     if (y0 <= yc !== y1 <= yc) xs.push(pts[2 * j] + ((yc - y0) / (y1 - y0)) * (pts[2 * i] - pts[2 * j]));
   }
   xs.sort((p, q) => p - q);
+  work.ticks += n;
   for (let k = 0; k + 1 < xs.length; k += 2) {
     for (let x = Math.ceil(xs[k] - 0.5); x + 0.5 < xs[k + 1]; x++) {
+      work.ticks++;
       const c = colour(x + 0.5, yc);
       put(x, y, c[0], c[1], c[2]);
     }
@@ -121,12 +149,26 @@ function between(a: Rgb, b: Rgb, t: number): Rgb {
   return scratch;
 }
 
+/**
+ * A step paints eight stamps (pbr.ts), and on a page with no worker a step must stay well under the 2 ms slice, so a
+ * stamp that is heavy (a leaf, a pair of pinnae) is given `stride` stamps of its own: it is drawn at every `stride`th
+ * index, from index / stride, and the stamps between draw nothing and draw no random numbers. A step then holds
+ * 8 / stride of them. A card's count is stride times its units.
+ */
+const paced = (stride: number, stamp: (unit: number, rand: () => number, put: Put) => void): CardSet['stamp'] =>
+  (i, rand, put) => {
+    if (i % stride === 0) stamp(i / stride, rand, put);
+  };
+
 // --- The ivy leaf: one Hedera leaf of five pointed lobes on a 256 card (ivyLeafTex) ------------------------------------
 
 const IVY_SIZE = 256;
 /** The lobes: [angle clockwise from up, length, width in radians]. */
 const LOBES: readonly (readonly [number, number, number])[] = [[0, 116, 0.62], [1.08, 92, 0.55], [-1.08, 92, 0.55], [2.05, 66, 0.55], [-2.05, 66, 0.55]];
 const IVY_CENTRE = 128;
+/** No lobe reaches farther than this from the centre, and none comes nearer than LEAF_CORE (the cordate notch). */
+const LEAF_REACH = 116;
+const LEAF_CORE = 16;
 const IVY_BASE = 160; // the veins start here, the petiole's end
 const IVY_DEEP = hex(0x2a4a1e);
 const IVY_LIGHT = hex(0x41682a);
@@ -164,23 +206,34 @@ function leafStop(x: number, y: number): number {
 
 const leafColour: Colour = (x, y) => between(IVY_LIGHT, IVY_DEEP, leafStop(x, y));
 
+/** The veins and the petiole are a stamp of their own each, this many stamps apart: one to a step. */
+const VEIN_STRIDE = 8;
+
 /**
- * The leaf in the mockup's order: stamps 0 to 255 the leaf's rows, filled; 256 to 260 the five veins, pale at three
- * quarters over the leaf (alone, where they start below it); 261 the petiole.
+ * The leaf in the mockup's order: stamps 0 to 255 the leaf's rows, filled; then, one to a step, the five veins, pale at
+ * three quarters over the leaf (alone, where they start below it); then the petiole.
  */
 function ivyLeafStamp(i: number, _rand: () => number, put: Put): void {
   if (i < IVY_SIZE) {
+    const y = i + 0.5;
     for (let x = 0; x < IVY_SIZE; x++) {
-      if (!insideLeaf(x + 0.5, i + 0.5)) continue;
-      const c = leafColour(x + 0.5, i + 0.5);
+      const dx = x + 0.5 - IVY_CENTRE, dy = y - IVY_CENTRE, d2 = dx * dx + dy * dy;
+      // Only the texels between the core and the reach need the lobes' sum.
+      if (d2 > LEAF_REACH * LEAF_REACH || (d2 > LEAF_CORE * LEAF_CORE && Math.sqrt(d2) > leafRadius(Math.atan2(dx, -dy)))) continue;
+      const c = leafColour(x + 0.5, y);
       put(x, i, c[0], c[1], c[2]);
     }
-  } else if (i < IVY_SIZE + LOBES.length) {
-    const [a, L] = LOBES[i - IVY_SIZE];
+    work.ticks += IVY_SIZE;
+    return;
+  }
+  const k = (i - IVY_SIZE) / VEIN_STRIDE;
+  if (!Number.isInteger(k)) return;
+  if (k < LOBES.length) {
+    const [a, L] = LOBES[k];
     const tint: [number, number, number] = [0, 0, 0];
     line(put, 128, IVY_BASE, IVY_CENTRE + Math.sin(a) * L * 0.92, IVY_CENTRE - Math.cos(a) * L * 0.92, 2.6, (x, y) => {
       const under = insideLeaf(x, y) ? leafColour(x, y) : null;
-      for (let k = 0; k < 3; k++) tint[k] = under ? mix(under[k], VEIN[k], VEIN_ALPHA) : VEIN[k];
+      for (let j = 0; j < 3; j++) tint[j] = under ? mix(under[j], VEIN[j], VEIN_ALPHA) : VEIN[j];
       return tint;
     });
   } else {
@@ -188,8 +241,15 @@ function ivyLeafStamp(i: number, _rand: () => number, put: Put): void {
   }
 }
 
+/**
+ * The blade and its veins fill this box of the card, in texels at its High size: x0..x1 and y0..y1, the far edges
+ * excluded. The leaf is about a third of the card, so a quad that shows one leaf crops its corners, and its UVs, to it
+ * (u = x / 256, v = y / 256, row 0 the top). The petiole runs below the box, down the middle (bending a few texels left), from row 164 to the last.
+ */
+export const IVY_LEAF_BOX = { x0: 47, y0: 13, x1: 209, y1: 161 } as const;
+
 const ivyLeaf: CardSet = {
-  kind: 'card', size: IVY_SIZE, count: IVY_SIZE + LOBES.length + 1, seed: 1, flat: [64, 98, 43], stamp: ivyLeafStamp,
+  kind: 'card', size: IVY_SIZE, count: IVY_SIZE + VEIN_STRIDE * LOBES.length + 1, seed: 1, flat: [64, 98, 43], stamp: ivyLeafStamp,
 };
 
 // --- The ivy mass: 70 leaves round the middle of a 512 card, on 7 stems (ivyClusterTex) ------------------------------------
@@ -197,6 +257,8 @@ const ivyLeaf: CardSet = {
 const MASS_SIZE = 512;
 const MASS_STEMS = 7;
 const MASS_LEAVES = 70;
+/** Stamps to a stem or a leaf: a step paints two leaves (see `paced`). */
+const MASS_STRIDE = 4;
 const MASS_PALETTE: readonly Rgb[] = [[42, 66, 34], [52, 78, 40], [36, 58, 30], [60, 82, 42]];
 const MASS_STEM = hex(0x3a3020);
 
@@ -208,8 +270,8 @@ function massOutline(L: number): number[] {
   return pts;
 }
 
-/** Stamps 0 to 6 the stems, each out from the middle by a bend; stamps 7 to 76 the leaves, each from the sequence in the mockup's order. */
-function massStamp(i: number, rand: () => number, put: Put): void {
+/** Unit 0 to 6 the stems, each out from the middle by a bend; units 7 to 76 the leaves, each from the sequence in the mockup's order. */
+function massUnit(i: number, rand: () => number, put: Put): void {
   const m = MASS_SIZE / 2;
   if (i < MASS_STEMS) {
     const a = rand() * Math.PI * 2;
@@ -225,7 +287,7 @@ function massStamp(i: number, rand: () => number, put: Put): void {
 }
 
 const ivyMass: CardSet = {
-  kind: 'card', size: MASS_SIZE, count: MASS_STEMS + MASS_LEAVES, seed: 8, flat: [40, 60, 31], stamp: massStamp,
+  kind: 'card', size: MASS_SIZE, count: MASS_STRIDE * (MASS_STEMS + MASS_LEAVES), seed: 8, flat: [40, 60, 31], stamp: paced(MASS_STRIDE, massUnit),
 };
 
 // --- The ivy curtain: 520 leaves hanging on 9 stems, denser down the middle, wrapped top to bottom (ivyCurtainTex) ---------
@@ -234,6 +296,8 @@ const CURTAIN_W = 256;
 const CURTAIN_H = 768;
 const CURTAIN_STEMS = 9;
 const CURTAIN_LEAVES = 520;
+/** Stamps to a stem or a leaf: a step paints two leaves (see `paced`). */
+const CURTAIN_STRIDE = 4;
 const CURTAIN_PALETTE: readonly Rgb[] = [[44, 72, 34], [56, 86, 40], [38, 62, 30], [66, 94, 46], [50, 80, 36]];
 const CURTAIN_STEM = hex(0x3e3a30);
 
@@ -246,13 +310,14 @@ function curtainOutline(L: number): number[] {
 }
 
 /**
- * The curtain's stamp for a card `ht` texels tall (768; the legacy vine's card is 512): stamps 0 to 8 the stems, each a
- * wavering line the whole height, two turns of a sine, so it meets itself over the seam; then the 520 leaves, each drawn
- * again a card's height above and below where it reaches over the edge, so the curtain tiles.
+ * The curtain's stamp for a card `ht` texels tall (768; the legacy vine's card is 512), CURTAIN_STAMPS of them: units 0 to
+ * 8 the stems, each a wavering line the whole height, two turns of a sine, so it meets itself over the seam; then the
+ * 520 leaves, each drawn again a card's height above and below where it reaches over the edge, so the curtain tiles.
+ * Each unit has CURTAIN_STRIDE stamps (see `paced`).
  */
 export function curtainStamp(ht: number): CardSet['stamp'] {
   const W = CURTAIN_W;
-  return (i, rand, put) => {
+  return paced(CURTAIN_STRIDE, (i, rand, put) => {
     if (i < CURTAIN_STEMS) {
       const x0 = 20 + rand() * (W - 40), ph = rand() * 6.3;
       let px = 0, py = 0;
@@ -272,11 +337,14 @@ export function curtainStamp(ht: number): CardSet['stamp'] {
       turned(put, x, y + dy, rot, outline, (_lx, ly) => between(tip, base, (ly + L / 2) / L));
       rib(put, x, y + dy, rot, 0, L / 2, 0, -L / 2.4, 1, vein);
     }
-  };
+  });
 }
 
+/** The curtain's stamps at the 768 card. */
+export const CURTAIN_STAMPS = CURTAIN_STRIDE * (CURTAIN_STEMS + CURTAIN_LEAVES);
+
 const ivyCurtain: CardSet = {
-  kind: 'card', size: CURTAIN_W, height: CURTAIN_H, count: CURTAIN_STEMS + CURTAIN_LEAVES, seed: 21, flat: [46, 72, 34],
+  kind: 'card', size: CURTAIN_W, height: CURTAIN_H, count: CURTAIN_STAMPS, seed: 21, flat: [46, 72, 34],
   stamp: curtainStamp(CURTAIN_H),
 };
 
@@ -286,6 +354,8 @@ const FERN_W = 128;
 const FERN_H = 512;
 const FERN_PALETTE: readonly Rgb[] = [[66, 108, 40], [80, 122, 46], [58, 96, 36], [92, 130, 52]];
 const RACHIS = hex(0x4c5a2c);
+/** Stamps to a pair of pinnae: a step paints two pairs (see `paced`). */
+const FERN_STRIDE = 4;
 /** The mockup's `for (t = 0.06; t < 0.98; t += 0.032)`, its float steps and all: a pair of pinnae each. */
 const FERN_T: readonly number[] = (() => {
   const ts: number[] = [];
@@ -293,8 +363,8 @@ const FERN_T: readonly number[] = (() => {
   return ts;
 })();
 
-/** Stamp k the pair at t = FERN_T[k], left then right, each its green and its brightness in turn; the last stamp the rachis. */
-function fernStamp(i: number, rand: () => number, put: Put): void {
+/** Unit k the pair at t = FERN_T[k], left then right, each its green and its brightness in turn; the last unit the rachis. */
+function fernUnit(i: number, rand: () => number, put: Put): void {
   if (i >= FERN_T.length) {
     line(put, 64, FERN_H, 64, 12, 3, RACHIS);
     return;
@@ -308,7 +378,7 @@ function fernStamp(i: number, rand: () => number, put: Put): void {
 }
 
 const fern: CardSet = {
-  kind: 'card', size: FERN_W, height: FERN_H, count: FERN_T.length + 1, seed: 4, flat: [77, 115, 44], stamp: fernStamp,
+  kind: 'card', size: FERN_W, height: FERN_H, count: FERN_STRIDE * (FERN_T.length + 1), seed: 4, flat: [77, 115, 44], stamp: paced(FERN_STRIDE, fernUnit),
 };
 
 // --- The weed: a toothed leaf on a 64 × 256 card, its base at the bottom (weedLeafTex) -----------------------------------
