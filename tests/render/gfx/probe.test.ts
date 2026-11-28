@@ -956,7 +956,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
       'idle', 'quad', // every pass's program, off the page
       'idle', 'warm', // the warm-up's draws, the programs ready
       'idle', 'shadow', // the shadow pass's depth programs: the scene's as it was before stage 2 (P9)
-      'idle', 'shadow', 'idle', 'shadow', // then the bark's and the cards', a slice each: the grass, which never casts, has none
+      'idle', 'shadow', // then the cards', a slice of their own: the grass and the bark, which never cast, have none
       'ask',
     ]);
     const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
@@ -1011,7 +1011,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(into).not.toBeNull(); // the run's High draws into a scene target: so its kit compiled
     expect(into).not.toBe('none');
     const testScene = rig.scene()!;
-    expect(warmsOf(testScene)).toBe(3); // the test's own warm draws alone: its scene's, then the bark's and the cards', one each (P9)
+    expect(warmsOf(testScene)).toBe(2); // the test's own warm draws alone: its scene's, then the cards' (P9)
     expect(warmsOf(run.scene)).toBe(1); // the run's kit, warmed for the run once it had it back
     expect(rig.finish.hold().bound!.scene).toBe(run.scene);
   });
@@ -1083,14 +1083,22 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(WIND.uTime.value).toBe(wind);
   });
 
-  test('R12b-2: the shadow pass\'s warm draws warm the slabs and the cards, and never the grass, which never casts in the test: the cards cast, the bark receives only', async () => {
+  test('R12b-2: the shadow pass\'s warm draws warm the slabs and the cards, and never the grass or the bark, which never cast in the test: the cards cast, the bark and the grass receive only', async () => {
     const rig = rigProbe();
     rig.idleSlices();
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets, each with its compile's warm step
-    const compiledWithGrass: boolean[] = [];
-    rig.onCompile((scene) => void compiledWithGrass.push(grassAndTree(scene).grass.parent === scene));
+    const compiledWithGrass: boolean[] = [], compiledWithBark: boolean[] = [];
+    const treeWhole = (tree: THREE.Object3D): boolean => tree.children.map((o) => o.name).join(',') === 'trees:pine:bark,trees:pine:leaves';
+    rig.onCompile((scene) => {
+      const { grass, tree } = grassAndTree(scene);
+      compiledWithGrass.push(grass.parent === scene);
+      compiledWithBark.push(treeWhole(tree));
+    });
     const backForFrames: boolean[] = [];
-    rig.onDraw((scene) => void backForFrames.push(grassAndTree(scene).grass.parent === scene));
+    rig.onDraw((scene) => {
+      const { grass, tree } = grassAndTree(scene);
+      backForFrames.push(grass.parent === scene && treeWhole(tree));
+    });
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     const { grass, tree } = grassAndTree(rig.scene()!);
@@ -1101,18 +1109,21 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect([cards.castShadow, cards.receiveShadow, bark.castShadow, bark.receiveShadow, grass.castShadow, grass.receiveShadow])
       .toEqual([true, true, false, true, false, true]);
     // Every warm draw, at every preset: the slabs among its casters; the cards in the draw that brings them in; the
-    // grass in none, so no depth program is built for it that no draw of the test would use.
-    expect(rig.casters.length).toBeGreaterThan(0);
+    // grass and the bark in none, so no depth program is built for either that no draw of the test would use. Two
+    // draws in all: the scene as it was before stage 2, then the cards.
+    expect(rig.casters).toHaveLength(2);
     for (const c of rig.casters) {
       expect(c).toContain(slabs);
       expect(c).not.toContain(grass);
+      expect(c).not.toContain(bark);
     }
     expect(rig.casters.at(-1)).toContain(cards);
-    // Yet every compile still builds the grass's own programs, and every frame draws it in its place.
+    // Yet every compile still builds their own programs, and every frame draws them in their places.
     expect(compiledWithGrass).toEqual([true, true, true]);
+    expect(compiledWithBark).toEqual([true, true, true]);
     expect(backForFrames.length).toBeGreaterThan(60);
     expect(backForFrames.every(Boolean)).toBe(true);
-    expect(grass.castShadow).toBe(false); // nothing left it casting
+    expect([grass.castShadow, bark.castShadow]).toEqual([false, false]); // nothing left either casting
   });
 
   test('P9: the grass\'s and the tree\'s programs are built in the warm path, before each preset\'s first frame: none is built in a measured frame', async () => {
@@ -1139,19 +1150,17 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
       }
     });
     // The shadow pass's warm draws, before the first frame, each a step of its own: the scene as it was before stage 2,
-    // then the bark and the cards in turn, casting, so no draw builds more than one's depth programs (the cards'
-    // alpha-tested one among them). The grass, which never casts, is in none (the next test). The later presets have
+    // then the cards, casting, in a draw of their own, so no draw builds more than one's depth programs (the cards'
+    // alpha-tested one). The grass and the bark, which never cast, are in none (the next test). The later presets have
     // nothing new to warm.
-    const [grassMesh, ...warmedInTurn] = meshes;
-    expect(rig.casters).toHaveLength(3);
+    const [grassMesh, barkMesh, cardsMesh] = meshes;
+    expect(rig.casters).toHaveLength(2);
     for (const mesh of meshes) expect(rig.casters[0], mesh.name).not.toContain(mesh);
-    warmedInTurn.forEach((mesh, k) => {
-      expect(rig.casters[k + 1], `the ${k + 1}th staged draw: ${mesh.name}`).toContain(mesh);
-      for (const later of warmedInTurn.slice(k + 1)) expect(rig.casters[k + 1], `the ${k + 1}th staged draw: not ${later.name}`).not.toContain(later);
-    });
+    expect(rig.casters[1], 'the staged draw: the cards').toContain(cardsMesh);
     for (const c of rig.casters) expect(c).not.toContain(grassMesh);
+    for (const c of rig.casters) expect(c).not.toContain(barkMesh);
     const shadows = rig.log.flatMap((e, i) => (e === 'shadow' ? [i] : []));
-    expect(shadows).toHaveLength(3);
+    expect(shadows).toHaveLength(2);
     for (const i of shadows) expect(rig.log[i - 1]).toBe('idle');
     expect(shadows.at(-1)!).toBeLessThan(rig.log.indexOf('first'));
     expect(rig.log.slice(shadows.at(-1)! - 1, shadows.at(-1)! + 2)).toEqual(['idle', 'shadow', 'ask']);

@@ -134,8 +134,8 @@ export interface ProbeScene {
    */
   readonly staged: readonly THREE.Mesh[];
   /**
-   * Those of `staged` that never cast in the test: the grass (R12b-2). The shadow pass's warm draws never see them, so
-   * none builds a depth program that no draw of the test would use.
+   * Those of `staged` that never cast in the test, as built: the grass and the bark (R12b-2). The shadow pass's warm
+   * draws never see them, so none builds a depth program that no draw of the test would use.
    */
   readonly neverCast: readonly THREE.Mesh[];
   /** Frees what the scene made, the grass's and the tree's geometries and materials and the probe's own mask and card among it; never the session's texture sets. */
@@ -343,7 +343,7 @@ export function buildProbeScene(aspect: number): ProbeScene {
       for (const a of aware) a.graphics?.(values);
     },
     staged: [grass, ...treeMeshes],
-    neverCast: [grass],
+    neverCast: [grass, ...treeMeshes].filter((m) => !m.castShadow), // the grass and the bark: the cards cast
     dispose() {
       env?.dispose(); // its maps, the PMREM targets
       sky.dispose();
@@ -484,7 +484,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const compileScene = (): Promise<unknown> => r.compileAsync(kit!.scene, kit!.camera);
     /** Whether the light from the sky is built: in the first preset's prepare (R6-2). */
     let lit = false;
-    /** Whether stage 2's meshes, the grass aside (R12b-2), have had their shadow warm draws, a mesh a slice (P9): the first preset's prepare gives them. */
+    /** Whether stage 2's casters, the cards (R12b-2), have had their shadow warm draw, a slice of their own (P9): the first preset's prepare gives it. */
     let shadowsStaged = false;
     const timer = makeGpuTimer(r, (tag, ms) => {
       if (tag === idx && measuring) {
@@ -602,18 +602,22 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         try {
           const steps = fin.compileSteps(compileScene);
           // The shadow pass's warm draw (the last step) builds every new mesh's depth programs within its one draw, on the
-          // page. So the first preset's draws the scene as it was before stage 2's meshes, and each of them then has a
-          // draw of its own, a slice each (P9): the bark, then the cards, put back in their places in that order. The
-          // grass never casts in the test (neverCast): it is out of every preset's warm draws, and back once they are done
-          // (R12b-2). Every compile still builds its own programs: it is out of the last step alone.
-          const place = (m: THREE.Mesh) => ({ m, parent: m.parent!, at: m.parent!.children.indexOf(m) });
+          // page. So the first preset's draws the scene as it was before stage 2's meshes, and the cards then have a draw
+          // of their own, a slice (P9). The grass and the bark never cast in the test (neverCast): they are out of every
+          // preset's warm draws, and back once they are done (R12b-2). Every compile still builds their own programs:
+          // they are out of the last step alone.
+          const place = (m: THREE.Mesh) => ({ m, parent: m.parent!, next: m.parent!.children.slice(m.parent!.children.indexOf(m) + 1) });
           const staged = shadowsStaged ? [] : kit!.staged.filter((m) => !kit!.neverCast.includes(m)).map(place);
           const kept = kit!.neverCast.map(place);
-          /** `m` back in `parent` at its place (`at`, among the children it had): the staged go back in their order. */
-          const putBack = ({ m, parent, at }: ReturnType<typeof place>): void => {
+          /**
+           * `m` back in `parent` at its place: before the first of the children that followed it there that is back, else
+           * last. So any of them may go back first, and all end in the order they had.
+           */
+          const putBack = ({ m, parent, next }: ReturnType<typeof place>): void => {
             parent.add(m);
             parent.children.splice(parent.children.indexOf(m), 1);
-            parent.children.splice(at, 0, m);
+            const after = next.find((o) => o.parent === parent);
+            parent.children.splice(after === undefined ? parent.children.length : parent.children.indexOf(after), 0, m);
           };
           shadowsStaged = true;
           try {
