@@ -1,5 +1,5 @@
 import { fbm, vnoise, wrap } from './noise';
-import type { SetSpec, Texel, TexelPainter, TexelSet } from './pbr';
+import type { LayerStandIn, SetSpec, Texel, TexelPainter, TexelSet } from './pbr';
 
 // The people's texture set: what the eighteen wear, as one set of five layers (ruling F2). Each is a 512² tile of one
 // 512 × 2560 image, top to bottom: skin, hair, a plain weave, a twill and leather, painted and wrapped on its own, so
@@ -66,24 +66,28 @@ export const hairP: TexelPainter = (u, v, o) => {
 /**
  * Each layer's painter and the strength the mockup's pbr() paints it at (peopleTextures; ruling F-9). The set's strength
  * is 1 and each layer's height is multiplied by its own: the slope scales by w / 512 either way, so the normals are the
- * mockup's.
+ * mockup's. standIn: the layer's painted means at 512.
  */
-const LAYER: Record<(typeof ATTIRE_LAYERS)[number], { paint: TexelPainter; strength: number }> = {
-  skin: { paint: skinP, strength: 0.8 },
-  hair: { paint: hairP, strength: 3 },
-  weave: { paint: clothP({ threads: 44 }), strength: 2.4 },
-  twill: { paint: clothP({ threads: 56, twill: true, seed: 205 }), strength: 2.4 },
-  leather: { paint: leatherP, strength: 2 },
+const LAYER: Record<(typeof ATTIRE_LAYERS)[number], { paint: TexelPainter; strength: number; standIn: LayerStandIn }> = {
+  skin: { paint: skinP, strength: 0.8, standIn: { flat: [241, 238, 236], rough: 0.5548 } },
+  hair: { paint: hairP, strength: 3, standIn: { flat: [244, 244, 244], rough: 0.5012 } },
+  weave: { paint: clothP({ threads: 44 }), strength: 2.4, standIn: { flat: [223, 223, 223], rough: 0.8889 } },
+  twill: {
+    paint: clothP({ threads: 56, twill: true, seed: 205 }), strength: 2.4, standIn: { flat: [234, 234, 234], rough: 0.8887 },
+  },
+  leather: { paint: leatherP, strength: 2, standIn: { flat: [240, 240, 240], rough: 0.6282 } },
 };
 const PAINT = ATTIRE_LAYERS.map((name) => LAYER[name].paint), STRENGTH = ATTIRE_LAYERS.map((name) => LAYER[name].strength);
 
 /**
- * The five layers, 0.25 m a copy (the cloth's density). rough: the mockup's pbr() starts each texel at 0.9; every layer
- * paints its own. flat: the albedo's painted mean at 512 over all five, the stand-in colour.
+ * The five layers, 0.25 m a copy (the cloth's density). Every layer paints its own roughness, so the 0.9 the mockup's
+ * pbr() starts a texel at never shows. rough and flat: the painted roughness's and albedo's means at 512 over all five,
+ * the set's stand-in; layerStandIns: each layer's own means at 512 (its stand-in in a texture array), in ATTIRE_LAYERS
+ * order.
  */
 const attire: TexelSet = {
-  kind: 'texels', maps: 3, size: 512, height: 2560, layers: ATTIRE_LAYERS.length, metres: 0.25, strength: 1, rough: 0.9,
-  flat: [236, 236, 235],
+  kind: 'texels', maps: 3, size: 512, height: 2560, layers: ATTIRE_LAYERS.length, metres: 0.25, strength: 1, rough: 0.6924,
+  flat: [236, 236, 235], layerStandIns: ATTIRE_LAYERS.map((name) => LAYER[name].standIn),
   paint: (u: number, v: number, o: Texel, layer = 0) => {
     PAINT[layer](u, v, o);
     o.h *= STRENGTH[layer];

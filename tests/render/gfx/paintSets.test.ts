@@ -178,14 +178,18 @@ test('a set without layers paints the bytes it painted before', () => {
     },
   };
   expect(fnv(painted(tall, 64, 128).out)).toBe(0x84e8c928);
-  // One layer is the whole height: the same bytes.
-  expect(fnv(painted({ ...tall, layers: 1 }, 64, 128).out)).toBe(0x84e8c928);
+  // One layer of a square set is the whole set: the same bytes.
+  expect(fnv(painted({ ...(SETS.check as TexelSet), layers: 1 }, 64, 64).out)).toBe(0xaa94fe45);
 });
 
-test('a layered set is whole tiles: a height the layers do not divide, or a count of layers that is not a whole number above 0, is refused', () => {
+test('a layered set is whole square tiles (P19): a height the layers do not divide, a tile that is not square, or a count of layers that is not a whole number above 0, is refused', () => {
   const flat: TexelSet = { kind: 'texels', maps: 3, size: 8, height: 16, metres: 1, strength: 1, rough: 0.5, flat: [0, 0, 0], paint: () => {} };
-  for (const layers of [3, 0, -2, 1.5, Number.NaN]) expect(() => setJob({ ...flat, layers }, 8, 16), String(layers)).toThrow();
-  expect(() => setJob({ ...flat, layers: 4 }, 8, 16)).not.toThrow();
+  // 3 does not divide 16; 4 and 1 make tiles of 8 × 4 and 8 × 16, not square.
+  for (const layers of [3, 4, 1, 0, -2, 1.5, Number.NaN]) expect(() => setJob({ ...flat, layers }, 8, 16), String(layers)).toThrow();
+  expect(() => setJob({ ...flat, layers: 2 }, 8, 16)).not.toThrow();
+  expect(() => setJob({ ...flat, layers: 2 }, 16, 32)).not.toThrow();
+  expect(() => setJob({ ...flat, layers: 2 }, 16, 16)).toThrow(); // painted at the wrong side for its shape: 16 × 8 tiles
+  expect(() => setJob(flat, 8, 16)).not.toThrow(); // without layers a set may be tall, as it was
 });
 
 test('a set of one map keeps its painted alpha; a set of two is opaque, with no roughness image', () => {
@@ -303,6 +307,12 @@ test('a relief set has three maps, and is square (P19)', () => {
   expect(() => setJob({ ...tent, maps: 1 }, 32, 32)).toThrow();
   expect(() => setJob(tent, 64, 32)).toThrow();
   expect(() => setJob(tent, 32, 64)).toThrow();
+});
+
+test('a relief set with layers is refused before its job is chosen: the relief job would paint it whole (F2)', () => {
+  expect(() => setJob({ ...tent, layers: 1 }, 64, 64)).toThrow(/layered/);
+  expect(() => setJob({ ...tent, layers: 2 }, 64, 128)).toThrow(/layered/);
+  expect(() => setJob(tent, 64, 64)).not.toThrow();
 });
 
 test("a relief's albedo is painted in spans of at most 256 texels a step, so a step stays short at any width (paintSlices)", () => {
@@ -523,6 +533,32 @@ test('no set is both layered and in relief: a layered set is flat tiles, painted
   // Stage 3's relief and the five-layer split must never combine on one set, whichever lands second.
   for (const [n, spec] of Object.entries(SETS)) if ('layers' in spec && spec.layers !== undefined) expect('relief' in spec, n).toBe(false);
   expect(Object.entries(SETS).filter(([, spec]) => 'layers' in spec && spec.layers !== undefined).map(([n]) => n)).toEqual(['attire']);
+});
+
+test('every texel set is square tiles (P19): its height over its layers is its width, but the path edge, an alpha strip with no normal', () => {
+  const strips: string[] = [];
+  for (const [n, spec] of Object.entries(SETS)) {
+    if (spec.kind !== 'texels') continue;
+    const { w, h } = setShape(spec, spec.size);
+    if (h / (spec.layers ?? 1) === w) continue;
+    strips.push(n);
+    expect(spec.maps, n).toBe(1); // a strip has no normal to lean two ways
+    expect(spec.layers, n).toBeUndefined();
+  }
+  expect(strips).toEqual(['pathedge']);
+});
+
+test("a layered set's stand-ins are one a layer: a colour of three bytes and a roughness in 0..1", () => {
+  for (const [n, spec] of Object.entries(SETS)) {
+    if (spec.kind !== 'texels' || spec.layerStandIns === undefined) continue;
+    expect(spec.layerStandIns.length, n).toBe(spec.layers);
+    for (const { flat, rough } of spec.layerStandIns) {
+      expect(flat.length, n).toBe(3);
+      for (const c of flat) expect(Number.isInteger(c) && c >= 0 && c <= 255, n).toBe(true);
+      expect(rough >= 0 && rough <= 1, n).toBe(true);
+    }
+  }
+  for (const spec of Object.values(SETS)) if (spec.kind === 'texels' && spec.layers !== undefined) expect(spec.layerStandIns).toBeDefined();
 });
 
 test('the seven legacy textures are untouched by the new keys', () => {

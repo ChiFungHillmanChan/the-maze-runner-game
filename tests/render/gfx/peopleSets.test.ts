@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { ATTIRE_LAYERS, PEOPLE_SETS, clothP, hairP, leatherP, skinP } from '../../../src/render/gfx/paint/peopleSets';
-import { setShape, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { setShape, standIns, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
@@ -63,7 +63,9 @@ test('attire is five 512 tiles at High and five 256 tiles at Low', () => {
   expect(ATTIRE_LAYERS).toEqual(['skin', 'hair', 'weave', 'twill', 'leather']);
   expect(Object.keys(PEOPLE_SETS)).toEqual(['attire']);
   expect(SETS.attire).toBe(PEOPLE_SETS.attire);
-  expect(attire).toMatchObject({ kind: 'texels', maps: 3, size: 512, height: 2560, layers: 5, metres: 0.25, strength: 1, rough: 0.9 });
+  expect(attire).toMatchObject({ kind: 'texels', maps: 3, size: 512, height: 2560, layers: 5, metres: 0.25, strength: 1, rough: 0.6924 });
+  expect(attire.layerStandIns?.length).toBe(5);
+  expect(attire.relief).toBeUndefined();
   expect(attire.fixed).toBeUndefined();
   expect(attire.data).toBeUndefined();
   expect(attire.clear).toBeUndefined();
@@ -207,18 +209,34 @@ test.each([...ATTIRE_LAYERS])('%s wraps: a texel and the same texel a copy over 
   }
 });
 
-test('attire is opaque, its normals unit and facing out, and its stand-in within 12 of its painted mean', () => {
+test('attire is opaque, and its normals unit and facing out', () => {
   for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) expect(px[i], `alpha at byte ${i}`).toBe(255);
   for (let i = map; i < 2 * map; i += 4) {
     const x = px[i] / 127.5 - 1, y = px[i + 1] / 127.5 - 1, z = px[i + 2] / 127.5 - 1;
     const len = Math.hypot(x, y, z);
     if (!(len > 0.95 && z > 0.3)) expect({ i, len, z }).toEqual('a unit normal facing out');
   }
-  for (let k = 0; k < 3; k++) {
-    let s = 0;
-    for (let i = k; i < map; i += 4) s += px[i];
-    expect(Math.abs(s / (map / 4) - attire.flat[k]), `channel ${k}`).toBeLessThanOrEqual(12);
-  }
+});
+
+test("each tile stands in at its painted mean at 512, and the set at the mean of all five: colour within 12, roughness within 0.03", () => {
+  // At 512, where the stand-ins were measured (a paint of about a quarter of a second).
+  const big = paintAll('attire@512'), n = 512 * 2560, t = 512 * 512;
+  const all = [0, 0, 0, 0];
+  attire.layerStandIns!.forEach((standIn, layer) => {
+    const name = ATTIRE_LAYERS[layer], sum = [0, 0, 0, 0];
+    for (let i = 0; i < t; i++) {
+      const j = (layer * t + i) * 4;
+      for (let k = 0; k < 3; k++) sum[k] += big[j + k];
+      sum[3] += big[(2 * n + layer * t + i) * 4];
+    }
+    for (let k = 0; k < 4; k++) all[k] += sum[k];
+    for (let k = 0; k < 3; k++) expect(Math.abs(sum[k] / t - standIn.flat[k]), `${name} channel ${k}`).toBeLessThanOrEqual(12);
+    expect(Math.abs(sum[3] / t / 255 - standIn.rough), `${name} roughness`).toBeLessThanOrEqual(0.03);
+  });
+  for (let k = 0; k < 3; k++) expect(Math.abs(all[k] / n - attire.flat[k]), `channel ${k}`).toBeLessThanOrEqual(12);
+  expect(Math.abs(all[3] / n / 255 - attire.rough)).toBeLessThanOrEqual(0.03);
+  // The set's roughness stands in at the byte its painted mean rounds to (0.69 would stand in a byte under it).
+  expect(standIns(attire)[2]).toEqual([Math.round(all[3] / n), Math.round(all[3] / n), Math.round(all[3] / n), 255]);
 });
 
 test("the people mockup's small maths is the world mockup's, so noise.ts paints for both", () => {

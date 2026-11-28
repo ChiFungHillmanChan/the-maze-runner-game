@@ -43,7 +43,10 @@ export interface Relief { depth: number; cavity: readonly [number, number] }
  * opaque albedo, a normal and a roughness map. metres: the ground one copy covers. strength: how steeply the height
  * reads (the mockup's pbr strength, scaled by w / 512 so a smooth height leans the same at any side). layers: the
  * height holds this many square tiles, top to bottom, each painted and wrapped on its own, so each map's bytes are the
- * tiles' back to back (a texture array's layers).
+ * tiles' back to back (a texture array's layers); a tile that is not square is refused (P19). Changing `layers` changes
+ * the bytes, so it bumps PAINT_VERSION. layerStandIns: each layer's stand-in, in the layers' order, its painted mean
+ * colour and roughness, for a stand-in of one texel a layer; `flat` and `rough` are the whole set's. A layered set is
+ * never a relief.
  *
  * relief (maps 3 only; `strength` is ignored): the albedo keeps the painter's alpha, its mask (0 in joints and cracks);
  * the normal is the height's slope in metres, the painted range spanning `depth` over `metres` a copy, with the height,
@@ -52,8 +55,11 @@ export interface Relief { depth: number; cavity: readonly [number, number] }
  */
 export interface TexelSet extends Common {
   kind: 'texels'; maps: 1 | 2 | 3; metres: number; strength: number; rough: number; paint: TexelPainter; relief?: Relief;
-  layers?: number;
+  layers?: number; layerStandIns?: readonly LayerStandIn[];
 }
+
+/** One layer's stand-in: its painted mean colour, 0..255, and its painted roughness's mean, 0..1. */
+export interface LayerStandIn { flat: readonly [number, number, number]; rough: number }
 
 /**
  * `count` stamps on a clear ground, drawn by `stamp(i, rand, put)` in order of i, all from the one sequence seeded by
@@ -107,6 +113,8 @@ export function standIns(spec: SetSpec): Rgba[] {
  */
 export function setJob(spec: SetSpec, w: number, h: number): PaintJob {
   if (spec.kind === 'card') return cardJob(spec, w, h);
+  // Before the dispatch: a relief's job would paint the set whole, its layers ignored.
+  if (spec.relief && spec.layers !== undefined) throw new Error('a layered set is never a relief: its tiles are painted flat, one by one');
   return spec.relief ? reliefJob(spec, spec.relief, w, h) : texelJob(spec, w, h);
 }
 
@@ -139,9 +147,11 @@ function spanSteps(w: number, h: number, passes: number, paint: (y: number, x0: 
 
 function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
   const n = w * h, maps = spec.maps;
-  // Each tile of a layered set is lh rows; a set without layers is one tile of all h.
+  // Each tile of a layered set is lh rows, and square (P19: the normal takes one texel size both ways); a set without
+  // layers is one tile of all h.
   const layers = spec.layers ?? 1, lh = h / layers;
   if (!(Number.isInteger(layers) && layers >= 1 && Number.isInteger(lh))) throw new Error(`${h} rows are not ${layers} whole tiles`);
+  if (spec.layers !== undefined && lh !== w) throw new Error(`a layered set's tiles are square (P19), not ${w} × ${lh}`);
   const out = new Uint8Array(n * 4 * maps);
   // What the albedo rows leave for the later maps: each texel's height, and its roughness as the byte it is drawn as.
   const height = maps > 1 ? new Float32Array(n) : null;
