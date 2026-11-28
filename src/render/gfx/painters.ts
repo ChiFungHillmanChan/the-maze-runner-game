@@ -1,4 +1,5 @@
-import { setJob, setShape, type SetSpec } from './paint/pbr';
+import { farGrass } from './paint/groundSets';
+import { setJob, setShape, type SetSpec, type Texel } from './paint/pbr';
 import { setSpec } from './paint/sets';
 
 // The game's textures, painted procedurally into RGBA bytes, so the same pixels come out in the browser, in a worker and
@@ -9,8 +10,11 @@ import { setSpec } from './paint/sets';
 // its maps back to back. Any change to what a painter paints bumps PAINT_VERSION, which empties the browser's cache of
 // the old bytes (paintCache).
 
-/** The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. */
-export const PAINT_VERSION = 2;
+/**
+ * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the yard's
+ * `grass`, look C's far grass.
+ */
+export const PAINT_VERSION = 3;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 
@@ -40,7 +44,7 @@ export const PAINT_SIZE: Record<PaintName, { w: number; h: number }> = {
 export const PAINT_FLAT: Record<PaintName, readonly [number, number, number, number]> = {
   stone: [206, 200, 189, 255],
   floor: [99, 92, 83, 255],
-  grass: [63, 102, 34, 255],
+  grass: [78, 98, 48, 255],
   groove: [35, 36, 37, 255],
   burrow: [88, 67, 49, 0],
   vine: [149, 174, 135, 0],
@@ -197,15 +201,13 @@ const floor: Painter = (u, v, x, y, out) => {
   out[2] = val * 0.52;
 };
 
-/** 2 m of grass: patchy greens with streaky blades. */
-const grass: Painter = (u, v, x, y, out) => {
-  const patch = fbm(u, v, 4, 4, 4, 41);
-  const blades = noise(u, v, 128, 24, 43) - 0.5;
-  const speck = hash(x, y, 47) - 0.5;
-  const val = 0.85 + blades * 0.35 + speck * 0.2;
-  out[0] = (0.22 + 0.16 * patch) * val;
-  out[1] = (0.4 + 0.16 * patch) * val;
-  out[2] = (0.13 + 0.06 * patch) * val;
+/** 2 m of the yard's ground as the grass looks from far: look C's (paint/groundSets' farGrass), at each texel's centre. */
+const ground: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0, a: 1 };
+const grass: Painter = (_u, _v, x, y, out) => {
+  farGrass((x + 0.5) / PAINT_SIZE.grass.w, (y + 0.5) / PAINT_SIZE.grass.h, ground);
+  out[0] = ground.r;
+  out[1] = ground.g;
+  out[2] = ground.b;
 };
 
 /** 2 m of shift-wall track along u: a dark channel between two worn rails, with a joint every metre. */

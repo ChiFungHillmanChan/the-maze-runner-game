@@ -4,7 +4,7 @@ import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import type { Texel, TexelPainter, TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys } from '../../../src/render/gfx/paint/sets';
-import { paintAll, paintShape } from '../../../src/render/gfx/painters';
+import { PAINT_FLAT, PAINT_VERSION, paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
 /** Channel k's mean over the first map's n bytes. */
@@ -37,13 +37,14 @@ const firstClear = (px: Uint8Array): number => {
 };
 
 /** The mockup's own painters (mockup-world.html), to hold the ports to them. */
-type Mockup = Record<'dirtP' | 'barkP', (p?: object) => TexelPainter>;
+type Mockup = Record<'groundP' | 'dirtP' | 'barkP', (p?: object) => TexelPainter>;
 const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html', import.meta.url), 'utf8');
 const mockup = new Function(
   `${html.slice(html.indexOf('function mulberry32'), html.indexOf('const to8'))};
-   ${html.slice(html.indexOf('function dirtP'), html.indexOf('function thatchP'))}; return { dirtP, barkP };`,
+   ${html.slice(html.indexOf('function groundP'), html.indexOf('function thatchP'))}; return { groundP, dirtP, barkP };`,
 )() as Mockup;
 const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
+const to8 = (x: number): number => Math.round(Math.min(1, Math.max(0, x)) * 255);
 
 /** The bytes of each surface painted at 64, from the first green run: a change to a painter changes these. */
 const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808 };
@@ -243,4 +244,35 @@ test('a card at Low is the same picture at half the side', () => {
     }
     expect(agree / ((w / 2) * (h / 2)), name).toBeGreaterThan(0.85);
   }
+});
+
+test("the yard ground is the far grass's green, and its stand-in is its mean", () => {
+  const px = paintAll('grass'), n = px.length;
+  [0.3, 0.38, 0.17].forEach((c, k) => expect(Math.abs(mean(px, n, k) / 255 - c)).toBeLessThan(0.05));
+  PAINT_FLAT.grass.slice(0, 3).forEach((c, k) => expect(Math.abs(c - mean(px, n, k))).toBeLessThan(12));
+  // The mockup's groundP in the far grass's olive and green, at the legacy size, albedo only and opaque.
+  expect(paintShape('grass')).toEqual({ w: 256, h: 256, maps: 1 });
+  const ground = mockup.groundP({ soil: [0.29, 0.37, 0.165], green: [0.29, 0.39, 0.16] }), o = texel();
+  for (const [x, y] of [[0, 0], [17, 200], [255, 255], [128, 64], [201, 3]]) {
+    ground((x + 0.5) / 256, (y + 0.5) / 256, o);
+    const i = (y * 256 + x) * 4;
+    expect([...px.subarray(i, i + 4)], `${x}, ${y}`).toEqual([to8(o.r), to8(o.g), to8(o.b), 255]);
+  }
+  expect(PAINT_FLAT.grass[3]).toBe(255);
+  expect(PAINT_VERSION).toBeGreaterThanOrEqual(3); // a grass cached at 2 is the old paint
+});
+
+test('the yard ground shows no checker where its 2 m copy repeats: its 16-texel patches differ little in brightness', () => {
+  // The spread (standard deviation) of the 16 × 16 blocks' mean brightness, 0..255. The legacy grass's is 3.4; the far
+  // grass in its first colours (olive [0.29, 0.31, 0.15], green [0.27, 0.46, 0.14]) was 8.8, a plain checker across the yard.
+  const px = paintAll('grass'), side = 256, blocks = new Float64Array(256);
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const i = (y * side + x) * 4;
+      blocks[(y >> 4) * 16 + (x >> 4)] += (0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2]) / 256;
+    }
+  }
+  const mu = blocks.reduce((a, b) => a + b) / 256;
+  const spread = Math.sqrt(blocks.reduce((a, b) => a + (b - mu) ** 2, 0) / 256);
+  expect(spread).toBeLessThan(6);
 });

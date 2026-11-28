@@ -15,7 +15,7 @@ export function fnv(bytes: Uint8Array): number {
 export const PINNED = {
   stone: 0x95881338,
   floor: 0x2528ee52,
-  grass: 0xc9b43ed4,
+  grass: 0xd893ae01, // repainted as look C's far grass (PAINT_VERSION 3)
   groove: 0x1718e2e3,
   burrow: 0x4ab317be,
   vine: 0x649b8e84,

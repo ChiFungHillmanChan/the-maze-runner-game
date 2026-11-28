@@ -3,11 +3,43 @@ import { fbm, mix, smooth, vnoise } from './noise';
 import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 
 // The ground's texture sets, by name: dirt, soil, bark, the paths' edge and the yard's grass mask, ported from look C's
-// mockup (mockup-world.html: dirtP, barkP, pathAlpha).
+// mockup (mockup-world.html: dirtP, barkP, pathAlpha); and farGrass (groundP), which painters.ts paints the legacy
+// `grass` texture with.
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
 
 type Rgb = readonly [number, number, number];
+
+/** The mockup's groundP: patches of soil and green, light and dark, with a few pale pebbles. */
+function groundP({ soil = [0.27, 0.21, 0.14] as Rgb, green = [0.25, 0.31, 0.13] as Rgb, seed = 41 } = {}): TexelPainter {
+  return (u, v, o) => {
+    const g = fbm(u, v, 6, 6, 5, seed), d = fbm(u, v, 3, 3, 4, seed + 2), f = vnoise(u, v, 160, 160, seed + 4);
+    const gr = smooth(0.42, 0.62, d), val = 0.8 + 0.4 * g + (f - 0.5) * 0.18;
+    let r = mix(soil[0], green[0], gr) * val, gg = mix(soil[1], green[1], gr) * val, b = mix(soil[2], green[2], gr) * val;
+    let h = g * 0.5 + f * 0.12;
+    const pb = vnoise(u, v, 48, 48, seed + 6);
+    if (pb > 0.78) {
+      const t = smooth(0.78, 0.84, pb);
+      h += t * 0.5;
+      r = mix(r, 0.5, t);
+      gg = mix(gg, 0.48, t);
+      b = mix(b, 0.44, t);
+    }
+    o.r = r;
+    o.g = gg;
+    o.b = b;
+    o.h = h;
+    o.ro = 0.95;
+  };
+}
+
+/**
+ * The yard's ground as the grass looks from far (S7): the mockup's groundP with its soil an olive and its green a soft
+ * grass green, so its mean is (0.31, 0.38, 0.19), the blades' colour where they end. The two are close, so the 2 m copy
+ * shows no checker across the yard (its 16-texel patches' brightness spreads 4.5 of 255; with a dry olive against a
+ * bright green it was 8.8). painters.ts paints the legacy `grass` texture (maze.ts's yard ground) with it, albedo only.
+ */
+export const farGrass: TexelPainter = groundP({ soil: [0.29, 0.37, 0.165], green: [0.29, 0.39, 0.16] });
 
 /** The mockup's dirtP: brown earth with stones large and small and a few dark cracks. */
 function dirtP({ base = [0.45, 0.36, 0.26] as Rgb, stone = [0.56, 0.53, 0.48] as Rgb, seed = 51 } = {}): TexelPainter {
