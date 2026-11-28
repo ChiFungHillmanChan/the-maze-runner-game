@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
-import { pageBody } from './mainPages';
+import { pageBody, source } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
 import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
@@ -10,7 +10,7 @@ import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, type ShotReading,
+  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, type ShotReading,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -330,6 +330,30 @@ test("stage 3 Task 14's views come last: the maze's first minute (a compile chec
   expect(SHOTS.slice(-S3_T14_VIEWS.length)).toEqual(S3_T14_VIEWS);
   expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
   expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
+});
+
+test('maze-programs counts its before ahead of its first frame: shot alone on a fresh page, right after the run\'s compile', () => {
+  const text = source('dev/shots.ts');
+  const start = text.indexOf("'maze-programs': async (game) => {");
+  expect(start).toBeGreaterThan(-1);
+  const view = text.slice(start, text.indexOf('\n    },\n', start));
+  const firstAwait = view.indexOf('await ');
+  expect(firstAwait).toBeGreaterThan(-1);
+  for (const read of ['programsBefore = programCount(game);', 'programsSeen = programsOf(game);']) {
+    expect(view.indexOf(read), read).toBeGreaterThan(-1);
+    expect(view.indexOf(read), read).toBeLessThan(firstAwait);
+  }
+});
+
+test('addedPrograms names the programs made since `before` (by identity), each by its shader and its cache key\'s end', () => {
+  const p = (name: string, cacheKey: string): { name: string; cacheKey: string } => ({ name, cacheKey });
+  const wall = p('MeshStandardMaterial', 'a,b,c,mz:wall'), floor = p('MeshStandardMaterial', 'a,b,c,mz:floor');
+  const before = [wall, floor];
+  expect(addedPrograms(before, [wall, floor])).toEqual([]);
+  expect(addedPrograms(before, [floor])).toEqual([]); // one released: nothing made
+  const mist = p('ShaderMaterial', `${'x'.repeat(80)},mz:mist-sheet`);
+  expect(addedPrograms(before, [wall, mist, floor])).toEqual([`ShaderMaterial …${mist.cacheKey.slice(-48)}`]);
+  expect(addedPrograms(before, [wall, p('MeshStandardMaterial', 'a,b,c,mz:wall')])).toHaveLength(1); // a new program, same key
 });
 
 describe('the shut gate at 5 m (stage 3 Task 14\'s Step 8 check, desktop-3a\'s ruling): on a maze walled everywhere but where opened', () => {

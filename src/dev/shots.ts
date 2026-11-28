@@ -96,7 +96,9 @@ export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const sa
  * Stage 3 Task 14's compile check: the maze's first minute in look C, from the corridor by afternoon through its dusk (the
  * mist sheets), a night's first wave (the shift walls grinding, their dust, the locks rising) with the lantern lit and two
  * Husks out, and a jump of over 100 m (the near detail refilled round the eye), back to the corridor. It carries the
- * renderer's program count at the afternoon and at the end (ShotReading.programs): equal means nothing compiled on the way.
+ * renderer's program count before its first frame and at the end, with the programs made between (ShotReading.programs):
+ * equal means nothing compiled on the way. Shot alone on a fresh page (?only=maze-programs), the count before is the run's
+ * compile's own.
  * Appended after T14_VIEWS. Then its Step 8 check (desktop-3a's ruling): a shut gate at night seen from GATE_SEEN m out with
  * the lantern lit, read in crops of its leaves (`leaf`) and the wall beside it on each side (`wall<side>`): within the
  * lantern's reach the leaf must show lit, not as a black hole, as the player tells by it that the way is shut.
@@ -412,7 +414,13 @@ export interface ShotReading extends Luma {
    * A compile check (T14_VIEWS): the renderer's program count with the base as it stood just before the view's change
    * and with the change drawn. Absent for every other view.
    */
-  programs?: { before: number; after: number };
+  programs?: {
+    before: number;
+    after: number;
+    /** maze-programs: the frames the renderer had drawn when `before` was read, and the programs made since (addedPrograms). */
+    drawn?: number;
+    added?: string[];
+  };
   /** Whether the frame reads as a night frame should (reads, NIGHT_FLOORS); false for a day's, which is too light. */
   reads: boolean;
   /** The luma of each of the view's crops (R8-1), by name, and the canvas pixels it was read on; none for a view with no crops. */
@@ -865,6 +873,26 @@ const PROGRAM_FRAMES = 6;
 const programCount = (game: Game): number => game.view.renderer.info.programs?.length ?? 0;
 /** What a T14_VIEWS view saw before its change: the reading pairs it with the count after; each view starts it afresh. */
 let programsBefore: number | null = null;
+/** maze-programs: the renderer's programs, and the frames it had drawn, as they stood when it read its count before. */
+let programsSeen: { programs: readonly ProgramName[]; drawn: number } | null = null;
+/** What addedPrograms reads of a program: three's WebGLProgram's shader name and cache key. */
+export interface ProgramName {
+  name: string;
+  cacheKey: string;
+}
+/** A copy of the renderer's programs now (renderer.info.programs changes in place), and the frames it has drawn. */
+const programsOf = (game: Game): { programs: readonly ProgramName[]; drawn: number } => {
+  const { info } = game.view.renderer;
+  return { programs: [...(info.programs ?? [])], drawn: info.render.frame };
+};
+/**
+ * The programs in `now` that were not in `before` (by identity: a new program with an old key is still new), each named
+ * by its shader and the end of its cache key, where a patched material's customProgramCacheKey sits.
+ */
+export function addedPrograms(before: readonly ProgramName[], now: readonly ProgramName[]): string[] {
+  const seen = new Set(before);
+  return now.filter((p) => !seen.has(p)).map((p) => `${p.name} …${p.cacheKey.slice(-48)}`);
+}
 
 /** How far out from a shut gate's line its view stands (S3_T14_VIEWS), and the band, metres up, its crops read. */
 const GATE_SEEN = 5;
@@ -1640,9 +1668,11 @@ function views(): Record<ShotName, View> {
     // Stage 3 Task 14's: the maze's first minute, counted at the afternoon and back in the corridor after it all.
     'maze-programs': async (game) => {
       const WAVE: TimePoint = { day: DAY, phase: 'night', t: CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION / 2 };
+      // before any frame of the view: shot alone on a fresh page, what the run's compile made, its first frame not drawn
+      programsBefore = programCount(game);
+      programsSeen = programsOf(game);
       await corridor(AFTERNOON)(game);
       await frames(PROGRAM_FRAMES);
-      programsBefore = programCount(game);
       for (const step of [corridor(DUSK), corridor(WAVE, true)]) {
         await step(game);
         await frames(PROGRAM_FRAMES);
@@ -1694,6 +1724,10 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
     const luma = lumaOf(data);
     const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, reads: reads(luma) };
     if (programsBefore !== null) reading.programs = { before: programsBefore, after: programCount(game) };
+    if (reading.programs && programsSeen) {
+      reading.programs.drawn = programsSeen.drawn;
+      reading.programs.added = addedPrograms(programsSeen.programs, programsOf(game).programs);
+    }
     if (viewMask) { // after the frame's counts: the mask's own draw is not the frame's
       const r = game.view.renderer;
       pieceMask ??= new PieceMask(r);
@@ -1768,6 +1802,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       viewCrops.clear();
       discCrops.clear();
       programsBefore = null;
+      programsSeen = null;
       viewMask = null;
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
