@@ -16,6 +16,10 @@ import {
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
 import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
 import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
+import { envLine, heldAt, hideHerd, leaderFault, viewTurn } from '../../src/dev/shots';
+import type { Game } from '../../src/game/Game';
+import { HERD_NAME } from '../../src/render/husk/herd';
+import { CORE_COLOR } from '../../src/render/husk/pure/frame';
 import { newRun } from '../../src/core/rules';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
@@ -412,7 +416,7 @@ test('a twin and its pair share one page: asking for the twin shoots both, back 
 
 describe('twinFault: the twin\'s guard on each frame it reads, the first reading taken just after the night\'s clear()', () => {
   const at = { day: 1, phase: 'night', t: 12 } as const;
-  const clean: TwinReading = { husks: 0, shown: 0, packed: 0, lit: 0, clock: at };
+  const clean: TwinReading = { husks: 0, shown: 0, packed: 0, lit: 0, clock: at, bakes: 0 };
 
   test('none on a clean twin: no Husk, no figure shown or packed, no light lit, the clock where the clear left it', () => {
     expect(twinFault([clean, { ...clean, clock: { ...at } }, clean])).toBeNull();
@@ -423,6 +427,7 @@ describe('twinFault: the twin\'s guard on each frame it reads, the first reading
     ['a figure is packed', { packed: 2 }, 'a Husk is in the twin: the herd packs 2'],
     ['a light is lit', { lit: 1 }, 'a Husk is in the twin: 1 of its lights lit'],
     ['the clock moved since the clear', { clock: { ...at, t: 12.02 } }, 'the clock moved in the twin: day 1 night 12 to day 1 night 12.02'],
+    ['the light baked since the pair\'s jump (review 1, Important 1)', { bakes: 1 }, 'the light baked in the twin: 1 bake since its pair\'s jump'],
   ] as const)('a fault when %s, on any frame read', (_, fault, why) => {
     expect(twinFault([clean, clean])).toBeNull();
     expect(twinFault([clean, { ...clean, ...fault }, clean])).toBe(why);
@@ -430,17 +435,154 @@ describe('twinFault: the twin\'s guard on each frame it reads, the first reading
   test('the first fault: by the frames in order, then the checks in order', () => {
     expect(twinFault([clean, { ...clean, clock: { ...at, t: 13 } }, { ...clean, lit: 1 }])).toBe('the clock moved in the twin: day 1 night 12 to day 1 night 13');
     expect(twinFault([clean, { ...clean, lit: 1, husks: 1 }])).toBe('a Husk is in the twin: the night has 1');
+    expect(twinFault([clean, { ...clean, bakes: 2, clock: { ...at, t: 13 } }])).toBe('the clock moved in the twin: day 1 night 12 to day 1 night 13');
+    expect(twinFault([{ ...clean, bakes: 2 }])).toBe('the light baked in the twin: 2 bakes since its pair\'s jump'); // the first reading too
   });
   test('the capture moment: the clock held, then the night cleared, then its first reading; every frame read after it checked', () => {
     const text = source('dev/shots.ts');
     const start = text.indexOf('function hideHerd(');
     expect(start).toBeGreaterThan(-1);
     const body = text.slice(start, text.indexOf('\n}\n', start));
-    const steps = ['game.timeScale = 0;', 'game.night.clear();', 'const seen = [twinReading(game)];', 'viewGuard = '].map((s) => body.indexOf(s));
+    const steps = ['game.timeScale = 0;', 'game.night.clear();', 'const seen = [twinReading(game, bakes())];', 'const guard = '].map((s) => body.indexOf(s));
     for (const i of steps) expect(i).toBeGreaterThan(-1);
     expect([...steps].sort((a, b) => a - b)).toEqual(steps);
     const reader = text.slice(text.indexOf('function frameReader('), text.indexOf('\n}\n', text.indexOf('function frameReader(')));
     expect(reader).toContain('viewGuard?.();');
+    expect(text).toContain('const { guard, after } = hideHerd(game);\n    viewGuard = guard;');
+  });
+});
+
+describe('the light\'s bakes, counted from the page\'s ENV lines (review 1, Important 1)', () => {
+  test('envLine: a bake\'s line counts, the build\'s does not, any other line is not one', () => {
+    expect(envLine('ENV {"mode":"live","ms":16.7}')).toEqual({ mode: 'live', bake: true });
+    expect(envLine('ENV {"build":41.2,"timed":3.1,"mode":"held"}')).toEqual({ mode: 'held', bake: false });
+    expect(envLine('ENV {"build":0,"timed":null}')).toEqual({ mode: null, bake: false });
+    expect(envLine('SHOT husk-night-10 {}')).toBeNull();
+    expect(envLine(42)).toBeNull();
+  });
+  test('the twin counts from its pair\'s jump: jump marks the count as it ends, after a night\'s frames and clear', () => {
+    const text = source('dev/shots.ts');
+    const watch = text.slice(text.indexOf('function watchEnv('), text.indexOf('\n}\n', text.indexOf('function watchEnv(')));
+    expect(watch).toContain('envLine(args[0])');
+    expect(watch).toContain('envBakes++');
+    const start = text.indexOf('async function jump(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    const steps = ['game.clock.jumpTo(tp);', 'game.night.clear();', 'jumpBakes = envBakes;'].map((s) => body.indexOf(s));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(body).not.toMatch(/\breturn\b/); // no way out of jump that skips the mark
+  });
+});
+
+/** A game with what hideHerd reads: the night (its Husks, clear), the scene (the herd, a pool light), the clock and its scale. */
+function twinGame(herd = true): { game: Game; husks: unknown[]; light: THREE.PointLight } {
+  const scene = new THREE.Scene(), husks: unknown[] = [];
+  if (herd) {
+    const root = new THREE.Group();
+    root.name = HERD_NAME;
+    const mesh = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 4);
+    mesh.count = 0;
+    root.add(mesh);
+    scene.add(root);
+  }
+  const light = new THREE.PointLight(CORE_COLOR, 0, 6, 2);
+  scene.add(light);
+  const game = {
+    timeScale: 1,
+    night: { husks, clear: () => { husks.length = 0; } },
+    view: { scene },
+    clock: { timePoint: () => ({ day: 1, phase: 'night', t: 12 }) },
+  };
+  return { game: game as unknown as Game, husks, light };
+}
+const spoilt = (e: unknown): Error => new Error(`spoilt: ${String(e)}`);
+
+describe('the held clock is put back on every path (review 1, Minor 3): hideHerd through viewTurn, shoot\'s own turn', () => {
+  test('(i) a throw inside hideHerd: no herd in the scene, or a clear that throws; the scale is back and the throw goes on', () => {
+    const none = twinGame(false);
+    expect(() => hideHerd(none.game)).toThrow('the herd is not in the scene');
+    expect(none.game.timeScale).toBe(1);
+    const bad = twinGame();
+    bad.game.night.clear = () => { throw new Error('clear failed'); };
+    expect(() => hideHerd(bad.game)).toThrow('clear failed');
+    expect(bad.game.timeScale).toBe(1);
+  });
+  test('(ii) a guard skip: a Husk back, a light lit or a bake on a frame read; the shot throws its reason and the scale is back', async () => {
+    const cases: [string, (t: ReturnType<typeof twinGame>, bake: { n: number }) => void, string][] = [
+      ['a Husk', (t) => t.husks.push({}), 'a Husk is in the twin: the night has 1'],
+      ['a light', (t) => { t.light.intensity = 2; }, 'a Husk is in the twin: 1 of its lights lit'],
+      ['a bake', (_, bake) => { bake.n = 1; }, 'the light baked in the twin: 1 bake since its pair\'s jump'],
+    ];
+    for (const [, fault, why] of cases) {
+      const t = twinGame(), bake = { n: 0 };
+      const { guard, after } = hideHerd(t.game, () => bake.n);
+      await expect(viewTurn('husk-night-10-twin', 'husk-night-10', async () => after, async () => {
+        expect(t.game.timeScale).toBe(0);
+        guard(); // a clean frame
+        fault(t, bake);
+        guard();
+      }, spoilt)).rejects.toThrow(why);
+      expect(t.game.timeScale).toBe(1);
+    }
+  });
+  test('(iii) a taken failure: the picture never taken; the scale is back', async () => {
+    const t = twinGame();
+    const { after } = hideHerd(t.game);
+    await expect(viewTurn('husk-night-10-twin', 'husk-night-10', async () => after, async () => {
+      throw new Error('the picture was not taken');
+    }, spoilt)).rejects.toThrow('the picture was not taken');
+    expect(t.game.timeScale).toBe(1);
+  });
+  test('(iv) the normal path: held at 0 through the shot, the guard quiet on every frame, back after', async () => {
+    const t = twinGame();
+    t.game.timeScale = 0.5;
+    const { guard, after } = hideHerd(t.game);
+    let frames = 0;
+    await viewTurn('husk-night-10-twin', 'husk-night-10', async () => after, async () => {
+      for (; frames < 3; frames++) {
+        expect(t.game.timeScale).toBe(0);
+        guard();
+      }
+    }, spoilt);
+    expect(frames).toBe(3);
+    expect(t.game.timeScale).toBe(0.5);
+  });
+  test('the track\'s hold (heldAt) too: back after a throw in its view, and after its undo, even one that throws', async () => {
+    const game = { timeScale: 1 } as unknown as Game, tp = { day: 1, phase: 'dusk', t: 6 } as const;
+    await expect(heldAt(tp, () => async () => { throw new Error('no corridor'); })(game)).rejects.toThrow('no corridor');
+    expect(game.timeScale).toBe(1);
+    const after = await heldAt(tp, () => async () => async () => { throw new Error('undo failed'); })(game);
+    expect(game.timeScale).toBe(0);
+    await expect(after!()).rejects.toThrow('undo failed');
+    expect(game.timeScale).toBe(1);
+  });
+  test('shoot takes each view\'s turn through viewTurn, with the view shot just before', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('export async function runShots(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    expect(body).toContain('await viewTurn(name, before, () => all[name](game),');
+  });
+});
+
+describe('the leader check (review 1, Minor 3): a follower is skipped unless its leader\'s SHOT came just before it', () => {
+  test('leaderFault: none for a view that follows nothing, or a follower straight after its leader', () => {
+    expect(leaderFault('husk-night-10', null)).toBeNull();
+    expect(leaderFault('husk-night-20', 'husk-night-10-twin')).toBeNull();
+    expect(leaderFault('husk-night-10-twin', 'husk-night-10')).toBeNull();
+  });
+  test('leaderFault: a follower first on the page, after a skip, or after another view', () => {
+    const why = 'husk-night-10-twin must follow husk-night-10';
+    expect(leaderFault('husk-night-10-twin', null)).toBe(why);
+    expect(leaderFault('husk-night-10-twin', 'husk-night-20')).toBe(why);
+  });
+  test('viewTurn skips the twin with its reason when the view before is not its pair, and sets nothing up', async () => {
+    let set = 0, shot = 0;
+    const turn = (before: ShotName | null) => viewTurn('husk-night-10-twin', before, async () => { set++; }, async () => { shot++; }, spoilt);
+    await expect(turn('husk-night-20')).rejects.toThrow('husk-night-10-twin must follow husk-night-10');
+    await expect(turn(null)).rejects.toThrow('husk-night-10-twin must follow husk-night-10');
+    expect([set, shot]).toEqual([0, 0]);
+    await turn('husk-night-10');
+    expect([set, shot]).toEqual([1, 1]);
   });
 });
 

@@ -574,7 +574,7 @@ export function greenRule(c: Rgb): { gr: number | null; gb: number | null; pass:
 
 /**
  * What the no-Husk twin reads of the night on a frame (hideHerd): the night's Husks, the Husk figures shown and the
- * herd's packed ones (its count) in the scene graph, the Husks' pool lights lit, and the clock.
+ * herd's packed ones (its count) in the scene graph, the Husks' pool lights lit, the clock, and the light's bakes.
  */
 export interface TwinReading {
   husks: number;
@@ -582,6 +582,8 @@ export interface TwinReading {
   packed: number;
   lit: number;
   clock: TimePoint;
+  /** The light's bakes since the pair's jump ended (a live jump's own two come before): in the pair's settle and read, and the twin's. */
+  bakes: number;
 }
 
 const clockText = (tp: TimePoint): string => `day ${tp.day} ${tp.phase} ${tp.t}`;
@@ -589,7 +591,9 @@ const clockText = (tp: TimePoint): string => `day ${tp.day} ${tp.phase} ${tp.t}`
 /**
  * The first fault in the twin's `readings` (the first taken just after the night's clear(), then one a frame read), by
  * the frames in order, then the checks: a Husk in the night, a figure shown, a figure packed, a light lit, the clock
- * moved since the clear. Null when there is none: no Husk has come back or risen, and the clock has stood still.
+ * moved since the clear, the light baked since the pair's jump (review 1: from the jump, so a bake in the pair's own
+ * read counts too). Null when there is none: no Husk has come back or risen, the clock has stood still, and pair and
+ * twin are lit by the one map.
  */
 export function twinFault(readings: readonly TwinReading[]): string | null {
   if (readings.length === 0) return null;
@@ -602,6 +606,7 @@ export function twinFault(readings: readonly TwinReading[]): string | null {
     if (r.clock.day !== at.day || r.clock.phase !== at.phase || r.clock.t !== at.t) {
       return `the clock moved in the twin: ${clockText(at)} to ${clockText(r.clock)}`;
     }
+    if (r.bakes > 0) return `the light baked in the twin: ${r.bakes} bake${r.bakes === 1 ? '' : 's'} since its pair's jump`;
   }
   return null;
 }
@@ -946,6 +951,41 @@ const EYE_CLEARANCE = 0.5;
  */
 type View = (game: Game) => Promise<(() => Promise<void>) | void>;
 
+/**
+ * Why `name` may not be shot after `before` (the view whose SHOT line came just before it on this page; null for none,
+ * or a skip): it follows a leader (FOLLOWS) that is not `before`. Null for a view that follows nothing, or one straight
+ * after its leader.
+ */
+export function leaderFault(name: ShotName, before: ShotName | null): string | null {
+  const leader = FOLLOWS[name];
+  return leader === undefined || leader === before ? null : `${name} must follow ${leader}`;
+}
+
+/**
+ * One view's turn (runShots' shoot): a follower not straight after its leader is skipped before anything is set up
+ * (leaderFault); then the view is set up (`set`; a throw there is a skip: the view has undone itself), then `shot` (its
+ * settle and SHOT line), and what the view left running (a scene held still, a held clock) is put back on every path,
+ * the shot's throw's too. An undo that throws spoils the run (`spoilt`).
+ */
+export async function viewTurn(
+  name: ShotName,
+  before: ShotName | null,
+  set: () => ReturnType<View>,
+  shot: () => Promise<void>,
+  spoilt: (e: unknown) => Error,
+): Promise<void> {
+  const why = leaderFault(name, before);
+  if (why) throw new Error(why);
+  const after = await set();
+  try {
+    await shot();
+  } finally {
+    await after?.().catch((e: unknown) => {
+      throw spoilt(e);
+    });
+  }
+}
+
 interface ShotsWindow {
   __shotTaken?: () => void;
 }
@@ -978,8 +1018,6 @@ const discCrops = new Set<string>();
 let viewMask: (() => readonly THREE.Mesh[]) | null = null;
 /** A check the view's every frame read runs first (the twin's, hideHerd): a throw skips the view with its reason. Each view starts with none. */
 let viewGuard: (() => void) | null = null;
-/** The view whose SHOT line was the last on this page just before the view being shot, or null (none, or it was skipped). */
-let shotBefore: ShotName | null = null;
 /** A track view's time point: each frame read carries the clock (ShotReading.clock), and one off it skips the view (clockOff). Each view starts with none. */
 let viewAt: TimePoint | null = null;
 
@@ -1006,13 +1044,28 @@ export function openSteps(walls: ReturnType<typeof wallsAt>, cell: number, d: Di
  * build's, then each bake's. Null until one is logged. Watched from this module's load on the shots page (watchEnv).
  */
 let envSeen: string | null = null;
+/** The bakes the page's ENV lines have told of (envLine), the build's not counted. */
+let envBakes = 0;
+/** envBakes as the last jump ended (jump): the twin counts the bakes since its pair's (hideHerd). */
+let jumpBakes = 0;
 
-/** Hears the page's ENV lines for envSeen, passing every line on as it was. */
+/** What a console line says of the light (an ENV line): its mode, if it gives one, and whether it is a bake's; null for any other line. */
+export function envLine(text: unknown): { mode: string | null; bake: boolean } | null {
+  const m = typeof text === 'string' ? /^ENV (\{.*\})$/.exec(text) : null;
+  if (!m) return null;
+  const line = JSON.parse(m[1]) as { mode?: string; build?: number };
+  return { mode: line.mode ?? null, bake: line.build === undefined };
+}
+
+/** Hears the page's ENV lines for envSeen and envBakes, passing every line on as it was. */
 function watchEnv(): void {
   const log = console.log.bind(console);
   console.log = (...args: unknown[]): void => {
-    const m = typeof args[0] === 'string' ? /^ENV (\{.*\})$/.exec(args[0]) : null;
-    if (m) envSeen = (JSON.parse(m[1]) as { mode?: string }).mode ?? envSeen;
+    const env = envLine(args[0]);
+    if (env) {
+      envSeen = env.mode ?? envSeen;
+      if (env.bake) envBakes++;
+    }
     log(...args);
   };
 }
@@ -1034,7 +1087,8 @@ const FAR_FRAMES = 2;
  * step after the jump (NightFlow.sync), and are cleared after it, so each view is the same whatever was shot before it.
  * A live light from the sky (envSeen) bakes `tp`'s sky afresh: the clock goes to farFrom(tp) for FAR_FRAMES first, so
  * the jump to `tp` is a jump to it too, and no map of the view before is left on the scene (M-3); held, the maps are
- * the build's whatever the order.
+ * the build's whatever the order. The bakes told of as it ends are marked (jumpBakes): at night, after its three
+ * frames, so a live jump's own two (each told of on the frame after it) are in the mark.
  */
 async function jump(game: Game, tp: TimePoint): Promise<void> {
   if (envSeen === 'live') {
@@ -1043,9 +1097,11 @@ async function jump(game: Game, tp: TimePoint): Promise<void> {
   }
   game.clock.jumpTo(tp);
   game.night.lanternOn = false;
-  if (tp.phase !== 'night') return;
-  await frames(3);
-  game.night.clear();
+  if (tp.phase === 'night') {
+    await frames(3);
+    game.night.clear();
+  }
+  jumpBakes = envBakes;
 }
 
 /** Where the breakfast view stands: north of the cookhouse's eating arc, looking south over it to the cookhouse's door. */
@@ -1259,7 +1315,7 @@ const base = (tp: TimePoint): View => async (game) => {
  * read carries the clock and is checked against `tp` (viewAt). Returns the view's own undo, then the scale put back; a
  * throw in the view puts it back first.
  */
-const heldAt = (tp: TimePoint, view: (tp: TimePoint) => View): View => async (game) => {
+export const heldAt = (tp: TimePoint, view: (tp: TimePoint) => View): View => async (game) => {
   const scale = game.timeScale;
   game.timeScale = 0;
   let after: (() => Promise<void>) | void;
@@ -1428,9 +1484,10 @@ async function risen(): Promise<void> {
 /**
  * What the no-Husk twin reads of the night now (TwinReading): the night's Husks and the clock, and from the scene graph
  * the Husk figures shown, the herd's count (its meshes' instance count: what its last sync packed) and the pool's lights
- * lit (the point lights of the core's colour, HuskPool's alone). Throws when the herd or its lights are not in the scene.
+ * lit (the point lights of the core's colour, HuskPool's alone), with `bakes` as told. Throws when the herd or its
+ * lights are not in the scene.
  */
-function twinReading(game: Game): TwinReading {
+function twinReading(game: Game, bakes: number): TwinReading {
   const scene = game.view.scene, herd = scene.getObjectByName(HERD_NAME), core = new THREE.Color(CORE_COLOR);
   if (!herd) throw new Error('the herd is not in the scene');
   let shown = 0, packed = 0, lights = 0, lit = 0;
@@ -1443,35 +1500,43 @@ function twinReading(game: Game): TwinReading {
   });
   if (lights === 0) throw new Error('the Husks\' lights are not in the scene');
   for (const m of herd.children) if ((m as THREE.InstancedMesh).isInstancedMesh) packed = Math.max(packed, (m as THREE.InstancedMesh).count);
-  return { husks: game.night.husks.length, shown, packed, lit, clock: game.clock.timePoint() };
+  return { husks: game.night.husks.length, shown, packed, lit, clock: game.clock.timePoint(), bakes };
 }
+
+/** The light's bakes since the last jump: the twin's pair's (jump marks the count as it ends). */
+const bakesSinceJump = (): number => envBakes - jumpBakes;
 
 /**
  * The no-Husk twin's herd hidden (the controller's ruling on I-1): the clock held (timeScale 0), then the night cleared,
  * so no Husk is left to draw or light. Held, the clock stands at the night's t its pair left it at, short of the next
  * wave (CONFIG.WAVE_TIMES), and the night's own Husks never come back: clear() keeps the night's spawned mark, and
- * sync spawns a night's Husks once. Every frame read is checked against the first reading, taken just after the clear
- * (twinFault, through viewGuard), so the earliest the twin can be shot on is the frame after it. Returns the clock's
- * scale put back, which the run calls whatever becomes of the shot; a throw here puts it back first.
+ * sync spawns a night's Husks once. Returns `guard`, which the view runs on every frame read (viewGuard): it checks the
+ * frame against the first reading, taken just after the clear (twinFault), so the earliest the twin can be shot on is
+ * the frame after it, and the light's `bakes` since the pair's jump (review 1) are counted on every reading, the first
+ * too. And `after`, the clock's scale put back, which the run calls whatever becomes of the shot (viewTurn); a throw
+ * here puts it back first.
  */
-function hideHerd(game: Game): () => Promise<void> {
+export function hideHerd(game: Game, bakes: () => number = bakesSinceJump): { guard: () => void; after: () => Promise<void> } {
   const scale = game.timeScale;
   try {
     game.timeScale = 0;
     game.night.clear();
-    const seen = [twinReading(game)];
-    viewGuard = () => {
-      seen.push(twinReading(game));
+    const seen = [twinReading(game, bakes())];
+    const guard = (): void => {
+      seen.push(twinReading(game, bakes()));
       const why = twinFault(seen);
       if (why) throw new Error(why);
+    };
+    return {
+      guard,
+      after: async () => {
+        game.timeScale = scale;
+      },
     };
   } catch (e) {
     game.timeScale = scale;
     throw e;
   }
-  return async () => {
-    game.timeScale = scale;
-  };
 }
 
 /**
@@ -1532,7 +1597,11 @@ const huskAt = (tp: TimePoint, metres: number, lantern = false, husk = true): Vi
     const patch = floorPatch(x + fx * at, z + fz * at, fx, fz, FLOOR_HALF.along, FLOOR_HALF.across);
     viewCrops.set(`floor${at}`, () => patch);
   }
-  if (!stop) return hideHerd(game);
+  if (!stop) {
+    const { guard, after } = hideHerd(game);
+    viewGuard = guard;
+    return after;
+  }
   await risen();
   return async () => stop();
 };
@@ -1992,11 +2061,9 @@ function views(): Record<ShotName, View> {
     'husk-night-30': huskAt(NIGHT, 30),
     'husk-night-34': huskAt(NIGHT, 34),
     'husk-night-36': huskAt(NIGHT, 36),
-    // Stage 5 Part B's no-Husk twin: husk-night-10 with the herd hidden, shot straight after it (FOLLOWS).
-    'husk-night-10-twin': async (game) => {
-      if (shotBefore !== FOLLOWS['husk-night-10-twin']) throw new Error('the twin must follow husk-night-10');
-      return huskAt(NIGHT, 10, false, false)(game);
-    },
+    // Stage 5 Part B's no-Husk twin: husk-night-10 with the herd hidden, shot straight after it (FOLLOWS; viewTurn
+    // skips it unless husk-night-10's SHOT came just before).
+    'husk-night-10-twin': (game) => huskAt(NIGHT, 10, false, false)(game),
     ...track,
     // Task 8's previews: the story's dark at night, the burn's Husk, EMBER's gate and burrow.
     'story-dark-night': async (game) => {
@@ -2192,18 +2259,12 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       viewMask = null;
       viewGuard = null;
       viewAt = null;
-      shotBefore = last;
+      const before = last;
       last = null;
-      const after = await all[name](game); // a throw here is a skip: the view has undone itself
-      try {
+      await viewTurn(name, before, () => all[name](game), async () => {
         await taken(name, await settle(read));
         last = name;
-      } finally {
-        // what the view left running (a scene held still) is put back on every path, the skip's too
-        await after?.().catch((e: unknown) => {
-          throw new RunSpoilt(`the view ${name} could not be undone: ${oneLine(e)}`);
-        });
-      }
+      }, (e) => new RunSpoilt(`the view ${name} could not be undone: ${oneLine(e)}`));
     };
     if (duskRequested(location.search)) await duskRun(game); else await shootEach(shotOrder(wanted), shoot, skip);
   } catch (e) {
