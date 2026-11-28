@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import type { Texel, TexelPainter, TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { setJob, type CardSet, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
@@ -45,7 +45,11 @@ const mockup = new Function(
 )() as Mockup;
 const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
 
-/** The bytes of each surface painted at 64, from the first green run: a change to a painter changes these. */
+/**
+ * The bytes of each surface painted at 64, from the first green run: a change to a painter changes these. A browser
+ * keeps a set's bytes under its key and PAINT_VERSION (paintCache), so moving a pin needs a PAINT_VERSION bump, or the
+ * old bytes are served from the cache.
+ */
 const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808 };
 
 describe.each(['dirt', 'soil', 'bark'])('%s', (name) => {
@@ -83,8 +87,26 @@ describe.each(['dirt', 'soil', 'bark'])('%s', (name) => {
   });
 });
 
+test.each(['dirt', 'soil', 'bark', 'pathedge'])('%s wraps exactly: a copy over is the same texel', (name) => {
+  // The painter contract (pbr.ts): it must wrap, so the set tiles. A lattice that stops wrapping, or a count of furrows or
+  // ridges that is not whole, shows here; the seam bound above lets a painter stretched by a fifth through. The path's
+  // edge wraps along u only: across it, v runs from one edge to the other.
+  const paint = (GROUND_SETS[name] as TexelSet).paint, across = name !== 'pathedge';
+  for (let i = 0; i < 50; i++) {
+    const u = ((i * 37 + 0.5) % 51) / 51, v = ((i * 113 + 0.25) % 53) / 53, a = texel(), du = texel(), dv = texel();
+    paint(u, v, a);
+    paint(u + 1, v, du);
+    if (across) paint(u, v + 1, dv);
+    for (const k of ['r', 'g', 'b', 'h'] as const) {
+      expect(Math.abs(du[k] - a[k]), `${k} a copy over in u, at ${u}, ${v}`).toBeLessThan(1e-9);
+      if (across) expect(Math.abs(dv[k] - a[k]), `${k} a copy over in v, at ${u}, ${v}`).toBeLessThan(1e-9);
+    }
+  }
+});
+
 test('the surfaces as the table gives them: size, maps, metres, strength and roughness', () => {
-  expect(GROUND_SETS.dirt).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 3, strength: 3, rough: 0.95 });
+  // Dirt is 2 m a copy, as the mockup lays it on its paths (its pbr's third argument, 3, is the normal's strength, not metres).
+  expect(GROUND_SETS.dirt).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 2, strength: 3, rough: 0.95 });
   expect(GROUND_SETS.soil).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 4, strength: 3, rough: 1 });
   expect(GROUND_SETS.bark).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 1.5, strength: 4, rough: 0.9 });
   expect(setKey('dirt', 'high')).toBe('dirt@512');
@@ -153,6 +175,9 @@ test('the colours: dirt is brown, soil darker, bark a grey-brown, and each stand
   }
 });
 
+/** pathedge@256's bytes, from the first green run. */
+const PATHEDGE_PIN = 1165340253;
+
 test('a path edge is solid in the middle, clear at both edges, and tiles along the path', () => {
   expect(GROUND_SETS.pathedge).toMatchObject({ kind: 'texels', maps: 1, size: 256, height: 64, metres: 1, data: true });
   expect(paintShape('pathedge@256')).toEqual({ w: 256, h: 64, maps: 1 });
@@ -185,6 +210,8 @@ test('a path edge is solid in the middle, clear at both edges, and tiles along t
     }
     expect(Math.max(...reach) - Math.min(...reach)).toBeGreaterThanOrEqual(6);
   }
+  // Its bytes, pinned (moving the pin needs a PAINT_VERSION bump: a browser's cache holds them under the version).
+  expect(fnv(px)).toBe(PATHEDGE_PIN);
   // At Low, half the side: still clear at both edges and solid in the middle.
   const low = paintAll(setKey('pathedge', 'low')), b = (x: number, y: number) => low[(y * 128 + x) * 4 + 1];
   expect(paintShape(setKey('pathedge', 'low'))).toEqual({ w: 128, h: 32, maps: 1 });
@@ -195,7 +222,7 @@ test('a path edge is solid in the middle, clear at both edges, and tiles along t
   }
 });
 
-/** The cards' bytes at High, from the first green run. */
+/** The cards' bytes at High, from the first green run. Moving one needs a PAINT_VERSION bump, as for the surfaces. */
 const CARD_PINS: Record<string, number> = { leaf: 3476812927, needle: 3879451757 };
 
 test.each([
@@ -242,5 +269,25 @@ test('a card at Low is the same picture at half the side', () => {
       }
     }
     expect(agree / ((w / 2) * (h / 2)), name).toBeGreaterThan(0.85);
+  }
+});
+
+test('a card paints in short steps: no step of either card puts more than 32,000 texels', () => {
+  // A step is eight stamps; the page's own thread paints a set in 8 ms slices when there is no worker, so no stamp may be
+  // a whole bough's worth of work.
+  for (const name of ['leaf', 'needle']) {
+    const spec = PLANT_CARDS[name] as CardSet;
+    let puts = 0;
+    const counted: CardSet = { ...spec, stamp: (i, rand, put) => spec.stamp(i, rand, (x, y, r, g, b) => { puts++; put(x, y, r, g, b); }) };
+    const { w, h } = paintShape(setKey(name, 'high')), job = setJob(counted, w, h);
+    let worst = 0;
+    for (;;) {
+      puts = 0;
+      const more = job.step();
+      worst = Math.max(worst, puts);
+      if (!more) break;
+    }
+    expect(worst, name).toBeLessThanOrEqual(32_000);
+    expect(fnv(job.out), name).toBe(CARD_PINS[name]); // the same bytes however its stamps are split
   }
 });
