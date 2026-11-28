@@ -15,4 +15,9 @@ export interface Exhibit {
   readonly eye: readonly [number, number, number];
   readonly target: readonly [number, number, number];
   build(ctx: LookContext): THREE.Object3D;
+  /**
+   * Resolves once whatever the last build() started (a fetch, a decode) is in or has failed; the page waits for it, as
+   * for the texture sets, before the exhibit's first shot. None: build() starts nothing.
+   */
+  settled?(): Promise<unknown>;
 }

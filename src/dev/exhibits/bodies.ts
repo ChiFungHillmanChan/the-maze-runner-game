@@ -2,18 +2,19 @@ import * as THREE from 'three';
 import { BODY_IDS } from '../../people/bodies';
 import { CAST, paletteFor } from '../../people/cast';
 import { KIT_URL } from '../../render/baked/kitUrl';
-import { figureYaw, makePerson } from '../../render/characters';
+import { applyProportions, figureYaw, makePerson, proportionBones } from '../../render/characters';
 import { dressPerson, setFaceHidden, type LayeredMaps } from '../../render/figure/bodyMaterial';
 import { loadKit } from '../../render/kitLoad';
 import type { Exhibit } from '../exhibit';
 
 // The people's body material (render/figure/bodyMaterial): the sixteen bodies in a row, facing the eye, each in the
-// colours of the first of the cast who wears it, held in the idle clip. Every other one, from the second, has the
+// colours of the first of the cast who wears it, held in the idle clip with the game's proportions. Every other one, from the second, has the
 // model's own face folded away (setFaceHidden), as when the face layer is in. The attire set is a debug checker here,
 // not the paint: a checker of its own size on each layer (skin 2 squares a tile, hair 8, weave 4, twill 6, leather 2),
 // the light squares raised and smoother, so the cloth's coordinates, its seam at the back, the normal map's frame and
 // which layer each part reads can be seen. The kit is fetched as the game fetches it; the figures join the row when it
-// is in. The page draws them with the shader-error check on, so a GLSL error shows in the console.
+// is in, and settled() holds the page's first shot until then. The page draws them with the shader-error check on, so a
+// GLSL error shows in the console.
 
 /** The checker's texels a side, its layers (the attire set's five), and each layer's squares a tile. */
 const SIZE = 64;
@@ -61,6 +62,9 @@ function checkerAttire(): LayeredMaps {
   };
 }
 
+/** The last build's load: in, or failed (and said so). */
+let loading: Promise<unknown> = Promise.resolve();
+
 const exhibit: Exhibit = {
   name: 'bodies',
   eye: [0, 1.45, 6.6],
@@ -68,7 +72,7 @@ const exhibit: Exhibit = {
   build() {
     const root = new THREE.Group();
     const maps = checkerAttire();
-    loadKit(KIT_URL, BODY_IDS).then((kit) => {
+    loading = loadKit(KIT_URL, BODY_IDS).then((kit) => {
       const idle = kit.clips.get('idle');
       BODY_IDS.forEach((id, i) => {
         const t = kit.bodies.get(id)!;
@@ -84,10 +88,13 @@ const exhibit: Exhibit = {
           mixer.clipAction(idle).play();
           mixer.setTime(0.4 + i * 0.137);
         }
+        const bones = proportionBones(person);
+        if (bones) applyProportions(bones);
         root.add(person);
       });
     }).catch((e: unknown) => console.error('[shiftwall] look: the bodies could not be loaded', e));
     return root;
   },
+  settled: () => loading,
 };
 export default exhibit;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PART_ROLE, type BodyTemplate, type PartRole } from '../characters';
+import { meshSpace, roleOf, type BodyTemplate, type PartRole } from '../characters';
 
 // The people's body material (rulings F1, F3, F4, F12): one MeshPhysicalMaterial per person, every one with the same
 // onBeforeCompile text and program key, so all of them share one program and each person is one draw. Its shader
@@ -42,7 +42,16 @@ export const ROLE_LOOK: readonly RoleLook[] = Object.freeze([
   { albedo: false, rough: 0.6, normal: 0, ...NO_SHEEN, spec: 1 }, // keep
 ]);
 
-/** The three maps of a layered set, as uniform holders: whoever lands the paint changes `.value`, and every material holding them sees it. */
+/**
+ * The three maps of a layered set, as uniform holders: whoever lands the paint changes `.value`, and every material
+ * holding them sees it. What the shader expects of them (a DataArrayTexture's defaults are none of it):
+ * - each `.value` a DataArrayTexture, RepeatWrapping on S and T, with mipmaps (generateMipmaps, LinearMipmapLinearFilter);
+ * - the albedo sRGB (SRGB8_ALPHA8, decoded by the sampler), the normal and roughness maps NoColorSpace;
+ * - roughness read from G, as three reads a roughness map; the normal map's green means +v, up the body (red, +u, is
+ *   round it);
+ * - the layers in ROLE_INDEX order: skin, hair, weave (shirt), twill (trousers), leather (accent);
+ * - `metres`, the metres one tile spans.
+ */
 export interface LayeredMaps {
   readonly map: THREE.IUniform<THREE.Texture>;
   readonly normalMap: THREE.IUniform<THREE.Texture>;
@@ -59,8 +68,6 @@ const PART_SLOTS = 8;
 
 /** The parts of the model's own face, which fold away while the face layer is fully in (F12): Face, and Eyes and Eyebrows on a body that has them. */
 export const FACE_PARTS: readonly string[] = Object.freeze(['Face', 'Eyes', 'Eyebrows']);
-
-const roleOf = (part: string): PartRole => (Object.hasOwn(PART_ROLE, part) ? PART_ROLE[part] : 'keep');
 
 function partTable(parts: readonly string[], value: (part: string) => number, unused: number): Float32Array {
   if (parts.length > PART_SLOTS) throw new Error(`body material: ${parts.length} parts, more than the ${PART_SLOTS} its tables hold`);
@@ -79,16 +86,14 @@ export function faceTable(parts: readonly string[]): Float32Array {
   return partTable(parts, (p) => (FACE_PARTS.includes(p) ? 1 : 0), 0);
 }
 
-/** The bind box's middle in x and z and its floor, in the mesh's space; km: mesh units to metres (the root's scale makes metres). */
+/** The bind box's middle in x and z and its floor, in the mesh's space; km: mesh units to metres, as makePerson's culling sphere measures them. */
 export function bodyFrame(t: BodyTemplate): BodyFrame {
   const box = new THREE.Box3().setFromBufferAttribute(t.mesh.geometry.getAttribute('position') as THREE.BufferAttribute);
-  t.root.updateMatrixWorld(true);
-  const toRoot = t.root.matrixWorld.clone().invert().multiply(t.mesh.matrixWorld);
   return {
     cx: (box.min.x + box.max.x) / 2,
     cz: (box.min.z + box.max.z) / 2,
     y0: box.min.y,
-    km: t.root.scale.x * toRoot.getMaxScaleOnAxis(),
+    km: meshSpace(t.root, t.mesh).metres,
   };
 }
 
@@ -110,12 +115,12 @@ attribute float part;
 uniform float uRoleOfPart[ ${PART_SLOTS} ];
 uniform float uFaceOfPart[ ${PART_SLOTS} ];
 uniform float uFaceHidden;
-flat varying int vRole;
+varying float vRole;
 varying vec3 vBodyPos;`;
 
 const VERTEX_BEGIN = /* glsl */ `
 int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );
-vRole = int( uRoleOfPart[ bodyPart ] + 0.5 );
+vRole = uRoleOfPart[ bodyPart ];
 vBodyPos = position; // the bind pose: the cloth stays on the body as it moves`;
 
 /** After skinning: the model's face features fold to the origin while the face layer is fully in, so their triangles have no area. */
@@ -128,7 +133,7 @@ uniform sampler2DArray uAttireNormal;
 uniform sampler2DArray uAttireRough;
 uniform vec4 uFrame; // cx, cz, y0, km
 uniform float uMetres;
-flat varying int vRole;
+varying float vRole;
 varying vec3 vBodyPos;
 ${floats('ROLE_LAYERED', ROLE_LOOK.map((_, i) => (i < LAYERED_ROLES ? 1 : 0)))}
 ${floats('ROLE_ALBEDO', ROLE_LOOK.map((r) => (r.albedo ? 1 : 0)))}
@@ -142,7 +147,8 @@ ${floats('ROLE_SPEC', ROLE_LOOK.map((r) => r.spec))}`;
 
 /**
  * In place of map_fragment: the cloth's coordinates and every derivative they need, before anything reads the role;
- * then the three attire reads, for every vertex (layer = role, clamped; roles 5 and 6 ignore what they read).
+ * then the role, rounded, and the three attire reads, for every fragment (layer = role, clamped; roles 5 and 6 ignore
+ * what they read).
  */
 const FRAGMENT_MAP = /* glsl */ `
 // Round the body, four tiles a turn so the back seam meets itself; up it, in metres. A point on the body's axis is
@@ -158,17 +164,21 @@ vec2 bodyGx = vec2( bodyDa.x, dFdx( bodyUv.y ) );
 vec2 bodyGy = vec2( bodyDa.y, dFdy( bodyUv.y ) );
 vec3 bodyQ0 = dFdx( - vViewPosition );
 vec3 bodyQ1 = dFdy( - vViewPosition );
-// The look, by role: no branch, every map read with the derivatives above.
-float bodyLayered = ROLE_LAYERED[ vRole ];
-vec3 bodyAt = vec3( bodyUv, float( min( vRole, ${LAYERED_ROLES - 1} ) ) );
+// The look, by role: no branch, every map read with the derivatives above. The role is an interpolated float, not an
+// int varying, which ANGLE emulates with a geometry shader on D3D11 and rebuilt index buffers on Metal: every triangle
+// lies in one part, so the role is the same at its three corners, and rounding takes off what interpolation adds. The
+// clamp keeps every index in range.
+int bodyRole = clamp( int( vRole + 0.5 ), 0, ${ROLE_LOOK.length - 1} );
+float bodyLayered = ROLE_LAYERED[ bodyRole ];
+vec3 bodyAt = vec3( bodyUv, float( min( bodyRole, ${LAYERED_ROLES - 1} ) ) );
 vec4 bodyAlbedo = textureGrad( uAttireMap, bodyAt, bodyGx, bodyGy );
 vec3 bodyMapN = mix( vec3( 0.0, 0.0, 1.0 ), textureGrad( uAttireNormal, bodyAt, bodyGx, bodyGy ).xyz * 2.0 - 1.0, bodyLayered );
 float bodyRough = mix( 1.0, textureGrad( uAttireRough, bodyAt, bodyGx, bodyGy ).g, bodyLayered );
-diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ vRole ] );`;
+diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );`;
 
 /** In place of roughnessmap_fragment: the role's roughness, times the map's green as three reads it. */
 const FRAGMENT_ROUGHNESS = /* glsl */ `
-float roughnessFactor = ROLE_ROUGH[ vRole ] * bodyRough;`;
+float roughnessFactor = ROLE_ROUGH[ bodyRole ] * bodyRough;`;
 
 /** In place of normal_fragment_maps: the tangent frame of three's getTangentFrame, from the cloth's derivatives above. */
 const FRAGMENT_NORMAL = /* glsl */ `
@@ -176,13 +186,13 @@ vec3 bodyQ1p = cross( bodyQ1, normal ), bodyQ0p = cross( normal, bodyQ0 );
 vec3 bodyT = bodyQ1p * bodyGx.x + bodyQ0p * bodyGy.x;
 vec3 bodyB = bodyQ1p * bodyGx.y + bodyQ0p * bodyGy.y;
 float bodyS = inversesqrt( max( max( dot( bodyT, bodyT ), dot( bodyB, bodyB ) ), 1e-20 ) );
-normal = normalize( mat3( bodyT * bodyS, bodyB * bodyS, normal ) * vec3( bodyMapN.xy * ROLE_NORMAL[ vRole ], bodyMapN.z ) );`;
+normal = normalize( mat3( bodyT * bodyS, bodyB * bodyS, normal ) * vec3( bodyMapN.xy * ROLE_NORMAL[ bodyRole ], bodyMapN.z ) );`;
 
 /** After lights_physical_fragment: the role's sheen and specular, as three's chunk would set them from the material's. */
 const FRAGMENT_LIGHTS = /* glsl */ `
-float bodySpec = ROLE_SPEC[ vRole ];
-material.sheenColor = mix( vColor.rgb, ROLE_SHEEN_TO[ vRole ], ROLE_SHEEN_MIX[ vRole ] ) * ROLE_SHEEN[ vRole ];
-material.sheenRoughness = clamp( ROLE_SHEEN_ROUGH[ vRole ], 0.0001, 1.0 );
+float bodySpec = ROLE_SPEC[ bodyRole ];
+material.sheenColor = mix( vColor.rgb, ROLE_SHEEN_TO[ bodyRole ], ROLE_SHEEN_MIX[ bodyRole ] ) * ROLE_SHEEN[ bodyRole ];
+material.sheenRoughness = clamp( ROLE_SHEEN_ROUGH[ bodyRole ], 0.0001, 1.0 );
 material.specularColor = vec3( 0.04 * bodySpec );
 material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, metalnessFactor );
 material.specularF90 = bodySpec;`;
@@ -271,4 +281,17 @@ export function dressPerson(person: THREE.Object3D, t: BodyTemplate, maps: Layer
   const m = bodyMaterial(t, maps);
   mesh.material = m;
   return m;
+}
+
+/**
+ * Frees `person`'s body material (dressPerson's), if it wears one: the renderer lets go of its use of the one program.
+ * Never the attire textures, which are the session's, and never a material that is not a body material (an undressed
+ * person's is the template's, shared). A second call does nothing.
+ */
+export function disposeBodyMaterial(person: THREE.Object3D): void {
+  const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
+  const m = mesh?.material;
+  if (!(m instanceof THREE.Material) || !UNIFORMS.has(m)) return;
+  UNIFORMS.delete(m);
+  m.dispose();
 }

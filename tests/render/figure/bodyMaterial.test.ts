@@ -5,28 +5,31 @@ import { expect, test } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
 import { CAST, paletteFor } from '../../../src/people/cast';
-import { PART_ROLE, makePerson, type BodyTemplate } from '../../../src/render/characters';
+import { PART_ROLE, makePerson, type BodyTemplate, type CharacterKit } from '../../../src/render/characters';
 import {
-  BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, bodyFrame, bodyMaterial, dressPerson, faceTable, roleTable, setFaceHidden,
-  type RoleLook,
+  BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, bodyFrame, bodyMaterial, disposeBodyMaterial, dressPerson, faceTable, roleTable,
+  setFaceHidden, type RoleLook,
 } from '../../../src/render/figure/bodyMaterial';
 import { PAGE_GLOW_KEY } from '../../../src/render/gfx/pageGlow';
 import { DISPLAY_HOLD_KEY } from '../../../src/render/gfx/unlit';
 import { decodeKit } from '../../../src/render/kitFile';
+import { PeopleView } from '../../../src/render/people';
 import { layeredStub } from './layeredStub';
 
 // The body material (Task 6, rulings F1, F3, F4, F12): one MeshPhysicalMaterial per person, one program for all of
 // them, the look of each vertex picked by its part's role, the cloth's coordinates made from the bind pose.
 
-let bodies: ReadonlyMap<BodyId, BodyTemplate> | null = null;
-/** The committed kit's bodies, decoded once. */
-function kitBodies(): ReadonlyMap<BodyId, BodyTemplate> {
-  if (!bodies) {
+let kit: CharacterKit | null = null;
+/** The committed kit, decoded once. */
+function committedKit(): CharacterKit {
+  if (!kit) {
     const f = readFileSync(KIT_PATH);
-    bodies = decodeKit(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength) as ArrayBuffer, BODY_IDS).bodies;
+    kit = decodeKit(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength) as ArrayBuffer, BODY_IDS);
   }
-  return bodies;
+  return kit;
 }
+/** The committed kit's bodies. */
+const kitBodies = (): ReadonlyMap<BodyId, BodyTemplate> => committedKit().bodies;
 
 interface Shader { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }
 /** A copy of three's physical shaders, as the renderer hands them to onBeforeCompile. */
@@ -171,17 +174,26 @@ test('every chunk it replaces is in three\'s physical shader, and is gone after'
   }
 });
 
-test('the cloth: derivatives before the role, the role flat, the axis guarded, one tangent frame from the same derivatives', () => {
+test('the cloth: derivatives before the role, the role a plain varying rounded, the axis guarded, one tangent frame from the same derivatives', () => {
   const { vertexShader: v, fragmentShader: f } = compiled(bodyMaterial(kitBodies().get('Casual2_Female')!, layeredStub()));
-  expect(v).toContain('flat varying int vRole;');
-  expect(f).toContain('flat varying int vRole;');
+  // No flat varying (I1): ANGLE emulates one with a geometry shader on D3D11 and rebuilt index buffers on Metal. The role
+  // is a float, the same at a triangle's three corners (one part a triangle: the fold test), rounded and clamped.
+  expect(v).not.toMatch(/\bflat\b/);
+  expect(f).not.toMatch(/\bflat\b/);
+  expect(v).toContain('varying float vRole;');
+  expect(v).toContain('vRole = uRoleOfPart[ bodyPart ];');
+  expect(f).toContain('varying float vRole;');
   const main = f.slice(f.indexOf('void main()'));
+  expect(main).toContain(`int bodyRole = clamp( int( vRole + 0.5 ), 0, ${ROLE_LOOK.length - 1} );`);
+  expect(main.split('vRole').length - 1).toBe(1); // read once, by that rounding; everything after reads bodyRole
+  expect(main).not.toMatch(/\[ vRole \]/);
   // Every derivative the material takes comes before anything reads the role, and nothing branches on it.
   const derivatives = [...main.matchAll(/\bdF(?:dx|dy)\s*\(/g)].map((m) => m.index);
   expect(derivatives.length).toBe(6); // a's two, v's two, the view position's two
   expect(Math.max(...derivatives)).toBeLessThan(main.indexOf('vRole'));
-  const roleLines = main.split('\n').filter((l) => l.includes('vRole'));
-  expect(roleLines.length).toBeGreaterThan(0);
+  expect(Math.max(...derivatives)).toBeLessThan(main.indexOf('bodyRole'));
+  const roleLines = main.split('\n').filter((l) => l.includes('bodyRole') || l.includes('vRole'));
+  expect(roleLines.length).toBeGreaterThan(8);
   for (const line of roleLines) expect(line).not.toMatch(/\bif\b|\?|\bfor\b|\bwhile\b|\bswitch\b/);
   // atan(0, 0) cannot happen: a point on the body's axis is moved off it first.
   expect(main).toMatch(/bodyAround\.y \+= 1e-6 \* step\( dot\( bodyAround, bodyAround \), 1e-12 \);\s*float bodyA = atan\( bodyAround\.x, bodyAround\.y \)/);
@@ -240,14 +252,14 @@ test('the model\'s face features fold away on the real kit, after skinning, and 
     t.parts.forEach((p, i) => expect(face[i], `${id} ${p}`).toBe(FACE_PARTS.includes(p) ? 1 : 0));
     expect(face[t.parts.indexOf('Face')], id).toBe(1); // every body has the model's face
     expect(compiled(bodyMaterial(t, maps)).uniforms.uFaceOfPart.value, id).toEqual(face);
-    // Folding a part's vertices to one point leaves no triangle of it, and stretches no other: no triangle mixes the
-    // face's features with any other part.
+    // No triangle spans two parts: folding a part's vertices to one point leaves no triangle of it and stretches no
+    // other, and the role, a plain varying, is the same at every triangle's three corners (I1).
     const part = t.mesh.geometry.getAttribute('part'), index = t.mesh.geometry.index!;
     let folded = 0, mixed = 0;
     for (let k = 0; k < index.count; k += 3) {
-      const f = [0, 1, 2].map((j) => face[part.getX(index.getX(k + j))]);
-      if (f[0] !== f[1] || f[1] !== f[2]) mixed++;
-      else if (f[0] === 1) folded++;
+      const [a, b, c] = [0, 1, 2].map((j) => part.getX(index.getX(k + j)));
+      if (a !== b || b !== c) mixed++;
+      else if (face[a] === 1) folded++;
     }
     expect(mixed, id).toBe(0);
     expect(folded, id).toBeGreaterThan(0);
@@ -300,4 +312,44 @@ test('dressPerson gives the person its own material and keeps the shared geometr
   expect(ga.getAttribute('color')).not.toBe(gb.getAttribute('color')); // each person's colours, as makePerson painted them
   expect(compiled(da).uniforms.uRoleOfPart.value).toEqual(roleTable(t.parts));
   expect(() => dressPerson(new THREE.Group(), t, maps)).toThrow();
+});
+
+test('a person\'s body material is freed with the person, once, and never the attire or the template\'s', () => {
+  const k = committedKit(), maps = layeredStub();
+  const textures = [maps.map.value, maps.normalMap.value, maps.roughnessMap.value];
+  let texturesFreed = 0;
+  for (const tex of textures) tex.addEventListener('dispose', () => texturesFreed++);
+  const count = (m: THREE.Material): (() => number) => {
+    let n = 0;
+    m.addEventListener('dispose', () => n++);
+    return () => n;
+  };
+
+  // One person: freed once, however often asked; an undressed person's material (the template's, shared) never.
+  const t = k.bodies.get('Suit_Female')!;
+  const dressed = makePerson(t, paletteFor(CAST[3].id)), plain = makePerson(t, paletteFor(CAST[4].id));
+  const m = dressPerson(dressed, t, maps), body = count(m), template = count(t.mesh.material as THREE.Material);
+  disposeBodyMaterial(dressed);
+  expect(body()).toBe(1);
+  disposeBodyMaterial(dressed); // a second dispose is harmless
+  expect(body()).toBe(1);
+  disposeBodyMaterial(plain);
+  disposeBodyMaterial(new THREE.Group()); // nothing to free
+  expect(template()).toBe(0);
+  expect(() => setFaceHidden(m, true)).toThrow(); // freed: no longer a body material
+
+  // The people view frees each dressed figure's material with the figure, the attire left to the session.
+  const view = new PeopleView();
+  view.setKit(k);
+  const materials = CAST.map((d) => {
+    const fig = view.figure(d.id)!;
+    return count(dressPerson(fig.root, k.bodies.get(d.body)!, maps));
+  });
+  expect(materials).toHaveLength(18);
+  view.dispose();
+  expect(materials.map((n) => n())).toEqual(materials.map(() => 1));
+  view.dispose(); // again: nothing more
+  expect(materials.map((n) => n())).toEqual(materials.map(() => 1));
+  expect(texturesFreed).toBe(0);
+  expect(template()).toBe(0);
 });
