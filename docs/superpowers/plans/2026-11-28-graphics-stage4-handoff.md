@@ -167,7 +167,7 @@ Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in h
     - The script had started its dev server cold, so High ran first, on a cold server, and its start took 2,843 ms.
   - **Run 2** put High second, after the server and its caches were warm. Each start settled in 379 ms.
     - A local logging patch, not committed, recorded each scene's wall-clock times, every frame of 33 ms or more, and every long task after the start. No frame of 33 ms or more came in any scene, and no long task after the start.
-  - **Ruling: stage 4's bench passes on run 2.**
+  - **Ruling: stage 4's bench passes on run 2, a ruled pass, not a clean one.** Under the agreed rule alone, run 1 fails: one frame over 50 ms at a load of 1.6. It is ruled a pass on run 2 because of where that frame came from:
     - Run 1's single 116.6 ms frame came in the first High scene of a cold dev server: its start took 2,843 ms against 379 warm.
     - It did not reproduce warm, where no long task came after the start.
     - It is recorded as not a game stall, and not explained.
@@ -196,7 +196,7 @@ Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the M5 in h
 | Every set and the seven older textures, in the bank | 72.97 MB | 21.84 MB |
 | The same on the GPU, with mips (× 4/3) | about 97 MB | about 29 MB |
 
-- The totals are from the sets' own shapes, and the GPU rows assume every texture is mipmapped. They are 2.6 MB (High and Medium) and 0.6 MB (Low) over the pre-flight's estimate of 70.4 / about 94 MB and 21.2 / about 28 MB.
+- The totals are from the sets' own shapes, and the GPU rows assume every texture is mipmapped. Against the pre-flight's estimate of 70.4 / about 94 MB (High and Medium) and 21.2 / about 28 MB (Low), the bank totals are 2.6 MB and 0.6 MB over, and the GPU totals (97.3 and 29.1 MB) 3.4 MB and 0.9 MB over the estimate's own 93.9 and 28.3 MB (each bank figure × 4/3).
 - **In play today Low holds the High size.** Nothing in the game applies Texture quality to the session's surfaces (only the look pages do), so a run on Low paints and holds `attire` at 512: measured in the game on Low, Medium and High alike, 19.20 MB in the bank (the attire 15.73, the older textures 3.47) and about 21 MB of the attire's on the GPU. It is part of the wiring gap below.
 - **The attire record is 15.7 MB,** the largest in the cache; IndexedDB copies it on the page thread when it is saved (a first start) and read back (every start after). A device row checks both for a hitch.
 - **Medium's memory is the user's call if it is tight:** the lever is the people's set at 256 on Medium.
@@ -271,4 +271,4 @@ Stage 1b's how-to (`2026-11-27-graphics-new-look-howto.md`) is not on this branc
 
 ## The device check
 
-The checklist, `2026-11-27-graphics-device-checklist.md` next to this file, now has the people's rows for the Windows laptop and the iPhone or iPad: on Low, the first start's flat colours turning to cloth, faces at about 8 m, the cookhouse crowd against Low's line of 30, a face clear of the talk panel, the textures coming back from storage after a reload, and Medium's memory. A last row checks a first start on High in the base by day for a single hitch, the bench's one long frame (above). Their results are still owed.
+The checklist, `2026-11-27-graphics-device-checklist.md` next to this file, now has the people's rows for the Windows laptop and the iPhone or iPad: on Low, the first start's flat colours turning to cloth, faces at about 8 m, the cookhouse crowd against Low's line of 30, a face clear of the talk panel, the textures coming back from storage after a reload, and Medium's memory over breakfast and supper. Step 22 and the table's last row check a first start on High in the base by day for a single hitch, the bench's one long frame (above). Their results are still owed.
