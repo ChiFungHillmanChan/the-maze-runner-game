@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { SIDE_UNIT, cellCenter } from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
+import { DISPLAY_GAIN } from './gfx/unlit';
 import { glowMaterial } from './props';
 
 // What lies beyond the exit door (spec §7 beat 15): a long grass slope falling away from the door under an open dawn
@@ -33,6 +34,17 @@ const SKY_BELOW = 0.45;
 /** The sun's disc: size, and where it hangs low over the horizon. */
 const SUN_SIZE = 55;
 const SUN_AT = [-22, 12, SKY_RADIUS * 0.9] as const;
+
+/**
+ * The sun's gain on the scene target (Task 3b, R9-4). There, on Medium and up, the sun's light is added to the sky in
+ * linear light and tone-mapped with it, so it read as a soft warm glow with no core; on the canvas (Low) it is added to
+ * the sky's display colour and its centre clips white. Calibrated in the browser on the ending's frame, Medium and High,
+ * with the grade and the bloom on: the smallest gain tried at which the sun's centre clips white in every channel with
+ * a step to spare, its halo's edge then past the brightness asked of it. Its own bloom lies on the grass below it as a
+ * low sun's glare. DisplayHold carries it (gfx/unlit, DISPLAY_GAIN): set once, at build, as a define, so the sun's
+ * program is keyed by it and compiled with it; changing it later would recompile in play. Low never sees it.
+ */
+export const SUN_CORE_GAIN = 4.5;
 
 const hazeColor = new THREE.Color(HAZE);
 const grassLight = new THREE.Color(GRASS_LIGHT);
@@ -106,6 +118,7 @@ export function createBeyond(exit: ExitPlacement): { group: THREE.Group; dispose
 
   const sunMat = glowMaterial(SUN_COLOR, 0.9);
   sunMat.fog = false;
+  sunMat.defines = { [DISPLAY_GAIN]: SUN_CORE_GAIN.toFixed(3) }; // once, at build (SUN_CORE_GAIN)
   const sun = new THREE.Mesh(new THREE.PlaneGeometry(SUN_SIZE, SUN_SIZE).rotateY(Math.PI), sunMat);
   sun.name = 'dawnSun';
   sun.position.set(SUN_AT[0], SUN_AT[1], SUN_AT[2] + CONFIG.CELL / 2);

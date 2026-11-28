@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody } from './mainPages';
 import {
-  RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, shootEach, shotPreset, shotsRequested, shotsWanted,
+  RunSpoilt, SHOTS, STEP_FRAMES, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, shootEach, shotOrder, shotPreset, shotsRequested, shotsWanted,
   stepRequested,
 } from '../../src/dev/shots';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -67,7 +67,23 @@ test('every base and corridor view comes at afternoon, dusk and night', () => {
 
 test("Phase 4's three views are shot too", () => {
   for (const name of ['ending', 'shaft', 'story-dark']) expect(SHOTS).toContain(name);
-  expect(SHOTS.at(-1)).toBe('ending'); // its morning light stays to the run's end, so nothing is shot after it
+});
+
+test("the views Phase 4 needed after the new light come as one block at the end of SHOTS (R9-3)", () => {
+  const added = ['shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day'];
+  expect(SHOTS.slice(-added.length)).toEqual(added);
+  expect(new Set(SHOTS).size).toBe(SHOTS.length);
+  expect(shotsWanted('?shots=1&only=exit-day,shaft-night')).toEqual(['shaft-night', 'exit-day']);
+});
+
+test('shotOrder: the names as they come, the ending last (its morning light stays to the run\'s end)', () => {
+  expect(shotOrder(SHOTS).at(-1)).toBe('ending');
+  expect(shotOrder(SHOTS).slice(0, 11)).toEqual(SHOTS.slice(0, 11)); // nothing before the ending moves
+  expect(shotOrder(SHOTS)).toEqual([...SHOTS.filter((n) => n !== 'ending'), 'ending']);
+  expect([...shotOrder(SHOTS)].sort()).toEqual([...SHOTS].sort()); // none lost or added
+  expect(shotOrder(['ending', 'base-dusk'])).toEqual(['base-dusk', 'ending']);
+  expect(shotOrder(['base-dusk', 'exit-day'])).toEqual(['base-dusk', 'exit-day']);
+  expect(shotOrder([])).toEqual([]);
 });
 
 test('shotsWanted: every view with no ?only=, the named ones in SHOTS order, null for a name it does not know', () => {

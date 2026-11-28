@@ -1,21 +1,24 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { MID, SIDE_UNIT, anchorOf, canPass, cellCenter, cellIdx, type Dir } from '../core/grid';
+import {
+  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, edgeCenter, edgeOfSide, neighbor, type Dir,
+} from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
-import { wallsAt } from '../core/timeline';
+import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
 import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
-import type { ExitProp } from '../render/props';
+import { EXIT_DOOR, type ExitProp } from '../render/props';
 import type { SceneSite } from '../story/beat';
 import { completeMission } from '../story/missions';
 import type { SceneCall } from '../story/scene';
+import { trapCellOk } from '../story/sites';
 import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
 
 // The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
 // Game on the benchmark's seed in slot 3 at a fixed preset, as the benchmark plays, put in one view after another (the
-// cookhouse at breakfast, the base and a corridor at three times of day, a hide spot at night, and three of Phase 4's
-// story sets). Each view settles for SETTLE_MS, then the page logs `SHOT <name> {luma, centre, calls}` (the frame's
+// cookhouse at breakfast, the base and a corridor at three times of day, a hide spot at night, three of Phase 4's
+// story sets, and four more it needs: its shaft, a core and a vault's glyph at night, and the exit by day). Each view settles for SETTLE_MS, then the page logs `SHOT <name> {luma, centre, calls}` (the frame's
 // luma, its centre half's, and its draw calls) and waits for `window.__shotTaken()` (the script calls it once
 // it has the picture) before the next. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
 // next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
@@ -30,12 +33,13 @@ export type ShotName =
   | 'base-afternoon' | 'base-dusk' | 'base-night'
   | 'corridor-afternoon' | 'corridor-dusk' | 'corridor-night' | 'corridor-night-lantern'
   | 'hide-night'
-  | 'shaft' | 'story-dark' | 'ending';
+  | 'shaft' | 'story-dark' | 'ending'
+  | 'shaft-night' | 'core-prop-night' | 'vault-glyph-night' | 'exit-day';
 
 /**
- * Every view, in the order shot: by the time of day, then Phase 4's sets. Breakfast is first: the busiest frame the
- * README promises (everyone at the cookhouse), whose draw calls the SHOT line carries (R3-2). The ending is last, as
- * the run keeps its morning light from then to its end (Game's beyondShown).
+ * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
+ * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
+ * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
  */
 export const SHOTS: readonly ShotName[] = [
   'base-breakfast',
@@ -43,7 +47,17 @@ export const SHOTS: readonly ShotName[] = [
   'base-dusk', 'corridor-dusk',
   'base-night', 'corridor-night', 'corridor-night-lantern', 'hide-night',
   'shaft', 'story-dark', 'ending',
+  'shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day',
 ];
+
+/**
+ * The views in the order they are shot: `names` as they come, the ending last. The run keeps its morning light, and the
+ * outer wall open on the slope, from the ending to its end (Game's beyondShown), so a view shot after it, at night or in
+ * front of the shut exit, would show the ending's light and doorway instead of its own.
+ */
+export function shotOrder(names: readonly ShotName[]): ShotName[] {
+  return [...names.filter((n) => n !== 'ending'), ...names.filter((n) => n === 'ending')];
+}
 
 /** Whether the page asked for the screenshot tool (?shots=1): the one reading of it, which main.ts shares with shotPreset. */
 export function shotsRequested(search: string): boolean {
@@ -217,6 +231,17 @@ const DARK_AT = 8;
 const ENDING_AT = 2.6;
 /** How far past the exit's wall the ending's `beyond` anchor lies, as story/beats/final.ts has it (BEYOND_METRES). */
 const BEYOND_METRES = 8;
+/** The trap's burn scene (huskBurns) a second after the core drops (its 6.6 s), the camera still at the trap's back. */
+const CORE_AT = 7.6;
+/** How far out of the dead end the core lies, as its scene's site: the camera stands about 1.1 m behind the trap, so about 4 m from it. */
+const CORE_OUT = 3;
+/** The shortest straight way out of a dead end a core's view needs, in cells, so the corridor goes on behind the core. */
+const CORE_RUN = 3;
+/** How far in front of a vault's door the glyph's view stands (3D distance to the mark is about 5.5 m), and how far the exit's. */
+const GLYPH_BACK = 4;
+const EXIT_BACK = 9;
+/** How close the eye may come to a wall it stands against. */
+const EYE_CLEARANCE = 0.5;
 
 /**
  * Puts the run in a view; it may wait for frames. What it returns runs once the picture is taken. A view that throws
@@ -348,6 +373,80 @@ async function filmScene(game: Game, call: SceneCall, at: number, lights: number
   };
 }
 
+/** How many cells in a row, from `cell`'s own, are open the way `d` runs (the cell itself counts, so a shut side is 1). */
+function openRun(walls: Uint8Array, cell: number, d: Dir): number {
+  let n = 1;
+  for (let c = cell; canPass(walls, c, d); c = neighbor(c, d)) n++;
+  return n;
+}
+
+/** The eye's pitch to see a point `up` m high from `back` m away, level with it. */
+const pitchTo = (up: number, back: number): number => Math.atan2(up - CONFIG.PLAYER.eye, back);
+
+/**
+ * The trap's own place for a core (Phase 4's story, fire beat): the first dead end the story would set a trap in
+ * (trapCellOk, at `tp`'s walls) with CORE_RUN cells of straight way out of it. The way out, and the dead end's centre.
+ */
+function coreSite(game: Game, tp: TimePoint): { d: Dir; x: number; z: number } {
+  const walls = wallsAt(game.world, tp, game.run);
+  for (let cell = 0; cell < CELL_COUNT; cell++) {
+    if (!trapCellOk(game.world, walls, cell)) continue;
+    const d = DIRS.find((x) => canPass(walls, cell, x))!;
+    if (openRun(walls, cell, d) >= CORE_RUN) return { d, ...cellCenter(cell) };
+  }
+  throw new Error(`the maze has no dead end with ${CORE_RUN} cells of straight way out`);
+}
+
+/**
+ * Phase 4's burning, held a second after the core drops: the trap's scene (huskBurns), filmed in a dead end, with the
+ * core's site moved CORE_OUT m up the way out so the story's own camera, behind the trap, looks at it from about 4 m.
+ */
+async function coreView(game: Game, tp: TimePoint): Promise<() => Promise<void>> {
+  const { d, x, z } = coreSite(game, tp), [ux, uz] = SIDE_UNIT[d], yaw = Math.atan2(ux, -uz);
+  stand(game, x, z, yaw, 0);
+  const trap = { x, z, yaw };
+  return filmScene(game, { id: 'huskBurns', site: { trap, site: { x: x + ux * CORE_OUT, z: z + uz * CORE_OUT, yaw } } }, CORE_AT);
+}
+
+/**
+ * Out from a vault's door, GLYPH_BACK m (or what the corridor allows) of the way the door faces: the vault with the
+ * longest straight way out, looking at the glyph over its doorway, which stands at CONFIG.PLAQUES.markY. The glyph is
+ * calm: it pulses only in the warning before a vault night's door (vaultWarningAt), which `tp` is outside of.
+ */
+function glyphView(game: Game, tp: TimePoint): void {
+  const walls = wallsAt(game.world, tp, game.run);
+  const way = game.world.vaults.map((v) => {
+    const d = DIRS.find((side) => edgeOfSide(v.cell, side) === v.door)!;
+    return { v, d, cells: openRun(walls, neighbor(v.cell, d), d) };
+  });
+  const { v, d, cells } = way.reduce((a, b) => (b.cells > a.cells ? b : a));
+  if (vaultWarningAt(v, tp)) throw new Error('the vault glyph is in its warning, pulsing');
+  const door = edgeCenter(v.door), [ux, uz] = SIDE_UNIT[d];
+  const back = Math.min(GLYPH_BACK, CONFIG.CELL * cells - CONFIG.WALL_T - EYE_CLEARANCE);
+  const x = door.x + ux * back, z = door.z + uz * back;
+  stand(game, x, z, yawToward(x, z, door.x, door.z), pitchTo(CONFIG.PLAQUES.markY, back));
+}
+
+/**
+ * Inside the maze, in line with the exit door and as far from it as the walls allow (up to EXIT_BACK m): the sealed
+ * block's cells are walled, so on some seeds it is not far. The door is down, the daylight plane in its opening and the
+ * light spilling in: what Phase 4 shows of it before the ending, which brings the world beyond. Returns the door shut again.
+ */
+function exitView(game: Game, tp: TimePoint): () => Promise<void> {
+  const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
+  if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
+  const { cell, side } = game.world.exit, inward = AWAY[side], [ux, uz] = SIDE_UNIT[inward];
+  const walls = wallsAt(game.world, tp, game.run);
+  const c = cellCenter(cell), half = CONFIG.CELL / 2;
+  // from the cell's centre, back to the last open cell's far wall, less the eye's room; the door is `half` out the other way
+  const reach = CONFIG.CELL * (openRun(walls, cell, inward) - 1) + WALL_FACE - EYE_CLEARANCE;
+  const back = Math.min(EXIT_BACK - half, reach);
+  const x = c.x + ux * back, z = c.z + uz * back, door = { x: c.x - ux * half, z: c.z - uz * half };
+  stand(game, x, z, yawToward(x, z, door.x, door.z), pitchTo(EXIT_DOOR.h / 2, back + half));
+  exit.setOpen(1);
+  return async () => exit.setOpen(0);
+}
+
 /** Whether the page asked for the dusk run (?dusk=1, Task 5) instead of the views. */
 export function duskRequested(search: string): boolean {
   return new URLSearchParams(search).get('dusk') === '1';
@@ -416,6 +515,27 @@ function views(): Record<ShotName, View> {
       if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
       exit.setOpen(1); // the door is down as the ending begins (Game's panelWon)
       return filmScene(game, { id: 'ending', site: endingSite(game.world.exit) }, ENDING_AT);
+    },
+    // The views Phase 4 needed after the new light (R9-3), all shot before the ending (shotOrder).
+    // The shaft as 'shaft' frames it, at night.
+    'shaft-night': async (game) => {
+      await jump(game, NIGHT);
+      return filmScene(game, { id: 'trailer' }, SHAFT_AT);
+    },
+    // The core loose in a dead end at night, about 4 m ahead.
+    'core-prop-night': async (game) => {
+      await jump(game, NIGHT);
+      return coreView(game, NIGHT);
+    },
+    // A vault's warning glyph at night, calm, over its door.
+    'vault-glyph-night': async (game) => {
+      await jump(game, NIGHT);
+      glyphView(game, NIGHT);
+    },
+    // The exit door from inside the sealed block by afternoon, down, the daylight in its opening.
+    'exit-day': async (game) => {
+      await jump(game, AFTERNOON);
+      return exitView(game, AFTERNOON);
     },
   };
 }
@@ -493,7 +613,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
         });
       }
     };
-    if (duskRequested(location.search)) await duskRun(game); else await shootEach(wanted, shoot, skip);
+    if (duskRequested(location.search)) await duskRun(game); else await shootEach(shotOrder(wanted), shoot, skip);
   } catch (e) {
     return fail(oneLine(e));
   }
