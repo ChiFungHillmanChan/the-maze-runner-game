@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { AudioEngine } from '../../src/audio/audio';
 import { STORY_SOUND_LENGTH, playStorySound } from '../../src/audio/storySounds';
 import { STORY_SOUNDS, type StorySound } from '../../src/story/ids';
-import { FakeAudioContext, FakeParam, fakeNode, lastCtx, made, resetFake, type FakeNode } from './fakeAudio';
+import { FakeAudioContext, FakeParam, fakeNode, lastCtx, made, resetFake, unlockNow, type FakeNode } from './fakeAudio';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -116,7 +116,7 @@ test('no story sound drives a gain above 1 at gain 1', () => {
 const engine = (): AudioEngine => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   lastCtx.currentTime = 2;
   return a;
 };

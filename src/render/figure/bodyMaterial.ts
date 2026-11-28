@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { meshSpace, roleOf, type BodyTemplate, type PartRole } from '../characters';
+import { TERMINATOR_FUNCTION, TERMINATOR_K, TERMINATOR_UNIFORM, TERM_K, terminatorShadowmapVertex } from './terminator';
 
 // The people's body material (rulings F1, F3, F4, F12): one MeshPhysicalMaterial per person, every one with the same
 // onBeforeCompile text and program key, so all of them share one program and each person is one draw. Its shader
@@ -111,13 +112,18 @@ const floats = (name: string, values: readonly number[]): string =>
 const vec3s = (name: string, values: readonly (readonly number[])[]): string =>
   `const vec3 ${name}[ ${values.length} ] = vec3[ ${values.length} ]( ${values.map((v) => `vec3( ${v.map(glslFloat).join(', ')} )`).join(', ')} );`;
 
+/** The shadow terminator's constant: its pieces are terminator.ts's, shared with the face layer. */
+export { TERMINATOR_K };
+
 const VERTEX_DECLARATIONS = /* glsl */ `
 attribute float part;
 uniform float uRoleOfPart[ ${PART_SLOTS} ];
 uniform float uFaceOfPart[ ${PART_SLOTS} ];
 uniform float uFaceHidden;
+${TERMINATOR_UNIFORM}
 varying float vRole;
-varying vec3 vBodyPos;`;
+varying vec3 vBodyPos;
+${TERMINATOR_FUNCTION}`;
 
 const VERTEX_BEGIN = /* glsl */ `
 int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );
@@ -208,7 +214,9 @@ function edit(src: string, chunk: string, text: string, after: boolean): string 
 function bodyVertex(src: string): string {
   let s = edit(src, '#include <common>', VERTEX_DECLARATIONS, true);
   s = edit(s, '#include <begin_vertex>', VERTEX_BEGIN, true);
-  return edit(s, '#include <skinning_vertex>', VERTEX_SKINNED, true);
+  s = edit(s, '#include <skinning_vertex>', VERTEX_SKINNED, true);
+  // three's shadowmap_vertex, its directional offset scaled; the point and spot lines (the fire, the lantern) are three's.
+  return edit(s, '#include <shadowmap_vertex>', terminatorShadowmapVertex(), false);
 }
 
 function bodyFragment(src: string): string {
@@ -230,6 +238,7 @@ interface BodyUniforms {
   uAttireNormal: THREE.IUniform<THREE.Texture>;
   uAttireRough: THREE.IUniform<THREE.Texture>;
   uMetres: THREE.IUniform<number>;
+  uTermK: THREE.IUniform<number>;
 }
 
 /** Each material's uniforms, for setFaceHidden. */
@@ -257,6 +266,7 @@ export function bodyMaterial(t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhys
     uAttireNormal: maps.normalMap,
     uAttireRough: maps.roughnessMap,
     uMetres: metresOf(maps),
+    uTermK: TERM_K,
   };
   UNIFORMS.set(m, uniforms);
   m.onBeforeCompile = (shader) => {
@@ -275,22 +285,81 @@ export function setFaceHidden(m: THREE.MeshPhysicalMaterial, hidden: boolean): v
   u.uFaceHidden.value = hidden ? 1 : 0;
 }
 
-/** Gives `person` (makePerson's) its own body material, keeping its geometry; returns the material. */
+/**
+ * Gives `person` (makePerson's) its own body material, and the body's depth material for the shadow pass
+ * (bodyDepthMaterial), keeping its geometry; returns the body material.
+ */
 export function dressPerson(person: THREE.Object3D, t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhysicalMaterial {
   const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
   if (!mesh) throw new Error('dressPerson: the person has no skinned mesh');
   const m = bodyMaterial(t, maps);
   mesh.material = m;
+  mesh.customDepthMaterial = bodyDepthMaterial(m);
+  return m;
+}
+
+// ---- The body's depth, for the shadow pass ------------------------------------------------------------------------------
+
+/**
+ * Every person's depth customProgramCacheKey: one depth program for all of them, keyed apart from three's own. A part
+ * the colour pass folds away casts nothing either: three's own depth material would still draw the model's eyes and
+ * brows into the shadow map while the face layer stands in for them.
+ */
+export const BODY_DEPTH_PROGRAM = 'peopleBodyDepth';
+const bodyDepthKey = (): string => BODY_DEPTH_PROGRAM;
+
+const DEPTH_DECLARATIONS = /* glsl */ `
+attribute float part;
+uniform float uFaceOfPart[ ${PART_SLOTS} ];
+uniform float uFaceHidden;`;
+
+/** After skinning: the colour pass's own fold (VERTEX_SKINNED), on the same part table and switch. */
+const DEPTH_SKINNED = /* glsl */ `
+int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );${VERTEX_SKINNED}`;
+
+function bodyDepthVertex(src: string): string {
+  return edit(edit(src, '#include <common>', DEPTH_DECLARATIONS, true), '#include <skinning_vertex>', DEPTH_SKINNED, true);
+}
+
+/** Every depth material bodyDepthMaterial made, until it is freed. */
+const DEPTHS = new WeakSet<THREE.Material>();
+
+/**
+ * `body`'s depth material for the shadow pass (the mesh's customDepthMaterial): three's MeshDepthMaterial, skinned as
+ * the mesh is, with the face features folded on `body`'s own switch (setFaceHidden), so a hidden part never casts. A
+ * material each, since each body's switch is its own, but every one has the same text and key, so all of them share one
+ * program, which the run's compile builds in its warm draw (gfx/shadowWarm draws each new mesh with its own depth
+ * material), as it builds the body program.
+ */
+export function bodyDepthMaterial(body: THREE.MeshPhysicalMaterial): THREE.MeshDepthMaterial {
+  const u = UNIFORMS.get(body);
+  if (!u) throw new Error('bodyDepthMaterial: not a body material');
+  const m = new THREE.MeshDepthMaterial();
+  m.name = 'bodyDepth';
+  const uniforms = { uFaceOfPart: u.uFaceOfPart, uFaceHidden: u.uFaceHidden };
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = bodyDepthVertex(shader.vertexShader);
+  };
+  m.customProgramCacheKey = bodyDepthKey;
+  DEPTHS.add(m);
   return m;
 }
 
 /**
- * Frees `person`'s body material (dressPerson's), if it wears one: the renderer lets go of its use of the one program.
+ * Frees `person`'s body material and its depth material (dressPerson's), if it wears them: the renderer lets go of its
+ * use of each one program.
  * Never the attire textures, which are the session's, and never a material that is not a body material (an undressed
  * person's is the template's, shared). A second call does nothing.
  */
 export function disposeBodyMaterial(person: THREE.Object3D): void {
   const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
+  const depth = mesh?.customDepthMaterial;
+  if (mesh && depth && DEPTHS.has(depth)) {
+    DEPTHS.delete(depth);
+    depth.dispose();
+    mesh.customDepthMaterial = undefined;
+  }
   const m = mesh?.material;
   if (!(m instanceof THREE.Material) || !UNIFORMS.has(m)) return;
   UNIFORMS.delete(m);

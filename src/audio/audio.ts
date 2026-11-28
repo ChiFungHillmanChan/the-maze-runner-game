@@ -5,7 +5,9 @@ import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 // Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
 // when to make them is soundscape.ts's job (ruling R16).
 //
-// - Nothing is built until unlock(), which must run inside a user gesture, and nothing throws without WebAudio.
+// - Nothing is built until unlock(), which must run inside a user gesture: it makes the context and resumes it there,
+//   and the graph is built a task later, so the tap that starts a run doesn't carry the build. Nothing throws without
+//   WebAudio.
 // - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
 // - One-shots build their nodes and let them go. Wind, the heartbeat and the grind and breath pools are built once
 //   and reused.
@@ -32,13 +34,13 @@ export function heartbeatBpm(nearestHuskDist: number): number {
 /** The DEV debug read: the listener and the grind and breath pools as their AudioParams stand now. */
 export interface AudioProbe {
   state: AudioContextState | 'locked' | 'unavailable';
-  /** Null before unlock. */
+  /** Null before the graph is built. */
   listener: { x: number; z: number; forward: [number, number, number]; up: [number, number, number] } | null;
   /** One entry per pooled voice; `id` is null while the voice is free. */
   grind: { id: number | null; x: number; z: number; gain: number; ratchet: boolean }[];
   /** Likewise for the Husk breath voices; `id` is the Husk's. */
   breath: { id: number | null; x: number; z: number; gain: number }[];
-  /** The cookhouse murmur's level now; null before unlock. */
+  /** The cookhouse murmur's level now; null before the graph is built. */
   cookhouse: number | null;
 }
 
@@ -227,6 +229,15 @@ function audioContextClass(): typeof AudioContext | undefined {
  */
 export class AudioEngine {
   private g: Graph | null = null;
+  /**
+   * From unlock() to the build a task later: the context, made and resumed in the gesture, and the build's timer.
+   * Meanwhile every call behaves as while locked, but suspend() and resume() reach this context, the build takes
+   * setMaster()'s level as it stands when it runs, and a one-shot in a context already running lands the build at once
+   * (live).
+   */
+  private pending: { ctx: AudioContext; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** dispose() has run: no context is made again. */
+  private disposed = false;
   private level = 1;
   /** The wind level last applied, -1 for none yet. */
   private windAt = -1;
@@ -242,43 +253,82 @@ export class AudioEngine {
 
   get state(): AudioProbe['state'] {
     if (this.g) return this.g.ctx.state;
+    if (this.disposed) return 'closed';
     return audioContextClass() ? 'locked' : 'unavailable';
   }
 
   /**
-   * Call from a user gesture: builds the graph the first time, and later resumes a context that is not running
-   * (suspended, or iOS's 'interrupted' after an app switch, which only a gesture's resume brings back). A running one is
-   * left alone.
+   * Call from a user gesture. The first time it makes the context and resumes it, which is all a gesture is needed for,
+   * and builds the graph a task later (setTimeout 0): the build takes tens of milliseconds, too long to hold the tap
+   * that starts a run. Later it resumes a context that is not running (suspended, or iOS's 'interrupted' after an app
+   * switch, which only a gesture's resume brings back); a running one is left alone. A call before the build lands
+   * (a second tap inside the window) is such a later call: one context, one build.
    */
   unlock(): void {
     if (this.g) {
       if (this.g.ctx.state !== 'running') this.resume();
       return;
     }
+    if (this.pending) {
+      if (this.pending.ctx.state !== 'running') this.resume();
+      return;
+    }
     const Ctx = audioContextClass();
-    if (!Ctx) return;
+    if (!Ctx || this.disposed) return;
     let ctx: AudioContext | null = null;
     try {
       ctx = new Ctx();
-      this.g = build(ctx, this.level);
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      // Not only 'suspended': iOS can make a context that is already 'interrupted' (during a call, or while another
+      // app holds the audio session), and only this gesture's resume brings it back.
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
     } catch {
       // No sound rather than a broken game.
       ctx?.close().catch(() => {});
-      this.g = null;
+      return;
+    }
+    this.pending = { ctx, timer: setTimeout(() => this.land(), 0) };
+  }
+
+  /**
+   * The build unlock() put off, from its timer or from the first one-shot to need it (live), at the master level as it
+   * stands now; if it fails, no sound and the context closed.
+   */
+  private land(): void {
+    const p = this.pending;
+    this.pending = null;
+    if (!p) return;
+    clearTimeout(p.timer);
+    try {
+      this.g = build(p.ctx, this.level);
+    } catch {
+      // No sound rather than a broken game.
+      p.ctx.close().catch(() => {});
     }
   }
 
   /**
+   * The sound ends for good: a build still to come is called off, the context (built, or still waiting for its graph)
+   * is closed, and every later call does nothing, unlock() too. Nothing calls it yet: one engine serves the page.
+   */
+  dispose(): void {
+    const ctx = this.ctx;
+    if (this.pending) clearTimeout(this.pending.timer);
+    this.pending = this.g = null;
+    this.disposed = true;
+    ctx?.close().catch(() => {});
+  }
+
+  /**
    * Pause: the audio clock stops, so everything scheduled waits with it. Neither call checks the state first, so a
-   * suspend still settling can never swallow the resume that follows it; the context runs them in order.
+   * suspend still settling can never swallow the resume that follows it; the context runs them in order. Before the
+   * build lands they reach the context all the same, so a pause in a run's first moment holds once the graph is there.
    */
   suspend(): void {
-    this.g?.ctx.suspend().catch(() => {});
+    this.ctx?.suspend().catch(() => {});
   }
 
   resume(): void {
-    this.g?.ctx.resume().catch(() => {});
+    this.ctx?.resume().catch(() => {});
   }
 
   /**
@@ -304,7 +354,7 @@ export class AudioEngine {
     h.last = -Infinity;
   }
 
-  /** Overall volume, 0..1. Kept for unlock when called before it. */
+  /** Overall volume, 0..1. Kept for the build when called before it lands. */
   setMaster(v: number): void {
     this.level = v;
     const g = this.g;
@@ -952,7 +1002,16 @@ export class AudioEngine {
 
   /** The graph, when one-shots can play now. */
   private get live(): Graph | null {
+    // A run's first frame can come before the build's task, and a sound it asks for (the opening's chains, at t = 0)
+    // is never asked again: in a context already running, it lands the build here. A context not yet running would
+    // drop the sound anyway, so the build waits for its task.
+    if (this.pending?.ctx.state === 'running') this.land();
     return this.g?.ctx.state === 'running' ? this.g : null;
+  }
+
+  /** The context, built or still waiting for its graph. */
+  private get ctx(): AudioContext | null {
+    return this.g?.ctx ?? this.pending?.ctx ?? null;
   }
 }
 

@@ -7,10 +7,11 @@ import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { MAZE_CARDS } from '../../../src/render/gfx/paint/mazeCards';
 import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import { fbm, hash2, mulberry32, noise3, vnoise } from '../../../src/render/gfx/paint/noise';
+import { HUSK_SETS } from '../../../src/render/gfx/paint/huskSets';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
-import { SETS, setKey, setKeys, setSide } from '../../../src/render/gfx/paint/sets';
+import { DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
 import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
@@ -360,6 +361,17 @@ test('the game is never given the debug checker: setKeys is every other set, at 
   }
 });
 
+test("the sets the game draws, which page start paints, hold the people's attire, and each is a real set (ruling R12-1)", () => {
+  expect(DRAWN_SETS).toContain('attire');
+  expect(DRAWN_SETS).toEqual(Object.keys(PEOPLE_SETS)); // stage 2 Tasks 13 and 14 add the base's and the maze's
+  for (const name of DRAWN_SETS) expect(setSpec(name), name).not.toBeNull();
+  expect(DRAWN_SETS).not.toContain('check');
+  expect(new Set(DRAWN_SETS).size).toBe(DRAWN_SETS.length);
+  expect(Object.isFrozen(DRAWN_SETS)).toBe(true);
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high'))).toEqual(['attire@512']);
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low'))).toEqual(['attire@256']);
+});
+
 test('a set with a height keeps its shape at any side; a card is one map', () => {
   const tall: TexelSet = { ...step, size: 256, height: 512 };
   expect(setShape(tall, 256)).toEqual({ w: 256, h: 512, maps: 3 });
@@ -520,8 +532,8 @@ test('the checker: four squares a side, the light ones raised and smoother; its 
   expect([...check.flat]).toEqual(sum.map((s) => Math.round(s / n)));
 });
 
-test('every set has a plain name, in one family only, and SETS is the checker and the seven families', () => {
-  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS, PEOPLE_SETS];
+test('every set has a plain name, in one family only, and SETS is the checker and the eight families', () => {
+  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS, PEOPLE_SETS, HUSK_SETS];
   const names = ['check', ...families.flatMap((f) => Object.keys(f))];
   expect(new Set(names).size).toBe(names.length);
   for (const n of names) expect(n, n).toMatch(/^[a-z][a-z0-9]*$/); // no '@': the side follows the last one

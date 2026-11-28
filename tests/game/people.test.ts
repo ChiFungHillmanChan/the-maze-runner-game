@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { COMPILE_DEADLINE_MS, LOOK_EASE, PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { QUIET_TIMEOUT_MS } from '../../src/render/gfx/startup';
 import { talkAnchors } from '../../src/game/interact';
 import type { StepFrame } from '../../src/game/system';
 import { BODY_IDS } from '../../src/people/bodies';
@@ -13,7 +14,8 @@ import { placeSpot } from '../../src/people/places';
 import { hurtToday, meetingPlace, poseAt, presentAt } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
-import { prepareBody, type CharacterKit } from '../../src/render/characters';
+import { EYE_LINE, prepareBody, type CharacterKit } from '../../src/render/characters';
+import { VIEW_FOV } from '../../src/render/scene';
 import { synthBody } from '../render/synthBody';
 
 // The people as a run system: the routine's poses drawn as figures once the characters are in (ruling C8).
@@ -43,20 +45,21 @@ class FakePanel implements TalkPanel {
 /** A run as the people system sees it: `h` is what a test moves, `ph` the host the system is given. */
 function host(characters: Promise<CharacterKit>) {
   const h = {
-    tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn(),
+    tp: { day: 2, phase: 'day', t: 30 } as TimePoint, timeScale: 1, compile: vi.fn((): Promise<unknown> => Promise.resolve()),
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130),
     people: livePeople(newPeople()), panel: new FakePanel(), notify: vi.fn(), murmur: vi.fn(), hush: vi.fn(), freeLock: vi.fn(), requestLock: vi.fn(),
     touch: false, journal: false,
   };
   const ph: PeopleHost = {
     seed: 4, scene: h.scene, camera: h.camera, characters, compile: h.compile, timePoint: () => h.tp, timeScale: () => h.timeScale,
-    tier: () => 'high', player: { x: 1e6, z: 1e6 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur, hush: h.hush },
+    tier: () => 'high', player: { x: 1e6, z: 1e6, pitch: 0 }, people: h.people, dialogue: h.panel, audio: { murmur: h.murmur, hush: h.hush },
     notify: h.notify, touch: () => h.touch, freeLock: h.freeLock, requestLock: h.requestLock, journalOpen: () => h.journal,
   };
   return { h, ph };
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -78,20 +81,108 @@ test('the figures join once the characters are in, and the scene is compiled onc
   const { h, ph } = host(Promise.resolve(kit()));
   const people = new PeopleSystem(ph);
   expect(h.scene.children).toContain(people.view);
-  expect(people.view.children).toHaveLength(0);
+  // The face layer is there from the start (render/people); the figures join it.
+  expect(people.view.children).toEqual([people.view.faces.mesh]);
   await Promise.resolve();
   await Promise.resolve();
-  expect(people.view.children).toHaveLength(CAST.length);
+  expect(people.view.children).toHaveLength(CAST.length + 1);
   expect(h.compile).toHaveBeenCalledTimes(1);
   people.dispose();
   expect(h.scene.children).not.toContain(people.view);
+});
+
+test("nobody is drawn or answers until the kit's compile settles (ruling (a))", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  let compiled!: () => void;
+  h.compile.mockImplementation(() => new Promise<void>((done) => (compiled = done)));
+  const people = new PeopleSystem(ph);
+  await settle();
+  expect(h.compile).toHaveBeenCalledTimes(1);
+  // Rook staged in front of the camera (at the origin, looking north), 3 m out.
+  people.stage('scene', [{ id: 'rook', x: 0, z: -3, yaw: 0, motion: 'idle' }]);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(false);
+  expect(people.anchors()).toEqual([]);
+  compiled();
+  await settle();
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(true);
+  expect(people.anchors().some((a) => a.target.kind === 'talk' && a.target.npc === 'rook')).toBe(true);
+  people.dispose();
+});
+
+/** Rook staged 3 m in front of the host's camera (at the origin, looking north): in view and answering once the figures are in. */
+function rookInFront(people: PeopleSystem): void {
+  people.stage('scene', [{ id: 'rook', x: 0, z: -3, yaw: 0, motion: 'idle' }]);
+}
+const rookAnswers = (people: PeopleSystem): boolean => people.anchors().some((a) => a.target.kind === 'talk' && a.target.npc === 'rook');
+
+test("a compile that never settles holds the figures COMPILE_DEADLINE_MS of page time, the graphics load test's bound, logged once", async () => {
+  expect(COMPILE_DEADLINE_MS).toBe(QUIET_TIMEOUT_MS);
+  expect(COMPILE_DEADLINE_MS).toBe(10_000);
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { h, ph } = host(Promise.resolve(kit()));
+  h.compile.mockImplementation(() => new Promise<void>(() => {})); // never settles
+  const people = new PeopleSystem(ph);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.compile).toHaveBeenCalledTimes(1);
+  rookInFront(people);
+  await vi.advanceTimersByTimeAsync(COMPILE_DEADLINE_MS - 1);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(false);
+  expect(rookAnswers(people)).toBe(false);
+  expect(warn).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(true);
+  expect(rookAnswers(people)).toBe(true);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0][0])).toContain('10 s');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(warn).toHaveBeenCalledTimes(1); // once
+  people.dispose();
+});
+
+test('a compile that settles in time leaves no deadline behind, and an ended run hears nothing from one', async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const settled = host(Promise.resolve(kit()));
+  const a = new PeopleSystem(settled.ph);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0); // the compile settled first: settleWithin cleared the timer
+  a.dispose();
+  const never = host(Promise.resolve(kit()));
+  never.h.compile.mockImplementation(() => new Promise<void>(() => {}));
+  const b = new PeopleSystem(never.ph);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  b.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(COMPILE_DEADLINE_MS * 2);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('a compile that throws counts as settled: the figures show and answer, and the throw is logged once', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { h, ph } = host(Promise.resolve(kit()));
+  h.compile.mockImplementation(() => { throw new Error('no context'); });
+  const people = new PeopleSystem(ph);
+  await settle();
+  expect(h.compile).toHaveBeenCalledTimes(1);
+  expect(error).toHaveBeenCalledTimes(1);
+  rookInFront(people);
+  people.draw(0, 1 / 60);
+  expect(people.inView('rook')).toBe(true);
+  expect(rookAnswers(people)).toBe(true);
+  people.dispose();
 });
 
 test('a failed load leaves the run playing on without figures', async () => {
   const { h, ph } = host(Promise.reject(new Error('offline')));
   const people = new PeopleSystem(ph);
   await new Promise((r) => setTimeout(r, 0));
-  expect(people.view.children).toHaveLength(0);
+  expect(people.view.children).toEqual([people.view.faces.mesh]); // no figures; the face layer, with no faces
   expect(h.compile).not.toHaveBeenCalled();
   people.step(frame(h.tp, 0));
   expect(() => people.draw(0, 1 / 60)).not.toThrow();
@@ -128,6 +219,103 @@ test('a step hears game seconds: the frame\'s real dt times the time scale', () 
   people.step(frame(h.tp, 0.05));
   expect(spy).toHaveBeenCalledWith(h.tp, 0.5, expect.objectContaining({ x: 1e6 }));
   expect(CONFIG.PEOPLE.yieldDist).toBe(0.9);
+});
+
+/** Rook's talk opened with the player 0.8 m from his feet, at the eye's own height, looking level; the look's target. */
+function rookAt08(how: 'use' | 'talkTo') {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const rook = people.sim.poses.find((p) => p.id === 'rook')!;
+  Object.assign(ph.player, { x: rook.x + 0.8, z: rook.z, pitch: 0 });
+  h.camera.position.set(rook.x + 0.8, CONFIG.PLAYER.eye, rook.z);
+  h.camera.updateMatrixWorld();
+  const opened = how === 'use' ? people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60)) : people.talkTo('rook');
+  expect(opened).toBe(true);
+  // At the standing eye line, his face 0.2 m nearer than his feet.
+  return { h, ph, people, target: Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, 0.6) };
+}
+
+/** Draws frames of `dt` real seconds until `seconds` have passed in all, the pitch after each. */
+function easeFor(people: PeopleSystem, ph: PeopleHost, seconds: number, dt = 1 / 60): number[] {
+  const pitches: number[] = [];
+  for (let t = 0; t < seconds - 1e-9; t += dt) {
+    people.draw(0, dt);
+    pitches.push(ph.player.pitch);
+  }
+  return pitches;
+}
+
+test("a talk turns the eye to the talker's eyes (stage 4 Task 11): 0.8 m off, the lowest face sits mid-view, clear of the panel", () => {
+  const { ph, people, target } = rookAt08('use');
+  expect(target).toBeCloseTo(-0.3367, 4);
+  easeFor(people, ph, LOOK_EASE);
+  expect(ph.player.pitch).toBeCloseTo(target, 9);
+  // Where a face's eyes then land, its eye line `e` m up: the panel's top edge is at about -0.45 (a 1512 x 945 view).
+  const ndcY = (e: number): number => Math.tan(Math.atan2(e - CONFIG.PLAYER.eye, 0.6) - ph.player.pitch) / Math.tan((VIEW_FOV * Math.PI) / 360);
+  // Worker_Female's, the lowest (EYE_LINE.stand less F-5's 8 cm), and the tallest the same 8 cm over.
+  expect(ndcY(EYE_LINE.stand - 0.08)).toBeGreaterThan(-0.25);
+  expect(ndcY(EYE_LINE.stand + 0.08)).toBeLessThan(0.25);
+  // Looking level, the same face is under the panel.
+  expect(Math.tan(Math.atan2(EYE_LINE.stand - 0.08 - CONFIG.PLAYER.eye, 0.6)) / Math.tan((VIEW_FOV * Math.PI) / 360)).toBeLessThan(-0.6);
+  people.dispose();
+});
+
+test('the look eases there over LOOK_EASE of real seconds, always toward it, and stays; a story talk (talkTo) eases too', () => {
+  expect(LOOK_EASE).toBe(0.25);
+  expect(LOOK_EASE).toBe(CONFIG.TALK.openGrace);
+  for (const how of ['use', 'talkTo'] as const) {
+    const { ph, people, target } = rookAt08(how);
+    // Not a snap: the talk opens with the pitch where it was.
+    expect(ph.player.pitch, how).toBe(0);
+    // The pause menu holds the view (no real seconds): nothing moves.
+    people.draw(0, 0);
+    expect(ph.player.pitch, how).toBe(0);
+    const pitches = easeFor(people, ph, LOOK_EASE);
+    expect(pitches, how).toHaveLength(15);
+    // Every frame toward the target, never past it, and there by LOOK_EASE.
+    pitches.forEach((p, i) => expect(p, `${how} frame ${i}`).toBeLessThanOrEqual(i === 0 ? 0 : pitches[i - 1]));
+    pitches.forEach((p) => expect(p).toBeGreaterThanOrEqual(target - 1e-12));
+    expect(pitches[0], how).toBeGreaterThan(target * 0.05); // a glance, not a jump: under 5% of the way after one frame
+    expect(pitches[7], how).toBeLessThan(target * 0.4); // past 40% by the middle
+    expect(pitches[7], how).toBeGreaterThan(target * 0.6); // and short of 60%
+    expect(pitches.at(-1), how).toBeCloseTo(target, 9);
+    // Then still: more frames leave it there.
+    easeFor(people, ph, 0.5);
+    expect(ph.player.pitch, how).toBeCloseTo(target, 9);
+    people.dispose();
+  }
+});
+
+test('a talk that ends mid-look leaves the pitch where it is, as one that ends after does', () => {
+  const { h, ph, people, target } = rookAt08('use');
+  easeFor(people, ph, 0.1);
+  const mid = ph.player.pitch;
+  expect(mid).toBeLessThan(0);
+  expect(mid).toBeGreaterThan(target);
+  h.panel.onClose(); // Esc or the ×
+  expect(people.holding()).toBe(false);
+  easeFor(people, ph, 0.5);
+  expect(ph.player.pitch).toBe(mid);
+  people.dispose();
+});
+
+/** `fn`'s text as it runs, its comments taken out (as tests/render/people.test reads a method). */
+const codeOf = (fn: unknown): string => String(fn).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+test("the look's step makes nothing per frame: one state, kept, and no new, literal, closure or copy in its text", () => {
+  const { ph, people } = rookAt08('use');
+  const state = (people as unknown as { look: object }).look;
+  easeFor(people, ph, LOOK_EASE);
+  expect((people as unknown as { look: object }).look).toBe(state);
+  // tests/render/people.test's reading for what makes an object, on the method each frame runs.
+  const text = codeOf((PeopleSystem.prototype as unknown as Record<string, unknown>).easeLook);
+  expect(text.length).toBeGreaterThan(20);
+  for (const re of [
+    /\bnew\s/, /(?:^|[=(,:?[!&|]|\breturn|\bconst|\blet)\s*\[/m, /(?:[=(,:?[]|\breturn)\s*\{/, /=>|\bfunction\b/, /\.\.\./, /`/,
+    /\bfor\s*\([^;)]*\bof\b/, /\.(?:map|filter|slice|concat|forEach|reduce|flat|flatMap|entries|keys|values|sort)\(|\bArray\.from\b|\bObject\.(?:keys|values|entries|assign)\b/,
+  ]) expect(re.test(text), String(re)).toBe(false);
+  people.dispose();
 });
 
 test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pick after the grace goes on; the last asks for the lock', () => {

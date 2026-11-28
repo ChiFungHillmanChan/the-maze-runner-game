@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
+import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
 import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
+import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator';
 
 // Every person's face as one instance of one InstancedMesh, so all the faces cost one draw (ruling F7). Each instance is
 // put on its person's Head bone (faceAnchor), with that person's skin, hair and iris colours and their blink and fade
@@ -51,8 +53,10 @@ export const LID_LIFT = 0.002;
  */
 export const PUPIL_SINK = 0.004;
 
-/** Task 2's painted stand-ins (its layerStandIns): the skin and hair layers' mean roughness and the hair's flat albedo (sRGB, 0-255). */
-const PAINTED = { skinRough: 0.5548, hairRough: 0.5012, hairFlat: 244 } as const;
+/** The attire set's painted stand-in of a layer (attireStandIns), by the layer's name: its mean roughness and flat albedo (sRGB, 0-255). */
+const standIn = (layer: (typeof ATTIRE_LAYERS)[number]) => attireStandIns()[ATTIRE_LAYERS.indexOf(layer)];
+/** The skin and hair layers' mean roughness and the hair's flat albedo (its grey's one channel), as the attire set paints them. */
+const PAINTED = { skinRough: standIn('skin').rough, hairRough: standIn('hair').rough, hairFlat: standIn('hair').flat[0] } as const;
 
 /**
  * A kind of the face's look, as the body's RoleLook takes it: roughness, three's specular intensity (F0 0.04 · spec, F90
@@ -102,6 +106,7 @@ const FACE_UNIFORMS = {
   uFaceWhite: { value: new THREE.Color(0xe6e0d6) },
   uFacePupil: { value: new THREE.Color(0x050403) },
   uFaceLip: { value: new THREE.Color(0x8a3a34) },
+  uTermK: TERM_K, // the one holder the bodies share too (terminator.ts): the sun's map holds the skull's depth, which the lids and nose receive
 };
 
 const glslFloat = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
@@ -196,12 +201,22 @@ function after(src: string, anchor: string, add: string): string {
   return `${parts[0]}${anchor}\n${add}${parts[1]}`;
 }
 
+/** `src` with `anchor`, which must be there exactly once, put in place of by `text`. */
+function instead(src: string, anchor: string, text: string): string {
+  const parts = src.split(anchor);
+  if (parts.length !== 2) throw new Error(`faceLayer: the shader has ${parts.length - 1} of ${anchor}, not one`);
+  return `${parts[0]}${text}${parts[1]}`;
+}
+
 /** The face material's onBeforeCompile: one function for every layer, so every layer's program is the same. */
 function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
   Object.assign(shader.uniforms, FACE_UNIFORMS);
   let v = shader.vertexShader;
   v = after(v, '#include <common>', VERTEX_PARS);
+  v = after(v, '#include <common>', TERMINATOR_PARS);
   v = after(v, '#include <begin_vertex>', VERTEX_BLINK);
+  // three's shadowmap_vertex with its directional offset scaled as the body's is; the point and spot lines (the fire, the lantern) are three's.
+  v = instead(v, '#include <shadowmap_vertex>', terminatorShadowmapVertex());
   let f = shader.fragmentShader;
   f = after(f, '#include <common>', FRAGMENT_PARS);
   f = after(f, '#include <clipping_planes_fragment>', FRAGMENT_FADE);
@@ -231,7 +246,11 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
  * made once at its capacity.
  */
 export class FaceLayer {
-  /** Named 'faces'; `capacity` instances, count 0 until a face is put; never culled; casts no shadow, takes them. */
+  /**
+   * Named 'faces'; `capacity` instances, count 0 until a face is put, and hidden while its count is 0; never culled;
+   * casts no shadow, takes them. Hidden, it is passed by at the draw (three reaches no setProgram for it), yet three's
+   * compile, which visits every mesh shown or not, still builds its program: an empty layer costs nothing a frame.
+   */
   readonly mesh: THREE.InstancedMesh;
   private readonly capacity: number;
   private readonly shared: readonly string[];
@@ -263,6 +282,7 @@ export class FaceLayer {
     const mesh = new THREE.InstancedMesh(geo, faceMaterial(), capacity);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.count = 0;
+    mesh.visible = false;
     mesh.name = 'faces';
     mesh.frustumCulled = false;
     mesh.castShadow = false;
@@ -271,9 +291,10 @@ export class FaceLayer {
     this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade];
   }
 
-  /** A frame's faces start: none yet. */
+  /** A frame's faces start: none yet, so hidden. */
   begin(): void {
     this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   /**
@@ -297,6 +318,7 @@ export class FaceLayer {
     bf[2 * i] = clamp01(blink);
     bf[2 * i + 1] = clamp01(fade);
     this.mesh.count = i + 1;
+    this.mesh.visible = true;
   }
 
   /** The frame's faces are written: what was put goes up with the next draw. With none put, nothing needs to. */

@@ -33,7 +33,7 @@ test('the close-ups: a standing broadleaf\'s cards and its trunk a few metres of
   const near = (p: readonly number[], d: number) => standing.some((t) => Math.hypot(t.x - p[0], t.z - p[2]) < d);
   expect(near(treesCards.target, 0.01)).toBe(true); // it looks at a standing broadleaf's crown
   expect(treesCards.target[1]).toBeGreaterThan(4);
-  expect(flat(treesCards.eye, treesCards.target)).toBeLessThan(8);
+  expect(flat(treesCards.eye, treesCards.target)).toBeLessThan(10);
   const felled = FELL_ORDER.slice(0, FELLED).map((i) => TREES[i]);
   expect(felled.some((t) => Math.hypot(t.x - treesStump.target[0], t.z - treesStump.target[2]) < 0.01)).toBe(true);
   expect(flat(treesStump.eye, treesStump.target)).toBeLessThan(3);

@@ -2,6 +2,7 @@ import type { PaintKey } from '../painters';
 import { BUILDING_SETS } from './buildingSets';
 import { FX_CARDS } from './fxCards';
 import { GROUND_SETS } from './groundSets';
+import { HUSK_SETS } from './huskSets';
 import { MAZE_CARDS } from './mazeCards';
 import { MAZE_SETS } from './mazeSets';
 import type { SetSpec, TexelSet } from './pbr';
@@ -36,7 +37,7 @@ const check: TexelSet = {
 
 /** The checker and every family's sets. */
 export const SETS: Readonly<Record<string, SetSpec>> = Object.freeze({
-  check, ...BUILDING_SETS, ...GROUND_SETS, ...PLANT_CARDS, ...FX_CARDS, ...MAZE_SETS, ...MAZE_CARDS, ...PEOPLE_SETS,
+  check, ...BUILDING_SETS, ...GROUND_SETS, ...PLANT_CARDS, ...FX_CARDS, ...MAZE_SETS, ...MAZE_CARDS, ...PEOPLE_SETS, ...HUSK_SETS,
 });
 
 /** The set of that name, or null for a name no set has. */
@@ -56,6 +57,9 @@ export function setKey(name: string, q: Quality): PaintKey {
   if (!spec) throw new Error(`no texture set is named ${name}`);
   return `${name}@${setSide(spec, q)}`;
 }
+
+/** The sets the game draws, which page start paints: the people's attire (stage 2 Task 13 adds the base's sets, Task 14 the maze's). */
+export const DRAWN_SETS: readonly string[] = Object.freeze(Object.keys(PEOPLE_SETS));
 
 /** Every set the game wears, keyed at that quality: all but the debug checker. */
 export function setKeys(q: Quality): PaintKey[] {

@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config';
 import { WALL_FACE } from '../../core/grid';
 import type { SceneId } from '../ids';
-import type { At, CamKey, Scene, SceneCue } from '../scene';
+import { atFace, type At, type CamKey, type Scene, type SceneCue } from '../scene';
 
 // Act 2's scenes (the rescue, beat 8): Ivo under the stone, the dead end and the slab, the two dawns at the cache, and
 // the walk home through the gate. Each is placed from the anchors the rescue's beats give it (src/story/beats/rescue.ts):
@@ -263,7 +263,7 @@ const rescueHome: Scene = {
   camera: [
     { t: 0, eye: { ref: 'player' }, look: { ref: 'player', fwd: CROWD_FAR, up: 1.5 } },
     { t: 5, eye: { ref: 'player' }, look: { ref: 'player', fwd: CROWD_NEAR, up: 1.5 } },
-    { t: 9, eye: { ref: 'player' }, look: IVO_MEETS },
+    { t: 9, eye: { ref: 'player' }, look: atFace(IVO_MEETS) },
     { t: 17, eye: { ref: 'player' }, look: { ref: 'player', fwd: CROWD_NEAR - 1, up: 1.4 } },
     { t: HOME_LENGTH, eye: { ref: 'player' }, look: { ref: 'player', fwd: CROWD_NEAR, up: EYE } },
   ],

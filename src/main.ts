@@ -21,10 +21,10 @@ import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
 import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
-import { rendererString, runProbe } from './render/gfx/probe';
+import { PROBE_LOOK, rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
-import { sessionSurfaces } from './render/gfx/surfaces';
+import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
@@ -115,7 +115,7 @@ const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
 graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Medium, not High), and a record from another chip stands no higher
-const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName));
+const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName, graphics.settings.choice, PROBE_LOOK));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
 if (plan.lower) loadNotice = crashNotice(graphics.lowerOne(rendererName)); // a run's start: that choice, once (R22n)
@@ -128,6 +128,11 @@ if (chipClass === 'software') {
   graphics.capSession('low'); // whatever the choice, for this session only: a real graphics card gets the choice back (R22k)
   loadNotice = SOFTWARE_NOTICE;
 }
+// The sets the game draws at the Texture quality chosen, once the chip and the crash guard have had their say: Surfaces
+// takes it before anything asks, and the sets queue behind the painted textures in this same task, so they paint from the
+// page's start and Low never paints High's first. A later change of the chosen quality (the load test, the first-start
+// card, the title's menu, a harness's preset) is followed the same way.
+followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**

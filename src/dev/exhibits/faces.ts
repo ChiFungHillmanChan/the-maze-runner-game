@@ -4,6 +4,7 @@ import { KIT_URL } from '../../render/baked/kitUrl';
 import { EYE_LINE, applyProportions, makePerson, proportionBones, type CharacterKit } from '../../render/characters';
 import { dressPerson, setFaceHidden, type LayeredMaps } from '../../render/figure/bodyMaterial';
 import { FaceLayer, faceAnchor, faceLook } from '../../render/figure/faceLayer';
+import { attireStandIns } from '../../render/gfx/paint/peopleSets';
 import { loadKit } from '../../render/kitLoad';
 import type { Exhibit } from '../exhibit';
 
@@ -34,17 +35,11 @@ const SPACING = 0.5;
 const EYE = [0, EYE_LINE.stand, 0.25 + 1.2] as const;
 
 /**
- * Task 2's painted stand-ins (its layerStandIns), the attire set before the paint lands, as a set of one texel a layer:
- * each layer's flat albedo (sRGB) and mean roughness (in G), and a flat normal. In ROLE_INDEX order: skin, hair, weave,
- * twill, leather.
+ * The attire set's painted stand-ins (attireStandIns), the set before the paint lands, as a set of one texel a layer:
+ * each layer's flat albedo (sRGB) and mean roughness (in G), and a flat normal. In the set's layer order (ATTIRE_LAYERS),
+ * which is ROLE_INDEX's: skin, hair, weave, twill, leather.
  */
-const STAND_INS: readonly { flat: readonly [number, number, number]; rough: number }[] = [
-  { flat: [241, 238, 236], rough: 0.5548 },
-  { flat: [244, 244, 244], rough: 0.5012 },
-  { flat: [223, 223, 223], rough: 0.8889 },
-  { flat: [234, 234, 234], rough: 0.8887 },
-  { flat: [240, 240, 240], rough: 0.6282 },
-];
+const STAND_INS = attireStandIns();
 
 /** The stand-ins as a layered set (LayeredMaps' terms: repeating, mipmapped, the albedo sRGB, the others not). */
 function standInAttire(): LayeredMaps {

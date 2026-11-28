@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, footprint, type BaseBox } from '../../../src/core/baseLayout';
 import { EDGE_BAND, FIRE_RING, PATH_OUT, PLOTS, RIBBONS, bandOf, buildPaths, dirtShade } from '../../../src/render/base/paths';
-import { YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
+import { FIRE_CLEAR, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { drawCost } from '../drawCost';
 
@@ -113,11 +113,14 @@ test('P2: a plot of whole dirt under every field and under the herb bed, ragged 
 
 test('the fire\'s ring of trodden earth and the goats\' pen are dirt too', () => {
   const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!, pen = BASE_PROPS.find((p) => p.kind === 'pen')!;
+  // The ring runs as far as the mask grows no grass round the fire (Task 11 raised it from 3.5 m to clear the seats).
+  expect(FIRE_RING).toBe(FIRE_CLEAR);
+  expect(FIRE_RING).toBe(3.8);
   for (let a = 0; a < 12; a++) {
     const t = (a / 12) * Math.PI * 2;
     expect(whole(fire.x + 2 * Math.cos(t), fire.z + 2 * Math.sin(t))).toBe(true);
-    expect(under(fire.x + 3.4 * Math.cos(t), fire.z + 3.4 * Math.sin(t))).not.toBeNull();
-    expect(under(fire.x + 3.6 * Math.cos(t), fire.z + 3.6 * Math.sin(t))).toBeNull();
+    expect(under(fire.x + (FIRE_RING - 0.1) * Math.cos(t), fire.z + (FIRE_RING - 0.1) * Math.sin(t))).not.toBeNull();
+    expect(under(fire.x + (FIRE_RING + 0.1) * Math.cos(t), fire.z + (FIRE_RING + 0.1) * Math.sin(t))).toBeNull();
   }
   for (const [x, z] of grid(footprint(pen), 1)) expect(whole(x, z), `pen at ${x}, ${z}`).toBe(true);
 });

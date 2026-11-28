@@ -252,6 +252,28 @@ describe('read-only views', () => {
 });
 
 describe('lowerOne', () => {
+  test('autostamp: a hand-picked choice keeps its Auto record, stale stamp and all, through a load and a save', () => {
+    const { c, kv } = rig();
+    c.choose('auto');
+    c.setAuto({ renderer: CHIP, preset: 'high', measured: [{ preset: 'high', ms: 9 }], look: 1 });
+    c.choose('medium');
+    c.chipRead(CHIP);
+    expect(c.settings.auto).toEqual({ renderer: CHIP, preset: 'high', measured: [{ preset: 'high', ms: 9 }], look: 1 });
+    expect(kv.saved().auto).toEqual(c.settings.auto);
+  });
+
+  test('autostamp: lowering Auto keeps the look its record was measured under, so it neither asks for a test nor hides a stale one', () => {
+    const { c } = rig();
+    c.choose('auto');
+    c.setAuto({ renderer: CHIP, preset: 'high', measured: [{ preset: 'high', ms: 9 }], look: 2 });
+    c.chipRead(CHIP);
+    c.lowerOne(CHIP);
+    expect(c.settings.auto).toMatchObject({ renderer: CHIP, preset: 'medium', look: 2 });
+    c.setAuto({ renderer: CHIP, preset: 'high', measured: [{ preset: 'high', ms: 9 }] });
+    c.lowerOne(CHIP);
+    expect(c.settings.auto).not.toHaveProperty('look');
+  });
+
   test('lowerOne saves the next preset down and returns it', () => {
     const { c, kv, view } = rig();
     expect(c.lowerOne(CHIP)).toBe('medium');

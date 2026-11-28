@@ -8,24 +8,25 @@ import { setWindTime } from '../render/gfx/wind';
 import { VIEW_FOV, createRenderer, createScene, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import type { Exhibit } from './exhibit';
-import { LOOK_DEVICE, LOOK_TIMES, type LookTime } from './look';
+import { LOOK_DEVICE, LOOK_TIMES, lookWaitMs, type LookTime } from './look';
 import { OneStage, compileInSky } from './lookSky';
 import { MAZE_TIMES, mazeViewTime, mazeViews } from './mazeViews';
+import { boxCorners, rectOf, regionStats, type RegionReading } from './regions';
 import { lumaOf, shotPreset } from './shots';
 
 // The maze look page (mazelook.html; the build keeps only index.html): one exhibit of stage 3's maze builders at a time, in the
 // game's own light and shadows (createScene, the sky), at afternoon, dusk, night and night with the lantern lit. Reached at
 // /?look=maze on the dev server (look.ts's rewrite), so scripts/shots.mjs shoots it unchanged: with ?shots=1&preset=<p> it
-// speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles}` per view (?only=<view,view> picks some),
-// then `SHOTS done`, or `SHOTS failed <why>`. There is no ground slab: an exhibit brings its own floor. Before every draw each
+// speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles, settled}` per view (?only=<view,view> picks
+// some; settled is whether every texture and load it waited for was in; an exhibit with regions adds regions: {name: {mean,
+// p10, rgb, px} | null}, each region's pixels at the frame's full size, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits
+// ?wait=<s> seconds at most for them (30 by default). There is no ground slab: an exhibit brings its own floor. Before every draw each
 // aware thing is told where the eye is (Aware.eye). Without shots=1 it shows the first exhibit; T changes the light, E the exhibit.
 
 /** Frames drawn before a view is read: the wind moves on, and late textures and shaders are in. */
 const VIEW_FRAMES = 30;
 /** The wind's time step per frame, as seconds. */
 const WIND_STEP = 1 / 60;
-/** The longest the page waits for the painted textures and texture sets before it shoots with what has arrived. */
-const PAINT_WAIT_MS = 30_000;
 /** The luma is read from the frame drawn small, into a canvas this size. */
 const LUMA_W = 96;
 const LUMA_H = 54;
@@ -53,7 +54,10 @@ const exhibits: Exhibit[] = Object.entries(modules)
   })
   .sort((a, b) => a.name.localeCompare(b.name));
 
-/** One exhibit's scene: the kit and the exhibit's root. */
+/**
+ * One exhibit's scene: the kit and the exhibit's root, and the root's aware things, which the page tells where the eye
+ * is; the scene tells them the values as they join it and the sky at each applySky (the scene hooks).
+ */
 interface Stage {
   exhibit: Exhibit;
   view: SceneKit;
@@ -64,6 +68,7 @@ interface Stage {
 async function run(): Promise<void> {
   const preset: Preset | null = shotPreset(`?shots=1&preset=${params.get('preset') ?? 'high'}`);
   if (preset === null) throw new Error(`no such preset '${params.get('preset')}'`);
+  const paintWait = lookWaitMs(params.get('wait'));
   const values: Readonly<GraphicsValues> = presetValues(preset, LOOK_DEVICE);
 
   const renderer = createRenderer(app);
@@ -102,19 +107,15 @@ async function run(): Promise<void> {
    * compiled when this resolves.
    */
   const show = async (stage: Stage, time: LookTime, lantern: boolean): Promise<void> => {
-    const { view, exhibit, aware } = stage;
+    const { view, exhibit } = stage;
     const sky = skyAt(LOOK_TIMES[time]);
     applySky(sky, view.lights, view.scene);
     view.sunDir.copy(sky.sunDir);
     view.fitFarToFog(sky.fogFar);
     view.setLantern(lantern);
     view.followShadow(exhibit.target[0], exhibit.target[2]);
-    for (const a of aware) {
-      a.graphics?.(values);
-      a.sky?.(sky);
-    }
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
-    view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
+    view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: exhibit.fov ?? VIEW_FOV });
     await compileInSky(view, sky);
   };
 
@@ -125,25 +126,58 @@ async function run(): Promise<void> {
   const exhibitOf = (view: string): Exhibit => exhibits.find((e) => e.name === view.slice(0, view.lastIndexOf('-')))!;
 
   /**
-   * Waits for the painted textures and the texture sets the stage's exhibit asked for, drawing the stage meanwhile: the
-   * pacer hands their bytes over only as frames are drawn. The bank is the session's, so after the first exhibit it is short.
+   * Waits for the painted textures, the texture sets the stage's exhibit asked for and whatever its build started (its
+   * settled(), if it has one), drawing the stage meanwhile: the pacer hands their bytes over only as frames are drawn.
+   * The bank is the session's, so after the first exhibit it is short. Resolves with whether they were all in in time.
    */
-  const settle = async (stage: Stage): Promise<void> => {
-    const until = performance.now() + PAINT_WAIT_MS;
+  const settle = async (stage: Stage): Promise<boolean> => {
+    const until = performance.now() + paintWait;
     let painted = false;
-    void Promise.all([prepared, surfaces.settled()]).then(() => { painted = true; });
+    void Promise.all([prepared, surfaces.settled(), stage.exhibit.settled?.()])
+      .then(() => { painted = true; })
+      .catch((e: unknown) => console.error('[shiftwall] look: a load the shot waits for failed; shooting what has arrived when the wait is up', e));
     while (!painted && performance.now() < until) {
       await nextFrame();
       draw(stage);
     }
-    if (!painted) console.warn(`[shiftwall] look: the textures were not all in after ${PAINT_WAIT_MS / 1000} s; shooting what has arrived`);
+    if (!painted) console.warn(`[shiftwall] look: the textures and the exhibit's loads were not all in after ${paintWait / 1000} s; shooting what has arrived`);
+    return painted;
   };
 
   const small = Object.assign(document.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
   const ctx = small.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('no 2D canvas to read the luma with');
+  // The regions are read at the frame's full size, from a canvas made when an exhibit first asks for one.
+  let full: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  /** The exhibit's regions as the last frame shows them: each region's eight corners projected with the camera, and the pixels in their box read. */
+  const regionsOf = (stage: Stage, regions: NonNullable<Exhibit['regions']>): Record<string, RegionReading | null> => {
+    const source = renderer.domElement;
+    const { width: w, height: h } = source;
+    if (!full) {
+      const canvas = document.createElement('canvas');
+      const c = canvas.getContext('2d', { willReadFrequently: true });
+      if (!c) throw new Error('no 2D canvas to read the regions with');
+      full = { canvas, ctx: c };
+    }
+    if (full.canvas.width !== w || full.canvas.height !== h) Object.assign(full.canvas, { width: w, height: h });
+    full.ctx.drawImage(source, 0, 0, w, h);
+    const { data } = full.ctx.getImageData(0, 0, w, h);
+    const camera = stage.view.camera;
+    camera.updateMatrixWorld();
+    const out: Record<string, RegionReading | null> = {};
+    for (const r of regions) {
+      const corners = boxCorners(r.min, r.max).map((p) => {
+        const v = new THREE.Vector3(...p).project(camera);
+        return [v.x, v.y, v.z] as [number, number, number];
+      });
+      const rect = rectOf(corners, w, h);
+      out[r.name] = rect && regionStats(data, w, h, rect);
+    }
+    return out;
+  };
   let seconds = 0;
   let settled: Stage | null = null;
+  let inTime = false;
   for (const name of wanted) {
     // The views run exhibit by exhibit: a new exhibit's stage is made only once the last one's is disposed, and waits for its
     // own textures and sets before its first shot.
@@ -151,7 +185,7 @@ async function run(): Promise<void> {
     const { time, lantern } = mazeViewTime(name);
     await show(stage, time, lantern);
     if (settled !== stage) {
-      await settle(stage);
+      inTime = await settle(stage);
       settled = stage;
     }
     for (let i = 0; i < VIEW_FRAMES; i++) {
@@ -162,7 +196,11 @@ async function run(): Promise<void> {
     // Read in the task of the frame just drawn, before the browser clears the buffer.
     ctx.drawImage(renderer.domElement, 0, 0, LUMA_W, LUMA_H);
     const { calls, triangles } = renderer.info.render;
-    const reading = { ...lumaOf(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data), calls, triangles };
+    const regions = stage.exhibit.regions;
+    const reading = {
+      ...lumaOf(ctx.getImageData(0, 0, LUMA_W, LUMA_H).data), calls, triangles, settled: inTime,
+      ...(regions?.length ? { regions: regionsOf(stage, regions) } : {}),
+    };
     let taken = false;
     const win = window as unknown as { __shotTaken?: () => void };
     win.__shotTaken = () => {

@@ -1,6 +1,6 @@
 # Shiftwall graphics check: the real devices
 
-This takes 15–20 minutes per device. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
+This takes about 50 minutes on the laptop and 65–70 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
 
 ## Before you start (on the Mac)
 
@@ -55,6 +55,51 @@ Use Chrome, and plug the laptop in. If you also want to know how it does on batt
 - Once, on `npm run dev:lan`, copy the console's `kit:` line (F12 → Console).
 - Mid-run, move the window to the other screen: the picture stays sharp, and Settings → Graphics names the new screen size.
 
+**The people, on Low, Medium and High (about 14 minutes)**
+
+The people now have faces, woven clothes and smaller heads. Start these steps in a **new** incognito window, so the people's textures are made from nothing, as on a player's first visit.
+
+14. In a new incognito window, open the address with `?debug=1` again, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **Low**, make sure **Show frame rate** is **On**, and go back to the title.
+15. Click **New Game** on an empty slot, then **Play**. Through the opening scenes and the first seconds of play, watch the people's clothes and skin. They start as plain, flat colours and turn to woven cloth and skin with a fine grain once their textures are made; the game saves those textures in the browser's storage at the same time. It may happen during the opening. Write down when you saw it (during the opening, or about how many seconds into play), and whether the picture froze or jumped then.
+16. At the start of the day everyone walks to the cookhouse for breakfast. It is the building with the serving table, where they stand together to eat. Follow them, and stop about 15 m (about four car lengths) from the nearest person.
+    - Breakfast lasts about a minute and a half of play. If the crowd has gone before you finish step 19, they gather there again for supper near the end of the day, just before the sky turns orange. **Alt+2** runs the clock 10 times faster, so the wait for supper takes under a minute; press **Alt+1** as soon as they gather, because at that speed supper lasts only about 9 seconds.
+17. Walk slowly toward one person. At about 8 m (about two car lengths) their face appears: eyes, brows, nose and mouth fade in over the last step. Write down whether it appeared at about that distance, and whether the picture hitched or the counter dropped as the first face appeared.
+18. Stand among the people at the cookhouse, facing the crowd, for a minute. Write down the usual and the lowest counter readings. Low's line is 30, so note any reading under 30.
+19. Walk right up to someone and press **E** to talk. With the talk panel up, write down whether their face is clear: both eyes showing, not hidden behind the panel, with no flicker and no black patches.
+20. Press **F5** to reload the page in the same window, wait for the title, and start a **New Game** on another empty slot. This time the people's textures come back from the browser's storage. Write down whether the first seconds of play freeze or stutter, especially as the people come into view.
+21. **Medium's memory.** Open Chrome's Task Manager (**Shift+Esc**). Right-click its column titles and turn on **GPU memory**. In the game, open **Settings → Graphics**, choose **Medium**, and go back. Start a **New Game** on another empty slot and go straight to the cookhouse.
+    - Stay among the people there until breakfast ends. It ends about 100 seconds after the day starts, when they leave for work.
+    - Then press **Alt+2** to run the clock 10 times faster; the wait for supper takes about 40 seconds. Press **Alt+1** as soon as they gather at the cookhouse again for supper, just before the sky turns orange: at that speed supper lasts only about 9 seconds.
+    - Stay through supper (about a minute and a half), until they leave.
+    - At the end, write down the game tab's **Memory footprint** and the **GPU Process** row's **GPU memory**. Also note any "Graphics restarting…" message, or a tab that crashed ("Aw, Snap!").
+22. **High, first start.** Close every incognito window, because incognito windows share their storage. Then open a new one with the address and `?debug=1`, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **High**, and go back. Click **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the mouse, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
+23. **Low, Continue.** Press **F5** to reload the page in the same window, and wait for the title. Open **Settings → Graphics**, choose **Low**, and go back. Click **Continue** on the slot you played in step 22. The game puts you in the base, with no opening this time.
+    - If Rook's opening talk was left with Esc, Continue replays the opening; let it finish once first.
+    - Watch the people in view as the base appears. They may be missing for a moment, then all appear at once.
+    - Write down whether they did, and about how long after the base showed: well under half a second, about a second, or longer.
+    - If nobody was in view, write that down instead.
+    - If they appeared more than about half a second late, that is a finding for the story's owner: note it in the table.
+
+**The light and the sky (about 15 minutes)**
+
+The game now has a sky that changes through the day, light that comes from that sky, and, from Medium up, soft shadows in corners and a glow round bright things. These steps start from a true first start again.
+
+24. Close every incognito window. Open a new one with the address and `?debug=1`.
+25. While "Testing your graphics…" shows on the title, move the mouse slowly over the buttons, but don't click. Write down any moment the screen freezes or a button is slow to light up under the mouse, even a short one.
+26. When the test has ended, open **Settings → Graphics**, turn **Show frame rate** **On**, and go back. Leave the preset buttons alone.
+27. Click **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
+28. Click **Play**. Let the opening finish.
+29. Walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
+    - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
+    - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
+30. Press **Esc**, open **Settings → Graphics**, choose **High**, go back, and click **Resume**.
+31. Walk out through one of the base's gates into the maze, and stay just outside it.
+32. Press **Alt+2** to run the clock 10 times faster. As soon as the sky starts to turn orange, press **Alt+1** to put the clock back to normal speed.
+33. Watch the whole dusk, about a minute, looking at the sky and the walls. Write down any stutter or jump as the sky changes colour, and the lowest counter reading.
+34. Press **G** (God mode on), so nothing can catch you at night.
+35. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky.
+36. Press **F** to turn the lantern on. Write down whether it lights the corridor ahead clearly.
+
 ---
 
 ## 2. The iPhone or iPad
@@ -93,6 +138,49 @@ Use Safari. For the first pass, turn **Low Power Mode off** (Settings → Batter
 - Whether the page reloaded by itself, or Safari said "a problem repeatedly occurred".
 - How warm the device gets (cool, warm or hot).
 
+**The people, on Low, Medium and High (about 20 minutes, most of it waiting for supper)**
+
+The people now have faces, woven clothes and smaller heads. Start these steps in a **new** private tab, so the people's textures are made from nothing, as on a player's first visit.
+
+14. Open a new private tab with the address, and wait for the graphics test as in step 3. Tap **Settings → Graphics**, choose **Low**, make sure **Show frame rate** is **On**, and go back to the title.
+15. Tap **New Game** on an empty slot, then **Play**. Through the opening scenes and the first seconds of play, watch the people's clothes and skin. They start as plain, flat colours and turn to woven cloth and skin with a fine grain once their textures are made; the game saves those textures in Safari's storage at the same time. It may happen during the opening. Write down when you saw it (during the opening, or about how many seconds into play), and whether the picture froze or jumped then.
+16. At the start of the day everyone walks to the cookhouse for breakfast. It is the building with the serving table, where they stand together to eat. Follow them, and stop about 15 m (about four car lengths) from the nearest person.
+    - Breakfast lasts about a minute and a half of play. If the crowd has gone before you finish step 19, they gather there again for supper near the end of the day, just before the sky turns orange (about 8 minutes later).
+17. Walk slowly toward one person. At about 8 m (about two car lengths) their face appears: eyes, brows, nose and mouth fade in over the last step. Write down whether it appeared at about that distance, and whether the picture hitched or the counter dropped as the first face appeared.
+18. Stand among the people at the cookhouse, facing the crowd, for a minute. Write down the usual and the lowest counter readings. Low's line is 30, so note any reading under 30.
+19. Walk right up to someone and tap **Talk**. With the talk panel up, write down whether their face is clear: both eyes showing, not hidden behind the panel, with no flicker and no black patches.
+20. Reload the page in the same tab (the reload arrow in the address bar), wait for the title, and start a **New Game** on another empty slot. This time the people's textures come back from Safari's storage. Write down whether the first seconds of play freeze or stutter, especially as the people come into view.
+21. **Medium's memory.** Tap **Settings → Graphics**, choose **Medium**, and go back. Start a **New Game** on another empty slot and go straight to the cookhouse.
+    - Stay among the people there until breakfast ends. It ends about 100 seconds after the day starts, when they leave for work.
+    - Keep playing in the base. Supper is about 7 minutes later: they gather at the cookhouse again just before the sky turns orange.
+    - Stay through supper (about a minute and a half), until they leave.
+    - Safari shows no memory figure, so write down whether the page reloaded by itself, whether Safari said "A problem repeatedly occurred", and how warm the device got.
+22. **High, first start.** Close every private tab, so nothing from the earlier steps is kept and this is a true first start. Then open a new private tab with the address. Wait for the graphics test as in step 3. Tap **Settings → Graphics**, choose **High**, and go back. Tap **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the look control, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
+
+**The light, the sky and the sound (about 25 minutes, most of it waiting for dusk)**
+
+The game now has a sky that changes through the day, light that comes from that sky, and, from Medium up, soft shadows in corners and a glow round bright things. These steps start from a true first start again.
+
+23. Close every private tab. Open a new private tab with the address.
+24. While "Testing your graphics…" shows on the title, watch the screen, but don't tap. Write down any moment the page looks frozen, even a short one.
+25. When the test has ended, tap **Settings → Graphics**, turn **Show frame rate** **On**, and go back. Leave the preset buttons alone.
+26. Turn the sound up. On an iPhone, make sure the silent switch is off.
+27. Tap **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
+28. Tap **Play**, and listen as the opening starts. Write down whether you hear chains rattling at the very start.
+29. Let the opening finish. Then walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
+    - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
+    - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
+    - With Low Power Mode on, the counter can't go over 30. If you repeat this step that way, the line is **25 or more** for every preset (§6.5).
+30. Pause, tap **Settings → Graphics**, choose **Low**, and go back.
+31. In the base, stand where trees show against the sky. Look closely at the edges of the leaves and of any flat plant cards against the sky. Write down whether the edges are clean, or show a thin bright or coloured outline.
+32. Still on Low, write down the usual counter reading there, to set beside your first reading in the base (step 11).
+33. Pause, choose **High**, and go back. Keep playing in the base.
+34. About 10 minutes into the day the sky turns orange: that is dusk. As it starts, walk out through a gate into the maze and stay just outside it. The gates close at the end of dusk.
+35. Watch the whole dusk, about a minute, looking at the sky and the walls. Write down any stutter or jump as the sky changes colour, and the lowest counter reading.
+36. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky. If something catches you, note what you saw up to then.
+37. Tap **Lantern**. Write down whether it lights the corridor ahead clearly.
+38. **An Android phone, if you have one.** Open Chrome on it with the address, turn the sound up, and wait for the title. Tap **New Game** on an empty slot, then **Play**. Write down whether you hear chains rattling at the very start of the opening.
+
 ---
 
 ## Fill in the table
@@ -115,6 +203,22 @@ Copy this table into a message and fill it in, one column per device.
 | "Turned down to keep smooth" messages, or the "Lowered this session…" line | | |
 | "Graphics restarted" messages | | |
 | How hot or loud (cool / warm / hot, fan) | | |
+| People, Low, first start: when the flat colours turned to cloth (during the opening, or seconds into play); any freeze then | | |
+| People, Low: did faces appear at about 8 m? Any hitch as the first face appeared | | |
+| People, Low, cookhouse at breakfast: usual and lowest frame counter (Low's line is 30) | | |
+| People, Low, talking close up: face clear of the panel, eyes showing, no flicker or black patches? | | |
+| People, after a reload (textures from storage): any freeze in the first seconds | | |
+| People, Medium, breakfast to its end (about 100 s), then supper (laptop: the tab's Memory footprint and the GPU Process's GPU memory; iPhone or iPad: a reload, or "A problem repeatedly occurred"?) | | |
+| High, first start (step 22): any hitch or freeze, even a single short one, while turning all the way round in the base by day? | | |
+| People, Low, Continue (laptop, step 23): did the people appear a moment after the base did? About how long (well under half a second, about a second, longer), or nobody in view? | | — |
+| Light and sky, first start (laptop 25, iPhone or iPad 24): any freeze on the title while "Testing your graphics…" showed? | | |
+| The preset the card picked (laptop 27, iPhone or iPad 27) | | |
+| A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter (the line: 30 on Low, 45 on Medium or High); any "turned down" message? | | |
+| Touch New Game (iPhone or iPad 28; Android 38, if tried): chains heard at the very start? | — | |
+| Low: leaf and plant-card edges against the sky clean, or a thin bright or coloured outline? Usual frame counter there (iPhone or iPad 31–32) | — | |
+| High, a whole dusk (laptop 33, iPhone or iPad 35): any stutter as the sky changed? Lowest frame counter | | |
+| Night in the maze, lantern off (laptop 35, iPhone or iPad 36): walls and floor visible, nothing pitch black? Moon visible? | | |
+| Night, lantern on (laptop 36, iPhone or iPad 37): does it light the corridor ahead? | | |
 | Anything else | | |
 
 When you're done, press Ctrl-C in the Terminal to stop the server.

@@ -1,5 +1,7 @@
 // A stand-in AudioContext for the audio tests (moved out of audio.test.ts so storySounds.test.ts shares it).
 
+import { vi } from 'vitest';
+
 // Every node is a proxy whose params remember their last target.
 
 /** An AudioParam whose value is its last target, and which logs every automation call as [method, value, time]. */
@@ -61,17 +63,39 @@ export class FakeAudioContext {
   destination = fakeNode();
   listener = fakeNode() as Record<string, FakeParam>;
   readonly calls: string[] = [];
+  /** Every create* call made on this context, in order: its nodes and its buffers. */
+  readonly created: string[] = [];
   constructor() { built++; lastCtx = this; }
   resume() { this.calls.push('resume'); return Promise.resolve(); }
   suspend() { this.calls.push('suspend'); this.state = 'suspended'; return Promise.resolve(); }
-  close() { return Promise.resolve(); }
+  close() { this.calls.push('close'); this.state = 'closed'; return Promise.resolve(); }
   createBuffer(_channels: number, length: number) {
+    this.created.push('createBuffer');
     const data = new Float32Array(length);
     return { length, duration: length / this.sampleRate, getChannelData: () => data };
   }
 }
 for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'createBufferSource', 'createPanner', 'createDelay', 'createDynamicsCompressor', 'createChannelMerger', 'createWaveShaper']) {
-  (FakeAudioContext.prototype as unknown as Record<string, () => object>)[f] = fakeNode;
+  (FakeAudioContext.prototype as unknown as Record<string, () => object>)[f] = function (this: FakeAudioContext) {
+    this.created.push(f);
+    return fakeNode();
+  };
+}
+
+/**
+ * unlock(), and the graph's build it puts off to the next task, run now: for a test that wants the graph built. The
+ * timers are faked only around the call, unless the test faked them itself, in which case its other timers due now
+ * run too.
+ */
+export function unlockNow(a: { unlock(): void }): void {
+  const faked = vi.isFakeTimers();
+  if (!faked) vi.useFakeTimers();
+  try {
+    a.unlock();
+    vi.runOnlyPendingTimers();
+  } finally {
+    if (!faked) vi.useRealTimers();
+  }
 }
 
 /** Forgets the nodes and contexts made so far: call it after every test. */

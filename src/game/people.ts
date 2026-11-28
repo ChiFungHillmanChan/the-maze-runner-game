@@ -9,7 +9,8 @@ import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
 import type { NpcPose } from '../people/routine';
-import type { CharacterKit } from '../render/characters';
+import { EYE_LINE, type CharacterKit } from '../render/characters';
+import { QUIET_TIMEOUT_MS, settleWithin } from '../render/gfx/startup';
 import { PeopleView, type ShownPose } from '../render/people';
 import type { Tier } from '../render/quality';
 import type { StagePose } from '../story/director';
@@ -17,10 +18,17 @@ import type { SceneId, StorySignal } from '../story/ids';
 import { rescueOutcome } from '../story/missions';
 import type { DialoguePanel } from '../ui/dialogue';
 import { talkAnchors, type Interaction, type UseAnchor } from './interact';
+import { MAX_PITCH } from './player';
 import type { RunSystem, StepFrame } from './system';
 
 /** What a talk needs of its panel (ui/dialogue DialoguePanel). */
 export type TalkPanel = Pick<DialoguePanel, 'open' | 'close' | 'isOpen' | 'onChoose' | 'onClose'>;
+
+/**
+ * The longest the figures wait for the kit's compile, in ms of page time: the graphics load test's bound (R22c), so a
+ * compile that never settles holds the people no longer than it holds the load's test.
+ */
+export const COMPILE_DEADLINE_MS = QUIET_TIMEOUT_MS;
 
 /** What the people need of a run (Game). */
 export interface PeopleHost {
@@ -30,16 +38,19 @@ export interface PeopleHost {
   readonly camera: THREE.Camera;
   /** The characters, loading since the page opened (ruling C8). The figures join once they are in; a failure leaves none. */
   readonly characters: Promise<CharacterKit>;
-  /** Compiles every material in the scene (Game.compileAll), so the figures' first sight doesn't stall. */
-  compile(): void;
+  /**
+   * Compiles every material in the scene (Game.compileAll), so the figures' first sight doesn't stall; settles once the
+   * programs are built. Nobody is shown until it has (ruling (a)), or COMPILE_DEADLINE_MS on.
+   */
+  compile(): Promise<unknown>;
   /** The clock's time now. */
   timePoint(): TimePoint;
   /** Game seconds per real second (Game.timeScale): a step's dt is real seconds. */
   timeScale(): number;
   /** The graphics tier the view draws at. */
   tier(): Tier;
-  /** Where the player stands. */
-  readonly player: { readonly x: number; readonly z: number };
+  /** Where the player stands, and their eye's pitch (rad, up positive), which a talk turns to the talker's eyes. */
+  readonly player: { readonly x: number; readonly z: number; pitch: number };
   /** Trust, the story's flags and what the player carries (Game.people): a talk reads them and its replies change them. */
   readonly people: PeopleState;
   /** The talk panel (GameUi.dialogue). */
@@ -104,6 +115,14 @@ export const hurtToast = (name: string): string => `${name} is hurt. Juno is see
 /** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
 const realNow = (): number => performance.now() / 1000;
 
+/** Metres a person's face stands ahead of the feet it is drawn over (stage 4 Task 7 measured about 0.2), which a talk's look aims at. */
+const FACE_AHEAD = 0.2;
+/**
+ * Real seconds a talk's look takes to reach the talker's eyes (meetEyes): about a glance, eased in and out
+ * (smoothstep). The same as CONFIG.TALK.openGrace, so it settles before a reply can be picked.
+ */
+export const LOOK_EASE = 0.25;
+
 /** A person's voice for their murmur: a hash of their id (FNV-1a), the same every run. */
 export function voiceOf(id: NpcId): number {
   let h = 0x811c9dc5;
@@ -122,10 +141,14 @@ export class PeopleSystem implements RunSystem {
   readonly sim: PeopleSim;
   readonly view = new PeopleView();
   private ended = false;
+  /** Clears the compile deadline's timer (compiledWithin), so an ended run hears nothing from it. */
+  private stopDeadline: () => void = () => {};
   /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
   private figuresIn = false;
   /** The talk open now: who with, its session, and where they stand. */
   private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
+  /** A talk's look easing in (meetEyes): the pitch from `from` to `to` over LOOK_EASE, `t` real seconds in; t < 0 when still. */
+  private readonly look = { from: 0, to: 0, t: -1 };
   /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
   dutyNpc: NpcId | null = null;
   /** Who each layer stands where (stage), null for nobody. */
@@ -145,11 +168,38 @@ export class PeopleSystem implements RunSystem {
     host.characters.then((kit) => {
       if (this.ended) return;
       this.view.setKit(kit);
-      this.figuresIn = true;
-      host.compile();
+      // Nobody is drawn, or answers, until the kit's programs are built (ruling (a)): their compile would hitch in play.
+      const ready = this.compiledWithin(host);
+      this.view.holdUntil(ready);
+      void ready.then(() => {
+        if (!this.ended) this.figuresIn = true;
+      });
     }, () => {});
     host.dialogue.onChoose = (shown) => this.choose(shown);
     host.dialogue.onClose = () => this.walkAway();
+  }
+
+  /**
+   * The kit's compile (host.compile), settled, or COMPILE_DEADLINE_MS of page time on, whichever comes first: a compile
+   * that never settles must not keep the people away for the run. A compile that throws counts as settled at once. Either
+   * is logged, once; the figures then show and answer, their programs built as they are first drawn.
+   */
+  private compiledWithin(host: PeopleHost): Promise<void> {
+    let compiled: Promise<unknown>;
+    try {
+      compiled = host.compile();
+    } catch (e) {
+      console.error('people: the kit\'s compile threw; the figures show without it', e);
+      return Promise.resolve();
+    }
+    return settleWithin(compiled, COMPILE_DEADLINE_MS, (fn, ms) => {
+      const timer = setTimeout(() => {
+        if (!this.ended) console.warn(`people: the kit's compile has not settled in ${ms / 1000} s; the figures show without it`);
+        fn();
+      }, ms);
+      this.stopDeadline = () => clearTimeout(timer);
+      return this.stopDeadline;
+    });
   }
 
   /**
@@ -248,10 +298,41 @@ export class PeopleSystem implements RunSystem {
     const after = new TalkSession(script, ctxNow(), realNow());
     const session = after.view ? after : before;
     this.talk = { npc, session, x: pose.x, z: pose.z };
+    this.meetEyes(pose);
     this.tell([change]);
     this.host.freeLock();
     this.show(session.view!);
     return true;
+  }
+
+  /**
+   * Turns the player's eye to `pose`'s eyes as a talk with them opens (stage 4 Task 11), every talk, a press's or the
+   * story's (talkTo): the standing eye line (EYE_LINE; a sitter stands to talk, in the talk clip) FACE_AHEAD m nearer
+   * than their feet, in the middle of the view, so the talk panel along its bottom never covers the face of someone
+   * close (with the eye level, a face 0.8 m off is under it). The camera's own height is the eye's, crouched or not. The
+   * pitch eases there over LOOK_EASE (easeLook), within MAX_PITCH; the yaw stays the player's. Nothing else moves the
+   * pitch meanwhile: the talk pauses the run ('talk'), and Game steps no player while paused.
+   */
+  private meetEyes(pose: NpcPose): void {
+    const p = this.host.player, eye = this.host.camera.matrixWorld.elements[13];
+    const along = Math.max(Math.hypot(pose.x - p.x, pose.z - p.z) - FACE_AHEAD, FACE_AHEAD);
+    const look = this.look;
+    look.from = p.pitch;
+    look.to = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(EYE_LINE.stand - eye, along)));
+    look.t = 0;
+  }
+
+  /**
+   * Steps a talk's look (meetEyes) by `dt` real seconds, a frame's: smoothstep from its start to the talker's eyes, there
+   * at LOOK_EASE, and then still. A talk that ends sooner leaves the pitch where it is (end). Makes nothing.
+   */
+  private easeLook(dt: number): void {
+    const look = this.look;
+    if (look.t < 0) return;
+    look.t = Math.min(look.t + dt, LOOK_EASE);
+    const u = look.t / LOOK_EASE;
+    this.host.player.pitch = look.from + (look.to - look.from) * u * u * (3 - 2 * u);
+    if (look.t >= LOOK_EASE) look.t = -1;
   }
 
   holding(): boolean {
@@ -286,9 +367,11 @@ export class PeopleSystem implements RunSystem {
    * pause menu the view holds still and Game gives them none (RunSystem.draw). A clock that jumped with no step since
    * (clockJumped by no seconds: a wake under the black, a debug jump while paused, the frames before the first step) is
    * a jump for the sim too, so the figures always stand where the clock says. The talk partner turns to the player and
-   * talks. The staged stand where they are staged (stage), moving on the same real seconds.
+   * talks, and the player's look eases to their eyes (easeLook) on the same real seconds, still under the pause menu.
+   * The staged stand where they are staged (stage), moving on the same real seconds.
    */
   draw(_dt: number, realDt: number): void {
+    this.easeLook(realDt);
     const tp = this.host.timePoint();
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
@@ -297,6 +380,7 @@ export class PeopleSystem implements RunSystem {
 
   dispose(): void {
     this.ended = true;
+    this.stopDeadline();
     this.end();
     // Out of the scene first: the run's scene disposal frees every geometry it holds, the figures' shared buffers too.
     this.view.removeFromParent();
@@ -357,6 +441,7 @@ export class PeopleSystem implements RunSystem {
     const t = this.talk;
     if (!t) return;
     this.talk = null;
+    this.look.t = -1;
     t.session.close();
     this.host.dialogue.close();
     this.host.audio.hush();

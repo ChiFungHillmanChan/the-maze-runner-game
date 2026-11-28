@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fakeGl } from './fakeGl';
 
 /**
  * The smallest stand-in for a WebGLRenderer that createScene and the Finish run on in Node: a canvas (domElement) with
@@ -7,7 +8,8 @@ import * as THREE from 'three';
  * render counts a frame and, with autoReset on, resets the counts (and counts one draw call), as three's does; compileAsync compiles at once
  * through `this.compile` and resolves with the scene, as three 0.187's does. The clear colour, alpha and autoClear are
  * kept for three's passes (gfx/finish), and each clear is recorded. `float`: whether the device can draw into
- * half-float targets (EXT_color_buffer_float).
+ * half-float targets (EXT_color_buffer_float). Its GL context and three's own WebGLState on it (getContext, state,
+ * `glFake`: see fakeGl) are made the first time one is asked for, and the scissor test is three's setScissorTest.
  */
 export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   const float = opts.float ?? true;
@@ -34,6 +36,9 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   const clears: (THREE.WebGLRenderTarget | null)[] = [];
   const clearColor = new THREE.Color(0x000000);
   let clearAlpha = 1;
+  let scissorTest = false;
+  let glMade: ReturnType<typeof fakeGl> | null = null;
+  const glFake = (): ReturnType<typeof fakeGl> => glMade ??= fakeGl(() => target, () => draws.length);
   const listeners = new Map<string, Set<() => void>>();
   const info = { autoReset: true, resets: 0, reset() { info.resets++; info.render.calls = 0; }, render: { frame: 0, calls: 0, triangles: 0 } };
   const renderer = {
@@ -52,6 +57,10 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
     shadowMap: { enabled: false },
     extensions: { has: (name: string) => float && name === 'EXT_color_buffer_float' },
     info,
+    getContext: () => glFake().gl,
+    get state() { return glFake().state; },
+    getScissorTest: () => scissorTest,
+    setScissorTest: (on: boolean) => { scissorTest = on; glFake().state.setScissorTest(on); },
     getRenderTarget: () => target,
     setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t; },
     render(scene: THREE.Object3D, camera: THREE.Camera) {
@@ -91,6 +100,8 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
     renderer: renderer as unknown as THREE.WebGLRenderer,
     ratio: () => ratio,
     sets, sizes, draws, compiles, compileAsyncs, compileAsyncOf, clears,
+    /** The fake GL context, three's state on it, and every call made on it: see fakeGl. */
+    glFake,
     /** Fires the canvas's listeners for `type` (webglcontextrestored, say); how many are listening. */
     fire: (type: string): number => {
       const fns = listeners.get(type) ?? new Set();

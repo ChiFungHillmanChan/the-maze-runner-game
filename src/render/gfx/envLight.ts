@@ -5,9 +5,11 @@ import {
   type EnvKey, type EnvMode,
 } from './envPolicy';
 import { floatTargets } from './finish';
+import { targetKind } from './finishPasses';
 import type { Route } from './finishPlan';
 import { SkyDome } from './skyDome';
 import { skyLight } from './skyLight';
+import type { WarmStep } from './startup';
 
 // The light from the sky (Task 5): the sky dome's env scene (SkyDome.envScene: the dome on the same uniforms, with no sun
 // disc, moon or stars) baked into an environment map (three's PMREM), which lights every MeshStandardMaterial through
@@ -45,6 +47,21 @@ const generators = new WeakMap<THREE.WebGLRenderer, THREE.PMREMGenerator>();
  * the dome warmEnv baked, kept so its sky program is not freed before the first build draws its own (R5-14), or null.
  */
 const warmed = new WeakMap<THREE.WebGLRenderer, SkyDome | null>();
+/**
+ * The renderers on which warmEnv has begun and its draws are still to come: the dome it compiled for, kept as `warmed`
+ * keeps one (R5-14) and freed by the same release, and its part to come.
+ */
+const compiled = new WeakMap<THREE.WebGLRenderer, { dome: SkyDome; part: WarmStep }>();
+
+/** The renderer's one PMREMGenerator, kept for the session (R9), so its shaders compile once. */
+function generatorFor(renderer: THREE.WebGLRenderer): THREE.PMREMGenerator {
+  let pmrem = generators.get(renderer);
+  if (pmrem === undefined) {
+    pmrem = new THREE.PMREMGenerator(renderer);
+    generators.set(renderer, pmrem);
+  }
+  return pmrem;
+}
 
 /**
  * Bakes with the renderer's one PMREMGenerator, kept for the session (R9), so its shaders compile once. A bake's
@@ -52,12 +69,7 @@ const warmed = new WeakMap<THREE.WebGLRenderer, SkyDome | null>();
  * texture uploads are paced by) is as it was after one.
  */
 export function pmremBaker(renderer: THREE.WebGLRenderer): EnvBaker {
-  let pmrem = generators.get(renderer);
-  if (pmrem === undefined) {
-    pmrem = new THREE.PMREMGenerator(renderer);
-    generators.set(renderer, pmrem);
-  }
-  const generator = pmrem;
+  const generator = generatorFor(renderer);
   const pixel = new Uint16Array(4);
   /** A 1 x 1 read of a map, which comes back only once the chip has drawn all of it: build only, never in play (R5-4). */
   const read = (target: THREE.WebGLCubeRenderTarget): void => renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel, 0);
@@ -75,6 +87,8 @@ export function pmremBaker(renderer: THREE.WebGLRenderer): EnvBaker {
     release() {
       warmed.get(renderer)?.dispose();
       warmed.set(renderer, null);
+      compiled.get(renderer)?.dome.dispose(); // warmEnv's, its draws still to come: there is nothing left for them to warm
+      compiled.delete(renderer);
     },
     timeBake(envScene) {
       // One warm bake, read: the chip is done with it and every bake before it (the build's day and night maps, some
@@ -104,18 +118,110 @@ export function envFixed(renderer: THREE.WebGLRenderer): EnvMode | undefined {
   return import.meta.env.DEV && typeof location !== 'undefined' ? envForced(location.search) : undefined;
 }
 
+/** A draw's kind, as far as its first cost goes: what it draws, with which material (a mesh's), into which kind of target. */
+function drawKind(renderer: THREE.WebGLRenderer, what: THREE.Object3D): string {
+  const material = (what as Partial<THREE.Mesh>).material, into = renderer.getRenderTarget();
+  return `${what.uuid} ${material instanceof THREE.Material ? material.uuid : ''} ${into ? targetKind(into) : 'canvas'}`;
+}
+
 /**
- * One throwaway bake of a noon sky, for the idle warm steps (main.ts), so the first run does not pay the PMREM
- * shaders' compile. Nothing once the renderer has baked: a run started first has paid it already; nothing off, where
- * nothing ever bakes. The map is freed; the dome is kept until the first build on the renderer has baked with its own
- * (EnvBaker.release), so the sky program it compiled is still there for it (R5-14).
+ * A bake of `envScene` on the renderer's generator whose every draw (the scene's six faces, then the PMREM filters' over
+ * the map's levels) goes to `each` instead, with its kind (drawKind) and the draw itself, for the render target that
+ * draw has. Its map is freed, and the frame count is as it was. Should `each` throw (a compile on a context lost just
+ * then: three's compile has no guard for one), the bake's draws after it go nowhere and the bake runs to its end, since
+ * three's fromScene puts back what it changed only there (the source's mipmaps, the target in use, the clears, the
+ * scene's background); then that first error is thrown.
  */
-export function warmEnv(renderer: THREE.WebGLRenderer): void {
-  if (warmed.has(renderer) || envFixed(renderer) === 'off') return;
+function bakeThrough(
+  renderer: THREE.WebGLRenderer, envScene: THREE.Scene, each: (kind: string, draw: () => void, what: THREE.Object3D, camera: THREE.Camera) => void,
+): void {
+  const render = renderer.render; // three's own, set on the renderer itself
+  const info = renderer.info.render, frame = info.frame;
+  const thrown: unknown[] = [];
+  renderer.render = (what, camera) => {
+    if (thrown.length > 0) return;
+    try {
+      each(drawKind(renderer, what), () => render.call(renderer, what, camera), what, camera);
+    } catch (error) {
+      thrown.push(error);
+    }
+  };
+  try {
+    generatorFor(renderer).fromScene(envScene, 0, BAKE_NEAR, BAKE_FAR).dispose();
+  } finally {
+    renderer.render = render;
+    info.frame = frame;
+  }
+  if (thrown.length > 0) throw thrown[0];
+}
+
+/** The renderer's context is lost: a compile would throw (three's has no guard for one), and a draw does nothing. */
+const lost = (renderer: THREE.WebGLRenderer): boolean => renderer.getContext().isContextLost();
+
+/** The most slices warmEnv's draws wait for its programs before they go on anyway (a lost context never answers them). */
+export const BAKE_WAIT_SLICES = 30;
+
+/**
+ * Warms the light from the sky's bake, for the idle warm steps (main.ts) and the graphics test, so neither the first run
+ * nor the test pays the PMREM shaders' first costs. Nothing once the renderer has baked: a run started first has paid
+ * them already; nothing off, where nothing ever bakes. In parts, each a slice of its own (a WarmStep), so no one slice
+ * holds more than one draw's first cost (a program's link, or its pipeline, built on a cold driver at its first draw
+ * into a target of that kind):
+ * 1. This call: a bake of a noon sky whose draws compile instead (compileAsync: off the page where the browser can), a
+ *    kind of draw once (drawKind), drawing nothing. It hands back the next part.
+ * 2. That part waits, handing itself back, until those programs are ready, at most BAKE_WAIT_SLICES times.
+ * 3. Then each kind of draw alone, in the bake's order, a part each: the bake again, with only that kind's first draw
+ *    drawn. The rest's map is a throwaway, freed.
+ * A part finding a bake on the renderer since (the graphics test's light: its draws built the rest) or a build's release
+ * (EnvBaker.release: they are built) ends there. Asked again meanwhile, warmEnv hands back the part to come (a test that
+ * stopped midway leaves the rest to the start-up warm). The dome is kept until the first build on the renderer has
+ * baked with its own (EnvBaker.release), so the sky program it compiled is still there for it (R5-14). On a lost context
+ * warmEnv and its parts do nothing (undefined); once it is back, warmEnv begins, or hands back the part to come. A draw
+ * that throws in a part's bake throws from that part once the bake has put all back (bakeThrough); in the first, with
+ * its dome freed.
+ */
+export function warmEnv(renderer: THREE.WebGLRenderer): WarmStep | undefined {
+  if (warmed.has(renderer) || envFixed(renderer) === 'off' || lost(renderer)) return undefined;
+  const going = compiled.get(renderer);
+  if (going !== undefined) return going.part;
   const dome = new SkyDome();
   dome.set(skyAt(HELD_DAY));
-  pmremBaker(renderer).bake(dome.envScene).dispose();
-  warmed.set(renderer, dome);
+  const kinds: string[] = [], started: Promise<unknown>[] = [];
+  try {
+    bakeThrough(renderer, dome.envScene, (kind, _draw, what, camera) => {
+      if (kinds.includes(kind)) return;
+      kinds.push(kind);
+      started.push(renderer.compileAsync(what, camera));
+    });
+  } catch (error) {
+    dome.dispose();
+    throw error;
+  }
+  let ready = false;
+  const done = (): void => void (ready = true);
+  Promise.all(started).then(done, done);
+  let waits = 0, next = 0;
+  const end = (): undefined => {
+    compiled.delete(renderer);
+    warmed.set(renderer, dome);
+    return undefined;
+  };
+  const part = (): WarmStep | undefined => {
+    if (compiled.get(renderer)?.dome !== dome) return undefined; // a build's release freed it: its bakes drew everything
+    if (warmed.has(renderer)) return end(); // a bake since: its draws built the rest
+    if (lost(renderer)) return undefined; // nothing to draw on: asked again once it is back, warmEnv hands this back
+    if (!ready && ++waits < BAKE_WAIT_SLICES) return part;
+    const kind = kinds[next++];
+    let drawn = false;
+    bakeThrough(renderer, dome.envScene, (k, draw) => {
+      if (drawn || k !== kind) return;
+      drawn = true;
+      draw();
+    });
+    return next < kinds.length ? part : end();
+  };
+  compiled.set(renderer, { dome, part });
+  return part;
 }
 
 /**

@@ -1,15 +1,18 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId, type Palette } from '../../../src/people/bodies';
 import { applyProportions, makePerson, prepareBody, proportionBones, type BodyTemplate } from '../../../src/render/characters';
-import { ROLE_INDEX, ROLE_LOOK } from '../../../src/render/figure/bodyMaterial';
+import { ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
 import {
   BROW_TONE, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
 } from '../../../src/render/figure/faceLayer';
+import { TERMINATOR_PARS, TERM_K } from '../../../src/render/figure/terminator';
 import { decodeKit } from '../../../src/render/kitFile';
+import { layeredStub } from './layeredStub';
 import { drawCost } from '../drawCost';
 import { skinnedMeshes, synthBody } from '../synthBody';
 
@@ -182,6 +185,24 @@ test('a face faded out, or with a fade that is no number, takes no instance', ()
   expect([layer.mesh.instanceMatrix.version, ...INSTANCED.map((n) => attr(layer, n).version)]).toEqual(versions);
   layer.put(head, anchor, look, 0, 1e-3);
   expect(layer.mesh.count).toBe(1);
+});
+
+test('a layer with no face is hidden, from the start and every frame it has none; a face put shows it', () => {
+  // Hidden, three's draw passes it by (no setProgram for an empty layer), and three's compile still builds its program.
+  const layer = new FaceLayer(4), m = layer.mesh;
+  expect([m.count, m.visible]).toEqual([0, false]);
+  layer.begin(); layer.end();
+  expect(m.visible).toBe(false);
+  layer.begin(); layer.put(head, anchor, look, 0, 0); layer.end(); // faded out: no instance
+  expect([m.count, m.visible]).toEqual([0, false]);
+  layer.begin(); layer.put(head, anchor, look, 0, 1);
+  expect([m.count, m.visible]).toEqual([1, true]);
+  layer.end();
+  expect(m.visible).toBe(true);
+  layer.begin(); // a frame starts with none, so a layer left un-ended draws nothing stale
+  expect([m.count, m.visible]).toEqual([0, false]);
+  layer.end();
+  expect(m.visible).toBe(false);
 });
 
 test('a look is the palette\'s skin and hair and the iris, in linear light', () => {
@@ -606,4 +627,86 @@ test('a body without a Head bone gets no anchor, nor one without a Face part', (
   const faced = withHead(['Skin', 'Face']), faceless = withHead(['Skin', 'Shirt']);
   expect(faceAnchor(skinnedMeshes(makePerson(faced, PALETTE))[0], faced)).toBeInstanceOf(THREE.Matrix4);
   expect(faceAnchor(skinnedMeshes(makePerson(faceless, PALETTE))[0], faceless)).toBeNull();
+});
+
+test("the stand-ins reach the face program as Task 8's literals did: the skin and brow roughness and the brow tone, byte for byte", () => {
+  // Task 8 held the attire set's painted stand-ins as literals; the face layer now reads them from the set by layer name
+  // (layerStandIns). These are the only places they reach the program, each pinned to the literal it replaced, in the
+  // compiled text itself.
+  const OLD = { skinRough: 0.5548, hairRough: 0.5012, hairFlat: 244 };
+  const skin = ROLE_LOOK[ROLE_INDEX.skin].rough * OLD.skinRough, brow = ROLE_LOOK[ROLE_INDEX.hair].rough * OLD.hairRough;
+  const tone = 0.8 * new THREE.Color().setRGB(OLD.hairFlat / 255, 0, 0, THREE.SRGBColorSpace).r;
+  expect(FACE_KIND_LOOK[FACE_KIND.skin].rough).toBe(skin);
+  expect(FACE_KIND_LOOK[FACE_KIND.brow].rough).toBe(brow);
+  expect(BROW_TONE).toBe(tone);
+  const s = compiled(new FaceLayer(1).mesh.material as THREE.Material), text = `${s.vertexShader}\n${s.fragmentShader}`;
+  const rough = /const float FACE_ROUGH\[ \d+ \] = float\[ \d+ \]\(([^;]*)\);/.exec(text);
+  expect(rough).not.toBeNull();
+  const values = rough![1].split(',').map((x) => x.trim());
+  expect(values[FACE_KIND.skin]).toBe(String(skin));
+  expect(values[FACE_KIND.brow]).toBe(String(brow));
+  expect(text).toContain(`faceColour = aHair * ${tone.toFixed(4)};`);
+});
+
+// ---- The sun's shadow where a lid or the nose turns from it (mini-lane term-face) ----------------------------------------
+
+/** three's directional normal-offset line in shadowmap_vertex, and the scaled one the body and the face layer swap it for. */
+const THREE_DIR_LINE = 'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0 );';
+const TERM_DIR_LINE =
+  'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * ( directionalLightShadows[ i ].shadowNormalBias * bodyTerminator( shadowWorldNormal, directionalShadowMatrix[ i ] ) ), 0 );';
+const sha = (t: string): string => createHash('sha256').update(t).digest('hex');
+/** The face program's text before the terminator was added to it (three r187): what is left when the terminator's lines are taken out. */
+const FACE_TEXT_HASH = {
+  vertex: '7b67380bf09b5b68692d2aa4a7d89d9d84e798b362e917f1ca68fff2cb2e8be2',
+  fragment: 'd971c73d2419a65ad4d806ce5427d8fa8464dac36e632909584388bd39d8315b',
+} as const;
+
+test("the face's sun shadow is looked up further out along the normal as a lid or the nose turns from the sun; the fire's and the lantern's lines are three's", () => {
+  const chunk = THREE.ShaderChunk.shadowmap_vertex;
+  expect(chunk.split(THREE_DIR_LINE).length).toBe(2);
+  const v = compiled(new FaceLayer(1).mesh.material as THREE.Material).vertexShader;
+  const want = chunk.replace(THREE_DIR_LINE, TERM_DIR_LINE);
+  expect(v).not.toContain('#include <shadowmap_vertex>');
+  expect(v).toContain(want);
+  expect(v).not.toContain(THREE_DIR_LINE);
+  const was = chunk.split('\n'), now = want.split('\n');
+  expect(now.filter((line, i) => line !== was[i])).toEqual([was.find((l) => l.includes(THREE_DIR_LINE))!.replace(THREE_DIR_LINE, TERM_DIR_LINE)]);
+  for (const name of ['pointLightShadows[ i ].shadowNormalBias', 'spotLightShadows[ i ].shadowNormalBias']) {
+    const line = was.find((l) => l.includes(name))!;
+    expect(v.split(line).length, name).toBe(2);
+  }
+  // The scale and its uniform are declared after three's common, before main, as the body declares them.
+  expect(v.indexOf('uniform float uTermK;')).toBeGreaterThan(v.indexOf('#include <common>'));
+  expect(v.indexOf('float bodyTerminator( vec3 n, mat4 shadowMatrix ) {')).toBeGreaterThan(v.indexOf('uniform float uTermK;'));
+  expect(v.indexOf('float bodyTerminator( vec3 n, mat4 shadowMatrix ) {')).toBeLessThan(v.indexOf('void main()'));
+  expect(v.split('uTermK').length - 1).toBe(2);
+  // The fragment stage is untouched by it.
+  expect(compiled(new FaceLayer(1).mesh.material as THREE.Material).fragmentShader).not.toContain('uTermK');
+});
+
+test("the face program's text, with the terminator's lines taken out, is what it was before; only those lines changed", () => {
+  expect(THREE.REVISION).toBe('187'); // the hashes are of r187's shaders: a new three needs them taken again, with the lines out
+  const chunk = THREE.ShaderChunk.shadowmap_vertex, plain = chunk;
+  const s = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  const decl = `${TERMINATOR_PARS}\n`;
+  expect(s.vertexShader.split(decl).length).toBe(2);
+  const out = s.vertexShader.replace(decl, '').replace(plain.replace(THREE_DIR_LINE, TERM_DIR_LINE), '#include <shadowmap_vertex>');
+  expect(sha(out)).toBe(FACE_TEXT_HASH.vertex);
+  expect(sha(s.fragmentShader)).toBe(FACE_TEXT_HASH.fragment);
+});
+
+test('the face and every body hold the one uTermK object, at TERMINATOR_K; the face key is unchanged and two faces with different presets share one program', () => {
+  const [a, b] = [new FaceLayer(2), new FaceLayer(9)].map((l) => l.mesh.material as THREE.MeshPhysicalMaterial);
+  expect(a.customProgramCacheKey()).toBe('peopleFace');
+  expect(FACE_PROGRAM).toBe('peopleFace');
+  const [sa, sb] = [compiled(a), compiled(b)];
+  expect(sa.vertexShader).toBe(sb.vertexShader);
+  expect(sa.fragmentShader).toBe(sb.fragmentShader);
+  expect(a.onBeforeCompile.toString()).toBe(b.onBeforeCompile.toString());
+  expect(sa.uniforms.uTermK).toBe(sb.uniforms.uTermK);
+  expect(sa.uniforms.uTermK.value).toBe(TERMINATOR_K);
+  const body = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub()));
+  expect(sa.uniforms.uTermK).toBe(body.uniforms.uTermK); // toBe: the same object, not a copy
+  expect(sa.uniforms.uTermK).toBe(TERM_K);
+  expect(TERMINATOR_K).toBe(5);
 });

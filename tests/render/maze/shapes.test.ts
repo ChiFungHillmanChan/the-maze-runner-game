@@ -212,15 +212,17 @@ test('a plant is six arched cards: uv 0..1 on each card, v from tip (0) to base 
   expect(box(g).max.y).toBeGreaterThan(0.5);
 });
 
-test('a card is a unit quad, its origin at the bottom centre, or its top centre hanging down', () => {
+test('a card is a unit quad, its origin at the bottom centre, or its top centre hanging down; v runs down it, the card\'s own row order', () => {
   const up = box(cardGeo()), down = box(cardGeo(true));
   expect([up.min.x, up.max.x, up.min.y, up.max.y]).toEqual([-0.5, 0.5, 0, 1]);
   expect([down.min.x, down.max.x, down.min.y, down.max.y]).toEqual([-0.5, 0.5, -1, 0]);
   for (const g of [cardGeo(), cardGeo(true)]) {
-    const uv = g.getAttribute('uv'), p = g.getAttribute('position'), foot = box(g).min.y;
-    for (let i = 0; i < p.count; i++) { // u runs left to right and v bottom to top, whichever way the card hangs
+    const uv = g.getAttribute('uv'), p = g.getAttribute('position'), top = box(g).max.y;
+    // u runs left to right and v from the card's top (0, the texture's row 0: a DataTexture, flipY false) to its foot (1),
+    // whichever way the card hangs
+    for (let i = 0; i < p.count; i++) {
       expect(uv.getX(i)).toBeCloseTo(p.getX(i) + 0.5, 6);
-      expect(uv.getY(i)).toBeCloseTo(p.getY(i) - foot, 6);
+      expect(uv.getY(i)).toBeCloseTo(top - p.getY(i), 6);
     }
   }
 });

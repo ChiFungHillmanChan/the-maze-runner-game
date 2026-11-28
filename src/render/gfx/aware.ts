@@ -4,6 +4,12 @@ import type { GraphicsValues } from './settings';
 
 // Things that follow the sky and the graphics values: a builder's object is made aware of what it wants to hear, and the
 // scene hooks (stage 2) tell every aware thing under a root when the sky or the values change. Nothing here runs per frame.
+//
+// The contract. three tells only a child's direct parent that it joined or left, so the scene walks only its own children
+// as they join and leave. A thing must be under its root before the root joins the scene, and the root leaving is what
+// stops it. One added under a group already in the scene is never heard; one taken out of such a group stays listed and
+// goes on hearing; a child of the scene moved under another group in it is dropped. The sky and graphics handlers never
+// add or remove the scene's children: a change in the middle of the walk would skip an entry or tell one twice.
 
 export interface Aware {
   /** Called with the sky when the scene's sky is applied. */

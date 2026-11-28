@@ -19,6 +19,8 @@ import {
   cuesBetween, checkScene, readFor, resolveAt, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe,
 } from '../../src/story/scene';
 import { ACT1_SCENES } from '../../src/story/scenes/act1';
+import { FACE_UP } from '../../src/story/scene';
+import { runnerProps } from '../../src/render/runnerProps';
 import { gateLines, insideGate, type GateLine } from '../../src/story/sites';
 import { newStory } from '../../src/story/state';
 
@@ -295,6 +297,55 @@ describe('the test at the course', () => {
       const toYou = Math.atan2(COURSE.post.x - mara.x, -(COURSE.post.z - mara.z));
       expect(Math.cos(mara.yaw - toYou), id).toBeGreaterThan(0.95);
     }
+  });
+
+  test("the start post never stands between the camera and Mara's eyes: the sight line clears its body and its sign by 0.2 m", () => {
+    // The post as runnerProps builds it, from its vertices round COURSE.post: the timber and the cloth round it within
+    // 0.2 m of its axis, and the sign across its head out to 0.35 m.
+    const pos = runnerProps().geometry.getAttribute('position');
+    const body: number[] = [], sign: { x: number; y: number; z: number }[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x - COURSE.post.x, z - COURSE.post.z);
+      if (r <= 0.2) body.push(r);
+      else if (r <= 0.5) sign.push({ x, y, z });
+    }
+    const radius = Math.max(...body), signLow = Math.min(...sign.map((v) => v.y));
+    expect(radius).toBeCloseTo(Math.SQRT2 * 0.075, 4); // the cloth's corner (float32)
+    expect(signLow).toBeCloseTo(1.9, 4);
+    const sx = sign.map((v) => v.x), sz = sign.map((v) => v.z), CLEAR = 0.2;
+    const underSign = (x: number, z: number): boolean =>
+      x >= Math.min(...sx) - CLEAR && x <= Math.max(...sx) + CLEAR && z >= Math.min(...sz) - CLEAR && z <= Math.max(...sz) + CLEAR;
+    for (const id of ['testIntro', 'testPass'] as const) {
+      const s = scene(id), A = anchorsOf(rigsOf(id)[0]);
+      let framed = 0, least = Infinity;
+      for (let t = 0; t <= s.length; t += 0.05) {
+        const f = sceneFrame(s, t, A), mara = f.actors.find((a) => a.who === 'mara')!;
+        const eye = { x: mara.x, y: FACE_UP.stand, z: mara.z };
+        // Only while the camera holds on her eyes.
+        if (Math.hypot(f.cam.lookX - eye.x, f.cam.lookY - eye.y, f.cam.lookZ - eye.z) > 1e-6) continue;
+        framed++;
+        // The body: the nearest the sight line comes to the post's axis, across the ground.
+        const dx = eye.x - f.cam.x, dz = eye.z - f.cam.z, len2 = dx * dx + dz * dz;
+        const k = Math.max(0, Math.min(1, ((COURSE.post.x - f.cam.x) * dx + (COURSE.post.z - f.cam.z) * dz) / len2));
+        least = Math.min(least, Math.hypot(f.cam.x + k * dx - COURSE.post.x, f.cam.z + k * dz - COURSE.post.z));
+        // The sign: wherever the line passes over its footprint (and 0.2 m round it), it is 0.2 m under its lowest edge.
+        for (let j = 0; j <= 200; j++) {
+          const u = j / 200, x = f.cam.x + u * dx, z = f.cam.z + u * dz, y = f.cam.y + u * (eye.y - f.cam.y);
+          if (underSign(x, z)) expect(y, `${id} at ${t.toFixed(2)} s`).toBeLessThanOrEqual(signLow - CLEAR);
+        }
+      }
+      expect(framed, id).toBeGreaterThan(50);
+      expect(least, id).toBeGreaterThanOrEqual(radius + CLEAR);
+    }
+  });
+
+  test("the camera at the post still looks down the course between Mara's lines", () => {
+    const s = scene('testIntro'), A = anchorsOf(rigsOf('testIntro')[0]);
+    const f = sceneFrame(s, 9, A);
+    // Along the course, east, from the post: within 15 degrees of it, and 10 m and more down it.
+    const yaw = Math.atan2(f.cam.lookX - f.cam.x, -(f.cam.lookZ - f.cam.z));
+    expect(Math.cos(yaw - COURSE.post.yaw)).toBeGreaterThan(Math.cos((15 * Math.PI) / 180));
+    expect(f.cam.lookX - COURSE.post.x).toBeGreaterThan(10);
   });
 
   test('the intro names the course in Phase 3\'s terms: three pairs of posts and the time allowed', () => {
