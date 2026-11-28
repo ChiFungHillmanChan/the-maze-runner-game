@@ -4,6 +4,8 @@ import { mulberry32 as coreMulberry32 } from '../../../src/core/rng';
 import { BUILDING_SETS } from '../../../src/render/gfx/paint/buildingSets';
 import { FX_CARDS } from '../../../src/render/gfx/paint/fxCards';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
+import { MAZE_CARDS } from '../../../src/render/gfx/paint/mazeCards';
+import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import { fbm, hash2, mulberry32, noise3, vnoise } from '../../../src/render/gfx/paint/noise';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, setShape, standIns, type CardSet, type TexelSet } from '../../../src/render/gfx/paint/pbr';
@@ -131,6 +133,92 @@ test("a painter that writes no height or roughness gets the flat ground and the 
   while (job.step());
   expect(texel(job.out, 32, 32, 1, 9, 9)).toEqual([128, 128, 255, 255]);
   expect(texel(job.out, 32, 32, 2, 9, 9)).toEqual([153, 153, 153, 255]);
+});
+
+// A relief set (the maze's stone): a tent of height across u, 0.1 m deep over its metre, with a joint at its foot.
+const tent: TexelSet = {
+  kind: 'texels', maps: 3, size: 64, metres: 1, strength: 0, rough: 0.5, flat: [128, 128, 128], relief: { depth: 0.1, cavity: [1, 1] },
+  paint: (u, _v, o) => {
+    o.h = u < 0.5 ? 2 * u : 2 - 2 * u;
+    o.r = o.g = o.b = 0.5;
+    o.ro = 0.25;
+    o.a = u < 0.1 ? 0 : 1;
+  },
+};
+
+test('a relief set keeps its mask, leans by the real slope, and carries its height', () => {
+  const job = setJob(tent, 64, 64);
+  let steps = 1;
+  while (job.step()) steps++;
+  expect(steps).toBe(64 * 4); // albedo, the blurs, the normal, the third map: a row a step
+  expect(job.out.length).toBe(64 * 64 * 4 * 3);
+  const at = (map: number, x: number) => texel(job.out, 64, 64, map, x, 8);
+  expect(at(0, 2)[3]).toBe(0); // the painter's mask
+  expect(at(0, 40)[3]).toBe(255);
+  // Rising 0.1 m over half a metre: a slope of 0.2, whatever strength says, so the normal leans back, then forward.
+  expect(Math.abs(at(1, 16)[0] - 102)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at(1, 48)[0] - 153)).toBeLessThanOrEqual(1);
+  expect(at(1, 31)[3]).toBeGreaterThan(245); // the height, 0..1 over the painted range
+  expect(at(1, 0)[3]).toBeLessThan(10);
+  expect(at(2, 16)[1]).toBe(64); // roughness 0.25 in G
+  expect(at(2, 16)[2]).toBe(0);
+  expect(at(2, 16)[3]).toBe(255);
+  expect(at(2, 0)[0]).toBeLessThan(at(2, 31)[0]); // the valley is shaded, the ridge is not
+  expect(at(2, 31)[0]).toBe(255);
+});
+
+test('a relief set leans the same at any side: the slope is in metres, not in texels', () => {
+  const lean = (side: number) => {
+    const job = setJob(tent, side, side);
+    while (job.step());
+    return texel(job.out, side, side, 1, side / 4, 0)[0];
+  };
+  expect(Math.abs(lean(32) - lean(128))).toBeLessThanOrEqual(1);
+  // Twice as deep leans further.
+  const deep = setJob({ ...tent, relief: { depth: 0.2, cavity: [1, 1] } }, 64, 64);
+  while (deep.step());
+  expect(texel(deep.out, 64, 64, 1, 16, 0)[0]).toBeLessThan(lean(64) - 15);
+});
+
+test('a relief set with no rise anywhere is flat, at full height, with no cavity', () => {
+  const level = setJob({ ...tent, paint: (_u, _v, o) => void (o.h = 0.3) }, 32, 32);
+  while (level.step());
+  expect(texel(level.out, 32, 32, 1, 7, 7)).toEqual([128, 128, 255, 255]);
+  expect(texel(level.out, 32, 32, 2, 7, 7)).toEqual([255, 128, 0, 255]); // the set's roughness, 0.5
+});
+
+test('the bytes are the same however the job is stepped', () => {
+  const ridges: TexelSet = {
+    ...tent, size: 48, paint: (u, v, o) => {
+      o.h = fbm(u, v, 4, 4, 3, 2) + (Math.floor(v * 3) % 2) * 0.4;
+      o.r = u;
+      o.g = v;
+      o.b = o.h;
+      o.ro = fbm(u, v, 8, 8, 2, 3);
+      o.a = vnoise(u, v, 6, 6, 4) < 0.3 ? 0 : 1;
+    },
+  };
+  const all = setJob(ridges, 48, 48);
+  while (all.step());
+  // Stepped a few at a time, turn about with another job of the same set (the page's slices, or two sides at once).
+  const a = setJob(ridges, 48, 48), b = setJob(ridges, 32, 32);
+  let more = true;
+  while (more) {
+    for (let k = 0; k < 5 && more; k++) more = a.step();
+    b.step();
+    b.step();
+  }
+  expect(fnv(a.out)).toBe(fnv(all.out));
+});
+
+test('a relief set has three maps', () => {
+  expect(() => setJob({ ...tent, maps: 2 }, 32, 32)).toThrow();
+  expect(() => setJob({ ...tent, maps: 1 }, 32, 32)).toThrow();
+});
+
+test('a relief set stands in opaque, flat, at full height and with no cavity (F-19)', () => {
+  expect(standIns(tent)).toEqual([[128, 128, 128, 255], [128, 128, 255, 255], [255, 128, 0, 255]]);
+  expect(standIns({ ...tent, flat: [1, 2, 3], rough: 0.25 })).toEqual([[1, 2, 3, 255], [128, 128, 255, 255], [255, 64, 0, 255]]);
 });
 
 test('keys carry the side: half at Low, never under 32, the same when fixed', () => {
@@ -297,8 +385,8 @@ test('the checker: four squares a side, the light ones raised and smoother; its 
   expect([...check.flat]).toEqual(sum.map((s) => Math.round(s / n)));
 });
 
-test('every set has a plain name, in one family only, and SETS is the checker and the four families', () => {
-  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS];
+test('every set has a plain name, in one family only, and SETS is the checker and the six families', () => {
+  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS];
   const names = ['check', ...families.flatMap((f) => Object.keys(f))];
   expect(new Set(names).size).toBe(names.length);
   for (const n of names) expect(n, n).toMatch(/^[a-z][a-z0-9]*$/); // no '@': the side follows the last one

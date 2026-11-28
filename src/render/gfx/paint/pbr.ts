@@ -3,9 +3,11 @@ import { clamp01, mulberry32, wrap } from './noise';
 
 // Texture sets: what a surface wears, painted as one job into one byte buffer, its maps back to back. A texel set is an
 // albedo with alpha; then (maps 2 and 3) a normal taken from the painted height, as the mockup's pbr() takes it; then
-// (maps 3) its roughness as grey. A card is one map of stamps (leaves, needles) on a clear ground. Each step paints one
-// unit (a row of one map, or eight stamps), so the bank can paint a set in a worker or in short slices on the page's
-// thread, and the bytes are the same however it is stepped. Pure: no three.js, no DOM, no clock, no Math.random.
+// (maps 3) its roughness as grey. A relief set (the maze's stone) is the maze mockup's paint(): its albedo keeps the
+// painter's mask, its normal is the height's real slope with the height in alpha, for parallax, and its third map holds
+// cavity shade and roughness. A card is one map of stamps (leaves, needles) on a clear ground. Each step paints one unit
+// (a row of one map, or eight stamps), so the bank can paint a set in a worker or in short slices on the page's thread,
+// and the bytes are the same however it is stepped. Pure: no three.js, no DOM, no clock, no Math.random.
 
 /** One texel as a painter leaves it: height, display colour, roughness and alpha, all 0..1. */
 export interface Texel { h: number; r: number; g: number; b: number; ro: number; a: number }
@@ -27,11 +29,24 @@ interface Common {
 }
 
 /**
+ * A relief: the painted heights' range spans `depth` metres of real stone, and `cavity` gains the shade in hollows
+ * against a near and a wide blur of the height (the maze mockup's paint(): its depthM and aoK).
+ */
+export interface Relief { depth: number; cavity: readonly [number, number] }
+
+/**
  * maps 1: an albedo, keeping its painted alpha. 2: an opaque albedo and a normal; the material takes `rough`. 3: an
  * opaque albedo, a normal and a roughness map. metres: the ground one copy covers. strength: how steeply the height
  * reads (the mockup's pbr strength, scaled by w / 512 so a smooth height leans the same at any side).
+ *
+ * relief (maps 3 only; `strength` is ignored): the albedo keeps the painter's alpha, its mask (0 in joints and cracks);
+ * the normal is the height's slope in metres, the painted range spanning `depth` over `metres` a copy, with the height,
+ * 0..1 over that range, in its alpha; the third map holds the cavity shade in R (1 at none, never under 0.2), the
+ * roughness in G and 0 in B, to serve as both an aoMap and a roughnessMap. `rough` is its painted roughness's mean.
  */
-export interface TexelSet extends Common { kind: 'texels'; maps: 1 | 2 | 3; metres: number; strength: number; rough: number; paint: TexelPainter }
+export interface TexelSet extends Common {
+  kind: 'texels'; maps: 1 | 2 | 3; metres: number; strength: number; rough: number; paint: TexelPainter; relief?: Relief;
+}
 
 /**
  * `count` stamps on a clear ground, drawn by `stamp(i, rand, put)` in order of i, all from the one sequence seeded by
@@ -64,7 +79,7 @@ export function setShape(spec: SetSpec, side: number): PaintShape {
 /**
  * The set's stand-in texel for each of its maps, until it is painted: its flat colour, clear for a card or a set marked
  * `clear` (an opaque one would draw a tree, a flame or a puff of smoke as a solid square) and opaque otherwise; a normal
- * facing straight out; its roughness as grey.
+ * facing straight out (a relief's at full height); its roughness as grey, or a relief's as no cavity and its roughness.
  */
 export function standIns(spec: SetSpec): Rgba[] {
   const [r, g, b] = spec.flat;
@@ -73,14 +88,18 @@ export function standIns(spec: SetSpec): Rgba[] {
   if (spec.maps > 1) out.push([128, 128, 255, 255]);
   if (spec.maps > 2) {
     const ro = to8(spec.rough);
-    out.push([ro, ro, ro, 255]);
+    out.push(spec.relief ? [255, ro, 0, 255] : [ro, ro, ro, 255]);
   }
   return out;
 }
 
-/** The job that paints `spec` at w × h: a row of one map a step, or for a card eight stamps a step and then a row. */
+/**
+ * The job that paints `spec` at w × h: a row of one map a step (a relief's, a row of one of its four passes), or for a
+ * card eight stamps a step and then a row.
+ */
 export function setJob(spec: SetSpec, w: number, h: number): PaintJob {
-  return spec.kind === 'card' ? cardJob(spec, w, h) : texelJob(spec, w, h);
+  if (spec.kind === 'card') return cardJob(spec, w, h);
+  return spec.relief ? reliefJob(spec, spec.relief, w, h) : texelJob(spec, w, h);
 }
 
 function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
@@ -144,6 +163,127 @@ function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
       if (map === 0) albedo(y);
       else if (map === 1) normal(y, height!);
       else roughness(y, rough!);
+      unit++;
+      return unit < units;
+    },
+  };
+}
+
+/**
+ * One row of the maze mockup's blur(): a box `2r + 1` wide along row y of the w-wide field `src`, wrapping, into `dst`.
+ * Its running sum is the mockup's, term for term, so the bytes painted from it are the mockup's.
+ */
+function boxRow(src: Float32Array, dst: Float32Array, w: number, y: number, r: number): void {
+  const row = y * w, width = 2 * r + 1;
+  let acc = 0;
+  for (let k = -r; k <= r; k++) acc += src[row + wrap(k, w)];
+  for (let x = 0; x < w; x++) {
+    dst[row + x] = acc / width;
+    acc += src[row + wrap(x + r + 1, w)] - src[row + wrap(x - r, w)];
+  }
+}
+
+/**
+ * A relief set's job: the maze mockup's paint(), a row a step, 4 · h steps. The albedo rows keep each texel's height
+ * (as a 32-bit float, as the mockup's field does) and roughness, and the range of the heights; then the two blurs'
+ * passes along each row; then the normal rows; then the third map's rows, each finishing the blurs down the columns
+ * with a running sum a column. The heights are blurred at radii of w / 200 and w / 40 texels (at least 2 and 4): the
+ * same ground at any side.
+ */
+function reliefJob(spec: TexelSet, relief: Relief, w: number, h: number): PaintJob {
+  if (spec.maps !== 3) throw new Error('a relief set has three maps: albedo, normal, and cavity with roughness');
+  const n = w * h, out = new Uint8Array(n * 4 * 3);
+  const height = new Float32Array(n), rough = new Uint8Array(n);
+  const r1 = Math.max(2, Math.round(w / 200)), r2 = Math.max(4, Math.round(w / 40));
+  const across1 = new Float32Array(n), across2 = new Float32Array(n);
+  const down1 = new Float64Array(w), down2 = new Float64Array(w);
+  const [c0, c1] = relief.cavity;
+  const o: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0, a: 1 };
+  let lo = Infinity, hi = -Infinity, span = 0, k = 0;
+
+  const albedo = (y: number): void => {
+    for (let x = 0; x < w; x++) {
+      o.h = 0;
+      o.r = o.g = o.b = 0;
+      o.ro = spec.rough;
+      o.a = 1;
+      spec.paint((x + 0.5) / w, (y + 0.5) / h, o);
+      const i = y * w + x, j = i * 4;
+      out[j] = to8(o.r);
+      out[j + 1] = to8(o.g);
+      out[j + 2] = to8(o.b);
+      out[j + 3] = to8(o.a);
+      height[i] = o.h;
+      rough[i] = to8(Math.fround(o.ro));
+      const hv = height[i];
+      if (hv < lo) lo = hv;
+      if (hv > hi) hi = hv;
+    }
+  };
+  const blurAcross = (y: number): void => {
+    boxRow(height, across1, w, y, r1);
+    boxRow(height, across2, w, y, r2);
+  };
+  // The slope to the neighbours either side, each wrapped across the seam, in metres a metre: the painted range is
+  // `depth` metres, and neighbours stand 2 · metres / w apart. A field with no range is flat, at full height.
+  const normal = (y: number): void => {
+    if (y === 0) {
+      span = hi - lo;
+      k = relief.depth / (2 * (spec.metres / w)) / Math.max(1e-6, span);
+    }
+    const row = y * w, above = wrap(y - 1, h) * w, below = wrap(y + 1, h) * w;
+    for (let x = 0; x < w; x++) {
+      let nx = (height[row + wrap(x - 1, w)] - height[row + wrap(x + 1, w)]) * k;
+      let ny = (height[above + x] - height[below + x]) * k;
+      let nz = 1;
+      const len = Math.hypot(nx, ny, nz);
+      nx /= len;
+      ny /= len;
+      nz /= len;
+      const j = (n + row + x) * 4;
+      out[j] = to8(nx * 0.5 + 0.5);
+      out[j + 1] = to8(ny * 0.5 + 0.5);
+      out[j + 2] = to8(nz * 0.5 + 0.5);
+      out[j + 3] = span > 0 ? to8((height[row + x] - lo) / span) : 255;
+    }
+  };
+  // Shade where the height lies under its blurs: a near hollow (a joint, a pit) and a wide one (a course set back).
+  const cavity = (y: number): void => {
+    if (y === 0) {
+      for (let x = 0; x < w; x++) {
+        let a1 = 0, a2 = 0;
+        for (let t = -r1; t <= r1; t++) a1 += across1[wrap(t, h) * w + x];
+        for (let t = -r2; t <= r2; t++) a2 += across2[wrap(t, h) * w + x];
+        down1[x] = a1;
+        down2[x] = a2;
+      }
+    }
+    const next1 = wrap(y + r1 + 1, h) * w, last1 = wrap(y - r1, h) * w, next2 = wrap(y + r2 + 1, h) * w, last2 = wrap(y - r2, h) * w;
+    for (let x = 0; x < w; x++) {
+      const b1 = Math.fround(down1[x] / (2 * r1 + 1)), b2 = Math.fround(down2[x] / (2 * r2 + 1));
+      down1[x] += across1[next1 + x] - across1[last1 + x];
+      down2[x] += across2[next2 + x] - across2[last2 + x];
+      const i = y * w + x, hv = height[i];
+      const shade = span > 0 ? (Math.max(0, b1 - hv) * c0 + Math.max(0, b2 - hv) * c1) / span : 0;
+      const j = (2 * n + i) * 4;
+      out[j] = to8(1 - Math.min(0.8, shade));
+      out[j + 1] = rough[i];
+      out[j + 2] = 0;
+      out[j + 3] = 255;
+    }
+  };
+
+  const units = 4 * h;
+  let unit = 0;
+  return {
+    out,
+    step() {
+      if (unit >= units) return false;
+      const pass = Math.floor(unit / h), y = unit - pass * h;
+      if (pass === 0) albedo(y);
+      else if (pass === 1) blurAcross(y);
+      else if (pass === 2) normal(y);
+      else cavity(y);
       unit++;
       return unit < units;
     },
