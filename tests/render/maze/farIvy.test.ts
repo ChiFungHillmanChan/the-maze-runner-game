@@ -4,7 +4,8 @@ import { DIRS } from '../../../src/core/grid';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import {
-  CURTAIN_REPEAT, CURTAIN_SHARE, CURTAIN_STRIP, CURTAIN_TAPER, IVY_CLIMB, IVY_DROP, ivyGeo, ivyMaterial, ivyReach,
+  CURTAIN_RAG, CURTAIN_RAG_UP, CURTAIN_REPEAT, CURTAIN_SHARE, CURTAIN_STRIP, CURTAIN_TAPER, IVY_CLIMB, IVY_DROP, curtainShare, ivyGeo,
+  ivyMaterial, ivyReach,
 } from '../../../src/render/maze/farIvy';
 import { fixtureLayout, ivyReach as layoutReach } from '../../../src/render/maze/pure/layout';
 import { layoutTexture } from '../../../src/render/maze/stone';
@@ -19,6 +20,15 @@ const std = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShade
 const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s as never, null as never); return s; };
 const lt = layoutTexture(fixtureLayout().layout);
 const box = (g: THREE.BufferGeometry): THREE.Box3 => (g.computeBoundingBox(), g.boundingBox!.clone());
+/** The shader's curtainHash, in JS (doubles for its floats: the same spread). */
+const fract = (x: number): number => x - Math.floor(x);
+const curtainHash = (x: number, y: number): number => {
+  let q = [fract(x * 0.1031), fract(y * 0.1031), fract(x * 0.1031)];
+  const d = q[0] * (q[1] + 33.33) + q[1] * (q[2] + 33.33) + q[2] * (q[0] + 33.33);
+  q = q.map((v) => v + d);
+  return fract((q[0] + q[1]) * q[2]);
+};
+const stripped = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
 describe('how far the ivy reaches', () => {
   test('ivy drops 14 to 29 m and climbs 3 to 9 m, the same for a face every time, without the seeded stream', () => {
@@ -109,35 +119,85 @@ describe('the curtain\'s material', () => {
   });
 
   test('the strips are the mockup\'s curtain cards: about 0.6 m across, about 0.3 m apart, inset from the card\'s edges, shorter to them', () => {
-    expect(CURTAIN_STRIP).toBe(0.6); expect(CURTAIN_TAPER).toBe(0.45); expect(CURTAIN_SHARE).toEqual([0.85, 1]);
+    expect(CURTAIN_STRIP).toBe(0.6); expect(CURTAIN_TAPER).toBe(0.45);
     const fs = compiled(ivyMaterial(new Surfaces('high', null), lt)).fragmentShader;
     expect(fs).toContain('const float CURTAIN_STRIP = 0.6;');
     expect(fs).toContain('n = max( 1.0, floor( 2.0 * w / CURTAIN_STRIP + 0.5 ) - 1.0 ), pitch = w / ( n + 1.0 );');
     expect(fs).toContain('textureGrad( map,'); // one mip for a strip's texel however its neighbour lies: no seam
-    expect(fs).toContain('curtainStrip( c.x, 0.0, n, pitch, gx, gy, down, ragA )');
-    expect(fs).toContain('curtainStrip( c.x - 0.5, 1.0, n, pitch, gx, gy, down, ragB )');
-    expect(fs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')).not.toMatch(/\bhalf\b/); // a word GLSL ES keeps for itself
+    expect(fs).toContain('curtainStrip( c.x, 0.0, n, pitch, gx, gy, down, ragA, seed )');
+    expect(fs).toContain('curtainStrip( c.x - 0.5, 1.0, n, pitch, gx, gy, down, ragB, seed )');
+    expect(stripped(fs)).not.toMatch(/\bhalf\b/); // a word GLSL ES keeps for itself
     // today's widths (IVY_W 2.6 m at scale 0.7 to 1.3): 5 to 10 strips, each 0.58 to 0.62 m
     for (const w of [1.82, 2.6, 3.38]) {
       const n = Math.max(1, Math.round((2 * w) / CURTAIN_STRIP) - 1), pitch = w / (n + 1);
       expect(2 * pitch).toBeGreaterThan(0.55); expect(2 * pitch).toBeLessThan(0.65);
     }
   });
+
+  test('no two strips repeat in step: each reads the curtain at its own phase down it, so a face is no lattice a pitch across', () => {
+    const fs = compiled(ivyMaterial(new Surfaces('high', null), lt)).fragmentShader;
+    expect(fs).toContain('textureGrad( map, vec2( u, down / CURTAIN_COPY + curtainHash( vec2( k + 0.75, seed ) ) ), gx, gy )');
+    // the phases spread over the copy: across a face's strips, and from face to face
+    for (const seed of [0, 13, 512, 1023].map((s) => s * (97 / 1024))) {
+      const phases = Array.from({ length: 10 }, (_, k) => curtainHash(k + 0.75, seed));
+      expect(new Set(phases.map((p) => Math.round(p * 50))).size, `seed ${seed}: ${phases}`).toBeGreaterThan(6);
+      expect(Math.max(...phases) - Math.min(...phases)).toBeGreaterThan(0.5);
+      for (let k = 1; k < 10; k++) expect(Math.abs(phases[k] - phases[k - 1])).toBeGreaterThan(1e-3); // neighbours differ
+    }
+  });
+
+  test('a curtain\'s hashes take a whole-number seed, the same in every pixel of it: the varying is rounded, never hashed raw', () => {
+    const s = compiled(ivyMaterial(new Surfaces('high', null), lt)), vs = stripped(s.vertexShader), fs = stripped(s.fragmentShader);
+    expect(vs).toContain('vCurtainSeed = floor( curtainHash3( curtainM[ 3 ].xyz ) * 1024.0 );');
+    expect(fs).toContain('float seed = floor( vCurtainSeed + 0.5 ) * ( 97.0 / 1024.0 );');
+    // the fragment reads the varying once, rounded: its declaration and that line
+    expect(fs.match(/vCurtainSeed/g)).toHaveLength(2);
+    expect(fs).not.toContain('vCurtainSeed * 97.0');
+    for (const use of ['curtainHash( vec2( k, seed ) )', 'curtainHash( vec2( k + 0.5, seed + 3.0 ) )', 'seed + 5.0 ) ) < 0.5']) expect(fs).toContain(use);
+  });
+
+  test('a strip hangs 0.4 to 1 of the reach, most of them long, as the mockup\'s strands do', () => {
+    expect(CURTAIN_SHARE).toEqual({ least: 0.4, power: 0.4 });
+    expect(curtainShare(0)).toBeCloseTo(0.4, 9); expect(curtainShare(1)).toBeCloseTo(1, 9);
+    const shares = Array.from({ length: 1000 }, (_, i) => curtainShare((i + 0.5) / 1000)).sort((a, b) => a - b);
+    expect(shares[500]).toBeGreaterThan(0.8); expect(shares[500]).toBeLessThan(0.9); // the strands' median, 0.84
+    const fs = compiled(ivyMaterial(new Surfaces('high', null), lt)).fragmentShader;
+    expect(fs).toContain('const float CURTAIN_LEAST = 0.4;'); expect(fs).toContain('const float CURTAIN_POWER = 0.4;');
+    expect(fs).toContain('float share = CURTAIN_LEAST + ( 1.0 - CURTAIN_LEAST ) * pow( curtainHash( vec2( k + 0.5, seed + 3.0 ) ), CURTAIN_POWER );');
+  });
+
+  test('turned over to climb, a curtain\'s top is a shallow fringe, not needles: its ragged edge is shallower than a hanging foot\'s', () => {
+    expect(CURTAIN_RAG).toBe(1.6); expect(CURTAIN_RAG_UP).toBeLessThan(CURTAIN_RAG / 2);
+    const s = compiled(ivyMaterial(new Surfaces('high', null), lt));
+    expect(s.vertexShader).toContain('vCurtainRag = curtainM[ 1 ].y < 0.0 ? CURTAIN_RAG_UP : CURTAIN_RAG;');
+    expect(s.vertexShader).toContain(`const float CURTAIN_RAG_UP = ${CURTAIN_RAG_UP};`);
+    // the strips' feet and the stone's own foot at the card's length both take the card's depth
+    expect(s.fragmentShader).toContain('t.a *= 1.0 - smoothstep( len - 0.2 - rag * vCurtainRag, len - rag * vCurtainRag, down );');
+    expect(s.fragmentShader).toContain('diffuseColor.a *= 1.0 - smoothstep( len - 0.2 - rag * vCurtainRag, len - rag * vCurtainRag, down );');
+    expect(stripped(s.fragmentShader)).not.toContain('rag * 1.6');
+    // which is which: a hung card's y column points up, a climbing one's (turned over) down
+    const hung = new THREE.Matrix4().compose(new THREE.Vector3(0, 29.62, 0), new THREE.Quaternion(), new THREE.Vector3(2.6, 20, 1));
+    const climb = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI)), new THREE.Vector3(2.6, 6, 1));
+    expect(hung.elements[5]).toBeGreaterThan(0); expect(climb.elements[5]).toBeLessThan(0);
+  });
 });
 
 describe('how much of the wall the curtain hides, near and far, against the mockup\'s', () => {
   // Face on, at the pictures' 1890 px high and the game's 70° fov, on a face 2.6 m wide hanging 22 m; the curtain's own card
   // painted whole at High, read through its mips (curtainCoverage.ts).
-  test('under the coping it hides what the mockup\'s curtain cards hide, at 3, 9 and 30 m alike; down the face, what its whole ivy hides', () => {
+  test('under the coping it hides what the mockup\'s curtain cards hide, at 3, 9 and 30 m alike; down the face, band by band, what its whole ivy hides', () => {
     const r = curtainCoverage();
     for (const d of [3, 9, 30] as const) {
       expect(Math.abs(r.ours[d].top - r.mockup[d].top), `${d} m: ours ${r.ours[d].top}, the mockup's ${r.mockup[d].top}`).toBeLessThan(0.06);
       // it never thins with distance, so the near leaves never take over from less than the far curtain shows
       expect(Math.abs(r.ours[d].top - r.ours[3].top)).toBeLessThan(0.02); expect(Math.abs(r.ours[d].whole - r.ours[3].whole)).toBeLessThan(0.02);
-      // Down the whole drop it carries the mockup's ivy, curtains and strands (whose leaves the near detail draws only a
-      // share of), not just the curtain cards, which stop at 0.3 to 0.8 of the drop.
-      expect(r.ours[d].whole).toBeGreaterThan(r.mockup[d].whole);
-      expect(Math.abs(r.ours[d].whole - r.mockupIvy[d].whole), `${d} m: ours ${r.ours[d].whole}, the mockup's ivy ${r.mockupIvy[d].whole}`).toBeLessThan(0.1);
+      // Down the face it carries the mockup's ivy, curtains and strands (whose leaves the near detail draws only a share of,
+      // and only below LEAF_TOP), not just the curtain cards, which stop at 0.3 to 0.8 of the drop: every 4 m band within
+      // 0.07 of the mockup's whole ivy, so the face neither blocks in nor hems where the strands thin out.
+      r.ours[d].bands.forEach((b, i) => {
+        expect(Math.abs(b - r.mockupIvy[d].bands[i]), `${d} m, ${i * 4}–${i * 4 + 4} m down: ours ${b}, the mockup's ivy ${r.mockupIvy[d].bands[i]}`).toBeLessThan(0.07);
+      });
+      expect(Math.abs(r.ours[d].whole - r.mockupIvy[d].whole)).toBeLessThan(0.03);
     }
   });
 });

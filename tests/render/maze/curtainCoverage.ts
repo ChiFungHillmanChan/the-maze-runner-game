@@ -1,7 +1,7 @@
 import { mulberry32 } from '../../../src/render/gfx/paint/noise';
 import { setJob, setShape } from '../../../src/render/gfx/paint/pbr';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
-import { CURTAIN_REPEAT, CURTAIN_SHARE, CURTAIN_STRIP, CURTAIN_TAPER } from '../../../src/render/maze/farIvy';
+import { CURTAIN_RAG, CURTAIN_REPEAT, CURTAIN_STRIP, CURTAIN_TAPER, curtainShare } from '../../../src/render/maze/farIvy';
 
 // A test helper: how much of a wall an ivy curtain hides, seen face on from 3, 9 and 30 m, ours (one card a face, laid in
 // strips by farIvy's shader) against the approved mockup's (`hang`'s curtain cards, M.ivyCurtain). Both wear the same painted
@@ -71,25 +71,29 @@ function lodAt(d: number, tu: number, tv: number): number {
 const smoothstep = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** A smooth stand-in for the shader's ragged foot (the noise's blue along the face), 0..1. */
 const ragAt = (x: number, salt: number): number => 0.5 + 0.3 * Math.sin(x * 5.1 + salt * 2.3) + 0.2 * Math.sin(x * 13.7 + salt);
-const footCut = (len: number, rag: number, down: number): number => 1 - smoothstep(len - 0.2 - rag * 1.6, len - rag * 1.6, down);
+const footCut = (len: number, rag: number, down: number, depth = CURTAIN_RAG): number => 1 - smoothstep(len - 0.2 - rag * depth, len - rag * depth, down);
 /** A stand-in for the shader's strip hash: any even spread gives the same coverage. */
-const hashOf = (k: number, salt: number): number => { const r = mulberry32((k * 7919 + salt * 104729) | 0); r(); return r(); };
+const hashOf = (k: number, salt: number, seed: number): number => { const r = mulberry32((k * 7919 + salt * 104729 + seed * 15485863) | 0); r(); return r(); };
 
-/** Ours at (x, down): farIvy's strips (n a pitch apart, inset a pitch), two layers, each cut at its own length, the card at DROP. */
-function oursAt(mips: Mips, x: number, down: number, lod: number): number {
+/**
+ * Ours at (x, down) on the face of `seed`: farIvy's strips (n a pitch apart, inset a pitch), two layers, each at its own
+ * phase down the texture and cut at its own length (`share` of the reach by its hash, tapered), the card at DROP.
+ */
+function oursAt(mips: Mips, x: number, down: number, lod: number, seed: number, share: (h: number) => number): number {
   const n = Math.max(1, Math.round((2 * FACE_W) / CURTAIN_STRIP) - 1), pitch = FACE_W / (n + 1), half = FACE_W / 2;
-  const c = (x + half) / (2 * pitch), v = down / CURTAIN_REPEAT;
+  const c = (x + half) / (2 * pitch);
   let best = 0;
   for (const [s, layer] of [[c, 0], [c - 0.5, 1]] as const) {
     const j = Math.floor(s), k = 2 * j + layer;
     if (j < 0 || k > n - 0.5) continue;
     let u = s - j;
-    if (hashOf(k, 1) < 0.5) u = 1 - u;
+    if (hashOf(k, 1, seed) < 0.5) u = 1 - u;
+    const v = down / CURTAIN_REPEAT + hashOf(k, 4, seed);
     const e = Math.min(Math.abs(pitch * (k + 1) - half) / half, 1);
-    const len = DROP * (1 - CURTAIN_TAPER * e * e) * (CURTAIN_SHARE[0] + (CURTAIN_SHARE[1] - CURTAIN_SHARE[0]) * hashOf(k, 2));
-    best = Math.max(best, sample(mips, u, v - Math.floor(v), lod) * footCut(len, ragAt(x, layer), down));
+    const len = DROP * (1 - CURTAIN_TAPER * e * e) * share(hashOf(k, 2, seed));
+    best = Math.max(best, sample(mips, u, v - Math.floor(v), lod) * footCut(len, ragAt(x + seed, layer), down));
   }
-  return best * footCut(DROP, ragAt(x, 7), down);
+  return best * footCut(DROP, ragAt(x + seed, 7), down);
 }
 
 interface Card { centre: number; width: number; len: number }
@@ -191,9 +195,9 @@ type ByDistance = Record<3 | 9 | 30, Coverage>;
 
 /**
  * Ours, the mockup's curtain cards (M.ivyCurtain) and the mockup's whole ivy on a face (its curtains and its strands' leaves,
- * an estimate) at 3, 9 and 30 m; the mockup's the mean of MOCK_SEEDS faces.
+ * an estimate) at 3, 9 and 30 m, each the mean of MOCK_SEEDS faces. `share` is farIvy's unless a fit asks for another.
  */
-export function curtainCoverage(): { ours: ByDistance; mockup: ByDistance; mockupIvy: ByDistance } {
+export function curtainCoverage(share: (h: number) => number = curtainShare): { ours: ByDistance; mockup: ByDistance; mockupIvy: ByDistance } {
   const mips = curtainMips();
   const ours = {} as ByDistance, mockup = {} as ByDistance, mockupIvy = {} as ByDistance;
   const strands = Array.from({ length: MOCK_SEEDS }, (_, s) => mockStrands(s * 53 + 11, STEP));
@@ -204,8 +208,7 @@ export function curtainCoverage(): { ours: ByDistance; mockup: ByDistance; mocku
   };
   for (const d of [3, 9, 30] as const) {
     const n = Math.max(1, Math.round((2 * FACE_W) / CURTAIN_STRIP) - 1), lod = lodAt(d, (256 * (n + 1)) / (2 * FACE_W), 768 / CURTAIN_REPEAT);
-    const o = measure((x, y) => oursAt(mips, x, y, lod) >= 0.5);
-    ours[d] = { top: round3(o.top), whole: round3(o.whole), bands: o.bands.map(round3) };
+    ours[d] = mean(Array.from({ length: MOCK_SEEDS }, (_, s) => measure((x, y) => oursAt(mips, x, y, lod, s * 17 + 5, share) >= 0.5)));
     const cards = Array.from({ length: MOCK_SEEDS }, (_, s) => mockCards(s * 31 + 7));
     mockup[d] = mean(cards.map((c) => measure((x, y) => mockAt(mips, c, x, y, d) >= 0.5)));
     mockupIvy[d] = mean(cards.map((c, s) => measure((x, y) => stranded(s, x, y) || mockAt(mips, c, x, y, d) >= 0.5)));
