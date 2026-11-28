@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  CORE_AT, CORE_COLOR, CORE_R, HUSK_H, LIGHT_AT, NECK_Y, SH_X, SH_Y, TILE_ROOT, TILE_STONE,
+  BURY, CORE_AT, CORE_COLOR, CORE_R, HUSK_H, LIGHT_AT, NECK_Y, SH_X, SH_Y, TILE_ROOT, TILE_STONE,
 } from '../../../src/render/husk/pure/frame';
 import { huskShape } from '../../../src/render/husk/shape';
 
@@ -102,17 +102,53 @@ test('the halo is a unit card', () => {
 
 test('it is built once a session', () => expect(huskShape()).toBe(huskShape()));
 
-test('the frame is the game\'s: husk.ts and storyProps.ts hold the same green, husk.ts the same core, light, shoulders and bury', () => {
+/**
+ * How `src` holds frame.ts's export `name`, under its own name `local`: 'import' when it imports it from frame.ts (in any
+ * form, `name` or `name as local`), its own literal's numbers when it declares `local` itself (so the check reads values,
+ * not formatting), or null when it has neither (a name it no longer has cannot drift).
+ */
+function heldBy(src: string, name: string, local: string): 'import' | number[] | null {
+  for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'[./]*husk\/pure\/frame'/g)) {
+    const names = m[1].split(',').map((n) => n.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]);
+    if (names.includes(name)) return 'import';
+  }
+  const own = new RegExp(`(?:const|,)\\s*${local}\\s*=\\s*((?:[^;,(]|\\([^)]*\\))*)`).exec(src);
+  if (!own) return null;
+  return [...own[1].matchAll(/(?<![\w.])-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)/g)].map((n) => Number(n[0]));
+}
+
+test('heldBy reads a frame name as imported, as its own literal\'s numbers, or as absent', () => {
+  const imported = "import { BURY, CORE_COLOR, LIGHT_AT as LIGHT } from './husk/pure/frame';\nconst LIGHT_AT = new THREE.Vector3(...LIGHT);";
+  expect(heldBy(imported, 'CORE_COLOR', 'CORE_COLOR')).toBe('import');
+  expect(heldBy(imported, 'LIGHT_AT', 'LIGHT_AT')).toBe('import');
+  expect(heldBy(imported, 'BURY', 'BURY')).toBe('import');
+  const own = 'const CORE_COLOR = 0xbfff9a;\nconst CORE_AT = new THREE.Vector3(0, 1.68, -0.15);\nconst SHOULDER_Y = 1.97;\nconst BURY = 2.7;';
+  expect(heldBy(own, 'CORE_COLOR', 'CORE_COLOR')).toEqual([0xbfff9a]);
+  expect(heldBy(own, 'CORE_AT', 'CORE_AT')).toEqual([0, 1.68, -0.15]);
+  expect(heldBy(own, 'SH_Y', 'SHOULDER_Y')).toEqual([1.97]);
+  expect(heldBy(own, 'BURY', 'BURY')).toEqual([2.7]);
+  expect(heldBy(own, 'SH_X', 'SHOULDER_X')).toBeNull();
+  expect(heldBy('export const SH_X = 0.26, SH_Y = 1.97;', 'SH_Y', 'SH_Y')).toEqual([1.97]);
+});
+
+test('the frame is the game\'s: husk.ts holds frame.ts\'s green, core, light, shoulders and bury, by import, as the same values, or not at all; storyProps.ts the same green', () => {
   const read = (f: string) => readFileSync(new URL(`../../../src/render/${f}`, import.meta.url), 'utf8');
   const husk = read('husk.ts'), story = read('storyProps.ts');
-  const green = `const CORE_COLOR = 0x${CORE_COLOR.toString(16)};`;
-  expect(husk).toContain(green);
-  expect(story).toContain(green);
-  const at = (v: readonly number[]) => `new THREE.Vector3(${v.join(', ')})`;
-  expect(husk).toContain(at(CORE_AT));
-  expect(husk).toContain(at(LIGHT_AT));
-  expect(husk).toContain(`SHOULDER_Y = ${SH_Y};`);
-  expect(husk).toContain(`SHOULDER_X = ${SH_X};`);
-  expect(husk).toContain('BURY = 2.7;');
+  const names: readonly (readonly [string, string, readonly number[]])[] = [
+    ['CORE_COLOR', 'CORE_COLOR', [CORE_COLOR]], ['CORE_AT', 'CORE_AT', CORE_AT], ['LIGHT_AT', 'LIGHT_AT', LIGHT_AT],
+    ['SH_Y', 'SHOULDER_Y', [SH_Y]], ['SH_X', 'SHOULDER_X', [SH_X]], ['BURY', 'BURY', [BURY]],
+  ];
+  const seen: string[] = [];
+  for (const [name, local, want] of names) {
+    const held = heldBy(husk, name, local);
+    seen.push(`${name}: ${Array.isArray(held) ? 'own' : held ?? 'none'}`);
+    if (Array.isArray(held)) expect(held, `husk.ts's own ${local}`).toEqual([...want]);
+    else expect([null, 'import']).toContain(held);
+  }
+  console.log(`husk.ts holds the frame as ${seen.join(', ')}`);
+  // The story's core is the same green, held either way, never left out.
+  const green = heldBy(story, 'CORE_COLOR', 'CORE_COLOR');
+  expect(green).not.toBeNull();
+  if (green !== 'import') expect(green).toEqual([CORE_COLOR]);
   expect(NECK_Y).toBe(2.12);
 });
