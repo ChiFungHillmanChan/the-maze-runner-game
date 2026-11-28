@@ -4,13 +4,16 @@ import * as THREE from 'three';
 // surface's normal further as the surface turns from the sun. One set of pieces, so the two programs cannot drift apart:
 // the GLSL scale and its uniform, the one line of three's shadowmap_vertex they change, and the one uTermK holder.
 
-/** uTermK: the least that clears the woven hatch a face casts on itself where it turns side-on to the sun (1 m, High). */
+/** uTermK: the least that clears the woven hatch the head's skull casts on the skin where it turns side-on to the sun (1 m, High). */
 export const TERMINATOR_K = 5;
 
 /**
- * Every body's and every face layer's one uTermK holder, set here once. The shadow terminator: smooth normals on a coarse
- * head meet the sun side-on, where a push along the light moves the depth not at all, so the sun lookup moves out along
- * its normal further as it turns from the sun, to 1 + TERMINATOR_K times three's normalBias side-on and turned away.
+ * Every body's and every face layer's one uTermK holder, set here once. The shadow terminator: the sun's map holds the
+ * body's skull (the face layer casts nothing into it), and smooth normals on that coarse head meet the sun side-on, where
+ * a push along the light moves the depth not at all. So a receiver's sun lookup moves out along its normal further as it
+ * turns from the sun, to 1 + TERMINATOR_K times three's normalBias side-on and turned away. A face part (a lid, the nose) is a
+ * receiver standing off the skull with its own normal, so its N.L does not measure the skull's slope to the sun: the same
+ * scale clears the skull's hatch from it less well than from the skin (see the face layer's own k, when it has one).
  */
 export const TERM_K: THREE.IUniform<number> = { value: TERMINATOR_K };
 

@@ -106,7 +106,7 @@ const FACE_UNIFORMS = {
   uFaceWhite: { value: new THREE.Color(0xe6e0d6) },
   uFacePupil: { value: new THREE.Color(0x050403) },
   uFaceLip: { value: new THREE.Color(0x8a3a34) },
-  uTermK: TERM_K, // the one holder the bodies share too (terminator.ts): a lid or the nose turns from the sun as skin does
+  uTermK: TERM_K, // the one holder the bodies share too (terminator.ts): the sun's map holds the skull's depth, which the lids and nose receive
 };
 
 const glslFloat = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));

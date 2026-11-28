@@ -667,6 +667,7 @@ test("the face's sun shadow is looked up further out along the normal as a lid o
 });
 
 test("the face program's text, with the terminator's lines taken out, is what it was before; only those lines changed", () => {
+  expect(THREE.REVISION).toBe('187'); // the hashes are of r187's shaders: a new three needs them taken again, with the lines out
   const chunk = THREE.ShaderChunk.shadowmap_vertex, plain = chunk;
   const s = compiled(new FaceLayer(1).mesh.material as THREE.Material);
   const decl = `${TERMINATOR_PARS}\n`;
