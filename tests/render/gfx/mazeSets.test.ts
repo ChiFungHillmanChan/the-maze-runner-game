@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { MAZE_SETS, WALL_COURSE, courses, detailPainter, flagPainter, rockPainter, wallPainter, type Block } from '../../../src/render/gfx/paint/mazeSets';
 import { mulberry32 } from '../../../src/render/gfx/paint/noise';
-import type { Texel, TexelPainter, TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { standIns, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { setKey, setKeys } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { WORKER_PAINT_MS, paintWait } from '../../../src/render/gfx/textureBank';
@@ -113,6 +113,9 @@ test('the sets are what look C gives them: sizes, metres and relief (the mockup\
   }
   for (const name of RELIEF) expect(MAZE_SETS[name].data, name).toBeUndefined();
   expect((MAZE_SETS.mazenoise as TexelSet).relief).toBeUndefined();
+  // The noise stands in at its painted mean in every channel, alpha too: its macro channel reads 0.5, not 1.
+  expect(standIns(MAZE_SETS.mazenoise)).toEqual([[119, 109, 125, 128]]);
+  for (const name of RELIEF) expect(standIns(MAZE_SETS[name])[0][3], name).toBe(255); // opaque, no joint (F-19)
   expect(setKey('mazenoise', 'low')).toBe('mazenoise@512');
 });
 
@@ -204,7 +207,7 @@ describe.each(NAMES)('%s', (name) => {
 
   test("its flat colour is its painted mean within 6, and a relief set's roughness its painted roughness", () => {
     const px = at128(name), spec = MAZE_SETS[name] as TexelSet;
-    for (let k = 0; k < 3; k++) expect(Math.abs(mean(px, n, 0, k) - spec.flat[k]), `channel ${k}`).toBeLessThanOrEqual(6);
+    for (let k = 0; k < spec.flat.length; k++) expect(Math.abs(mean(px, n, 0, k) - spec.flat[k]), `channel ${k}`).toBeLessThanOrEqual(6);
     if (spec.relief) expect(Math.abs(mean(px, n, 2, 1) / 255 - spec.rough)).toBeLessThan(0.03);
   });
 

@@ -22,10 +22,12 @@ export type TexelPainter = (u: number, v: number, o: Texel) => void;
  * size: the side (its width) at Texture quality High. height: the height at that size, where it is not square; the
  * shape is kept at any side. fixed: the same size at every quality. data: its map holds numbers, not colour (no colour
  * space). clear: it stands in clear (alpha 0) until painted, as a card always does: a sprite drawn with its alpha.
- * flat: the stand-in colour, 0..255, the painted mean.
+ * flat: the stand-in colour, 0..255, the painted mean; and for a texel set whose alpha is data (a channel of noise), a
+ * fourth value, the alpha it stands in at, its painted mean too.
  */
 interface Common {
-  size: number; height?: number; fixed?: true; data?: true; clear?: true; flat: readonly [number, number, number];
+  size: number; height?: number; fixed?: true; data?: true; clear?: true;
+  flat: readonly [number, number, number] | readonly [number, number, number, number];
 }
 
 /**
@@ -77,14 +79,15 @@ export function setShape(spec: SetSpec, side: number): PaintShape {
 }
 
 /**
- * The set's stand-in texel for each of its maps, until it is painted: its flat colour, clear for a card or a set marked
- * `clear` (an opaque one would draw a tree, a flame or a puff of smoke as a solid square) and opaque otherwise; a normal
- * facing straight out (a relief's at full height); its roughness as grey, or a relief's as no cavity and its roughness.
+ * The set's stand-in texel for each of its maps, until it is painted: its flat colour, at its flat alpha where it has
+ * one, else clear for a card or a set marked `clear` (an opaque one would draw a tree, a flame or a puff of smoke as a
+ * solid square) and opaque otherwise; a card always clear; a normal facing straight out (a relief's at full height);
+ * its roughness as grey, or a relief's as no cavity and its roughness.
  */
 export function standIns(spec: SetSpec): Rgba[] {
   const [r, g, b] = spec.flat;
   if (spec.kind === 'card') return [[r, g, b, 0]];
-  const out: Rgba[] = [[r, g, b, spec.clear ? 0 : 255]];
+  const out: Rgba[] = [[r, g, b, spec.flat.length === 4 ? spec.flat[3] : spec.clear ? 0 : 255]];
   if (spec.maps > 1) out.push([128, 128, 255, 255]);
   if (spec.maps > 2) {
     const ro = to8(spec.rough);
@@ -320,7 +323,7 @@ function cardJob(spec: CardSet, w: number, h: number): PaintJob {
   const stampSteps = Math.max(0, Math.ceil(spec.count / STAMPS_PER_STEP));
   const units = stampSteps + h;
   let unit = 0;
-  let fill: readonly number[] | null = null;
+  let fill: readonly [number, number, number] | null = null;
   return {
     out,
     step() {
@@ -330,7 +333,7 @@ function cardJob(spec: CardSet, w: number, h: number): PaintJob {
         for (let i = unit * STAMPS_PER_STEP; i < end; i++) spec.stamp(i, rand, put);
       } else {
         // The clear texels take the mean colour of the opaque ones, so mipmaps never fringe (the mockup's foliageTex).
-        fill ??= open > 0 ? [Math.round(sr / open), Math.round(sg / open), Math.round(sb / open)] : spec.flat;
+        fill ??= open > 0 ? [Math.round(sr / open), Math.round(sg / open), Math.round(sb / open)] : [spec.flat[0], spec.flat[1], spec.flat[2]];
         const row = (unit - stampSteps) * w * 4;
         for (let j = row; j < row + w * 4; j += 4) {
           if (out[j + 3] !== 0) continue;

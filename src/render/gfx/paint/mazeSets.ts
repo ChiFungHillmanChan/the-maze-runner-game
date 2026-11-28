@@ -303,9 +303,10 @@ export const MAZE_SETS: Readonly<Record<string, SetSpec>> = {
   mazeflags: relief(1024, TILE, 0.05, [1.4, 1.0], 0.87, [115, 110, 99], flagPainter(9)),
   // Caps, plinths, quoins and rubble: dressed stone with no joints, 1.5 m a copy.
   mazerock: relief(512, 1.5, 0.022, [1.2, 1.0], 0.87, [158, 151, 137], rockPainter(5)),
-  // The shaders' weathering noise: data, the same 512 at every quality.
+  // The shaders' weathering noise: data, the same 512 at every quality. Its alpha is a channel of noise too, so it stands
+  // in at its mean, as the others do, not at 1.
   mazenoise: {
-    kind: 'texels', maps: 1, size: 512, fixed: true, data: true, metres: 1, strength: 0, rough: 1, flat: [119, 109, 125],
+    kind: 'texels', maps: 1, size: 512, fixed: true, data: true, metres: 1, strength: 0, rough: 1, flat: [119, 109, 125, 128],
     paint: detailPainter(13),
   },
 };

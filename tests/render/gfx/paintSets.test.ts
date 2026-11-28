@@ -368,6 +368,21 @@ test('a set marked clear stands in clear, as every card does, marked or not; any
   expect(standIns({ ...card, clear: true })).toEqual([[60, 90, 40, 0]]);
 });
 
+test("a texel set's flat may carry its stand-in's alpha, where its alpha is data; every other set's is as before", () => {
+  const noise: TexelSet = { ...step, maps: 1, data: true, flat: [1, 2, 3, 77] };
+  expect(standIns(noise)).toEqual([[1, 2, 3, 77]]); // a channel of noise stands in at its mean, not at 1
+  expect(standIns({ ...noise, clear: true })).toEqual([[1, 2, 3, 77]]);
+  expect(standIns({ ...step, flat: [1, 2, 3, 0] })[0]).toEqual([1, 2, 3, 0]);
+  const card: CardSet = { kind: 'card', size: 32, count: 1, seed: 1, flat: [60, 90, 40, 255], stamp: () => {} };
+  expect(standIns(card)).toEqual([[60, 90, 40, 0]]); // a card always stands in clear (P16)
+  // No set of the game's but the maze's noise carries one: each other stands in clear or opaque, as it did.
+  for (const [name, spec] of Object.entries(SETS)) {
+    const alpha = standIns(spec)[0][3];
+    if (name === 'mazenoise') expect(alpha).toBe(128);
+    else expect(alpha, name).toBe(spec.kind === 'card' || spec.clear ? 0 : 255);
+  }
+});
+
 test('the checker: four squares a side, the light ones raised and smoother; its stand-in is its painted mean', () => {
   const check = SETS.check as TexelSet;
   expect(check).toMatchObject({ kind: 'texels', maps: 3, size: 64, metres: 1, strength: 3, rough: 0.8 });
