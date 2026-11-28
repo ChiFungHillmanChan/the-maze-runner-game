@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config';
 import type { NpcId } from '../../people/cast';
 import { GATE_PAIRS, GATE_SCENES, type SceneId } from '../ids';
-import { readFor, type ActorMark, type At, type CamKey, type Scene, type SceneCue, type SubLine } from '../scene';
+import { atFace, readFor, type ActorMark, type At, type CamKey, type Scene, type SceneCue, type SubLine } from '../scene';
 
 // Act 1's scenes (Phase 4, beats 3 to 6): the first night, the four gate blocks, the runner test's intro and pass, the name's
 // flash, the welcome and the first run. Every position is an `At` from the place Act 1's beats (beats/act1.ts) cue the scene at,
@@ -59,7 +59,7 @@ const NIGHT_LINES = say(2.4, [
 ]);
 const MARA_FROM = NIGHT_LINES[1].t;
 /** A cut, from the player's eye a hand's width to the side, to whoever speaks next, just before they do. */
-const cutTo = (who: NpcId, line: SubLine): CamKey => ({ t: line.t - 0.2, eye: player({ right: 0.4 }), look: { ref: { npc: who } }, cut: true });
+const cutTo = (who: NpcId, line: SubLine): CamKey => ({ t: line.t - 0.2, eye: player({ right: 0.4 }), look: atFace({ ref: { npc: who } }), cut: true });
 
 const firstNight: Scene = {
   id: 'firstNight',
@@ -113,7 +113,7 @@ function gateScene(id: SceneId, pair: readonly [NpcId, NpcId], spoken: readonly 
   const keys: CamKey[] = [
     { t: 0, eye: player(), look: gate(5) },
     { t: 0.9, eye: player(), look: gate(GATE_STAND_FWD) },
-    ...lines.map((l): CamKey => ({ t: l.t - 0.25, eye: player(), look: stand(l.who as NpcId) })),
+    ...lines.map((l): CamKey => ({ t: l.t - 0.25, eye: player(), look: atFace(stand(l.who as NpcId)) })),
     { t: lines[lines.length - 1].t + 0.9, eye: gateEnd, look: gate(-CONFIG.GATES.placeIn, 6 * side(lines[lines.length - 1].who as NpcId)) },
     { t: GATE_LENGTH - 0.3, eye: gateEnd, look: gate(-12) },
   ];
@@ -163,6 +163,8 @@ const gate4 = gateScene(GATE_SCENES[3], pair4, [
 
 /** Mara's spot, ahead of the post along the course and a step toward the wall's side of it. */
 const MARA_AT = post(1.6, 1.4);
+/** The camera's aim at her face: `MARA_AT` itself is her mark, and keeps the standing eye. */
+const MARA_FACE = atFace(MARA_AT);
 /** Where the camera stands to see her: back from the post and to its other side. */
 const POST_VIEW = post(-1.4, -1.2);
 const DARK_OVER = 0.5;
@@ -190,12 +192,12 @@ const testIntro: Scene = {
   cast: [{ who: 'mara', at: MARA_AT }],
   camera: [
     { t: 0, eye: player(), look: player({ fwd: 5 }) },
-    { t: 0.6, eye: POST_VIEW, look: MARA_AT, cut: true },
-    { t: 6, eye: POST_VIEW, look: MARA_AT },
+    { t: 0.6, eye: POST_VIEW, look: MARA_FACE, cut: true },
+    { t: 6, eye: POST_VIEW, look: MARA_FACE },
     { t: 8, eye: POST_VIEW, look: post(12, 2) },
     { t: 10.5, eye: POST_VIEW, look: post(12, 2) },
-    { t: 12, eye: POST_VIEW, look: MARA_AT },
-    { t: 20, eye: POST_VIEW, look: MARA_AT },
+    { t: 12, eye: POST_VIEW, look: MARA_FACE },
+    { t: 20, eye: POST_VIEW, look: MARA_FACE },
     { t: 23, eye: post(), look: post(8) },
     { t: 24.5, eye: post(), look: post(8) },
   ],
@@ -224,8 +226,8 @@ const testPass: Scene = {
   camera: [
     { t: 0, eye: player(), look: player({ fwd: 4 }) },
     { t: 2, eye: player(), look: { ref: 'player', fwd: 2.5, up: 0.9 } },
-    { t: 3.2, eye: POST_VIEW, look: MARA_AT, cut: true },
-    { t: 13, eye: POST_VIEW, look: MARA_AT },
+    { t: 3.2, eye: POST_VIEW, look: MARA_FACE, cut: true },
+    { t: 13, eye: POST_VIEW, look: MARA_FACE },
     { t: 15.5, eye: post(), look: post(8) },
   ],
   marks: [{ who: 'mara', t: 3.2, face: post() }, ...talking(PASS_LINES, ['mara'])],
@@ -323,8 +325,8 @@ const welcome: Scene = {
     { t: 0, eye: player(), look: player({ fwd: 5 }) },
     { t: 2.8, eye: player(), look: player({ fwd: 5 }) },
     { t: 4.2, eye: player(), look: player({ right: -6 }) },
-    { t: 6, eye: post(), look: post(CROWD_MIDDLE) },
-    { t: 21, eye: post(), look: post(CROWD_MIDDLE) },
+    { t: 6, eye: post(), look: atFace(post(CROWD_MIDDLE)) },
+    { t: 21, eye: post(), look: atFace(post(CROWD_MIDDLE)) },
   ],
   marks: [
     { who: 'mara', t: MARA_WELCOME_STARTS, to: MARA_WELCOME_TO, speed: MARA_WELCOME_SPEED, then: 'idle', face: post() },
@@ -353,6 +355,8 @@ const RUN_LINES = say(1, [
   ['mara', 'Then stay close.'],
 ]);
 const maraHeld = gate(-MARA_HELD_BACK);
+/** The camera's aim at her face; `maraHeld` is where she is placed, and keeps the standing eye. */
+const maraFace = atFace(maraHeld);
 
 const firstRun: Scene = {
   id: 'firstRun',
@@ -361,9 +365,9 @@ const firstRun: Scene = {
   cast: [{ who: 'mara', at: maraHeld }],
   // Mara, then out down the corridor, cutting between them as she speaks of the maze and back as she speaks of the gates.
   camera: [
-    { t: 0, eye: player(), look: maraHeld },
+    { t: 0, eye: player(), look: maraFace },
     { t: RUN_LINES[2].t - 0.1, eye: player(), look: gate(14), cut: true },
-    { t: RUN_LINES[4].t - 0.1, eye: player(), look: maraHeld, cut: true },
+    { t: RUN_LINES[4].t - 0.1, eye: player(), look: maraFace, cut: true },
     { t: RUN_LINES[6].t - 0.1, eye: player(), look: gate(14), cut: true },
   ],
   marks: [{ who: 'mara', t: 0.4, face: player() }, ...talking(RUN_LINES, ['mara']), { who: 'mara', t: RUN_LENGTH - 0.5, face: gate(14) }],

@@ -38,6 +38,18 @@ export interface AnchorCtx {
   site: SceneSite;
 }
 
+/**
+ * The people's measured eye line in metres above the feet, standing idle and sitting: the height a camera aims at to put a
+ * face mid-frame (a look's `up`). It is render's `EYE_LINE`, copied here because scene files never import render; a test
+ * keeps the two equal.
+ */
+export const FACE_UP: { readonly stand: number; readonly sit: number } = { stand: 1.49, sit: 1.31 };
+
+/** `at`, aimed at the face of a person standing (or sitting): for a camera's `look` only, never for a mark, a walk target or an eye. It returns a copy and replaces any `up` already on `at`. */
+export function atFace(at: At, pose: keyof typeof FACE_UP = 'stand'): At {
+  return { ...at, up: FACE_UP[pose] };
+}
+
 export interface Placed {
   x: number;
   y: number;

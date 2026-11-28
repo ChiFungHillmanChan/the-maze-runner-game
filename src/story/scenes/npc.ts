@@ -1,6 +1,6 @@
 import type { NpcId } from '../../people/cast';
 import type { SceneId } from '../ids';
-import type { CamKey, Scene } from '../scene';
+import { FACE_UP, type CamKey, type Scene } from '../scene';
 
 // The three personal stories' scenes (spec §11, "small scenes inside NPC stories"): Ewan finishes what is under the cloth,
 // Fen's grey goat has her kid, and Sol, who has not spoken to anyone, tells where the old pages went. Each plays at the
@@ -74,8 +74,8 @@ const storyFen: Scene = {
   // Down in the straw beside the kid, which is out of the shot: the scene is her face, and what she says to it.
   cast: [{ who: 'fen', at: { ref: { npc: 'fen' } }, motion: 'sit' }],
   camera: [
-    beside(0, 'fen', 0.7, 0.9),
-    beside(13, 'fen', 0.5, 0.9, 0.2),
+    beside(0, 'fen', 0.7, FACE_UP.sit),
+    beside(13, 'fen', 0.5, FACE_UP.sit, 0.2),
     beside(15.5, 'fen', 0.6, 1.4),
     handBack(FEN_LENGTH - COMES_ROUND),
     handBack(FEN_LENGTH),
@@ -106,8 +106,8 @@ const storySol: Scene = {
   // place beyond the camp: the pages are told about in three pairs, and who holds which is for the player to work out.
   cast: [{ who: 'sol', at: { ref: { npc: 'sol' } }, motion: 'sit' }],
   camera: [
-    beside(0, 'sol', 0.7, 1.0),
-    beside(20, 'sol', 0.45, 1.0, 0.2),
+    beside(0, 'sol', 0.7, FACE_UP.sit),
+    beside(20, 'sol', 0.45, FACE_UP.sit, 0.2),
     handBack(SOL_LENGTH - COMES_ROUND),
     handBack(SOL_LENGTH),
   ],

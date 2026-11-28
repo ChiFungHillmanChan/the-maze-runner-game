@@ -1,14 +1,22 @@
 import * as THREE from 'three';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
+import { blinkAmount, blinkSeed } from '../../src/people/faces';
 import { poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
-import { figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
-import { PeopleView, animTier, motionFor } from '../../src/render/people';
+import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
+import { BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
+import { FACE_KIND } from '../../src/render/figure/faceGeometry';
+import { FACE_KIND_LOOK, PUPIL_SINK, faceAnchor } from '../../src/render/figure/faceLayer';
+import { ATTIRE_LAYERS, PEOPLE_SETS } from '../../src/render/gfx/paint/peopleSets';
+import type { TexelSet } from '../../src/render/gfx/paint/pbr';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
+import { FACES_BY_TIER, PeopleView, SHADOW_CASTERS, animTier, motionFor } from '../../src/render/people';
 import type { Tier } from '../../src/render/quality';
-import { synthBody } from './synthBody';
+import { HIGH, LOW, drawCost, tell } from './drawCost';
+import { RIG_BONES, synthBody } from './synthBody';
 
 const { draw: DRAW } = CONFIG.PEOPLE;
 const TIERS: Tier[] = ['high', 'medium', 'low'];
@@ -27,12 +35,28 @@ function at(day: number, cs: number): TimePoint {
 const clip = (name: string, seconds = 1) =>
   new THREE.AnimationClip(name, seconds, [new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, seconds], [0, 1])]);
 
-/** A synthetic kit: every body the cast uses, and a clip for every motion but those left out. */
-function kit(without: Motion[] = []): CharacterKit {
+/**
+ * The rigged bodies' clip: `clip`'s turn of the Hips, and the Head's and both Fists' scale, from 1 to 1.1 over the clip,
+ * as a pack clip may set them. three's mixer writes a value only when it changes, so it changes all through: every step
+ * writes them, and a step that the proportions did not follow would leave them at the clip's.
+ */
+const riggedClip = (name: string, seconds = 1) =>
+  new THREE.AnimationClip(name, seconds, [
+    new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, seconds], [0, 1]),
+    ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, seconds], [1, 1, 1, 1.1, 1.1, 1.1])),
+  ]);
+
+/**
+ * A synthetic kit: every body the cast uses, and a clip for every motion but those left out. With `rig`, every body is
+ * synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }): a Head bone with both Fists, and a Face part on the
+ * Head, so everyone has a face; and its clips set the bones' scale (riggedClip).
+ */
+function kit(without: Motion[] = [], opts: { rig?: boolean } = {}): CharacterKit {
   const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const parts = opts.rig ? ['Skin', 'Shirt', 'Pants', 'Face'] : ['Skin', 'Shirt', 'Pants'];
   return {
-    bodies: new Map(BODY_IDS.map((id: BodyId) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants']))])),
-    clips: new Map(motions.filter((m) => !without.includes(m)).map((m) => [m, clip(m)])),
+    bodies: new Map(BODY_IDS.map((id: BodyId) => [id, prepareBody(synthBody(parts, opts))])),
+    clips: new Map(motions.filter((m) => !without.includes(m)).map((m) => [m, opts.rig ? riggedClip(m) : clip(m)])),
   };
 }
 
@@ -112,7 +136,8 @@ test('eighteen people cost eighteen draws', () => {
   const view = new PeopleView();
   view.setKit(k);
   let meshes = 0;
-  view.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes++; });
+  // One figure a person; the view's one other mesh is the face layer (its own tests, below).
+  view.traverse((o) => { if ((o as THREE.Mesh).isMesh && o !== view.faces.mesh) meshes++; });
   expect(meshes).toBe(CAST.length);
   expect(CAST).toHaveLength(18);
 
@@ -264,4 +289,416 @@ test('dispose frees each figure and leaves the kit whole', () => {
   expect(view.children).toHaveLength(0);
   expect(freed).toBe(0);
   expect(template.getAttribute('position')).toBeDefined();
+});
+
+// ---- Stage 4: dressed, proportioned, faced and blinking ---------------------------------------------------------------
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Everyone in CAST `dist` m from the eye, spread over the view ahead, standing. */
+const arc = (dist: number): NpcPose[] =>
+  CAST.map((d, i) => {
+    const a = (i / (CAST.length - 1) - 0.5) * 1.0;
+    return standing(d.id, Math.sin(a) * dist, -Math.cos(a) * dist);
+  });
+
+/** The player's eye `back` m south of the base centre (camera()'s, moved), looking north. */
+function cameraAt(back: number): THREE.PerspectiveCamera {
+  const c = camera();
+  c.position.z = back;
+  c.updateMatrixWorld(true);
+  return c;
+}
+
+const attr = (v: PeopleView, name: string) => v.faces.mesh.geometry.getAttribute(name) as THREE.InstancedBufferAttribute;
+const INSTANCED = ['aSkin', 'aHair', 'aIris', 'aBlinkFade'] as const;
+const bodyOf = (v: PeopleView, id: NpcId) => v.figure(id)!.mesh.material as THREE.MeshPhysicalMaterial;
+
+/** What three's onBeforeCompile makes of a MeshPhysicalMaterial: its shaders and the uniforms it hands the program. */
+function compiled(m: THREE.Material): { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> } {
+  const lib = THREE.ShaderLib.physical;
+  const s = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: THREE.UniformsUtils.clone(lib.uniforms) };
+  m.onBeforeCompile(s as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  return s;
+}
+/** A body material's uniforms: the holders themselves, so a later setFaceHidden shows in them. */
+const uniformsOf = (m: THREE.Material) => compiled(m).uniforms;
+const faceHidden = (v: PeopleView, id: NpcId): number => uniformsOf(bodyOf(v, id)).uFaceHidden.value as number;
+
+/** The bones the proportions scale on `id`'s figure, their scale in RIG_BONES order. */
+const scales = (v: PeopleView, id: NpcId): number[] => RIG_BONES.map((b) => v.figure(id)!.root.getObjectByName(b)!.scale.x);
+const PROPORTIONED = [PROPORTIONS.head, PROPORTIONS.fist, PROPORTIONS.fist];
+
+test('the face layer is there before any kit, and setKit keeps it and its material', () => {
+  const v = new PeopleView();
+  const { mesh } = v.faces, mat = mesh.material;
+  expect(mesh.parent).toBe(v);
+  expect(mesh.count).toBe(0);
+  v.setKit(kit([], { rig: true }));
+  v.setKit(kit([], { rig: true }));
+  expect(v.faces.mesh).toBe(mesh);
+  expect(mesh.material).toBe(mat);
+  expect(mesh.parent).toBe(v);
+});
+
+test('eighteen people near cost eighteen draws and one for their faces; far, eighteen', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
+  expect(v.faces.mesh.count).toBe(CAST.length);
+  // Every one of them is within draw.shadow, so the SHADOW_CASTERS nearest cast; the faces cast nothing.
+  expect(drawCost(v)).toMatchObject({ draws: CAST.length + 1, casting: SHADOW_CASTERS });
+  v.update(arc(40), camera(), 1 / 60, 'high');
+  expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
+  expect(v.faces.mesh.count).toBe(0);
+  expect(drawCost(v)).toMatchObject({ draws: CAST.length, casting: 0 });
+});
+
+test('bodies without a Head have no face and no scales', () => {
+  const v = new PeopleView();
+  v.setKit(kit());
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(v.faces.mesh.count).toBe(0);
+  expect(drawCost(v).draws).toBe(CAST.length);
+  for (const d of CAST) expect(faceHidden(v, d.id)).toBe(0);
+});
+
+test("the face distance is People detail's, told or by tier", () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  /** Rook alone, `dist` m out: his face's fade, 0 with no face put. */
+  const fadeAt = (dist: number, tier: Tier): number => {
+    v.update([standing('rook', 0, -dist)], camera(), 1 / 60, tier);
+    return v.faces.mesh.count === 0 ? 0 : attr(v, 'aBlinkFade').getY(0);
+  };
+  // Before any graphics values: the tier's distance (Low 8, Medium 15, High 25).
+  expect(fadeAt(7.5, 'low')).toBe(0.5);
+  expect(fadeAt(7.5, 'high')).toBe(1);
+  expect(fadeAt(14.5, 'medium')).toBe(0.5);
+  expect(fadeAt(8, 'low')).toBe(0);
+  // Told, the values' People detail wins over the tier.
+  tell(v, LOW);
+  expect(fadeAt(7.5, 'high')).toBe(0.5);
+  tell(v, HIGH);
+  expect(fadeAt(24.5, 'low')).toBe(0.5);
+  expect(fadeAt(25, 'low')).toBe(0);
+  expect(fadeAt(20, 'low')).toBe(1);
+});
+
+test('a hard cut from far to near shows the face on its first frame (Review Focus 1)', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const rook = standing('rook', 0, -3);
+  v.update([rook], cameraAt(57), 1 / 60, 'high'); // 60 m off: drawn, slow, no face
+  expect(v.figure('rook')!.root.visible).toBe(true);
+  expect(v.faces.mesh.count).toBe(0);
+  expect(faceHidden(v, 'rook')).toBe(0);
+  v.update([rook], cameraAt(-1), 1 / 60, 'high'); // the cut: 2 m off
+  expect(v.faces.mesh.count).toBe(1);
+  expect(attr(v, 'aBlinkFade').getY(0)).toBe(1);
+  expect(faceHidden(v, 'rook')).toBe(1);
+});
+
+test("the model's features hide only while the face is fully in", () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const at = (dist: number): [number, number] => {
+    v.update([standing('rook', 0, -dist)], camera(), 1 / 60, 'high');
+    return [v.faces.mesh.count === 0 ? 0 : attr(v, 'aBlinkFade').getY(0), faceHidden(v, 'rook')];
+  };
+  expect(at(10)).toEqual([1, 1]);
+  expect(at(24)).toEqual([1, 1]);
+  expect(at(24.5)).toEqual([0.5, 0]);
+  expect(at(24.999)[1]).toBe(0);
+  expect(at(30)).toEqual([0, 0]);
+  expect(at(10)).toEqual([1, 1]); // and back, from the camera alone
+});
+
+test('heads and fists are scaled after every mixer step, full, slow and coming into sight', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const cam = camera();
+  // On Low, 10 m is full and 30 m slow (draw.animate.low 20); Bram stands behind the eye.
+  const near = standing('rook', 0, -10), far = standing('pell', 1, -30), behind = standing('bram', 0, 10);
+  const stepped = new Map<NpcId, number>();
+  for (const id of ['rook', 'pell', 'bram'] as const) {
+    const mixer = v.figure(id)!.mixer, step = mixer.update.bind(mixer);
+    vi.spyOn(mixer, 'update').mockImplementation((dt: number) => {
+      const out = step(dt);
+      for (const x of scales(v, id)) expect(x).toBeGreaterThanOrEqual(1); // the clip has just set them, as a pack clip may
+      stepped.set(id, (stepped.get(id) ?? 0) + 1);
+      return out;
+    });
+  }
+  const frames = 4 * DRAW.slowEvery;
+  for (let k = 0; k < frames; k++) {
+    v.update([near, far, behind], cam, 1 / 60, 'low');
+    expect(scales(v, 'rook')).toEqual(PROPORTIONED);
+    expect(scales(v, 'pell')).toEqual(PROPORTIONED); // stepped this frame or not: nothing else writes them
+  }
+  expect(stepped.get('rook')).toBe(frames);
+  // The slow one steps at first sight (the view's first update) and on every slowEvery-th frame by its place in CAST.
+  const pell = CAST.findIndex((d) => d.id === 'pell');
+  const slowSteps = Array.from({ length: frames }, (_, k) => k + 1).filter((f) => f === 1 || (f + pell) % DRAW.slowEvery === 0).length;
+  expect(stepped.get('pell')).toBe(slowSteps);
+  expect(slowSteps).toBeLessThan(frames);
+  expect(stepped.has('bram')).toBe(false);
+  expect(scales(v, 'bram')).toEqual([1, 1, 1]);
+  // Bram comes into sight: he steps at once, and is scaled in that same update.
+  v.update([near, far, standing('bram', -1, -10)], cam, 1 / 60, 'low');
+  expect(stepped.get('bram')).toBe(1);
+  expect(scales(v, 'bram')).toEqual(PROPORTIONED);
+});
+
+test("the blink is the person's, on the view's own seconds", () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const cam = camera(), seed = blinkSeed('rook');
+  // A walker who has not moved holds its step (time stands still), and blinks all the same.
+  const rook = standing('rook', 0, -3, { gait: 'walk' });
+  v.update([rook], cam, 0, 'high');
+  const held = v.figure('rook')!.mixer.time;
+  let seconds = 0, shut = 0;
+  const dts = [0.0137, 0.021, 0.0083, 1 / 60, 0.033];
+  for (let k = 0; k < 900; k++) {
+    const dt = dts[k % dts.length];
+    seconds += dt;
+    v.update([rook], cam, dt, 'high');
+    const want = Math.fround(blinkAmount(seed, seconds));
+    expect(attr(v, 'aBlinkFade').getX(0)).toBe(want);
+    if (want > 0) shut++;
+  }
+  expect(seconds).toBeGreaterThan(12); // two blinks at least: they start 2 to 6 s apart
+  expect(shut).toBeGreaterThan(0);
+  expect(v.figure('rook')!.mixer.time).toBe(held);
+});
+
+test("every person wears the attire set's shared maps, and one program", () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const attire = sessionSurfaces().layers('attire');
+  const texts = new Set<string>();
+  for (const d of CAST) {
+    const m = bodyOf(v, d.id), s = compiled(m);
+    expect(m.customProgramCacheKey()).toBe(BODY_PROGRAM);
+    expect(s.uniforms.uAttireMap).toBe(attire.map);
+    expect(s.uniforms.uAttireNormal).toBe(attire.normalMap);
+    expect(s.uniforms.uAttireRough).toBe(attire.roughnessMap);
+    texts.add(`${s.vertexShader}\n${s.fragmentShader}`);
+  }
+  expect(texts.size).toBe(1);
+  // Role i reads the attire set's layer i: each role that reads a layer reads the one of its name.
+  const layerOf = { skin: 'skin', hair: 'hair', shirt: 'weave', trousers: 'twill', accent: 'leather' } as const;
+  for (const [role, layer] of Object.entries(layerOf)) expect(ATTIRE_LAYERS[ROLE_INDEX[role as keyof typeof layerOf]], role).toBe(layer);
+  // and the arrays hold the layers in ATTIRE_LAYERS's order: layer i stands in at that layer's own means.
+  const own = (PEOPLE_SETS.attire as TexelSet).layerStandIns!, data = attire.map.value.image.data as Uint8Array;
+  ATTIRE_LAYERS.forEach((_, i) => expect([...data.slice(4 * i, 4 * i + 3)]).toEqual([...own[i].flat]));
+});
+
+test("dispose frees the people's materials and the face layer; setKit frees only the people's", async () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const attire = sessionSurfaces().layers('attire');
+  const freed = new Set<THREE.Material>();
+  const watch = (): THREE.Material[] => CAST.map((d) => {
+    const m = bodyOf(v, d.id);
+    m.addEventListener('dispose', () => freed.add(m));
+    return m;
+  });
+  let faceMaterial = 0, faceGeometry = 0, arrays = 0;
+  (v.faces.mesh.material as THREE.Material).addEventListener('dispose', () => faceMaterial++);
+  v.faces.mesh.geometry.addEventListener('dispose', () => faceGeometry++);
+  for (const h of [attire.map, attire.normalMap, attire.roughnessMap]) h.value.addEventListener('dispose', () => arrays++);
+
+  // A new kit: the old figures come off at once and are freed when its compile settles, not before.
+  const first = watch(), firstRoots = CAST.map((d) => v.figure(d.id)!.root);
+  let compile!: () => void;
+  const compiled = new Promise<void>((done) => (compile = done));
+  v.setKit(kit([], { rig: true }));
+  v.holdUntil(compiled);
+  expect(firstRoots.some((r) => r.parent !== null)).toBe(false);
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(freed.size).toBe(0);
+  compile();
+  await compiled;
+  expect(first.every((m) => freed.has(m))).toBe(true);
+  // With no hold, a replaced kit's figures go at the second update: the first draws the new ones, so the program stays.
+  const second = watch();
+  v.setKit(kit([], { rig: true }));
+  expect(second.some((m) => freed.has(m))).toBe(false);
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(second.some((m) => freed.has(m))).toBe(false);
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(second.every((m) => freed.has(m))).toBe(true);
+  expect([faceMaterial, faceGeometry]).toEqual([0, 0]);
+
+  const third = watch();
+  v.dispose();
+  expect(third.every((m) => freed.has(m))).toBe(true);
+  expect([faceMaterial, faceGeometry]).toEqual([1, 1]);
+  expect(v.children).toHaveLength(0);
+  expect(arrays).toBe(0); // the attire arrays are the session's
+});
+
+/** `fn`'s text as it runs, its comments taken out. */
+const codeOf = (fn: unknown): string => String(fn).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+/** What makes an object in a method's own text: a spy cannot see `new` or a literal, so the text is read for them. */
+const ALLOCATES: readonly (readonly [string, RegExp])[] = [
+  ['new', /\bnew\s/],
+  ['an array literal', /(?:^|[=(,:?[!&|]|\breturn|\bconst|\blet)\s*\[/m],
+  ['an object literal', /(?:[=(,:?[]|\breturn)\s*\{/],
+  ['a closure', /=>|\bfunction\b/],
+  ['a spread', /\.\.\./],
+  ['a template string', /`/],
+  ['an iterator', /\bfor\s*\([^;)]*\bof\b/],
+  ['an allocating call', /\.(?:map|filter|slice|concat|forEach|reduce|flat|flatMap|entries|keys|values|sort)\(|\bArray\.from\b|\bObject\.(?:keys|values|entries|assign)\b/],
+];
+
+test('update makes nothing per frame', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const poses = arc(3), cam = camera();
+  v.update(poses, cam, 1 / 60, 'high'); // first sight
+  const held = [v.faces.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(v, n).array)];
+  // What it calls: no three object cloned, no random number.
+  const spies = [
+    vi.spyOn(THREE.Matrix4.prototype, 'clone'), vi.spyOn(THREE.Color.prototype, 'clone'), vi.spyOn(THREE.Vector3.prototype, 'clone'),
+    vi.spyOn(THREE.Quaternion.prototype, 'clone'), vi.spyOn(Math, 'random'),
+  ];
+  for (let k = 0; k < 100; k++) v.update(poses, cam, 1 / 60, 'high');
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  expect(v.faces.mesh.count).toBe(CAST.length);
+  held.forEach((a, i) => expect([v.faces.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(v, n).array)][i]).toBe(a));
+  // What it does itself, in every method a frame runs: nothing made, by `new`, a literal, a closure or a copy.
+  const proto = PeopleView.prototype as unknown as Record<string, unknown>;
+  for (const name of ['update', 'rank', 'shadowsAndFaces', 'hide']) {
+    const text = codeOf(proto[name]);
+    expect(text.length, name).toBeGreaterThan(20);
+    for (const [what, re] of ALLOCATES) expect(re.test(text), `${name} makes ${what}`).toBe(false);
+  }
+});
+
+test('the reading for what makes an object finds each kind in a method', () => {
+  const finds = (body: string): string[] => ALLOCATES.filter(([, re]) => re.test(codeOf(`m(a) { ${body} }`))).map(([what]) => what);
+  expect(finds('const v = new THREE.Vector3();')).toEqual(['new']);
+  expect(finds('const x = [a.dist];')).toEqual(['an array literal']);
+  expect(finds('g([a]);')).toEqual(['an array literal']);
+  expect(finds('this.put({ at: a });')).toEqual(['an object literal']);
+  expect(finds('a.list.forEach((f) => f.go());')).toEqual(['a closure', 'an allocating call']);
+  expect(finds('g(...a);')).toEqual(['a spread']);
+  expect(finds('g(`${a}`);')).toEqual(['a template string']);
+  expect(finds('for (const f of a) f.go();')).toEqual(['an iterator']);
+  // What makes nothing: index reads and writes, destructuring an object, a loop by index, comments.
+  expect(finds('const { head } = a.face; a.r[a.n++] = a.l[0]; for (let i = 0; i < a.n; i++) if (a.l[i]) g(a.l[i]); // [new] {x}')).toEqual([]);
+});
+
+test('a setKit and dispose leave no figure in the ranking', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  const ranked = (v as unknown as { ranked: unknown[] }).ranked;
+  expect(ranked.filter((f) => f !== null)).toHaveLength(CAST.length);
+  v.setKit(kit([], { rig: true }));
+  expect(ranked.every((f) => f === null)).toBe(true);
+  v.update(arc(3), camera(), 1 / 60, 'high');
+  expect(ranked.filter((f) => f !== null)).toHaveLength(CAST.length);
+  v.dispose();
+  expect(ranked.every((f) => f === null)).toBe(true);
+});
+
+test("figures and faces stay hidden until the kit's compile settles (ruling (a))", async () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const rook = [standing('rook', 0, -3)];
+  let compile!: () => void;
+  const compiled = new Promise<void>((done) => (compile = done));
+  v.holdUntil(compiled);
+  v.update(rook, camera(), 1 / 60, 'high');
+  expect(v.figure('rook')!.root.visible).toBe(false);
+  expect(v.faces.mesh.count).toBe(0);
+  expect(v.mixersStepped).toBe(0);
+  compile();
+  await compiled;
+  v.update(rook, camera(), 1 / 60, 'high');
+  expect(v.figure('rook')!.root.visible).toBe(true);
+  expect(v.faces.mesh.count).toBe(1);
+  // A later hold takes over: the earlier one settling (here, failing) does not let anyone show; a failed compile, the
+  // latest, still lets them.
+  let fail!: (e: Error) => void, pass!: () => void;
+  const stale = new Promise<void>((_, no) => (fail = no)), latest = new Promise<void>((_, no) => (pass = () => no(new Error('compile'))));
+  v.holdUntil(stale);
+  v.holdUntil(latest);
+  fail(new Error('stale'));
+  await stale.catch(() => {});
+  v.update(rook, camera(), 1 / 60, 'high');
+  expect([v.figure('rook')!.root.visible, v.faces.mesh.count]).toEqual([false, 0]);
+  pass();
+  await latest.catch(() => {});
+  v.update(rook, camera(), 1 / 60, 'high');
+  expect([v.figure('rook')!.root.visible, v.faces.mesh.count]).toEqual([true, 1]);
+});
+
+test("faces go on nearest first, each at its head as posed this frame", () => {
+  const k = kit([], { rig: true });
+  const v = new PeopleView();
+  v.setKit(k);
+  const anchorOf = (id: NpcId) => faceAnchor(v.figure(id)!.mesh, k.bodies.get(npcDef(id).body)!)!;
+  /** Where `id`'s face should be now: their head's world matrix, brought up to date here, times their anchor. */
+  const faceOf = (id: NpcId) => {
+    const root = v.figure(id)!.root;
+    root.updateMatrixWorld(true);
+    return root.getObjectByName('Head')!.matrixWorld.clone().multiply(anchorOf(id));
+  };
+  const instance = (i: number) => new THREE.Matrix4().fromArray(v.faces.mesh.instanceMatrix.array, 16 * i);
+  /** The instance matrices are float32: equal to that. */
+  const same = (a: THREE.Matrix4, b: THREE.Matrix4): boolean => a.elements.every((x, i) => Math.abs(x - b.elements[i]) <= 1e-6 * Math.max(1, Math.abs(x)));
+  const poses = [standing('rook', 0, -5), standing('pell', 1, -3), standing('mara', -1, -4)];
+  v.update(poses, camera(), 1 / 60, 'high');
+  expect(v.faces.mesh.count).toBe(3);
+  // Nearest first: Pell (3.2 m), Mara (4.1 m), Rook (5 m).
+  (['pell', 'mara', 'rook'] as const).forEach((id, i) => expect(same(instance(i), faceOf(id)), id).toBe(true));
+  // Rook steps a metre east and turns: his face goes with him in the same update, not a frame late.
+  const was = new THREE.Vector3().setFromMatrixPosition(instance(2));
+  poses[0] = standing('rook', 1, -5, { yaw: 0.7 });
+  v.update(poses, camera(), 1 / 60, 'high');
+  const now = instance(2);
+  expect(same(now, faceOf('rook'))).toBe(true);
+  expect(new THREE.Vector3().setFromMatrixPosition(now).x - was.x).toBeGreaterThan(0.5);
+});
+
+test('on High the twelve nearest cast a shadow, ties by id', () => {
+  const v = new PeopleView();
+  v.setKit(kit());
+  const ids = CAST.map((d) => d.id), byId = [...ids].sort();
+  const casting = () => ids.filter((id) => v.figure(id)!.mesh.castShadow).sort();
+  // Everyone on one spot 5 m out: all as near, so the ids decide.
+  const poses = ids.map((id) => standing(id, 0, -5));
+  v.update(poses, camera(), 1 / 60, 'high');
+  expect(casting()).toEqual(byId.slice(0, SHADOW_CASTERS));
+  // The last by id steps a metre nearer: now the nearest, they cast, and the twelfth by id no longer does.
+  const last = byId.at(-1)!;
+  v.update(poses.map((p) => (p.id === last ? standing(last, 0, -4) : p)), camera(), 1 / 60, 'high');
+  expect(casting()).toEqual([...byId.slice(0, SHADOW_CASTERS - 1), last].sort());
+  // Beyond draw.shadow nobody casts, nor anyone off High.
+  v.update(ids.map((id) => standing(id, 0, -(DRAW.shadow + 1))), camera(), 1 / 60, 'high');
+  expect(casting()).toEqual([]);
+  v.update(poses, camera(), 1 / 60, 'medium');
+  expect(casting()).toEqual([]);
+});
+
+test("the face layer's vertex shader sinks the pupil as the lid shuts (PUPIL_SINK), and only the pupil", () => {
+  // Task 8 pins PUPIL_SINK through a CPU mirror of the vertex stage; this pins the shader's own line, so deleting it fails.
+  const v = new PeopleView();
+  const { vertexShader } = compiled(v.faces.mesh.material as THREE.Material);
+  expect(vertexShader).toContain('transformed.z -= aBlinkFade.x * FACE_SINK[ faceKindAt ];');
+  // The iris is not sunk: it stands only about 0.004 proud of the eye's white, so sunk with the pupil it would go behind
+  // the white's front, and the white would show through it as the lid comes down.
+  const sink = FACE_KIND_LOOK.map((_, k) => (k === FACE_KIND.pupil ? PUPIL_SINK : 0));
+  expect(sink.filter((x) => x > 0)).toEqual([PUPIL_SINK]);
+  expect(vertexShader).toContain(`const float FACE_SINK[ ${sink.length} ] = float[ ${sink.length} ]( ${sink.map((x) => (x === 0 ? '0.0' : String(x))).join(', ')} );`);
+});
+
+test('FACES_BY_TIER is the face distance on each tier, Low under Medium under High', () => {
+  expect(FACES_BY_TIER).toEqual({ low: 8, medium: 15, high: 25 });
 });

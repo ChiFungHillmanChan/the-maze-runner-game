@@ -43,7 +43,7 @@ export type ShotName =
   | 'shaft' | 'story-dark' | 'ending'
   | 'shaft-night' | 'core-prop-night' | 'vault-glyph-night' | 'exit-day'
   | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
-  | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream';
+  | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown';
 
 /**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
@@ -58,7 +58,7 @@ export const SHOTS: readonly ShotName[] = [
   'shaft', 'story-dark', 'ending',
   'shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day',
   'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast',
-  'people-dusk', 'people-sit', 'people-night', 'people-scream',
+  'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
 ];
 
 /**
@@ -824,6 +824,21 @@ function views(): Record<ShotName, View> {
       stand(game, eye.x, eye.z, eye.yaw, -0.15);
     }),
     'people-night': trio(NIGHT),
+    // A hatless head's crown (Mara lying, in the afternoon sun): from 0.9 m beyond her head, along her, looking down at it.
+    'people-crown': (game) => peopleAt(game, AFTERNOON, async () => {
+      const id = 'mara';
+      game.peopleSystem.stage('scene', [{ id, x: CAST_AT.x, z: CAST_AT.z - 5, yaw: 0, motion: 'lie' }]);
+      stand(game, CAST_AT.x, CAST_AT.z, 0, -0.3);
+      for (const from = performance.now(); performance.now() - from < 4000;) await nextFrame(); // she lies down
+      await frames(10);
+      const f = game.peopleSystem.view.figure(id)!;
+      f.root.updateMatrixWorld(true);
+      const at = (n: string) => f.root.getObjectByName(n)!.matrixWorld.elements;
+      const h = at('Head'), hip = at('Hips');
+      const dx = h[12] - hip[12], dz = h[14] - hip[14], len = Math.hypot(dx, dz) || 1;
+      const ex = h[12] + (dx / len) * 0.9, ez = h[14] + (dz / len) * 0.9;
+      stand(game, ex, ez, yawToward(ex, ez, h[12], h[14]), pitchTo(h[13], 0.9));
+    }),
     // The first night's scream, cut to Mara as she speaks: the player 3 m from her, facing her.
     'people-scream': (game) => peopleAt(game, NIGHT, () => {
       const line = SCENES.firstNight?.lines[1];

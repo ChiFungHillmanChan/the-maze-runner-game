@@ -607,3 +607,22 @@ test('a body without a Head bone gets no anchor, nor one without a Face part', (
   expect(faceAnchor(skinnedMeshes(makePerson(faced, PALETTE))[0], faced)).toBeInstanceOf(THREE.Matrix4);
   expect(faceAnchor(skinnedMeshes(makePerson(faceless, PALETTE))[0], faceless)).toBeNull();
 });
+
+test("the stand-ins reach the face program as Task 8's literals did: the skin and brow roughness and the brow tone, byte for byte", () => {
+  // Task 8 held the attire set's painted stand-ins as literals; the face layer now reads them from the set by layer name
+  // (layerStandIns). These are the only places they reach the program, each pinned to the literal it replaced, in the
+  // compiled text itself.
+  const OLD = { skinRough: 0.5548, hairRough: 0.5012, hairFlat: 244 };
+  const skin = ROLE_LOOK[ROLE_INDEX.skin].rough * OLD.skinRough, brow = ROLE_LOOK[ROLE_INDEX.hair].rough * OLD.hairRough;
+  const tone = 0.8 * new THREE.Color().setRGB(OLD.hairFlat / 255, 0, 0, THREE.SRGBColorSpace).r;
+  expect(FACE_KIND_LOOK[FACE_KIND.skin].rough).toBe(skin);
+  expect(FACE_KIND_LOOK[FACE_KIND.brow].rough).toBe(brow);
+  expect(BROW_TONE).toBe(tone);
+  const s = compiled(new FaceLayer(1).mesh.material as THREE.Material), text = `${s.vertexShader}\n${s.fragmentShader}`;
+  const rough = /const float FACE_ROUGH\[ \d+ \] = float\[ \d+ \]\(([^;]*)\);/.exec(text);
+  expect(rough).not.toBeNull();
+  const values = rough![1].split(',').map((x) => x.trim());
+  expect(values[FACE_KIND.skin]).toBe(String(skin));
+  expect(values[FACE_KIND.brow]).toBe(String(brow));
+  expect(text).toContain(`faceColour = aHair * ${tone.toFixed(4)};`);
+});
