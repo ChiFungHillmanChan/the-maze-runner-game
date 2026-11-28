@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TREES } from '../../core/baseLayout';
 import { mulberry32 } from '../../core/rng';
 import { makeAware } from '../gfx/aware';
 import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
@@ -13,7 +14,9 @@ import type { Vec3 } from './vec3';
 // mesh of count 0 draws nothing and still compiles at load):
 //   fireFlames  the flame cards, additive, over the fire;
 //   fireSparks  additive dots: embers on the logs, then sparks rising off the fire, then motes adrift round the yard;
-//   fireHaze    blended dots in the fog's colour: puffs of smoke from the fire and each chimney, then mist cards.
+//   fireHaze    blended dots in the fog's colour (read from the scene's own fog, so it follows the story's dark, then
+//               greyed a little so smoke reads): puffs of smoke from the fire and each chimney, then mist cards among the
+//               trees (a seeded pick of their places, or the caller's own points).
 // Every sprite is moved in its vertex shader from the session's one time uniform (WIND.uTime) and its own phase, so
 // nothing is done per frame and nothing carries history: the picture at a time is the same however the time was reached
 // (story rule 1). Each sprite's place and phase are baked at build from a seeded sequence, so the same place builds the
@@ -49,8 +52,8 @@ export const FIRE_MOTION = {
   mistWidth: 5,
   mistHeight: 1.8,
   mistTop: 0.8,
-  /** The mist lies within this far of the fire. */
-  mistReach: 28,
+  /** A card lies within this far, along and across, of the place it was picked at (a tree's). */
+  mistJitter: 1.5,
   /** Motes are adrift within this far of the fire and below this high; each wanders `moteWanderXZ` along and across and bobs `moteBob` up and down. */
   moteReach: 30,
   moteTop: 4,
@@ -58,7 +61,11 @@ export const FIRE_MOTION = {
   moteBob: 0.5,
 } as const;
 
-/** The flames' colour, 0xff5a10 times this: over 2.5 in its brightest channel, so where the bloom is on, they glow. */
+/**
+ * The flames' colour, 0xff5a10 times this: (4, 0.41, 0.02) in linear light, 1.14 in luminance. The bloom's high-pass reads
+ * luminance against its threshold (2.5), so one card does not pass it, two do not (2.29), and where three or more of the
+ * six overlap, the core does: the glow is in the middle of the flame, not round the fire.
+ */
 export const FIRE_GLOW = 4;
 
 /** The motes' brightness at each time of day, from the mockup's LOOKS.c.*.motes (0.25 by day, 0.5 at dusk, 0 at night). */
@@ -72,6 +79,20 @@ export const MIST_MAX = 0.25;
  * has risen a third of the way. It is added to the haze's colour (the fog's), which stays the fog's.
  */
 const FIRE_LIT = 0.25;
+
+/**
+ * The haze is the scene's fog colour, greyed by `SMOKE_GREY` of the way to its own luminance and dimmed to `SMOKE_GAIN`: the
+ * mockup's smoke (0xb8b4ae) is a little grey and a little under the fog's brightness, which is what lets it read against the
+ * sky. It follows the fog, so it follows the story's dark and the night; the fire's light is added on top (FIRE_LIT).
+ */
+export const SMOKE_GREY = 0.6;
+export const SMOKE_GAIN = 0.85;
+
+/** The haze's colour for a fog colour (linear r, g, b): what HAZE_FRAG computes, for the tests to pin. */
+export function smokeTint(fog: readonly [number, number, number]): [number, number, number] {
+  const l = 0.2126 * fog[0] + 0.7152 * fog[1] + 0.0722 * fog[2];
+  return [mix(fog[0], l, SMOKE_GREY) * SMOKE_GAIN, mix(fog[1], l, SMOKE_GREY) * SMOKE_GAIN, mix(fog[2], l, SMOKE_GREY) * SMOKE_GAIN];
+}
 
 /** A puff's most opaque (the mockup's smoke is 0.32 for C, from 22 puffs a column; here 14, so a little more). */
 const PUFF_ALPHA = 0.4;
@@ -138,6 +159,7 @@ varying vec4 vTint;
 #include <fog_pars_vertex>`;
 
 const FLAMES_VERT = `${PARS}
+uniform float uLit;
 attribute float aScale;
 ${FLICKER_GLSL}
 ${GROUND_RIGHT_GLSL}
@@ -155,6 +177,8 @@ void main() {
 	gl_Position = projectionMatrix * mvPosition;
 	vUv = uv;
 	vTint = vec4( k, 0.0, 0.0, 1.0 );
+	// An unlit fire (uLit 0) draws no flames.
+	if ( uLit <= 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 	#include <fog_vertex>
 }`;
 
@@ -177,6 +201,7 @@ const SPARKS_VERT = `#define SPARK_RISE ${f(FIRE_MOTION.sparkRise)}
 #define MOTE_BOB ${f(FIRE_MOTION.moteBob)}
 ${PARS}
 uniform float uMote;
+uniform float uLit;
 attribute float aKind;
 ${HASH_GLSL}
 void main() {
@@ -215,8 +240,8 @@ void main() {
 	vUv = uv;
 	// Near the eye a dot fades, so none ever fills the view.
 	vTint = vec4( rgb, alpha * smoothstep( 0.3, 1.5, - mvPosition.z ) );
-	// Motes of a night with no light are not drawn at all.
-	if ( aKind > 1.5 && uMote <= 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+	// Not drawn at all: motes of a night with no light, the embers and sparks of an unlit fire (uLit 0), and any dot too faint to see.
+	if ( ( aKind > 1.5 && uMote <= 0.0 ) || ( aKind < 1.5 && uLit <= 0.0 ) || vTint.a < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 	#include <fog_vertex>
 }`;
 
@@ -241,6 +266,7 @@ const HAZE_VERT = `#define PUFF_RISE ${f(FIRE_MOTION.puffRise)}
 ${PARS}
 uniform float uMist;
 uniform float uDark;
+uniform float uLit;
 attribute float aKind;
 ${GROUND_RIGHT_GLSL}
 void main() {
@@ -260,7 +286,7 @@ void main() {
 		mvPosition.xy += position.xy * size;
 		alpha = PUFF_ALPHA * smoothstep( 0.0, 0.08, a ) * ( 1.0 - smoothstep( 0.45, 1.0, a ) ) * smoothstep( 0.5, 3.0, - mvPosition.z );
 		// The fire's own smoke (kind 2) is lit by the fire in the dark, warm and fading as it rises.
-		if ( aKind > 1.5 ) lift = vec3( 1.0, 0.45, 0.15 ) * FIRE_LIT * uDark * pow( 1.0 - smoothstep( 0.0, 0.35, a ), 2.0 );
+		if ( aKind > 1.5 ) lift = vec3( 1.0, 0.45, 0.15 ) * FIRE_LIT * uDark * pow( 1.0 - smoothstep( 0.0, 0.35, a ), 2.0 ) * uLit;
 	} else {
 		// A card of mist, lying low and wide, drifting a little; it keeps its feet on the ground and turns to the eye.
 		float p = ph * 30.0;
@@ -272,18 +298,24 @@ void main() {
 	gl_Position = projectionMatrix * mvPosition;
 	vUv = uv;
 	vTint = vec4( lift, alpha );
-	// Mist of a day with none is not drawn at all.
-	if ( mist && uMist <= 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+	// Not drawn at all: mist of a day with none, and any puff or card too faint to see.
+	if ( ( mist && uMist <= 0.0 ) || alpha < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 	#include <fog_vertex>
 }`;
 
-const HAZE_FRAG = `uniform sampler2D uMap;
-uniform vec3 uHaze;
+const HAZE_FRAG = `#define SMOKE_GREY ${f(SMOKE_GREY)}
+#define SMOKE_GAIN ${f(SMOKE_GAIN)}
+uniform sampler2D uMap;
 varying vec2 vUv;
 varying vec4 vTint;
 #include <fog_pars_fragment>
 void main() {
-	gl_FragColor = vec4( uHaze + vTint.rgb, texture2D( uMap, vUv ).a * vTint.a );
+	// The scene's fog colour, as three hands it over (in the output space: decoded when that is not linear, as fogFirst does),
+	// so the haze follows the sky and the story's dark; greyed a little and dimmed, so smoke reads.
+	vec3 haze = fogColor;
+	if ( linearToOutputTexel( vec4( 0.5 ) ).r != 0.5 ) haze = sRGBTransferEOTF( vec4( fogColor, 1.0 ) ).rgb;
+	haze = mix( haze, vec3( dot( haze, vec3( 0.2126, 0.7152, 0.0722 ) ) ), SMOKE_GREY ) * SMOKE_GAIN;
+	gl_FragColor = vec4( haze + vTint.rgb, texture2D( uMap, vUv ).a * vTint.a );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 	#include <fog_fragment>
@@ -329,7 +361,8 @@ function sprites(p: Parts): THREE.InstancedMesh {
     transparent: true,
     depthWrite: false,
     depthTest: true,
-    side: THREE.DoubleSide,
+    // Every quad faces the eye counter-clockwise; a transparent DoubleSide would be drawn twice (BackSide, then FrontSide).
+    side: THREE.FrontSide,
     blending: p.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     fog: true,
   });
@@ -348,10 +381,12 @@ function sprites(p: Parts): THREE.InstancedMesh {
 
 /**
  * The fire at `at.fire` and smoke from each of `at.chimneys` (the tops of their stacks), over `s`'s sprite sets (the
- * session's by default). Everything is placed in the group's own frame, so keep the group at the origin. It draws as
- * High until told the graphics values, and as the sky it was last told; it hears both through makeAware.
+ * session's by default). `at.mist` is where mist may lie, as points on the ground: a seeded pick of FX.mist of them (a card
+ * a little off each, none twice while there are enough points); the base's trees (core/baseLayout) if it is left out.
+ * Everything is placed in the group's own frame, so keep the group at the origin. It draws as High until told the graphics
+ * values, lit, and as the sky it was last told; it hears the first two through makeAware, and `setFireLit` is the third.
  */
-export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[] }, s: Surfaces = sessionSurfaces()): FireFx {
+export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: readonly Vec3[] }, s: Surfaces = sessionSurfaces()): FireFx {
   const R = mulberry32(0x0f1e), { fire } = at, M = FIRE_MOTION;
   const flame = s.set('flame').map, dot = s.set('softdot').map;
 
@@ -389,43 +424,48 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[] }, s: Su
       haze.kind.push(k === 0 ? 2 : 0); // the fire's smoke is kind 2: the fire lights it
     }
   });
+  // The mist: a partial shuffle of the candidate places (the trees', or the caller's) takes FX.mist of them, a card lying a
+  // little off each; with fewer places than cards the shuffle goes round again.
+  const places: readonly Vec3[] = at.mist && at.mist.length > 0 ? at.mist : TREES.length > 0 ? TREES.map((t) => ({ x: t.x, y: 0, z: t.z })) : [fire];
+  const order = places.map((_, i) => i);
   for (let i = 0; i < FX.mist; i++) {
-    const a = R() * Math.PI * 2, r = M.mistReach * Math.sqrt(R());
-    haze.seed.push(fire.x + Math.cos(a) * r, fire.y + 0.25 + R() * (M.mistTop - 0.25 - 0.01), fire.z + Math.sin(a) * r, R());
+    const k = i % order.length;
+    if (k === 0) for (let j = order.length - 1; j > 0; j--) { const m = Math.floor(R() * (j + 1)); [order[j], order[m]] = [order[m], order[j]]; }
+    const o = places[order[k]];
+    haze.seed.push(o.x + (R() * 2 - 1) * M.mistJitter, o.y + 0.25 + R() * (M.mistTop - 0.25 - 0.01), o.z + (R() * 2 - 1) * M.mistJitter, R());
     haze.kind.push(1);
   }
   const puffTotal = sources.length * FX.puffs, hazeTotal = puffTotal + FX.mist, sparksTotal = FX.embers + FX.sparks + FX.motes;
 
-  // The glow: the flames' colour in linear light, 0xff5a10 times FIRE_GLOW. Its brightest channel is over 2.5.
+  // The glow: the flames' colour in linear light, 0xff5a10 times FIRE_GLOW (FIRE_GLOW's note says what the bloom makes of it).
   const glow = new THREE.Color(0xff5a10).multiplyScalar(FIRE_GLOW);
   const flamesMesh = sprites({
     name: 'fireFlames', foot: true, count: FLAMES, vertexShader: FLAMES_VERT, fragmentShader: FLAMES_FRAG, additive: true, order: 2,
-    uniforms: { uTime: WIND.uTime, uMap: { value: flame }, uColor: { value: glow } },
+    uniforms: { uTime: WIND.uTime, uMap: { value: flame }, uColor: { value: glow }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: flames.seed }, aScale: { itemSize: 1, data: flames.scale } },
   });
   const sparksMesh = sprites({
     name: 'fireSparks', foot: false, count: sparksTotal, vertexShader: SPARKS_VERT, fragmentShader: SPARKS_FRAG, additive: true, order: 3,
-    uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uMote: { value: MOTE_LEVEL.day } },
+    uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uMote: { value: MOTE_LEVEL.day }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: sparks.seed }, aKind: { itemSize: 1, data: sparks.kind } },
   });
-  const hazeColour = new THREE.Color();
   const hazeMesh = sprites({
     name: 'fireHaze', foot: false, count: hazeTotal, vertexShader: HAZE_VERT, fragmentShader: HAZE_FRAG, additive: false, order: 1,
-    uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uHaze: { value: hazeColour }, uMist: { value: 0 }, uDark: { value: 0 } },
+    uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uMist: { value: 0 }, uDark: { value: 0 }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: haze.seed }, aKind: { itemSize: 1, data: haze.kind } },
   });
-  const uMote = sparksMesh.material as THREE.ShaderMaterial, uHaze = hazeMesh.material as THREE.ShaderMaterial;
+  const uSparks = (sparksMesh.material as THREE.ShaderMaterial).uniforms, uHaze = (hazeMesh.material as THREE.ShaderMaterial).uniforms;
 
   const g = new THREE.Group() as FireFx;
   g.name = 'fireFx';
   g.add(hazeMesh, flamesMesh, sparksMesh);
   return makeAware(g, {
-    // Runs every frame the sky changes: it writes into the colour and the numbers there already, and makes nothing.
+    // Runs every frame the sky changes: it writes into numbers that are there already, and makes nothing. (The haze's colour is
+    // the scene's fog colour, which three hands the shader itself.)
     sky(sky) {
-      hazeColour.setHex(sky.fogColor);
-      uHaze.uniforms.uMist.value = mistLevel(sky);
-      uHaze.uniforms.uDark.value = darkness(sky);
-      uMote.uniforms.uMote.value = moteLevel(sky);
+      uHaze.uMist.value = mistLevel(sky);
+      uHaze.uDark.value = darkness(sky);
+      uSparks.uMote.value = moteLevel(sky);
     },
     // Low draws the flames and the embers; High everything. Counts only: the same meshes and materials, always shown.
     graphics(v) {
@@ -434,4 +474,14 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[] }, s: Su
       hazeMesh.count = high ? hazeTotal : 0;
     },
   });
+}
+
+/**
+ * Lights or darkens the fire: 1 (as built) draws it all; 0 draws no flames, embers or sparks, and the fire's smoke takes
+ * no light from it. The motes, the mist and the smoke itself are the sky's. It writes into three numbers already there and
+ * makes nothing, and every program holds the uniform from the start, so no program is built later. Task 13 says when.
+ * `graphics()` owns `fireSparks.count`, which the motes share; nothing else sets it.
+ */
+export function setFireLit(fx: FireFx, lit: number): void {
+  for (let i = 0; i < fx.children.length; i++) ((fx.children[i] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.uLit.value = lit;
 }

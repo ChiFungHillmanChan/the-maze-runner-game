@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
+// @ts-expect-error three's types do not cover this internal module; it is the one that hands a material its fog uniforms
+import { WebGLMaterials } from 'three/src/renderers/webgl/WebGLMaterials.js';
 import { CONFIG } from '../../../src/config';
-import { FIRE_BED, FIRE_GLOW, FIRE_MOTION, FX, MOTE_LEVEL, buildFireFx, darkness, mistLevel, moteLevel } from '../../../src/render/base/fire';
+import { TREES } from '../../../src/core/baseLayout';
+import { FIRE_BED, FIRE_GLOW, FIRE_MOTION, FX, MOTE_LEVEL, SMOKE_GAIN, SMOKE_GREY, buildFireFx, darkness, mistLevel, moteLevel, setFireLit, smokeTint } from '../../../src/render/base/fire';
 import { LOOK_TIMES } from '../../../src/dev/look';
 import { awareIn } from '../../../src/render/gfx/aware';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
@@ -9,6 +13,8 @@ import { WIND, setWindTime } from '../../../src/render/gfx/wind';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, drawCost, tell, tellSky } from '../drawCost';
 
+/** The haze's colour (linear) at noon and at the look page's dusk, as smokeTint gives it; pinned. */
+const NOON_TINT = [0.42368, 0.45192, 0.4738], DUSK_TINT = [0.33504, 0.24223, 0.21091];
 const AT = { fire: { x: 12, y: 0, z: 12 }, chimneys: [{ x: 0, y: 6, z: -20 }, { x: 20, y: 6, z: 0 }] };
 const surfaces = new Surfaces('high', null);
 const fx = buildFireFx(AT, surfaces);
@@ -23,7 +29,6 @@ const mat = (m: THREE.Object3D): THREE.ShaderMaterial => (m as THREE.Mesh).mater
 const uniform = <T>(m: THREE.Object3D, name: string): T => mat(m).uniforms[name].value as T;
 /** The brightest channel of the flames' colour, in linear light: what passes the bloom's threshold. */
 const brightest = (m: THREE.Object3D): number => { const c = uniform<THREE.Color>(m, 'uColor'); return Math.max(c.r, c.g, c.b); };
-const hazeColour = (root: THREE.Object3D): THREE.Color => uniform<THREE.Color>(named(root, 'fireHaze'), 'uHaze');
 const mistAlpha = (root: THREE.Object3D): number => uniform<number>(named(root, 'fireHaze'), 'uMist');
 const hazeDark = (root: THREE.Object3D): number => uniform<number>(named(root, 'fireHaze'), 'uDark');
 const moteAlpha = (root: THREE.Object3D): number => uniform<number>(named(root, 'fireSparks'), 'uMote');
@@ -59,16 +64,67 @@ test('until it is told, it draws as high: every sprite, and the one time-uniform
   expect(drawCost(fresh).draws).toBe(3);
 });
 
-test("the flames glow; the haze takes the fog's colour; the mist is gone by day", () => {
-  expect(brightest(named(fx, 'fireFlames'))).toBeGreaterThan(2.5);
+test('the flames glow, by luminance (what the bloom reads): one card is under 2.5, three overlapped are over', () => {
+  const flames = named(fx, 'fireFlames'), c = uniform<THREE.Color>(flames, 'uColor');
+  expect(brightest(flames)).toBeGreaterThan(2.5);
+  const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  expect(lum).toBeCloseTo(1.145, 2); // the bloom's threshold is 2.5 of luminance (finishPasses)
+  expect(lum).toBeLessThan(2.5);
+  expect(2 * lum).toBeLessThan(2.5);
+  expect(3 * lum).toBeGreaterThan(2.5);
+});
+
+test('the mist is gone by day, and a quarter at night', () => {
   const noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 }), night = skyAt({ day: 1, phase: 'night', t: 60 });
   tellSky(fx, noon);
-  expect(hazeColour(fx).getHex()).toBe(noon.fogColor);
   expect(mistAlpha(fx)).toBe(0);
   tellSky(fx, night);
-  expect(hazeColour(fx).getHex()).toBe(night.fogColor);
   expect(mistAlpha(fx)).toBeGreaterThan(0.2);
   expect(mistAlpha(fx)).toBeLessThanOrEqual(0.25);
+});
+
+test("the haze is the scene's fog colour, read from three's own fog uniform, so it follows the story's dark (I2)", () => {
+  const haze = named(fx, 'fireHaze'), m = mat(haze);
+  expect(m.fog).toBe(true);
+  expect(m.fragmentShader).toContain('vec3 haze = fogColor;');
+  expect(m.fragmentShader).toContain('sRGBTransferEOTF( vec4( fogColor, 1.0 ) )'); // decoded when the output is not linear, as fogFirst does
+  expect(Object.keys(m.uniforms)).not.toContain('uHaze'); // no colour of its own to disagree with the scene's
+  // three refreshes the fog uniforms of a fogged material from scene.fog: dimming that colour (dimLights) reaches the haze.
+  const wm = new WebGLMaterials({ outputColorSpace: THREE.SRGBColorSpace, getRenderTarget: () => null } as never, {} as never);
+  const fog = new THREE.FogExp2(0xb4c2cc, 0.005);
+  wm.refreshFogUniforms(m.uniforms, fog);
+  const lit = (m.uniforms.fogColor.value as THREE.Color).clone();
+  // Handed over in the output space (sRGB here), which the shader decodes: so read it back as sRGB.
+  const linear = (c: THREE.Color): THREE.Color => new THREE.Color().setRGB(c.r, c.g, c.b, THREE.SRGBColorSpace);
+  expect(lit.r).toBeCloseTo(0xb4 / 255, 3);
+  fog.color.multiplyScalar(0.05); // the story's darkest
+  wm.refreshFogUniforms(m.uniforms, fog);
+  const dim = m.uniforms.fogColor.value as THREE.Color;
+  expect(linear(dim).r).toBeCloseTo(linear(lit).r * 0.05, 4);
+  expect(linear(dim).b).toBeCloseTo(linear(lit).b * 0.05, 4);
+  // And the sky call does not write a colour of its own.
+  tellSky(fx, skyAt(LOOK_TIMES.dusk));
+  expect(Object.keys(m.uniforms)).not.toContain('uHaze');
+});
+
+test('the haze is the fog greyed a little and dimmed, as the mockup smoke is; pinned at noon and dusk, near black at night (I4)', () => {
+  const tint = (hex: number): [number, number, number] => {
+    const c = new THREE.Color(hex);
+    return smokeTint([c.r, c.g, c.b]);
+  };
+  expect([SMOKE_GREY, SMOKE_GAIN]).toEqual([0.6, 0.85]);
+  expect(mat(named(fx, 'fireHaze')).fragmentShader).toContain('#define SMOKE_GREY 0.6');
+  expect(mat(named(fx, 'fireHaze')).fragmentShader).toContain('#define SMOKE_GAIN 0.85');
+  const noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 }), dusk = skyAt(LOOK_TIMES.dusk), night = skyAt(LOOK_TIMES.night);
+  const pins: Array<[string, number, number[]]> = [['noon', noon.fogColor, NOON_TINT], ['dusk', dusk.fogColor, DUSK_TINT]];
+  for (const [name, hex, want] of pins) tint(hex).forEach((v, k) => expect(v, `${name}[${k}]`).toBeCloseTo(want[k], 4));
+  // Greyer than the fog (the channels closer together) and dimmer (each at most the fog's 0.85 of it or under), at noon and dusk.
+  for (const hex of [noon.fogColor, dusk.fogColor]) {
+    const c = new THREE.Color(hex), t = tint(hex);
+    expect(Math.max(...t) - Math.min(...t)).toBeLessThan((Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) * 0.5);
+    expect(Math.max(...t)).toBeLessThan(Math.max(c.r, c.g, c.b));
+  }
+  expect(Math.max(...tint(night.fogColor))).toBeLessThan(0.01); // night stays near black
 });
 
 test('the flame is 0xff5a10 four times over, and it is the flame set that the flames wear', () => {
@@ -105,18 +161,16 @@ test("the motes' brightness follows look C: 0.25 by day, 0.5 at dusk, none at ni
   expect(hazeDark(fx)).toBe(1);
   tellSky(fx, day);
   expect(hazeDark(fx)).toBe(0);
-  expect(hazeColour(fx).getHex()).toBe(day.fogColor); // and the haze's colour is the fog's all the same
   // Mist: none at the afternoon, some at dusk, most at night; never over a quarter.
   expect(mistLevel(day)).toBe(0);
   expect(mistLevel(dusk)).toBeGreaterThan(0.1);
   expect(mistLevel(night)).toBeCloseTo(0.25, 6);
 });
 
-test('telling the sky makes nothing: the same colour and numbers are written into, again and again', () => {
-  const haze = named(fx, 'fireHaze'), colour = hazeColour(fx), u = mat(haze).uniforms;
+test('telling the sky makes nothing: the same uniforms are written into, again and again', () => {
+  const haze = named(fx, 'fireHaze'), u = mat(haze).uniforms;
   const keys = Object.keys(u), values = keys.map((k) => u[k]);
   for (let i = 0; i < 50; i++) tellSky(fx, skyAt({ day: 1, phase: 'dusk', t: i * 5 }));
-  expect(hazeColour(fx)).toBe(colour);
   expect(Object.keys(mat(haze).uniforms)).toEqual(keys);
   keys.forEach((k, i) => expect(mat(haze).uniforms[k], k).toBe(values[i]));
   // It hears the sky and the graphics only: nothing is asked of it per frame, and there is no state to carry.
@@ -128,6 +182,7 @@ test('nothing writes depth or casts; every attribute is finite; the time uniform
   setWindTime(41.5);
   for (const m of meshes(fx)) {
     const material = mat(m);
+    expect(material.side, m.name).toBe(THREE.FrontSide); // a quad that faces the eye needs no back face (and a stock transparent DoubleSide draws twice)
     expect(material.depthWrite, m.name).toBe(false);
     expect(material.depthTest, m.name).toBe(true);
     expect(material.transparent, m.name).toBe(true);
@@ -182,7 +237,7 @@ test('the sparks hold embers first, then sparks, then motes, so `count` takes a 
   expect(haze).toHaveLength(FX.puffs * 3 + FX.mist);
 });
 
-test('where each thing starts: embers on the logs, puffs at the fire and each chimney, mist and motes round the fire', () => {
+test('where each thing starts: embers on the logs, puffs at the fire and each chimney, motes round the fire, mist among the trees', () => {
   const seed = attr(named(fx, 'fireSparks'), 'aSeed');
   for (let i = 0; i < FX.embers; i++) {
     const dx = seed.getX(i) - AT.fire.x, dz = seed.getZ(i) - AT.fire.z, y = seed.getY(i) - AT.fire.y;
@@ -200,11 +255,18 @@ test('where each thing starts: embers on the logs, puffs at the fire and each ch
   origins.forEach(([x, y, z], s) => {
     for (let i = s * FX.puffs; i < (s + 1) * FX.puffs; i++) expect([haze.getX(i), haze.getY(i), haze.getZ(i)], `puff ${i}`).toEqual([x, Math.fround(y), z]);
   });
+  // The mist lies among the trees (core/baseLayout's), a card a little off each, none at the same tree twice (I3).
+  const jitter = FIRE_MOTION.mistJitter, trees = TREES.map((t) => [t.x, t.z]), used = new Set<number>();
+  expect(trees.length).toBeGreaterThanOrEqual(FX.mist);
   for (let i = FX.puffs * 3; i < FX.puffs * 3 + FX.mist; i++) {
-    expect(haze.getY(i), `mist ${i}`).toBeGreaterThan(0);
+    const x = haze.getX(i), z = haze.getZ(i);
+    expect(haze.getY(i), `mist ${i}`).toBeGreaterThan(0.2);
     expect(haze.getY(i), `mist ${i}`).toBeLessThan(0.8);
-    expect(Math.hypot(haze.getX(i) - AT.fire.x, haze.getZ(i) - AT.fire.z), `mist ${i}`).toBeLessThanOrEqual(30);
+    const at = trees.findIndex(([tx, tz]) => Math.abs(tx - x) <= jitter + 1e-4 && Math.abs(tz - z) <= jitter + 1e-4);
+    expect(at, `mist ${i} is at a tree`).toBeGreaterThanOrEqual(0);
+    used.add(at);
   }
+  expect(used.size).toBe(FX.mist);
   // The phases spread over 0..1, so the puffs and sparks are not in step.
   for (const a of [seed, haze]) {
     const ph = Array.from({ length: a.count }, (_, i) => a.getW(i));
@@ -214,8 +276,33 @@ test('where each thing starts: embers on the logs, puffs at the fire and each ch
   }
 });
 
+test("the mist lies among the caller's own points when it gives them, picked by a seed; with fewer points than cards it goes round again (I3)", () => {
+  const points = Array.from({ length: 40 }, (_, i) => ({ x: 3 + (i % 8) * 10, y: 0, z: 5 + Math.floor(i / 8) * 10 }));
+  const a = buildFireFx({ ...AT, mist: points }, surfaces), b = buildFireFx({ ...AT, mist: points }, surfaces);
+  const seedA = attr(named(a, 'fireHaze'), 'aSeed'), seedB = attr(named(b, 'fireHaze'), 'aSeed'), j = FIRE_MOTION.mistJitter + 1e-4;
+  const from = (s: THREE.BufferAttribute, k: number): number => points.findIndex((p) => Math.abs(p.x - s.getX(k)) <= j && Math.abs(p.z - s.getZ(k)) <= j);
+  const first = FX.puffs * 3, picked = new Set<number>();
+  for (let i = first; i < first + FX.mist; i++) {
+    expect(seedA.getX(i)).toBe(seedB.getX(i)); // the same seed, the same pick
+    expect(from(seedA, i), `card ${i}`).toBeGreaterThanOrEqual(0);
+    picked.add(from(seedA, i));
+  }
+  expect(picked.size).toBe(FX.mist);
+  // Three points for twenty-four cards: eight at each.
+  const three = buildFireFx({ ...AT, mist: points.slice(0, 3) }, surfaces), s3 = attr(named(three, 'fireHaze'), 'aSeed'), tally = new Map<number, number>();
+  for (let i = first; i < first + FX.mist; i++) {
+    const k = points.slice(0, 3).findIndex((p) => Math.abs(p.x - s3.getX(i)) <= j && Math.abs(p.z - s3.getZ(i)) <= j);
+    expect(k).toBeGreaterThanOrEqual(0);
+    tally.set(k, (tally.get(k) ?? 0) + 1);
+  }
+  expect([...tally.values()]).toEqual([8, 8, 8]);
+  // None at all (an empty list) falls back to the trees, not to nothing.
+  expect(named(buildFireFx({ ...AT, mist: [] }, surfaces), 'fireHaze').count).toBe(FX.puffs * 3 + FX.mist);
+});
+
 test("the motion's numbers are the brief's: sparks rise 2.5 m, puffs 6 m, mist 5 m wide under 0.8 m", () => {
   expect(FIRE_MOTION).toMatchObject({ sparkRise: 2.5, puffRise: 6, mistWidth: 5, mistTop: 0.8, moteReach: 30, moteTop: 4 });
+  expect(Object.keys(FIRE_MOTION)).not.toContain('mistReach'); // the mist is among the trees, not within a reach of the fire
   const v = mat(named(fx, 'fireSparks')).vertexShader, h = mat(named(fx, 'fireHaze')).vertexShader;
   expect(v).toContain('#define SPARK_RISE 2.5');
   expect(h).toContain('#define PUFF_RISE 6.0');
@@ -232,4 +319,54 @@ test('the flame cards stand over the fire: six of them, each its own phase, none
   }
   expect(spots.size).toBe(6);
   expect(f.geometry.getAttribute('position').count).toBe(4); // a quad: one draw, two triangles a card
+});
+
+test('every quad faces the eye counter-clockwise, so FrontSide shows it (I1)', () => {
+  for (const m of meshes(fx)) {
+    const pos = m.geometry.getAttribute('position'), idx = m.geometry.index!;
+    for (let t = 0; t < idx.count; t += 3) {
+      const [a, b, c] = [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)];
+      const cross = (pos.getX(b) - pos.getX(a)) * (pos.getY(c) - pos.getY(a)) - (pos.getY(b) - pos.getY(a)) * (pos.getX(c) - pos.getX(a));
+      expect(cross, `${m.name} triangle ${t / 3}`).toBeGreaterThan(0); // +z, toward the eye
+    }
+  }
+  tell(fx, HIGH);
+  expect(drawCost(fx).draws).toBe(3); // drawCost counts a transparent DoubleSide material twice: this holds if one ever is
+  tell(fx, LOW);
+  expect(drawCost(fx).draws).toBe(2);
+  tell(fx, HIGH);
+});
+
+test('uLit lights or darkens the fire at no cost: every program holds it from the start, default lit (M3)', () => {
+  for (const m of meshes(fx)) {
+    expect(mat(m).uniforms.uLit.value, m.name).toBe(1);
+    expect(mat(m).vertexShader, m.name).toContain('uLit');
+  }
+  expect(mat(named(fx, 'fireFlames')).vertexShader).toContain('if ( uLit <= 0.0 ) gl_Position');
+  expect(mat(named(fx, 'fireSparks')).vertexShader).toContain('( aKind < 1.5 && uLit <= 0.0 )'); // embers and sparks, never the motes
+  const keys = meshes(fx).map((m) => mat(m).customProgramCacheKey()), counts = meshes(fx).map((m) => m.count), mats = meshes(fx).map((m) => m.material);
+  setFireLit(fx, 0);
+  for (const m of meshes(fx)) expect(mat(m).uniforms.uLit.value, m.name).toBe(0);
+  setFireLit(fx, 1);
+  for (const m of meshes(fx)) expect(mat(m).uniforms.uLit.value, m.name).toBe(1);
+  expect(meshes(fx).map((m) => m.count)).toEqual(counts);
+  expect(meshes(fx).map((m) => m.material)).toEqual(mats);
+  expect(meshes(fx).map((m) => mat(m).customProgramCacheKey())).toEqual(keys);
+  meshes(fx).forEach((m) => expect(m.visible).toBe(true));
+});
+
+test('faded quads are culled in the vertex shader, as the motes and the mist are (M1)', () => {
+  expect(mat(named(fx, 'fireHaze')).vertexShader).toContain('alpha < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 )');
+  expect(mat(named(fx, 'fireSparks')).vertexShader).toContain('vTint.a < 0.004 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 )');
+});
+
+test("the aware callbacks and setFireLit make nothing: no `new` in them (M4); graphics() owns the sparks' count", () => {
+  const src = readFileSync(new URL('../../../src/render/base/fire.ts', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const aware = src.slice(src.indexOf('return makeAware(g, {'));
+  expect(aware).toContain('sky(sky)');
+  expect(aware).toContain('graphics(v)');
+  expect(aware).toContain('function setFireLit');
+  expect(aware).not.toMatch(/\bnew\b|=>\s*\{|\bfunction\s*\(/); // no object, array nor closure made
+  expect(src.match(/\.count =/g)).toHaveLength(2); // the sparks' and the haze's counts, both in graphics()
+  expect(aware.match(/\.count =/g)).toHaveLength(2);
 });

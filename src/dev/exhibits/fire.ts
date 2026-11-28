@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { mulberry32 } from '../../core/rng';
 import { FIRE_BED, buildFireFx } from '../../render/base/fire';
 import { SEAT } from '../../render/characters';
+import type { Vec3 } from '../../render/base/vec3';
 import type { Exhibit } from '../exhibit';
 
 // The fire and the air (Task 10), over a plain ring of grey stones, a bed of ash, three seat logs at SEAT.height and two
@@ -23,58 +25,71 @@ const LIGHT = { colour: 0xff9a4a, intensity: 9, range: 11, height: 0.9 } as cons
 /** A seat log's size, as the game's fire seats are (render/base.ts's LOG_RADIUS and LOG_LENGTH). */
 const LOG = { radius: 0.13, length: 0.85, out: 2 } as const;
 
+/** Where the mist may lie: 24 places 3 to 9 m from the fire, among the stones and logs and the posts (a seeded scatter). */
+const MIST_PLACES = ((): Vec3[] => {
+  const R = mulberry32(0x316), out: Vec3[] = [];
+  for (let i = 0; i < 24; i++) {
+    const a = R() * Math.PI * 2, r = 3 + R() * 6;
+    out.push({ x: FIRE.x + Math.cos(a) * r, y: 0, z: FIRE.z + Math.sin(a) * r });
+  }
+  return out;
+})();
+
+/** The fire's stage: the stones, logs, posts, wall and light, and the effects over them. Shared by this page's two views. */
+export function buildFireStage(): THREE.Group {
+  const root = new THREE.Group();
+  const rock = new THREE.MeshStandardMaterial({ color: 0x6b655c, roughness: 0.9 });
+  const ash = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x4a3423, roughness: 0.9 });
+  const seat = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.9 });
+
+  for (let i = 0; i < STONES; i++) {
+    const a = (i / STONES) * Math.PI * 2;
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2), rock);
+    stone.position.set(FIRE.x + Math.cos(a) * RING_R, 0.1, FIRE.z + Math.sin(a) * RING_R);
+    stone.rotation.set(a, a * 2, 0);
+    stone.castShadow = stone.receiveShadow = true;
+    root.add(stone);
+  }
+  const bed = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.7, 0.04, 14), ash);
+  bed.position.set(FIRE.x, 0.02, FIRE.z);
+  root.add(bed);
+  // Logs crossed over the embers, in the bed the embers lie in.
+  for (const a of [0, 2.1, 4.2]) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 1.1, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a), wood);
+    log.position.set(FIRE.x, FIRE_BED.low + 0.1, FIRE.z);
+    log.castShadow = true;
+    root.add(log);
+  }
+  for (const a of [0.6, 2.6, 4.6]) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(LOG.radius, LOG.radius, LOG.length, 8, 1, false, Math.PI / 8).rotateZ(Math.PI / 2).rotateY(a), seat);
+    log.position.set(FIRE.x + Math.cos(a) * LOG.out, SEAT.height - LOG.radius, FIRE.z - Math.sin(a) * LOG.out);
+    log.castShadow = log.receiveShadow = true;
+    root.add(log);
+  }
+  for (const c of CHIMNEYS) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, c.y, 0.4), rock);
+    post.position.set(c.x, c.y / 2, c.z);
+    post.castShadow = post.receiveShadow = true;
+    root.add(post);
+  }
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(40, 14, 1), new THREE.MeshStandardMaterial({ color: 0x8a847a, roughness: 0.95 }));
+  wall.position.set(FIRE.x + 4, 7, WALL_Z);
+  wall.castShadow = wall.receiveShadow = true;
+  root.add(wall);
+  const light = new THREE.PointLight(LIGHT.colour, LIGHT.intensity, LIGHT.range, 2);
+  light.position.set(FIRE.x, LIGHT.height, FIRE.z);
+  light.castShadow = false;
+  root.add(light);
+
+  root.add(buildFireFx({ fire: FIRE, chimneys: CHIMNEYS, mist: MIST_PLACES }));
+  return root;
+}
+
 const exhibit: Exhibit = {
   name: 'fire',
   eye: [8, 1.7, 8],
   target: [12, 1, 12],
-  build() {
-    const root = new THREE.Group();
-    const rock = new THREE.MeshStandardMaterial({ color: 0x6b655c, roughness: 0.9 });
-    const ash = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x4a3423, roughness: 0.9 });
-    const seat = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.9 });
-
-    for (let i = 0; i < STONES; i++) {
-      const a = (i / STONES) * Math.PI * 2;
-      const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2), rock);
-      stone.position.set(FIRE.x + Math.cos(a) * RING_R, 0.1, FIRE.z + Math.sin(a) * RING_R);
-      stone.rotation.set(a, a * 2, 0);
-      stone.castShadow = stone.receiveShadow = true;
-      root.add(stone);
-    }
-    const bed = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.7, 0.04, 14), ash);
-    bed.position.set(FIRE.x, 0.02, FIRE.z);
-    root.add(bed);
-    // Logs crossed over the embers, in the bed the embers lie in.
-    for (const a of [0, 2.1, 4.2]) {
-      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 1.1, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a), wood);
-      log.position.set(FIRE.x, FIRE_BED.low + 0.1, FIRE.z);
-      log.castShadow = true;
-      root.add(log);
-    }
-    for (const a of [0.6, 2.6, 4.6]) {
-      const log = new THREE.Mesh(new THREE.CylinderGeometry(LOG.radius, LOG.radius, LOG.length, 8, 1, false, Math.PI / 8).rotateZ(Math.PI / 2).rotateY(a), seat);
-      log.position.set(FIRE.x + Math.cos(a) * LOG.out, SEAT.height - LOG.radius, FIRE.z - Math.sin(a) * LOG.out);
-      log.castShadow = log.receiveShadow = true;
-      root.add(log);
-    }
-    for (const c of CHIMNEYS) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, c.y, 0.4), rock);
-      post.position.set(c.x, c.y / 2, c.z);
-      post.castShadow = post.receiveShadow = true;
-      root.add(post);
-    }
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(40, 14, 1), new THREE.MeshStandardMaterial({ color: 0x8a847a, roughness: 0.95 }));
-    wall.position.set(FIRE.x + 4, 7, WALL_Z);
-    wall.castShadow = wall.receiveShadow = true;
-    root.add(wall);
-    const light = new THREE.PointLight(LIGHT.colour, LIGHT.intensity, LIGHT.range, 2);
-    light.position.set(FIRE.x, LIGHT.height, FIRE.z);
-    light.castShadow = false;
-    root.add(light);
-
-    root.add(buildFireFx({ fire: FIRE, chimneys: CHIMNEYS }));
-    return root;
-  },
+  build: buildFireStage,
 };
 export default exhibit;

@@ -23,6 +23,29 @@ test('drawCost counts a material array once a group, and honours the draw range'
   expect(drawCost(new THREE.Group().add(two, part))).toEqual({ draws: 3, casting: 0, triangles: 12 + 4 });
 });
 
+test('drawCost counts a transparent DoubleSide material twice, as three draws it (BackSide, then FrontSide), unless it is forced to one pass', () => {
+  const box = new THREE.BoxGeometry(), two = (m: THREE.Material): number => drawCost(new THREE.Mesh(box, m)).draws;
+  const glass = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
+  expect(two(glass)).toBe(2);
+  expect(two(new THREE.MeshBasicMaterial({ transparent: true, side: THREE.FrontSide }))).toBe(1);
+  expect(two(new THREE.MeshBasicMaterial({ transparent: false, side: THREE.DoubleSide }))).toBe(1);
+  expect(two(new THREE.MeshBasicMaterial({ transparent: true, side: THREE.BackSide }))).toBe(1);
+  const single = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
+  single.forceSinglePass = true;
+  expect(two(single)).toBe(1);
+  // A ShaderMaterial is forced to one pass by three itself (ShaderMaterial.js sets forceSinglePass), so it is one draw.
+  expect(two(new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide }))).toBe(1);
+  const caster = new THREE.Mesh(box, glass);
+  caster.castShadow = true;
+  expect(drawCost(caster)).toMatchObject({ draws: 2, casting: 1 }); // the shadow pass draws it once
+  // An instanced mesh of one, and a material array: each material of a group is its own draw, and its own passes.
+  const inst = new THREE.InstancedMesh(box, glass, 5);
+  expect(drawCost(inst)).toEqual({ draws: 2, casting: 0, triangles: 12 * 5 * 2 });
+  const geo = new THREE.BoxGeometry();
+  geo.clearGroups(); geo.addGroup(0, 18, 0); geo.addGroup(18, 18, 1);
+  expect(drawCost(new THREE.Mesh(geo, [glass, new THREE.MeshBasicMaterial()])).draws).toBe(3);
+});
+
 test('HIGH and LOW are the desktop presets, and tell reaches every aware thing under a root', () => {
   expect(HIGH.shadows).not.toBe('off');
   expect(LOW.shadows).not.toBe('off'); // Low on a desktop keeps 1024 px shadows; only a phone's Low has none
