@@ -111,13 +111,35 @@ const floats = (name: string, values: readonly number[]): string =>
 const vec3s = (name: string, values: readonly (readonly number[])[]): string =>
   `const vec3 ${name}[ ${values.length} ] = vec3[ ${values.length} ]( ${values.map((v) => `vec3( ${v.map(glslFloat).join(', ')} )`).join(', ')} );`;
 
+/** uTermK: the least that clears the woven hatch a face casts on itself where it turns side-on to the sun (1 m, High). */
+export const TERMINATOR_K = 5;
+
+/**
+ * Every body's one uTermK holder, set here once. The shadow terminator: smooth normals on a coarse head meet the sun
+ * side-on, where a push along the light moves the depth not at all, so the body's sun lookup moves out along its normal
+ * further as it turns from the sun, to 1 + TERMINATOR_K times three's normalBias side-on and turned away.
+ */
+const TERM_K: THREE.IUniform<number> = { value: TERMINATOR_K };
+
 const VERTEX_DECLARATIONS = /* glsl */ `
 attribute float part;
 uniform float uRoleOfPart[ ${PART_SLOTS} ];
 uniform float uFaceOfPart[ ${PART_SLOTS} ];
 uniform float uFaceHidden;
+uniform float uTermK;
 varying float vRole;
-varying vec3 vBodyPos;`;
+varying vec3 vBodyPos;
+// The sun's normal offset's scale: 1 facing the sun, the most side-on and turned away. The way to the sun is the shadow
+// camera's +z, minus its shadow matrix's depth row (three's box, its depth growing away from the light).
+float bodyTerminator( vec3 n, mat4 shadowMatrix ) {
+	vec3 toSun = - normalize( vec3( shadowMatrix[ 0 ].z, shadowMatrix[ 1 ].z, shadowMatrix[ 2 ].z ) );
+	return 1.0 + uTermK * ( 1.0 - saturate( dot( n, toSun ) ) );
+}`;
+
+/** three's directional normal offset in shadowmap_vertex, and the body's, scaled; each [ i ] on its one line, as three unrolls it. */
+const THREE_DIR_OFFSET = 'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0 );';
+const BODY_DIR_OFFSET =
+  'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * ( directionalLightShadows[ i ].shadowNormalBias * bodyTerminator( shadowWorldNormal, directionalShadowMatrix[ i ] ) ), 0 );';
 
 const VERTEX_BEGIN = /* glsl */ `
 int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );
@@ -208,7 +230,9 @@ function edit(src: string, chunk: string, text: string, after: boolean): string 
 function bodyVertex(src: string): string {
   let s = edit(src, '#include <common>', VERTEX_DECLARATIONS, true);
   s = edit(s, '#include <begin_vertex>', VERTEX_BEGIN, true);
-  return edit(s, '#include <skinning_vertex>', VERTEX_SKINNED, true);
+  s = edit(s, '#include <skinning_vertex>', VERTEX_SKINNED, true);
+  // three's shadowmap_vertex, its directional offset scaled; the point and spot lines (the fire, the lantern) are three's.
+  return edit(s, '#include <shadowmap_vertex>', edit(THREE.ShaderChunk.shadowmap_vertex, THREE_DIR_OFFSET, BODY_DIR_OFFSET, false), false);
 }
 
 function bodyFragment(src: string): string {
@@ -230,6 +254,7 @@ interface BodyUniforms {
   uAttireNormal: THREE.IUniform<THREE.Texture>;
   uAttireRough: THREE.IUniform<THREE.Texture>;
   uMetres: THREE.IUniform<number>;
+  uTermK: THREE.IUniform<number>;
 }
 
 /** Each material's uniforms, for setFaceHidden. */
@@ -257,6 +282,7 @@ export function bodyMaterial(t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhys
     uAttireNormal: maps.normalMap,
     uAttireRough: maps.roughnessMap,
     uMetres: metresOf(maps),
+    uTermK: TERM_K,
   };
   UNIFORMS.set(m, uniforms);
   m.onBeforeCompile = (shader) => {
