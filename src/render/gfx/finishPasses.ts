@@ -167,6 +167,12 @@ export function compileQuads(renderer: THREE.WebGLRenderer, act: () => void): Pr
   return Promise.all(started);
 }
 
+/** What a draw's pipeline depends on of the target it draws into: its formats, samples and attachments, not its size. */
+export function targetKind(t: THREE.WebGLRenderTarget): string {
+  const x = t.texture, d = t.depthTexture;
+  return [x.type, x.format, x.internalFormat, x.colorSpace, t.textures.length, t.samples, t.depthBuffer, t.stencilBuffer, d?.type, d?.format].join();
+}
+
 /**
  * A full-screen quad that numbers each draw as the Finish's frame before it (R3-12): `number` sets
  * info.render.frame one short of the frame, and three counts one more as the draw begins. Every pass the Finish runs

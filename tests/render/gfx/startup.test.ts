@@ -329,6 +329,68 @@ test('a step that throws is warned of once, and the rest still run', () => {
   }
 });
 
+test('a step that hands back the rest of its work runs that next, each part in an idle slice of its own, before the next step', () => {
+  const ran: string[] = [];
+  const queue: ((slice?: IdleSlice) => void)[] = [];
+  const idle = (fn: (slice?: IdleSlice) => void): void => void queue.push(fn);
+  const goIdle = (ms?: number): void => queue.splice(0).forEach((fn) => fn(ms === undefined ? undefined : { timeRemaining: () => ms }));
+  const steps = [
+    () => void ran.push('a'),
+    // The bake's two halves (envLight's warmEnv): its programs compiled, then its draw; the second waits a slice more.
+    () => {
+      ran.push('b1');
+      let asked = 0;
+      const draw = () => (++asked < 2 ? (ran.push('b2 waits'), draw) : void ran.push('b2'));
+      return draw;
+    },
+    () => void ran.push('c'),
+  ];
+  const reported: [number, number][] = [];
+  warmWhenIdle(idle, () => null, steps, (i, ms) => void reported.push([i, ms >= 0 ? i : -1]));
+  const order: string[][] = [];
+  for (let i = 0; i < 8; i++) {
+    goIdle(50);
+    order.push([...ran]);
+  }
+  // One part per slice, in order: a, b's first half, its second (asked twice), then c.
+  expect(order.slice(0, 5)).toEqual([['a'], ['a', 'b1'], ['a', 'b1', 'b2 waits'], ['a', 'b1', 'b2 waits', 'b2'], ['a', 'b1', 'b2 waits', 'b2', 'c']]);
+  expect(queue).toHaveLength(0);
+  expect(reported.map(([i]) => i)).toEqual([0, 1, 1, 1, 2]); // each part reported under its step's index
+});
+
+test('the rest of a step waits out a graphics test and a short slice, as a step does; one that throws is warned of and the next step goes on', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const r = idleRig(0);
+    const ran: string[] = [];
+    const steps = [
+      () => (ran.push('a1'), () => (ran.push('a2'), () => { ran.push('a3'); throw new Error('a3 broke'); })),
+      () => void ran.push('b'),
+    ];
+    warmWhenIdle(r.idle, r.testing, steps);
+    r.goIdle(50);
+    expect(ran).toEqual(['a1']);
+    r.startTest();
+    r.goIdle(50);
+    expect(ran).toEqual(['a1']); // the rest waits for the test
+    r.endTest();
+    await settled();
+    r.goIdle(3);
+    expect(ran).toEqual(['a1']); // and for a slice with room
+    r.goIdle(50);
+    expect(ran).toEqual(['a1', 'a2']);
+    r.goIdle(50);
+    expect(ran).toEqual(['a1', 'a2', 'a3']);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toContain('warm-up step 0');
+    r.goIdle(50);
+    expect(ran).toEqual(['a1', 'a2', 'a3', 'b']);
+    expect(r.pending()).toBe(0);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test('never twice: a second call with the same steps, during the warm-up or after it, runs nothing more', () => {
   // (A run starting calls nothing here: its build reads what it needs and finishes that at once, and the steps left
   // find their work done.)
