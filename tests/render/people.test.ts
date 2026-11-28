@@ -7,7 +7,7 @@ import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { blinkAmount, blinkSeed } from '../../src/people/faces';
 import { poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
 import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
-import { BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
+import { BODY_DEPTH_PROGRAM, BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
 import { FACE_KIND } from '../../src/render/figure/faceGeometry';
 import { FACE_KIND_LOOK, PUPIL_SINK, faceAnchor } from '../../src/render/figure/faceLayer';
 import { ATTIRE_LAYERS, PEOPLE_SETS } from '../../src/render/gfx/paint/peopleSets';
@@ -701,4 +701,34 @@ test("the face layer's vertex shader sinks the pupil as the lid shuts (PUPIL_SIN
 
 test('FACES_BY_TIER is the face distance on each tier, Low under Medium under High', () => {
   expect(FACES_BY_TIER).toEqual({ low: 8, medium: 15, high: 25 });
+});
+
+test("a figure's shadow folds its face with its colour pass, frame after frame, with nothing new made", () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const depth = v.figure('rook')!.mesh.customDepthMaterial as THREE.MeshDepthMaterial;
+  expect(depth).toBeInstanceOf(THREE.MeshDepthMaterial);
+  expect(depth.customProgramCacheKey()).toBe(BODY_DEPTH_PROGRAM);
+  const lib = THREE.ShaderLib.depth;
+  const sh = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: THREE.UniformsUtils.clone(lib.uniforms) };
+  depth.onBeforeCompile(sh as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  const version = depth.version, seen: number[] = [];
+  for (let k = 0; k < 40; k++) {
+    v.update([standing('rook', 0, k % 4 < 2 ? -10 : -30)], camera(), 1 / 60, 'high'); // the face in, then out
+    expect(v.figure('rook')!.mesh.customDepthMaterial).toBe(depth);
+    expect(sh.uniforms.uFaceHidden.value).toBe(faceHidden(v, 'rook'));
+    seen.push(sh.uniforms.uFaceHidden.value as number);
+  }
+  expect(new Set(seen)).toEqual(new Set([0, 1]));
+  expect(depth.version).toBe(version); // a uniform each time: no program, no needsUpdate
+  // A new kit retires the figure: its depth material is freed with it, at the second update, once.
+  let freed = 0;
+  depth.addEventListener('dispose', () => freed++);
+  v.setKit(kit([], { rig: true }));
+  v.update([], camera(), 1 / 60, 'high');
+  v.update([], camera(), 1 / 60, 'high');
+  v.update([], camera(), 1 / 60, 'high');
+  expect(freed).toBe(1);
+  expect(v.figure('rook')!.mesh.customDepthMaterial).not.toBe(depth);
+  v.dispose();
 });
