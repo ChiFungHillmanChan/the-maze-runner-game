@@ -124,7 +124,10 @@ test('the haze is the fog greyed a little and dimmed, as the mockup smoke is; pi
     expect(Math.max(...t) - Math.min(...t)).toBeLessThan((Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) * 0.5);
     expect(Math.max(...t)).toBeLessThan(Math.max(c.r, c.g, c.b));
   }
-  expect(Math.max(...tint(night.fogColor))).toBeLessThan(0.01); // night stays near black
+  // Night stays dark: dimmer than the night's fog, which stage 1b Task 8 lightened and blued so things stand against it
+  // (0x0c1424 -> 0x1e2a48, R8-1 ruling (a)); the haze's brightest channel is 0.034 there, 0.011 before.
+  const nf = new THREE.Color(night.fogColor);
+  expect(Math.max(...tint(night.fogColor))).toBeLessThan(Math.min(0.04, Math.max(nf.r, nf.g, nf.b)));
 });
 
 test('the flame is 0xff5a10 four times over, and it is the flame set that the flames wear', () => {

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import type { TimePoint } from '../../../src/core/clock';
 import {
-  FOG_LEFT_AT_FAR, HAZE_FULL, HAZE_GONE, LOW_BAND, fogDensity, hazeMask, hazeOf, skyParams, type SkyParams,
+  DAY_FOG_FROM, FOG_LEFT_AT_FAR, HAZE_FULL, HAZE_GONE, LOW_BAND, fogDensity, fogLeftAt, hazeMask, hazeOf, skyParams, type SkyParams,
 } from '../../../src/render/gfx/skyLook';
 import { skyView } from '../../../src/render/scene';
 import { skyAt } from '../../../src/render/sky';
@@ -12,11 +12,32 @@ const blank = (): SkyParams => ({
   turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, nightDriftX: 0, nightDriftY: 0, stars: 0,
 });
 
-test('the fog leaves FOG_LEFT_AT_FAR at fogFar, by day and by night', () => {
-  for (const far of [CONFIG.FOG_DAY, CONFIG.FOG_NIGHT, 48]) {
-    expect(Math.exp(-((fogDensity(far) * far) ** 2))).toBeCloseTo(FOG_LEFT_AT_FAR, 6);
+const leftAt = (far: number): number => Math.exp(-((fogDensity(far) * far) ** 2));
+
+test("the fog leaves the day's share at fogFar from gloam's 28 m out, and the night's at the night's 25 m (R8-3)", () => {
+  for (const far of [CONFIG.FOG_DAY, 48, 40, 36, DAY_FOG_FROM]) expect(leftAt(far)).toBeCloseTo(FOG_LEFT_AT_FAR.day, 6);
+  expect(leftAt(CONFIG.FOG_NIGHT)).toBeCloseTo(FOG_LEFT_AT_FAR.night, 6);
+  expect(FOG_LEFT_AT_FAR.night).toBeGreaterThan(FOG_LEFT_AT_FAR.day); // the night's fog is thinner for its distance
+  expect(fogDensity(CONFIG.FOG_NIGHT)).toBeGreaterThan(fogDensity(CONFIG.FOG_DAY)); // and still thicker than the day's
+});
+
+test("the night's share blends into the day's from 25 m to 28 m with no step, and is the night's below", () => {
+  expect([25, 26, 27, 28].map((far) => fogLeftAt(far))).toEqual([0.12, 0.12 - 0.07 / 3, 0.12 - 0.14 / 3, 0.05].map((x) => expect.closeTo(x, 10)));
+  expect(fogLeftAt(0)).toBe(FOG_LEFT_AT_FAR.night);
+  for (let far = 24; far < 29; far += 0.01) expect(Math.abs(fogLeftAt(far + 0.01) - fogLeftAt(far))).toBeLessThan(0.0003);
+});
+
+test("only the night's own keyframes take the night's share: the ending's morning, the day, dusk, ember, gloam and dawn keep the day's", () => {
+  const phases = [['day', CONFIG.DAY], ['dusk', CONFIG.DUSK * 0.92], ['dawn', 0]] as const;
+  for (const [phase, end] of phases) {
+    for (let t = phase === 'dawn' ? CONFIG.DAWN / 2 : 0; t < (phase === 'dawn' ? CONFIG.DAWN : end); t += 1) {
+      const s = skyAt({ day: 1, phase, t });
+      expect(fogLeftAt(s.fogFar), `${phase} ${t}`).toBe(FOG_LEFT_AT_FAR.day);
+    }
   }
-  expect(fogDensity(CONFIG.FOG_NIGHT)).toBeGreaterThan(fogDensity(CONFIG.FOG_DAY)); // the night's fog is thicker
+  for (const t of [CONFIG.NIGHT * 0.04, CONFIG.NIGHT / 2, CONFIG.NIGHT * 0.96]) {
+    expect(fogLeftAt(skyAt({ day: 1, phase: 'night', t }).fogFar)).toBe(FOG_LEFT_AT_FAR.night);
+  }
 });
 
 test('the haze follows skyView: none by day, full at night, and the same blend between', () => {

@@ -1,14 +1,18 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
+import { EDGE_COUNT, MID, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
-  CAST_AT, PEOPLE_AT, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES, distanceToBox, lineUp, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, shootEach, shotOrder, shotPreset, shotsRequested, shotsWanted,
-  stepRequested,
+  CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
+  T8_PREVIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
+  openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
+  type ShotReading,
 } from '../../src/dev/shots';
+import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
 import { finishPlan } from '../../src/render/gfx/finishPlan';
 import { presetValues, type GraphicsValues } from '../../src/render/gfx/settings';
@@ -178,6 +182,186 @@ test('R3-16: the shots page turns the shader-error check off before the run is b
   const body = pageBody('runShotsPage');
   expect(body.indexOf('bench.asPlayed(renderer)')).toBeGreaterThan(-1);
   expect(body.indexOf('bench.asPlayed(renderer)')).toBeLessThan(body.indexOf('startRun('));
+});
+
+test('a night frame reads when it is neither black nor flat', () => {
+  expect(reads({ mean: 0.04, p10: 0.01, p90: 0.06 })).toBe(true);
+  expect(reads({ mean: 0.02, p10: 0.005, p90: 0.06 })).toBe(false); // too dark
+  expect(reads({ mean: 0.04, p10: 0.03, p90: 0.05 })).toBe(false); // muddy
+  expect(reads({ mean: 0, p10: 0, p90: 0 })).toBe(false); // black
+  expect(reads({ mean: 0.1, p10: 0.1, p90: 0.1 })).toBe(false); // flat
+  expect(reads({ mean: 0.3, p10: 0.05, p90: 0.6 })).toBe(false); // not a night
+  // R8-6: from today's four night views (73c14cd), 0.85 x the smallest mean (0.0312, hide-night on Low) and the smallest
+  // p90 - p10 (0.0499, corridor-night), each rounded down to 0.005; the top of the range stays.
+  expect(NIGHT_FLOORS).toEqual({ mean: [0.025, 0.25], spread: 0.04 });
+  // The ends of the range and the spread count as reading, at exactly the floors: p10 is 0, so p90 - p10 is the floor
+  // itself and no subtraction rounds it over (0.14 - 0.1 is 0.04000000000000001). A hair past any end does not read.
+  expect(reads({ mean: 0.025, p10: 0, p90: 0.04 })).toBe(true);
+  expect(reads({ mean: 0.25, p10: 0, p90: 0.04 })).toBe(true);
+  expect(reads({ mean: 0.0249, p10: 0, p90: 0.04 })).toBe(false);
+  expect(reads({ mean: 0.2501, p10: 0, p90: 0.04 })).toBe(false);
+  expect(reads({ mean: 0.1, p10: 0, p90: 0.0399 })).toBe(false);
+});
+
+test('rgbOf: a crop\'s mean colour over 255, to 4 places; black for no pixels', () => {
+  expect(rgbOf(new Uint8ClampedArray([255, 0, 51, 255, 0, 255, 51, 255]))).toEqual([0.5, 0.5, 0.2]);
+  expect(rgbOf(new Uint8ClampedArray([1, 2, 3, 255]))).toEqual([0.0039, 0.0078, 0.0118]);
+  expect(rgbOf(new Uint8ClampedArray(0))).toEqual([0, 0, 0]);
+});
+
+test('periodMean: each crop\'s mean luma and colour over the frames read (F1-3); none without crops', () => {
+  const at = (mean: number, g: number): ShotReading => ({
+    mean: 0.1, p10: 0, p90: 0.2, centre: 0.1, calls: 9, reads: true,
+    crops: { husk: { mean, p10: 0, p90: 0, rgb: [0.1, g, 0.1], box: { x: 0, y: 0, w: 2, h: 2 } } },
+  });
+  expect(periodMean([at(0.1, 0.2), at(0.2, 0.4), at(0.3, 0.3)])).toEqual({ frames: 3, crops: { husk: { mean: 0.2, rgb: [0.1, 0.3, 0.1] } } });
+  expect(periodMean([{ mean: 0.1, p10: 0, p90: 0.2, centre: 0.1, calls: 9, reads: true }])).toBeUndefined();
+  expect(periodMean([])).toBeUndefined();
+});
+
+test('farFrom: a jump away from the point in the sky\'s light, the far end of the day by day and noon otherwise (M-3)', () => {
+  expect(farFrom({ day: 2, phase: 'day', t: 10 })).toEqual({ day: 2, phase: 'day', t: CONFIG.DAY * 0.95 });
+  expect(farFrom({ day: 2, phase: 'day', t: CONFIG.DAY * 0.7 })).toEqual({ day: 2, phase: 'day', t: CONFIG.DAY * 0.05 });
+  for (const phase of ['dusk', 'night', 'dawn'] as const) expect(farFrom({ day: 3, phase, t: 4 })).toEqual({ day: 3, phase: 'day', t: CONFIG.DAY / 2 });
+});
+
+describe('the Husk views\' corridor (M-7): on a maze walled everywhere but where each test opens it', () => {
+  // Far from the Yard (rows and columns 60..94) and from the grid's edge.
+  const START = cellIdx(10, 10);
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  /** Opens `steps` steps on from `cell` toward `d`, and returns the cell it ends in. */
+  const dig = (walls: Uint8Array, cell: number, d: Dir, steps: number): number => {
+    let c = cell;
+    for (let i = 0; i < steps; i++) {
+      walls[edgeOfSide(c, d)] = 0;
+      c = neighbor(c, d);
+    }
+    return c;
+  };
+
+  test('openSteps counts the steps while the way is open: 0 at a shut side and at the grid\'s edge', () => {
+    const walls = shut();
+    dig(walls, START, 'E', 3);
+    expect(openSteps(walls, START, 'E')).toBe(3);
+    expect(openSteps(walls, neighbor(START, 'E'), 'E')).toBe(2);
+    expect(openSteps(walls, START, 'N')).toBe(0);
+    expect(openSteps(shut().fill(0), cellIdx(CONFIG.GRID - 3, 10), 'E')).toBe(2); // two cells to the edge, then none
+  });
+
+  test('wallBeside: the shut side of the cell just past the Husk, the left first, its crop clear of that cell\'s corners', () => {
+    const walls = shut();
+    dig(walls, START, 'E', 6);
+    // 10 m east: the cell 3 on (10..14 m), its crop's middle 0.7 m in from its near corner; facing east, the left is north.
+    expect(wallBeside(walls, START, 'E', 10)).toEqual({ side: 'N', along: 10.7 });
+    // 20 m: the cell 5 on (18..22 m) holds 20 m itself.
+    expect(wallBeside(walls, START, 'E', 20)).toEqual({ side: 'N', along: 20 });
+    // The left open: the right, south.
+    walls[edgeOfSide(cellIdx(13, 10), 'N')] = 0;
+    expect(wallBeside(walls, START, 'E', 10)).toEqual({ side: 'S', along: 10.7 });
+    // Both open: none.
+    walls[edgeOfSide(cellIdx(13, 10), 'S')] = 0;
+    expect(wallBeside(walls, START, 'E', 10)).toBeNull();
+  });
+
+  test('huskCorridor: the nearest cell by open steps with a straight run past 20 m and a wall level with 10 m and 20 m', () => {
+    const walls = shut();
+    expect(huskCorridor(walls, START)).toBeNull();
+    // Six steps east from the start: 22 m, the Husk's cell at 20 m and one more.
+    dig(walls, START, 'E', 6);
+    expect(huskCorridor(walls, START)).toEqual({ cell: START, d: 'E' });
+    // Five are too few; the corridor two steps south of the start, six long, is the nearest then.
+    const short = shut();
+    dig(short, START, 'E', 5);
+    const south = dig(short, START, 'S', 2);
+    dig(short, south, 'W', 6);
+    expect(huskCorridor(short, START)).toEqual({ cell: south, d: 'W' });
+    // No wall level with 10 m: open both sides of the cell 3 on.
+    const bare = shut();
+    dig(bare, START, 'E', 6);
+    bare[edgeOfSide(cellIdx(13, 10), 'N')] = bare[edgeOfSide(cellIdx(13, 10), 'S')] = 0;
+    expect(huskCorridor(bare, START)).toBeNull();
+  });
+
+  test('nearestBy: the first cell by open steps that the test takes, not the start, and the way the last step went', () => {
+    const walls = shut();
+    const end = dig(walls, START, 'E', 2);
+    const bend = dig(walls, end, 'S', 1);
+    expect(nearestBy(walls, START, (c) => c === bend)).toEqual({ cell: bend, from: 'S' });
+    expect(nearestBy(walls, START, (c) => c === end)).toEqual({ cell: end, from: 'E' });
+    expect(nearestBy(walls, START, (c) => c === START)).toBeNull(); // the start is never its own answer
+    expect(nearestBy(walls, START, () => false)).toBeNull();
+    // Never through the Yard: a cell past one is not reached.
+    const yard = shut(), gate = cellIdx(MID, CONFIG.YARD_MIN - 1);
+    const inside = dig(yard, gate, 'S', 1), beyond = dig(yard, inside, 'E', 1);
+    expect(nearestBy(yard, gate, (c) => c === beyond)).toBeNull();
+  });
+});
+
+test('R8-1: the night views measured against today, appended at the end of the views', () => {
+  expect(NIGHT_TODAY_VIEWS).toEqual([
+    'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
+  ]);
+  expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - T8_PREVIEWS.length, -T8_PREVIEWS.length)).toEqual(NIGHT_TODAY_VIEWS);
+  expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
+});
+
+test("Task 8's previews come last: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
+  expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
+  expect(SHOTS.slice(-T8_PREVIEWS.length)).toEqual(T8_PREVIEWS);
+});
+
+describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crops)', () => {
+  // A camera at the origin looking down -z, 90 degrees each way on a square 200 x 200 canvas: a point at depth 1 is
+  // 100 px from the centre for each metre to the side.
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  camera.updateMatrixWorld();
+  const vp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+  const square = (x0: number, y0: number, x1: number, y1: number, z: number) => [
+    { x: x0, y: y0, z }, { x: x1, y: y0, z }, { x: x0, y: y1, z }, { x: x1, y: y1, z },
+  ];
+
+  test('a square in front of the camera: the box round it, y down the canvas, whole pixels', () => {
+    expect(pixelBox(square(-0.5, -0.5, 0.5, 0.5, -1), vp, 200, 200)).toEqual({ x: 50, y: 50, w: 100, h: 100 });
+    expect(pixelBox(square(0.2, 0.1, 0.4, 0.3, -2), vp, 200, 200)).toEqual({ x: 110, y: 85, w: 10, h: 10 });
+    // Off-centre, not on whole pixels: the box takes every pixel it touches.
+    expect(pixelBox(square(0.001, 0.001, 0.104, 0.104, -1), vp, 200, 200)).toEqual({ x: 100, y: 89, w: 11, h: 11 });
+  });
+
+  test('clipped to the canvas, and null off it or behind the camera', () => {
+    expect(pixelBox(square(0.5, -0.5, 2, 0.5, -1), vp, 200, 200)).toEqual({ x: 150, y: 50, w: 50, h: 100 });
+    expect(pixelBox(square(2, -0.5, 3, 0.5, -1), vp, 200, 200)).toBeNull();
+    expect(pixelBox(square(-0.5, -0.5, 0.5, 0.5, 1), vp, 200, 200)).toBeNull(); // behind
+    expect(pixelBox([], vp, 200, 200)).toBeNull();
+  });
+
+  test('discOf: the disc inscribed where the points fall, unrounded; null as pixelBox', () => {
+    const at = (d: { cx: number; cy: number; rx: number; ry: number } | null) => [d!.cx, d!.cy, d!.rx, d!.ry].map((v) => Number(v.toFixed(4)));
+    expect(at(discOf(square(-0.5, -0.5, 0.5, 0.5, -1), vp, 200, 200))).toEqual([100, 100, 50, 50]);
+    expect(at(discOf(square(0.001, 0.001, 0.104, 0.104, -1), vp, 200, 200))).toEqual([105.25, 94.75, 5.15, 5.15]);
+    expect(discOf(square(-0.5, -0.5, 0.5, 0.5, 1), vp, 200, 200)).toBeNull();
+    expect(discOf([], vp, 200, 200)).toBeNull();
+  });
+});
+
+describe('inDisc: a crop read as its disc (the Husk core\'s, fix round 1)', () => {
+  /** A w x h RGBA crop, each pixel's red its x, green its y, blue 9 and alpha 255. */
+  const crop = (w: number, h: number) => Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [i / 4 % w, Math.floor(i / 4 / w), 9, 255][i % 4]);
+  const pixels = (rgba: Uint8ClampedArray) => Array.from({ length: rgba.length / 4 }, (_, i) => [rgba[4 * i], rgba[4 * i + 1]].join(','));
+
+  test('a pixel is in when its centre is: a 4 x 4 crop\'s disc leaves out its four corners only', () => {
+    const got = pixels(inDisc(crop(4, 4), 4, 4, { cx: 2, cy: 2, rx: 2, ry: 2 }));
+    expect(got).toHaveLength(12);
+    for (const corner of ['0,0', '3,0', '0,3', '3,3']) expect(got).not.toContain(corner);
+    expect(got.slice(0, 2)).toEqual(['1,0', '2,0']); // in order, row by row
+  });
+
+  test('the disc may sit anywhere and be an ellipse; a pixel just outside it is left out, and none in gives none', () => {
+    expect(pixels(inDisc(crop(6, 4), 6, 4, { cx: 4.5, cy: 1.5, rx: 0.9, ry: 0.5 }))).toEqual(['4,1']);
+    // (5.5, 1.5) is 1.0 across from the centre at rx 1: on the edge, so in; at rx 0.99, out.
+    expect(pixels(inDisc(crop(6, 4), 6, 4, { cx: 4.5, cy: 1.5, rx: 1, ry: 0.1 }))).toEqual(['3,1', '4,1', '5,1']);
+    expect(pixels(inDisc(crop(6, 4), 6, 4, { cx: 4.5, cy: 1.5, rx: 0.99, ry: 0.1 }))).toEqual(['4,1']);
+    expect(inDisc(crop(4, 4), 4, 4, { cx: 2, cy: 2, rx: 0.1, ry: 0.1 })).toHaveLength(0);
+  });
 });
 
 test('the people views are one block after every view before them, and the ending is still shot last', () => {

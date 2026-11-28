@@ -85,14 +85,33 @@ test('continuous across every keyframe seam and both hand-overs, and from each p
   }
 });
 
-test('it reads as the sky does: noon brightest, dusk falling to the night\'s, the night flat (its dome has no sun in it)', () => {
+test('it reads as the sky does: noon brightest, dusk falling to gloam\'s and easing up into the night\'s, the night flat (its dome has no sun in it)', () => {
   const noon = light({ day: 1, phase: 'day', t: CONFIG.DAY / 2 }), mid = light({ day: 1, phase: 'night', t: CONFIG.NIGHT / 2 });
-  expect(noon / mid).toBeGreaterThan(100);
+  // At night the dome's light is mostly its haze, in the fog's colour, so the ratio is set by the fog, not the moon:
+  // some 50.8 x since Task 8 lightened the night's fog (0x0c1424 to 0x1e2a48, the brief's lever; R8-1 ruling (a)).
+  expect(noon / mid).toBeGreaterThan(40);
+  // Dusk falls all the way to GLOAM's key, at 2 s apart.
+  const gloamAt = CONFIG.DUSK * 0.92, gloam = light({ day: 1, phase: 'dusk', t: gloamAt });
   let last = Infinity;
-  for (let t = CONFIG.DUSK / 3; t < CONFIG.DUSK; t += 2) {
+  for (let t = CONFIG.DUSK / 3; t < gloamAt; t += 2) {
     const v = light({ day: 1, phase: 'dusk', t });
     expect(v).toBeLessThanOrEqual(last * 1.001);
     last = v;
+  }
+  expect(gloam).toBeLessThanOrEqual(last * 1.001);
+  // From GLOAM through MOONSET into the night the dome may rise, as the night's lighter fog comes in: by at most 20 %
+  // over GLOAM's, and smoothly, no step of the same 2 s more than 1.5 x the even rate from GLOAM's light to MOONSET's.
+  const moonset = light({ day: 1, phase: 'dusk', t: CONFIG.DUSK });
+  const even = (2 * Math.max(0, moonset - gloam)) / (CONFIG.DUSK - gloamAt);
+  const after: TimePoint[] = [];
+  for (let t = gloamAt + 2; t < CONFIG.DUSK; t += 2) after.push({ day: 1, phase: 'dusk', t });
+  after.push({ day: 1, phase: 'dusk', t: CONFIG.DUSK }, ...[2, 4, 6].map((t): TimePoint => ({ day: 1, phase: 'night', t })));
+  let prev = gloam;
+  for (const tp of after) {
+    const v = light(tp);
+    expect(v, `${tp.phase} ${tp.t}`).toBeLessThanOrEqual(1.2 * gloam);
+    expect(v - prev, `${tp.phase} ${tp.t}`).toBeLessThanOrEqual(1.5 * even + 1e-9);
+    prev = v;
   }
   for (const t of [3, 30, 75, 120, 147]) expect(light({ day: 1, phase: 'night', t })).toBeCloseTo(mid, 12);
 });

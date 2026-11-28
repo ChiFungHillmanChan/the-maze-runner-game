@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../../src/config';
+import { PHASE_LENGTH, type Phase } from '../../../src/core/clock';
 import {
-  FOG_FIRST_FOG, FOG_FIRST_TONEMAPPING, STOCK_FOG, STOCK_TONEMAPPING, installFogFirst,
+  FOG_FIRST_FOG, FOG_FIRST_TONEMAPPING, FOG_TAIL, STOCK_FOG, STOCK_TONEMAPPING, installFogFirst,
 } from '../../../src/render/gfx/fogFirst';
+import { fogDensity } from '../../../src/render/gfx/skyLook';
+import { viewFar } from '../../../src/render/scene';
+import { skyAt } from '../../../src/render/sky';
 import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
 
 /** three's own chunks, as shipped: nothing in this file installs the patch on three's ShaderChunk. */
@@ -25,6 +30,49 @@ test('patched: the fog is mixed, in linear light, before the tone mapping; the f
   expect(t).toMatch(/if \( linearToOutputTexel\( vec4\( 0\.5 \) \)\.r != 0\.5 \) fogLinear = sRGBTransferEOTF\( vec4\( fogColor, 1\.0 \) \)\.rgb;/);
   expect(FOG_FIRST_FOG).not.toMatch(/mix\s*\(/);
   expect(FOG_FIRST_FOG.trim()).toMatch(/^\/\/ /); // a comment line, not an empty string
+});
+
+test('the fog\'s tail (F1-2): whole at or before the far plane at every moment of the cycle, the night\'s cores gone from 32 m to 35 m', () => {
+  const t = FOG_FIRST_TONEMAPPING, exp2 = 'float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );';
+  const tail = 'fogFactor = mix( fogFactor, 1.0, smoothstep( 1.85, 2.03, fogDensity * vFogDepth ) );';
+  expect(FOG_TAIL).toEqual({ from: 1.85, to: 2.03 });
+  // In the FOG_EXP2 branch, after three's own factor and before the mix; no uniform of its own.
+  expect(t.indexOf(tail)).toBeGreaterThan(t.indexOf(exp2));
+  expect(t.indexOf(tail)).toBeLessThan(t.indexOf('#else'));
+  expect(t).not.toMatch(/uniform/);
+  /** The fog factor as the patch works it out, at `depth` m under the fog that hides all `fogFar` m out. */
+  const smooth = (a: number, b: number, x: number): number => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const factor = (fogFar: number, depth: number): number => {
+    const d = fogDensity(fogFar), f = 1 - Math.exp(-((d * depth) ** 2));
+    return f + (1 - f) * smooth(FOG_TAIL.from, FOG_TAIL.to, d * depth);
+  };
+  // Every second of the cycle, in every phase: whole at the far plane, with room to spare for float rounding.
+  let least = Infinity;
+  for (const phase of ['day', 'dusk', 'night', 'dawn'] as Phase[]) {
+    for (let s = 0; s <= PHASE_LENGTH[phase]; s += 1) {
+      const { fogFar } = skyAt({ day: 2, phase, t: s });
+      const far = viewFar(fogFar);
+      least = Math.min(least, fogDensity(fogFar) * far);
+      expect(factor(fogFar, far), `${phase} ${s}`).toBe(1);
+    }
+  }
+  expect(least).toBeGreaterThan(FOG_TAIL.to + 0.005); // 2.0386 at night: 0.0086 over the tail's end
+  expect(least).toBeCloseTo(2.0386, 4);
+  // At night (fogFar 25, far plane 35 m): the tail starts at 31.76 m and is whole by 34.85 m, and leaves the 25 m fog alone.
+  const night = CONFIG.FOG_NIGHT, dn = fogDensity(night);
+  expect(FOG_TAIL.from / dn).toBeCloseTo(31.76, 2);
+  expect(FOG_TAIL.to / dn).toBeCloseTo(34.85, 2);
+  expect(factor(night, 25)).toBe(1 - Math.exp(-((dn * 25) ** 2)));
+  expect(factor(night, 31.7)).toBe(1 - Math.exp(-((dn * 31.7) ** 2)));
+  // What is left of a thing fades smoothly to none: 3.3 % at 31.76 m, under half that by 33.3 m, 0.4 % at 34 m.
+  const left = (m: number): number => 1 - factor(night, m);
+  expect(left(31.76)).toBeCloseTo(0.0326, 3);
+  expect(left(33.3)).toBeLessThan(left(31.76) / 2);
+  expect(left(34)).toBeLessThan(0.005);
+  for (let m = 31; m < 35; m += 0.1) expect(left(m + 0.1), `${m.toFixed(1)} m`).toBeLessThanOrEqual(left(m));
 });
 
 test('installing twice changes nothing; a set with one chunk altered is left wholly alone', () => {

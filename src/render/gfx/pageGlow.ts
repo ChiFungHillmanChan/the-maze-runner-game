@@ -12,8 +12,11 @@ import { beforeToneMapping } from './unlit';
 // space that fogFirst uses. It reaches the pages' materials only at runtime (render/props.ts is not edited), by name,
 // as DisplayHold does (gfx/unlit). The campfire's and the lantern's glows are left as they fall.
 
-/** The gain at full night, calibrated in the browser: a page's glow over a dark wall at night reads as on Low. */
-export const PAGE_GLOW_NIGHT_GAIN = 0.18;
+/**
+ * The gain at full night, calibrated in the browser: a page's glow over a dark wall at night reads as on Low. Taken
+ * again at Task 8's night (its exposure 1.6 to 0.97): 0.34, High's glow crop at 5 m 0.291 against Low's 0.287.
+ */
+export const PAGE_GLOW_NIGHT_GAIN = 0.34;
 
 /** The gained materials' program cache key. */
 export const PAGE_GLOW_KEY = 'pageGlowGain';

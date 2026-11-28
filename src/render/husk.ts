@@ -12,7 +12,7 @@ const ROOT = 0x3e2e22;
 const ROOT_DARK = 0x2a1f17;
 const CORE_COLOR = 0xbfff9a;
 /** The core light: small and close, so a Husk reads in the dark without lighting up the corridor. */
-export const CORE_LIGHT = 2.4;
+export const CORE_LIGHT = 3.0;
 export const CORE_RANGE = 6;
 const CORE_AT = new THREE.Vector3(0, 1.68, -0.15);
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
