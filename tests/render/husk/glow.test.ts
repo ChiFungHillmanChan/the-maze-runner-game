@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 import { LOOK_TIMES } from '../../../src/dev/look';
 import { FOG_TAIL } from '../../../src/render/gfx/fogFirst';
 import { FINISH_LOOK, contrastCurve, vignetteFor } from '../../../src/render/gfx/finishPasses';
@@ -73,10 +73,10 @@ function todayEmissive(): number {
   });
   return found;
 }
-/** The story's core material (storyProps.ts's own, imported, never edited): a plain emissive sphere in the story's green. */
-function storyCore(): THREE.MeshStandardMaterial {
+/** A StoryPropsView of its own (storyProps.ts's, imported, never edited) and its core material; the caller disposes the view. */
+function storyCore(): { view: StoryPropsView; core: THREE.MeshStandardMaterial } {
   const view = new StoryPropsView(new THREE.Scene());
-  return (view as unknown as { coreMaterial: THREE.MeshStandardMaterial }).coreMaterial;
+  return { view, core: (view as unknown as { coreMaterial: THREE.MeshStandardMaterial }).coreMaterial };
 }
 
 test('the night\'s numbers are what the tests say: the live night is lane/gfx-t8\'s (exposure 0.97, fog 0x1e2a48, density 0.0582), with no vignette', () => {
@@ -351,7 +351,13 @@ test('the core is seen to about 32 m and gone by 35 m: at 32 m its centre\'s lum
 test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sphere, its disc uniform (coreOnScreen), at 10 m and 20 m on both routes', () => {
   // Read from storyProps.ts's own core material: a change to the story's core, or to the night, fails here. A failure is
   // never answered by widening this test: it is H13's patch, offered to the story session.
-  const core = storyCore(), I = core.emissiveIntensity, SC: Rgb = [core.emissive.r, core.emissive.g, core.emissive.b];
+  // A lower check only. The model is the core's emissive alone, a uniform disc; the game draws more, and this leaves it
+  // out: the crystal is lit and flat-shaded (MeshStandardMaterial, flatShading, so the night's light and the lantern add
+  // to it facet by facet), its vertex colour is a pale green (CORE_CRYSTAL 0xd8ffc0), and an additive glow card with no
+  // hole stands over it (props.ts's glowMaterial, 0.5 to 0.8 of CORE_COLOR, 1.1 to 1.6 m). The rendered core is judged on
+  // the maze look page: the story exhibits (src/dev/mazeExhibits/story*.ts), read on the crystal's own silhouette.
+  const { view, core } = storyCore(), I = core.emissiveIntensity, SC: Rgb = [core.emissive.r, core.emissive.g, core.emissive.b];
+  onTestFinished(() => view.dispose());
   expect(core.emissive.getHex()).toBe(CORE_COLOR);
   for (const m of [10, 20]) {
     const left = fogLeft(m, d, FOG_TAIL);
