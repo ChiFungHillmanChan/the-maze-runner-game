@@ -457,8 +457,16 @@ const PIXEL_EPS = 1e-6;
  * canvas.
  */
 export function pixelBox(points: readonly WorldPoint[], viewProjection: ArrayLike<number>, width: number, height: number): PixelBox | null {
+  const e = extentOf(points, viewProjection, width, height);
+  if (!e) return null;
+  const left = Math.max(0, Math.floor(e.x0 + PIXEL_EPS)), top = Math.max(0, Math.floor(e.y0 + PIXEL_EPS));
+  const right = Math.min(width, Math.ceil(e.x1 - PIXEL_EPS)), bottom = Math.min(height, Math.ceil(e.y1 - PIXEL_EPS));
+  return right > left && bottom > top ? { x: left, y: top, w: right - left, h: bottom - top } : null;
+}
+
+/** Where `points` fall on a `width` x `height` canvas, in its pixels unrounded (y down): their extent. Null as pixelBox's. */
+function extentOf(points: readonly WorldPoint[], m: ArrayLike<number>, width: number, height: number): { x0: number; y0: number; x1: number; y1: number } | null {
   if (points.length === 0) return null;
-  const m = viewProjection;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const { x, y, z } of points) {
     const w = m[3] * x + m[7] * y + m[11] * z + m[15];
@@ -470,9 +478,41 @@ export function pixelBox(points: readonly WorldPoint[], viewProjection: ArrayLik
     y0 = Math.min(y0, py);
     y1 = Math.max(y1, py);
   }
-  const left = Math.max(0, Math.floor(x0 + PIXEL_EPS)), top = Math.max(0, Math.floor(y0 + PIXEL_EPS));
-  const right = Math.min(width, Math.ceil(x1 - PIXEL_EPS)), bottom = Math.min(height, Math.ceil(y1 - PIXEL_EPS));
-  return right > left && bottom > top ? { x: left, y: top, w: right - left, h: bottom - top } : null;
+  return { x0, y0, x1, y1 };
+}
+
+/** An ellipse on a canvas or a crop: its centre, and its radii across and down, in pixels (unrounded, y down). */
+export interface Disc {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+}
+
+/**
+ * The disc inscribed in where `points` fall on the canvas (extentOf): for a square face round a sphere's centre, square
+ * to the eye, the sphere's disc on the screen. Null as pixelBox's.
+ */
+export function discOf(points: readonly WorldPoint[], viewProjection: ArrayLike<number>, width: number, height: number): Disc | null {
+  const e = extentOf(points, viewProjection, width, height);
+  return e && { cx: (e.x0 + e.x1) / 2, cy: (e.y0 + e.y1) / 2, rx: (e.x1 - e.x0) / 2, ry: (e.y1 - e.y0) / 2 };
+}
+
+/**
+ * The pixels of a `w` x `h` RGBA crop whose centres fall in `disc` (given in the crop's own pixels), as RGBA, in order:
+ * the crop read as its disc, not its box. Empty when no pixel's centre is in it.
+ */
+export function inDisc(rgba: Uint8ClampedArray, w: number, h: number, disc: Disc): Uint8ClampedArray {
+  const out: number[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5 - disc.cx) / disc.rx, v = (y + 0.5 - disc.cy) / disc.ry;
+      if (u * u + v * v > 1) continue;
+      const i = 4 * (y * w + x);
+      out.push(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]);
+    }
+  }
+  return Uint8ClampedArray.from(out);
 }
 
 /** The line that stops the page early, for the script to report. */
@@ -586,6 +626,8 @@ const stand = (game: Game, x: number, z: number, yaw: number, pitch: number): vo
  * the canvas (pixelBox) it is. A view adds its own; each view starts with none.
  */
 const viewCrops = new Map<string, () => readonly WorldPoint[]>();
+/** Which of the view's crops are read as the disc inscribed in their box (discOf, inDisc), not the whole box. */
+const discCrops = new Set<string>();
 
 /** The corners of a box `half` m each side of (x, z) along (ux, uz), from `y0` m up to `y1` m: one face of it. */
 function face(x: number, z: number, ux: number, uz: number, half: number, y0: number, y1: number): WorldPoint[] {
@@ -709,6 +751,12 @@ const CORE_HALF = 0.12;
 const CORE_Y = 1.68;
 /** The Husk views' crop of the core's middle (`coreMid`), inside its 0.075 m sphere: its colour is the core's own (F1-3). */
 const CORE_MID_HALF = 0.03;
+/**
+ * The core's sphere (render/husk's `core` at CORE_AT): its radius, and how far it sits before the Husk's middle, the way
+ * the Husk faces. Its disc on the screen is the `coreDisc` crop, the core-green rule's (fix round 1, the story's ruling).
+ */
+const CORE_R = 0.075;
+const CORE_FWD = 0.15;
 /** How far down the corridor the Husk views hold their Husk (R8-1). */
 const HUSK_DEPTHS = [10, 20] as const;
 /** The Husk is held still once it has risen: CONFIG.HUSK.emerge s, and this much more, before the view settles. */
@@ -813,7 +861,8 @@ export function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wante
 /**
  * At the start of a long straight corridor near the north gate (huskCorridor), looking down it, with one Husk held still
  * `metres` down the middle of it, facing the player, the lantern lit if `lantern` (R8-1). Its crops: the Husk's torso
- * (`husk`), the side wall level with it (`wall`, wallBeside), its core's middle (`coreMid`, F1-3), and the floor down
+ * (`husk`), the side wall level with it (`wall`, wallBeside), its core's middle (`coreMid`, F1-3) and its core's whole
+ * disc (`coreDisc`, read as a disc), and the floor down
  * the middle at FLOOR_AT (`floor5`, `floor10`) where the Husk is not standing on it. The Husk is put back each frame until the picture is taken; the
  * next view's jump clears it.
  */
@@ -833,6 +882,9 @@ const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (
   viewCrops.set('husk', () => face(hx, hz, -fz, fx, TORSO.half, TORSO.y0, TORSO.y1));
   viewCrops.set('wall', () => face(wx, wz, fx, fz, WALL_CROP_HALF, TORSO.y0, TORSO.y1));
   viewCrops.set('coreMid', () => face(hx, hz, -fz, fx, CORE_MID_HALF, CORE_Y - CORE_MID_HALF, CORE_Y + CORE_MID_HALF));
+  const cx = hx - fx * CORE_FWD, cz = hz - fz * CORE_FWD; // the Husk faces the player, back up the corridor
+  viewCrops.set('coreDisc', () => face(cx, cz, -fz, fx, CORE_R, CORE_Y - CORE_R, CORE_Y + CORE_R));
+  discCrops.add('coreDisc');
   for (const at of FLOOR_AT) {
     if (Math.abs(at - metres) < FLOOR_CLEAR) continue;
     const patch = floorPatch(x + fx * at, z + fz * at, fx, fz, FLOOR_HALF.along, FLOOR_HALF.across);
@@ -1308,7 +1360,10 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
       cropCtx.clearRect(0, 0, CROP_MAX, CROP_MAX);
       cropCtx.drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, w, h);
       const { data } = cropCtx.getImageData(0, 0, w, h);
-      out[name] = { ...lumaOf(data), rgb: rgbOf(data), box };
+      const disc = discCrops.has(name) ? discOf(points(), vp, canvas.width, canvas.height) : null;
+      const sx = w / box.w, sy = h / box.h; // the crop as drawn down, against the canvas
+      const pixels = disc ? inDisc(data, w, h, { cx: (disc.cx - box.x) * sx, cy: (disc.cy - box.y) * sy, rx: disc.rx * sx, ry: disc.ry * sy }) : data;
+      out[name] = { ...lumaOf(pixels), rgb: rgbOf(pixels), box };
     }
     return out;
   };
@@ -1383,6 +1438,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
     const read = frameReader(game, canvas), all = views();
     const shoot = async (name: ShotName): Promise<void> => {
       viewCrops.clear();
+      discCrops.clear();
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
         await taken(name, await settle(read));

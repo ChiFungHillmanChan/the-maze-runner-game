@@ -9,7 +9,7 @@ import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
-  openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
+  openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
   type ShotReading,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
@@ -332,6 +332,35 @@ describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crop
     expect(pixelBox(square(2, -0.5, 3, 0.5, -1), vp, 200, 200)).toBeNull();
     expect(pixelBox(square(-0.5, -0.5, 0.5, 0.5, 1), vp, 200, 200)).toBeNull(); // behind
     expect(pixelBox([], vp, 200, 200)).toBeNull();
+  });
+
+  test('discOf: the disc inscribed where the points fall, unrounded; null as pixelBox', () => {
+    const at = (d: { cx: number; cy: number; rx: number; ry: number } | null) => [d!.cx, d!.cy, d!.rx, d!.ry].map((v) => Number(v.toFixed(4)));
+    expect(at(discOf(square(-0.5, -0.5, 0.5, 0.5, -1), vp, 200, 200))).toEqual([100, 100, 50, 50]);
+    expect(at(discOf(square(0.001, 0.001, 0.104, 0.104, -1), vp, 200, 200))).toEqual([105.25, 94.75, 5.15, 5.15]);
+    expect(discOf(square(-0.5, -0.5, 0.5, 0.5, 1), vp, 200, 200)).toBeNull();
+    expect(discOf([], vp, 200, 200)).toBeNull();
+  });
+});
+
+describe('inDisc: a crop read as its disc (the Husk core\'s, fix round 1)', () => {
+  /** A w x h RGBA crop, each pixel's red its x, green its y, blue 9 and alpha 255. */
+  const crop = (w: number, h: number) => Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [i / 4 % w, Math.floor(i / 4 / w), 9, 255][i % 4]);
+  const pixels = (rgba: Uint8ClampedArray) => Array.from({ length: rgba.length / 4 }, (_, i) => [rgba[4 * i], rgba[4 * i + 1]].join(','));
+
+  test('a pixel is in when its centre is: a 4 x 4 crop\'s disc leaves out its four corners only', () => {
+    const got = pixels(inDisc(crop(4, 4), 4, 4, { cx: 2, cy: 2, rx: 2, ry: 2 }));
+    expect(got).toHaveLength(12);
+    for (const corner of ['0,0', '3,0', '0,3', '3,3']) expect(got).not.toContain(corner);
+    expect(got.slice(0, 2)).toEqual(['1,0', '2,0']); // in order, row by row
+  });
+
+  test('the disc may sit anywhere and be an ellipse; a pixel just outside it is left out, and none in gives none', () => {
+    expect(pixels(inDisc(crop(6, 4), 6, 4, { cx: 4.5, cy: 1.5, rx: 0.9, ry: 0.5 }))).toEqual(['4,1']);
+    // (5.5, 1.5) is 1.0 across from the centre at rx 1: on the edge, so in; at rx 0.99, out.
+    expect(pixels(inDisc(crop(6, 4), 6, 4, { cx: 4.5, cy: 1.5, rx: 1, ry: 0.1 }))).toEqual(['3,1', '4,1', '5,1']);
+    expect(pixels(inDisc(crop(6, 4), 6, 4, { cx: 4.5, cy: 1.5, rx: 0.99, ry: 0.1 }))).toEqual(['4,1']);
+    expect(inDisc(crop(4, 4), 4, 4, { cx: 2, cy: 2, rx: 0.1, ry: 0.1 })).toHaveLength(0);
   });
 });
 
