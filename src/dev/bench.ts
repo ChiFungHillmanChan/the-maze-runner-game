@@ -314,23 +314,36 @@ export function sprintPath(walls: Walls, cell: number, cells: number, except?: D
   return path;
 }
 
+/** The centres of `path`'s cells (sprintPath), x then z for each in turn: made once, so a sprint down it reads numbers only. */
+export function pathCentres(path: readonly number[]): Float64Array {
+  const out = new Float64Array(path.length * 2);
+  path.forEach((cell, i) => {
+    const c = cellCenter(cell);
+    out[2 * i] = c.x;
+    out[2 * i + 1] = c.z;
+  });
+  return out;
+}
+
 /**
- * Where a sprint down `path` (sprintPath) is `ms` after it set off, at the player's sprint speed (CONFIG.PLAYER.sprint),
- * on the line from cell centre to cell centre and facing along it; held at the last cell once it is there. Written into
- * `out`, which is returned (no object a frame).
+ * Where a sprint down a path is `ms` after it set off, at the player's sprint speed (CONFIG.PLAYER.sprint), on the line
+ * from cell centre to cell centre and facing along it; held at the last cell once it is there. `centres` are the path's
+ * cell centres as pathCentres made them, once. It reads those numbers and writes `out`, which it returns: no object a frame.
  */
-export function alongPath<T extends { x: number; z: number; yaw: number }>(path: readonly number[], ms: number, out: T): T {
-  const last = path.length - 1;
+export function alongPath<T extends { x: number; z: number; yaw: number }>(centres: ArrayLike<number>, ms: number, out: T): T {
+  const last = centres.length / 2 - 1;
   if (last < 1) {
-    const only = cellCenter(path[0]);
-    return Object.assign(out, { x: only.x, z: only.z, yaw: 0 });
+    out.x = centres[0];
+    out.z = centres[1];
+    out.yaw = 0;
+    return out;
   }
   const cells = Math.min((CONFIG.PLAYER.sprint * ms) / 1000 / CONFIG.CELL, last);
   const k = Math.min(Math.floor(cells), last - 1), f = cells - k;
-  const a = cellCenter(path[k]), b = cellCenter(path[k + 1]);
-  out.x = a.x + (b.x - a.x) * f;
-  out.z = a.z + (b.z - a.z) * f;
-  out.yaw = yawToward(a.x, a.z, b.x, b.z);
+  const ax = centres[2 * k], az = centres[2 * k + 1], bx = centres[2 * k + 2], bz = centres[2 * k + 3];
+  out.x = ax + (bx - ax) * f;
+  out.z = az + (bz - az) * f;
+  out.yaw = yawToward(ax, az, bx, bz);
   return out;
 }
 
@@ -338,10 +351,11 @@ export function alongPath<T extends { x: number; z: number; yaw: number }>(path:
  * maze-run (F-14): the afternoon, from just outside the north gate. The player sprints SPRINT_CELLS cells down the
  * corridor at the game's sprint speed, then a debug jump puts them RUN_JUMP m on across the maze, where they stand
  * looking down its longest run for the rest of the scene: a cell crossing at a sprint, and the jump's full refill of
- * the near detail, both in the timed window (timedOnly).
+ * the near detail, both in the timed window (timedOnly). `set` makes the path's centres and the landing; `each` reads
+ * them and writes the player's fields, making no object a frame.
  */
 export function mazeRunPhase(): Phase {
-  let path: number[] = [];
+  let centres: Float64Array = new Float64Array(0);
   let sprintMs = 0;
   const landing = { x: 0, z: 0, yaw: 0 };
   const here = { x: 0, z: 0, yaw: 0 };
@@ -351,16 +365,17 @@ export function mazeRunPhase(): Phase {
     set(game) {
       game.clock.jumpTo(RUN_AT);
       const walls = wallsAt(game.world, RUN_AT, game.run);
-      path = sprintPath(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), SPRINT_CELLS, 'S');
+      const path = sprintPath(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), SPRINT_CELLS, 'S');
+      centres = pathCentres(path);
       sprintMs = (((path.length - 1) * CONFIG.CELL) / CONFIG.PLAYER.sprint) * 1000;
       const [col, row] = cellXY(path[path.length - 1]);
       const far = cellIdx(col + RUN_JUMP / CONFIG.CELL, row);
       Object.assign(landing, cellCenter(far), { yaw: corridorYaw(walls, far) });
-      alongPath(path, 0, here);
+      alongPath(centres, 0, here);
       at(game, here.x, here.z, here.yaw, 0);
     },
     each(game, progress) {
-      const p = progress * PHASE_MS < sprintMs ? alongPath(path, progress * PHASE_MS, here) : landing;
+      const p = progress * PHASE_MS < sprintMs ? alongPath(centres, progress * PHASE_MS, here) : landing;
       game.player.x = p.x;
       game.player.z = p.z;
       game.player.yaw = p.yaw;

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, MID, N, cellCenter, cellIdx, cellXY, edgeBetween } from '../../src/core/grid';
@@ -9,8 +9,14 @@ import { isPhone } from '../../src/render/gfx/settings';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, PHASES, PHASE_MS, RUN_JUMP, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  corridorYaw, longTasksIn, mazeRunPhase, sprintPath, startSettled, summarise, yawToward,
+  corridorYaw, longTasksIn, mazeRunPhase, pathCentres, sprintPath, startSettled, summarise, yawToward,
 } from '../../src/dev/bench';
+
+// grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
+vi.mock('../../src/core/grid', async (importOriginal) => {
+  const grid = await importOriginal<typeof import('../../src/core/grid')>();
+  return { ...grid, cellCenter: vi.fn(grid.cellCenter), cellXY: vi.fn(grid.cellXY) };
+});
 
 /** The end time of each interval, from the first starting at 0. */
 const stamps = (intervals: readonly number[]): number[] => {
@@ -192,8 +198,9 @@ test('sprintPath never sets off toward `except` (back through the gate), and sto
 
 test('alongPath: at the player\'s sprint speed from cell centre to cell centre, facing the way it runs, held at the end', () => {
   const cell = cellIdx(MID, CONFIG.YARD_MIN - 1);
-  const path = [cell, cell + 1, cell + 1 - N]; // east, then north
-  const [a, b, c] = path.map(cellCenter);
+  const path = pathCentres([cell, cell + 1, cell + 1 - N]); // east, then north
+  const [a, b, c] = [cell, cell + 1, cell + 1 - N].map(cellCenter);
+  expect([...path]).toEqual([a.x, a.z, b.x, b.z, c.x, c.z]);
   const perCell = (CONFIG.CELL / CONFIG.PLAYER.sprint) * 1000;
   const out = { x: 0, z: 0, yaw: 0 };
   expect(alongPath(path, 0, out)).toBe(out);
@@ -207,6 +214,8 @@ test('alongPath: at the player\'s sprint speed from cell centre to cell centre, 
   alongPath(path, perCell * 9, out);
   expect(out.x).toBeCloseTo(c.x, 9);
   expect(out.z).toBeCloseTo(c.z, 9);
+  // a path of one cell: its centre, facing north
+  expect(alongPath(pathCentres([cell]), perCell, out)).toEqual({ x: a.x, z: a.z, yaw: 0 });
 });
 
 test('maze-run (F-14), on the bench\'s seed: three cells at a sprint down a corridor from the north gate, then a jump of over 100 m', () => {
@@ -225,7 +234,7 @@ test('maze-run (F-14), on the bench\'s seed: three cells at a sprint down a corr
   const path = sprintPath(walls, gate, SPRINT_CELLS, 'S');
   expect(path).toHaveLength(SPRINT_CELLS + 1); // a full three cells on this seed
   for (let i = 1; i < path.length; i++) expect(walls[edgeBetween(path[i - 1], path[i])], `step ${i}`).toBe(0);
-  const start = alongPath(path, 0, { x: 0, z: 0, yaw: 0 });
+  const start = alongPath(pathCentres(path), 0, { x: 0, z: 0, yaw: 0 });
   expect(player).toEqual({ x: start.x, z: start.z, yaw: start.yaw, pitch: 0 });
   // the sprint, frame by frame across the timed window, then the jump with most of the window left after it
   const sprintMs = ((SPRINT_CELLS * CONFIG.CELL) / CONFIG.PLAYER.sprint) * 1000;
@@ -233,7 +242,7 @@ test('maze-run (F-14), on the bench\'s seed: three cells at a sprint down a corr
   const want = { x: 0, z: 0, yaw: 0 };
   for (const ms of [1, sprintMs / 3, sprintMs / 2, sprintMs - 1]) {
     phase.each?.(game, ms / PHASE_MS);
-    alongPath(path, ms, want);
+    alongPath(pathCentres(path), ms, want);
     expect([player.x, player.z, player.yaw, player.pitch], `${ms} ms`).toEqual([want.x, want.z, want.yaw, 0]);
   }
   const end = cellCenter(path[path.length - 1]);
@@ -250,6 +259,21 @@ test('maze-run (F-14), on the bench\'s seed: three cells at a sprint down a corr
     phase.each?.(game, p);
     expect(player, `${p}`).toEqual(landed); // it stays where it landed to the end
   }
+});
+
+test('maze-run makes no object a frame: after set(), no frame of the sprint or after the jump calls cellCenter or cellXY', () => {
+  const player = { x: 0, z: 0, yaw: 0, pitch: 0 };
+  const game = { clock: { jumpTo: () => undefined }, world: createWorld(BENCH_SEED), run: { coreDoorOpen: false }, player } as unknown as Game;
+  const phase = mazeRunPhase();
+  void phase.set(game);
+  vi.mocked(cellCenter).mockClear();
+  vi.mocked(cellXY).mockClear();
+  const sprintMs = ((SPRINT_CELLS * CONFIG.CELL) / CONFIG.PLAYER.sprint) * 1000;
+  let frames = 0;
+  for (let ms = 1000 / 60; ms <= PHASE_MS; ms += 1000 / 60, frames++) phase.each?.(game, ms / PHASE_MS);
+  expect(frames).toBeGreaterThan(Math.floor(sprintMs / (1000 / 60))); // the whole sprint, the jump and the stand after it
+  expect(vi.mocked(cellCenter)).toHaveBeenCalledTimes(0);
+  expect(vi.mocked(cellXY)).toHaveBeenCalledTimes(0);
 });
 
 test('the bench\'s scenes: maze-run appended after stage 1b\'s three (F-14), the only one that settles standing still', () => {
