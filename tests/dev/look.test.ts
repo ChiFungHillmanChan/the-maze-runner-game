@@ -10,6 +10,20 @@ test('a shots URL that asks for the look page is sent to it, once', () => {
   expect(lookRoute('/src/dev/look.ts?look=1')).toBeNull();
 });
 
+test('look=maze goes to the maze look page; look=1 still goes to the base one', () => {
+  expect(lookRoute('/?shots=1&preset=low&look=maze')).toBe('/mazelook.html?shots=1&preset=low&look=maze');
+  expect(lookRoute('/?look=1')).toBe('/baselook.html?look=1');
+  expect(lookRoute('/mazelook.html?look=maze')).toBeNull();
+  expect(lookRoute('/?look=nothing')).toBeNull();
+  expect(lookRoute('/?x=overlook=1')).toBeNull(); // the server's prefilter lets it through; lookRoute reads the query's own keys
+});
+
+test('the dev server hands any look= request to lookRoute, not only look=1 (the rule stays lookRoute\'s)', () => {
+  const config = readFileSync('vite.config.ts', 'utf8');
+  expect(config).toMatch(/includes\('look='\)/);
+  expect(config).not.toMatch(/includes\('look=1'\)/);
+});
+
 test('views are every exhibit at afternoon, dusk and night; only= picks some; an unknown name is an error', () => {
   expect(lookViews(['a', 'b'], null)).toEqual(['a-afternoon', 'a-dusk', 'a-night', 'b-afternoon', 'b-dusk', 'b-night']);
   expect(lookViews(['a', 'b'], 'b-night,a-dusk')).toEqual(['a-dusk', 'b-night']);
