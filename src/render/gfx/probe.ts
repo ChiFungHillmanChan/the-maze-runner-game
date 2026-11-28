@@ -361,8 +361,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         console.warn('[shiftwall] graphics test: the renderer could not be put back as it was', e);
       }
       try {
-        // Unless a run has bound it since (a run starting stops the test first, so none should have): then it is the run's.
-        if (held !== null && fin.hold().bound?.scene === kit?.scene) fin.restore(held);
+        // Still lent: given back as it was. Else a run has bound or unbound it since (a run starting stops the test
+        // first, so none should have): one bound keeps it; let go, the targets the test's frames made since are freed.
+        if (held !== null && fin.isLent(held)) fin.restore(held);
+        else if (held !== null && fin.hold().bound === null) fin.unbind();
       } catch (e) {
         console.warn('[shiftwall] graphics test: the frame\'s finish could not be put back as it was', e);
       }

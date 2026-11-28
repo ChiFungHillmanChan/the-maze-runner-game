@@ -789,6 +789,26 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     }
   });
 
+  test('fix round 1, M-4: a run that lets the Finish go during the test leaves it unbound, the test\'s targets freed; one that takes it keeps it', async () => {
+    for (const meanwhile of ['unbind', 'bind'] as const) {
+      const rig = rigProbe();
+      runOn(rig.finish);
+      const next = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), light: { night: 0, dim: 1, sun: 1 } };
+      const { out } = await probeFor(rig, undefined, {
+        ms: 1000,
+        act: () => (meanwhile === 'unbind' ? rig.finish.unbind() : rig.finish.bind(next.scene, next.camera, next.light)),
+      });
+      expect(out, meanwhile).toHaveLength(1);
+      if (meanwhile === 'unbind') {
+        expect(rig.finish.hold().bound, meanwhile).toBeNull();
+        expect(rig.finish.sceneTarget, meanwhile).toBeNull(); // the targets the test's later frames made are freed
+      } else {
+        expect(rig.finish.hold().bound!.scene, meanwhile).toBe(next.scene); // the run that took it keeps it
+      }
+      vi.unstubAllGlobals();
+    }
+  });
+
   test('R6-1: with nothing bound before, the test leaves the Finish unbound and its targets freed', async () => {
     const rig = rigProbe();
     const plan = rig.finish.plan;

@@ -874,15 +874,17 @@ describe('the Finish', () => {
     }
   });
 
-  test('R6-7: a bind ends the lending: a compile after it is that run\'s own', () => {
+  test('R6-7: a bind ends the lending (isLent): a compile after it is that run\'s own', () => {
     const { f, fr, r, light } = rig();
     f.apply(finishPlan(high, high, true));
     f.setSize(1920, 1080);
     r.shadowMap.enabled = true;
-    f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), FULL_LIGHT);
+    const held = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), FULL_LIGHT);
+    expect(f.isLent(held)).toBe(true);
     const next = new THREE.Scene();
     next.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
     f.bind(next, new THREE.PerspectiveCamera(), light);
+    expect(f.isLent(held)).toBe(false);
     let into: THREE.WebGLRenderTarget | null = null;
     f.compile(() => {
       into = r.getRenderTarget();

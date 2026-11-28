@@ -203,6 +203,11 @@ export class Finish {
     return held;
   }
 
+  /** Whether the Finish is still lent with `held` (lend's): no bind or unbind since. */
+  isLent(held: FinishHold): boolean {
+    return this.lent === held;
+  }
+
   /**
    * Puts back what `held` found (R6-1): its plan and size, then its run, bound again, or nothing bound (unbind: every
    * target freed). The run gets back how far its compiles had got, so a later compile of it is a later one, as before,
@@ -217,6 +222,8 @@ export class Finish {
     this.apply(held.plan);
     this.setSize(held.width, held.height);
     if (held.bound === null) {
+      // runCompiled and passesDue stay as the drawer left them: nothing reads them while nothing is bound, and the next
+      // run's bind resets both.
       this.unbind();
       return;
     }
