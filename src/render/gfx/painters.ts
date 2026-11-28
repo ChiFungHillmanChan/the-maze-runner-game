@@ -1,14 +1,24 @@
+import { setJob, setShape, type SetSpec } from './paint/pbr';
+import { setSpec } from './paint/sets';
+
 // The game's textures, painted procedurally into RGBA bytes, so the same pixels come out in the browser, in a worker and
 // in Node. Pure: no three.js, no DOM. Each texture is a job that paints one unit at a time (a row, or one group of
 // stamps), so it can stop between units: textureBank paints it in a worker, or in short slices on the page's thread.
-// The bytes are the ones textures.ts painted before the painters moved here (tests/render/texturePins.ts pins them).
-// Stage 2's painters join PAINTERS, and any change to what a painter paints bumps PAINT_VERSION, which empties the
-// browser's cache of the old bytes (paintCache).
+// A texture is asked for by its key: one of the seven legacy names, whose bytes are the ones textures.ts painted before
+// the painters moved here (tests/render/texturePins.ts pins them), or a texture set's `${name}@${side}` (paint/sets),
+// its maps back to back. Any change to what a painter paints bumps PAINT_VERSION, which empties the browser's cache of
+// the old bytes (paintCache).
 
-/** The version of every painter's bytes: the cache keeps only this version's records. */
-export const PAINT_VERSION = 1;
+/** The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. */
+export const PAINT_VERSION = 2;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
+
+/** A texture to paint: a legacy name, or a texture set at a side, `${name}@${side}` (setKey). */
+export type PaintKey = PaintName | `${string}@${number}`;
+
+/** A texture's width and height, and how many maps of w × h RGBA its bytes hold, back to back. */
+export interface PaintShape { w: number; h: number; maps: number }
 
 /** Every texture, in the order makeTextures builds them. */
 export const PAINT_NAMES: readonly PaintName[] = ['stone', 'floor', 'grass', 'groove', 'burrow', 'vine', 'paper'];
@@ -43,14 +53,43 @@ export interface PaintJob {
   step(): boolean;
 }
 
-export function paintJob(name: PaintName): PaintJob {
-  const { w, h } = PAINT_SIZE[name];
-  return PAINTERS[name](w, h);
+/** Whether the key is one of the seven legacy names. */
+export const isPaintName = (key: string): key is PaintName => Object.hasOwn(PAINT_SIZE, key);
+
+/**
+ * A set key's set and side. Throws for a key no painter knows: no set of that name, or a side that is not a whole
+ * number above 0 written plainly (so each set and side has one key).
+ */
+function setOf(key: string): { spec: SetSpec; side: number } {
+  const at = key.lastIndexOf('@');
+  const spec = at > 0 ? setSpec(key.slice(0, at)) : null;
+  const side = Number(key.slice(at + 1));
+  const plain = Number.isInteger(side) && side >= 1 && String(side) === key.slice(at + 1);
+  if (!spec || !plain) throw new Error(`no painter paints ${key}`);
+  return { spec, side };
+}
+
+/** The texture's shape (a legacy texture has one map). Throws for a key no painter knows. */
+export function paintShape(key: PaintKey): PaintShape {
+  if (isPaintName(key)) return { ...PAINT_SIZE[key], maps: 1 };
+  const { spec, side } = setOf(key);
+  return setShape(spec, side);
+}
+
+/** The job that paints the texture. Throws for a key no painter knows. */
+export function paintJob(key: PaintKey): PaintJob {
+  if (isPaintName(key)) {
+    const { w, h } = PAINT_SIZE[key];
+    return PAINTERS[key](w, h);
+  }
+  const { spec, side } = setOf(key);
+  const { w, h } = setShape(spec, side);
+  return setJob(spec, w, h);
 }
 
 /** The texture's bytes, painted at once. */
-export function paintAll(name: PaintName): Uint8Array<ArrayBuffer> {
-  const job = paintJob(name);
+export function paintAll(key: PaintKey): Uint8Array<ArrayBuffer> {
+  const job = paintJob(key);
   while (job.step());
   return job.out;
 }

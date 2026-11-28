@@ -48,6 +48,15 @@ export const ROWS: readonly RowSpec[] = [
   { key: 'showFps', label: 'Show frame rate', cost: null, hint: 'A small counter in the corner.', options: OFF_ON },
 ];
 
+/** What a row says while its setting cannot be drawn on this device. */
+export const CANT_DRAW = "This device can't draw it.";
+
+/**
+ * The settings that need half-float render targets: without them the game draws straight to the screen (gfx/finishPlan,
+ * R4-A15), so they have no effect. Their rows grey out, and their stored values are left as they are.
+ */
+export const NEEDS_FLOAT: ReadonlySet<SettingKey> = new Set<SettingKey>(['smoothing', 'ao', 'glow']);
+
 /** The rows of the settings that do something yet; the rest wait for their stages. */
 export function visibleRows(available: ReadonlySet<SettingKey>): RowSpec[] {
   return ROWS.filter((r) => available.has(r.key));
@@ -339,6 +348,15 @@ function settingRow(doc: Document, g: GraphicsController, spec: RowSpec, draws: 
   if (spec.cost) name.append(el(doc, 'span', `gfx-cost gfx-cost-${COST_CLASS[spec.cost]}`, spec.cost));
   const control = spec.options === 'scale' ? resolution(doc, g, draws) : segmented(doc, g, spec.key, spec.label, spec.options, draws);
   row.append(name, control, el(doc, 'p', 'gfx-hint', spec.hint));
+  if (NEEDS_FLOAT.has(spec.key)) {
+    const note = el(doc, 'p', 'gfx-note', CANT_DRAW);
+    row.append(note);
+    draws.push(() => {
+      const off = !g.floatTargets;
+      row.setAttribute('data-off', String(off));
+      note.hidden = !off;
+    });
+  }
   return row;
 }
 
@@ -351,6 +369,7 @@ function segmented(
   group.setAttribute('aria-label', label);
   const buttons = options.map(([v, text]) => {
     const b = button(doc, text, () => {
+      if (NEEDS_FLOAT.has(k) && !g.floatTargets) return; // greyed out: nothing to change
       const act = optionAction(g.settings.values[k], g.effective()[k], v);
       if (act === 'set') g.set(k, v);
       else if (act === 'undo') g.undo(k);
@@ -360,7 +379,11 @@ function segmented(
   });
   draws.push(() => {
     const now = g.effective()[k];
-    for (const { v, b } of buttons) b.setAttribute('aria-pressed', String(v === now));
+    const off = NEEDS_FLOAT.has(k) && !g.floatTargets;
+    for (const { v, b } of buttons) {
+      b.setAttribute('aria-pressed', String(v === now));
+      b.disabled = off;
+    }
   });
   return group;
 }

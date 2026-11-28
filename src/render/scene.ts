@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { pixelRatioForBudget } from './gfx/budget';
+import { EnvLight, envFixed, pmremBaker } from './gfx/envLight';
+import { HELD_DAY, HELD_NIGHT } from './gfx/envPolicy';
 import { Finish, floatTargets } from './gfx/finish';
+import type { LightShare } from './gfx/finishPasses';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
 import { PageGlows } from './gfx/pageGlow';
@@ -12,7 +15,7 @@ import { skyHooks } from './gfx/skyHook';
 import { fogDensity } from './gfx/skyLook';
 import { holdDisplaySets } from './gfx/unlit';
 import type { Tier } from './quality';
-import { mixHex, type Sky } from './sky';
+import { mixHex, skyAt, type Sky } from './sky';
 
 export interface SceneLights {
   hemi: THREE.HemisphereLight;
@@ -66,7 +69,8 @@ export interface SceneKit {
    * escapes; the promise resolves once the shaders are ready. Should it ever reject, the scene is compiled again
    * plainly (renderer.compile), through the Finish as well. The compile fallback runs only after compileAsync rejects,
    * outside warmUp's window, so it compiles only what is shown then. In three 0.187 it never rejects; recheck on a
-   * three upgrade.
+   * three upgrade. The first compile builds the light from the sky first (gfx/envLight), so its map is on the scene
+   * before the lit materials compile: behind the loading, as Game compiles before the first frame.
    */
   compile(): Promise<unknown>;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
@@ -89,8 +93,8 @@ export interface SceneKit {
   placeCamera(c: StoryCam): void;
   /**
    * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
-   * STORY_DARK_FLOOR of them. The fog's colour and the sky dome go by the same share, written from the frame's Sky.
-   * Call it after applySky, which sets them all afresh each frame.
+   * STORY_DARK_FLOOR of them. The fog's colour, the sky dome and the light from the sky go by the same share, written
+   * from the frame's Sky. Call it after applySky, which sets them all afresh each frame.
    */
   dimLights(level: number): void;
   /**
@@ -228,9 +232,25 @@ export function applyGraphics(
 /** What a Tier means to the scene for now: its same-named preset on a desktop. */
 const DESKTOP = { touch: false, shortSide: 1080 } as const;
 
+/** Where createScene reads the chosen values from, once registered (R3-7); null: the values it is given are chosen. */
+let chosenSource: (() => Readonly<GraphicsValues>) | null = null;
+
+/**
+ * Registers where the values chosen (before this session's keep-smooth steps: GraphicsController.chosen) are read: a
+ * run's scene then starts on their draw route, though it is built with the values drawn, so attaching the controller
+ * later recompiles nothing (R3-7). Returns the call that unregisters it.
+ */
+export function setChosenSource(source: () => Readonly<GraphicsValues>): () => void {
+  chosenSource = source;
+  return () => {
+    if (chosenSource === source) chosenSource = null;
+  };
+}
+
 /**
  * One run's scene, camera and lights on the shared renderer, sized to the renderer's container. It starts at the graphics
- * values `start`, or for a Tier the same-named preset on a desktop device. draw and compile go through the renderer's
+ * values `start`, or for a Tier the same-named preset on a desktop device, on the draw route of the values chosen when a
+ * source of them is registered (setChosenSource), and of `start` when none is. draw and compile go through the renderer's
  * Finish (gfx/finish); the renderer itself is left as it is.
  */
 export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonly<GraphicsValues>): SceneKit {
@@ -243,15 +263,25 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation).
   const sky = new SkyDome();
   scene.add(sky.group);
+  // The light from the sky (gfx/envLight): baked at the first compile, live or held; off without half-float targets
+  // (R5-10); the dev server's ?env= forces it.
+  const env = new EnvLight(scene, sky, pmremBaker(renderer), envFixed(renderer));
+  if (import.meta.env.DEV && typeof location !== 'undefined') env.report = (line) => console.log(`ENV ${JSON.stringify(line)}`);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
+  const lightShare: LightShare = { night: 0, dim: 1, sun: 1 }; // the grade's vignette's light, this frame's (R3-17)
   skyHooks.set(scene, (s: Sky): void => {
+    lightShare.night = s.night;
+    lightShare.sun = s.sunDir.y;
+    lightShare.dim = 1; // until a scene's dimLights, after applySky
     renderer.toneMappingExposure = s.exposure;
     fogHex = s.fogColor;
     fog.color.setHex(fogHex);
     fog.density = fogDensity(s.fogFar);
     sky.set(s);
     pageGlows.set(s);
+    env.update(s, performance.now()); // after the dome: a live bake is of this frame's sky
+    hemi.intensity += env.hemi; // off, the hemisphere carries the sky's light: on applySky's ambient, before dimLights
   });
   // The story's unlit pieces keep their display colours under ACES (gfx/unlit, DisplayHold), and the pages' glows take
   // their gain (gfx/pageGlow): each as its group joins the scene, and again at each compile for any that joined deeper.
@@ -326,13 +356,17 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   };
 
   const dimLights = (level: number): void => {
-    const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * Math.min(1, Math.max(0, level));
+    lightShare.dim = Math.min(1, Math.max(0, level)); // written, not multiplied in: two calls never compound
+    const k = STORY_DARK_FLOOR + (1 - STORY_DARK_FLOOR) * lightShare.dim;
     hemi.intensity *= k;
     sun.intensity *= k;
     // The fog's colour and the sky dome by the same k (ruling R4-A3), written from this frame's Sky, never multiplied
     // in, so they cannot compound; the story's held pieces (gfx/unlit) are not dimmed, the shaft's lamps go by setLamp.
     fog.color.setHex(fogHex).multiplyScalar(k);
     sky.dim(k);
+    // The light from the sky by the same k. Multiplied in, as the lights are, and as safely: the sky hook's env.update
+    // sets it from the Sky every frame, and Game calls applySky, then dimLights, so it cannot compound (R5-2).
+    scene.environmentIntensity *= k;
   };
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), target = new THREE.Vector3();
@@ -355,7 +389,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
-  finish.bind(scene, camera);
+  finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
   const draw = (): void => finish.draw(drawScene);
@@ -365,6 +399,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const compile = (): Promise<unknown> => {
     holdDisplaySets(scene); // DisplayHold and the page glows' gain first, so their programs compile here, before play
     pageGlows.attach(scene);
+    // Then the light from the sky, once (R5-4): its map is on the scene before the lit materials compile for it.
+    if (!env.built) env.build(skyAt(HELD_DAY), skyAt(HELD_NIGHT));
     return finish.compile(compileWaiting).catch(compileAgain);
   };
   const buffer = new THREE.Vector2();
@@ -373,11 +409,14 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     renderer.getDrawingBufferSize(buffer);
     finish.setSize(buffer.x, buffer.y);
   };
-  const onRestored = (): void => finish.contextRestored();
+  const onRestored = (): void => {
+    finish.contextRestored();
+    env.contextRestored();
+  };
   renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
   let lastValues: Readonly<GraphicsValues> = typeof start === 'string' ? presetValues(start, DESKTOP) : start;
-  let lastChosen = lastValues;
+  let lastChosen = chosenSource?.() ?? lastValues;
   let lastScale = 1;
   /** The tier the old Graphics row last asked for, as setQuality compares against it. */
   let asked: Tier = typeof start === 'string' ? start : legacyTier(lastValues);
@@ -396,6 +435,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     const toggled = applyGraphics(renderer, sun, v, scale, w, h);
     fitFinish();
     const rerouted = finish.apply(finishPlan(v, chosen, floatTargets(renderer)));
+    env.setRoute(finish.plan.route); // the direct route never bakes in play (R5-3)
     return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {
@@ -406,7 +446,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     if (scale === lastScale) return false;
     return applyGraphicsNow(lastValues, scale, lastChosen);
   };
-  applyGraphicsNow(lastValues, 1);
+  applyGraphicsNow(lastValues, 1, lastChosen);
 
   const resize = (): void => {
     const { w, h } = cssSize();
@@ -428,6 +468,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     finish.unbind();
     skyHooks.delete(scene);
     scene.removeEventListener('childadded', onChildAdded);
+    env.dispose();
     sky.dispose();
     disposeObjects(scene);
   };

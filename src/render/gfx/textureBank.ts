@@ -1,16 +1,17 @@
 import { openPaintCache, type PaintCache } from './paintCache';
-import { PAINT_SIZE, paintJob, type PaintName } from './painters';
+import { paintJob, paintShape, type PaintKey, type PaintShape } from './painters';
 import { paintSliced } from './paintSlices';
 import type { PaintReply, PaintRequest } from './paintWorker';
 
-// The session's painted textures, got ready from page start so a run's start never paints (makeTextures reads them
-// here). Each texture comes from the browser's cache if it is there; else a worker paints it, and it is put in the
-// cache for the next start; else (no worker, or one that fails) it is painted on this thread in short slices, in the
-// page's idle moments. Whatever fails, prepare() goes on to the next way, and never rejects. A worker slow to answer is
-// waited for in the page's free time, not the wall clock's, and an answer that comes after it was given up is still used.
+// The session's painted textures and texture sets, each by its key, got ready from page start so a run's start never
+// paints (makeTextures reads them here). Each texture comes from the browser's cache if it is there; else a worker
+// paints it, and it is put in the cache for the next start; else (no worker, or one that fails) it is painted on this
+// thread in short slices, in the page's idle moments. Whatever fails, prepare() goes on to the next way, and never
+// rejects. A worker slow to answer is waited for in the page's free time, not the wall clock's, and an answer that comes
+// after it was given up is still used.
 
 export interface PaintWorker {
-  paint(name: PaintName): Promise<Uint8Array<ArrayBuffer>>;
+  paint(key: PaintKey): Promise<Uint8Array<ArrayBuffer>>;
   close(): void;
 }
 
@@ -29,10 +30,11 @@ export interface BankDeps {
 }
 
 /**
- * How long one paint may take in the worker, its script's download included, before the worker is given up for the
- * session and the textures are painted in slices here: a worker that never answers (a fetch stalled on a poor network)
- * would otherwise hold every texture at its stand-in colour. It is the page's free time, counted in turns
- * (WORKER_TURN_MS), not the wall clock's.
+ * How long one paint of up to 512 × 512 texels may take in the worker, its script's download included, before the
+ * worker is given up for the session and the textures are painted in slices here: a worker that never answers (a fetch
+ * stalled on a poor network) would otherwise hold every texture at its stand-in colour. It is the page's free time,
+ * counted in turns (WORKER_TURN_MS), not the wall clock's. A bigger texture set is given longer, in proportion
+ * (paintWait).
  */
 export const WORKER_PAINT_MS = 3000;
 
@@ -51,6 +53,14 @@ export const WORKER_PAINT_MS = 3000;
  * a healthy worker.
  */
 export const WORKER_TURN_MS = 100;
+
+/**
+ * How long the worker is waited for on one texture: WORKER_PAINT_MS for every 512 × 512 texels of its maps, and never
+ * less than that (a set of three 512 × 512 maps, three times as long). Like WORKER_PAINT_MS, the page's free time.
+ */
+export function paintWait(key: PaintKey, shape: PaintShape = paintShape(key)): number {
+  return WORKER_PAINT_MS * Math.max(1, (shape.w * shape.h * shape.maps) / (512 * 512));
+}
 
 /** A worker's answer to one paint: its bytes, or null for a failure or bytes of the wrong length. Never rejects. */
 type Answer = Promise<Uint8Array<ArrayBuffer> | null>;
@@ -75,8 +85,8 @@ function within(answer: Answer, ms: number): Promise<Uint8Array<ArrayBuffer> | n
   });
 }
 
-/** Whether bytes are a whole texture of `name`'s size. */
-const fits = (data: Uint8Array, name: PaintName): boolean => data.length === PAINT_SIZE[name].w * PAINT_SIZE[name].h * 4;
+/** Whether bytes are a whole texture of that shape: w · h · 4 for each of its maps. */
+const fits = (data: Uint8Array, { w, h, maps }: PaintShape): boolean => data.length === w * h * 4 * maps;
 
 /** `worker.close`, which closes it the first time only (a worker given up on is closed by its answer or by prepare's end). */
 function closeOnce(worker: PaintWorker): () => void {
@@ -91,8 +101,10 @@ function closeOnce(worker: PaintWorker): () => void {
 export class TextureBank {
   /** How many textures came from each way, for the dev console's line. */
   readonly from = { cache: 0, worker: 0, slices: 0 };
-  private readonly bytes = new Map<PaintName, Uint8Array<ArrayBuffer>>();
-  private readonly waiting = new Map<PaintName, ((data: Uint8Array<ArrayBuffer>) => void)[]>();
+  private readonly bytes = new Map<PaintKey, Uint8Array<ArrayBuffer>>();
+  private readonly waiting = new Map<PaintKey, ((data: Uint8Array<ArrayBuffer>) => void)[]>();
+  /** Every key a prepare has been given: each is got ready once, however often it is asked for. */
+  private readonly asked = new Set<PaintKey>();
   /** Textures that started in their stand-in colour take their pixels through this, a pair to a draw (UploadPacer). */
   readonly uploads: UploadPacer;
   private tookMs = 0;
@@ -101,32 +113,42 @@ export class TextureBank {
     this.uploads = new UploadPacer(deps.draws ? () => deps.draws!() : null);
   }
 
-  /** Gets each texture ready, one at a time: the cache, then the worker, then slices on this thread. Never rejects. */
-  async prepare(names: readonly PaintName[]): Promise<void> {
+  /**
+   * Gets each texture ready, one at a time: the cache, then the worker, then slices on this thread. A key asked for
+   * already (earlier in the list, or by a prepare before, done or still at work) is passed by. Never rejects.
+   */
+  async prepare(keys: readonly PaintKey[]): Promise<void> {
+    const mine: PaintKey[] = [];
+    for (const key of keys) {
+      if (this.asked.has(key)) continue;
+      this.asked.add(key);
+      mine.push(key);
+    }
+    if (mine.length === 0) return;
     const started = this.deps.now();
     const cache = await this.deps.cache.catch(() => null);
     let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
     let closeLate: (() => void) | null = null; // closes a worker given up on, once its answer is in or prepare ends
-    for (const name of names) {
-      if (this.bytes.has(name)) continue;
+    for (const key of mine) {
       try {
-        let data = cache ? await cache.get(name).catch(() => null) : null;
-        if (data && fits(data, name)) {
+        const shape = paintShape(key); // a key no painter knows (a bug) throws here, and asks nothing of the worker
+        let data = cache ? await cache.get(key).catch(() => null) : null;
+        if (data && fits(data, shape)) {
           this.from.cache++;
         } else {
           data = null;
           let late: Answer | null = null;
           if (worker === undefined) worker = this.startWorker();
           if (worker) {
-            const answer: Answer = worker.paint(name).then((d) => (fits(d, name) ? d : null), () => null);
-            const heard = await within(answer, WORKER_PAINT_MS);
+            const answer: Answer = worker.paint(key).then((d) => (fits(d, shape) ? d : null), () => null);
+            const heard = await within(answer, paintWait(key, shape));
             if (heard && heard !== NO_ANSWER) {
               data = heard;
               this.from.worker++;
             } else {
-              // Not asked again. A failure or an answer of the wrong length closes it now. With no answer in
-              // WORKER_PAINT_MS it is kept open for that one, which this texture still takes if it comes while the
-              // slices paint it (a worker that was only slow): closed once it is in, or when prepare ends.
+              // Not asked again. A failure or an answer of the wrong length closes it now. With no answer in its
+              // wait it is kept open for that one, which this texture still takes if it comes while the slices paint
+              // it (a worker that was only slow): closed once it is in, or when prepare ends.
               if (heard === NO_ANSWER) {
                 late = answer;
                 closeLate = closeOnce(worker);
@@ -137,10 +159,10 @@ export class TextureBank {
               worker = null;
             }
           }
-          if (!data) data = await this.paintHere(name, late);
-          cache?.put(name, data).catch(() => undefined);
+          if (!data) data = await this.paintHere(key, late);
+          cache?.put(key, data).catch(() => undefined);
         }
-        this.settle(name, data);
+        this.settle(key, data);
       } catch {
         // A painter that throws (a bug): that texture keeps its stand-in colour, and the rest go on.
       }
@@ -151,17 +173,17 @@ export class TextureBank {
   }
 
   /** The texture's bytes, when they are in hand. */
-  ready(name: PaintName): Uint8Array<ArrayBuffer> | null {
-    return this.bytes.get(name) ?? null;
+  ready(key: PaintKey): Uint8Array<ArrayBuffer> | null {
+    return this.bytes.get(key) ?? null;
   }
 
   /** Calls `fn` with the texture's bytes: now, when they are in hand, else once they are. */
-  whenReady(name: PaintName, fn: (data: Uint8Array<ArrayBuffer>) => void): void {
-    const data = this.bytes.get(name);
+  whenReady(key: PaintKey, fn: (data: Uint8Array<ArrayBuffer>) => void): void {
+    const data = this.bytes.get(key);
     if (data) return fn(data);
-    const list = this.waiting.get(name);
+    const list = this.waiting.get(key);
     if (list) list.push(fn);
-    else this.waiting.set(name, [fn]);
+    else this.waiting.set(key, [fn]);
   }
 
   /** What prepare did, for the dev console: "7 cached (3 ms)". */
@@ -174,13 +196,13 @@ export class TextureBank {
   }
 
   /**
-   * Paints `name` in slices on this thread, counted in `from.slices`. `late` is the answer of a worker given up on for
+   * Paints `key` in slices on this thread, counted in `from.slices`. `late` is the answer of a worker given up on for
    * this texture: should it come first, of the right length, it is the texture's (counted in `from.worker`) and the
    * slices stop (the one slice whose idle moment was already asked for still runs, and its work is dropped). Whichever
    * comes first is taken and the other dropped, so the texture is settled once.
    */
-  private paintHere(name: PaintName, late: Answer | null): Promise<Uint8Array<ArrayBuffer>> {
-    const job = paintJob(name);
+  private paintHere(key: PaintKey, late: Answer | null): Promise<Uint8Array<ArrayBuffer>> {
+    const job = paintJob(key);
     return new Promise((done, fail) => {
       let over = false;
       const take = (data: Uint8Array<ArrayBuffer>, way: 'worker' | 'slices'): void => {
@@ -213,11 +235,11 @@ export class TextureBank {
     }
   }
 
-  private settle(name: PaintName, data: Uint8Array<ArrayBuffer>): void {
-    this.bytes.set(name, data);
-    const list = this.waiting.get(name);
+  private settle(key: PaintKey, data: Uint8Array<ArrayBuffer>): void {
+    this.bytes.set(key, data);
+    const list = this.waiting.get(key);
     if (!list) return;
-    this.waiting.delete(name);
+    this.waiting.delete(key);
     for (const fn of list) {
       try {
         fn(data);
@@ -266,11 +288,11 @@ export function startPaintWorker(): PaintWorker {
   };
   worker.onmessageerror = () => failAll(new Error('a painted texture could not be read from the paint worker'));
   return {
-    paint: (name) => new Promise((done, fail) => {
+    paint: (key) => new Promise((done, fail) => {
       if (broken) return fail(broken);
       const id = next++;
       asked.set(id, { done, fail });
-      worker.postMessage({ id, name } satisfies PaintRequest);
+      worker.postMessage({ id, name: key } satisfies PaintRequest);
     }),
     close: () => {
       worker.terminate();

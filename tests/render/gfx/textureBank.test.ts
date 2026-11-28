@@ -1,9 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { PaintCache } from '../../../src/render/gfx/paintCache';
-import { PAINT_NAMES, paintAll, type PaintName } from '../../../src/render/gfx/painters';
+import { PAINT_NAMES, paintAll, paintShape, type PaintKey, type PaintName } from '../../../src/render/gfx/painters';
 import { SLICE_MS } from '../../../src/render/gfx/paintSlices';
 import {
-  TextureBank, UPLOAD_WAIT_DRAWS, UPLOADS_PER_DRAW, UploadPacer, WORKER_PAINT_MS, WORKER_TURN_MS, pageBankDeps, sessionBank, startPaintWorker,
+  TextureBank, UPLOAD_WAIT_DRAWS, UPLOADS_PER_DRAW, UploadPacer, WORKER_PAINT_MS, WORKER_TURN_MS, pageBankDeps, paintWait, sessionBank, startPaintWorker,
   startSessionBank,
   type PaintWorker,
 } from '../../../src/render/gfx/textureBank';
@@ -29,9 +29,9 @@ function clock() {
 }
 
 /** A cache in memory: what was asked of it, and what was put. */
-function memoryCache(records: Partial<Record<PaintName, Uint8Array<ArrayBuffer>>> = {}) {
-  const held = new Map<PaintName, Uint8Array<ArrayBuffer>>(Object.entries(records) as [PaintName, Uint8Array<ArrayBuffer>][]);
-  const gets: PaintName[] = [], puts: PaintName[] = [];
+function memoryCache(records: Partial<Record<PaintKey, Uint8Array<ArrayBuffer>>> = {}) {
+  const held = new Map<PaintKey, Uint8Array<ArrayBuffer>>(Object.entries(records) as [PaintKey, Uint8Array<ArrayBuffer>][]);
+  const gets: PaintKey[] = [], puts: PaintKey[] = [];
   const cache: PaintCache = {
     get: async (name) => {
       gets.push(name);
@@ -47,7 +47,7 @@ function memoryCache(records: Partial<Record<PaintName, Uint8Array<ArrayBuffer>>
 
 /** A worker that paints at once, counting its starts, paints and closes. */
 function countingWorker() {
-  const n = { starts: 0, paints: [] as PaintName[], closes: 0 };
+  const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
   const worker = (): PaintWorker => {
     n.starts++;
     return { paint: async (name) => (n.paints.push(name), paintAll(name)), close: () => void n.closes++ };
@@ -172,8 +172,8 @@ test('a worker that answers in time is waited for, and its timer does not outliv
  * painted bytes, and `fail(i)` fails it.
  */
 function heldWorker() {
-  const n = { starts: 0, paints: [] as PaintName[], closes: 0 };
-  const asked: { name: PaintName; done: (data: Uint8Array<ArrayBuffer>) => void; fail: (e: Error) => void }[] = [];
+  const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
+  const asked: { name: PaintKey; done: (data: Uint8Array<ArrayBuffer>) => void; fail: (e: Error) => void }[] = [];
   const worker = (): PaintWorker => {
     n.starts++;
     return {
@@ -220,6 +220,48 @@ test("the failure of 27 Nov: a page held up 47 s, the worker's answer waiting si
     expect(heard).toEqual(PAINT_NAMES); // each texture's pixels landed once
     expect(bank.summary()).toBe('7 painted in a worker (53100 ms)'); // the bank's own clock saw the 47 s
     expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a set of three 512 x 512 maps keeps its worker through the failure of 27 Nov, and through 89 turns each held up 47 s: its late answer lands once", async () => {
+  vi.useFakeTimers();
+  try {
+    expect(paintWait('check@512')).toBe(3 * WORKER_PAINT_MS);
+    const keys: PaintKey[] = ['check@512', 'groove', 'paper'];
+    const want = new Map(keys.map((k) => [k, fnv(paintAll(k))]));
+    for (const holds of [1, paintWait('check@512') / WORKER_TURN_MS - 1]) {
+      const { worker, n, asked, answer } = heldWorker();
+      let rests = 0;
+      const bank = new TextureBank({ cache: Promise.resolve(null), worker, now: () => Date.now(), rest: async () => void rests++ });
+      const heard: PaintKey[] = [];
+      for (const key of keys) bank.whenReady(key, (d) => fnv(d) === want.get(key) && heard.push(key));
+      let done = false;
+      void bank.prepare(keys).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked.length).toBe(1); // the set is asked of the worker
+      // The page's thread is held up 47 s before each of `holds` turns, the worker's answer waiting all the while.
+      for (let t = 0; t < holds; t++) {
+        vi.setSystemTime(Date.now() + 47_000);
+        await vi.advanceTimersToNextTimerAsync();
+      }
+      expect(n.closes, `${holds} held`).toBe(0); // still waited for: its wait is ninety turns, not thirty
+      expect(bank.ready('check@512'), `${holds} held`).toBeNull();
+      answer(0);
+      // The rest are each answered 1 s after they are asked, the page free.
+      for (let i = 1; i < keys.length; i++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        answer(i);
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done, `${holds} held`).toBe(true);
+      expect(bank.from, `${holds} held`).toEqual({ cache: 0, worker: keys.length, slices: 0 });
+      expect(n, `${holds} held`).toEqual({ starts: 1, paints: keys, closes: 1 }); // kept for every texture, closed when done
+      expect(rests, `${holds} held`).toBe(0); // nothing painted on the page's thread
+      expect(heard, `${holds} held`).toEqual(keys); // each landed once, the set's bytes its own
+      expect(vi.getTimerCount()).toBe(0);
+    }
   } finally {
     vi.useRealTimers();
   }
@@ -392,6 +434,82 @@ test('whenReady answers at once for bytes in hand, later for bytes still being p
   await b.prepare(['groove']);
   await b.prepare(['groove']);
   expect(again).toHaveBeenCalledTimes(1);
+});
+
+test('a key asked for twice is painted once: twice in one list, in two prepares at once, or again once it is in hand', async () => {
+  const { cache, gets, puts } = memoryCache();
+  const { worker, n } = countingWorker();
+  const { now, rest } = clock();
+  const bank = new TextureBank({ cache: Promise.resolve(cache), worker, now, rest });
+  const heard: number[] = [];
+  bank.whenReady('check@64', (d) => heard.push(d.length));
+  await Promise.all([bank.prepare(['check@64', 'groove', 'check@64']), bank.prepare(['groove', 'check@64'])]);
+  await bank.prepare(['check@64', 'groove']);
+  expect(n).toEqual({ starts: 1, paints: ['check@64', 'groove'], closes: 1 });
+  expect(gets).toEqual(['check@64', 'groove']);
+  expect(puts).toEqual(['check@64', 'groove']);
+  expect(heard).toEqual([64 * 64 * 4 * 3]); // its whole set, once
+  expect(fnv(bank.ready('check@64')!)).toBe(fnv(paintAll('check@64')));
+  expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
+  expect(bank.from).toEqual({ cache: 0, worker: 2, slices: 0 });
+});
+
+test("a set's bytes are checked against its whole shape: an answer or a record of one map only is refused", async () => {
+  const { length } = paintAll('check@32');
+  const { cache } = memoryCache({ 'check@32': new Uint8Array(32 * 32 * 4) });
+  const { now, rest } = clock();
+  const bank = new TextureBank({
+    cache: Promise.resolve(cache), worker: () => ({ paint: async () => new Uint8Array(32 * 32 * 4), close() {} }), now, rest,
+  });
+  await bank.prepare(['check@32']);
+  expect(bank.ready('check@32')!.length).toBe(length);
+  expect(length).toBe(32 * 32 * 4 * 3);
+  expect(bank.from).toEqual({ cache: 0, worker: 0, slices: 1 });
+});
+
+test('the worker gets longer for more bytes', () => {
+  expect(paintWait('stone')).toBe(WORKER_PAINT_MS);
+  expect(paintWait('check@64')).toBe(WORKER_PAINT_MS); // never less
+  expect(paintWait('bigprobe@1024' as PaintKey, { w: 1024, h: 1024, maps: 3 })).toBe(WORKER_PAINT_MS * 12);
+  expect(paintWait('check@512')).toBe(WORKER_PAINT_MS * 3); // three maps of 512 x 512
+  expect(paintWait('check@256')).toBe(WORKER_PAINT_MS); // three of 256 x 256: under one of 512 x 512
+  for (const name of PAINT_NAMES) expect(paintWait(name), name).toBe(WORKER_PAINT_MS); // none of the seven is over 512 x 512
+});
+
+test("a big set's worker is waited for in proportion, in the page's free time: kept when it answers within, given up after", async () => {
+  vi.useFakeTimers();
+  try {
+    const wait = paintWait('check@512');
+    expect(wait / WORKER_TURN_MS).toBe(90);
+    // It answers at 2.5 waits of a texture: its own wait is three, so it is kept.
+    const kept = heldWorker();
+    const a = new TextureBank({ cache: Promise.resolve(null), worker: kept.worker, ...clock() });
+    let doneA = false;
+    void a.prepare(['check@512']).then(() => (doneA = true));
+    await vi.advanceTimersByTimeAsync(2.5 * WORKER_PAINT_MS);
+    expect(kept.n.closes).toBe(0);
+    kept.answer(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(doneA).toBe(true);
+    expect(a.from).toEqual({ cache: 0, worker: 1, slices: 0 });
+    expect(vi.getTimerCount()).toBe(0);
+    // It never answers: given up on the ninetieth turn, and painted in slices.
+    const silent = heldWorker();
+    const b = new TextureBank({ cache: Promise.resolve(null), worker: silent.worker, ...clock() });
+    let doneB = false;
+    void b.prepare(['check@512']).then(() => (doneB = true));
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(doneB).toBe(false);
+    expect(silent.n.closes).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runAllTimersAsync();
+    expect(doneB).toBe(true);
+    expect(silent.n).toEqual({ starts: 1, paints: ['check@512'], closes: 1 });
+    expect(b.from).toEqual({ cache: 0, worker: 0, slices: 1 });
+    expect(b.ready('check@512')!.length).toBe(paintShape('check@512').w * paintShape('check@512').h * 4 * 3);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the session's bank: none until one is started", () => {
@@ -590,6 +708,23 @@ test('the worker script paints what it is asked, and hands the bytes over rather
   expect(posted[1].msg).toMatchObject({ id: 5 });
   expect(typeof posted[1].msg.error).toBe('string');
   expect(posted[1].transfer).toEqual([]);
+});
+
+test('the worker script paints a set: its maps back to back, handed over whole', async () => {
+  const posted: { msg: { id: number; data?: Uint8Array; error?: string }; transfer: Transferable[] }[] = [];
+  const scope: { onmessage: ((e: { data: { id: number; name: PaintKey } }) => void) | null; postMessage: (m: never, t: Transferable[]) => void } = {
+    onmessage: null,
+    postMessage: (msg, transfer) => posted.push({ msg, transfer }),
+  };
+  vi.stubGlobal('self', scope);
+  vi.resetModules();
+  await import('../../../src/render/gfx/paintWorker');
+  scope.onmessage!({ data: { id: 1, name: 'check@64' } });
+  expect(posted[0].msg.data!.length).toBe(64 * 64 * 4 * 3);
+  expect(fnv(posted[0].msg.data!)).toBe(fnv(paintAll('check@64')));
+  expect(posted[0].transfer).toEqual([posted[0].msg.data!.buffer]);
+  scope.onmessage!({ data: { id: 2, name: 'nosuch@64' } });
+  expect(typeof posted[1].msg.error).toBe('string');
 });
 
 test("the page's deps: IndexedDB and a worker where there are; the dev server's ?nocache=1 and ?noworker=1 turn them off", async () => {

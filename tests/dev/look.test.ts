@@ -1,0 +1,31 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { LOOK_DEVICE, LOOK_TIMES, lookRoute, lookViews } from '../../src/dev/look';
+
+test('a shots URL that asks for the look page is sent to it, once', () => {
+  expect(lookRoute('/?shots=1&preset=high&only=check-dusk&look=1')).toBe('/baselook.html?shots=1&preset=high&only=check-dusk&look=1');
+  expect(lookRoute('/?shots=1&preset=high')).toBeNull();
+  expect(lookRoute('/baselook.html?look=1')).toBeNull();
+  expect(lookRoute('/src/dev/look.ts?look=1')).toBeNull();
+});
+
+test('views are every exhibit at afternoon, dusk and night; only= picks some; an unknown name is an error', () => {
+  expect(lookViews(['a', 'b'], null)).toEqual(['a-afternoon', 'a-dusk', 'a-night', 'b-afternoon', 'b-dusk', 'b-night']);
+  expect(lookViews(['a', 'b'], 'b-night,a-dusk')).toEqual(['a-dusk', 'b-night']);
+  expect(() => lookViews(['a'], 'c-dusk')).toThrow(/c-dusk/);
+});
+
+test('the look times are the game shots times', () => {
+  expect(LOOK_TIMES).toEqual({
+    afternoon: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 },
+    dusk: { day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 },
+    night: { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 },
+  });
+});
+
+test('the look device is the desktop the scene kit means by a tier (scene.ts keeps its own copy private)', () => {
+  const m = /const DESKTOP = \{ touch: (\w+), shortSide: (\d+) \} as const;/.exec(readFileSync('src/render/scene.ts', 'utf8'));
+  expect(m).not.toBeNull();
+  expect(LOOK_DEVICE).toEqual({ touch: m![1] === 'true', shortSide: Number(m![2]) });
+});

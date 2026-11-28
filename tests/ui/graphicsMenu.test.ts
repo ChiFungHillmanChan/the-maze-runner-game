@@ -1,13 +1,15 @@
 import { expect, test } from 'vitest';
+import type { KV } from '../../src/core/save';
+import { GraphicsController } from '../../src/render/gfx/controller';
 import { FRAME_FIT_MS, GPU_FIT_MS } from '../../src/render/gfx/auto';
-import { AVAILABLE, type SettingKey } from '../../src/render/gfx/settings';
+import { AVAILABLE, loadGraphics, type Device, type SettingKey } from '../../src/render/gfx/settings';
 import {
-  ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, expectedLine, focusAfterUndo, optionAction, presetAction, presetButtonLabel, presetLine, sliderDrag, testedLine, visibleRows,
+  CANT_DRAW, ROWS, TESTING_BUTTON, TEST_AGAIN, estimate, expectedLine, focusAfterUndo, optionAction, presetAction, presetButtonLabel, presetLine, sliderDrag, testedLine, visibleRows, buildGraphicsTab,
 } from '../../src/ui/graphicsMenu';
 
-test('rows follow the design, and stage 0 shows only what exists', () => {
+test('rows follow the design, and only what exists is shown: Soft corner shadows and Glow & colour since stage 1b', () => {
   expect(ROWS.map((r) => r.label)).toEqual(['Render resolution', 'Frame rate limit', 'Shadows', 'Soft corner shadows', 'Grass', 'Detail distance', 'Glow & colour', 'Texture quality', 'Smoothing', 'Fog, smoke & fireflies', 'Keep it smooth automatically', 'Show frame rate']);
-  expect(visibleRows(AVAILABLE).map((r) => r.key)).toEqual(['resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
+  expect(visibleRows(AVAILABLE).map((r) => r.key)).toEqual(['resScale', 'fpsLimit', 'shadows', 'ao', 'glow', 'smoothing', 'autoSmooth', 'showFps']);
 });
 
 test('each row: its cost tag and a one-line hint; Smoothing applies at once, so its hint says no more than what it does', () => {
@@ -136,4 +138,146 @@ test('after a keyboard Undo, focus goes to the next Undo, else the last, else no
   expect(focusAfterUndo(0, 2)).toBe(0);
   expect(focusAfterUndo(2, 2)).toBe(1);
   expect(focusAfterUndo(0, 0)).toBeNull();
+});
+
+// The Graphics tab built over a minimal fake Document (the suite runs in Node): what the rows do on a device without
+// half-float targets (R4-A15).
+class FakeEl {
+  className = '';
+  textContent = '';
+  hidden = false;
+  disabled = false;
+  type = '';
+  checked = false;
+  value = '';
+  dataset: Record<string, string> = {};
+  style: Record<string, string> = {};
+  children: (FakeEl | string)[] = [];
+  attrs = new Map<string, string>();
+  listeners = new Map<string, ((e: unknown) => void)[]>();
+  constructor(readonly tag: string) {}
+  append(...n: (FakeEl | string)[]): void {
+    this.children.push(...n);
+  }
+  replaceChildren(...n: (FakeEl | string)[]): void {
+    this.children = n;
+  }
+  setAttribute(k: string, v: string): void {
+    this.attrs.set(k, v);
+  }
+  addEventListener(t: string, fn: (e: unknown) => void): void {
+    this.listeners.set(t, [...(this.listeners.get(t) ?? []), fn]);
+  }
+  querySelector(): null {
+    return null;
+  }
+  querySelectorAll(): FakeEl[] {
+    return [];
+  }
+  focus(): void {}
+  /** What the browser does on a click: nothing, on a disabled button. */
+  click(): void {
+    if (this.disabled) return;
+    this.fire('click');
+  }
+  /** Dispatches past the disabled flag: a handler must hold on its own. */
+  fire(t: string): void {
+    for (const fn of this.listeners.get(t) ?? []) fn({ stopPropagation() {} });
+  }
+  all(): FakeEl[] {
+    return [this, ...this.children.flatMap((c) => (typeof c === 'string' ? [] : c.all()))];
+  }
+}
+const fakeDoc = { createElement: (tag: string) => new FakeEl(tag), activeElement: null } as unknown as Document;
+
+class MemKV implements KV {
+  data = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.data.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.data.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.data.delete(k);
+  }
+}
+
+const DESK: Device = { touch: false, shortSide: 1080 };
+
+function tab(float: boolean) {
+  const kv = new MemKV();
+  const g = new GraphicsController(kv, loadGraphics(kv, DESK, 'high', 'high'), DESK, () => 'high', () => undefined);
+  g.setFloatTargets(float);
+  const t = buildGraphicsTab(fakeDoc, g, () => ({ name: 'Test GPU', line: '' }), null);
+  const root = t.root as unknown as FakeEl;
+  const row = (label: string): FakeEl => {
+    const r = root.all().find((e) => e.className === 'gfx-row' && e.all().some((x) => x.className === 'gfx-name' && x.children.length >= 0 && x.textContent === label));
+    if (!r) throw new Error(`no row ${label}`);
+    return r;
+  };
+  const buttons = (r: FakeEl): FakeEl[] => r.all().filter((e) => e.tag === 'button');
+  const note = (r: FakeEl): FakeEl | undefined => r.all().find((e) => e.className === 'gfx-note');
+  return { g, kv, t, row, buttons, note };
+}
+
+const NEEDS_FLOAT = ['Smoothing', 'Soft corner shadows', 'Glow & colour'];
+
+test('R4-A15: without half-float targets Smoothing, Soft corner shadows and Glow & colour are greyed out, with a line saying why', () => {
+  expect(CANT_DRAW).toBe("This device can't draw it.");
+  const { row, buttons, note } = tab(false);
+  for (const label of NEEDS_FLOAT) {
+    const r = row(label);
+    expect(buttons(r).length).toBe(2);
+    for (const b of buttons(r)) expect(b.disabled).toBe(true);
+    expect(r.className).toContain('gfx-row');
+    expect(r.attrs.get('data-off')).toBe('true');
+    expect(note(r)?.textContent).toBe(CANT_DRAW);
+    expect(note(r)?.hidden).toBe(false);
+  }
+});
+
+test('R4-A15: a click on a greyed row changes nothing, even one that gets past the disabled button; the stored values stay', () => {
+  const { g, kv, row, buttons } = tab(false);
+  const stored = kv.data.get('shiftwall.graphics.v1');
+  const values = JSON.stringify(g.settings.values);
+  const choice = g.settings.choice;
+  for (const label of NEEDS_FLOAT) {
+    for (const b of buttons(row(label))) {
+      b.click();
+      b.fire('click'); // the handler holds on its own
+    }
+  }
+  expect(JSON.stringify(g.settings.values)).toBe(values);
+  expect(kv.data.get('shiftwall.graphics.v1')).toBe(stored);
+  expect(g.settings.choice).toBe(choice); // no Custom made out of a dead tap
+});
+
+test('R4-A15: the other rows are not greyed, and with half-float targets all rows behave as before', () => {
+  const off = tab(false);
+  for (const label of ['Shadows', 'Frame rate limit', 'Keep it smooth automatically', 'Show frame rate']) {
+    for (const b of off.buttons(off.row(label))) expect(b.disabled).toBe(false);
+    expect(off.note(off.row(label))?.hidden ?? true).toBe(true);
+  }
+  const on = tab(true);
+  for (const label of NEEDS_FLOAT) {
+    const r = on.row(label);
+    for (const b of on.buttons(r)) expect(b.disabled).toBe(false);
+    expect(on.note(r)?.hidden ?? true).toBe(true);
+    expect(r.attrs.get('data-off')).toBe('false');
+  }
+  const smoothing = on.buttons(on.row('Smoothing'));
+  const lit = smoothing.map((b) => b.attrs.get('aria-pressed'));
+  const was = on.g.settings.values.smoothing;
+  smoothing[was ? 0 : 1].click();
+  expect(on.g.settings.values.smoothing).toBe(!was);
+  expect(lit).toEqual(was ? ['false', 'true'] : ['true', 'false']);
+});
+
+test('R4-A15: the rows come back when the device is said to be capable, with what was stored', () => {
+  const { g, row, buttons } = tab(false);
+  const before = JSON.stringify(g.settings.values);
+  g.setFloatTargets(true);
+  for (const label of NEEDS_FLOAT) for (const b of buttons(row(label))) expect(b.disabled).toBe(false);
+  expect(JSON.stringify(g.settings.values)).toBe(before);
 });
