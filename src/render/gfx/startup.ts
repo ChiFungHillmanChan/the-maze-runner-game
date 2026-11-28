@@ -38,17 +38,20 @@ const kept = ({ preset, ms, gpu }: Measured): AutoRecord['measured'][number] => 
  * device's own preset, and the next load tests again.
  * - An answer two or more presets under the cap, or with a preset the deadline cut short, is in doubt: the record asks to
  *   be confirmed, and the next load tests again (R22d).
- * - `prior` is the record the test started from. When it asked to be confirmed (and is this chip's), this test was the
- *   confirming one: the higher of the two answers is kept, with what that answer measured, and it asks no more.
+ * - `prior` is the record the test started from. When it asked to be confirmed (and is this chip's, and was measured
+ *   under this same `look`), this test was the confirming one: the higher of the two answers is kept, with what that
+ *   answer measured, and it asks no more. An answer from another look of the test is not kept: it measured other costs.
+ * - Every record carries `look`, the stamp of the test scene that measured it (PROBE_LOOK), so Auto measures again when
+ *   the test changes (needsTest).
  */
-export function testRecord(renderer: string, d: Device, measured: readonly Measured[], prior: ReadonlyAutoRecord | null): AutoRecord | null {
+export function testRecord(renderer: string, d: Device, measured: readonly Measured[], prior: ReadonlyAutoRecord | null, look: number): AutoRecord | null {
   const chip = classifyRenderer(renderer);
-  if (chip === 'software') return { renderer, preset: 'low', measured: [] };
+  if (chip === 'software') return { renderer, preset: 'low', measured: [], look };
   if (measured.length === 0) return null;
   const preset = pickPreset(chip, d, measured);
-  const record: AutoRecord = { renderer, preset, measured: measured.map(kept) };
-  if (prior?.confirm && prior.renderer === renderer) {
-    return presetRank(prior.preset) > presetRank(preset) ? { renderer, preset: prior.preset, measured: prior.measured.map((m) => ({ ...m })) } : record;
+  const record: AutoRecord = { renderer, preset, measured: measured.map(kept), look };
+  if (prior?.confirm && prior.renderer === renderer && prior.look === look) {
+    return presetRank(prior.preset) > presetRank(preset) ? { renderer, preset: prior.preset, measured: prior.measured.map((m) => ({ ...m })), look } : record;
   }
   if (presetRank(autoCap(chip, d)) - presetRank(preset) >= 2 || measured.some((m) => m.cut)) record.confirm = true;
   return record;
@@ -57,7 +60,8 @@ export function testRecord(renderer: string, d: Device, measured: readonly Measu
 /**
  * The graphics context was lost (R18j). While the load test is marked (`testMarked`), that counts as the test failing,
  * as a crash would: Auto is saved as Low, unmeasured, for `renderer`, so the next load does not test (and fault)
- * again. Otherwise (Test again, or no test) null: nothing is saved.
+ * again. Otherwise (Test again, or no test) null: nothing is saved. That record measured nothing, so it has no look and
+ * is never stale (needsTest): a test that fails is not asked for again on every load.
  */
 export function lostDuringTest(testMarked: boolean, renderer: string): AutoRecord | null {
   return testMarked ? { renderer, preset: 'low', measured: [] } : null;

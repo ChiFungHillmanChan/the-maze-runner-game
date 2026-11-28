@@ -47,6 +47,12 @@ export interface AutoRecord {
   measured: { preset: Preset; ms: number; gpu?: boolean }[];
   /** The answer is in doubt (far under the cap, or cut short): the next load tests once more (R22d). */
   confirm?: true;
+  /**
+   * The look of the test scene that measured this (PROBE_LOOK in gfx/probe when it did). Missing on a record saved before
+   * the stamp, or whose stamp was not a positive integer: that reads as a stale stamp, not a corrupt record. Auto
+   * measures again when it is not today's look (needsTest). Never set on a record that measured nothing.
+   */
+  look?: number;
 }
 
 /** An auto record, read-only all the way down. */
@@ -55,6 +61,7 @@ export interface ReadonlyAutoRecord {
   readonly preset: Preset;
   readonly measured: readonly Readonly<AutoRecord['measured'][number]>[];
   readonly confirm?: true;
+  readonly look?: number;
 }
 
 export interface GraphicsSettings {
@@ -229,6 +236,7 @@ function readAuto(raw: unknown): AutoRecord | null {
   }
   const record: AutoRecord = { renderer: a.renderer, preset: a.preset, measured };
   if (a.confirm === true) record.confirm = true;
+  if (typeof a.look === 'number' && Number.isInteger(a.look) && a.look >= 1) record.look = a.look;
   return record;
 }
 
@@ -333,6 +341,6 @@ export function lowerOne(s: GraphicsSettings, d: Device, autoPreset: Preset, ren
   if (s.choice === 'custom') return { ...s, values: capValues(s.values, presetValues(to, d)) };
   if (s.choice !== 'auto') return choose(s, to, d, autoPreset);
   const r = s.auto;
-  const auto: AutoRecord = r !== null && r.renderer === renderer ? { renderer, preset: to, measured: r.measured.map((m) => ({ ...m })) } : { renderer, preset: to, measured: [] };
+  const auto: AutoRecord = r !== null && r.renderer === renderer ? { renderer, preset: to, measured: r.measured.map((m) => ({ ...m })), ...(r.look === undefined ? {} : { look: r.look }) } : { renderer, preset: to, measured: [] };
   return choose({ ...s, auto }, 'auto', d, to);
 }

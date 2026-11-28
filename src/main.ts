@@ -21,7 +21,7 @@ import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
 import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
-import { rendererString, runProbe } from './render/gfx/probe';
+import { PROBE_LOOK, rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
 import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
@@ -115,7 +115,7 @@ const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
 graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Medium, not High), and a record from another chip stands no higher
-const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName));
+const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName, graphics.settings.choice, PROBE_LOOK));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
 if (plan.lower) loadNotice = crashNotice(graphics.lowerOne(rendererName)); // a run's start: that choice, once (R22n)

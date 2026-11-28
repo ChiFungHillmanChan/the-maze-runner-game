@@ -1,4 +1,4 @@
-import { isPhone, type AutoRecord, type Device, type Preset } from './settings';
+import { isPhone, type AutoRecord, type Choice, type Device, type Preset, type ReadonlyAutoRecord } from './settings';
 
 // Auto: read the graphics chip's name, then choose a preset from what a short test measured. Pure, so it runs in Node:
 // no three.js, no DOM. The part that does the measuring in the browser builds on these.
@@ -134,9 +134,13 @@ export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measur
 }
 
 /**
- * Whether Auto has to measure again: it has not yet, the graphics chip is not the one it measured, or its answer asked
- * to be confirmed (R22d).
+ * Whether Auto has to measure again: it has not yet, the graphics chip is not the one it measured, its answer asked to be
+ * confirmed (R22d), or it measured under another look of the test than `look`, today's (PROBE_LOOK), so its pick may be
+ * too high for what the test draws now. That last reason is Auto's alone: with a preset or Custom chosen by hand (`choice`)
+ * nothing is measured and the record's stamp is left as it is. A record that measured nothing (a software chip's Low, or
+ * the test's own crash or lost context) has no look to be stale, so a test that failed is not asked for on every load.
  */
-export function needsTest(record: Pick<AutoRecord, 'renderer' | 'confirm'> | null, renderer: string): boolean {
-  return record === null || record.renderer !== renderer || record.confirm === true;
+export function needsTest(record: Pick<ReadonlyAutoRecord, 'renderer' | 'confirm' | 'look' | 'measured'> | null, renderer: string, choice: Choice, look: number): boolean {
+  if (record === null || record.renderer !== renderer || record.confirm === true) return true;
+  return choice === 'auto' && record.measured.length > 0 && record.look !== look;
 }
