@@ -4,7 +4,7 @@ import { WebGLAttributes } from 'three/src/renderers/webgl/WebGLAttributes.js';
 import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { MID, N } from '../../../src/core/grid';
-import { NEAR_MESH, NearDetail, fernGeo, leafGeo, type NearMaterials } from '../../../src/render/maze/nearDetail';
+import { NEAR_MESH, NearDetail, fernGeo, goesWhole, leafGeo, type NearMaterials } from '../../../src/render/maze/nearDetail';
 import {
   FERN_BACK, FERN_JITTER, FERN_SPREAD, KIT, KIT_KINDS, LEAF_BOX, PLANT_REACH, PLANT_TOP, PLINTH_H as KIT_PLINTH_H, PLINTH_OUT as KIT_PLINTH_OUT, ROCK_BED, ROCK_REACH,
   ROCK_SEED, ROCK_SINK, ROCK_TOP, RUBBLE_MAX, STONE_SEED, TUFT_REACH, fillCell, slotOf, type KitKind,
@@ -213,24 +213,77 @@ describe('what goes up to the GPU', () => {
     }
   });
 
-  test('a change of level, or the eye gone nowhere, pushes nothing onto three\'s list: three sends the whole buffer in one call (ledger 166)', () => {
+  test('a jump at far rewrites the whole buffer: it goes up in one call, and no attribute\'s range list grows (ledger 166, s3tidy 1b)', () => {
     // three empties the list after every ranged upload, and a push onto an emptied list makes its backing store again (V8
-    // drops it at length 0): so a whole refill leaves the list empty, and three's empty-list path sends the array in one call.
-    const n = near(), a = mesh(n, 'nearRocks').instanceMatrix, list = a.updateRanges, { sent, shadow, take } = gpu(a);
+    // drops it at length 0): a full refill of the whole buffer pushes nothing, and three's empty-list path sends it in one call.
+    const n = near(), a = mesh(n, 'nearRocks').instanceMatrix, { sent, shadow, take } = gpu(a);
+    const attrs = KIT_KINDS.flatMap((k) => [mesh(n, NEAR_MESH[k]).instanceMatrix, mesh(n, NEAR_MESH[k]).instanceColor!]);
+    const lists = attrs.map((at) => at.updateRanges);
     n.eye(0, 0); take(); upload(n);
-    const v = a.version;
+    // Ten cells each way; then exactly seven (no slot keeps its cell); the eye gone nowhere; and back from nowhere.
+    for (const [x, z] of [[40, -40], [40 + 7 * 4, -40], [NaN, 0], [0, 0]]) {
+      const v = attrs.map((at) => at.version);
+      n.eye(x, z);
+      attrs.forEach((at, i) => {
+        expect(at.updateRanges, `${x} ${i}`).toBe(lists[i]); expect(lists[i], `${x} ${i}`).toHaveLength(0); expect(at.version, `${x} ${i}`).toBeGreaterThan(v[i]);
+      });
+      take(); expect(sent, `${x}`).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
+      upload(n);
+    }
+  });
+
+  test('a full refill on Low or Medium rewrites part of the buffer: one range over the level\'s draw, as before 7a271d2; a kind it draws none of sends nothing', () => {
+    const n = near(), a = mesh(n, 'nearRocks').instanceMatrix, { sent, shadow, take } = gpu(a), low = 9 * 12 * 16;
+    const leaves = mesh(n, 'nearLeaves'), stones = mesh(n, 'nearStones');
+    const quiet = () => [leaves.instanceMatrix.version, leaves.instanceColor!.version, stones.instanceMatrix.version, stones.instanceColor!.version];
+    const drawn = () => expect(shadow.subarray(0, low)).toEqual((a.array as Float32Array).subarray(0, low));
+    n.eye(0, 0); take(); upload(n);
+    // A change of Detail distance at a still eye: Low's 9 cells of 12 rocks, 1,728 of the buffer's 31,360 numbers, in one range.
+    const before = quiet();
     tell(n, LOW); n.eye(0, 0);
-    expect(a.updateRanges).toBe(list); expect(list).toHaveLength(0); expect(a.version).toBeGreaterThan(v);
-    n.eye(0, -4); expect(list).toHaveLength(0); // a crossing before the frame: the whole covers it
-    take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
-    // After the upload, a crossing marks its own blocks again.
-    n.eye(0, -8); expect(ranged(a)).toBe(3 * 12 * 16); take(); expect(list).toHaveLength(0); expect(shadow).toEqual(a.array);
-    // Blocks marked, then a change of level before the frame: the list is emptied, the whole covers them.
-    n.eye(0, -12); expect(list.length).toBeGreaterThan(0); tell(n, HIGH); n.eye(0, -12); expect(list).toHaveLength(0);
-    take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
-    // Nowhere: every instance zero, the whole buffer.
-    n.eye(NaN, 0); expect(list).toHaveLength(0); take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
-    expect(a.updateRanges).toBe(list);
+    expect(a.updateRanges).toEqual([{ start: 0, count: low }]);
+    n.eye(0, -4); expect(a.updateRanges).toHaveLength(1); // a crossing before the frame: the one range covers it
+    take(); expect(sent).toEqual([[0, low]]); expect(shadow).toEqual(a.array);
+    expect(quiet()).toEqual(before); // Low draws no leaves or plinth stones: nothing of them goes up (a range of count 0 would send all)
+    // A jump on Low: the one range again, not a block's for each of its 9 cells.
+    upload(n); n.eye(40, -40); expect(a.updateRanges).toEqual([{ start: 0, count: low }]); take(); expect(sent).toEqual([[0, low]]); drawn();
+    // The eye gone nowhere on Low: zeros, the one range; back from nowhere, the one range.
+    upload(n); n.eye(NaN, 0); expect(a.updateRanges).toEqual([{ start: 0, count: low }]); take(); expect(sent).toEqual([[0, low]]); drawn();
+    upload(n); n.eye(0, 0); expect(a.updateRanges).toEqual([{ start: 0, count: low }]); take(); drawn();
+    expect(quiet()).toEqual(before);
+    // Medium: 25 cells of the buffer's 49, about a third for most kinds (one range), but the sheets' 25 · 2 of 49 · 2 is over half: whole.
+    upload(n); tell(n, { ...HIGH, detail: 'medium' }); n.eye(40, -40);
+    expect(a.updateRanges).toEqual([{ start: 0, count: 25 * 26 * 16 }]); take(); expect(sent).toEqual([[0, 25 * 26 * 16]]);
+    const mist = mesh(n, 'mazeMist').instanceMatrix, mv = mist.version;
+    upload(n); tell(n, LOW); tell(n, { ...HIGH, detail: 'medium' }); n.eye(0, 0); // a jump at medium again
+    expect(mist.updateRanges).toHaveLength(0); expect(mist.version).toBeGreaterThan(mv);
+    // Back to far at a still eye: the whole buffer again, pushing nothing.
+    upload(n); tell(n, HIGH); n.eye(0, 0); expect(a.updateRanges).toHaveLength(0); take(); expect(sent).toEqual([[0, -1]]); expect(shadow).toEqual(a.array);
+  });
+
+  test('the threshold: a full refill goes up whole at half its attribute or more, as one range under half (the controller\'s rule, s3tidy 1b)', () => {
+    const len = 49 * 40 * 16; // the rocks' matrices
+    expect(goesWhole(len / 2 - 1, len)).toBe(false); expect(goesWhole(len / 2, len)).toBe(true); expect(goesWhole(len / 2 + 1, len)).toBe(true);
+    expect(goesWhole(0, len)).toBe(false); expect(goesWhole(len, len)).toBe(true);
+    // Each level's full refill against it, kind by kind: far is the whole; medium about a third, but its sheets 25 of 49; near under a fifth.
+    for (const k of KIT_KINDS) {
+      const cap = 49 * KIT.far.per[k];
+      expect(goesWhole(49 * KIT.far.per[k], cap), k).toBe(true);
+      expect(goesWhole(25 * KIT.medium.per[k], cap), k).toBe(k === 'mist');
+      expect(goesWhole(9 * KIT.near.per[k], cap), k).toBe(false);
+    }
+  });
+
+  test('a crossing keeps its own blocks\' ranges whichever way it goes, and a short jump the blocks it rewrites (s3tidy 1b)', () => {
+    // An east-west crossing's seven blocks stand one a row (slotOf: row by z, column by x): they span 43 of the 49, yet go up
+    // as seven. So the span decides only a full refill, whose span is its level's draw from 0; a crossing never goes whole.
+    const n = near(), a = mesh(n, 'nearRocks').instanceMatrix, { sent, take } = gpu(a), per = 40 * 16;
+    n.eye(0, 0); take();
+    n.eye(4, 0); expect(a.updateRanges).toHaveLength(7); take();
+    expect(sent).toHaveLength(7); expect(sent.reduce((t, [, c]) => t + c, 0)).toBe(7 * per);
+    const starts = sent.map(([o]) => o / per).sort((p, q) => p - q); expect(starts[6] - starts[0]).toBe(42);
+    n.eye(4, -4); expect(a.updateRanges).toHaveLength(7); take(); expect(sent.reduce((t, [, c]) => t + c, 0)).toBe(7 * per); // north-south
+    n.eye(4 + 3 * 4, -4); expect(a.updateRanges).toHaveLength(21); take(); expect(sent.reduce((t, [, c]) => t + c, 0)).toBe(21 * per); // three cells: 21 blocks
   });
 });
 
@@ -390,19 +443,21 @@ describe('nothing is allocated on the eye\'s path', () => {
   test('eye and everything it calls make no array, object, closure or string', () => {
     expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
     const code = path.replace(/\.updateRanges\.push\(/g, '.updateRanges.PUSH('); // a pooled range onto three's own list: the one push allowed
-    for (const name of ['eye(', 'apply(', 'refill(', 'mark(', 'markWhole(', 'clearAll(']) expect(code, name).toContain(name);
+    for (const name of ['eye(', 'apply(', 'refill(', 'mark(', 'markAll(', 'markLevel(', 'markWhole(', 'clearAll(']) expect(code, name).toContain(name);
     expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|addUpdateRange)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     expect(code).not.toMatch(/[=(,:?]\s*\[/);
     expect(code).not.toMatch(/[=(,:?]\s*\{/);
   });
-  test('the one push onto three\'s list is mark()\'s, of a slot\'s pooled range; markWhole (a change of level, the eye gone nowhere) pushes none (ledger 166)', () => {
+  test('three\'s list takes a push in two places, each behind its whole-buffer test: a block\'s range (mark) and a full refill\'s one range (markAll); markWhole pushes none (ledger 166, s3tidy 1b)', () => {
     // three empties the list after every ranged upload, and a push onto an emptied list makes its backing store again: so the
-    // whole refill touches no range, and leaves the list empty for three's one-call path.
-    expect(path.match(/\.updateRanges\.push\(/g)).toHaveLength(1);
-    expect(body('mark')).toMatch(/\.updateRanges\.push\(range\);/);
-    for (const name of ['markWhole', 'apply', 'clearAll', 'refill']) expect(body(name), name).not.toMatch(/\.push\(|addUpdateRange/);
-    expect(body('markWhole')).not.toMatch(/\.all\b/); // no range over all is kept: the empty list is the whole
+    // whole-buffer path (a jump at far, a change to far, the eye gone nowhere at far) touches no range.
+    expect(path.match(/\.updateRanges\.push\(/g)).toHaveLength(2);
+    const mark = body('mark'), all = body('markAll');
+    expect(mark).toMatch(/\.updateRanges\.push\(range\);/); expect(all).toMatch(/\.updateRanges\.push\(u\.all\);/);
+    expect(mark.indexOf('if (u.whole) return;')).toBeGreaterThan(0); expect(mark.indexOf('if (u.whole) return;')).toBeLessThan(mark.indexOf('.updateRanges.push('));
+    expect(all.indexOf('goesWhole(')).toBeGreaterThan(0); expect(all.indexOf('goesWhole(')).toBeLessThan(all.indexOf('.updateRanges.push('));
+    for (const name of ['markWhole', 'markLevel', 'apply', 'clearAll', 'refill']) expect(body(name), name).not.toMatch(/\.push\(|addUpdateRange/);
   });
   test('the eye is told through the aware hook made at build, not per frame', () => {
     expect(src).toMatch(/makeAware\(this,/);
