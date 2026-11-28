@@ -211,6 +211,28 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(drawn[1].meshes.find((m) => m.o === wall)!.seen).toBe(true);
   });
 
+  test('a warm of one kind (a stage of the warm in play, gfx/finish) draws that kind alone, one draw of it, and marks every draw of it, none other: kinds then lists the rest, and the same kind again draws nothing (jtidy)', () => {
+    const { scene, camera, wall, wall2, page, figure, crowd, grass, course, spark } = smallScene();
+    const { renderer, drawn, calls } = stub();
+    const warm = new MainWarm(), of = sceneTarget();
+    const all = warm.kinds(scene);
+    expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(true);
+    const seen = (i: number): THREE.Object3D[] => drawn[i].meshes.filter((m) => m.seen).map((m) => m.o);
+    expect(seen(0)).toEqual([figure]);
+    expect(drawn[0].meshes.find((m) => m.o === page)!.shown).toBe(false); // what is not drawn is not shown either
+    expect(calls).toEqual(['getError after 1']);
+    expect(warm.kinds(scene)).toEqual(all.filter((k) => k !== mainKind(figure)));
+    expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(false);
+    expect(warm.warm(renderer, scene, camera, of, 'no such kind')).toBe(false);
+    expect(drawn).toHaveLength(1);
+    expect(warm.warm(renderer, scene, camera, of, mainKind(wall))).toBe(true);
+    expect(seen(1)).toEqual([wall]); // the walls' kind, one draw of it
+    expect(warm.kinds(scene)).toEqual([page, crowd, grass, course, spark].map(mainKind)); // wall2, of its kind, is marked too
+    expect(warm.warm(renderer, scene, camera, of)).toBe(true); // the rest, all at once, as the build's
+    expect(seen(2)).toEqual([page, crowd, grass, course, spark]);
+    expect(wall2.name).toBe('wall2');
+  });
+
   test('idempotent: a second warm draws nothing; a mesh added since, or given another material, is drawn alone; drop makes all new again', () => {
     const { scene, camera, wall, wall2 } = smallScene();
     const { renderer, drawn } = stub();

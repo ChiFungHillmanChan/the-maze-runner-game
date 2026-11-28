@@ -6,7 +6,7 @@ import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
-import { MainWarm } from '../../../src/render/gfx/mainWarm';
+import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
 import { ShadowWarm } from '../../../src/render/gfx/shadowWarm';
 import { fakeRenderer } from '../fakeRenderer';
 
@@ -180,7 +180,8 @@ describe('the Finish', () => {
   });
 
   test('fix 2: a run\'s first compile warms the shadow pass within the call; a later one only once compileAsync has resolved', async () => {
-    for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
+    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockReturnValue([]); // the main pass's warm in play is jtidy's, below
+    try { for (const plan of [finishPlan(low, low, true), finishPlan(high, high, true)]) {
       const { f, fr, r, scene, light } = rig();
       const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
       scene.add(mesh());
@@ -198,8 +199,10 @@ describe('the Finish', () => {
       const late = f.compile(waiting);
       expect(warms()).toHaveLength(1); // not while compileAsync's programs may still be compiling
       release();
-      await late;
+      await new Promise((go) => setTimeout(go, 0));
       expect(warms()).toHaveLength(2); // then, at once
+      f.draw(() => {}); // the main pass's warm in play, a step a frame on the direct route: none new here
+      await late; // the compile in play settles once that is done (jtidy)
       const warm = warms().at(-1)!;
       expect([warm.target!.width, warm.target!.height]).toEqual([1, 1]); // offscreen, as ever
       expect(r.getRenderTarget()).toBeNull(); // and the target in use put back
@@ -222,6 +225,8 @@ describe('the Finish', () => {
       void f.compile(waiting); // the next run's first: within the call again
       expect(warms(next)).toHaveLength(1);
       release();
+    } } finally {
+      kinds.mockRestore();
     }
   });
 
@@ -993,8 +998,9 @@ describe('the Finish', () => {
     }
   });
 
-  test('fix round 1, I-1: a run\'s compile in flight when the Finish is lent warms the run\'s scene, once it is the run\'s again', async () => {
-    for (const resolves of ['while lent', 'after restore'] as const) {
+  test('fix round 1, I-1: a run\'s compile in flight when the Finish is lent warms the run\'s scene, once it is the run\'s again; the compile settles only after, the people held through the lend (jtidy)', async () => {
+    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockReturnValue([]); // the main pass's warm in play: none new
+    try { for (const resolves of ['while lent', 'after restore'] as const) {
       const { f, fr, r, scene, light } = rig();
       const camera = new THREE.PerspectiveCamera();
       const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
@@ -1015,23 +1021,25 @@ describe('the Finish', () => {
       const test = new THREE.Scene();
       test.add(mesh());
       const held = f.lend(test, new THREE.PerspectiveCamera(), FULL_LIGHT);
+      let settled = false;
+      void kit.then(() => (settled = true));
       if (resolves === 'while lent') {
         release();
-        await kit;
-        await Promise.resolve();
+        await new Promise((go) => setTimeout(go, 0));
         expect(warms(scene), resolves).toBe(1); // not while lent: the test's scene is bound
+        expect(settled, resolves).toBe(false); // and the people stay held through the lend
       }
       f.restore(held);
       if (resolves === 'after restore') {
         await Promise.resolve();
         expect(warms(scene), resolves).toBe(1); // not before compileAsync resolves
         release();
-        await kit;
       }
-      await Promise.resolve();
-      await Promise.resolve();
+      await kit; // once the run's warms are done, after restore
       expect(warms(scene), resolves).toBe(2); // the kit's figures, warmed for the run
       expect(warms(test), resolves).toBe(0); // and never the test's scene for it
+    } } finally {
+      kinds.mockRestore();
     }
   });
 
@@ -1073,7 +1081,11 @@ describe('the Finish', () => {
 
 describe("jank-yard: the main pass's warm draw ends a run's build", () => {
   const noMaterials = (): Set<THREE.Material> => new Set<THREE.Material>();
-  /** A Finish on `plan`, its shadows on, a mesh in its scene; MainWarm.warm spied: each call's target and how many meshes the scene held. */
+  /**
+   * A Finish on `plan`, its shadows on, a mesh in its scene (each mesh its own kind: its own material). MainWarm spied:
+   * each warm's target and how many meshes the scene held (`warmed`), and the kind it was asked for, '*' for all
+   * (`drawnKinds`); it marks what it draws, and `kinds` lists what is not marked, as MainWarm's own do.
+   */
   function built(plan = finishPlan(high, high, true)) {
     const { f, fr, r, scene, light } = rig();
     const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
@@ -1082,18 +1094,50 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     f.setSize(1920, 1080);
     r.shadowMap.enabled = true;
     const warmed: { into: THREE.WebGLRenderTarget | null; meshes: number }[] = [];
-    const spy = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation((_r, s, _c, into) => {
+    const drawnKinds: string[] = [];
+    const done = new Set<string>();
+    const kindsOf = (s: THREE.Scene): string[] => {
+      const out: string[] = [];
+      s.traverse((o) => {
+        if (!(o as THREE.Mesh).isMesh) return;
+        const k = mainKind(o as THREE.Mesh);
+        if (!done.has(k) && !out.includes(k)) out.push(k);
+      });
+      return out;
+    };
+    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockImplementation((s) => kindsOf(s));
+    const spy = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation((_r, s, _c, into, kind) => {
       warmed.push({ into, meshes: s.children.filter((o) => (o as THREE.Mesh).isMesh).length });
+      drawnKinds.push(kind ?? '*');
+      for (const k of kind === undefined ? kindsOf(s) : [kind]) done.add(k);
       return true;
     });
-    return { f, fr, r, scene, light, mesh, warmed, spy };
+    const restore = (): void => {
+      f.unbind(); // a warm in play under way ends with its run: nothing of this test's draws in the next
+      spy.mockRestore();
+      kinds.mockRestore();
+    };
+    return { f, fr, r, scene, light, mesh, warmed, drawnKinds, spy, restore };
   }
   /** The end of the task: the microtasks queued in it have run. */
   const taskEnds = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
+  /** The page's idle slices given by hand (requestIdleCallback stood in): how many are asked for, and the next given, its continuation run. */
+  function idleByHand() {
+    const asked: IdleRequestCallback[] = [];
+    vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => asked.push(cb));
+    return {
+      asked: (): number => asked.length,
+      idle: async (): Promise<void> => {
+        asked.shift()?.({ didTimeout: false, timeRemaining: () => 50 });
+        await taskEnds();
+      },
+      restore: (): void => void vi.unstubAllGlobals(),
+    };
+  }
 
   test('a compile before the run\'s first draw asks for it at the end of the build\'s task, never within the call: for the scene target on the passes route, the canvas on the direct; what the build adds after its compile is in it', async () => {
     for (const plan of [finishPlan(high, high, true), finishPlan(low, low, true)]) {
-      const { f, scene, mesh, warmed, spy } = built(plan);
+      const { f, scene, mesh, warmed, spy, restore } = built(plan);
       try {
         f.compile(() => Promise.resolve()); // Game's compileAll, early in its constructor
         expect(warmed).toEqual([]);
@@ -1102,13 +1146,14 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
         expect(warmed).toEqual([{ into: plan.route === 'passes' ? f.sceneTarget : null, meshes: 3 }]);
         if (plan.route === 'passes') expect(f.sceneTarget).not.toBeNull();
       } finally {
-        spy.mockRestore();
+        restore();
       }
     }
   });
 
   test('a later compile before the first draw (the people\'s kit, in a microtask of the build\'s task) warms again at its end, its shadow warm too, without waiting on its promise; once the run has drawn, a compile asks for no build\'s warm (its own main warm waits on its promise: jtidy, below)', async () => {
-    const { f, fr, scene, mesh, warmed, spy } = built();
+    const hand = idleByHand();
+    const { f, fr, scene, mesh, warmed, spy, restore } = built();
     try {
       const warms = (): number => fr.draws.filter((d) => d.scene === scene).length;
       f.compile(() => Promise.resolve());
@@ -1124,92 +1169,179 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(warmed).toHaveLength(2); // no build's warm asked
       await taskEnds();
       expect(warms()).toBe(3); // the shadow warm once the compile resolved, as before (fix 2)
-      expect(warmed).toHaveLength(3); // and the main pass's after it, in play (jtidy)
+      expect(warmed).toHaveLength(2);
+      await hand.idle();
+      expect(warmed).toHaveLength(3); // and the main pass's after it, in play, in an idle slice (jtidy)
     } finally {
-      spy.mockRestore();
+      restore();
+      hand.restore();
     }
   });
 
-  test('the people\'s kit landing in play (C8: after the run\'s first frame): once its compile resolves, the main pass\'s warm draw; on the passes route at once, into the twin, before the caller hears it (the people\'s hold); on the direct route at the start of the next frame drawn, before its own draw, as the frame then draws the canvas whole; once (jtidy)', async () => {
-    for (const plan of [finishPlan(high, high, true), finishPlan(low, low, true)]) {
-      const passes = plan.route === 'passes';
-      const { f, fr, scene, mesh, warmed, spy } = built(plan);
-      try {
-        f.compile(() => Promise.resolve()); // the build's
-        await taskEnds();
-        expect(warmed).toHaveLength(1);
-        f.draw(() => {}); // the run's first frame: play
-        scene.add(mesh()); // the kit's figures, in a task of play
-        let built!: () => void;
-        const order: string[] = [];
-        const kit = new Promise<void>((go) => (built = go));
-        const compiled = f.compile(() => kit);
-        compiled.then(() => order.push(`heard, ${warmed.length} warms`)); // PeopleView.holdUntil, further down the chain
-        await taskEnds();
-        f.draw(() => {});
-        expect(warmed).toHaveLength(1); // never while its programs are still linking
-        const shadowWarms = fr.draws.filter((d) => d.scene === scene).length;
-        built();
-        await taskEnds();
-        expect(fr.draws.filter((d) => d.scene === scene).length).toBe(shadowWarms + 1); // its shadow warm, as ever
-        expect(order).toEqual([`heard, ${passes ? 2 : 1} warms`]);
-        const seen: number[] = [];
-        f.draw(() => void seen.push(warmed.length));
-        expect(seen).toEqual([2]); // the direct route's before the frame's own draw
-        expect(warmed[1]).toEqual({ into: passes ? f.sceneTarget : null, meshes: 2 });
-        f.draw(() => {});
-        expect(warmed).toHaveLength(2);
-      } finally {
-        spy.mockRestore();
+  test("the people's kit landing in play (C8): its main warm a kind an idle slice, the first in a slice of its own, into the twin, after its shadow warm; no kind drawn twice; the compile's promise (the people's hold) settles only once the last kind is warm (jtidy)", async () => {
+    const hand = idleByHand();
+    const { f, fr, scene, mesh, warmed, drawnKinds, spy, restore } = built();
+    try {
+      f.compile(() => Promise.resolve()); // the build's
+      await taskEnds();
+      expect(drawnKinds).toEqual(['*']); // its warm draws every kind at once, before the first frame
+      f.draw(() => {}); // the run's first frame: play
+      const kit = [mesh(), mesh(), mesh()]; // the kit's figures, three kinds, in a task of play
+      scene.add(...kit);
+      let linked!: () => void;
+      let heard = false;
+      void (f.compile(() => new Promise<void>((go) => (linked = go))) as Promise<void>).then(() => (heard = true));
+      await taskEnds();
+      expect([drawnKinds.length, hand.asked()]).toEqual([1, 0]); // nothing while its programs link
+      const shadows = fr.draws.filter((d) => d.scene === scene).length;
+      linked();
+      await taskEnds();
+      expect(fr.draws.filter((d) => d.scene === scene).length).toBe(shadows + 1); // its shadow warm, as ever
+      expect([drawnKinds.length, heard, hand.asked()]).toEqual([1, false, 1]); // the main pass's waits for an idle slice
+      for (let i = 0; i < kit.length; i++) {
+        f.draw(() => {}); // a frame between: no kind drawn in it on the passes route
+        expect([drawnKinds.length, heard]).toEqual([1 + i, false]);
+        await hand.idle();
+        expect(drawnKinds).toHaveLength(2 + i); // one kind a slice
+        expect(warmed.at(-1)!.into).toBe(f.sceneTarget);
       }
+      expect(drawnKinds.slice(1)).toEqual(kit.map(mainKind)); // each once, in the scene's order
+      expect(heard).toBe(true); // once the last is warm
+      expect(hand.asked()).toBe(0);
+      f.draw(() => {});
+      expect([hand.asked(), spy.mock.calls.length]).toEqual([0, 4]);
+    } finally {
+      restore();
+      hand.restore();
     }
   });
 
-  test('a later compile in play with no promise (the plain fallback) warms the main pass too; on the direct route one whose run ended, or another run bound, before the next frame: none; one landing while the Finish is lent: at the run\'s first frame after restore, never in the drawer\'s (jtidy)', async () => {
-    const { f, scene, light, warmed, spy } = built();
+  test("on the direct route a kind a frame, at the frame's start before its own draw, into the canvas; between frames none, nor any idle slice asked; the compile's promise settles after the last (jtidy)", async () => {
+    const hand = idleByHand();
+    const { f, scene, mesh, warmed, drawnKinds, restore } = built(finishPlan(low, low, true));
+    try {
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const kit = [mesh(), mesh()];
+      scene.add(...kit);
+      let heard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (heard = true));
+      await taskEnds();
+      expect([drawnKinds.length, hand.asked()]).toEqual([1, 0]); // a frame the frame-rate limit skips would show its pixel alone
+      const atDraw: number[] = [];
+      f.draw(() => void atDraw.push(drawnKinds.length));
+      expect(atDraw).toEqual([2]); // before the frame's own draw, which draws the canvas whole
+      expect(warmed.at(-1)!.into).toBeNull();
+      await taskEnds();
+      expect(heard).toBe(false);
+      f.draw(() => void atDraw.push(drawnKinds.length));
+      expect(atDraw).toEqual([2, 3]);
+      await taskEnds();
+      expect(heard).toBe(true);
+      f.draw(() => {});
+      expect(drawnKinds.slice(1)).toEqual(kit.map(mainKind));
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("a second compile in play joins the warm under way: no kind drawn twice, one new since drawn too, the promises of both settled after the last; one with nothing new settles at its first step, drawing nothing (jtidy)", async () => {
+    const hand = idleByHand();
+    const { f, scene, mesh, drawnKinds, restore } = built();
+    try {
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const [a, b, c] = [mesh(), mesh(), mesh()];
+      scene.add(a, b);
+      const heard: string[] = [];
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => heard.push('first'));
+      await taskEnds();
+      await hand.idle();
+      expect(drawnKinds.slice(1)).toEqual([mainKind(a)]);
+      scene.add(c); // more of the kit, or a menu's change
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => heard.push('second'));
+      await taskEnds();
+      expect(hand.asked()).toBe(1); // the one slice the warm under way asked for
+      await hand.idle();
+      await hand.idle();
+      expect(drawnKinds.slice(1)).toEqual([a, b, c].map(mainKind));
+      expect(heard).toEqual(['first', 'second']);
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => heard.push('nothing new'));
+      await taskEnds();
+      expect(heard).toHaveLength(2);
+      await hand.idle();
+      expect(heard).toEqual(['first', 'second', 'nothing new']);
+      expect(drawnKinds).toHaveLength(4);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("the warm in play waits while the Finish is lent, and the run's first frame after restore takes it on; a compile of the run's while lent settles only once the run's warm after restore is done; a run ended or another bound drops it, settling its promise; the plain fallback's set comes back as it is (jtidy)", async () => {
+    const hand = idleByHand();
+    const { f, scene, light, mesh, drawnKinds, restore } = built();
     try {
       f.compile(noMaterials);
       await taskEnds();
       f.draw(() => {});
-      f.compile(noMaterials); // compileAgain, after a compileAsync that rejected: the passes route's, within the call
-      expect(warmed).toHaveLength(2);
-      expect(warmed[1].into).toBe(f.sceneTarget);
-      f.apply(finishPlan(low, low, true)); // the direct route from here
-      f.compile(noMaterials);
-      expect(warmed).toHaveLength(2);
-      f.draw(() => {});
-      expect(warmed).toHaveLength(3);
-      expect(warmed[2].into).toBeNull();
-      let landed!: () => void;
-      void f.compile(() => new Promise<void>((go) => (landed = go)));
+      const materials = new Set<THREE.Material>();
+      scene.add(mesh(), mesh());
+      expect(f.compile(() => materials)).toBe(materials); // compileAgain, after a compileAsync that rejected
+      expect(hand.asked()).toBe(1);
       const held = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the graphics test takes it
-      landed();
-      await taskEnds();
+      await hand.idle(); // a slice while lent: nothing of the run's
       f.draw(() => {}); // the drawer's frame
-      expect(warmed).toHaveLength(3);
+      expect(drawnKinds).toHaveLength(1);
+      scene.add(mesh()); // the kit lands meanwhile
+      let kitHeard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (kitHeard = true));
+      await taskEnds();
+      await hand.idle();
+      expect([drawnKinds.length, kitHeard]).toEqual([1, false]); // held through the lend
       f.restore(held);
-      expect(warmed).toHaveLength(3);
-      f.draw(() => {});
-      expect(warmed).toHaveLength(4);
-      f.compile(noMaterials);
-      f.unbind(); // the run is over before its next frame
+      await taskEnds();
+      for (let i = 0; i < 3 && hand.asked() > 0; i++) await hand.idle();
+      expect(drawnKinds).toHaveLength(4); // the run's three, a slice each, after restore
+      expect(kitHeard).toBe(true);
+      scene.add(mesh());
+      let endedHeard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (endedHeard = true));
+      await taskEnds();
+      f.unbind(); // the run is over before its next step
+      await taskEnds();
+      expect(endedHeard).toBe(true);
+      await hand.idle();
+      expect(drawnKinds).toHaveLength(4);
       f.bind(scene, new THREE.PerspectiveCamera(), light);
       f.compile(noMaterials); // the next run's build
       await taskEnds();
-      expect(warmed).toHaveLength(5); // its build's warm, not the ended run's
+      expect(drawnKinds).toHaveLength(5); // its build's warm, not the ended run's
       f.draw(() => {});
-      expect(warmed).toHaveLength(5);
-      f.compile(noMaterials);
-      f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // another run, before the frame
-      f.draw(() => {});
-      expect(warmed).toHaveLength(5);
+      scene.add(mesh());
+      let droppedHeard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (droppedHeard = true));
+      await taskEnds();
+      f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // another run, before the step
+      await hand.idle();
+      expect([drawnKinds.length, droppedHeard]).toEqual([5, true]);
+      const kitLent = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
+      let lentHeard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (lentHeard = true)); // that run never drew
+      await taskEnds();
+      expect(lentHeard).toBe(true); // a run in its build is not held: its warms are the build's
+      f.restore(kitLent);
     } finally {
-      spy.mockRestore();
+      restore();
+      hand.restore();
     }
   });
 
   test('two compiles in one task ask for one warm; a run ended, another bound, or the Finish lent before the task ends: none', async () => {
-    const { f, scene, light, warmed, spy } = built();
+    const { f, scene, light, warmed, spy, restore } = built();
     try {
       f.compile(noMaterials);
       f.compile(noMaterials);
@@ -1226,12 +1358,12 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       await taskEnds();
       expect(warmed).toHaveLength(1);
     } finally {
-      spy.mockRestore();
+      restore();
     }
   });
 
   test('a warm that throws (a context lost meanwhile, a bug in a warm) rejects nowhere, and the dev server says so once (jtidy); restore keeps whether the run had drawn', async () => {
-    const { f, light, scene, spy } = built();
+    const { f, light, scene, spy, restore } = built();
     const lost = new TypeError('the context was lost');
     spy.mockImplementation(() => {
       throw lost;
@@ -1262,13 +1394,13 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     } finally {
       process.off('uncaughtException', hear);
       warn.mockRestore();
-      spy.mockRestore();
+      restore();
     }
   });
 
   test('in a production build a warm that throws says nothing: the build ends, and the run draws (jtidy)', async () => {
     vi.stubEnv('DEV', false);
-    const { f, fr, scene, spy } = built();
+    const { f, fr, scene, spy, restore } = built();
     spy.mockImplementation(() => {
       throw new TypeError('the context was lost');
     });
@@ -1285,14 +1417,15 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(fr.draws.length).toBeGreaterThan(0);
     } finally {
       for (const s of said) s.mockRestore();
-      spy.mockRestore();
+      restore();
       vi.unstubAllEnvs();
     }
   });
 
   test('a restored context makes every kind new again; a run\'s end frees the twin', () => {
-    const { f, spy } = built();
-    spy.mockRestore();
+    const { f, restore } = built();
+    restore();
+    f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), { night: 0, dim: 1, sun: 1 }); // restore() ended the run
     const drop = vi.spyOn(MainWarm.prototype, 'drop'), free = vi.spyOn(MainWarm.prototype, 'free');
     try {
       f.contextRestored();

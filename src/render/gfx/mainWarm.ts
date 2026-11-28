@@ -95,9 +95,10 @@ export class MainWarm {
    * to one pixel). Each new kind's first draw (in the scene's order; never one with no room for an instance: roomless)
    * is shown, unculled, on WARM_LAYER, with at least one instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
    * hidden, and the shadow map is not drawn. All of it is put back, the render target, the scissor and the shadow map's
-   * switches too, whether the draw throws or not; one that throws warms nothing.
+   * switches too, whether the draw throws or not; one that throws warms nothing. With `kind` (mainKind), that kind alone
+   * is drawn and marked, if it is new: a stage of the warm in play, a kind a slice (gfx/finish, jtidy).
    */
-  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null): boolean {
+  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string): boolean {
     const firsts = new Map<string, Drawable>();
     const all: Drawable[] = [];
     const lights: THREE.Light[] = [];
@@ -105,9 +106,10 @@ export class MainWarm {
     scene.traverse((o) => {
       if (drawable(o)) {
         if (roomless(o) || this.warmed.get(o) === o.material) return;
+        const its = mainKind(o);
+        if (kind !== undefined && its !== kind) return;
         all.push(o);
-        const kind = mainKind(o);
-        if (!firsts.has(kind)) firsts.set(kind, o);
+        if (!firsts.has(its)) firsts.set(its, o);
       } else if ((o as THREE.Light).isLight) {
         lights.push(o as THREE.Light);
         if (!shown(o)) hiddenLights.push(o as THREE.Light); // asked before any ancestor is shown

@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
+import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
 import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
 import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
@@ -421,6 +422,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
   });
 
   test('kit.compile compiles within the call, through the Finish, for the target the scene is drawn into, and resolves', async () => {
+    const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's warm draw: tests/render/gfx/finish
+    onTestFinished(() => main.mockRestore());
     const { kit, fake } = rig('high');
     const finish = Finish.for(fake.renderer);
     const done = kit.compile();
@@ -588,6 +591,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
   });
 
   test('R3-15: shadows turned on later ask for a compile, and that compile warms the shadow pass, offscreen, once compileAsync resolves', async () => {
+    const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's warm draw: tests/render/gfx/finish
+    onTestFinished(() => main.mockRestore());
     const off = { ...presetValues('high', DEVICE), shadows: 'off' as const };
     const { kit, fake } = rig(off);
     expect(fake.renderer.shadowMap.enabled).toBe(false);
