@@ -10,7 +10,7 @@ import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, type ShotReading,
+  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, landmarkView, longIvyView, type ShotReading,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -325,11 +325,65 @@ test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and 
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
 });
 
-test("stage 3 Task 14's views come last: the maze's first minute (a compile check), then a shut gate at 5 m by lantern", () => {
-  expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern']);
+test("stage 3 Task 14's views come last: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
+  expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
   expect(SHOTS.slice(-S3_T14_VIEWS.length)).toEqual(S3_T14_VIEWS);
   expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
   expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
+  expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
+});
+
+describe('stage 3 Task 14\'s picture checks (fix round 1): on a maze walled everywhere but where opened', () => {
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const FACE = WALL_FACE;
+
+  test('landmarkView (F-8): the nearest landmark on one wall, corners skipped, straight on at its foot from across its cell', () => {
+    const near = cellIdx(MID + 1, CONFIG.YARD_MIN - 2), far = cellIdx(MID + 6, CONFIG.YARD_MIN - 6);
+    expect(landmarkView([near], ['NE'], shut(), from)).toBeNull(); // in a corner
+    const walls = shut();
+    let v = landmarkView([near, far], ['NE', 'N'], walls, from)!;
+    expect(v.index).toBe(1);
+    // walled behind: the eye backs off to the clearance from the cell's far face, facing north, looking down at the foot
+    const c = cellCenter(far);
+    expect(v.x).toBeCloseTo(c.x, 9);
+    expect(v.z - c.z).toBeCloseTo(FACE - 0.5, 9);
+    expect(v.yaw).toBeCloseTo(0, 9);
+    expect(v.pitch).toBeLessThan(0);
+    expect(v.pitch).toBeCloseTo(Math.atan2(0.9 - CONFIG.PLAYER.eye, FACE + (FACE - 0.5)), 9);
+    // open behind it: back up to 4 m from the cell's middle
+    open(walls, far, 'S');
+    v = landmarkView([near, far], ['NE', 'N'], walls, from)!;
+    expect(v.z - c.z).toBeCloseTo(4, 9);
+    // an east wall's: facing east, backed off west
+    v = landmarkView([far], ['E'], walls, from)!;
+    expect(v.yaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(c.x - v.x).toBeCloseTo(FACE - 0.5, 9);
+  });
+
+  test('longIvyView (ledger 161): the longest hanging curtain on a face along a straight corridor, from two cells down it, looking back', () => {
+    const a = cellIdx(MID + 3, CONFIG.YARD_MIN - 10), b = cellIdx(MID - 4, CONFIG.YARD_MIN - 20);
+    const faces = [{ cell: a, side: 'N' as Dir, reach: 20 }, { cell: b, side: 'E' as Dir, reach: 28 }];
+    expect(longIvyView(faces, shut())).toBeNull(); // no corridor along either face
+    const walls = shut();
+    open(walls, a, 'W');
+    open(walls, neighbor(a, 'W'), 'W'); // two cells west along a's north face
+    let v = longIvyView(faces, walls)!;
+    expect(v.face).toBe(0);
+    const e = cellCenter(neighbor(neighbor(a, 'W'), 'W'));
+    expect([v.x, v.z]).toEqual([e.x, e.z]);
+    expect(v.yaw).toBeCloseTo(Math.PI / 2, 9); // looking back east, the curtain on the left wall ahead
+    // the longer one, once its corridor runs two cells (south along its east face)
+    open(walls, b, 'S');
+    expect(longIvyView(faces, walls)!.face).toBe(0); // one cell is not enough
+    open(walls, neighbor(b, 'S'), 'S');
+    v = longIvyView(faces, walls)!;
+    expect(v.face).toBe(1);
+    const f = cellCenter(neighbor(neighbor(b, 'S'), 'S'));
+    expect([v.x, v.z]).toEqual([f.x, f.z]);
+    expect(v.yaw).toBeCloseTo(0, 9); // looking back north
+  });
 });
 
 test('maze-programs counts its before ahead of its first frame: shot alone on a fresh page, right after the run\'s compile', () => {

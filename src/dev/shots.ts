@@ -2,10 +2,11 @@ import { CONFIG } from '../config';
 import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import {
-  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, edgeCells, edgeCenter, edgeOfSide, neighbor, type Dir,
+  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeOfSide, neighbor,
+  worldToCell, type Dir,
 } from '../core/grid';
 import { isYard } from '../core/sectors';
-import type { ExitPlacement } from '../core/placements';
+import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
 import { CAST, type NpcId } from '../people/cast';
@@ -58,7 +59,7 @@ export type ShotName =
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
-  | 'maze-programs' | 'gate-night-5-lantern';
+  | 'maze-programs' | 'gate-night-5-lantern' | 'landmark-day' | 'ivy-long-day' | 'core-prop-day';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -101,9 +102,14 @@ export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const sa
  * compile's own.
  * Appended after T14_VIEWS. Then its Step 8 check (desktop-3a's ruling): a shut gate at night seen from GATE_SEEN m out with
  * the lantern lit, read in crops of its leaves (`leaf`) and the wall beside it on each side (`wall<side>`): within the
- * lantern's reach the leaf must show lit, not as a black hole, as the player tells by it that the way is shut.
+ * lantern's reach the leaf must show lit, not as a black hole, as the player tells by it that the way is shut. Then two of
+ * its carried picture checks, by afternoon: a landmark at its foot (F-8: no plinth step before what stands on a wall), and
+ * the hanging curtain that reaches furthest down, on a face along a straight corridor (ledger 161: the ivy against the
+ * mockup's long curtains), and core-prop-night's story prop by day (F-36: nothing of the near detail through it).
  */
-export const S3_T14_VIEWS = ['maze-programs', 'gate-night-5-lantern'] as const satisfies readonly ShotName[];
+export const S3_T14_VIEWS = [
+  'maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day',
+] as const satisfies readonly ShotName[];
 
 /**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
@@ -952,6 +958,78 @@ export function leafFace(box: { min: WorldPoint; max: WorldPoint }, gate: Dir, y
   return face(x, z, alongX ? 1 : 0, alongX ? 0 : 1, span / 2 - inset, y0, y1);
 }
 
+/** How far back across the corridor a landmark's view stands at most, from its cell's middle, and how high up it looks. */
+const LANDMARK_BACK = 4;
+const LANDMARK_LOOK_Y = 0.9;
+/** How many cells down the corridor from a curtain its view stands, and its pitch: a little up, the curtain's foot in view. */
+const IVY_ALONG = 2;
+const IVY_PITCH = 0.2;
+
+/** Where a picture check's view stands and how it looks. */
+export interface Look {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+/**
+ * A landmark at its foot (F-8): the one nearest `from` (by grid distance) that stands against one wall (`spots[i]` a side,
+ * not a corner), seen straight on from its own cell, backed off across the corridor as far as the way allows (up to
+ * LANDMARK_BACK m from the cell's middle, EYE_CLEARANCE short of a wall), looking LANDMARK_LOOK_Y m up its wall. `index`
+ * is the landmark's in `cells`; null when every one stands in a corner.
+ */
+export function landmarkView(cells: readonly number[], spots: readonly string[], walls: ReturnType<typeof wallsAt>, from: number): (Look & { index: number }) | null {
+  const [fx, fy] = cellXY(from);
+  let index = -1, nearest = Infinity;
+  cells.forEach((cell, i) => {
+    if (spots[i].length !== 1) return;
+    const [x, y] = cellXY(cell), d = Math.hypot(x - fx, y - fy);
+    if (d < nearest) [index, nearest] = [i, d];
+  });
+  if (index < 0) return null;
+  const side = spots[index] as Dir, c = cellCenter(cells[index]), [ux, uz] = SIDE_UNIT[side];
+  const back = Math.min(LANDMARK_BACK, openSteps(walls, cells[index], AWAY[side]) * CONFIG.CELL + WALL_FACE - EYE_CLEARANCE);
+  return { index, x: c.x - ux * back, z: c.z - uz * back, yaw: Math.atan2(ux, -uz), pitch: pitchTo(LANDMARK_LOOK_Y, WALL_FACE + back) };
+}
+
+/**
+ * The hanging curtain that reaches furthest down (ledger 161), among those on a face along a straight corridor: seen as the
+ * corridor views see a wall, from IVY_ALONG cells down that corridor (ACROSS's order, the first that runs so far),
+ * looking back along it, the curtain on the side wall ahead. `faces` are the hanging curtains as the maze placed them: the
+ * cell each hangs in, its wall's side, its reach in metres. `face` is the curtain's index; null when none has the corridor.
+ */
+export function longIvyView(faces: readonly { cell: number; side: Dir; reach: number }[], walls: ReturnType<typeof wallsAt>): (Look & { face: number }) | null {
+  let best: (Look & { face: number }) | null = null;
+  faces.forEach((f, face) => {
+    if (best && f.reach <= faces[best.face].reach) return;
+    const along = ACROSS[f.side].find((d) => openSteps(walls, f.cell, d) >= IVY_ALONG);
+    if (!along) return;
+    let cell = f.cell;
+    for (let i = 0; i < IVY_ALONG; i++) cell = neighbor(cell, along);
+    const e = cellCenter(cell), [ux, uz] = SIDE_UNIT[AWAY[along]];
+    best = { face, x: e.x, z: e.z, yaw: Math.atan2(ux, -uz), pitch: IVY_PITCH };
+  });
+  return best;
+}
+
+/** The maze's hanging curtains as placed (MazeMeshes.ivy, world space): each one's cell, its wall's side and its reach (m). */
+function hangingCurtains(game: Game): { cell: number; side: Dir; reach: number }[] {
+  const out: { cell: number; side: Dir; reach: number }[] = [], m = new THREE.Matrix4(), e = m.elements;
+  for (const mesh of game.maze.ivy) {
+    mesh.updateMatrixWorld(true);
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      m.premultiply(mesh.matrixWorld);
+      if (e[13] < CONFIG.WALL_H / 2) continue; // a climbing one, from the foot
+      const fx = e[8], fz = e[10]; // the card's +z: out from its wall, into the cell
+      const side: Dir = Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 'W' : 'E') : fz > 0 ? 'N' : 'S';
+      out.push({ cell: worldToCell(e[12], e[14]), side, reach: Math.hypot(e[4], e[5], e[6]) });
+    }
+  }
+  return out;
+}
+
 /**
  * A shut gate at `tp` (gateView), GATE_SEEN m out, the lantern lit; its crops the leaves' face (`leaf`) and the wall
  * beside it on each side (`wall<side>`).
@@ -1684,6 +1762,25 @@ function views(): Record<ShotName, View> {
     },
     // Stage 3 Task 14's Step 8 check: a shut gate at night from 5 m, by lantern.
     'gate-night-5-lantern': gateShut(NIGHT),
+    // Its picture checks (fix round 1): a landmark at its foot, and the longest-reaching ivy curtain, by afternoon.
+    'landmark-day': async (game) => {
+      await jump(game, AFTERNOON);
+      const cells = game.world.landmarks.map((l) => l.cell);
+      const walls = wallsAt(game.world, AFTERNOON, game.run);
+      const v = landmarkView(cells, cells.map((c) => landmarkSpot(game.world, c)), walls, cellIdx(MID, CONFIG.YARD_MIN - 1));
+      if (!v) throw new Error('every landmark stands in a corner');
+      stand(game, v.x, v.z, v.yaw, v.pitch);
+    },
+    'ivy-long-day': async (game) => {
+      await jump(game, AFTERNOON);
+      const v = longIvyView(hangingCurtains(game), wallsAt(game.world, AFTERNOON, game.run));
+      if (!v) throw new Error('no hanging curtain is on a face along a straight corridor');
+      stand(game, v.x, v.z, v.yaw, v.pitch);
+    },
+    'core-prop-day': async (game) => {
+      await jump(game, AFTERNOON);
+      return coreView(game, AFTERNOON);
+    },
   };
 }
 
