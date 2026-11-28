@@ -22,7 +22,7 @@ const PINS: Record<Name, number> = {
   masonry: 0x976749ae,
   plaster: 0x389f41b6,
   timber: 0xb604d1f1,
-  rooftile: 0xe6974ed8,
+  rooftile: 0x4ae901d0,
   thatch: 0xe3370776,
 };
 
@@ -103,6 +103,23 @@ describe.each(NAMES)('%s', (name) => {
   test('paints the same bytes every time', () => expect(fnv(painted(name))).toBe(PINS[name]));
 });
 
+test.each(NAMES)('%s wraps: a texel and the same texel a copy over are the same', (name) => {
+  // The painter contract (pbr.ts): it must wrap, so the set tiles. Every building painter is defined for any real u and
+  // v, so a copy over in u or in v paints the same texel: a lattice that does not wrap, a count of rows, planks or tiles
+  // that is not whole, a stagger that does not repeat across the seam, or a ramp shows here.
+  const p = (BUILDING_SETS[name] as TexelSet).paint, fresh = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
+  for (let i = 0; i < 400; i++) {
+    const u = ((i * 37 + 0.5) % 401) / 401, v = ((i * 113 + 0.25) % 397) / 397, a = fresh(), du = fresh(), dv = fresh();
+    p(u, v, a);
+    p(u + 1, v, du);
+    p(u, v + 1, dv);
+    for (const k of ['h', 'r', 'g', 'b', 'ro'] as const) {
+      expect(du[k], `${k} a copy over in u, at ${u}, ${v}`).toBeCloseTo(a[k], 8);
+      expect(dv[k], `${k} a copy over in v, at ${u}, ${v}`).toBeCloseTo(a[k], 8);
+    }
+  }
+});
+
 test('the five sets are square, 512 a side at High and 256 at Low, with the maps, metres and strength look C gives them (S3, P19)', () => {
   const want: Record<Name, Pick<TexelSet, 'maps' | 'metres' | 'strength'> & { rough?: number }> = {
     masonry: { maps: 3, metres: 2, strength: 6 },
@@ -128,7 +145,7 @@ test('the five sets are square, 512 a side at High and 256 at Low, with the maps
 // The port, texel for texel: each painter against the mockup's own, run from the mockup's source.
 
 type Factory = (p?: Record<string, unknown>) => TexelPainter;
-type Mockup = { stoneP: Factory; plasterP: Factory; woodP: Factory; tileP: Factory; thatchP: Factory };
+type Mockup = { stoneP: Factory; plasterP: Factory; woodP: Factory; tileP: Factory; tileP6: Factory; thatchP: Factory };
 const mockup = ((): Mockup => {
   const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html', import.meta.url), 'utf8');
   const cut = (from: string, to: string): string => {
@@ -138,10 +155,17 @@ const mockup = ((): Mockup => {
   };
   const maths = cut('function mulberry32', 'const to8');
   const painters = cut('function stoneP', 'function groundP') + cut('function thatchP', '/** The alpha of a path');
-  return new Function(`${maths}\n${painters}\nreturn { stoneP, plasterP, woodP, tileP, thatchP };`)() as Mockup;
+  // P21: the mockup's tileP at 6 rows a copy, both of its 5s changed (the rows, and the row the id wraps by).
+  const once = (src: string, a: string, b: string): string => {
+    if (src.split(a).length !== 2) throw new Error(`the mockup's tileP has not exactly one ${a}`);
+    return src.replace(a, b);
+  };
+  const tile6 = [['function tileP', 'function tileP6'], ['v * 5', 'v * 6'], ['wrap(r, 5)', 'wrap(r, 6)']]
+    .reduce((src, [a, b]) => once(src, a, b), cut('function tileP', 'function groundP'));
+  return new Function(`${maths}\n${painters}\n${tile6}\nreturn { stoneP, plasterP, woodP, tileP, tileP6, thatchP };`)() as Mockup;
 })();
 
-/** The parameters the mockup's materialsBC('c') paints each with (masonry: the plan's metres 2 and rows 5). */
+/** The parameters the mockup's materialsBC('c') paints each with (masonry: the plan's metres 2 and rows 5; roof tile: 6 rows, P21). */
 const LOOK_C = {
   masonry: { metres: 2, rows: 5, k: 3, joint: 0.016, bevel: 0.06, chip: 0.05, base: [0.55, 0.52, 0.47], vary: 0.16, hue: 0.06, lichen: 0.38, streak: 0.28, seed: 2 },
   timber: { planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 },
@@ -153,7 +177,7 @@ const theirs: Record<Name, TexelPainter> = {
   // The mockup's planks run along v; here the grain runs along u (the solid kit puts u along a beam and a log), so the
   // timber is the mockup's painted with u and v swapped.
   timber: ((wood) => (u: number, v: number, o: Texel) => wood(v, u, o))(mockup.woodP(LOOK_C.timber)),
-  rooftile: mockup.tileP(),
+  rooftile: mockup.tileP6(),
   thatch: mockup.thatchP(),
 };
 

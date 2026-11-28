@@ -133,11 +133,15 @@ export function timberP(p: { planks?: number; gaps?: boolean; base?: Rgb; grey?:
   return (u, v, o) => wood(v, u, o);
 }
 
-/** Clay tiles in overlapping rows, five rows and four tiles a copy, offset every other row; v runs up the slope (the mockup's tileP). */
-export function tileP({ base = [0.6, 0.31, 0.2] as Rgb, seed = 81 } = {}): TexelPainter {
+/**
+ * Clay tiles in overlapping rows, `rows` rows and four tiles a copy, offset every other row; v runs up the slope (the
+ * mockup's tileP, whose 5 rows are the default). With an even count the offsets repeat across the seam; with an odd
+ * one two rows meet there unstaggered.
+ */
+export function tileP({ base = [0.6, 0.31, 0.2] as Rgb, rows = 5, seed = 81 } = {}): TexelPainter {
   return (u, v, o) => {
-    const ry = v * 5, r = Math.floor(ry), t = ry - r, x = u * 4 + wrap(r, 2) * 0.5, c = Math.floor(x), fx = x - c;
-    const id = hash2(wrap(c, 4), wrap(r, 5), seed), prof = Math.sin(fx * Math.PI), gap = Math.min(fx, 1 - fx);
+    const ry = v * rows, r = Math.floor(ry), t = ry - r, x = u * 4 + wrap(r, 2) * 0.5, c = Math.floor(x), fx = x - c;
+    const id = hash2(wrap(c, 4), wrap(r, rows), seed), prof = Math.sin(fx * Math.PI), gap = Math.min(fx, 1 - fx);
     let h = (1 - t) * 0.55 + prof * 0.3 + (id - 0.5) * 0.05;
     let val = 0.86 + (id - 0.5) * 0.34 + (fbm(u, v, 8, 8, 4, seed + 2) - 0.5) * 0.3;
     val *= 0.55 + 0.45 * smooth(1, 0.78, t);
@@ -194,6 +198,7 @@ export const BUILDING_SETS: Readonly<Record<string, SetSpec>> = {
   })),
   plaster: set(2, 1.6, 0.9, [199, 187, 166], plasterP()),
   timber: set(3, 3, 0.83, [88, 72, 56], timberP({ planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 })),
-  rooftile: set(3, 4, 0.75, [112, 61, 39], tileP()),
+  // Six courses of 0.33 m a copy, so the stagger repeats across the 2 m seam (P21; the mockup's five break it there).
+  rooftile: set(3, 4, 0.75, [114, 63, 40], tileP({ rows: 6 })),
   thatch: set(2, 2.5, 0.95, [202, 160, 89], thatchP()),
 };
