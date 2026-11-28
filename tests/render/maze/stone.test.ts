@@ -14,8 +14,9 @@ import { WIND } from '../../../src/render/gfx/wind';
 import { fixtureLayout } from '../../../src/render/maze/pure/layout';
 import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
 import {
-  CANYON, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stonePatch,
+  CANYON, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
 } from '../../../src/render/maze/stone';
+import { rockGeo } from '../../../src/render/maze/shapes';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, tell, tellSky } from '../drawCost';
 
@@ -43,7 +44,8 @@ describe('the patch', () => {
     for (const k of keys) expect(k.startsWith('mz:')).toBe(true);
     expect(all().map((m) => m.customProgramCacheKey())).toEqual(keys);
     expect(mazeMaterials(new Surfaces('high', null), lt).wall.customProgramCacheKey()).toBe(M.wall.customProgramCacheKey());
-    expect(M.wall.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'wall', relief: 0.026 / 4 }));
+    expect(M.wall.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
+    expect(M.riding.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, ride: true, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
     expect(M.floor.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'floor', relief: 0.05 / 4, rough: [0.12, 0.95] }));
   });
 
@@ -132,6 +134,106 @@ describe('the patch', () => {
     expect(w).toMatch(/vec3 stoneTintC = diffuse;\n#if defined\( USE_COLOR \) \|\| defined\( USE_COLOR_ALPHA \)\nstoneTintC \*= vColor\.rgb;/);
     expect(THREE.ShaderChunk.color_pars_fragment).toContain('varying vec4 vColor;'); // what it is read as
   });
+});
+
+describe('fix round 1', () => {
+  test('wet stone is damp, not hammered: the walls\' wet roughness is 0.5, and wetness flattens the normal as moss does (I1)', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550)]) {
+      const f = compiled(m).fragmentShader;
+      expect(f).toContain('roughnessFactor = mix( roughnessFactor, 0.50, wetAmt * 0.8 );');
+      expect(f).toContain('roughnessFactor = mix( roughnessFactor, 0.92, mossAmt );');
+    }
+    expect(compiled(M.floor).fragmentShader).toContain('roughnessFactor = mix( roughnessFactor, 0.12, wetAmt * 0.8 );'); // the puddles keep their shine
+    for (const m of [M.wall, M.floor, M.rock]) {
+      expect(compiled(m).fragmentShader).toContain('normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );');
+    }
+  });
+
+  test('Medium\'s relief costs less than High\'s: its step cap and halvings are uniforms, set per Detail distance, and the steps follow the fade (I2)', () => {
+    const g = canyonAware(new THREE.Group()), text: string[] = [], keys: string[] = [];
+    const at = (v: typeof HIGH) => {
+      tell(g, v); text.push(compiled(M.wall).fragmentShader + compiled(M.floor).fragmentShader); keys.push(M.wall.customProgramCacheKey());
+      return CANYON.uReliefSteps.value.toArray();
+    };
+    expect(at(LOW)).toEqual([0, 0, 0]);
+    expect(at({ ...HIGH, detail: 'medium' })).toEqual([16, 4, 3]);
+    expect(at(HIGH)).toEqual([40, 8, 6]);
+    // No recompile: the same text and key at every level, the loops' bounds constant, no define per level.
+    expect(new Set(text).size).toBe(1); expect(new Set(keys).size).toBe(1);
+    const f = text[0];
+    expect(f).toContain('uniform vec3 uReliefSteps;');
+    expect(f).toContain('float n = max( 1.0, floor( mix( uReliefSteps.x, uReliefSteps.y, clamp( v.z, 0.0, 1.0 ) ) * fade + 0.5 ) ), layer = 1.0 / n;');
+    expect(f).toContain('for ( int i = 0; i < 40; i ++ ) { if ( i >= steps || cur >= depth ) break;');
+    expect(f).toContain('for ( int k = 0; k < 6; k ++ ) {\n    if ( k >= halvings ) break;');
+    expect(f).toContain('int steps = int( n ), halvings = int( uReliefSteps.z );');
+    expect(f).not.toMatch(/#define\s+\w*(STEP|HALV|RELIEF)/);
+    expect(compiled(M.wall).uniforms.uReliefSteps).toBe(CANYON.uReliefSteps);
+  });
+
+  test('the mockup\'s logic is in the text, each piece pinned where it is used', () => {
+    const wv = compiled(M.wall).vertexShader, wf = compiled(M.wall).fragmentShader, ff = compiled(M.floor).fragmentShader;
+    const rf = compiled(M.rock).fragmentShader, lf = compiled(M.leaf).fragmentShader, rv = compiled(M.riding).vertexShader;
+    // F-8: the plinth's pull, and the bit of the side the wall stands on (the cell's W wall when the face looks +x, ...).
+    expect(wv).toContain('if ( layoutHas( red, bit * 16.0 ) > 0.5 ) transformed.z -= side * STONE_PLINTH_BACK;');
+    expect(wv).toContain('float bit = abs( face.x ) > abs( face.z ) ? ( face.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E ) : ( face.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S );');
+    expect(wv).toContain('float red = layoutRed( layoutGrid( bareM[ 3 ].xz + face.xz * ( LAYOUT_CELL * 0.25 ) ) );');
+    // M2: a cap's or plinth's side and top take the course's middle.
+    expect(wv).toContain('sUv.y = STONE_COURSE_MID + transformed.y - ( aPart < 1.5 ? uWallH - STONE_CAP_H * 0.5 : STONE_PLINTH_H * 0.5 );');
+    expect(rv).toContain('sUv.y = STONE_COURSE_MID + transformed.y - ( aPart < 1.5 ? uWallH - STONE_CAP_H * 0.5 : STONE_PLINTH_H * 0.5 );');
+    expect(wv).toContain('STONE_COURSE_MID + transformed.z * min( 1.0, STONE_COURSE_SPAN / w ) );');
+    for (const f of [wf, ff, rf, lf]) {
+      // The cell 0.1 m in front of the face, its zone, the zone's moss, and the Yard open.
+      expect(f).toContain('vec4 sCell = mazeCell( vWPos.xz + normalize( vWNrm ).xz * 0.1 );');
+      expect(f).toContain('float zone = floor( sCell.g * 255.0 + 0.5 );');
+      expect(f).toContain('stoneOpen = zone < 0.5 ? 1.0 : 0.0;');
+      expect(f).toContain('stoneMoss = uMossZone[ int( clamp( zone, 0.0, 6.0 ) ) ];');
+      expect(f).toContain('skyVis = mix( skyVis, 1.0, stoneOpen );');
+      // The sky's share of the light, and the mist, none of it in the Yard.
+      expect(f).toContain('iblIrradiance *= skyVis;');
+      expect(f).toContain('irradiance *= mix( 0.5, 1.0, skyVis );');
+      expect(f).toContain('radiance *= mix( skyVis, 1.0, 0.15 );');
+      expect(f).toContain('float share = 1.0 - exp( - max( uMist.x, 0.0 ) * ( 1.0 - stoneOpen ) * length( vWPos - cameraPosition ) * mean );');
+    }
+    for (const f of [wf, ff]) {
+      expect(f).toContain('float fade = 1.0 - smoothstep( uReliefFade.x, uReliefFade.y, length( cameraPosition - vWPos ) );');
+      expect(f).toContain('if ( uRelief > 0.0 && fade > 0.01 ) pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );');
+    }
+    // F-19: stone is opaque once its joint mask is read; a card keeps its cut-out.
+    for (const f of [wf, ff, rf]) expect(f).toContain('diffuseColor.a = 1.0; // the joint mask is read');
+    expect(lf).not.toContain('diffuseColor.a = 1.0;');
+  });
+
+  test('the sun\'s shadow sees the plinth stand back: a depth material with the same pull, for Task 14 to give the walls', () => {
+    const d = stoneDepthMaterial(lt), s = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.depth.vertexShader, fragmentShader: THREE.ShaderLib.depth.fragmentShader };
+    d.onBeforeCompile(s as never, null as never);
+    expect(d).toBeInstanceOf(THREE.MeshDepthMaterial);
+    expect(d.customProgramCacheKey()).toBe('mz:depth');
+    expect(s.uniforms.tLayout).toBe(lt.tLayout); expect(s.uniforms.uLayoutN).toBe(lt.uLayoutN);
+    const pull = (v: string) => v.slice(v.indexOf('if ( aPart > 1.5 ) {'), v.indexOf('}', v.indexOf('transformed.z -= side * STONE_PLINTH_BACK;')) + 1);
+    expect(pull(s.vertexShader)).toContain('transformed.z -= side * STONE_PLINTH_BACK;');
+    expect(pull(s.vertexShader)).toBe(pull(compiled(M.wall).vertexShader)); // the one pull, word for word
+    expect(s.vertexShader).toContain('attribute float aPart;');
+    const broken = { ...s, vertexShader: THREE.ShaderLib.depth.vertexShader.replace('#include <begin_vertex>', '') };
+    expect(() => d.onBeforeCompile(broken as never, null as never)).toThrow(/begin_vertex/);
+  });
+
+  test('a rock\'s stone is at the set\'s metres whatever the rock\'s size: its UVs taken to metres by its scale', () => {
+    expect(M.rock.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 1.5, scaled: ROCK_UV, weather: 'rubble' }));
+    const v = compiled(M.rock).vertexShader;
+    expect(v).toContain(`const float STONE_SCALED = ${ROCK_UV};`);
+    expect(v).toContain('vec2 sUv = uv * pow( abs( determinant( mat3( stoneM ) ) ), 1.0 / 3.0 ) / STONE_SCALED;');
+    expect(v).toContain('const float STONE_TILE = 1.5;');
+    expect(v).not.toContain('vec2( vWPos.x, - vWPos.z )'); // not world-mapped: each face keeps its own box projection
+    // ROCK_UV is rockGeo's own: every v is 0.45 of one of its vertex's coordinates (the face's box projection).
+    for (const seed of [5, 18]) {
+      const g = rockGeo(seed), p = g.getAttribute('position'), uv = g.getAttribute('uv');
+      for (let i = 0; i < p.count; i++) {
+        const w = uv.getY(i), off = Math.min(...[p.getX(i), p.getY(i), p.getZ(i)].map((c) => Math.abs(w - c * ROCK_UV)));
+        expect(off).toBeLessThan(1e-6);
+      }
+    }
+  });
+
 });
 
 describe('the canyon', () => {

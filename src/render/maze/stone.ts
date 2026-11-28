@@ -53,6 +53,11 @@ export interface Canyon {
   readonly uRelief: { value: number };
   /** The metres over which the relief fades out: from x to y. */
   readonly uReliefFade: { value: THREE.Vector2 };
+  /**
+   * The relief's cost at this Detail distance: x the most steps (looking along the face), y the fewest (looking straight
+   * at it), z the halvings that refine the hit. The loops' bounds stay 40 and 6, so a change is a uniform, never a compile.
+   */
+  readonly uReliefSteps: { value: THREE.Vector3 };
   /** The moss of the Yard (0), then of each zone (zone + 1), as the layout map's zone byte counts them. */
   readonly uMossZone: { value: THREE.Color[] };
 }
@@ -72,6 +77,7 @@ export const CANYON: Canyon = Object.freeze({
   uDim: { value: 1 },
   uRelief: { value: 1 },
   uReliefFade: { value: new THREE.Vector2(7, 14) },
+  uReliefSteps: { value: new THREE.Vector3(40, 8, 6) },
   uMossZone: { value: [YARD_MOSS, ...SECTORS.map((s) => s.mossColor)].map((hex) => new THREE.Color(hex)) },
 });
 
@@ -80,11 +86,14 @@ export function setCanyonDim(k: number): void {
   CANYON.uDim.value = k;
 }
 
-/** The relief at each Detail distance: on or off, and where it fades (§6.1: `medium` to 10 m from 5, `far` to 14 from 7). */
-const RELIEF: Readonly<Record<GraphicsValues['detail'], { on: number; from: number; to: number }>> = {
-  near: { on: 0, from: 5, to: 10 },
-  medium: { on: 1, from: 5, to: 10 },
-  far: { on: 1, from: 7, to: 14 },
+/**
+ * The relief at each Detail distance: on or off, where it fades (§6.1: `medium` to 10 m from 5, `far` to 14 from 7), and
+ * its steps and halvings (I2: Medium's bounded below High's; `near`, Low's, draws none). `far` is the mockup's 40/8/6.
+ */
+const RELIEF: Readonly<Record<GraphicsValues['detail'], { on: number; from: number; to: number; steps: readonly [number, number, number] }>> = {
+  near: { on: 0, from: 5, to: 10, steps: [0, 0, 0] },
+  medium: { on: 1, from: 5, to: 10, steps: [16, 4, 3] },
+  far: { on: 1, from: 7, to: 14, steps: [40, 8, 6] },
 };
 
 /** Written by the sky, read into CANYON: made once, with plain arrays (shadeOf writes into them). */
@@ -106,6 +115,7 @@ const HEARS: Aware = {
     const r = RELIEF[v.detail];
     CANYON.uRelief.value = r.on;
     CANYON.uReliefFade.value.set(r.from, r.to);
+    CANYON.uReliefSteps.value.set(r.steps[0], r.steps[1], r.steps[2]);
   },
 };
 
@@ -174,9 +184,15 @@ export function layoutTexture(l: MazeLayout): LayoutTexture {
  * its foot. rough: the roughness of wet stone and of moss.
  */
 export interface StoneOpts {
-  tile?: number; ride?: true; weather?: 'wall' | 'floor' | 'rubble' | 'none'; relief?: number;
+  tile?: number; scaled?: number; ride?: true; weather?: 'wall' | 'floor' | 'rubble' | 'none'; relief?: number;
   wind?: number; keep?: true; curtain?: number; rough?: readonly [number, number];
 }
+
+/**
+ * rockGeo's UVs a unit of the unit rock (shapes.ts: each face box-projected, `u · 0.45`). A rock's material takes them to
+ * metres by its scale (`scaled`), so its stone is at the set's metres whatever the rock's size.
+ */
+export const ROCK_UV = 0.45;
 
 /** A GLSL float literal. */
 const glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
@@ -210,7 +226,8 @@ interface Kind {
 const kindOf = (o: StoneOpts): Kind => {
   const weather = o.weather ?? 'none', mapped = o.tile !== undefined, relief = o.relief ?? 0;
   // A wall's parts (aPart: its cap and plinth) are the wall set's: mapped, weathered as a wall, in relief. Chunky stones are not.
-  const world = mapped && !o.ride, parts = mapped && weather === 'wall' && relief > 0;
+  // A scaled piece (a rock) keeps its own UVs, taken to metres by its scale; a riding one its own UVs at its own scale.
+  const world = mapped && !o.ride && !o.scaled, parts = mapped && weather === 'wall' && relief > 0;
   return { world, ride: !!o.ride, parts, bare: parts && world, relief, weather };
 };
 
@@ -225,6 +242,7 @@ function vertexPars(o: StoneOpts, k: Kind): string {
     o.curtain ? 'varying float vCurtainLen;' : '',
     'uniform float uWallH;',
     `const float STONE_TILE = ${glf(o.tile ?? 1)};`,
+    o.scaled ? `const float STONE_SCALED = ${glf(o.scaled)};` : '',
     k.parts ? [
       'attribute float aPart;',
       `const float STONE_COURSE_MID = ${COURSE_MID.toFixed(6)};`,
@@ -234,10 +252,27 @@ function vertexPars(o: StoneOpts, k: Kind): string {
       `const float STONE_PLINTH_H = ${glf(PLINTH_H)};`,
       `const float STONE_PLINTH_W = ${glf(CONFIG.WALL_T + 2 * PLINTH_OUT)};`,
     ].join('\n') : '',
-    k.bare ? `const float STONE_PLINTH_BACK = ${glf(PLINTH_BACK)};\n${LAYOUT_GLSL}` : '',
+    k.bare ? BARE_PARS : '',
     o.wind ? `attribute float aT;\nuniform float uTime;\n${WIND_GLSL}\nconst float STONE_WIND = ${o.wind.toFixed(3)};` : '',
   ].filter(Boolean).join('\n');
 }
+
+/** A fixed wall's pars for the plinth's pull (after its parts' `aPart`): how far it stands back, and the layout. */
+const BARE_PARS = `const float STONE_PLINTH_BACK = ${glf(PLINTH_BACK)};\n${LAYOUT_GLSL}`;
+
+/** After begin_vertex, on a fixed wall: its plinth stands back behind a face the layout keeps bare (F-8). */
+const PULL = `if ( aPart > 1.5 ) { // a plinth: behind a face the layout keeps bare (a page, a hide spot, the exit, a lock), it stands back
+  mat4 bareM = modelMatrix;
+  #ifdef USE_INSTANCING
+  bareM = modelMatrix * instanceMatrix;
+  #endif
+  float side = transformed.z >= 0.0 ? 1.0 : - 1.0;
+  vec3 face = normalize( mat3( bareM ) * vec3( 0.0, 0.0, side ) );
+  // The cell this long face looks into, a metre out from the wall's middle, and the side of it the wall stands on.
+  float red = layoutRed( layoutGrid( bareM[ 3 ].xz + face.xz * ( LAYOUT_CELL * 0.25 ) ) );
+  float bit = abs( face.x ) > abs( face.z ) ? ( face.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E ) : ( face.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S );
+  if ( layoutHas( red, bit * 16.0 ) > 0.5 ) transformed.z -= side * STONE_PLINTH_BACK;
+}`;
 
 /** After begin_vertex: the grass bends in the wind; a fixed wall's plinth stands back behind a face kept bare (F-8). */
 function vertexBegin(o: StoneOpts, k: Kind): string {
@@ -251,18 +286,7 @@ function vertexBegin(o: StoneOpts, k: Kind): string {
   vec3 wl = transpose( mat3( windM ) ) * vec3( 1.0, 0.0, 0.35 );
   transformed.xz += wl.xz * ( windAt( ip ) * aT * aT * STONE_WIND );
 }`);
-  if (k.bare) out.push(`if ( aPart > 1.5 ) { // a plinth: behind a face the layout keeps bare (a page, a hide spot, the exit, a lock), it stands back
-  mat4 bareM = modelMatrix;
-  #ifdef USE_INSTANCING
-  bareM = modelMatrix * instanceMatrix;
-  #endif
-  float side = transformed.z >= 0.0 ? 1.0 : - 1.0;
-  vec3 face = normalize( mat3( bareM ) * vec3( 0.0, 0.0, side ) );
-  // The cell this long face looks into, a metre out from the wall's middle, and the side of it the wall stands on.
-  float red = layoutRed( layoutGrid( bareM[ 3 ].xz + face.xz * ( LAYOUT_CELL * 0.25 ) ) );
-  float bit = abs( face.x ) > abs( face.z ) ? ( face.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E ) : ( face.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S );
-  if ( layoutHas( red, bit * 16.0 ) > 0.5 ) transformed.z -= side * STONE_PLINTH_BACK;
-}`);
+  if (k.bare) out.push(PULL);
   return out.join('\n');
 }
 
@@ -272,7 +296,10 @@ function vertexEnd(o: StoneOpts, k: Kind): string {
     ? `vec3 an = abs( vWNrm );
   vec2 sUv = an.y > max( an.x, an.z ) ? vec2( vWPos.x, - vWPos.z )
     : ( an.x > an.z ? vec2( - sign( vWNrm.x ) * vWPos.z, vWPos.y ) : vec2( sign( vWNrm.z ) * vWPos.x, vWPos.y ) );`
-    : 'vec2 sUv = uv;';
+    : o.scaled
+      // the piece's mean scale (its determinant's cube root) takes its UVs to metres; a mirrored one is as large
+      ? 'vec2 sUv = uv * pow( abs( determinant( mat3( stoneM ) ) ), 1.0 / 3.0 ) / STONE_SCALED;'
+      : 'vec2 sUv = uv;';
   const parts = k.parts ? `
   if ( aPart > 0.5 ) { // a cap (1) or a plinth (2): one whole course of the wall set, its middle at the part's middle (M2)
     if ( abs( objectNormal.y ) > 0.5 ) { // a top or an underside: along the wall, and across it into the course
@@ -433,7 +460,7 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
     k.ride ? 'varying vec3 vSP;\nvarying vec3 vSN;\n#define STONE_P vSP\n#define STONE_N vSN' : '#define STONE_P vWPos\n#define STONE_N vWNrm',
     k.relief > 0 ? `varying vec3 vSTan;\nvarying vec3 vSBit;\nconst float STONE_RELIEF = ${glf(k.relief)};` : '',
     o.curtain ? 'varying float vCurtainLen;' : '',
-    'uniform float uWallH;\nuniform float uVisMin;\nuniform float uWet;\nuniform float uDim;\nuniform float uRelief;\nuniform vec2 uReliefFade;',
+    'uniform float uWallH;\nuniform float uVisMin;\nuniform float uWet;\nuniform float uDim;\nuniform float uRelief;\nuniform vec2 uReliefFade;\nuniform vec3 uReliefSteps;',
     'uniform vec3 uBounce;\nuniform vec4 uMist;\nuniform vec3 uMistColor;\nuniform vec3 uMossZone[ 7 ];\nuniform sampler2D tDetail;',
     LAYOUT_GLSL,
     // What the weathering leaves for the light: the sky's share, how wet, how mossy; whether the canyon is open (the Yard).
@@ -441,17 +468,23 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
   ].filter(Boolean).join('\n');
 }
 
-/** The mockup's parallax: up to 40 steps into the height and 6 halvings, gradients doubled (one mip coarser) for the search. */
+/**
+ * The mockup's parallax: up to 40 steps into the height and 6 halvings, gradients doubled (one mip coarser) for the search.
+ * How many of each it takes is uReliefSteps' (Detail distance's), and the steps thin with the fade: the bounds are constant
+ * and each loop breaks at its count, so no level compiles a program of its own (I2).
+ */
 const POM_FN = `
 vec2 pomUv( vec2 uv, vec3 v, vec2 gx, vec2 gy, float fade ) {
-  float n = mix( 40.0, 8.0, clamp( v.z, 0.0, 1.0 ) ), layer = 1.0 / n;
+  float n = max( 1.0, floor( mix( uReliefSteps.x, uReliefSteps.y, clamp( v.z, 0.0, 1.0 ) ) * fade + 0.5 ) ), layer = 1.0 / n;
+  int steps = int( n ), halvings = int( uReliefSteps.z );
   gx *= 2.0; gy *= 2.0;
   vec2 dUV = v.xy / max( v.z, 0.22 ) * STONE_RELIEF * fade * layer;
   vec2 cuv = uv; float cur = 0.0;
   float depth = 1.0 - textureGrad( normalMap, cuv, gx, gy ).a;
-  for ( int i = 0; i < 40; i ++ ) { if ( cur >= depth ) break; cuv -= dUV; cur += layer; depth = 1.0 - textureGrad( normalMap, cuv, gx, gy ).a; }
+  for ( int i = 0; i < 40; i ++ ) { if ( i >= steps || cur >= depth ) break; cuv -= dUV; cur += layer; depth = 1.0 - textureGrad( normalMap, cuv, gx, gy ).a; }
   vec2 a = cuv + dUV, b = cuv; float da = cur - layer, db = cur;
   for ( int k = 0; k < 6; k ++ ) {
+    if ( k >= halvings ) break;
     vec2 m = ( a + b ) * 0.5; float dm = ( da + db ) * 0.5;
     if ( dm >= 1.0 - textureGrad( normalMap, m, gx, gy ).a ) { b = m; db = dm; } else { a = m; da = dm; }
   }
@@ -516,7 +549,8 @@ skyVis = mix( skyVis, 1.0, stoneOpen );${stone ? '\ndiffuseColor.a = 1.0; // the
   fs = swap(fs, '#include <metalnessmap_fragment>', `roughnessFactor = mix( roughnessFactor, ${rw.toFixed(2)}, wetAmt * 0.8 );
 roughnessFactor = mix( roughnessFactor, ${rm.toFixed(2)}, mossAmt );
 #include <metalnessmap_fragment>`);
-  fs = swap(fs, '#include <clearcoat_normal_fragment_begin>', 'normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 ) );\n#include <clearcoat_normal_fragment_begin>');
+  // Moss and water both fill the stone's grain: wet stone is damp, not hammered (I1).
+  fs = swap(fs, '#include <clearcoat_normal_fragment_begin>', 'normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );\n#include <clearcoat_normal_fragment_begin>');
   fs = swap(fs, '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 iblIrradiance *= skyVis;
 irradiance *= mix( 0.5, 1.0, skyVis );
@@ -561,6 +595,24 @@ export function stonePatch<M extends THREE.MeshStandardMaterial>(
   return mat;
 }
 
+/**
+ * The sun's and the moon's shadow of a fixed wall, its plinth standing back where the wall's does (F-8): a depth material
+ * with the wall's own pull, word for word, for Task 14 to set as each fixed wall's `customDepthMaterial` (the default one
+ * draws the plinth where it was cut, so its shadow would fall from a step that is not there). Riding walls keep the
+ * default: their plinths never stand back. The scene's own depth (GTAO's) is drawn with the walls' material, which pulls
+ * already. One program, keyed 'mz:depth'; it throws, naming it, when three's depth shader lacks an include it patches.
+ */
+export function stoneDepthMaterial(layout: LayoutTexture): THREE.MeshDepthMaterial {
+  const mat = new THREE.MeshDepthMaterial();
+  mat.customProgramCacheKey = () => 'mz:depth';
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, { tLayout: layout.tLayout, uLayoutN: layout.uLayoutN });
+    const vs = swap(shader.vertexShader, '#include <common>', `#include <common>\nattribute float aPart;\n${BARE_PARS}`);
+    shader.vertexShader = swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\n${PULL}`);
+  };
+  return mat;
+}
+
 // ---- the maze's materials ------------------------------------------------------------------------------------------
 
 export interface MazeMaterials {
@@ -593,6 +645,9 @@ function tintOf(zoneColor: number, out: THREE.Color): THREE.Color {
 }
 
 /** The parallax depth of a relief set, in UV units: its painted depth over the metres a copy covers. */
+/** The walls' roughness wet, and mossed. */
+const WALL_ROUGH = [0.5, 0.92] as const;
+
 const reliefOf = (name: string): number => {
   const spec = MAZE_SETS[name] as TexelSet;
   return spec.relief!.depth / spec.metres;
@@ -620,8 +675,9 @@ function cardMaterial(set: SurfaceSet, roughness: number): THREE.MeshStandardMat
  */
 export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials {
   const wallSet = s.set('mazewall'), flags = s.set('mazeflags'), rockSet = s.set('mazerock'), noise = s.set('mazenoise').map;
-  const WALL: StoneOpts = { tile: wallSet.metres, weather: 'wall', relief: reliefOf('mazewall') };
-  const RIDING: StoneOpts = { tile: wallSet.metres, ride: true, weather: 'wall', relief: reliefOf('mazewall') };
+  // Wet walls at roughness 0.5: at 0.3, dark stone under the lantern read as hammered metal (I1). The floor's puddles keep 0.12.
+  const WALL: StoneOpts = { tile: wallSet.metres, weather: 'wall', relief: reliefOf('mazewall'), rough: WALL_ROUGH };
+  const RIDING: StoneOpts = { tile: wallSet.metres, ride: true, weather: 'wall', relief: reliefOf('mazewall'), rough: WALL_ROUGH };
   const FLOOR: StoneOpts = { tile: flags.metres, weather: 'floor', relief: reliefOf('mazeflags'), rough: [0.12, 0.95] };
   const patch = <M extends THREE.MeshStandardMaterial>(m: M, o: StoneOpts): M => stonePatch(m, layout, o, noise);
   return {
@@ -635,7 +691,7 @@ export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials
       return patch(m, ride ? RIDING : WALL);
     },
     floor: patch(reliefMaterial(flags, 1.2), FLOOR),
-    rock: patch(reliefMaterial(rockSet), { weather: 'rubble' }),
+    rock: patch(reliefMaterial(rockSet), { tile: rockSet.metres, scaled: ROCK_UV, weather: 'rubble' }),
     stones: patch(reliefMaterial(rockSet), { tile: rockSet.metres, weather: 'wall' }),
     tuft: patch(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8, metalness: 0 }), { wind: 0.09, keep: true }),
     plant: patch(cardMaterial(cardOf(s, PLANT_CARD), 0.7), { keep: true }),
