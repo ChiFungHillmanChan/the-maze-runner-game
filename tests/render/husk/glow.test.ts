@@ -6,7 +6,6 @@ import { FOG_TAIL } from '../../../src/render/gfx/fogFirst';
 import { FINISH_LOOK, contrastCurve, vignetteFor } from '../../../src/render/gfx/finishPasses';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
 import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
-import { buildHuskMesh } from '../../../src/render/husk';
 import { CORE_COLOR, CORE_R } from '../../../src/render/husk/pure/frame';
 import {
   CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, holeAt, pixelOnScreen, rootGlow, stoneGlow,
@@ -64,15 +63,20 @@ const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 };
-/** Today's core's emissive (render/husk.ts, read, never edited): where the walk to CORE_I starts (H5). */
-function todayEmissive(): number {
-  let found = -1;
-  buildHuskMesh().traverse((o) => {
-    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-    if (m?.isMeshStandardMaterial && m.emissive.getHex() === CORE_COLOR && m.emissiveIntensity > 0) found = m.emissiveIntensity;
-  });
-  return found;
+/**
+ * Today's core's emissive, where the walk to CORE_I starts (H5): 1.3, as Task 8 read it from render/husk.ts's
+ * buildHuskMesh. After the swap (Task 9) that figure draws nothing, so the value is kept here, and husk.ts's own core
+ * material, while it has one, must say the same (todayFrom).
+ */
+const TODAY_EMISSIVE = 1.3;
+/** TODAY_EMISSIVE, once `src` (husk.ts's text) holds no emissiveIntensity other than it; throws naming one that differs. */
+function todayFrom(src: string): number {
+  for (const m of src.matchAll(/emissiveIntensity:\s*(-?[\d.]+)/g)) {
+    if (Number(m[1]) !== TODAY_EMISSIVE) throw new Error(`husk.ts's core emissive is ${m[1]}, not today's ${TODAY_EMISSIVE}`);
+  }
+  return TODAY_EMISSIVE;
 }
+const todayEmissive = (): number => todayFrom(readFileSync(new URL('../../../src/render/husk.ts', import.meta.url), 'utf8'));
 /** A StoryPropsView of its own (storyProps.ts's, imported, never edited) and its core material; the caller disposes the view. */
 function storyCore(): { view: StoryPropsView; core: THREE.MeshStandardMaterial } {
   const view = new StoryPropsView(new THREE.Scene());
@@ -293,6 +297,14 @@ test('High\'s route has the night\'s grade too (finishPasses, not in glow.ts\'s 
     console.log(`the Husk's disc, composed and graded, ${m} m, pulse ${p}: ${ratios(c)} (ungraded ${ratios(model)})`);
     expect(green(c), `${m} m, pulse ${p}: ${ratios(c)}`).toBe(true);
   }
+});
+
+test('the walk starts from today\'s emissive, 1.3, whether or not husk.ts still holds today\'s core: its literal, while there, must say 1.3', () => {
+  expect(TODAY_EMISSIVE).toBe(1.3);
+  expect(todayFrom("glow: new THREE.MeshStandardMaterial({ color: 0x1a2a18, emissive: CORE_COLOR, emissiveIntensity: 1.3, roughness: 0.4 }),")).toBe(1.3);
+  expect(todayFrom('')).toBe(1.3); // after the swap's clean-up: no core material of its own
+  expect(() => todayFrom('emissiveIntensity: 1.6,')).toThrow(/1\.6/);
+  expect(todayFrom(readFileSync(new URL('../../../src/render/husk.ts', import.meta.url), 'utf8'))).toBe(1.3);
 });
 
 test('CORE_I is the walk\'s (H5, C4): from today\'s core emissive (render/husk.ts), down in steps of 0.05 to the first that passes the green rule on both routes', () => {
