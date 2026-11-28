@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeAttributes } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeAttributes, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
 import type { BodyId, Palette } from '../people/bodies';
@@ -78,7 +78,8 @@ export const PART_ROLE: Record<string, PartRole> = {
   Detail: 'accent',
 };
 
-function roleOf(part: string): PartRole {
+/** A part's role: PART_ROLE's, or keep for a name not there. */
+export function roleOf(part: string): PartRole {
   return Object.hasOwn(PART_ROLE, part) ? PART_ROLE[part] : 'keep';
 }
 
@@ -90,9 +91,55 @@ export interface BodyTemplate {
   parts: readonly string[];
 }
 
-/** A body's one material: flat-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
+/**
+ * The figure's proportions. `head` and `fist`: the scale the Head bone and both Fist bones take, set on them after the
+ * mixer (ruling F6). `grow`: the bind pose stands this many times CONFIG.PEOPLE.height, baked (prepareBody's default
+ * height). It is measured so that, with the head and fists shrunk, the sixteen bodies stand 1.75 m on average in the
+ * Idle clip's first frame (ruling F-4; tests/render/characterFiles): 1.1 left them 1.684 m, below the player's eye.
+ */
+export const PROPORTIONS = { head: 0.68, fist: 0.8, grow: 1.143 } as const;
+
+/** The bones of one person the proportions scale (proportionBones). */
+export interface ProportionBones {
+  readonly head: THREE.Bone;
+  readonly fists: readonly THREE.Bone[];
+}
+
+/** The Fist bones' names, as the option-4 mockup lists them: three's loader keeps the dot in some and drops it from others. */
+const FIST_BONES: readonly string[] = ['FistL', 'FistR', 'Fist.L', 'Fist.R'];
+
+/**
+ * The bones of `person` the proportions scale: its Head bone and every Fist bone (FIST_BONES). Found once, when the
+ * person is made, so a frame looks nothing up. Null for a body with no Head bone.
+ */
+export function proportionBones(person: THREE.Object3D): ProportionBones | null {
+  const bones = person.getObjectsByProperty('isBone', true) as THREE.Bone[];
+  const head = bones.find((b) => b.name === 'Head');
+  return head ? { head, fists: bones.filter((b) => FIST_BONES.includes(b.name)) } : null;
+}
+
+/**
+ * Sets the proportions on one person's bones: the head PROPORTIONS.head, each fist PROPORTIONS.fist. Absolute, so
+ * twice is once. It runs after every mixer step of that figure, since a step may write the bones' scale (ruling F6),
+ * and makes nothing: it runs every frame.
+ */
+export function applyProportions(b: ProportionBones): void {
+  b.head.scale.setScalar(PROPORTIONS.head);
+  for (let i = 0; i < b.fists.length; i++) b.fists[i].scale.setScalar(PROPORTIONS.fist);
+}
+
+/**
+ * Metres from the feet to the middle of the face (the Face part's posed box), proportions on: standing idle, and held
+ * on SitDown. Each is in centimetres, within a centimetre of the measured mean of the bodies (tests/render/proportions),
+ * and chosen so that every body is within 8 cm of it (ruling F-5). The standing mean is 1.497; it is written 1.49, not
+ * 1.50, because Worker_Female, the smallest body (her cap counts in prepareBody's fit), is 1.418, which is 8.2 cm under
+ * 1.50. The sitting mean is 1.310.
+ */
+export const EYE_LINE: { readonly stand: number; readonly sit: number } = { stand: 1.49, sit: 1.31 };
+
+/** A body's one material: smooth-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
 export function figureMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true });
+  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false });
 }
 
 function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
@@ -103,6 +150,28 @@ function skinnedMeshes(root: THREE.Object3D): THREE.SkinnedMesh[] {
 
 /** The attributes a figure draws with; anything else a primitive carries is dropped. */
 const KEPT = ['position', 'normal', 'skinIndex', 'skinWeight'] as const;
+
+/** How near two of a part's vertices are, in every value, to be welded: three's mergeVertices's own default. */
+const WELD_TOLERANCE = 1e-4;
+
+/**
+ * One part welded smooth (ruling F5), as the option-4 mockup's smoothGeo: its position, skinIndex and skinWeight
+ * welded by three's mergeVertices with the normal dropped, so the vertices its flat triangles share at one place on one
+ * bone become one, and the normals recomputed, each the area-weighted mean of its triangles'. The attributes come back
+ * in KEPT order; anything else `g` carries is dropped, and `g` itself is not changed. Parts are welded apart, so the
+ * edge where one meets another keeps its crease.
+ */
+export function weldPart(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const flat = new THREE.BufferGeometry();
+  for (const name of KEPT) if (name !== 'normal') flat.setAttribute(name, g.getAttribute(name));
+  flat.setIndex(g.index);
+  const welded = mergeVertices(flat, WELD_TOLERANCE);
+  welded.computeVertexNormals();
+  const out = new THREE.BufferGeometry();
+  for (const name of KEPT) out.setAttribute(name, welded.getAttribute(name));
+  out.setIndex(welded.index);
+  return out;
+}
 
 /**
  * The bounds of the merged bind pose. GLTFLoader gives each part the box of its POSITION accessor's min and max, and
@@ -120,26 +189,31 @@ function bindBounds(prims: readonly THREE.SkinnedMesh[], merged: THREE.BufferGeo
 }
 
 /**
- * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, merged into one
- * SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's material name in `parts`) and a
- * per-vertex `color` holding the part's source colour; one flat-shaded vertex-colour material. The root is scaled so
- * the bind pose stands `height` m tall.
+ * Makes a loaded body (GLTFLoader's scene) one draw: its skinned primitives, one per part material, each welded smooth
+ * (weldPart) and merged into one SkinnedMesh on their skeleton, with a per-vertex `part` (the index of the vertex's
+ * material name in `parts`) and a per-vertex `color` holding the part's source colour; one smooth-shaded vertex-colour
+ * material. The root is scaled so the bind pose stands `height` m tall: by default PROPORTIONS.grow times the people's
+ * height, the grow baked into the kit.
  */
-export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height): BodyTemplate {
+export function prepareBody(root: THREE.Object3D, height: number = CONFIG.PEOPLE.height * PROPORTIONS.grow): BodyTemplate {
   return finish(prepareBodySteps(root, height));
 }
 
-/** One part's geometry: the attributes a figure draws with, a `part` and a `color` of its material's colour on every vertex. */
+/**
+ * One part's geometry: the attributes a figure draws with, welded (weldPart), then a `part` and a `color` of its
+ * material's colour on every welded vertex.
+ */
 function partGeometry(m: THREE.SkinnedMesh, part: number): THREE.BufferGeometry {
   const mat = m.material as THREE.MeshStandardMaterial;
-  const g = new THREE.BufferGeometry();
+  const source = new THREE.BufferGeometry();
   for (const name of KEPT) {
     const a = m.geometry.getAttribute(name);
     if (!a) throw new Error(`prepareBody: part ${mat.name} has no ${name}`);
-    g.setAttribute(name, a);
+    source.setAttribute(name, a);
   }
+  source.setIndex(m.geometry.index ?? [...Array(source.getAttribute('position').count).keys()]);
+  const g = weldPart(source);
   const n = g.getAttribute('position').count;
-  g.setIndex(m.geometry.index ?? [...Array(n).keys()]);
   g.setAttribute('part', new THREE.BufferAttribute(new Uint8Array(n).fill(part), 1));
   const c = mat.color ?? new THREE.Color(1, 1, 1);
   const color = new Float32Array(3 * n);
@@ -230,13 +304,29 @@ export const FIGURE_BOUNDS = { y: 0.9, radius: 2.2 } as const;
 /**
  * Where a sitter rests, in metres from their feet: `height` up and `behind` back. Measured on the SitDown clip's held
  * last frame, the seat of every body's trousers (tests/render/characterFiles); the fire's log seats are built to it.
+ * Measured again on the grown bodies (stage 4 Task 3): `behind` is the mean of the sixteen seats' middles. `height` is
+ * the old 0.22 grown by PROPORTIONS.grow, not the mean of the sixteen (0.255), which would sink Worker_Female 3.2 cm
+ * into the log, past the 3 cm the test allows.
  */
-export const SEAT = { height: 0.22, behind: 0.22 } as const;
+export const SEAT = { height: 0.251, behind: 0.255 } as const;
+
+/**
+ * A figure's mesh space against its root's: `toRoot`, the matrix from the one to the other, and `metres`, the metres in
+ * one mesh unit (the root's own space is the figure's metres scaled by root.scale). The root's matrices are brought up
+ * to date first. makePerson's culling sphere and the body material's cloth (render/figure/bodyMaterial) both measure by it.
+ */
+export function meshSpace(root: THREE.Object3D, mesh: THREE.Object3D): { toRoot: THREE.Matrix4; metres: number } {
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+  return { toRoot, metres: root.scale.x * toRoot.getMaxScaleOnAxis() };
+}
 
 /**
  * One person: a copy of the template with its own bones, sharing every geometry attribute and the material with it,
  * except a new per-vertex `color` that paints each part the colour of its role (PART_ROLE). It culls by
  * FIGURE_BOUNDS. Free it with disposePerson, never by disposing its geometry, which would free the shared buffers.
+ * Dressed (render/figure/bodyMaterial's dressPerson), it wears a body material of its own instead of the template's,
+ * which disposeBodyMaterial frees.
  */
 export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
   const root = cloneSkinned(t.root);
@@ -267,18 +357,18 @@ export function makePerson(t: BodyTemplate, p: Palette): THREE.Object3D {
 
   // FIGURE_BOUNDS in the mesh's own space, which the culling sphere is kept in: the root's own space is the figure's
   // metres scaled by root.scale.
-  root.updateMatrixWorld(true);
-  const toRoot = root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
-  const scale = root.scale.x * toRoot.getMaxScaleOnAxis();
+  const { toRoot, metres } = meshSpace(root, mesh);
   const centre = new THREE.Vector3(0, FIGURE_BOUNDS.y / root.scale.x, 0).applyMatrix4(toRoot.invert());
-  mesh.boundingSphere = new THREE.Sphere(centre, FIGURE_BOUNDS.radius / scale);
+  mesh.boundingSphere = new THREE.Sphere(centre, FIGURE_BOUNDS.radius / metres);
   return root;
 }
 
 /**
  * Frees what one person (makePerson) holds on the GPU of its own: its `color` buffer, its geometry and its bones'
- * texture. Every other attribute, the index and the material are the template's, shared by everyone of that body, so
- * the geometry lets go of them first: the renderer frees all a geometry still holds when it is disposed.
+ * texture. Every other attribute and the index are the template's, shared by everyone of that body, so the geometry
+ * lets go of them first: the renderer frees all a geometry still holds when it is disposed. The material is not freed
+ * here: an undressed person wears the template's, and a dressed one its own body material, which
+ * render/figure/bodyMaterial's disposeBodyMaterial frees.
  */
 export function disposePerson(person: THREE.Object3D): void {
   for (const mesh of skinnedMeshes(person)) {

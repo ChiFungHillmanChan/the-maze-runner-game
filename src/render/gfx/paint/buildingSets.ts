@@ -4,9 +4,10 @@ import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 // The buildings' texture sets, by name: masonry, plaster, timber, roof tile and thatch. Look C's ("tiled houses"), ported
 // line for line from the approved mockup's painters (mockup-world.html: stoneP, plasterP, woodP, tileP, thatchP) with
 // the parameters its materialsBC('c') gives them, so they paint what the user approved; the tests run the mockup's own
-// source against these, texel for texel. Each is 512 px over 2 m at High (S3: look C's stone is 1024 px over 4 m; this
-// keeps the same density), square (P19). The timber is the one change: its grain runs along u, as the solid kit lays u
-// along a beam, a post and a log (the mockup's planks run along v, and it turns the texture for its beams).
+// source against these, texel for texel. Each is 512 px at High, square (P19). A wall's set covers 2 m (S3: look C's
+// stone is 1024 px over 4 m; this keeps the same density); a roof's, the mockup's roof scale (roof tile 1.2 m, thatch
+// 1 m). The timber is the one change: its grain runs along u, as the solid kit lays u along a beam, a post and a log
+// (the mockup's planks run along v, and it turns the texture for its beams).
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
 
@@ -180,15 +181,22 @@ export function thatchP({ base = [0.86, 0.68, 0.38] as Rgb, seed = 101 } = {}): 
   };
 }
 
-/** The metres one copy of every building set covers: 512 px over 2 m at High, look C's density (S3, P13). */
+/** The metres one copy of a wall's set covers: 512 px over 2 m at High, look C's density (S3, P13). */
 const METRES = 2;
+/**
+ * The roofs' copies, at the mockup's own scale (its roofSlabs project at 1 m a copy): roof tile 1.2 m, so P21's six
+ * courses are 0.2 m and its tiles 0.3 m wide, near the mockup's; thatch the mockup's 1 m. Only the repeat: a set's
+ * metres reach no painter here, so the painted bytes are the same.
+ */
+const TILE_METRES = 1.2;
+const THATCH_METRES = 1;
 
 /**
  * A building set at 512 px. rough: the material's roughness for a set of 2 maps; for a set of 3, its painted roughness's
  * mean, which its stand-in wears. flat: its albedo's painted mean at 512, the stand-in colour.
  */
-const set = (maps: 2 | 3, strength: number, rough: number, flat: TexelSet['flat'], paint: TexelPainter): TexelSet =>
-  ({ kind: 'texels', size: 512, maps, metres: METRES, strength, rough, flat, paint });
+const set = (maps: 2 | 3, strength: number, rough: number, flat: TexelSet['flat'], paint: TexelPainter, metres = METRES): TexelSet =>
+  ({ kind: 'texels', size: 512, maps, metres, strength, rough, flat, paint });
 
 export const BUILDING_SETS: Readonly<Record<string, SetSpec>> = {
   // Look C's stone, with 5 courses over 2 m so a 0.55 m plinth shows more than one.
@@ -198,7 +206,7 @@ export const BUILDING_SETS: Readonly<Record<string, SetSpec>> = {
   })),
   plaster: set(2, 1.6, 0.9, [199, 187, 166], plasterP()),
   timber: set(3, 3, 0.83, [88, 72, 56], timberP({ planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 })),
-  // Six courses of 0.33 m a copy, so the stagger repeats across the 2 m seam (P21; the mockup's five break it there).
-  rooftile: set(3, 4, 0.75, [114, 63, 40], tileP({ rows: 6 })),
-  thatch: set(2, 2.5, 0.95, [202, 160, 89], thatchP()),
+  // Six courses a copy, so the stagger repeats across the seam (P21; the mockup's five break it there): 0.2 m each.
+  rooftile: set(3, 4, 0.75, [114, 63, 40], tileP({ rows: 6 }), TILE_METRES),
+  thatch: set(2, 2.5, 0.95, [202, 160, 89], thatchP(), THATCH_METRES),
 };

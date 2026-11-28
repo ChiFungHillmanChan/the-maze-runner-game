@@ -10,6 +10,11 @@ export interface Aware {
   sky?(s: Sky): void;
   /** Called with the graphics values when they change (and once when the thing is added). */
   graphics?(v: Readonly<GraphicsValues>): void;
+  /**
+   * Called with where the eye is (x and z, in metres) before each draw, by a page that moves the eye (the maze look page).
+   * It must make no object, array or closure: it runs every frame.
+   */
+  eye?(x: number, z: number): void;
 }
 
 const KEY = 'aware';

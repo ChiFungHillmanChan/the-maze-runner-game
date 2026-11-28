@@ -4,9 +4,12 @@ import { mulberry32 as coreMulberry32 } from '../../../src/core/rng';
 import { BUILDING_SETS } from '../../../src/render/gfx/paint/buildingSets';
 import { FX_CARDS } from '../../../src/render/gfx/paint/fxCards';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
+import { MAZE_CARDS } from '../../../src/render/gfx/paint/mazeCards';
+import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import { fbm, hash2, mulberry32, noise3, vnoise } from '../../../src/render/gfx/paint/noise';
+import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import { setJob, setShape, standIns, type CardSet, type TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys, setSide } from '../../../src/render/gfx/paint/sets';
 import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
@@ -41,6 +44,36 @@ test('a set is its maps back to back, one row of one map a step', () => {
   expect(job.out.byteOffset).toBe(0);
   expect(job.out.byteLength).toBe(job.out.buffer.byteLength);
   expect(fnv(paintAll('check@64'))).toBe(before);
+});
+
+test('a texel set paints its albedo in spans of at most 256 texels a step, so a step stays short at any width (paintSlices)', () => {
+  // The relief job's rule, for every texel set: at 512 a row of masonry is two spans, then the normal and roughness a row.
+  for (const maps of [1, 2, 3] as const) {
+    let calls = 0, most = 0, steps = 0, more = true;
+    const counted: TexelSet = { ...step, maps, size: 512, paint: (u, v, o) => { calls++; step.paint(u, v, o); } };
+    const job = setJob(counted, 512, 512);
+    while (more) {
+      calls = 0;
+      more = job.step();
+      steps++;
+      most = Math.max(most, calls);
+    }
+    expect(most, `maps ${maps}`).toBe(256);
+    expect(steps, `maps ${maps}`).toBe(512 * 2 + 512 * (maps - 1));
+  }
+  // A side that is not a whole number of spans: 300 is a span of 256 and one of 44.
+  const odd = setJob(step, 300, 300);
+  let steps = 0;
+  while (odd.step()) steps++;
+  expect(steps + 1).toBe(300 * 2 + 300 * 2);
+});
+
+test('the spans change no byte: wide sets hash as they did painted a row a step', () => {
+  // From the row-a-step job, before the spans. At 64 (every family's pins) a row is one span, so these sides hold it.
+  const before: Record<string, number> = {
+    'masonry@512': 0x9062487f, 'plaster@512': 0x1221bc35, 'mazenoise@512': 0x7e974e5d, 'masonry@300': 0xda0b0ac8,
+  };
+  for (const [key, pin] of Object.entries(before)) expect(fnv(paintAll(key as `${string}@${number}`)), key).toBe(pin);
 });
 
 test('the normal leans away from a rise, is flat where the height is, and roughness is grey', () => {
@@ -99,6 +132,66 @@ test('the same height leans the same at any side: a ramp up and back down, paint
   expect(compared).toBe(28 * 28);
 });
 
+/** A set painted at w × h, at once, with its shape. */
+const painted = (spec: TexelSet, w: number, h: number): { out: Uint8Array; w: number; h: number } => {
+  const job = setJob(spec, w, h);
+  while (job.step());
+  return { out: job.out, w, h };
+};
+
+/** Rows y0 .. y0 + rows − 1 of map `map` of a painted set, as its bytes. */
+const rowsOf = (p: { out: Uint8Array; w: number; h: number }, map: number, y0: number, rows: number): number[] => {
+  const at = (map * p.h + y0) * p.w * 4;
+  return [...p.out.subarray(at, at + rows * p.w * 4)];
+};
+
+test('a layered set paints each layer as a set of its own would: its own v, its normals wrapped within it', () => {
+  // layer 0 is level at 0.5; layer 1 is raised on its top half. Wrapped across the whole height instead, layer 0's last row
+  // would lean toward layer 1's raised first row, and layer 1's first row would lean against layer 0's 0.5.
+  const paint: TexelPainter = (_u, v, o, layer) => { o.h = layer === 0 ? 0.5 : v < 0.5 ? 1 : 0; o.r = o.g = o.b = 0.5; };
+  const common = { kind: 'texels', maps: 2, size: 8, metres: 1, strength: 4, rough: 0.5, flat: [128, 128, 128] } as const;
+  const both = painted({ ...common, height: 16, layers: 2, paint }, 8, 16);
+  const alone = (layer: number) => painted({ ...common, paint: (u, v, o) => paint(u, v, o, layer) }, 8, 8);
+  // each map of `both` is the two lone sets' same map, one above the other, byte for byte
+  for (const map of [0, 1]) for (const layer of [0, 1]) expect(rowsOf(both, map, layer * 8, 8)).toEqual(rowsOf(alone(layer), map, 0, 8));
+  // The painter is told each texel's layer and its v within the layer; a set without layers says layer 0.
+  const seen = new Set<string>();
+  const spy: TexelPainter = (_u, v, _o, layer) => void seen.add(`${layer} ${v}`);
+  painted({ ...common, maps: 3, height: 12, layers: 3, paint: spy }, 4, 12);
+  expect([...seen].sort()).toEqual(['0 0.125', '0 0.375', '0 0.625', '0 0.875', '1 0.125', '1 0.375', '1 0.625', '1 0.875', '2 0.125', '2 0.375', '2 0.625', '2 0.875']);
+  seen.clear();
+  painted({ ...common, paint: spy }, 4, 2);
+  expect([...seen].sort()).toEqual(['0 0.25', '0 0.75']);
+});
+
+test('a set without layers paints the bytes it painted before', () => {
+  // Pinned before layers were added: the checker, and a tall set whose height, colour and roughness all change with v.
+  expect(fnv(paintAll('check@64'))).toBe(0xaa94fe45);
+  const tall: TexelSet = {
+    kind: 'texels', maps: 3, size: 64, height: 128, metres: 1, strength: 4, rough: 0.5, flat: [128, 128, 128],
+    paint: (u, v, o) => {
+      o.h = fbm(u, v, 4, 8, 3, 9);
+      o.r = u;
+      o.g = v;
+      o.b = 0.5;
+      o.ro = v;
+    },
+  };
+  expect(fnv(painted(tall, 64, 128).out)).toBe(0x84e8c928);
+  // One layer of a square set is the whole set: the same bytes.
+  expect(fnv(painted({ ...(SETS.check as TexelSet), layers: 1 }, 64, 64).out)).toBe(0xaa94fe45);
+});
+
+test('a layered set is whole square tiles (P19): a height the layers do not divide, a tile that is not square, or a count of layers that is not a whole number above 0, is refused', () => {
+  const flat: TexelSet = { kind: 'texels', maps: 3, size: 8, height: 16, metres: 1, strength: 1, rough: 0.5, flat: [0, 0, 0], paint: () => {} };
+  // 3 does not divide 16; 4 and 1 make tiles of 8 × 4 and 8 × 16, not square.
+  for (const layers of [3, 4, 1, 0, -2, 1.5, Number.NaN]) expect(() => setJob({ ...flat, layers }, 8, 16), String(layers)).toThrow();
+  expect(() => setJob({ ...flat, layers: 2 }, 8, 16)).not.toThrow();
+  expect(() => setJob({ ...flat, layers: 2 }, 16, 32)).not.toThrow();
+  expect(() => setJob({ ...flat, layers: 2 }, 16, 16)).toThrow(); // painted at the wrong side for its shape: 16 × 8 tiles
+  expect(() => setJob(flat, 8, 16)).not.toThrow(); // without layers a set may be tall, as it was
+});
+
 test('a set of one map keeps its painted alpha; a set of two is opaque, with no roughness image', () => {
   const cut: TexelSet = {
     kind: 'texels', maps: 1, size: 32, metres: 1, strength: 1, rough: 0.9, flat: [10, 20, 30],
@@ -131,6 +224,121 @@ test("a painter that writes no height or roughness gets the flat ground and the 
   while (job.step());
   expect(texel(job.out, 32, 32, 1, 9, 9)).toEqual([128, 128, 255, 255]);
   expect(texel(job.out, 32, 32, 2, 9, 9)).toEqual([153, 153, 153, 255]);
+});
+
+// A relief set (the maze's stone): a tent of height across u, 0.1 m deep over its metre, with a joint at its foot.
+const tent: TexelSet = {
+  kind: 'texels', maps: 3, size: 64, metres: 1, strength: 0, rough: 0.5, flat: [128, 128, 128], relief: { depth: 0.1, cavity: [1, 1] },
+  paint: (u, _v, o) => {
+    o.h = u < 0.5 ? 2 * u : 2 - 2 * u;
+    o.r = o.g = o.b = 0.5;
+    o.ro = 0.25;
+    o.a = u < 0.1 ? 0 : 1;
+  },
+};
+
+test('a relief set keeps its mask, leans by the real slope, and carries its height', () => {
+  const job = setJob(tent, 64, 64);
+  let steps = 1;
+  while (job.step()) steps++;
+  expect(steps).toBe(64 * 4); // albedo, the blurs, the normal, the third map: a row a step
+  expect(job.out.length).toBe(64 * 64 * 4 * 3);
+  const at = (map: number, x: number) => texel(job.out, 64, 64, map, x, 8);
+  expect(at(0, 2)[3]).toBe(0); // the painter's mask
+  expect(at(0, 40)[3]).toBe(255);
+  // Rising 0.1 m over half a metre: a slope of 0.2, whatever strength says, so the normal leans back, then forward.
+  expect(Math.abs(at(1, 16)[0] - 102)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at(1, 48)[0] - 153)).toBeLessThanOrEqual(1);
+  expect(at(1, 31)[3]).toBeGreaterThan(245); // the height, 0..1 over the painted range
+  expect(at(1, 0)[3]).toBeLessThan(10);
+  expect(at(2, 16)[1]).toBe(64); // roughness 0.25 in G
+  expect(at(2, 16)[2]).toBe(0);
+  expect(at(2, 16)[3]).toBe(255);
+  expect(at(2, 0)[0]).toBeLessThan(at(2, 31)[0]); // the valley is shaded, the ridge is not
+  expect(at(2, 31)[0]).toBe(255);
+});
+
+test('a relief set leans the same at any side: the slope is in metres, not in texels', () => {
+  const lean = (side: number) => {
+    const job = setJob(tent, side, side);
+    while (job.step());
+    return texel(job.out, side, side, 1, side / 4, 0)[0];
+  };
+  expect(Math.abs(lean(32) - lean(128))).toBeLessThanOrEqual(1);
+  // Twice as deep leans further.
+  const deep = setJob({ ...tent, relief: { depth: 0.2, cavity: [1, 1] } }, 64, 64);
+  while (deep.step());
+  expect(texel(deep.out, 64, 64, 1, 16, 0)[0]).toBeLessThan(lean(64) - 15);
+});
+
+test('a relief set with no rise anywhere is flat, at full height, with no cavity', () => {
+  const level = setJob({ ...tent, paint: (_u, _v, o) => void (o.h = 0.3) }, 32, 32);
+  while (level.step());
+  expect(texel(level.out, 32, 32, 1, 7, 7)).toEqual([128, 128, 255, 255]);
+  expect(texel(level.out, 32, 32, 2, 7, 7)).toEqual([255, 128, 0, 255]); // the set's roughness, 0.5
+});
+
+test('the bytes are the same however the job is stepped', () => {
+  const ridges: TexelSet = {
+    ...tent, size: 48, paint: (u, v, o) => {
+      o.h = fbm(u, v, 4, 4, 3, 2) + (Math.floor(v * 3) % 2) * 0.4;
+      o.r = u;
+      o.g = v;
+      o.b = o.h;
+      o.ro = fbm(u, v, 8, 8, 2, 3);
+      o.a = vnoise(u, v, 6, 6, 4) < 0.3 ? 0 : 1;
+    },
+  };
+  const all = setJob(ridges, 48, 48);
+  while (all.step());
+  // Stepped a few at a time, turn about with another job of the same set (the page's slices, or two sides at once).
+  const a = setJob(ridges, 48, 48), b = setJob(ridges, 32, 32);
+  let more = true;
+  while (more) {
+    for (let k = 0; k < 5 && more; k++) more = a.step();
+    b.step();
+    b.step();
+  }
+  expect(fnv(a.out)).toBe(fnv(all.out));
+});
+
+test('a relief set has three maps, and is square (P19)', () => {
+  expect(() => setJob({ ...tent, maps: 2 }, 32, 32)).toThrow();
+  expect(() => setJob({ ...tent, maps: 1 }, 32, 32)).toThrow();
+  expect(() => setJob(tent, 64, 32)).toThrow();
+  expect(() => setJob(tent, 32, 64)).toThrow();
+});
+
+test('a relief set with layers is refused before its job is chosen: the relief job would paint it whole (F2)', () => {
+  expect(() => setJob({ ...tent, layers: 1 }, 64, 64)).toThrow(/layered/);
+  expect(() => setJob({ ...tent, layers: 2 }, 64, 128)).toThrow(/layered/);
+  expect(() => setJob(tent, 64, 64)).not.toThrow();
+});
+
+test("a relief's albedo is painted in spans of at most 256 texels a step, so a step stays short at any width (paintSlices)", () => {
+  // At 1024 a wall's row took 0.4–0.9 ms; a slower machine would pass the 2 ms a unit may take on the page's thread.
+  let calls = 0, most = 0;
+  const counted: TexelSet = { ...tent, size: 1024, paint: (u, v, o) => { calls++; tent.paint(u, v, o); } };
+  const job = setJob(counted, 1024, 1024);
+  let steps = 0, more = true;
+  while (more) {
+    calls = 0;
+    more = job.step();
+    steps++;
+    most = Math.max(most, calls);
+  }
+  expect(most).toBe(256);
+  expect(steps).toBe(1024 * 4 + 1024 * 3); // four spans a row, then the blurs, the normal and the third map, a row each
+  // Painted in spans, it is the same picture as painted a row a step: at 64 a row is one span (the tent test's 64 · 4).
+  const row = setJob(tent, 64, 64), wide = setJob(counted, 64, 64);
+  while (row.step());
+  while (wide.step());
+  expect(fnv(wide.out)).toBe(fnv(row.out));
+});
+
+test('a relief set stands in opaque, flat, at full height and with no cavity (F-19)', () => {
+  expect(standIns(tent)).toEqual([[128, 128, 128, 255], [128, 128, 255, 255], [255, 128, 0, 255]]);
+  expect(standIns({ ...tent, flat: [1, 2, 3], rough: 0.25 })).toEqual([[1, 2, 3, 255], [128, 128, 255, 255], [255, 64, 0, 255]]);
 });
 
 test('keys carry the side: half at Low, never under 32, the same when fixed', () => {
@@ -280,6 +488,21 @@ test('a set marked clear stands in clear, as every card does, marked or not; any
   expect(standIns({ ...card, clear: true })).toEqual([[60, 90, 40, 0]]);
 });
 
+test("a texel set's flat may carry its stand-in's alpha, where its alpha is data; every other set's is as before", () => {
+  const noise: TexelSet = { ...step, maps: 1, data: true, flat: [1, 2, 3, 77] };
+  expect(standIns(noise)).toEqual([[1, 2, 3, 77]]); // a channel of noise stands in at its mean, not at 1
+  expect(standIns({ ...noise, clear: true })).toEqual([[1, 2, 3, 77]]);
+  expect(standIns({ ...step, flat: [1, 2, 3, 0] })[0]).toEqual([1, 2, 3, 0]);
+  const card: CardSet = { kind: 'card', size: 32, count: 1, seed: 1, flat: [60, 90, 40, 255], stamp: () => {} };
+  expect(standIns(card)).toEqual([[60, 90, 40, 0]]); // a card always stands in clear (P16)
+  // No set of the game's but the maze's noise carries one: each other stands in clear or opaque, as it did.
+  for (const [name, spec] of Object.entries(SETS)) {
+    const alpha = standIns(spec)[0][3];
+    if (name === 'mazenoise') expect(alpha).toBe(128);
+    else expect(alpha, name).toBe(spec.kind === 'card' || spec.clear ? 0 : 255);
+  }
+});
+
 test('the checker: four squares a side, the light ones raised and smoother; its stand-in is its painted mean', () => {
   const check = SETS.check as TexelSet;
   expect(check).toMatchObject({ kind: 'texels', maps: 3, size: 64, metres: 1, strength: 3, rough: 0.8 });
@@ -297,13 +520,45 @@ test('the checker: four squares a side, the light ones raised and smoother; its 
   expect([...check.flat]).toEqual(sum.map((s) => Math.round(s / n)));
 });
 
-test('every set has a plain name, in one family only, and SETS is the checker and the four families', () => {
-  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS];
+test('every set has a plain name, in one family only, and SETS is the checker and the seven families', () => {
+  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS, PEOPLE_SETS];
   const names = ['check', ...families.flatMap((f) => Object.keys(f))];
   expect(new Set(names).size).toBe(names.length);
   for (const n of names) expect(n, n).toMatch(/^[a-z][a-z0-9]*$/); // no '@': the side follows the last one
   expect(Object.keys(SETS).sort()).toEqual([...names].sort());
   for (const f of families) for (const [n, spec] of Object.entries(f)) expect(SETS[n]).toBe(spec);
+});
+
+test('no set is both layered and in relief: a layered set is flat tiles, painted and wrapped one by one (F2)', () => {
+  // Stage 3's relief and the five-layer split must never combine on one set, whichever lands second.
+  for (const [n, spec] of Object.entries(SETS)) if ('layers' in spec && spec.layers !== undefined) expect('relief' in spec, n).toBe(false);
+  expect(Object.entries(SETS).filter(([, spec]) => 'layers' in spec && spec.layers !== undefined).map(([n]) => n)).toEqual(['attire']);
+});
+
+test('every layered or multi-map texel set is square tiles (P19); only a one-map strip with no layers may be otherwise', () => {
+  const strips: string[] = [];
+  for (const [n, spec] of Object.entries(SETS)) {
+    if (spec.kind !== 'texels') continue;
+    const { w, h } = setShape(spec, spec.size);
+    if (h / (spec.layers ?? 1) === w) continue;
+    strips.push(n);
+    expect(spec.maps, n).toBe(1); // a strip has no normal to lean two ways
+    expect(spec.layers, n).toBeUndefined();
+  }
+  expect(strips).toContain('pathedge'); // the loop has met a strip, so its rule has run
+});
+
+test("a layered set's stand-ins are one a layer: a colour of three bytes and a roughness in 0..1", () => {
+  for (const [n, spec] of Object.entries(SETS)) {
+    if (spec.kind !== 'texels' || spec.layerStandIns === undefined) continue;
+    expect(spec.layerStandIns.length, n).toBe(spec.layers);
+    for (const { flat, rough } of spec.layerStandIns) {
+      expect(flat.length, n).toBe(3);
+      for (const c of flat) expect(Number.isInteger(c) && c >= 0 && c <= 255, n).toBe(true);
+      expect(rough >= 0 && rough <= 1, n).toBe(true);
+    }
+  }
+  for (const spec of Object.values(SETS)) if (spec.kind === 'texels' && spec.layers !== undefined) expect(spec.layerStandIns).toBeDefined();
 });
 
 test('the seven legacy textures are untouched by the new keys', () => {

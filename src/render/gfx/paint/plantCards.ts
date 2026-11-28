@@ -134,17 +134,20 @@ function needles(rand: () => number, put: Put, x0: number, y0: number, x1: numbe
 }
 
 /**
- * The bough in the mockup's order: stamp 0 the dark mass along every twig and down the stem, then the stem; stamps 1
- * to 15 each twig with its 22 pairs of needles; stamp 16 the stem's 70 pairs.
+ * The bough in the mockup's order, a stamp a piece so no step is the whole of it: stamps 0 to 14 the dark mass along
+ * each twig; stamp 15 the mass down the stem, then the stem; stamps 16 to 30 each twig with its 22 pairs of needles;
+ * stamp 31 the stem's 70 pairs.
  */
 function needleStamp(i: number, rand: () => number, put: Put): void {
   const cx = NEEDLE_W / 2, blob = (x: number, y: number, r: number) => ellipse(put, x, y, r, r * 0.8, 0, () => UNDER);
-  if (i === 0) {
-    for (const [x0, y0, x1, y1] of BOUGH) for (let k = 0; k < 7; k++) blob(mix(x0, x1, k / 7), mix(y0, y1, k / 7), 15 * (1 - (k / 7) * 0.5));
+  if (i < NEEDLE_TWIGS) {
+    const [x0, y0, x1, y1] = BOUGH[i];
+    for (let k = 0; k < 7; k++) blob(mix(x0, x1, k / 7), mix(y0, y1, k / 7), 15 * (1 - (k / 7) * 0.5));
+  } else if (i === NEEDLE_TWIGS) {
     for (let k = 0; k < 16; k++) blob(cx, (k / 16) * NEEDLE_H * 0.95, 16 * (1 - k / 22));
     line(put, cx, 0, cx, NEEDLE_H * 0.97, 4, STEM);
-  } else if (i <= NEEDLE_TWIGS) {
-    const [x0, y0, x1, y1] = BOUGH[i - 1];
+  } else if (i <= 2 * NEEDLE_TWIGS) {
+    const [x0, y0, x1, y1] = BOUGH[i - NEEDLE_TWIGS - 1];
     line(put, x0, y0, x1, y1, 2.4, STEM);
     needles(rand, put, x0, y0, x1, y1, 22, 26);
   } else {
@@ -153,7 +156,7 @@ function needleStamp(i: number, rand: () => number, put: Put): void {
 }
 
 const needle: CardSet = {
-  kind: 'card', size: NEEDLE_W, height: NEEDLE_H, count: NEEDLE_TWIGS + 2, seed: 6, flat: [49, 70, 40], stamp: needleStamp,
+  kind: 'card', size: NEEDLE_W, height: NEEDLE_H, count: 2 * NEEDLE_TWIGS + 2, seed: 6, flat: [49, 70, 40], stamp: needleStamp,
 };
 
 export const PLANT_CARDS: Readonly<Record<string, SetSpec>> = { leaf, needle };

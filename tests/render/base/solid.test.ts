@@ -180,6 +180,22 @@ describe('the solid kit', () => {
     expect(b.max.x).toBeCloseTo(w / 2 + 0.35, 6);
   });
 
+  test('a roof\'s v runs up the slope, eave to ridge, on both slabs, and neither slab is mirrored (P20)', () => {
+    const w = 6, d = 5, rise = 2, over = 0.5, len = Math.hypot(d / 2, rise) + over, pitch = Math.atan2(rise, d / 2);
+    const [m] = new Solid().roof('tile', 0, 3, 0, w, d, rise, { overhang: over }).meshes(mats);
+    const pos = m.geometry.getAttribute('position'), nor = m.geometry.getAttribute('normal'), uv = m.geometry.getAttribute('uv');
+    for (const sz of [1, -1]) {
+      // The slab's outer face: its normal square to the slope, up and out toward its own eave.
+      const top = [...Array(pos.count).keys()].filter((i) => nor.getY(i) * Math.cos(pitch) + nor.getZ(i) * sz * Math.sin(pitch) > 0.999);
+      expect(top.length, `slab ${sz}`).toBe(4);
+      const byY = [...top].sort((a, b) => pos.getY(a) - pos.getY(b)), [e0, e1] = byY, [r0, r1] = byY.slice(2);
+      for (const eave of [e0, e1]) for (const ridge of [r0, r1]) expect(uv.getY(ridge) - uv.getY(eave), `slab ${sz}`).toBeCloseTo(len, 6);
+      // Seen from outside, u runs to the right on both: along +x on the +z slab, along -x on the -z slab.
+      const [a, b] = [e0, e1].sort((i, j) => pos.getX(i) - pos.getX(j));
+      expect(Math.sign(uv.getX(b) - uv.getX(a)), `slab ${sz}`).toBe(sz);
+    }
+  });
+
   test('a lying log: rot turns a cylinder about its centre', () => {
     const s = new Solid().cyl('wood', 0, 0, 0, 0.2, 2, 16, { rot: [0, 0, Math.PI / 2] }), b = s.bounds(10), [m] = s.meshes(mats);
     expect(b.min.x).toBeCloseTo(-1); expect(b.max.x).toBeCloseTo(1);

@@ -4,6 +4,7 @@ import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, type BaseBox 
 import { MASK_SPAN, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
+import { fnv } from '../texturePins';
 
 const centreOf = (r: BaseBox): [number, number] => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2];
 const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!;
@@ -88,6 +89,24 @@ test('half height by a trunk; elsewhere 0.55 to 1, in patches about 6 m across',
   expect(step(6)).toBeGreaterThan(2 * step(0.5));
 });
 
+test("a path's edge is ragged by up to 0.4 m: 0.3 m out the grass is sometimes gone, 0.3 m in it sometimes grows", () => {
+  // Both long edges of the north-south cross path, north of the east-west one: nothing else stands within metres.
+  const cross = BASE_PATHS[0];
+  expect(cross.maxZ - cross.minZ).toBeGreaterThan(100);
+  for (const [edge, out] of [[cross.minX, -1], [cross.maxX, 1]] as const) {
+    const outside: number[] = [], inside: number[] = [];
+    for (let z = -66; z <= -9; z += 0.5) {
+      expect(grassShare(edge + out * 1, z), `${edge}, ${z}: clear of all else`).toBeGreaterThan(0);
+      outside.push(grassShare(edge + out * 0.3, z));
+      inside.push(grassShare(edge - out * 0.3, z));
+    }
+    for (const [side, shares] of [['outside', outside], ['inside', inside]] as const) {
+      expect(shares.filter((s) => s === 0).length, `${edge} ${side}: none`).toBeGreaterThan(5);
+      expect(shares.filter((s) => s > 0).length, `${edge} ${side}: some`).toBeGreaterThan(5);
+    }
+  }
+});
+
 test('the same share at the same spot, every time', () => {
   for (const [x, z] of [[3.3, -21.7], [-40, -40], [55.5, 10.25], [-12, 61]]) expect(grassShare(x, z)).toBe(grassShare(x, z));
 });
@@ -113,4 +132,10 @@ test('the mask texture is grassShare, texel by texel', () => {
   // the maze before it is painted.
   expect(SETS.basemask).toMatchObject({ kind: 'texels', maps: 1, size: 256, fixed: true, data: true, metres: MASK_SPAN });
   expect([...SETS.basemask.flat]).toEqual([0, 0, 0]);
+  // Its bytes, pinned: a browser keeps them under the key and PAINT_VERSION (paintCache), so moving this pin needs a
+  // PAINT_VERSION bump, or a changed mask is served stale.
+  expect(fnv(px)).toBe(BASEMASK_PIN);
 });
+
+/** basemask@256's bytes, from the first green run. */
+const BASEMASK_PIN = 1080976512;

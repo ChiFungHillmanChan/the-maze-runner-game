@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody } from './mainPages';
+import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
+import { CONFIG } from '../../src/config';
+import { CAST } from '../../src/people/cast';
+import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
-  NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, SHOTS, STEP_FRAMES, T8_PREVIEWS, bareRequested, bareView, centreLuma, longestFrame, lumaOf,
-  oneLine, pixelBox, reads, shootEach, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested,
+  CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
+  T8_PREVIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, longestFrame, lumaOf, oneLine, pixelBox, reads, shootEach, shotOrder,
+  shotPreset, shotsRequested, shotsWanted, stepRequested,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -70,9 +75,11 @@ test("Phase 4's three views are shot too", () => {
   for (const name of ['ending', 'shaft', 'story-dark']) expect(SHOTS).toContain(name);
 });
 
-test("the views Phase 4 needed after the new light come as one block after the ending (R9-3), Task 8's after them", () => {
+test("the views Phase 4 needed after the new light come as one block after the views before them (R9-3), the later blocks after it", () => {
   const added = ['shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day'];
-  expect(SHOTS.slice(SHOTS.indexOf('ending') + 1)).toEqual([...added, ...NIGHT_TODAY_VIEWS, ...T8_PREVIEWS]);
+  const i = SHOTS.indexOf('shaft-night');
+  expect(i).toBe(SHOTS.indexOf('ending') + 1);
+  expect(SHOTS.slice(i, i + added.length)).toEqual(added);
   expect(new Set(SHOTS).size).toBe(SHOTS.length);
   expect(shotsWanted('?shots=1&only=exit-day,shaft-night')).toEqual(['shaft-night', 'exit-day']);
 });
@@ -226,4 +233,90 @@ describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crop
     expect(pixelBox(square(-0.5, -0.5, 0.5, 0.5, 1), vp, 200, 200)).toBeNull(); // behind
     expect(pixelBox([], vp, 200, 200)).toBeNull();
   });
+});
+
+test('the people views are one block after every view before them, and the ending is still shot last', () => {
+  const PEOPLE = ['people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast', 'people-dusk', 'people-sit', 'people-night', 'people-scream'] as const;
+  const i = SHOTS.indexOf('people-breakfast');
+  expect(SHOTS.slice(i, i + PEOPLE.length)).toEqual(PEOPLE);
+  expect(i).toBeGreaterThan(SHOTS.indexOf('exit-day'));   // stage 1b Task 9's block stays before it, unchanged
+  expect(SHOTS[0]).toBe('base-breakfast'); expect(shotOrder(SHOTS).at(-1)).toBe('ending');
+});
+
+test('lineUp puts people in rows facing the eye, centred, gap apart', () => {
+  const p = lineUp({ x: 0, z: 0 }, 0, ['rook', 'mara', 'kit'], 2, 1);
+  expect(p.map((q) => q.id)).toEqual(['rook', 'mara', 'kit']);
+  // yaw 0 faces north (-z): all three 2 m north, 1 m apart, each turned back to the eye
+  expect(p.map((q) => [q.x, q.z])).toEqual([[-1, -2], [0, -2], [1, -2]].map(([x, z]) => [expect.closeTo(x, 9), expect.closeTo(z, 9)]));
+  for (const q of p) expect(yawToward(q.x, q.z, 0, 0)).toBeCloseTo(q.yaw, 9);
+  expect(lineUp({ x: 0, z: 0 }, 0, CAST.map((c) => c.id), 5, 1, 9, 2).filter((q) => Math.abs(q.z + 7) < 1e-9)).toHaveLength(9);
+});
+
+test('lineUp: facing east the left of the line is north, every one idle, and a short last row is centred', () => {
+  // yaw PI/2 faces east (+x): left to right as the eye sees them runs north (-z) to south (+z)
+  const e = lineUp({ x: 10, z: 10 }, Math.PI / 2, ['rook', 'mara'], 3, 2);
+  expect(e.map((q) => [q.x, q.z])).toEqual([[13, 9], [13, 11]].map(([x, z]) => [expect.closeTo(x, 9), expect.closeTo(z, 9)]));
+  const rows = lineUp({ x: 0, z: 0 }, 0, ['rook', 'mara', 'kit'], 2, 1, 2, 3);
+  expect(rows.map((q) => [q.x, q.z])).toEqual([[-0.5, -2], [0.5, -2], [0, -5]].map(([x, z]) => [expect.closeTo(x, 9), expect.closeTo(z, 9)]));
+  expect(rows.every((q) => q.motion === 'idle')).toBe(true);
+});
+
+test('nobody is staged inside a building, a pen or the fire', () => {
+  const spots = [...lineUp(PEOPLE_AT, PEOPLE_AT.yaw, ['rook', 'tamsin', 'mara'], 2.4, 0.9), ...lineUp(CAST_AT, CAST_AT.yaw, CAST.map((c) => c.id), 5, 1, 9, 2)];
+  for (const s of spots) {
+    for (const prop of BASE_PROPS) expect(distanceToBox(s, footprint(prop)), `${s.id} by ${prop.kind}`).toBeGreaterThan(0.6);
+    expect(Math.hypot(s.x - CAMPFIRE.x, s.z - CAMPFIRE.z)).toBeGreaterThan(2);
+  }
+});
+
+test('the low view\'s pair, 1.5 m ahead of the fireside spot, is open ground too', () => {
+  for (const s of lineUp(PEOPLE_AT, PEOPLE_AT.yaw, ['bram', 'juno'], 1.5, 0.8)) {
+    for (const prop of BASE_PROPS) expect(distanceToBox(s, footprint(prop)), `${s.id} by ${prop.kind}`).toBeGreaterThan(0.6);
+    expect(Math.hypot(s.x - CAMPFIRE.x, s.z - CAMPFIRE.z)).toBeGreaterThan(2);
+  }
+});
+
+test('the breakfast view stands where the player could, with nobody close, no body cut at the sides and faces toward the lens, at every second it may be shot', () => {
+  const tp = { day: 1, phase: 'day', t: 30 } as const;
+  for (const aspect of [1512 / 945, 16 / 9]) {
+    const eye = breakfastEye(BENCH_SEED, tp, aspect);
+    expect(breakfastEye(BENCH_SEED, tp, aspect)).toEqual(eye); // the same every time
+    const track = posesTrack(BENCH_SEED, tp, 8, eye); // with the player standing there: walkers yield to them
+    expect(track).toHaveLength(9);
+    for (const prop of BASE_PROPS) expect(distanceToBox(eye, footprint(prop)), `by ${prop.kind}`).toBeGreaterThan(0.6);
+    track.forEach((poses, k) => {
+      const here = poses.filter((p) => p.onStage);
+      expect(Math.min(...here.map((p) => Math.hypot(p.x - eye.x, p.z - eye.z))), `nearest at +${k} s`).toBeGreaterThanOrEqual(1.0);
+      // at least three eaters turned to the lens (forward . way to the lens >= 0.5), their heads in the frame
+      const facing = here.filter((p) => {
+        if (p.activity !== 'eat' || p.gait !== 'still') return false;
+        const to = Math.hypot(eye.x - p.x, eye.z - p.z);
+        const dot = (Math.sin(p.yaw) * (eye.x - p.x) - Math.cos(p.yaw) * (eye.z - p.z)) / to;
+        const head = project(eye, aspect, p.x, p.z, 1.49);
+        return dot >= 0.5 && head !== null && Math.abs(head.nx) < 1 && Math.abs(head.ny) < 1;
+      });
+      expect(facing.length, `faces at +${k} s`).toBeGreaterThanOrEqual(3);
+      expect(facesSeen(eye, aspect, poses).length).toBe(facing.length);
+      // no body (0.5 m round: arms and hair) has one side in the frame and the other out: everyone standing still, and any mover within 10 m
+      for (const p of here.filter((q) => q.gait === 'still' || Math.hypot(q.x - eye.x, q.z - eye.z) < 10)) {
+        expect(cutBySide(eye, aspect, p), `${p.id} is cut at a side at +${k} s`).toBe(false);
+      }
+    });
+    // aimed at the standing eaters' middle: the centre ray is within 0.1 m of a standing face's height (1.49) there
+    const eaters = track[0].filter((p) => p.onStage && p.activity === 'eat' && p.gait === 'still');
+    const mx = eaters.reduce((n, p) => n + p.x, 0) / eaters.length, mz = eaters.reduce((n, p) => n + p.z, 0) / eaters.length;
+    const along = (mx - eye.x) * Math.sin(eye.yaw) - (mz - eye.z) * Math.cos(eye.yaw);
+    expect(Math.abs(CONFIG.PLAYER.eye + along * Math.tan(eye.pitch) - 1.49)).toBeLessThan(0.1);
+    expect(project(eye, aspect, mx, mz, 1.49)!.ny).toBeGreaterThan(-0.5);
+    expect(project(eye, aspect, mx, mz, 1.49)!.ny).toBeLessThan(0.05);
+    expect(Math.abs(project(eye, aspect, mx, mz, 1.49)!.nx)).toBeLessThan(0.05);
+  }
+});
+
+test('project: straight ahead is the middle of the frame, a point behind the lens is none', () => {
+  const eye = { x: 0, z: 0, yaw: 0, pitch: 0 };
+  const mid = project(eye, 1.6, 0, -5, CONFIG.PLAYER.eye)!;
+  expect(mid.nx).toBeCloseTo(0, 9); expect(mid.ny).toBeCloseTo(0, 9); expect(mid.depth).toBeCloseTo(5, 9);
+  expect(project(eye, 1.6, 0, 5, 1.7)).toBeNull();
+  expect(project(eye, 1.6, 3, -5, 1.7)!.nx).toBeGreaterThan(0); // east of a north-facing eye is the right
 });

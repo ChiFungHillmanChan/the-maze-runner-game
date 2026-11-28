@@ -4,14 +4,14 @@ export default defineConfig({
   server: { port: 5173 },
   plugins: [
     {
-      // Dev only (it is not in the build): a shots URL with look=1 is served by the base look page (baselook.html),
+      // Dev only (it is not in the build): a shots URL with look=1 is served by the base look page (baselook.html), look=maze by the maze's (mazelook.html),
       // so scripts/shots.mjs, which opens the front page, shoots it unchanged. The rule is src/dev/look.ts's lookRoute,
-      // loaded by the server when a look=1 request comes (the config itself imports no source).
+      // loaded by the server when a look= request comes (the config itself imports no source).
       name: 'look-page',
       apply: 'serve',
       configureServer(server) {
         server.middlewares.use((req, _res, next) => {
-          if (!req.url?.includes('look=1')) return next();
+          if (!req.url?.includes('look=')) return next();
           server.ssrLoadModule('/src/dev/look.ts').then(
             (m) => {
               const to = (m.lookRoute as (url: string) => string | null)(req.url!);

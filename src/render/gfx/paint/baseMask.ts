@@ -12,7 +12,11 @@ export const MASK_SPAN = 160;
 /** Half the yard's side in metres, as maze.ts's buildYardGrass lays it: out to the middle of the base's walls. */
 export const YARD_HALF = ((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) * CONFIG.CELL) / 2;
 
-/** A path's edge wanders this far either way, so the grass does not stop along a ruled line. */
+/**
+ * A path's edge wanders this far either way, so the grass does not stop along a ruled line. The noise is stretched
+ * (its middle half onto the whole range), since value noise seldom strays far from a half: unstretched, the edge would
+ * seldom wander more than a quarter metre.
+ */
 const PATH_RAGGED = 0.4;
 /** How fast the path's edge wanders, per metre: a bend every two metres or so. */
 const RAGGED_PER_M = 0.45;
@@ -56,7 +60,7 @@ const within = (b: BaseBox, x: number, z: number, grow: number): boolean =>
  */
 export function grassShare(x: number, z: number): number {
   if (!(Math.abs(x) <= YARD_HALF && Math.abs(z) <= YARD_HALF)) return 0; // NaN too
-  const rag = (noise3(x * RAGGED_PER_M, 0.5, z * RAGGED_PER_M, RAGGED_SEED) - 0.5) * 2 * PATH_RAGGED;
+  const rag = (smooth(0.25, 0.75, noise3(x * RAGGED_PER_M, 0.5, z * RAGGED_PER_M, RAGGED_SEED)) - 0.5) * 2 * PATH_RAGGED;
   for (const r of BASE_PATHS) if (within(r, x, z, rag)) return 0;
   for (const b of BARE) if (within(b, x, z, 0)) return 0;
   if (Math.hypot(x - FIRE.x, z - FIRE.z) <= FIRE_CLEAR) return 0;

@@ -34,15 +34,19 @@ export function lookViews(exhibits: readonly string[], only: string | null): str
   return all.filter((v) => wanted.includes(v));
 }
 
+/** The look pages, by ?look= value: 1 is the base look page, maze the maze look page (src/dev/mazelook.ts). */
+const LOOK_PAGES: Readonly<Record<string, string>> = { '1': '/baselook.html', maze: '/mazelook.html' };
+
 /**
- * Where the dev server sends `url` (a request's path and query): ?look=1 on the front page goes to the look page with the
- * same query, so scripts/shots.mjs, which opens the front page, shoots it unchanged. Null for any other request, the look
- * page's own included, so it is sent once.
+ * Where the dev server sends `url` (a request's path and query): ?look=1 or ?look=maze on the front page goes to that look
+ * page with the same query, so scripts/shots.mjs, which opens the front page, shoots it unchanged. Null for any other
+ * request, the look pages' own included, so it is sent once.
  */
 export function lookRoute(url: string): string | null {
   const q = url.indexOf('?');
   const path = q < 0 ? url : url.slice(0, q), search = q < 0 ? '' : url.slice(q);
   if (path !== '/' && path !== '/index.html') return null;
-  if (new URLSearchParams(search).get('look') !== '1') return null;
-  return `/baselook.html${search}`;
+  const look = new URLSearchParams(search).get('look');
+  const page = look === null || !Object.hasOwn(LOOK_PAGES, look) ? null : LOOK_PAGES[look];
+  return page === null ? null : `${page}${search}`;
 }
