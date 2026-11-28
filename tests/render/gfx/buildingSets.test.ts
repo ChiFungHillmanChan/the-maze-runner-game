@@ -125,8 +125,12 @@ test('the five sets are square, 512 a side at High and 256 at Low, with the maps
     masonry: { maps: 3, metres: 2, strength: 6 },
     plaster: { maps: 2, metres: 2, strength: 1.6, rough: 0.9 },
     timber: { maps: 3, metres: 2, strength: 3 },
-    rooftile: { maps: 3, metres: 2, strength: 4 },
-    thatch: { maps: 2, metres: 2, strength: 2.5, rough: 0.95 },
+    // The roofs lie at the mockup's own scale, not the walls' 2 m: its roofSlabs project their UVs at 1 m a copy, where 2 m
+    // made the tiles read as a grid of big bricks up close. Tile at 1.2 m (P21's 6 rows: 0.2 m courses, 0.3 m tiles, near
+    // the mockup's 0.25 × 0.2); thatch at the mockup's 1 m (four courses of 0.25 m). Only the repeat changes: the painted
+    // bytes, the pins above and PAINT_VERSION stay as they are.
+    rooftile: { maps: 3, metres: 1.2, strength: 4 },
+    thatch: { maps: 2, metres: 1, strength: 2.5, rough: 0.95 },
   };
   expect(Object.keys(BUILDING_SETS).sort()).toEqual([...NAMES].sort());
   for (const name of NAMES) {

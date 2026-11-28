@@ -95,15 +95,16 @@ export class Solid {
    * A pitched roof of two slabs with thickness: its eaves are at height `y` over a span `d` along z (the ridge runs along
    * x, `w` long, `rise` above `y`). Each slab overhangs its eave by `overhang` and the gable ends by 0.35 m. The slabs'
    * undersides meet at the ridge and pass through the eave line, so a `gable` of the same w, d and rise sits under them.
+   * The -z slab is the +z slab turned half round the vertical through the roof's middle, so on both v runs up the slope,
+   * eave to ridge, and u to the right seen from outside: tiles and thatch lie the same way up on both (P20).
    */
   roof(slot: Slot, x: number, y: number, z: number, w: number, d: number, rise: number, o: ShapeOpts & { overhang?: number; thick?: number } = {}): this {
     const over = o.overhang ?? ROOF_OVER, t = o.thick ?? ROOF_THICK, s = d / 2, hyp = Math.hypot(s, rise), a = Math.atan2(rise, s), len = hyp + over;
     const whole = spin(o, x, y + rise / 2, z);
-    for (const sz of [1, -1]) {
-      const cz = z + sz * ((len / 2) * (s / hyp) + (t / 2) * (rise / hyp)), cy = y + rise - (len / 2) * (rise / hyp) + (t / 2) * (s / hyp);
-      const tip = new THREE.Matrix4().makeTranslation(x, cy, cz).multiply(new THREE.Matrix4().makeRotationX(sz * a)).multiply(new THREE.Matrix4().makeTranslation(-x, -cy, -cz));
-      this.boxM(slot, x, cy - t / 2, cz, w + 2 * GABLE_OVER, t, len, whole ? whole.clone().multiply(tip) : tip, o);
-    }
+    const cz = z + (len / 2) * (s / hyp) + (t / 2) * (rise / hyp), cy = y + rise - (len / 2) * (rise / hyp) + (t / 2) * (s / hyp);
+    const tip = new THREE.Matrix4().makeTranslation(x, cy, cz).multiply(new THREE.Matrix4().makeRotationX(a)).multiply(new THREE.Matrix4().makeTranslation(-x, -cy, -cz));
+    const half = new THREE.Matrix4().makeTranslation(x, 0, z).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z));
+    for (const M of [tip, half.multiply(tip)]) this.boxM(slot, x, cy - t / 2, cz, w + 2 * GABLE_OVER, t, len, whole ? whole.clone().multiply(M) : M, o);
     return this;
   }
 
