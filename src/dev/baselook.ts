@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { CONFIG } from '../config';
 import { awareIn } from '../render/gfx/aware';
+import { YARD_HALF } from '../render/gfx/paint/baseMask';
 import { PAINT_NAMES } from '../render/gfx/painters';
 import { presetValues, type GraphicsValues, type Preset } from '../render/gfx/settings';
 import { pageBankDeps, startSessionBank } from '../render/gfx/textureBank';
@@ -27,8 +27,7 @@ const PAINT_WAIT_MS = 30_000;
 /** The luma is read from the frame drawn small, into a canvas this size. */
 const LUMA_W = 96;
 const LUMA_H = 54;
-/** Half the yard's side in metres, as maze.ts lays the yard's grass. The ground slab reaches 20 m beyond it all round. */
-const YARD_HALF = ((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) * CONFIG.CELL) / 2;
+/** The ground slab: the yard's square (YARD_HALF, as maze.ts lays the yard's grass) and 20 m beyond it all round. */
 const SLAB = 2 * YARD_HALF + 40;
 
 const app = document.getElementById('app')!;
