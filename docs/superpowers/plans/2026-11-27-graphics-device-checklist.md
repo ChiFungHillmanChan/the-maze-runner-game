@@ -1,6 +1,6 @@
 # Shiftwall graphics check: the real devices
 
-This takes about 35 minutes on the laptop and 40–45 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
+This takes about 50 minutes on the laptop and 65–70 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
 
 ## Before you start (on the Mac)
 
@@ -74,10 +74,29 @@ The people now have faces, woven clothes and smaller heads. Start these steps in
     - At the end, write down the game tab's **Memory footprint** and the **GPU Process** row's **GPU memory**. Also note any "Graphics restarting…" message, or a tab that crashed ("Aw, Snap!").
 22. **High, first start.** Close every incognito window, because incognito windows share their storage. Then open a new one with the address and `?debug=1`, and wait for the graphics test as in step 2. Open **Settings → Graphics**, choose **High**, and go back. Click **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the mouse, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
 23. **Low, Continue.** Press **F5** to reload the page in the same window, and wait for the title. Open **Settings → Graphics**, choose **Low**, and go back. Click **Continue** on the slot you played in step 22. The game puts you in the base, with no opening this time.
+    - If Rook's opening talk was left with Esc, Continue replays the opening; let it finish once first.
     - Watch the people in view as the base appears. They may be missing for a moment, then all appear at once.
     - Write down whether they did, and about how long after the base showed: well under half a second, about a second, or longer.
     - If nobody was in view, write that down instead.
     - If they appeared more than about half a second late, that is a finding for the story's owner: note it in the table.
+
+**The light and the sky (about 15 minutes)**
+
+The game now has a sky that changes through the day, light that comes from that sky, and, from Medium up, soft shadows in corners and a glow round bright things. These steps start from a true first start again.
+
+24. Close every incognito window. Open a new one with the address and `?debug=1`.
+25. While "Testing your graphics…" shows on the title, move the mouse slowly over the buttons, but don't click. Write down any moment the screen freezes or a button is slow to light up under the mouse, even a short one.
+26. When the test has ended, open **Settings → Graphics**, turn **Show frame rate** **On**, and go back. Leave the preset buttons alone.
+27. Click **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
+28. Click **Play**. Let the opening finish.
+29. Walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
+30. Press **Esc**, open **Settings → Graphics**, choose **High**, go back, and click **Resume**.
+31. Walk out through one of the base's gates into the maze, and stay just outside it.
+32. Press **Alt+2** to run the clock 10 times faster. As soon as the sky starts to turn orange, press **Alt+1** to put the clock back to normal speed.
+33. Watch the whole dusk, about a minute, looking at the sky and the walls. Write down any stutter or jump as the sky changes colour, and the lowest counter reading.
+34. Press **G** (God mode on), so nothing can catch you at night.
+35. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky.
+36. Press **F** to turn the lantern on. Write down whether it lights the corridor ahead clearly.
 
 ---
 
@@ -136,6 +155,27 @@ The people now have faces, woven clothes and smaller heads. Start these steps in
     - Safari shows no memory figure, so write down whether the page reloaded by itself, whether Safari said "A problem repeatedly occurred", and how warm the device got.
 22. **High, first start.** Close every private tab, so nothing from the earlier steps is kept and this is a true first start. Then open a new private tab with the address. Wait for the graphics test as in step 3. Tap **Settings → Graphics**, choose **High**, and go back. Tap **New Game** on an empty slot, then **Play**. In the first minute of play by day, stand still and turn slowly all the way round once with the look control, looking across the base. Write down any hitch or freeze, even a single short one, and where you were looking.
 
+**The light, the sky and the sound (about 25 minutes, most of it waiting for dusk)**
+
+The game now has a sky that changes through the day, light that comes from that sky, and, from Medium up, soft shadows in corners and a glow round bright things. These steps start from a true first start again.
+
+23. Close every private tab. Open a new private tab with the address.
+24. While "Testing your graphics…" shows on the title, watch the screen, but don't tap. Write down any moment the page looks frozen, even a short one.
+25. When the test has ended, tap **Settings → Graphics**, turn **Show frame rate** **On**, and go back. Leave the preset buttons alone.
+26. Turn the sound up. On an iPhone, make sure the silent switch is off.
+27. Tap **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
+28. Tap **Play**, and listen as the opening starts. Write down whether you hear chains rattling at the very start.
+29. Let the opening finish. Then walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
+30. Pause, tap **Settings → Graphics**, choose **Low**, and go back.
+31. In the base, stand where trees show against the sky. Look closely at the edges of the leaves and of any flat plant cards against the sky. Write down whether the edges are clean, or show a thin bright or coloured outline.
+32. Still on Low, write down the usual counter reading there, to set beside your first reading in the base (step 11).
+33. Pause, choose **High**, and go back. Keep playing in the base.
+34. About 10 minutes into the day the sky turns orange: that is dusk. As it starts, walk out through a gate into the maze and stay just outside it. The gates close at the end of dusk.
+35. Watch the whole dusk, about a minute, looking at the sky and the walls. Write down any stutter or jump as the sky changes colour, and the lowest counter reading.
+36. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky. If something catches you, note what you saw up to then.
+37. Tap **Lantern**. Write down whether it lights the corridor ahead clearly.
+38. **An Android phone, if you have one.** Open Chrome on it with the address, turn the sound up, and wait for the title. Tap **New Game** on an empty slot, then **Play**. Write down whether you hear chains rattling at the very start of the opening.
+
 ---
 
 ## Fill in the table
@@ -166,6 +206,14 @@ Copy this table into a message and fill it in, one column per device.
 | People, Medium, breakfast to its end (about 100 s), then supper (laptop: the tab's Memory footprint and the GPU Process's GPU memory; iPhone or iPad: a reload, or "A problem repeatedly occurred"?) | | |
 | High, first start (step 22): any hitch or freeze, even a single short one, while turning all the way round in the base by day? | | |
 | People, Low, Continue (laptop, step 23): did the people appear a moment after the base did? About how long (well under half a second, about a second, longer), or nobody in view? | | — |
+| Light and sky, first start (laptop 25, iPhone or iPad 24): any freeze on the title while "Testing your graphics…" showed? | | |
+| The preset the card picked (laptop 27, iPhone or iPad 27) | | |
+| A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter | | |
+| Touch New Game (iPhone or iPad 28; Android 38, if tried): chains heard at the very start? | — | |
+| Low: leaf and plant-card edges against the sky clean, or a thin bright or coloured outline? Usual frame counter there (iPhone or iPad 31–32) | — | |
+| High, a whole dusk (laptop 33, iPhone or iPad 35): any stutter as the sky changed? Lowest frame counter | | |
+| Night in the maze, lantern off (laptop 35, iPhone or iPad 36): walls and floor visible, nothing pitch black? Moon visible? | | |
+| Night, lantern on (laptop 36, iPhone or iPad 37): does it light the corridor ahead? | | |
 | Anything else | | |
 
 When you're done, press Ctrl-C in the Terminal to stop the server.
