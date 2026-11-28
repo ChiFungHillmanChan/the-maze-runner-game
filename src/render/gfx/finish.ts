@@ -671,7 +671,8 @@ export class Finish {
    * (gfx/mainWarm) of every kind not drawn yet: into a twin of the scene target on the passes route, one pixel of the
    * canvas on the direct. compileAsync's programs still linking are waited on there, in the build. One ask a task; none
    * when the run has ended, another is bound or the Finish is lent by then. A throw (a context lost meanwhile) has no
-   * one to hear it: the warms only build ahead, and a restored context builds its programs again as they are drawn.
+   * one to hear it: the warms only build ahead, and a restored context builds its programs again as they are drawn. The
+   * dev server warns of it, as it could be a bug in a warm.
    * None either once the run has drawn meanwhile: its frames are play, and a later compile's shadow warm is as before.
    */
   private warmBuild(): void {
@@ -686,8 +687,10 @@ export class Finish {
       try {
         this.shadowWarm.warm(this.renderer, scene, camera);
         if (this.current.route === 'direct' || into !== null) this.mainWarm.warm(this.renderer, scene, camera, into);
-      } catch {
-        // as warmShadowsAfter's: nothing to do
+      } catch (e) {
+        // As warmShadowsAfter's: nothing to do. But a bug in a warm would bring the cold first frame back unseen, so
+        // the dev server says so (jank-yard review, Minor 6); a production build says nothing.
+        if (import.meta.env.DEV) console.warn('[shiftwall] the build\'s warm draw threw: its programs build at their first draw', e);
       }
     });
   }

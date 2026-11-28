@@ -1151,11 +1151,13 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test('a warm that throws (a context lost meanwhile) is heard nowhere; restore keeps whether the run had drawn', async () => {
+  test('a warm that throws (a context lost meanwhile, a bug in a warm) rejects nowhere, and the dev server says so once (jtidy); restore keeps whether the run had drawn', async () => {
     const { f, light, scene, spy } = built();
+    const lost = new TypeError('the context was lost');
     spy.mockImplementation(() => {
-      throw new TypeError('the context was lost');
+      throw lost;
     });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const unheard: unknown[] = [];
     const hear = (e: unknown): void => void unheard.push(e);
     process.on('uncaughtException', hear);
@@ -1164,6 +1166,8 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       await taskEnds();
       expect(spy).toHaveBeenCalledOnce();
       expect(unheard).toEqual([]);
+      expect(warn).toHaveBeenCalledOnce(); // import.meta.env.DEV: a bug in MainWarm no longer hides
+      expect(warn.mock.calls[0]).toContain(lost);
       f.draw(() => {});
       const held = f.hold();
       expect(held.runDrawn).toBe(true);
@@ -1175,7 +1179,32 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(f.hold().bound!.scene).toBe(scene);
     } finally {
       process.off('uncaughtException', hear);
+      warn.mockRestore();
       spy.mockRestore();
+    }
+  });
+
+  test('in a production build a warm that throws says nothing: the build ends, and the run draws (jtidy)', async () => {
+    vi.stubEnv('DEV', false);
+    const { f, fr, scene, spy } = built();
+    spy.mockImplementation(() => {
+      throw new TypeError('the context was lost');
+    });
+    const said = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
+    try {
+      expect(import.meta.env.DEV).toBe(false);
+      expect(() => f.compile(noMaterials)).not.toThrow();
+      await taskEnds();
+      expect(spy).toHaveBeenCalledOnce();
+      for (const s of said) expect(s).not.toHaveBeenCalled();
+      let drawn = 0;
+      f.draw(() => void drawn++);
+      expect([drawn, f.hold().runDrawn, f.hold().bound!.scene]).toEqual([1, true, scene]);
+      expect(fr.draws.length).toBeGreaterThan(0);
+    } finally {
+      for (const s of said) s.mockRestore();
+      spy.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 
