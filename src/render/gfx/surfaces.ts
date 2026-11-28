@@ -15,6 +15,8 @@ import { sessionBank, type TextureBank } from './textureBank';
 // - A run's end frees the GPU copies only (S6). Given the renderer (useRenderer), each painted texture is uploaded again
 //   through the pacer, a few a frame, so the next run's first frame does not take every set at once (P8).
 // - With no bank (Node, the line-up) a set keeps its stand-ins and nothing is painted (S5).
+// - The texture objects are never replaced, and a landing, a new size or an upload again changes only the image (and
+//   marks it for upload): what a material's builder sets on one (a clamped wrapT, a second UV set's channel) holds.
 
 export interface SurfaceSet {
   readonly map: THREE.DataTexture;

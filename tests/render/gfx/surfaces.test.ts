@@ -174,6 +174,28 @@ test("a texture taking new bytes frees its GPU copy (a new size needs a new one)
   expect(init).not.toHaveBeenCalled();
 });
 
+test("what a material's builder sets on a texture (Task 5's path edge: wrapT clamped, its second UV set) holds when the bytes land, at a new size, and on a run's end's upload", async () => {
+  const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), map = s.map, init = vi.fn();
+  surfaces.useRenderer({ initTexture: init });
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.channel = 1;
+  const asBuilt = (): unknown[] => [s.map, map.wrapS, map.wrapT, map.channel, map.repeat.x, map.colorSpace, map.anisotropy];
+  const built = asBuilt();
+  expect(built).toEqual([map, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, 1, 1, THREE.SRGBColorSpace, SET_ANISOTROPY]);
+  await paint('check@64'); await drawFrames(4, s);
+  expect(map.image.width).toBe(64);
+  expect(asBuilt()).toEqual(built);
+  surfaces.setQuality('low');
+  await paint('check@32'); await drawFrames(4, s);
+  expect(map.image.width).toBe(32);
+  expect(asBuilt()).toEqual(built);
+  map.dispose(); // a run's end
+  await drawFrames(2);
+  expect(init).toHaveBeenCalledWith(map);
+  expect(asBuilt()).toEqual(built);
+  expect(s.normalMap!.wrapT).toBe(THREE.RepeatWrapping); // the others as they were
+});
+
 test('each map costs the pacer max(0.25, w·h / 512²): a set of 512 px takes two draws at High and one at Low', async () => {
   expect([uploadCost(64, 64), uploadCost(256, 256), uploadCost(512, 512), uploadCost(1024, 512)]).toEqual([0.25, 0.25, 1, 2]);
   const add = vi.spyOn(bank.uploads, 'add');
