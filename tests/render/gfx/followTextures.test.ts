@@ -17,12 +17,11 @@ function rig() {
   const paints: PaintKey[] = [], prepared: PaintKey[][] = [];
   let t = 0;
   const bank = new TextureBank({
-    cache: Promise.resolve(null),
     worker: () => ({
       paint: async (key) => {
         paints.push(key);
         const { w, h, maps } = paintShape(key);
-        return new Uint8Array(w * h * 4 * maps);
+        return { data: new Uint8Array(w * h * 4 * maps), cached: false };
       },
       close: () => {},
     }),
@@ -79,12 +78,11 @@ function heldRig() {
   const paints: PaintKey[] = [], held: (() => void)[] = [];
   let t = 0;
   const bank = new TextureBank({
-    cache: Promise.resolve(null),
     worker: () => ({
       paint: (key) => new Promise((done) => {
         paints.push(key);
         const { w, h, maps } = paintShape(key);
-        held.push(() => done(new Uint8Array(w * h * 4 * maps)));
+        held.push(() => done({ data: new Uint8Array(w * h * 4 * maps), cached: false }));
       }),
       close: () => {},
     }),

@@ -4,7 +4,10 @@ import { PAINT_VERSION, isPaintName, paintShape, type PaintKey } from './painter
 // one record), keyed by its paint key, shape and painter version, so a later start reads them instead of painting.
 // Nothing here throws or rejects: a browser that has no IndexedDB, refuses it (a private window, blocked storage), never
 // answers, or is out of quota just has no cache, and the textures are painted as on a first start. A key no painter
-// knows reads as no record and is not stored.
+// knows reads as no record and is not stored. It is opened, read and written in the paint worker only (CachedPainter,
+// run by paintWorker.ts): a put structured-clones the texture on the thread that makes it, and a read's answer is
+// cloned out on it too. For High's 15.7 MB attire set that is about 20 ms natively and 70-80 ms at 4x CPU throttling,
+// a hitch the page's thread must never pay.
 
 export const TEXTURE_DB = 'shiftwall-textures', TEXTURE_STORE = 'painted', CACHE_OPEN_MS = 1500;
 
@@ -25,7 +28,8 @@ export interface PaintCache {
   get(key: PaintKey): Promise<Uint8Array<ArrayBuffer> | null>;
   /**
    * Keeps the bytes for the next start. Resolves when stored, or when the browser would not store them. Once a read has
-   * gone unanswered, reads give null at once and puts store nothing.
+   * gone unanswered, reads give null at once and puts store nothing. The bytes are copied as put is called (IndexedDB
+   * clones a value within the call), so they may be transferred as soon as it returns.
    */
   put(key: PaintKey, data: Uint8Array): Promise<void>;
 }
@@ -130,4 +134,67 @@ function bytesOf(value: unknown, key: PaintKey): Uint8Array<ArrayBuffer> | null 
 /** The bytes as an ArrayBuffer of their own (a view's, copied out of the larger buffer it looks into). */
 function ownBuffer(data: Uint8Array): ArrayBuffer {
   return data.buffer instanceof ArrayBuffer && data.byteOffset === 0 && data.byteLength === data.buffer.byteLength ? data.buffer : data.slice().buffer;
+}
+
+/** A key's bytes as the paint worker hands them back: read from the cache (`cached`), or painted. */
+export interface Painted {
+  readonly data: Uint8Array<ArrayBuffer>;
+  readonly cached: boolean;
+}
+
+/** A copy of the bytes to write, or null when there is no memory for one: that key is then not written, and is painted
+ *  again next start. */
+function copied(data: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> | null {
+  try {
+    return data.slice();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The paint worker's way to a key's bytes (paintWorker.ts), so the page's thread never clones a texture to or from
+ * IndexedDB: each key is looked up in the cache first, and read when it holds a whole record of it; else it is painted
+ * and put in the cache. The put is of a copy, made a task later: the answer goes first, not held up by IndexedDB's
+ * clone (about 20 ms for High's attire set natively, measured against a write first), and its bytes are the caller's
+ * to transfer at once. Either way the worker holds two copies at most. A cache that is null (no IndexedDB, refused,
+ * failed, blocked, or not open within CACHE_OPEN_MS) or whose reads and writes fail is passed by: the key is painted,
+ * and only its painter can make get reject.
+ */
+export class CachedPainter {
+  /** The writes begun and not yet stored or refused: close waits for them. */
+  private readonly writes = new Set<Promise<void>>();
+  private closing = false;
+
+  constructor(
+    private readonly cache: Promise<PaintCache | null>,
+    private readonly paint: (key: PaintKey) => Uint8Array<ArrayBuffer>,
+  ) {}
+
+  /**
+   * The key's bytes, from the cache or painted; null once close has come before it was painted (it never is). Rejects
+   * only when its painter throws, and then nothing is put. A copy that cannot be made costs that key its write alone.
+   */
+  async get(key: PaintKey): Promise<Painted | null> {
+    const cache = await this.cache.catch(() => null);
+    const record = cache && !this.closing ? await cache.get(key).catch(() => null) : null;
+    if (this.closing) return null;
+    if (record) return { data: record, cached: true };
+    const data = this.paint(key);
+    const copy = cache ? copied(data) : null; // the bytes themselves are handed on (transferred) before the put
+    if (cache && copy) {
+      const write = new Promise<void>((done) => {
+        setTimeout(() => void cache.put(key, copy).catch(() => undefined).then(done), 0);
+      });
+      this.writes.add(write);
+      void write.then(() => this.writes.delete(write));
+    }
+    return { data, cached: false };
+  }
+
+  /** Paints nothing more; resolves once every write due is stored or refused (each always settles: see put). */
+  close(): Promise<void> {
+    this.closing = true;
+    return Promise.all(this.writes).then(() => undefined);
+  }
 }
