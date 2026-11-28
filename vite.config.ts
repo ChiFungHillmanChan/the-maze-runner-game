@@ -28,9 +28,11 @@ export default defineConfig({
     rollupOptions: {
       output: {
         // three.js goes in a chunk of its own (ruling P2-R38), so the game's own code is a chunk apart from it. The people's
-        // words and routines (src/people, mostly its dialogue lines) go in a second one: they import nothing of the
-        // game's other code, so the chunk is a leaf (no circular chunk), and index.html loads it at start with index and three,
-        // exactly as it loaded inside index. (src/render/gfx is no seam: rolldown pulls what a chunk imports into it, three too.)
+        // words and routines (src/people, mostly its dialogue lines) go in a second one. Rolldown puts into that chunk the
+        // modules src/people imports too (src/config, src/core's clock, grid, sectors, rng and layout, src/story's ids and
+        // names), and index imports them from it. The chunk imports nothing, so there is no circular chunk, and
+        // index.html loads it at start with index and three, as all of it loaded inside index before.
+        // (src/render/gfx is no seam: rolldown pulls what a chunk imports into it, three too.)
         manualChunks: (id) =>
           /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people' : null,
       },

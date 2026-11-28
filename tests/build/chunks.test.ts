@@ -19,6 +19,8 @@ test('src/people (its dialogue lines above all) is the people chunk, on either k
 test('everything else stays in index, src/render/gfx too (a chunk of it would pull three in)', () => {
   expect(manualChunks('/repo/src/render/gfx/preset.ts')).toBeNull();
   expect(manualChunks('/repo/src/story/names.ts')).toBeNull();
+  // What src/people imports (src/core/grid.ts too) is not named: rolldown places it in the people chunk itself.
+  expect(manualChunks('/repo/src/core/grid.ts')).toBeNull();
   expect(manualChunks('/repo/src/main.ts')).toBeNull();
   expect(manualChunks('/repo/node_modules/other/index.js')).toBeNull();
 });
