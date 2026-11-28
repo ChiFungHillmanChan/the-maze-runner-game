@@ -616,6 +616,11 @@ interface Rigged {
   setCompileMs(ms: number[]): void;
   /** How long each preset's first frame takes (it compiles what compileAsync missed): the next frame comes that much later. */
   setFirstFrameMs(ms: number): void;
+  /**
+   * How long each of a preset's frames 1 to `frames` takes (stageFirstFrames: each brings one of stage 2's meshes in,
+   * its first draw): the frame after each comes that much later.
+   */
+  setStagedFrameMs(ms: number, frames: number): void;
   /** Runs inside each preset's first frame. */
   onFirstDraw(act: () => void): void;
   /** Runs inside every frame's scene draw (not the shadow pass's warm draw), with the frame's number since its preset's compile (0: its first). */
@@ -688,6 +693,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   let ratio = 2;
   let compiles = [0];
   let firstMs: number | null = null;
+  let staged: { ms: number; frames: number } | null = null;
   let firstAct: (() => void) | null = null;
   let drawAct: ((scene: THREE.Scene, since: number) => void) | null = null;
   let compiled = 0;
@@ -808,6 +814,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
     log.push('ask');
     let ms = drawnSince === 1 && firstMs !== null ? firstMs : frames[Math.min(Math.max(compiled - 1, 0), frames.length - 1)];
+    if (staged && drawnSince >= 2 && drawnSince <= 1 + staged.frames) ms = staged.ms; // asked after staged frame drawnSince - 1
     if (hitch && compiled === 1 && drawnSince === hitch.after) {
       ms = hitch.ms;
       hitch = null;
@@ -824,6 +831,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     setFrameMs: (...ms) => (frames = ms),
     setCompileMs: (ms) => (compiles = ms),
     setFirstFrameMs: (ms) => (firstMs = ms),
+    setStagedFrameMs: (ms, n) => (staged = { ms, frames: n }),
     onFirstDraw: (act) => (firstAct = act),
     onDraw: (act) => (drawAct = act),
     setHitch: (after, ms) => (hitch = { after, ms }),
@@ -886,7 +894,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('frames too slow for 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    rig.setFrameMs(34); // under twice the limit, so no preset stops early: each takes 80 frames, 2.7 s
+    // Under twice the limit, so no preset stops early: each takes 80 frames that count, 2.9 s (its first frame and those
+    // that bring stage 2's meshes in do not count).
+    rig.setFrameMs(36);
     const { out, ms } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     const low = out[2];
@@ -895,7 +905,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(low.ms).toBeCloseTo(2 * FRAME_FIT_MS, 5);
     expect(low.cut).toBe(true); // so the answer is confirmed on the next load (R22d)
     expect(out[0]).not.toHaveProperty('cut');
-    expect(ms).toBeLessThan(8500); // ended by the measuring deadline, not by running Low to its end
+    // Ended by the measuring deadline (8 s of frames that count, then each preset's few that do not), not by running Low
+    // to its end (about 9.2 s).
+    expect(ms).toBeLessThan(8800);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
@@ -940,6 +952,18 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
     expect(out[1].ms).toBeLessThanOrEqual(FRAME_FIT_MS);
     expect(out[1].ms).toBeCloseTo(16, 5); // measured, not the cut's 2 x the limit
+  });
+
+  test("P9: a preset's staged first frames are not counted against the deadline: each 3 s, the preset still gets its whole measured window", async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(16); // High's frames fit
+    rig.setStagedFrameMs(3000, 3); // the grass's, the bark's and the cards' first draws, a frame each: 9 s, past the 8 s
+    const { out, ms } = await probeFor(rig);
+    expect(out).toHaveLength(1);
+    expect(out[0].preset).toBe('high');
+    expect(out[0]).not.toHaveProperty('cut'); // measured in full: the deadline's clock starts after the last staged frame
+    expect(out[0].ms).toBeCloseTo(16, 5);
+    expect(ms).toBeGreaterThan(9000 + 80 * 16); // the staged frames, then the warm-up and measured frames
   });
 
   test("a slow first frame of each preset is not counted: the test still walks to an answer", async () => {

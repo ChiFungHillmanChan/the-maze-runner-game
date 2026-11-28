@@ -46,8 +46,9 @@ const MEASURE = 60;
 const MIN_EARLY = 10;
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
- * Building the scene, each preset's compile (prepare, its warm draws too) and each preset's first frame, which builds
- * whatever those missed, do not.
+ * Building the scene, each preset's compile (prepare, its warm draws too), each preset's first frame, which builds
+ * whatever those missed, and the frames that bring stage 2's meshes in after it (stageFirstFrames), each one's first
+ * draw, do not.
  */
 const DEADLINE_MS = 8000;
 /**
@@ -693,9 +694,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const tick = (now: number): void => {
       if (done) return;
       if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
-      // A frame's time is the time since the frame before it. So the first frame's time (prepare's) and the second's (the
-      // first frame's compile, and the task break after it) are not spent measuring; every frame's after those is.
-      if (drawn >= 2) {
+      // A frame's time is the time since the frame before it. So the first frame's time (prepare's), the second's (the
+      // first frame's compile, and the task break after it) and those of the frames that bring stage 2's meshes in, one
+      // more each (stageFirstFrames: each one's first draw) are not spent measuring; every frame's after those is.
+      if (drawn >= 2 + kit!.staged.length) {
         spent += now - last;
         if (spent > DEADLINE_MS) return cutShort();
       }
