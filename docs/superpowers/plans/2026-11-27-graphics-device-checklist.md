@@ -1,6 +1,6 @@
 # Shiftwall graphics check: the real devices
 
-This takes about 50 minutes on the laptop and 65–70 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
+This takes about 55 minutes on the laptop and 70–75 on the iPhone or iPad. Please do the older Windows laptop first, then the iPhone or iPad. Your numbers go into the plan for stage 1, so write down what you actually see, even when it looks bad. There are no wrong answers.
 
 ## Before you start (on the Mac)
 
@@ -53,6 +53,7 @@ Use Chrome, and plug the laptop in. If you also want to know how it does on batt
 - Network shows `kit-<hash>.bin` and no `.glb`.
 - Note `kit-<hash>.bin`'s transferred size in the Network panel: it shows whether the host compresses `.bin`.
 - Once, on `npm run dev:lan`, copy the console's `kit:` line (F12 → Console).
+- On the same `npm run dev:lan` run, copy the console's `ENV` lines too. Only the dev server prints them. The first one, with `build` and `timed`, names the light's mode: `"mode":"held"` or `"mode":"live"`. A live light adds a line for each bake, with its `ms`. The laptop is expected to say `held`. Write down which it says, and any line whose `ms` is over 25.
 - Mid-run, move the window to the other screen: the picture stays sharp, and Settings → Graphics names the new screen size.
 
 **The people, on Low, Medium and High (about 14 minutes)**
@@ -79,6 +80,7 @@ The people now have faces, woven clothes and smaller heads. Start these steps in
     - Write down whether they did, and about how long after the base showed: well under half a second, about a second, or longer.
     - If nobody was in view, write that down instead.
     - If they appeared more than about half a second late, that is a finding for the story's owner: note it in the table.
+    - While you are on Low, look up. Write down whether the sky shows, with its clouds.
 
 **The light and the sky (about 15 minutes)**
 
@@ -89,9 +91,11 @@ The game now has a sky that changes through the day, light that comes from that 
 26. When the test has ended, open **Settings → Graphics**, turn **Show frame rate** **On**, and go back. Leave the preset buttons alone.
 27. Click **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
 28. Click **Play**. Let the opening finish.
+    - In the first seconds of the opening and of play, watch the ground, the walls and the trees. They may start as plain, flat colours and turn painted as their textures are made. Write down when that happened, and whether the picture froze or jumped then.
 29. Walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
     - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
     - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
+    - With the battery's Energy Saver on, or Chrome held to 30 fps (§7), the counter can't go over 30. If you repeat this step that way, the line is **25 or more** for every preset (§6.5).
 30. Press **Esc**, open **Settings → Graphics**, choose **High**, go back, and click **Resume**.
 31. Walk out through one of the base's gates into the maze, and stay just outside it.
 32. Press **Alt+2** to run the clock 10 times faster. As soon as the sky starts to turn orange, press **Alt+1** to put the clock back to normal speed.
@@ -99,6 +103,8 @@ The game now has a sky that changes through the day, light that comes from that 
 34. Press **G** (God mode on), so nothing can catch you at night.
 35. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky.
 36. Press **F** to turn the lantern on. Write down whether it lights the corridor ahead clearly.
+37. Still at night, press **Esc**, open **Settings → Graphics**, choose **Low**, go back, and click **Resume**. Look up. Write down whether Low shows the stars and the moon, and any clouds, and the usual counter reading.
+38. **The sound starts early now.** Close the tab, open a new one with the address, and don't touch the mouse or keyboard. Watch the title for its first 3 seconds: write down any jump or freeze in its moving picture about 1 to 2 seconds after it appears. Then click **New Game** on an empty slot, then **Play**, and write down whether you hear chains rattling at the very start of the opening.
 
 ---
 
@@ -167,19 +173,24 @@ The game now has a sky that changes through the day, light that comes from that 
 26. Turn the sound up. On an iPhone, make sure the silent switch is off.
 27. Tap **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
 28. Tap **Play**, and listen as the opening starts. Write down whether you hear chains rattling at the very start.
+    - Also watch the ground, the walls and the trees through the opening and the first seconds of play. They may start as plain, flat colours and turn painted as their textures are made. Write down when that happened, and whether the picture froze or jumped then.
 29. Let the opening finish. Then walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
     - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
     - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
     - With Low Power Mode on, the counter can't go over 30. If you repeat this step that way, the line is **25 or more** for every preset (§6.5).
 30. Pause, tap **Settings → Graphics**, choose **Low**, and go back.
-31. In the base, stand where trees show against the sky. Look closely at the edges of the leaves and of any flat plant cards against the sky. Write down whether the edges are clean, or show a thin bright or coloured outline.
+31. In the base, stand where trees show against the sky. Look closely at the edges of the leaves and of any flat plant cards against the sky. Write down whether the edges are clean, or show a thin bright or coloured outline. Then look up: write down whether the sky shows on Low, with its clouds.
 32. Still on Low, write down the usual counter reading there, to set beside your first reading in the base (step 11).
 33. Pause, choose **High**, and go back. Keep playing in the base.
 34. About 10 minutes into the day the sky turns orange: that is dusk. As it starts, walk out through a gate into the maze and stay just outside it. The gates close at the end of dusk.
 35. Watch the whole dusk, about a minute, looking at the sky and the walls. Write down any stutter or jump as the sky changes colour, and the lowest counter reading.
 36. Once it is night, walk the corridors with the lantern off for a minute. Write down whether you can still make out the walls and the floor (nothing should be pitch black), and whether you can see the moon in the sky. If something catches you, note what you saw up to then.
 37. Tap **Lantern**. Write down whether it lights the corridor ahead clearly.
-38. **An Android phone, if you have one.** Open Chrome on it with the address, turn the sound up, and wait for the title. Tap **New Game** on an empty slot, then **Play**. Write down whether you hear chains rattling at the very start of the opening.
+    - Then, still at night, pause, tap **Settings → Graphics**, choose **Low**, go back, and look up. Write down whether Low shows the stars and the moon, and any clouds.
+38. **An Android phone, if you have one.** Open Chrome on it with the address, turn the sound up, and wait for the title. Don't touch the screen until the title has sat for 2 seconds. Tap **New Game** on an empty slot, then **Play**. Write down whether you hear chains rattling at the very start of the opening.
+39. **Sound on the iPhone or iPad.** Start music playing in another app, then open the game's address and wait 2 seconds on the title without touching it. Write down whether your music got quieter (it shouldn't).
+40. Turn the silent switch on (or Silent Mode in Control Centre), tap **New Game**, then **Play**. Write down whether the game made any sound (it shouldn't).
+41. Turn silent off. On the title, switch to another app for a few seconds (or take a call), come back, and tap **New Game**, then **Play**. Write down whether the sound came back.
 
 ---
 
@@ -215,10 +226,16 @@ Copy this table into a message and fill it in, one column per device.
 | The preset the card picked (laptop 27, iPhone or iPad 27) | | |
 | A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter (the line: 30 on Low, 45 on Medium or High); any "turned down" message? | | |
 | Touch New Game (iPhone or iPad 28; Android 38, if tried): chains heard at the very start? | — | |
+| Title untouched for 2 s, then New Game (laptop 38): any jump in the title about 1 to 2 s in? Chains heard? | | — |
+| Sound on the iPhone or iPad (39–41): your music not made quieter by the title? Silent with the silent switch on? Sound back after another app or a call? | — | |
 | Low: leaf and plant-card edges against the sky clean, or a thin bright or coloured outline? Usual frame counter there (iPhone or iPad 31–32) | — | |
 | High, a whole dusk (laptop 33, iPhone or iPad 35): any stutter as the sky changed? Lowest frame counter | | |
 | Night in the maze, lantern off (laptop 35, iPhone or iPad 36): walls and floor visible, nothing pitch black? Moon visible? | | |
 | Night, lantern on (laptop 36, iPhone or iPad 37): does it light the corridor ahead? | | |
+| Low shows the sky, clouds and stars (laptop 23 and 37, iPhone or iPad 31 and 37): which of them show? | | |
+| First start, the ground, walls and trees turning from flat colour to painted (laptop 28, iPhone or iPad 28): when, and any freeze or jump | | |
+| Energy Saver on or Chrome held to 30 fps (laptop, step 29 repeated), or Low Power Mode (iPhone or iPad, step 29 repeated): usual and lowest frame counter (the line: 25) | | |
+| The `ENV` lines (laptop, `npm run dev:lan` only): mode held or live? Any `ms` over 25? | | — |
 | Anything else | | |
 
 When you're done, press Ctrl-C in the Terminal to stop the server.
