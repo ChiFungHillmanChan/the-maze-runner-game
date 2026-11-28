@@ -4,11 +4,12 @@ import { PINNED, fnv } from '../texturePins';
 
 const NAMES = Object.keys(PINNED) as PaintName[];
 
-test('every texture is named once, in makeTextures order, at version 1', () => {
+test('every texture is named once, in makeTextures order; the version is a whole number, from 2 (the sets) on', () => {
   expect(PAINT_NAMES).toEqual(NAMES);
   expect(Object.keys(PAINT_SIZE).sort()).toEqual([...NAMES].sort());
   expect(Object.keys(PAINT_FLAT).sort()).toEqual([...NAMES].sort());
-  expect(PAINT_VERSION).toBe(1);
+  expect(Number.isInteger(PAINT_VERSION)).toBe(true);
+  expect(PAINT_VERSION).toBeGreaterThanOrEqual(2);
 });
 
 test('each job paints the pinned bytes, however it is stepped', () => {

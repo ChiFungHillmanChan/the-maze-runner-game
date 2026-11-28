@@ -1,11 +1,12 @@
-import { paintAll, type PaintName } from './painters';
+import { paintAll, type PaintKey } from './painters';
 
 // The paint worker (a module worker, started by textureBank's startPaintWorker): it paints each texture it is asked
-// for and hands the bytes back, transferring their buffer rather than copying it. It imports the painters only.
+// for, by its key (a legacy name or a texture set's), and hands the bytes back, transferring their buffer rather than
+// copying it. It imports the painters only.
 
 export interface PaintRequest {
   id: number;
-  name: PaintName;
+  name: PaintKey;
 }
 
 export type PaintReply = { id: number; data: Uint8Array<ArrayBuffer> } | { id: number; error: string };

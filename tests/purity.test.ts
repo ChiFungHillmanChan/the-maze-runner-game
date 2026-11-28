@@ -112,8 +112,10 @@ test('src/story is pure', () => {
   for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });
 
-test('the texture painters and their slices are pure, so a worker can run them', () => {
-  for (const f of ['src/render/gfx/painters.ts', 'src/render/gfx/paintSlices.ts']) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
+test('the texture painters, their slices and the texture sets are pure, so a worker can run them', () => {
+  const files = ['src/render/gfx/painters.ts', 'src/render/gfx/paintSlices.ts', ...allFiles('src/render/gfx/paint')];
+  expect(files.some((f) => f.endsWith(join('src', 'render', 'gfx', 'paint', 'pbr.ts')))).toBe(true);
+  for (const f of files) expect(impurities(readFileSync(f, 'utf8')), f).toEqual([]);
 });
 
 test('the paint kit, the base builders\' pure modules and the look page\'s helpers are pure', () => {
