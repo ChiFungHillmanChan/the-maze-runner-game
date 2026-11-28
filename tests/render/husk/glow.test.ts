@@ -1,23 +1,86 @@
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 import { expect, test } from 'vitest';
-import { acesFilmic, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
+import { LOOK_TIMES } from '../../../src/dev/look';
+import { FOG_TAIL } from '../../../src/render/gfx/fogFirst';
+import { FINISH_LOOK, contrastCurve, vignetteFor } from '../../../src/render/gfx/finishPasses';
+import { fogDensity } from '../../../src/render/gfx/skyLook';
+import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
+import { buildHuskMesh } from '../../../src/render/husk';
 import { CORE_COLOR, CORE_R } from '../../../src/render/husk/pure/frame';
 import {
   CORE_I, CRACK, DISC_N, HALO, ROOT, coreDisc, coreOnScreen, fogLeft, glowPeak, glowShare, haloA, pixelOnScreen, rootGlow, stoneGlow,
-  type Rgb,
+  type Rgb, type Route,
 } from '../../../src/render/husk/pure/glow';
+import { EXHIBIT_PULSE } from '../../../src/render/husk/pure/rig';
+import { skyAt } from '../../../src/render/sky';
+import { StoryPropsView } from '../../../src/render/storyProps';
 
-// `night` is lane/gfx-t8's: exposure 0.97, fog 0x1e2a48 in linear light, density √(−ln 0.12) / 25 (0.0582).
-// Task 8 runs the same tests on the live night once 1b Task 8 merges.
+// The live night (Task 8): the sky at the look page's night (skyAt(LOOK_TIMES.night)), its fog's density (fogDensity) and
+// colour in linear light, and its exposure. A later change to the night's exposure or fog moves these numbers, and the
+// rules below are judged on it.
 const lin = (hex: number): Rgb => [srgbDecode(((hex >> 16) & 255) / 255), srgbDecode(((hex >> 8) & 255) / 255), srgbDecode((hex & 255) / 255)];
-const night = { exposure: 0.97, fog: lin(0x1e2a48), density: Math.sqrt(-Math.log(0.12)) / 25 };
+const n = skyAt(LOOK_TIMES.night), d = fogDensity(n.fogFar), fog = lin(n.fogColor), e = n.exposure;
+const night = { exposure: e, fog, density: d };
 const G = lin(CORE_COLOR);
-const TAIL = { from: 1.85, to: 2.03 };
+const TAIL = FOG_TAIL;
 const z = (): Rgb => [0, 0, 0];
+/** The two ways to the screen (glow.ts's Route), and each one's halo: Low's Glow off on the direct route, High's Glow on composed. */
+const ROUTES = ['composed', 'direct'] as const;
+const haloAt = (route: Route): number => (route === 'direct' ? HALO.i * HALO.noGlow : HALO.i);
+/** The green rule (C4) on a disc's average: G ≥ 1.1 R and G ≥ 1.2 B. */
+const green = (c: Readonly<Rgb>): boolean => c[1] >= 1.1 * c[0] && c[1] >= 1.2 * c[2];
+const ratios = (c: Readonly<Rgb>): string => `G/R ${(c[1] / c[0]).toFixed(3)} G/B ${(c[1] / c[2]).toFixed(3)}`;
 
-test('the night\'s numbers are what the tests say', () => {
+/**
+ * The night's grade on the composed route with Glow on (finishPasses' GRADE_FRAGMENT, its twin): the warm gain and the
+ * saturation round the colour's luma, then the contrast above its pivot, in linear light before OutputPass's ACES. glow.ts's
+ * model leaves it out (pixelOnScreen); the vignette is 0 at night (checked below), so it is left out here too.
+ */
+function graded(c: readonly number[], out: number[]): number[] {
+  const { saturation, contrast, gain } = FINISH_LOOK.grade, l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  for (let i = 0; i < 3; i++) out[i] = contrastCurve(Math.max(0, (l + (Math.max(0, c[i]) - l) * saturation) * gain[i]), contrast);
+  return out;
+}
+/** A pixel of the core alone (no halo: the hole keeps it off the disc) on the composed route, through the grade when `grade`. */
+function composedPixel(radiance: number, left: number, colour: Readonly<Rgb>, grade: boolean): Rgb {
+  const s = [0, 0, 0], g = [0, 0, 0], m = [0, 0, 0];
+  for (let c = 0; c < 3; c++) s[c] = colour[c] * radiance * left + fog[c] * (1 - left);
+  acesFilmic(grade ? graded(s, g) : s, e, m);
+  return [srgbEncode(m[0]), srgbEncode(m[1]), srgbEncode(m[2])];
+}
+/** coreDisc's rings (the shading 0.5 + 0.5 f², DISC_N of them) through composedPixel. */
+function composedDisc(radiance: number, left: number, grade: boolean): Rgb {
+  const acc: Rgb = [0, 0, 0];
+  for (let i = 0; i < DISC_N; i++) {
+    const p = composedPixel(radiance * (0.5 + 0.5 * (i + 0.5) / DISC_N), left, G, grade);
+    for (let c = 0; c < 3; c++) acc[c] += p[c] / DISC_N;
+  }
+  return acc;
+}
+/** Today's core's emissive (render/husk.ts, read, never edited): where the walk to CORE_I starts (H5). */
+function todayEmissive(): number {
+  let found = -1;
+  buildHuskMesh().traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (m?.isMeshStandardMaterial && m.emissive.getHex() === CORE_COLOR && m.emissiveIntensity > 0) found = m.emissiveIntensity;
+  });
+  return found;
+}
+/** The story's core material (storyProps.ts's own, imported, never edited): a plain emissive sphere in the story's green. */
+function storyCore(): THREE.MeshStandardMaterial {
+  const view = new StoryPropsView(new THREE.Scene());
+  return (view as unknown as { coreMaterial: THREE.MeshStandardMaterial }).coreMaterial;
+}
+
+test('the night\'s numbers are what the tests say: the live night is lane/gfx-t8\'s (exposure 0.97, fog 0x1e2a48, density 0.0582), with no vignette', () => {
+  expect(n.exposure).toBe(0.97);
+  expect(n.fogColor).toBe(0x1e2a48);
   expect(night.density).toBeCloseTo(0.0582, 4);
+  expect(night.density).toBeCloseTo(Math.sqrt(-Math.log(0.12)) / 25, 12);
   expect(G[1]).toBe(1);
+  // The grade's vignette at night is none (vignetteFor), so the grade's model above leaves it out.
+  expect(vignetteFor({ night: n.night, dim: 1, sun: n.sunDir.y })).toBe(0);
 });
 
 test('the summed glow is a share of the core\'s own (H4): crack + floor + wrap ≤ 1 at every hd ≥ CORE_R', () => {
@@ -106,11 +169,18 @@ test('with no halo the routes agree, and at left 0 both show the fog\'s own colo
 });
 
 test('the hole is why Low\'s core stays green (H6, C3): with the halo\'s full weight over it at 10 m on the night, direct clips the centre to near white', () => {
-  const left = fogLeft(10, night.density, null), halo = HALO.i * HALO.noGlow;
-  const d = pixelOnScreen('direct', CORE_I, halo, left, G, night.fog, night.exposure, z());
-  const c = pixelOnScreen('composed', CORE_I, HALO.i, left, G, night.fog, night.exposure, z());
+  const left = fogLeft(10, night.density, null), halo = HALO.i * HALO.noGlow, SCAN_I = 1.1; // C3's scan was at a radiance of 1.1
+  const d = pixelOnScreen('direct', SCAN_I, halo, left, G, night.fog, night.exposure, z());
+  const c = pixelOnScreen('composed', SCAN_I, HALO.i, left, G, night.fog, night.exposure, z());
   expect(d[1] / d[0]).toBeLessThan(1.02);
   expect(c[1] / c[0]).toBeGreaterThan(1.1); // the scan's 1.00 and 1.11
+  // At Task 8's CORE_I (1.3) the halo over the centre would whiten it on both routes: the hole is what keeps it green.
+  const dd = pixelOnScreen('direct', CORE_I, halo, left, G, night.fog, night.exposure, z());
+  expect(dd[1] / dd[0]).toBeLessThan(1.02);
+  const cc = pixelOnScreen('composed', CORE_I, HALO.i, left, G, night.fog, night.exposure, z());
+  expect(cc[1] / cc[0]).toBeLessThan(1.1);
+  const bare = coreOnScreen('composed', CORE_I, HALO.i, left, G, night.fog, night.exposure, z());
+  expect(bare[1] / bare[0]).toBeGreaterThan(cc[1] / cc[0]);
 });
 
 test('the hole covers the core\'s disc from 1 m to 35 m: haloA is 0 at every ring\'s card radius, and HALO.hole is CORE_R / HALO.size', () => {
@@ -169,10 +239,110 @@ test('the disc rule\'s ceiling, for the hand-off: at the night, 10 m, the disc k
     coreDisc('composed', radiance, 0, 10, left, G, night.fog, night.exposure, o);
     if (o[1] / o[0] >= 1.1) ceiling = radiance; else break;
   }
-  const rounded = Math.round(ceiling / 0.05) * 0.05;
-  console.log(`disc rule ceiling at the night, 10 m: ${ceiling.toFixed(3)} (to 0.05: ${rounded.toFixed(2)})`);
-  expect(ceiling).toBeGreaterThanOrEqual(1.8);
-  expect(ceiling).toBeLessThanOrEqual(1.9);
+  // Printed to 0.01 and bracketed on the live night (Task 3's minor): 1.88. Not CORE_I's ceiling now: today's emissive is (H5).
+  console.log(`disc rule ceiling at the night, 10 m: ${ceiling.toFixed(3)} (to 0.01: ${ceiling.toFixed(2)})`);
+  expect(ceiling).toBeGreaterThanOrEqual(1.87);
+  expect(ceiling).toBeLessThanOrEqual(1.89);
+});
+
+// ---- Task 8: the night, tuned (C4, H5, H13, H16) --------------------------------------------------------------------------
+
+test('the green rule (C4): the core disc\'s average at 10 m and 20 m, at its pulse\'s peak and mean, on both routes: G ≥ 1.10 R and G ≥ 1.20 B', () => {
+  for (const route of ROUTES) for (const m of [10, 20]) for (const p of [1, EXHIBIT_PULSE]) {
+    const c = coreDisc(route, CORE_I * p, haloAt(route) * p, m, fogLeft(m, d, FOG_TAIL), G, fog, e, [0, 0, 0]);
+    expect(c[1], `${route} ${m} m`).toBeGreaterThanOrEqual(1.1 * c[0]); expect(c[1]).toBeGreaterThanOrEqual(1.2 * c[2]);
+  }
+});
+
+test('High\'s route has the night\'s grade too (finishPasses, not in glow.ts\'s model): the disc rule holds through it at 10 m and 20 m', () => {
+  for (const m of [10, 20]) for (const p of [1, EXHIBIT_PULSE]) {
+    const left = fogLeft(m, d, FOG_TAIL);
+    // The helper without the grade is coreDisc's composed disc, so it is the model's.
+    const plain = composedDisc(CORE_I * p, left, false), model = coreDisc('composed', CORE_I * p, HALO.i * p, m, left, G, fog, e, z());
+    plain.forEach((v, i) => expect(v).toBeCloseTo(model[i], 12));
+    const c = composedDisc(CORE_I * p, left, true);
+    console.log(`the Husk's disc, composed and graded, ${m} m, pulse ${p}: ${ratios(c)} (ungraded ${ratios(model)})`);
+    expect(green(c), `${m} m, pulse ${p}: ${ratios(c)}`).toBe(true);
+  }
+});
+
+test('CORE_I is the walk\'s (H5, C4): from today\'s core emissive (render/husk.ts), down in steps of 0.05 to the first that passes the green rule on both routes', () => {
+  const today = todayEmissive(), passes = (I: number): boolean => ROUTES.every((route) => [10, 20].every((m) => [1, EXHIBIT_PULSE].every((p) =>
+    green(coreDisc(route, I * p, haloAt(route) * p, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z())))));
+  expect(today).toBeGreaterThan(0);
+  let I = today;
+  const walk: string[] = [];
+  for (; I > 0.05 && !passes(I); I = Math.round((I - 0.05) * 100) / 100) walk.push(`${I.toFixed(2)} fails`);
+  walk.push(`${I.toFixed(2)} passes`);
+  console.log(`the CORE_I walk from today's emissive ${today}: ${walk.join(', ')}`);
+  expect(CORE_I).toBeCloseTo(I, 9);
+  expect(CORE_I).toBeLessThanOrEqual(today); // never above today's emissive
+});
+
+test('closer than 10 m the disc stays green-dominant on both routes: G > R and G > B at 2, 3 and 5 m (C4); the centre pixel is printed beside it, not bound', () => {
+  for (const route of ROUTES) for (const m of [2, 3, 5]) for (const p of [1, EXHIBIT_PULSE]) {
+    const left = fogLeft(m, d, FOG_TAIL);
+    const c = coreDisc(route, CORE_I * p, haloAt(route) * p, m, left, G, fog, e, z());
+    const centre = coreOnScreen(route, CORE_I * p, haloAt(route) * p, left, G, fog, e, z());
+    console.log(`${route} ${m} m, pulse ${p}: disc ${ratios(c)}; centre ${ratios(centre)}`);
+    expect(c[1], `${route} ${m} m`).toBeGreaterThan(c[0]);
+    expect(c[1], `${route} ${m} m`).toBeGreaterThan(c[2]);
+  }
+});
+
+test('the rule\'s reach, for the report: per route, the last whole metre out to 32 m at which the disc still passes (H16)', () => {
+  for (const route of ROUTES) {
+    const reach = [1, EXHIBIT_PULSE].map((p) => {
+      let last = 0;
+      for (let m = 10; m <= 32; m++) {
+        if (!green(coreDisc(route, CORE_I * p, haloAt(route) * p, m, fogLeft(m, d, FOG_TAIL), G, fog, e, z()))) break;
+        last = m;
+      }
+      return last;
+    });
+    console.log(`the disc rule's reach, ${route}: ${reach[0]} m at the pulse's peak, ${reach[1]} m at its mean`);
+    for (const r of reach) expect(r).toBeGreaterThanOrEqual(20); // H16 pins 10 m and 20 m
+  }
+});
+
+test('the core is seen to about 32 m and gone by 35 m: at 32 m its centre\'s luma over the fog\'s ≥ 0.05; at FOG_TAIL.to / density, within 1/255', () => {
+  const fogOnly = acesFilmic(fog, e, [0, 0, 0]).map(srgbEncode), bare = luma(fogOnly);
+  for (const route of ROUTES) {
+    for (const p of [1, EXHIBIT_PULSE]) {
+      const at32 = luma(coreOnScreen(route, CORE_I * p, haloAt(route) * p, fogLeft(32, d, FOG_TAIL), G, fog, e, z())) - bare;
+      console.log(`${route}, pulse ${p}: the core's centre at 32 m is ${at32.toFixed(4)} over the fog's luma`);
+      expect(at32).toBeGreaterThanOrEqual(0.05);
+    }
+    const gone = luma(coreOnScreen(route, CORE_I, haloAt(route), fogLeft(FOG_TAIL.to / d, d, FOG_TAIL), G, fog, e, z())) - bare;
+    expect(Math.abs(gone)).toBeLessThanOrEqual(1 / 255);
+  }
+  expect(FOG_TAIL.to / d).toBeLessThan(35);
+});
+
+test('the story\'s core passes the same disc rule (C4, H13): a plain emissive sphere, its disc uniform (coreOnScreen), at 10 m and 20 m on both routes', () => {
+  // Read from storyProps.ts's own core material: a change to the story's core, or to the night, fails here. A failure is
+  // never answered by widening this test: it is H13's patch, offered to the story session.
+  const core = storyCore(), I = core.emissiveIntensity, SC: Rgb = [core.emissive.r, core.emissive.g, core.emissive.b];
+  expect(core.emissive.getHex()).toBe(CORE_COLOR);
+  for (const m of [10, 20]) {
+    const left = fogLeft(m, d, FOG_TAIL);
+    for (const route of ROUTES) {
+      const c = coreOnScreen(route, I, 0, left, SC, fog, e, z());
+      console.log(`the story's core (emissive ${I}), ${route}, ${m} m: ${ratios(c)}`);
+      expect(green(c), `${route} ${m} m: ${ratios(c)}`).toBe(true);
+    }
+    // High's: the grade (not in glow.ts's model) before OutputPass's ACES.
+    const g = composedPixel(I, left, SC, true);
+    console.log(`the story's core (emissive ${I}), composed and graded, ${m} m: ${ratios(g)}`);
+    expect(green(g), `composed and graded ${m} m: ${ratios(g)}`).toBe(true);
+  }
+});
+
+test('the summed glow still holds at the tuned values: glowPeak(CRACK) ≤ 1 (H4)', () => {
+  expect(glowPeak(CRACK)).toBeLessThanOrEqual(1);
+  expect(glowPeak({ ...CRACK, wrap: 0 })).toBeLessThanOrEqual(1); // Low's (simple): the wrap dropped
+  const s = stoneGlow(false, []);
+  expect(glowPeak({ near: s[0], fall: s[1], wrap: s[2], floor: s[3] })).toBe(glowPeak(CRACK));
 });
 
 test('glow.ts\'s per-call functions allocate nothing: no array, object or closure between `// ---- per call` and `// ---- end of per call`', () => {

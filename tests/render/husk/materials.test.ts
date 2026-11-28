@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { LOOK_DEVICE } from '../../../src/dev/look';
-import { STOCK_TONEMAPPING } from '../../../src/render/gfx/fogFirst';
+import { FOG_FIRST_TONEMAPPING, FOG_TAIL, STOCK_TONEMAPPING } from '../../../src/render/gfx/fogFirst';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y } from '../../../src/render/husk/pure/frame';
@@ -369,11 +369,30 @@ describe('the core and the halo', () => {
     expect(halo.vertexShader).toContain('uniform float fogDensity;');
     expect(halo.vertexShader).toContain(HALO_FOG);
     expect(halo.vertexShader).toContain('vAtt = haloFog( z );');
-    // HALO_FOG is three's FogExp2 factor at the view depth: fogLeft without a tail (Task 8 adds FOG_TAIL here).
+    // HALO_FOG is three's FogExp2 factor at the view depth, short of the tail (Task 8's tail: the next test).
     const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
-    const haloFog = new Function('fogDensity', 'z', body) as (d: number, z: number) => number;
-    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z)).toBeCloseTo(fogLeft(z, d, null), 12);
+    const haloFog = new Function('fogDensity', 'z', 'smoothstep', body) as (d: number, z: number, s: typeof smoothstep) => number;
+    for (const [d, z] of [[0.0582, 10], [0.0582, 20], [0.03, 31], [0.00025, 5]]) expect(haloFog(d, z, smoothstep)).toBeCloseTo(fogLeft(z, d, null), 12);
     expect(HALO_FOG).toMatch(/^float haloFog\( float z \) \{/);
+  });
+
+  test('the halo fades as the core does: its attenuation is fogLeft with FOG_TAIL\'s two numbers', () => {
+    const { halo, core } = huskMaterials();
+    // FOG_TAIL written in as constants (no new uniform), the same two numbers fog first's chunk fades the core by.
+    expect(HALO_FOG).toContain(`* ( 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(FOG_TAIL.to)}, x ) )`);
+    expect(FOG_FIRST_TONEMAPPING).toContain(`smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * vFogDepth )`);
+    expect(halo.vertexShader).toContain(HALO_FOG);
+    expect(Object.keys(halo.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI', 'uSize']);
+    // The shader's own function, run: fogLeft(z, density, FOG_TAIL) at every depth, through the tail and past it.
+    const body = /\{([\s\S]*)\}/.exec(HALO_FOG)![1].replace(/\bfloat\s+/g, 'let ').replace(/\bexp\(/g, 'Math.exp(');
+    const haloFog = new Function('fogDensity', 'z', 'smoothstep', body) as (d: number, z: number, s: typeof smoothstep) => number;
+    const night = 0.05824;
+    for (const [d, z] of [[night, 3], [night, 10], [night, 20], [night, 31.7], [night, 32], [night, 33.5], [night, 34.8], [night, 40], [0.03, 31], [0.00025, 5]]) {
+      expect(haloFog(d, z, smoothstep), `${d} at ${z} m`).toBeCloseTo(fogLeft(z, d, FOG_TAIL), 12);
+    }
+    expect(haloFog(night, FOG_TAIL.to / night, smoothstep)).toBe(0); // gone where the core is
+    expect(fogLeft(FOG_TAIL.to / night, night, FOG_TAIL)).toBe(0);
+    expect(core.fragmentShader).toContain('#include <tonemapping_fragment>'); // the core takes the tail through fog first's chunk
   });
 
   test('the halo has fog uniforms to write: fogColor, fogDensity, fogNear and fogFar are its own clones, not UniformsLib\'s objects', () => {

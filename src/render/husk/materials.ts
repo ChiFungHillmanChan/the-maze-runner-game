@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Aware } from '../gfx/aware';
-import { STOCK_TONEMAPPING } from '../gfx/fogFirst';
+import { FOG_TAIL, STOCK_TONEMAPPING } from '../gfx/fogFirst';
 import type { HUSK_SETS } from '../gfx/paint/huskSets';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
@@ -215,13 +215,13 @@ void main() {
 }`;
 
 /**
- * The halo's fog: what three's FogExp2 leaves of it at view depth z, the core's own factor (H6).
- * THE SEAM for FOG_TAIL (stage 1b Task 8, not merged here): Task 8 multiplies the tail in here, `* ( 1.0 - smoothstep( from,
- * to, x ) )` with FOG_TAIL written in as constants (glow.ts's fogLeft), and nowhere else.
+ * The halo's fog: what three's FogExp2 leaves of it at view depth z, times fog first's tail (FOG_TAIL, written in as
+ * constants), so the halo fades out as the core does, whose fog first's chunk takes the same two numbers (H6; glow.ts's
+ * fogLeft, its twin). No uniform of its own.
  */
 export const HALO_FOG = `float haloFog( float z ) {
   float x = fogDensity * z;
-  return exp( - x * x );
+  return exp( - x * x ) * ( 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(FOG_TAIL.to)}, x ) );
 }`;
 
 /**

@@ -11,8 +11,11 @@ export type GlowTerms = Readonly<{ near: number; fall: number; wrap: number; flo
 /** Fog first's tail, in units of density × metres (FOG_TAIL, stage 1b Task 8). */
 export type FogTail = Readonly<{ from: number; to: number }>;
 
-/** The core's radiance at the pulse's peak, as CORE_COLOR × CORE_I. Task 8 sets it (H5, C4). */
-export const CORE_I = 1.1;
+/**
+ * The core's radiance at the pulse's peak, as CORE_COLOR × CORE_I (H5, C4; Task 8): today's core emissive (render/husk.ts,
+ * 1.3 since stage 1b Task 8), never above it, and the disc rule holds there on both routes at 10 m and 20 m on the night.
+ */
+export const CORE_I = 1.3;
 /** The stone's glow, as shares of the core's radiance: look C's sGlow [2.4, 0.26, 2.0, 0.01] over its core's 2.8 (H4); fall is metres. */
 export const CRACK = { near: 0.857, fall: 0.26, wrap: 0.714, floor: 0.0036 } as const;
 /** The root's: look C's rGlow [0, 0.1, 0.8, 0]: no crack light, the core's wrap only. */
