@@ -7,6 +7,7 @@ import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/
 import { Game, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
+import { PeopleSystem } from '../../src/game/people';
 import { RunnerSystem } from '../../src/game/runner';
 import { startSave, type FlowEvent } from '../../src/game/runFlow';
 import type { RunSystem, StepFrame } from '../../src/game/system';
@@ -232,7 +233,12 @@ const fakes = vi.hoisted(() => {
    * wants (the story's own: `real`). `made` counts the sets built.
    */
   const story = { make: null as (() => unknown[]) | null, real: null as unknown as () => unknown[], made: 0 };
-  return { Ui, Input, Control, Overlay, Names, freed, story };
+  /**
+   * The scene kits made, each with how often it was disposed; with `finish` on, a kit binds the renderer's Finish as
+   * createScene does, compiles through it and unbinds it at dispose (a build that throws, jtidy).
+   */
+  const kits = { made: [] as { renderer: unknown; disposed: number }[], finish: false, throwOnDispose: false };
+  return { Ui, Input, Control, Overlay, Names, freed, story, kits };
 });
 
 vi.mock('../../src/story/beats/index', async (orig) => {
@@ -258,6 +264,7 @@ vi.mock('../../src/audio/soundscape', async (orig) => ({
 }));
 vi.mock('../../src/render/scene', async (orig) => {
   const THREE = await import('three');
+  const { Finish } = await import('../../src/render/gfx/finish');
   return {
     ...(await orig<object>()),
     createScene: (renderer: { render(s: unknown, c: unknown): void; compileAsync(s: unknown, c: unknown): Promise<unknown> }, start: unknown) => {
@@ -266,12 +273,21 @@ vi.mock('../../src/render/scene', async (orig) => {
       scene.background = new THREE.Color();
       const camera = new THREE.PerspectiveCamera();
       scene.add(camera);
+      const made = { renderer, disposed: 0 };
+      fakes.kits.made.push(made);
+      const finish = fakes.kits.finish ? Finish.for(renderer as unknown as THREE.WebGLRenderer) : null;
+      finish?.bind(scene, camera, { night: 0, dim: 1, sun: 1 });
       return {
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
-        placeEye() {}, dispose() {},
+        placeEye() {},
+        dispose() {
+          made.disposed++;
+          finish?.unbind();
+          if (fakes.kits.throwOnDispose) throw new Error('the kit would not go');
+        },
         draw: () => renderer.render(scene, camera),
-        compile: () => renderer.compileAsync(scene, camera),
+        compile: () => (finish ? finish.compile(() => renderer.compileAsync(scene, camera)) : renderer.compileAsync(scene, camera)),
       };
     },
   };
@@ -369,6 +385,9 @@ afterEach(() => {
   fakes.freed.splice(0);
   fakes.story.make = null;
   fakes.Names.last = null;
+  fakes.kits.made.splice(0);
+  fakes.kits.finish = false;
+  fakes.kits.throwOnDispose = false;
 });
 
 /** A run system that records the frames it steps on and the dawns it hears. */
@@ -668,6 +687,99 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
       expect(frames).toHaveLength(1); // and no frame has run: the first is still asked for
     });
   }
+});
+
+describe('a build that throws (jank-yard review, Minor 1; jtidy)', () => {
+  test('a throw after the scene kit is made (a late system, the story here) frees the kit alone and is rethrown as it was: the Finish unbound, nothing in play, and the warm the early compile asked for draws nothing over the title', async () => {
+    const { Finish } = await import('../../src/render/gfx/finish');
+    const { inPlay } = await import('../../src/render/gfx/inPlay');
+    const { MainWarm } = await import('../../src/render/gfx/mainWarm');
+    const { ShadowWarm } = await import('../../src/render/gfx/shadowWarm');
+    const main = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation(() => true);
+    const shadow = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(() => true);
+    const unbind = vi.spyOn(Finish.prototype, 'unbind');
+    const broken = new Error('a late system threw');
+    fakes.kits.finish = true;
+    fakes.story.make = () => {
+      throw broken;
+    };
+    try {
+      expect(inPlay()).toBe(false);
+      let thrown: unknown = null;
+      try {
+        rig();
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBe(broken); // unchanged
+      expect(fakes.kits.made).toHaveLength(1);
+      const [kit] = fakes.kits.made;
+      expect(kit.disposed).toBe(1);
+      expect(unbind.mock.contexts).toEqual([Finish.for(kit.renderer as THREE.WebGLRenderer)]);
+      expect(inPlay()).toBe(false); // the texture bank paints on the title again
+      expect(fakes.freed).toEqual([]); // the other systems built before the throw are not disposed: the people and the kit alone
+      const shadowsInBuild = shadow.mock.calls.length;
+      await new Promise((go) => setTimeout(go, 0)); // the build's task is over: its warm, asked by the early compile
+      expect(main).not.toHaveBeenCalled(); // nothing drawn over the title
+      expect(shadow).toHaveBeenCalledTimes(shadowsInBuild);
+      expect(frames).toEqual([]); // and no frame asked for
+    } finally {
+      main.mockRestore();
+      shadow.mockRestore();
+      unbind.mockRestore();
+    }
+  });
+});
+
+describe('a build that throws, and what it frees (jtidy review 1, Important 2)', () => {
+  const broken = new Error('a late system threw');
+  /** The build's throw, caught: what rig() threw. */
+  function failedBuild(over: Parameters<typeof rig>[0] = {}): unknown {
+    fakes.story.make = () => {
+      throw broken;
+    };
+    try {
+      rig(over);
+    } catch (e) {
+      return e;
+    }
+    return null;
+  }
+
+  test('a throw after the people are made ends them, before the kit: their kit landing later builds nothing and compiles nothing', async () => {
+    let land!: (kit: unknown) => void;
+    const characters = new Promise((go) => (land = go));
+    const people = vi.spyOn(PeopleSystem.prototype, 'dispose');
+    try {
+      expect(failedBuild({ characters })).toBe(broken);
+      expect(people).toHaveBeenCalledOnce();
+      const [kit] = fakes.kits.made;
+      expect(kit.disposed).toBe(1);
+      const renderer = kit.renderer as { compiled: number };
+      const compiles = renderer.compiled;
+      land({ bodies: new Map(), clips: new Map() }); // the kit comes in: a slow connection, a weak device (C8)
+      await new Promise((go) => setTimeout(go, 0));
+      expect(renderer.compiled).toBe(compiles); // the dead run's scene is compiled again nowhere
+    } finally {
+      people.mockRestore();
+    }
+  });
+
+  test("a dispose that throws on the way, the kit's, the people's or both, is swallowed: both are tried, and the build's own error is the one thrown", () => {
+    for (const which of ['kit', 'people', 'both'] as const) {
+      fakes.kits.made.splice(0);
+      fakes.kits.throwOnDispose = which !== 'people';
+      const people = vi.spyOn(PeopleSystem.prototype, 'dispose');
+      if (which !== 'kit') people.mockImplementation(() => { throw new Error('the people would not go'); });
+      try {
+        expect(failedBuild(), which).toBe(broken);
+        expect(people, which).toHaveBeenCalledOnce();
+        expect(fakes.kits.made.map((k) => k.disposed), which).toEqual([1]); // the kit after the people, whatever they did
+      } finally {
+        people.mockRestore();
+      }
+    }
+  });
 });
 
 describe('the run follows the GraphicsController', () => {
