@@ -9,6 +9,7 @@ import type { ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
 import { CAST, type NpcId } from '../people/cast';
+import { COURSE } from '../people/runnerPlaces';
 import { PeopleSim } from '../people/sim';
 import { EYE_LINE } from '../render/characters';
 import type { GraphicsView } from '../render/gfx/controller';
@@ -51,7 +52,8 @@ export type ShotName =
   | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
-  | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow';
+  | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
+  | 'story-post' | 'story-post-course';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -72,6 +74,12 @@ export const NIGHT_TODAY_VIEWS = [
 export const T8_PREVIEWS = ['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow'] as const satisfies readonly ShotName[];
 
 /**
+ * Stage 2 Task 13's story views, before and after the base's swap: the runner test's intro (testIntro) from its camera
+ * at the start post (act1's POST_VIEW), on Mara's face and then down the course. Appended after T8_PREVIEWS.
+ */
+export const T13_VIEWS = ['story-post', 'story-post-course'] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -87,6 +95,7 @@ export const SHOTS: readonly ShotName[] = [
   'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
+  ...T13_VIEWS,
 ];
 
 /**
@@ -580,6 +589,9 @@ const SCENE_WAIT_MS = 60_000;
 const SHAFT_AT = 4;
 const DARK_AT = 8;
 const ENDING_AT = 2.6;
+/** testIntro's seconds on Mara's face from POST_VIEW, and looking down the course from it (story/scenes/act1). */
+const POST_FACE_AT = 5;
+const POST_COURSE_AT = 9.5;
 /** How far past the exit's wall the ending's `beyond` anchor lies, as story/beats/final.ts has it (BEYOND_METRES). */
 const BEYOND_METRES = 8;
 /** The trap's burn scene (huskBurns) a second after the core drops (its 6.6 s), the camera still at the trap's back. */
@@ -1349,6 +1361,15 @@ function views(): Record<ShotName, View> {
     'husk-burns': huskBurns(NIGHT),
     'ember-gate': emberGate(EMBER),
     'ember-burrow': emberBurrow(EMBER),
+    // Task 13's: the runner test's intro at its post, as the story cues it (its site the course's post).
+    'story-post': async (game) => {
+      await jump(game, AFTERNOON);
+      return filmScene(game, { id: 'testIntro', site: { site: COURSE.post } }, POST_FACE_AT);
+    },
+    'story-post-course': async (game) => {
+      await jump(game, AFTERNOON);
+      return filmScene(game, { id: 'testIntro', site: { site: COURSE.post } }, POST_COURSE_AT);
+    },
   };
 }
 
