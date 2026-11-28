@@ -15,6 +15,7 @@ test('look=maze goes to the maze look page; look=1 still goes to the base one', 
   expect(lookRoute('/?look=1')).toBe('/baselook.html?look=1');
   expect(lookRoute('/mazelook.html?look=maze')).toBeNull();
   expect(lookRoute('/?look=nothing')).toBeNull();
+  expect(lookRoute('/?x=overlook=1')).toBeNull(); // the server's prefilter lets it through; lookRoute reads the query's own keys
 });
 
 test('the dev server hands any look= request to lookRoute, not only look=1 (the rule stays lookRoute\'s)', () => {
