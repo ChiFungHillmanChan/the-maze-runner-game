@@ -23,7 +23,10 @@ import { completeMission } from '../story/missions';
 import type { SceneCall } from '../story/scene';
 import { SCENES } from '../story/scenes';
 import { trapCellOk } from '../story/sites';
+import * as THREE from 'three';
+import type { MazeMeshes } from '../render/maze';
 import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
+import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 
 // The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
 // Game on the benchmark's seed in slot 3 at a fixed preset, as the benchmark plays, put in one view after another (the
@@ -413,6 +416,12 @@ export interface ShotReading extends Luma {
   /** The luma of each of the view's crops (R8-1), by name, and the canvas pixels it was read on; none for a view with no crops. */
   crops?: Record<string, CropReading>;
   /**
+   * A corridor view's frame read without the maze's pieces as well (stage 3 Task 14, the controller's ruling on
+   * corridor-night's p10): its luma with every cell a piece covers, as the frame shows it, left out (maskedLuma, on a
+   * PieceMask of pieceMeshes), and the share of cells kept. Absent for every other view.
+   */
+  masked?: Luma & { kept: number };
+  /**
    * A view with crops: each crop's mean luma and colour averaged over PULSE_MS of frames after the settling, one period
    * of a Husk's core pulse, so a crop a core lights does not read the pulse's phase (F1-3); `frames` is how many.
    */
@@ -449,6 +458,114 @@ export function rgbOf(rgba: Uint8ClampedArray): Rgb {
   const sum = [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) sum[k] += rgba[4 * i + k];
   return [round4(sum[0] / n / 255), round4(sum[1] / n / 255), round4(sum[2] / n / 255)];
+}
+
+/**
+ * The luma of a `w` x `h` RGBA frame (lumaOf) with the cells a mask covers left out, and the share of the cells kept, to
+ * 4 places. `mask` is `mw` x `mh`, one byte a pixel (1 in), rows top-down, as lookMask's MaskPass reads it at the
+ * canvas's size over the same picture; a frame cell goes if any mask pixel in it is in, so a piece's edge, which the small
+ * frame blends with what stands behind it, goes too.
+ */
+export function maskedLuma(rgba: Uint8ClampedArray, w: number, h: number, mask: Uint8Array, mw: number, mh: number): Luma & { kept: number } {
+  const hit = new Uint8Array(w * h);
+  for (let y = 0; y < mh; y++) {
+    const row = Math.floor((y * h) / mh) * w;
+    for (let x = 0; x < mw; x++) if (mask[y * mw + x]) hit[row + Math.floor((x * w) / mw)] = 1;
+  }
+  const keep: number[] = [];
+  for (let i = 0; i < w * h; i++) if (!hit[i]) keep.push(i);
+  const out = new Uint8ClampedArray(4 * keep.length);
+  keep.forEach((c, k) => out.set(rgba.subarray(4 * c, 4 * c + 4), 4 * k));
+  return { ...lumaOf(out), kept: round4(keep.length / (w * h)) };
+}
+
+/** What pieceMeshes reads of the maze's meshes. */
+export type MazePieces = Pick<MazeMeshes, 'gateLeaves' | 'vaultDoors' | 'coreDoor' | 'vaultGlyphs' | 'coreGlyph'> & { locks: { mesh: THREE.Mesh } };
+
+/**
+ * The maze's pieces, as F-7 has them keep today's colours: the gate leaves, the vault doors, the core door, the lock
+ * slabs and the plaques over the doors (every mesh of a glyph's but its marks, which glow in their own material).
+ */
+export function pieceMeshes(maze: MazePieces): THREE.Mesh[] {
+  const plaques = [...maze.vaultGlyphs, maze.coreGlyph].flatMap((g) => [...maskMeshes(g.group), ...maskMeshes(g.inner)].filter((m) => !g.marks.includes(m)));
+  return [...maze.gateLeaves, ...maze.vaultDoors, maze.coreDoor, maze.locks.mesh, ...plaques];
+}
+
+/**
+ * What can stand in front of a piece in the frame: every mesh under `root` drawn as `layers` sees it (visible, on one of
+ * its layers) that writes colour and depth and is neither see-through nor cut out (transparent, alphaTest), less the
+ * `pieces`. So a mist sheet, a curtain of ivy or the sky does not hide a piece in the mask, and a wall or a Husk does.
+ */
+export function maskOccluders(root: THREE.Object3D, pieces: readonly THREE.Mesh[], layers: THREE.Layers): THREE.Mesh[] {
+  const skip = new Set<THREE.Object3D>(pieces), out: THREE.Mesh[] = [];
+  root.traverseVisible((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || skip.has(m) || !m.layers.test(layers)) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    if (mats.every((x) => x.visible && !x.transparent && !(x.alphaTest > 0) && x.depthWrite && x.colorWrite)) out.push(m);
+  });
+  return out;
+}
+
+/** The layer a PieceMask's occluders draw on: no layer the game uses (shadowWarm's WARM_LAYER is 30, lookMask's MASK_LAYER 31). */
+const OCCLUDER_LAYER = 29;
+
+/**
+ * The maze's pieces as the frame shows them (ShotReading.masked), after lookMask's MaskPass (stage 5 Task 8): a draw of
+ * its own at the canvas's size, into a target of its own (the canvas is left as drawn). What can stand in front of the
+ * pieces (maskOccluders) is drawn black first, then the pieces white through its depth, so a piece behind a wall is not
+ * in the mask. No fog, background or shadow update; it puts back everything it changed.
+ */
+class PieceMask {
+  private readonly target = new THREE.WebGLRenderTarget(1, 1);
+  private readonly black = new THREE.MeshBasicMaterial({ color: 0x000000, fog: false, toneMapped: false });
+  private readonly white = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide, toneMapped: false });
+  private rgba = new Uint8Array(4);
+
+  constructor(private readonly renderer: THREE.WebGLRenderer) {}
+
+  /** `pieces` as `camera` sees them in `scene`: a w x h mask, one byte a pixel (1 a piece's), rows top-down, as MaskPass's. */
+  read(scene: THREE.Scene, camera: THREE.Camera, pieces: readonly THREE.Mesh[]): Uint8Array {
+    const r = this.renderer, { width: w, height: h } = r.domElement;
+    if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h);
+    if (this.rgba.length !== 4 * w * h) this.rgba = new Uint8Array(4 * w * h);
+    const occluders = maskOccluders(scene, pieces, camera.layers);
+    const undo = onMaskLayer(pieces);
+    for (const o of occluders) o.layers.enable(OCCLUDER_LAYER);
+    const layers = camera.layers.mask, override = scene.overrideMaterial, background = scene.background;
+    const before = r.getRenderTarget(), clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    const shadows = r.shadowMap.autoUpdate, autoClear = r.autoClear;
+    try {
+      scene.background = null;
+      r.shadowMap.autoUpdate = false;
+      r.autoClear = false;
+      r.setRenderTarget(this.target);
+      r.setClearColor(0x000000, 1);
+      r.clear();
+      camera.layers.set(OCCLUDER_LAYER);
+      scene.overrideMaterial = this.black;
+      r.render(scene, camera);
+      camera.layers.set(MASK_LAYER);
+      scene.overrideMaterial = this.white;
+      r.render(scene, camera);
+      r.readRenderTargetPixels(this.target, 0, 0, w, h, this.rgba);
+    } finally {
+      camera.layers.mask = layers;
+      scene.overrideMaterial = override;
+      scene.background = background;
+      r.shadowMap.autoUpdate = shadows;
+      r.autoClear = autoClear;
+      r.setClearColor(clear, alpha);
+      r.setRenderTarget(before);
+      for (const o of occluders) o.layers.disable(OCCLUDER_LAYER);
+      undo();
+    }
+    const mask = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) if (this.rgba[4 * (y * w + x)] > 127) mask[(h - 1 - y) * w + x] = 1; // the target's rows are bottom-up
+    }
+    return mask;
+  }
 }
 
 /**
@@ -666,6 +783,8 @@ const stand = (game: Game, x: number, z: number, yaw: number, pitch: number): vo
 const viewCrops = new Map<string, () => readonly WorldPoint[]>();
 /** Which of the view's crops are read as the disc inscribed in their box (discOf, inDisc), not the whole box. */
 const discCrops = new Set<string>();
+/** The meshes the view's frame is read without as well (ShotReading.masked), if it asks; each view starts with none. */
+let viewMask: (() => readonly THREE.Mesh[]) | null = null;
 
 /** The corners of a box `half` m each side of (x, z) along (ux, uz), from `y0` m up to `y1` m: one face of it. */
 function face(x: number, z: number, ux: number, uz: number, half: number, y0: number, y1: number): WorldPoint[] {
@@ -783,6 +902,13 @@ const corridor = (tp: TimePoint, lantern = false): View => async (game) => {
   if (tp.phase !== 'night') return;
   for (let i = 0; i < CORRIDOR_HUSKS; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
   game.night.lanternOn = lantern;
+};
+
+/** `view`, its frame read without the maze's pieces as well (ShotReading.masked). */
+const withoutPieces = (view: View): View => async (game) => {
+  const after = await view(game);
+  viewMask = () => pieceMeshes(game.maze);
+  return after;
 };
 
 const AWAY: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
@@ -1295,10 +1421,10 @@ function views(): Record<ShotName, View> {
     'base-afternoon': base(AFTERNOON),
     'base-dusk': base(DUSK),
     'base-night': base(NIGHT),
-    'corridor-afternoon': corridor(AFTERNOON),
-    'corridor-dusk': corridor(DUSK),
-    'corridor-night': corridor(NIGHT),
-    'corridor-night-lantern': corridor(NIGHT, true),
+    'corridor-afternoon': withoutPieces(corridor(AFTERNOON)),
+    'corridor-dusk': withoutPieces(corridor(DUSK)),
+    'corridor-night': withoutPieces(corridor(NIGHT)),
+    'corridor-night-lantern': withoutPieces(corridor(NIGHT, true)),
     'hide-night': hide(NIGHT),
     // Inside the lift shaft: the trailer, the car on its way up.
     shaft: async (game) => {
@@ -1462,6 +1588,7 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
   const crop = Object.assign(canvas.ownerDocument.createElement('canvas'), { width: CROP_MAX, height: CROP_MAX });
   const cropCtx = crop.getContext('2d', { willReadFrequently: true });
   if (!ctx || !cropCtx) throw new Error('no 2D canvas to read the luma with');
+  let pieceMask: PieceMask | null = null;
   /** The view's crops: each one's box of the canvas as the camera stood for this frame, drawn down to CROP_MAX at most. */
   const crops = (): Record<string, CropReading> | undefined => {
     if (viewCrops.size === 0) return undefined;
@@ -1488,6 +1615,12 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
     const luma = lumaOf(data);
     const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, reads: reads(luma) };
     if (programsBefore !== null) reading.programs = { before: programsBefore, after: programCount(game) };
+    if (viewMask) { // after the frame's counts: the mask's own draw is not the frame's
+      const r = game.view.renderer;
+      pieceMask ??= new PieceMask(r);
+      const mask = pieceMask.read(game.view.scene, game.view.camera, viewMask());
+      reading.masked = maskedLuma(data, LUMA_W, LUMA_H, mask, r.domElement.width, r.domElement.height);
+    }
     const c = crops();
     return c ? { ...reading, crops: c } : reading;
   };
@@ -1556,6 +1689,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       viewCrops.clear();
       discCrops.clear();
       programsBefore = null;
+      viewMask = null;
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
         await taken(name, await settle(read));

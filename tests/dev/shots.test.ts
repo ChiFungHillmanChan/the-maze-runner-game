@@ -10,7 +10,7 @@ import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  type ShotReading,
+  maskOccluders, maskedLuma, pieceMeshes, type ShotReading,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -472,4 +472,77 @@ test('project: straight ahead is the middle of the frame, a point behind the len
   expect(mid.nx).toBeCloseTo(0, 9); expect(mid.ny).toBeCloseTo(0, 9); expect(mid.depth).toBeCloseTo(5, 9);
   expect(project(eye, 1.6, 0, 5, 1.7)).toBeNull();
   expect(project(eye, 1.6, 3, -5, 1.7)!.nx).toBeGreaterThan(0); // east of a north-facing eye is the right
+});
+
+describe('the piece mask (stage 3 Task 14: corridor-night p10 read without the pieces, the controller\'s ruling)', () => {
+  /** A w x h RGBA frame, each pixel grey `v(x, y)` (0..255). */
+  const grey = (w: number, h: number, v: (x: number, y: number) => number): Uint8ClampedArray => {
+    const out = new Uint8ClampedArray(4 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out.set([v(x, y), v(x, y), v(x, y), 255], 4 * (y * w + x));
+    return out;
+  };
+
+  test('maskedLuma: a frame with no mask in reads as lumaOf does, every cell kept', () => {
+    const frame = grey(4, 2, (x) => x * 60);
+    expect(maskedLuma(frame, 4, 2, new Uint8Array(8 * 4), 8, 4)).toEqual({ ...lumaOf(frame), kept: 1 });
+  });
+
+  test('maskedLuma: the frame\'s cells a mask pixel falls in are left out, at the mask\'s own scale', () => {
+    // a 4 x 2 frame, its right column black (the dark piece); the mask is 8 x 4, one pixel in at the right column's top cell
+    // and one at its bottom cell: both cells go, and the p10 is the rest's
+    const frame = grey(4, 2, (x) => (x === 3 ? 0 : 100 + x * 50));
+    const mask = new Uint8Array(8 * 4);
+    mask[0 * 8 + 7] = 1; // top-right cell (x 6..7, y 0..1)
+    mask[3 * 8 + 6] = 1; // bottom-right cell (x 6..7, y 2..3)
+    const kept = grey(3, 2, (x) => 100 + x * 50);
+    expect(maskedLuma(frame, 4, 2, mask, 8, 4)).toEqual({ ...lumaOf(kept), kept: 0.75 });
+    expect(lumaOf(frame).p10).toBe(0);
+    expect(maskedLuma(frame, 4, 2, mask, 8, 4).p10).toBeGreaterThan(0.39);
+  });
+
+  test('maskedLuma: a mask over the whole frame keeps nothing', () => {
+    expect(maskedLuma(grey(2, 2, () => 9), 2, 2, new Uint8Array(4).fill(1), 2, 2)).toEqual({ mean: 0, p10: 0, p90: 0, kept: 0 });
+  });
+
+  test('pieceMeshes: the gate leaves, the vault doors, the core door, the lock slabs and the plaques (F-7\'s pieces), not the marks', () => {
+    const box = new THREE.BoxGeometry(), mat = new THREE.MeshBasicMaterial();
+    const mesh = (name: string): THREE.Mesh => Object.assign(new THREE.Mesh(box, mat), { name });
+    const glyph = (n: string) => {
+      const group = new THREE.Group(), inner = new THREE.Group();
+      const marks = [mesh(`${n} mark`), mesh(`${n} inner mark`)];
+      group.add(mesh(`${n} plaque`), marks[0]);
+      inner.add(mesh(`${n} inner plaque`), marks[1]);
+      return { group, inner, marks, material: new THREE.MeshStandardMaterial(), pulsing: false };
+    };
+    const lock = Object.assign(new THREE.InstancedMesh(box, mat, 2), { name: 'lockSlabs' });
+    const maze = {
+      gateLeaves: [mesh('leaf 0'), mesh('leaf 1')], vaultDoors: [mesh('door 0')], coreDoor: mesh('core door'),
+      locks: { mesh: lock }, vaultGlyphs: [glyph('vault 0')], coreGlyph: glyph('core'),
+    };
+    expect(pieceMeshes(maze).map((m) => m.name).sort()).toEqual([
+      'core door', 'core inner plaque', 'core plaque', 'door 0', 'leaf 0', 'leaf 1', 'lockSlabs', 'vault 0 inner plaque', 'vault 0 plaque',
+    ]);
+  });
+
+  test('maskOccluders: what stands in front of a piece in the frame, so the mask is the pieces as seen, not through walls', () => {
+    const box = new THREE.BoxGeometry();
+    const mesh = (name: string, mat: Partial<THREE.MeshBasicMaterial> = {}): THREE.Mesh =>
+      Object.assign(new THREE.Mesh(box, Object.assign(new THREE.MeshBasicMaterial(), mat)), { name });
+    const root = new THREE.Group(), hidden = new THREE.Group();
+    const piece = mesh('piece');
+    const otherLayer = mesh('other layer');
+    otherLayer.layers.set(5);
+    hidden.visible = false;
+    hidden.add(mesh('in a hidden group'));
+    const walls = Object.assign(new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial(), 3), { name: 'walls' });
+    const husk = new THREE.SkinnedMesh(box, new THREE.MeshBasicMaterial());
+    husk.name = 'husk';
+    root.add(
+      walls, husk, piece, hidden, otherLayer,
+      mesh('mist sheet', { transparent: true }), mesh('ivy', { alphaTest: 0.5 }), mesh('sky', { depthWrite: false }),
+      mesh('no colour', { colorWrite: false }), Object.assign(mesh('off'), { visible: false }),
+      new THREE.Points(box, new THREE.PointsMaterial()),
+    );
+    expect(maskOccluders(root, [piece], new THREE.Layers()).map((m) => m.name).sort()).toEqual(['husk', 'walls']);
+  });
 });
