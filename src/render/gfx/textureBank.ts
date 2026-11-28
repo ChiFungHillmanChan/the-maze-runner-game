@@ -8,7 +8,8 @@ import type { PaintReply, PaintRequest } from './paintWorker';
 // a worker paints it, and it is put in the cache for the next start; else (no worker, or one that fails) it is painted on
 // this thread in short slices, in the page's idle moments. Whatever fails, prepare() goes on to the next way, and never
 // rejects. A worker slow to answer is waited for in the page's free time, not the wall clock's, and an answer that comes
-// after it was given up is still used. Every prepare's keys join one queue, got ready one at a time by one worker: a
+// after it was given up is still used; a worker whose late answer fits was only slow, and is asked again from the next
+// texture on, with more patience each time (WORKER_PATIENCE_MAX). Every prepare's keys join one queue, got ready one at a time by one worker: a
 // prepare while another is at work (the Surfaces' sets while main.ts's textures paint) never starts a second.
 
 export interface PaintWorker {
@@ -73,6 +74,14 @@ export function paintWait(key: PaintKey, shape: PaintShape = paintShape(key)): n
   return WORKER_PAINT_MS * Math.max(1, (shape.w * shape.h * shape.maps) / (512 * 512));
 }
 
+/**
+ * The most a worker's wait (paintWait) is multiplied by. A worker given up for being slow that then answers fit bytes
+ * comes back, and each such comeback doubles the waits of its later paints (x1, x2, x4, x8), up to this: a worker
+ * under steady load, missing every wait, would otherwise be replaced by slices on the game's thread and come back, over
+ * and over. A run's first worker starts at x1 (each prepare run starts its own).
+ */
+export const WORKER_PATIENCE_MAX = 8;
+
 /** A worker's answer to one paint: its bytes, or null for a failure or bytes of the wrong length. Never rejects. */
 type Answer = Promise<Uint8Array<ArrayBuffer> | null>;
 
@@ -100,6 +109,16 @@ function within(answer: Answer, ms: number): Promise<Uint8Array<ArrayBuffer> | n
 interface Listener {
   readonly ready: (data: Uint8Array<ArrayBuffer>) => void;
   readonly failed: (() => void) | undefined;
+}
+
+/**
+ * A worker given up for no answer in its wait, whose one outstanding paint is still to come. `back` is set once that
+ * answer arrives with bytes that fit (it was only slow); a failure or wrong bytes close it instead.
+ */
+interface Lent {
+  readonly worker: PaintWorker;
+  readonly close: () => void;
+  back: boolean;
 }
 
 /** A key being got ready: `done` resolves once it is in hand, has failed, or was let go (free). */
@@ -138,6 +157,7 @@ export class TextureBank {
   private readonly failed = new Set<PaintKey>();
   /** The keys asked for and not yet in hand: queued, or at work. */
   private readonly pending = new Map<PaintKey, Pending>();
+  private revivedCount = 0;
   /** The keys still to begin, in the order they were asked for. */
   private readonly queue: PaintKey[] = [];
   private pumping = false;
@@ -148,6 +168,11 @@ export class TextureBank {
 
   constructor(private readonly deps: BankDeps) {
     this.uploads = new UploadPacer(deps.draws ? () => deps.draws!() : null, deps.frame ? (fn) => deps.frame!(fn) : nextFrame);
+  }
+
+  /** How many times a worker given up for being slow came back (its late answer fit) and was asked again. */
+  get revived(): number {
+    return this.revivedCount;
   }
 
   /** Uploads wait while `held()` is true (main.ts: the graphics test measuring), so none is timed as a frame (UploadPacer.holdWhile). */
@@ -186,7 +211,8 @@ export class TextureBank {
     try {
       const cache = await this.deps.cache.catch(() => null);
       let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
-      let closeLate: (() => void) | null = null; // closes a worker given up on, once its answer is in or the run ends
+      let lent: Lent | null = null; // a worker given up on, with its answer still to come: it comes back, or is closed
+      let patience = 1; // what the worker's waits are multiplied by: doubled by each comeback, to WORKER_PATIENCE_MAX
       for (let key = this.queue.shift(); key !== undefined; key = this.queue.shift()) {
         const job = this.pending.get(key);
         if (!job) continue; // let go before its turn
@@ -199,27 +225,42 @@ export class TextureBank {
           } else {
             data = null;
             let late: Answer | null = null;
-            if (worker === undefined) worker = this.startWorker();
+            if (worker === undefined) {
+              worker = this.startWorker();
+            } else if (worker === null && lent?.back) {
+              // The worker given up on answered, in the right length: it was slow, not broken. Its one paint is over,
+              // so it is asked this key and no other is outstanding (it is asked one at a time, as ever): had its answer
+              // not come, `back` is not set, and this key goes to slices without asking.
+              worker = lent.worker;
+              lent = null;
+              patience = Math.min(WORKER_PATIENCE_MAX, patience * 2);
+              this.revivedCount++;
+            }
             if (worker) {
               let threw = false; // the worker is well; its painter threw
               const answer: Answer = worker.paint(key).then(
                 (d) => (fits(d, shape) ? d : null),
                 (e: unknown) => ((threw = e instanceof PainterError), null),
               );
-              const heard = await within(answer, paintWait(key, shape));
+              const heard = await within(answer, paintWait(key, shape) * patience);
               if (heard && heard !== NO_ANSWER) {
                 data = heard;
                 this.from.worker++;
               } else if (threw) {
                 throw new Error(`${key}: its painter threw in the worker`); // painted here it would throw the same
               } else {
-                // Not asked again. A failure or an answer of the wrong length closes it now. With no answer in its
+                // Not asked again for now. A failure or an answer of the wrong length closes it. With no answer in its
                 // wait it is kept open for that one, which this texture still takes if it comes while the slices
-                // paint it (a worker that was only slow): closed once it is in, or when the run ends.
+                // paint it: if it fits, the worker was only slow and comes back for a later key (`back`); else it is
+                // closed as the answer comes. A worker that never answers is closed when the run ends.
                 if (heard === NO_ANSWER) {
                   late = answer;
-                  closeLate = closeOnce(worker);
-                  void answer.then(closeLate);
+                  const one: Lent = { worker, close: closeOnce(worker), back: false };
+                  lent = one;
+                  void answer.then((d) => {
+                    if (d) one.back = true;
+                    else one.close();
+                  });
                 } else {
                   worker.close();
                 }
@@ -244,7 +285,7 @@ export class TextureBank {
         job.finish();
       }
       worker?.close();
-      closeLate?.();
+      lent?.close(); // a worker still out, or back too late for a key
     } finally {
       this.tookMs += this.deps.now() - since;
       this.pumping = false;
@@ -303,6 +344,7 @@ export class TextureBank {
     const parts: string[] = [];
     if (this.from.cache > 0) parts.push(`${this.from.cache} cached`);
     if (this.from.worker > 0) parts.push(`${this.from.worker} painted in a worker`);
+    if (this.revivedCount > 0) parts.push(`the worker came back ${this.revivedCount} ${this.revivedCount === 1 ? 'time' : 'times'} after a slow paint`);
     if (this.from.slices > 0) parts.push(`${this.from.slices} painted in slices on the page's thread`);
     return `${parts.join(', ') || 'none'} (${Math.round(this.tookMs)} ms)`;
   }
