@@ -11,7 +11,7 @@ import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyHooks } from '../../src/render/gfx/skyHook';
 import { fogDensity } from '../../src/render/gfx/skyLook';
-import { ENV_HEMI, HELD_DAY, heldIntensity } from '../../src/render/gfx/envPolicy';
+import { ENV_HEMI, HELD_DAY, HELD_NIGHT, heldIntensity } from '../../src/render/gfx/envPolicy';
 import { skyLight } from '../../src/render/gfx/skyLight';
 import { isHeld } from '../../src/render/gfx/unlit';
 import { PAGE_GLOW_KEY, pageGlowGainOf } from '../../src/render/gfx/pageGlow';
@@ -631,6 +631,28 @@ describe('the scene kit keeps the old Graphics row working', () => {
     }
     kit.dispose();
     expect(skyHooks.has(kit.scene)).toBe(false);
+  });
+
+  test('Task 8 F1-1: the lit lantern is as strong on screen at any dusk exposure as at night (intensity × exposure is the night\'s)', () => {
+    const { kit, fake } = rig('high');
+    const lantern = kit.camera.getObjectByName('lantern') as THREE.PointLight;
+    const lit = (at: TimePoint): { intensity: number; exposure: number } => {
+      const sky = skyAt(at);
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background); // the sky hook sets the exposure, as Game's frame does
+      kit.setLantern(true); // Game sets the lantern after applySky, every frame
+      return { intensity: lantern.intensity, exposure: fake.renderer.toneMappingExposure };
+    };
+    const night = lit(HELD_NIGHT);
+    expect(night.intensity).toBeCloseTo(12, 10); // the night's lantern is unchanged: LANTERN_INTENSITY, out to LANTERN_RANGE
+    const nightProduct = night.intensity * night.exposure;
+    for (const t of [0, 20, 45, 55.2]) { // EVENING, DUSK, EMBER and GLOAM: each its own exposure (MOONSET, at 60 s, has the night's)
+      const dusk = lit({ day: 1, phase: 'dusk', t });
+      expect(dusk.exposure).not.toBeCloseTo(night.exposure, 2);
+      expect(dusk.intensity * dusk.exposure).toBeCloseTo(nightProduct, 10);
+    }
+    kit.setLantern(false);
+    expect(lantern.intensity).toBe(0);
+    kit.dispose();
   });
 
   test('DisplayHold: a set that joins the scene is held, and one that joined deeper is held at the next compile, before the compile', () => {

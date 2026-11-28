@@ -63,13 +63,15 @@ export interface SceneKit {
    */
   draw(): void;
   /**
-   * Compiles every visible material in the scene for the target it is drawn into, and the Finish's passes, without
-   * waiting on each shader where the browser can (renderer.compileAsync, through the Finish). The compile itself runs
-   * within the call, so whatever is shown only meanwhile (NightFlow.warmUp) is compiled too, and a throw from it
-   * escapes; the promise resolves once the shaders are ready. Should it ever reject, the scene is compiled again
-   * plainly (renderer.compile), through the Finish as well. The compile fallback runs only after compileAsync rejects,
-   * outside warmUp's window, so it compiles only what is shown then. In three 0.187 it never rejects; recheck on a
-   * three upgrade. The first compile builds the light from the sky first (gfx/envLight), so its map is on the scene
+   * Compiles every material in the scene, a hidden mesh's too, for the target it is drawn into, and the Finish's
+   * passes, without waiting on each shader where the browser can (renderer.compileAsync, through the Finish). In three
+   * 0.187 the compile visits every mesh, shown or hidden (WebGLRenderer.compile's scene.traverse); only the lights it
+   * compiles against are the visible ones (traverseVisible). The compile itself runs within the call, so the lights
+   * shown only meanwhile (NightFlow.warmUp) are compiled against too, and a throw from it escapes; the promise resolves
+   * once the shaders are ready. Should it ever reject, the scene is compiled again plainly (renderer.compile), through
+   * the Finish as well. The compile fallback runs only after compileAsync rejects, outside warmUp's window, so it
+   * compiles against only the lights shown then, though still every mesh. In three 0.187 it never rejects; recheck on
+   * a three upgrade. The first compile builds the light from the sky first (gfx/envLight), so its map is on the scene
    * before the lit materials compile: behind the loading, as Game compiles before the first frame.
    */
   compile(): Promise<unknown>;
@@ -314,8 +316,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   lantern.position.set(...LANTERN_AT);
   camera.add(lantern);
   scene.add(camera);
+  // Night's strength on screen at any exposure (Task 8 F1-1): the sky's exposure scales the lantern's light with
+  // everything else, so it is divided out again, to the settled night's. One multiply on a uniform; no program changes.
+  const nightExposure = skyAt(HELD_NIGHT).exposure;
   const setLantern = (on: boolean): void => {
-    lantern.intensity = on ? LANTERN_INTENSITY : 0;
+    lantern.intensity = on ? (LANTERN_INTENSITY * nightExposure) / renderer.toneMappingExposure : 0;
   };
 
   const setFar = (far: number): void => {
