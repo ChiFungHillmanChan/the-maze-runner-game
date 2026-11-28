@@ -80,6 +80,26 @@ const HANG_OFF = 0.04, CLIMB_OFF = PLINTH_OUT + 0.03;
 /** A bare face's bit is its wall's shifted left four (pure/layout.ts). */
 const BARE_SHIFT = 4;
 
+/** What composeCorridor may change in the fixture: faces kept bare, and one zone for every maze cell. */
+export interface CorridorOpts {
+  /** Faces kept bare, as a run keeps a page's or a hide spot's: the plinth stands back, nothing in front, no ivy on it. */
+  readonly bare?: readonly Face[];
+  /**
+   * Every maze cell in this zone (a SECTORS index; the layout map's zone byte holds it plus one), the Yard's kept: the walls'
+   * tint and the stone's moss both follow it. Left out, each cell keeps the fixture's own zone.
+   */
+  readonly zone?: number;
+}
+
+/** `layout` with every maze cell's zone byte `zone` + 1 (the Yard's 0 kept): new bytes, the layout given left as it was. */
+function withZone(layout: MazeLayout, zone: number | undefined): MazeLayout {
+  if (zone === undefined) return layout;
+  if (!Number.isInteger(zone) || zone < 0 || zone >= SECTORS.length) throw new Error(`composeCorridor: no zone ${zone}`);
+  const cells = layout.cells.slice();
+  for (let i = 1; i < cells.length; i += 4) if (cells[i] !== 0) cells[i] = zone + 1;
+  return { ...layout, cells };
+}
+
 /** `layout` with `faces` kept bare and no ivy on them: new bytes, the layout given left as it was. */
 function withBare(layout: MazeLayout, faces: readonly Face[]): MazeLayout {
   if (faces.length === 0) return layout;
@@ -102,11 +122,13 @@ function wallZone(l: MazeLayout, x: number, z: number, alongX: boolean): number 
 /**
  * The mockup's corridor (the fixture layout) in look C on `s`'s sets (the session's by default), built as maze.ts will build
  * the maze: its 32 static walls chunked ('walls<chunk>'), each tinted as its zone; its curtains chunked ('ivy<chunk>'); the
- * flags ('floor'); and its look's near detail. `bare` keeps faces bare as a run keeps a page's or a hide spot's (the plinth
- * stands back, nothing stands in front, no ivy hangs on it). The group's name is 'mazeCorridor'.
+ * flags ('floor'); and its look's near detail. `opts.bare` keeps faces bare; `opts.zone` puts every maze cell in one zone,
+ * so the look page can stand the mockup's warm grey (SECTORS[0]) beside it and a run's zones keep their own. The group's
+ * name is 'mazeCorridor'.
  */
-export function composeCorridor(s: Surfaces = sessionSurfaces(), bare: readonly Face[] = []): MazeCorridor {
-  const fixture = fixtureLayout(), layout = withBare(fixture.layout, bare);
+export function composeCorridor(s: Surfaces = sessionSurfaces(), opts: CorridorOpts = {}): MazeCorridor {
+  const bare = opts.bare ?? [];
+  const fixture = fixtureLayout(), layout = withBare(withZone(fixture.layout, opts.zone), bare);
   const look = mazeLook(layout, s), group = new MazeCorridor(look);
   const kept = new Set(bare.map((f) => `${f.cell}${f.side}`));
 

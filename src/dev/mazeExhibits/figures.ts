@@ -6,7 +6,7 @@ import { buildHuskMesh } from '../../render/husk';
 import { composeCorridor } from '../../render/maze/compose';
 import { buildHideSpots, buildPage } from '../../render/props';
 import { makeTextures } from '../../render/textures';
-import { CORRIDOR_EYE, CORRIDOR_PITCH, CORRIDOR_YAW, mazeView } from './corridor';
+import { CORRIDOR_EYE, CORRIDOR_PITCH, CORRIDOR_YAW, LOOK_ZONE, mazeView } from './corridor';
 
 // The composed corridor (stage 3 Task 11) with what a player must tell apart in it (§5.9, R8-1), from the corridor view:
 // a person-sized capsule 8 m and another 18 m down the corridor (1.75 m tall, a plain grey-brown MeshStandardMaterial, the
@@ -27,7 +27,7 @@ export const HIDE: HideSpot = { id: 0, cell: cellIdx(MID, MID - 2), side: 'E' };
 export const PAGE: PagePlacement = { page: 1, cell: cellIdx(MID, MID - 1), side: 'W', vault: -1, held: false, hint: '' };
 
 export default mazeView('figures', CORRIDOR_EYE, CORRIDOR_YAW, CORRIDOR_PITCH, 20, () => {
-  const corridor = composeCorridor(undefined, [HIDE, PAGE]), tex = makeTextures();
+  const corridor = composeCorridor(undefined, { bare: [HIDE, PAGE], zone: LOOK_ZONE }), tex = makeTextures();
   const z = (down: number): number => CORRIDOR_EYE[2] - down;
 
   const body = new THREE.CapsuleGeometry(PERSON_R, PERSON_H - 2 * PERSON_R, 6, 16);

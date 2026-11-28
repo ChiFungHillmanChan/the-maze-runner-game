@@ -147,11 +147,30 @@ test('disposing the corridor frees its layout map, once (Review Focus 5)', () =>
 
 test('a face kept bare (a page\'s, a hide spot\'s) is bare in the look\'s layout, and no curtain hangs on it', () => {
   const page = { cell: cellIdx(MID, MID - 1), side: 'W' as const }, ivied = fixtureLayout().ivy[1]; // hanging on the west face at z = -20
-  const c = composeCorridor(new Surfaces('high', null), [page, { cell: ivied.cell, side: ivied.side }]);
+  const c = composeCorridor(new Surfaces('high', null), { bare: [page, { cell: ivied.cell, side: ivied.side }] });
   const [px, pz] = [MID, MID - 1];
   expect(wallOn(c.look.layout, px, pz, 'W')).toBe(true);
   expect(bareOn(c.look.layout, px, pz, 'W')).toBe(true); expect(bareOn(c.look.layout, px, pz, 'E')).toBe(false);
   expect(bareOn(g.look.layout, px, pz, 'W')).toBe(false); // the fixture itself is left as it was
   expect(countOf(c, 'ivy')).toBe(4);
   disposeObjects(c);
+});
+
+test('a zone given puts every maze cell in it: the walls take its tint and the stone its moss; the Yard and the fixture are left', () => {
+  const s = new Surfaces('high', null), fx = fixtureLayout().layout, c = new THREE.Color();
+  const ashen = composeCorridor(s, { zone: 0 }), want = stoneTint(SECTORS[0].wallColor, [0, 0, 0]);
+  // The zone byte (G, the zone + 1) is the one the stone's moss and the near detail read; every other byte is the fixture's.
+  for (let i = 0; i < fx.cells.length; i++) {
+    expect(ashen.look.layout.cells[i]).toBe(i % 4 === 1 && fx.cells[i] !== 0 ? 1 : fx.cells[i]);
+  }
+  for (const mesh of chunked(ashen, 'walls')) for (let i = 0; i < mesh.count; i++) {
+    mesh.getColorAt(i, c);
+    expect([c.r - want[0], c.g - want[1], c.b - want[2]].every((v) => Math.abs(v) < 1e-6)).toBe(true);
+  }
+  expect(zoneOf(fx, MID, MID)).toBe(2); expect(zoneOf(g.look.layout, MID, MID)).toBe(2); // the fixture and the default keep theirs
+  // With faces kept bare too: both hold.
+  const page = { cell: cellIdx(MID, MID - 1), side: 'W' as const }, both = composeCorridor(s, { zone: 0, bare: [page] });
+  expect(zoneOf(both.look.layout, MID, MID - 1)).toBe(1); expect(bareOn(both.look.layout, MID, MID - 1, 'W')).toBe(true);
+  for (const z of [-1, 0.5, SECTORS.length]) expect(() => composeCorridor(s, { zone: z }), `${z}`).toThrow(/no zone/);
+  disposeObjects(ashen); disposeObjects(both);
 });
