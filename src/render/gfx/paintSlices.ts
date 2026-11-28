@@ -9,15 +9,20 @@ export const SLICE_MS = 8, SLICE_STOP_MS = 6;
 /**
  * Paints `job` to the end in slices: each one waits for `rest()` (an idle moment of the page's), then steps the job
  * until it is done or SLICE_STOP_MS of `now()` have gone. The first slice waits too, so nothing is painted in the task
- * that asks.
+ * that asks. `job` may come as what makes it, which is called once, after the first rest: then nothing of the job (its
+ * output buffer, its painter's setup) is made in the task that asks either.
  */
-export async function paintSliced(job: PaintJob, now: () => number, rest: () => Promise<void>): Promise<Uint8Array<ArrayBuffer>> {
+export async function paintSliced(
+  job: PaintJob | (() => PaintJob), now: () => number, rest: () => Promise<void>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  let made: PaintJob | null = typeof job === 'function' ? null : job;
   for (;;) {
     await rest();
+    made ??= (job as () => PaintJob)();
     const from = now();
     let more: boolean;
-    do more = job.step();
+    do more = made.step();
     while (more && now() - from < SLICE_STOP_MS);
-    if (!more) return job.out;
+    if (!more) return made.out;
   }
 }

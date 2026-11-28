@@ -379,14 +379,13 @@ export class TextureBank {
   }
 
   /**
-   * Paints `key` in slices on this thread, counted in `from.slices`. `late` is the answer of a worker given up on for
-   * this texture: should it come first, of the right length, it is the texture's (counted in `from.worker`, or in
-   * `from.cache` when the worker read it there) and the slices stop (the one slice whose idle moment was already asked
-   * for still runs, and its work is dropped). Whichever comes first is taken and the other dropped, so the texture is
-   * settled once.
+   * Paints `key` in slices on this thread, counted in `from.slices`: its job too is made in the first slice, so no run
+   * in play pays for it (jank-yard review, Minor 5). `late` is the answer of a worker given up on for this texture:
+   * should it come first, of the right length, it is the texture's (counted in `from.worker`, or in `from.cache` when
+   * the worker read it there) and the slices stop (the one slice whose idle moment was already asked for still runs,
+   * and its work is dropped). Whichever comes first is taken and the other dropped, so the texture is settled once.
    */
   private paintHere(key: PaintKey, late: Answer | null): Promise<Uint8Array<ArrayBuffer>> {
-    const job = paintJob(key);
     return new Promise((done, fail) => {
       let over = false;
       let taken: () => void = NOTHING;
@@ -416,7 +415,8 @@ export class TextureBank {
           if (!this.playing()) return;
         }
       };
-      paintSliced(job, this.deps.now, rest).then(
+      // The job (the texture's buffer, its painter's setup) is made after the first rest, which returns off play only.
+      paintSliced(() => paintJob(key), this.deps.now, rest).then(
         (data) => take(data, 'slices'),
         (e: unknown) => {
           if (over) return; // the slices stopped for the worker's answer
