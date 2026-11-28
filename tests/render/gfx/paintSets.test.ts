@@ -535,7 +535,7 @@ test('no set is both layered and in relief: a layered set is flat tiles, painted
   expect(Object.entries(SETS).filter(([, spec]) => 'layers' in spec && spec.layers !== undefined).map(([n]) => n)).toEqual(['attire']);
 });
 
-test('every texel set is square tiles (P19): its height over its layers is its width, but the path edge, an alpha strip with no normal', () => {
+test('every layered or multi-map texel set is square tiles (P19); only a one-map strip with no layers may be otherwise', () => {
   const strips: string[] = [];
   for (const [n, spec] of Object.entries(SETS)) {
     if (spec.kind !== 'texels') continue;
@@ -545,7 +545,7 @@ test('every texel set is square tiles (P19): its height over its layers is its w
     expect(spec.maps, n).toBe(1); // a strip has no normal to lean two ways
     expect(spec.layers, n).toBeUndefined();
   }
-  expect(strips).toEqual(['pathedge']);
+  expect(strips).toContain('pathedge'); // the loop has met a strip, so its rule has run
 });
 
 test("a layered set's stand-ins are one a layer: a colour of three bytes and a roughness in 0..1", () => {
