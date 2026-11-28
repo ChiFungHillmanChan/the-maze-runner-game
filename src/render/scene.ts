@@ -464,6 +464,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {
+    // Warning: a new tier steps Texture quality too, as presetValues(tier).textures reaches Surfaces; nothing calls this in play.
     if (tier !== asked) {
       asked = tier;
       return applyGraphicsNow(presetValues(tier, DESKTOP), scale);
