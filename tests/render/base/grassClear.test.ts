@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { BASE_PROPS, TREES } from '../../../src/core/baseLayout';
-import { COURSE } from '../../../src/people/runnerPlaces';
+import { COURSE, COURSE_LINE_W } from '../../../src/people/runnerPlaces';
 import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
 import { SEAT } from '../../../src/render/characters';
 import { BLADE, grownShare, maskTexel, maskUv } from '../../../src/render/base/pure/grassField';
@@ -12,7 +12,6 @@ import { addSeats } from '../../../src/render/base/yard';
 import { FIRE_CLEAR, MASK_TEXELS, TRUNK_CLEAR, TRUNK_R, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { SETS } from '../../../src/render/gfx/paint/sets';
 import { paintAll } from '../../../src/render/gfx/painters';
-import { LINE_W } from '../../../src/render/runnerProps';
 
 // Where the composed base's grass must not stand (Task 11's carried fixes): through the fire's seats, or through a trunk.
 // Read from the painted mask as the grass's vertex shader reads it (grassField's grownShare: none where its own texel is
@@ -138,7 +137,7 @@ test('the forest keeps its grass: half height in the trunks\' shade, where the t
 
 test('no blade stands on the runner test\'s start line: within its half-width and a blade\'s bend of it (the player\'s guide)', () => {
   // The line lies across the course at startX, halfWidth either side of the course's line (render/runnerProps).
-  const { startX, line } = COURSE, half = CONFIG.RUNNER_TEST.halfWidth, r = LINE_W / 2 + BLADE.bend;
+  const { startX, line } = COURSE, half = CONFIG.RUNNER_TEST.halfWidth, r = COURSE_LINE_W / 2 + BLADE.bend;
   let worst = 0, n = 0;
   for (let z = line - half - r; z <= line + half + r + 1e-9; z += 0.02) {
     for (let x = startX - r; x <= startX + r + 1e-9; x += 0.02) {

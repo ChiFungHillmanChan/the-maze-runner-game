@@ -1,6 +1,6 @@
 import { CONFIG } from '../../../config';
 import { BASE_PATHS, BASE_PROPS, TREES, footprint, type BaseBox } from '../../../core/baseLayout';
-import { COURSE } from '../../../people/runnerPlaces';
+import { COURSE, COURSE_LINE_W } from '../../../people/runnerPlaces';
 import { noise3, smooth } from './noise';
 
 // Where the yard's grass grows, and how tall: a share at each spot of the base, 0 for none and 1 for full height, in the
@@ -33,12 +33,14 @@ const PEN_GROW = 0.3;
  * far corners, so no blade stands through a seat.
  */
 export const FIRE_CLEAR = 3.8;
+/** How far past the start line's edge the grass stays off: a blade's bend (0.16 m) and a little, so none leans over it. */
+const START_LINE_LEAN = 0.175;
 /**
- * No grass this near the runner test's start line, as the mask's texels see it: the line (render/runnerProps' LINE_W,
- * 0.15 m wide) lies across the course at COURSE.startX, halfWidth either side of its line, and is the player's guide. Its
- * half-width and a blade's bend (0.16 m) and a little, so no blade stands on it or leans over it.
+ * No grass this near the runner test's start line, as the mask's texels see it: the line (COURSE_LINE_W wide, drawn by
+ * render/runnerProps) lies across the course at COURSE.startX, halfWidth either side of its line, and is the player's
+ * guide. Its half-width and START_LINE_LEAN: 0.25 m.
  */
-export const START_LINE_CLEAR = 0.25;
+export const START_LINE_CLEAR = COURSE_LINE_W / 2 + START_LINE_LEAN;
 /** Half-height grass this near a trunk, where the shade is. */
 const TRUNK_NEAR = 1.2;
 const TRUNK_SHARE = 0.5;
