@@ -165,8 +165,13 @@ const gate4 = gateScene(GATE_SCENES[3], pair4, [
 const MARA_AT = post(1.6, 1.4);
 /** The camera's aim at her face: `MARA_AT` itself is her mark, and keeps the standing eye. */
 const MARA_FACE = atFace(MARA_AT);
-/** Where the camera stands to see her: back from the post and to its other side. */
-const POST_VIEW = post(-1.4, -1.2);
+/**
+ * Where the camera stands to see her: back from the post and a little to its other side, so the post stands beside her in
+ * the frame, not in front of her. At (-1.4, -1.2) the camera, the post and her eyes stood in a line, 1 cm off the post's
+ * axis, and the post's top hid her head. Here the sight line to her eye line passes 0.38 m from it, clear of the post's
+ * cloth by 0.27 m and 0.3 m under its sign.
+ */
+const POST_VIEW = post(-1.4, -0.4);
 const DARK_OVER = 0.5;
 const FADE_UP = 0.9;
 
