@@ -124,6 +124,7 @@ These numbers are the budget, pinned in Task 6's tests.
 
 ### Story rules
 - **Story rule 1:** nothing carries frame history. After a hard cut, a respawn or a debug jump, the frame drawn next shows every Husk where its figure stands.
+- **Zero-frame lag (the story session's pre-flight condition):** the herd shows the figures' state **on the render of the same frame** in which that state was set — a `hideHusk`, a shroud, a freeze, a release, a respawn or a debug jump made anywhere in a frame's update is already in the herd when that frame renders, shadow pass included. So the herd syncs itself at render time (H15), never only at the end of `nightFlow`'s step.
 - **Story rule 2:** no automatic exposure. Nothing here reads the clock or the frame's brightness.
 
 ### Night readability
@@ -179,15 +180,16 @@ These numbers are the budget, pinned in Task 6's tests.
 | H11 | The sets stay the mockup's 512 px (Low 256), not §6.1's 1024. | The mockup painted them at 512. At 3 m a Husk covers about 230 px a metre on screen against the set's 640 texels a metre. |
 | H12 | The herd's meshes are not frustum culled (P4's first choice). | Instances move every frame, and three does not refit an instanced sphere. Cost: the shown Husks behind the eye are drawn, at most the few within 28 m. |
 | H13 | `storyProps.ts` is not edited unless the numbers say the two cores no longer match (Task 8 step 6). | Matching `CORE_I` to the story prop's emissive 1.3 keeps one green with no story edit. |
+| H15 | The herd syncs itself at render time: it is built with a source of figures (`() => readonly HerdFigure[]`, made once), and the first of its meshes' `onBeforeShadow` / `onBeforeRender` in each `renderer.render` call runs `sync` (guarded by `renderer.info.render.frame`, so one sync a render call). Explicit `sync` calls stay where Task 9 lists them, for `compileAll` and tests. | The story session's pre-flight condition: a hide set after `nightFlow`'s step, e.g. `story.ts`'s `hideHusk`, is out of the herd on that same render, not one frame late. The shadow pass runs first, so its hook must sync too. Cost if wrong: one sync per render call (AO's normal pass included), a few dozen floats. |
 | H14 | The Husk's exhibits stand on the maze look page, which gains optional regions and fov (Task 4). There is no Husk look page. | The corridor, the canyon, the four lights and `?only=` are already there. A Husk only ever stands in the maze. |
 
 ## Review Focus
 
 1. **A figure hidden, released or re-shown between frames:** a freeze, `hideHusk` in the burn scene, a release at dawn, a figure taken and given back in one frame.
-   - The herd draws exactly the figures whose body is visible, in the frame drawn next.
+   - The herd draws exactly the figures whose body is visible, **on that frame's own render** (shadow pass included), whatever point in the frame's update hid or showed them.
    - No ghost of a released figure is left, and no slot is stale.
    - → Tasks 6 and 9.
-2. **A hard cut, a respawn or a debug jump with Husks near.** In the frame drawn next every instance stands, turns and sinks where its figure does. Nothing is lagged or eased from the old place. → Task 6.
+2. **A hard cut, a respawn or a debug jump with Husks near.** On that frame's own render every instance stands, turns and sinks where its figure does. Nothing is lagged or eased from the old place. → Task 6.
 3. **Detail distance, Glow, Texture quality or Shadows changed in play, twice in a row, while the Husk sets still paint.**
    - The last choice wins.
    - No program changes (keys, defines and `version` stay), and nothing throws.
@@ -630,7 +632,8 @@ test('a patch whose chunk three no longer has throws, naming it', …);
     /** Named HERD_NAME: the stone, root, core and halo meshes ('husks:stone' …), its Aware (huskHears) and the canyon's. */
     readonly root: THREE.Group;
     readonly capacity: number;
-    constructor(capacity: number, s?: Surfaces);
+    /** figures: the source read at render time (H15); made once by the caller, never per frame. */
+    constructor(capacity: number, figures: () => readonly HerdFigure[], s?: Surfaces);
     /** The shown figures, in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four. Allocates nothing. */
     sync(figures: readonly HerdFigure[]): void;
     get count(): number;
@@ -660,6 +663,8 @@ test('the shown figures, packed in order: count 3 of 5', () => {
   expect(matrixAt(h, 2).elements[13]).toBeCloseTo(-1.35, 9);
 });
 test('a figure hidden between frames leaves no slot behind it (Review Focus 1)', …);
+test('zero-frame lag: a figure hidden after the step and before the render is not drawn on that render (H15)', …);   // hide via the source after an explicit sync, then call the stone mesh's onBeforeShadow and onBeforeRender as three does for one render: count drops on that render; a second hook call in the same render does not sync again
+test('the shadow pass syncs first: onBeforeShadow alone leaves the colour pass in step (H15)', …);
 test('a hard cut: one sync puts every instance where its figure is now (Review Focus 2)', …);   // a figure moved 40 m and turned π
 test('the rig\'s slots: today\'s arms plus the idle layer at idlePhase(i), today\'s splay, the clock and the core', …);
 test('the pool full and more: 92 shown are all drawn; 100 figures draw the first 92 shown and never throw (Review Focus 4)', …);
@@ -851,7 +856,7 @@ test('the halo fades as the core does: its attenuation is fogLeft with FOG_TAIL\
     - `core` is `lightLevel / CORE_LIGHT`;
     - `clock` is the pulse's clock (`glowPhase`).
   - **Its body's children** become plain `Object3D`s in today's order: torso, core, the left arm pivot and the right one. So `body.children[2].rotation.x` is still the left arm's swing.
-  - **`HuskPool`** builds `new HuskHerd(size)` and adds its root to `parent` beside the figures and lights. It calls `herd.sync(this.all)` at the end of `updateLights`, of `release` and of `revealAll`.
+  - **`HuskPool`** builds `new HuskHerd(size)` and adds its root to `parent` beside the figures and lights. It builds the herd with `() => this.all` (one closure, made in the constructor), so the herd syncs itself on every render (H15). It also calls `herd.sync(this.all)` at the end of `updateLights`, of `release` and of `revealAll`, for `compileAll` and the tests. A test in `husk.test.ts` pins the story's case: `hideHusk`'s `body.visible = false` after `updateLights`, then one render's hooks, and the figure is not drawn.
   - Every export of `husk.ts` keeps its name, signature and behaviour.
 
 - [ ] **Step 1: The far views.**
