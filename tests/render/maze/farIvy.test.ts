@@ -199,5 +199,5 @@ describe('how much of the wall the curtain hides, near and far, against the mock
       });
       expect(Math.abs(r.ours[d].whole - r.mockupIvy[d].whole)).toBeLessThan(0.03);
     }
-  });
+  }, 60_000); // eight faces each of ours, the mockup's cards and its strands, three distances: its own limit, past the 5 s default under load
 });
