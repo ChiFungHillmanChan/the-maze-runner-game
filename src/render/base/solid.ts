@@ -15,9 +15,9 @@ export interface ShapeOpts {
   color?: number;
   /** A turn about the shape's own vertical axis, radians, after `rot`. */
   turnY?: number;
-  /** For a face's short side to map into v0..v1 (its long side stays in metres): a beam cut from one plank. */
+  /** For a face's short side to map into v0..v1 (its long side stays in metres): a beam cut from one plank. Ignored on `cyl`. */
   band?: readonly [number, number];
-  /** Euler angles (XYZ order), radians, about the shape's centre, applied before the frame. */
+  /** Euler angles (XYZ order), radians, about the shape's centre, applied before the frame: a lying log of radius r and length h rests on the ground at y = r - h/2. */
   rot?: readonly [number, number, number];
 }
 
@@ -107,16 +107,16 @@ export class Solid {
     return this;
   }
 
-  /** A cylinder of base radius `r` standing on y, with `sides` sides; `top` is its top radius (a cone at 0, `r` by default). */
+  /** A cylinder of base radius `r` standing on y, with `sides` sides; `top` is its top radius (a cone at 0, `r` by default). UVs: u along the axis, v round it, both in metres (wood grain runs along u). */
   cyl(slot: Slot, x: number, y: number, z: number, r: number, h: number, sides: number, o: ShapeOpts & { top?: number } = {}): this {
     const n = Math.max(3, Math.floor(sides)), rt = Math.max(0, o.top ?? r), M = spin(o, x, y + h / 2, z), buf = this.bufs[slot], col = colourOf(o);
     const slant = Math.hypot(h, r - rt), nr = h / slant, ny = (r - rt) / slant, arc = (Math.PI * 2 * (r + rt) / 2) / n;
     const base = buf.pos.length / 3;
     for (let i = 0; i <= n; i++) {
-      const phi = (Math.PI * 2 * i) / n, c = Math.cos(phi), s = Math.sin(phi), u = (n - i) * arc;
+      const phi = (Math.PI * 2 * i) / n, c = Math.cos(phi), s = Math.sin(phi), v = i * arc; // grain along u: the axis, in metres
       _n.set(c * nr, ny, s * nr);
-      this.vert(buf, _p.set(x + r * c, y, z + r * s), _n, M, u, 0, col);
-      this.vert(buf, _p.set(x + rt * c, y + h, z + rt * s), _n, M, u, slant, col);
+      this.vert(buf, _p.set(x + r * c, y, z + r * s), _n, M, 0, v, col);
+      this.vert(buf, _p.set(x + rt * c, y + h, z + rt * s), _n, M, slant, v, col);
     }
     for (let i = 0; i < n; i++) {
       const b0 = base + 2 * i, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;

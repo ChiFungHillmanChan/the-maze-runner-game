@@ -243,4 +243,24 @@ describe('the solid kit', () => {
     const src = readFileSync(new URL('../../../src/render/base/solid.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/from '\.\.\/base'|from '\.\.\/base\.ts'|render\/base'/);
   });
+
+  test('a cylinder\'s grain runs along its length: u along the axis, v round it, both in metres', () => {
+    const r = 0.25, [m] = new Solid().cyl('wood', 0, 0, 0, r, 2, 12).meshes(mats), uv = m.geometry.getAttribute('uv'), p = m.geometry.getAttribute('position'), n = m.geometry.getAttribute('normal');
+    let maxV = 0;
+    for (let i = 0; i < uv.count; i++) {
+      if (Math.abs(n.getY(i)) > 0.999) continue; // a cap
+      expect(uv.getX(i)).toBeCloseTo(p.getY(i)); // u is the height
+      maxV = Math.max(maxV, uv.getY(i));
+    }
+    expect(maxV).toBeCloseTo(2 * Math.PI * r * (Math.sin(Math.PI / 12) / (Math.PI / 12)), 1); // the way round, near 2 pi r
+    const log = new Solid().cyl('wood', 0, 0, 0, r, 2, 12, { rot: [0, 0, Math.PI / 2] }).meshes(mats)[0], lp = log.geometry.getAttribute('position'), lu = log.geometry.getAttribute('uv'), ln = log.geometry.getAttribute('normal');
+    for (let i = 0; i < lu.count; i++) if (Math.abs(ln.getX(i)) < 0.999) expect(lu.getX(i)).toBeCloseTo(1 - lp.getX(i)); // a lying log: u runs along x (its foot turned to +x)
+  });
+
+  test('UVs stay in metres on a shape turned by rot and turnY together', () => {
+    const [m] = new Solid().box('plaster', 3, 0, 4, 4, 2, 0.3, { rot: [0.4, 0.2, 0.1], turnY: 1 }).meshes(mats), uv = m.geometry.getAttribute('uv');
+    let maxU = 0, maxV = 0;
+    for (let i = 0; i < uv.count; i++) { maxU = Math.max(maxU, uv.getX(i)); maxV = Math.max(maxV, uv.getY(i)); }
+    expect(maxU).toBeCloseTo(4); expect(maxV).toBeCloseTo(2);
+  });
 });
