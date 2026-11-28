@@ -2,22 +2,16 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Husk } from '../core/husk';
 import { HuskHerd, type HerdFigure } from './husk/herd';
-import { BURY, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pure/frame';
-import { mergeParts, partsMaterial, type Part } from './props';
+import { BURY, CORE_AT, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pure/frame';
 
 // The Husk figure: a tall, thin, faceless thing of stone and root with a dim glowing core in its chest. It is built
 // facing local -z with its feet at y = 0, so rotation.y = -heading turns it the way its Husk faces. In look C a figure
 // draws nothing itself: it is the state (where it stands, its rise, its arms, its glow) that its pool's herd draws
 // (stage 5, H1), so every Husk of a run costs the herd's four draws.
 
-const STONE = 0x6a6258;
-const STONE_DARK = 0x4c4640;
-const ROOT = 0x3e2e22;
-const ROOT_DARK = 0x2a1f17;
 /** The core light: small and close, so a Husk reads in the dark without lighting up the corridor. */
 export const CORE_LIGHT = 3.0;
 export const CORE_RANGE = 6;
-const CORE_AT = new THREE.Vector3(0, 1.68, -0.15);
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
 const LIGHT_AT = new THREE.Vector3(...FRAME_LIGHT_AT);
 const SHOULDER_Y = 1.97;
@@ -45,93 +39,6 @@ const ARM_RATE = 21;
 /** A gap this big is a jump (a wall snap-back or a respawn), not a walk: the figure goes straight there. */
 const SNAP = 4;
 const TURN_RATE = 18;
-
-type V3 = readonly [number, number, number];
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** A tapering root or limb from `a` (radius ra) to `b` (radius rb). */
-function strand(a: V3, b: V3, ra: number, rb: number, color: number, sides = 5): Part {
-  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b);
-  const dir = to.clone().sub(from);
-  const geo = new THREE.CylinderGeometry(rb, ra, dir.length(), sides, 1);
-  geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, dir.normalize()));
-  const mid = from.add(to).multiplyScalar(0.5);
-  return { geo: geo.translate(mid.x, mid.y, mid.z), color };
-}
-
-function knot(at: V3, r: number, color: number, scale: V3 = [1, 1, 1]): Part {
-  return { geo: new THREE.DodecahedronGeometry(r).scale(...scale).translate(...at), color };
-}
-
-/** Legs, torso, faceless head and the roots that trail behind it, as one draw. */
-function bodyGeometry(): THREE.BufferGeometry {
-  const parts: Part[] = [];
-  for (const s of [-1, 1]) {
-    parts.push(
-      strand([s * 0.1, 0, 0.02], [s * 0.13, 1.16, 0], 0.045, 0.075, ROOT),
-      knot([s * 0.12, 0.6, -0.01], 0.07, STONE_DARK),
-      // Roots splaying from each foot across the floor.
-      strand([s * 0.1, 0.14, 0.02], [s * 0.38, 0.01, -0.22], 0.035, 0.008, ROOT_DARK, 4),
-      strand([s * 0.1, 0.12, 0.02], [s * 0.2, 0.01, 0.34], 0.03, 0.006, ROOT_DARK, 4),
-      strand([s * 0.1, 0.1, 0.02], [s * 0.05, 0.01, -0.36], 0.03, 0.006, ROOT_DARK, 4),
-      knot([s * SHOULDER_X, SHOULDER_Y, 0], 0.085, STONE),
-    );
-  }
-  parts.push(
-    knot([0, 1.17, 0.01], 0.13, STONE_DARK, [1.25, 0.7, 0.9]),
-    strand([0, 1.12, 0.01], [0, 2.02, 0.02], 0.12, 0.19, STONE, 6),
-    // Stone plates on the chest, split around the core.
-    { geo: new THREE.BoxGeometry(0.14, 0.26, 0.06).rotateZ(0.25).translate(-0.1, 1.86, -0.15), color: STONE_DARK },
-    { geo: new THREE.BoxGeometry(0.12, 0.22, 0.06).rotateZ(-0.3).translate(0.11, 1.5, -0.13), color: STONE_DARK },
-    // Roots binding the torso.
-    { geo: new THREE.TorusGeometry(0.17, 0.022, 4, 10).rotateX(Math.PI / 2 + 0.25).translate(0, 1.42, 0.01), color: ROOT },
-    { geo: new THREE.TorusGeometry(0.19, 0.02, 4, 10).rotateX(Math.PI / 2 - 0.3).translate(0, 1.82, 0.02), color: ROOT },
-    strand([-SHOULDER_X, SHOULDER_Y, 0], [SHOULDER_X, SHOULDER_Y, 0], 0.06, 0.06, STONE_DARK, 5),
-    strand([0, 2.0, 0.01], [0, 2.22, -0.03], 0.05, 0.04, ROOT),
-    // The head: a long, smooth, faceless stone.
-    { geo: new THREE.SphereGeometry(1, 7, 5).scale(0.12, 0.21, 0.13).translate(0, 2.39, -0.04), color: STONE },
-    // Tendrils trailing from its back to the floor behind it.
-    strand([-0.07, 1.3, 0.1], [-0.3, 0.01, 0.95], 0.035, 0.006, ROOT_DARK, 4),
-    strand([0.06, 1.55, 0.12], [0.22, 0.01, 1.15], 0.03, 0.005, ROOT_DARK, 4),
-    strand([0.0, 1.85, 0.14], [0.04, 0.01, 1.35], 0.03, 0.005, ROOT, 4),
-    strand([0.1, 1.2, 0.08], [0.45, 0.01, 0.7], 0.03, 0.005, ROOT, 4),
-  );
-  return mergeParts(parts);
-}
-
-/** One long arm hanging from the shoulder at the origin, with root fingers and a trailing tendril. */
-function armGeometry(): THREE.BufferGeometry {
-  const wrist: V3 = [0.0, -1.42, -0.07];
-  return mergeParts([
-    strand([0, 0, 0], [0.03, -0.72, 0.02], 0.045, 0.035, ROOT),
-    knot([0.03, -0.72, 0.02], 0.05, STONE_DARK),
-    strand([0.03, -0.72, 0.02], wrist, 0.035, 0.026, ROOT),
-    strand(wrist, [0.07, -1.78, -0.12], 0.018, 0.003, ROOT_DARK, 4),
-    strand(wrist, [-0.03, -1.8, -0.1], 0.018, 0.003, ROOT_DARK, 4),
-    strand(wrist, [0.02, -1.74, -0.02], 0.016, 0.003, ROOT_DARK, 4),
-    strand([0.03, -1.0, 0.03], [0.14, -1.94, 0.4], 0.016, 0.003, ROOT_DARK, 4),
-  ]);
-}
-
-interface Shared {
-  body: THREE.BufferGeometry;
-  arm: THREE.BufferGeometry;
-  core: THREE.BufferGeometry;
-  stone: THREE.Material;
-  glow: THREE.Material;
-}
-let shared: Shared | null = null;
-
-/** Geometry and materials are built once and shared by every Husk. */
-function sharedParts(): Shared {
-  return (shared ??= {
-    body: bodyGeometry(),
-    arm: armGeometry(),
-    core: new THREE.SphereGeometry(0.075, 10, 8),
-    stone: partsMaterial(),
-    glow: new THREE.MeshStandardMaterial({ color: 0x1a2a18, emissive: CORE_COLOR, emissiveIntensity: 1.3, roughness: 0.4 }),
-  });
-}
 
 const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -168,7 +75,7 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
     // Today's parts as plain pivots, in today's order (the torso, the core, the left arm and the right one): the herd
     // draws them from this state.
     const torso = new THREE.Object3D(), core = new THREE.Object3D();
-    core.position.copy(CORE_AT);
+    core.position.set(...CORE_AT);
     this.arms = [-1, 1].map((side) => {
       const arm = new THREE.Object3D();
       arm.position.set(side * SHOULDER_X, SHOULDER_Y, 0);

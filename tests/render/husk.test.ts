@@ -128,6 +128,16 @@ test('a figure owns no light and no mesh: the pool\'s herd draws it', () => {
   expect(g.body.children[3].position.toArray()).toEqual([0.26, 1.97, 0]);
 });
 
+test('today\'s figure builders are gone from husk.ts: no props import, no strand, knot, body or arm geometry, no shared parts or their colours', () => {
+  const src = readFileSync(new URL('../../src/render/husk.ts', import.meta.url), 'utf8');
+  expect(src).not.toMatch(/from '\.\/props'/);
+  for (const name of ['strand', 'knot', 'bodyGeometry', 'armGeometry', 'sharedParts', 'Shared', 'STONE', 'STONE_DARK', 'ROOT', 'ROOT_DARK']) {
+    expect(src, name).not.toMatch(new RegExp(`\\b(?:function|interface|const|let)\\s+${name}\\b`));
+  }
+  expect(src).not.toMatch(/\bconst CORE_AT\b/); // the core's pivot reads frame.ts's CORE_AT
+  expect(src).not.toMatch(/emissiveIntensity/); // today's core material went with them (glow.test.ts's walk reads its absence)
+});
+
 test('a figure is a HerdFigure: shown, x, z, yaw, bodyY, arms, core and clock read its state', () => {
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
   const m = buildHuskMesh(), f: HerdFigure = m, h = husk(3, -2, 0.4);
