@@ -78,7 +78,7 @@ describe('sky', () => {
     expect(at('night', 75).sunIntensity).toBeLessThan(at('day', 120).sunIntensity / 2);
     // The ambient is no measure of the night: by day the sky's own light (the environment map, Task 5) does what the
     // hemisphere did, so the night's fill need not sit under the day's. All the light is (R5-15): noon's is at least
-    // 4 x the middle of the night's (some 7 x: 4.10 against 0.58).
+    // 4 x the middle of the night's (4.10 against 1.02 since Task 8's night; 0.58 before).
     expect(totalLight(at('day', CONFIG.DAY / 2))).toBeGreaterThanOrEqual(4 * totalLight(at('night', CONFIG.NIGHT / 2)));
   });
 
@@ -121,7 +121,7 @@ describe('sky', () => {
   test('every keyframe carries an exposure, an environment level and a night amount, blended like the rest', () => {
     const noon = at('day', CONFIG.DAY / 2), night = at('night', CONFIG.NIGHT / 2);
     expect(noon).toMatchObject({ exposure: 0.78, env: 0.15, night: 0 });
-    expect(night).toMatchObject({ exposure: 1.6, env: 0.6, night: 1 });
+    expect(night).toMatchObject({ exposure: 0.97, env: 2.45, night: 1 }); // Task 8: under ACES's toe, the night reads as today's (R8-1)
     // Between keyframes they blend as the other numbers do: a quarter of the way from MORNING to NOON.
     expect(at('day', CONFIG.DAY / 8).exposure).toBeCloseTo(0.85 + (0.78 - 0.85) / 4, 10);
     // The night comes in through dusk and goes out through dawn, and is 0 all day.
@@ -129,17 +129,17 @@ describe('sky', () => {
     expect(at('dusk', CONFIG.DUSK).night).toBe(1);
     expect(at('dawn', CONFIG.DAWN / 2)).toMatchObject({ exposure: 1.1, env: 0.05, night: 0.5 });
     for (let t = 0; t <= CONFIG.DAY; t += 50) expect(at('day', t).night).toBe(0);
-    expect(at('night', 0)).toMatchObject({ exposure: 1.6, env: 0.15, night: 1 }); // MOONSET: the light hands over
+    expect(at('night', 0)).toMatchObject({ exposure: 0.97, env: 0.15, night: 1 }); // MOONSET: the light hands over, the held maps swap
   });
 
   test('look C\'s light at its three anchors: noon, dusk and night, for the physical sky and ACES', () => {
     const pick = (s: Sky) => [s.sunColor, s.sunIntensity, s.fogColor];
     expect(pick(at('day', CONFIG.DAY / 2))).toEqual([0xfff1dc, 4.2, 0xb4c2cc]);
     expect(pick(at('dusk', CONFIG.DUSK / 3))).toEqual([0xff9050, 3.2, 0xc08a70]);
-    expect(pick(at('night', CONFIG.NIGHT / 2))).toEqual([0x9fb6ff, 1.0, 0x0c1424]);
+    expect(pick(at('night', CONFIG.NIGHT / 2))).toEqual([0x9fb6ff, 1.6, 0x1e2a48]); // the fog lighter and bluer than the walls (Task 8)
     // The hemisphere is a fill now that the sky lights the scene (Task 5): a quarter of what it was by day, more at dusk
     // as the sky dims; the night's is Task 8's, as it was.
-    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([0.33, 0.62, 0.36]);
+    expect([at('day', CONFIG.DAY / 2).ambient, at('dusk', CONFIG.DUSK / 3).ambient, at('night', CONFIG.NIGHT / 2).ambient]).toEqual([0.33, 0.62, 0.68]);
     // ACES at these exposures takes the sun up: it is brighter at every keyframe than it was under no tone mapping.
     for (const [phase, t, before] of [['day', 0, 2.1], ['day', CONFIG.DAY, 2.3], ['dawn', CONFIG.DAWN / 2, 1.0], ['night', CONFIG.NIGHT / 2, 0.62]] as const) {
       expect(at(phase, t).sunIntensity, `${phase} ${t}`).toBeGreaterThan(before);
@@ -173,4 +173,10 @@ describe('sky', () => {
     expect(mixHex(0x102030, 0xa0b0c0, 1)).toBe(0xa0b0c0);
     expect(mixHex(0xff0000, 0x0000ff, 0.25)).toBe(0xbf0040);
   });
+});
+
+test('the night is the dimmest time and the moon is cool', () => {
+  const night = skyAt({ day: 1, phase: 'night', t: CONFIG.NIGHT / 2 }), noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+  expect(night.sunIntensity * night.exposure).toBeLessThan(noon.sunIntensity * noon.exposure);
+  expect(night.sunColor & 255).toBeGreaterThan((night.sunColor >> 16) & 255); // bluer than red
 });
