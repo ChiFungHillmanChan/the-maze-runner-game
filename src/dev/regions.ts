@@ -59,8 +59,8 @@ export function regionStats(rgba: ArrayLike<number>, w: number, h: number, r: Re
 
 /**
  * regionStats over the ellipse inscribed in `r` (the core's disc, C4): a pixel counts when its centre is inside it or on
- * its rim. The ellipse is `r`'s own, before `r` is clamped to the frame, so a disc cut by the frame's edge loses only the
- * part outside it.
+ * its rim. The page passes rectOf's rect, already clamped to the frame, so a disc region must lie wholly in the frame
+ * (tests/dev/huskExhibits.test.ts pins that every region does): one cut by the frame's edge would read the clamped rect's ellipse.
  */
 export function discStats(rgba: ArrayLike<number>, w: number, h: number, r: Rect): RegionReading {
   return statsOf(rgba, w, h, r, { cx: (r.x0 + r.x1) / 2, cy: (r.y0 + r.y1) / 2, rx: (r.x1 - r.x0) / 2, ry: (r.y1 - r.y0) / 2 });
