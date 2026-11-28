@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
+import { HAZE_LOW_FROM, HAZE_LOW_TO } from '../../../src/render/gfx/placedFog';
 import { hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
 import { skyAt } from '../../../src/render/sky';
 
@@ -69,8 +70,8 @@ test('one dome, one shader: day, night and haze summed before tone mapping, opaq
   // Fix 1: the night's sky only where there is night: a uniform branch, so Low pays nothing for it by day.
   expect(at('if ( night > 0.0 ) texColor += nightSky( direction ) * night;')).toBeGreaterThan(at('texColor = texColor * skyScale;'));
   expect(f.split('nightSky( direction )').length - 1).toBe(1);
-  expect(at('mix( texColor, hazeColor, hazeMask(')).toBeGreaterThan(at('if ( night > 0.0 )'));
-  expect(at('min( texColor, vec3( SKY_MAX ) )')).toBeGreaterThan(at('mix( texColor, hazeColor'));
+  expect(at('mix( texColor, hazeHere, hazeMask(')).toBeGreaterThan(at('if ( night > 0.0 )'));
+  expect(at('min( texColor, vec3( SKY_MAX ) )')).toBeGreaterThan(at('mix( texColor, hazeHere'));
   expect(at('#include <tonemapping_fragment>')).toBeGreaterThan(at('min( texColor, vec3( SKY_MAX ) )'));
   expect(at('#include <colorspace_fragment>')).toBeGreaterThan(at('#include <tonemapping_fragment>'));
   expect(SKY_MAX).toBe(64);
@@ -185,9 +186,12 @@ test('the env dome shares every uniform but shows no sun disc and is never dimme
   expect(env.material).not.toBe(d.dayMaterial);
   expect(env.material.fragmentShader).toBe(d.dayMaterial.fragmentShader);
   for (const [k, v] of Object.entries(d.dayMaterial.uniforms)) {
-    if (k === 'showSunDisc' || k === 'skyDim') continue;
+    if (k === 'showSunDisc' || k === 'skyDim' || k === 'hazeLow') continue;
     expect(env.material.uniforms[k]).toBe(v); // the same uniform object: set once, both see it
   }
+  // The low haze is the day dome's alone (Task 15, F-18): the env dome's is its haze colour, the Sky's, wherever the eye is.
+  expect(env.material.uniforms.hazeLow).toBe(env.material.uniforms.hazeColor);
+  expect(env.material.uniforms.hazeLow).not.toBe(d.dayMaterial.uniforms.hazeLow);
   expect(d.dayMaterial.uniforms.showSunDisc.value).toBe(1);
   expect(env.material.uniforms.showSunDisc.value).toBe(0);
   d.dim(0.2);
@@ -214,9 +218,52 @@ test('R4-A3: dim(k) scales the dome (sky and haze), the moon and the stars by k;
   // In the shader: the haze mixed in first, then the dim over sky and haze alike, then the cap; the moon by the same.
   const f = d.dayMaterial.fragmentShader;
   const at = (x: string): number => f.indexOf(x);
-  expect(at('texColor *= skyDim;')).toBeGreaterThan(at('texColor = mix( texColor, hazeColor'));
+  expect(at('texColor *= skyDim;')).toBeGreaterThan(at('texColor = mix( texColor, hazeHere'));
   expect(at('texColor *= skyDim;')).toBeLessThan(at('texColor = min( texColor, vec3( SKY_MAX ) );'));
   expect(moon.material.fragmentShader).toContain('moonColor * skyDim');
+});
+
+test('Task 15: with no low colour the dome is as it was; with one, the haze is it at the horizon and the Sky\'s by 34°', () => {
+  const d = new SkyDome();
+  const env = d.envScene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  const u = d.dayMaterial.uniforms, hex = (k: string, m = u): number => (m[k].value as THREE.Color).getHex();
+  const dusk = skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 });
+  // No low colour: the low haze is the Sky's fog, as the haze above it is, so the dome is as it was.
+  d.set(dusk);
+  expect([hex('hazeLow'), hex('hazeColor')]).toEqual([dusk.fogColor, dusk.fogColor]);
+  const asItWas = snapshot(d);
+  // A low colour: the haze low down is it; the haze above, and the env dome's at every height, stay the Sky's.
+  const low = new THREE.Color(0x58607a);
+  d.set(dusk, low);
+  expect(hex('hazeLow')).toBe(0x58607a);
+  expect(hex('hazeColor')).toBe(dusk.fogColor);
+  expect([hex('hazeLow', env.material.uniforms), hex('hazeColor', env.material.uniforms)]).toEqual([dusk.fogColor, dusk.fogColor]);
+  expect(u.hazeLow.value).not.toBe(low); // copied, not kept: the caller's colour is its own
+  // setLow writes the low haze alone (the scene's draw, from the final camera: F-1); set() puts the Sky's back.
+  d.setLow(new THREE.Color(0x203040));
+  expect(hex('hazeLow')).toBe(0x203040);
+  expect(hex('hazeColor')).toBe(dusk.fogColor);
+  d.set(dusk);
+  expect(snapshot(d)).toEqual(asItWas);
+  // In the shader: one mix where the haze colour is read, the low colour at the horizon, the Sky's from 34° up.
+  const f = d.dayMaterial.fragmentShader, at = (x: string): number => f.indexOf(x);
+  expect(f).toContain(`#define SKY_HAZE_LOW_FROM ${HAZE_LOW_FROM.toFixed(8)}`);
+  expect(f).toContain(`#define SKY_HAZE_LOW_TO ${HAZE_LOW_TO.toFixed(8)}`);
+  const mix = 'vec3 hazeHere = mix( hazeLow, hazeColor, smoothstep( SKY_HAZE_LOW_FROM, SKY_HAZE_LOW_TO, direction.y ) );';
+  expect(at(mix)).toBeGreaterThan(at('if ( night > 0.0 )'));
+  expect(at('texColor = mix( texColor, hazeHere, hazeMask( direction.y, haze ) );')).toBeGreaterThan(at(mix));
+  expect(f.split('hazeColor').length - 1).toBe(2); // its uniform line, and the one mix: the haze is read nowhere else
+  // The moon and the stars fade by the haze's mask as before: they never read its colour.
+  const p = parts(d);
+  expect((p.get('skyMoon') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material.fragmentShader).not.toMatch(/hazeLow|hazeColor/);
+  expect(((p.get('skyStars') as THREE.Points).material as THREE.Material).onBeforeCompile.toString()).not.toMatch(/hazeLow|hazeColor/);
+});
+
+test('setLow allocates nothing either: the low haze keeps its colour object', () => {
+  const d = new SkyDome(), held = d.dayMaterial.uniforms.hazeLow.value;
+  d.set(skyAt({ day: 1, phase: 'dusk', t: 20 }), new THREE.Color(0x102030));
+  d.setLow(new THREE.Color(0x405060));
+  expect(d.dayMaterial.uniforms.hazeLow.value).toBe(held);
 });
 
 test('Review Focus 3: set() is the Sky value and nothing else: the ending\'s morning light after a night', () => {
