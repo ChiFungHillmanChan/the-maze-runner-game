@@ -19,11 +19,13 @@ import { PAGE_GLOW_KEY, pageGlowGainOf } from '../../src/render/gfx/pageGlow';
 import { buildPage } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 import { createWorld } from '../../src/core/world';
+import { SIDE_UNIT, cellCenter } from '../../src/core/grid';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt, type Sky } from '../../src/render/sky';
 import { makeAware } from '../../src/render/gfx/aware';
 import { HuskHerd, cullReach, type HerdFigure } from '../../src/render/husk/herd';
 import { CANYON } from '../../src/render/maze/stone';
+import { placedFog } from '../../src/render/gfx/placedFog';
 import { Surfaces, sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { setKey } from '../../src/render/gfx/paint/sets';
 import { ATTIRE_LAYERS } from '../../src/render/gfx/paint/peopleSets';
@@ -816,6 +818,210 @@ describe('the scene kit keeps the old Graphics row working', () => {
     applySky(sky, kit.lights, kit.scene); // the next frame's sky puts it back
     expect(CANYON.uDim.value).toBe(1);
     kit.dispose();
+  });
+
+  describe('stage 3 Task 15: the placed fog, written at the draw from the final camera (F-1, SR-1, SR-5)', () => {
+    const DUSK = skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 });
+    const STORY_K = (level: number): number => 0.05 + 0.95 * level;
+    const dome = (kit: ReturnType<typeof createScene>): THREE.ShaderMaterial =>
+      (kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material;
+    /** One frame in the game's order (Game.draw): applySky, a scene's dark if any, the camera placed, then the draw. */
+    const frame = (kit: ReturnType<typeof createScene>, x: number, z: number, o: { level?: number; cut?: boolean; sky?: Sky } = {}): THREE.Color => {
+      const s = o.sky ?? DUSK;
+      applySky(s, kit.lights, kit.scene, skyView(s).background);
+      if (o.level !== undefined) kit.dimLights(o.level);
+      if (o.cut) kit.placeCamera({ x, y: 1.7, z, lookX: x, lookY: 1.7, lookZ: z - 5, fov: 50 });
+      else kit.placeEye({ x, z, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      return (kit.scene.fog as THREE.FogExp2).color.clone();
+    };
+    const near = (a: THREE.Color, b: THREE.Color): boolean => [a.r - b.r, a.g - b.g, a.b - b.b].every((d) => Math.abs(d) < 1e-12);
+
+    test('a hard cut from the Yard into the maze at dusk: the next frame\'s fog is the maze\'s, though the sky was applied before the cut (Review Focus 1)', () => {
+      const { kit } = rig('high');
+      const yard = frame(kit, 0, 0);
+      expect(yard.getHex()).toBe(DUSK.fogColor);
+      const maze = frame(kit, 0, 200, { cut: true }); // applySky with the camera still in the Yard, then the cut, then the draw
+      expect(maze.getHex()).not.toBe(yard.getHex());
+      expect(near(maze, placedFog(DUSK, 0, 200, new THREE.Color()))).toBe(true);
+      expect(frame(kit, 0, 0, { cut: true }).getHex()).toBe(yard.getHex()); // and straight back
+      kit.dispose();
+    });
+
+    test('SR-1(a): a placeCamera and a placeEye at one place give one colour, so the hand-off from a scene to the eye never pops', () => {
+      const { kit } = rig('high');
+      for (const [x, z] of [[0, -74], [0, -78], [150, -40]]) {
+        const cut = frame(kit, x, z, { cut: true }), eye = frame(kit, x, z);
+        expect(near(cut, eye), `${x}, ${z}`).toBe(true);
+      }
+      kit.dispose();
+    });
+
+    test('SR-1(b): the draw writes the placed fog times dimLights\' k; a second dimLights, a second draw, never compound', () => {
+      const { kit } = rig('high');
+      const fog = kit.scene.fog as THREE.FogExp2, placed = placedFog(DUSK, 0, 200, new THREE.Color());
+      const dimmed = frame(kit, 0, 200, { level: 0.3 });
+      const k = STORY_K(0.3);
+      expect(near(dimmed, placed.clone().multiplyScalar(k))).toBe(true);
+      kit.dimLights(0.3);
+      kit.draw();
+      kit.draw();
+      expect(near(fog.color, dimmed)).toBe(true);
+      expect(near(frame(kit, 0, 200, { level: 0.3 }), dimmed)).toBe(true); // the next frame alike
+      expect(near(frame(kit, 0, 200), placed)).toBe(true); // and with no scene, the placed fog itself
+      kit.dispose();
+    });
+
+    test('the fog\'s density is what the sky hook sets for the Sky, wherever the eye is (F-17: stage 3 never changes the fog\'s numbers)', () => {
+      const { kit } = rig('high');
+      for (const [x, z] of [[0, 0], [0, -76], [0, 200]]) {
+        frame(kit, x, z, { level: 0.5 });
+        expect((kit.scene.fog as THREE.FogExp2).density).toBe(fogDensity(DUSK.fogFar));
+      }
+      kit.dispose();
+    });
+
+    test('SR-1(d): the dome\'s low haze is the placed colour under the dome\'s own dark, so the fog meets it at the horizon without a seam', () => {
+      const { kit } = rig('high');
+      for (const level of [undefined, 0.3]) {
+        for (const [x, z] of [[0, 0], [0, -76], [0, 200]]) {
+          const fog = frame(kit, x, z, { level }), u = dome(kit).uniforms;
+          const low = (u.hazeLow.value as THREE.Color).clone().multiplyScalar(u.skyDim.value as number);
+          expect(near(low, fog), `${level} at ${x}, ${z}`).toBe(true);
+          expect((u.hazeColor.value as THREE.Color).getHex()).toBe(DUSK.fogColor); // the haze above: the Sky's
+        }
+      }
+      kit.dispose();
+    });
+
+    test('SR-5: placedFogColor(out) is the fog the draw will write, from the camera as it stands, before the draw; it writes `out` and makes nothing', () => {
+      const { kit } = rig('high');
+      applySky(DUSK, kit.lights, kit.scene);
+      kit.dimLights(0.4);
+      kit.placeCamera({ x: 0, y: 1.7, z: 200, lookX: 0, lookY: 1.7, lookZ: 190, fov: 50 });
+      const out = new THREE.Color();
+      expect(kit.placedFogColor(out)).toBe(out);
+      expect(near(out, placedFog(DUSK, 0, 200, new THREE.Color()).multiplyScalar(STORY_K(0.4)))).toBe(true);
+      const before = (kit.scene.fog as THREE.FogExp2).color.clone();
+      expect(near(before, out)).toBe(false); // the scene's fog is still the sky hook's, the Sky's, until the draw
+      kit.draw();
+      expect(near((kit.scene.fog as THREE.FogExp2).color, out)).toBe(true);
+      kit.dispose();
+    });
+
+    test('ledger 169: a scene\'s dark holds until the next applySky, the canyon\'s, the fog\'s and the lights\' alike; that applySky puts all back', () => {
+      const { kit } = rig('high');
+      const placed = placedFog(DUSK, 0, 200, new THREE.Color()), k = STORY_K(0.4);
+      frame(kit, 0, 200, { level: 0.4 });
+      kit.draw(); // a frame with no applySky: the dark holds
+      expect(CANYON.uDim.value).toBeCloseTo(k, 12);
+      expect(near((kit.scene.fog as THREE.FogExp2).color, placed.clone().multiplyScalar(k))).toBe(true);
+      expect(kit.lights.sun.intensity).toBeCloseTo(DUSK.sunIntensity * k, 12);
+      frame(kit, 0, 200);
+      expect(CANYON.uDim.value).toBe(1);
+      expect(near((kit.scene.fog as THREE.FogExp2).color, placed)).toBe(true);
+      expect(kit.lights.sun.intensity).toBe(DUSK.sunIntensity);
+      kit.dispose();
+    });
+
+    test('ledger 173: dispose puts the canyon\'s dim back to 1, so a scene disposed in the dark leaves no stone dimmed', () => {
+      const { kit } = rig('high');
+      frame(kit, 0, 200, { level: 0.2 });
+      expect(CANYON.uDim.value).toBeCloseTo(STORY_K(0.2), 12);
+      kit.dispose();
+      expect(CANYON.uDim.value).toBe(1);
+    });
+
+    test('the draw\'s fog walk makes nothing: no object, array or closure', () => {
+      const text = readFileSync('src/render/scene.ts', 'utf8');
+      const at = text.indexOf('const placeFog = (): void => {');
+      expect(at).toBeGreaterThan(-1);
+      const body = text.slice(at, text.indexOf('\n  };\n', at));
+      expect(body).not.toMatch(/new |=>.*=>|[=(,]\s*\[|[=(,]\s*\{ *\w+:/);
+      const draw = text.slice(text.indexOf('const draw = (): void => {'), text.indexOf('\n  };\n', text.indexOf('const draw = (): void => {')));
+      expect(draw.indexOf('placeFog();')).toBeGreaterThan(draw.indexOf('tellEye();'));
+      expect(draw.indexOf('placeFog();')).toBeLessThan(draw.indexOf('finish.draw(drawScene);'));
+    });
+
+    describe('the ending keeps the Sky\'s fog (keepSkyFog, desktop-3a\'s ruling (b)): the slope beyond the exit in its own light', () => {
+      const ENDING = skyAt({ day: 1, phase: 'day', t: 0 }); // Game's ENDING_LIGHT
+      /** The exit door of a run's maze, and the slope beyond it: from the exit cell's middle out through the door (its side). */
+      const exitWalk = (): [number, number][] => {
+        const { cell, side } = createWorld(7).exit, c = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+        return [0, CONFIG.CELL / 2, CONFIG.CELL / 2 + 4, CONFIG.CELL / 2 + 8].map((m) => [c.x + ux * m, c.z + uz * m]);
+      };
+      const lowHaze = (kit: ReturnType<typeof createScene>): number => (dome(kit).uniforms.hazeLow.value as THREE.Color).getHex();
+
+      test('on: the fog is the Sky\'s wherever the camera stands, even at the exit door, and the dome\'s low haze and placedFogColor with it', () => {
+        const { kit } = rig('high');
+        const door = exitWalk()[1];
+        expect(placedFog(ENDING, door[0], door[1], new THREE.Color()).getHex()).not.toBe(ENDING.fogColor); // there is a change to keep off
+        kit.keepSkyFog(true);
+        for (const [x, z] of [...exitWalk(), [0, 0], [0, -76], [0, 200]]) {
+          for (const cut of [false, true]) {
+            expect(frame(kit, x, z, { sky: ENDING, cut }).getHex(), `${x}, ${z}`).toBe(ENDING.fogColor);
+            expect(lowHaze(kit), `${x}, ${z}`).toBe(ENDING.fogColor);
+            expect(kit.placedFogColor(new THREE.Color()).getHex(), `${x}, ${z}`).toBe(ENDING.fogColor);
+          }
+        }
+        kit.dispose();
+      });
+
+      test('the held night\'s placed fog is the Sky\'s at the exit door, so the slope\'s first frame, drawn in that light before the switch, has the Sky\'s fog too', () => {
+        for (const t of [0, CONFIG.FINAL.holdAt]) {
+          const held = skyAt({ day: 41, phase: 'night', t });
+          for (const [x, z] of exitWalk()) expect(placedFog(held, x, z, new THREE.Color()).getHex(), `${t}: ${x}, ${z}`).toBe(held.fogColor);
+        }
+      });
+
+      test('off: the fog is placed as before, at the exit door too; the switch holds from frame to frame until it is changed', () => {
+        const { kit } = rig('high');
+        const walk = exitWalk();
+        for (const [x, z] of walk) expect(near(frame(kit, x, z, { sky: ENDING }), placedFog(ENDING, x, z, new THREE.Color())), `${x}, ${z}`).toBe(true);
+        kit.keepSkyFog(true);
+        frame(kit, walk[1][0], walk[1][1], { sky: ENDING });
+        expect(frame(kit, walk[1][0], walk[1][1], { sky: ENDING }).getHex()).toBe(ENDING.fogColor); // a second frame: still on
+        kit.keepSkyFog(false);
+        for (const [x, z] of walk) expect(near(frame(kit, x, z, { sky: ENDING }), placedFog(ENDING, x, z, new THREE.Color())), `${x}, ${z}`).toBe(true);
+        for (const [x, z] of [[0, 200], [0, -76]]) expect(near(frame(kit, x, z), placedFog(DUSK, x, z, new THREE.Color()))).toBe(true);
+        kit.dispose();
+      });
+
+      test('on, in a scene\'s dark: the Sky\'s colour times k, written after dimLights, never compounding (SR-1(b)); the dome\'s haze under its own dark meets it (SR-1(d)); placedFogColor gives it before the draw, for the dust (SR-5)', () => {
+        const { kit } = rig('high');
+        const [x, z] = exitWalk()[1], k = STORY_K(0.3), sky = new THREE.Color(ENDING.fogColor);
+        kit.keepSkyFog(true);
+        applySky(ENDING, kit.lights, kit.scene, skyView(ENDING).background);
+        kit.dimLights(0.3);
+        kit.placeCamera({ x, y: 1.7, z, lookX: x + 5, lookY: 1.7, lookZ: z, fov: 50 });
+        const before = kit.placedFogColor(new THREE.Color());
+        expect(near(before, sky.clone().multiplyScalar(k))).toBe(true);
+        kit.draw();
+        const fog = (kit.scene.fog as THREE.FogExp2).color;
+        expect(near(fog, before)).toBe(true);
+        const u = dome(kit).uniforms;
+        expect(near((u.hazeLow.value as THREE.Color).clone().multiplyScalar(u.skyDim.value as number), fog)).toBe(true);
+        kit.dimLights(0.3);
+        kit.draw();
+        kit.draw();
+        expect(near(fog, before)).toBe(true); // a second dimLights, a second draw: the same
+        expect(near(frame(kit, x, z, { sky: ENDING, level: 0.3, cut: true }), before)).toBe(true); // the next frame alike
+        expect(frame(kit, x, z, { sky: ENDING, cut: true }).getHex()).toBe(ENDING.fogColor); // and with no scene, the Sky's itself
+        kit.dispose();
+      });
+
+      test('the switch and the fog it picks make nothing: no object, array or closure', () => {
+        const text = readFileSync('src/render/scene.ts', 'utf8');
+        for (const head of ['const fogHere = ', 'const keepSkyFog = ', 'const placedFogColor = ']) {
+          const at = text.indexOf(head);
+          expect(at, head).toBeGreaterThan(-1);
+          const body = text.slice(at, text.indexOf(';\n', at));
+          expect(body, head).not.toMatch(/new |=>.*=>|[=(,?:]\s*\[|[=(,?:]\s*\{ *\w+:/);
+        }
+        const place = text.slice(text.indexOf('const placeFog = (): void => {'), text.indexOf('\n  };\n', text.indexOf('const placeFog = (): void => {')));
+        expect(place).toMatch(/fogHere\(skyNow, placed\)/); // the draw's fog goes through the switch
+      });
+    });
   });
 
   test('R4-A14: the pages\' glows are gained as they join the scene; the sky hook sets the gain from the Sky', () => {

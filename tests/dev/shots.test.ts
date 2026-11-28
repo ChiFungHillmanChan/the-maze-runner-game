@@ -12,7 +12,12 @@ import {
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
   gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, landmarkView, longIvyView, type ShotReading,
+  S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
+import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
+import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
+import { placeShare } from '../../src/render/maze/pure/shade';
+import { trapCellOk } from '../../src/story/sites';
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
 import { newRun } from '../../src/core/rules';
 import { wallsAt } from '../../src/core/timeline';
@@ -343,33 +348,34 @@ test('R8-1: the night views measured against today, appended at the end of the v
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length;
   expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
 test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length;
   expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
 });
 
 test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
   expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
-  const later = T14_VIEWS.length + S3_T14_VIEWS.length;
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length;
   expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
   expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
 });
 
 test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
   expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
-  expect(SHOTS.slice(-T14_VIEWS.length - S3_T14_VIEWS.length, -S3_T14_VIEWS.length)).toEqual(T14_VIEWS);
+  const later = S3_T14_VIEWS.length + S3_T15_VIEWS.length;
+  expect(SHOTS.slice(-T14_VIEWS.length - later, -later)).toEqual(T14_VIEWS);
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
 });
 
-test("stage 3 Task 14's views come last: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
+test("stage 3 Task 14's views come next: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
   expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
-  expect(SHOTS.slice(-S3_T14_VIEWS.length)).toEqual(S3_T14_VIEWS);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length - S3_T15_VIEWS.length, -S3_T15_VIEWS.length)).toEqual(S3_T14_VIEWS);
   expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
   expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
   expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
@@ -450,6 +456,138 @@ test('addedPrograms names the programs made since `before` (by identity), each b
   const mist = p('ShaderMaterial', `${'x'.repeat(80)},mz:mist-sheet`);
   expect(addedPrograms(before, [wall, mist, floor])).toEqual([`ShaderMaterial …${mist.cacheKey.slice(-48)}`]);
   expect(addedPrograms(before, [wall, p('MeshStandardMaterial', 'a,b,c,mz:wall')])).toHaveLength(1); // a new program, same key
+});
+
+test("stage 3 Task 15's views come last: the dusk deep in a corridor, level and looking up, through a gate, the Yard's wall tops, a north-south corridor at noon and morning, the rescue's dawn at the scene's dark and lighter, and a long corridor's dusk clear of every door", () => {
+  expect(S3_T15_VIEWS).toEqual([
+    'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
+    'corridor-dusk-deep',
+  ]);
+  expect(SHOTS.slice(-S3_T15_VIEWS.length)).toEqual(S3_T15_VIEWS);
+  expect(shotsWanted('?shots=1&only=gate-dusk,maze-dusk')).toEqual(['maze-dusk', 'gate-dusk']);
+  // the rescue's dawn is dawnSafe as the story plays it: its lights cue 0.3, then 0.7 (story/scenes/act2.ts)
+  const src = source('dev/shots.ts');
+  expect(src).toContain("'rescue-dawn-30': rescueDawn(0.3),");
+  expect(src).toContain("'rescue-dawn-70': rescueDawn(0.7),");
+  const act2 = source('story/scenes/act2.ts');
+  expect(act2).toContain("{ t: 0, kind: 'lights', level: 0.3, over: 0 },");
+  expect(act2).toContain("{ t: 0.4, kind: 'lights', level: 0.7, over: 10 },");
+});
+
+describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened', () => {
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  /** Opens the way from `cell` `n` steps toward `d`; the cell it ends in. */
+  const run = (walls: Uint8Array, cell: number, d: Dir, n: number): number => {
+    for (let i = 0; i < n; i++, cell = neighbor(cell, d)) open(walls, cell, d);
+    return cell;
+  };
+  const full = (cell: number): boolean => { const c = cellCenter(cell); return placeShare(c.x, c.z) === 1; };
+
+  test('deepView: the nearest cell in the corridor\'s full fog with a straight way on, not back, of `run` steps; looking down the longest', () => {
+    expect(deepView(shut(), from, 3)).toBeNull();
+    const walls = shut();
+    const a = run(walls, from, 'N', 2); // two cells in: placeShare under 1, and nothing longer than 2 on
+    expect(full(a)).toBe(false);
+    expect(deepView(walls, from, 3)).toBeNull();
+    const b = run(walls, a, 'N', 1); // 12 m in: the fog full, and the way on north is shut
+    expect(full(b)).toBe(true);
+    run(walls, b, 'E', 3);
+    run(walls, b, 'W', 4);
+    expect(deepView(walls, from, 3)).toEqual({ cell: b, d: 'W' }); // the longer way on; back south never counts
+    expect(deepView(walls, from, 5)).toBeNull();
+    run(walls, neighbor(b, 'E'), 'N', 6); // a longer way on from the next cell: still the nearer cell
+    expect(deepView(walls, from, 3)).toEqual({ cell: b, d: 'W' });
+  });
+
+  test('nsCorridor: the nearest cell in the full fog with `ahead` steps open north and `behind` south, so no wall across shades it', () => {
+    expect(nsCorridor(shut(), from, 4, 3)).toBeNull();
+    const walls = shut();
+    const top = run(walls, from, 'N', 10);
+    const at = nsCorridor(walls, from, 4, 3)!;
+    expect(full(at)).toBe(true);
+    let c = at, behind = 0, ahead = 0;
+    for (; c !== from; c = neighbor(c, 'S')) behind++;
+    for (c = at; c !== top; c = neighbor(c, 'N')) ahead++;
+    expect(behind).toBeGreaterThanOrEqual(3);
+    expect(ahead).toBeGreaterThanOrEqual(4);
+    expect(nsCorridor(walls, from, 11, 0)).toBeNull();
+  });
+
+  test('rescueCache: the nearest dead end the story could cache in, in the full fog, its way out straight for `out` steps', () => {
+    const walls = shut();
+    const end = run(walls, from, 'N', 6); // a dead end 6 cells north of the gate's outside cell
+    expect(rescueCache(walls, from, 2, () => true)).toBe(end);
+    expect(rescueCache(walls, from, 2, (c) => c !== end)).toBeNull(); // the story's barred cells are kept out
+    expect(rescueCache(walls, from, 7, () => true)).toBeNull();
+    run(walls, end, 'E', 1); // no longer a dead end: its east neighbour is one, but its way out runs a single step
+    expect(rescueCache(walls, from, 2, () => true)).toBeNull();
+  });
+
+  test('corridor-dusk-deep is the last view, and no view before it moves, in SHOTS or in the order they are shot (shotOrder)', () => {
+    expect(SHOTS.at(-1)).toBe('corridor-dusk-deep');
+    expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
+    const before = SHOTS.slice(0, -1); // SHOTS as it was
+    expect(shotOrder(SHOTS).slice(-2)).toEqual(['corridor-dusk-deep', 'ending']); // shot last before the ending
+    expect(shotOrder(SHOTS).filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
+  });
+
+  test('deepView takes the cells it may stand in (`ok`); without one, the corridor\'s full fog as before (maze-dusk)', () => {
+    const walls = shut();
+    const a = run(walls, from, 'N', 3); // 12 m in: the full fog
+    run(walls, a, 'W', 3);
+    const b = run(walls, a, 'E', 1);
+    run(walls, b, 'N', 4);
+    expect(deepView(walls, from, 3)).toEqual({ cell: a, d: 'W' });
+    expect(deepView(walls, from, 3, (c) => c !== a)).toEqual({ cell: b, d: 'N' }); // a kept out: the next with a way on
+    expect(deepView(walls, from, 3, () => false)).toBeNull();
+  });
+
+  test('clearOfDoors: in the corridor\'s own placed fog and DEEP_CLEAR m or more from every door; doorsOf: the Yard\'s four gates, the exit and the core door', () => {
+    expect(DEEP_CLEAR).toBe(20);
+    const world = createWorld(BENCH_SEED), doors = doorsOf(world);
+    const { cell, side } = world.exit, e = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const [p, q] = edgeCells(world.base.sealed.door).map(cellCenter);
+    expect(doors).toEqual([...YARD_GATES, { x: e.x + ux * (CONFIG.CELL / 2), z: e.z + uz * (CONFIG.CELL / 2) }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }]);
+    const exitIn = cell, coreIn = edgeCells(world.base.sealed.door)[0];
+    expect(clearOfDoors(doors, exitIn)).toBe(false); // the exit's own cell, 2 m from its door
+    expect(clearOfDoors(doors, coreIn)).toBe(false);
+    expect(clearOfDoors(doors, from)).toBe(false); // outside the north gate
+    expect(clearOfDoors(doors, cellIdx(MID, CONFIG.YARD_MIN - 6))).toBe(true); // 22 m out: the corridor's own fog, the gate 22 m off
+    expect(clearOfDoors(doors, cellIdx(MID, CONFIG.YARD_MIN - 5))).toBe(false); // 18 m out: under 20
+  });
+
+  test('on the shots\' seed, at dusk, corridor-dusk-deep stands 20 m or more from every gate, the exit and the core door, in the corridor\'s own fog, looking down DEEP_LONG steps or more', () => {
+    expect(DEEP_LONG).toBeGreaterThanOrEqual(8); // a long corridor, as maze-dusk.jpg looks down: 32 m or more
+    const world = createWorld(BENCH_SEED), walls = wallsAt(world, { day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }, newRun());
+    const v = deepView(walls, from, DEEP_LONG, (c) => clearOfDoors(doorsOf(world), c))!;
+    expect(v).not.toBeNull();
+    const at = cellCenter(v.cell);
+    // every door, worked out here and not through doorsOf: the Yard's gates, the exit's door on its outer wall, the core door
+    const { cell, side } = world.exit, e = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const [p, q] = edgeCells(world.base.sealed.door).map(cellCenter);
+    const doors = [...YARD_GATES, { x: e.x + ux * 2, z: e.z + uz * 2 }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }];
+    const nearest = Math.min(...doors.map((g) => Math.hypot(at.x - g.x, at.z - g.z)));
+    expect(nearest).toBeGreaterThanOrEqual(20);
+    expect(placedShare(at.x, at.z)).toBe(1);
+    expect(openSteps(walls, v.cell, v.d)).toBeGreaterThanOrEqual(DEEP_LONG);
+  });
+
+  test('on the shots\' seed, at the views\' times, every one finds its place: so none is skipped', () => {
+    const world = createWorld(BENCH_SEED), run1 = newRun();
+    const at = (phase: 'day' | 'dusk' | 'dawn', t: number) => wallsAt(world, { day: 1, phase, t }, run1);
+    const dusk = at('dusk', CONFIG.DUSK / 3);
+    const deep = deepView(dusk, from, 3)!;
+    expect(deep).not.toBeNull();
+    expect(full(deep.cell)).toBe(true);
+    expect(gateView(world.base.gateEdges, dusk, GATE_DUSK_SEEN)).not.toBeNull();
+    for (const t of [CONFIG.DAY * 0.1, CONFIG.DAY * 0.5]) expect(nsCorridor(at('day', t), from, 4, 3)).not.toBeNull();
+    const dawn = at('dawn', 0);
+    const cache = rescueCache(dawn, from, 2, (c) => trapCellOk(world, dawn, c));
+    expect(cache).not.toBeNull();
+    expect(full(cache!)).toBe(true);
+  });
 });
 
 describe('the shut gate at 5 m (stage 3 Task 14\'s Step 8 check, desktop-3a\'s ruling): on a maze walled everywhere but where opened', () => {

@@ -24,6 +24,10 @@ import { completeMission } from '../story/missions';
 import type { SceneCall } from '../story/scene';
 import { SCENES } from '../story/scenes';
 import { trapCellOk } from '../story/sites';
+import { cacheSpot } from '../story/beats/rescue';
+import { placeShare } from '../render/maze/pure/shade';
+import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
+import type { World } from '../core/world';
 import * as THREE from 'three';
 import type { MazeMeshes } from '../render/maze';
 import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
@@ -60,7 +64,9 @@ export type ShotName =
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
-  | 'maze-programs' | 'gate-night-5-lantern' | 'landmark-day' | 'ivy-long-day' | 'core-prop-day';
+  | 'maze-programs' | 'gate-night-5-lantern' | 'landmark-day' | 'ivy-long-day' | 'core-prop-day'
+  | 'maze-dusk' | 'maze-dusk-up' | 'gate-dusk' | 'yard-dusk-tops' | 'corridor-ns-noon' | 'corridor-ns-morning' | 'rescue-dawn-30' | 'rescue-dawn-70'
+  | 'corridor-dusk-deep';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -122,6 +128,24 @@ export const S3_T14_VIEWS = [
 ] as const satisfies readonly ShotName[];
 
 /**
+ * Stage 3 Task 15's views, for the corridor's fog at a low sun (the placed fog). maze-dusk stands deep enough in a corridor
+ * for its fog to be all the corridor's (deepView: F-15's view, the corridor views standing where it is about a sixth), and
+ * maze-dusk-up looks up from there at the wall tops and the slot of sky over them (SR-1(d): no seam where the fog meets the
+ * dome); gate-dusk looks back from GATE_DUSK_SEEN m out through an open gate into the Yard; yard-dusk-tops looks from the
+ * Yard at its north wall's top and the sky over it (SR-1(d) where the fog is the Sky's). corridor-ns-noon and -morning
+ * stand in a north-south corridor with its floor open to the sun from the south (nsCorridor: ledger 160, the bounce of
+ * every sun above 30°). rescue-dawn-30 and -70 are act 2's dawn rescue (dawnSafe, at a cache in the full fog) at its
+ * lights' first cue, 0.3, and its second, 0.7 (SR-1(c): the story session judges the colour on them). corridor-dusk-deep,
+ * added in fix round 1 (the controller's ruling), is Task 15's headline beside maze-dusk.jpg: level down a long corridor
+ * (DEEP_LONG steps or more), standing DEEP_CLEAR m or more from every door (clearOfDoors), so no gate's hold reaches it; the
+ * dusk floor (F-35, SR-1(c)) binds it too. Appended after S3_T14_VIEWS, corridor-dusk-deep last.
+ */
+export const S3_T15_VIEWS = [
+  'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
+  'corridor-dusk-deep',
+] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -141,6 +165,7 @@ export const SHOTS: readonly ShotName[] = [
   ...T13_VIEWS,
   ...T14_VIEWS,
   ...S3_T14_VIEWS,
+  ...S3_T15_VIEWS,
 ];
 
 /**
@@ -958,6 +983,107 @@ export function gateView(gates: Readonly<Record<Dir, number>>, walls: ReturnType
 }
 
 /**
+ * How far out from a gate's line gate-dusk stands (gateView): placeShare is 1 there, but placedFog's gate hold leaves the
+ * fog a third of the corridor's (GATE_NEAR to GATE_FAR), so the doorway is judged warm from here.
+ */
+export const GATE_DUSK_SEEN = 12;
+/** maze-dusk's way on, in open steps, at the least; and how far maze-dusk-up and yard-dusk-tops look up, in radians. */
+const DEEP_RUN = 3;
+/**
+ * corridor-dusk-deep's way on, in open steps, at the least (a long corridor, as maze-dusk.jpg looks down: 32 m or more),
+ * and how far, at the least, its eye stands from every door (doorsOf), in metres: the controller's 20 m, as far as the
+ * gates' hold reaches (placedFog's GATE_FAR).
+ */
+export const DEEP_LONG = 8;
+export const DEEP_CLEAR = 20;
+const DEEP_UP = 0.45;
+const TOPS_UP = 0.2;
+/** A north-south corridor's open steps north and south of the eye (nsCorridor), and how far it looks down at its floor. */
+const NS_AHEAD = 4;
+const NS_BEHIND = 3;
+const NS_PITCH = -0.12;
+/** The rescue's cache: its way out runs straight this many steps at least, so the scene's camera outside stands in a corridor. */
+const CACHE_OUT = 2;
+/**
+ * The second of dawnSafe its two frames are filmed at: faded up (DAWN_FADE_IN from 0.4 s), the dawn's card gone (from 1 s,
+ * for 3 s), Ivo still sitting (he stands at 4.6 s).
+ */
+const RESCUE_AT = 4.5;
+
+const isFull = (cell: number): boolean => {
+  const c = cellCenter(cell);
+  return placeShare(c.x, c.z) >= 1;
+};
+
+/**
+ * The doors out of a place, by their middles: the Yard's four gates (placedFog's YARD_GATES), the exit's door on its
+ * outer wall (as the ending's site has it, endingSite) and the sealed block's core door.
+ */
+export function doorsOf(world: World): { x: number; z: number }[] {
+  const exit = endingSite(world.exit).exit!;
+  const [a, b] = edgeCells(world.base.sealed.door).map(cellCenter);
+  return [...YARD_GATES.map((g) => ({ x: g.x, z: g.z })), { x: exit.x, z: exit.z }, { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }];
+}
+
+/** corridor-dusk-deep's cells: the middle in the corridor's own placed fog (placedShare 1), DEEP_CLEAR m or more from every door. */
+export function clearOfDoors(doors: readonly { x: number; z: number }[], cell: number): boolean {
+  const c = cellCenter(cell);
+  return placedShare(c.x, c.z) >= 1 && doors.every((d) => Math.hypot(c.x - d.x, c.z - d.z) >= DEEP_CLEAR);
+}
+
+/**
+ * maze-dusk's eye: the nearest cell outside the Yard, by open steps from `from`, whose middle is in the corridor's own fog
+ * (placeShare 1), or is one `ok` takes, and from which a straight way of `run` open steps or more runs on, never back the
+ * way it came; it looks down the longest such way (the first in DIRS order of the longest). Null if none is reached.
+ */
+export function deepView(walls: ReturnType<typeof wallsAt>, from: number, run: number, ok: (cell: number) => boolean = isFull): { cell: number; d: Dir } | null {
+  const came = new Map<number, Dir>(), queue = [from];
+  const seen = new Set([from]);
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i];
+    const by = came.get(cell);
+    if (by && ok(cell)) {
+      let best: Dir | null = null, most = 0;
+      for (const d of DIRS) {
+        const n = d === AWAY[by] ? 0 : openSteps(walls, cell, d);
+        if (n > most) [best, most] = [d, n];
+      }
+      if (best && most >= run) return { cell, d: best };
+    }
+    for (const d of DIRS) {
+      if (!canPass(walls, cell, d)) continue;
+      const next = neighbor(cell, d);
+      if (seen.has(next) || isYard(next)) continue;
+      seen.add(next);
+      came.set(next, d);
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+/**
+ * A north-south corridor's eye (ledger 160): the nearest cell outside the Yard, by open steps from `from`, in the corridor's
+ * own fog, with `ahead` open steps north of it and `behind` south, so no wall across the way stands near enough to the south
+ * to shade the floor ahead from a high sun there. Null if none is reached.
+ */
+export function nsCorridor(walls: ReturnType<typeof wallsAt>, from: number, ahead: number, behind: number): number | null {
+  return nearestBy(walls, from, (cell) => isFull(cell) && openSteps(walls, cell, 'N') >= ahead && openSteps(walls, cell, 'S') >= behind)?.cell ?? null;
+}
+
+/**
+ * The rescue's cache for rescue-dawn: the nearest dead end outside the Yard, by open steps from `from`, that the story could
+ * cache Ivo in (`ok`: trapCellOk's barred cells), in the corridor's own fog, its way out running straight `out` open steps
+ * or more. Null if none is reached.
+ */
+export function rescueCache(walls: ReturnType<typeof wallsAt>, from: number, out: number, ok: (cell: number) => boolean): number | null {
+  return nearestBy(walls, from, (cell) => {
+    const ways = DIRS.filter((d) => canPass(walls, cell, d));
+    return ways.length === 1 && isFull(cell) && openSteps(walls, cell, ways[0]) >= out && ok(cell);
+  })?.cell ?? null;
+}
+
+/**
  * The shut leaves' crop: the face of their box (`box`, in world space) toward the gate's way out, `inset` m in from each
  * end, from `y0` m up to `y1` m.
  */
@@ -1057,6 +1183,58 @@ const gateShut = (tp: TimePoint): View => async (game) => {
   viewCrops.set('leaf', () => leaf);
   for (const { side, points } of v.walls) viewCrops.set(`wall${side}`, () => points);
 };
+/** maze-dusk (and -up, looking `pitch` up): at deepView's cell, looking down its way on. */
+const mazeDeep = (tp: TimePoint, pitch: number): View => async (game) => {
+  await jump(game, tp);
+  const v = deepView(wallsAt(game.world, tp, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1), DEEP_RUN);
+  if (!v) throw new Error(`no cell in the corridor's own fog has ${DEEP_RUN} straight steps on`);
+  const { x, z } = cellCenter(v.cell);
+  stand(game, x, z, DIRS.indexOf(v.d) * (Math.PI / 2), pitch);
+};
+
+/** corridor-dusk-deep: level down a long corridor (DEEP_LONG steps or more), clear of every door (clearOfDoors). */
+const corridorDeep = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const doors = doorsOf(game.world);
+  const v = deepView(wallsAt(game.world, tp, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1), DEEP_LONG, (cell) => clearOfDoors(doors, cell));
+  if (!v) throw new Error(`no cell ${DEEP_CLEAR} m from every door has ${DEEP_LONG} straight steps on`);
+  const { x, z } = cellCenter(v.cell);
+  stand(game, x, z, DIRS.indexOf(v.d) * (Math.PI / 2), 0);
+};
+
+/** gate-dusk: GATE_DUSK_SEEN m out from a gate's line (gateView), looking back through it into the Yard. */
+const gateOpen = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const v = gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GATE_DUSK_SEEN);
+  if (!v) throw new Error(`no gate's way out runs straight on for ${GATE_DUSK_SEEN} m`);
+  stand(game, v.x, v.z, v.yaw, 0);
+};
+
+/** corridor-ns: at nsCorridor's cell, looking north along it, a little down at its floor. */
+const nsView = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const cell = nsCorridor(wallsAt(game.world, tp, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1), NS_AHEAD, NS_BEHIND);
+  if (cell === null) throw new Error(`no north-south corridor in the corridor's own fog runs ${NS_AHEAD} steps on and ${NS_BEHIND} back`);
+  const { x, z } = cellCenter(cell);
+  stand(game, x, z, 0, NS_PITCH);
+};
+
+/**
+ * rescue-dawn: act 2's dawnSafe as the story plays it, at the dawn its beat fires at (the dawn's first second: time stands
+ * still while it plays), at a cache (rescueCache) placed as beats/rescue's cacheSpot places it, filmed at RESCUE_AT s with
+ * its lights at `lights`.
+ */
+const rescueDawn = (lights: number): View => async (game) => {
+  const tp: TimePoint = { day: DAY, phase: 'dawn', t: 0 };
+  await jump(game, tp);
+  const walls = wallsAt(game.world, tp, game.run), from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const cache = rescueCache(walls, from, CACHE_OUT, (c) => trapCellOk(game.world, walls, c));
+  if (cache === null) throw new Error('no dead end in the corridor\'s own fog for the rescue\'s cache');
+  const { x, z } = cellCenter(cache);
+  stand(game, x, z, 0, 0);
+  return filmScene(game, { id: 'dawnSafe', site: { cache: cacheSpot(walls, cache) } }, RESCUE_AT, lights);
+};
+
 /** Day 7's cage (people/cage cageEvent) shut, and 4 s into its lift (CONFIG.CAGE: it rises from riseAt, the hatch open by 2 s in). */
 const CAGE_SHUT: TimePoint = { day: 7, phase: 'day', t: 30 };
 const CAGE_RISING: TimePoint = { day: 7, phase: 'day', t: 66 };
@@ -1804,6 +1982,19 @@ function views(): Record<ShotName, View> {
       await jump(game, AFTERNOON);
       return coreView(game, AFTERNOON);
     },
+    // Stage 3 Task 15's: the corridor's fog at a low sun, deep in a corridor, through a gate, over the walls, by day and at dawn.
+    'maze-dusk': mazeDeep(DUSK, 0),
+    'maze-dusk-up': mazeDeep(DUSK, DEEP_UP),
+    'gate-dusk': gateOpen(DUSK),
+    'yard-dusk-tops': async (game) => {
+      await jump(game, DUSK);
+      stand(game, CAST_AT.x, CAST_AT.z, 0, TOPS_UP);
+    },
+    'corridor-ns-noon': nsView({ day: DAY, phase: 'day', t: CONFIG.DAY * 0.5 }),
+    'corridor-ns-morning': nsView({ day: DAY, phase: 'day', t: CONFIG.DAY * 0.1 }),
+    'rescue-dawn-30': rescueDawn(0.3),
+    'rescue-dawn-70': rescueDawn(0.7),
+    'corridor-dusk-deep': corridorDeep(DUSK),
   };
 }
 

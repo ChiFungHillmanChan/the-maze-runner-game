@@ -878,11 +878,13 @@ export class Game {
     const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
     applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held);
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
-    // From the slope's first frame (under the ending's white flash) the run is drawn in a morning's light, though its
-    // clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
+    // From the frame after the slope first shows (BEYOND_SHOWN is set in the systems' draw, after this pick, so that first
+    // frame keeps the held night's light under the ending's flash at full white) the run is drawn in a morning's light,
+    // though its clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
     const sky = skyAt(this.beyondShown ? ENDING_LIGHT : tp), look = skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
+    this.view.keepSkyFog(this.beyondShown); // and the ending's fog the Sky's with its light, not the exit door's placed colour
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
     this.view.setFar(look.far);
