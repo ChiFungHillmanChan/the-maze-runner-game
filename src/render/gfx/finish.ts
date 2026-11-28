@@ -327,6 +327,7 @@ export class Finish {
     info.reset();
     try {
       this.drawFrame(drawScene);
+      this.opaque();
     } finally {
       info.render.frame = this.frame;
       info.autoReset = autoReset;
@@ -357,6 +358,38 @@ export class Finish {
     const output = this.output!;
     output.renderToScreen = true;
     output.render(r, shown, shown, 0, false); // to the screen: the write buffer is not used
+  }
+
+  /**
+   * The frame's last step, on the screen: the drawing buffer's alpha is set to 1 and its colour left alone. three always
+   * makes the context with an alpha channel (`alpha: false` is only a clear to alpha 1), and a cut-out card drawn with
+   * alpha-to-coverage leaves its partial alpha at its edge, which the page then composites over its own background: a
+   * one-pixel fringe on every leaf and ivy card. A colour-masked clear is no draw call and no program.
+   *
+   * three's cached state stays true to the context: the mask is set true through its own cache first, so the cache and
+   * the context agree (true) before the mask is narrowed behind its back, and the context's mask is put back to true
+   * after, whatever happens (finally); the clear colour is set through its cache (setClear), which then holds the
+   * (0, 0, 0, 1) the context has, and the next frame's background clear sends the scene's colour as it always does. The
+   * cache is never invalidated (reset), so nothing is sent twice but those two calls. The scissor test, which a clear
+   * respects, is switched off through three's own setter and on again after; and the screen is bound, whatever the
+   * scene's draw left bound.
+   */
+  private opaque(): void {
+    const r = this.renderer;
+    if (r.getRenderTarget() !== null) r.setRenderTarget(null);
+    const gl = r.getContext();
+    const color = r.state.buffers.color;
+    const scissor = r.getScissorTest();
+    color.setMask(true);
+    color.setClear(0, 0, 0, 1, false);
+    if (scissor) r.setScissorTest(false);
+    try {
+      gl.colorMask(false, false, false, true);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    } finally {
+      gl.colorMask(true, true, true, true);
+      if (scissor) r.setScissorTest(true);
+    }
   }
 
   /** The AO this frame takes: as much as the bound light share asks (aoFor, R3-19) while the plan has AO, else none. */
