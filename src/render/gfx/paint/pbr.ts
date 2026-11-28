@@ -173,6 +173,33 @@ function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
 }
 
 /**
+ * The most texels of a row that one step paints with the set's painter: on the page's thread a unit must take under
+ * SLICE_MS − SLICE_STOP_MS (paintSlices), and at 1024 a row of the maze's wall took 0.4–0.9 ms on a fast machine.
+ */
+export const SPAN = 256;
+
+/**
+ * A job's steps: `h` rows painted in spans of at most SPAN texels (`paint(y, x0, x1)`, x1 excluded), then `passes`
+ * passes of a row a step (`pass(p, y)`). It is done once all are taken; another step does nothing and says so.
+ */
+function spanSteps(w: number, h: number, passes: number, paint: (y: number, x0: number, x1: number) => void, pass: (p: number, y: number) => void): () => boolean {
+  const spans = Math.ceil(w / SPAN), first = h * spans, units = first + passes * h;
+  let unit = 0;
+  return () => {
+    if (unit >= units) return false;
+    if (unit < first) {
+      const y = Math.floor(unit / spans), x0 = (unit - y * spans) * SPAN;
+      paint(y, x0, Math.min(w, x0 + SPAN));
+    } else {
+      const k = unit - first, p = Math.floor(k / h);
+      pass(p, k - p * h);
+    }
+    unit++;
+    return unit < units;
+  };
+}
+
+/**
  * One row of the maze mockup's blur(): a box `2r + 1` wide along row y of the w-wide field `src`, wrapping, into `dst`.
  * Its running sum is the mockup's, term for term, so the bytes painted from it are the mockup's.
  */
@@ -187,14 +214,16 @@ function boxRow(src: Float32Array, dst: Float32Array, w: number, y: number, r: n
 }
 
 /**
- * A relief set's job: the maze mockup's paint(), a row a step, 4 · h steps. The albedo rows keep each texel's height
- * (as a 32-bit float, as the mockup's field does) and roughness, and the range of the heights; then the two blurs'
- * passes along each row; then the normal rows; then the third map's rows, each finishing the blurs down the columns
- * with a running sum a column. The heights are blurred at radii of w / 200 and w / 40 texels (at least 2 and 4): the
- * same ground at any side.
+ * A relief set's job: the maze mockup's paint(), h · ceil(w / SPAN) + 3 · h steps. The albedo rows, in spans of SPAN
+ * texels, keep each texel's height (as a 32-bit float, as the mockup's field does) and roughness, and the range of the
+ * heights (a min and a max, the same in any order); then the two blurs' passes along each row; then the normal rows;
+ * then the third map's rows, each finishing the blurs down the columns with a running sum a column. The heights are
+ * blurred at radii of w / 200 and w / 40 texels (at least 2 and 4): the same ground at any side. Square (P19): the
+ * normal and the blurs take one texel size both ways.
  */
 function reliefJob(spec: TexelSet, relief: Relief, w: number, h: number): PaintJob {
   if (spec.maps !== 3) throw new Error('a relief set has three maps: albedo, normal, and cavity with roughness');
+  if (w !== h) throw new Error(`a relief set is square (P19), not ${w} × ${h}`);
   const n = w * h, out = new Uint8Array(n * 4 * 3);
   const height = new Float32Array(n), rough = new Uint8Array(n);
   const r1 = Math.max(2, Math.round(w / 200)), r2 = Math.max(4, Math.round(w / 40));
@@ -204,8 +233,8 @@ function reliefJob(spec: TexelSet, relief: Relief, w: number, h: number): PaintJ
   const o: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0, a: 1 };
   let lo = Infinity, hi = -Infinity, span = 0, k = 0;
 
-  const albedo = (y: number): void => {
-    for (let x = 0; x < w; x++) {
+  const albedo = (y: number, x0: number, x1: number): void => {
+    for (let x = x0; x < x1; x++) {
       o.h = 0;
       o.r = o.g = o.b = 0;
       o.ro = spec.rough;
@@ -276,21 +305,12 @@ function reliefJob(spec: TexelSet, relief: Relief, w: number, h: number): PaintJ
     }
   };
 
-  const units = 4 * h;
-  let unit = 0;
-  return {
-    out,
-    step() {
-      if (unit >= units) return false;
-      const pass = Math.floor(unit / h), y = unit - pass * h;
-      if (pass === 0) albedo(y);
-      else if (pass === 1) blurAcross(y);
-      else if (pass === 2) normal(y);
-      else cavity(y);
-      unit++;
-      return unit < units;
-    },
-  };
+  const step = spanSteps(w, h, 3, albedo, (p, y) => {
+    if (p === 0) blurAcross(y);
+    else if (p === 1) normal(y);
+    else cavity(y);
+  });
+  return { out, step };
 }
 
 function cardJob(spec: CardSet, w: number, h: number): PaintJob {

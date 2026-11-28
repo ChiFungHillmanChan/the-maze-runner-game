@@ -87,6 +87,9 @@ const PINS: Record<Name, number> = {
   mazenoise: 0x34f6d0ba,
 };
 
+/** mazerock painted at its High side, 512, where its blurs' radii are 3 and 13: a pin like the others. */
+const ROCK_512_PIN = 0xa96d0e86;
+
 test("the maze's sets and their keys", () => {
   expect(setKeys('high')).toEqual(expect.arrayContaining(['mazewall@1024', 'mazeflags@1024', 'mazerock@512', 'mazenoise@512']));
   expect(setKeys('low')).toEqual(expect.arrayContaining(['mazewall@512', 'mazeflags@512', 'mazerock@256', 'mazenoise@512']));
@@ -288,6 +291,16 @@ test.each(RELIEF)('%s paints what the mockup paints, byte for byte: albedo and m
   expect(differing(ours.subarray(0, n), theirs.albedo)).toBe(0);
   expect(differing(ours.subarray(n, 2 * n), theirs.normal)).toBe(0);
   expect(differing(ours.subarray(2 * n, 3 * n), theirs.orm)).toBe(0);
+});
+
+test('mazerock at 512 paints what the mockup paints, byte for byte: its blurs at radii 3 and 13, as w / 200 and w / 40 give', () => {
+  // At 128 both radii are held at their least (2 and 4), so this side is where the radii's scaling shows.
+  const m = WORKER.mazerock, theirs = mockup.paint(512, m.painter(m.seed), m.depth, m.tile, m.aoK), ours = paint('mazerock@512');
+  const n = 512 * 512 * 4;
+  expect(differing(ours.subarray(0, n), theirs.albedo)).toBe(0);
+  expect(differing(ours.subarray(n, 2 * n), theirs.normal)).toBe(0);
+  expect(differing(ours.subarray(2 * n, 3 * n), theirs.orm)).toBe(0);
+  expect(fnv(ours)).toBe(ROCK_512_PIN);
 });
 
 test('mazenoise paints what the mockup\'s detail paints, byte for byte', () => {

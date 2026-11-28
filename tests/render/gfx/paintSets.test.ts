@@ -211,9 +211,32 @@ test('the bytes are the same however the job is stepped', () => {
   expect(fnv(a.out)).toBe(fnv(all.out));
 });
 
-test('a relief set has three maps', () => {
+test('a relief set has three maps, and is square (P19)', () => {
   expect(() => setJob({ ...tent, maps: 2 }, 32, 32)).toThrow();
   expect(() => setJob({ ...tent, maps: 1 }, 32, 32)).toThrow();
+  expect(() => setJob(tent, 64, 32)).toThrow();
+  expect(() => setJob(tent, 32, 64)).toThrow();
+});
+
+test("a relief's albedo is painted in spans of at most 256 texels a step, so a step stays short at any width (paintSlices)", () => {
+  // At 1024 a wall's row took 0.4–0.9 ms; a slower machine would pass the 2 ms a unit may take on the page's thread.
+  let calls = 0, most = 0;
+  const counted: TexelSet = { ...tent, size: 1024, paint: (u, v, o) => { calls++; tent.paint(u, v, o); } };
+  const job = setJob(counted, 1024, 1024);
+  let steps = 0, more = true;
+  while (more) {
+    calls = 0;
+    more = job.step();
+    steps++;
+    most = Math.max(most, calls);
+  }
+  expect(most).toBe(256);
+  expect(steps).toBe(1024 * 4 + 1024 * 3); // four spans a row, then the blurs, the normal and the third map, a row each
+  // Painted in spans, it is the same picture as painted a row a step: at 64 a row is one span (the tent test's 64 · 4).
+  const row = setJob(tent, 64, 64), wide = setJob(counted, 64, 64);
+  while (row.step());
+  while (wide.step());
+  expect(fnv(wide.out)).toBe(fnv(row.out));
 });
 
 test('a relief set stands in opaque, flat, at full height and with no cavity (F-19)', () => {
