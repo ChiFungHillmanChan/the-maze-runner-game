@@ -11,6 +11,17 @@ import type { GraphicsValues } from './settings';
 // goes on hearing; a child of the scene moved under another group in it is dropped. The sky and graphics handlers never
 // add or remove the scene's children: a change in the middle of the walk would skip an entry or tell one twice.
 
+/**
+ * The camera drawing this frame, on the ground (the herd's view cull): `x` and `z` are its forward on the ground, of unit
+ * length, or (0, 0) when it looks within about 0.06° of straight up or down; `halfTan` is the tangent of half its
+ * horizontal field of view, tan(fov / 2) × aspect.
+ */
+export interface GroundAhead {
+  x: number;
+  z: number;
+  halfTan: number;
+}
+
 export interface Aware {
   /** Called with the sky when the scene's sky is applied. */
   sky?(s: Sky): void;
@@ -24,9 +35,11 @@ export interface Aware {
   dim?(k: number): void;
   /**
    * Called with where the eye is (x and z, in metres) before each draw, by a page that moves the eye (the maze look page).
-   * It must make no object, array or closure: it runs every frame.
+   * `ahead`, when given, is which way the drawing camera faces on the ground and how wide it sees: a holder the caller
+   * makes once and writes each frame, so a handler copies its numbers and never keeps it. It must make no object, array
+   * or closure: it runs every frame.
    */
-  eye?(x: number, z: number): void;
+  eye?(x: number, z: number, ahead?: Readonly<GroundAhead>): void;
 }
 
 const KEY = 'aware';

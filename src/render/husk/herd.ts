@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeAware } from '../gfx/aware';
+import { makeAware, type GroundAhead } from '../gfx/aware';
 import { FOG_TAIL } from '../gfx/fogFirst';
 import type { Surfaces } from '../gfx/surfaces';
 import { canyonAware } from '../maze/stone';
@@ -33,6 +33,12 @@ import { huskShape } from './shape';
 // fog of the scene the root stands in, at render time. Before any eye is heard, or with no fog, distance culls nothing.
 // A herd that keeps nothing has count 0, which draws nothing, colour or shadow. H12 and H15 hold: the meshes stay
 // unculled and visible, and the cull is in the render-time sync, so a figure come within reach is drawn on that render.
+//
+// The view cull (Part B), on every preset: when the eye comes with the drawing camera's ground forward and half-width
+// (GroundAhead), a figure is packed only within VIEW_MARGIN of the eye, inside that cone, or within VIEW_MARGIN of one of
+// its edge rays (inViewCone): one out of view whose shadow could fall into it is kept. The numbers are copied from the
+// caller's holder, never the holder kept. An eye heard without them, or with no ground forward, culls by reach alone.
+// The pool's lights are not the herd's: they still choose among every shown figure, culled or not (husk.ts).
 
 /** What the herd reads of a figure each frame (Task 9 makes HuskMesh one). */
 export interface HerdFigure {
@@ -72,6 +78,11 @@ export const VIEW_EDGE = Math.cos(THREE.MathUtils.degToRad(CULL_FOV / 2))
 export const SHADOW_REACH = HUSK_H / Math.tan(THREE.MathUtils.degToRad(10));
 /** Room round a figure's feet for its own width, the arms' swing and the sway. */
 export const FIGURE_R = 2;
+/**
+ * The view cull's shadow margin: a figure this near the eye, or this near the cone's edge, could cast into view. About
+ * 16.75 m. It covers the core light too (CORE_RANGE is under SHADOW_REACH).
+ */
+export const VIEW_MARGIN = SHADOW_REACH + FIGURE_R;
 
 /**
  * The cull's radius round the eye, on the ground, under `fog`. Past the fog's reach in view depth everything is the
@@ -130,6 +141,10 @@ export class HuskHerd {
   private eyeX = 0;
   private eyeZ = 0;
   private eyeHeard = false;
+  /** The drawing camera's ground forward and half-width heard with that eye (GroundAhead's numbers); (0, 0) culls nothing. */
+  private aheadX = 0;
+  private aheadZ = 0;
+  private halfTan = 1;
 
   /**
    * figures: the source read at render time (H15), made once by the caller, never per frame. At build the root's
@@ -167,11 +182,7 @@ export class HuskHerd {
     root.add(...this.meshes);
     root.updateMatrixWorld = (force?: boolean): void => this.frame(force);
     // The materials' Aware, and the eye for the cull: made once, here.
-    const eye = (x: number, z: number): void => {
-      this.eyeX = x;
-      this.eyeZ = z;
-      this.eyeHeard = true;
-    };
+    const eye = (x: number, z: number, ahead?: Readonly<GroundAhead>): void => this.hearEye(x, z, ahead);
     this.root = canyonAware(makeAware(root, { ...huskHears(m), eye }));
   }
 
@@ -208,19 +219,38 @@ export class HuskHerd {
   }
 
   /**
-   * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard), in order,
-   * packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four. It reads only the figures, the
-   * eye last heard and the scene's fog (no clock of its own), so it is idempotent. Allocates nothing (nor does three's
-   * upload of it: no range).
+   * The root's Aware.eye: where the eye is, and the drawing camera's ground forward and half-width when told. The numbers
+   * are copied, the holder never kept; told none, the forward is (0, 0), so the next sync culls by reach alone.
+   */
+  private hearEye(x: number, z: number, ahead?: Readonly<GroundAhead>): void {
+    this.eyeX = x;
+    this.eyeZ = z;
+    this.eyeHeard = true;
+    if (ahead === undefined) {
+      this.aheadX = this.aheadZ = 0;
+      return;
+    }
+    this.aheadX = ahead.x;
+    this.aheadZ = ahead.z;
+    this.halfTan = ahead.halfTan;
+  }
+
+  /**
+   * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard, then in the
+   * view cone or its margin), in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all
+   * four. It reads only the figures, the eye last heard and the scene's fog (no clock of its own), so it is idempotent.
+   * Allocates nothing (nor does three's upload of it: no range).
    */
   sync(figures: readonly HerdFigure[]): void {
     const r = this.eyeHeard ? cullReach(this.fogOf()) : Infinity, r2 = r * r;
+    const ax = this.aheadX, az = this.aheadZ, t = this.halfTan;
     let n = 0;
     for (let i = 0; i < figures.length && n < this.capacity; i++) {
       const f = figures[i];
       if (!f.shown || f.bodyY + HUSK_H <= 0) continue;
       const dx = f.x - this.eyeX, dz = f.z - this.eyeZ;
       if (dx * dx + dz * dz > r2) continue;
+      if (!inViewCone(dx, dz, ax, az, t, VIEW_MARGIN)) continue;
       this.write(n, f, i);
       n++;
     }
@@ -255,6 +285,26 @@ export class HuskHerd {
   private mark(a: THREE.BufferAttribute): void {
     a.needsUpdate = true;
   }
-
-  // ---- end of the update path
 }
+
+/**
+ * Whether a figure at (dx, dz) from the eye could be seen, or cast into view, by a camera whose ground forward is the
+ * unit (ax, az) and whose horizontal half-width is atan(halfTan): within `margin` of the eye, inside the cone of that
+ * half-width about the forward, or within `margin` of the nearer of the cone's two edge rays. Always true with no ground
+ * forward, (0, 0). Pure arithmetic: it runs in the sync.
+ */
+export function inViewCone(dx: number, dz: number, ax: number, az: number, halfTan: number, margin: number): boolean {
+  if (ax === 0 && az === 0) return true;
+  const m2 = margin * margin;
+  if (dx * dx + dz * dz <= m2) return true;
+  // Along the forward, and across it (folded to one side: the nearer edge ray is the one on the figure's side).
+  const along = dx * ax + dz * az, across = Math.abs(dx * az - dz * ax);
+  if (across <= halfTan * along) return true;
+  // Its reach along that edge ray, and its distance off it, each times sqrt(1 + halfTan²). Behind the ray's start, the
+  // nearest of the ray is the eye, which is past the margin.
+  if (along + across * halfTan <= 0) return false;
+  const off = across - along * halfTan;
+  return off * off <= m2 * (1 + halfTan * halfTan);
+}
+
+// ---- end of the update path
