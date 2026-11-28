@@ -35,7 +35,9 @@ export interface TexelSet extends Common { kind: 'texels'; maps: 1 | 2 | 3; metr
 
 /**
  * `count` stamps on a clear ground, drawn by `stamp(i, rand, put)` in order of i, all from the one sequence seeded by
- * `seed`. `put` paints texel (x, y) (floored) opaque in r, g, b (0..255), and ignores texels outside.
+ * `seed`. `put` paints texel (x, y) (floored) opaque in r, g, b (0..255), and ignores texels outside. A stamp draws in
+ * the card's texels at its size (High); painted at another side, `put` lands each on the texel there, so the card is
+ * the same picture at any side.
  */
 export interface CardSet extends Common {
   kind: 'card'; count: number; seed: number;
@@ -154,8 +156,10 @@ function cardJob(spec: CardSet, w: number, h: number): PaintJob {
   // The opaque texels' colour summed as they are painted (a texel painted over counts as last painted), so the fill
   // after the stamps needs no pass of its own.
   let sr = 0, sg = 0, sb = 0, open = 0;
+  // The stamps draw at the card's size; at another side each lands on the texel there.
+  const sx = w / spec.size, sy = h / (spec.height ?? spec.size);
   const put = (x: number, y: number, r: number, g: number, b: number): void => {
-    const xi = Math.floor(x), yi = Math.floor(y);
+    const xi = Math.floor(x * sx), yi = Math.floor(y * sy);
     if (!(xi >= 0 && xi < w && yi >= 0 && yi < h)) return;
     const j = (yi * w + xi) * 4;
     if (out[j + 3] === 255) {
