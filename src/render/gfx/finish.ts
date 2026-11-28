@@ -127,6 +127,11 @@ export class Finish {
   /** Whether the build's warms are asked for at the end of the task in progress (warmBuild): one ask a task. */
   private buildWarmAsked = false;
   /**
+   * The run whose compile in play has resolved on the direct route (the people's kit landing after the first frame, C8),
+   * due the main pass's warm draw at the start of the next frame drawn for it (warmInPlay); null when none is due.
+   */
+  private playWarmDue: { scene: THREE.Scene; camera: THREE.PerspectiveCamera } | null = null;
+  /**
    * Whether compile warms the passes: at a run's first compile, the first after a restored context and the first after
    * the passes or the output pass are made. Their programs are built then, so later compiles skip the warm-up (fix 2).
    */
@@ -193,6 +198,7 @@ export class Finish {
     this.light = null;
     this.lent = null;
     this.lentCompiles = [];
+    this.playWarmDue = null;
     markInPlay(this, false);
   }
 
@@ -334,9 +340,11 @@ export class Finish {
    * info.render.calls is the whole frame's afterwards, and every draw in it, the scene's and every pass's, is numbered
    * as the same frame, one more than the last (R3-12: each pass draws through a NumberedQuad). three updates geometry,
    * instance matrices and skeletons once per number. FrameStats and the bench count frames as before. Nothing carries
-   * over from frame to frame (story rule 1).
+   * over from frame to frame (story rule 1). A main-pass warm draw due on the direct route (warmInPlay) comes first,
+   * before the count.
    */
   draw(drawScene: () => void): void {
+    this.warmInPlay();
     const info = this.renderer.info; // read each frame: a restored context makes a new one
     const autoReset = info.autoReset;
     this.frame = info.render.frame + 1;
@@ -471,7 +479,8 @@ export class Finish {
    * of the meshes not warmed before, each casting, so each kind's depth program is built here, not mid-play. At a run's
    * first compile it runs within the call, in NightFlow.warmUp's window. A later compile (the people's kit, a menu
    * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
-   * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame.
+   * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame. A later
+   * compile in play is followed by the main pass's warm draw too (afterInPlay).
    *
    * A compile before the bound run's first draw is its build's (Game's, and the people's kit's when it is in by then,
    * in a microtask of the same task): it asks for the build's warms at the end of that task (warmBuild), so the
@@ -705,17 +714,57 @@ export class Finish {
     if (scene === null || camera === null) return;
     if (now || !isPromise(compiled)) {
       this.shadowWarm.warm(this.renderer, scene, camera);
+      this.afterInPlay(scene, camera);
       return;
     }
     compiled
       .then(() => {
-        if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+        if (this.scene === scene && this.camera === camera) {
+          this.shadowWarm.warm(this.renderer, scene, camera);
+          this.afterInPlay(scene, camera);
+        }
         // In flight when the Finish was lent (the people's kit, as Test again begins): the run's, warmed at restore.
         else if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) this.lentCompiles.push(true);
       }, () => {}) // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
       // A throw from the warm draw itself (a context lost between the compile and the warm) has no one to hear it: the
       // warm only builds programs ahead, and a restored context builds its programs again as they are drawn.
       .then(undefined, () => {}); // (a PromiseLike: no catch)
+  }
+
+  /**
+   * After a compile of the bound run's in play, its programs built (the people's kit landing after the first frame, C8;
+   * a menu's change; before the first frame the build's warm draws it, warmBuild): the main pass's warm draw (gfx/mainWarm)
+   * of every kind not drawn yet, so a person's first frame, seconds on as the run walks to them, builds no pipeline at
+   * its draw (jtidy). On the passes route at once, into the scene target's twin: it is the kit's arrival, and its figures
+   * are still held (render/people's holdUntil hears the compile after this). On the direct route at the start of the next
+   * frame drawn (warmInPlay), as its pixel is the canvas's, and between frames a frame the frame-rate limit or a held
+   * view skips would show the canvas cleared but for that pixel; within the frame, the frame then draws the canvas whole.
+   */
+  private afterInPlay(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    if (!this.runDrawn) return;
+    if (this.current.route === 'direct') this.playWarmDue = { scene, camera };
+    else this.warmMain(scene, camera);
+  }
+
+  /**
+   * The direct route's warm draw due after a compile in play (afterInPlay), at the start of the frame: while the Finish
+   * is lent it waits for the run's first frame after restore; a run ended or another bound meanwhile drops it.
+   */
+  private warmInPlay(): void {
+    const due = this.playWarmDue;
+    if (due === null || this.lent !== null) return;
+    this.playWarmDue = null;
+    if (this.scene === due.scene && this.camera === due.camera) this.warmMain(due.scene, due.camera);
+  }
+
+  /** The main pass's warm draw in play, for the route in force; a throw as the build's (warmBuild): heard on the dev server. */
+  private warmMain(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    try {
+      if (this.current.route === 'passes' && this.target === null) this.make();
+      this.mainWarm.warm(this.renderer, scene, camera, this.current.route === 'direct' ? null : this.target);
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[shiftwall] a warm draw in play threw: its programs build at their first draw', e);
+    }
   }
 
   /**

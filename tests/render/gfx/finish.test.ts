@@ -1107,7 +1107,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test('a later compile before the first draw (the people\'s kit, in a microtask of the build\'s task) warms again at its end, its shadow warm too, without waiting on its promise; once the run has drawn, a compile warms no main pass', async () => {
+  test('a later compile before the first draw (the people\'s kit, in a microtask of the build\'s task) warms again at its end, its shadow warm too, without waiting on its promise; once the run has drawn, a compile asks for no build\'s warm (its own main warm waits on its promise: jtidy, below)', async () => {
     const { f, fr, scene, mesh, warmed, spy } = built();
     try {
       const warms = (): number => fr.draws.filter((d) => d.scene === scene).length;
@@ -1121,9 +1121,88 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       f.draw(() => {}); // the run's first frame: play
       scene.add(mesh());
       f.compile(() => Promise.resolve());
+      expect(warmed).toHaveLength(2); // no build's warm asked
       await taskEnds();
-      expect(warmed).toHaveLength(2);
       expect(warms()).toBe(3); // the shadow warm once the compile resolved, as before (fix 2)
+      expect(warmed).toHaveLength(3); // and the main pass's after it, in play (jtidy)
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('the people\'s kit landing in play (C8: after the run\'s first frame): once its compile resolves, the main pass\'s warm draw; on the passes route at once, into the twin, before the caller hears it (the people\'s hold); on the direct route at the start of the next frame drawn, before its own draw, as the frame then draws the canvas whole; once (jtidy)', async () => {
+    for (const plan of [finishPlan(high, high, true), finishPlan(low, low, true)]) {
+      const passes = plan.route === 'passes';
+      const { f, fr, scene, mesh, warmed, spy } = built(plan);
+      try {
+        f.compile(() => Promise.resolve()); // the build's
+        await taskEnds();
+        expect(warmed).toHaveLength(1);
+        f.draw(() => {}); // the run's first frame: play
+        scene.add(mesh()); // the kit's figures, in a task of play
+        let built!: () => void;
+        const order: string[] = [];
+        const kit = new Promise<void>((go) => (built = go));
+        const compiled = f.compile(() => kit);
+        compiled.then(() => order.push(`heard, ${warmed.length} warms`)); // PeopleView.holdUntil, further down the chain
+        await taskEnds();
+        f.draw(() => {});
+        expect(warmed).toHaveLength(1); // never while its programs are still linking
+        const shadowWarms = fr.draws.filter((d) => d.scene === scene).length;
+        built();
+        await taskEnds();
+        expect(fr.draws.filter((d) => d.scene === scene).length).toBe(shadowWarms + 1); // its shadow warm, as ever
+        expect(order).toEqual([`heard, ${passes ? 2 : 1} warms`]);
+        const seen: number[] = [];
+        f.draw(() => void seen.push(warmed.length));
+        expect(seen).toEqual([2]); // the direct route's before the frame's own draw
+        expect(warmed[1]).toEqual({ into: passes ? f.sceneTarget : null, meshes: 2 });
+        f.draw(() => {});
+        expect(warmed).toHaveLength(2);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  test('a later compile in play with no promise (the plain fallback) warms the main pass too; on the direct route one whose run ended, or another run bound, before the next frame: none; one landing while the Finish is lent: at the run\'s first frame after restore, never in the drawer\'s (jtidy)', async () => {
+    const { f, scene, light, warmed, spy } = built();
+    try {
+      f.compile(noMaterials);
+      await taskEnds();
+      f.draw(() => {});
+      f.compile(noMaterials); // compileAgain, after a compileAsync that rejected: the passes route's, within the call
+      expect(warmed).toHaveLength(2);
+      expect(warmed[1].into).toBe(f.sceneTarget);
+      f.apply(finishPlan(low, low, true)); // the direct route from here
+      f.compile(noMaterials);
+      expect(warmed).toHaveLength(2);
+      f.draw(() => {});
+      expect(warmed).toHaveLength(3);
+      expect(warmed[2].into).toBeNull();
+      let landed!: () => void;
+      void f.compile(() => new Promise<void>((go) => (landed = go)));
+      const held = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // the graphics test takes it
+      landed();
+      await taskEnds();
+      f.draw(() => {}); // the drawer's frame
+      expect(warmed).toHaveLength(3);
+      f.restore(held);
+      expect(warmed).toHaveLength(3);
+      f.draw(() => {});
+      expect(warmed).toHaveLength(4);
+      f.compile(noMaterials);
+      f.unbind(); // the run is over before its next frame
+      f.bind(scene, new THREE.PerspectiveCamera(), light);
+      f.compile(noMaterials); // the next run's build
+      await taskEnds();
+      expect(warmed).toHaveLength(5); // its build's warm, not the ended run's
+      f.draw(() => {});
+      expect(warmed).toHaveLength(5);
+      f.compile(noMaterials);
+      f.bind(new THREE.Scene(), new THREE.PerspectiveCamera(), light); // another run, before the frame
+      f.draw(() => {});
+      expect(warmed).toHaveLength(5);
     } finally {
       spy.mockRestore();
     }
@@ -1173,9 +1252,12 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(held.runDrawn).toBe(true);
       f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
       f.restore(held);
-      f.compile(noMaterials); // in play still
+      f.compile(noMaterials); // in play still: no build's warm, but the main pass's in play (jtidy), which throws too
       await taskEnds();
-      expect(spy).toHaveBeenCalledOnce();
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(unheard).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn.mock.calls[1]).toContain(lost);
       expect(f.hold().bound!.scene).toBe(scene);
     } finally {
       process.off('uncaughtException', hear);
