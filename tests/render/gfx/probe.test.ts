@@ -3,12 +3,18 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { FRAME_FIT_MS, GPU_FIT_MS, frameMs, medianMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
 import { HELD_DAY, heldIntensity } from '../../../src/render/gfx/envPolicy';
+import { Finish, type FinishHold } from '../../../src/render/gfx/finish';
+import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
-import type { Device } from '../../../src/render/gfx/settings';
+import { presetValues, type Device } from '../../../src/render/gfx/settings';
+import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
 import { SkyDome } from '../../../src/render/gfx/skyDome';
 import { skyLight } from '../../../src/render/gfx/skyLight';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
 import { skyAt } from '../../../src/render/sky';
+import { fakeRenderer } from '../fakeRenderer';
+
+const desk = { touch: false, shortSide: 1080 };
 
 /**
  * The light from the sky's baker and its warm step (gfx/envLight): Node has no WebGL to bake with, so each bake is a
@@ -66,6 +72,26 @@ test('A9: the slabs and the ground come with bounding spheres that hold every in
     }
   } finally {
     kit.dispose();
+  }
+});
+
+test('each preset is measured with its own passes and its own smoothing', () => {
+  const s = buildProbeScene(16 / 9);
+  try {
+    expect(s.finishFor(presetValues('high', desk), true)).toEqual({ route: 'passes', samples: 4, ao: true, glow: true, float: true });
+    expect(s.finishFor(presetValues('medium', desk), true)).toEqual({ route: 'passes', samples: 0, ao: false, glow: true, float: true });
+    expect(s.finishFor(presetValues('low', desk), true).route).toBe('direct');
+  } finally {
+    s.dispose();
+  }
+});
+
+test('R6-3: without half-float targets every preset is measured straight to the screen, as the game draws it there (R4-A2)', () => {
+  const s = buildProbeScene(16 / 9);
+  try {
+    for (const p of ['high', 'medium', 'low'] as const) expect(s.finishFor(presetValues(p, desk), false).route).toBe('direct');
+  } finally {
+    s.dispose();
   }
 });
 
@@ -150,11 +176,18 @@ test('no samples never fit', () => {
   expect(medianMs([])).toBe(Infinity);
 });
 
-// runProbe end to end in Node: a stand-in renderer (it draws nothing, and has no GPU timer, so frames are timed by the
-// clock), a window and a document, and animation frames on fake timers at a chosen frame time.
+// runProbe end to end in Node: a stand-in renderer (the Finish's fake, which draws nothing, with no GPU timer unless
+// asked, so frames are timed by the clock), a window and a document, and animation frames on fake timers at a chosen
+// frame time. The test draws through the renderer's real Finish.
 
 interface Rigged {
   r: THREE.WebGLRenderer;
+  /** The stand-in under it: every draw it was asked for, the passes' too. */
+  fake: ReturnType<typeof fakeRenderer>;
+  /** The renderer's Finish, which the test draws through. */
+  finish: Finish;
+  /** In order: 'q+' and 'q-' (a GPU query opened and closed), 'S' (a frame's scene drawn), 'O' (the output pass on the canvas). */
+  spans: string[];
   doc: EventTarget & { hidden: boolean };
   /** The milliseconds each animation frame takes, preset by preset (the last repeats). */
   setFrameMs(...ms: number[]): void;
@@ -193,6 +226,7 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   let drawnSince = 0; // frames drawn since the last compile
   let scene: THREE.Object3D | null = null;
   const log: string[] = [];
+  const spans: string[] = [];
   envMock.log = log;
   envMock.maps = [];
   const TIMER = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
@@ -203,9 +237,13 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     QUERY_RESULT: 0x8866,
     createQuery: () => ({}),
     deleteQuery: () => {},
-    beginQuery: (_t: number, q: object) => void looks.set(q, -1),
+    beginQuery: (_t: number, q: object) => {
+      looks.set(q, -1);
+      spans.push('q+');
+    },
     endQuery: () => {
       for (const [q, n] of looks) if (n === -1) looks.set(q, 0);
+      spans.push('q-');
     },
     getQueryParameter: (q: object, p: number) => {
       if (p === 0x8866) return (opts.gpuMs as number) * 1e6;
@@ -226,34 +264,51 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
     Object.setPrototypeOf(gl, WebGL2RenderingContext.prototype);
     Object.assign(gl, timerGl);
   }
-  const r = {
+  const fake = fakeRenderer({ float });
+  const base = fake.renderer as unknown as {
+    setPixelRatio(x: number): void;
+    setSize(w: number, h: number): void;
+    render(s: THREE.Object3D, c: THREE.Camera): void;
+    compile(s: THREE.Object3D, c: THREE.Camera): Set<THREE.Material>;
+  };
+  base.setPixelRatio(ratio); // the ratio the test finds
+  const baseRatio = base.setPixelRatio.bind(base), baseSize = base.setSize.bind(base), baseRender = base.render.bind(base);
+  let width = 300, height = 150; // a canvas's size before anything sizes it
+  const r = Object.assign(fake.renderer, {
     getContext: () => gl,
-    getSize: (v: THREE.Vector2) => v.set(300, 150),
-    getPixelRatio: () => ratio,
+    getSize: (v: THREE.Vector2) => v.set(width, height),
     setPixelRatio: (x: number) => {
       ratio = x;
+      baseRatio(x);
       sizes.push(`ratio ${x}`);
     },
-    setSize: (w: number, h: number) => void sizes.push(`size ${w}x${h}`),
-    shadowMap: { enabled: false, type: THREE.PCFShadowMap },
-    getRenderTarget: () => null,
-    setRenderTarget: () => {},
-    getClearColor: (c: THREE.Color) => c,
-    getClearAlpha: () => 1,
-    setClearColor: () => {},
-    renderLists: { dispose: () => {} },
-    extensions: { has: (name: string) => float && name === 'EXT_color_buffer_float' },
-    render: (s: THREE.Object3D) => {
-      scene = s;
-      log.push(drawnSince === 0 ? 'first' : 'draw');
-      if (drawnSince++ === 0) firstAct?.();
+    setSize: (w: number, h: number) => {
+      width = w;
+      height = h;
+      baseSize(w, h);
+      sizes.push(`size ${w}x${h}`);
     },
-    compileAsync: () => {
+    shadowMap: { enabled: false, type: THREE.PCFShadowMap },
+    renderLists: { dispose: () => {} },
+    // A frame's scene is logged; the shadow pass's warm draw (its camera on WARM_LAYER alone) and the passes' quads are not.
+    render: (s: THREE.Object3D, c: THREE.Camera) => {
+      if (s instanceof THREE.Scene && c.layers.mask !== 1 << WARM_LAYER) {
+        scene = s;
+        log.push(drawnSince === 0 ? 'first' : 'draw');
+        spans.push('S');
+        if (drawnSince++ === 0) firstAct?.();
+      } else if (fake.renderer.getRenderTarget() === null && (s as Partial<THREE.Mesh>).material !== undefined) {
+        spans.push('O');
+      }
+      baseRender(s, c);
+    },
+    compileAsync: (s: THREE.Object3D, c: THREE.Camera) => {
       log.push('compile');
       drawnSince = 0;
+      base.compile(s, c); // recorded with the target in use, as three compiles for it
       return new Promise<void>((done) => setTimeout(done, compiles[Math.min(compiled++, compiles.length - 1)]));
     },
-  } as unknown as THREE.WebGLRenderer;
+  }) as unknown as THREE.WebGLRenderer;
   const doc = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1 });
   vi.stubGlobal('document', doc);
@@ -269,6 +324,9 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   return {
     r,
+    fake,
+    finish: Finish.for(r),
+    spans,
     doc,
     setFrameMs: (...ms) => (frames = ms),
     setCompileMs: (ms) => (compiles = ms),
@@ -503,6 +561,103 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const { out } = await probeFor(rig);
     expect(out.map((m) => [m.preset, m.ms, m.gpu])).toEqual([['high', 30, true], ['medium', 30, true], ['low', 30, true]]);
     expect(rig.log.filter((e) => e === 'draw').length).toBeLessThan(3 * (20 + 20)); // each stopped near its tenth GPU time
+  });
+
+  test('each preset draws through its own plan: the scene into the scene target at its smoothing, its passes, then the output on the canvas', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three are drawn
+    const seen: { plan: object; into: boolean; size: number[] | null }[] = [];
+    rig.onFirstDraw(() => {
+      const t = rig.finish.sceneTarget;
+      seen.push({ plan: { ...rig.finish.plan }, into: rig.r.getRenderTarget() === t && t !== null, size: t && [t.width, t.height] });
+    });
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
+    // At the window's size (1280 x 720 at a ratio of 1): what the drawing buffer is.
+    expect(seen).toEqual([
+      { plan: { route: 'passes', samples: 4, ao: true, glow: true, float: true }, into: true, size: [1280, 720] },
+      { plan: { route: 'passes', samples: 0, ao: false, glow: true, float: true }, into: true, size: [1280, 720] },
+      { plan: { route: 'direct', samples: 0, ao: false, glow: false, float: false }, into: false, size: null },
+    ]);
+    // Bound with all the light, so High's frames take its soft corner shadows too: at dusk a run's share asks none
+    // (aoFor), but the test is of the preset's whole cost, "at dusk with all finishing passes" (spec §6.4).
+    const gtao = rig.fake.draws.filter((d) => (d.material as THREE.ShaderMaterial | undefined)?.defines?.PERSPECTIVE_CAMERA !== undefined);
+    expect(gtao.length).toBeGreaterThan(80); // in every High frame, and the compile's warm-up
+  });
+
+  test('R6-3: without half-float targets every preset is drawn straight to the screen, with no scene target', async () => {
+    const rig = rigProbe({ float: false });
+    rig.setFrameMs(34, 34, 16);
+    const routes: string[] = [];
+    rig.onFirstDraw(() => routes.push(`${rig.finish.plan.route} ${rig.finish.sceneTarget === null}`));
+    const { out } = await probeFor(rig);
+    expect(out).toHaveLength(3);
+    expect(routes).toEqual(['direct true', 'direct true', 'direct true']);
+  });
+
+  test('with a GPU timer, a measured frame is timed whole: its scene, its passes and the output pass on the canvas', async () => {
+    const rig = rigProbe({ gpuMs: 5 });
+    const { out } = await probeFor(rig);
+    expect(out).toEqual([{ preset: 'high', ms: 5, gpu: true }]);
+    const timed = rig.spans.join(' ').match(/q\+ [^q]*q-/g) ?? [];
+    expect(timed.length).toBeGreaterThanOrEqual(60);
+    for (const span of timed) expect(span).toBe('q+ S O q-');
+  });
+
+  /** A run bound to the Finish and drawing through it on High, compiled: what Test again finds (R6-1). */
+  function runOn(f: Finish): { scene: THREE.Scene; camera: THREE.PerspectiveCamera; light: { night: number; dim: number; sun: number }; held: FinishHold } {
+    const run = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), light: { night: 0, dim: 1, sun: 1 } };
+    f.bind(run.scene, run.camera, run.light);
+    f.setSize(2560, 1440);
+    f.apply(finishPlan(presetValues('high', desk), presetValues('high', desk), true));
+    f.compile(() => new Set<THREE.Material>());
+    return { ...run, held: f.hold() };
+  }
+
+  test('R6-1: a scene bound and routed before the test still is after it: finished, aborted and thrown', async () => {
+    for (const way of ['finished', 'aborted', 'thrown'] as const) {
+      const rig = rigProbe();
+      const run = runOn(rig.finish);
+      expect([run.held.runCompiled, run.held.passesDue]).toEqual([true, false]);
+      const during: (THREE.Scene | undefined)[] = [];
+      rig.onFirstDraw(() => {
+        during.push(rig.finish.hold().bound?.scene);
+        if (way === 'thrown') throw new Error('a lost draw');
+      });
+      const stop = new AbortController();
+      if (way === 'aborted') rig.setFrameMs(34);
+      const { out } = await probeFor(rig, stop.signal, way === 'aborted' ? { ms: 1000, act: () => stop.abort() } : undefined);
+      expect(out.length > 0, way).toBe(way === 'finished');
+      expect(during[0], way).toBe(rig.scene()); // the test drew bound to its own scene
+      const back = rig.finish.hold();
+      expect(back.bound!.scene, way).toBe(run.scene);
+      expect(back.bound!.camera, way).toBe(run.camera);
+      expect(back.bound!.light, way).toBe(run.light);
+      expect(back.plan, way).toBe(run.held.plan);
+      expect([back.width, back.height, back.runCompiled, back.passesDue], way).toEqual([2560, 1440, true, false]);
+      expect(rig.finish.sceneTarget!.samples, way).toBe(4);
+      expect([rig.finish.sceneTarget!.width, rig.finish.sceneTarget!.height], way).toEqual([2560, 1440]);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test('R6-1: with nothing bound before, the test leaves the Finish unbound and its targets freed', async () => {
+    const rig = rigProbe();
+    const plan = rig.finish.plan;
+    expect(rig.finish.hold().bound).toBeNull();
+    let target: THREE.WebGLRenderTarget | null = null;
+    const freed = vi.fn();
+    rig.onFirstDraw(() => {
+      target = rig.finish.sceneTarget;
+      target?.addEventListener('dispose', freed);
+    });
+    const { out } = await probeFor(rig);
+    expect(out).toEqual([{ preset: 'high', ms: 16, gpu: false }]);
+    expect(target).not.toBeNull(); // High drew into a scene target
+    expect(freed).toHaveBeenCalled();
+    expect(rig.finish.hold().bound).toBeNull();
+    expect(rig.finish.sceneTarget).toBeNull();
+    expect(rig.finish.plan).toBe(plan);
   });
 
   test('R22a: on a phone the test measures Low only, and on a tablet it starts at Medium', async () => {

@@ -5,14 +5,17 @@ import { applySky, skyAt } from '../sky';
 import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, medianMs, type Measured } from './auto';
 import { EnvLight, pmremBaker, warmEnv, type EnvBaker } from './envLight';
 import { HELD_DAY, HELD_NIGHT } from './envPolicy';
-import { floatTargets } from './finish';
-import { presetValues, type Device, type Preset } from './settings';
+import { Finish, floatTargets } from './finish';
+import { FULL_LIGHT } from './finishPasses';
+import { finishPlan, type FinishPlan } from './finishPlan';
+import { presetValues, type Device, type GraphicsValues, type Preset } from './settings';
 import { SkyDome } from './skyDome';
 import { fogDensity } from './skyLook';
 
 // Auto's measuring half: draws a fixed test scene into the real canvas (behind the opaque title screen) at each preset and
-// times it. Browser only. The verdict is pure code in auto.ts. The scene is lit as a run is (R6-5): the sky dome at dusk
-// (spec §6.4), exponential fog and a held light from the sky.
+// times it. Browser only. The verdict is pure code in auto.ts. It draws what the game draws: the scene is lit as a run
+// is (R6-5), the sky dome at dusk (spec §6.4), exponential fog and a held light from the sky, and each preset goes
+// through the session's Finish on its own plan, so its finishing passes and its smoothing are in its time.
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -89,6 +92,11 @@ export interface ProbeScene {
   sun: THREE.DirectionalLight;
   /** The sky dome, at dusk. */
   sky: SkyDome;
+  /**
+   * What the Finish does for a run at `values` on a device that can (`float`) or cannot draw into half-float targets
+   * (floatTargets): the plan the test draws that preset on. A run's plan, with no keep-smooth steps (R6-3).
+   */
+  finishFor(values: Readonly<GraphicsValues>, float: boolean): FinishPlan;
   /**
    * Builds the light from the sky on `r`, once (prepare, R6-2): held, as a run on a machine that cannot bake in play,
    * so its day and night maps are baked and no bake is timed; off where `r` cannot draw into half-float targets, as a
@@ -185,6 +193,7 @@ export function buildProbeScene(aspect: number): ProbeScene {
   let env: EnvLight | null = null;
   return {
     scene, camera, sun, sky,
+    finishFor: (values, float) => finishPlan(values, values, float),
     light(r) {
       if (env !== null) return;
       env = new EnvLight(scene, sky, keepingBaker(r), floatTargets(r) ? 'held' : 'off');
@@ -268,7 +277,9 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
 
 /**
  * Draws the test scene at High (or the cap for the chip and the device, R22a), Medium, then Low, stopping at the first
- * preset that fits, and resolves what it measured. Always restores the renderer. What it resolves:
+ * preset that fits, and resolves what it measured. Each preset is drawn and compiled through the renderer's Finish on
+ * its own plan (finishFor). Always restores the renderer, and the Finish as it found it (R6-1): a run's binding, plan,
+ * size and compile state during Test again, or nothing bound, its targets freed. What it resolves:
  * - The presets measured, ending at the first that fits or at Low.
  * - Cut short, by DEADLINE_MS of frames that measure or WALL_CAP_MS from the call: the presets measured, then the one in
  *   progress as not fitting (`cut`), with a finite time over its limit (R15h). Never [], so a computer too slow to
@@ -308,6 +319,16 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     let pause: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     let kit: ProbeScene | undefined;
+    /** The session's one Finish, which the frames are drawn through, and what it held when the test took it (R6-1). */
+    const fin = Finish.for(r);
+    const held = fin.hold();
+    /** Whether the test has bound the Finish to its scene, so has it to give back. */
+    let took = false;
+    const float = floatTargets(r);
+    const buffer = new THREE.Vector2();
+    /** Made once: a frame allocates nothing. */
+    const drawScene = (): void => r.render(kit!.scene, kit!.camera);
+    const compileScene = (): Promise<unknown> => r.compileAsync(kit!.scene, kit!.camera);
     /** Whether the light from the sky is built: in the first preset's prepare (R6-2). */
     let lit = false;
     const timer = makeGpuTimer(r, (tag, ms) => {
@@ -336,6 +357,12 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         r.setClearColor(saved.color, saved.alpha);
       } catch (e) {
         console.warn('[shiftwall] graphics test: the renderer could not be put back as it was', e);
+      }
+      try {
+        // Unless a run has bound it since (a run starting stops the test first, so none should have): then it is the run's.
+        if (took && fin.hold().bound?.scene === kit?.scene) fin.restore(held);
+      } catch (e) {
+        console.warn('[shiftwall] graphics test: the frame\'s finish could not be put back as it was', e);
       }
       try {
         timer?.dispose();
@@ -399,7 +426,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           if (stopped()) return;
         }
         try {
-          await r.compileAsync(kit!.scene, kit!.camera);
+          await fin.compile(compileScene); // for the scene target on the passes route, with the passes' and the shadows' warm-up
         } catch (e) {
           console.warn('[shiftwall] graphics test: the shaders could not be compiled ahead; they compile as drawn', e);
         }
@@ -412,11 +439,16 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         preparing = false;
       }
     };
+    /** Applies the preset: the renderer's pixel ratio and shadows, its size, and the Finish's size and plan, as a run's kit. */
     const begin = (): void => {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      applyGraphics(r, kit!.sun, presetValues(presets[idx], d), 1, w, h);
+      const values = presetValues(presets[idx], d);
+      applyGraphics(r, kit!.sun, values, 1, w, h);
       r.setSize(w, h, false); // nothing has sized the renderer at first start (300 x 150): draw at the window's real size
+      r.getDrawingBufferSize(buffer);
+      fin.setSize(buffer.x, buffer.y);
+      fin.apply(kit!.finishFor(values, float));
       kit!.camera.aspect = w / h;
       kit!.camera.updateProjectionMatrix();
       frameSamples.length = gpuSamples.length = 0;
@@ -450,7 +482,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         timer?.poll();
         const timed = measuring && timer !== null && timer.begin(idx);
         try {
-          r.render(kit!.scene, kit!.camera);
+          fin.draw(drawScene); // the scene, the preset's passes and the output pass: the whole frame is timed
         } finally {
           if (timed) timer!.end();
         }
@@ -479,6 +511,10 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     };
     try {
       kit = buildProbeScene(window.innerWidth / window.innerHeight);
+      // With all the light: a frame takes every pass its preset has, the soft corner shadows too, though at dusk a run's
+      // share asks none (aoFor). The test is of the preset's whole cost, "at dusk with all finishing passes" (§6.4).
+      fin.bind(kit.scene, kit.camera, FULL_LIGHT);
+      took = true;
       r.setRenderTarget(null);
       void prepare();
     } catch (e) {
