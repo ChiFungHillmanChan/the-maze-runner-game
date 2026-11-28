@@ -28,9 +28,11 @@ import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from '
 // cookhouse at breakfast, the base and a corridor at three times of day, a hide spot at night, three of Phase 4's
 // story sets, and four more it needs: its shaft, a core and a vault's glyph at night, and the exit by day; then Task 8's
 // night against today's renderer, read in crops, and its previews). Each view settles for SETTLE_MS, then the page logs
-// `SHOT <name> {luma, centre, calls, crops}` (the frame's luma, its centre half's, its draw calls, and the luma of its
-// crops, if it has any) and waits for `window.__shotTaken()` (the script calls it once
-// it has the picture) before the next. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
+// `SHOT <name> {luma, centre, calls, reads, crops, period}` (the frame's luma, its centre half's, its draw calls,
+// whether it reads as a night frame, and the luma and colour of its crops, if it has any, with their means over a
+// core's pulse) and waits for `window.__shotTaken()` (the script calls it once
+// it has the picture) before the next. A live light from the sky bakes each view's sky afresh (jump), so the order the
+// views come in does not change them. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
 // next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
 // through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. Two flags
 // change what it does: bare=1 draws without the finishing passes on the route the preset chose (R3-11), and step=1
@@ -370,8 +372,15 @@ export function centreLuma(rgba: Uint8ClampedArray, width: number, height: numbe
 export interface ShotReading extends Luma {
   centre: number;
   calls: number;
+  /** Whether the frame reads as a night frame should (reads, NIGHT_FLOORS); false for a day's, which is too light. */
+  reads: boolean;
   /** The luma of each of the view's crops (R8-1), by name, and the canvas pixels it was read on; none for a view with no crops. */
   crops?: Record<string, CropReading>;
+  /**
+   * A view with crops: each crop's mean luma and colour averaged over PULSE_MS of frames after the settling, one period
+   * of a Husk's core pulse, so a crop a core lights does not read the pulse's phase (F1-3); `frames` is how many.
+   */
+  period?: { frames: number; crops: Record<string, { mean: number; rgb: Rgb }> };
 }
 
 /**
@@ -388,9 +397,38 @@ export function reads(l: Luma): boolean {
   return l.mean >= lo && l.mean <= hi && l.p90 - l.p10 >= NIGHT_FLOORS.spread;
 }
 
-/** A crop's luma, and its box on the canvas. */
+/** A crop's luma, its mean colour (rgbOf), and its box on the canvas. */
 export interface CropReading extends Luma {
+  rgb: Rgb;
   box: PixelBox;
+}
+
+/** A mean colour as the canvas shows it: red, green and blue, each 0 to 1, to 4 places. */
+export type Rgb = [number, number, number];
+
+/** The mean colour of an RGBA frame (rgba's display values over 255), to 4 places; black for an empty one. */
+export function rgbOf(rgba: Uint8ClampedArray): Rgb {
+  const n = Math.floor(rgba.length / 4);
+  if (n === 0) return [0, 0, 0];
+  const sum = [0, 0, 0];
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) sum[k] += rgba[4 * i + k];
+  return [round4(sum[0] / n / 255), round4(sum[1] / n / 255), round4(sum[2] / n / 255)];
+}
+
+/**
+ * The period means of a view's crop readings, one reading a frame (ShotReading's period): each crop's mean luma and
+ * mean colour over the frames, to 4 places. None for no readings or no crops.
+ */
+export function periodMean(readings: readonly ShotReading[]): ShotReading['period'] {
+  const first = readings[0]?.crops;
+  if (!first) return undefined;
+  const crops: Record<string, { mean: number; rgb: Rgb }> = {};
+  for (const name of Object.keys(first)) {
+    const seen = readings.map((r) => r.crops?.[name]).filter((c): c is CropReading => c !== undefined);
+    const avg = (f: (c: CropReading) => number): number => round4(seen.reduce((a, c) => a + f(c), 0) / seen.length);
+    crops[name] = { mean: avg((c) => c.mean), rgb: [avg((c) => c.rgb[0]), avg((c) => c.rgb[1]), avg((c) => c.rgb[2])] };
+  }
+  return { frames: readings.length, crops };
 }
 
 /** A point in the world, in metres. */
@@ -485,6 +523,8 @@ export async function shootEach<N extends string>(
 const DAY = 1;
 /** A view settles for SETTLE_MS and at least this many frames, so a start or a compile that holds the page up is waited out. */
 const SETTLE_FRAMES = 20;
+/** One period of a Husk core's pulse (render/husk's 2.3 rad/s), in ms: how long a view's crops are read for their period means. */
+const PULSE_MS = ((2 * Math.PI) / 2.3) * 1000;
 /** The Husks out of the nearest burrow in the night corridor views (debugSpawn), and how far from the hide spot its view stands. */
 const CORRIDOR_HUSKS = 2;
 const HIDE_BACK = 6;
@@ -558,17 +598,52 @@ function floorPatch(x: number, z: number, fx: number, fz: number, along: number,
 }
 
 /** The steps straight on from `cell` toward `d` while the way is open (a shut side is 0): openRun's count less its own cell. */
-function openSteps(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir): number {
+export function openSteps(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir): number {
   let run = 0;
   for (let c = cell; canPass(walls, c, d); c = neighbor(c, d)) run++;
   return run;
 }
 
 /**
+ * The light from the sky's mode, as its ENV lines tell the dev server (render/scene's env.report, gfx/envLight): the
+ * build's, then each bake's. Null until one is logged. Watched from this module's load on the shots page (watchEnv).
+ */
+let envSeen: string | null = null;
+
+/** Hears the page's ENV lines for envSeen, passing every line on as it was. */
+function watchEnv(): void {
+  const log = console.log.bind(console);
+  console.log = (...args: unknown[]): void => {
+    const m = typeof args[0] === 'string' ? /^ENV (\{.*\})$/.exec(args[0]) : null;
+    if (m) envSeen = (JSON.parse(m[1]) as { mode?: string }).mode ?? envSeen;
+    log(...args);
+  };
+}
+if (typeof location !== 'undefined' && shotsRequested(location.search)) watchEnv();
+
+/**
+ * A time point well away from `tp` in the light from the sky (by envDue's measure, a jump): the far end of the day for
+ * a day's point, noon for the others. A live light bakes again at each jump to it and back (M-3).
+ */
+export function farFrom(tp: TimePoint): TimePoint {
+  if (tp.phase === 'day') return { day: tp.day, phase: 'day', t: tp.t < CONFIG.DAY / 2 ? CONFIG.DAY * 0.95 : CONFIG.DAY * 0.05 };
+  return { day: tp.day, phase: 'day', t: CONFIG.DAY / 2 };
+}
+/** The frames a jump to farFrom is drawn for, so the live light bakes there before the jump to the view's own point. */
+const FAR_FRAMES = 2;
+
+/**
  * The clock at `tp`, the lantern out, and at night none but the Husks a view asks for: the night's own rise at the first
  * step after the jump (NightFlow.sync), and are cleared after it, so each view is the same whatever was shot before it.
+ * A live light from the sky (envSeen) bakes `tp`'s sky afresh: the clock goes to farFrom(tp) for FAR_FRAMES first, so
+ * the jump to `tp` is a jump to it too, and no map of the view before is left on the scene (M-3); held, the maps are
+ * the build's whatever the order.
  */
 async function jump(game: Game, tp: TimePoint): Promise<void> {
+  if (envSeen === 'live') {
+    game.clock.jumpTo(farFrom(tp));
+    await frames(FAR_FRAMES);
+  }
   game.clock.jumpTo(tp);
   game.night.lanternOn = false;
   if (tp.phase !== 'night') return;
@@ -628,6 +703,11 @@ const FLOOR_AT = [5, 10] as const;
 const FLOOR_HALF = { along: 0.5, across: 0.4 } as const;
 /** A floor patch this near the Husk is left out: its feet and roots stand on it. */
 const FLOOR_CLEAR = 2;
+/** The burn's core crop: this many m each side of the core's centre, which is CORE_Y up (render/husk's CORE_AT). */
+const CORE_HALF = 0.12;
+const CORE_Y = 1.68;
+/** The Husk views' crop of the core's middle (`coreMid`), inside its 0.075 m sphere: its colour is the core's own (F1-3). */
+const CORE_MID_HALF = 0.03;
 /** How far down the corridor the Husk views hold their Husk (R8-1). */
 const HUSK_DEPTHS = [10, 20] as const;
 /** The Husk is held still once it has risen: CONFIG.HUSK.emerge s, and this much more, before the view settles. */
@@ -645,7 +725,7 @@ function cellOn(cell: number, d: Dir, steps: number): number {
  * (the left first) of the cell just past the Husk, `along` m down, kept clear of that cell's corners; null when that
  * cell is open on both sides.
  */
-function wallBeside(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir, metres: number): { side: Dir; along: number } | null {
+export function wallBeside(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir, metres: number): { side: Dir; along: number } | null {
   const k = Math.floor((metres + WALL_CROP_HALF + CONFIG.CELL / 2) / CONFIG.CELL), c = cellOn(cell, d, k);
   const lo = k * CONFIG.CELL - CONFIG.CELL / 2 + WALL_CROP_HALF + CORNER_CLEAR;
   const hi = k * CONFIG.CELL + CONFIG.CELL / 2 - WALL_CROP_HALF - CORNER_CLEAR;
@@ -659,7 +739,7 @@ function wallBeside(walls: ReturnType<typeof wallsAt>, cell: number, d: Dir, met
  * toward some side open past the farthest of HUSK_DEPTHS (the Husk's cell and one more) and a closed wall level with
  * each depth (wallBeside). The north gate's own run, which corridor-night looks down, is too short on most seeds.
  */
-function huskCorridor(walls: ReturnType<typeof wallsAt>, from: number): { cell: number; d: Dir } | null {
+export function huskCorridor(walls: ReturnType<typeof wallsAt>, from: number): { cell: number; d: Dir } | null {
   const far = Math.max(...HUSK_DEPTHS), need = Math.floor((far + CONFIG.CELL / 2) / CONFIG.CELL) + 1;
   const seen = new Set([from]), queue = [from];
   for (let i = 0; i < queue.length; i++) {
@@ -710,7 +790,7 @@ async function risen(): Promise<void> {
  * The first cell outside the Yard, by open steps from `from`, that `wanted` takes, and the side the last step came in
  * by (from the cell before it); null if none is reached.
  */
-function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wanted: (cell: number) => boolean): { cell: number; from: Dir } | null {
+export function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wanted: (cell: number) => boolean): { cell: number; from: Dir } | null {
   const came = new Map<number, Dir>(), queue = [from];
   const seen = new Set([from]);
   for (let i = 0; i < queue.length; i++) {
@@ -732,8 +812,8 @@ function nearestBy(walls: ReturnType<typeof wallsAt>, from: number, wanted: (cel
 /**
  * At the start of a long straight corridor near the north gate (huskCorridor), looking down it, with one Husk held still
  * `metres` down the middle of it, facing the player, the lantern lit if `lantern` (R8-1). Its crops: the Husk's torso
- * (`husk`), the side wall level with it (`wall`, wallBeside), and the floor down the middle at FLOOR_AT (`floor5`,
- * `floor10`) where the Husk is not standing on it. The Husk is put back each frame until the picture is taken; the
+ * (`husk`), the side wall level with it (`wall`, wallBeside), its core's middle (`coreMid`, F1-3), and the floor down
+ * the middle at FLOOR_AT (`floor5`, `floor10`) where the Husk is not standing on it. The Husk is put back each frame until the picture is taken; the
  * next view's jump clears it.
  */
 const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (game) => {
@@ -751,6 +831,7 @@ const huskAt = (tp: TimePoint, metres: number, lantern = false): View => async (
   game.night.lanternOn = lantern;
   viewCrops.set('husk', () => face(hx, hz, -fz, fx, TORSO.half, TORSO.y0, TORSO.y1));
   viewCrops.set('wall', () => face(wx, wz, fx, fz, WALL_CROP_HALF, TORSO.y0, TORSO.y1));
+  viewCrops.set('coreMid', () => face(hx, hz, -fz, fx, CORE_MID_HALF, CORE_Y - CORE_MID_HALF, CORE_Y + CORE_MID_HALF));
   for (const at of FLOOR_AT) {
     if (Math.abs(at - metres) < FLOOR_CLEAR) continue;
     const patch = floorPatch(x + fx * at, z + fz * at, fx, fz, FLOOR_HALF.along, FLOOR_HALF.across);
@@ -797,9 +878,6 @@ const BURN_AT = 2;
 const BURN_HUSK_OUT = 1.2;
 /** How far back into the dead end from the trap's centre the scene's camera stands (scenes/act34's BEHIND_FIRE). */
 const BURN_EYE_BACK = 1.3;
-/** The burn's core crop: this many m each side of the core's centre, which is CORE_Y up (render/husk's CORE_AT). */
-const CORE_HALF = 0.12;
-const CORE_Y = 1.68;
 
 /**
  * The trap's burn at night with its Husk in shot (huskBurns at BURN_AT, Task 8's preview of the core): the trap in the
@@ -1228,29 +1306,41 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
       const w = Math.min(box.w, CROP_MAX), h = Math.min(box.h, CROP_MAX);
       cropCtx.clearRect(0, 0, CROP_MAX, CROP_MAX);
       cropCtx.drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, w, h);
-      out[name] = { ...lumaOf(cropCtx.getImageData(0, 0, w, h).data), box };
+      const { data } = cropCtx.getImageData(0, 0, w, h);
+      out[name] = { ...lumaOf(data), rgb: rgbOf(data), box };
     }
     return out;
   };
   return () => {
     ctx.drawImage(canvas, 0, 0, LUMA_W, LUMA_H);
     const { data } = ctx.getImageData(0, 0, LUMA_W, LUMA_H);
-    const reading: ShotReading = { ...lumaOf(data), centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls };
+    const luma = lumaOf(data);
+    const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, reads: reads(luma) };
     const c = crops();
     return c ? { ...reading, crops: c } : reading;
   };
 }
 
 /**
- * SETTLE_MS and SETTLE_FRAMES of frames, then the reading of the last. The run's frame was drawn in an animation-frame
- * callback asked for before this one (Game asks for its next at the top of each), so it is on the canvas here.
+ * SETTLE_MS and SETTLE_FRAMES of frames, then the reading of the last; for a view with crops, then PULSE_MS more of
+ * frames, each read, and the reading of the last with the crops' period means (periodMean). The run's frame was drawn
+ * in an animation-frame callback asked for before this one (Game asks for its next at the top of each), so it is on
+ * the canvas here.
  */
 async function settle(read: () => ShotReading): Promise<ShotReading> {
   const from = performance.now();
   for (let n = 1; ; n++) {
     await nextFrame();
-    if (n >= SETTLE_FRAMES && performance.now() - from >= SETTLE_MS) return read();
+    if (n >= SETTLE_FRAMES && performance.now() - from >= SETTLE_MS) break;
   }
+  const first = read();
+  if (!first.crops) return first;
+  const seen = [first];
+  for (const at = performance.now(); performance.now() - at < PULSE_MS;) {
+    await nextFrame();
+    seen.push(read());
+  }
+  return { ...seen[seen.length - 1], period: periodMean(seen) };
 }
 
 /** Logs the view's SHOT line and waits for the script to take its picture. */
