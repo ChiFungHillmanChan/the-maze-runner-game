@@ -9,6 +9,7 @@ import { CONFIG } from '../../src/config';
 import { CageView, FIRE_INTENSITY, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
 import { BASE_CALLS_HIGH, type BaseLook } from '../../src/render/base/compose';
 import { awareIn } from '../../src/render/gfx/aware';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WIND } from '../../src/render/gfx/wind';
 import type { Part } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
@@ -354,6 +355,53 @@ describe('the base, built (spec §5.3)', () => {
     }
     // And clear of every solid, so they never hide in a wall or a trunk.
     for (const s of BASE_SOLIDS) expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(s.minX, 0, s.minZ), new THREE.Vector3(s.maxX, 3, s.maxZ)))).toBe(false);
+    v.dispose();
+  });
+
+  // Task 14: the cage's materials. Counted before the edit: four meshes (the leaves instanced), the leaves, the car and
+  // the crates casting and taking shadows, the rope neither.
+  test('the cage draws the same four meshes, casting as before, in smooth standard materials', () => {
+    const v = new CageView();
+    const all: THREE.Mesh[] = [];
+    v.traverse((o) => { if (o instanceof THREE.Mesh) all.push(o); });
+    expect(all.map((m) => m.name).sort()).toEqual(['cageCar', 'cageCrates', 'cageLeaves', 'cageRope']);
+    const flags = Object.fromEntries(all.map((m) => [m.name, [m.castShadow, m.receiveShadow]]));
+    expect(flags).toEqual({ cageLeaves: [true, true], cageCar: [true, true], cageCrates: [true, true], cageRope: [false, false] });
+    for (const m of all) {
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        expect(mat, m.name).toBeInstanceOf(THREE.MeshStandardMaterial);
+        expect((mat as THREE.MeshStandardMaterial).flatShading, m.name).toBe(false);
+      }
+    }
+    v.dispose();
+  });
+
+  test("the cage's timber (the crates, the car's floor) wears the timber set, with UVs in metres", () => {
+    const timber = sessionSurfaces().set('timber');
+    const v = new CageView();
+    const crates = v.getObjectByName('cageCrates') as THREE.Mesh;
+    const car = v.getObjectByName('cageCar') as THREE.Mesh;
+    const wood = crates.material as THREE.MeshStandardMaterial;
+    expect(wood.map).toBe(timber.map);
+    expect(wood.normalMap).toBe(timber.normalMap);
+    expect(wood.vertexColors).toBe(true);
+    // The car: its floor is timber, its frame iron (a plain smooth material), as two groups of one mesh.
+    expect(Array.isArray(car.material)).toBe(true);
+    const mats = car.material as THREE.MeshStandardMaterial[];
+    expect(mats[0].map).toBe(timber.map);
+    expect(mats[1].map).toBeNull();
+    expect(car.geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1]);
+    // UVs in metres: the car's floor is one plain box, so along any of its edges the distance in uv is the distance in space.
+    // (The crates' slats map their short side into one plank's band, as the beams of the houses do.)
+    const pos = car.geometry.getAttribute('position'), uv = car.geometry.getAttribute('uv');
+    expect(uv).toBeDefined();
+    for (let i = 0; i + 2 < car.geometry.groups[0].count; i += 3) {
+      for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i, i + 2]]) {
+        const edge = Math.hypot(pos.getX(a) - pos.getX(b), pos.getY(a) - pos.getY(b), pos.getZ(a) - pos.getZ(b));
+        expect(Math.hypot(uv.getX(a) - uv.getX(b), uv.getY(a) - uv.getY(b)), `floor triangle ${i / 3}`).toBeCloseTo(edge, 3);
+      }
+    }
+    expect(Math.max(...Array.from({ length: crates.geometry.getAttribute('uv').count }, (_, i) => crates.geometry.getAttribute('uv').getX(i)))).toBeGreaterThan(0.5);
     v.dispose();
   });
 });

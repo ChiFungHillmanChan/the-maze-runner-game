@@ -4,7 +4,9 @@ import { CONFIG } from '../config';
 import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLayout';
 import type { Dir } from '../core/grid';
 import { composeBase, type BaseLook } from './base/compose';
+import { OAK, PLANK_BAND, baseMaterials } from './base/materials';
 import { fireFlicker } from './base/pure/flicker';
+import { Solid } from './base/solid';
 import { setWindTime } from './gfx/wind';
 import { mergeParts, part, partsMaterial, partsMesh, type Part } from './props';
 import { SHAFT_DEPTH } from './shaft';
@@ -29,6 +31,8 @@ const SLATE = 0x4d535c;
 const PLASTER = 0xd9d0b9;
 const IRON = 0x3a3c3e;
 const ROPE = 0xa08a62;
+/** The crates' boards over the `timber` set, which is dark in itself (the yard's rails and boards take the same). */
+const CRATE = 0xfff0dc;
 const SOIL = 0x4e3a28;
 export const SOIL_RIDGE = 0x644a32;
 const ASH = 0x1a1410;
@@ -477,9 +481,9 @@ function leafParts(): Part[] {
   ];
 }
 
-/** The cage, from its floor at y = 0: a plank floor, corner posts, a top frame and bars, with a gap to step out of at -z. */
-function carParts(): Part[] {
-  const h = CAR_HALF, out: Part[] = [part(box(2 * h, 0.08, 2 * h), TIMBER_DARK, [0, 0.04, 0])];
+/** The cage's frame, from its floor at y = 0: corner posts, a top frame and bars, with a gap to step out of at -z. Iron: a plain smooth material. */
+function carIron(): Part[] {
+  const h = CAR_HALF, out: Part[] = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push(part(box(0.09, CAR_H, 0.09), IRON, [sx * (h - 0.05), CAR_H / 2, sz * (h - 0.05)]));
   for (const s of [-1, 1]) {
     out.push(part(box(2 * h, 0.08, 0.08), IRON, [0, CAR_H - 0.04, s * (h - 0.05)]));
@@ -495,6 +499,18 @@ function carParts(): Part[] {
   return out;
 }
 
+/** The cage's plank floor, in the hatch's frame: timber with UVs in metres (the `wood` slot of the solid kit). */
+function carFloor(): THREE.BufferGeometry {
+  const h = CAR_HALF;
+  return woodGeometry(new Solid().at(new THREE.Matrix4()).box('wood', 0, 0, 0, 2 * h, 0.08, 2 * h, { color: OAK }));
+}
+
+/** The one mesh of a solid kit that only holds wood: its geometry, non-indexed (the iron beside it in the car is). */
+function woodGeometry(s: Solid): THREE.BufferGeometry {
+  const mesh = s.meshes(baseMaterials()).find((m) => m.name === 'base:wood')!;
+  return mesh.geometry.toNonIndexed();
+}
+
 /**
  * Three crates in the yard's corner by the hatch, in its frame, on the side away from where an arrival steps out. They
  * are drawn, not solid (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn
@@ -502,17 +518,17 @@ function carParts(): Part[] {
  * on them, and tucked into its corner, the grass nearest the hatch, so they read as the cage's load (ruling P2-R37).
  * (tests/render/base.test.ts pins both.)
  */
-function crateParts(): Part[] {
-  const out: Part[] = [];
+function crateGeometry(): THREE.BufferGeometry {
+  const s = new Solid().at(new THREE.Matrix4());
   const crate = (w: number, h: number, d: number, at: readonly [number, number, number], turn: number) => {
-    out.push(part(box(w, h, d), TIMBER_LIGHT, at, [0, turn, 0]));
+    s.box('wood', at[0], at[1] - h / 2, at[2], w, h, d, { color: CRATE, turnY: turn });
     // A slat round its middle and its lid's edge, proud of the boards.
-    for (const y of [0, h / 2 - 0.04]) out.push(part(box(w + 0.02, 0.06, d + 0.02), TIMBER, [at[0], at[1] + y, at[2]], [0, turn, 0]));
+    for (const y of [0, h / 2 - 0.04]) s.box('wood', at[0], at[1] + y - 0.03, at[2], w + 0.02, 0.06, d + 0.02, { color: OAK, band: PLANK_BAND, turnY: turn });
   };
   crate(0.7, 0.6, 0.6, [-5.62, 0.3, 4.82], 0.05);
   crate(0.6, 0.55, 0.55, [-4.77, 0.275, 4.79], -0.18);
   crate(0.5, 0.4, 0.5, [-5.57, 0.8, 4.81], 0.32);
-  return out;
+  return woodGeometry(s);
 }
 
 /**
@@ -526,6 +542,8 @@ export class CageView extends THREE.Group {
   private readonly rope: THREE.Mesh;
   private readonly crates: THREE.Mesh;
   private readonly o = new THREE.Object3D();
+  private readonly wood: THREE.MeshStandardMaterial;
+  private readonly iron: THREE.MeshStandardMaterial;
   /** The pose last drawn, so an unchanged one sends nothing to the GPU. */
   private shown = { open: -1, lift: -1, crates: false };
 
@@ -535,11 +553,18 @@ export class CageView extends THREE.Group {
     const hatch = BASE_PROPS.find((p) => p.kind === 'cage')!;
     this.position.set(hatch.x, 0, hatch.z);
     this.rotation.y = propYaw(hatch);
-    const material = partsMaterial();
-    this.leaves = new THREE.InstancedMesh(mergeParts(leafParts()), material, 2);
+    // Look C: the timber (the crates, the car's floor) wears the `timber` set, the iron is a plain smooth standard material.
+    this.wood = baseMaterials().wood;
+    this.iron = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
+    this.leaves = new THREE.InstancedMesh(mergeParts(leafParts()), this.iron, 2);
     this.leaves.name = 'cageLeaves';
-    this.car = partsMesh('cageCar', carParts(), material);
-    this.crates = partsMesh('cageCrates', crateParts(), material);
+    // The car is one mesh of two groups: its floor (group 0, timber) and its frame (group 1, iron).
+    const carGeo = mergeGeometries([carFloor(), mergeParts(carIron(), true)], true);
+    this.car = new THREE.Mesh(carGeo, [this.wood, this.iron]);
+    this.car.name = 'cageCar';
+    this.crates = new THREE.Mesh(crateGeometry(), this.wood);
+    this.crates.name = 'cageCrates';
+    this.car.castShadow = this.car.receiveShadow = this.crates.castShadow = this.crates.receiveShadow = true;
     this.rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: ROPE, roughness: 1 }));
     this.rope.name = 'cageRope';
     this.rope.position.x = ROPE_X;
@@ -602,7 +627,8 @@ export class CageView extends THREE.Group {
   /** Frees its geometries and materials. */
   dispose(): void {
     for (const m of [this.leaves, this.car, this.rope, this.crates]) m.geometry.dispose();
-    (this.leaves.material as THREE.Material).dispose();
+    this.wood.dispose();
+    this.iron.dispose();
     (this.rope.material as THREE.Material).dispose();
     this.leaves.dispose();
   }
