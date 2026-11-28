@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
@@ -12,7 +13,8 @@ import { paintShape, type PaintKey } from '../../../src/render/gfx/painters';
 import { Surfaces, type SurfaceSet } from '../../../src/render/gfx/surfaces';
 import { TextureBank, type PaintWorker } from '../../../src/render/gfx/textureBank';
 import { WIND } from '../../../src/render/gfx/wind';
-import { fixtureLayout } from '../../../src/render/maze/pure/layout';
+import { LAYOUT_GLSL, fixtureLayout, mazeLayout, wallDistance } from '../../../src/render/maze/pure/layout';
+import { createWorld } from '../../../src/core/world';
 import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
 import {
   CANYON, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
@@ -24,6 +26,8 @@ import { HIGH, LOW, tell, tellSky } from '../drawCost';
 const std = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader });
 const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s as never, null as never); return s; };
 const lt = layoutTexture(fixtureLayout().layout), M = mazeMaterials(new Surfaces('high', null), lt);
+/** LAYOUT_GLSL's wallDist as the JS port below follows it. */
+const WALL_DIST_SHA = '5fe97b12c274';
 const all = (): THREE.MeshStandardMaterial[] => [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf];
 
 describe('the patch', () => {
@@ -292,6 +296,58 @@ describe('the layout map', () => {
     expect([...d.subarray(0, N * N * 4)]).toEqual([...l.cells]);
     expect([...d.subarray(N * N * 4)]).toEqual([...l.ivy]);
     expect(t.flipY).toBe(false); expect(t.colorSpace).toBe(THREE.NoColorSpace);
+  });
+
+  test('the floor\'s wallDist, ported line for line to JS over the layout map, is wallDistance on the fixture and a run\'s maze', () => {
+    // The GLSL this port follows: if it changes, the port must follow it again (its constants are read from the text).
+    const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist(vec2 xz) {'), LAYOUT_GLSL.indexOf('\n}\n', LAYOUT_GLSL.indexOf('float wallDist(vec2 xz) {')) + 2);
+    expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'LAYOUT_GLSL\'s wallDist changed: port it again').toBe(WALL_DIST_SHA);
+    const C = (name: string): number => Number(LAYOUT_GLSL.match(new RegExp(`const float ${name} = ([-0-9.e]+);`))![1]);
+    const CELL = C('LAYOUT_CELL'), MIDG = C('LAYOUT_MID'), FACE = C('LAYOUT_FACE'), O = C('LAYOUT_OUTER'), CAP = C('LAYOUT_CAP');
+    const WN = C('LAYOUT_WALL_N'), WE = C('LAYOUT_WALL_E'), WS = C('LAYOUT_WALL_S'), WW = C('LAYOUT_WALL_W');
+    const OFF = Number(LAYOUT_GLSL.match(/if \(!layoutOnGrid\(g\)\) return ([0-9.]+);/)![1]);
+    const port = (t: ReturnType<typeof layoutTexture>) => {
+      const n = t.uLayoutN.value, d = t.tLayout.value.image.data as Uint8Array;
+      const onGrid = (gx: number, gy: number) => gx >= 0 && gy >= 0 && gx < n && gy < n;
+      const red = (gx: number, gy: number) => (onGrid(gx, gy) ? d[(gy * n + gx) * 4] : OFF); // texel (g + 0.5) / (n, 2n), unflipped
+      const has = (r: number, b: number) => Math.floor(r / b) % 2;
+      const box = (px: number, pz: number, lx: number, lz: number, hx: number, hz: number) => Math.hypot(Math.max(lx - px, px - hx, 0), Math.max(lz - pz, pz - hz, 0));
+      return (x: number, z: number): number => {
+        const gx = Math.floor(x / CELL + 0.5) + MIDG, gy = Math.floor(z / CELL + 0.5) + MIDG;
+        if (!onGrid(gx, gy) || x !== x || z !== z) return CAP;
+        const px = x - (gx - MIDG) * CELL, pz = z - (gy - MIDG) * CELL;
+        let dd = CAP;
+        const own = red(gx, gy), rN = red(gx, gy - 1), rS = red(gx, gy + 1), rW = red(gx - 1, gy), rE = red(gx + 1, gy);
+        if (has(own, WN) > 0.5) dd = Math.min(dd, box(px, pz, -O, -O, O, -FACE));
+        if (has(own, WS) > 0.5) dd = Math.min(dd, box(px, pz, -O, FACE, O, O));
+        if (has(own, WW) > 0.5) dd = Math.min(dd, box(px, pz, -O, -O, -FACE, O));
+        if (has(own, WE) > 0.5) dd = Math.min(dd, box(px, pz, FACE, -O, O, O));
+        for (let i = 0; i < 4; i++) {
+          const sx = i === 0 || i === 2 ? -1 : 1, sz = i < 2 ? -1 : 1;
+          const alongX = has(sx < 0 ? rW : rE, sz < 0 ? WN : WS), alongZ = has(sz < 0 ? rN : rS, sx < 0 ? WW : WE);
+          if (alongX + alongZ > 0.5) dd = Math.min(dd, box(px, pz, sx < 0 ? -O : FACE, sz < 0 ? -O : FACE, sx < 0 ? -FACE : O, sz < 0 ? -FACE : O));
+        }
+        return dd;
+      };
+    };
+    let seed = 7;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const half = (N / 2 + 1) * CONFIG.CELL;
+    // The fixture's corridor and branches (x -14..14, z -32..12), and a whole run's maze and its edges.
+    const cases = [[fixtureLayout().layout, -14, 14, -32, 12], [mazeLayout(createWorld(7), []), -half, half, -half, half]] as const;
+    for (const [l, x0, x1, z0, z1] of cases) {
+      const t = layoutTexture(l), wd = port(t);
+      let worst = 0, walls = 0;
+      for (let k = 0; k < 40000; k++) {
+        const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0), want = wallDistance(l, x, z);
+        worst = Math.max(worst, Math.abs(wd(x, z) - want));
+        if (want < 0.5) walls++;
+      }
+      expect(worst).toBeLessThan(1e-9);
+      expect(walls).toBeGreaterThan(100); // the points do find walls
+      for (const [x, z] of [[NaN, 0], [0, NaN], [half * 2, 0], [0, -half * 2]]) expect(wd(x, z)).toBe(wallDistance(l, x, z));
+      t.dispose();
+    }
   });
 });
 
