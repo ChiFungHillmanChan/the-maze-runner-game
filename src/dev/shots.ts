@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import {
-  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, edgeCenter, edgeOfSide, neighbor, type Dir,
+  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, edgeCells, edgeCenter, edgeOfSide, neighbor, type Dir,
 } from '../core/grid';
 import { isYard } from '../core/sectors';
 import type { ExitPlacement } from '../core/placements';
@@ -58,7 +58,7 @@ export type ShotName =
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
-  | 'maze-programs';
+  | 'maze-programs' | 'gate-night-5-lantern';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -97,9 +97,11 @@ export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const sa
  * mist sheets), a night's first wave (the shift walls grinding, their dust, the locks rising) with the lantern lit and two
  * Husks out, and a jump of over 100 m (the near detail refilled round the eye), back to the corridor. It carries the
  * renderer's program count at the afternoon and at the end (ShotReading.programs): equal means nothing compiled on the way.
- * Appended after T14_VIEWS.
+ * Appended after T14_VIEWS. Then its Step 8 check (desktop-3a's ruling): a shut gate at night seen from GATE_SEEN m out with
+ * the lantern lit, read in crops of its leaves (`leaf`) and the wall beside it on each side (`wall<side>`): within the
+ * lantern's reach the leaf must show lit, not as a black hole, as the player tells by it that the way is shut.
  */
-export const S3_T14_VIEWS = ['maze-programs'] as const satisfies readonly ShotName[];
+export const S3_T14_VIEWS = ['maze-programs', 'gate-night-5-lantern'] as const satisfies readonly ShotName[];
 
 /**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
@@ -863,6 +865,81 @@ const PROGRAM_FRAMES = 6;
 const programCount = (game: Game): number => game.view.renderer.info.programs?.length ?? 0;
 /** What a T14_VIEWS view saw before its change: the reading pairs it with the count after; each view starts it afresh. */
 let programsBefore: number | null = null;
+
+/** How far out from a shut gate's line its view stands (S3_T14_VIEWS), and the band, metres up, its crops read. */
+const GATE_SEEN = 5;
+const GATE_BAND = { y0: 0.8, y1: 2.2 } as const;
+/** How far in from each end of the shut leaves their crop keeps, clear of the corner posts they run into. */
+const LEAF_INSET = 0.7;
+/** The wall crop beside a gate: how far past the corner post its middle is, and its half-width. */
+const BESIDE = { past: 0.8, half: 0.5 } as const;
+/** The sides across a gate's way out, in DIRS order: where the wall beside it is looked for. */
+const ACROSS: Record<Dir, readonly [Dir, Dir]> = { N: ['E', 'W'], E: ['N', 'S'], S: ['E', 'W'], W: ['N', 'S'] };
+
+/** Where a gate's view stands and looks, and its wall crops' world points, one a side across its way out (gateView). */
+export interface GateView {
+  gate: Dir;
+  x: number;
+  z: number;
+  yaw: number;
+  walls: { side: Dir; points: WorldPoint[] }[];
+}
+
+/**
+ * The view of the first gate, in DIRS order, whose way out runs straight on far enough for the eye to stand `metres` out
+ * from the gate's line (EYE_CLEARANCE short of the wall that ends it), looking back at the gate; null if none does. Its
+ * wall crops, over GATE_BAND, one for each side across the way out (ACROSS's order): where the gate's outside cell is open
+ * on that side, the Yard's wall on the gate's own face past the corner post; where it is shut, that cell's own wall by
+ * the gate, past the post.
+ */
+export function gateView(gates: Readonly<Record<Dir, number>>, walls: ReturnType<typeof wallsAt>, metres: number): GateView | null {
+  const half = CONFIG.CELL / 2, post = CONFIG.WALL_T / 2;
+  for (const d of DIRS) {
+    const [a, b] = edgeCells(gates[d]), out = isYard(a) ? b : a, back = metres - half;
+    if (openSteps(walls, out, d) * CONFIG.CELL + half - EYE_CLEARANCE < back) continue;
+    const c = cellCenter(out), [ux, uz] = SIDE_UNIT[d], { y0, y1 } = GATE_BAND;
+    const beside = ACROSS[d].map((side) => {
+      const [vx, vz] = SIDE_UNIT[side];
+      if (canPass(walls, out, side)) {
+        const along = half + post + BESIDE.past;
+        return { side, points: face(c.x - ux * WALL_FACE + vx * along, c.z - uz * WALL_FACE + vz * along, vx, vz, BESIDE.half, y0, y1) };
+      }
+      const toward = half - post - BESIDE.past;
+      return { side, points: face(c.x + vx * WALL_FACE - ux * toward, c.z + vz * WALL_FACE - uz * toward, ux, uz, BESIDE.half, y0, y1) };
+    });
+    return { gate: d, x: c.x + ux * back, z: c.z + uz * back, yaw: DIRS.indexOf(AWAY[d]) * (Math.PI / 2), walls: beside };
+  }
+  return null;
+}
+
+/**
+ * The shut leaves' crop: the face of their box (`box`, in world space) toward the gate's way out, `inset` m in from each
+ * end, from `y0` m up to `y1` m.
+ */
+export function leafFace(box: { min: WorldPoint; max: WorldPoint }, gate: Dir, y0: number, y1: number, inset: number): WorldPoint[] {
+  const [ux, uz] = SIDE_UNIT[gate], alongX = ux === 0;
+  const x = ux > 0 ? box.max.x : ux < 0 ? box.min.x : (box.min.x + box.max.x) / 2;
+  const z = uz > 0 ? box.max.z : uz < 0 ? box.min.z : (box.min.z + box.max.z) / 2;
+  const span = alongX ? box.max.x - box.min.x : box.max.z - box.min.z;
+  return face(x, z, alongX ? 1 : 0, alongX ? 0 : 1, span / 2 - inset, y0, y1);
+}
+
+/**
+ * A shut gate at `tp` (gateView), GATE_SEEN m out, the lantern lit; its crops the leaves' face (`leaf`) and the wall
+ * beside it on each side (`wall<side>`).
+ */
+const gateShut = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const v = gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GATE_SEEN);
+  if (!v) throw new Error(`no gate's way out runs straight on for ${GATE_SEEN} m`);
+  stand(game, v.x, v.z, v.yaw, 0);
+  game.night.lanternOn = true;
+  const i = DIRS.indexOf(v.gate) * 2, box = new THREE.Box3();
+  for (const leaf of game.maze.gateLeaves.slice(i, i + 2)) box.expandByObject(leaf);
+  const leaf = leafFace(box, v.gate, GATE_BAND.y0, GATE_BAND.y1, LEAF_INSET);
+  viewCrops.set('leaf', () => leaf);
+  for (const { side, points } of v.walls) viewCrops.set(`wall${side}`, () => points);
+};
 /** Day 7's cage (people/cage cageEvent) shut, and 4 s into its lift (CONFIG.CAGE: it rises from riseAt, the hatch open by 2 s in). */
 const CAGE_SHUT: TimePoint = { day: 7, phase: 'day', t: 30 };
 const CAGE_RISING: TimePoint = { day: 7, phase: 'day', t: 66 };
@@ -1575,6 +1652,8 @@ function views(): Record<ShotName, View> {
       await frames(PROGRAM_FRAMES);
       await corridor(WAVE, true)(game);
     },
+    // Stage 3 Task 14's Step 8 check: a shut gate at night from 5 m, by lantern.
+    'gate-night-5-lantern': gateShut(NIGHT),
   };
 }
 
