@@ -28,6 +28,7 @@ import { skyAt } from '../../src/render/sky';
 import { WallDust } from '../../src/render/maze';
 import type { RunSummary } from '../../src/ui/menus';
 import { HUSK_POOL } from '../../src/game/nightFlow';
+import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { huskMaterials } from '../../src/render/husk/materials';
 import { huskShape } from '../../src/render/husk/shape';
@@ -558,14 +559,18 @@ describe('Game.dispose', () => {
     };
     void (next.game as unknown as { compileAll(): Promise<unknown> }).compileAll();
     expect(atCompile).toEqual({ count: HUSK_POOL, materials: [m.stone, m.root, m.core, m.halo] });
-    // Its Husks rise and are drawn.
+    // Its Husks rise and are drawn: half a second in, the rising ones are out of the floor.
     next.game.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt + 1));
-    next.tick();
+    for (let i = 0; i < 30; i++) next.tick();
     expect(next.game.night.views().length).toBeGreaterThan(0);
     next.game.view.scene.updateMatrixWorld(); // the render's sync
-    const shown = next.game.view.scene.children.filter((o) => o.name === 'husk' && (o as unknown as { shown: boolean }).shown);
-    expect(shown.length).toBeGreaterThan(0);
-    expect(h2.meshes[0].count).toBe(shown.length); // the figures the night shows, drawn by the next run's herd
+    type Fig = THREE.Object3D & { shown: boolean; bodyY: number };
+    const shown = next.game.view.scene.children.filter((o) => o.name === 'husk' && (o as Fig).shown) as Fig[];
+    // The herd's cull keeps those out of the floor; this rig's view tells no eye (its draw is renderer.render alone), so
+    // distance culls none here.
+    const seen = shown.filter((f) => f.bodyY + HUSK_H > 0);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(h2.meshes[0].count).toBe(seen.length); // the figures the night shows, drawn by the next run's herd
     expect(heard).toEqual([]);
     expect(version()).toEqual(before);
     next.game.dispose();
