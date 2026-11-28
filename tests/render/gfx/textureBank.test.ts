@@ -798,6 +798,69 @@ test('free lets a key go: its bytes, a paint not yet begun, or one in the worker
   bank.free('nosuch' as PaintName); // a key never asked for: nothing
 });
 
+test('withdraw drops a queued key nothing asks for: never begun, its prepare resolves, and asked again it is got again', async () => {
+  const { worker, n, answer } = heldWorker();
+  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  let first = false, second = false;
+  void bank.prepare(['groove']).then(() => (first = true)); // in the worker
+  await settle();
+  void bank.prepare(['paper', 'grass']).then(() => (second = true)); // queued behind it
+  expect(bank.withdraw('paper')).toBe(true);
+  expect(bank.withdraw('paper')).toBe(false); // gone: a second withdraw does nothing
+  answer(0);
+  await settle();
+  expect(first).toBe(true);
+  expect(n.paints).toEqual(['groove', 'grass']); // paper never begun: grass is next
+  expect(second).toBe(false); // grass still to come
+  answer(1);
+  await settle();
+  expect(second).toBe(true);
+  expect(bank.ready('paper')).toBeNull();
+  const again = bank.prepare(['paper']);
+  await settle();
+  answer(2);
+  await again;
+  expect(n.paints).toEqual(['groove', 'grass', 'paper']);
+  expect(fnv(bank.ready('paper')!)).toBe(PINNED.paper);
+});
+
+test('withdraw never touches a key at work, one a whenReady waits for, one in hand, or one never asked', async () => {
+  const { worker, n, answer } = heldWorker();
+  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  const heard: number[] = [];
+  bank.whenReady('paper', (d) => heard.push(d.length));
+  void bank.prepare(['groove', 'paper', 'grass']);
+  await settle();
+  expect(bank.withdraw('groove')).toBe(false); // started: it finishes and is kept
+  expect(bank.withdraw('paper')).toBe(false); // queued, but a whenReady asks for it
+  answer(0);
+  await settle();
+  expect(fnv(bank.ready('groove')!)).toBe(PINNED.groove);
+  expect(bank.withdraw('groove')).toBe(false); // in hand
+  answer(1);
+  await settle();
+  expect(heard).toEqual([paintAll('paper').length]); // painted for its whenReady
+  answer(2);
+  await settle();
+  expect(n.paints).toEqual(['groove', 'paper', 'grass']);
+  expect(bank.withdraw('stone')).toBe(false); // never asked for
+  expect(bank.withdraw('nosuch' as PaintName)).toBe(false);
+});
+
+test("withdraw of a key a whenReady gave up on (cancelled) drops it: a cancelled ask is no ask", async () => {
+  const { worker, n, answer } = heldWorker();
+  const bank = new TextureBank({ cache: Promise.resolve(null), worker, ...clock() });
+  void bank.prepare(['groove']);
+  await settle();
+  const cancel = bank.whenReady('paper', () => undefined);
+  void bank.prepare(['paper']);
+  cancel();
+  expect(bank.withdraw('paper')).toBe(true);
+  answer(0);
+  await settle();
+  expect(n.paints).toEqual(['groove']);
+});
+
 test("a painter that throws fails its key alone (P18): its whenReady hears so, prepare resolves, the worker paints the rest, and the key is not tried again", async () => {
   const n = { starts: 0, paints: [] as PaintKey[], closes: 0 };
   const worker = (): PaintWorker => {

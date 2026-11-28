@@ -339,6 +339,22 @@ export class TextureBank {
     job.finish();
   }
 
+  /**
+   * Takes back a prepare of `key` that is still queued, not begun, when nothing asks for it any more (no whenReady
+   * waits for it): it is never begun, and the prepares waiting for it resolve, as for a key let go. True when it was
+   * withdrawn. A key at work (its cache read or its paint begun) finishes and is kept, as is one in hand, failed, or
+   * waited for. Asked for again, it is queued anew. followTextureQuality withdraws the old quality's sets when the chosen
+   * quality changes, so a weak first start that goes to Low never paints High's first.
+   */
+  withdraw(key: PaintKey): boolean {
+    const job = this.pending.get(key);
+    if (!job || this.waiting.has(key) || !this.queue.includes(key)) return false;
+    for (let at = this.queue.indexOf(key); at >= 0; at = this.queue.indexOf(key)) this.queue.splice(at, 1);
+    this.pending.delete(key);
+    job.finish();
+    return true;
+  }
+
   /** What prepare did, for the dev console: "7 cached (3 ms)". */
   summary(): string {
     const parts: string[] = [];
