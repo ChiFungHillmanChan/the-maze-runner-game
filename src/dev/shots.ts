@@ -53,7 +53,8 @@ export type ShotName =
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
-  | 'story-post' | 'story-post-course';
+  | 'story-post' | 'story-post-course'
+  | 'fields-sown' | 'fields-ripe' | 'cage-rise';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -80,6 +81,14 @@ export const T8_PREVIEWS = ['story-dark-night', 'husk-burns', 'ember-gate', 'emb
 export const T13_VIEWS = ['story-post', 'story-post-course'] as const satisfies readonly ShotName[];
 
 /**
+ * Stage 2 Task 14's compile checks: the fields' first sown stage, their first ripe stage and the cage's first rise, each
+ * the one thing in the base that shows long after the run's compile (a bed turns at a dawn; the cage comes up on a cage
+ * day). Each carries the renderer's program count before the change and after it (ShotReading.programs): equal means
+ * nothing compiled mid-run. Appended after T13_VIEWS.
+ */
+export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -96,6 +105,7 @@ export const SHOTS: readonly ShotName[] = [
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
   ...T13_VIEWS,
+  ...T14_VIEWS,
 ];
 
 /**
@@ -382,6 +392,11 @@ export function centreLuma(rgba: Uint8ClampedArray, width: number, height: numbe
 export interface ShotReading extends Luma {
   centre: number;
   calls: number;
+  /**
+   * A compile check (T14_VIEWS): the renderer's program count with the base as it stood just before the view's change
+   * and with the change drawn. Absent for every other view.
+   */
+  programs?: { before: number; after: number };
   /** Whether the frame reads as a night frame should (reads, NIGHT_FLOORS); false for a day's, which is too light. */
   reads: boolean;
   /** The luma of each of the view's crops (R8-1), by name, and the canvas pixels it was read on; none for a view with no crops. */
@@ -709,6 +724,32 @@ async function jump(game: Game, tp: TimePoint): Promise<void> {
 /** Where the breakfast view stands: north of the cookhouse's eating arc, looking south over it to the cookhouse's door. */
 const BREAKFAST_AT = { x: -20, z: -4 };
 const COOKHOUSE_DOOR = { x: -20, z: 10.8 };
+
+/** Frames a T14_VIEWS view draws before it counts the renderer's programs. */
+const PROGRAM_FRAMES = 6;
+/** The renderer's program count, as a T14_VIEWS reading carries it. */
+const programCount = (game: Game): number => game.view.renderer.info.programs?.length ?? 0;
+/** What a T14_VIEWS view saw before its change: the reading pairs it with the count after; each view starts it afresh. */
+let programsBefore: number | null = null;
+/** Day 7's cage (people/cage cageEvent) shut, and 4 s into its lift (CONFIG.CAGE: it rises from riseAt, the hatch open by 2 s in). */
+const CAGE_SHUT: TimePoint = { day: 7, phase: 'day', t: 30 };
+const CAGE_RISING: TimePoint = { day: 7, phase: 'day', t: 66 };
+/** By the fields, looking at field1 over its near edge; and by the hatch, looking at it. */
+const FIELDS_AT = { x: 26, z: -23, toX: 30, toZ: -34 };
+const CAGE_AT = { x: -4, z: 8 };
+
+/** Every bed bare, counted; then every bed `stage`: the fields' first draw of it. Puts the beds back bare after. */
+const fieldsAs = (stage: 'sown' | 'ripe'): View => async (game) => {
+  await jump(game, { day: 1, phase: 'day', t: 30 });
+  for (const b of game.people.beds) b.stage = 'bare';
+  stand(game, FIELDS_AT.x, FIELDS_AT.z, yawToward(FIELDS_AT.x, FIELDS_AT.z, FIELDS_AT.toX, FIELDS_AT.toZ), -0.3);
+  await frames(PROGRAM_FRAMES);
+  programsBefore = programCount(game);
+  for (const b of game.people.beds) b.stage = stage;
+  return async () => {
+    for (const b of game.people.beds) b.stage = 'bare';
+  };
+};
 
 /** At the fire: from the fireside spot, looking at the campfire, the people about. */
 const base = (tp: TimePoint): View => async (game) => {
@@ -1370,6 +1411,16 @@ function views(): Record<ShotName, View> {
       await jump(game, AFTERNOON);
       return filmScene(game, { id: 'testIntro', site: { site: COURSE.post } }, POST_COURSE_AT);
     },
+    // Task 14's: every bed sown, then every bed ripe, from the same spot by the fields; the cage's first rise.
+    'fields-sown': fieldsAs('sown'),
+    'fields-ripe': fieldsAs('ripe'),
+    'cage-rise': async (game) => {
+      await jump(game, CAGE_SHUT);
+      stand(game, CAGE_AT.x, CAGE_AT.z, yawToward(CAGE_AT.x, CAGE_AT.z, 0, 0), -0.12);
+      await frames(PROGRAM_FRAMES);
+      programsBefore = programCount(game);
+      await jump(game, CAGE_RISING);
+    },
   };
 }
 
@@ -1408,6 +1459,7 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
     const { data } = ctx.getImageData(0, 0, LUMA_W, LUMA_H);
     const luma = lumaOf(data);
     const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, reads: reads(luma) };
+    if (programsBefore !== null) reading.programs = { before: programsBefore, after: programCount(game) };
     const c = crops();
     return c ? { ...reading, crops: c } : reading;
   };
@@ -1475,6 +1527,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
     const shoot = async (name: ShotName): Promise<void> => {
       viewCrops.clear();
       discCrops.clear();
+      programsBefore = null;
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
         await taken(name, await settle(read));

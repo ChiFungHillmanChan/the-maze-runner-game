@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import type { BaseBox } from '../core/baseLayout';
 import { figureYaw } from './characters';
-import { mergeParts, part, partsMaterial, type Part } from './props';
+import { smoothed } from './base/smooth';
+import { mergeParts, part, type Part } from './props';
 
 // The goats in the pen (spec §6.1, the herder's): five, built in code as one instanced draw, each ambling round a loop
-// of its own. Where a goat is comes from goatSpot, a pure function of time, so they never need saving.
+// of its own. Where a goat is comes from goatSpot, a pure function of time, so they never need saving. Look C's material:
+// a smooth, matte standard material over the coat's colour, each part's normals averaged where its corners meet (smoothed),
+// so the light rolls over a goat's body and head instead of breaking on the box faces they are cut from.
 
 export const GOAT_COUNT = 5;
 
@@ -51,7 +54,7 @@ const COATS = [0xe8e2d4, 0x8a6a4a, 0xd8c8a8, 0x5a4a40, 0xbcb4a8];
 
 /** One goat facing +z, standing on y = 0: body, neck and head, ears, horns, beard, legs and a tail. */
 function goatParts(): Part[] {
-  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  const box = (w: number, h: number, d: number) => smoothed(new THREE.BoxGeometry(w, h, d));
   const parts: Part[] = [
     part(box(0.38, 0.36, 0.78), WHITE, [0, 0.62, 0]),
     part(box(0.16, 0.3, 0.18), WHITE, [0, 0.8, 0.38], [-0.5, 0, 0]),
@@ -78,7 +81,7 @@ export class Goats extends THREE.InstancedMesh {
   private readonly o = new THREE.Object3D();
 
   constructor(private readonly pen: BaseBox) {
-    super(mergeParts(goatParts()), partsMaterial(), GOAT_COUNT);
+    super(mergeParts(goatParts()), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), GOAT_COUNT);
     this.name = 'goats';
     this.castShadow = this.receiveShadow = true;
     const c = new THREE.Color();

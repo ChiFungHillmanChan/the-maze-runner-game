@@ -64,4 +64,38 @@ describe('goats', () => {
     }
     goats.dispose();
   });
+
+  // Task 14: the goats in look C's materials. Counted before the edit: one InstancedMesh, casting and taking shadows.
+  test('the goats are one instanced mesh that casts and takes shadows, in a smooth standard material', () => {
+    const goats = new Goats(PEN);
+    const meshes: THREE.Mesh[] = [];
+    goats.traverse((o) => { if (o instanceof THREE.Mesh) meshes.push(o); });
+    expect(meshes).toEqual([goats]);
+    expect(goats.castShadow).toBe(true);
+    expect(goats.receiveShadow).toBe(true);
+    const mat = goats.material as THREE.MeshStandardMaterial;
+    expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(mat.flatShading).toBe(false);
+    expect(mat.vertexColors).toBe(true);
+    expect(mat.map).toBeNull();
+    goats.dispose();
+  });
+
+  test('a goat takes smooth normals: where the corners of its body meet there is one normal', () => {
+    const goats = new Goats(PEN);
+    const pos = goats.geometry.getAttribute('position'), nrm = goats.geometry.getAttribute('normal');
+    // The body is the first part, a box of 12 triangles: 36 vertices over 8 corners.
+    const seen = new Map<string, THREE.Vector3>();
+    for (let i = 0; i < 36; i++) {
+      const key = [pos.getX(i), pos.getY(i), pos.getZ(i)].map((x) => x.toFixed(4)).join(',');
+      const n = new THREE.Vector3().fromBufferAttribute(nrm, i);
+      const was = seen.get(key);
+      if (was) expect(was.distanceTo(n), `vertex ${i}`).toBeLessThan(1e-3);
+      else seen.set(key, n);
+    }
+    expect(seen.size).toBe(8);
+    // And the shape itself is as it was: 5 goats' worth of one goat of 200 triangles.
+    expect(pos.count / 3).toBe(200);
+    goats.dispose();
+  });
 });
