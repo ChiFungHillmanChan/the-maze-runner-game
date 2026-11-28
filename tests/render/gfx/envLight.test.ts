@@ -27,9 +27,13 @@ vi.mock('../../../src/render/gfx/envPolicy', async (orig) => {
  * as three's does, each draw a renderer.render and a frame: the scene's six cube faces into its source target
  * (CubeCamera.update), then its box mesh's six levels into the map, the GGX filter for the sharp four and the
  * integration for the rough two (_applyPMREM), the target in use put back after. It hands back a target that counts its
- * disposes.
+ * disposes. While `real` is set, each one made is three's own instead (for what a bake changes and puts back), still
+ * recorded, with each map it allocates and how often that map was disposed (`allocated`).
  */
-const pmrem = vi.hoisted(() => ({ made: [] as { renderer: unknown; scenes: unknown[]; gen: unknown }[], targets: [] as { disposed: number }[] }));
+const pmrem = vi.hoisted(() => ({
+  made: [] as { renderer: unknown; scenes: unknown[]; gen: unknown }[], targets: [] as { disposed: number }[],
+  real: false, allocated: [] as { target: unknown; disposed: number }[],
+}));
 vi.mock('three', async (orig) => {
   const real = await orig<typeof import('three')>();
   type Drawing = {
@@ -46,6 +50,22 @@ vi.mock('three', async (orig) => {
     constructor(private readonly renderer: { info: { render: { frame: number } } }) {
       this.record = { renderer, scenes: [], gen: this };
       pmrem.made.push(this.record);
+      if (!pmrem.real) return;
+      type Own = {
+        fromScene(scene: unknown, ...rest: unknown[]): unknown;
+        _allocateTarget(): { addEventListener(type: 'dispose', on: () => void): void };
+      };
+      const own = new real.PMREMGenerator(renderer as never) as unknown as Own, record = this.record;
+      const fromScene = own.fromScene.bind(own), allocate = own._allocateTarget.bind(own);
+      own.fromScene = (scene, ...rest) => (record.scenes.push(scene), fromScene(scene, ...rest));
+      own._allocateTarget = () => {
+        const target = allocate(), one = { target, disposed: 0 };
+        target.addEventListener('dispose', () => void one.disposed++);
+        pmrem.allocated.push(one);
+        return target;
+      };
+      record.gen = own;
+      return own as unknown as PMREMGenerator;
     }
     fromScene(scene: unknown, sigma: number, near: number, far: number) {
       expect([sigma, near, far]).toEqual([0, 0.1, 1000]);
@@ -73,34 +93,118 @@ vi.mock('three', async (orig) => {
 /**
  * The least renderer pmremBaker runs on: its frame count, its 1 x 1 reads, whether it can draw into half-float targets,
  * the target in use, its draws (render, each a frame, as three's: what, with which material, into which target) and its
- * compiles (compileAsync: what, into which target), which settle when told (`compiled()`).
+ * compiles (compileAsync: what, into which target), which settle when told (`compiled()`). Its context can be lost
+ * (`lose()`) and come back (`restore()`): lost, it draws nothing, as three's render, and a compile throws, as three's
+ * (it has no guard for one: createShader gives null, and shaderSource(null) throws).
  */
 function fakeRenderer(float = true) {
   type Drawn = { what: unknown; material: unknown; into: unknown };
   const reads: unknown[][] = [], draws: Drawn[] = [], compiles: Drawn[] = [];
   let settle: () => void = () => {};
   let ready = new Promise<void>((done) => (settle = done));
-  let target: unknown = null;
+  let target: unknown = null, lost = false;
   const seen = (what: unknown): Drawn => ({ what, material: (what as Partial<THREE.Mesh>).material, into: target });
   const renderer = {
     info: { render: { frame: 40 } },
     readRenderTargetPixels: (...args: unknown[]) => void reads.push(args),
     extensions: { has: (name: string) => float && name === 'EXT_color_buffer_float' },
+    getContext: () => ({ isContextLost: () => lost }),
     getRenderTarget: () => target,
     setRenderTarget: (t: unknown) => void (target = t),
     render(what: unknown) {
+      if (lost) return;
       draws.push(seen(what));
       this.info.render.frame++;
     },
-    compileAsync: (what: unknown) => (compiles.push(seen(what)), ready),
+    compileAsync: (what: unknown) => {
+      if (lost) throw new TypeError(SHADER_SOURCE_NULL);
+      compiles.push(seen(what));
+      return ready;
+    },
   };
   return {
     renderer: renderer as unknown as THREE.WebGLRenderer, reads, info: renderer.info, draws, compiles,
     compiled: () => settle(),
     /** Compiles that never settle (a lost context). */
     never: () => void (ready = new Promise<void>(() => {})),
+    lose: () => void (lost = true),
+    restore: () => void (lost = false),
   };
 }
+
+/** What three's compile throws on a context lost before it: Chrome's, for shaderSource(null). */
+const SHADER_SOURCE_NULL = "Failed to execute 'shaderSource' on 'WebGL2RenderingContext': parameter 1 is not of type 'WebGLShader'.";
+
+/**
+ * A renderer three's own PMREMGenerator runs on (pmrem.real): what a bake changes and puts back (the target in use, with
+ * its cube face and level; the four clears; XR, on here so its being put back shows), the clear colour, and its draws,
+ * each with what it found: the target's, face and level, whether that target's mipmaps update after it, the clears, and
+ * the scene's background. Its compiles throw (as three's on a context lost just then) while `fail(n)` has n left.
+ */
+function threeRenderer() {
+  type Drawn = {
+    what: unknown; material: unknown; into: THREE.WebGLRenderTarget | null; face: number; level: number;
+    mips: boolean | undefined; clears: boolean[]; background: unknown;
+  };
+  const draws: Drawn[] = [];
+  let into: THREE.WebGLRenderTarget | null = null, face = 0, level = 0, failing = 0;
+  const renderer = {
+    info: { render: { frame: 40 } },
+    extensions: { has: (name: string) => name === 'EXT_color_buffer_float' },
+    coordinateSystem: THREE.WebGLCoordinateSystem,
+    xr: { enabled: true },
+    autoClear: false, autoClearColor: false, autoClearDepth: true, autoClearStencil: false,
+    getClearColor: (c: THREE.Color) => c.setRGB(0.25, 0.5, 0.75),
+    getContext: () => ({ isContextLost: () => false }),
+    getRenderTarget: () => into,
+    getActiveCubeFace: () => face,
+    getActiveMipmapLevel: () => level,
+    setRenderTarget(t: THREE.WebGLRenderTarget | null, f = 0, l = 0) {
+      into = t;
+      face = f;
+      level = l;
+    },
+    render(what: THREE.Object3D) {
+      draws.push({
+        what, material: (what as Partial<THREE.Mesh>).material, into, face, level, mips: into?.texture.mipmapsAutoUpdate,
+        clears: this.clears(), background: (what as Partial<THREE.Scene>).background,
+      });
+      this.info.render.frame++;
+    },
+    clears(): boolean[] {
+      return [this.autoClear, this.autoClearColor, this.autoClearDepth, this.autoClearStencil];
+    },
+    compileAsync: () => {
+      if (failing > 0) {
+        failing--;
+        throw new TypeError(SHADER_SOURCE_NULL);
+      }
+      return Promise.resolve();
+    },
+  };
+  return {
+    renderer: renderer as unknown as THREE.WebGLRenderer, draws,
+    fail: (n: number) => void (failing = n),
+    /** What a bake puts back: the target in use, its face and level, the clears, XR. */
+    state: () => ({ into, face, level, clears: renderer.clears(), xr: renderer.xr.enabled }),
+  };
+}
+
+/** Three's own generator's parts, as a bake uses them. */
+type OwnGenerator = {
+  _sourceTarget: THREE.WebGLCubeRenderTarget; _boxMesh: THREE.Mesh; _ggxMaterial: THREE.Material; _integrationMaterial: THREE.Material;
+};
+
+/**
+ * A bake's draws on three's own generator, each by what it is to that bake (the scene, or the generator's box; its
+ * filter; its source target or the map it made) with the state it found, so two bakes on two generators compare.
+ */
+const asBaked = (gen: OwnGenerator, map: unknown, draws: ReturnType<typeof threeRenderer>['draws']): unknown[][] => draws.map((d) => [
+  d.what === gen._boxMesh ? 'box' : (d.what as Partial<THREE.Scene>).isScene ? 'scene' : d.what,
+  d.material === gen._ggxMaterial ? 'ggx' : d.material === gen._integrationMaterial ? 'integration' : d.material,
+  d.into === gen._sourceTarget ? 'source' : d.into === map ? 'map' : d.into,
+  d.face, d.level, d.mips, d.clears, d.background instanceof THREE.Color ? d.background.getHexString() : d.background,
+]);
 
 /** Lets the compiles' settling reach warmEnv. */
 const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
@@ -246,6 +350,81 @@ test("R5-14 between warmEnv's parts: a bake first (the graphics test's light) le
   } finally {
     domes.mockRestore();
   }
+});
+
+test("a draw that throws inside warmEnv's bake (a compile on a context lost just then) leaves three's generator, the renderer and the sky as they were, its map freed; it throws after", () => {
+  const fake = threeRenderer();
+  const made = pmrem.made.length, allocated = pmrem.allocated.length, domes = vi.spyOn(SkyDome.prototype, 'dispose');
+  const before = fake.state(), render = fake.renderer.render;
+  pmrem.real = true;
+  try {
+    fake.fail(1);
+    expect(() => warmEnv(fake.renderer)).toThrow(SHADER_SOURCE_NULL);
+    const gen = pmrem.made[made].gen as OwnGenerator, envScene = pmrem.made[made].scenes[0] as THREE.Scene;
+    // CubeCamera.update turns the source's mipmaps off for its first five faces: they update again after the sixth.
+    expect(gen._sourceTarget.texture.mipmapsAutoUpdate).toBe(true);
+    expect(fake.state()).toEqual(before); // the target in use, its face and level, the four clears, XR
+    expect(envScene.background).toBeNull(); // the clear colour three stood in for a sky with none, taken off again
+    expect(pmrem.allocated.slice(allocated).map((a) => a.disposed)).toEqual([1]); // the bake's map, freed
+    expect(fake.renderer.render).toBe(render);
+    expect(fake.renderer.info.render.frame).toBe(40);
+    expect(fake.draws).toEqual([]);
+    expect(domes).toHaveBeenCalledOnce(); // the dome it made for the bake, freed with it
+  } finally {
+    pmrem.real = false;
+    domes.mockRestore();
+  }
+});
+
+test("after a draw threw inside warmEnv's bake, the session's generator bakes as a fresh one does: every draw alike, the source's mipmaps updated after the sixth face, and all put back after", () => {
+  const thrown = threeRenderer(), fresh = threeRenderer();
+  const made = pmrem.made.length;
+  pmrem.real = true;
+  try {
+    thrown.fail(1);
+    expect(() => warmEnv(thrown.renderer)).toThrow(TypeError);
+    const afterThrow = pmremBaker(thrown.renderer).bake(new THREE.Scene()); // the build's day map, on the same generator
+    const fromFresh = pmremBaker(fresh.renderer).bake(new THREE.Scene());
+    const [throwGen, freshGen] = [pmrem.made[made].gen, pmrem.made[made + 1].gen] as OwnGenerator[];
+    expect(pmrem.made[made + 1].renderer).toBe(fresh.renderer);
+    const baked = asBaked(throwGen, afterThrow, thrown.draws);
+    expect(baked).toEqual(asBaked(freshGen, fromFresh, fresh.draws));
+    expect(baked.filter((d) => d[2] === 'source').map((d) => d[5])).toEqual([false, false, false, false, false, true]);
+    expect(thrown.state()).toEqual(fresh.state());
+    expect(thrown.state()).toEqual({ into: null, face: 0, level: 0, clears: [false, false, true, false], xr: true });
+  } finally {
+    pmrem.real = false;
+  }
+});
+
+test("warmEnv on a lost context: nothing, and no throw (three's compile has no guard for one); a part asked while it is lost does nothing and ends; back, warmEnv hands back the part to come", async () => {
+  const fake = fakeRenderer();
+  const made = pmrem.made.length, targets = pmrem.targets.length;
+  fake.lose();
+  expect(warmEnv(fake.renderer)).toBeUndefined();
+  expect([pmrem.made.length, pmrem.targets.length, fake.compiles.length]).toEqual([made, targets, 0]);
+  fake.restore();
+  const part = warmEnv(fake.renderer)!; // back: it begins
+  expect(part).toBeTypeOf('function');
+  expect(fake.compiles).toHaveLength(3);
+  const begun = pmrem.targets.length;
+  fake.lose();
+  expect(part()).toBeUndefined(); // while it waits for its programs
+  fake.compiled();
+  await tick();
+  expect(part()).toBeUndefined(); // and once they are ready: nothing drawn, no bake
+  expect(warmEnv(fake.renderer)).toBeUndefined();
+  expect([fake.draws.length, pmrem.targets.length]).toEqual([0, begun]);
+  fake.restore();
+  expect(warmEnv(fake.renderer)).toBe(part);
+  let next: unknown = part, asked = 0;
+  while (typeof next === 'function') {
+    next = (next as () => unknown)();
+    asked++;
+  }
+  expect(asked).toBe(3); // each kind of draw alone: no slice was spent waiting while it was lost
+  expect(fake.draws).toHaveLength(3);
+  expect(warmEnv(fake.renderer)).toBeUndefined();
 });
 
 test('R5-12: envFixed: off without half-float targets, and under ?float=0 (denyFloatTargets); else the dev server\'s ?env=', () => {

@@ -127,21 +127,36 @@ function drawKind(renderer: THREE.WebGLRenderer, what: THREE.Object3D): string {
 /**
  * A bake of `envScene` on the renderer's generator whose every draw (the scene's six faces, then the PMREM filters' over
  * the map's levels) goes to `each` instead, with its kind (drawKind) and the draw itself, for the render target that
- * draw has. Its map is freed, and the frame count is as it was.
+ * draw has. Its map is freed, and the frame count is as it was. Should `each` throw (a compile on a context lost just
+ * then: three's compile has no guard for one), the bake's draws after it go nowhere and the bake runs to its end, since
+ * three's fromScene puts back what it changed only there (the source's mipmaps, the target in use, the clears, the
+ * scene's background); then that first error is thrown.
  */
 function bakeThrough(
   renderer: THREE.WebGLRenderer, envScene: THREE.Scene, each: (kind: string, draw: () => void, what: THREE.Object3D, camera: THREE.Camera) => void,
 ): void {
   const render = renderer.render; // three's own, set on the renderer itself
   const info = renderer.info.render, frame = info.frame;
-  renderer.render = (what, camera) => each(drawKind(renderer, what), () => render.call(renderer, what, camera), what, camera);
+  const thrown: unknown[] = [];
+  renderer.render = (what, camera) => {
+    if (thrown.length > 0) return;
+    try {
+      each(drawKind(renderer, what), () => render.call(renderer, what, camera), what, camera);
+    } catch (error) {
+      thrown.push(error);
+    }
+  };
   try {
     generatorFor(renderer).fromScene(envScene, 0, BAKE_NEAR, BAKE_FAR).dispose();
   } finally {
     renderer.render = render;
     info.frame = frame;
   }
+  if (thrown.length > 0) throw thrown[0];
 }
+
+/** The renderer's context is lost: a compile would throw (three's has no guard for one), and a draw does nothing. */
+const lost = (renderer: THREE.WebGLRenderer): boolean => renderer.getContext().isContextLost();
 
 /** The most slices warmEnv's draws wait for its programs before they go on anyway (a lost context never answers them). */
 export const BAKE_WAIT_SLICES = 30;
@@ -160,20 +175,28 @@ export const BAKE_WAIT_SLICES = 30;
  * A part finding a bake on the renderer since (the graphics test's light: its draws built the rest) or a build's release
  * (EnvBaker.release: they are built) ends there. Asked again meanwhile, warmEnv hands back the part to come (a test that
  * stopped midway leaves the rest to the start-up warm). The dome is kept until the first build on the renderer has
- * baked with its own (EnvBaker.release), so the sky program it compiled is still there for it (R5-14).
+ * baked with its own (EnvBaker.release), so the sky program it compiled is still there for it (R5-14). On a lost context
+ * warmEnv and its parts do nothing (undefined); once it is back, warmEnv begins, or hands back the part to come. A draw
+ * that throws in a part's bake throws from that part once the bake has put all back (bakeThrough); in the first, with
+ * its dome freed.
  */
 export function warmEnv(renderer: THREE.WebGLRenderer): WarmStep | undefined {
-  if (warmed.has(renderer) || envFixed(renderer) === 'off') return undefined;
+  if (warmed.has(renderer) || envFixed(renderer) === 'off' || lost(renderer)) return undefined;
   const going = compiled.get(renderer);
   if (going !== undefined) return going.part;
   const dome = new SkyDome();
   dome.set(skyAt(HELD_DAY));
   const kinds: string[] = [], started: Promise<unknown>[] = [];
-  bakeThrough(renderer, dome.envScene, (kind, _draw, what, camera) => {
-    if (kinds.includes(kind)) return;
-    kinds.push(kind);
-    started.push(renderer.compileAsync(what, camera));
-  });
+  try {
+    bakeThrough(renderer, dome.envScene, (kind, _draw, what, camera) => {
+      if (kinds.includes(kind)) return;
+      kinds.push(kind);
+      started.push(renderer.compileAsync(what, camera));
+    });
+  } catch (error) {
+    dome.dispose();
+    throw error;
+  }
   let ready = false;
   const done = (): void => void (ready = true);
   Promise.all(started).then(done, done);
@@ -186,6 +209,7 @@ export function warmEnv(renderer: THREE.WebGLRenderer): WarmStep | undefined {
   const part = (): WarmStep | undefined => {
     if (compiled.get(renderer)?.dome !== dome) return undefined; // a build's release freed it: its bakes drew everything
     if (warmed.has(renderer)) return end(); // a bake since: its draws built the rest
+    if (lost(renderer)) return undefined; // nothing to draw on: asked again once it is back, warmEnv hands this back
     if (!ready && ++waits < BAKE_WAIT_SLICES) return part;
     const kind = kinds[next++];
     let drawn = false;
