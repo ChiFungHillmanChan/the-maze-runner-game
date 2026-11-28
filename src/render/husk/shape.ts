@@ -62,7 +62,6 @@ interface MassOpts {
   w: number; h: number; d: number; r?: number; seg?: number[]; lump?: number; freq?: number; seed?: number; cuts?: number; cutZ?: number;
   cutK?: number[]; warp?: ((v: THREE.Vector3) => void) | null; uv?: 'cyl' | 'planar'; tile?: number;
 }
-interface PlateOpts { seed?: number; curve?: number; cuts?: number; lump?: number; seg?: number[]; bend?: number }
 interface BlobOpts {
   rx: number; ry: number; rz: number; detail?: number; lump?: number; freq?: number; seed?: number; cuts?: number; cutK?: number[]; taper?: number; tile?: number;
 }
@@ -100,21 +99,6 @@ function tube(pts: number[][], r0: number, r1: number, o: TubeOpts = {}): THREE.
     nr.setXYZ(a, x / l, y / l, z / l); nr.setXYZ(b, x / l, y / l, z / l);
   }
   return g;
-}
-/** n roots twisting round a centre line (`turns` turns), `spread` m (or [from, to]) off it. */
-function strands(center: number[][], n: number, spread: number | number[], turns: number, r0: number, r1: number, o: TubeOpts & { phase?: number } = {}): THREE.BufferGeometry[] {
-  const curve = new THREE.CatmullRomCurve3(center.map(v3), false, 'centripetal');
-  const K = Math.max(8, Math.ceil(curve.getLength() * 10)), fr = curve.computeFrenetFrames(K, false), out = [];
-  const [s0, s1] = Array.isArray(spread) ? spread : [spread, spread];
-  for (let k = 0; k < n; k++) {
-    const pts = [];
-    for (let i = 0; i <= K; i++) {
-      const t = i / K, P = curve.getPointAt(t), th = (k / n) * Math.PI * 2 + turns * Math.PI * 2 * t + (o.phase || 0), s = s0 + (s1 - s0) * t;
-      pts.push(P.addScaledVector(fr.normals[i], Math.cos(th) * s).addScaledVector(fr.binormals[i], Math.sin(th) * s).toArray());
-    }
-    out.push(tube(pts, r0 * (0.85 + 0.3 * hash2(k, n, 3)), r1, { ...o, seed: (o.seed || 1) + k * 7 }));
-  }
-  return out;
 }
 /** A closed-ish loop of root round an axis: centre c, radii [rx, rz], from y0 to y1 over `turns` turns. */
 function helix(c: number[], rx: number, rz: number, y0: number, y1: number, turns: number, r: number, o: TubeOpts & { ph?: number } = {}): THREE.BufferGeometry {
@@ -161,11 +145,6 @@ function mass({ w, h, d, r = 0.03, seg = [3, 6, 2], lump = 0.01, freq = 6, seed 
   }
   g.computeVertexNormals(); g = g.toNonIndexed(); massUV(g, uv, hx, hz, tile, seed);
   return g;
-}
-/** A stone plate: thin along z, its face toward -z, curved back at the edges, its outline chipped. */
-function plate(w: number, h: number, d: number, { seed = 1, curve = 2, cuts = 3, lump = 0.005, seg = [4, 5, 1], bend = 0 }: PlateOpts = {}): THREE.BufferGeometry {
-  return mass({ w, h, d, r: d * 0.45, seg, lump, freq: 8, seed, cuts, cutZ: 0, cutK: [0.8, 0.97], uv: 'planar',
-    warp: (v: THREE.Vector3) => { v.z += curve * v.x * v.x + bend * v.y * v.y; } });
 }
 /** A lumpy stone: an icosphere pushed about by noise, cleaved by `cuts` planes, tapering to `taper` at its top. */
 function blob({ rx, ry, rz, detail = 2, lump = 0.15, freq = 1.6, seed = 1, cuts = 0, cutK = [0.55, 0.9], taper = 1, tile = TILE_STONE }: BlobOpts): THREE.BufferGeometry {
@@ -264,7 +243,11 @@ function toMetres(g: THREE.BufferGeometry, tile: number): THREE.BufferGeometry {
   return g;
 }
 
-/** Built on the first call; the same object after (the session's). */
+/**
+ * Built on the first call; the same object after (the session's). Never dispose these geometries: each herd's own
+ * geometries hold their attribute objects, so the vertices go up once a session (herd.ts). A herd disposed frees those
+ * buffers on the GPU, and the next herd's draw puts them back.
+ */
 export function huskShape(): HuskShape {
   if (built) return built;
   const { stone, root } = huskC();

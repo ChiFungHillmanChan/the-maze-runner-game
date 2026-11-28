@@ -1,0 +1,178 @@
+import * as THREE from 'three';
+import { makeAware } from '../gfx/aware';
+import type { Surfaces } from '../gfx/surfaces';
+import { canyonAware } from '../maze/stone';
+import { HUSK_ATTRS, huskHears, huskMaterials } from './materials';
+import { SPLAY, idleLayer, idlePhase, type Idle } from './pure/rig';
+import { huskShape } from './shape';
+
+// The herd (stage 5, H1): every Husk of a run in four instanced meshes, the stone, the root, the core and the halo, so
+// the Husks cost 4 draws and 2 shadow draws however many are out. A figure is a slot: its matrix (a turn of its yaw at
+// its feet) and its rig (aLimb, aLean, aCore, Task 5's attributes). The slots are written from the figures at render
+// time (H15): three's render() calls scene.updateMatrixWorld() before projectObject uploads the instance data
+// (objects.update), so the root's updateMatrixWorld, overridden once at build, syncs there, and a figure hidden or moved
+// anywhere in the frame's update is drawn as it is on that frame's own render, the shadow pass included.
+//
+// Ownership: the four geometries are this herd's own, holding the session's shape's attribute objects (huskShape, never
+// disposed), so the vertices go up once a session; the instance attributes are this herd's. Disposing a herd frees the
+// shared vertex buffers on the GPU, and the next herd's first draw puts them back (a run after a run, Review Focus 5).
+// Two herds drawn by one renderer at once must be disposed together: one disposed alone would free the buffers the
+// other's vertex state still points at.
+
+/** What the herd reads of a figure each frame (Task 9 makes HuskMesh one). */
+export interface HerdFigure {
+  /** Drawn this frame: today, its group and its body visible. */
+  readonly shown: boolean;
+  /** Where it stands. */
+  readonly x: number;
+  readonly z: number;
+  /** Its rotation.y. */
+  readonly yaw: number;
+  /** Its body's y: (rise − 1) · BURY (not `sink`: HuskMesh has a sink()). */
+  readonly bodyY: number;
+  /** Its arms' swing: today's arms[0] and arms[1] rotation.x. */
+  readonly armL: number;
+  readonly armR: number;
+  /** pulse × rise, 0..1: lightLevel / CORE_LIGHT. Written clamped to 0..1 (the core and the halo multiply it raw). */
+  readonly core: number;
+  /** Its own seconds: its pulse's clock. */
+  readonly clock: number;
+}
+
+export const HERD_NAME = 'husks';
+
+/** The halo draws after the world's other things: additive, over the stone and the mist. */
+const HALO_ORDER = 6;
+
+/** An attribute the herd writes, and its one pooled update range (three's addUpdateRange would make one a call). */
+interface Upload {
+  readonly attr: THREE.BufferAttribute;
+  readonly range: { start: number; count: number };
+}
+
+const dynamic = <T extends THREE.BufferAttribute>(a: T): T => a.setUsage(THREE.DynamicDrawUsage) as T;
+
+/** A geometry of the herd's own: the shape's index and attribute objects (shared, not copied), plus the herd's instance attributes. */
+function own(g: THREE.BufferGeometry, instanced: readonly (readonly [string, THREE.BufferAttribute])[]): THREE.BufferGeometry {
+  const o = new THREE.BufferGeometry();
+  o.setIndex(g.index);
+  for (const name of Object.keys(g.attributes)) o.setAttribute(name, g.getAttribute(name));
+  for (const [name, a] of instanced) o.setAttribute(name, a);
+  return o;
+}
+
+export class HuskHerd {
+  /** Named HERD_NAME: the stone, root, core and halo meshes ('husks:stone' …), its Aware (huskHears) and the canyon's. */
+  readonly root: THREE.Group;
+  readonly capacity: number;
+  /** Run after each render-time sync, in the same updateMatrixWorld: the pool's lights (Task 9). Set once by the owner. */
+  onSync: (() => void) | null = null;
+
+  private readonly figures: () => readonly HerdFigure[];
+  /** The stone, the root, the core and the halo. */
+  private readonly meshes: readonly THREE.InstancedMesh[];
+  /** The four meshes' one instanceMatrix, and the rig's attributes: what the slots are. */
+  private readonly matrix: Float32Array;
+  private readonly limb: Float32Array;
+  private readonly lean: Float32Array;
+  private readonly core: Float32Array;
+  private readonly uploads: readonly Upload[];
+  /** The idle layer's scratch, made once. */
+  private readonly idle: Idle = { armL: 0, armR: 0, splay: 0, swayX: 0, swayZ: 0, headX: 0, headZ: 0 };
+  private n = 0;
+
+  /**
+   * figures: the source read at render time (H15), made once by the caller, never per frame. At build the root's
+   * updateMatrixWorld is overridden once, by an own function: sync(figures()), then onSync, then Group.prototype.updateMatrixWorld.
+   */
+  constructor(capacity: number, figures: () => readonly HerdFigure[], s?: Surfaces) {
+    this.capacity = capacity;
+    this.figures = figures;
+    const m = huskMaterials(s), shape = huskShape();
+    const instanceMatrix = dynamic(new THREE.InstancedBufferAttribute(new Float32Array(capacity * 16), 16));
+    const limb = dynamic(new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+    const lean = dynamic(new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+    const core = dynamic(new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1));
+    const instanced = [[HUSK_ATTRS.limb, limb], [HUSK_ATTRS.lean, lean], [HUSK_ATTRS.core, core]] as const;
+    const mesh = (part: keyof typeof shape, material: THREE.Material, casts: boolean): THREE.InstancedMesh => {
+      const x = new THREE.InstancedMesh(own(shape[part], instanced), material, capacity);
+      x.instanceMatrix = instanceMatrix;
+      x.count = 0;
+      x.name = `${HERD_NAME}:${part}`;
+      x.frustumCulled = false; // H12: never culled, so a Husk in view is drawn on the first render whatever its bounds
+      x.castShadow = x.receiveShadow = casts;
+      if (casts) x.customDepthMaterial = m.depth; // the rig in the depth too, so the moon's shadow swings with the arms
+      return x;
+    };
+    const halo = mesh('halo', m.halo, false);
+    halo.renderOrder = HALO_ORDER;
+    this.meshes = [mesh('stone', m.stone, true), mesh('root', m.root, true), mesh('core', m.core, false), halo];
+    this.matrix = instanceMatrix.array as Float32Array;
+    this.limb = limb.array as Float32Array;
+    this.lean = lean.array as Float32Array;
+    this.core = core.array as Float32Array;
+    this.uploads = [instanceMatrix, limb, lean, core].map((attr) => ({ attr, range: { start: 0, count: 0 } }));
+    const root = new THREE.Group();
+    root.name = HERD_NAME;
+    root.add(...this.meshes);
+    root.updateMatrixWorld = (force?: boolean): void => this.frame(force);
+    this.root = canyonAware(makeAware(root, huskHears(m)));
+  }
+
+  /** How many figures the last sync drew: every mesh's count. */
+  get count(): number {
+    return this.n;
+  }
+
+  // ---- the update path
+
+  /** The root's updateMatrixWorld: the figures as they are now into the slots, the owner's lights, then three's own walk. */
+  private frame(force?: boolean): void {
+    this.sync(this.figures());
+    if (this.onSync !== null) this.onSync();
+    THREE.Group.prototype.updateMatrixWorld.call(this.root, force);
+  }
+
+  /**
+   * The shown figures, in order, packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four.
+   * It reads only the figures (no clock of its own), so it is idempotent. Allocates nothing.
+   */
+  sync(figures: readonly HerdFigure[]): void {
+    let n = 0;
+    for (let i = 0; i < figures.length && n < this.capacity; i++) {
+      const f = figures[i];
+      if (!f.shown) continue;
+      this.write(n, f, i);
+      n++;
+    }
+    this.n = n;
+    for (let k = 0; k < this.meshes.length; k++) this.meshes[k].count = n;
+    if (n === 0) return; // nothing drawn: nothing to upload
+    for (let k = 0; k < this.uploads.length; k++) this.mark(this.uploads[k], n);
+  }
+
+  /** Slot `n` from figure `i`: a turn of its yaw about y at its feet, today's arms plus the idle layer, its clock and core. */
+  private write(n: number, f: HerdFigure, i: number): void {
+    const c = Math.cos(f.yaw), s = Math.sin(f.yaw), m = this.matrix, o = n * 16;
+    // makeRotationY(yaw)'s sixteen floats, column by column, then the translation.
+    m[o] = c; m[o + 1] = 0; m[o + 2] = -s; m[o + 3] = 0;
+    m[o + 4] = 0; m[o + 5] = 1; m[o + 6] = 0; m[o + 7] = 0;
+    m[o + 8] = s; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
+    m[o + 12] = f.x; m[o + 13] = f.bodyY; m[o + 14] = f.z; m[o + 15] = 1;
+    const d = idleLayer(f.clock, idlePhase(i), this.idle), l = this.limb, e = this.lean, q = n * 4;
+    l[q] = f.armL + d.armL; l[q + 1] = f.armR + d.armR; l[q + 2] = SPLAY + d.splay; l[q + 3] = d.headX;
+    e[q] = d.swayX; e[q + 1] = d.swayZ; e[q + 2] = d.headZ; e[q + 3] = f.clock;
+    this.core[n] = Math.min(1, Math.max(0, f.core));
+  }
+
+  /** Only the shown slots go up: one range over them, in place of any, and the version up. Twice in a frame, one range. */
+  private mark(u: Upload, n: number): void {
+    u.attr.clearUpdateRanges();
+    u.range.start = 0;
+    u.range.count = n * u.attr.itemSize;
+    u.attr.updateRanges.push(u.range);
+    u.attr.needsUpdate = true;
+  }
+
+  // ---- end of the update path
+}
