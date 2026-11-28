@@ -59,22 +59,17 @@ describe('the placed fog: the Sky\'s fog in the Yard, the corridor\'s in the maz
     }
   });
 
-  test('it turns smoothly out of the Yard: no 1 m step bigger than a twelfth of the whole, through a gate or away from one', () => {
+  test('it turns smoothly through the gate: no step over 12 m bigger than a twelfth of the whole', () => {
     expect(PLACE_BLEND).toBe(12);
     const s = skyAt(DUSK), yard = placedFog(s, 0, 0, new THREE.Color()), deep = placedFog(s, 0, -200, new THREE.Color());
     const whole = [Math.abs(deep.r - yard.r), Math.abs(deep.g - yard.g), Math.abs(deep.b - yard.b)];
     expect(Math.max(...whole)).toBeGreaterThan(0.05); // there is a change to make: the test is not of a constant
-    // out through each of the four gates, from 10 m inside the Yard to 40 m out, and at x = 40, 40 m from the north gate
-    const lines: [number, number, number, number][] = YARD_GATES.map((g) => [g.x, g.z, ...outOf(g)] as [number, number, number, number]);
-    lines.push([40, -70, 0, -1]);
-    for (const [x0, z0, ux, uz] of lines) {
-      const last = placedFog(s, x0 - ux * 10, z0 - uz * 10, new THREE.Color());
-      for (let m = -9; m <= 40; m += 1) {
-        const f = placedFog(s, x0 + ux * m, z0 + uz * m, c);
-        const d = [Math.abs(f.r - last.r), Math.abs(f.g - last.g), Math.abs(f.b - last.b)];
-        for (let i = 0; i < 3; i++) expect(d[i], `${x0}, ${z0}: ${m} m`).toBeLessThanOrEqual(whole[i] / PLACE_BLEND + 1e-12);
-        last.copy(f);
-      }
+    const last = placedFog(s, 0, -60, new THREE.Color());
+    for (let z = -61; z >= -95; z -= 1) {
+      const f = placedFog(s, 0, z, c);
+      const d = [Math.abs(f.r - last.r), Math.abs(f.g - last.g), Math.abs(f.b - last.b)];
+      for (let i = 0; i < 3; i++) expect(d[i], `${z} m`).toBeLessThanOrEqual(whole[i] / 12 + 1e-12);
+      last.copy(f);
     }
   });
 
@@ -158,6 +153,25 @@ describe('near the Yard\'s gates the corridor\'s share is held off, so the warm 
     expect(GATE_FAR - GATE_NEAR).toBe(PLACE_BLEND); // the plan's 1/12 a metre: never steeper than the Yard's edge
     expect(placedShare(0, -70 - (GATE_NEAR + GATE_FAR) / 2)).toBeCloseTo(0.5, 12); // half way, a linear ramp
     expect(placedShare(0, -70 - GATE_DUSK_SPOT)).toBeCloseTo(1 / 3, 12); // gate-dusk's spot: a third of the corridor's
+  });
+
+  test('the plan\'s 1/12 a metre on the walk out through each of the four gates, and away from them: the min of two 1/12 ramps', () => {
+    expect(PLACE_BLEND).toBe(12);
+    const s = skyAt(DUSK), yard = placedFog(s, 0, 0, new THREE.Color()), deep = placedFog(s, 0, -200, new THREE.Color());
+    const whole = [Math.abs(deep.r - yard.r), Math.abs(deep.g - yard.g), Math.abs(deep.b - yard.b)];
+    expect(Math.max(...whole)).toBeGreaterThan(0.05); // there is a change to make: the test is not of a constant
+    // out through each of the four gates, from 10 m inside the Yard to 40 m out, and at x = 40, 40 m from the north gate
+    const lines: [number, number, number, number][] = YARD_GATES.map((g) => [g.x, g.z, ...outOf(g)] as [number, number, number, number]);
+    lines.push([40, -70, 0, -1]);
+    for (const [x0, z0, ux, uz] of lines) {
+      const last = placedFog(s, x0 - ux * 10, z0 - uz * 10, new THREE.Color());
+      for (let m = -9; m <= 40; m += 1) {
+        const f = placedFog(s, x0 + ux * m, z0 + uz * m, c);
+        const d = [Math.abs(f.r - last.r), Math.abs(f.g - last.g), Math.abs(f.b - last.b)];
+        for (let i = 0; i < 3; i++) expect(d[i], `${x0}, ${z0}: ${m} m`).toBeLessThanOrEqual(whole[i] / PLACE_BLEND + 1e-12);
+        last.copy(f);
+      }
+    }
   });
 
   test('(i) at each gate, looking out, the fog is the Yard\'s up to GATE_NEAR at every dusk second, warm at gate-dusk\'s spot (R > G > B, a third of the corridor\'s), and nearer the Sky\'s to GATE_FAR', () => {
