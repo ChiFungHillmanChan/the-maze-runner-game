@@ -2,10 +2,11 @@ import { CONFIG } from '../config';
 import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import {
-  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, edgeCenter, edgeOfSide, neighbor, type Dir,
+  CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeOfSide, neighbor,
+  worldToCell, type Dir,
 } from '../core/grid';
 import { isYard } from '../core/sectors';
-import type { ExitPlacement } from '../core/placements';
+import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
 import { CAST, type NpcId } from '../people/cast';
@@ -23,7 +24,10 @@ import { completeMission } from '../story/missions';
 import type { SceneCall } from '../story/scene';
 import { SCENES } from '../story/scenes';
 import { trapCellOk } from '../story/sites';
+import * as THREE from 'three';
+import type { MazeMeshes } from '../render/maze';
 import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
+import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 
 // The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
 // Game on the benchmark's seed in slot 3 at a fixed preset, as the benchmark plays, put in one view after another (the
@@ -54,7 +58,8 @@ export type ShotName =
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
-  | 'fields-sown' | 'fields-ripe' | 'cage-rise';
+  | 'fields-sown' | 'fields-ripe' | 'cage-rise'
+  | 'maze-programs' | 'gate-night-5-lantern' | 'landmark-day' | 'ivy-long-day' | 'core-prop-day';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -89,6 +94,24 @@ export const T13_VIEWS = ['story-post', 'story-post-course'] as const satisfies 
 export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const satisfies readonly ShotName[];
 
 /**
+ * Stage 3 Task 14's compile check: the maze's first minute in look C, from the corridor by afternoon through its dusk (the
+ * mist sheets), a night's first wave (the shift walls grinding, their dust, the locks rising) with the lantern lit and two
+ * Husks out, and a jump of over 100 m (the near detail refilled round the eye), back to the corridor. It carries the
+ * renderer's program count before its first frame and at the end, with the programs made between (ShotReading.programs):
+ * equal means nothing compiled on the way. Shot alone on a fresh page (?only=maze-programs), the count before is the run's
+ * compile's own.
+ * Appended after T14_VIEWS. Then its Step 8 check (desktop-3a's ruling): a shut gate at night seen from GATE_SEEN m out with
+ * the lantern lit, read in crops of its leaves (`leaf`) and the wall beside it on each side (`wall<side>`): within the
+ * lantern's reach the leaf must show lit, not as a black hole, as the player tells by it that the way is shut. Then two of
+ * its carried picture checks, by afternoon: a landmark at its foot (F-8: no plinth step before what stands on a wall), and
+ * the hanging curtain that reaches furthest down, on a face along a straight corridor (ledger 161: the ivy against the
+ * mockup's long curtains), and core-prop-night's story prop by day (F-36: nothing of the near detail through it).
+ */
+export const S3_T14_VIEWS = [
+  'maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day',
+] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -106,6 +129,7 @@ export const SHOTS: readonly ShotName[] = [
   ...T8_PREVIEWS,
   ...T13_VIEWS,
   ...T14_VIEWS,
+  ...S3_T14_VIEWS,
 ];
 
 /**
@@ -396,11 +420,23 @@ export interface ShotReading extends Luma {
    * A compile check (T14_VIEWS): the renderer's program count with the base as it stood just before the view's change
    * and with the change drawn. Absent for every other view.
    */
-  programs?: { before: number; after: number };
+  programs?: {
+    before: number;
+    after: number;
+    /** maze-programs: the frames the renderer had drawn when `before` was read, and the programs made since (addedPrograms). */
+    drawn?: number;
+    added?: string[];
+  };
   /** Whether the frame reads as a night frame should (reads, NIGHT_FLOORS); false for a day's, which is too light. */
   reads: boolean;
   /** The luma of each of the view's crops (R8-1), by name, and the canvas pixels it was read on; none for a view with no crops. */
   crops?: Record<string, CropReading>;
+  /**
+   * A corridor view's frame read without the maze's pieces as well (stage 3 Task 14, the controller's ruling on
+   * corridor-night's p10): its luma with every cell a piece covers, as the frame shows it, left out (maskedLuma, on a
+   * PieceMask of pieceMeshes), and the share of cells kept. Absent for every other view.
+   */
+  masked?: Luma & { kept: number };
   /**
    * A view with crops: each crop's mean luma and colour averaged over PULSE_MS of frames after the settling, one period
    * of a Husk's core pulse, so a crop a core lights does not read the pulse's phase (F1-3); `frames` is how many.
@@ -438,6 +474,114 @@ export function rgbOf(rgba: Uint8ClampedArray): Rgb {
   const sum = [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) sum[k] += rgba[4 * i + k];
   return [round4(sum[0] / n / 255), round4(sum[1] / n / 255), round4(sum[2] / n / 255)];
+}
+
+/**
+ * The luma of a `w` x `h` RGBA frame (lumaOf) with the cells a mask covers left out, and the share of the cells kept, to
+ * 4 places. `mask` is `mw` x `mh`, one byte a pixel (1 in), rows top-down, as lookMask's MaskPass reads it at the
+ * canvas's size over the same picture; a frame cell goes if any mask pixel in it is in, so a piece's edge, which the small
+ * frame blends with what stands behind it, goes too.
+ */
+export function maskedLuma(rgba: Uint8ClampedArray, w: number, h: number, mask: Uint8Array, mw: number, mh: number): Luma & { kept: number } {
+  const hit = new Uint8Array(w * h);
+  for (let y = 0; y < mh; y++) {
+    const row = Math.floor((y * h) / mh) * w;
+    for (let x = 0; x < mw; x++) if (mask[y * mw + x]) hit[row + Math.floor((x * w) / mw)] = 1;
+  }
+  const keep: number[] = [];
+  for (let i = 0; i < w * h; i++) if (!hit[i]) keep.push(i);
+  const out = new Uint8ClampedArray(4 * keep.length);
+  keep.forEach((c, k) => out.set(rgba.subarray(4 * c, 4 * c + 4), 4 * k));
+  return { ...lumaOf(out), kept: round4(keep.length / (w * h)) };
+}
+
+/** What pieceMeshes reads of the maze's meshes. */
+export type MazePieces = Pick<MazeMeshes, 'gateLeaves' | 'vaultDoors' | 'coreDoor' | 'vaultGlyphs' | 'coreGlyph'> & { locks: { mesh: THREE.Mesh } };
+
+/**
+ * The maze's pieces, as F-7 has them keep today's colours: the gate leaves, the vault doors, the core door, the lock
+ * slabs and the plaques over the doors (every mesh of a glyph's but its marks, which glow in their own material).
+ */
+export function pieceMeshes(maze: MazePieces): THREE.Mesh[] {
+  const plaques = [...maze.vaultGlyphs, maze.coreGlyph].flatMap((g) => [...maskMeshes(g.group), ...maskMeshes(g.inner)].filter((m) => !g.marks.includes(m)));
+  return [...maze.gateLeaves, ...maze.vaultDoors, maze.coreDoor, maze.locks.mesh, ...plaques];
+}
+
+/**
+ * What can stand in front of a piece in the frame: every mesh under `root` drawn as `layers` sees it (visible, on one of
+ * its layers) that writes colour and depth and is neither see-through nor cut out (transparent, alphaTest), less the
+ * `pieces`. So a mist sheet, a curtain of ivy or the sky does not hide a piece in the mask, and a wall or a Husk does.
+ */
+export function maskOccluders(root: THREE.Object3D, pieces: readonly THREE.Mesh[], layers: THREE.Layers): THREE.Mesh[] {
+  const skip = new Set<THREE.Object3D>(pieces), out: THREE.Mesh[] = [];
+  root.traverseVisible((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || skip.has(m) || !m.layers.test(layers)) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    if (mats.every((x) => x.visible && !x.transparent && !(x.alphaTest > 0) && x.depthWrite && x.colorWrite)) out.push(m);
+  });
+  return out;
+}
+
+/** The layer a PieceMask's occluders draw on: no layer the game uses (shadowWarm's WARM_LAYER is 30, lookMask's MASK_LAYER 31). */
+const OCCLUDER_LAYER = 29;
+
+/**
+ * The maze's pieces as the frame shows them (ShotReading.masked), after lookMask's MaskPass (stage 5 Task 8): a draw of
+ * its own at the canvas's size, into a target of its own (the canvas is left as drawn). What can stand in front of the
+ * pieces (maskOccluders) is drawn black first, then the pieces white through its depth, so a piece behind a wall is not
+ * in the mask. No fog, background or shadow update; it puts back everything it changed.
+ */
+class PieceMask {
+  private readonly target = new THREE.WebGLRenderTarget(1, 1);
+  private readonly black = new THREE.MeshBasicMaterial({ color: 0x000000, fog: false, toneMapped: false });
+  private readonly white = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide, toneMapped: false });
+  private rgba = new Uint8Array(4);
+
+  constructor(private readonly renderer: THREE.WebGLRenderer) {}
+
+  /** `pieces` as `camera` sees them in `scene`: a w x h mask, one byte a pixel (1 a piece's), rows top-down, as MaskPass's. */
+  read(scene: THREE.Scene, camera: THREE.Camera, pieces: readonly THREE.Mesh[]): Uint8Array {
+    const r = this.renderer, { width: w, height: h } = r.domElement;
+    if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h);
+    if (this.rgba.length !== 4 * w * h) this.rgba = new Uint8Array(4 * w * h);
+    const occluders = maskOccluders(scene, pieces, camera.layers);
+    const undo = onMaskLayer(pieces);
+    for (const o of occluders) o.layers.enable(OCCLUDER_LAYER);
+    const layers = camera.layers.mask, override = scene.overrideMaterial, background = scene.background;
+    const before = r.getRenderTarget(), clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    const shadows = r.shadowMap.autoUpdate, autoClear = r.autoClear;
+    try {
+      scene.background = null;
+      r.shadowMap.autoUpdate = false;
+      r.autoClear = false;
+      r.setRenderTarget(this.target);
+      r.setClearColor(0x000000, 1);
+      r.clear();
+      camera.layers.set(OCCLUDER_LAYER);
+      scene.overrideMaterial = this.black;
+      r.render(scene, camera);
+      camera.layers.set(MASK_LAYER);
+      scene.overrideMaterial = this.white;
+      r.render(scene, camera);
+      r.readRenderTargetPixels(this.target, 0, 0, w, h, this.rgba);
+    } finally {
+      camera.layers.mask = layers;
+      scene.overrideMaterial = override;
+      scene.background = background;
+      r.shadowMap.autoUpdate = shadows;
+      r.autoClear = autoClear;
+      r.setClearColor(clear, alpha);
+      r.setRenderTarget(before);
+      for (const o of occluders) o.layers.disable(OCCLUDER_LAYER);
+      undo();
+    }
+    const mask = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) if (this.rgba[4 * (y * w + x)] > 127) mask[(h - 1 - y) * w + x] = 1; // the target's rows are bottom-up
+    }
+    return mask;
+  }
 }
 
 /**
@@ -655,6 +799,8 @@ const stand = (game: Game, x: number, z: number, yaw: number, pitch: number): vo
 const viewCrops = new Map<string, () => readonly WorldPoint[]>();
 /** Which of the view's crops are read as the disc inscribed in their box (discOf, inDisc), not the whole box. */
 const discCrops = new Set<string>();
+/** The meshes the view's frame is read without as well (ShotReading.masked), if it asks; each view starts with none. */
+let viewMask: (() => readonly THREE.Mesh[]) | null = null;
 
 /** The corners of a box `half` m each side of (x, z) along (ux, uz), from `y0` m up to `y1` m: one face of it. */
 function face(x: number, z: number, ux: number, uz: number, half: number, y0: number, y1: number): WorldPoint[] {
@@ -725,12 +871,181 @@ async function jump(game: Game, tp: TimePoint): Promise<void> {
 const BREAKFAST_AT = { x: -20, z: -4 };
 const COOKHOUSE_DOOR = { x: -20, z: 10.8 };
 
+/** How far maze-programs jumps the eye from the corridor, in metres: well past the near detail's reach, so it all refills. */
+const MAZE_JUMP = 120;
 /** Frames a T14_VIEWS view draws before it counts the renderer's programs. */
 const PROGRAM_FRAMES = 6;
 /** The renderer's program count, as a T14_VIEWS reading carries it. */
 const programCount = (game: Game): number => game.view.renderer.info.programs?.length ?? 0;
 /** What a T14_VIEWS view saw before its change: the reading pairs it with the count after; each view starts it afresh. */
 let programsBefore: number | null = null;
+/** maze-programs: the renderer's programs, and the frames it had drawn, as they stood when it read its count before. */
+let programsSeen: { programs: readonly ProgramName[]; drawn: number } | null = null;
+/** What addedPrograms reads of a program: three's WebGLProgram's shader name and cache key. */
+export interface ProgramName {
+  name: string;
+  cacheKey: string;
+}
+/** A copy of the renderer's programs now (renderer.info.programs changes in place), and the frames it has drawn. */
+const programsOf = (game: Game): { programs: readonly ProgramName[]; drawn: number } => {
+  const { info } = game.view.renderer;
+  return { programs: [...(info.programs ?? [])], drawn: info.render.frame };
+};
+/**
+ * The programs in `now` that were not in `before` (by identity: a new program with an old key is still new), each named
+ * by its shader and the end of its cache key, where a patched material's customProgramCacheKey sits.
+ */
+export function addedPrograms(before: readonly ProgramName[], now: readonly ProgramName[]): string[] {
+  const seen = new Set(before);
+  return now.filter((p) => !seen.has(p)).map((p) => `${p.name} …${p.cacheKey.slice(-48)}`);
+}
+
+/** How far out from a shut gate's line its view stands (S3_T14_VIEWS), and the band, metres up, its crops read. */
+const GATE_SEEN = 5;
+const GATE_BAND = { y0: 0.8, y1: 2.2 } as const;
+/** How far in from each end of the shut leaves their crop keeps, clear of the corner posts they run into. */
+const LEAF_INSET = 0.7;
+/** The wall crop beside a gate: how far past the corner post its middle is, and its half-width. */
+const BESIDE = { past: 0.8, half: 0.5 } as const;
+/** The sides across a gate's way out, in DIRS order: where the wall beside it is looked for. */
+const ACROSS: Record<Dir, readonly [Dir, Dir]> = { N: ['E', 'W'], E: ['N', 'S'], S: ['E', 'W'], W: ['N', 'S'] };
+
+/** Where a gate's view stands and looks, and its wall crops' world points, one a side across its way out (gateView). */
+export interface GateView {
+  gate: Dir;
+  x: number;
+  z: number;
+  yaw: number;
+  walls: { side: Dir; points: WorldPoint[] }[];
+}
+
+/**
+ * The view of the first gate, in DIRS order, whose way out runs straight on far enough for the eye to stand `metres` out
+ * from the gate's line (EYE_CLEARANCE short of the wall that ends it), looking back at the gate; null if none does. Its
+ * wall crops, over GATE_BAND, one for each side across the way out (ACROSS's order): where the gate's outside cell is open
+ * on that side, the Yard's wall on the gate's own face past the corner post; where it is shut, that cell's own wall by
+ * the gate, past the post.
+ */
+export function gateView(gates: Readonly<Record<Dir, number>>, walls: ReturnType<typeof wallsAt>, metres: number): GateView | null {
+  const half = CONFIG.CELL / 2, post = CONFIG.WALL_T / 2;
+  for (const d of DIRS) {
+    const [a, b] = edgeCells(gates[d]), out = isYard(a) ? b : a, back = metres - half;
+    if (openSteps(walls, out, d) * CONFIG.CELL + half - EYE_CLEARANCE < back) continue;
+    const c = cellCenter(out), [ux, uz] = SIDE_UNIT[d], { y0, y1 } = GATE_BAND;
+    const beside = ACROSS[d].map((side) => {
+      const [vx, vz] = SIDE_UNIT[side];
+      if (canPass(walls, out, side)) {
+        const along = half + post + BESIDE.past;
+        return { side, points: face(c.x - ux * WALL_FACE + vx * along, c.z - uz * WALL_FACE + vz * along, vx, vz, BESIDE.half, y0, y1) };
+      }
+      const toward = half - post - BESIDE.past;
+      return { side, points: face(c.x + vx * WALL_FACE - ux * toward, c.z + vz * WALL_FACE - uz * toward, ux, uz, BESIDE.half, y0, y1) };
+    });
+    return { gate: d, x: c.x + ux * back, z: c.z + uz * back, yaw: DIRS.indexOf(AWAY[d]) * (Math.PI / 2), walls: beside };
+  }
+  return null;
+}
+
+/**
+ * The shut leaves' crop: the face of their box (`box`, in world space) toward the gate's way out, `inset` m in from each
+ * end, from `y0` m up to `y1` m.
+ */
+export function leafFace(box: { min: WorldPoint; max: WorldPoint }, gate: Dir, y0: number, y1: number, inset: number): WorldPoint[] {
+  const [ux, uz] = SIDE_UNIT[gate], alongX = ux === 0;
+  const x = ux > 0 ? box.max.x : ux < 0 ? box.min.x : (box.min.x + box.max.x) / 2;
+  const z = uz > 0 ? box.max.z : uz < 0 ? box.min.z : (box.min.z + box.max.z) / 2;
+  const span = alongX ? box.max.x - box.min.x : box.max.z - box.min.z;
+  return face(x, z, alongX ? 1 : 0, alongX ? 0 : 1, span / 2 - inset, y0, y1);
+}
+
+/** How far back across the corridor a landmark's view stands at most, from its cell's middle, and how high up it looks. */
+const LANDMARK_BACK = 4;
+const LANDMARK_LOOK_Y = 0.9;
+/** How many cells down the corridor from a curtain its view stands, and its pitch: a little up, the curtain's foot in view. */
+const IVY_ALONG = 2;
+const IVY_PITCH = 0.2;
+
+/** Where a picture check's view stands and how it looks. */
+export interface Look {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+/**
+ * A landmark at its foot (F-8): the one nearest `from` (by grid distance) that stands against one wall (`spots[i]` a side,
+ * not a corner), seen straight on from its own cell, backed off across the corridor as far as the way allows (up to
+ * LANDMARK_BACK m from the cell's middle, EYE_CLEARANCE short of a wall), looking LANDMARK_LOOK_Y m up its wall. `index`
+ * is the landmark's in `cells`; null when every one stands in a corner.
+ */
+export function landmarkView(cells: readonly number[], spots: readonly string[], walls: ReturnType<typeof wallsAt>, from: number): (Look & { index: number }) | null {
+  const [fx, fy] = cellXY(from);
+  let index = -1, nearest = Infinity;
+  cells.forEach((cell, i) => {
+    if (spots[i].length !== 1) return;
+    const [x, y] = cellXY(cell), d = Math.hypot(x - fx, y - fy);
+    if (d < nearest) [index, nearest] = [i, d];
+  });
+  if (index < 0) return null;
+  const side = spots[index] as Dir, c = cellCenter(cells[index]), [ux, uz] = SIDE_UNIT[side];
+  const back = Math.min(LANDMARK_BACK, openSteps(walls, cells[index], AWAY[side]) * CONFIG.CELL + WALL_FACE - EYE_CLEARANCE);
+  return { index, x: c.x - ux * back, z: c.z - uz * back, yaw: Math.atan2(ux, -uz), pitch: pitchTo(LANDMARK_LOOK_Y, WALL_FACE + back) };
+}
+
+/**
+ * The hanging curtain that reaches furthest down (ledger 161), among those on a face along a straight corridor: seen as the
+ * corridor views see a wall, from IVY_ALONG cells down that corridor (ACROSS's order, the first that runs so far),
+ * looking back along it, the curtain on the side wall ahead. `faces` are the hanging curtains as the maze placed them: the
+ * cell each hangs in, its wall's side, its reach in metres. `face` is the curtain's index; null when none has the corridor.
+ */
+export function longIvyView(faces: readonly { cell: number; side: Dir; reach: number }[], walls: ReturnType<typeof wallsAt>): (Look & { face: number }) | null {
+  let best: (Look & { face: number }) | null = null;
+  faces.forEach((f, face) => {
+    if (best && f.reach <= faces[best.face].reach) return;
+    const along = ACROSS[f.side].find((d) => openSteps(walls, f.cell, d) >= IVY_ALONG);
+    if (!along) return;
+    let cell = f.cell;
+    for (let i = 0; i < IVY_ALONG; i++) cell = neighbor(cell, along);
+    const e = cellCenter(cell), [ux, uz] = SIDE_UNIT[AWAY[along]];
+    best = { face, x: e.x, z: e.z, yaw: Math.atan2(ux, -uz), pitch: IVY_PITCH };
+  });
+  return best;
+}
+
+/** The maze's hanging curtains as placed (MazeMeshes.ivy, world space): each one's cell, its wall's side and its reach (m). */
+function hangingCurtains(game: Game): { cell: number; side: Dir; reach: number }[] {
+  const out: { cell: number; side: Dir; reach: number }[] = [], m = new THREE.Matrix4(), e = m.elements;
+  for (const mesh of game.maze.ivy) {
+    mesh.updateMatrixWorld(true);
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      m.premultiply(mesh.matrixWorld);
+      if (e[13] < CONFIG.WALL_H / 2) continue; // a climbing one, from the foot
+      const fx = e[8], fz = e[10]; // the card's +z: out from its wall, into the cell
+      const side: Dir = Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 'W' : 'E') : fz > 0 ? 'N' : 'S';
+      out.push({ cell: worldToCell(e[12], e[14]), side, reach: Math.hypot(e[4], e[5], e[6]) });
+    }
+  }
+  return out;
+}
+
+/**
+ * A shut gate at `tp` (gateView), GATE_SEEN m out, the lantern lit; its crops the leaves' face (`leaf`) and the wall
+ * beside it on each side (`wall<side>`).
+ */
+const gateShut = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const v = gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GATE_SEEN);
+  if (!v) throw new Error(`no gate's way out runs straight on for ${GATE_SEEN} m`);
+  stand(game, v.x, v.z, v.yaw, 0);
+  game.night.lanternOn = true;
+  const i = DIRS.indexOf(v.gate) * 2, box = new THREE.Box3();
+  for (const leaf of game.maze.gateLeaves.slice(i, i + 2)) box.expandByObject(leaf);
+  const leaf = leafFace(box, v.gate, GATE_BAND.y0, GATE_BAND.y1, LEAF_INSET);
+  viewCrops.set('leaf', () => leaf);
+  for (const { side, points } of v.walls) viewCrops.set(`wall${side}`, () => points);
+};
 /** Day 7's cage (people/cage cageEvent) shut, and 4 s into its lift (CONFIG.CAGE: it rises from riseAt, the hatch open by 2 s in). */
 const CAGE_SHUT: TimePoint = { day: 7, phase: 'day', t: 30 };
 const CAGE_RISING: TimePoint = { day: 7, phase: 'day', t: 66 };
@@ -770,6 +1085,13 @@ const corridor = (tp: TimePoint, lantern = false): View => async (game) => {
   if (tp.phase !== 'night') return;
   for (let i = 0; i < CORRIDOR_HUSKS; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
   game.night.lanternOn = lantern;
+};
+
+/** `view`, its frame read without the maze's pieces as well (ShotReading.masked). */
+const withoutPieces = (view: View): View => async (game) => {
+  const after = await view(game);
+  viewMask = () => pieceMeshes(game.maze);
+  return after;
 };
 
 const AWAY: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
@@ -1282,10 +1604,10 @@ function views(): Record<ShotName, View> {
     'base-afternoon': base(AFTERNOON),
     'base-dusk': base(DUSK),
     'base-night': base(NIGHT),
-    'corridor-afternoon': corridor(AFTERNOON),
-    'corridor-dusk': corridor(DUSK),
-    'corridor-night': corridor(NIGHT),
-    'corridor-night-lantern': corridor(NIGHT, true),
+    'corridor-afternoon': withoutPieces(corridor(AFTERNOON)),
+    'corridor-dusk': withoutPieces(corridor(DUSK)),
+    'corridor-night': withoutPieces(corridor(NIGHT)),
+    'corridor-night-lantern': withoutPieces(corridor(NIGHT, true)),
     'hide-night': hide(NIGHT),
     // Inside the lift shaft: the trailer, the car on its way up.
     shaft: async (game) => {
@@ -1421,6 +1743,44 @@ function views(): Record<ShotName, View> {
       programsBefore = programCount(game);
       await jump(game, CAGE_RISING);
     },
+    // Stage 3 Task 14's: the maze's first minute, counted at the afternoon and back in the corridor after it all.
+    'maze-programs': async (game) => {
+      const WAVE: TimePoint = { day: DAY, phase: 'night', t: CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION / 2 };
+      // before any frame of the view: shot alone on a fresh page, what the run's compile made, its first frame not drawn
+      programsBefore = programCount(game);
+      programsSeen = programsOf(game);
+      await corridor(AFTERNOON)(game);
+      await frames(PROGRAM_FRAMES);
+      for (const step of [corridor(DUSK), corridor(WAVE, true)]) {
+        await step(game);
+        await frames(PROGRAM_FRAMES);
+      }
+      const far = cellCenter(cellIdx(MID + Math.ceil(MAZE_JUMP / CONFIG.CELL), CONFIG.YARD_MIN - 1));
+      stand(game, far.x, far.z, 0, 0);
+      await frames(PROGRAM_FRAMES);
+      await corridor(WAVE, true)(game);
+    },
+    // Stage 3 Task 14's Step 8 check: a shut gate at night from 5 m, by lantern.
+    'gate-night-5-lantern': gateShut(NIGHT),
+    // Its picture checks (fix round 1): a landmark at its foot, and the longest-reaching ivy curtain, by afternoon.
+    'landmark-day': async (game) => {
+      await jump(game, AFTERNOON);
+      const cells = game.world.landmarks.map((l) => l.cell);
+      const walls = wallsAt(game.world, AFTERNOON, game.run);
+      const v = landmarkView(cells, cells.map((c) => landmarkSpot(game.world, c)), walls, cellIdx(MID, CONFIG.YARD_MIN - 1));
+      if (!v) throw new Error('every landmark stands in a corner');
+      stand(game, v.x, v.z, v.yaw, v.pitch);
+    },
+    'ivy-long-day': async (game) => {
+      await jump(game, AFTERNOON);
+      const v = longIvyView(hangingCurtains(game), wallsAt(game.world, AFTERNOON, game.run));
+      if (!v) throw new Error('no hanging curtain is on a face along a straight corridor');
+      stand(game, v.x, v.z, v.yaw, v.pitch);
+    },
+    'core-prop-day': async (game) => {
+      await jump(game, AFTERNOON);
+      return coreView(game, AFTERNOON);
+    },
   };
 }
 
@@ -1434,6 +1794,7 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
   const crop = Object.assign(canvas.ownerDocument.createElement('canvas'), { width: CROP_MAX, height: CROP_MAX });
   const cropCtx = crop.getContext('2d', { willReadFrequently: true });
   if (!ctx || !cropCtx) throw new Error('no 2D canvas to read the luma with');
+  let pieceMask: PieceMask | null = null;
   /** The view's crops: each one's box of the canvas as the camera stood for this frame, drawn down to CROP_MAX at most. */
   const crops = (): Record<string, CropReading> | undefined => {
     if (viewCrops.size === 0) return undefined;
@@ -1460,6 +1821,16 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
     const luma = lumaOf(data);
     const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, reads: reads(luma) };
     if (programsBefore !== null) reading.programs = { before: programsBefore, after: programCount(game) };
+    if (reading.programs && programsSeen) {
+      reading.programs.drawn = programsSeen.drawn;
+      reading.programs.added = addedPrograms(programsSeen.programs, programsOf(game).programs);
+    }
+    if (viewMask) { // after the frame's counts: the mask's own draw is not the frame's
+      const r = game.view.renderer;
+      pieceMask ??= new PieceMask(r);
+      const mask = pieceMask.read(game.view.scene, game.view.camera, viewMask());
+      reading.masked = maskedLuma(data, LUMA_W, LUMA_H, mask, r.domElement.width, r.domElement.height);
+    }
     const c = crops();
     return c ? { ...reading, crops: c } : reading;
   };
@@ -1528,6 +1899,8 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       viewCrops.clear();
       discCrops.clear();
       programsBefore = null;
+      programsSeen = null;
+      viewMask = null;
       const after = await all[name](game); // a throw here is a skip: the view has undone itself
       try {
         await taken(name, await settle(read));

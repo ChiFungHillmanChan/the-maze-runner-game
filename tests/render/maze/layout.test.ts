@@ -86,6 +86,23 @@ describe('lock faces (SR-6b)', () => {
   });
 });
 
+describe('door faces (the stone ruling on stage 3 Task 14\'s stop)', () => {
+  test('both cells of every vault door and of the core door are bare on the facing side, and the door is no wall', () => {
+    const doors = [...world.vaults.map((v) => v.door), world.base.sealed.door];
+    expect(doors.length).toBeGreaterThan(1);
+    for (const e of doors) {
+      const [a, b] = edgeCells(e);
+      const side: Dir = edgeIsVertical(e) ? 'E' : 'S', back: Dir = edgeIsVertical(e) ? 'W' : 'N';
+      const [ax, ay] = cellXY(a), [bx, by] = cellXY(b);
+      // A shut door stands across the passage: nothing of the kit's, a plinth stone's end included, is in its way.
+      expect(bareOn(l, ax, ay, side), `${e}`).toBe(true);
+      expect(bareOn(l, bx, by, back), `${e}`).toBe(true);
+      expect(wallOn(l, ax, ay, side)).toBe(false);
+      expect(wallOn(l, bx, by, back)).toBe(false);
+    }
+  });
+});
+
 describe('zones, burrows and bytes', () => {
   test('the Yard is zone 0; every other cell its zone + 1', () => {
     let yard = 0;

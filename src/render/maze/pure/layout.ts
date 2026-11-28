@@ -129,6 +129,14 @@ export function mazeLayout(world: World, ivy: readonly IvyFace[]): MazeLayout {
     rgb[a] |= (vertical ? WALL_BITS.E : WALL_BITS.S) << BARE_SHIFT;
     rgb[b] |= (vertical ? WALL_BITS.W : WALL_BITS.N) << BARE_SHIFT;
   }
+  // A door's faces are bare too: a vault door or the core door shuts across its passage, so nothing of the kit stands in its
+  // way, a plinth stone's end included (which, at an open side with walls either way, would run on to the cell's edge).
+  for (const e of [...world.vaults.map((v) => v.door), world.base.sealed.door]) {
+    const [a, b] = edgeCells(e);
+    const vertical = edgeIsVertical(e);
+    rgb[a] |= (vertical ? WALL_BITS.E : WALL_BITS.S) << BARE_SHIFT;
+    rgb[b] |= (vertical ? WALL_BITS.W : WALL_BITS.N) << BARE_SHIFT;
+  }
   const zone = (c: number) => (isYard(c) ? 0 : sectorOfCell(c) + 1);
   return assemble(world.seed, rgb, zone, world.burrows, ivy);
 }
@@ -141,7 +149,7 @@ const onGrid = (cx: number, cz: number): boolean => Number.isInteger(cx) && Numb
 export function wallOn(l: MazeLayout, cx: number, cz: number, side: Dir): boolean {
   return onGrid(cx, cz) && (l.cells[(cz * l.n + cx) * 4] & bit(side)) !== 0;
 }
-/** Whether the cell's side is kept bare (a page, a hide spot, the exit, a landmark's cell). Off the grid: true. */
+/** Whether the cell's side is kept bare (a page, a hide spot, the exit, a landmark's cell, a lock's or a door's). Off the grid: true. */
 export function bareOn(l: MazeLayout, cx: number, cz: number, side: Dir): boolean {
   return !onGrid(cx, cz) || (l.cells[(cz * l.n + cx) * 4] & (bit(side) << BARE_SHIFT)) !== 0;
 }

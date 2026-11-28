@@ -8,8 +8,11 @@ import { DOOR_BLOCKS_ABOVE, gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt } 
 import { createWorld } from '../../src/core/world';
 import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
 import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type WallBox } from '../../src/game/collision';
+import { awareIn } from '../../src/render/gfx/aware';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WallDust, applyPoses, buildMazeMeshes } from '../../src/render/maze';
 import { makeTextures } from '../../src/render/textures';
+import { HIGH, LOW } from '../render/drawCost';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
 const SHUT_POSE = 1;
@@ -389,6 +392,36 @@ describe('WallDust', () => {
     expect(pos.count).toBe(512);
     for (let i = 0; i < 300; i++) dust.update(1 / 60, [], 0x808080);
     expect(alive(dust)).toBe(0);
+  });
+
+  test('its puff is the session\'s mazepuff sprite, and at Fog, smoke & fireflies low it puffs 35 % as often', () => {
+    const dust = new WallDust(), material = dust.points.material as THREE.PointsMaterial;
+    expect(material.map).toBe(sessionSurfaces().set('mazepuff').map);
+    expect(material.transparent).toBe(true);
+    expect(material.depthWrite).toBe(false);
+    // It hears the graphics values as the scene tells them (gfx/aware), on its points, which the scene holds.
+    const [aware] = awareIn(dust.points);
+    expect(aware?.graphics).toBeTypeOf('function');
+    const m = buildMazeMeshes(W, makeTextures()), wall = [m.pieces.shift[0]];
+    const puffs = (v: typeof HIGH) => {
+      const d = new WallDust();
+      awareIn(d.points)[0].graphics!(v);
+      for (let i = 0; i < 60; i++) d.update(1 / 60, wall, 0x808080);
+      return alive(d);
+    };
+    const high = puffs(HIGH), low = puffs(LOW);
+    expect(high).toBeGreaterThanOrEqual(23); // DUST_RATE (24) a second at one moving wall, give or take the float sum
+    expect(high).toBeLessThanOrEqual(24);
+    expect(low).toBeGreaterThanOrEqual(Math.floor(0.35 * high) - 1);
+    expect(low).toBeLessThanOrEqual(Math.ceil(0.35 * high) + 1);
+    // Told High again, it puffs at the full rate; nothing about it is built again.
+    const d = new WallDust(), mat = d.points.material, geo = d.points.geometry;
+    awareIn(d.points)[0].graphics!(LOW);
+    awareIn(d.points)[0].graphics!(HIGH);
+    for (let i = 0; i < 60; i++) d.update(1 / 60, wall, 0x808080);
+    expect(alive(d)).toBeGreaterThanOrEqual(23);
+    expect([d.points.material, d.points.geometry]).toEqual([mat, geo]);
+    m.near.dispose();
   });
 
   test('a big wave thins the puffs instead of recycling live ones, so none pops out mid-air', () => {

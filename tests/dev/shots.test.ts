@@ -1,16 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
-import { pageBody } from './mainPages';
+import { pageBody, source } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
-import { EDGE_COUNT, MID, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
+import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
-  T8_PREVIEWS, T13_VIEWS, T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
+  T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  type ShotReading,
+  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, landmarkView, longIvyView, type ShotReading,
 } from '../../src/dev/shots';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
@@ -301,26 +301,191 @@ test('R8-1: the night views measured against today, appended at the end of the v
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length;
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
   expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
 test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  expect(SHOTS.slice(-T8_PREVIEWS.length - T13_VIEWS.length - T14_VIEWS.length, -T13_VIEWS.length - T14_VIEWS.length)).toEqual(T8_PREVIEWS);
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
+  expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
 });
 
 test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
   expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
-  expect(SHOTS.slice(-T13_VIEWS.length - T14_VIEWS.length, -T14_VIEWS.length)).toEqual(T13_VIEWS);
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length;
+  expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
   expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
 });
 
-test("stage 2 Task 14's compile checks come last: the fields sown and ripe, and the cage's first rise", () => {
+test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
   expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
-  expect(SHOTS.slice(-T14_VIEWS.length)).toEqual(T14_VIEWS);
+  expect(SHOTS.slice(-T14_VIEWS.length - S3_T14_VIEWS.length, -S3_T14_VIEWS.length)).toEqual(T14_VIEWS);
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
+});
+
+test("stage 3 Task 14's views come last: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
+  expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length)).toEqual(S3_T14_VIEWS);
+  expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
+  expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
+  expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
+});
+
+describe('stage 3 Task 14\'s picture checks (fix round 1): on a maze walled everywhere but where opened', () => {
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const FACE = WALL_FACE;
+
+  test('landmarkView (F-8): the nearest landmark on one wall, corners skipped, straight on at its foot from across its cell', () => {
+    const near = cellIdx(MID + 1, CONFIG.YARD_MIN - 2), far = cellIdx(MID + 6, CONFIG.YARD_MIN - 6);
+    expect(landmarkView([near], ['NE'], shut(), from)).toBeNull(); // in a corner
+    const walls = shut();
+    let v = landmarkView([near, far], ['NE', 'N'], walls, from)!;
+    expect(v.index).toBe(1);
+    // walled behind: the eye backs off to the clearance from the cell's far face, facing north, looking down at the foot
+    const c = cellCenter(far);
+    expect(v.x).toBeCloseTo(c.x, 9);
+    expect(v.z - c.z).toBeCloseTo(FACE - 0.5, 9);
+    expect(v.yaw).toBeCloseTo(0, 9);
+    expect(v.pitch).toBeLessThan(0);
+    expect(v.pitch).toBeCloseTo(Math.atan2(0.9 - CONFIG.PLAYER.eye, FACE + (FACE - 0.5)), 9);
+    // open behind it: back up to 4 m from the cell's middle
+    open(walls, far, 'S');
+    v = landmarkView([near, far], ['NE', 'N'], walls, from)!;
+    expect(v.z - c.z).toBeCloseTo(4, 9);
+    // an east wall's: facing east, backed off west
+    v = landmarkView([far], ['E'], walls, from)!;
+    expect(v.yaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(c.x - v.x).toBeCloseTo(FACE - 0.5, 9);
+  });
+
+  test('longIvyView (ledger 161): the longest hanging curtain on a face along a straight corridor, from two cells down it, looking back', () => {
+    const a = cellIdx(MID + 3, CONFIG.YARD_MIN - 10), b = cellIdx(MID - 4, CONFIG.YARD_MIN - 20);
+    const faces = [{ cell: a, side: 'N' as Dir, reach: 20 }, { cell: b, side: 'E' as Dir, reach: 28 }];
+    expect(longIvyView(faces, shut())).toBeNull(); // no corridor along either face
+    const walls = shut();
+    open(walls, a, 'W');
+    open(walls, neighbor(a, 'W'), 'W'); // two cells west along a's north face
+    let v = longIvyView(faces, walls)!;
+    expect(v.face).toBe(0);
+    const e = cellCenter(neighbor(neighbor(a, 'W'), 'W'));
+    expect([v.x, v.z]).toEqual([e.x, e.z]);
+    expect(v.yaw).toBeCloseTo(Math.PI / 2, 9); // looking back east, the curtain on the left wall ahead
+    // the longer one, once its corridor runs two cells (south along its east face)
+    open(walls, b, 'S');
+    expect(longIvyView(faces, walls)!.face).toBe(0); // one cell is not enough
+    open(walls, neighbor(b, 'S'), 'S');
+    v = longIvyView(faces, walls)!;
+    expect(v.face).toBe(1);
+    const f = cellCenter(neighbor(neighbor(b, 'S'), 'S'));
+    expect([v.x, v.z]).toEqual([f.x, f.z]);
+    expect(v.yaw).toBeCloseTo(0, 9); // looking back north
+  });
+});
+
+test('maze-programs counts its before ahead of its first frame: shot alone on a fresh page, right after the run\'s compile', () => {
+  const text = source('dev/shots.ts');
+  const start = text.indexOf("'maze-programs': async (game) => {");
+  expect(start).toBeGreaterThan(-1);
+  const view = text.slice(start, text.indexOf('\n    },\n', start));
+  const firstAwait = view.indexOf('await ');
+  expect(firstAwait).toBeGreaterThan(-1);
+  for (const read of ['programsBefore = programCount(game);', 'programsSeen = programsOf(game);']) {
+    expect(view.indexOf(read), read).toBeGreaterThan(-1);
+    expect(view.indexOf(read), read).toBeLessThan(firstAwait);
+  }
+});
+
+test('addedPrograms names the programs made since `before` (by identity), each by its shader and its cache key\'s end', () => {
+  const p = (name: string, cacheKey: string): { name: string; cacheKey: string } => ({ name, cacheKey });
+  const wall = p('MeshStandardMaterial', 'a,b,c,mz:wall'), floor = p('MeshStandardMaterial', 'a,b,c,mz:floor');
+  const before = [wall, floor];
+  expect(addedPrograms(before, [wall, floor])).toEqual([]);
+  expect(addedPrograms(before, [floor])).toEqual([]); // one released: nothing made
+  const mist = p('ShaderMaterial', `${'x'.repeat(80)},mz:mist-sheet`);
+  expect(addedPrograms(before, [wall, mist, floor])).toEqual([`ShaderMaterial …${mist.cacheKey.slice(-48)}`]);
+  expect(addedPrograms(before, [wall, p('MeshStandardMaterial', 'a,b,c,mz:wall')])).toHaveLength(1); // a new program, same key
+});
+
+describe('the shut gate at 5 m (stage 3 Task 14\'s Step 8 check, desktop-3a\'s ruling): on a maze walled everywhere but where opened', () => {
+  const MIDDLE = (CONFIG.YARD_MIN + CONFIG.YARD_MAX) / 2;
+  // the gates as mazeGen places them: each in the middle of a side of the Yard
+  const gates: Record<Dir, number> = {
+    N: edgeOfSide(cellIdx(MIDDLE, CONFIG.YARD_MIN), 'N'), E: edgeOfSide(cellIdx(CONFIG.YARD_MAX, MIDDLE), 'E'),
+    S: edgeOfSide(cellIdx(MIDDLE, CONFIG.YARD_MAX), 'S'), W: edgeOfSide(cellIdx(CONFIG.YARD_MIN, MIDDLE), 'W'),
+  };
+  const northOut = cellIdx(MIDDLE, CONFIG.YARD_MIN - 1), eastOut = cellIdx(CONFIG.YARD_MAX + 1, MIDDLE);
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const half = CONFIG.CELL / 2;
+
+  test('no gate whose way out runs straight far enough: none', () => {
+    expect(gateView(gates, shut(), 5)).toBeNull();
+  });
+
+  test('the first gate in DIRS order whose way runs on: 5 m out from its line, facing it, the eye clear of the walls', () => {
+    const walls = shut();
+    open(walls, eastOut, 'E');
+    let v = gateView(gates, walls, 5)!;
+    const e = cellCenter(eastOut);
+    expect(v.gate).toBe('E');
+    expect(v.x - (e.x - half)).toBeCloseTo(5, 9); // the gate's line is the outside cell's west side
+    expect(v.z).toBeCloseTo(e.z, 9);
+    expect(v.yaw).toBeCloseTo(DIRS.indexOf('W') * (Math.PI / 2), 9);
+    open(walls, northOut, 'N');
+    v = gateView(gates, walls, 5)!;
+    const n = cellCenter(northOut);
+    expect(v.gate).toBe('N');
+    expect([v.x, n.z + half - v.z]).toEqual([n.x, 5]);
+    expect(v.yaw).toBeCloseTo(Math.PI, 9); // facing south
+    // 8 m stands the eye 6 m out from the outside cell's middle: past one open step less the clearance, so neither will do
+    expect(gateView(gates, walls, 8)).toBeNull();
+    open(walls, neighbor(eastOut, 'E'), 'E');
+    expect(gateView(gates, walls, 8)?.gate).toBe('E');
+  });
+
+  test('the walls beside, one a side across: the outside cell\'s own wall by the gate, past its corner post, where it is shut', () => {
+    const walls = shut();
+    open(walls, northOut, 'N');
+    const n = cellCenter(northOut), v = gateView(gates, walls, 5)!;
+    expect(v.walls.map((w) => w.side)).toEqual(['E', 'W']);
+    for (const { side, points } of v.walls) {
+      for (const p of points) {
+        expect(p.x).toBeCloseTo(n.x + (side === 'E' ? WALL_FACE : -WALL_FACE), 9);
+        expect(n.z + half - p.z).toBeGreaterThan(CONFIG.WALL_T / 2 + 0.2); // clear of the post at the gate's corner
+        expect(n.z + half - p.z).toBeLessThan(2);
+        expect([0.8, 2.2]).toContain(p.y);
+      }
+    }
+  });
+
+  test('the walls beside: the Yard\'s wall on the gate\'s own face, past the post, on a side the outside cell is open on', () => {
+    const walls = shut();
+    open(walls, northOut, 'N');
+    open(walls, northOut, 'W');
+    const n = cellCenter(northOut), v = gateView(gates, walls, 5)!;
+    const west = v.walls.find((w) => w.side === 'W')!.points, east = v.walls.find((w) => w.side === 'E')!.points;
+    for (const p of west) {
+      expect(p.z).toBeCloseTo(n.z + WALL_FACE, 9); // the Yard wall's outer face, the gate's line less half a wall
+      expect(n.x - p.x).toBeGreaterThan(half + CONFIG.WALL_T / 2 + 0.2); // west, past the corner post
+      expect(n.x - p.x).toBeLessThan(CONFIG.CELL + half);
+    }
+    for (const p of east) expect(p.x).toBeCloseTo(n.x + WALL_FACE, 9); // still shut on the east: its own wall
+  });
+
+  test('leafFace: the shut leaves\' face toward the gate\'s way out, inset from each end, over the band', () => {
+    const box = { min: { x: -2.3, y: 0, z: -0.25 }, max: { x: 2.3, y: 30, z: 0.25 } };
+    const north = leafFace(box, 'N', 0.8, 2.2, 0.7);
+    expect(new Set(north.map((p) => p.z))).toEqual(new Set([-0.25]));
+    expect(north.map((p) => p.x).sort((a, b) => a - b)).toEqual([-1.6, -1.6, 1.6, 1.6].map((x) => expect.closeTo(x, 9)));
+    expect(new Set(north.map((p) => p.y))).toEqual(new Set([0.8, 2.2]));
+    const east = leafFace({ min: { x: -0.25, y: 0, z: -2.3 }, max: { x: 0.25, y: 30, z: 2.3 } }, 'E', 0.8, 2.2, 0.7);
+    expect(new Set(east.map((p) => p.x))).toEqual(new Set([0.25]));
+    expect(Math.max(...east.map((p) => p.z))).toBeCloseTo(1.6, 9);
+  });
 });
 
 describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crops)', () => {
@@ -464,4 +629,77 @@ test('project: straight ahead is the middle of the frame, a point behind the len
   expect(mid.nx).toBeCloseTo(0, 9); expect(mid.ny).toBeCloseTo(0, 9); expect(mid.depth).toBeCloseTo(5, 9);
   expect(project(eye, 1.6, 0, 5, 1.7)).toBeNull();
   expect(project(eye, 1.6, 3, -5, 1.7)!.nx).toBeGreaterThan(0); // east of a north-facing eye is the right
+});
+
+describe('the piece mask (stage 3 Task 14: corridor-night p10 read without the pieces, the controller\'s ruling)', () => {
+  /** A w x h RGBA frame, each pixel grey `v(x, y)` (0..255). */
+  const grey = (w: number, h: number, v: (x: number, y: number) => number): Uint8ClampedArray => {
+    const out = new Uint8ClampedArray(4 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out.set([v(x, y), v(x, y), v(x, y), 255], 4 * (y * w + x));
+    return out;
+  };
+
+  test('maskedLuma: a frame with no mask in reads as lumaOf does, every cell kept', () => {
+    const frame = grey(4, 2, (x) => x * 60);
+    expect(maskedLuma(frame, 4, 2, new Uint8Array(8 * 4), 8, 4)).toEqual({ ...lumaOf(frame), kept: 1 });
+  });
+
+  test('maskedLuma: the frame\'s cells a mask pixel falls in are left out, at the mask\'s own scale', () => {
+    // a 4 x 2 frame, its right column black (the dark piece); the mask is 8 x 4, one pixel in at the right column's top cell
+    // and one at its bottom cell: both cells go, and the p10 is the rest's
+    const frame = grey(4, 2, (x) => (x === 3 ? 0 : 100 + x * 50));
+    const mask = new Uint8Array(8 * 4);
+    mask[0 * 8 + 7] = 1; // top-right cell (x 6..7, y 0..1)
+    mask[3 * 8 + 6] = 1; // bottom-right cell (x 6..7, y 2..3)
+    const kept = grey(3, 2, (x) => 100 + x * 50);
+    expect(maskedLuma(frame, 4, 2, mask, 8, 4)).toEqual({ ...lumaOf(kept), kept: 0.75 });
+    expect(lumaOf(frame).p10).toBe(0);
+    expect(maskedLuma(frame, 4, 2, mask, 8, 4).p10).toBeGreaterThan(0.39);
+  });
+
+  test('maskedLuma: a mask over the whole frame keeps nothing', () => {
+    expect(maskedLuma(grey(2, 2, () => 9), 2, 2, new Uint8Array(4).fill(1), 2, 2)).toEqual({ mean: 0, p10: 0, p90: 0, kept: 0 });
+  });
+
+  test('pieceMeshes: the gate leaves, the vault doors, the core door, the lock slabs and the plaques (F-7\'s pieces), not the marks', () => {
+    const box = new THREE.BoxGeometry(), mat = new THREE.MeshBasicMaterial();
+    const mesh = (name: string): THREE.Mesh => Object.assign(new THREE.Mesh(box, mat), { name });
+    const glyph = (n: string) => {
+      const group = new THREE.Group(), inner = new THREE.Group();
+      const marks = [mesh(`${n} mark`), mesh(`${n} inner mark`)];
+      group.add(mesh(`${n} plaque`), marks[0]);
+      inner.add(mesh(`${n} inner plaque`), marks[1]);
+      return { group, inner, marks, material: new THREE.MeshStandardMaterial(), pulsing: false };
+    };
+    const lock = Object.assign(new THREE.InstancedMesh(box, mat, 2), { name: 'lockSlabs' });
+    const maze = {
+      gateLeaves: [mesh('leaf 0'), mesh('leaf 1')], vaultDoors: [mesh('door 0')], coreDoor: mesh('core door'),
+      locks: { mesh: lock }, vaultGlyphs: [glyph('vault 0')], coreGlyph: glyph('core'),
+    };
+    expect(pieceMeshes(maze).map((m) => m.name).sort()).toEqual([
+      'core door', 'core inner plaque', 'core plaque', 'door 0', 'leaf 0', 'leaf 1', 'lockSlabs', 'vault 0 inner plaque', 'vault 0 plaque',
+    ]);
+  });
+
+  test('maskOccluders: what stands in front of a piece in the frame, so the mask is the pieces as seen, not through walls', () => {
+    const box = new THREE.BoxGeometry();
+    const mesh = (name: string, mat: Partial<THREE.MeshBasicMaterial> = {}): THREE.Mesh =>
+      Object.assign(new THREE.Mesh(box, Object.assign(new THREE.MeshBasicMaterial(), mat)), { name });
+    const root = new THREE.Group(), hidden = new THREE.Group();
+    const piece = mesh('piece');
+    const otherLayer = mesh('other layer');
+    otherLayer.layers.set(5);
+    hidden.visible = false;
+    hidden.add(mesh('in a hidden group'));
+    const walls = Object.assign(new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial(), 3), { name: 'walls' });
+    const husk = new THREE.SkinnedMesh(box, new THREE.MeshBasicMaterial());
+    husk.name = 'husk';
+    root.add(
+      walls, husk, piece, hidden, otherLayer,
+      mesh('mist sheet', { transparent: true }), mesh('ivy', { alphaTest: 0.5 }), mesh('sky', { depthWrite: false }),
+      mesh('no colour', { colorWrite: false }), Object.assign(mesh('off'), { visible: false }),
+      new THREE.Points(box, new THREE.PointsMaterial()),
+    );
+    expect(maskOccluders(root, [piece], new THREE.Layers()).map((m) => m.name).sort()).toEqual(['husk', 'walls']);
+  });
 });

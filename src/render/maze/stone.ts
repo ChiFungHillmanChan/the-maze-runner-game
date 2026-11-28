@@ -621,8 +621,8 @@ export interface MazeMaterials {
   /** Shift walls: the stone rides, tinted per instance. */
   readonly riding: THREE.MeshStandardMaterial;
   /**
-   * Gates, doors, locks: the stone rides, in `color` tinted as a zone's wall is (F-7). `ride` false world-maps it, for a
-   * piece that never moves (the exit's doorway).
+   * Gates, doors, plaques, locks: the stone rides, in today's `color` at today's mean (F-7: PIECE_GAIN), not a wall's tint, so
+   * a gate reads darker than the walls round it, as today. `ride` false world-maps it, for a piece that never moves (a plaque).
    */
   piece(color: number, metalness?: number, roughness?: number, ride?: boolean): THREE.MeshStandardMaterial;
   readonly floor: THREE.MeshStandardMaterial;
@@ -637,6 +637,22 @@ export interface MazeMaterials {
 
 /** Written by stoneTint, read into a colour: made once. */
 const TINT: Rgb = [0, 0, 0];
+
+/**
+ * The mean colour (sRGB, 0..255) of the stone today's pieces wear: the legacy 'stone' paint's (render/gfx/painters'
+ * PAINT_FLAT.stone), which render/maze.ts drew gates, doors, plaques and locks on before look C.
+ */
+const TODAY_STONE = [206, 200, 189] as const;
+const srgb = (rgb: readonly number[]): THREE.Color => new THREE.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+/**
+ * A piece's restore gain (F-7), channel by channel in linear light: today's stone's mean over the wall set's, so a piece's
+ * colour on the new stone is as bright, and the same hue, as it was on today's. Pieces are not normalised to a wall's tint
+ * (M11 is the walls'): a gate keeps today's darker read against the walls round it.
+ */
+const PIECE_GAIN = (() => {
+  const today = srgb(TODAY_STONE), wall = srgb((MAZE_SETS.mazewall as TexelSet).flat);
+  return new THREE.Color(today.r / wall.r, today.g / wall.g, today.b / wall.b);
+})();
 
 /** A zone's tint (M11 as amended: a partial cast on grey stone, every zone's mean wall at 0.18 linear luma or more). */
 function tintOf(zoneColor: number, out: THREE.Color): THREE.Color {
@@ -690,7 +706,7 @@ export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials
     riding: patch(reliefMaterial(wallSet), RIDING),
     piece(color, metalness = 0, roughness = 1, ride = true) {
       const m = reliefMaterial(wallSet);
-      tintOf(color, m.color);
+      m.color.setHex(color).multiply(PIECE_GAIN); // today's colour at today's mean (F-7)
       m.metalness = metalness;
       m.roughness = roughness;
       return patch(m, ride ? RIDING : WALL);

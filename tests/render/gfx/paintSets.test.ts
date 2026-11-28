@@ -11,7 +11,7 @@ import { HUSK_SETS } from '../../../src/render/gfx/paint/huskSets';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
-import { BASE_SETS, DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
+import { BASE_SETS, DRAWN_SETS, MAZE_DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
 import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
@@ -363,9 +363,12 @@ test('the game is never given the debug checker: setKeys is every other set, at 
 
 test("the sets the game draws, which page start paints: the people's attire, then the base's, each a real set (ruling R12-1)", () => {
   expect(DRAWN_SETS).toContain('attire');
-  // Stage 2 Task 13 adds the base's (BASE_SETS, which composeBase wears: tests/render/base/compose.test.ts), Task 14 the maze's.
-  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS]);
-  expect(BASE_SETS).toEqual(['plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot']);
+  // Stage 2 Task 13 adds the base's (BASE_SETS, which composeBase and the fields' BedsView wear: tests/render/base/compose.test.ts).
+  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS]);
+  // Stage 3 Task 14 the maze's (MAZE_DRAWN_SETS, which buildMazeMeshes and the grinding dust wear: tests/render/maze.test.ts).
+  expect(MAZE_DRAWN_SETS).toEqual(['mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff']);
+  expect(Object.isFrozen(MAZE_DRAWN_SETS)).toBe(true);
+  expect(BASE_SETS).toEqual(['plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot', 'soil']);
   for (const name of DRAWN_SETS) expect(setSpec(name), name).not.toBeNull();
   expect(DRAWN_SETS).not.toContain('check');
   expect(new Set(DRAWN_SETS).size).toBe(DRAWN_SETS.length);
@@ -373,6 +376,9 @@ test("the sets the game draws, which page start paints: the people's attire, the
   expect(Object.isFrozen(BASE_SETS)).toBe(true);
   expect(DRAWN_SETS.map((n) => setKey(n, 'high'))[0]).toBe('attire@512');
   expect(DRAWN_SETS.map((n) => setKey(n, 'low'))[0]).toBe('attire@256');
+  // The fields' soil (render/crops' BedsView), painted at page start at either quality, as the others are.
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high'))).toContain('soil@512');
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low'))).toContain('soil@256');
 });
 
 test('a set with a height keeps its shape at any side; a card is one map', () => {
