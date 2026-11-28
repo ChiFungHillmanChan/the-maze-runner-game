@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
-import { ATTIRE_LAYERS, PEOPLE_SETS } from '../gfx/paint/peopleSets';
-import type { TexelSet } from '../gfx/paint/pbr';
+import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
 import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
 
@@ -53,8 +52,8 @@ export const LID_LIFT = 0.002;
  */
 export const PUPIL_SINK = 0.004;
 
-/** The attire set's painted stand-in of a layer (its layerStandIns), by the layer's name: its mean roughness and flat albedo (sRGB, 0-255). */
-const standIn = (layer: (typeof ATTIRE_LAYERS)[number]) => (PEOPLE_SETS.attire as TexelSet).layerStandIns![ATTIRE_LAYERS.indexOf(layer)];
+/** The attire set's painted stand-in of a layer (attireStandIns), by the layer's name: its mean roughness and flat albedo (sRGB, 0-255). */
+const standIn = (layer: (typeof ATTIRE_LAYERS)[number]) => attireStandIns()[ATTIRE_LAYERS.indexOf(layer)];
 /** The skin and hair layers' mean roughness and the hair's flat albedo (its grey's one channel), as the attire set paints them. */
 const PAINTED = { skinRough: standIn('skin').rough, hairRough: standIn('hair').rough, hairFlat: standIn('hair').flat[0] } as const;
 
