@@ -148,6 +148,19 @@ describe('sky', () => {
     }
   });
 
+  test('R8-7 (Task 8 fix round): the fill of dusk\'s last keys is lifted, so no frame before the settled night is darker than it', () => {
+    // The frame means are measured (shots' track views; the commits' tables): the night's corridor is 0.042, and dusk
+    // fell to 0.018 at GLOAM and 0.020 at MOONSET under it. Only the fill moves: the colours, exposures and envs stay.
+    // MOONSET keeps the night's colours, exposure and env of 0.15 (the held maps swap there); dawn starts from it.
+    expect(at('night', 0)).toMatchObject({ ambient: 1.33, env: 0.15, exposure: 0.97, sunIntensity: 0.08 });
+    expect(at('dusk', CONFIG.DUSK).ambient).toBe(1.33);
+    expect(at('dawn', 0).ambient).toBe(1.33);
+    // The afternoon, NOON's and EVENING's blend, is as it was.
+    const afternoon = at('day', CONFIG.DAY * 0.7);
+    expect(afternoon.ambient).toBeCloseTo(0.314, 12);
+    expect(afternoon.env).toBeCloseTo(0.154, 12);
+  });
+
   test('applySky calls the scene\'s hook with the sky it was given, and does nothing more without one', () => {
     const lights: SceneLights = { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() };
     const scene = new THREE.Scene();
