@@ -95,12 +95,20 @@ test('the summed glow is a share of the core\'s own (H4): crack + floor + wrap �
     max = Math.max(max, CRACK.near * Math.exp(-hd / CRACK.fall) + CRACK.floor + CRACK.wrap * Math.exp(-hd / 0.1)); // mask 1, facing 1
   }
   expect(max).toBeLessThanOrEqual(1);
-  expect(glowPeak(CRACK)).toBeCloseTo(max, 9); // 0.983: the peak is at hd = CORE_R
-  expect(glowPeak(CRACK)).toBeCloseTo(0.983, 3);
+  expect(glowPeak(CRACK)).toBeCloseTo(max, 9); // 0.992: the peak is at hd = CORE_R
+  expect(glowPeak(CRACK)).toBeCloseTo(0.992, 3);
   expect(glowPeak({ ...CRACK, floor: 0.1 })).toBeGreaterThan(1); // why Task 8's lever 1 is capped by it
   expect(rootGlow(false, [])[0]).toBe(0);
   expect(ROOT.wrap).toBeLessThanOrEqual(1);
   expect(glowPeak({ near: 0, fall: ROOT.fall, wrap: ROOT.wrap, floor: 0 })).toBeLessThanOrEqual(1);
+});
+
+test('the cracks glow down the limbs, as the mockup\'s do (ruling 2): a crack 1 m from the core (hands, knees) ≥ 0.2 of it, at the feet (1.65 m) ≥ 0.08, inside H4', () => {
+  const crack = (hd: number): number => CRACK.near * Math.exp(-hd / CRACK.fall) + CRACK.floor; // mask 1
+  console.log(`a crack's share of the core: ${[0.42, 0.7, 1, 1.15, 1.65].map((hd) => `${hd} m ${crack(hd).toFixed(3)}`).join(', ')}; glowPeak ${glowPeak(CRACK).toFixed(4)}`);
+  expect(crack(1)).toBeGreaterThanOrEqual(0.2);
+  expect(crack(1.65)).toBeGreaterThanOrEqual(0.08);
+  expect(glowPeak(CRACK)).toBeLessThanOrEqual(1);
 });
 
 test('glowShare is min(1, the sum), and never below 0 for terms ≥ 0', () => {
@@ -109,10 +117,11 @@ test('glowShare is min(1, the sum), and never below 0 for terms ≥ 0', () => {
   expect(glowShare(0, 0, 0)).toBe(0);
 });
 
-test('look C\'s proportions: over a core of 2.8 the shares give the mockup\'s 2.4, 2.0, 0.01 and the root\'s 0.8', () => {
+test('look C\'s proportions: over a core of 2.8 the shares give the mockup\'s wrap 2.0, floor 0.01 and the root\'s 0.8; the crack Task 8\'s (ruling 2)', () => {
   const s = stoneGlow(false, []);
-  expect(s[0] * 2.8).toBeCloseTo(2.4, 2);
-  expect(s[1]).toBe(0.26);
+  // The mockup's crack, 2.4 falling over 0.26 m, lit the chest only; Task 8 carries it down the limbs, its near lowered to stay in H4.
+  expect(s[0] * 2.8).toBeCloseTo(2.0, 2);
+  expect(s[1]).toBe(0.8);
   expect(s[2] * 2.8).toBeCloseTo(2.0, 2);
   expect(s[3] * 2.8).toBeCloseTo(0.01, 3);
   const r = rootGlow(false, []);

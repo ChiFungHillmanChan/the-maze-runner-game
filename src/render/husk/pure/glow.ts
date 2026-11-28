@@ -16,8 +16,12 @@ export type FogTail = Readonly<{ from: number; to: number }>;
  * 1.3 since stage 1b Task 8), never above it, and the disc rule holds there on both routes at 10 m and 20 m on the night.
  */
 export const CORE_I = 1.3;
-/** The stone's glow, as shares of the core's radiance: look C's sGlow [2.4, 0.26, 2.0, 0.01] over its core's 2.8 (H4); fall is metres. */
-export const CRACK = { near: 0.857, fall: 0.26, wrap: 0.714, floor: 0.0036 } as const;
+/**
+ * The stone's glow, as shares of the core's radiance (H4); fall is metres. Look C's sGlow [2.4, 0.26, 2.0, 0.01] over its
+ * core's 2.8 lit only the chest; Task 8 (ruling 2) carries the cracks down the limbs as the mockup's pictures do: fall 0.26 → 0.8,
+ * near 0.857 → 0.715 so the sum's peak stays a share of the core's (glowPeak 0.992 ≤ 1). Wrap and floor are look C's.
+ */
+export const CRACK = { near: 0.715, fall: 0.8, wrap: 0.714, floor: 0.0036 } as const;
 /** The root's: look C's rGlow [0, 0.1, 0.8, 0]: no crack light, the core's wrap only. */
 export const ROOT = { fall: 0.1, wrap: 0.286 } as const;
 /**
