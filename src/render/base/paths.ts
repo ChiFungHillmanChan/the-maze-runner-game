@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BASE_PATHS, BASE_PROPS, footprint, type BaseBox } from '../../core/baseLayout';
+import { FIRE_CLEAR } from '../gfx/paint/baseMask';
 import { noise3 } from '../gfx/paint/noise';
 import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
 
@@ -22,7 +23,7 @@ export const EDGE_BAND = 1;
 /** A plot's dirt runs this far past its footprint: whole over the footprint, ragged beyond it. */
 const PLOT_OUT = PATH_OUT + EDGE_BAND;
 /** The fire's ring of trodden earth: as far as the yard's mask grows no grass round it (baseMask's FIRE_CLEAR). */
-export const FIRE_RING = 3.5;
+export const FIRE_RING = FIRE_CLEAR;
 /** Segments in each quarter turn of a plot's corner. */
 const CORNER_SEGS = 8;
 /** Just over the ground, as today's paths lie. */

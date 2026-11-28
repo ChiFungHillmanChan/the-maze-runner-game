@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, type BaseBox } from '../../../src/core/baseLayout';
-import { MASK_SPAN, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
+import { MASK_SPAN, MASK_TEXELS, TRUNK_CLEAR, TRUNK_R, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
@@ -57,12 +57,21 @@ test('the yard is the square maze.ts lays its grass on, out to the middle of the
   expect(YARD_HALF).toBeCloseTo(BASE_WALL_FACE + CONFIG.WALL_T / 2, 9);
 });
 
-test('half height by a trunk; elsewhere 0.55 to 1, in patches about 6 m across', () => {
+/** Whether the mask's texel (x, z) stands in comes within `r` of (cx, cz): the texel's square, MASK_SPAN / 256 a side. */
+function texelWithin(x: number, z: number, cx: number, cz: number, r: number): boolean {
+  const T = MASK_SPAN / MASK_TEXELS, x0 = Math.floor(x / T) * T, z0 = Math.floor(z / T) * T;
+  return Math.hypot(Math.max(x0 - cx, 0, cx - x0 - T), Math.max(z0 - cz, 0, cz - z0 - T)) <= r;
+}
+
+test('half height by a trunk, none where its texel reaches the trunk\'s circle; elsewhere 0.55 to 1, in patches about 6 m across', () => {
   const near = TREES.filter((t) => TREES.every((o) => o === t || Math.hypot(o.x - t.x, o.z - t.z) > 3));
   expect(near.length).toBeGreaterThan(10);
   for (const t of near.slice(0, 10)) {
-    expect(grassShare(t.x + 1.1, t.z)).toBe(0.5);
-    expect(grassShare(t.x, t.z - 0.5)).toBe(0.5);
+    const r = (TRUNK_CLEAR * t.r) / TRUNK_R;
+    expect(grassShare(t.x, t.z)).toBe(0);
+    for (const [dx, dz] of [[1.1, 0], [0, -0.5], [0, 0.9], [-0.7, 0.7]]) {
+      expect(grassShare(t.x + dx, t.z + dz), `${dx}, ${dz} off a trunk`).toBe(texelWithin(t.x + dx, t.z + dz, t.x, t.z, r) ? 0 : 0.5);
+    }
     expect(grassShare(t.x - 1.3, t.z)).toBeGreaterThanOrEqual(0.55);
   }
   // Away from everything: the open grass east of the bell tower's row is all patches.
@@ -137,5 +146,8 @@ test('the mask texture is grassShare, texel by texel', () => {
   expect(fnv(px)).toBe(BASEMASK_PIN);
 });
 
-/** basemask@256's bytes, from the first green run. */
-const BASEMASK_PIN = 1080976512;
+/**
+ * basemask@256's bytes. Re-pinned by Task 11 (the fire's clear raised to 3.8 m for its seats, and a clear circle round each
+ * trunk) with PAINT_VERSION still 2, by the controller's ruling: nothing in the game asks for the mask yet.
+ */
+const BASEMASK_PIN = 299045596;

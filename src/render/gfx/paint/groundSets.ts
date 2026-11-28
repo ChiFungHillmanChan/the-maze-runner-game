@@ -1,4 +1,4 @@
-import { MASK_SPAN, grassShare } from './baseMask';
+import { MASK_SPAN, MASK_TEXELS, grassShare } from './baseMask';
 import { fbm, mix, smooth, vnoise } from './noise';
 import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 
@@ -116,7 +116,7 @@ const pathedge: TexelSet = {
  * nothing grows on a path, a floor or out in the maze before it is painted.
  */
 const basemask: TexelSet = {
-  kind: 'texels', maps: 1, size: 256, fixed: true, data: true, metres: MASK_SPAN, strength: 0, rough: 1, flat: [0, 0, 0], paint: maskPaint,
+  kind: 'texels', maps: 1, size: MASK_TEXELS, fixed: true, data: true, metres: MASK_SPAN, strength: 0, rough: 1, flat: [0, 0, 0], paint: maskPaint,
 };
 
 export const GROUND_SETS: Readonly<Record<string, SetSpec>> = { dirt, soil, bark, pathedge, basemask };
