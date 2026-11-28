@@ -8,7 +8,7 @@ import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
-  T8_PREVIEWS, T13_VIEWS, T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
+  T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
   type ShotReading,
 } from '../../src/dev/shots';
@@ -301,26 +301,34 @@ test('R8-1: the night views measured against today, appended at the end of the v
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length;
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
   expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
 test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  expect(SHOTS.slice(-T8_PREVIEWS.length - T13_VIEWS.length - T14_VIEWS.length, -T13_VIEWS.length - T14_VIEWS.length)).toEqual(T8_PREVIEWS);
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length;
+  expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
 });
 
 test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
   expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
-  expect(SHOTS.slice(-T13_VIEWS.length - T14_VIEWS.length, -T14_VIEWS.length)).toEqual(T13_VIEWS);
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length;
+  expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
   expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
 });
 
-test("stage 2 Task 14's compile checks come last: the fields sown and ripe, and the cage's first rise", () => {
+test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
   expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
-  expect(SHOTS.slice(-T14_VIEWS.length)).toEqual(T14_VIEWS);
+  expect(SHOTS.slice(-T14_VIEWS.length - S3_T14_VIEWS.length, -S3_T14_VIEWS.length)).toEqual(T14_VIEWS);
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
+});
+
+test("stage 3 Task 14's compile check comes last: the maze's first minute, from the afternoon to a night's first wave and a long jump", () => {
+  expect(S3_T14_VIEWS).toEqual(['maze-programs']);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length)).toEqual(S3_T14_VIEWS);
+  expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
 });
 
 describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crops)', () => {

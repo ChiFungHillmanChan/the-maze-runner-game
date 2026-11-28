@@ -54,7 +54,8 @@ export type ShotName =
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
   | 'story-post' | 'story-post-course'
-  | 'fields-sown' | 'fields-ripe' | 'cage-rise';
+  | 'fields-sown' | 'fields-ripe' | 'cage-rise'
+  | 'maze-programs';
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -89,6 +90,15 @@ export const T13_VIEWS = ['story-post', 'story-post-course'] as const satisfies 
 export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const satisfies readonly ShotName[];
 
 /**
+ * Stage 3 Task 14's compile check: the maze's first minute in look C, from the corridor by afternoon through its dusk (the
+ * mist sheets), a night's first wave (the shift walls grinding, their dust, the locks rising) with the lantern lit and two
+ * Husks out, and a jump of over 100 m (the near detail refilled round the eye), back to the corridor. It carries the
+ * renderer's program count at the afternoon and at the end (ShotReading.programs): equal means nothing compiled on the way.
+ * Appended after T14_VIEWS.
+ */
+export const S3_T14_VIEWS = ['maze-programs'] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -106,6 +116,7 @@ export const SHOTS: readonly ShotName[] = [
   ...T8_PREVIEWS,
   ...T13_VIEWS,
   ...T14_VIEWS,
+  ...S3_T14_VIEWS,
 ];
 
 /**
@@ -725,6 +736,8 @@ async function jump(game: Game, tp: TimePoint): Promise<void> {
 const BREAKFAST_AT = { x: -20, z: -4 };
 const COOKHOUSE_DOOR = { x: -20, z: 10.8 };
 
+/** How far maze-programs jumps the eye from the corridor, in metres: well past the near detail's reach, so it all refills. */
+const MAZE_JUMP = 120;
 /** Frames a T14_VIEWS view draws before it counts the renderer's programs. */
 const PROGRAM_FRAMES = 6;
 /** The renderer's program count, as a T14_VIEWS reading carries it. */
@@ -1420,6 +1433,21 @@ function views(): Record<ShotName, View> {
       await frames(PROGRAM_FRAMES);
       programsBefore = programCount(game);
       await jump(game, CAGE_RISING);
+    },
+    // Stage 3 Task 14's: the maze's first minute, counted at the afternoon and back in the corridor after it all.
+    'maze-programs': async (game) => {
+      const WAVE: TimePoint = { day: DAY, phase: 'night', t: CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION / 2 };
+      await corridor(AFTERNOON)(game);
+      await frames(PROGRAM_FRAMES);
+      programsBefore = programCount(game);
+      for (const step of [corridor(DUSK), corridor(WAVE, true)]) {
+        await step(game);
+        await frames(PROGRAM_FRAMES);
+      }
+      const far = cellCenter(cellIdx(MID + Math.ceil(MAZE_JUMP / CONFIG.CELL), CONFIG.YARD_MIN - 1));
+      stand(game, far.x, far.z, 0, 0);
+      await frames(PROGRAM_FRAMES);
+      await corridor(WAVE, true)(game);
     },
   };
 }
