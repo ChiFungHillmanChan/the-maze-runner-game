@@ -98,6 +98,44 @@ export interface BodyTemplate {
  */
 export const PROPORTIONS = { head: 0.68, fist: 0.8, grow: 1.143 } as const;
 
+/** The bones of one person the proportions scale (proportionBones). */
+export interface ProportionBones {
+  readonly head: THREE.Bone;
+  readonly fists: readonly THREE.Bone[];
+}
+
+/** The Fist bones' names, as the option-4 mockup lists them: three's loader keeps the dot in some and drops it from others. */
+const FIST_BONES: readonly string[] = ['FistL', 'FistR', 'Fist.L', 'Fist.R'];
+
+/**
+ * The bones of `person` the proportions scale: its Head bone and every Fist bone (FIST_BONES). Found once, when the
+ * person is made, so a frame looks nothing up. Null for a body with no Head bone.
+ */
+export function proportionBones(person: THREE.Object3D): ProportionBones | null {
+  const bones = person.getObjectsByProperty('isBone', true) as THREE.Bone[];
+  const head = bones.find((b) => b.name === 'Head');
+  return head ? { head, fists: bones.filter((b) => FIST_BONES.includes(b.name)) } : null;
+}
+
+/**
+ * Sets the proportions on one person's bones: the head PROPORTIONS.head, each fist PROPORTIONS.fist. Absolute, so
+ * twice is once. It runs after every mixer step of that figure, since a step may write the bones' scale (ruling F6),
+ * and makes nothing: it runs every frame.
+ */
+export function applyProportions(b: ProportionBones): void {
+  b.head.scale.setScalar(PROPORTIONS.head);
+  for (let i = 0; i < b.fists.length; i++) b.fists[i].scale.setScalar(PROPORTIONS.fist);
+}
+
+/**
+ * Metres from the feet to the middle of the face (the Face part's posed box), proportions on: standing idle, and held
+ * on SitDown. Each is in centimetres, within a centimetre of the measured mean of the bodies (tests/render/proportions),
+ * and chosen so that every body is within 8 cm of it (ruling F-5). The standing mean is 1.497; it is written 1.49, not
+ * 1.50, because Worker_Female, the smallest body (her cap counts in prepareBody's fit), is 1.418, which is 8.2 cm under
+ * 1.50. The sitting mean is 1.310.
+ */
+export const EYE_LINE: { readonly stand: number; readonly sit: number } = { stand: 1.49, sit: 1.31 };
+
 /** A body's one material: smooth-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
 export function figureMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false });
