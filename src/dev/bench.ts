@@ -48,7 +48,12 @@ export interface PhaseReport {
   frames: number;
   avgMs: number;
   p95Ms: number;
+  /** The longest frame of all, the by-design one a scene's mark names included. */
   worstMs: number;
+  /** Only for a scene with a `markMs`: the time (ms) of the frame its by-design event landed in. */
+  markMs?: number;
+  /** Only for a scene with a `markMs`: the longest frame without that one. */
+  worstOtherMs?: number;
 }
 
 const round2 = (x: number): number => Math.round(x * 100) / 100;
@@ -60,6 +65,28 @@ export function summarise(name: string, intervalsMs: readonly number[]): PhaseRe
   const sorted = [...intervalsMs].sort((a, b) => a - b);
   const sum = sorted.reduce((a, b) => a + b, 0);
   return { name, frames: n, avgMs: round2(sum / n), p95Ms: round2(sorted[Math.ceil((n * 95) / 100) - 1]), worstMs: round2(sorted[n - 1]) };
+}
+
+/**
+ * A scene's one by-design event (maze-run's jump) on its own: `markMs` is how far into the timed window it falls, the
+ * frame after it is the first interval that starts at or after it (each interval's start is the sum of those before it,
+ * and the event happens between frames), and the result is that frame's time and the longest of all the others. A mark
+ * past the last frame's start has no frame: `markMs` is null (no mark, never a free one of 0), and all of them are the others.
+ */
+export function splitMark(intervalsMs: readonly number[], markMs: number): { markMs: number | null; worstOtherMs: number } {
+  let start = 0, at = -1;
+  for (let i = 0; i < intervalsMs.length; i++) {
+    if (start >= markMs) {
+      at = i;
+      break;
+    }
+    start += intervalsMs[i];
+  }
+  let worstOtherMs = 0;
+  intervalsMs.forEach((v, i) => {
+    if (i !== at) worstOtherMs = Math.max(worstOtherMs, v);
+  });
+  return { markMs: at < 0 ? null : intervalsMs[at], worstOtherMs };
 }
 
 /** The draw calls of each frame of a scene (R3-2): their mean, to a tenth, and the most. Zeros for none. */
@@ -254,7 +281,7 @@ type Effective = Pick<GraphicsValues, 'shadows' | 'pixelBudget' | 'fpsLimit' | '
  * What a scene was drawn with, to show the numbers mean what they say: frames the renderer drew (about the frames
  * timed), the buffer's size, the Husks out, the draw calls per frame (callsOf), and the values in force.
  */
-interface PhaseCheck extends Effective {
+export interface PhaseCheck extends Effective {
   drawn: number;
   megapixels: number;
   husks: number;
@@ -282,6 +309,11 @@ export interface Phase {
    * own pace (maze-run), not once in the settle and again in the window.
    */
   timedOnly?: boolean;
+  /**
+   * How far into the timed window (ms) the scene's one by-design event falls: maze-run's jump. Read after the window,
+   * so `set` may work it out. The frame after it is reported on its own (splitMark): never a regression.
+   */
+  markMs?(): number;
 }
 
 const at = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
@@ -373,6 +405,7 @@ export function mazeRunPhase(): Phase {
   return {
     name: 'maze-run',
     timedOnly: true,
+    markMs: () => sprintMs,
     set(game) {
       game.clock.jumpTo(RUN_AT);
       const walls = wallsAt(game.world, RUN_AT, game.run);
@@ -426,6 +459,39 @@ export const PHASES: readonly Phase[] = [
   mazeRunPhase(),
 ];
 
+/** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
+export interface BenchReport {
+  preset: string;
+  start: StartReport;
+  phases: PhaseReport[];
+  checks: PhaseCheck[];
+}
+
+/**
+ * The rows scripts/bench.sh prints, one place for them: the start row, the header, and a row a scene. A scene with a
+ * mark gets two: its own, whose worst_ms is the worst of the other frames, then its by-design frame on a row of its own.
+ */
+export function benchLines(report: BenchReport): string[] {
+  const { start: s } = report;
+  const name = report.preset.padEnd(7);
+  const ms = (v: number | null): string => (v === null ? 'never (60 s cap)' : `${v} ms`);
+  const lines = [
+    `${name} start            settled ${ms(s.settledMs)} from before the build, ${ms(s.afterStartMs)} from start(); long tasks ${s.longTasks} (${s.longTaskMs} ms)`,
+    `${name} scene            frames   avg_ms   p95_ms worst_ms     fps`,
+  ];
+  report.phases.forEach((p, i) => {
+    const c = report.checks[i];
+    const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : '-';
+    const worst = p.worstOtherMs ?? p.worstMs;
+    lines.push(
+      `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}` +
+        `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
+    );
+    if (p.markMs !== undefined) lines.push(`${name} ${p.name} jump ${p.markMs} ms (the near detail's full refill, by design: never a regression)`);
+  });
+  return lines;
+}
+
 export interface BenchOptions {
   /** The preset's name, for the log. */
   preset: string;
@@ -448,7 +514,7 @@ export function prepareBench(game: Game): void {
 /**
  * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
  * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
- * PHASE_MS. Logs `BENCH {preset, start, phases, checks}` and returns the scenes.
+ * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}` and returns the scenes.
  */
 export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues the trailer
@@ -463,8 +529,15 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     const drawnBefore = renderer.info.render.frame;
     const calls: number[] = [];
     console.log(stepLine(phase.name, game));
-    phases.push(summarise(phase.name, await collect(PHASE_MS, each, { renderer, out: calls })));
+    const intervals = await collect(PHASE_MS, each, { renderer, out: calls });
     console.log(stepLine(phase.name, game));
+    const report = summarise(phase.name, intervals);
+    const mark = phase.markMs?.();
+    if (mark !== undefined) {
+      const { markMs, worstOtherMs } = splitMark(intervals, mark);
+      if (markMs !== null) Object.assign(report, { markMs: round2(markMs), worstOtherMs: round2(worstOtherMs) }); // no frame after the mark: no jump row
+    }
+    phases.push(report);
     const { width, height } = renderer.domElement;
     const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
     checks.push({
@@ -475,6 +548,7 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
       shadows, pixelBudget, fpsLimit, dynamicRes, grass,
     });
   }
-  console.log(`BENCH ${JSON.stringify({ preset, start, phases, checks })}`);
+  const report: BenchReport = { preset, start, phases, checks };
+  console.log(`BENCH ${JSON.stringify({ ...report, lines: benchLines(report) })}`);
   return phases;
 }

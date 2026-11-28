@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -9,8 +10,9 @@ import { isPhone } from '../../src/render/gfx/settings';
 import { completeMission, missionStatus } from '../../src/story/missions';
 import { pageBody, source } from './mainPages';
 import {
-  BENCH_SEED, PHASES, PHASE_MS, RUN_JUMP, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  corridorYaw, longTasksIn, mazeRunPhase, pathCentres, prepareBench, sprintPath, startSettled, stepLine, summarise, yawToward,
+  BENCH_SEED, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
+  benchLines, corridorYaw, longTasksIn, mazeRunPhase, pathCentres, prepareBench, splitMark, sprintPath, startSettled, stepLine, summarise,
+  yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
@@ -326,4 +328,90 @@ test('the bench marks them before any frame: runBench\'s first act, ahead of the
   const body = run.slice(run.indexOf('export async function runBench('));
   expect(body.indexOf('prepareBench(game);')).toBeGreaterThan(-1);
   expect(body.indexOf('prepareBench(game);')).toBeLessThan(body.indexOf('await measureStart('));
+});
+
+/** A stand-in for the game maze-husks and maze-run set up on: debugSpawn brings a Husk out of the burrow nearest the player, as nightFlow's does. */
+function aGame(): Game & { night: { husks: { x: number; z: number; heading: number }[] } } {
+  const world = createWorld(BENCH_SEED);
+  const husks: { x: number; z: number; heading: number }[] = [];
+  const player = { x: 0, z: 6, yaw: 0.5, pitch: 0.3 };
+  const dist = (c: number): number => Math.hypot(cellCenter(c).x - player.x, cellCenter(c).z - player.z);
+  return {
+    clock: { jumpTo: vi.fn(), timePoint: () => ({ day: 1, phase: 'night', t: CONFIG.WAVE_TIMES[1] - (SETTLE_MS + 1000) / 1000 }) },
+    world, run: { coreDoorOpen: false }, player,
+    night: {
+      god: false, husks,
+      debugSpawn: vi.fn(() => {
+        const burrow = world.burrows.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+        husks.push({ ...cellCenter(burrow), heading: 0 });
+        return '';
+      }),
+    },
+  } as unknown as Game & { night: { husks: { x: number; z: number; heading: number }[] } };
+}
+const standIn = aGame();
+test('splitMark: the frame after the mark on its own, the worst of the rest beside it', () => {
+  expect(splitMark([17, 17, 17, 61, 17], 51)).toEqual({ markMs: 61, worstOtherMs: 17 });
+});
+
+test('splitMark: a frame starting exactly at the mark is the mark\'s; the worst of the rest may come after it; none after is none', () => {
+  expect(splitMark([10, 10, 80, 10, 30], 20)).toEqual({ markMs: 80, worstOtherMs: 30 }); // starts: 0, 10, 20, ...
+  expect(splitMark([10, 10, 80, 10, 30], 20.5)).toEqual({ markMs: 10, worstOtherMs: 80 }); // the 4th starts at 100
+  expect(splitMark([10, 10], 500)).toEqual({ markMs: null, worstOtherMs: 10 }); // no frame after the mark: no mark, not a free one of 0
+  expect(splitMark([], 5)).toEqual({ markMs: null, worstOtherMs: 0 });
+});
+
+test('maze-run marks its jump: markMs is the sprint\'s length in the window', () => {
+  const run = PHASES.find((p) => p.name === 'maze-run')!;
+  run.set(standIn);
+  expect(run.markMs?.()).toBeCloseTo((SPRINT_CELLS * CONFIG.CELL) / CONFIG.PLAYER.sprint * 1000, 6); // a full three-cell sprint on BENCH_SEED
+  expect(PHASES.filter((p) => p.markMs !== undefined).map((p) => p.name)).toEqual(['maze-run']); // its one by-design event
+});
+
+const aPhase = (name: string): PhaseReport => ({ name, frames: 480, avgMs: 16.7, p95Ms: 18.2, worstMs: 24.9 });
+const aCheck: PhaseCheck = {
+  drawn: 480, megapixels: 2.87, husks: 0, calls: { avg: 141.3, max: 190 }, shadows: 'low', pixelBudget: 2, fpsLimit: 0, dynamicRes: false, grass: 'short',
+};
+const aReport: BenchReport = {
+  preset: 'low', start: { settledMs: 5200, afterStartMs: 4100, longTasks: 3, longTaskMs: 410.5 }, phases: [], checks: [],
+};
+
+test('benchLines: bench.sh\'s rows as they print today, and maze-run\'s jump on its own row', () => {
+  const lines = benchLines({ ...aReport, phases: [aPhase('base-noon'), { ...aPhase('maze-run'), worstMs: 61, markMs: 61, worstOtherMs: 21 }], checks: [aCheck, aCheck] });
+  expect(lines[1]).toBe(`${'low'.padEnd(7)} scene            frames   avg_ms   p95_ms worst_ms     fps`);
+  expect(lines.filter((l) => l.includes('maze-run'))).toHaveLength(2);
+  expect(lines.find((l) => l.includes('maze-run') && !l.includes('jump'))).toContain('21.00');
+  expect(lines.at(-1)).toContain('maze-run jump 61 ms');
+});
+
+test('benchLines: the start row, a scene\'s row and the jump row, character for character', () => {
+  const lines = benchLines({ ...aReport, phases: [aPhase('base-noon'), { ...aPhase('maze-run'), worstMs: 61, markMs: 61, worstOtherMs: 21 }], checks: [aCheck, aCheck] });
+  expect(lines).toEqual([
+    'low     start            settled 5200 ms from before the build, 4100 ms from start(); long tasks 3 (410.5 ms)',
+    'low     scene            frames   avg_ms   p95_ms worst_ms     fps',
+    'low     base-noon           480    16.70    18.20    24.90    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
+    'low     maze-run            480    16.70    18.20    21.00    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
+    'low     maze-run jump 61 ms (the near detail\'s full refill, by design: never a regression)',
+  ]);
+});
+
+test('benchLines: a scene with no mark, or one past its last frame, gets one row and no jump row', () => {
+  const lines = benchLines({ ...aReport, phases: [{ ...aPhase('maze-run'), worstMs: 61 }], checks: [aCheck] });
+  expect(lines).toHaveLength(3);
+  expect(lines[2]).toContain('   61.00 ');
+  expect(lines.some((l) => l.includes('jump'))).toBe(false);
+});
+
+test('benchLines: a start that never settled says so, and a scene without frames prints "-" for its fps', () => {
+  const lines = benchLines({ ...aReport, start: { settledMs: null, afterStartMs: null, longTasks: 0, longTaskMs: 0 }, phases: [{ ...aPhase('x'), avgMs: 0 }], checks: [aCheck] });
+  expect(lines[0]).toContain('settled never (60 s cap) from before the build, never (60 s cap) from start()');
+  expect(lines[2]).toContain('       -   drawn');
+});
+
+test('the BENCH line carries the rows (`lines`) for bench.sh to print, which formats none itself', () => {
+  const run = source('dev/bench.ts');
+  expect(run).toContain('lines: benchLines(report)');
+  const sh = readFileSync(new URL('../../scripts/bench.sh', import.meta.url), 'utf8');
+  expect(sh).toContain('r.lines');
+  expect(sh).not.toContain('padStart');
 });

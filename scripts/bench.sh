@@ -99,16 +99,7 @@ for preset in "${PRESETS[@]}"; do
     const line = require("fs").readFileSync(0, "utf8");
     const json = line.slice(line.indexOf("BENCH ") + 6).replace(/",\s*source:.*$/s, "").replace(/\\"/g, "\"");
     const r = JSON.parse(json);
-    const s = r.start;
-    const name = r.preset.padEnd(7);
-    const ms = (v) => (v === null ? "never (60 s cap)" : v + " ms");
-    console.log(`${name} start            settled ${ms(s.settledMs)} from before the build, ${ms(s.afterStartMs)} from start(); long tasks ${s.longTasks} (${s.longTaskMs} ms)`);
-    console.log(`${name} scene            frames   avg_ms   p95_ms worst_ms     fps`);
-    r.phases.forEach((p, i) => {
-      const c = r.checks[i];
-      const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : "-";
-      console.log(`${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${p.worstMs.toFixed(2).padStart(8)} ${fps.padStart(7)}   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : "-"} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`);
-    });
+    console.log(r.lines.join("\n"));
   '
   # ... CONSOLE(n)] "[shiftwall] kit: 29 steps, longest 1.2 ms, 31 ms in all", source: ... (n)
   KIT="$(grep -m1 '\[shiftwall\] kit: ' "$LOG" | sed -e 's/.*\[shiftwall\] kit: //' -e 's/", source:.*//')"
