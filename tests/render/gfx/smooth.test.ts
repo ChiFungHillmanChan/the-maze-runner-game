@@ -74,13 +74,19 @@ test('unavailable or blocked settings are skipped', () => {
   expect(nextStep(v, NONE, STAGE0)).toEqual({ key: 'shadows', to: 'medium' });
 });
 
-test('stage 1b shows Soft corner shadows and Glow & colour: AO steps first, glow after shadows, as STEP_ORDER says', () => {
+test('since stage 2 Grass, Detail distance and Fog, smoke & fireflies are shown too: AO, shadows, grass, detail, glow, then fx, as STEP_ORDER says', () => {
   const v = presetValues('high', desk);
   expect(nextStep(v, NONE, AVAILABLE)).toEqual({ key: 'ao', to: false });
   expect(nextStep({ ...v, ao: false }, NONE, AVAILABLE)).toEqual({ key: 'shadows', to: 'medium' });
-  // grass and detail are not shown yet, so once shadows reach low, Glow & colour is next
-  expect(nextStep({ ...v, ao: false, shadows: 'low' }, NONE, AVAILABLE)).toEqual({ key: 'glow', to: false });
-  expect(nextStep({ ...v, ao: false, shadows: 'low', glow: false }, NONE, AVAILABLE)).toBeNull();
+  const lowShadows = { ...v, ao: false, shadows: 'low' as const };
+  expect(nextStep(lowShadows, NONE, AVAILABLE)).toEqual({ key: 'grass', to: 'short' });
+  expect(nextStep({ ...lowShadows, grass: 'short' }, NONE, AVAILABLE)).toEqual({ key: 'detail', to: 'medium' });
+  expect(nextStep({ ...lowShadows, grass: 'short', detail: 'medium' }, NONE, AVAILABLE)).toEqual({ key: 'detail', to: 'near' });
+  expect(nextStep({ ...lowShadows, grass: 'short', detail: 'near' }, NONE, AVAILABLE)).toEqual({ key: 'glow', to: false });
+  expect(nextStep({ ...lowShadows, grass: 'short', detail: 'near', glow: false }, NONE, AVAILABLE)).toEqual({ key: 'fx', to: 'low' });
+  expect(nextStep({ ...lowShadows, grass: 'short', detail: 'near', glow: false, fx: 'low' }, NONE, AVAILABLE)).toBeNull();
+  // Texture quality is shown but never stepped: a change of it uploads, so keep-smooth leaves it to the player.
+  expect(AVAILABLE.has('textures')).toBe(true);
 });
 
 /** A device whose frame rate rises with each effect step taken, as 1 / scale² for resolution. */
