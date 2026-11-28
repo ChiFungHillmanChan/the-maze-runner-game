@@ -11,7 +11,7 @@ import { applySky, skyAt } from '../render/sky';
 import { TEXTURE_METRES, makeTextures } from '../render/textures';
 import type { Exhibit } from './exhibit';
 import { LOOK_DEVICE, LOOK_TIMES, LOOK_TIME_NAMES, lookViews, type LookTime } from './look';
-import { compileInSky } from './lookSky';
+import { OneStage, compileInSky } from './lookSky';
 import { lumaOf, shotPreset } from './shots';
 
 // The dev look page (baselook.html; the build keeps only index.html): one exhibit of the base's builders at a time, on the
@@ -60,6 +60,7 @@ interface Stage {
   exhibit: Exhibit;
   view: SceneKit;
   aware: ReturnType<typeof awareIn>;
+  dispose(): void;
 }
 
 async function run(): Promise<void> {
@@ -82,10 +83,10 @@ async function run(): Promise<void> {
   surfaces.setQuality(values.textures);
   surfaces.useRenderer(renderer);
 
-  const stages = new Map<string, Stage>();
-  const stageOf = (exhibit: Exhibit): Stage => {
-    let stage = stages.get(exhibit.name);
-    if (stage) return stage;
+  // One stage at a time, as the engine has one kit per renderer: createScene binds the renderer's Finish to its scene and
+  // dispose unbinds it, so a stage made beside another would leave the first drawn through the second's.
+  const stages = new OneStage<Stage>();
+  const stageOf = (exhibit: Exhibit): Stage => stages.switchTo(exhibit.name, () => {
     const view = createScene(renderer, values);
     const geo = new THREE.PlaneGeometry(SLAB, SLAB).rotateX(-Math.PI / 2);
     const uv = geo.getAttribute('uv');
@@ -96,10 +97,8 @@ async function run(): Promise<void> {
     ground.name = 'ground';
     const root = exhibit.build({ values });
     view.scene.add(ground, root);
-    stage = { exhibit, view, aware: awareIn(root) };
-    stages.set(exhibit.name, stage);
-    return stage;
-  };
+    return { exhibit, view, aware: awareIn(root), dispose: () => view.dispose() };
+  });
 
   /** Puts `stage` in the light of `time` and the camera at its exhibit's eye; its shaders are compiled when this resolves. */
   const show = async (stage: Stage, time: LookTime): Promise<void> => {
@@ -122,32 +121,38 @@ async function run(): Promise<void> {
 
   const names = exhibits.map((e) => e.name);
   const wanted = lookViews(names, params.get('only'));
-  /** A view's exhibit, built once, and its time of day. */
-  const viewOf = (name: string): { stage: Stage; time: LookTime } => {
-    const cut = name.lastIndexOf('-');
-    return { stage: stageOf(exhibits.find((e) => e.name === name.slice(0, cut))!), time: name.slice(cut + 1) as LookTime };
+  const exhibitOf = (view: string): Exhibit => exhibits.find((e) => e.name === view.slice(0, view.lastIndexOf('-')))!;
+
+  /**
+   * Waits for the painted textures and the texture sets the stage's exhibit asked for, drawing the stage meanwhile: the
+   * pacer hands their bytes over only as frames are drawn. The bank is the session's, so after the first exhibit it is short.
+   */
+  const settle = async (stage: Stage): Promise<void> => {
+    const until = performance.now() + PAINT_WAIT_MS;
+    let painted = false;
+    void Promise.all([prepared, surfaces.settled()]).then(() => { painted = true; });
+    while (!painted && performance.now() < until) {
+      await nextFrame();
+      stage.view.draw();
+    }
+    if (!painted) console.warn(`[shiftwall] look: the textures were not all in after ${PAINT_WAIT_MS / 1000} s; shooting what has arrived`);
   };
-  // Every view's exhibit is built before the first shot, so each set it wears is asked for now and in by then.
-  for (const name of wanted) viewOf(name);
-  // The first view, drawn while the textures and sets arrive: the pacer hands their bytes over only as frames are drawn.
-  const first = viewOf(wanted[0]);
-  await show(first.stage, first.time);
-  const until = performance.now() + PAINT_WAIT_MS;
-  let painted = false;
-  void Promise.all([prepared, surfaces.settled()]).then(() => { painted = true; });
-  while (!painted && performance.now() < until) {
-    await nextFrame();
-    first.stage.view.draw();
-  }
-  if (!painted) console.warn(`[shiftwall] look: the textures were not all in after ${PAINT_WAIT_MS / 1000} s; shooting what has arrived`);
 
   const small = Object.assign(document.createElement('canvas'), { width: LUMA_W, height: LUMA_H });
   const ctx = small.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('no 2D canvas to read the luma with');
   let seconds = 0;
+  let settled: Stage | null = null;
   for (const name of wanted) {
-    const { stage, time } = viewOf(name);
+    // The views run exhibit by exhibit: a new exhibit's stage is made only once the last one's is disposed, and waits for its
+    // own textures and sets before its first shot.
+    const stage = stageOf(exhibitOf(name));
+    const time = name.slice(name.lastIndexOf('-') + 1) as LookTime;
     await show(stage, time);
+    if (settled !== stage) {
+      await settle(stage);
+      settled = stage;
+    }
     for (let i = 0; i < VIEW_FRAMES; i++) {
       await nextFrame();
       setWindTime((seconds += WIND_STEP));
@@ -171,20 +176,32 @@ async function run(): Promise<void> {
   }
 }
 
-/** Without shots=1: the first exhibit, the wind moving, T for the next time of day, E for the next exhibit. */
+/**
+ * Without shots=1: the first exhibit, the wind moving, T for the next time of day, E for the next exhibit. Switching exhibit
+ * disposes the stage on show and makes the next one (one stage at a time); keys pressed meanwhile are ignored.
+ */
 async function interactive(
   stageOf: (e: Exhibit) => Stage,
   show: (s: Stage, t: LookTime) => Promise<void>,
 ): Promise<void> {
   let e = 0, t = 0;
-  let stage = stageOf(exhibits[e]);
+  let stage: Stage | null = null; // null while a switch is under way
+  let busy = false;
   const apply = async (): Promise<void> => {
-    stage = stageOf(exhibits[e]);
-    label.textContent = `${stage.exhibit.name} · ${LOOK_TIME_NAMES[t]}  (T: time, E: exhibit)`;
-    await show(stage, LOOK_TIME_NAMES[t]);
+    busy = true;
+    try {
+      stage = null;
+      const next = stageOf(exhibits[e]);
+      label.textContent = `${next.exhibit.name} · ${LOOK_TIME_NAMES[t]}  (T: time, E: exhibit)`;
+      await show(next, LOOK_TIME_NAMES[t]);
+      stage = next;
+    } finally {
+      busy = false;
+    }
   };
   await apply();
   addEventListener('keydown', (ev) => {
+    if (busy) return;
     if (ev.key === 't' || ev.key === 'T') t = (t + 1) % LOOK_TIME_NAMES.length;
     else if (ev.key === 'e' || ev.key === 'E') e = (e + 1) % exhibits.length;
     else return;
@@ -196,7 +213,7 @@ async function interactive(
   const loop = (now: number): void => {
     timer.update(now);
     setWindTime((seconds += Math.min(timer.getDelta(), 0.1)));
-    stage.view.draw();
+    stage?.view.draw();
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

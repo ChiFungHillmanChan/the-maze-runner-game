@@ -21,3 +21,28 @@ export async function compileInSky(view: Compilable, sky: Sky): Promise<void> {
   await view.compile();
   applySky(sky, view.lights, view.scene);
 }
+
+/**
+ * The look pages' one live stage. The engine has one kit per renderer: createScene binds the renderer's Finish (its passes'
+ * scene, camera and light share) and dispose unbinds it, so a second kit made beside the first leaves the first drawn
+ * through the second's. `switchTo` disposes the live stage before it makes another, so only one exists at any time.
+ */
+export class OneStage<S extends { dispose(): void }> {
+  private live: { key: string; stage: S } | null = null;
+
+  /** The live stage, if any. */
+  get current(): S | null {
+    return this.live?.stage ?? null;
+  }
+
+  /** The stage of `key`: the live one if it is that, else the live one is disposed and `make` makes it. */
+  switchTo(key: string, make: () => S): S {
+    if (this.live?.key === key) return this.live.stage;
+    const old = this.live;
+    this.live = null;
+    old?.stage.dispose();
+    const stage = make();
+    this.live = { key, stage };
+    return stage;
+  }
+}
