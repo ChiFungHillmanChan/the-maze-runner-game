@@ -317,17 +317,29 @@ test('unlock makes the context and resumes it in the gesture, and builds the gra
   expect(lastCtx.calls).toEqual(['resume']); // the build neither resumes nor suspends
 });
 
-test('two unlocks in one tap make one context and one build; the second resumes a context not yet running again', () => {
+test('an unlock before the build lands (a second tap inside the window) makes no second context or build, and resumes a context not yet running again', () => {
   vi.useFakeTimers();
   vi.stubGlobal('AudioContext', SuspendedContext);
   const a = new AudioEngine();
   a.unlock();
-  a.unlock(); // main.ts unlocks twice in the tap that starts a run
+  a.unlock(); // another tap before the build's task has run
   vi.runAllTimers();
   expect(built).toBe(1);
   expect(lastCtx.created.filter((m) => m === 'createDynamicsCompressor')).toHaveLength(1); // one limiter: one graph
   expect(lastCtx.calls).toEqual(['resume', 'resume']);
   expect(a.probe().grind).toHaveLength(CONFIG.AUDIO.grindVoices);
+});
+
+test('a fresh context that reads anything but running is resumed in the gesture: iOS can make one interrupted', () => {
+  vi.useFakeTimers();
+  class Interrupted extends FakeAudioContext {
+    override state = 'interrupted'; // made during a call, or while another app holds the audio session
+  }
+  vi.stubGlobal('AudioContext', Interrupted);
+  const a = new AudioEngine();
+  a.unlock();
+  expect(lastCtx.calls).toEqual(['resume']);
+  expect(lastCtx.created).toEqual([]);
 });
 
 test('dispose before the build calls it off and closes the context, and nothing is built after', () => {
@@ -396,15 +408,21 @@ test('a suspend before the build lands leaves the context suspended once it has'
   expect(lastCtx.calls).toEqual(['suspend', 'resume']);
 });
 
-test('calls before the build lands are dropped as while locked, throw nothing, and leave the next calls to apply', () => {
+test('per-frame calls before the build lands are dropped, as while locked, and the same calls apply once it has', () => {
   vi.useFakeTimers();
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
   a.unlock();
   expect(() => {
-    playEverything(a);
-    a.story('bell', { x: 1, z: 1 });
-    a.story('horn');
+    // Each of these is asked again on the next step or frame, so none is worth landing the build early for.
+    a.setListener(2, 3, 1);
+    a.wind(0.7);
+    a.heartbeat(90);
+    a.cookhouse(0.8);
+    a.grindStart(1, { x: 3, z: 4 });
+    a.grindStop(1);
+    a.breathStart(4, { x: 1, z: 2 });
+    a.breathStop(4);
     a.hush();
     a.hushStory();
     a.silence();
@@ -422,9 +440,54 @@ test('calls before the build lands are dropped as while locked, throw nothing, a
   expect((a as unknown as { g: { wind: { gain: FakeParam } } }).g.wind.gain.settles()).toBeGreaterThan(0);
   a.cookhouse(0.8);
   expect(a.probe().cookhouse).toBeGreaterThan(0);
-  const quiet = lastCtx.created.length;
-  a.footstep(false);
-  expect(lastCtx.created.length).toBeGreaterThan(quiet);
+});
+
+/** Every one-shot the engine makes, each as a run's first frame might ask for it. */
+const ONE_SHOTS: [string, (a: AudioEngine) => void][] = [
+  ['story chains', (a) => a.story('chains')], // the opening's first sound, at its t = 0
+  ['story bell', (a) => a.story('bell', { x: 1, z: 1 })],
+  ['footstep', (a) => a.footstep(false)],
+  ['horn', (a) => a.horn()],
+  ['bell', (a) => a.bell({ x: 5, z: 5 })],
+  ['cageLift', (a) => a.cageLift({ x: 0, z: 0 }, 4)],
+  ['tool', (a) => a.tool('chop', { x: 1, z: 1 })],
+  ['huskClick', (a) => a.huskClick({ x: 1, z: 1 })],
+  ['sniff', (a) => a.sniff({ x: 1, z: 1 })],
+  ['scream', (a) => a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1 })],
+  ['murmur', (a) => a.murmur({ x: 1, z: 1 }, 7)],
+  ['pickup', (a) => a.pickup()],
+  ['buzz', (a) => a.buzz()],
+  ['doorOpen', (a) => a.doorOpen()],
+];
+
+test('a sound asked for while the build is pending lands the build there and plays: a run\'s first frame loses none', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const bare = new AudioEngine();
+  unlockNow(bare);
+  const graph = lastCtx.created.length;
+  for (const [name, play] of ONE_SHOTS) {
+    const a = new AudioEngine();
+    a.unlock();
+    expect(lastCtx.created, name).toEqual([]); // the tap still builds nothing
+    play(a);
+    const limiters = () => lastCtx.created.filter((m) => m === 'createDynamicsCompressor').length;
+    expect(limiters(), name).toBe(1); // the graph, built now
+    expect(lastCtx.created.length, name).toBeGreaterThan(graph); // and the sound on it
+    vi.runAllTimers();
+    expect(limiters(), name).toBe(1); // the build's own task finds nothing to do
+  }
+});
+
+test('a sound asked for while the build is pending in a context not yet running is dropped, as in a suspended one, and the build waits for its task', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', SuspendedContext);
+  const a = new AudioEngine();
+  a.unlock();
+  for (const [, play] of ONE_SHOTS) play(a);
+  expect(lastCtx.created).toEqual([]);
+  vi.runAllTimers();
+  expect(a.probe().grind).toHaveLength(CONFIG.AUDIO.grindVoices);
 });
 
 test('a build that fails in its task leaves no sound and a closed context, and throws nowhere', () => {

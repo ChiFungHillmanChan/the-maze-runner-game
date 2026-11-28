@@ -231,8 +231,9 @@ export class AudioEngine {
   private g: Graph | null = null;
   /**
    * From unlock() to the build a task later: the context, made and resumed in the gesture, and the build's timer.
-   * Meanwhile every call behaves as while locked, but suspend() and resume() reach this context, and the build takes
-   * setMaster()'s level as it stands when it runs.
+   * Meanwhile every call behaves as while locked, but suspend() and resume() reach this context, the build takes
+   * setMaster()'s level as it stands when it runs, and a one-shot in a context already running lands the build at once
+   * (live).
    */
   private pending: { ctx: AudioContext; timer: ReturnType<typeof setTimeout> } | null = null;
   /** dispose() has run: no context is made again. */
@@ -261,7 +262,7 @@ export class AudioEngine {
    * and builds the graph a task later (setTimeout 0): the build takes tens of milliseconds, too long to hold the tap
    * that starts a run. Later it resumes a context that is not running (suspended, or iOS's 'interrupted' after an app
    * switch, which only a gesture's resume brings back); a running one is left alone. A call before the build lands
-   * (main.ts makes two in one tap) is such a later call: one context, one build.
+   * (a second tap inside the window) is such a later call: one context, one build.
    */
   unlock(): void {
     if (this.g) {
@@ -277,7 +278,9 @@ export class AudioEngine {
     let ctx: AudioContext | null = null;
     try {
       ctx = new Ctx();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      // Not only 'suspended': iOS can make a context that is already 'interrupted' (during a call, or while another
+      // app holds the audio session), and only this gesture's resume brings it back.
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
     } catch {
       // No sound rather than a broken game.
       ctx?.close().catch(() => {});
@@ -286,11 +289,15 @@ export class AudioEngine {
     this.pending = { ctx, timer: setTimeout(() => this.land(), 0) };
   }
 
-  /** The build unlock() put off, at the master level as it stands now; if it fails, no sound and the context closed. */
+  /**
+   * The build unlock() put off, from its timer or from the first one-shot to need it (live), at the master level as it
+   * stands now; if it fails, no sound and the context closed.
+   */
   private land(): void {
     const p = this.pending;
     this.pending = null;
     if (!p) return;
+    clearTimeout(p.timer);
     try {
       this.g = build(p.ctx, this.level);
     } catch {
@@ -301,7 +308,7 @@ export class AudioEngine {
 
   /**
    * The sound ends for good: a build still to come is called off, the context (built, or still waiting for its graph)
-   * is closed, and every later call does nothing, unlock() too.
+   * is closed, and every later call does nothing, unlock() too. Nothing calls it yet: one engine serves the page.
    */
   dispose(): void {
     const ctx = this.ctx;
@@ -995,6 +1002,10 @@ export class AudioEngine {
 
   /** The graph, when one-shots can play now. */
   private get live(): Graph | null {
+    // A run's first frame can come before the build's task, and a sound it asks for (the opening's chains, at t = 0)
+    // is never asked again: in a context already running, it lands the build here. A context not yet running would
+    // drop the sound anyway, so the build waits for its task.
+    if (this.pending?.ctx.state === 'running') this.land();
     return this.g?.ctx.state === 'running' ? this.g : null;
   }
 
