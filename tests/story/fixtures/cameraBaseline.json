@@ -1,0 +1,2214 @@
+{
+ "firstNight": {
+  "id": "firstNight",
+  "length": 32,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "mara",
+    "at": {
+     "ref": {
+      "npc": "mara"
+     }
+    }
+   },
+   {
+    "who": "rook",
+    "at": {
+     "ref": {
+      "npc": "rook"
+     }
+    }
+   },
+   {
+    "who": "kit",
+    "at": {
+     "ref": {
+      "npc": "kit"
+     }
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 6
+    }
+   },
+   {
+    "t": 3.95,
+    "eye": {
+     "ref": "player",
+     "right": 0.4
+    },
+    "look": {
+     "ref": {
+      "npc": "mara"
+     }
+    },
+    "cut": true
+   },
+   {
+    "t": 19.150000000000002,
+    "eye": {
+     "ref": "player",
+     "right": 0.4
+    },
+    "look": {
+     "ref": {
+      "npc": "kit"
+     }
+    },
+    "cut": true
+   },
+   {
+    "t": 20.933333333333337,
+    "eye": {
+     "ref": "player",
+     "right": 0.4
+    },
+    "look": {
+     "ref": {
+      "npc": "mara"
+     }
+    },
+    "cut": true
+   },
+   {
+    "t": 26.233333333333338,
+    "eye": {
+     "ref": "player",
+     "right": 0.4
+    },
+    "look": {
+     "ref": {
+      "npc": "rook"
+     }
+    },
+    "cut": true
+   },
+   {
+    "t": 30.500000000000004,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 6
+    },
+    "cut": true
+   }
+  ],
+  "marks": [
+   {
+    "who": "mara",
+    "t": 4.15,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "mara",
+    "t": 4.15,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 7.083333333333334,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 7.333333333333334,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 10.466666666666667,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 10.716666666666667,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 15.05,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 15.3,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 19.1,
+    "motion": "idle"
+   },
+   {
+    "who": "kit",
+    "t": 19.35,
+    "motion": "talk"
+   },
+   {
+    "who": "kit",
+    "t": 20.883333333333336,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 23.31666666666667,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 26.183333333333337,
+    "motion": "idle"
+   },
+   {
+    "who": "rook",
+    "t": 26.433333333333337,
+    "motion": "talk"
+   },
+   {
+    "who": "rook",
+    "t": 30.300000000000004,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 2.4,
+    "who": "you",
+    "text": "What was that?"
+   },
+   {
+    "t": 4.15,
+    "who": "mara",
+    "text": "Stay still. Don't talk. Wait until it stops."
+   },
+   {
+    "t": 7.333333333333334,
+    "who": "mara",
+    "text": "Those are the Husks. They live out in the maze."
+   },
+   {
+    "t": 10.716666666666667,
+    "who": "mara",
+    "text": "They only come out at night, when the walls have finished moving."
+   },
+   {
+    "t": 15.3,
+    "who": "mara",
+    "text": "Anyone caught out there when they rise doesn't come back."
+   },
+   {
+    "t": 19.35,
+    "who": "kit",
+    "text": "I never get used to it."
+   },
+   {
+    "t": 21.133333333333336,
+    "who": "you",
+    "text": "So that's why the gates shut."
+   },
+   {
+    "t": 23.31666666666667,
+    "who": "mara",
+    "text": "Yes. So you never go out. Not for anything."
+   },
+   {
+    "t": 26.433333333333337,
+    "who": "rook",
+    "text": "The gates are shut and the walls hold. We're safe in here."
+   }
+  ],
+  "cues": [
+   {
+    "t": 0.4,
+    "kind": "sound",
+    "id": "scream"
+   },
+   {
+    "t": 0.4,
+    "kind": "lights",
+    "level": 0.6,
+    "over": 0.2
+   },
+   {
+    "t": 3,
+    "kind": "lights",
+    "level": 1,
+    "over": 2
+   }
+  ]
+ },
+ "gate1": {
+  "id": "gate1",
+  "length": 8,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "rook",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": -5
+    }
+   },
+   {
+    "who": "bram",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": 5
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": 5,
+     "right": 0
+    }
+   },
+   {
+    "t": 0.9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 0
+    }
+   },
+   {
+    "t": 1.15,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 2.9333333333333336,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    }
+   },
+   {
+    "t": 5.5166666666666675,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 6.666666666666668,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": -6
+    }
+   },
+   {
+    "t": 7.7,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -12,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "rook",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "bram",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "rook",
+    "t": 1.4,
+    "motion": "talk"
+   },
+   {
+    "who": "rook",
+    "t": 2.9333333333333336,
+    "motion": "idle"
+   },
+   {
+    "who": "bram",
+    "t": 3.1833333333333336,
+    "motion": "talk"
+   },
+   {
+    "who": "bram",
+    "t": 5.5166666666666675,
+    "motion": "idle"
+   },
+   {
+    "who": "rook",
+    "t": 5.7666666666666675,
+    "motion": "talk"
+   },
+   {
+    "who": "rook",
+    "t": 7.566666666666667,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.4,
+    "who": "rook",
+    "text": "Hold on. Not out there."
+   },
+   {
+    "t": 3.1833333333333336,
+    "who": "bram",
+    "text": "Rule three, friend. Never the maze."
+   },
+   {
+    "t": 5.7666666666666675,
+    "who": "rook",
+    "text": "Come on. We'll walk you in."
+   }
+  ],
+  "cues": [],
+  "endAt": {
+   "ref": "gate",
+   "fwd": -4,
+   "right": 0,
+   "turn": 3.141592653589793
+  }
+ },
+ "gate2": {
+  "id": "gate2",
+  "length": 8,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "kit",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": -5
+    }
+   },
+   {
+    "who": "fen",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": 5
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": 5,
+     "right": 0
+    }
+   },
+   {
+    "t": 0.9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 0
+    }
+   },
+   {
+    "t": 1.15,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    }
+   },
+   {
+    "t": 2.9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 5.683333333333334,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    }
+   },
+   {
+    "t": 6.833333333333334,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 6
+    }
+   },
+   {
+    "t": 7.7,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -12,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "kit",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "fen",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "fen",
+    "t": 1.4,
+    "motion": "talk"
+   },
+   {
+    "who": "fen",
+    "t": 2.9,
+    "motion": "idle"
+   },
+   {
+    "who": "kit",
+    "t": 3.15,
+    "motion": "talk"
+   },
+   {
+    "who": "kit",
+    "t": 5.683333333333334,
+    "motion": "idle"
+   },
+   {
+    "who": "fen",
+    "t": 5.933333333333334,
+    "motion": "talk"
+   },
+   {
+    "who": "fen",
+    "t": 7.433333333333334,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.4,
+    "who": "fen",
+    "text": "Oh no you don't."
+   },
+   {
+    "t": 3.15,
+    "who": "kit",
+    "text": "We're not cross. We're scared for you."
+   },
+   {
+    "t": 5.933333333333334,
+    "who": "fen",
+    "text": "Go and eat something."
+   }
+  ],
+  "cues": [],
+  "endAt": {
+   "ref": "gate",
+   "fwd": -4,
+   "right": 0,
+   "turn": 3.141592653589793
+  }
+ },
+ "gate3": {
+  "id": "gate3",
+  "length": 8,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "tamsin",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": -5
+    }
+   },
+   {
+    "who": "ewan",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": 5
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": 5,
+     "right": 0
+    }
+   },
+   {
+    "t": 0.9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 0
+    }
+   },
+   {
+    "t": 1.15,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 2.9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    }
+   },
+   {
+    "t": 5.216666666666667,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 6.366666666666667,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": -6
+    }
+   },
+   {
+    "t": 7.7,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -12,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "tamsin",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "ewan",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "tamsin",
+    "t": 1.4,
+    "motion": "talk"
+   },
+   {
+    "who": "tamsin",
+    "t": 2.9,
+    "motion": "idle"
+   },
+   {
+    "who": "ewan",
+    "t": 3.15,
+    "motion": "talk"
+   },
+   {
+    "who": "ewan",
+    "t": 5.216666666666667,
+    "motion": "idle"
+   },
+   {
+    "who": "tamsin",
+    "t": 5.466666666666667,
+    "motion": "talk"
+   },
+   {
+    "who": "tamsin",
+    "t": 7.266666666666667,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.4,
+    "who": "tamsin",
+    "text": "Not that way, love."
+   },
+   {
+    "t": 3.15,
+    "who": "ewan",
+    "text": "That wall's there for a reason."
+   },
+   {
+    "t": 5.466666666666667,
+    "who": "tamsin",
+    "text": "Stay in with us. Come away."
+   }
+  ],
+  "cues": [],
+  "endAt": {
+   "ref": "gate",
+   "fwd": -4,
+   "right": 0,
+   "turn": 3.141592653589793
+  }
+ },
+ "gate4": {
+  "id": "gate4",
+  "length": 8,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "juno",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": -5
+    }
+   },
+   {
+    "who": "rook",
+    "at": {
+     "ref": "gate",
+     "fwd": -1.4,
+     "right": 5
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": 5,
+     "right": 0
+    }
+   },
+   {
+    "t": 0.9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 0
+    }
+   },
+   {
+    "t": 1.15,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 3.2666666666666666,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    }
+   },
+   {
+    "t": 5.183333333333334,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    }
+   },
+   {
+    "t": 6.333333333333334,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": -6
+    }
+   },
+   {
+    "t": 7.7,
+    "eye": {
+     "ref": "gate",
+     "fwd": -4,
+     "right": 0,
+     "turn": 3.141592653589793
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -12,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "juno",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": -1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "rook",
+    "t": 0.2,
+    "to": {
+     "ref": "gate",
+     "fwd": -0.7,
+     "right": 1
+    },
+    "speed": 3.6,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "juno",
+    "t": 1.4,
+    "motion": "talk"
+   },
+   {
+    "who": "juno",
+    "t": 3.2666666666666666,
+    "motion": "idle"
+   },
+   {
+    "who": "rook",
+    "t": 3.5166666666666666,
+    "motion": "talk"
+   },
+   {
+    "who": "rook",
+    "t": 5.183333333333334,
+    "motion": "idle"
+   },
+   {
+    "who": "juno",
+    "t": 5.433333333333334,
+    "motion": "talk"
+   },
+   {
+    "who": "juno",
+    "t": 6.933333333333334,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.4,
+    "who": "juno",
+    "text": "I'd rather not patch you up."
+   },
+   {
+    "t": 3.5166666666666666,
+    "who": "rook",
+    "text": "You know the rule by now."
+   },
+   {
+    "t": 5.433333333333334,
+    "who": "juno",
+    "text": "Walk back in with us."
+   }
+  ],
+  "cues": [],
+  "endAt": {
+   "ref": "gate",
+   "fwd": -4,
+   "right": 0,
+   "turn": 3.141592653589793
+  }
+ },
+ "testIntro": {
+  "id": "testIntro",
+  "length": 26,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "mara",
+    "at": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 5
+    }
+   },
+   {
+    "t": 0.6,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    },
+    "cut": true
+   },
+   {
+    "t": 6,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    }
+   },
+   {
+    "t": 8,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 12,
+     "right": 2
+    }
+   },
+   {
+    "t": 10.5,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 12,
+     "right": 2
+    }
+   },
+   {
+    "t": 12,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    }
+   },
+   {
+    "t": 20,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    }
+   },
+   {
+    "t": 23,
+    "eye": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 8,
+     "right": 0
+    }
+   },
+   {
+    "t": 24.5,
+    "eye": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 8,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "mara",
+    "t": 0.6,
+    "face": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    }
+   },
+   {
+    "who": "mara",
+    "t": 1.6,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 5.333333333333334,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 5.583333333333334,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 9.65,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 9.9,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 14.3,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 16.333333333333336,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 20.000000000000004,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 20.250000000000004,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 24.51666666666667,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.6,
+    "who": "mara",
+    "text": "This is the course. Three pairs of posts along the wall."
+   },
+   {
+    "t": 5.583333333333334,
+    "who": "mara",
+    "text": "Run between each pair. Finish at a sprint, into the far wall."
+   },
+   {
+    "t": 9.9,
+    "who": "mara",
+    "text": "You get 27 seconds. Fail, and you try again. As often as you like."
+   },
+   {
+    "t": 14.55,
+    "who": "you",
+    "text": "And if I'm fast enough?"
+   },
+   {
+    "t": 16.333333333333336,
+    "who": "mara",
+    "text": "Then you're a runner. Slow doesn't last long out there."
+   },
+   {
+    "t": 20.250000000000004,
+    "who": "mara",
+    "text": "Stand at the post when you're ready. I'll be watching the clock."
+   }
+  ],
+  "cues": [
+   {
+    "t": 0,
+    "kind": "fade",
+    "to": 1,
+    "over": 0.5
+   },
+   {
+    "t": 0.6,
+    "kind": "fade",
+    "to": 0,
+    "over": 0.9
+   }
+  ],
+  "endAt": {
+   "ref": "site",
+   "fwd": 0,
+   "right": 0
+  }
+ },
+ "testPass": {
+  "id": "testPass",
+  "length": 19,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "mara",
+    "at": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 4
+    }
+   },
+   {
+    "t": 2,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 2.5,
+     "up": 0.9
+    }
+   },
+   {
+    "t": 3.2,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    },
+    "cut": true
+   },
+   {
+    "t": 13,
+    "eye": {
+     "ref": "site",
+     "fwd": -1.4,
+     "right": -1.2
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 1.6,
+     "right": 1.4
+    }
+   },
+   {
+    "t": 15.5,
+    "eye": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    },
+    "look": {
+     "ref": "site",
+     "fwd": 8,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "mara",
+    "t": 3.2,
+    "face": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    }
+   },
+   {
+    "who": "mara",
+    "t": 3.8,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 6.8,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 7.05,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 11.45,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 11.7,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 15.566666666666666,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 0.4,
+    "who": "you",
+    "text": "That's the wall. I'm done."
+   },
+   {
+    "t": 3.8,
+    "who": "mara",
+    "text": "That's a pass. I wasn't sure you'd manage it."
+   },
+   {
+    "t": 7.05,
+    "who": "mara",
+    "text": "From tomorrow you run with us. Find me at the gate in the morning."
+   },
+   {
+    "t": 11.7,
+    "who": "mara",
+    "text": "I'll take you out the first time. Keep up, and keep quiet."
+   },
+   {
+    "t": 15.816666666666666,
+    "who": "you",
+    "text": "I'll be there."
+   }
+  ],
+  "cues": [
+   {
+    "t": 0.3,
+    "kind": "sound",
+    "id": "breath"
+   },
+   {
+    "t": 2.4,
+    "kind": "fade",
+    "to": 1,
+    "over": 0.5
+   },
+   {
+    "t": 3.2,
+    "kind": "fade",
+    "to": 0,
+    "over": 0.9
+   }
+  ],
+  "endAt": {
+   "ref": "site",
+   "fwd": 0,
+   "right": 0
+  }
+ },
+ "welcome": {
+  "id": "welcome",
+  "length": 22,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "mara",
+    "at": {
+     "ref": "site",
+     "fwd": -9,
+     "right": -2.6
+    }
+   }
+  ],
+  "crowd": {
+   "at": {
+    "ref": "site",
+    "fwd": -16,
+    "right": 0
+   },
+   "to": {
+    "ref": "site",
+    "fwd": -3.2,
+    "right": 0
+   },
+   "t": 0.3,
+   "rows": 3,
+   "gap": 1.1,
+   "motion": "walk"
+  },
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 5
+    }
+   },
+   {
+    "t": 2.8,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 5
+    }
+   },
+   {
+    "t": 4.2,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "right": -6
+    }
+   },
+   {
+    "t": 6,
+    "eye": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    },
+    "look": {
+     "ref": "site",
+     "fwd": -4.3,
+     "right": 0
+    }
+   },
+   {
+    "t": 21,
+    "eye": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    },
+    "look": {
+     "ref": "site",
+     "fwd": -4.3,
+     "right": 0
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "mara",
+    "t": 3,
+    "to": {
+     "ref": "site",
+     "fwd": -2,
+     "right": -1.1
+    },
+    "speed": 2.2,
+    "then": "idle",
+    "face": {
+     "ref": "site",
+     "fwd": 0,
+     "right": 0
+    }
+   },
+   {
+    "who": "mara",
+    "t": 6.6,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 9.8,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 16.066666666666666,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 19.4,
+    "motion": "idle"
+   }
+  ],
+  "lines": [
+   {
+    "t": 0.8,
+    "who": "you",
+    "text": "{name}. That is my name. That is mine."
+   },
+   {
+    "t": 6.6,
+    "who": "mara",
+    "text": "{name}. Fine. That's a name to put on the board."
+   },
+   {
+    "t": 10.05,
+    "who": {
+     "crowd": 0
+    },
+    "text": "Hello, {name}!"
+   },
+   {
+    "t": 11.8,
+    "who": {
+     "crowd": 1
+    },
+    "text": "Good to meet you properly, {name}."
+   },
+   {
+    "t": 14.316666666666666,
+    "who": {
+     "crowd": 2
+    },
+    "text": "Knew you'd make it."
+   },
+   {
+    "t": 16.066666666666666,
+    "who": "mara",
+    "text": "You've passed. Find me at the gate in the morning."
+   },
+   {
+    "t": 19.65,
+    "who": "you",
+    "text": "Morning, then. I will."
+   }
+  ],
+  "cues": [
+   {
+    "t": 0.3,
+    "kind": "sound",
+    "id": "murmur"
+   }
+  ],
+  "endAt": {
+   "ref": "site",
+   "turn": 3.141592653589793
+  }
+ },
+ "firstRun": {
+  "id": "firstRun",
+  "length": 25,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "mara",
+    "at": {
+     "ref": "gate",
+     "fwd": -2.5,
+     "right": 0
+    }
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -2.5,
+     "right": 0
+    }
+   },
+   {
+    "t": 7.666666666666667,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": 14,
+     "right": 0
+    },
+    "cut": true
+   },
+   {
+    "t": 16.966666666666665,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": -2.5,
+     "right": 0
+    },
+    "cut": true
+   },
+   {
+    "t": 22.099999999999998,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "gate",
+     "fwd": 14,
+     "right": 0
+    },
+    "cut": true
+   }
+  ],
+  "marks": [
+   {
+    "who": "mara",
+    "t": 0.4,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "mara",
+    "t": 1,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 3.6,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 3.85,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 7.516666666666667,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 7.766666666666667,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 12.233333333333334,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 12.483333333333334,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 16.816666666666666,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 17.066666666666666,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 20.2,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 22.2,
+    "motion": "talk"
+   },
+   {
+    "who": "mara",
+    "t": 23.7,
+    "motion": "idle"
+   },
+   {
+    "who": "mara",
+    "t": 24.5,
+    "face": {
+     "ref": "gate",
+     "fwd": 14,
+     "right": 0
+    }
+   }
+  ],
+  "lines": [
+   {
+    "t": 1,
+    "who": "mara",
+    "text": "First time out. Listen before you move."
+   },
+   {
+    "t": 3.85,
+    "who": "mara",
+    "text": "Stay where you can see me. I'll wait, but not for long."
+   },
+   {
+    "t": 7.766666666666667,
+    "who": "mara",
+    "text": "The walls move at night. Nothing out there stays where you left it."
+   },
+   {
+    "t": 12.483333333333334,
+    "who": "mara",
+    "text": "Watch your map. Learn how the paths join, and come straight back."
+   },
+   {
+    "t": 17.066666666666666,
+    "who": "mara",
+    "text": "The gates shut at dusk. They shut for everyone."
+   },
+   {
+    "t": 20.45,
+    "who": "you",
+    "text": "Ready when you are."
+   },
+   {
+    "t": 22.2,
+    "who": "mara",
+    "text": "Then stay close."
+   }
+  ],
+  "cues": []
+ },
+ "rescueHome": {
+  "id": "rescueHome",
+  "length": 24,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "ivo",
+    "at": {
+     "ref": "player",
+     "fwd": -1.2
+    },
+    "motion": "walk"
+   }
+  ],
+  "crowd": {
+   "at": {
+    "ref": "player",
+    "fwd": 9,
+    "turn": 3.141592653589793
+   },
+   "to": {
+    "ref": "player",
+    "fwd": 4.6,
+    "turn": 3.141592653589793
+   },
+   "t": 1.2,
+   "rows": 3,
+   "gap": 1.1,
+   "motion": "walk"
+  },
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 9,
+     "up": 1.5
+    }
+   },
+   {
+    "t": 5,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 4.6,
+     "up": 1.5
+    }
+   },
+   {
+    "t": 9,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 2.2,
+     "right": 0.8
+    }
+   },
+   {
+    "t": 17,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 3.5999999999999996,
+     "up": 1.4
+    }
+   },
+   {
+    "t": 24,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 4.6,
+     "up": 1.7
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "ivo",
+    "t": 0,
+    "to": {
+     "ref": "player",
+     "fwd": 2.2,
+     "right": 0.8
+    },
+    "speed": 0.9,
+    "then": "idle",
+    "face": {
+     "ref": "player",
+     "fwd": 4.6
+    }
+   }
+  ],
+  "lines": [
+   {
+    "t": 1,
+    "who": {
+     "crowd": 0
+    },
+    "text": "Two! There's two of them!"
+   },
+   {
+    "t": 3.4,
+    "who": {
+     "crowd": 1
+    },
+    "text": "He's walking. Look, he's walking!"
+   },
+   {
+    "t": 6.4,
+    "who": "ivo",
+    "text": "Don't all rush me at once. I'm in one piece. Mostly."
+   },
+   {
+    "t": 11,
+    "who": "ivo",
+    "text": "{name} came out for me when nobody else could."
+   },
+   {
+    "t": 16.4,
+    "who": {
+     "crowd": 2
+    },
+    "text": "Get him sat down. Get him some water."
+   },
+   {
+    "t": 20.2,
+    "who": "you",
+    "text": "Look after him."
+   }
+  ],
+  "cues": [
+   {
+    "t": 0.4,
+    "kind": "sound",
+    "id": "murmur",
+    "at": {
+     "ref": "player",
+     "fwd": 9
+    }
+   },
+   {
+    "t": 4.6,
+    "kind": "sound",
+    "id": "crowd",
+    "at": {
+     "ref": "player",
+     "fwd": 4.6
+    }
+   }
+  ]
+ },
+ "storyFen": {
+  "id": "storyFen",
+  "length": 27.1,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "fen",
+    "at": {
+     "ref": {
+      "npc": "fen"
+     }
+    },
+    "motion": "sit"
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player",
+     "right": 0.7,
+     "fwd": 0
+    },
+    "look": {
+     "ref": {
+      "npc": "fen"
+     },
+     "up": 0.9
+    }
+   },
+   {
+    "t": 13,
+    "eye": {
+     "ref": "player",
+     "right": 0.5,
+     "fwd": 0.2
+    },
+    "look": {
+     "ref": {
+      "npc": "fen"
+     },
+     "up": 0.9
+    }
+   },
+   {
+    "t": 15.5,
+    "eye": {
+     "ref": "player",
+     "right": 0.6,
+     "fwd": 0
+    },
+    "look": {
+     "ref": {
+      "npc": "fen"
+     },
+     "up": 1.4
+    }
+   },
+   {
+    "t": 25.6,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 3
+    }
+   },
+   {
+    "t": 27.1,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 3
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "fen",
+    "t": 0,
+    "face": {
+     "ref": "player"
+    }
+   },
+   {
+    "who": "fen",
+    "t": 14.5,
+    "motion": "idle",
+    "face": {
+     "ref": "player"
+    }
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.2,
+    "who": "fen",
+    "text": "There she is. Steady on her feet already."
+   },
+   {
+    "t": 4.5,
+    "who": "fen",
+    "text": "Go on. Say what you'd call her. Quietly."
+   },
+   {
+    "t": 8,
+    "who": "you",
+    "text": "I know what she's called."
+   },
+   {
+    "t": 10.3,
+    "who": "fen",
+    "text": "Don't tell me. Tell her."
+   },
+   {
+    "t": 14.5,
+    "who": "fen",
+    "text": "There. Now she has a name."
+   },
+   {
+    "t": 17,
+    "who": "fen",
+    "text": "Say it to her every morning. That's how you keep one."
+   },
+   {
+    "t": 21.1,
+    "who": "fen",
+    "text": "I should know."
+   },
+   {
+    "t": 23.2,
+    "who": "fen",
+    "text": "Don't tell anyone I let you do this."
+   }
+  ],
+  "cues": []
+ },
+ "storySol": {
+  "id": "storySol",
+  "length": 37,
+  "letterbox": true,
+  "cast": [
+   {
+    "who": "sol",
+    "at": {
+     "ref": {
+      "npc": "sol"
+     }
+    },
+    "motion": "sit"
+   }
+  ],
+  "camera": [
+   {
+    "t": 0,
+    "eye": {
+     "ref": "player",
+     "right": 0.7,
+     "fwd": 0
+    },
+    "look": {
+     "ref": {
+      "npc": "sol"
+     },
+     "up": 1
+    }
+   },
+   {
+    "t": 20,
+    "eye": {
+     "ref": "player",
+     "right": 0.45,
+     "fwd": 0.2
+    },
+    "look": {
+     "ref": {
+      "npc": "sol"
+     },
+     "up": 1
+    }
+   },
+   {
+    "t": 35.5,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 3
+    }
+   },
+   {
+    "t": 37,
+    "eye": {
+     "ref": "player"
+    },
+    "look": {
+     "ref": "player",
+     "fwd": 3
+    }
+   }
+  ],
+  "marks": [
+   {
+    "who": "sol",
+    "t": 0,
+    "face": {
+     "ref": "player"
+    }
+   }
+  ],
+  "lines": [
+   {
+    "t": 1.2,
+    "who": "sol",
+    "text": "Stay there. Just there. I will say it once."
+   },
+   {
+    "t": 4.7,
+    "who": "sol",
+    "text": "Six pages. Not one of them was left where you'd look."
+   },
+   {
+    "t": 8.6,
+    "who": "sol",
+    "text": "I watched where they went. Nobody looks at the man who never talks."
+   },
+   {
+    "t": 13.7,
+    "who": "sol",
+    "text": "Two stayed in the camp, with people who go quiet when you come near."
+   },
+   {
+    "t": 19.1,
+    "who": "sol",
+    "text": "Two were shut away, in places that open only on certain nights."
+   },
+   {
+    "t": 23.3,
+    "who": "sol",
+    "text": "And two went where no runner had ever walked."
+   },
+   {
+    "t": 27.1,
+    "who": "you",
+    "text": "Why tell me now?"
+   },
+   {
+    "t": 29.2,
+    "who": "sol",
+    "text": "You went out there for one of ours. That counts."
+   },
+   {
+    "t": 33.9,
+    "who": "sol",
+    "text": "Don't thank me. Use it."
+   }
+  ],
+  "cues": []
+ }
+}
