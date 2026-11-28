@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { awareIn } from '../render/gfx/aware';
 import { YARD_HALF } from '../render/gfx/paint/baseMask';
 import { PAINT_NAMES } from '../render/gfx/painters';
 import { presetValues, type GraphicsValues, type Preset } from '../render/gfx/settings';
@@ -54,11 +53,13 @@ const exhibits: Exhibit[] = Object.entries(modules)
   })
   .sort((a, b) => a.name.localeCompare(b.name));
 
-/** One exhibit's scene: the kit, the ground slab and the exhibit's root. */
+/**
+ * One exhibit's scene: the kit, the ground slab and the exhibit's root. The scene tells the root's aware things the
+ * values as they join it and the sky at each applySky (the scene hooks).
+ */
 interface Stage {
   exhibit: Exhibit;
   view: SceneKit;
-  aware: ReturnType<typeof awareIn>;
   dispose(): void;
 }
 
@@ -97,21 +98,17 @@ async function run(): Promise<void> {
     ground.name = 'ground';
     const root = exhibit.build({ values });
     view.scene.add(ground, root);
-    return { exhibit, view, aware: awareIn(root), dispose: () => view.dispose() };
+    return { exhibit, view, dispose: () => view.dispose() };
   });
 
   /** Puts `stage` in the light of `time` and the camera at its exhibit's eye; its shaders are compiled when this resolves. */
   const show = async (stage: Stage, time: LookTime): Promise<void> => {
-    const { view, exhibit, aware } = stage;
+    const { view, exhibit } = stage;
     const sky = skyAt(LOOK_TIMES[time]);
     applySky(sky, view.lights, view.scene);
     view.sunDir.copy(sky.sunDir);
     view.fitFarToFog(sky.fogFar);
     view.followShadow(exhibit.target[0], exhibit.target[2]);
-    for (const a of aware) {
-      a.graphics?.(values);
-      a.sky?.(sky);
-    }
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
     view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
     await compileInSky(view, sky);

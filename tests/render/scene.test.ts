@@ -20,7 +20,17 @@ import { makeTextures } from '../../src/render/textures';
 import { createWorld } from '../../src/core/world';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt, type Sky } from '../../src/render/sky';
+import { makeAware } from '../../src/render/gfx/aware';
+import { Surfaces, sessionSurfaces } from '../../src/render/gfx/surfaces';
+import { setKey } from '../../src/render/gfx/paint/sets';
+import { ATTIRE_LAYERS } from '../../src/render/gfx/paint/peopleSets';
+import { LEAF_SHARE, buildTree } from '../../src/render/base/trees';
+import { BODY_IDS } from '../../src/people/bodies';
+import type { NpcPose } from '../../src/people/routine';
+import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
+import { PeopleView } from '../../src/render/people';
 import { fakeRenderer } from './fakeRenderer';
+import { RIG_BONES, synthBody } from './synthBody';
 
 /** What createRenderer asked of the WebGL context: Node has none, so the renderer is a stand-in that records it. */
 const made = vi.hoisted(() => ({ params: [] as unknown[], fogFirst: [] as boolean[] }));
@@ -69,6 +79,38 @@ vi.mock('../../src/render/gfx/envLight', async (orig) => {
       };
     },
   };
+});
+
+/**
+ * The session's texture sets (gfx/surfaces) on a bank of this file's own: Node has no session bank, so the real
+ * sessionSurfaces() would hold stand-ins and ask for nothing. Its worker answers at once with bytes of the key's size,
+ * each answer recorded in `paints`, and the uploads wait for the frames a test runs (`frames`).
+ */
+const setsBank = vi.hoisted(() => ({
+  frames: [] as (() => void)[],
+  paints: [] as string[],
+  bank: null as null | import('../../src/render/gfx/textureBank').TextureBank,
+}));
+vi.mock('../../src/render/gfx/surfaces', async (orig) => {
+  const real = await orig<typeof import('../../src/render/gfx/surfaces')>();
+  const { TextureBank } = await import('../../src/render/gfx/textureBank');
+  const { paintShape } = await import('../../src/render/gfx/painters');
+  let t = 0;
+  const bank = new TextureBank({
+    cache: Promise.resolve(null),
+    worker: () => ({
+      paint: async (key) => {
+        setsBank.paints.push(key);
+        const { w, h, maps } = paintShape(key);
+        return new Uint8Array(w * h * 4 * maps);
+      },
+      close: () => {},
+    }),
+    now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => setsBank.frames.push(fn),
+  });
+  setsBank.bank = bank;
+  let session: InstanceType<typeof real.Surfaces> | null = null;
+  return { ...real, sessionSurfaces: () => (session ??= new real.Surfaces('high', bank)) };
 });
 
 describe('the camera\'s far plane follows the fog', () => {
@@ -1013,6 +1055,200 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.dispose();
       expect(baker.maps.map((m) => m.disposed)).toEqual([1, 1, 1]);
       expect(kit.scene.environment).toBeNull();
+    });
+  });
+
+  describe('the scene hooks: what the scene draws hears the graphics values and the sky (stage 2 Task 12)', () => {
+    const DESKTOP = DEVICE;
+    const NIGHT = skyAt({ day: 1, phase: 'night', t: 60 });
+    /** The scene's own listeners of each kind, as three's EventDispatcher holds them. */
+    const listeners = (o: THREE.Object3D): Record<string, number> =>
+      Object.fromEntries(Object.entries((o as unknown as { _listeners?: Record<string, unknown[]> })._listeners ?? {}).map(([k, v]) => [k, v.length]));
+
+    test('an aware thing hears the graphics values when it is added and when they change, and the sky at each applySky', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
+      const thing = makeAware(new THREE.Group(), { graphics: (v) => heard.push(`g:${v.grass}`), sky: (s) => heard.push(`s:${s.night}`) });
+      kit.scene.add(new THREE.Group().add(thing));
+      expect(heard).toEqual(['g:normal']);
+      applySky(skyAt({ day: 1, phase: 'night', t: 60 }), kit.lights, kit.scene); expect(heard.at(-1)).toMatch(/^s:/);
+      kit.applyGraphics(presetValues('low', DESKTOP), 1); expect(heard.at(-1)).toBe('g:short');
+      // The legacy row's way in is applyGraphics too, and the sky is the one applySky was given.
+      kit.setQuality('medium', 1); expect(heard.at(-1)).toBe('g:normal');
+      applySky(NIGHT, kit.lights, kit.scene); expect(heard.at(-1)).toBe(`s:${NIGHT.night}`);
+      kit.dispose();
+    });
+
+    test('a thing taken out of the scene hears no more; a second scene keeps its own list', () => {
+      const a = rig(presetValues('high', DESKTOP)).kit, b = rig(presetValues('low', DESKTOP)).kit;
+      const heard: string[] = [], hear = (who: string) => ({
+        graphics: (v: Readonly<{ grass: string }>) => heard.push(`${who} g:${v.grass}`),
+        sky: (s: Sky) => heard.push(`${who} s:${s.night}`),
+      });
+      const one = new THREE.Group().add(makeAware(new THREE.Group(), hear('one')));
+      const two = makeAware(new THREE.Group(), hear('two'));
+      a.scene.add(one);
+      b.scene.add(two);
+      expect(heard.splice(0)).toEqual(['one g:normal', 'two g:short']); // each hears its own scene's values
+      applySky(NIGHT, a.lights, a.scene);
+      b.applyGraphics(presetValues('high', DESKTOP), 1);
+      expect(heard.splice(0)).toEqual([`one s:${NIGHT.night}`, 'two g:normal']);
+      a.scene.remove(one);
+      applySky(NIGHT, a.lights, a.scene);
+      a.applyGraphics(presetValues('low', DESKTOP), 1);
+      expect(heard).toEqual([]); // out of the scene: nothing
+      a.scene.add(one); // back: the values in force at once, and the sky again
+      applySky(NIGHT, a.lights, a.scene);
+      expect(heard.splice(0)).toEqual(['one g:short', `one s:${NIGHT.night}`]);
+      b.scene.add(one); // moved to the second scene: three takes it out of the first, which hears it go
+      expect(heard.splice(0)).toEqual(['one g:normal']);
+      applySky(NIGHT, a.lights, a.scene);
+      expect(heard).toEqual([]);
+      applySky(NIGHT, b.lights, b.scene);
+      expect(heard.splice(0)).toEqual([`two s:${NIGHT.night}`, `one s:${NIGHT.night}`]);
+      // Disposed, a scene hears nothing come or go, and tells nothing.
+      a.dispose();
+      a.scene.add(new THREE.Group().add(makeAware(new THREE.Group(), hear('late'))));
+      expect(heard).toEqual([]);
+      b.dispose();
+    });
+
+    test('the contract, pinned: a thing added under a group already in the scene is never heard, until its root joins again', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
+      const root = new THREE.Group();
+      kit.scene.add(root);
+      root.add(makeAware(new THREE.Group(), { graphics: (v) => heard.push(`g:${v.grass}`), sky: (s) => heard.push(`s:${s.night}`) }));
+      kit.applyGraphics(presetValues('low', DESKTOP), 1);
+      applySky(NIGHT, kit.lights, kit.scene);
+      // Deliberate: three tells only the direct parent, so only the scene's own children are walked (gfx/aware's contract).
+      expect(heard).toEqual([]);
+      kit.scene.add(root); // the root joining again (three takes it out first) is what brings it in
+      expect(heard).toEqual(['g:short']);
+      kit.dispose();
+    });
+
+    test('a thing is told once per applySky however many times it is called: nothing stacks', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), n = { sky: 0, graphics: 0 };
+      const group = new THREE.Group().add(makeAware(new THREE.Group(), { graphics: () => void n.graphics++, sky: () => void n.sky++ }));
+      kit.scene.add(group);
+      expect(n).toEqual({ sky: 0, graphics: 1 });
+      const before = listeners(kit.scene);
+      const low = presetValues('low', DESKTOP), high = presetValues('high', DESKTOP);
+      for (let i = 0; i < 1000; i++) applySky(NIGHT, kit.lights, kit.scene);
+      for (let i = 0; i < 1000; i++) kit.applyGraphics(i % 2 === 0 ? low : high, 1);
+      expect(n).toEqual({ sky: 1000, graphics: 1001 });
+      expect(listeners(kit.scene)).toEqual(before); // no listener added by a call
+      // Taken out and put back, again and again: told once a call, never twice.
+      for (let i = 0; i < 50; i++) {
+        kit.scene.remove(group);
+        kit.scene.add(group);
+      }
+      kit.scene.add(group); // added again where it is: three takes it out first
+      n.sky = n.graphics = 0;
+      applySky(NIGHT, kit.lights, kit.scene);
+      kit.applyGraphics(low, 1);
+      expect(n).toEqual({ sky: 1, graphics: 1 });
+      expect(listeners(kit.scene)).toEqual(before);
+      kit.dispose();
+    });
+
+    /** Runs the sets' frames until the session's surfaces settle (the fake worker answers at once). */
+    const settleSets = async (): Promise<void> => {
+      let done = false;
+      void sessionSurfaces().settled().then(() => { done = true; });
+      for (let i = 0; i < 400 && !done; i++) {
+        for (const fn of setsBank.frames.splice(0)) fn();
+        await new Promise<void>((go) => setImmediate(go));
+      }
+      expect(done, 'the sets settled').toBe(true);
+    };
+
+    test('Texture quality reaches the session\'s surfaces', async () => {
+      const surfaces = sessionSurfaces(), bank = setsBank.bank!;
+      surfaces.useRenderer({ initTexture: (t) => t.onUpdate?.(t) }); // uploaded as they take their bytes, as three does
+      try {
+        const { kit } = rig(presetValues('high', DESKTOP)); // High first, whatever the session's surfaces were left at, so the attire is asked at High
+        const attire = surfaces.layers('attire'), side = (q: 'low' | 'high') => Number(setKey('attire', q).split('@')[1]);
+        await settleSets();
+        expect(side('high')).toBe(512);
+        expect(attire.map.value.image).toMatchObject({ width: 512, height: 512, depth: ATTIRE_LAYERS.length });
+        expect(bank.ready('attire@512')!.length).toBe(512 * 2560 * 4 * 3); // 15.7 MB in the bank at High
+        setsBank.paints.length = 0;
+        kit.applyGraphics(presetValues('low', DESKTOP), 1);
+        await settleSets();
+        // Low's size, asked for and shown: 256 a side, five layers, a map's data Low's texel count.
+        expect(side('low')).toBe(256);
+        expect(setsBank.paints).toContain('attire@256');
+        expect(bank.ready('attire@256')!.length).toBe(256 * 1280 * 4 * 3);
+        for (const tex of [attire.map.value, attire.normalMap.value, attire.roughnessMap.value]) {
+          expect(tex.image).toMatchObject({ width: 256, height: 256, depth: ATTIRE_LAYERS.length });
+          expect(tex.image.data!.length).toBe(256 * 256 * ATTIRE_LAYERS.length * 4);
+        }
+        expect(bank.ready('attire@512')).toBeNull(); // High's bytes let go once Low's are in (P18)
+        // A set asked for from now on is asked for at Low's size too: the session's surfaces are at Low.
+        surfaces.set('bark');
+        await settleSets();
+        expect(setsBank.paints).toContain(setKey('bark', 'low'));
+        expect(setsBank.paints).not.toContain(setKey('bark', 'high'));
+        kit.dispose();
+      } finally {
+        surfaces.useRenderer(null);
+      }
+    });
+
+    /** The synthetic kit people.test uses: every body rigged with a face, and a clip for every motion. */
+    function peopleKit(): CharacterKit {
+      const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+      const clip = (name: string) => new THREE.AnimationClip(name, 1, [
+        new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
+        ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
+      ]);
+      return {
+        bodies: new Map(BODY_IDS.map((id) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))])),
+        clips: new Map(motions.map((m) => [m, clip(m)])),
+      };
+    }
+
+    test('a preset change during a run reaches the people\'s face distance', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      const people = new PeopleView();
+      people.setKit(peopleKit());
+      kit.scene.add(people);
+      const eye = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 130);
+      eye.position.set(0, CONFIG.PLAYER.eye, 0);
+      eye.updateMatrixWorld(true);
+      /** Rook alone, `dist` m ahead: his face's fade (0 with no face put), the old tier held at Medium's 15 m throughout. */
+      const fadeAt = (dist: number): number => {
+        const rook: NpcPose = { id: 'rook', x: 0, z: -dist, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
+        people.update([rook], eye, 1 / 60, 'medium');
+        if (people.faces.mesh.count === 0) return 0;
+        return (people.faces.mesh.geometry.getAttribute('aBlinkFade') as THREE.InstancedBufferAttribute).getY(0);
+      };
+      const faces = (['low', 'high', 'low'] as const).map((p) => presetValues(p, DESKTOP).faces);
+      expect(faces).toEqual([8, 25, 8]);
+      expect([fadeAt(24.5), fadeAt(25)]).toEqual([0.5, 0]); // told High's 25 m on joining the scene, not the tier's
+      for (const [i, p] of (['low', 'high', 'low'] as const).entries()) {
+        kit.applyGraphics(presetValues(p, DESKTOP), 1);
+        expect([fadeAt(faces[i] - 0.5), fadeAt(faces[i]), fadeAt(faces[i] - 1)]).toEqual([0.5, 0, 1]);
+      }
+      kit.dispose();
+    });
+
+    test('a preset change reaches the trees\' detail', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      const tree = buildTree('pine', new Surfaces('high', null)), heard: string[] = [];
+      const leaves = tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+      const cards = leaves.geometry.index!.count / 6;
+      kit.scene.add(tree, makeAware(new THREE.Group(), { graphics: (v) => heard.push(v.detail) }));
+      const shown = (): number => leaves.geometry.drawRange.count / 6;
+      expect(shown()).toBe(Math.round(LEAF_SHARE.far[0] * cards)); // High's detail on joining the scene
+      for (const p of ['low', 'medium', 'high', 'low'] as const) {
+        const { detail } = presetValues(p, DESKTOP);
+        kit.applyGraphics(presetValues(p, DESKTOP), 1);
+        expect(heard.at(-1)).toBe(detail);
+        expect(shown()).toBe(Math.round(LEAF_SHARE[detail][0] * cards));
+      }
+      expect(heard).toEqual(['far', 'near', 'medium', 'far', 'near']);
+      kit.dispose();
     });
   });
 });

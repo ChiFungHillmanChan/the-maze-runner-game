@@ -53,7 +53,10 @@ const exhibits: Exhibit[] = Object.entries(modules)
   })
   .sort((a, b) => a.name.localeCompare(b.name));
 
-/** One exhibit's scene: the kit and the exhibit's root. */
+/**
+ * One exhibit's scene: the kit and the exhibit's root, and the root's aware things, which the page tells where the eye
+ * is; the scene tells them the values as they join it and the sky at each applySky (the scene hooks).
+ */
 interface Stage {
   exhibit: Exhibit;
   view: SceneKit;
@@ -102,17 +105,13 @@ async function run(): Promise<void> {
    * compiled when this resolves.
    */
   const show = async (stage: Stage, time: LookTime, lantern: boolean): Promise<void> => {
-    const { view, exhibit, aware } = stage;
+    const { view, exhibit } = stage;
     const sky = skyAt(LOOK_TIMES[time]);
     applySky(sky, view.lights, view.scene);
     view.sunDir.copy(sky.sunDir);
     view.fitFarToFog(sky.fogFar);
     view.setLantern(lantern);
     view.followShadow(exhibit.target[0], exhibit.target[2]);
-    for (const a of aware) {
-      a.graphics?.(values);
-      a.sky?.(sky);
-    }
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
     view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
     await compileInSky(view, sky);

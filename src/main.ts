@@ -24,7 +24,7 @@ import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
 import { loadGraphics, type Device } from './render/gfx/settings';
 import { loadPlan, warmWhenIdle } from './render/gfx/startup';
-import { sessionSurfaces } from './render/gfx/surfaces';
+import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
@@ -128,6 +128,11 @@ if (chipClass === 'software') {
   graphics.capSession('low'); // whatever the choice, for this session only: a real graphics card gets the choice back (R22k)
   loadNotice = SOFTWARE_NOTICE;
 }
+// The sets the game draws at the Texture quality chosen, once the chip and the crash guard have had their say: Surfaces
+// takes it before anything asks, and the sets queue behind the painted textures in this same task, so they paint from the
+// page's start and Low never paints High's first. A later change of the chosen quality (the load test, the first-start
+// card, the title's menu, a harness's preset) is followed the same way.
+followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 /**
