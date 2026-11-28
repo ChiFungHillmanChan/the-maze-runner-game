@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, test, vi } from 'vitest';
 import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
-import { FINISH_LOOK, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
+import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { fakeRenderer } from '../fakeRenderer';
@@ -615,5 +615,297 @@ describe('the Finish', () => {
     expect([f.sceneTarget!.width, f.sceneTarget!.height]).toEqual([1920, 1080]);
     expect(fr.draws.at(-1)?.target).toBeNull(); // and the frame reached the canvas
     expect((f.passes!.ao as GTAOPass).depthTexture).toBe(f.sceneTarget!.depthTexture); // the new target's depth
+  });
+
+  // hold and restore (R6-1): the graphics test draws through the session's one Finish, and gives it back as it found it.
+
+  /** The pass and output draws `act` made: a pass quad has a material, a scene none. */
+  const passDrawsOf = (fr: ReturnType<typeof fakeRenderer>, act: () => void): Drawn[] => {
+    const from = fr.draws.length;
+    act();
+    return fr.draws.slice(from).filter((d) => materialOf(d) !== undefined);
+  };
+  const noMaterials = (): Set<THREE.Material> => new Set<THREE.Material>();
+  /** Another scene draws through the Finish a while: its own binding, plan, size, compile and frame. */
+  function drawOther(f: Finish, plan = finishPlan(medium, medium, true)): THREE.Scene {
+    const other = new THREE.Scene();
+    f.bind(other, new THREE.PerspectiveCamera(), { night: 1, dim: 0.5, sun: 0 });
+    f.setSize(640, 360);
+    f.apply(plan);
+    f.compile(noMaterials);
+    f.draw(() => {});
+    return other;
+  }
+
+  test('R6-1: restore puts back what hold found: the run, its camera and light, its plan, its size and how far its compiles got', () => {
+    const { f, fr, scene, light } = rig();
+    const camera = new THREE.PerspectiveCamera();
+    f.bind(scene, camera, light);
+    f.setSize(1920, 1080);
+    const plan = finishPlan(high, high, true);
+    f.apply(plan);
+    f.compile(noMaterials); // the run's first compile: the passes warmed
+    const held = f.hold();
+    expect(held.bound).toEqual({ scene, camera, light });
+    expect(held.bound!.scene).toBe(scene);
+    expect([held.plan, held.width, held.height, held.runCompiled, held.passesDue]).toEqual([plan, 1920, 1080, true, false]);
+    const other = drawOther(f, finishPlan({ ...high, smoothing: false }, high, true)); // a target made anew, at another size
+    expect(f.hold().bound!.scene).toBe(other);
+    f.restore(held);
+    const back = f.hold();
+    expect(back.bound!.scene).toBe(scene);
+    expect(back.bound!.camera).toBe(camera);
+    expect(back.bound!.light).toBe(light);
+    expect(back.plan).toBe(plan);
+    expect([back.width, back.height, back.runCompiled, back.passesDue]).toEqual([1920, 1080, true, false]);
+    expect((f.passes!.ao as GTAOPass).camera).toBe(camera); // GTAO reads the run's camera again
+    expect(f.sceneTarget!.samples).toBe(4);
+    expect([f.sceneTarget!.width, f.sceneTarget!.height]).toEqual([1920, 1080]);
+    expect(passDrawsOf(fr, () => f.compile(noMaterials))).toEqual([]); // nothing re-warms: the passes' programs stand
+  });
+
+  test('R6-1: a hold of nothing bound restores to nothing bound, its plan back and every target freed', () => {
+    const { r } = rig();
+    const f = Finish.for(fakeRenderer().renderer); // a fresh one: nothing bound yet
+    expect(Finish.for(r)).not.toBe(f);
+    const held = f.hold();
+    expect(held.bound).toBeNull();
+    drawOther(f, finishPlan(high, high, true));
+    const target = f.sceneTarget!;
+    const freed = vi.fn();
+    target.addEventListener('dispose', freed);
+    f.restore(held);
+    expect(f.hold().bound).toBeNull();
+    expect(f.plan).toBe(held.plan);
+    expect(f.sceneTarget).toBeNull();
+    expect(freed).toHaveBeenCalled();
+    expect(f.passes).not.toBeNull(); // the passes are kept for the session
+  });
+
+  // R6-7: the graphics test compiles in steps, each a task of its own on the title, and a run's compile while it holds
+  // the Finish is the run's.
+
+  test('R6-7: within compileQuads a numbered quad compiles its own mesh, for the target in use, and draws nothing', async () => {
+    const fr = fakeRenderer();
+    const r = fr.renderer;
+    const material = new THREE.ShaderMaterial();
+    const numbered = vi.fn();
+    const quad = new NumberedQuad(material, numbered);
+    const mesh = (quad as unknown as { _mesh: unknown })._mesh; // three's FullScreenQuad draws this: a rename fails here
+    expect(mesh).toBeInstanceOf(THREE.Mesh);
+    const target = new THREE.WebGLRenderTarget(4, 4);
+    r.setRenderTarget(target);
+    const ready = compileQuads(r, () => quad.render(r));
+    expect(fr.draws).toEqual([]);
+    expect(numbered).not.toHaveBeenCalled();
+    expect(fr.compileAsyncOf).toEqual([mesh]);
+    expect((mesh as THREE.Mesh).material).toBe(material);
+    expect(fr.compileAsyncs).toEqual([target]);
+    await expect(ready).resolves.toBeDefined();
+    quad.render(r); // outside it, a draw as ever, numbered
+    expect(fr.draws.map((d) => d.scene)).toEqual([mesh]);
+    expect(numbered).toHaveBeenCalledOnce();
+  });
+
+  test('R6-7: compileSteps is compile\'s work in four steps: the scene, the passes\' programs ahead with none drawn, the warm-up\'s draws, the shadow warm draw', async () => {
+    // compile's own work, on a twin, to compare with
+    const twin = rig();
+    twin.scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    twin.f.apply(finishPlan(high, high, true));
+    twin.f.setSize(1920, 1080);
+    twin.r.shadowMap.enabled = true;
+    twin.f.compile(noMaterials);
+    const twinPasses = twin.fr.draws.filter((d) => materialOf(d) !== undefined).map((d) => d.material!.type + d.material!.uuid.length);
+
+    const { f, fr, r, scene } = rig();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    const plain = vi.fn(() => r.compileAsync(scene, new THREE.PerspectiveCamera()));
+    // What each compileAsync was asked for, as it was asked: a quad's mesh takes each pass's material in turn.
+    const asked: { material: unknown; into: THREE.WebGLRenderTarget | null }[] = [];
+    const compileAsync = r.compileAsync.bind(r);
+    r.compileAsync = (o, c) => {
+      asked.push({ material: (o as THREE.Mesh).material, into: r.getRenderTarget() });
+      return compileAsync(o, c);
+    };
+    const steps = f.compileSteps(plain);
+    expect(steps).toHaveLength(4);
+    expect(plain).not.toHaveBeenCalled(); // nothing till a step runs
+
+    await steps[0]();
+    expect(plain).toHaveBeenCalledOnce();
+    expect(fr.compileAsyncs).toEqual([f.sceneTarget]); // for the scene target, as compile's
+    expect(fr.draws).toEqual([]);
+    expect(r.getRenderTarget()).toBeNull();
+    expect(f.hold().runCompiled).toBe(true);
+
+    const from = asked.length;
+    await steps[1]();
+    expect(fr.draws).toEqual([]); // the passes' programs compile, and nothing is drawn
+    const ahead = asked.slice(from).map((a) => a.material);
+    const aheadInto = asked.slice(from).map((a) => a.into);
+    expect(ahead.length).toBeGreaterThan(5);
+    expect(r.getRenderTarget()).toBeNull();
+
+    await steps[2]();
+    const drawn = fr.draws.filter((d) => materialOf(d) !== undefined);
+    // the warm-up's draws, each material compiled ahead for the very target it draws into, in the same order
+    expect(drawn.map((d) => d.material)).toEqual(ahead);
+    expect(drawn.map((d) => d.target)).toEqual(aheadInto);
+    expect(drawn.map((d) => d.material!.type + d.material!.uuid.length)).toEqual(twinPasses); // the same as compile's
+    expect(drawn.some((d) => d.target === null)).toBe(false); // never the canvas
+    expect(f.hold().passesDue).toBe(false);
+    expect(fr.draws.some((d) => d.scene === scene)).toBe(false);
+
+    await steps[3]();
+    const warm = fr.draws.filter((d) => d.scene === scene);
+    expect(warm).toHaveLength(1); // the shadow pass's warm draw, offscreen
+    expect([warm[0].target!.width, warm[0].target!.height]).toEqual([1, 1]);
+    expect(r.getRenderTarget()).toBeNull();
+
+    // a second round finds the work done: the scene compiles again, and no pass, no warm draw
+    const after = fr.draws.length;
+    for (const step of f.compileSteps(plain)) await step();
+    expect(fr.draws.length).toBe(after);
+    expect(plain).toHaveBeenCalledTimes(2);
+  });
+
+  test('R6-7: on the direct route compileSteps compiles for the canvas, and warms no pass', async () => {
+    const { f, fr, r, scene } = rig();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    f.apply(finishPlan(low, low, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    for (const step of f.compileSteps(() => r.compileAsync(scene, new THREE.PerspectiveCamera()))) await step();
+    expect(fr.compileAsyncs).toEqual([null]);
+    expect(fr.draws.filter((d) => materialOf(d) !== undefined)).toEqual([]);
+    expect(fr.draws.filter((d) => d.scene === scene)).toHaveLength(1); // the shadow warm draw
+  });
+
+  test('R6-7: lent, a compile is the run\'s: for its route and its shadows, drawing nothing; the run\'s scene is warmed at restore, never the drawer\'s', async () => {
+    for (const [runPlan, drawerPlan] of [[finishPlan(high, high, true), finishPlan(low, low, true)], [finishPlan(low, low, true), finishPlan(high, high, true)]]) {
+      const { f, fr, r, scene, light } = rig();
+      const camera = new THREE.PerspectiveCamera();
+      const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+      scene.add(mesh());
+      f.bind(scene, camera, light);
+      f.setSize(1920, 1080);
+      f.apply(runPlan);
+      r.shadowMap.enabled = true;
+      f.compile(noMaterials); // the run's first: warmed
+      // the test takes it, on its own preset, with the shadows off
+      const test = new THREE.Scene();
+      test.add(mesh());
+      const held = f.lend(test, new THREE.PerspectiveCamera(), FULL_LIGHT);
+      expect(f.hold().bound!.scene).toBe(test);
+      f.apply(drawerPlan);
+      f.setSize(640, 360);
+      r.shadowMap.enabled = false;
+      for (const step of f.compileSteps(noMaterials as () => never)) await step();
+      // the people's kit comes into the run meanwhile, and compiles
+      scene.add(mesh());
+      let release = (): void => {};
+      const seen: { into: THREE.WebGLRenderTarget | null; shadows: boolean }[] = [];
+      const kit = f.compile(() => {
+        seen.push({ into: r.getRenderTarget(), shadows: r.shadowMap.enabled });
+        return new Promise<void>((done) => { release = done; });
+      });
+      expect(seen).toHaveLength(1);
+      if (runPlan.route === 'passes') expect(seen[0].into).not.toBeNull(); // the run draws into a target: so is it compiled
+      else expect(seen[0].into).toBeNull(); // the run draws on the canvas
+      expect(seen[0].shadows).toBe(true); // as the run has them
+      expect(r.shadowMap.enabled).toBe(false); // and the test's put back
+      expect(r.getRenderTarget()).toBeNull();
+      const warms = (s: THREE.Scene): number => fr.draws.filter((d) => d.scene === s).length;
+      const testWarms = warms(test);
+      release();
+      await kit;
+      expect(warms(scene)).toBe(1); // not yet: the run is not bound
+      expect(warms(test)).toBe(testWarms); // and the test's scene is never warmed for it
+      r.shadowMap.enabled = true; // the test puts back the renderer, then the Finish
+      f.restore(held);
+      await Promise.resolve();
+      expect(warms(scene)).toBe(2); // the run's kit, warmed for the run
+      expect(warms(test)).toBe(testWarms);
+      expect(f.hold().bound!.scene).toBe(scene);
+    }
+  });
+
+  test('fix round 1, I-1: a run\'s compile in flight when the Finish is lent warms the run\'s scene, once it is the run\'s again', async () => {
+    for (const resolves of ['while lent', 'after restore'] as const) {
+      const { f, fr, r, scene, light } = rig();
+      const camera = new THREE.PerspectiveCamera();
+      const mesh = (): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+      scene.add(mesh());
+      f.bind(scene, camera, light);
+      f.setSize(1920, 1080);
+      f.apply(finishPlan(high, high, true));
+      r.shadowMap.enabled = true;
+      f.compile(noMaterials); // the run's first: warmed within the call
+      const warms = (s: THREE.Object3D): number => fr.draws.filter((d) => d.scene === s).length;
+      expect(warms(scene)).toBe(1);
+      // The people's kit arrives and compiles; the same moment lets Test again go on, which lends the Finish before
+      // compileAsync resolves.
+      scene.add(mesh());
+      let release = (): void => {};
+      const kit = f.compile(() => new Promise<void>((done) => { release = done; }));
+      const test = new THREE.Scene();
+      test.add(mesh());
+      const held = f.lend(test, new THREE.PerspectiveCamera(), FULL_LIGHT);
+      if (resolves === 'while lent') {
+        release();
+        await kit;
+        await Promise.resolve();
+        expect(warms(scene), resolves).toBe(1); // not while lent: the test's scene is bound
+      }
+      f.restore(held);
+      if (resolves === 'after restore') {
+        await Promise.resolve();
+        expect(warms(scene), resolves).toBe(1); // not before compileAsync resolves
+        release();
+        await kit;
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(warms(scene), resolves).toBe(2); // the kit's figures, warmed for the run
+      expect(warms(test), resolves).toBe(0); // and never the test's scene for it
+    }
+  });
+
+  test('R6-7: a bind ends the lending (isLent): a compile after it is that run\'s own', () => {
+    const { f, fr, r, light } = rig();
+    f.apply(finishPlan(high, high, true));
+    f.setSize(1920, 1080);
+    r.shadowMap.enabled = true;
+    const held = f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), FULL_LIGHT);
+    expect(f.isLent(held)).toBe(true);
+    const next = new THREE.Scene();
+    next.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    f.bind(next, new THREE.PerspectiveCamera(), light);
+    expect(f.isLent(held)).toBe(false);
+    let into: THREE.WebGLRenderTarget | null = null;
+    f.compile(() => {
+      into = r.getRenderTarget();
+      return new Set<THREE.Material>();
+    });
+    expect(fr.draws.filter((d) => d.scene === next)).toHaveLength(1); // its first compile, warmed within the call
+    expect(into).toBe(f.sceneTarget); // for its own scene target, as compile's
+  });
+
+  test('R6-1: restore never calls warmed what is not: passes due when it let go are still due', () => {
+    const { f, fr, scene, light } = rig();
+    f.bind(scene, new THREE.PerspectiveCamera(), light);
+    f.setSize(1920, 1080);
+    f.apply(finishPlan(high, high, true));
+    f.compile(noMaterials);
+    const held = f.hold();
+    expect(held.passesDue).toBe(false);
+    drawOther(f);
+    f.contextRestored(); // the programs went: the next compile must build them again
+    f.restore(held);
+    expect(f.hold().passesDue).toBe(true);
+    expect(passDrawsOf(fr, () => f.compile(noMaterials)).length).toBeGreaterThan(0);
   });
 });

@@ -3,7 +3,9 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass } from './finishPasses';
+import {
+  FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, compileQuads, gradePass, numberDraws, vignetteFor, type LightShare, type QuadPass,
+} from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
 import { ShadowWarm } from './shadowWarm';
 
@@ -36,6 +38,25 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 }
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
+
+/**
+ * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
+ * bound, the plan in force, the size, and how far the run's compiles have got.
+ */
+export interface FinishHold {
+  /** bind's scene, camera and light share; null while nothing is bound. */
+  readonly bound: { readonly scene: THREE.Scene; readonly camera: THREE.PerspectiveCamera; readonly light: Readonly<LightShare> } | null;
+  readonly plan: FinishPlan;
+  /** The drawing buffer's size the targets follow. */
+  readonly width: number;
+  readonly height: number;
+  /** The bound run has compiled: a compile now is a later one (see compile). */
+  readonly runCompiled: boolean;
+  /** The next compile on the passes route warms the passes (see compile). */
+  readonly passesDue: boolean;
+  /** The renderer's shadow map switch, which the run's programs are built for (a lent compile builds them so, R6-7). */
+  readonly shadows: boolean;
+}
 
 /** Whether `v` is a promise: compileAsync's, as against the plain compile's set of materials. */
 function isPromise(v: unknown): v is PromiseLike<unknown> {
@@ -99,6 +120,13 @@ export class Finish {
    * the passes or the output pass are made. Their programs are built then, so later compiles skip the warm-up (fix 2).
    */
   private passesDue = true;
+  /** What the Finish held when lend gave it to another drawer, till restore; null while it is not lent (R6-7). */
+  private lent: FinishHold | null = null;
+  /**
+   * The run's compiles to warm for it at restore: what each compile made while lent returned (compileAsync's promise,
+   * say), and `true` for one in flight at the lend that resolved while lent (warmShadowsAfter).
+   */
+  private lentCompiles: unknown[] = [];
 
   private constructor(private readonly renderer: THREE.WebGLRenderer) {}
 
@@ -134,6 +162,8 @@ export class Finish {
     this.light = light;
     this.runCompiled = false;
     this.passesDue = true;
+    this.lent = null; // bound for good: no longer lent
+    this.lentCompiles = [];
   }
 
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
@@ -147,6 +177,61 @@ export class Finish {
       this.chain.gtao.camera = this.standIn.camera;
     }
     this.light = null;
+    this.lent = null;
+    this.lentCompiles = [];
+  }
+
+  /** What the Finish holds now, for restore to put back (R6-1). Not for the frame loop: it allocates. */
+  hold(): FinishHold {
+    const { scene, camera, light } = this;
+    return {
+      bound: scene !== null && camera !== null && light !== null ? { scene, camera, light } : null,
+      plan: this.current, width: this.width, height: this.height, runCompiled: this.runCompiled, passesDue: this.passesDue,
+      shadows: this.renderer.shadowMap.enabled,
+    };
+  }
+
+  /**
+   * Lends the Finish to another drawer (the graphics test, R6-1) for its own `scene`, bound as bind binds it: returns
+   * what it held, for restore to put back. Till then a compile is the run's, not the drawer's (compile, R6-7): the
+   * drawer compiles through compileSteps. A bind meanwhile (a run taking it) ends the lending.
+   */
+  lend(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>): FinishHold {
+    const held = this.hold();
+    this.bind(scene, camera, light);
+    this.lent = held;
+    return held;
+  }
+
+  /** Whether the Finish is still lent with `held` (lend's): no bind or unbind since. */
+  isLent(held: FinishHold): boolean {
+    return this.lent === held;
+  }
+
+  /**
+   * Puts back what `held` found (R6-1): its plan and size, then its run, bound again, or nothing bound (unbind: every
+   * target freed). The run gets back how far its compiles had got, so a later compile of it is a later one, as before,
+   * and the passes are not warmed again for it; but passes due a warm-up now (made meanwhile and not yet warmed, or a
+   * restored context) are still due one. A compile of the run's while it was lent (its people's kit, say) is a later
+   * one of the run's: its shadow warm draw of the run's scene comes now, once that compile has resolved (R6-7).
+   */
+  restore(held: FinishHold): void {
+    const compiled = this.lentCompiles;
+    this.lent = null;
+    this.lentCompiles = [];
+    this.apply(held.plan);
+    this.setSize(held.width, held.height);
+    if (held.bound === null) {
+      // runCompiled and passesDue stay as the drawer left them: nothing reads them while nothing is bound, and the next
+      // run's bind resets both.
+      this.unbind();
+      return;
+    }
+    const due = this.passesDue;
+    this.bind(held.bound.scene, held.bound.camera, held.bound.light);
+    this.runCompiled = held.runCompiled || compiled.length > 0;
+    this.passesDue = held.passesDue || due;
+    for (const c of compiled) this.warmShadowsAfter(c, false);
   }
 
   /**
@@ -336,8 +421,11 @@ export class Finish {
    * first compile it runs within the call, in NightFlow.warmUp's window. A later compile (the people's kit, a menu
    * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
    * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame.
+   *
+   * While the Finish is lent (lend), a compile is the run's, and compiles for it alone (compileLent, R6-7).
    */
   compile<T>(plain: () => T): T {
+    if (this.lent !== null) return this.compileLent(plain, this.lent);
     const first = !this.runCompiled;
     if (this.current.route === 'direct') {
       const compiled = plain();
@@ -354,29 +442,117 @@ export class Finish {
       const compiled = plain();
       this.runCompiled = true;
       this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
-      if (this.passesDue) this.warmPasses(target);
+      if (this.passesDue) this.warmPasses();
       return compiled;
     } finally {
       r.setRenderTarget(before);
     }
   }
 
-  /** compile's warm-up of the passes and the output pass, into targets of their own (see compile). */
-  private warmPasses(target: THREE.WebGLRenderTarget): void {
+  /**
+   * A compile while the Finish is lent (lend, R6-7): the run's, whose kit came in meanwhile (the people's figures). Its
+   * materials compile as the run draws them: for a render target on its passes route (any: a program's key reads only
+   * whether it draws into one), for the canvas on its direct route, and with the shadow map switched as the run had it,
+   * whatever the drawer has set. Nothing is drawn: the shadow warm draw is the run's scene's, at restore, never the
+   * drawer's scene's, and the passes are the drawer's to warm meanwhile.
+   */
+  private compileLent<T>(plain: () => T, held: FinishHold): T {
     const r = this.renderer;
-    this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
-    this.frame = r.info.render.frame + 1;
-    const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
-    const output = this.output!;
-    output.renderToScreen = false;
-    output.render(r, this.scratch, shown, 0, false);
+    const before = r.getRenderTarget();
+    const shadows = r.shadowMap.enabled;
+    if (held.plan.route === 'direct') r.setRenderTarget(null);
+    else r.setRenderTarget(this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }));
+    r.shadowMap.enabled = held.shadows;
+    try {
+      const compiled = plain();
+      this.lentCompiles.push(compiled);
+      return compiled;
+    } finally {
+      r.shadowMap.enabled = shadows;
+      r.setRenderTarget(before);
+    }
+  }
+
+  /**
+   * compile's work for the binding in force, as steps, for a drawer that must keep the page painting meanwhile (the
+   * graphics test on the title, R6-7): run them in order, each in a task of its own (an idle slice), awaiting what each
+   * returns; the frames drawn after them compile nothing. The steps:
+   * 1. `plain()` (compileAsync: the programs build off the page where the browser can) for the target the scene is drawn into.
+   * 2. On the passes route while the passes are due: every pass's and the output pass's programs, through compileAsync
+   *    too (compileQuads: the warm-up, every quad compiling and none drawing).
+   * 3. Then the warm-up itself (compile's), whose draws find those programs built.
+   * 4. The shadow pass's warm draw of the bound scene, its main-pass programs ready by then.
+   * A step finds the state as it is when it runs: one whose work is done meanwhile does nothing.
+   */
+  compileSteps(plain: () => Promise<unknown>): readonly (() => Promise<unknown> | void)[] {
+    const r = this.renderer;
+    const passesDue = (): boolean => this.current.route === 'passes' && this.passesDue;
+    return [
+      () => {
+        const before = r.getRenderTarget();
+        if (this.current.route === 'passes') {
+          if (this.target === null) this.make();
+          r.setRenderTarget(this.target);
+        }
+        try {
+          const compiled = plain();
+          this.runCompiled = true;
+          return compiled;
+        } finally {
+          r.setRenderTarget(before);
+        }
+      },
+      () => (passesDue() ? this.compilePasses() : undefined),
+      () => {
+        if (!passesDue()) return;
+        const before = r.getRenderTarget();
+        try {
+          this.warmPasses();
+        } finally {
+          r.setRenderTarget(before);
+        }
+      },
+      () => {
+        this.runCompiled = true;
+        if (this.scene !== null && this.camera !== null) this.shadowWarm.warm(r, this.scene, this.camera);
+      },
+    ];
+  }
+
+  /** The warm-up's programs, through compileAsync, none drawn (compileSteps' second step). */
+  private compilePasses(): Promise<unknown> {
+    const r = this.renderer;
+    const before = r.getRenderTarget();
+    try {
+      return compileQuads(r, () => this.runWarmUp());
+    } finally {
+      r.setRenderTarget(before);
+    }
+  }
+
+  /** compile's warm-up of the passes and the output pass, into targets of their own (see compile). */
+  private warmPasses(): void {
+    this.frame = this.renderer.info.render.frame + 1;
+    this.runWarmUp();
     if (!this.current.ao) this.freeAo(); // warmed, but unused: Medium never needs AO's buffers
     this.passesDue = false;
   }
 
+  /** Every pass once, whatever the plan, on the scene target, and the output pass into the 1 x 1 scratch. */
+  private runWarmUp(): void {
+    if (this.target === null) this.make();
+    const target = this.target!;
+    this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
+    const output = this.output!;
+    output.renderToScreen = false;
+    output.render(this.renderer, this.scratch, shown, 0, false);
+  }
+
   /**
    * The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15): `now` (a run's first compile) or
-   * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2).
+   * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2), or
+   * at restore if it resolved while that run had the Finish lent (fix round 1, I-1).
    */
   private warmShadowsAfter(compiled: unknown, now: boolean): void {
     const scene = this.scene, camera = this.camera;
@@ -387,6 +563,8 @@ export class Finish {
     }
     compiled.then(() => {
       if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+      // In flight when the Finish was lent (the people's kit, as Test again begins): the run's, warmed at restore.
+      else if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) this.lentCompiles.push(true);
     }, () => {}); // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
   }
 
