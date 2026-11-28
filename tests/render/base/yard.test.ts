@@ -139,24 +139,30 @@ describe('the yard things', () => {
     const s = new Solid();
     addSeats(s);
     expect(top(s)).toBeCloseTo(SEAT.height, 6);
-    // The story session's re-bake moves SEAT; stand it there and rebuild, as a merge would.
-    vi.resetModules();
-    vi.doMock('../../../src/render/characters', () => ({ SEAT: { height: 0.251, behind: 0.255 } }));
-    const moved = await import('../../../src/render/base/yard');
-    const m = new Solid();
-    moved.addSeats(m);
-    expect(top(m)).toBeCloseTo(0.251, 6);
-    // Every log's middle is SEAT.behind (0.255 now) back from its sitter's feet: the mean of a log's vertices is its middle.
-    const spots = Array.from({ length: PLACE_SLOTS.campfire }, (_, i) => placeSpot('campfire', i));
-    const want = spots.map((sp) => new THREE.Vector2(sp.x - Math.sin(sp.yaw) * 0.255, sp.z + Math.cos(sp.yaw) * 0.255));
-    const sum = want.map(() => new THREE.Vector3());
-    for (const p of allVerts(m)) {
-      let best = 0, d = Infinity;
-      want.forEach((c, i) => { const e = Math.hypot(p.x - c.x, p.z - c.y); if (e < d) { d = e; best = i; } });
-      sum[best].add(new THREE.Vector3(p.x, 0, p.z)).setY(sum[best].y + 1);
+    // The story session's re-bake moves SEAT; stand it at each value and rebuild, as a merge would.
+    for (const [height, behind] of [[0.22, 0.22], [0.251, 0.255]] as const) {
+      vi.resetModules();
+      vi.doMock('../../../src/render/characters', () => ({ SEAT: { height, behind } }));
+      const moved = await import('../../../src/render/base/yard');
+      const m = new Solid();
+      moved.addSeats(m);
+      expect(top(m), `height ${height}`).toBeCloseTo(height, 6);
+      // Grounded at any SEAT: the logs' bottoms sink a centimetre, never float.
+      const low = Math.min(...allVerts(m).map((p) => p.y));
+      expect(low, `height ${height}`).toBeGreaterThanOrEqual(-0.03);
+      expect(low, `height ${height}`).toBeLessThanOrEqual(0.001); // the controller's bound is 0.02; a 1 cm float (the old 0.13 m log at 0.251) must fail too
+      // Every log's middle is SEAT.behind back from its sitter's feet: the mean of a log's vertices is its middle.
+      const spots = Array.from({ length: PLACE_SLOTS.campfire }, (_, i) => placeSpot('campfire', i));
+      const want = spots.map((sp) => new THREE.Vector2(sp.x - Math.sin(sp.yaw) * behind, sp.z + Math.cos(sp.yaw) * behind));
+      const sum = want.map(() => new THREE.Vector3());
+      for (const p of allVerts(m)) {
+        let best = 0, d = Infinity;
+        want.forEach((c, i) => { const e = Math.hypot(p.x - c.x, p.z - c.y); if (e < d) { d = e; best = i; } });
+        sum[best].add(new THREE.Vector3(p.x, 0, p.z)).setY(sum[best].y + 1);
+      }
+      want.forEach((c, i) => expect(Math.hypot(sum[i].x / sum[i].y - c.x, sum[i].z / sum[i].y - c.y), `slot ${i}`).toBeLessThan(0.02));
+      vi.doUnmock('../../../src/render/characters');
     }
-    want.forEach((c, i) => expect(Math.hypot(sum[i].x / sum[i].y - c.x, sum[i].z / sum[i].y - c.y), `slot ${i}`).toBeLessThan(0.02));
-    vi.doUnmock('../../../src/render/characters');
     vi.resetModules();
   });
 
@@ -231,6 +237,71 @@ describe('the yard things', () => {
     expect(dark.length).toBeGreaterThanOrEqual(24);
   });
 
+  test('each prop stands on the ground: its lowest vertex within 2 cm of it, so nothing floats or sinks (seats and bedroll too)', () => {
+    const lowest = (s: Solid): number => Math.min(...allVerts(s).map((v) => v.y));
+    for (const p of BASE_PROPS.filter(isYard)) expect(Math.abs(lowest(thing(p))), p.id).toBeLessThanOrEqual(0.02);
+    const seats = new Solid(), bed = new Solid();
+    addSeats(seats);
+    addBedroll(bed);
+    expect(lowest(seats)).toBeGreaterThanOrEqual(-0.03);
+    expect(lowest(seats)).toBeLessThanOrEqual(0.001);
+    expect(Math.abs(lowest(bed))).toBeLessThanOrEqual(0.02);
+  });
+
+  test('each prop wears its own slots, so no prop leans on another for a material', () => {
+    const slots = (s: Solid): string[] => s.meshes(mats).map((m) => m.name.replace('base:', '')).sort();
+    const want: Record<string, string[]> = {
+      pen: ['plaster', 'stone', 'wood'], campfire: ['stone', 'wood'], board: ['plaster', 'wood'], woodpile: ['wood'],
+      herbBed: ['plaster', 'wood'], field: ['wood'], cage: ['stone', 'wood'],
+    };
+    for (const p of BASE_PROPS.filter(isYard)) expect(slots(thing(p)), p.id).toEqual(want[p.kind]);
+    const seats = new Solid(), bed = new Solid();
+    addSeats(seats);
+    addBedroll(bed);
+    expect(slots(seats)).toEqual(['wood']);
+    expect(slots(bed)).toEqual(['plaster']);
+  });
+
+  test('the pen keeps its shed, trough and bales (P2): delete any one and this fails', () => {
+    const pen = one('pen'), s = thing(pen), inv = frameOf(pen).invert(), hx = pen.w / 2 - 0.07, hz = pen.d / 2 - 0.07;
+    const inFrame = (m: THREE.Mesh | undefined): THREE.Vector3[] => verts(m).map((v) => v.applyMatrix4(inv));
+    const wood = inFrame(meshOf(s, 'wood')), stone = inFrame(meshOf(s, 'stone'));
+    // The shed: a wood box 4 x 1.9 x 2.4 at the back left, under its roof.
+    const shedWalls = wood.filter((v) => Math.abs(v.y - 1.9) < 1e-6 && v.x > -hx && v.x < -hx + 4.4 && v.z < -hz + 2.7);
+    expect(shedWalls.length).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...shedWalls.map((v) => v.x)) - Math.min(...shedWalls.map((v) => v.x))).toBeCloseTo(4, 6);
+    expect(Math.max(...wood.filter((v) => v.x < -hx + 4.4).map((v) => v.y))).toBeGreaterThan(2.0); // and its roof over it
+    // The trough: wood sides 0.45 m high about x = 2.5, with its water in the stone slot.
+    const sides = wood.filter((v) => Math.abs(v.y - 0.45) < 1e-6 && Math.abs(v.x - 2.5) < 1.1 && Math.abs(v.z - (-hz + 1)) < 0.4);
+    expect(sides.length).toBeGreaterThanOrEqual(8);
+    expect(stone.length).toBe(24); // the water, one box
+    expect(Math.abs((Math.max(...stone.map((v) => v.x)) + Math.min(...stone.map((v) => v.x))) / 2 - 2.5)).toBeLessThan(1e-6);
+    // Two bales in the plaster slot: two boxes of 24 vertices.
+    expect(verts(meshOf(s, 'plaster')).length).toBe(48);
+  });
+
+  test('the campfire is twelve stone blocks and four crossed logs, the ash aside', () => {
+    const s = thing(one('campfire')), fire = one('campfire'), ash = new THREE.Color(0x1a1410);
+    const stone = meshOf(s, 'stone')!, sc = colours(stone), sv = verts(stone);
+    const blocks = sv.filter((_, i) => Math.abs(sc[i].r - ash.r) > 1e-6);
+    expect(blocks.length).toBe(12 * 24); // twelve boxes
+    for (const v of blocks) expect(Math.hypot(v.x - fire.x, v.z - fire.z)).toBeLessThan(1.05);
+    // Four logs in the wood slot (7 sides: 30 vertices each), each through the middle and raised at one end, and not all in line.
+    const wv = verts(meshOf(s, 'wood'));
+    expect(wv.length).toBe(4 * 30);
+    const angles: number[] = [];
+    for (let k = 0; k < 4; k++) {
+      const log = wv.slice(k * 30, (k + 1) * 30), box = new THREE.Box3().setFromPoints(log), c = box.getCenter(new THREE.Vector3());
+      expect(Math.hypot(c.x - fire.x, c.z - fire.z), `log ${k}`).toBeLessThan(0.05);
+      expect(box.max.y - box.min.y, `log ${k}`).toBeGreaterThan(0.2); // tipped up at one end
+      let far = [log[0], log[0]], best = -1;
+      for (const a of log) for (const b of log) if (a.distanceTo(b) > best) { best = a.distanceTo(b); far = [a, b]; }
+      angles.push(((Math.atan2(far[1].z - far[0].z, far[1].x - far[0].x) % Math.PI) + Math.PI) % Math.PI);
+    }
+    const spread = (a: number, b: number): number => { const d = Math.abs(a - b); return Math.min(d, Math.PI - d); };
+    expect(angles.some((a) => angles.some((b) => spread(a, b) > 0.5))).toBe(true); // crossed
+  });
+
   test('the yard things: no slot beyond wood, stone and plaster; under 30,000 triangles', () => {
     const s = new Solid();
     for (const p of BASE_PROPS) if ((YARD_KINDS as readonly string[]).includes(p.kind)) addYardThing(s, p);
@@ -244,7 +315,7 @@ describe('the yard things', () => {
     const s = new Solid();
     for (const p of BASE_PROPS) if (isYard(p)) addYardThing(s, p);
     const oak = new THREE.Color(OAK);
-    expect(colours(meshOf(s, 'wood')).some((c) => Math.abs(c.r - oak.r) < 1e-6)).toBe(true);
+    expect(colours(meshOf(s, 'wood')).some((c) => Math.abs(c.r - oak.r) < 1e-6 && Math.abs(c.g - oak.g) < 1e-6 && Math.abs(c.b - oak.b) < 1e-6)).toBe(true);
     for (const m of s.meshes(mats)) for (const c of colours(m)) expect(Math.max(c.r, c.g, c.b)).toBeLessThanOrEqual(1 + 1e-9);
   });
 
@@ -253,7 +324,7 @@ describe('the yard things', () => {
     const num = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(src)![1]);
     const yard = readFileSync(new URL('../../../src/render/base/yard.ts', import.meta.url), 'utf8');
     const mine = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(yard)![1]);
-    for (const name of ['LOG_RADIUS', 'LOG_LENGTH', 'CURB', 'CURB_H', 'PULLEY_Y']) expect(mine(name), name).toBe(num(name));
+    for (const name of ['LOG_LENGTH', 'CURB', 'CURB_H', 'PULLEY_Y']) expect(mine(name), name).toBe(num(name));
     // The jitter hash: the same numbers as the old base's, so the herb bed's rows and the seats' turns are as they were.
     for (const [a, b] of [[0, 17], [3, 4], [9, 26], [1.5, 0]]) expect(jitter(a, b)).toBe(baseJitter(a, b));
   });

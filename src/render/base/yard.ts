@@ -21,9 +21,10 @@ export const jitter = (a: number, b: number): number => {
 };
 
 // Copied from render/base.ts, each pinned to it by a test (P15).
-/** A fire seat's log: LOG_RADIUS round, LOG_LENGTH long, its flat top SEAT.height up. */
-const LOG_RADIUS = 0.13;
+/** A fire seat's log is LOG_LENGTH long; its radius follows SEAT.height (seatRadius), so it is grounded whatever the seat's height. */
 const LOG_LENGTH = 0.85;
+/** How far a seat log's flat bottom sinks into the ground, so it never floats. */
+const SEAT_SINK = 0.01;
 /** The hatch's stone curb: CURB m wide and CURB_H tall round the shaft. */
 const CURB = 0.35;
 const CURB_H = 0.45;
@@ -201,12 +202,13 @@ export function addYardThing(s: Solid, p: BaseProp): void {
  */
 export function addSeats(s: Solid): void {
   s.at(new THREE.Matrix4());
-  // An eight-sided log turned half a side about its axis lies flat on top.
-  const cy = SEAT.height - LOG_RADIUS * Math.cos(HALF_SIDE);
+  // An eight-sided log turned half a side about its axis lies flat on top and flat below, 2 r cos(pi/8) apart. Its top is the
+  // seat; its radius is such that its bottom sinks SEAT_SINK into the ground, so it is grounded at any SEAT (0.22 or 0.251).
+  const r = (SEAT.height + SEAT_SINK) / (2 * Math.cos(HALF_SIDE)), cy = SEAT.height - r * Math.cos(HALF_SIDE);
   for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
     const sp = placeSpot('campfire', i);
     // Their facing is (sin yaw, -cos yaw); the log lies across it, turned a little either way so the ring looks laid by hand.
-    lying(s, sp.x - Math.sin(sp.yaw) * SEAT.behind, cy, sp.z + Math.cos(sp.yaw) * SEAT.behind, LOG_RADIUS, LOG_LENGTH, 8, {
+    lying(s, sp.x - Math.sin(sp.yaw) * SEAT.behind, cy, sp.z + Math.cos(sp.yaw) * SEAT.behind, r, LOG_LENGTH, 8, {
       turnY: -sp.yaw + (jitter(i, 17) - 0.5) * 0.12, color: LOG_TINTS[i % LOG_TINTS.length], spin: HALF_SIDE,
     });
   }
