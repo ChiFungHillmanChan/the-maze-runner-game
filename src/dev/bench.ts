@@ -260,6 +260,16 @@ interface PhaseCheck extends Effective {
   calls: { avg: number; max: number };
 }
 
+/**
+ * One `BENCH-STEP <scene> filming=<b> talking=<b> t=<s>` line (dev only): whether a story scene films (pause's 'scene'),
+ * whether a talk holds time (its 'talk'), and the clock's seconds into its phase. Logged at each scene's timed start and
+ * end, a `t` that did not move between the two shows the scene's run held still, and `filming` or `talking` says by what.
+ */
+export function stepLine(scene: string, game: Game): string {
+  const talking = game.systems.some((s) => s.holding?.() ?? false);
+  return `BENCH-STEP ${scene} filming=${game.cutscene.filming()} talking=${talking} t=${game.clock.timePoint().t.toFixed(2)}`;
+}
+
 export interface Phase {
   name: string;
   /** Puts the run in the scene; may wait for frames first. */
@@ -440,7 +450,9 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     await collect(SETTLE_MS, phase.timedOnly ? undefined : each);
     const drawnBefore = renderer.info.render.frame;
     const calls: number[] = [];
+    console.log(stepLine(phase.name, game));
     phases.push(summarise(phase.name, await collect(PHASE_MS, each, { renderer, out: calls })));
+    console.log(stepLine(phase.name, game));
     const { width, height } = renderer.domElement;
     const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
     checks.push({

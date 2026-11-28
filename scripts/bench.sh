@@ -3,8 +3,9 @@
 #
 # Starts the dev server on port 5199 if it is not up, then for each preset opens src/dev/bench.ts's page
 # (?bench=1&preset=<p>) in headless Chrome and prints one row per scene from the BENCH line the page logs, then the
-# page's kit line (the people's decode steps: how many, the longest, all of them together). Each scene's row has its
-# draw calls per frame, the mean and the most, every pass counted.
+# page's kit line (the people's decode steps: how many, the longest, all of them together) and its BENCH-STEP lines (each
+# scene's start and end: whether a story scene or a talk held the run, and the clock's t, which moves while the run
+# steps). Each scene's row has its draw calls per frame, the mean and the most, every pass counted.
 # Chrome gets a fresh temporary profile each time (removed after), so the real profile and its save slots are never
 # opened; the run plays in slot 3. Frames are uncapped (no vsync) and the browser is kept from throttling, so the
 # intervals measure what a frame costs: the averages and p95 are read from these runs. VSYNC=1 keeps vsync and the
@@ -112,4 +113,7 @@ for preset in "${PRESETS[@]}"; do
   # ... CONSOLE(n)] "[shiftwall] kit: 29 steps, longest 1.2 ms, 31 ms in all", source: ... (n)
   KIT="$(grep -m1 '\[shiftwall\] kit: ' "$LOG" | sed -e 's/.*\[shiftwall\] kit: //' -e 's/", source:.*//')"
   printf '%-7s kit              %s\n' "$preset" "${KIT:-no kit line (the people did not load: the KitError is in the log)}"
+  # ... CONSOLE(n)] "BENCH-STEP maze-run filming=false talking=false t=12.34", source: ... (n): each scene's timed start and end,
+  # so a `t` that stands still (a story scene or a talk holding the run) shows
+  grep 'BENCH-STEP ' "$LOG" | sed -e 's/.*BENCH-STEP /BENCH-STEP /' -e 's/", source:.*//' | sed "s/^/$preset /"
 done

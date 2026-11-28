@@ -9,7 +9,7 @@ import { isPhone } from '../../src/render/gfx/settings';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, PHASES, PHASE_MS, RUN_JUMP, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  corridorYaw, longTasksIn, mazeRunPhase, pathCentres, sprintPath, startSettled, summarise, yawToward,
+  corridorYaw, longTasksIn, mazeRunPhase, pathCentres, sprintPath, startSettled, stepLine, summarise, yawToward,
 } from '../../src/dev/bench';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
@@ -281,4 +281,27 @@ test('the bench\'s scenes: maze-run appended after stage 1b\'s three (F-14), the
   expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true]);
   // its path is walked once, in the timed window: the settle before it runs no `each`
   expect(source('dev/bench.ts')).toContain('await collect(SETTLE_MS, phase.timedOnly ? undefined : each);');
+});
+
+/** A stand-in game for `stepLine`: whether a scene films, whether a talk holds, and the clock's time in the phase. */
+const steppingGame = (filming: boolean, talking: boolean, t: number): Game =>
+  ({
+    cutscene: { filming: () => filming },
+    systems: [{}, { holding: () => talking }],
+    clock: { timePoint: () => ({ day: 1, phase: 'night', t }) },
+  }) as unknown as Game;
+
+test('stepLine: the BENCH-STEP line says whether a scene films, whether a talk holds, and where the clock is', () => {
+  expect(stepLine('base-noon', steppingGame(false, false, 84.5))).toBe('BENCH-STEP base-noon filming=false talking=false t=84.50');
+  expect(stepLine('maze-run', steppingGame(true, false, 0))).toBe('BENCH-STEP maze-run filming=true talking=false t=0.00');
+  expect(stepLine('maze-nightfall', steppingGame(false, true, 12.25))).toBe('BENCH-STEP maze-nightfall filming=false talking=true t=12.25');
+});
+
+test('the bench logs a BENCH-STEP line at each scene\'s timed start and end, apart from the BENCH line the script finds', () => {
+  const run = source('dev/bench.ts');
+  const body = run.slice(run.indexOf('export async function runBench('));
+  const first = body.indexOf('console.log(stepLine(phase.name, game));');
+  expect(first).toBeGreaterThan(-1);
+  expect(body.indexOf('console.log(stepLine(phase.name, game));', first + 1)).toBeGreaterThan(first); // a second one, after the timed window
+  expect(body.indexOf('await collect(PHASE_MS')).toBeGreaterThan(first);
 });
