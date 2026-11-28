@@ -796,6 +796,102 @@ test('without a draw count (Node), each frame counts as a draw; one that throws 
   expect(f).toBe(2 * UPLOAD_WAIT_DRAWS);
 });
 
+test('while held, no texture is released however many draws go by, and the frame keeps being asked for', () => {
+  const s = stage();
+  let held = true;
+  s.pacer.holdWhile(() => held);
+  for (const name of PAINT_NAMES) s.add(name);
+  for (let f = 0; f < 4 * UPLOAD_WAIT_DRAWS; f++) {
+    s.frame();
+    s.draw();
+  }
+  expect(s.released).toEqual([]); // draws advanced by well over UPLOAD_WAIT_DRAWS: nothing went
+  expect(s.frames).toHaveLength(1); // still asking for the next frame
+  held = false;
+  s.frame();
+  expect(s.released).toEqual(['stone', 'floor']);
+});
+
+test('after the hold lifts the queue goes on in order, at most UPLOADS_PER_DRAW of cost a draw', () => {
+  const s = stage();
+  let held = true;
+  s.pacer.holdWhile(() => held);
+  for (const name of PAINT_NAMES) s.add(name);
+  for (let f = 0; f < 5; f++) {
+    s.frame();
+    s.draw();
+  }
+  held = false;
+  for (let f = 0; f < 40 && s.frames.length > 0; f++) {
+    s.frame();
+    s.draw();
+  }
+  expect(s.released).toEqual(PAINT_NAMES);
+  expect(Math.max(...s.uploads)).toBe(UPLOADS_PER_DRAW);
+  expect(s.uploads.reduce((a, b) => a + b, 0)).toBe(7);
+  expect(s.frames).toEqual([]);
+});
+
+test('a pair released just before the hold is still waited for after it: the draws during the hold do not count', () => {
+  const s = stage();
+  let held = false;
+  s.pacer.holdWhile(() => held);
+  s.hidden.add('stone').add('floor'); // nothing draws the first pair, so it is never uploaded
+  for (const name of PAINT_NAMES) s.add(name);
+  s.frame();
+  expect(s.released).toEqual(['stone', 'floor']);
+  held = true;
+  for (let f = 0; f < 4 * UPLOAD_WAIT_DRAWS; f++) {
+    s.draw();
+    s.frame();
+  }
+  expect(s.released).toEqual(['stone', 'floor']);
+  held = false;
+  // The pair has had no draw since the hold lifted: the next ones wait UPLOAD_WAIT_DRAWS draws, not go at once.
+  for (let f = 0; f < UPLOAD_WAIT_DRAWS - 1; f++) {
+    s.draw();
+    s.frame();
+    expect(s.released).toEqual(['stone', 'floor']);
+  }
+  s.draw();
+  s.frame();
+  expect(s.released).toEqual(['stone', 'floor', 'grass', 'groove']);
+});
+
+test('Test again mid-run holds uploads too: the same predicate the game gives, the flow\'s testing, is read live', () => {
+  const s = stage();
+  let testing: Promise<boolean> | null = null;
+  s.pacer.holdWhile(() => testing !== null);
+  for (const name of PAINT_NAMES) s.add(name);
+  s.frame();
+  s.draw();
+  s.frame();
+  const before = s.released.length;
+  testing = Promise.resolve(false); // Settings' Test again begins
+  for (let f = 0; f < 3 * UPLOAD_WAIT_DRAWS; f++) {
+    s.draw();
+    s.frame();
+  }
+  expect(s.released).toHaveLength(before);
+  testing = null;
+  s.frame();
+  expect(s.released.length).toBeGreaterThan(before);
+});
+
+test('holdUploadsWhile on the session bank reaches its pacer', () => {
+  const frames: (() => void)[] = [];
+  const bank = new TextureBank({ cache: Promise.resolve(null), worker: null, now: () => 0, rest: () => Promise.resolve(), draws: () => 0, frame: (fn) => frames.push(fn) });
+  let held = true;
+  bank.holdUploadsWhile(() => held);
+  const taken: number[] = [];
+  bank.uploads.add(() => taken.push(1));
+  for (let f = 0; f < 4 * UPLOAD_WAIT_DRAWS; f++) frames.splice(0).forEach((fn) => fn());
+  expect(taken).toEqual([]);
+  held = false;
+  frames.splice(0).forEach((fn) => fn());
+  expect(taken).toEqual([1]);
+});
+
 /** A stand-in for the browser's Worker: answers each message as the paint worker would, or fails as told. */
 class FakeWorker {
   static made: FakeWorker[] = [];

@@ -150,6 +150,11 @@ export class TextureBank {
     this.uploads = new UploadPacer(deps.draws ? () => deps.draws!() : null, deps.frame ? (fn) => deps.frame!(fn) : nextFrame);
   }
 
+  /** Uploads wait while `held()` is true (main.ts: the graphics test measuring), so none is timed as a frame (UploadPacer.holdWhile). */
+  holdUploadsWhile(held: () => boolean): void {
+    this.uploads.holdWhile(held);
+  }
+
   /**
    * Gets each key ready that no prepare has been given yet: they join the one queue, got ready in order by one run (the
    * cache, then the worker, then slices on this thread), which a prepare while it is at work adds to. Resolves once every
@@ -461,6 +466,10 @@ export const UPLOAD_WAIT_DRAWS = 3;
  * uploads one, on a draw that shows it) or UPLOAD_WAIT_DRAWS draws have gone without it. It counts draws, not animation frames: a capped frame rate draws on some frames only, and a held view
  * now and then, so a texture released on a frame with no draw waits for the next draw with no more than one other.
  * Checked once an animation frame while textures wait; nothing is allocated per frame.
+ *
+ * While the hold (holdWhile) is on, a tick releases nothing and asks for the next frame, and the draws made meanwhile
+ * count for nothing: a pair released before the hold is given up on only after UPLOAD_WAIT_DRAWS draws that were not held.
+ * The game holds while the graphics test measures, whose own draws advance the count and must not be timed with uploads.
  */
 export class UploadPacer {
   private readonly queue: { readonly take: (uploaded: () => void) => void; readonly cost: number }[] = [];
@@ -471,6 +480,10 @@ export class UploadPacer {
   private releasedAt = 0;
   private ticks = 0;
   private asked = false;
+  /** While it returns true nothing is released; null holds never. */
+  private held: (() => boolean) | null = null;
+  /** The draw count when the hold began, or -1 when it is not on. */
+  private heldFrom = -1;
 
   /** `draws`: the renderer's draws so far; null counts each frame as one. `frame`: runs a function on the next frame. */
   constructor(
@@ -489,12 +502,26 @@ export class UploadPacer {
     this.frame(this.tick);
   }
 
+  /** Holds the queue while `held()` is true; read on each tick. */
+  holdWhile(held: () => boolean): void {
+    this.held = held;
+  }
+
   private drawn(): number {
     return this.draws ? this.draws() : this.ticks;
   }
 
   private readonly tick = (): void => {
     this.ticks++;
+    if (this.held !== null && this.held()) {
+      if (this.heldFrom < 0) this.heldFrom = this.drawn();
+      this.frame(this.tick); // asked for as long as anything waits, held or not
+      return;
+    }
+    if (this.heldFrom >= 0) {
+      this.releasedAt += this.drawn() - this.heldFrom; // the draws made while held count for nothing
+      this.heldFrom = -1;
+    }
     let failed: { e: unknown } | null = null;
     if (this.waiting === 0 || this.drawn() - this.releasedAt >= UPLOAD_WAIT_DRAWS) {
       this.waiting = 0;
