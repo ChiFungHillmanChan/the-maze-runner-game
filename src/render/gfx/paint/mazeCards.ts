@@ -242,11 +242,25 @@ function ivyLeafStamp(i: number, _rand: () => number, put: Put): void {
 }
 
 /**
- * The blade and its veins fill this box of the card, in texels at its High size: x0..x1 and y0..y1, the far edges
- * excluded. The leaf is about a third of the card, so a quad that shows one leaf crops its corners, and its UVs, to it
- * (u = x / 256, v = y / 256, row 0 the top). The petiole runs below the box, down the middle (bending a few texels left), from row 164 to the last.
+ * The blade and its veins fill this box of the card, in texels at its High size, row 0 the top of the picture: x0..x1
+ * and y0..y1, the far edges excluded. The leaf is about a third of the card, so a quad that shows one leaf crops its
+ * corners, and its UVs, to it. The petiole runs below the box, down the middle (bending a few texels left), from row 164
+ * to the last.
+ *
+ * Which v that is depends on the texture. The game gets every set as a THREE.DataTexture (Surfaces; flipY false), where
+ * row 0 is v = 0 and texel row y is at v = y / 256: the box is then v 0.0508 (y0 = 13, the leaf's tip) to 0.629 (y1 =
+ * 161, its base), u 0.1836 to 0.8164, and in a quad whose v runs up the leaf is upside down unless the consumer maps v
+ * to 1 - v (as the ground exhibit does for the stage 2 cards). `ivyLeafUV` gives those numbers. (A CanvasTexture, flipY
+ * true, would put row 0 at v = 1, and y0 at 0.949; no maze card reaches one: textures.ts makes only the seven legacy
+ * textures that way, and Task 10's vine, drawn by `curtainStamp`, is the only card-like one among them.)
  */
 export const IVY_LEAF_BOX = { x0: 47, y0: 13, x1: 209, y1: 161 } as const;
+
+/** IVY_LEAF_BOX in texture coordinates of a DataTexture (flipY false): row 0 at v = 0, so v0 is the leaf's tip. */
+export function ivyLeafUV(): { u0: number; v0: number; u1: number; v1: number } {
+  const { x0, y0, x1, y1 } = IVY_LEAF_BOX;
+  return { u0: x0 / IVY_SIZE, v0: y0 / IVY_SIZE, u1: x1 / IVY_SIZE, v1: y1 / IVY_SIZE };
+}
 
 const ivyLeaf: CardSet = {
   kind: 'card', size: IVY_SIZE, count: IVY_SIZE + VEIN_STRIDE * LOBES.length + 1, seed: 1, flat: [64, 98, 43], stamp: ivyLeafStamp,

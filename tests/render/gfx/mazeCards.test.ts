@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { CURTAIN_STAMPS, IVY_LEAF_BOX, MAZE_CARDS, curtainStamp, work } from '../../../src/render/gfx/paint/mazeCards';
+import { CURTAIN_STAMPS, IVY_LEAF_BOX, MAZE_CARDS, curtainStamp, ivyLeafUV, work } from '../../../src/render/gfx/paint/mazeCards';
 import { mulberry32 } from '../../../src/render/gfx/paint/noise';
 import { setJob, setShape, standIns, type CardSet, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys } from '../../../src/render/gfx/paint/sets';
@@ -308,7 +308,7 @@ test('no step of any card scans more than 15,000 candidate texels: the work a st
   job.step(); // the first vein, alone in its step
   const veinStep = work.ticks;
   expect(veinStep).toBeGreaterThan(0);
-  expect(veinStep).toBeLessThan(3_000); // one vein: its row spans, not its box
+  expect(veinStep).toBeLessThan(800); // one vein (564 measured): its row spans, not its box
 });
 
 test('the curtain stamp is exported for the legacy vine, drawn at the height it is given', () => {
@@ -373,7 +373,7 @@ describe('the ivy leaf', () => {
       }
       expect(arcs, `radius ${r}`).toBe(5);
     }
-    // Mirrored about the midrib (column 127.5 | 128.5), blade and veins agree texel for texel but for a rounding at an edge.
+    // Mirrored about the midrib, x = 128.0 (texel x against texel 255 - x), blade and veins agree but for a rounding at an edge.
     let differ = 0, open = 0;
     for (let y = 0; y < 162; y++) {
       for (let x = 0; x < 128; x++) {
@@ -404,6 +404,27 @@ describe('the ivy leaf', () => {
     expect(opaque(128, 255)).toBe(true);
     expect(opaque(128, y1 + 5)).toBe(true);
     expect((x1 - x0) * (y1 - y0) / (256 * 256)).toBeLessThan(0.4);
+  });
+
+  test("the box's v, for the DataTexture the game gets (row 0 at v = 0): the tip at v 0.0508, the base at 0.629", () => {
+    // Surfaces hands every set out as a DataTexture with flipY false; a quad whose v runs up the leaf shows it upside down
+    // unless it maps v to 1 - v. No maze card is a CanvasTexture (flipY true, y0 at v 0.949).
+    const { u0, v0, u1, v1 } = ivyLeafUV();
+    expect(v0).toBeCloseTo(0.0508, 4);
+    expect(v1).toBeCloseTo(0.629, 3);
+    expect(u0).toBeCloseTo(0.1836, 4);
+    expect(u1).toBeCloseTo(0.8164, 4);
+    expect(1 - v0).toBeCloseTo(0.9492, 4);
+    // And the texel rows agree: row 13 is the tip's (the first with any leaf), the row at v1 is the first below it.
+    const rows = (y: number): number => {
+      let n = 0;
+      for (let x = 0; x < 256; x++) if (high('mazeivyleaf')[(y * 256 + x) * 4 + 3] === 255) n++;
+      return n;
+    };
+    expect(rows(Math.round(v0 * 256) - 1)).toBe(0);
+    expect(rows(Math.round(v0 * 256))).toBeGreaterThan(0);
+    expect(rows(Math.round(v1 * 256) - 1)).toBeGreaterThan(0);
+    expect(rows(Math.round(v1 * 256))).toBeLessThan(rows(Math.round(v1 * 256) - 1)); // below the box, only the petiole
   });
 });
 
