@@ -214,6 +214,15 @@ test("stand-ins: a card's is clear, a surface's opaque; then a flat normal and t
   expect(standIns(SETS.check).length).toBe(paintShape('check@64').maps);
 });
 
+test('a set marked clear stands in clear, as every card does, marked or not; any other set stands in opaque (P16b)', () => {
+  const sprite: TexelSet = { ...step, maps: 1, flat: [250, 120, 40], clear: true };
+  expect(standIns(sprite)).toEqual([[250, 120, 40, 0]]); // a flame or a soft dot: nothing shows until it is painted
+  expect(standIns({ ...sprite, clear: undefined })).toEqual([[250, 120, 40, 255]]);
+  const card: CardSet = { kind: 'card', size: 32, count: 1, seed: 1, flat: [60, 90, 40], stamp: () => {} };
+  expect(standIns(card)).toEqual([[60, 90, 40, 0]]);
+  expect(standIns({ ...card, clear: true })).toEqual([[60, 90, 40, 0]]);
+});
+
 test('the checker: four squares a side, the light ones raised and smoother; its stand-in is its painted mean', () => {
   const check = SETS.check as TexelSet;
   expect(check).toMatchObject({ kind: 'texels', maps: 3, size: 64, metres: 1, strength: 3, rough: 0.8 });

@@ -19,9 +19,12 @@ export type TexelPainter = (u: number, v: number, o: Texel) => void;
 /**
  * size: the side (its width) at Texture quality High. height: the height at that size, where it is not square; the
  * shape is kept at any side. fixed: the same size at every quality. data: its map holds numbers, not colour (no colour
- * space). flat: the stand-in colour, 0..255, the painted mean.
+ * space). clear: it stands in clear (alpha 0) until painted, as a card always does: a sprite drawn with its alpha.
+ * flat: the stand-in colour, 0..255, the painted mean.
  */
-interface Common { size: number; height?: number; fixed?: true; data?: true; flat: readonly [number, number, number] }
+interface Common {
+  size: number; height?: number; fixed?: true; data?: true; clear?: true; flat: readonly [number, number, number];
+}
 
 /**
  * maps 1: an albedo, keeping its painted alpha. 2: an opaque albedo and a normal; the material takes `rough`. 3: an
@@ -57,13 +60,14 @@ export function setShape(spec: SetSpec, side: number): PaintShape {
 }
 
 /**
- * The set's stand-in texel for each of its maps, until it is painted: its flat colour, clear for a card (an opaque one
- * would draw a tree as solid squares) and opaque otherwise; a normal facing straight out; its roughness as grey.
+ * The set's stand-in texel for each of its maps, until it is painted: its flat colour, clear for a card or a set marked
+ * `clear` (an opaque one would draw a tree, a flame or a puff of smoke as a solid square) and opaque otherwise; a normal
+ * facing straight out; its roughness as grey.
  */
 export function standIns(spec: SetSpec): Rgba[] {
   const [r, g, b] = spec.flat;
   if (spec.kind === 'card') return [[r, g, b, 0]];
-  const out: Rgba[] = [[r, g, b, 255]];
+  const out: Rgba[] = [[r, g, b, spec.clear ? 0 : 255]];
   if (spec.maps > 1) out.push([128, 128, 255, 255]);
   if (spec.maps > 2) {
     const ro = to8(spec.rough);
