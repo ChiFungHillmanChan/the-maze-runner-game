@@ -1,8 +1,13 @@
 import { CONFIG } from '../../../config';
 import { DIRS, MID } from '../../../core/grid';
+import { SECTORS } from '../../../core/sectors';
 import { IVY_LEAF_BOX } from '../../gfx/paint/mazeCards';
+import { MAZE_SETS } from '../../gfx/paint/mazeSets';
 import { clamp01, hash2, mix, smooth } from '../../gfx/paint/noise';
+import type { TexelSet } from '../../gfx/paint/pbr';
+import { PAINT_FLAT } from '../../gfx/painters';
 import { BURROW_CLEAR, IVY_REACH, IVY_STEPS, bareOn, burrowOn, ivyReach, wallOn, zoneOf, type MazeLayout } from './layout';
+import { stoneTint, type Rgb } from './shade';
 
 // The near detail's kit (stage 3 Task 8, ruling M1): what stands in a cell near the player, written as instance matrices into
 // arrays the caller made. Rubble against the plinth (the mockup's `pile`), plinth stones on the plinth line (the plinth course of
@@ -46,6 +51,8 @@ export const PLINTH_OUT = 0.07, PLINTH_H = 0.44;
  * ROCK_SINK (unscaled) into the floor, so the floor hides its bed's rim and any sliver of it.
  */
 export const ROCK_SEED = 18, ROCK_BED = 0.38583, ROCK_TOP = 0.67275, ROCK_REACH = 1.048, ROCK_SINK = 0.02;
+/** Draws a rock gets before its instance is left empty. */
+const ROCK_TRIES = 3;
 /** A rock's scale at most, so it stands no taller than RUBBLE_MAX over the floor. */
 const ROCK_S_MAX = RUBBLE_MAX / (ROCK_BED - ROCK_SINK + ROCK_TOP);
 /** The plinth stone is chunkyBox(STONE_SEED), STONE_DEPTH deep, its front STONE_PROUD in front of the plinth's face. */
@@ -78,6 +85,16 @@ export const IVY_HALF = (0.7 * 2.6) / 2;
 /** Strands a face's leaves hang or climb along: few, so each reads as a strand of leaves over the curtain, not a scatter. */
 const LEAF_STRANDS = 5;
 
+/**
+ * Each zone's tint for the rubble and the plinth stones, by zoneOf's byte (the zone + 1; 0 is the Yard and off the grid, left
+ * grey): stoneTint of the zone's wall colour, for the stone they wear (mazerock) against the legacy stone (M11), so they sit
+ * in the wall's colour. stoneTint's own numbers are Task 7's to set; the call stays.
+ */
+export const ZONE_TINT: readonly Readonly<Rgb>[] = Object.freeze([
+  Object.freeze([1, 1, 1] as Rgb),
+  ...SECTORS.map((z) => Object.freeze(stoneTint(z.wallColor, PAINT_FLAT.stone, (MAZE_SETS.mazerock as TexelSet).flat, [0, 0, 0]))),
+]);
+
 // The cell's frame: u east, v south, from its centre. A side's index is its place in DIRS (N, E, S, W).
 const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
 const HALF = CONFIG.CELL / 2;
@@ -107,6 +124,8 @@ const DRESSED = new Uint8Array(4);
 const IVIED = new Uint8Array(4);
 const EMPTY = new Uint8Array(0);
 let cellX = 0, cellZ = 0, cell = 0, seed = 0, burrow = false, dressedCount = 0, iviedCount = 0;
+/** The cell's zone tint (ZONE_TINT), for the rubble and the stones. */
+let zoneR = 1, zoneG = 1, zoneB = 1;
 let ivyBytes: Uint8Array = EMPTY;
 
 /** The slot of cell (cx, cz) among the (2·reach + 1)² round the eye: toroidal, so a cell keeps its slot while it is in reach. */
@@ -147,6 +166,10 @@ function open(l: MazeLayout, cx: number, cz: number): void {
   cell = cz * l.n + cx;
   seed = l.seed;
   burrow = burrowOn(l, cx, cz);
+  const zt = ZONE_TINT[zoneOf(l, cx, cz)];
+  zoneR = zt[0];
+  zoneG = zt[1];
+  zoneB = zt[2];
   ivyBytes = l.ivy;
   dressedCount = 0;
   iviedCount = 0;
@@ -247,19 +270,25 @@ function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null)
       else if (cLo) c = lo + 0.35;
     }
     const spread = 0.25 + 0.75 * rnd(K_ROCK, 4 + s, p, 3);
-    const extra = Math.abs(gauss(K_ROCK, s, i, 3)) * spread * 0.75;
-    const along = c + gauss(K_ROCK, s, i, 0) * spread * 1.3;
-    const size = (0.03 + 0.3 * Math.pow(rnd(K_ROCK, s, i, 6), 2.4)) * (1.2 - 0.6 * clamp01(extra / spread));
-    const sy = size < ROCK_S_MAX ? size : ROCK_S_MAX;
-    const sx = sy * (0.8 + 0.5 * rnd(K_ROCK, s, i, 7)), sz = sy * (0.8 + 0.5 * rnd(K_ROCK, s, i, 8));
-    const r = ROCK_REACH * (sx > sz ? sx : sz);
-    if (along - r < lo || along + r > hi) continue; // past what the face holds
-    const out0 = PLINTH_OUT + r + extra, out = out0 < RUBBLE_REACH ? out0 : RUBBLE_REACH;
-    const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
-    if (!clearOfBurrow(u, v, r)) continue;
-    upright(m, (at + i) * 16, cellX + u, sy * (ROCK_BED - ROCK_SINK), cellZ + v, TAU * rnd(K_ROCK, s, i, 9), sx, sy, sz);
-    const g = 0.78 + 0.27 * rnd(K_ROCK, s, i, 10);
-    tint(t, at + i, g, g, g);
+    // A rock that would stand past what the face holds, or on a burrow's mark, is drawn again, up to ROCK_TRIES times: the
+    // budget's rocks go where they may, not to waste. Draw `a` of instance i is the hash's instance i + 256·a.
+    for (let a = 0; a < ROCK_TRIES; a++) {
+      const j = i + 256 * a;
+      const extra = Math.abs(gauss(K_ROCK, s, j, 3)) * spread * 0.75;
+      const along = c + gauss(K_ROCK, s, j, 0) * spread * 1.3;
+      const size = (0.03 + 0.3 * Math.pow(rnd(K_ROCK, s, j, 6), 2.4)) * (1.2 - 0.6 * clamp01(extra / spread));
+      const sy = size < ROCK_S_MAX ? size : ROCK_S_MAX;
+      const sx = sy * (0.8 + 0.5 * rnd(K_ROCK, s, j, 7)), sz = sy * (0.8 + 0.5 * rnd(K_ROCK, s, j, 8));
+      const r = ROCK_REACH * (sx > sz ? sx : sz);
+      if (along - r < lo || along + r > hi) continue; // past what the face holds
+      const out0 = PLINTH_OUT + r + extra, out = out0 < RUBBLE_REACH ? out0 : RUBBLE_REACH;
+      const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
+      if (!clearOfBurrow(u, v, r)) continue;
+      upright(m, (at + i) * 16, cellX + u, sy * (ROCK_BED - ROCK_SINK), cellZ + v, TAU * rnd(K_ROCK, s, j, 9), sx, sy, sz);
+      const g = 0.78 + 0.27 * rnd(K_ROCK, s, j, 10);
+      tint(t, at + i, g * zoneR, g * zoneG, g * zoneB);
+      break;
+    }
   }
 }
 
@@ -290,7 +319,7 @@ function stones(per: number, m: Float32Array, at: number, t: Float32Array | null
         (rnd(K_STONE, s, k, 2) - 0.5) * 0.01, FACE_YAW[s] + (rnd(K_STONE, s, k, 3) - 0.5) * 0.008, (rnd(K_STONE, s, k, 4) - 0.5) * 0.01,
         L - STONE_GAP, h, STONE_DEPTH);
       const g = 0.9 + 0.18 * rnd(K_STONE, s, k, 5);
-      tint(t, at + first + k, g, g, g);
+      tint(t, at + first + k, g * zoneR, g * zoneG, g * zoneB);
     }
     first += budget;
   }

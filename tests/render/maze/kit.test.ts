@@ -3,12 +3,17 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { DIRS, MID, N, cellIdx, cellXY, type Dir } from '../../../src/core/grid';
 import { createWorld } from '../../../src/core/world';
+import { SECTORS } from '../../../src/core/sectors';
 import { IVY_LEAF_BOX, ivyLeafUV } from '../../../src/render/gfx/paint/mazeCards';
+import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
+import type { TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { PAINT_FLAT } from '../../../src/render/gfx/painters';
+import { stoneTint } from '../../../src/render/maze/pure/shade';
 import {
   BURROW_CLEAR, burrowOn, fixtureLayout, ivyOn, ivyReach, mazeLayout, wallOn, bareOn, zoneOf, type MazeLayout,
 } from '../../../src/render/maze/pure/layout';
 import {
-  IVY_HALF, KIT, KIT_KINDS, LEAF_BOX, LEAF_SCALE, LEAF_TOP, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, PLINTH_H, PLINTH_OUT, ROCK_REACH, ROCK_TOP,
+  IVY_HALF, KIT, KIT_KINDS, LEAF_BOX, LEAF_SCALE, LEAF_TOP, ZONE_TINT, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, PLINTH_H, PLINTH_OUT, ROCK_REACH, ROCK_TOP,
   RUBBLE_MAX, RUBBLE_REACH, STONE_PROUD, TUFT_REACH, fillCell, slotOf, type KitKind,
 } from '../../../src/render/maze/pure/kit';
 
@@ -276,7 +281,7 @@ describe('what a cell holds', () => {
           if (block.every((v) => v === 0)) continue;
           expect([block[3], block[7], block[11], block[15]], k).toEqual([0, 0, 0, 1]);
           const c = t.subarray((o / 16) * 3, (o / 16) * 3 + 3);
-          expect(Math.min(...c), k).toBeGreaterThanOrEqual(0); expect(Math.max(...c), k).toBeGreaterThan(0.01); expect(Math.max(...c), k).toBeLessThan(1.3);
+          expect(Math.min(...c), k).toBeGreaterThanOrEqual(0); expect(Math.max(...c), k).toBeGreaterThan(0.01); expect(Math.max(...c), k).toBeLessThan(1.6);
         }
       }
     }
@@ -286,6 +291,30 @@ describe('what a cell holds', () => {
     const other = { ...worldLayout, seed: worldLayout.seed + 1 };
     const [cx, cz] = mazeCells(worldLayout).find(([x, y]) => DIRS.filter((d) => wallOn(worldLayout, x, y, d) && !bareOn(worldLayout, x, y, d)).length >= 2)!;
     expect(fillAt('rocks', other, cx, cz)).not.toEqual(fillAt('rocks', worldLayout, cx, cz));
+  });
+});
+
+describe('the rubble and the plinth stones take the wall\'s colour (M11)', () => {
+  test('a rock\'s and a stone\'s tint is a grey times stoneTint of its cell\'s zone, for the rock set they wear', () => {
+    const rock = (MAZE_SETS.mazerock as TexelSet).flat;
+    expect(ZONE_TINT[0]).toEqual([1, 1, 1]); // the Yard and off the grid: no zone
+    SECTORS.forEach((z, i) => expect(ZONE_TINT[i + 1]).toEqual(stoneTint(z.wallColor, PAINT_FLAT.stone, rock, [0, 0, 0])));
+    let seen = 0;
+    const zones = new Set<number>();
+    for (const [lay, cx, cz] of [...mazeCells(worldLayout).slice(0, 120).map(([x, y]) => [worldLayout, x, y] as const), [layout, ...cellAt(0, -16)] as const]) {
+      const zone = zoneOf(lay, cx, cz), want = ZONE_TINT[zone];
+      for (const [k, lo, hi] of [['rocks', 0.78, 1.05], ['stones', 0.9, 1.08]] as const) {
+        const m = new Float32Array(F.per[k] * 16), t = new Float32Array(F.per[k] * 3);
+        fillCell(k, lay, cx, cz, F.per[k], m, 0, t);
+        for (const p of placed(m)) {
+          const g = t[p.i * 3] / want[0];
+          expect(g, k).toBeGreaterThanOrEqual(lo - 1e-5); expect(g, k).toBeLessThanOrEqual(hi + 1e-5);
+          for (let c = 1; c < 3; c++) expect(t[p.i * 3 + c] / want[c], k).toBeCloseTo(g, 5);
+          seen++; zones.add(zone);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(1000); expect(zones.size).toBeGreaterThanOrEqual(3);
   });
 });
 
