@@ -19,6 +19,13 @@ type Drawable = THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite;
 const drawable = (o: THREE.Object3D): o is Drawable =>
   (o as THREE.Mesh).isMesh === true || (o as THREE.Points).isPoints === true || (o as THREE.Line).isLine === true || (o as THREE.Sprite).isSprite === true;
 
+/**
+ * An instanced mesh with no room for an instance (capacity 0: render/base/trees sizes a shape's meshes by its trees,
+ * which can be none). It can never draw anything, so it is no draw of its kind, and is never marked warmed: given room
+ * (a new instance buffer), it is new.
+ */
+const roomless = (o: THREE.Object3D): boolean => (o as THREE.InstancedMesh).isInstancedMesh === true && (o as THREE.InstancedMesh).instanceMatrix.count === 0;
+
 /** A geometry's vertex layout: each attribute's name, size, format, normalisation, interleaving and step, and its morphs. */
 function layout(g: THREE.BufferGeometry): string {
   const out: string[] = [];
@@ -74,7 +81,7 @@ export class MainWarm {
   kinds(scene: THREE.Scene): string[] {
     const out: string[] = [];
     scene.traverse((o) => {
-      if (!drawable(o) || this.warmed.get(o) === o.material) return;
+      if (!drawable(o) || roomless(o) || this.warmed.get(o) === o.material) return;
       const kind = mainKind(o);
       if (!out.includes(kind)) out.push(kind);
     });
@@ -84,8 +91,8 @@ export class MainWarm {
   /**
    * The warm draw of `scene` seen by `camera`, when some draw is new since the last: true when it drew. `into`: the
    * scene target the frames draw into (its 1 x 1 twin is drawn into), or null on the direct route (the canvas, scissored
-   * to one pixel). Each new kind's first draw (in the scene's order) is shown, unculled, on WARM_LAYER, with at least one
-   * instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
+   * to one pixel). Each new kind's first draw (in the scene's order; never one with no room for an instance: roomless)
+   * is shown, unculled, on WARM_LAYER, with at least one instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
    * hidden, and the shadow map is not drawn. All of it is put back, the render target, the scissor and the shadow map's
    * switches too, whether the draw throws or not; one that throws warms nothing.
    */
@@ -96,7 +103,7 @@ export class MainWarm {
     const hiddenLights: THREE.Light[] = [];
     scene.traverse((o) => {
       if (drawable(o)) {
-        if (this.warmed.get(o) === o.material) return;
+        if (roomless(o) || this.warmed.get(o) === o.material) return;
         all.push(o);
         const kind = mainKind(o);
         if (!firsts.has(kind)) firsts.set(kind, o);

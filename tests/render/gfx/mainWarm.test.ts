@@ -233,6 +233,32 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(seen(3)).toContain(wall);
   });
 
+  test('an instanced mesh of capacity 0 (trees.ts sizes a shape\'s meshes by its trees, which can be none) is not drawn, its count left at 0, and not marked: another of its kind is drawn for it, and it is drawn once it has room', () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const box = new THREE.BoxGeometry(), bark = new THREE.MeshStandardMaterial();
+    const none = new THREE.InstancedMesh(box, bark, 0);
+    none.name = 'none';
+    const some = new THREE.InstancedMesh(box, bark, 3);
+    some.name = 'some';
+    some.count = 0;
+    scene.add(none, some, camera);
+    expect(mainKind(none)).toBe(mainKind(some));
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm(), of = sceneTarget();
+    expect(warm.kinds(scene)).toEqual([mainKind(some)]);
+    expect(warm.warm(renderer, scene, camera, of)).toBe(true);
+    const at = (i: number, o: THREE.Object3D) => drawn[i].meshes.find((m) => m.o === o)!;
+    expect([at(0, none).seen, at(0, none).count]).toEqual([false, 0]); // never drawn over an empty instance buffer
+    expect([at(0, some).seen, at(0, some).count]).toEqual([true, 1]); // the kind's draw: one with room for an instance
+    expect(none.count).toBe(0);
+    expect(warm.warm(renderer, scene, camera, of)).toBe(false); // nothing new that can draw
+    // Not marked: given room (a new instance buffer), it is new, and drawn.
+    none.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(2 * 16), 16);
+    none.count = 0;
+    expect(warm.warm(renderer, scene, camera, of)).toBe(true);
+    expect([at(1, none).seen, at(1, none).count]).toEqual([true, 1]);
+  });
+
   test('the twin is made again only when the scene target\'s kind changes, or after a restored context (drop); free disposes it', () => {
     const { scene, camera } = smallScene();
     const { renderer, drawn } = stub();
