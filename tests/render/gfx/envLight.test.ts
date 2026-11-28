@@ -411,6 +411,24 @@ test('R5-14: warmEnv keeps its dome until the first build on that renderer, whic
   }
 });
 
+test('R5-16: once a run has built on a renderer (inside startRun, before its first frame), warmEnv on it bakes nothing: a warm step that lands mid-run is a no-op', () => {
+  for (const route of ['direct', 'passes'] as const) {
+    const fake = fakeRenderer();
+    const env = new EnvLight(new THREE.Scene(), new SkyDome(), pmremBaker(fake.renderer));
+    env.setRoute(route);
+    build(env);
+    const made = pmrem.made.length, targets = pmrem.targets.length, frame = fake.info.render.frame;
+    const set = vi.spyOn(SkyDome.prototype, 'set');
+    try {
+      warmEnv(fake.renderer);
+      expect([pmrem.made.length, pmrem.targets.length, fake.info.render.frame], route).toEqual([made, targets, frame]);
+      expect(set, route).not.toHaveBeenCalled(); // no dome made, no sky set: it returned at its first line
+    } finally {
+      set.mockRestore();
+    }
+  }
+});
+
 test('R5-15: a timed median under 0.5 ms is not trusted (a read that synced nothing): held', () => {
   const quick = rig({ ms: 0.3 });
   build(quick.env);
