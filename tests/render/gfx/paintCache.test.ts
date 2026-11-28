@@ -1,11 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { CACHE_OPEN_MS, TEXTURE_DB, TEXTURE_STORE, cacheKey, openPaintCache } from '../../../src/render/gfx/paintCache';
-import { PAINT_NAMES, paintAll } from '../../../src/render/gfx/painters';
+import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll } from '../../../src/render/gfx/painters';
 import { PINNED, fnv } from '../texturePins';
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/** This version's key suffix, and an older one's: the records' keys are pinned in these terms, never a number. */
+const V = `@v${PAINT_VERSION}`, OLD = `@v${PAINT_VERSION - 1}`;
 
 /**
  * A small in-memory IndexedDB: one database holding one store, with the requests, transactions and events the cache
@@ -107,9 +110,9 @@ test('the database, the store and the key, as the plan names them', () => {
   expect(TEXTURE_DB).toBe('shiftwall-textures');
   expect(TEXTURE_STORE).toBe('painted');
   expect(CACHE_OPEN_MS).toBe(1500);
-  expect(cacheKey('stone')).toBe('stone@512x512@v1');
-  expect(cacheKey('vine')).toBe('vine@256x512@v1');
-  expect(cacheKey('groove')).toBe('groove@128x128@v1');
+  expect(cacheKey('stone')).toBe(`stone@512x512${V}`);
+  expect(cacheKey('vine')).toBe(`vine@256x512${V}`);
+  expect(cacheKey('groove')).toBe(`groove@128x128${V}`);
 });
 
 test('a texture put in the cache is read back, the same bytes, by this load and the next', async () => {
@@ -119,7 +122,7 @@ test('a texture put in the cache is read back, the same bytes, by this load and 
   expect(log).toMatchObject({ opens: 1, upgrades: 1, names: [TEXTURE_DB] });
   expect(await cache!.get('grass')).toBeNull();
   await cache!.put('grass', paintAll('grass'));
-  expect([...store.keys()]).toEqual(['grass@256x256@v1']);
+  expect([...store.keys()]).toEqual([`grass@256x256${V}`]);
   expect(fnv((await cache!.get('grass'))!)).toBe(PINNED.grass);
   // The next load: the store is there already.
   const next = await openPaintCache(idb);
@@ -179,18 +182,18 @@ test('an open that fails, or is blocked, gives null; one that answers too late i
 test('Review Focus 4: a record of the wrong length, or from an older version, reads as none', async () => {
   const old = paintAll('paper').buffer;
   const { idb, store } = fakeIdb({
-    'stone@512x512@v1': new ArrayBuffer(16), // the wrong length
-    'floor@512x512@v1': 'not bytes', // the wrong kind
-    'paper@256x256@v0': old, // an older version's
-    'paper@128x128@v0': new ArrayBuffer(128 * 128 * 4),
-    'grass@256x256@v1': paintAll('grass').buffer, // this version's: kept
+    [`stone@512x512${V}`]: new ArrayBuffer(16), // the wrong length
+    [`floor@512x512${V}`]: 'not bytes', // the wrong kind
+    [`paper@256x256${OLD}`]: old, // an older version's
+    [`paper@128x128${OLD}`]: new ArrayBuffer(128 * 128 * 4),
+    [`grass@256x256${V}`]: paintAll('grass').buffer, // this version's: kept
   });
   const cache = (await openPaintCache(idb))!;
   expect(await cache.get('stone')).toBeNull();
   expect(await cache.get('floor')).toBeNull();
   expect(await cache.get('paper')).toBeNull();
   // The old version's records are gone after open; this version's stay, whatever they hold.
-  expect([...store.keys()].sort()).toEqual(['floor@512x512@v1', 'grass@256x256@v1', 'stone@512x512@v1']);
+  expect([...store.keys()].sort()).toEqual([`floor@512x512${V}`, `grass@256x256${V}`, `stone@512x512${V}`]);
   expect(fnv((await cache.get('grass'))!)).toBe(PINNED.grass);
   // A record put again replaces the bad one.
   await cache.put('stone', paintAll('stone'));
@@ -214,7 +217,7 @@ test('a connection that has closed under the cache reads as none and puts nothin
 });
 
 test('a read that never answers reads as none after CACHE_OPEN_MS', async () => {
-  const { idb } = fakeIdb({ 'groove@128x128@v1': paintAll('groove').buffer }, { hangReads: true });
+  const { idb } = fakeIdb({ [`groove@128x128${V}`]: paintAll('groove').buffer }, { hangReads: true });
   const cache = (await openPaintCache(idb))!;
   vi.useFakeTimers();
   let answer: unknown = 'not yet';
@@ -224,7 +227,7 @@ test('a read that never answers reads as none after CACHE_OPEN_MS', async () => 
 });
 
 test('after one read has timed out, the cache is gone: the next reads give none at once, and puts store nothing', async () => {
-  const { idb, store } = fakeIdb({ 'groove@128x128@v1': paintAll('groove').buffer }, { hangReads: true });
+  const { idb, store } = fakeIdb({ [`groove@128x128${V}`]: paintAll('groove').buffer }, { hangReads: true });
   const cache = (await openPaintCache(idb))!;
   vi.useFakeTimers();
   // As prepare() would: a read, then the put of what was painted instead, for each of the seven in turn.
@@ -238,6 +241,33 @@ test('after one read has timed out, the cache is gone: the next reads give none 
   })();
   await vi.advanceTimersByTimeAsync(CACHE_OPEN_MS);
   expect(finished).toBe(true); // one wait of CACHE_OPEN_MS in all, not one a texture (about 10.5 s of stand-ins)
-  expect([...store.keys()]).toEqual(['groove@128x128@v1']); // nothing put after it went
+  expect([...store.keys()]).toEqual([`groove@128x128${V}`]); // nothing put after it went
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('cache keys: a legacy name as before; a set by its side, then its whole shape', () => {
+  expect(cacheKey('stone')).toBe(`stone@${PAINT_SIZE.stone.w}x${PAINT_SIZE.stone.h}@v${PAINT_VERSION}`);
+  expect(cacheKey('check@64')).toBe(`check@64@64x64x3@v${PAINT_VERSION}`);
+  expect(cacheKey('check@32')).toBe(`check@32@32x32x3@v${PAINT_VERSION}`);
+});
+
+test("a set is kept whole, its maps back to back; a record of one map's length, or an older version's, reads as none", async () => {
+  const { idb, store } = fakeIdb({
+    [`check@32@32x32x3${V}`]: new ArrayBuffer(32 * 32 * 4), // one map of three
+    [`check@64@64x64x3${OLD}`]: paintAll('check@64').buffer,
+  });
+  const cache = (await openPaintCache(idb))!;
+  expect(await cache.get('check@32')).toBeNull();
+  expect(await cache.get('check@64')).toBeNull();
+  expect([...store.keys()]).toEqual([`check@32@32x32x3${V}`]);
+  const check = paintAll('check@64');
+  await cache.put('check@64', check);
+  expect(store.has(`check@64@64x64x3${V}`)).toBe(true);
+  const back = (await cache.get('check@64'))!;
+  expect(back.length).toBe(64 * 64 * 4 * 3);
+  expect(fnv(back)).toBe(fnv(check));
+  // A key no painter knows is no record, and is not stored: nothing throws.
+  expect(await cache.get('nosuch@64')).toBeNull();
+  await expect(cache.put('nosuch@64', check)).resolves.toBeUndefined();
+  expect(store.size).toBe(2);
 });

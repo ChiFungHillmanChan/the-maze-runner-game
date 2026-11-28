@@ -1,0 +1,62 @@
+import type { PaintKey } from '../painters';
+import { BUILDING_SETS } from './buildingSets';
+import { FX_CARDS } from './fxCards';
+import { GROUND_SETS } from './groundSets';
+import type { SetSpec, TexelSet } from './pbr';
+import { PLANT_CARDS } from './plantCards';
+
+// Every texture set, by name, and its key at each Texture quality: `${name}@${side}`, the set's width in texels. The
+// bank paints, caches and hands out a set under its key, its maps back to back (pbr.ts). Pure: no three.js, no DOM, no
+// clock, no Math.random.
+
+/** Texture quality: High paints a set at its size; Low at half that a side, never under 32. */
+export type Quality = 'low' | 'high';
+
+const CHECK_LIGHT = [0.8, 0.78, 0.74], CHECK_DARK = [0.32, 0.3, 0.28];
+
+/**
+ * A debug checker, for the look page and the tests: four squares a side over a metre, the light squares raised and
+ * smoother than the dark, so the normal and roughness maps show under the sun. The game never asks for it (setKeys).
+ */
+const check: TexelSet = {
+  kind: 'texels', maps: 3, size: 64, metres: 1, strength: 3, rough: 0.8, flat: [143, 138, 130],
+  paint: (u, v, o) => {
+    const light = (Math.floor(u * 4) + Math.floor(v * 4)) % 2 === 0;
+    const c = light ? CHECK_LIGHT : CHECK_DARK;
+    o.r = c[0];
+    o.g = c[1];
+    o.b = c[2];
+    o.h = light ? 1 : 0;
+    o.ro = light ? 0.35 : 0.8;
+  },
+};
+
+/** The checker and every family's sets. */
+export const SETS: Readonly<Record<string, SetSpec>> = Object.freeze({
+  check, ...BUILDING_SETS, ...GROUND_SETS, ...PLANT_CARDS, ...FX_CARDS,
+});
+
+/** The set of that name, or null for a name no set has. */
+export function setSpec(name: string): SetSpec | null {
+  return Object.hasOwn(SETS, name) ? SETS[name] : null;
+}
+
+/** The side a set is painted at: its size at High, or when fixed; at Low half that, never under 32 nor over its size. */
+export function setSide(spec: SetSpec, q: Quality): number {
+  if (q === 'high' || spec.fixed) return spec.size;
+  return Math.min(spec.size, Math.max(32, Math.floor(spec.size / 2)));
+}
+
+/** The set's key at that quality. Throws for a name no set has. */
+export function setKey(name: string, q: Quality): PaintKey {
+  const spec = setSpec(name);
+  if (!spec) throw new Error(`no texture set is named ${name}`);
+  return `${name}@${setSide(spec, q)}`;
+}
+
+/** Every set the game wears, keyed at that quality: all but the debug checker. */
+export function setKeys(q: Quality): PaintKey[] {
+  return Object.keys(SETS)
+    .filter((name) => name !== 'check')
+    .map((name) => setKey(name, q));
+}

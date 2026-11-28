@@ -1,25 +1,33 @@
-import { PAINT_SIZE, PAINT_VERSION, type PaintName } from './painters';
+import { PAINT_VERSION, isPaintName, paintShape, type PaintKey } from './painters';
 
-// The browser's cache of painted textures: one IndexedDB store of each texture's bytes, keyed by name, size and painter
-// version, so a later start reads them instead of painting. Nothing here throws or rejects: a browser that has no
-// IndexedDB, refuses it (a private window, blocked storage), never answers, or is out of quota just has no cache, and
-// the textures are painted as on a first start.
+// The browser's cache of painted textures: one IndexedDB store of each texture's bytes (a set's maps back to back, in
+// one record), keyed by its paint key, shape and painter version, so a later start reads them instead of painting.
+// Nothing here throws or rejects: a browser that has no IndexedDB, refuses it (a private window, blocked storage), never
+// answers, or is out of quota just has no cache, and the textures are painted as on a first start. A key no painter
+// knows reads as no record and is not stored.
 
 export const TEXTURE_DB = 'shiftwall-textures', TEXTURE_STORE = 'painted', CACHE_OPEN_MS = 1500;
 
 /** The database's own version: the store's shape. PAINT_VERSION is in the keys, so a new painter needs no upgrade. */
 const DB_VERSION = 1;
 
-export const cacheKey = (name: PaintName): string => `${name}@${PAINT_SIZE[name].w}x${PAINT_SIZE[name].h}@v${PAINT_VERSION}`;
+/**
+ * A texture's record key: a legacy name with its size, `stone@512x512@v2`; a set's key with its shape,
+ * `check@64@64x64x3@v2`. Throws for a key no painter knows.
+ */
+export function cacheKey(key: PaintKey): string {
+  const { w, h, maps } = paintShape(key);
+  return isPaintName(key) ? `${key}@${w}x${h}@v${PAINT_VERSION}` : `${key}@${w}x${h}x${maps}@v${PAINT_VERSION}`;
+}
 
 export interface PaintCache {
   /** The texture's bytes, or null when there is no good record of them (none, the wrong length, or unreadable). */
-  get(name: PaintName): Promise<Uint8Array<ArrayBuffer> | null>;
+  get(key: PaintKey): Promise<Uint8Array<ArrayBuffer> | null>;
   /**
    * Keeps the bytes for the next start. Resolves when stored, or when the browser would not store them. Once a read has
    * gone unanswered, reads give null at once and puts store nothing.
    */
-  put(name: PaintName, data: Uint8Array): Promise<void>;
+  put(key: PaintKey, data: Uint8Array): Promise<void>;
 }
 
 /**
@@ -79,7 +87,7 @@ function cacheOn(db: IDBDatabase): PaintCache {
   /** A read went CACHE_OPEN_MS without an answer: the cache is taken as gone, so no other texture waits on it. */
   let gone = false;
   return {
-    get: (name) => new Promise((done) => {
+    get: (key) => new Promise((done) => {
       if (gone) return done(null);
       // A read that never answers is no record: the texture is painted instead.
       const timer = setTimeout(() => {
@@ -91,18 +99,18 @@ function cacheOn(db: IDBDatabase): PaintCache {
         done(data);
       };
       try {
-        const req = db.transaction(TEXTURE_STORE, 'readonly').objectStore(TEXTURE_STORE).get(cacheKey(name));
-        req.onsuccess = () => answer(bytesOf(req.result, name));
+        const req = db.transaction(TEXTURE_STORE, 'readonly').objectStore(TEXTURE_STORE).get(cacheKey(key));
+        req.onsuccess = () => answer(bytesOf(req.result, key));
         req.onerror = () => answer(null);
       } catch {
         answer(null);
       }
     }),
-    put: (name, data) => new Promise((done) => {
+    put: (key, data) => new Promise((done) => {
       if (gone) return done();
       try {
         const tx = db.transaction(TEXTURE_STORE, 'readwrite');
-        tx.objectStore(TEXTURE_STORE).put(ownBuffer(data), cacheKey(name));
+        tx.objectStore(TEXTURE_STORE).put(ownBuffer(data), cacheKey(key));
         tx.oncomplete = tx.onerror = tx.onabort = () => done(); // a full quota aborts the transaction: swallowed
       } catch {
         done();
@@ -111,10 +119,10 @@ function cacheOn(db: IDBDatabase): PaintCache {
   };
 }
 
-/** A record's bytes, when it is an ArrayBuffer of the texture's length. */
-function bytesOf(value: unknown, name: PaintName): Uint8Array<ArrayBuffer> | null {
-  const { w, h } = PAINT_SIZE[name];
-  return value instanceof ArrayBuffer && value.byteLength === w * h * 4 ? new Uint8Array(value) : null;
+/** A record's bytes, when it is an ArrayBuffer of the texture's whole length: w · h · 4 for each of its maps. */
+function bytesOf(value: unknown, key: PaintKey): Uint8Array<ArrayBuffer> | null {
+  const { w, h, maps } = paintShape(key);
+  return value instanceof ArrayBuffer && value.byteLength === w * h * 4 * maps ? new Uint8Array(value) : null;
 }
 
 /** The bytes as an ArrayBuffer of their own (a view's, copied out of the larger buffer it looks into). */
