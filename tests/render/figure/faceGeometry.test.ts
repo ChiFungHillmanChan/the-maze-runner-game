@@ -1,0 +1,186 @@
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { expect, test } from 'vitest';
+import { KIT_PATH } from '../../../scripts/bakeKit';
+import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
+import { prepareBody, type BodyTemplate } from '../../../src/render/characters';
+import { FACE_KIND, FACE_REF, faceBox, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
+import { decodeKit } from '../../../src/render/kitFile';
+import { synthBody } from '../synthBody';
+
+// The face's shapes (the mockup's addFace, at fewer segments) and its fit to each body's head by the Face part's box.
+
+let bodies: ReadonlyMap<BodyId, BodyTemplate> | null = null;
+/** The committed kit's bodies (src/render/baked/kit.bin), decoded once for the file. */
+function kitBodies(): ReadonlyMap<BodyId, BodyTemplate> {
+  if (!bodies) {
+    const b = readFileSync(new URL(`../../../${KIT_PATH}`, import.meta.url));
+    bodies = decodeKit(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, BODY_IDS).bodies;
+  }
+  return bodies;
+}
+
+const attr = (name: string) => faceGeometry().getAttribute(name) as THREE.BufferAttribute;
+const kinds = () => attr('faceKind').array as Uint8Array;
+const v3 = (a: THREE.BufferAttribute, i: number) => new THREE.Vector3().fromBufferAttribute(a, i);
+
+/** The mockup's eye on side `sd`: its centre, and the shut upper lid's ellipsoid (centre, radii, turn about z). */
+const eye = (sd: number) => ({ ex: 0.235 * sd, ey: 2.55 });
+const SHUT = (sd: number) => ({ c: new THREE.Vector3(eye(sd).ex, eye(sd).ey, 0.478), r: new THREE.Vector3(0.092, 0.06, 0.054), rz: 0.08 * sd });
+const OPEN_LID = (sd: number) => ({ c: new THREE.Vector3(eye(sd).ex, eye(sd).ey + 0.044, 0.476), r: new THREE.Vector3(0.094, 0.034, 0.05), rz: 0.08 * sd });
+/** |q|² of p in an ellipsoid's own unit-sphere space: 1 on its surface, under 1 inside. */
+function inEllipsoid(p: THREE.Vector3, e: { c: THREE.Vector3; r: THREE.Vector3; rz: number }): number {
+  const q = p.clone().sub(e.c).applyAxisAngle(new THREE.Vector3(0, 0, 1), -e.rz).divide(e.r);
+  return q.lengthSq();
+}
+
+test('a face is at most 6,000 triangles, all finite, with unit normals, the same object every time', () => {
+  const g = faceGeometry();
+  expect(g.index).not.toBeNull();
+  expect(g.index!.count % 3).toBe(0);
+  expect(g.index!.count / 3).toBeLessThanOrEqual(6000);
+  expect(faceGeometry()).toBe(g);
+  expect(Object.keys(g.attributes).sort()).toEqual(['closed', 'faceKind', 'normal', 'position']);
+  expect(attr('faceKind').array).toBeInstanceOf(Uint8Array);
+  expect(attr('faceKind').itemSize).toBe(1);
+  expect(attr('closed').array).toBeInstanceOf(Float32Array);
+  expect(attr('closed').itemSize).toBe(3);
+  const n = attr('position').count;
+  for (const name of ['normal', 'faceKind', 'closed']) expect(attr(name).count, name).toBe(n);
+  for (const name of ['position', 'normal', 'closed']) {
+    const a = attr(name).array as Float32Array;
+    let bad = 0;
+    for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) bad++;
+    expect(bad, name).toBe(0);
+  }
+  let worst = 0;
+  for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(v3(attr('normal'), i).length() - 1));
+  expect(worst).toBeLessThan(1e-4);
+  const index = g.index!.array;
+  let outside = 0;
+  for (let i = 0; i < index.length; i++) if (index[i] >= n) outside++;
+  expect(outside).toBe(0);
+});
+
+test('it holds every kind, in its place', () => {
+  const k = kinds(), p = attr('position');
+  for (const [name, kind] of Object.entries(FACE_KIND)) expect(k.filter((x) => x === kind).length, name).toBeGreaterThan(0);
+  const valid = new Set<number>(Object.values(FACE_KIND));
+  expect(k.every((x) => valid.has(x))).toBe(true);
+  const eyeKinds = new Set<number>([FACE_KIND.white, FACE_KIND.iris, FACE_KIND.pupil]);
+  let checked = 0;
+  for (let i = 0; i < p.count; i++) {
+    if (!eyeKinds.has(k[i])) continue;
+    checked++;
+    expect(p.getZ(i), `vertex ${i}`).toBeGreaterThan(0.41);
+    expect(Math.abs(p.getY(i) - 2.55), `vertex ${i}`).toBeLessThanOrEqual(0.07);
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
+test('it is the same either side', () => {
+  const p = attr('position'), nrm = attr('normal'), c = attr('closed'), k = kinds(), n = p.count;
+  const near = (a: THREE.BufferAttribute, i: number, x: number, y: number, z: number, tol: number) =>
+    Math.abs(a.getX(i) - x) < tol && Math.abs(a.getY(i) - y) < tol && Math.abs(a.getZ(i) - z) < tol;
+  const unmatched: number[] = [];
+  for (let i = 0; i < n; i++) {
+    let found = false;
+    for (let j = 0; j < n && !found; j++) {
+      found = k[j] === k[i]
+        && near(p, j, -p.getX(i), p.getY(i), p.getZ(i), 1e-5)
+        && near(c, j, -c.getX(i), c.getY(i), c.getZ(i), 1e-5)
+        && near(nrm, j, -nrm.getX(i), nrm.getY(i), nrm.getZ(i), 1e-4);
+    }
+    if (!found) unmatched.push(i);
+  }
+  expect(unmatched).toEqual([]);
+});
+
+test('shut, the upper lids hide the whole eye; open, only the upper lids differ from where they are shut', () => {
+  const p = attr('position'), c = attr('closed'), k = kinds();
+  // Shut: every white, iris and pupil vertex from the white's middle (z 0.47) forward is inside a shut lid. The white's
+  // back half (to z 0.42) is behind the lid's back (0.424) but inside the head, where it cannot show (ruling F-1).
+  const eyeKinds = new Set<number>([FACE_KIND.white, FACE_KIND.iris, FACE_KIND.pupil]);
+  let worst = 0, checked = 0;
+  for (let i = 0; i < p.count; i++) {
+    if (!eyeKinds.has(k[i]) || p.getZ(i) < 0.47 - 1e-6) continue;
+    checked++;
+    const v = v3(p, i);
+    worst = Math.max(worst, Math.min(inEllipsoid(v, SHUT(-1)), inEllipsoid(v, SHUT(1))));
+  }
+  expect(checked).toBeGreaterThan(0);
+  expect(worst).toBeLessThan(1);
+  // Open: the vertices whose shut place differs are exactly the skin vertices on the open upper lids, some on each
+  // side, and shut each lies on its side's shut ellipsoid.
+  let lidL = 0, lidR = 0;
+  for (let i = 0; i < p.count; i++) {
+    const open = v3(p, i), shut = v3(c, i), sd = open.x < 0 ? -1 : 1;
+    const onLid = k[i] === FACE_KIND.skin && Math.abs(inEllipsoid(open, OPEN_LID(sd)) - 1) < 1e-3;
+    if (!onLid) {
+      expect(shut.equals(open), `vertex ${i} moves when shut`).toBe(true);
+      continue;
+    }
+    if (sd < 0) lidL++; else lidR++;
+    expect(shut.distanceTo(open), `lid vertex ${i}`).toBeGreaterThan(1e-3);
+    expect(Math.abs(inEllipsoid(shut, SHUT(sd)) - 1), `lid vertex ${i} shut`).toBeLessThan(1e-3);
+  }
+  expect(lidL).toBeGreaterThan(0);
+  expect(lidL).toBe(lidR);
+});
+
+test('the face fits every body\'s head: where its own features were, no more than a tenth bigger or smaller', () => {
+  // Each eye white's centre in the face's own space: the middle of its box (a sphere's vertices are even about it).
+  const p = attr('position'), k = kinds();
+  const whites = [new THREE.Box3(), new THREE.Box3()];
+  for (let i = 0; i < p.count; i++) if (k[i] === FACE_KIND.white) whites[p.getX(i) < 0 ? 0 : 1].expandByPoint(v3(p, i));
+  const centres = whites.map((b) => b.getCenter(new THREE.Vector3()));
+  expect(centres[0].x).toBeCloseTo(-0.235, 6);
+  expect(centres[1].x).toBeCloseTo(0.235, 6);
+  expect(kitBodies().size).toBe(BODY_IDS.length);
+  for (const [id, t] of kitBodies()) {
+    const fit = faceFit(t)!, box = faceBox(t)!;
+    expect(fit, id).not.toBeNull();
+    expect(box, id).not.toBeNull();
+    const s = new THREE.Vector3().setFromMatrixScale(fit).x;
+    expect(s, id).toBeGreaterThan(0.9);
+    expect(s, id).toBeLessThan(1.1);
+    const grown = box.clone().expandByScalar(0.03);
+    for (const c of centres) expect(grown.containsPoint(c.clone().applyMatrix4(fit)), `${id}: an eye at ${c.x}`).toBe(true);
+  }
+  expect(faceFit(kitBodies().get('OldClassy_Male')!)!.equals(new THREE.Matrix4())).toBe(true); // measured on it
+}, 60_000);
+
+test('the fit takes FACE_REF to the Face box: its centre and front, scaled by its width', () => {
+  const t = kitBodies().get('Casual_Female')!, box = faceBox(t)!, fit = faceFit(t)!;
+  const ref = new THREE.Vector3(FACE_REF.x, FACE_REF.y, FACE_REF.front).applyMatrix4(fit);
+  const centre = box.getCenter(new THREE.Vector3());
+  expect(ref.x).toBeCloseTo(centre.x, 9);
+  expect(ref.y).toBeCloseTo(centre.y, 9);
+  expect(ref.z).toBeCloseTo(box.max.z, 9);
+  const s = new THREE.Vector3().setFromMatrixScale(fit);
+  expect(s.x).toBeCloseTo((box.max.x - box.min.x) / FACE_REF.width, 9);
+  expect(s.y).toBeCloseTo(s.x, 12);
+  expect(s.z).toBeCloseTo(s.x, 12);
+  // Only a scale and a move: no turn.
+  const q = new THREE.Quaternion();
+  fit.decompose(new THREE.Vector3(), q, new THREE.Vector3());
+  expect(q.angleTo(new THREE.Quaternion())).toBeCloseTo(0, 9);
+}, 60_000);
+
+test('the Face box is the Face part\'s vertices in the mesh\'s space, the same box every time', () => {
+  const t = kitBodies().get('OldClassy_Male')!, g = t.mesh.geometry;
+  const part = g.getAttribute('part'), pos = g.getAttribute('position'), face = t.parts.indexOf('Face');
+  const expected = new THREE.Box3();
+  for (let i = 0; i < pos.count; i++) if (part.getX(i) === face) expected.expandByPoint(new THREE.Vector3().fromBufferAttribute(pos, i));
+  const box = faceBox(t)!;
+  expect(box.equals(expected)).toBe(true);
+  box.expandByScalar(1); // a caller's change to its copy does not reach the next
+  expect(faceBox(t)!.equals(expected)).toBe(true);
+}, 60_000);
+
+test('a body with no Face part has no fit', () => {
+  const t = prepareBody(synthBody(['Skin', 'Shirt']));
+  expect(t.parts).not.toContain('Face');
+  expect(faceBox(t)).toBeNull();
+  expect(faceFit(t)).toBeNull();
+});

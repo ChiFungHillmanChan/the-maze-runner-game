@@ -5,7 +5,8 @@ import type { AnimationClip, Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, SEAT, makePerson, motionClips, prepareBody } from '../../src/render/characters';
+import { CONFIG } from '../../src/config';
+import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, PROPORTIONS, SEAT, makePerson, motionClips, prepareBody } from '../../src/render/characters';
 
 const DIR = 'public/characters';
 /** The pack's 17 clips (P2-R1), spelt as the pack spells them. */
@@ -188,4 +189,28 @@ test('the held SitDown frame rests every body on SEAT: the seat of its trousers 
     expect(back, id).toBeLessThan(-SEAT.behind);
     expect(front, id).toBeGreaterThan(-SEAT.behind);
   }
+});
+
+test('standing idle, the head and fists shrunk, the sixteen stand CONFIG.PEOPLE.height on average, to 5 mm', async () => {
+  // PROPORTIONS.grow is measured for this (ruling F-4): each grown body in the Idle clip's first frame, its Head bone
+  // scaled PROPORTIONS.head and both Fist bones PROPORTIONS.fist after the mixer, as the people are drawn, so the player
+  // (eye CONFIG.PLAYER.eye up) meets them about eye to eye, not looking down on them.
+  const idle = motionClips((await parseGlb('anims.glb')).animations).get('idle')!;
+  const v = new THREE.Vector3();
+  let sum = 0;
+  for (const id of BODY_IDS) {
+    const t = prepareBody((await parseGlb(`${id}.glb`)).scene);
+    const mixer = new THREE.AnimationMixer(t.root);
+    mixer.clipAction(idle).play();
+    mixer.update(0);
+    t.root.getObjectByName('Head')!.scale.setScalar(PROPORTIONS.head);
+    for (const fist of ['FistL', 'FistR']) t.root.getObjectByName(fist)!.scale.setScalar(PROPORTIONS.fist);
+    t.root.updateMatrixWorld(true);
+    const position = t.mesh.geometry.getAttribute('position');
+    let top = -Infinity;
+    for (let i = 0; i < position.count; i++) top = Math.max(top, t.mesh.getVertexPosition(i, v).applyMatrix4(t.mesh.matrixWorld).y);
+    expect(top, id).toBeGreaterThan(CONFIG.PLAYER.eye); // every one of them stands above the player's eye
+    sum += top;
+  }
+  expect(Math.abs(sum / BODY_IDS.length - CONFIG.PEOPLE.height)).toBeLessThanOrEqual(0.005);
 });

@@ -205,14 +205,14 @@ export const CONFIG = {
   },
 
   /**
-   * The people. height: metres a figure stands in its bind pose (render/characters prepareBody). radius: metres a
-   * person keeps from anything solid, where they stand and along every walk (people/walkGraph segmentClear). walk and
-   * jog: their speeds in m/s; runners jog every walk. jitter: seconds either way a routine stop's start is moved by,
-   * day by day (people/routine stopsFor). yieldMax: seconds at most a walking person waits for the player on their
-   * path before walking through (ruling C2); every walk leaves twice that before the next stop, so a walk is held
-   * that long at most in all (people/sim). yieldDist: metres from the player inside which the route just ahead of a
-   * walker counts as blocked. talkReach: metres from someone within which E or Use talks to them (game/interact
-   * talkAnchors), in the view cone as every use target is.
+   * The people. height: metres a person stands once drawn, head shrunk (render/characters PROPORTIONS); the bind pose
+   * is PROPORTIONS.grow times this. radius: metres a person keeps from anything solid, where they stand and along every
+   * walk (people/walkGraph segmentClear). walk and jog: their speeds in m/s; runners jog every walk. jitter: seconds
+   * either way a routine stop's start is moved by, day by day (people/routine stopsFor). yieldMax: seconds at most a
+   * walking person waits for the player on their path before walking through (ruling C2); every walk leaves twice that
+   * before the next stop, so a walk is held that long at most in all (people/sim). yieldDist: metres from the player
+   * inside which the route just ahead of a walker counts as blocked. talkReach: metres from someone within which E or
+   * Use talks to them (game/interact talkAnchors), in the view cone as every use target is.
    * draw (render/people): nobody is drawn past `far` m or out of view; within `animate[tier]` m a figure's animation
    * steps every frame, and further out every `slowEvery`th frame on the time summed since; figures cast shadows only on
    * High and only within `shadow` m.

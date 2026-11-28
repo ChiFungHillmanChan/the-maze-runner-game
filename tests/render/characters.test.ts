@@ -4,7 +4,8 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Palette } from '../../src/people/bodies';
 import {
-  CLIP_NAMES, FEATURE_COLOUR, FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, disposePerson, figureYaw, makePerson, mergeParts, prepareBody, type Motion,
+  CLIP_NAMES, FEATURE_COLOUR, FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, PROPORTIONS, disposePerson, figureMaterial, figureYaw, makePerson, mergeParts,
+  prepareBody, weldPart, type Motion,
 } from '../../src/render/characters';
 import { PER_PART, SOURCE, skinnedMeshes, synthBody } from './synthBody';
 
@@ -50,14 +51,101 @@ test('prepareBody merges a body into one skinned draw', () => {
   const mat = t.mesh.material as THREE.MeshStandardMaterial;
   expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
   expect(mat.vertexColors).toBe(true);
-  expect(mat.flatShading).toBe(true);
   expect(t.mesh.skeleton.bones.map((b) => b.name)).toEqual(['Hips', 'LowerLegL']);
-  // The bind pose, 2 units tall, is scaled to CONFIG.PEOPLE.height metres.
+});
+
+test('a body is smooth-shaded, and its bind pose stands PROPORTIONS.grow times the people height', () => {
+  expect(PROPORTIONS).toEqual({ head: 0.68, fist: 0.8, grow: 1.143 });
+  expect(figureMaterial().flatShading).toBe(false);
+  expect(figureMaterial().vertexColors).toBe(true);
+  const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));
+  expect((t.mesh.material as THREE.MeshStandardMaterial).flatShading).toBe(false);
+  // The bind pose, 2 units tall, is scaled to PROPORTIONS.grow times CONFIG.PEOPLE.height metres.
   t.root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromBufferAttribute(t.mesh.geometry.getAttribute('position') as THREE.BufferAttribute);
   box.applyMatrix4(t.mesh.matrixWorld);
-  expect(box.max.y - box.min.y).toBeCloseTo(CONFIG.PEOPLE.height, 6);
+  expect(box.max.y - box.min.y).toBeCloseTo(CONFIG.PEOPLE.height * PROPORTIONS.grow, 6);
   expect(prepareBody(synthBody(['Skin']), 2).root.scale.y).toBeCloseTo(1, 6);
+});
+
+// The weld (ruling F5), on two triangles meeting along an edge from P to Q, stored flat as a pack part is: six vertices,
+// each triangle's three with its own face normal. One lies flat (P, R, Q: normal +z), the other rises from the edge at
+// 53° (P, Q, S); both have area 1/2, so the normal they share is the plain mean of theirs.
+const P = [0, 0, 0], Q = [1, 0, 0], R = [0, -1, 0], S = [0, 0.6, 0.8];
+const FLAT = new THREE.Vector3(0, 0, 1), RISEN = new THREE.Vector3(0, -0.8, 0.6);
+
+/** The pair as a part: positions, face normals, one bone and weight a vertex (`skinIndex` and `skinWeight` per triangle). */
+function flatPair(skinIndex: [number[], number[]] = [[0, 0, 0, 0], [0, 0, 0, 0]], skinWeight: [number[], number[]] = [[1, 0, 0, 0], [1, 0, 0, 0]]): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const three = <T>(x: T): T[] => [x, x, x];
+  g.setAttribute('position', new THREE.Float32BufferAttribute([...P, ...R, ...Q, ...P, ...Q, ...S], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([...three(FLAT.toArray()), ...three(RISEN.toArray())].flat(), 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([...three(skinIndex[0]), ...three(skinIndex[1])].flat(), 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute([...three(skinWeight[0]), ...three(skinWeight[1])].flat(), 4));
+  g.setIndex([0, 1, 2, 3, 4, 5]);
+  return g;
+}
+
+/** Each welded vertex's normal, by its position. */
+function normalsByPosition(g: THREE.BufferGeometry): Map<string, THREE.Vector3[]> {
+  const position = g.getAttribute('position'), normal = g.getAttribute('normal');
+  const out = new Map<string, THREE.Vector3[]>();
+  for (let v = 0; v < position.count; v++) {
+    const key = [position.getX(v), position.getY(v), position.getZ(v)].map((x) => x.toFixed(3)).join(',');
+    out.set(key, [...(out.get(key) ?? []), new THREE.Vector3().fromBufferAttribute(normal, v)]);
+  }
+  return out;
+}
+const at = (p: number[]): string => p.map((x) => x.toFixed(3)).join(',');
+
+test('a part is welded: the vertices two flat triangles share become one, with the mean of their normals', () => {
+  const w = weldPart(flatPair());
+  expect(w.getAttribute('position').count).toBe(4);
+  expect(Object.keys(w.attributes)).toEqual(['position', 'normal', 'skinIndex', 'skinWeight']);
+  expect(w.index!.count).toBe(6); // the same two triangles
+  const normals = normalsByPosition(w);
+  const mean = FLAT.clone().add(RISEN).normalize();
+  for (const corner of [P, Q]) {
+    const [n, ...more] = normals.get(at(corner))!;
+    expect(more).toEqual([]);
+    expect(n.length()).toBeCloseTo(1, 6);
+    expect(n.distanceTo(mean), at(corner)).toBeLessThan(1e-6);
+    // Between the faces' normals: in their plane, nearer each than they are to each other.
+    expect(n.angleTo(FLAT) + n.angleTo(RISEN)).toBeCloseTo(FLAT.angleTo(RISEN), 6);
+  }
+  expect(normals.get(at(R))![0].distanceTo(FLAT)).toBeLessThan(1e-6);
+  expect(normals.get(at(S))![0].distanceTo(RISEN)).toBeLessThan(1e-6);
+  // Its bone and weight are the part's, and the triangles are the same three corners each.
+  const skinIndex = w.getAttribute('skinIndex'), skinWeight = w.getAttribute('skinWeight');
+  for (let v = 0; v < 4; v++) {
+    expect([skinIndex.getX(v), skinIndex.getY(v), skinIndex.getZ(v), skinIndex.getW(v)]).toEqual([0, 0, 0, 0]);
+    expect([skinWeight.getX(v), skinWeight.getY(v), skinWeight.getZ(v), skinWeight.getW(v)]).toEqual([1, 0, 0, 0]);
+  }
+  const position = w.getAttribute('position');
+  const corner = (i: number) => at([position.getX(w.index!.getX(i)), position.getY(w.index!.getX(i)), position.getZ(w.index!.getX(i))]);
+  expect([0, 1, 2, 3, 4, 5].map(corner)).toEqual([P, R, Q, P, Q, S].map(at));
+  // The part it was made from is as it was.
+  const source = flatPair();
+  weldPart(source);
+  expect(source.getAttribute('position').count).toBe(6);
+  expect(Object.keys(source.attributes)).toEqual(['position', 'normal', 'skinIndex', 'skinWeight']);
+});
+
+test('vertices at one place on different bones stay apart', () => {
+  // The same corners, the risen triangle on another bone, or on the same bones weighted otherwise: nothing is welded,
+  // and each corner keeps its own face's normal.
+  for (const w of [
+    weldPart(flatPair([[0, 0, 0, 0], [1, 0, 0, 0]])),
+    weldPart(flatPair([[0, 1, 0, 0], [0, 1, 0, 0]], [[1, 0, 0, 0], [0.5, 0.5, 0, 0]])),
+  ]) {
+    expect(w.getAttribute('position').count).toBe(6);
+    const normals = normalsByPosition(w);
+    for (const corner of [P, Q]) {
+      const ns = normals.get(at(corner))!;
+      expect(ns).toHaveLength(2);
+      expect(ns.some((n) => n.distanceTo(FLAT) < 1e-6) && ns.some((n) => n.distanceTo(RISEN) < 1e-6), at(corner)).toBe(true);
+    }
+  }
 });
 
 test('makePerson tints by part and shares the rest', () => {
