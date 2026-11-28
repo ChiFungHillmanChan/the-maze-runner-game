@@ -2,10 +2,7 @@ import { CONFIG } from '../../../config';
 import { DIRS, MID } from '../../../core/grid';
 import { SECTORS } from '../../../core/sectors';
 import { IVY_LEAF_BOX } from '../../gfx/paint/mazeCards';
-import { MAZE_SETS } from '../../gfx/paint/mazeSets';
 import { clamp01, hash2, mix, smooth } from '../../gfx/paint/noise';
-import type { TexelSet } from '../../gfx/paint/pbr';
-import { PAINT_FLAT } from '../../gfx/painters';
 import { BURROW_CLEAR, IVY_REACH, IVY_STEPS, bareOn, burrowOn, ivyReach, wallOn, zoneOf, type MazeLayout } from './layout';
 import { stoneTint, type Rgb } from './shade';
 
@@ -84,15 +81,27 @@ export const LEAF_SCALE = Math.sqrt(0.37 / 0.15);
 export const IVY_HALF = (0.7 * 2.6) / 2;
 /** Strands a face's leaves hang or climb along: few, so each reads as a strand of leaves over the curtain, not a scatter. */
 const LEAF_STRANDS = 5;
+/** Draws a leaf gets before its instance is left empty. */
+const LEAF_TRIES = 3;
+/**
+ * The most a hanging leaf reaches from its origin under LEAF_TOP (its size grows with its height: the mockup's mix(0.1, 0.24,
+ * smooth(3, 18, y)), at most 1.25 of it and 1.15 of that across), and so the highest a hanging strand may end with a leaf of
+ * any size still under LEAF_TOP. A hanging face whose ivy cannot reach below it holds no leaves.
+ */
+const HANG_SIZE_MAX = mix(0.1, 0.24, smooth(3, 18, LEAF_TOP)) * 1.25 * LEAF_SCALE;
+export const HANG_R_MAX = (HANG_SIZE_MAX * 1.15 * LEAF_BOX.w) / 2 + HANG_SIZE_MAX * LEAF_BOX.h;
+export const HANG_END_MAX = LEAF_TOP - 2 * HANG_R_MAX;
+/** The mockup's shortest hanging strand, as a share of the shortening it can have: 1 − 0.35 · (1 − 0.45). */
+const HANG_SHORTEST = 1 - 0.35 * (1 - 0.45);
 
 /**
  * Each zone's tint for the rubble and the plinth stones, by zoneOf's byte (the zone + 1; 0 is the Yard and off the grid, left
- * grey): stoneTint of the zone's wall colour, for the stone they wear (mazerock) against the legacy stone (M11), so they sit
- * in the wall's colour. stoneTint's own numbers are Task 7's to set; the call stays.
+ * grey): stoneTint of the zone's wall colour (M11 as amended in Task 7: a partial cast on grey stone), the instance colour the
+ * walls take, so the rubble sits in the wall's colour.
  */
 export const ZONE_TINT: readonly Readonly<Rgb>[] = Object.freeze([
   Object.freeze([1, 1, 1] as Rgb),
-  ...SECTORS.map((z) => Object.freeze(stoneTint(z.wallColor, PAINT_FLAT.stone, (MAZE_SETS.mazerock as TexelSet).flat, [0, 0, 0]))),
+  ...SECTORS.map((z) => Object.freeze(stoneTint(z.wallColor, [0, 0, 0]))),
 ]);
 
 // The cell's frame: u east, v south, from its centre. A side's index is its place in DIRS (N, E, S, W).
@@ -106,6 +115,8 @@ const INX = Object.freeze([0, -1, 0, 1]), INZ = Object.freeze([1, 0, -1, 0]);
 const ALX = Object.freeze([1, 0, 1, 0]), ALZ = Object.freeze([0, 1, 0, 1]);
 const LO_SIDE = Object.freeze([3, 0, 3, 0]), HI_SIDE = Object.freeze([1, 2, 1, 2]);
 const FACE_YAW = Object.freeze([0, Math.PI / 2, 0, Math.PI / 2]);
+/** The grid step across each side, to the next cell. */
+const STEP_X = Object.freeze([0, 1, 0, -1]), STEP_Z = Object.freeze([-1, 0, 1, 0]);
 /** Each kind's own salt in the hash. */
 const K_ROCK = 1, K_STONE = 2, K_TUFT = 3, K_PLANT = 4, K_LEAF = 5, K_MIST = 6;
 /** The hash's side codes: 0..3 an instance on that side's face, 4 + side the face's own draws, CELL_CODE the cell's. */
@@ -124,6 +135,9 @@ const DRESSED = new Uint8Array(4);
 const IVIED = new Uint8Array(4);
 const EMPTY = new Uint8Array(0);
 let cellX = 0, cellZ = 0, cell = 0, seed = 0, burrow = false, dressedCount = 0, iviedCount = 0;
+/** The cell's grid place and layout (the stones look at the next cell's face), and whether every side of it is bare (a landmark's). */
+let gridX = 0, gridZ = 0, allBare = false;
+let lay: MazeLayout | null = null;
 /** The cell's zone tint (ZONE_TINT), for the rubble and the stones. */
 let zoneR = 1, zoneG = 1, zoneB = 1;
 let ivyBytes: Uint8Array = EMPTY;
@@ -171,6 +185,10 @@ function open(l: MazeLayout, cx: number, cz: number): void {
   zoneG = zt[1];
   zoneB = zt[2];
   ivyBytes = l.ivy;
+  lay = l;
+  gridX = cx;
+  gridZ = cz;
+  allBare = bareOn(l, cx, cz, 'N') && bareOn(l, cx, cz, 'E') && bareOn(l, cx, cz, 'S') && bareOn(l, cx, cz, 'W');
   dressedCount = 0;
   iviedCount = 0;
   for (let s = 0; s < 4; s++) {
@@ -179,7 +197,10 @@ function open(l: MazeLayout, cx: number, cz: number): void {
     DRESSED[s] = dressed ? 1 : 0;
     LIM[s] = dressed ? WALL_LIM : OPEN_LIM;
     dressedCount += DRESSED[s];
-    IVIED[s] = dressed && (l.ivy[cell * 4 + s] & 128) !== 0 ? 1 : 0;
+    const ivy = l.ivy[cell * 4 + s], hangs = (ivy & 64) !== 0;
+    // A hanging face whose ivy ends above where any leaf could show holds none: its budget goes to the cell's other ivy.
+    const shows = !hangs || CONFIG.WALL_H - ivyReach(l.seed, cell, DIRS[s], true) <= HANG_END_MAX;
+    IVIED[s] = dressed && (ivy & 128) !== 0 && shows ? 1 : 0;
     iviedCount += IVIED[s];
   }
 }
@@ -293,6 +314,25 @@ function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null)
 }
 
 /**
+ * How far from the centre face `s`'s plinth stones run toward its end at side `e` (the ruling on their ends, fix round 1),
+ * two millimetres short:
+ *  - `e` has a wall: to the corner, its plinth face, where it is dressed; OPEN_CLEAR short of a bare one (M12).
+ *  - `e` is open and bare (a lock's passage, SR-6b): OPEN_CLEAR short, nothing before its groove bars.
+ *  - `e` is open, the next cell's same face is dressed, and the far side (`s`'s opposite, in this cell or the next) has a
+ *    wall: to the cell's edge, so a straight run's stones meet the next cell's (the wall's piece is CELL + WALL_T long, so its
+ *    plinth runs past the edge). Nothing moves there: a shift wall slides through a corner with only its own wall
+ *    (core/shiftWalls), and both of this edge's corners have two; the gates stand on the Yard's edge, with no wall beyond.
+ *  - else: to the corner line, where a wall that moves would stand.
+ */
+function stoneEnd(s: number, e: number): number {
+  if (WALL[e] === 1) return (DRESSED[e] === 1 ? WALL_LIM : OPEN_LIM) - 0.002;
+  const l = lay!, nx = gridX + STEP_X[e], nz = gridZ + STEP_Z[e], far = DIRS[(s + 2) & 3];
+  if (bareOn(l, gridX, gridZ, DIRS[e])) return OPEN_LIM - 0.002;
+  const runs = wallOn(l, nx, nz, DIRS[s]) && !bareOn(l, nx, nz, DIRS[s]), held = wallOn(l, gridX, gridZ, far) || wallOn(l, nx, nz, far);
+  return (runs && held ? HALF : WALL_LIM) - 0.002;
+}
+
+/**
  * Plinth stones: each dressed face's plinth laid end to end in stones 0.9 to 1.7 m long (shared out so a face holds its part of
  * `per`), each a little taller than the plinth and STONE_PROUD in front of it, so the stones are what shows of it.
  */
@@ -301,7 +341,7 @@ function stones(per: number, m: Float32Array, at: number, t: Float32Array | null
   let first = 0;
   for (let q = 0; q < dressedCount; q++) {
     const s = nth(DRESSED, q), budget = ((per / dressedCount) | 0) + (q < per % dressedCount ? 1 : 0);
-    const lo = -LIM[LO_SIDE[s]] + 0.002, hi = LIM[HI_SIDE[s]] - 0.002, run = hi - lo;
+    const lo = -stoneEnd(s, LO_SIDE[s]), hi = stoneEnd(s, HI_SIDE[s]), run = hi - lo;
     const n0 = Math.round(run / 1.25), n = n0 < 1 ? 1 : n0 > budget ? budget : n0;
     let total = 0;
     for (let k = 0; k < n; k++) total += 0.9 + 0.8 * rnd(K_STONE, s, k, 0);
@@ -330,6 +370,7 @@ function stones(per: number, m: Float32Array, at: number, t: Float32Array | null
  * middle of the way (its joint tufts). Each is six blades from one root.
  */
 function tufts(per: number, m: Float32Array, at: number, t: Float32Array | null): void {
+  if (allBare) return; // a landmark's cell stays bare, floor and all (M12's why)
   for (let i = 0; i < per; i++) {
     const onWall = dressedCount > 0 && rnd(K_TUFT, CELL_CODE, i, 0) >= 0.3;
     let u = 0, v = 0, w = 0, height = 0, dry = 0, code = CELL_CODE, r = 0;
@@ -368,6 +409,7 @@ function tufts(per: number, m: Float32Array, at: number, t: Float32Array | null)
 
 /** Plants: every other one a fern at a dressed wall's foot (the mockup's `fern`), the rest low rosettes by a wall or in the floor. */
 function plants(per: number, m: Float32Array, at: number, t: Float32Array | null): void {
+  if (allBare) return; // a landmark's cell stays bare, floor and all (M12's why)
   for (let i = 0; i < per; i++) {
     const fern = (i & 1) === 0 && dressedCount > 0;
     let u = 0, v = 0, size = 0, sy = 0, r = 0, tilt = 0, code = CELL_CODE;
@@ -403,59 +445,74 @@ function plants(per: number, m: Float32Array, at: number, t: Float32Array | null
  * Ivy leaves on the face's own ivy, leaf by leaf, under LEAF_TOP: along LEAF_STRANDS strands that hang from the wall's top down
  * the face's drop (the mockup's `hang`) or climb from its foot up its climb (`climb`), each inside the narrowest curtain about
  * the slide, shorter toward the curtain's edges. A leaf is the cropped quad of LEAF_BOX, its origin the blade's base.
+ *
+ * The budget goes where a leaf can show (fix round 1): a hanging face whose ivy cannot reach under LEAF_TOP holds none (it is
+ * left out of IVIED); a hanging strand ends between the face's lowest reach and HANG_END_MAX, so some of it is always under
+ * LEAF_TOP; the strands start spread across the part of the curtain the face holds; each strand's leaves are stratified up its
+ * height, one to each equal step; and a leaf that would stand past the curtain's edge is drawn again, up to LEAF_TRIES times.
  */
 function leaves(per: number, m: Float32Array, at: number, t: Float32Array | null): void {
   if (iviedCount === 0) return;
   for (let i = 0; i < per; i++) {
-    const s = nth(IVIED, i % iviedCount), k = ((i / iviedCount) | 0) % LEAF_STRANDS, f = 4 + s;
+    const fi = i % iviedCount, s = nth(IVIED, fi), within = (i / iviedCount) | 0, k = within % LEAF_STRANDS, f = 4 + s;
+    // This leaf is number `q` of its strand's `nq`, so the strand's leaves take one equal step of its height each.
+    const onFace = (((per - 1 - fi) / iviedCount) | 0) + 1, q = (within / LEAF_STRANDS) | 0;
+    const nq = (((onFace - 1 - k) / LEAF_STRANDS) | 0) + 1;
     const byte = ivyBytes[cell * 4 + s], hanging = (byte & 64) !== 0;
     const slide = ((byte & IVY_STEPS) / IVY_STEPS - 0.5) * 2 * IVY_REACH;
     const reach = ivyReach(seed, cell, DIRS[s], hanging);
-    // The strand: where it starts along the face, how long it is, how it sways.
-    const s0 = slide + (rnd(K_LEAF, f, k, 0) - 0.5) * 2 * IVY_HALF * (1 - 0.3 * rnd(K_LEAF, f, k, 1));
-    const e = Math.abs(s0 - slide) / IVY_HALF, taper = 1 - 0.45 * e * e;
-    const ph = TAU * rnd(K_LEAF, f, k, 3), amp = 0.05 + 0.12 * rnd(K_LEAF, f, k, 4), drift = (rnd(K_LEAF, f, k, 5) - 0.5) * IVY_HALF * 0.9;
+    // The part of the curtain the face holds, and the strands spread across it.
+    const cLo = slide - IVY_HALF > -LIM[LO_SIDE[s]] ? slide - IVY_HALF : -LIM[LO_SIDE[s]];
+    const cHi = slide + IVY_HALF < LIM[HI_SIDE[s]] ? slide + IVY_HALF : LIM[HI_SIDE[s]];
+    const span = cHi - cLo, inset = span * 0.12;
+    const s0 = cLo + inset + (span - 2 * inset) * ((k + 0.15 + 0.7 * rnd(K_LEAF, f, k, 0)) / LEAF_STRANDS);
+    const e = Math.abs(s0 - slide) / IVY_HALF, taper = 1 - 0.45 * (e < 1 ? e * e : 1);
+    const ph = TAU * rnd(K_LEAF, f, k, 3), amp = 0.04 + 0.08 * rnd(K_LEAF, f, k, 4), drift = (rnd(K_LEAF, f, k, 5) - 0.5) * IVY_HALF * 0.4;
     let yBot = 0.3, yTop = LEAF_TOP, end = 0;
     if (hanging) {
-      // A strand hangs most of the face's drop (the mockup's shorter strands end above LEAF_TOP, where no leaf of it would show).
-      end = CONFIG.WALL_H - reach * (0.8 + 0.2 * rnd(K_LEAF, f, k, 2)) * taper;
-      yBot = end > 0.3 ? end : 0.3;
+      // The mockup's lengths, longer ones likelier, shorter toward the curtain's edges, mapped onto the ends a leaf can show at.
+      const lo = CONFIG.WALL_H - reach > 0.3 ? CONFIG.WALL_H - reach : 0.3;
+      const short = (1 - (0.35 + 0.65 * Math.pow(rnd(K_LEAF, f, k, 2), 0.4)) * taper) / HANG_SHORTEST;
+      end = lo + (HANG_END_MAX - lo) * (short < 1 ? short : 1);
+      yBot = end;
     } else {
       end = reach * (0.35 + 0.65 * Math.sqrt(rnd(K_LEAF, f, k, 2))) * taper;
       yTop = end < LEAF_TOP ? end : LEAF_TOP;
     }
-    // The leaf: the mockup's size for its height, times LEAF_SCALE; R is how far it reaches from its origin, however it turns.
-    const y0 = yBot + (yTop - yBot) * rnd(K_LEAF, s, i, 0);
-    let size = hanging
-      ? mix(0.1, 0.24, smooth(3, 18, y0)) * (0.75 + 0.5 * rnd(K_LEAF, s, i, 1)) * (y0 - yBot < 1.2 ? 0.75 : 1)
-      : 0.08 + 0.07 * rnd(K_LEAF, s, i, 1);
-    size *= LEAF_SCALE;
-    const sx = size * (0.85 + 0.3 * rnd(K_LEAF, s, i, 2)), R = (sx * LEAF_BOX.w) / 2 + size * LEAF_BOX.h;
-    if (yTop - yBot < 2 * R) continue;
-    const y = y0 < yBot + R ? yBot + R : y0 > yTop - R ? yTop - R : y0;
-    const sign = rnd(K_LEAF, s, i, 3) < 0.5 ? -1 : 1;
-    const along = (hanging
-      ? s0 + Math.sin(y * 0.45 + ph) * amp + Math.sin(y * 1.3 + ph * 2) * 0.03
-      : s0 + drift * (y / end) + Math.sin(y * 1.7 + k) * 0.05) + sign * size * 0.15;
-    const cLo = slide - IVY_HALF > -LIM[LO_SIDE[s]] ? slide - IVY_HALF : -LIM[LO_SIDE[s]];
-    const cHi = slide + IVY_HALF < LIM[HI_SIDE[s]] ? slide + IVY_HALF : LIM[HI_SIDE[s]];
-    if (along - R < cLo || along + R > cHi) continue;
-    const sw = Math.sin(y * 0.7 + ph);
-    const out = hanging ? 0.055 + 0.04 * sw * sw + 0.03 * rnd(K_LEAF, s, i, 4) : PLINTH_OUT * smooth(0.5, 0.3, y) + 0.045 + 0.03 * rnd(K_LEAF, s, i, 4);
-    const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
-    if (!clearOfBurrow(u, v, R)) continue;
-    const q5 = rnd(K_LEAF, s, i, 5) - 0.5, q6 = rnd(K_LEAF, s, i, 6), q7 = rnd(K_LEAF, s, i, 7) - 0.5;
-    const q8 = rnd(K_LEAF, s, i, 8), q9 = rnd(K_LEAF, s, i, 9), q10 = rnd(K_LEAF, s, i, 10) - 0.5;
-    if (hanging) {
-      card(m, (at + i) * 16, cellX + u, y, cellZ + v,
-        INX[s] * 1.1 + q5, 0.6 * q6 - 0.1, INZ[s] * 1.1 + q7,
-        ALX[s] * sign * (0.3 + 0.7 * q8), -0.6 + 0.9 * q9, ALZ[s] * sign * (0.3 + 0.7 * q8), sx, size);
-    } else {
-      card(m, (at + i) * 16, cellX + u, y, cellZ + v,
-        INX[s] + q5 * 0.9, 0.45 * q6, INZ[s] + q7 * 0.9, q8 - 0.5, q9, q10, sx, size);
+    for (let a = 0; a < LEAF_TRIES; a++) {
+      const j = i + 256 * a;
+      // The leaf: the mockup's size for its height, times LEAF_SCALE; R is how far it reaches from its origin, however it turns.
+      const y0 = yBot + ((yTop - yBot) * (q + rnd(K_LEAF, s, j, 0))) / nq;
+      let size = hanging
+        ? mix(0.1, 0.24, smooth(3, 18, y0)) * (0.75 + 0.5 * rnd(K_LEAF, s, j, 1)) * (y0 - yBot < 1.2 ? 0.75 : 1)
+        : 0.08 + 0.07 * rnd(K_LEAF, s, j, 1);
+      size *= LEAF_SCALE;
+      const sx = size * (0.85 + 0.3 * rnd(K_LEAF, s, j, 2)), R = (sx * LEAF_BOX.w) / 2 + size * LEAF_BOX.h;
+      if (yTop - yBot < 2 * R) continue;
+      const y = y0 < yBot + R ? yBot + R : y0 > yTop - R ? yTop - R : y0;
+      const sign = rnd(K_LEAF, s, j, 3) < 0.5 ? -1 : 1;
+      const along = (hanging
+        ? s0 + Math.sin(y * 0.45 + ph) * amp + Math.sin(y * 1.3 + ph * 2) * 0.03
+        : s0 + drift * (y / end) + Math.sin(y * 1.7 + k) * 0.05) + sign * size * 0.15;
+      if (along - R < cLo || along + R > cHi) continue; // past the curtain's edge: drawn again
+      const sw = Math.sin(y * 0.7 + ph);
+      const out = hanging ? 0.055 + 0.04 * sw * sw + 0.03 * rnd(K_LEAF, s, j, 4) : PLINTH_OUT * smooth(0.5, 0.3, y) + 0.045 + 0.03 * rnd(K_LEAF, s, j, 4);
+      const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
+      if (!clearOfBurrow(u, v, R)) continue;
+      const q5 = rnd(K_LEAF, s, j, 5) - 0.5, q6 = rnd(K_LEAF, s, j, 6), q7 = rnd(K_LEAF, s, j, 7) - 0.5;
+      const q8 = rnd(K_LEAF, s, j, 8), q9 = rnd(K_LEAF, s, j, 9), q10 = rnd(K_LEAF, s, j, 10) - 0.5;
+      if (hanging) {
+        card(m, (at + i) * 16, cellX + u, y, cellZ + v,
+          INX[s] * 1.1 + q5, 0.6 * q6 - 0.1, INZ[s] * 1.1 + q7,
+          ALX[s] * sign * (0.3 + 0.7 * q8), -0.6 + 0.9 * q9, ALZ[s] * sign * (0.3 + 0.7 * q8), sx, size);
+      } else {
+        card(m, (at + i) * 16, cellX + u, y, cellZ + v,
+          INX[s] + q5 * 0.9, 0.45 * q6, INZ[s] + q7 * 0.9, q8 - 0.5, q9, q10, sx, size);
+      }
+      if (rnd(K_LEAF, s, j, 11) < 0.18) tint(t, at + i, 1.2, 1.25, 0.85); // a young leaf
+      else { const g = 0.7 + 0.42 * rnd(K_LEAF, s, j, 12); tint(t, at + i, g, g, g); }
+      break;
     }
-    if (rnd(K_LEAF, s, i, 11) < 0.18) tint(t, at + i, 1.2, 1.25, 0.85); // a young leaf
-    else { const g = 0.7 + 0.42 * rnd(K_LEAF, s, i, 12); tint(t, at + i, g, g, g); }
   }
 }
 

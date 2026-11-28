@@ -5,15 +5,12 @@ import { DIRS, MID, N, cellIdx, cellXY, type Dir } from '../../../src/core/grid'
 import { createWorld } from '../../../src/core/world';
 import { SECTORS } from '../../../src/core/sectors';
 import { IVY_LEAF_BOX, ivyLeafUV } from '../../../src/render/gfx/paint/mazeCards';
-import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
-import type { TexelSet } from '../../../src/render/gfx/paint/pbr';
-import { PAINT_FLAT } from '../../../src/render/gfx/painters';
 import { stoneTint } from '../../../src/render/maze/pure/shade';
 import {
   BURROW_CLEAR, burrowOn, fixtureLayout, ivyOn, ivyReach, mazeLayout, wallOn, bareOn, zoneOf, type MazeLayout,
 } from '../../../src/render/maze/pure/layout';
 import {
-  IVY_HALF, KIT, KIT_KINDS, LEAF_BOX, LEAF_SCALE, LEAF_TOP, ZONE_TINT, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, PLINTH_H, PLINTH_OUT, ROCK_REACH, ROCK_TOP,
+  HANG_END_MAX, HANG_R_MAX, IVY_HALF, KIT, KIT_KINDS, LEAF_BOX, LEAF_SCALE, LEAF_TOP, ZONE_TINT, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, PLINTH_H, PLINTH_OUT, ROCK_REACH, ROCK_TOP,
   RUBBLE_MAX, RUBBLE_REACH, STONE_PROUD, TUFT_REACH, fillCell, slotOf, type KitKind,
 } from '../../../src/render/maze/pure/kit';
 
@@ -145,6 +142,8 @@ describe('what a cell holds', () => {
         const m = fillAt(k, l, cx, cz);
         for (const p of placed(m)) for (const [x, z] of footprint(k, m, p)) for (const side of DIRS) {
           if (wallOn(l, cx, cz, side) && !bareOn(l, cx, cz, side)) continue;
+          // The ruling on the stones' ends: to the corner or the cell's edge at an open side; a lock's passage (bare) still kept clear.
+          if (k === 'stones' && !wallOn(l, cx, cz, side) && !bareOn(l, cx, cz, side)) continue;
           const u = x - c.x, v = z - c.z;
           const d = side === 'N' ? v + HALF : side === 'S' ? HALF - v : side === 'W' ? u + HALF : HALF - u;
           seen++;
@@ -223,7 +222,7 @@ describe('what a cell holds', () => {
       expect(out + p.sz / 2).toBeLessThanOrEqual(PLINTH_OUT + STONE_PROUD + 0.003);
       expect(p.y - p.sy / 2).toBeGreaterThan(-0.01); expect(p.y - p.sy / 2).toBeLessThan(0.001);
       expect(p.y + p.sy / 2).toBeGreaterThanOrEqual(PLINTH_H); expect(p.y + p.sy / 2).toBeLessThan(PLINTH_H + 0.05);
-      expect(Math.abs(p.z + 8) + p.sx / 2).toBeLessThanOrEqual(HALF - OPEN_CLEAR + 0.01);
+      expect(Math.abs(p.z + 8) + p.sx / 2).toBeLessThanOrEqual(HALF); // inside the cell, and so inside its wall's plinth (CELL + WALL_T long)
     }
     // In order along each face, end to end, none overlapping its neighbour.
     for (const side of [-1, 1]) {
@@ -231,6 +230,76 @@ describe('what a cell holds', () => {
       for (let i = 1; i < row.length; i++) expect(row[i].z - row[i].sx / 2).toBeGreaterThanOrEqual(row[i - 1].z + row[i - 1].sx / 2 - 1e-4);
     }
     expect(placed(fillAt('stones', mazeLayout(world, []), MID, MID))).toHaveLength(0);
+  });
+
+  test('a straight run\'s stones meet the next cell\'s at the edge; where the wall ends or turns they stop at the corner line (ruling on their ends)', () => {
+    // The stones of a face, as [start, end] along z, for the fixture's corridor cell at z.
+    const run = (z: number, west: boolean) => placed(fill('stones', 0, z)).filter((p) => (p.x < 0) === west)
+      .map((p) => [p.z - p.sx / 2, p.z + p.sx / 2] as const).sort((a, b) => a[0] - b[0]);
+    for (const west of [true, false]) {
+      // z = 0 and z = -4 meet at z = -2, both faces dressed on either side: the plain plinth between their stones is under 0.3 m.
+      const a = run(-4, west), b = run(0, west);
+      expect(b[0][0] - a[a.length - 1][1], `${west}`).toBeLessThan(0.3);
+      expect(b[0][0] - a[a.length - 1][1], `${west}`).toBeGreaterThan(0);
+      // Along a straight cell both ends run to its edges.
+      expect(a[0][0], `${west}`).toBeLessThan(-6 + 0.02); expect(a[a.length - 1][1], `${west}`).toBeGreaterThan(-2 - 0.02);
+    }
+    // The cell at z = -8: its west face runs on to the south (z = -4 has a west wall), but its north end meets the dead end's
+    // opening (z = -12 has no west wall): the stones stop at the corner line, 1.63 m from the centre, not at the edge.
+    const w8 = run(-8, true);
+    expect(w8[0][0]).toBeGreaterThanOrEqual(-8 - (FACE - PLINTH_OUT) - 1e-4);
+    expect(w8[0][0]).toBeLessThan(-8 - (FACE - PLINTH_OUT) + 0.01);
+    expect(w8[w8.length - 1][1]).toBeGreaterThan(-6 - 0.02);
+  });
+
+  test('across a world, a face\'s stones end where the ruling says: the cell\'s edge only where nothing can stand or slide there', () => {
+    // Each dressed face's stones, toward each end: how far the furthest one reaches from the centre, against the rule, by kind.
+    const STEP: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+    const OPP: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
+    const ENDS: Record<Dir, [Dir, Dir]> = { N: ['W', 'E'], S: ['W', 'E'], E: ['N', 'S'], W: ['N', 'S'] };
+    const seen = { corner: 0, bare: 0, lock: 0, edge: 0, line: 0 };
+    for (const [cx, cz] of mazeCells(worldLayout)) {
+      if (burrowOn(worldLayout, cx, cz)) continue; // a burrow skips stones near its middle, not at the ends
+      const c = centreOf(cx, cz), m = fillAt('stones', worldLayout, cx, cz), ps = placed(m);
+      for (const s of DIRS) {
+        if (!wallOn(worldLayout, cx, cz, s) || bareOn(worldLayout, cx, cz, s)) continue;
+        // A face's stones: laid along it (their length, x, turned along the face) and on its side of the centre.
+        const alongX = s === 'N' || s === 'S', row = ps.filter((p) => {
+          const across = alongX ? p.z - c.z : p.x - c.x, lies = Math.abs(m[p.o]) > Math.abs(m[p.o + 2]);
+          return lies === alongX && across * (s === 'N' || s === 'W' ? -1 : 1) > 1.2;
+        });
+        if (row.length === 0) continue;
+        for (const e of ENDS[s]) {
+          const sign = e === 'E' || e === 'S' ? 1 : -1;
+          const reach = Math.max(...row.map((p) => sign * ((alongX ? p.x - c.x : p.z - c.z)) + p.sx / 2));
+          const [dx, dz] = STEP[e], nx = cx + dx, nz = cz + dz;
+          let want: number, kind: keyof typeof seen;
+          if (wallOn(worldLayout, cx, cz, e)) { kind = bareOn(worldLayout, cx, cz, e) ? 'bare' : 'corner'; want = kind === 'bare' ? HALF - OPEN_CLEAR : FACE - PLINTH_OUT; }
+          else if (bareOn(worldLayout, cx, cz, e)) { kind = 'lock'; want = HALF - OPEN_CLEAR; }
+          else if (wallOn(worldLayout, nx, nz, s) && !bareOn(worldLayout, nx, nz, s) && (wallOn(worldLayout, cx, cz, OPP[s]) || wallOn(worldLayout, nx, nz, OPP[s]))) { kind = 'edge'; want = HALF; }
+          else { kind = 'line'; want = FACE - PLINTH_OUT; }
+          seen[kind]++;
+          expect(reach, `${kind} ${cx},${cz} ${s}→${e}`).toBeLessThanOrEqual(want - 0.002 - 0.004 + 1e-4); // STONE_GAP / 2 short of the run's end
+          expect(reach, `${kind} ${cx},${cz} ${s}→${e}`).toBeGreaterThan(want - 0.002 - 0.004 - 1e-3);
+        }
+      }
+    }
+    for (const k of Object.keys(seen) as (keyof typeof seen)[]) expect(seen[k], k).toBeGreaterThan(20);
+  });
+
+  test('a landmark\'s cell, every side bare, gets no floor kinds: no tufts, no plants (M-2)', () => {
+    let seen = 0;
+    for (const m of world.landmarks) {
+      const [cx, cz] = cellXY(m.cell);
+      if (zoneOf(worldLayout, cx, cz) === 0) continue;
+      expect(DIRS.every((d) => bareOn(worldLayout, cx, cz, d))).toBe(true);
+      for (const k of ['tufts', 'plants', 'rocks', 'stones', 'leaves'] as const) expect(placed(fillAt(k, worldLayout, cx, cz)), `${k} ${m.cell}`).toHaveLength(0);
+      seen++;
+    }
+    expect(seen).toBeGreaterThan(3);
+    // A cell with a bare side or two still has its floor tufts: only a cell bare all round is a landmark's.
+    const some = mazeCells(worldLayout).find(([x, y]) => DIRS.some((d) => bareOn(worldLayout, x, y, d)) && !DIRS.every((d) => bareOn(worldLayout, x, y, d)))!;
+    expect(placed(fillAt('tufts', worldLayout, some[0], some[1])).length).toBeGreaterThan(0);
   });
 
   test('leaves stay on their ivy and under 9 m', () => {
@@ -256,6 +325,43 @@ describe('what a cell holds', () => {
     }
     expect(climbing).toBe(2);
     expect(placed(fill('leaves', 0, -8))).toHaveLength(0);  // no ivy in that cell
+  });
+
+  test('the leaf budget goes where a leaf can show: every face that can show leaves fills nearly all of its share, spread wide and high (I-1)', () => {
+    const { ivy } = fixtureLayout();
+    let shown = 0, hangingShown = 0;
+    for (const level of ['far', 'medium'] as const) for (const f of ivy) {
+      const [cx, cz] = cellXY(f.cell), c = centreOf(cx, cz), on = ivyOn(layout, cx, cz, f.side)!, per = KIT[level].per.leaves;
+      const reach = ivyReach(layout.seed, f.cell, f.side, on.hanging), m = new Float32Array(per * 16);
+      fillCell('leaves', layout, cx, cz, per, m, 0, null);
+      const ps = placed(m);
+      if (on.hanging && CONFIG.WALL_H - reach > HANG_END_MAX) { // its ivy ends above where a leaf could show: none, and no budget spent
+        expect(ps, `${f.side} ${reach}`).toHaveLength(0);
+        continue;
+      }
+      shown++; if (on.hanging) hangingShown++;
+      // The fixture's cells hold one ivy face each: it has the whole budget, and places 90 % of it at least.
+      expect(ps.length, `${level} ${f.side} ${on.hanging}`).toBeGreaterThanOrEqual(0.9 * per);
+      // Spread: across most of the part of the curtain the face holds, and up most of the height the leaves may take.
+      const alongX = f.side === 'N' || f.side === 'S', along = ps.map((p) => (alongX ? p.x - c.x : p.z - c.z)), ys = ps.map((p) => p.y);
+      const lim = (side: Dir) => (wallOn(layout, cx, cz, side) && !bareOn(layout, cx, cz, side) ? FACE - PLINTH_OUT : HALF - OPEN_CLEAR);
+      const lo = Math.max(on.slide - IVY_HALF, -lim(alongX ? 'W' : 'N')), hi = Math.min(on.slide + IVY_HALF, lim(alongX ? 'E' : 'S'));
+      expect(Math.max(...along) - Math.min(...along), `${f.side} across`).toBeGreaterThan(0.6 * (hi - lo));
+      const bot = on.hanging ? Math.max(0.3, CONFIG.WALL_H - reach) : 0.3, top = on.hanging ? LEAF_TOP : Math.min(reach, LEAF_TOP);
+      expect(Math.max(...ys) - Math.min(...ys), `${f.side} up`).toBeGreaterThan(0.6 * (top - bot));
+      // Five strands spread across, not two or three columns: 10 cm bins of the along, five or more of them well used.
+      const bins = new Map<number, number>(); for (const a of along) bins.set(Math.floor(a / 0.1), (bins.get(Math.floor(a / 0.1)) ?? 0) + 1);
+      expect([...bins.values()].filter((n) => n >= ps.length / 40).length, `${f.side} columns`).toBeGreaterThanOrEqual(5);
+    }
+    expect(shown).toBe(8); expect(hangingShown).toBe(4); // W and N hanging, W and E climbing, at both levels
+  });
+
+  test('a cell whose only ivy hangs too high to show spends nothing on it; HANG_END_MAX leaves room for the largest leaf', () => {
+    const { ivy } = fixtureLayout(), high = ivy.find((f) => f.hanging && CONFIG.WALL_H - ivyReach(layout.seed, f.cell, f.side, true) > HANG_END_MAX)!;
+    expect(high).toBeDefined();
+    const [cx, cz] = cellXY(high.cell);
+    expect(placed(fillAt('leaves', layout, cx, cz))).toHaveLength(0);
+    expect(HANG_END_MAX).toBeGreaterThan(8); expect(HANG_END_MAX + 2 * HANG_R_MAX).toBeCloseTo(LEAF_TOP, 10);
   });
 
   test('mist hangs in the cell\'s middle under 1.2 m', () => {
@@ -295,10 +401,9 @@ describe('what a cell holds', () => {
 });
 
 describe('the rubble and the plinth stones take the wall\'s colour (M11)', () => {
-  test('a rock\'s and a stone\'s tint is a grey times stoneTint of its cell\'s zone, for the rock set they wear', () => {
-    const rock = (MAZE_SETS.mazerock as TexelSet).flat;
+  test('a rock\'s and a stone\'s tint is a grey times stoneTint of its cell\'s zone, the walls\' own instance colour', () => {
     expect(ZONE_TINT[0]).toEqual([1, 1, 1]); // the Yard and off the grid: no zone
-    SECTORS.forEach((z, i) => expect(ZONE_TINT[i + 1]).toEqual(stoneTint(z.wallColor, PAINT_FLAT.stone, rock, [0, 0, 0])));
+    SECTORS.forEach((z, i) => expect(ZONE_TINT[i + 1]).toEqual(stoneTint(z.wallColor, [0, 0, 0])));
     let seen = 0;
     const zones = new Set<number>();
     for (const [lay, cx, cz] of [...mazeCells(worldLayout).slice(0, 120).map(([x, y]) => [worldLayout, x, y] as const), [layout, ...cellAt(0, -16)] as const]) {
