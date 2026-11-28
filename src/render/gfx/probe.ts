@@ -157,12 +157,14 @@ function keepingBaker(r: THREE.WebGLRenderer): EnvBaker {
 /** The probe's own mask's and card's side, in texels (R12b-1): small, so each is made and sent up in a moment. */
 const OWN_TEXELS = 64;
 /**
- * The probe's mask's grass: 5 m squares (two of its 2.5 m texels a side, over MASK_SPAN) grow, chequered with bare ones, at
- * 0.9 of a blade's full height, the square ahead of the eye bare. From the camera it grows about as many of the blades
- * in view as the painted yard mask does there (its paths, props and patches, the eye on a path's edge), two in five at
- * High and Medium, nine tenths as tall in all (its test pins the share).
+ * The probe's mask's grass (fix round 2): its texels (2.5 m a side over MASK_SPAN) chequered, grass at full height where
+ * i + j is odd (the eye's own texel among them) and bare between. Of the blades the eye sees (in the view, their feet not
+ * behind a slab), the grass it grows stands about as tall on the screen as the painted yard mask's does from there, its
+ * paths, props and patches: their heights over their distances 1.07 times the painted's at High, 1.03 at Medium; more of
+ * them grow (1.16, 1.12) and they cover more of the screen (1.16). Never less, so the test never reads cheaper than the
+ * painted yard (its test pins 0.97 to 1.10 on height over distance).
  */
-const OWN_GRASS = { squareTexels: 2, share: 230 } as const;
+const OWN_GRASS = { share: 255 } as const;
 /**
  * The probe's card's cover: an ellipse round the card's middle, OWN_CARD.across of its width and OWN_CARD.along of its
  * length from the middle, opaque inside and clear out: about the painted needle card's share, 0.32 (its test pins it).
@@ -191,10 +193,10 @@ function ownTexture(data: Uint8Array<ArrayBuffer>, like: THREE.Texture): THREE.D
 
 /** The probe's mask's texels (OWN_GRASS), RGBA with the share in every colour channel, as the painted mask's. */
 function ownMaskTexels(): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(OWN_TEXELS * OWN_TEXELS * 4), sq = OWN_GRASS.squareTexels;
+  const out = new Uint8Array(OWN_TEXELS * OWN_TEXELS * 4);
   for (let j = 0; j < OWN_TEXELS; j++) {
     for (let i = 0; i < OWN_TEXELS; i++) {
-      const v = (Math.floor(i / sq) + Math.floor(j / sq)) % 2 === 0 ? OWN_GRASS.share : 0, k = (j * OWN_TEXELS + i) * 4;
+      const v = (i + j) % 2 === 1 ? OWN_GRASS.share : 0, k = (j * OWN_TEXELS + i) * 4;
       out[k] = out[k + 1] = out[k + 2] = v;
       out[k + 3] = 255;
     }
@@ -240,7 +242,7 @@ const TREE_AT = new THREE.Vector3(6, 0, 15);
  * still). The light from the sky comes later (light). Then stage 2's main cost (P9):
  * - the yard's grass (buildGrass), at the world's origin as grass.ts draws it: its blades stand in a tile round the eye,
  *   so the camera at (4, 30), inside the yard, stands in it as a player does there, blades out to the preset's grass
- *   radius. They grow from the probe's own mask (OWN_GRASS), as much of the view as the painted yard mask grows, and
+ *   radius. They grow from the probe's own mask (OWN_GRASS), as tall on the screen as the painted yard mask grows, and
  *   the slabs are not cleared from it, since a blade inside a slab is hidden in it: its vertices run either way, and its
  *   few fragments fail the depth test behind the slab drawn before it.
  * - one tree of the commonest shape (buildTree) at TREE_AT, whole in the view, its cards casting and taking shadows.

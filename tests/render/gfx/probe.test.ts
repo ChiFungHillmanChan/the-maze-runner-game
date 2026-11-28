@@ -363,33 +363,75 @@ function coverage(alpha: (i: number, j: number) => number, width: number, height
   return pass / boxes;
 }
 
+/** What a mask grows of the probe's blades that the eye sees (visibleGrowth): each a sum over those blades. */
+interface Growth {
+  /** How many grow (a height above 0): the blades the graphics chip rasterizes. */
+  grown: number;
+  /** Their heights over their distances from the eye: how tall they stand on the screen, in all. */
+  tall: number;
+  /** Their heights over their distances squared: about how much of the screen they cover. */
+  cover: number;
+}
+
 /**
- * The share of the probe's blades in view at `values` that grow from a mask (`texels`, its red), as grass.ts's shader
- * grows them: its tiers round the probe's eye, its own texel bare or not, the filtered share sampled where it stands.
+ * What a mask (`texels`, its red) grows, as grass.ts's shader grows it, of the probe's blades at `values` that its eye
+ * sees: its tiers round the eye; a blade in the view (its foot or its tip), and its foot not behind a slab from the eye
+ * (the slabs stand from the ground to 30 m, above the eye, so the line from the eye to a foot is behind a slab exactly
+ * when it crosses the slab's footprint); its own texel bare or not, the filtered share sampled where it stands.
  */
-function grownInView(kit: ReturnType<typeof buildProbeScene>, grass: THREE.Mesh, values: GraphicsValues, texels: ReturnType<typeof texelsOf>): number {
+function visibleGrowth(kit: ReturnType<typeof buildProbeScene>, grass: THREE.Mesh, values: GraphicsValues, texels: ReturnType<typeof texelsOf>): Growth {
   const seeds = (grass.geometry.getAttribute('aSeed') as THREE.InstancedBufferAttribute).array as Float32Array;
   const cam = kit.camera, n = texels.n, d = grassDraw(values.grass, values.detail);
   cam.updateMatrixWorld();
-  const fwd = cam.getWorldDirection(new THREE.Vector3()), p = new THREE.Vector3();
+  const eye = cam.position, fwd = cam.getWorldDirection(new THREE.Vector3()), p = new THREE.Vector3();
   const shown = (x: number, y: number, z: number): boolean => {
     p.set(x, y, z).project(cam);
     return Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z < 1;
+  };
+  // The slabs' footprints, from the scene's own instances (each turned a quarter or not, so its box is its footprint),
+  // those within the grass's reach of the eye.
+  const slabs = kit.scene.children.find((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).count === 2000) as THREE.InstancedMesh;
+  slabs.geometry.computeBoundingBox();
+  const feet: [number, number, number, number][] = [], m = new THREE.Matrix4(), box = new THREE.Box3(), reach = 2 * d.radius;
+  for (let i = 0; i < slabs.count; i++) {
+    slabs.getMatrixAt(i, m);
+    box.copy(slabs.geometry.boundingBox!).applyMatrix4(m);
+    if (box.max.x > eye.x - reach && box.min.x < eye.x + reach && box.max.z > eye.z - reach && box.min.z < eye.z + reach) feet.push([box.min.x, box.min.z, box.max.x, box.max.z]);
+  }
+  /** Whether the line from the eye to (x, z) on the ground crosses a slab's footprint (seen from above: slab test). */
+  const hidden = (x: number, z: number): boolean => {
+    const dx = x - eye.x, dz = z - eye.z;
+    return feet.some(([x0, z0, x1, z1]) => {
+      let lo = 0, hi = 1;
+      for (const [o, dd, a, b] of [[eye.x, dx, x0, x1], [eye.z, dz, z0, z1]]) {
+        if (Math.abs(dd) < 1e-12) {
+          if (o < a || o > b) return false;
+          continue;
+        }
+        const t0 = (a - o) / dd, t1 = (b - o) / dd;
+        lo = Math.max(lo, Math.min(t0, t1));
+        hi = Math.min(hi, Math.max(t0, t1));
+      }
+      return lo <= hi;
+    });
   };
   const sampled = (x: number, z: number): number => { // bilinear, as the shader's textureLod at level 0
     const { u, v } = maskUv(x, z), fx = u * n - 0.5, fy = v * n - 0.5, i = Math.floor(fx), j = Math.floor(fy), a = fx - i, b = fy - j;
     return (texels.at(i, j) * (1 - a) + texels.at(i + 1, j) * a) * (1 - b) + (texels.at(i, j + 1) * (1 - a) + texels.at(i + 1, j + 1) * a) * b;
   };
-  let inView = 0, grown = 0;
+  const out: Growth = { grown: 0, tall: 0, cover: 0 };
   for (let k = 0; k < d.blades; k++) {
-    const b = bladeAt(k, seeds[k * 4], seeds[k * 4 + 1], cam.position.x, cam.position.z, fwd.x, fwd.z, d);
+    const b = bladeAt(k, seeds[k * 4], seeds[k * 4 + 1], eye.x, eye.z, fwd.x, fwd.z, d);
     if (!shown(b.x, 0, b.z) && !shown(b.x, bladeHeight(seeds[k * 4 + 2], 1, b.fade), b.z)) continue;
-    inView++;
+    if (hidden(b.x, b.z)) continue;
     const { i, j } = maskTexel(b.x, b.z, n);
     const share = Math.max(Math.abs(b.x), Math.abs(b.z)) <= MASK_SPAN / 2 ? grownShare(texels.at(i, j), sampled(b.x, b.z)) : 0;
-    if (bladeHeight(seeds[k * 4 + 2], share, b.fade) > 0) grown++;
+    const height = bladeHeight(seeds[k * 4 + 2], share, b.fade), dist = Math.hypot(b.x - eye.x, eye.y, b.z - eye.z);
+    if (height > 0) out.grown++;
+    out.tall += height / dist;
+    out.cover += height / (dist * dist);
   }
-  return grown / inView;
+  return out;
 }
 
 /** A set painted whole at w × h, as the painters paint it: its RGBA bytes. */
@@ -420,15 +462,19 @@ test('R12b-1: the grass grows from the probe\'s own mask, and the cards wear its
       expect(own.version, 'marked for upload').toBeGreaterThan(0);
     }
     expect([s.set('basemask').map, s.set('needle').map]).toEqual([sessionMask, sessionNeedle]);
-    // The mask grows as much of the view as the painted yard mask does from the probe's eye, at High and Medium (whose
-    // times Auto picks by), within a tenth: about two blades in five.
+    // Fix round 2: the blades the mask grows that the eye sees (in the view, their feet not behind a slab) stand at least
+    // as tall on the screen as the painted yard mask's do, at High and Medium (whose times Auto picks by): their heights
+    // over their distances, in all, 0.97 to 1.10 of the painted's. Never fewer of them, nor less of the screen covered:
+    // a stand-in that reads cheaper than the painted yard would let Auto pick a preset the machine cannot hold.
     const yard = painted(GROUND_SETS.basemask, MASK_TEXELS, MASK_TEXELS);
     const yardTex = { image: { data: yard, width: MASK_TEXELS, height: MASK_TEXELS } } as unknown as THREE.Texture;
     for (const preset of ['high', 'medium'] as const) {
-      const v = presetValues(preset, desk), want = grownInView(kit, grass, v, texelsOf(yardTex, 0)), got = grownInView(kit, grass, v, texelsOf(mask, 0));
-      expect(want, preset).toBeGreaterThan(0.3);
-      expect(got / want, preset).toBeGreaterThan(0.9);
-      expect(got / want, preset).toBeLessThan(1.1);
+      const v = presetValues(preset, desk), want = visibleGrowth(kit, grass, v, texelsOf(yardTex, 0)), got = visibleGrowth(kit, grass, v, texelsOf(mask, 0));
+      expect(want.grown, `${preset}: the painted yard's blades seen`).toBeGreaterThan(2000);
+      expect(got.tall / want.tall, `${preset}: height over distance`).toBeGreaterThanOrEqual(0.97);
+      expect(got.tall / want.tall, `${preset}: height over distance`).toBeLessThanOrEqual(1.1);
+      expect(got.grown / want.grown, `${preset}: blades grown`).toBeGreaterThanOrEqual(0.97);
+      expect(got.cover / want.cover, `${preset}: screen covered`).toBeGreaterThanOrEqual(0.97);
     }
     // The card covers the painted needle card's share (alpha past the alphaTest), and keeps it at every mip level a
     // card is drawn at, as the painted card does: its cover is solid, not a fine dither that a mip would blur away.
