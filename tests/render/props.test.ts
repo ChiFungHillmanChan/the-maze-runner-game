@@ -10,7 +10,7 @@ import { LANDMARK_FOOTPRINT } from '../../src/core/placements';
 import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
-import { buildBurrows, buildExit, buildHideSpots, buildPage } from '../../src/render/props';
+import { buildBurrows, buildExit, buildHideSpots, buildPage, partsMaterial } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
 const W = createWorld(7);
@@ -311,5 +311,15 @@ describe('burrows (M10)', () => {
     expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial); // lit by the sky: readable by day, faint by moonlight
     expect(mat.map).toBe(tex.burrow);
     expect(marks.castShadow).toBe(false);
+  });
+});
+
+describe('partsMaterial', () => {
+  test('is a smooth, vertex-coloured standard material, so the runners\' and the story\'s props sit in the same light as the base', () => {
+    const m = partsMaterial();
+    expect(m).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(m.flatShading).toBe(false);
+    expect(m.vertexColors).toBe(true);
+    expect(m.side).toBe(THREE.DoubleSide);
   });
 });
