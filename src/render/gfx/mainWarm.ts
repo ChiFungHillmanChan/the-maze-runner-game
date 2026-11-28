@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { targetKind, twinOf } from './finishPasses';
 import { WARM_LAYER } from './shadowWarm';
 
 // The main pass's warm draw (jank-yard). compileAsync links a program, but on Chrome's Metal backend (ANGLE) a
 // program's Metal library is compiled, and its render pipeline built, only at its first draw: on a cold driver the
 // yard's first frame waited 600-900 ms on them (task-jankyard-report). So a run's build ends with one real draw of the
 // scene (gfx/finish, at the end of the build's task) that the main pass alone sees: one mesh of each kind not yet drawn
-// (mainKind), shown and unculled, into a 1 x 1 twin of the scene target (its colour type, samples and depth: the
-// attachments a pipeline is built for), or into one pixel of the canvas on the direct route. The lights are the
+// (mainKind), shown and unculled, into a 1 x 1 twin of the scene target (its formats, samples and attachments: what a
+// pipeline is built for, finishPasses' targetKind), or into one pixel of the canvas on the direct route. The lights are the
 // frame's own, as the shadow warm has them, so every program's key is the frame's; the shadow pass does not run in it
 // (that is the shadow warm's, gfx/shadowWarm). A round trip after it (getError) waits for the GPU process to have built
 // it all, so none of it lands in the first frame. Everything it changes is put back exactly as it was. The draw is a
@@ -75,7 +76,7 @@ export class MainWarm {
   private warmed = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
   /** The 1 x 1 twin of the scene target, made on the first warm draw on the passes route, and the kind it twins. */
   private twin: THREE.WebGLRenderTarget | null = null;
-  private twinOf = '';
+  private twinKind = '';
 
   /** The kinds (mainKind) of the draws new since the last warm draw, in the scene's order. */
   kinds(scene: THREE.Scene): string[] {
@@ -202,7 +203,7 @@ export class MainWarm {
    */
   drop(): void {
     this.twin = null;
-    this.twinOf = '';
+    this.twinKind = '';
     this.warmed = new WeakMap();
   }
 
@@ -210,19 +211,16 @@ export class MainWarm {
   free(): void {
     this.twin?.dispose();
     this.twin = null;
-    this.twinOf = '';
+    this.twinKind = '';
   }
 
-  /** The 1 x 1 twin of `of`: its colour type and space, samples and depth (a depth texture of its type, or a buffer). */
+  /** The 1 x 1 twin of `of` (finishPasses' twinOf): its kind (targetKind), its formats, samples and attachments. */
   private twinFor(of: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget {
-    const kind = [of.texture.type, of.texture.colorSpace, of.samples, of.depthBuffer, of.stencilBuffer, of.depthTexture?.type ?? ''].join();
-    if (this.twin !== null && this.twinOf === kind) return this.twin;
+    const kind = targetKind(of);
+    if (this.twin !== null && this.twinKind === kind) return this.twin;
     this.twin?.dispose();
-    this.twin = new THREE.WebGLRenderTarget(1, 1, {
-      type: of.texture.type, colorSpace: of.texture.colorSpace as THREE.ColorSpace, samples: of.samples, depthBuffer: of.depthBuffer, stencilBuffer: of.stencilBuffer,
-      depthTexture: of.depthTexture ? new THREE.DepthTexture(1, 1, of.depthTexture.type) : null,
-    });
-    this.twinOf = kind;
+    this.twin = twinOf(of);
+    this.twinKind = kind;
     return this.twin;
   }
 }

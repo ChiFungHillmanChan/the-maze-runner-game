@@ -235,6 +235,37 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(seen(3)).toContain(wall);
   });
 
+  test('the twin is keyed on the scene target\'s whole kind (targetKind): a target of another format, more attachments, a stencil or another depth format gets a twin of its own, of its kind', () => {
+    const { scene, camera, wall } = smallScene();
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm();
+    const opts = { type: THREE.HalfFloatType, samples: 4, depthBuffer: true, colorSpace: THREE.NoColorSpace } as const;
+    const targets = [
+      new THREE.WebGLRenderTarget(8, 8, { ...opts, depthTexture: new THREE.DepthTexture(8, 8) }),
+      new THREE.WebGLRenderTarget(8, 8, { ...opts, format: THREE.RGFormat, depthTexture: new THREE.DepthTexture(8, 8) }),
+      new THREE.WebGLRenderTarget(8, 8, { ...opts, count: 2, depthTexture: new THREE.DepthTexture(8, 8) }), // MRT
+      new THREE.WebGLRenderTarget(8, 8, {
+        ...opts, stencilBuffer: true,
+        depthTexture: new THREE.DepthTexture(8, 8, THREE.UnsignedInt248Type, undefined, undefined, undefined, undefined, undefined, undefined, THREE.DepthStencilFormat),
+      }),
+    ];
+    for (const t of targets) {
+      wall.material = new THREE.MeshStandardMaterial(); // something new to draw each time
+      expect(warm.warm(renderer, scene, camera, t)).toBe(true);
+    }
+    const twins = drawn.map((d) => d.target!);
+    expect(new Set(twins).size).toBe(targets.length);
+    twins.forEach((tw, i) => {
+      const t = targets[i];
+      expect([tw.width, tw.height]).toEqual([1, 1]);
+      expect([tw.texture.format, tw.textures.length, tw.samples, tw.stencilBuffer, tw.depthTexture?.format, tw.depthTexture?.type])
+        .toEqual([t.texture.format, t.textures.length, t.samples, t.stencilBuffer, t.depthTexture?.format, t.depthTexture?.type]);
+    });
+    wall.material = new THREE.MeshStandardMaterial();
+    warm.warm(renderer, scene, camera, new THREE.WebGLRenderTarget(16, 16, { ...opts, format: THREE.RGFormat, depthTexture: new THREE.DepthTexture(16, 16) }));
+    expect(drawn.at(-1)!.target!.texture.format).toBe(THREE.RGFormat); // one twin is kept: the kind of the last target
+  });
+
   test('an instanced mesh of capacity 0 (trees.ts sizes a shape\'s meshes by its trees, which can be none) is not drawn, its count left at 0, and not marked: another of its kind is drawn for it, and it is drawn once it has room', () => {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
     const box = new THREE.BoxGeometry(), bark = new THREE.MeshStandardMaterial();
