@@ -229,8 +229,13 @@ export class StoryPropsView {
    */
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
+  /**
+   * Made as partsMaterial is (smooth, DoubleSide), so it keys the program the props shown from the start already built:
+   * the core is first drawn mid-scene (the burn's drop), past the run's compile. Its crystals carry face normals, so
+   * they stay faceted. Roughness and the emissive are uniforms.
+   */
   private readonly coreMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true, flatShading: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: CORE_EMISSIVE, side: THREE.DoubleSide,
+    vertexColors: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: CORE_EMISSIVE, side: THREE.DoubleSide,
   });
   private readonly glowPlanes = crossedPlanes();
   private readonly glowMaterials = new Map<Glow, THREE.MeshBasicMaterial>();

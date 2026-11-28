@@ -3,6 +3,8 @@ import { expect, test } from 'vitest';
 import { CageView } from '../../src/render/base';
 import { baseMaterials } from '../../src/render/base/materials';
 import { BedsView } from '../../src/render/crops';
+import { partsMaterial } from '../../src/render/props';
+import { StoryPropsView } from '../../src/render/storyProps';
 
 // The run's compile (Game.compileAll, through SceneKit.compile) walks every mesh in the scene, shown or hidden, but the
 // first frame draws only the shown ones, and a program is keyed by what a material is made of, not by the object. So
@@ -39,4 +41,33 @@ test("the cage: the iron is the shut leaves' material, and the timber is made as
   expect(wood.roughnessMap).toBe(house.roughnessMap);
   for (const k of ['vertexColors', 'flatShading', 'side', 'transparent', 'alphaTest', 'metalness', 'envMapIntensity'] as const) expect(wood[k], k).toBe(house[k]);
   cage.dispose();
+});
+
+test("the story's core, first shown mid-scene (the burn's drop), wears partsMaterial's program, and its crystal stays faceted", () => {
+  // StoryPropsView builds a prop's mesh the first time the story shows it, so the core is never in the run's compile:
+  // its material must key the same program as the props shown from the start (the landmarks, the exit). Roughness and
+  // the emissive are uniforms, not part of the key.
+  const scene = new THREE.Scene();
+  const v = new StoryPropsView(scene);
+  v.apply([{ id: 'core', state: 'loose', x: 0, z: 0, yaw: 0 }]);
+  const core = (v as unknown as { coreMaterial: THREE.MeshStandardMaterial }).coreMaterial;
+  const body = scene.getObjectByName('story-core') as THREE.Mesh;
+  expect(body.material).toBe(core);
+  const parts = partsMaterial();
+  for (const k of ['vertexColors', 'flatShading', 'side', 'transparent', 'alphaTest', 'fog', 'map', 'normalMap', 'roughnessMap', 'emissiveMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const) {
+    expect(core[k], k).toBe(parts[k]);
+  }
+  // Faceted by its geometry, not by flat shading: every triangle's three normals are one, square to its edges.
+  const pos = body.geometry.getAttribute('position'), nrm = body.geometry.getAttribute('normal');
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), m = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    n.fromBufferAttribute(nrm, i);
+    for (const j of [i + 1, i + 2]) expect(m.fromBufferAttribute(nrm, j).distanceTo(n), `triangle ${i / 3}`).toBeLessThan(1e-5);
+    expect(Math.abs(n.dot(b.clone().sub(a).normalize())), `triangle ${i / 3}`).toBeLessThan(1e-4);
+    expect(Math.abs(n.dot(c.clone().sub(a).normalize())), `triangle ${i / 3}`).toBeLessThan(1e-4);
+  }
+  v.dispose();
 });
