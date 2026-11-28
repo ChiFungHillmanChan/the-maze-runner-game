@@ -4,7 +4,7 @@ import { MID } from '../../core/grid';
 import { makeAware } from '../gfx/aware';
 import { ivyLeafUV } from '../gfx/paint/mazeCards';
 import type { GraphicsValues } from '../gfx/settings';
-import { KIT, KIT_KINDS, LEAF_BOX, ROCK_SEED, STONE_SEED, fillCell, slotOf, type KitKind, type KitLevel } from './pure/kit';
+import { FERN_SPREAD, KIT, KIT_KINDS, LEAF_BOX, ROCK_SEED, STONE_SEED, fillCell, slotOf, type KitKind, type KitLevel } from './pure/kit';
 import { zoneOf, type MazeLayout } from './pure/layout';
 import { chunkyBox, plantGeo, rockGeo, tuftGeo } from './shapes';
 
@@ -62,6 +62,29 @@ export function leafGeo(): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * The near detail's fern: plantGeo's six fronds (their shape, UVs and normals, 48 triangles), each turned so the six spread
+ * evenly over ±FERN_SPREAD about +z instead of all round, the mockup's fan (its `fern`: fronds within ±80° of the face's
+ * normal). The kit turns a plant by a wall to the wall's normal, so no frond reaches into the plinth (M-1).
+ */
+export function fernGeo(): THREE.BufferGeometry {
+  const g = plantGeo(), p = g.getAttribute('position') as THREE.BufferAttribute, nrm = g.getAttribute('normal') as THREE.BufferAttribute;
+  const each = p.count / FRONDS;
+  for (let k = 0; k < FRONDS; k++) {
+    const d = -FERN_SPREAD + (2 * FERN_SPREAD * k) / (FRONDS - 1) - (2 * Math.PI * k) / FRONDS, c = Math.cos(d), sn = Math.sin(d);
+    for (let i = k * each; i < (k + 1) * each; i++) {
+      for (const a of [p, nrm]) {
+        const x = a.getX(i), z = a.getZ(i);
+        a.setXYZ(i, x * c + z * sn, a.getY(i), -x * sn + z * c);
+      }
+    }
+  }
+  return g;
+}
+
+/** plantGeo's fronds, in order, each the same count of vertices (shapes.ts: BLADES, at yaw k · 2π / BLADES). */
+const FRONDS = 6;
+
 /** A range of an attribute that is to go up, made once: three's list holds it until the renderer takes the list. */
 interface Range { start: number; count: number }
 
@@ -109,7 +132,7 @@ export class NearDetail extends THREE.Group {
     super();
     this.name = 'nearDetail';
     const geos: Record<KitKind, THREE.BufferGeometry> = {
-      rocks: rockGeo(ROCK_SEED), stones: chunkyBox(STONE_SEED), tufts: tuftGeo(), plants: plantGeo(), leaves: leafGeo(),
+      rocks: rockGeo(ROCK_SEED), stones: chunkyBox(STONE_SEED), tufts: tuftGeo(), plants: fernGeo(), leaves: leafGeo(),
       mist: new THREE.PlaneGeometry(1, 1),
     };
     for (const k of KIT_KINDS) {

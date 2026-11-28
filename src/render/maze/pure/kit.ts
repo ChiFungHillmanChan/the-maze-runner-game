@@ -59,6 +59,13 @@ const STONE_GAP = 0.008;
 export const TUFT_REACH = 0.18, PLANT_REACH = 0.737;
 /** A plant's height, unscaled (plantGeo, 0.51). */
 export const PLANT_TOP = 0.52;
+/**
+ * A plant by a wall is the near detail's fern (nearDetail.ts's fernGeo: plantGeo's six fronds spread over ±FERN_SPREAD about its
+ * +z instead of all round, the mockup's fan), turned to the face's inward normal within ±FERN_JITTER, so no frond is further
+ * than 80° from it (M-1). Its fronds' edges reach FERN_BACK (unscaled) behind its root, so its root stands that far, and a
+ * centimetre, in front of the plinth.
+ */
+export const FERN_SPREAD = (75 * Math.PI) / 180, FERN_JITTER = (5 * Math.PI) / 180, FERN_BACK = 0.17;
 /** A tuft or a fern is tilted at most TILT about x and about z, so its top leans at most LEAN of its height (sin 0.24 < 0.25). */
 const TILT = 0.12, LEAN = 0.25;
 
@@ -115,6 +122,8 @@ const INX = Object.freeze([0, -1, 0, 1]), INZ = Object.freeze([1, 0, -1, 0]);
 const ALX = Object.freeze([1, 0, 1, 0]), ALZ = Object.freeze([0, 1, 0, 1]);
 const LO_SIDE = Object.freeze([3, 0, 3, 0]), HI_SIDE = Object.freeze([1, 2, 1, 2]);
 const FACE_YAW = Object.freeze([0, Math.PI / 2, 0, Math.PI / 2]);
+/** The yaw that turns an instance's +z to a side's inward normal (Ry maps +z to (sin, 0, cos)). */
+const NORMAL_YAW = Object.freeze([0, -Math.PI / 2, Math.PI, Math.PI / 2]);
 /** The grid step across each side, to the next cell. */
 const STEP_X = Object.freeze([0, 1, 0, -1]), STEP_Z = Object.freeze([-1, 0, 1, 0]);
 /** Each kind's own salt in the hash. */
@@ -407,12 +416,15 @@ function tufts(per: number, m: Float32Array, at: number, t: Float32Array | null)
   }
 }
 
-/** Plants: every other one a fern at a dressed wall's foot (the mockup's `fern`), the rest low rosettes by a wall or in the floor. */
+/**
+ * Plants: every other one a fern at a dressed wall's foot (the mockup's `fern`), the rest low rosettes by a wall or in the floor.
+ * One by a wall faces out of it (M-1): its fan turned to the face's normal, its root FERN_BACK of its size in front of the plinth.
+ */
 function plants(per: number, m: Float32Array, at: number, t: Float32Array | null): void {
   if (allBare) return; // a landmark's cell stays bare, floor and all (M12's why)
   for (let i = 0; i < per; i++) {
     const fern = (i & 1) === 0 && dressedCount > 0;
-    let u = 0, v = 0, size = 0, sy = 0, r = 0, tilt = 0, code = CELL_CODE;
+    let u = 0, v = 0, size = 0, sy = 0, r = 0, tilt = 0, yaw = 0, code = CELL_CODE;
     if (fern || (dressedCount > 0 && rnd(K_PLANT, CELL_CODE, i, 0) < 0.6)) {
       const s = nth(DRESSED, (fern ? i >> 1 : i) % dressedCount), lo = -LIM[LO_SIDE[s]], hi = LIM[HI_SIDE[s]];
       code = s;
@@ -422,9 +434,10 @@ function plants(per: number, m: Float32Array, at: number, t: Float32Array | null
       r = PLANT_REACH * size + (fern ? LEAN * PLANT_TOP * sy : 0);
       if (hi - lo < 2 * r) continue;
       const along = lo + r + (hi - lo - 2 * r) * rnd(K_PLANT, s, i, 4);
-      const out = fern ? PLINTH_OUT + 0.06 + 0.04 * rnd(K_PLANT, s, i, 5) : PLINTH_OUT + 0.12 + 0.12 * rnd(K_PLANT, s, i, 5);
+      const out = PLINTH_OUT + FERN_BACK * size + 0.01 + (fern ? 0.03 : 0.1) * rnd(K_PLANT, s, i, 5);
       u = (out - FACE) * INX[s] + along * ALX[s];
       v = (out - FACE) * INZ[s] + along * ALZ[s];
+      yaw = NORMAL_YAW[s] + (rnd(K_PLANT, s, i, 6) - 0.5) * 2 * FERN_JITTER;
     } else {
       size = 0.13 + 0.1 * rnd(K_PLANT, code, i, 1);
       sy = size * 0.4;
@@ -433,9 +446,10 @@ function plants(per: number, m: Float32Array, at: number, t: Float32Array | null
       if (spanU < 0 || spanV < 0) continue;
       u = -LIM[3] + r + spanU * rnd(K_PLANT, code, i, 4);
       v = -LIM[0] + r + spanV * rnd(K_PLANT, code, i, 5);
+      yaw = TAU * rnd(K_PLANT, code, i, 6);
     }
     if (!clearOfBurrow(u, v, r)) continue;
-    trs(m, (at + i) * 16, cellX + u, 0, cellZ + v, tilt, TAU * rnd(K_PLANT, code, i, 6), 0, size, sy, size);
+    trs(m, (at + i) * 16, cellX + u, 0, cellZ + v, tilt, yaw, 0, size, sy, size);
     const g = 0.78 + 0.32 * rnd(K_PLANT, code, i, 7);
     tint(t, at + i, g, g, g);
   }

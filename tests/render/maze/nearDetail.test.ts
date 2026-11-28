@@ -3,15 +3,15 @@ import * as THREE from 'three';
 import { WebGLAttributes } from 'three/src/renderers/webgl/WebGLAttributes.js';
 import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { MID } from '../../../src/core/grid';
-import { NEAR_MESH, NearDetail, leafGeo, type NearMaterials } from '../../../src/render/maze/nearDetail';
+import { MID, N } from '../../../src/core/grid';
+import { NEAR_MESH, NearDetail, fernGeo, leafGeo, type NearMaterials } from '../../../src/render/maze/nearDetail';
 import {
-  KIT, KIT_KINDS, LEAF_BOX, PLANT_REACH, PLANT_TOP, PLINTH_H as KIT_PLINTH_H, PLINTH_OUT as KIT_PLINTH_OUT, ROCK_BED, ROCK_REACH,
+  FERN_BACK, FERN_JITTER, FERN_SPREAD, KIT, KIT_KINDS, LEAF_BOX, PLANT_REACH, PLANT_TOP, PLINTH_H as KIT_PLINTH_H, PLINTH_OUT as KIT_PLINTH_OUT, ROCK_BED, ROCK_REACH,
   ROCK_SEED, ROCK_SINK, ROCK_TOP, RUBBLE_MAX, STONE_SEED, TUFT_REACH, fillCell, slotOf, type KitKind,
 } from '../../../src/render/maze/pure/kit';
 import { IVY_LEAF_BOX, ivyLeafUV } from '../../../src/render/gfx/paint/mazeCards';
 import { createWorld } from '../../../src/core/world';
-import { fixtureLayout, mazeLayout } from '../../../src/render/maze/pure/layout';
+import { fixtureLayout, mazeLayout, wallOn, zoneOf, type MazeLayout } from '../../../src/render/maze/pure/layout';
 import { PLINTH_H, PLINTH_OUT, ROCK_RADIUS, chunkyBox, plantGeo, rockBed, rockGeo, rockTop, tuftGeo } from '../../../src/render/maze/shapes';
 import { disposeObjects } from '../../../src/render/scene';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
@@ -239,7 +239,7 @@ describe('its meshes', () => {
     expect(pos('nearRocks')).toEqual(Array.from(rockGeo(ROCK_SEED).getAttribute('position').array));
     expect(pos('nearStones')).toEqual(Array.from(chunkyBox(STONE_SEED).getAttribute('position').array));
     expect(pos('nearTufts')).toEqual(Array.from(tuftGeo().getAttribute('position').array));
-    expect(pos('nearPlants')).toEqual(Array.from(plantGeo().getAttribute('position').array));
+    expect(pos('nearPlants')).toEqual(Array.from(fernGeo().getAttribute('position').array));
     const tris = (name: string) => { const g = mesh(n, name).geometry; return (g.index ? g.index.count : g.getAttribute('position').count) / 3; };
     expect(KIT_KINDS.map((k) => tris(NEAR_MESH[k]))).toEqual([80, 108, 42, 48, 2, 2]);
     const rock = rockGeo(ROCK_SEED), p = rock.getAttribute('position');
@@ -259,6 +259,56 @@ describe('its meshes', () => {
       s.set(0, 0, 0); for (let k = 0; k < 3; k++) s.add(new THREE.Vector3().fromBufferAttribute(nrm, t + k));
       expect(b.cross(c).dot(s)).toBeGreaterThan(0);
     }
+  });
+
+  test('the fern is plantGeo\'s six fronds spread over ±75° about +z (the mockup\'s fan), its UVs and triangles plantGeo\'s', () => {
+    const f = fernGeo(), p = plantGeo();
+    expect(Array.from(f.getAttribute('uv').array)).toEqual(Array.from(p.getAttribute('uv').array));
+    expect(Array.from(f.index!.array)).toEqual(Array.from(p.index!.array));
+    const q = f.getAttribute('position'), each = q.count / 6, dirs: number[] = [];
+    expect(q.count % 6).toBe(0);
+    for (let k = 0; k < 6; k++) {
+      const tip = (k + 1) * each - 1, x = (q.getX(tip) + q.getX(tip - 1)) / 2, z = (q.getZ(tip) + q.getZ(tip - 1)) / 2;
+      dirs.push(Math.atan2(x, z));
+    }
+    expect(dirs.map((d) => +(d * 180 / Math.PI).toFixed(3))).toEqual([-75, -45, -15, 15, 45, 75]);
+    expect(FERN_SPREAD).toBeCloseTo((75 * Math.PI) / 180, 10);
+    // Nothing of it reaches further back than FERN_BACK, however the kit turns it (±FERN_JITTER), nor further than PLANT_REACH.
+    for (const j of [-FERN_JITTER, 0, FERN_JITTER]) for (let i = 0; i < q.count; i++) {
+      const zj = -q.getX(i) * Math.sin(j) + q.getZ(i) * Math.cos(j);
+      expect(-zj).toBeLessThanOrEqual(FERN_BACK);
+      expect(Math.hypot(q.getX(i), q.getZ(i))).toBeLessThanOrEqual(PLANT_REACH + 1e-6);
+    }
+  });
+
+  test('no plant reaches into a plinth or a wall: by a wall it faces out of it (M-1), by its own vertices', () => {
+    const geo = fernGeo(), pos = geo.getAttribute('position'), v = new THREE.Vector3(), mat = new THREE.Matrix4();
+    const world = mazeLayout(createWorld(7), []), FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+    const cells: [MazeLayout, number, number][] = [];
+    for (let z = -28; z <= 8; z += 4) cells.push([layout, MID, MID + z / 4]);
+    for (let c = 0, n = 0; c < N * N && n < 300; c += 53) { const x = c % N, y = (c / N) | 0; if (zoneOf(world, x, y) > 0) { cells.push([world, x, y]); n++; } }
+    let seen = 0, byWall = 0;
+    for (const [l, cx, cz] of cells) {
+      const m = new Float32Array(KIT.far.per.plants * 16);
+      fillCell('plants', l, cx, cz, KIT.far.per.plants, m, 0, null);
+      const ox = (cx - MID) * CONFIG.CELL, oz = (cz - MID) * CONFIG.CELL;
+      for (let i = 0; i < KIT.far.per.plants; i++) {
+        if (m[i * 16 + 15] !== 1) continue;
+        mat.fromArray(m, i * 16); seen++;
+        let near = false;
+        for (let k = 0; k < pos.count; k++) {
+          v.fromBufferAttribute(pos, k).applyMatrix4(mat);
+          for (const side of ['N', 'E', 'S', 'W'] as const) {
+            if (!wallOn(l, cx, cz, side)) continue;
+            const d = FACE - (side === 'N' ? oz - v.z : side === 'S' ? v.z - oz : side === 'W' ? ox - v.x : v.x - ox); // in front of the face
+            expect(d, `${cx},${cz} ${side}`).toBeGreaterThanOrEqual(v.y < PLINTH_H + 0.02 ? PLINTH_OUT - 1e-3 : -1e-3);
+            if (d < PLINTH_OUT + 0.3) near = true;
+          }
+        }
+        if (near) byWall++;
+      }
+    }
+    expect(seen).toBeGreaterThan(500); expect(byWall).toBeGreaterThan(200);
   });
 
   test('every rock stands on the floor, set a little into it, and under RUBBLE_MAX, by its own vertices', () => {
