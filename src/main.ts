@@ -18,6 +18,7 @@ import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
 import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
+import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
 import { rendererString, runProbe } from './render/gfx/probe';
@@ -409,12 +410,14 @@ function onIdle(fn: () => void, timeout?: number): void {
   else setTimeout(fn, 0);
 }
 // Once the title has painted, the builds a run's first click would pay for are done while it sits idle, one step per
-// idle slice (WARM_STEPS), never while the graphics test measures. The dev server logs each step's time.
+// idle slice (WARM_STEPS, then one throwaway bake of the light from the sky, so the first run does not pay its shaders'
+// compile), never while the graphics test measures. The dev server logs each step's time.
+const WARM_ALL: readonly (() => void)[] = [...WARM_STEPS, () => warmEnv(renderer)];
 requestAnimationFrame(() =>
   warmWhenIdle(
     (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn) : setTimeout(fn, 0)),
     () => flow.testing,
-    WARM_STEPS,
+    WARM_ALL,
     import.meta.env.DEV ? (i, ms) => console.debug('[shiftwall] warm step', i, ms) : undefined,
   ),
 );

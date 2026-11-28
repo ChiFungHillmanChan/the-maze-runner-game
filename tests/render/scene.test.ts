@@ -4,20 +4,22 @@ import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
-import { Finish } from '../../src/render/gfx/finish';
+import { Finish, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
 import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
 import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
 import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
 import { presetValues } from '../../src/render/gfx/settings';
 import { skyHooks } from '../../src/render/gfx/skyHook';
 import { fogDensity } from '../../src/render/gfx/skyLook';
+import { ENV_HEMI, HELD_DAY, heldIntensity } from '../../src/render/gfx/envPolicy';
+import { skyLight } from '../../src/render/gfx/skyLight';
 import { isHeld } from '../../src/render/gfx/unlit';
 import { PAGE_GLOW_KEY, pageGlowGainOf } from '../../src/render/gfx/pageGlow';
 import { buildPage } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 import { createWorld } from '../../src/core/world';
 import { createShaft } from '../../src/render/shaft';
-import { applySky, skyAt } from '../../src/render/sky';
+import { applySky, skyAt, type Sky } from '../../src/render/sky';
 import { fakeRenderer } from './fakeRenderer';
 
 /** What createRenderer asked of the WebGL context: Node has none, so the renderer is a stand-in that records it. */
@@ -35,6 +37,38 @@ vi.mock('three', async (orig) => {
     }
   }
   return { ...real, WebGLRenderer };
+});
+
+/**
+ * The light from the sky's baker (gfx/envLight's pmremBaker): Node has no WebGL to bake with, so each scene's baker
+ * counts instead. Each bake is one map, with how often it was disposed; each timed bake takes `ms`.
+ */
+const envBakes = vi.hoisted(() => ({
+  ms: 1,
+  bakers: [] as { maps: { texture: unknown; disposed: number }[]; timed: number; during: (() => void) | null }[],
+}));
+vi.mock('../../src/render/gfx/envLight', async (orig) => {
+  const real = await orig<typeof import('../../src/render/gfx/envLight')>();
+  const THREE = await import('three');
+  return {
+    ...real,
+    pmremBaker: () => {
+      const baker = { maps: [] as { texture: unknown; disposed: number; dispose(): void }[], timed: 0, during: null as (() => void) | null };
+      envBakes.bakers.push(baker);
+      return {
+        bake: () => {
+          baker.during?.();
+          const map = { texture: new THREE.Texture(), disposed: 0, dispose() { this.disposed++; } };
+          baker.maps.push(map);
+          return map;
+        },
+        timeBake: () => {
+          baker.timed++;
+          return envBakes.ms;
+        },
+      };
+    },
+  };
 });
 
 describe('the camera\'s far plane follows the fog', () => {
@@ -162,7 +196,8 @@ describe('the scene kit keeps the old Graphics row working', () => {
    * container, and a window that records its resize listener. What createScene touches of the window:
    * devicePixelRatio / innerWidth / innerHeight / add- and removeEventListener.
    */
-  function rig(start: Parameters<typeof createScene>[1], w = 1920, h = 1080, dpr = 2) {
+  /** `float`: whether the device draws into half-float targets; 'denied', the dev server's ?float=0 (main.ts denies them before createScene). */
+  function rig(start: Parameters<typeof createScene>[1], w = 1920, h = 1080, dpr = 2, float: boolean | 'denied' = true) {
     const size = { w, h, reads: 0 };
     const container = {
       get clientWidth() { size.reads++; return size.w; },
@@ -175,8 +210,9 @@ describe('the scene kit keeps the old Graphics row working', () => {
       addEventListener: (_: string, f: () => void) => { win.onResize = f; },
       removeEventListener: () => {},
     });
-    const fake = fakeRenderer({ parent: container });
+    const fake = fakeRenderer({ parent: container, float: float !== false });
     const { renderer, sets } = fake;
+    if (float === 'denied') denyFloatTargets(renderer);
     /** The renderer's own draw and compile, before createScene. */
     const own = { render: renderer.render, compile: renderer.compile, compileAsync: renderer.compileAsync };
     const kit = createScene(renderer, start);
@@ -798,5 +834,185 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(update).toHaveBeenCalledTimes(2);
     kit.placeEye(eye, 0, 0, 1.7);
     expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  describe('the light from the sky (Task 5)', () => {
+    afterEach(() => {
+      envBakes.ms = 1;
+    });
+    const latest = () => envBakes.bakers.at(-1)!;
+    const NOON = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+    const frame = (kit: ReturnType<typeof rig>['kit'], sky: Sky, level: number | null = null): void => {
+      applySky(sky, kit.lights, kit.scene, skyView(sky).background);
+      if (level !== null) kit.dimLights(level);
+    };
+
+    test('createScene bakes nothing; the kit\'s compile builds the light once, after DisplayHold and before the lit materials compile', () => {
+      const { kit, fake } = rig('high');
+      const baker = latest();
+      expect(baker.maps).toHaveLength(0);
+      expect(kit.scene.environment).toBeNull();
+      const holder = new THREE.Group();
+      kit.scene.add(holder);
+      const shaft = createShaft();
+      holder.add(shaft.group); // deeper than the scene hears: held at the compile's head
+      const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
+      const heldAtBake: boolean[] = [];
+      baker.during = () => heldAtBake.push(isHeld(walls));
+      const atCompile: unknown[] = [];
+      const own = fake.renderer.compile.bind(fake.renderer);
+      (fake.renderer as unknown as { compile: typeof own }).compile = (s, c) => {
+        atCompile.push(kit.scene.environment);
+        return own(s, c);
+      };
+      void kit.compile();
+      expect(baker.maps).toHaveLength(2); // the day map and the night map
+      expect(baker.timed).toBe(1);
+      expect(heldAtBake).toEqual([true, true]);
+      expect(atCompile).toEqual([baker.maps[0].texture]); // on the scene before the lit materials compile
+      void kit.compile(); // the people's late compile, a menu change's: no build again
+      expect([baker.maps.length, baker.timed]).toEqual([2, 1]);
+    });
+
+    test('the sky hook ends with the light: the environment\'s intensity is the Sky\'s, built or not', () => {
+      const { kit } = rig('high');
+      for (const [phase, t] of [['day', 300], ['dusk', 30], ['night', 75]] as const) {
+        const sky = skyAt({ day: 2, phase, t });
+        frame(kit, sky);
+        expect(kit.scene.environmentIntensity).toBe(sky.env);
+      }
+      void kit.compile();
+      frame(kit, NOON);
+      expect(kit.scene.environmentIntensity).toBe(NOON.env);
+    });
+
+    test('R5-2: a story scene\'s dark dims the sky\'s light too, by the lights\' own k, with no compounding', () => {
+      const { kit } = rig('high');
+      void kit.compile();
+      const sky = skyAt({ day: 2, phase: 'day', t: 300 });
+      frame(kit, sky, 0);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(sky.env * 0.05, 6); // STORY_DARK_FLOOR
+      frame(kit, sky, 0.3);
+      const once = kit.scene.environmentIntensity;
+      expect(once).toBeCloseTo(sky.env * (0.05 + 0.95 * 0.3), 12);
+      expect(once / sky.env).toBeCloseTo(kit.lights.sun.intensity / sky.sunIntensity, 12);
+      frame(kit, sky, 0.3);
+      expect(kit.scene.environmentIntensity).toBe(once); // two frames at 0.3 give what one gave
+      frame(kit, sky, 1);
+      expect(kit.scene.environmentIntensity).toBe(sky.env); // level 1: exactly the Sky's
+    });
+
+    test('R5-3: High bakes live as the sky moves, Low holds; a change of route decides again without a bake', () => {
+      const { kit } = rig('high');
+      void kit.compile();
+      const baker = latest();
+      frame(kit, NOON);
+      expect(baker.maps).toHaveLength(2); // the day map is noon's: nothing has moved
+      frame(kit, skyAt({ day: 1, phase: 'dusk', t: 30 }));
+      expect(baker.maps).toHaveLength(3); // a jump: baked at once
+      expect(kit.scene.environment).toBe(baker.maps[2].texture);
+      kit.applyGraphics(presetValues('low', DEVICE), 1); // the direct route
+      frame(kit, skyAt({ day: 1, phase: 'night', t: 30 }));
+      expect(baker.maps).toHaveLength(3);
+      expect(kit.scene.environment).toBe(baker.maps[1].texture); // the night map
+      expect(baker.maps[2].disposed).toBe(1);
+      kit.applyGraphics(presetValues('high', DEVICE), 1);
+      frame(kit, skyAt({ day: 1, phase: 'night', t: 30 }));
+      expect(baker.maps).toHaveLength(4);
+      expect(baker.timed).toBe(1); // never timed again
+    });
+
+    test('R5-3, R5-9: Low never bakes in play however cheap the bake, and times no bake at all; held follows the sky (R5-8)', () => {
+      const low = rig('low');
+      void low.kit.compile();
+      expect(latest().timed).toBe(0); // the direct route: no timing, no readback
+      for (const t of [0, 20, 40, 59]) {
+        const sky = skyAt({ day: 1, phase: 'dusk', t });
+        frame(low.kit, sky);
+        expect(low.kit.scene.environmentIntensity).toBeCloseTo(heldIntensity(sky.env, skyLight(sky), skyLight(skyAt(HELD_DAY))), 12);
+        expect(low.kit.lights.hemi.intensity).toBe(sky.ambient); // the map carries the sky's light, not the hemisphere
+      }
+      expect(latest().maps).toHaveLength(2);
+      low.kit.applyGraphics(presetValues('high', DEVICE), 1); // to the passes route mid-run, with no timing taken
+      for (const t of [0, 20, 40, 59]) frame(low.kit, skyAt({ day: 1, phase: 'dusk', t }));
+      expect([latest().maps.length, latest().timed]).toEqual([2, 0]); // held for the run
+    });
+
+    test('R5-10: a device without half-float targets has no environment and bakes nothing; the hemisphere carries the sky\'s light, dimmed with it, with no compounding', () => {
+      const { kit, fake } = rig('high', 1920, 1080, 2, false);
+      void kit.compile();
+      const baker = latest();
+      for (const [phase, t] of [['day', 300], ['dusk', 30], ['dusk', 59], ['night', 75], ['dawn', 5]] as const) {
+        const sky = skyAt({ day: 1, phase, t });
+        const share = ENV_HEMI * sky.env * skyLight(sky);
+        applySky(sky, kit.lights, kit.scene);
+        expect(kit.scene.environment).toBeNull();
+        expect(kit.lights.hemi.intensity).toBeCloseTo(sky.ambient + share, 12);
+        applySky(sky, kit.lights, kit.scene); // two frames give what one gave
+        expect(kit.lights.hemi.intensity).toBeCloseTo(sky.ambient + share, 12);
+        kit.dimLights(0.3);
+        expect(kit.lights.hemi.intensity).toBeCloseTo((sky.ambient + share) * (0.05 + 0.95 * 0.3), 12);
+      }
+      expect(share0(kit)).toBeGreaterThan(0);
+      fake.fire('webglcontextrestored');
+      applySky(NOON, kit.lights, kit.scene);
+      expect([baker.maps.length, baker.timed]).toEqual([0, 0]);
+      expect(kit.scene.environment).toBeNull();
+      kit.dispose();
+    });
+    test('R5-12: the dev server\'s ?float=0 (denyFloatTargets before the scene, as main.ts does) is such a device: no environment for the session, nothing baked', () => {
+      const { kit, renderer, fake } = rig('high', 1920, 1080, 2, 'denied');
+      expect(renderer.extensions.has('EXT_color_buffer_float')).toBe(true); // the chip could; the run is told it cannot
+      expect(floatTargets(renderer)).toBe(false);
+      void kit.compile();
+      const baker = latest();
+      for (const [phase, t] of [['day', 300], ['dusk', 30], ['night', 75], ['dawn', 5]] as const) {
+        const sky = skyAt({ day: 1, phase, t });
+        applySky(sky, kit.lights, kit.scene);
+        expect(kit.scene.environment).toBeNull();
+        expect(kit.lights.hemi.intensity).toBeGreaterThan(sky.ambient); // the hemisphere carries the share
+      }
+      kit.applyGraphics(presetValues('low', DEVICE), 1);
+      fake.fire('webglcontextrestored');
+      applySky(NOON, kit.lights, kit.scene);
+      expect([baker.maps.length, baker.timed]).toEqual([0, 0]);
+      expect(kit.scene.environment).toBeNull();
+      kit.dispose();
+    });
+    /** The hemisphere's share at noon, over the Sky's own ambient. */
+    const share0 = (kit: ReturnType<typeof rig>['kit']): number => {
+      applySky(NOON, kit.lights, kit.scene);
+      return kit.lights.hemi.intensity - NOON.ambient;
+    };
+
+    test('a timed bake dearer than ENV_LIVE_MS holds on High too', () => {
+      envBakes.ms = 9;
+      const { kit } = rig('high');
+      void kit.compile();
+      for (const t of [0, 20, 40, 59]) frame(kit, skyAt({ day: 1, phase: 'dusk', t }));
+      expect(latest().maps).toHaveLength(2);
+    });
+
+    test('Review Focus 2: the context-restored listener tells the light, and the next frame bakes again', () => {
+      const { kit, fake } = rig('low');
+      void kit.compile();
+      frame(kit, NOON);
+      const baker = latest(), shown = kit.scene.environment;
+      expect(fake.fire('webglcontextrestored')).toBe(1); // the one listener, the Finish's and the light's
+      frame(kit, NOON);
+      expect(baker.maps).toHaveLength(4); // held: both maps again
+      expect(kit.scene.environment).not.toBe(shown);
+      expect(kit.scene.environment).toBe(baker.maps[2].texture);
+    });
+
+    test('dispose frees the light\'s maps, once each', () => {
+      const { kit } = rig('high');
+      void kit.compile();
+      frame(kit, skyAt({ day: 1, phase: 'dusk', t: 30 }));
+      const baker = latest();
+      kit.dispose();
+      expect(baker.maps.map((m) => m.disposed)).toEqual([1, 1, 1]);
+      expect(kit.scene.environment).toBeNull();
+    });
   });
 });

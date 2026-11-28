@@ -44,6 +44,20 @@ export function hazeMask(y: number, haze: number): number {
   return Math.max(1 - smoothstep(0, LOW_BAND, y), haze * (1 - smoothstep(HAZE_FULL, HAZE_GONE, y)));
 }
 
+/**
+ * The mockup's night dome (look C): zenith, horizon, below the horizon and cloud colours, and its cloud cover. Here, with
+ * the day dome's clouds (three's Sky), so the dome (skyDome) and its twin (skyLight) take the same numbers.
+ */
+export const NIGHT_TOP = 0x040a1c;
+export const NIGHT_HORIZON = 0x121c34;
+export const NIGHT_BELOW = 0x080a12;
+export const NIGHT_CLOUD = 0x1a2236;
+export const NIGHT_COVER = 0.25;
+export const CLOUD_COVERAGE = 0.4;
+export const CLOUD_DENSITY = 0.5;
+/** The sky's linear colour is capped here: keeps the half-float scene target and bloom's mips finite (white either way). */
+export const SKY_MAX = 64;
+
 /** What the sky dome's shader takes: the Preetham sky's numbers, its scale, the clouds' time and the stars' strength. */
 export interface SkyParams {
   turbidity: number;
