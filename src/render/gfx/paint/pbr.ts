@@ -14,9 +14,11 @@ export interface Texel { h: number; r: number; g: number; b: number; ro: number;
 
 /**
  * Paints texel (u, v), u and v in (0, 1) at the texel's centre, v = 0 on row 0 (no canvas flip). It must wrap, so the
- * set tiles. It starts each texel at height 0, colour 0, the set's roughness and alpha 1.
+ * set tiles. It starts each texel at height 0, colour 0, the set's roughness and alpha 1. layer: the tile of a layered
+ * set the texel is in, v then being within that tile; the job says 0 for a set without layers. A caller outside a job
+ * (a test) may leave it out.
  */
-export type TexelPainter = (u: number, v: number, o: Texel) => void;
+export type TexelPainter = (u: number, v: number, o: Texel, layer?: number) => void;
 
 /**
  * size: the side (its width) at Texture quality High. height: the height at that size, where it is not square; the
@@ -39,7 +41,9 @@ export interface Relief { depth: number; cavity: readonly [number, number] }
 /**
  * maps 1: an albedo, keeping its painted alpha. 2: an opaque albedo and a normal; the material takes `rough`. 3: an
  * opaque albedo, a normal and a roughness map. metres: the ground one copy covers. strength: how steeply the height
- * reads (the mockup's pbr strength, scaled by w / 512 so a smooth height leans the same at any side).
+ * reads (the mockup's pbr strength, scaled by w / 512 so a smooth height leans the same at any side). layers: the
+ * height holds this many square tiles, top to bottom, each painted and wrapped on its own, so each map's bytes are the
+ * tiles' back to back (a texture array's layers).
  *
  * relief (maps 3 only; `strength` is ignored): the albedo keeps the painter's alpha, its mask (0 in joints and cracks);
  * the normal is the height's slope in metres, the painted range spanning `depth` over `metres` a copy, with the height,
@@ -48,6 +52,7 @@ export interface Relief { depth: number; cavity: readonly [number, number] }
  */
 export interface TexelSet extends Common {
   kind: 'texels'; maps: 1 | 2 | 3; metres: number; strength: number; rough: number; paint: TexelPainter; relief?: Relief;
+  layers?: number;
 }
 
 /**
@@ -134,6 +139,9 @@ function spanSteps(w: number, h: number, passes: number, paint: (y: number, x0: 
 
 function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
   const n = w * h, maps = spec.maps;
+  // Each tile of a layered set is lh rows; a set without layers is one tile of all h.
+  const layers = spec.layers ?? 1, lh = h / layers;
+  if (!(Number.isInteger(layers) && layers >= 1 && Number.isInteger(lh))) throw new Error(`${h} rows are not ${layers} whole tiles`);
   const out = new Uint8Array(n * 4 * maps);
   // What the albedo rows leave for the later maps: each texel's height, and its roughness as the byte it is drawn as.
   const height = maps > 1 ? new Float32Array(n) : null;
@@ -142,12 +150,13 @@ function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
   const k = spec.strength * (w / 512);
 
   const albedo = (y: number, x0: number, x1: number): void => {
+    const layer = Math.floor(y / lh), v = (y - layer * lh + 0.5) / lh;
     for (let x = x0; x < x1; x++) {
       o.h = 0;
       o.r = o.g = o.b = 0;
       o.ro = spec.rough;
       o.a = 1;
-      spec.paint((x + 0.5) / w, (y + 0.5) / h, o);
+      spec.paint((x + 0.5) / w, v, o, layer);
       const i = y * w + x, j = i * 4;
       out[j] = to8(o.r);
       out[j + 1] = to8(o.g);
@@ -157,9 +166,11 @@ function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
       if (rough) rough[i] = to8(o.ro);
     }
   };
-  // The mockup's: the slope to the neighbours either side, each wrapped across the seam.
+  // The mockup's: the slope to the neighbours either side, each wrapped across the seam (a layer's own, rows above and
+  // below wrapping within its tile).
   const normal = (y: number, H: Float32Array): void => {
-    const row = y * w, above = wrap(y - 1, h) * w, below = wrap(y + 1, h) * w;
+    const top = Math.floor(y / lh) * lh, local = y - top;
+    const row = y * w, above = (top + wrap(local - 1, lh)) * w, below = (top + wrap(local + 1, lh)) * w;
     for (let x = 0; x < w; x++) {
       let nx = (H[row + wrap(x - 1, w)] - H[row + wrap(x + 1, w)]) * k;
       let ny = (H[above + x] - H[below + x]) * k;

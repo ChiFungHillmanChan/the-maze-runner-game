@@ -7,8 +7,9 @@ import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { MAZE_CARDS } from '../../../src/render/gfx/paint/mazeCards';
 import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import { fbm, hash2, mulberry32, noise3, vnoise } from '../../../src/render/gfx/paint/noise';
+import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import { setJob, setShape, standIns, type CardSet, type TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys, setSide } from '../../../src/render/gfx/paint/sets';
 import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
@@ -129,6 +130,62 @@ test('the same height leans the same at any side: a ramp up and back down, paint
     }
   }
   expect(compared).toBe(28 * 28);
+});
+
+/** A set painted at w × h, at once, with its shape. */
+const painted = (spec: TexelSet, w: number, h: number): { out: Uint8Array; w: number; h: number } => {
+  const job = setJob(spec, w, h);
+  while (job.step());
+  return { out: job.out, w, h };
+};
+
+/** Rows y0 .. y0 + rows − 1 of map `map` of a painted set, as its bytes. */
+const rowsOf = (p: { out: Uint8Array; w: number; h: number }, map: number, y0: number, rows: number): number[] => {
+  const at = (map * p.h + y0) * p.w * 4;
+  return [...p.out.subarray(at, at + rows * p.w * 4)];
+};
+
+test('a layered set paints each layer as a set of its own would: its own v, its normals wrapped within it', () => {
+  // layer 0 is level at 0.5; layer 1 is raised on its top half. Wrapped across the whole height instead, layer 0's last row
+  // would lean toward layer 1's raised first row, and layer 1's first row would lean against layer 0's 0.5.
+  const paint: TexelPainter = (_u, v, o, layer) => { o.h = layer === 0 ? 0.5 : v < 0.5 ? 1 : 0; o.r = o.g = o.b = 0.5; };
+  const common = { kind: 'texels', maps: 2, size: 8, metres: 1, strength: 4, rough: 0.5, flat: [128, 128, 128] } as const;
+  const both = painted({ ...common, height: 16, layers: 2, paint }, 8, 16);
+  const alone = (layer: number) => painted({ ...common, paint: (u, v, o) => paint(u, v, o, layer) }, 8, 8);
+  // each map of `both` is the two lone sets' same map, one above the other, byte for byte
+  for (const map of [0, 1]) for (const layer of [0, 1]) expect(rowsOf(both, map, layer * 8, 8)).toEqual(rowsOf(alone(layer), map, 0, 8));
+  // The painter is told each texel's layer and its v within the layer; a set without layers says layer 0.
+  const seen = new Set<string>();
+  const spy: TexelPainter = (_u, v, _o, layer) => void seen.add(`${layer} ${v}`);
+  painted({ ...common, maps: 3, height: 12, layers: 3, paint: spy }, 4, 12);
+  expect([...seen].sort()).toEqual(['0 0.125', '0 0.375', '0 0.625', '0 0.875', '1 0.125', '1 0.375', '1 0.625', '1 0.875', '2 0.125', '2 0.375', '2 0.625', '2 0.875']);
+  seen.clear();
+  painted({ ...common, paint: spy }, 4, 2);
+  expect([...seen].sort()).toEqual(['0 0.25', '0 0.75']);
+});
+
+test('a set without layers paints the bytes it painted before', () => {
+  // Pinned before layers were added: the checker, and a tall set whose height, colour and roughness all change with v.
+  expect(fnv(paintAll('check@64'))).toBe(0xaa94fe45);
+  const tall: TexelSet = {
+    kind: 'texels', maps: 3, size: 64, height: 128, metres: 1, strength: 4, rough: 0.5, flat: [128, 128, 128],
+    paint: (u, v, o) => {
+      o.h = fbm(u, v, 4, 8, 3, 9);
+      o.r = u;
+      o.g = v;
+      o.b = 0.5;
+      o.ro = v;
+    },
+  };
+  expect(fnv(painted(tall, 64, 128).out)).toBe(0x84e8c928);
+  // One layer is the whole height: the same bytes.
+  expect(fnv(painted({ ...tall, layers: 1 }, 64, 128).out)).toBe(0x84e8c928);
+});
+
+test('a layered set is whole tiles: a height the layers do not divide, or a count of layers that is not a whole number above 0, is refused', () => {
+  const flat: TexelSet = { kind: 'texels', maps: 3, size: 8, height: 16, metres: 1, strength: 1, rough: 0.5, flat: [0, 0, 0], paint: () => {} };
+  for (const layers of [3, 0, -2, 1.5, Number.NaN]) expect(() => setJob({ ...flat, layers }, 8, 16), String(layers)).toThrow();
+  expect(() => setJob({ ...flat, layers: 4 }, 8, 16)).not.toThrow();
 });
 
 test('a set of one map keeps its painted alpha; a set of two is opaque, with no roughness image', () => {
@@ -453,13 +510,19 @@ test('the checker: four squares a side, the light ones raised and smoother; its 
   expect([...check.flat]).toEqual(sum.map((s) => Math.round(s / n)));
 });
 
-test('every set has a plain name, in one family only, and SETS is the checker and the six families', () => {
-  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS];
+test('every set has a plain name, in one family only, and SETS is the checker and the seven families', () => {
+  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS, PEOPLE_SETS];
   const names = ['check', ...families.flatMap((f) => Object.keys(f))];
   expect(new Set(names).size).toBe(names.length);
   for (const n of names) expect(n, n).toMatch(/^[a-z][a-z0-9]*$/); // no '@': the side follows the last one
   expect(Object.keys(SETS).sort()).toEqual([...names].sort());
   for (const f of families) for (const [n, spec] of Object.entries(f)) expect(SETS[n]).toBe(spec);
+});
+
+test('no set is both layered and in relief: a layered set is flat tiles, painted and wrapped one by one (F2)', () => {
+  // Stage 3's relief and the five-layer split must never combine on one set, whichever lands second.
+  for (const [n, spec] of Object.entries(SETS)) if ('layers' in spec && spec.layers !== undefined) expect('relief' in spec, n).toBe(false);
+  expect(Object.entries(SETS).filter(([, spec]) => 'layers' in spec && spec.layers !== undefined).map(([n]) => n)).toEqual(['attire']);
 });
 
 test('the seven legacy textures are untouched by the new keys', () => {
