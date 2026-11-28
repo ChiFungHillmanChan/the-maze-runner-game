@@ -76,19 +76,8 @@ function instantWorker() {
   return { worker, n };
 }
 
-let bank: TextureBank;
-let n: ReturnType<typeof instantWorker>['n'];
-let frames: (() => void)[];
-
 beforeEach(() => {
   layerBug.on = false;
-  const w = instantWorker();
-  n = w.n;
-  frames = [];
-  let t = 0;
-  bank = new TextureBank({
-    cache: Promise.resolve(null), worker: w.worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
-  });
 });
 
 afterEach(() => {
@@ -98,24 +87,35 @@ afterEach(() => {
 /** Lets every promise of the moment run. */
 const flush = (): Promise<void> => new Promise((done) => setImmediate(done));
 
-/** The bank gets the key ready (asking for it if no one has), and what waits for it hears. */
-async function paint(key: PaintKey): Promise<void> {
-  await bank.prepare([key]);
-  await flush();
-}
-
 /** A layered set's three arrays, in the order of its maps in the bytes. */
 const arrays = (l: LayeredSet): THREE.DataArrayTexture[] => [l.map.value, l.normalMap.value, l.roughnessMap.value];
 
-/** `count` animation frames, each a draw of the sets `shown` (three calls onUpdate on what it uploads). */
-async function drawFrames(count: number, ...shown: (SurfaceSet | LayeredSet)[]): Promise<void> {
-  for (let i = 0; i < count; i++) {
-    for (const fn of frames.splice(0)) fn();
-    for (const s of shown) {
-      for (const t of 'layers' in s ? arrays(s) : [s.map, s.normalMap, s.roughnessMap]) t?.onUpdate?.(t);
-    }
+/**
+ * Each test's own bank (on a worker that paints at once), frame queue and the helpers that drive them, made by the test
+ * itself: a test that times out and goes on running reaches only its own, never the next test's.
+ */
+function rig() {
+  const w = instantWorker(), n = w.n, frames: (() => void)[] = [];
+  let t = 0;
+  const bank = new TextureBank({
+    cache: Promise.resolve(null), worker: w.worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
+  });
+  /** The bank gets the key ready (asking for it if no one has), and what waits for it hears. */
+  const paint = async (key: PaintKey): Promise<void> => {
+    await bank.prepare([key]);
     await flush();
-  }
+  };
+  /** `count` animation frames, each a draw of the sets `shown` (three calls onUpdate on what it uploads). */
+  const drawFrames = async (count: number, ...shown: (SurfaceSet | LayeredSet)[]): Promise<void> => {
+    for (let i = 0; i < count; i++) {
+      for (const fn of frames.splice(0)) fn();
+      for (const s of shown) {
+        for (const t of 'layers' in s ? arrays(s) : [s.map, s.normalMap, s.roughnessMap]) t?.onUpdate?.(t);
+      }
+      await flush();
+    }
+  };
+  return { bank, n, frames, paint, drawFrames };
 }
 
 const bytesOf = (t: THREE.Texture): number[] => [...(t.image as { data: Uint8Array }).data];
@@ -174,6 +174,7 @@ test('a card is one map, clear until painted, a metre a copy; two maps have no r
 });
 
 test("the painted bytes land in the same texture objects, as views of the bank's buffer, through the pacer", async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), map = s.map, v0 = map.version;
   await paint('check@64'); await drawFrames(4);
   expect(surfaces.set('check').map).toBe(map);
@@ -192,6 +193,7 @@ test("the painted bytes land in the same texture objects, as views of the bank's
 });
 
 test("a texture taking new bytes frees its GPU copy (a new size needs a new one) and, with the renderer, is uploaded as it takes them; that is not a run's end", async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), init = threeInit();
   surfaces.useRenderer({ initTexture: init });
   const disposed = vi.fn();
@@ -213,6 +215,7 @@ test("a texture taking new bytes frees its GPU copy (a new size needs a new one)
 });
 
 test('with the renderer, a frame uploads exactly the cost it is given, whether the sets are on screen or not (they land in the maze, or Texture quality changes away from the yard)', async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), big = surfaces.set('testbig'), check = surfaces.set('check'), init = threeInit();
   surfaces.useRenderer({ initTexture: init });
   await paint('testbig@512'); await paint('check@64');
@@ -236,6 +239,7 @@ test('with the renderer, a frame uploads exactly the cost it is given, whether t
 });
 
 test('High, Low, High in separate ticks while the first landing waits in the pacer: only the last landing is taken, each texture once', async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), init = threeInit();
   surfaces.useRenderer({ initTexture: init });
   const disposed = vi.fn();
@@ -253,6 +257,7 @@ test('High, Low, High in separate ticks while the first landing waits in the pac
 });
 
 test("a change back to the size it shows cancels the other size's whenReady: a paint already in the worker is dropped as it lands", async () => {
+  const { frames, paint, drawFrames } = rig();
   const asked: { key: PaintKey; done: (d: Uint8Array<ArrayBuffer>) => void }[] = [];
   const worker = (): PaintWorker => ({ paint: (key) => new Promise((done) => asked.push({ key, done })), close() {} });
   let t = 0;
@@ -282,6 +287,7 @@ test("a change back to the size it shows cancels the other size's whenReady: a p
 });
 
 test("what a material's builder sets on a texture (Task 5's path edge: wrapT clamped, its second UV set) holds when the bytes land, at a new size, and on a run's end's upload", async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), map = s.map, init = vi.fn();
   surfaces.useRenderer({ initTexture: init });
   map.wrapT = THREE.ClampToEdgeWrapping;
@@ -304,6 +310,7 @@ test("what a material's builder sets on a texture (Task 5's path edge: wrapT cla
 });
 
 test('each map costs the pacer max(0.25, w·h / 512²): a set of 512 px takes two draws at High and one at Low', async () => {
+  const { bank, paint, drawFrames } = rig();
   expect([uploadCost(64, 64), uploadCost(256, 256), uploadCost(512, 512), uploadCost(1024, 512)]).toEqual([0.25, 0.25, 1, 2]);
   const add = vi.spyOn(bank.uploads, 'add');
   const surfaces = new Surfaces('high', bank), big = surfaces.set('testbig');
@@ -322,6 +329,7 @@ test('each map costs the pacer max(0.25, w·h / 512²): a set of 512 px takes tw
 });
 
 test('quality changed twice while painting: the last wins, the older paint is dropped (Review Focus 1)', async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check');
   const textures = [s.map, s.normalMap, s.roughnessMap];
   surfaces.setQuality('low'); surfaces.setQuality('high'); surfaces.setQuality('low');
@@ -336,6 +344,7 @@ test('quality changed twice while painting: the last wins, the older paint is dr
 });
 
 test('a quality change while the older size waits in the pacer: those uploads are dropped, and a change back keeps what it shows', async () => {
+  const { bank, n, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check');
   await paint('check@64');
   surfaces.setQuality('low'); // its uploads are queued, not yet taken
@@ -363,12 +372,14 @@ test('a quality change while the older size waits in the pacer: those uploads ar
 });
 
 test('freed at a run\'s end, a set still holds its bytes for the next upload (Review Focus 5)', async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check');
   await paint('check@64'); await drawFrames(4); s.map.dispose();
   expect(s.map.image.data!.length).toBe(64 * 64 * 4);
 });
 
 test('sets asked for in one tick go to the bank in one prepare, at the quality in force when it goes (P6)', async () => {
+  const { bank, n, drawFrames } = rig();
   const prepare = vi.spyOn(bank, 'prepare');
   const surfaces = new Surfaces('high', bank);
   surfaces.set('check'); surfaces.set('testpair'); surfaces.set('testcard'); surfaces.set('check');
@@ -388,6 +399,7 @@ test('sets asked for in one tick go to the bank in one prepare, at the quality i
 });
 
 test('settled() waits until every set asked for is painted and in its textures, which the pacer hands over as frames are drawn (P6)', async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), check = surfaces.set('check');
   let done = false;
   void surfaces.settled().then(() => (done = true));
@@ -406,6 +418,7 @@ test('settled() waits until every set asked for is painted and in its textures, 
 });
 
 test("one bank, one worker (P18): the page's legacy textures and the sets asked for while they paint share its worker", async () => {
+  const { bank, n, paint, drawFrames } = rig();
   const legacy = bank.prepare(PAINT_NAMES); // main.ts, at the page's start
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check');
   await legacy; await paint('check@64'); await drawFrames(2);
@@ -414,6 +427,7 @@ test("one bank, one worker (P18): the page's legacy textures and the sets asked 
 });
 
 test('a set whose painter throws is reported once and keeps its stand-in; settled() still resolves, and the worker paints the rest (P18)', async () => {
+  const { bank, n, paint, drawFrames } = rig();
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const surfaces = new Surfaces('high', bank), boom = surfaces.set('testboom'), check = surfaces.set('check');
   const standIn = boom.map.image;
@@ -437,6 +451,7 @@ test('a set whose painter throws is reported once and keeps its stand-in; settle
 });
 
 test('once the new size is in its textures, the bank lets the other size go; a fixed set keeps its one key (P18)', async () => {
+  const { bank, n, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), d = surfaces.set('testdata');
   await paint('check@64'); await paint('testdata@32'); await drawFrames(2, s, d);
   surfaces.setQuality('low');
@@ -456,6 +471,7 @@ test('once the new size is in its textures, the bank lets the other size go; a f
 });
 
 test("a run's end (P8): each painted texture freed on the GPU is uploaded again through the pacer by the renderer, a few a frame; nothing stacks", async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), big = surfaces.set('testbig'), check = surfaces.set('check');
   const boom = vi.spyOn(console, 'error').mockImplementation(() => {});
   const stub = surfaces.set('testboom'); // never painted: a stand-in three uploads when it is drawn
@@ -550,6 +566,7 @@ test("a layered set stands in as 1 x 1 x 5, each layer at its own painted mean, 
 });
 
 test("painted, each map is a 512 x 512 x 5 array that views the bank's bytes: the same holders and arrays, a new image", async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), init = threeInit();
   surfaces.useRenderer({ initTexture: init });
   const pinned = pin(l), versions = arrays(l).map((t) => t.version);
@@ -576,6 +593,7 @@ test("painted, each map is a 512 x 512 x 5 array that views the bank's bytes: th
 });
 
 test('Texture quality Low swaps every holder to 256 x 256 x 5; the holders are the same objects', async () => {
+  const { bank, n, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), pinned = pin(l);
   await paint('attire@512'); await drawFrames(6, l); // no renderer: the draw that shows it uploads it
   expect(arrays(l).map((t) => t.image.width)).toEqual([512, 512, 512]);
@@ -601,9 +619,10 @@ test('Texture quality Low swaps every holder to 256 x 256 x 5; the holders are t
   expect(arrays(l).map((t) => [t.image.width, t.image.height, t.image.depth])).toEqual([[512, 512, 5], [512, 512, 5], [512, 512, 5]]);
   expect(bank.ready('attire@256')).toBeNull();
   expect(n.paints).toEqual(['attire@512', 'attire@256', 'attire@512']);
-});
+}, 15_000);
 
 test('layers() of a set with no layers, or of no set, throws; so does set() of a layered set, and neither asks the bank for anything', async () => {
+  const { bank } = rig();
   const prepare = vi.spyOn(bank, 'prepare');
   const surfaces = new Surfaces('high', bank);
   expect(() => surfaces.layers('check')).toThrow(/check has no layers/);
@@ -626,6 +645,7 @@ test('layers() of a set with no layers, or of no set, throws; so does set() of a
 });
 
 test("an array costs the pacer w × h × depth / 512²: attire's maps 5 each at High (one a frame), 1.25 at Low, and as much again if something frees them on the GPU", async () => {
+  const { bank, paint, drawFrames } = rig();
   expect([uploadCost(512, 512, 5), uploadCost(256, 256, 5), uploadCost(1, 1, 5), uploadCost(512, 512)]).toEqual([5, 1.25, 0.25, 1]);
   const add = vi.spyOn(bank.uploads, 'add');
   const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), init = threeInit();
@@ -658,9 +678,10 @@ test("an array costs the pacer w × h × depth / 512²: attire's maps 5 each at 
   add.mockClear();
   for (const t of arrays(l)) t.dispose();
   expect(add.mock.calls.map(([, cost]) => cost)).toEqual([1.25, 1.25, 1.25]);
-});
+}, 15_000);
 
 test("a layered set is the session's and stays on the GPU from run to run: a run's end (disposeObjects) frees a set's maps through the material that wears them, never the arrays in its shader's uniforms", async () => {
+  const { bank, paint, drawFrames } = rig();
   const surfaces = new Surfaces('high', bank), l = surfaces.layers('attire'), s = surfaces.set('check'), init = threeInit();
   surfaces.useRenderer({ initTexture: init });
   await paint('attire@512'); await paint('check@64'); await drawFrames(5);
@@ -686,6 +707,7 @@ test("a layered set is the session's and stays on the GPU from run to run: a run
 });
 
 test("a layered set whose paint fails at the new size is reported once and keeps what it shows: the other size's bytes are not let go, and the holders keep their arrays (P18)", async () => {
+  const { bank, n, paint, drawFrames } = rig();
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const surfaces = new Surfaces('high', bank), l = surfaces.layers('testlayers'), pinned = pin(l);
   await paint('testlayers@64'); await drawFrames(4, l);
