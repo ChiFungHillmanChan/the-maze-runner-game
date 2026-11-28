@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
-import { FakeAudioContext, FakeParam, built, lastCtx, made, nodes, resetFake, type FakeNode } from './fakeAudio';
+import { FakeAudioContext, FakeParam, built, lastCtx, made, nodes, resetFake, unlockNow, type FakeNode } from './fakeAudio';
 
 test('heartbeat curve', () => { expect(heartbeatBpm(25)).toBe(60); expect(heartbeatBpm(3)).toBe(140); expect(heartbeatBpm(11.5)).toBeCloseTo(100); });
 
@@ -13,6 +13,7 @@ test('the heartbeat is 60 bpm from 20 m out, 140 from 3 m in, and quickens stead
 });
 
 afterEach(() => {
+  vi.useRealTimers(); // a build a test left pending never lands
   vi.unstubAllGlobals();
   resetFake();
 });
@@ -93,7 +94,7 @@ test('without an AudioContext the new sounds do nothing and never throw', () => 
 test('the base sounds: the bell and each tool sound where they are, the lift lasts its seconds, the cookhouse follows its level', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   lastCtx.currentTime = 2;
   /** The nodes a call makes, its panners' places, and the latest time it schedules: a param's event or a source's end. */
   const heard = (play: () => void) => {
@@ -146,7 +147,7 @@ test('the base sounds: the bell and each tool sound where they are, the lift las
 test('a murmur is placed at its speaker, is soft and brief, and each voice has its own pitch', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   lastCtx.currentTime = 2;
   /** The murmur's panner, and its voice's lowest frequency scheduled. */
   const speak = (voice: number) => {
@@ -183,7 +184,7 @@ test('a murmur is placed at its speaker, is soft and brief, and each voice has i
 test('a murmur says a phrase for each line shown: more lines, more syllables, for longer', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   lastCtx.currentTime = 2;
   /** Syllables said (each is one rise of the voice's gain) and when the last one is scheduled. */
   const say = (lines?: number) => {
@@ -218,7 +219,7 @@ test('a murmur says a phrase for each line shown: more lines, more syllables, fo
 test('a second murmur cuts off the first, and hush cuts off what is playing, each with a short fade', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   lastCtx.currentTime = 2;
   /** The voice a murmur made: its throat, and its envelope (the gain that rises syllable by syllable). */
   const say = () => {
@@ -271,11 +272,12 @@ test('hush with no AudioContext, or before any murmur, does nothing and never th
   expect(() => a.hush()).not.toThrow();
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const b = new AudioEngine();
-  b.unlock();
+  unlockNow(b);
   expect(() => b.hush()).not.toThrow();
 });
 
 test('nothing is built until unlock, which builds the graph once', () => {
+  vi.useFakeTimers();
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
   playEverything(a);
@@ -283,6 +285,7 @@ test('nothing is built until unlock, which builds the graph once', () => {
   expect(a.state).toBe('locked');
   a.unlock();
   a.unlock();
+  vi.runAllTimers(); // the build, a task after the gesture
   expect(built).toBe(1);
   expect(a.state).toBe('running');
   expect(() => playEverything(a)).not.toThrow();
@@ -291,7 +294,7 @@ test('nothing is built until unlock, which builds the graph once', () => {
 test('the grind pool holds CONFIG.AUDIO.grindVoices voices; a stopped voice is free for the next piece', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   const max = CONFIG.AUDIO.grindVoices;
   expect(a.probe().grind).toHaveLength(max);
   for (let id = 1; id <= max + 1; id++) a.grindStart(id, { x: id, z: -id });
@@ -310,7 +313,7 @@ test('the grind pool holds CONFIG.AUDIO.grindVoices voices; a stopped voice is f
 test('the listener faces forward = (sin yaw, 0, -cos yaw) with up = +y', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   const cases: [number, [number, number, number]][] = [[0, [0, 0, -1]], [Math.PI / 2, [1, 0, 0]], [Math.PI, [0, 0, 1]], [-Math.PI / 2, [-1, 0, 0]]];
   for (const [yaw, forward] of cases) {
     a.setListener(4, -6, yaw);
@@ -328,7 +331,7 @@ test('in a suspended context one-shots wait (no pile-up on resume), while the gr
   }
   vi.stubGlobal('AudioContext', Suspended);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   expect(a.state).toBe('suspended');
   const graph = nodes;
   a.footstep(false);
@@ -345,7 +348,7 @@ test('in a suspended context one-shots wait (no pile-up on resume), while the gr
 test('R17: a grind voice started as a ratchet says so, and a plain piece reusing it is plain again', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   a.grindStart(1, { x: 0, z: 5 }, true);
   expect(a.probe().grind.find((v) => v.id === 1)!.ratchet).toBe(true);
   a.grindStop(1);
@@ -356,7 +359,7 @@ test('R17: a grind voice started as a ratchet says so, and a plain piece reusing
 test('M10: the Husk breath pool holds CONFIG.AUDIO.breathVoices voices, built once; following a Husk makes no nodes', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   const max = CONFIG.AUDIO.breathVoices;
   expect(max).toBe(3);
   expect(a.probe().breath).toHaveLength(max);
@@ -377,7 +380,7 @@ test('M10: the Husk breath pool holds CONFIG.AUDIO.breathVoices voices, built on
 test('M10: a breath voice handed straight to another Husk dips to silence before it moves', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   for (let id = 1; id <= CONFIG.AUDIO.breathVoices; id++) a.breathStart(id, { x: 30, z: id });
   const v = (a as unknown as { g: { breath: PooledVoice[] } }).g.breath.find((voice) => voice.id === 2)!;
   lastCtx.currentTime = 2;
@@ -398,7 +401,7 @@ const poolOf = (a: AudioEngine): PooledVoice[] => (a as unknown as { g: { grind:
 test('a voice handed straight from one piece to another fades out before it moves or changes character', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   for (let id = 1; id <= CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: 40, z: id }); // the pool is full
   const v = poolOf(a).find((voice) => voice.id === 3)!;
   lastCtx.currentTime = 2;
@@ -423,7 +426,7 @@ test('a voice handed straight from one piece to another fades out before it move
 test('a voice that has been free a while is placed at once, as it is already silent', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   for (let id = 1; id <= CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: 40, z: id });
   const v = poolOf(a).find((voice) => voice.id === 3)!;
   lastCtx.currentTime = 2;
@@ -441,7 +444,7 @@ test('suspend and resume pass straight to the context, in order, and do nothing 
   const a = new AudioEngine();
   expect(() => { a.suspend(); a.resume(); }).not.toThrow();
   expect(built).toBe(0);
-  a.unlock();
+  unlockNow(a);
   const calls = lastCtx.calls;
   calls.length = 0;
   a.suspend();
@@ -458,7 +461,7 @@ test('suspend and resume pass straight to the context, in order, and do nothing 
 test('unlock in a later tap resumes a context that is not running (suspended, or iOS interrupted) and leaves a running one alone', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   const ctx = lastCtx;
   ctx.calls.length = 0;
   a.unlock();
@@ -475,7 +478,7 @@ test('unlock in a later tap resumes a context that is not running (suspended, or
 test('T13 carry: stopping a grind voice is final, even inside the 40 ms before a handed-over voice comes back up', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   for (let id = 1; id <= CONFIG.AUDIO.grindVoices; id++) a.grindStart(id, { x: 40, z: id }); // the pool is full
   const v = poolOf(a).find((voice) => voice.id === 3)!;
   lastCtx.currentTime = 2;
@@ -499,7 +502,7 @@ test('T13 carry: stopping a grind voice is final, even inside the 40 ms before a
 test('silence stops every grind voice, the wind and the heartbeat; each starts again on its next call', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   const g = (a as unknown as { g: { wind: { gain: FakeParam }; heart: { env: { gain: FakeParam } } } }).g;
   for (let id = 1; id <= 3; id++) a.grindStart(id, { x: id, z: 0 });
   a.wind(1);
@@ -525,7 +528,7 @@ test('silence stops every grind voice, the wind and the heartbeat; each starts a
 test('the scream\'s distortion curve is pinned, and shared by every scream', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   const curves = (): Float32Array[] => made.filter((n) => n.curve instanceof Float32Array).map((n) => n.curve as Float32Array);
   expect(curves()).toHaveLength(0); // nothing builds it before the first scream
   a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1 });
@@ -549,7 +552,7 @@ test('the scream\'s curve is worked out at the first scream, once, and not when 
     expect(tanh).not.toHaveBeenCalled();
     vi.stubGlobal('AudioContext', FakeAudioContext);
     const a = new fresh.AudioEngine();
-    a.unlock();
+    unlockNow(a);
     a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1 });
     const worked = tanh.mock.calls.length;
     expect(worked).toBeGreaterThan(0);
@@ -563,7 +566,7 @@ test('the scream\'s curve is worked out at the first scream, once, and not when 
 test('a scream is placed at its spot and fades out within its length', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
-  a.unlock();
+  unlockNow(a);
   lastCtx.currentTime = 4;
   const from = made.length;
   const cue = { delay: 0.7, pitch: 1.15, length: 1.8 };
