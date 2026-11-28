@@ -45,6 +45,36 @@ test('a set is its maps back to back, one row of one map a step', () => {
   expect(fnv(paintAll('check@64'))).toBe(before);
 });
 
+test('a texel set paints its albedo in spans of at most 256 texels a step, so a step stays short at any width (paintSlices)', () => {
+  // The relief job's rule, for every texel set: at 512 a row of masonry is two spans, then the normal and roughness a row.
+  for (const maps of [1, 2, 3] as const) {
+    let calls = 0, most = 0, steps = 0, more = true;
+    const counted: TexelSet = { ...step, maps, size: 512, paint: (u, v, o) => { calls++; step.paint(u, v, o); } };
+    const job = setJob(counted, 512, 512);
+    while (more) {
+      calls = 0;
+      more = job.step();
+      steps++;
+      most = Math.max(most, calls);
+    }
+    expect(most, `maps ${maps}`).toBe(256);
+    expect(steps, `maps ${maps}`).toBe(512 * 2 + 512 * (maps - 1));
+  }
+  // A side that is not a whole number of spans: 300 is a span of 256 and one of 44.
+  const odd = setJob(step, 300, 300);
+  let steps = 0;
+  while (odd.step()) steps++;
+  expect(steps + 1).toBe(300 * 2 + 300 * 2);
+});
+
+test('the spans change no byte: wide sets hash as they did painted a row a step', () => {
+  // From the row-a-step job, before the spans. At 64 (every family's pins) a row is one span, so these sides hold it.
+  const before: Record<string, number> = {
+    'masonry@512': 0x9062487f, 'plaster@512': 0x1221bc35, 'mazenoise@512': 0x7e974e5d, 'masonry@300': 0xda0b0ac8,
+  };
+  for (const [key, pin] of Object.entries(before)) expect(fnv(paintAll(key as `${string}@${number}`)), key).toBe(pin);
+});
+
 test('the normal leans away from a rise, is flat where the height is, and roughness is grey', () => {
   const job = setJob(step, 64, 64);
   while (job.step());

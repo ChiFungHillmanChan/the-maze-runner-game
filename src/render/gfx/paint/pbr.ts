@@ -97,12 +97,39 @@ export function standIns(spec: SetSpec): Rgba[] {
 }
 
 /**
- * The job that paints `spec` at w × h: a row of one map a step (a relief's, a row of one of its four passes), or for a
- * card eight stamps a step and then a row.
+ * The job that paints `spec` at w × h: for a texel set its albedo a span of at most SPAN texels a step, then a row of
+ * each later map (a relief's, of each later pass) a step; for a card eight stamps a step and then a row.
  */
 export function setJob(spec: SetSpec, w: number, h: number): PaintJob {
   if (spec.kind === 'card') return cardJob(spec, w, h);
   return spec.relief ? reliefJob(spec, spec.relief, w, h) : texelJob(spec, w, h);
+}
+
+/**
+ * The most texels of a row that one step paints with the set's painter: on the page's thread a unit must take under
+ * SLICE_MS − SLICE_STOP_MS (paintSlices), and at 1024 a row of the maze's wall took 0.4–0.9 ms on a fast machine.
+ */
+export const SPAN = 256;
+
+/**
+ * A job's steps: `h` rows painted in spans of at most SPAN texels (`paint(y, x0, x1)`, x1 excluded), then `passes`
+ * passes of a row a step (`pass(p, y)`). It is done once all are taken; another step does nothing and says so.
+ */
+function spanSteps(w: number, h: number, passes: number, paint: (y: number, x0: number, x1: number) => void, pass: (p: number, y: number) => void): () => boolean {
+  const spans = Math.ceil(w / SPAN), first = h * spans, units = first + passes * h;
+  let unit = 0;
+  return () => {
+    if (unit >= units) return false;
+    if (unit < first) {
+      const y = Math.floor(unit / spans), x0 = (unit - y * spans) * SPAN;
+      paint(y, x0, Math.min(w, x0 + SPAN));
+    } else {
+      const k = unit - first, p = Math.floor(k / h);
+      pass(p, k - p * h);
+    }
+    unit++;
+    return unit < units;
+  };
 }
 
 function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
@@ -114,8 +141,8 @@ function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
   const o: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0, a: 1 };
   const k = spec.strength * (w / 512);
 
-  const albedo = (y: number): void => {
-    for (let x = 0; x < w; x++) {
+  const albedo = (y: number, x0: number, x1: number): void => {
+    for (let x = x0; x < x1; x++) {
       o.h = 0;
       o.r = o.g = o.b = 0;
       o.ro = spec.rough;
@@ -156,47 +183,11 @@ function texelJob(spec: TexelSet, w: number, h: number): PaintJob {
     }
   };
 
-  const units = h * maps;
-  let unit = 0;
-  return {
-    out,
-    step() {
-      if (unit >= units) return false;
-      const map = Math.floor(unit / h), y = unit - map * h;
-      if (map === 0) albedo(y);
-      else if (map === 1) normal(y, height!);
-      else roughness(y, rough!);
-      unit++;
-      return unit < units;
-    },
-  };
-}
-
-/**
- * The most texels of a row that one step paints with the set's painter: on the page's thread a unit must take under
- * SLICE_MS − SLICE_STOP_MS (paintSlices), and at 1024 a row of the maze's wall took 0.4–0.9 ms on a fast machine.
- */
-export const SPAN = 256;
-
-/**
- * A job's steps: `h` rows painted in spans of at most SPAN texels (`paint(y, x0, x1)`, x1 excluded), then `passes`
- * passes of a row a step (`pass(p, y)`). It is done once all are taken; another step does nothing and says so.
- */
-function spanSteps(w: number, h: number, passes: number, paint: (y: number, x0: number, x1: number) => void, pass: (p: number, y: number) => void): () => boolean {
-  const spans = Math.ceil(w / SPAN), first = h * spans, units = first + passes * h;
-  let unit = 0;
-  return () => {
-    if (unit >= units) return false;
-    if (unit < first) {
-      const y = Math.floor(unit / spans), x0 = (unit - y * spans) * SPAN;
-      paint(y, x0, Math.min(w, x0 + SPAN));
-    } else {
-      const k = unit - first, p = Math.floor(k / h);
-      pass(p, k - p * h);
-    }
-    unit++;
-    return unit < units;
-  };
+  const step = spanSteps(w, h, maps - 1, albedo, (p, y) => {
+    if (p === 0) normal(y, height!);
+    else roughness(y, rough!);
+  });
+  return { out, step };
 }
 
 /**
