@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { boxCorners, rectOf, regionStats } from '../../src/dev/regions';
+import { boxCorners, discStats, readRegion, rectOf, regionStats } from '../../src/dev/regions';
 import { lumaOf } from '../../src/dev/shots';
 
 test('a box straight ahead is a box round the frame\'s middle', () => {
@@ -61,4 +61,80 @@ test('over a whole frame regionStats and shots\' lumaOf agree on mean and 10th p
   const b = lumaOf(f);
   expect(a.mean).toBe(b.mean);
   expect(a.p10).toBe(b.p10);
+});
+
+// ---- Task 4's carried cases, and the core's disc (stage 5 Task 7, C4)
+
+test('a coloured frame read through {1, 0, 4, 2}: each channel its own mean, in r, g, b order, over 6 pixels', () => {
+  const w = 5, h = 3, f = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f.set([10 * x, 100 + 10 * y, 200, 255], 4 * (y * w + x));
+  }
+  const r = regionStats(f, w, h, { x0: 1, y0: 0, x1: 4, y1: 2 });
+  expect(r.px).toBe(6);
+  // x 1..3 and y 0..1: red 10·2 = 20, green 100 + 10·0.5 = 105, blue 200
+  expect(r.rgb).toEqual([20 / 255, 105 / 255, 200 / 255].map((v) => Math.round(v * 1e4) / 1e4));
+});
+
+test('rectOf takes a fractional edge out to the whole pixel: floor of the low edge, ceil of the high, not their round', () => {
+  const ndc = (px: number, py: number, w: number, h: number): [number, number, number] => [(2 * px) / w - 1, 1 - (2 * py) / h, 0.5];
+  // edges at 10.6..20.4 across and 30.6..40.4 down: rounding would give 11..20 and 31..40
+  expect(rectOf([ndc(10.6, 30.6, 100, 100), ndc(20.4, 40.4, 100, 100)], 100, 100)).toEqual({ x0: 10, y0: 30, x1: 21, y1: 41 });
+});
+
+test('the 10th percentile of 10 pixels is the darkest: rank ceil(10 · 10 / 100) − 1 = 0', () => {
+  const f = new Uint8ClampedArray(10 * 4);
+  for (let i = 0; i < 10; i++) f.set([20 * (10 - i), 20 * (10 - i), 20 * (10 - i), 255], 4 * i); // the darkest last
+  expect(regionStats(f, 10, 1, { x0: 0, y0: 0, x1: 10, y1: 1 }).p10).toBe(Math.round((20 / 255) * 1e4) / 1e4);
+});
+
+/** A w × h frame, black, with white wherever a pixel's centre is inside the ellipse inscribed in `r`. */
+function discFrame(w: number, h: number, r: { x0: number; y0: number; x1: number; y1: number }): { frame: Uint8ClampedArray; white: number } {
+  const f = new Uint8ClampedArray(w * h * 4);
+  const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, rx = (r.x1 - r.x0) / 2, ry = (r.y1 - r.y0) / 2;
+  let white = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5 - cx) / rx, v = (y + 0.5 - cy) / ry, i = 4 * (y * w + x);
+      f[i + 3] = 255;
+      if (u * u + v * v <= 1) {
+        f.fill(255, i, i + 3);
+        white++;
+      }
+    }
+  }
+  return { frame: f, white };
+}
+
+test('discStats reads a known disc: a white disc on black, read through its bounding rect, is all white; the corners are left out', () => {
+  for (const [w, h, r] of [
+    [8, 8, { x0: 1, y0: 1, x1: 7, y1: 7 }],
+    [9, 5, { x0: 1, y0: 1, x1: 8, y1: 4 }], // an ellipse, wider than tall
+    [5, 5, { x0: 0, y0: 0, x1: 5, y1: 5 }], // the frame's own edges
+  ] as const) {
+    const { frame, white } = discFrame(w, h, r);
+    const disc = discStats(frame, w, h, r);
+    expect(disc).toEqual({ mean: 1, p10: 1, rgb: [1, 1, 1], px: white });
+    expect(disc.px).toBeLessThan((r.x1 - r.x0) * (r.y1 - r.y0)); // the rect's corners are not in it
+    expect(regionStats(frame, w, h, r).mean).toBeLessThan(1); // the whole rect takes in the black corners
+  }
+  // a 4 × 4 rect: every pixel but the four corners, whose centres are 1.06 radii out
+  const { frame } = discFrame(4, 4, { x0: 0, y0: 0, x1: 4, y1: 4 });
+  expect(discStats(frame, 4, 4, { x0: 0, y0: 0, x1: 4, y1: 4 }).px).toBe(12);
+});
+
+test('discStats clamps to the frame as regionStats does, and reads no pixels as zeros', () => {
+  const { frame } = discFrame(4, 4, { x0: 0, y0: 0, x1: 4, y1: 4 });
+  expect(discStats(frame, 4, 4, { x0: 2, y0: 2, x1: 2, y1: 3 })).toEqual({ mean: 0, p10: 0, rgb: [0, 0, 0], px: 0 });
+  // a disc whose rect runs off the frame: only its pixels inside the frame are read, all of them in the disc
+  const clipped = discStats(frame, 4, 4, { x0: 2, y0: 0, x1: 6, y1: 4 });
+  expect(clipped.px).toBeGreaterThan(0);
+  expect(clipped.px).toBeLessThan(8);
+});
+
+test('a region with disc is read by discStats, one without by regionStats, as before', () => {
+  const r = { x0: 1, y0: 1, x1: 7, y1: 7 }, { frame } = discFrame(8, 8, r);
+  expect(readRegion({ disc: true }, frame, 8, 8, r)).toEqual(discStats(frame, 8, 8, r));
+  expect(readRegion({}, frame, 8, 8, r)).toEqual(regionStats(frame, 8, 8, r));
+  expect(readRegion({ disc: true }, frame, 8, 8, r)).not.toEqual(readRegion({}, frame, 8, 8, r));
 });
