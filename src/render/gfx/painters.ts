@@ -9,8 +9,11 @@ import { setSpec } from './paint/sets';
 // its maps back to back. Any change to what a painter paints bumps PAINT_VERSION, which empties the browser's cache of
 // the old bytes (paintCache).
 
-/** The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's stone and root. */
-export const PAINT_VERSION = 3;
+/**
+ * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's
+ * stone and root. 4: the yard's mask keeps grass off the runner test's start line.
+ */
+export const PAINT_VERSION = 4;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 

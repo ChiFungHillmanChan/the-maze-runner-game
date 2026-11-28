@@ -148,6 +148,7 @@ test('the mask texture is grassShare, texel by texel', () => {
 
 /**
  * basemask@256's bytes. Re-pinned by Task 11 (the fire's clear raised to 3.8 m for its seats, and a clear circle round each
- * trunk) with PAINT_VERSION still 2, by the controller's ruling: nothing in the game asks for the mask yet.
+ * trunk) with PAINT_VERSION still 2, by the controller's ruling: nothing in the game asks for the mask yet. Re-pinned by
+ * Task 13 with PAINT_VERSION 4 (the runner test's start line cleared): the game's base reads the mask now.
  */
-const BASEMASK_PIN = 299045596;
+const BASEMASK_PIN = 3144436359;

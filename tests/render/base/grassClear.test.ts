@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../../src/config';
 import { BASE_PROPS, TREES } from '../../../src/core/baseLayout';
+import { COURSE } from '../../../src/people/runnerPlaces';
 import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
 import { SEAT } from '../../../src/render/characters';
-import { grownShare, maskTexel, maskUv } from '../../../src/render/base/pure/grassField';
+import { BLADE, grownShare, maskTexel, maskUv } from '../../../src/render/base/pure/grassField';
 import { Solid } from '../../../src/render/base/solid';
 import { TRUNK_R as TREES_TRUNK_R } from '../../../src/render/base/trees';
 import { addSeats } from '../../../src/render/base/yard';
 import { FIRE_CLEAR, MASK_TEXELS, TRUNK_CLEAR, TRUNK_R, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { SETS } from '../../../src/render/gfx/paint/sets';
 import { paintAll } from '../../../src/render/gfx/painters';
+import { LINE_W } from '../../../src/render/runnerProps';
 
 // Where the composed base's grass must not stand (Task 11's carried fixes): through the fire's seats, or through a trunk.
 // Read from the painted mask as the grass's vertex shader reads it (grassField's grownShare: none where its own texel is
@@ -131,4 +134,29 @@ test('the forest keeps its grass: half height in the trunks\' shade, where the t
   }
   // Most spots 1.1 m from a trunk still grow (the rest stand in a texel that reaches a trunk's circle).
   expect(grown / shaded).toBeGreaterThan(0.5);
+});
+
+test('no blade stands on the runner test\'s start line: within its half-width and a blade\'s bend of it (the player\'s guide)', () => {
+  // The line lies across the course at startX, halfWidth either side of the course's line (render/runnerProps).
+  const { startX, line } = COURSE, half = CONFIG.RUNNER_TEST.halfWidth, r = LINE_W / 2 + BLADE.bend;
+  let worst = 0, n = 0;
+  for (let z = line - half - r; z <= line + half + r + 1e-9; z += 0.02) {
+    for (let x = startX - r; x <= startX + r + 1e-9; x += 0.02) {
+      const dx = x - startX, dz = Math.max(0, line - half - z, z - (line + half));
+      if (dx * dx + dz * dz > r * r) continue; // within r of the line's segment
+      worst = Math.max(worst, grows(x, z));
+      n++;
+    }
+  }
+  expect(n).toBeGreaterThan(5000);
+  expect(worst).toBe(0);
+  // Only the line: the course a couple of metres either side of it keeps its grass.
+  let spots = 0, grown = 0;
+  for (let z = line - half; z <= line + half + 1e-9; z += 0.5) {
+    for (const dx of [-2.5, 2.5]) {
+      spots++;
+      if (grows(startX + dx, z) > 0) grown++;
+    }
+  }
+  expect(grown / spots).toBeGreaterThan(0.5);
 });

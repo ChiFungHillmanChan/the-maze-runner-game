@@ -27,8 +27,8 @@ const CLOTH_H = 0.3;
 const START_H = 1.9;
 const SIGN_W = 0.7;
 const SIGN_H = 0.32;
-/** The start line: LINE_W wide, LINE_H high, halfWidth either side of the course's line. */
-const LINE_W = 0.15;
+/** The start line: LINE_W wide, LINE_H high, halfWidth either side of the course's line (the yard's mask keeps grass off it). */
+export const LINE_W = 0.15;
 const LINE_H = 0.02;
 /** The band on the east wall: BAND_LO to BAND_HI up it, BAND_OUT proud of its face and sunk BAND_IN into it. */
 const BAND_LO = 0.9;
