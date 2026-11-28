@@ -6,14 +6,16 @@ import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
 import { CAST, paletteFor } from '../../../src/people/cast';
 import { PART_ROLE, makePerson, type BodyTemplate, type CharacterKit } from '../../../src/render/characters';
+import * as bodyModule from '../../../src/render/figure/bodyMaterial';
 import {
-  BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, bodyFrame, bodyMaterial, disposeBodyMaterial, dressPerson, faceTable, roleTable,
-  setFaceHidden, type RoleLook,
+  BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyFrame, bodyMaterial, disposeBodyMaterial, dressPerson, faceTable,
+  roleTable, setFaceHidden, type RoleLook,
 } from '../../../src/render/figure/bodyMaterial';
 import { PAGE_GLOW_KEY } from '../../../src/render/gfx/pageGlow';
 import { DISPLAY_HOLD_KEY } from '../../../src/render/gfx/unlit';
 import { decodeKit } from '../../../src/render/kitFile';
 import { PeopleView } from '../../../src/render/people';
+import { HIGH, LOW, tell } from '../drawCost';
 import { layeredStub } from './layeredStub';
 
 // The body material (Task 6, rulings F1, F3, F4, F12): one MeshPhysicalMaterial per person, one program for all of
@@ -145,6 +147,8 @@ test('the body program\'s key is its own in the game', () => {
 
 /** The chunks the material puts its own text in place of. */
 const REPLACED = ['#include <map_fragment>', '#include <roughnessmap_fragment>', '#include <normal_fragment_maps>'];
+/** The vertex chunk it puts three's own text in place of, with one line changed (the terminator test below). */
+const REPLACED_VERTEX = ['#include <shadowmap_vertex>'];
 /** The chunks it adds to, after them: which shader each is in. */
 const APPENDED: ['vertexShader' | 'fragmentShader', string][] = [
   ['vertexShader', '#include <common>'],
@@ -160,6 +164,10 @@ test('every chunk it replaces is in three\'s physical shader, and is gone after'
     expect(src.fragmentShader.split(chunk).length, chunk).toBe(2); // there, once
     expect(out.fragmentShader, chunk).not.toContain(chunk); // replaced: gone
   }
+  for (const chunk of REPLACED_VERTEX) {
+    expect(src.vertexShader.split(chunk).length, chunk).toBe(2);
+    expect(out.vertexShader, chunk).not.toContain(chunk);
+  }
   // The ones it appends to (F-7): there once before and after, and the text after each differs, so each found its anchor.
   const following = (s: string, chunk: string): string => s.slice(s.indexOf(chunk) + chunk.length, s.indexOf(chunk) + chunk.length + 120);
   for (const [which, chunk] of APPENDED) {
@@ -170,7 +178,8 @@ test('every chunk it replaces is in three\'s physical shader, and is gone after'
   // Nothing else of three's is touched: every other include is still there.
   for (const which of ['vertexShader', 'fragmentShader'] as const) {
     const includes = (s: string): string[] => s.match(/#include <\w+>/g) ?? [];
-    expect(includes(out[which])).toEqual(includes(src[which]).filter((c) => which === 'vertexShader' || !REPLACED.includes(c)));
+    const replaced = which === 'vertexShader' ? REPLACED_VERTEX : REPLACED;
+    expect(includes(out[which])).toEqual(includes(src[which]).filter((c) => !replaced.includes(c)));
   }
 });
 
@@ -352,4 +361,129 @@ test('a person\'s body material is freed with the person, once, and never the at
   expect(materials.map((n) => n())).toEqual(materials.map(() => 1));
   expect(texturesFreed).toBe(0);
   expect(template()).toBe(0);
+});
+
+// ---- The sun's shadow where a face turns from it (the terminator mini-lane) ------------------------------------------
+
+/** three's directional normal-offset line in shadowmap_vertex: the one line of the chunk the body's text changes. */
+const THREE_DIR_LINE = 'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0 );';
+/** The body's: the same offset times bodyTerminator, the [ i ] of each array on the line, as three's loop unrolling needs. */
+const BODY_DIR_LINE =
+  'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * ( directionalLightShadows[ i ].shadowNormalBias * bodyTerminator( shadowWorldNormal, directionalShadowMatrix[ i ] ) ), 0 );';
+/** The scale: 1 where the surface faces the sun, 1 + uTermK where it turns side-on or away; the sun's way from the depth row. */
+const BODY_TERMINATOR = [
+  'float bodyTerminator( vec3 n, mat4 shadowMatrix ) {',
+  '\tvec3 toSun = - normalize( vec3( shadowMatrix[ 0 ].z, shadowMatrix[ 1 ].z, shadowMatrix[ 2 ].z ) );',
+  '\treturn 1.0 + uTermK * ( 1.0 - saturate( dot( n, toSun ) ) );',
+  '}',
+].join('\n');
+
+/** three's WebGLProgram unrolling (r187, unrollLoops), after its light counts are put in: the text a GPU is given. */
+function unrolled(glsl: string, dirShadows: number, pointShadows: number, spotCoords: number): string {
+  const counted = glsl
+    .replace(/NUM_DIR_LIGHT_SHADOWS/g, String(dirShadows))
+    .replace(/NUM_POINT_LIGHT_SHADOWS/g, String(pointShadows))
+    .replace(/NUM_SPOT_LIGHT_COORDS/g, String(spotCoords));
+  const pattern = /#pragma unroll_loop_start\s+for\s*\(\s*int\s+i\s*=\s*(\d+)\s*;\s*i\s*<\s*(\d+)\s*;\s*i\s*\+\+\s*\)\s*{([\s\S]+?)}\s+#pragma unroll_loop_end/g;
+  return counted.replace(pattern, (_, start: string, end: string, snippet: string) => {
+    let out = '';
+    for (let i = Number(start); i < Number(end); i++) out += snippet.replace(/\[\s*i\s*\]/g, `[ ${i} ]`).replace(/UNROLLED_LOOP_INDEX/g, String(i));
+    return out;
+  });
+}
+
+test("the body's sun shadow is looked up further out along the normal as the surface turns from the sun; three's point and spot lines are untouched", () => {
+  const chunk = THREE.ShaderChunk.shadowmap_vertex;
+  expect(chunk.split(THREE_DIR_LINE).length).toBe(2); // three's line, there once
+  const v = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub())).vertexShader;
+  // three's chunk in place of its include, byte for byte but the one directional line.
+  const want = chunk.replace(THREE_DIR_LINE, BODY_DIR_LINE);
+  expect(v).not.toContain('#include <shadowmap_vertex>');
+  expect(v).toContain(want);
+  expect(v).not.toContain(THREE_DIR_LINE);
+  const was = chunk.split('\n'), now = want.split('\n');
+  expect(now.length).toBe(was.length);
+  expect(now.filter((line, i) => line !== was[i])).toEqual([was.find((l) => l.includes(THREE_DIR_LINE))!.replace(THREE_DIR_LINE, BODY_DIR_LINE)]);
+  // The point and spot offsets (the fire, the lantern) are three's own lines, each there once.
+  for (const name of ['pointLightShadows[ i ].shadowNormalBias', 'spotLightShadows[ i ].shadowNormalBias']) {
+    const line = was.find((l) => l.includes(name))!;
+    expect(line, name).toBeDefined();
+    expect(v.split(line).length, name).toBe(2);
+  }
+  // The scale, declared after three's common (saturate) with its uniform, before main; nothing else reads uTermK.
+  expect(v).toContain(BODY_TERMINATOR);
+  const at = (x: string): number => v.indexOf(x);
+  expect(at('uniform float uTermK;')).toBeGreaterThan(at('#include <common>'));
+  expect(at(BODY_TERMINATOR)).toBeGreaterThan(at('uniform float uTermK;'));
+  expect(at(BODY_TERMINATOR)).toBeLessThan(at('void main()'));
+  expect(v.split('uTermK').length - 1).toBe(2); // declared, and read in the scale
+  // Unrolled as three unrolls it (one sun's shadow, the fire's point shadow, one spot): every directional lookup the
+  // sun's own row, no [ i ] left, and the point and spot lines as three's unroll them.
+  const u = unrolled(want, 1, 1, 1), plain = unrolled(chunk, 1, 1, 1);
+  expect(u).not.toMatch(/\[\s*i\s*\]/);
+  expect(u).toContain('directionalLightShadows[ 0 ].shadowNormalBias * bodyTerminator( shadowWorldNormal, directionalShadowMatrix[ 0 ] )');
+  for (const name of ['pointLightShadows[ 0 ].shadowNormalBias', 'spotLightShadows[ 0 ].shadowNormalBias']) {
+    const line = plain.split('\n').find((l) => l.includes(name))!;
+    expect(u.split(line).length, name).toBe(2);
+  }
+});
+
+test("the way to the sun is minus the shadow matrix's depth row, at noon, low in the dusk, and under the moon", () => {
+  // The run's sun as the scene makes it: an orthographic box 120 m across, its target on the ground, the light along the way.
+  const ways: [number, number, number][] = [[0.26, 0.93, -0.25], [-0.47, 0.82, 0.33], [0.97, 0.12, 0.2], [-0.3, 0.17, -0.94], [0, 1, 0.001]];
+  for (const w of ways) {
+    const sun = new THREE.DirectionalLight(), box = sun.shadow.camera;
+    Object.assign(box, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 260 });
+    box.updateProjectionMatrix();
+    const toSun = new THREE.Vector3(...w).normalize();
+    sun.target.position.set(3.2, 0, -7.5);
+    sun.position.copy(sun.target.position).addScaledVector(toSun, 140);
+    sun.updateMatrixWorld();
+    sun.target.updateMatrixWorld();
+    sun.shadow.updateMatrices(sun);
+    // GLSL's mat4 is column-major as three's elements: shadowMatrix[ c ].z is elements[ 4c + 2 ], the depth row.
+    const e = sun.shadow.matrix.elements, found = new THREE.Vector3(e[2], e[6], e[10]).normalize().negate();
+    expect(found.distanceTo(toSun), w.join()).toBeLessThan(1e-9);
+    // The scale as bodyTerminator takes it: 1 facing the sun (three's own offset), 1 + K side-on and turned away.
+    const scale = (n: THREE.Vector3): number => 1 + TERMINATOR_K * (1 - THREE.MathUtils.clamp(n.dot(found), 0, 1));
+    expect(scale(toSun)).toBeCloseTo(1, 12);
+    expect(scale(toSun.clone().negate())).toBeCloseTo(1 + TERMINATOR_K, 12);
+    const side = new THREE.Vector3(0, 1, 0).cross(toSun);
+    if (side.lengthSq() > 1e-6) expect(scale(side.normalize())).toBeCloseTo(1 + TERMINATOR_K, 9);
+  }
+});
+
+test("TERMINATOR_K is every body's uTermK, one holder set once; graphics values change neither the program nor its text", () => {
+  expect(Number.isFinite(TERMINATOR_K)).toBe(true);
+  expect(TERMINATOR_K).toBeGreaterThan(0);
+  // Nothing sets it after: the module exports the value and no setter.
+  expect(Object.keys(bodyModule).filter((k) => /term/i.test(k))).toEqual(['TERMINATOR_K']);
+  const maps = layeredStub(), people = CAST.map((d) => bodyMaterial(kitBodies().get(d.body)!, maps)), shaders = people.map(compiled);
+  expect(new Set(shaders.map((s) => s.uniforms.uTermK)).size).toBe(1);
+  expect(shaders[0].uniforms.uTermK.value).toBe(TERMINATOR_K);
+  // Two views, one told High's values and one Low's: their bodies share the one key, the one text and the one holder.
+  const k = committedKit(), high = new PeopleView(), low = new PeopleView();
+  high.setKit(k);
+  low.setKit(k);
+  tell(high, HIGH);
+  tell(low, LOW);
+  const bodyOf = (v: PeopleView, id: string): THREE.MeshPhysicalMaterial => figureOf(v.figure(id as (typeof CAST)[number]['id'])!.root).material as THREE.MeshPhysicalMaterial;
+  const [a, b] = [bodyOf(high, CAST[0].id), bodyOf(low, CAST[5].id)];
+  const versions = [a.version, b.version];
+  const [sa, sb] = [compiled(a), compiled(b)];
+  expect(a.customProgramCacheKey()).toBe(BODY_PROGRAM);
+  expect(b.customProgramCacheKey()).toBe(BODY_PROGRAM);
+  expect(sa.vertexShader).toBe(sb.vertexShader);
+  expect(sa.fragmentShader).toBe(sb.fragmentShader);
+  expect(sa.uniforms.uTermK).toBe(sb.uniforms.uTermK);
+  expect(sa.uniforms.uTermK).toBe(shaders[0].uniforms.uTermK);
+  // Told the other's values: no text, no key, no version, no value changes.
+  tell(high, LOW);
+  tell(low, HIGH);
+  expect(compiled(a).vertexShader).toBe(sa.vertexShader);
+  expect(compiled(b).fragmentShader).toBe(sb.fragmentShader);
+  expect([a.version, b.version]).toEqual(versions);
+  expect(sa.uniforms.uTermK.value).toBe(TERMINATOR_K);
+  high.dispose();
+  low.dispose();
 });
