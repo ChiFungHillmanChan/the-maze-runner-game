@@ -90,6 +90,8 @@ The game now has a sky that changes through the day, light that comes from that 
 27. Click **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
 28. Click **Play**. Let the opening finish.
 29. Walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
+    - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
+    - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
 30. Press **Esc**, open **Settings → Graphics**, choose **High**, go back, and click **Resume**.
 31. Walk out through one of the base's gates into the maze, and stay just outside it.
 32. Press **Alt+2** to run the clock 10 times faster. As soon as the sky starts to turn orange, press **Alt+1** to put the clock back to normal speed.
@@ -166,6 +168,9 @@ The game now has a sky that changes through the day, light that comes from that 
 27. Tap **New Game** on an empty slot. The card that appears says "We tested this computer: … We picked …". Write down the preset it picked.
 28. Tap **Play**, and listen as the opening starts. Write down whether you hear chains rattling at the very start.
 29. Let the opening finish. Then walk round the base among the houses for a minute. Write down the usual and the lowest counter readings. This shows whether Auto's pick keeps up in play.
+    - **It keeps up** if the counter stays at **30 or more** when Auto picked **Low**, and at **45 or more** when it picked **Medium** or **High**, and no message "Graphics: … turned down to keep the game smooth" appears.
+    - These are the graphics design's own lines. Low must hold 30 or more on these devices (§3 and §11). Below about 45, the game starts turning settings down by itself (§6.5).
+    - With Low Power Mode on, the counter can't go over 30. If you repeat this step that way, the line is **25 or more** for every preset (§6.5).
 30. Pause, tap **Settings → Graphics**, choose **Low**, and go back.
 31. In the base, stand where trees show against the sky. Look closely at the edges of the leaves and of any flat plant cards against the sky. Write down whether the edges are clean, or show a thin bright or coloured outline.
 32. Still on Low, write down the usual counter reading there, to set beside your first reading in the base (step 11).
@@ -208,7 +213,7 @@ Copy this table into a message and fill it in, one column per device.
 | People, Low, Continue (laptop, step 23): did the people appear a moment after the base did? About how long (well under half a second, about a second, longer), or nobody in view? | | — |
 | Light and sky, first start (laptop 25, iPhone or iPad 24): any freeze on the title while "Testing your graphics…" showed? | | |
 | The preset the card picked (laptop 27, iPhone or iPad 27) | | |
-| A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter | | |
+| A minute in the base at that preset (laptop 29, iPhone or iPad 29): usual and lowest frame counter (the line: 30 on Low, 45 on Medium or High); any "turned down" message? | | |
 | Touch New Game (iPhone or iPad 28; Android 38, if tried): chains heard at the very start? | — | |
 | Low: leaf and plant-card edges against the sky clean, or a thin bright or coloured outline? Usual frame counter there (iPhone or iPad 31–32) | — | |
 | High, a whole dusk (laptop 33, iPhone or iPad 35): any stutter as the sky changed? Lowest frame counter | | |

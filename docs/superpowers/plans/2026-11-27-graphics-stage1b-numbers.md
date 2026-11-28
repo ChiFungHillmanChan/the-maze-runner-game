@@ -13,8 +13,11 @@ Task 10 of the stage 1b plan. Nothing was changed to meet a target: no lever was
 - **Averages and 95th percentiles** come from uncapped runs. **Worst frames and the start** come from runs with vsync on. This is how `bench.sh` itself says to read them.
 - **One change from `bench.sh`: the page is opened once Chrome is up, not as Chrome's first page.**
   - Opened first, base-noon gets one frame of about half a second on both A and B. It came in all 18 runs with vsync (500–617 ms) and in 17 of 18 uncapped (528–758 ms).
-  - Opened a moment later in the same Chrome, with the same flags, the frame is gone.
-  - It is there with the sound muted too. It comes from Chrome's own start-up, not from the game.
+  - **Opened once Chrome is up, the frame is gone.** Four headless runs under CDP showed it: B on Low, vsync on, every frame recorded for 15–17 s, at loads 2.1–5.0. One ran at the default scale (traced). Three ran at 2×: one with the store seeded, one with it empty, and one empty with the sound on.
+  - **What those four showed:** in each, the only frame over 50 ms was the start's own first frame, which holds the build (300–367 ms, about 0.2 s in). No frame over 50 ms came after the start settled.
+  - **The A/B rounds below, opened the same way,** have no frame over 16.8 ms in any of their 18 vsync runs.
+  - **It isn't the sound.** Opened first, B's Low with vsync had it with the sound muted (516.6 ms) and with it on (533.3 ms).
+  - So the frame goes with opening the page as Chrome's first page. What inside Chrome makes it was not traced.
   - Rounds run that way earlier are set aside. They were also run at a lowered priority by mistake.
 - **A's bench was given B's `checkShaderErrors` off** (B's bench draws as played, R3-16), in a scratch copy only. Both sides then time the same thing.
 
@@ -64,7 +67,7 @@ One round a side.
 |---|---|
 | High: every scene's average is 16.7 ms or less, and its p95 under 20 ms | **Pass.** B's dearest scene is 6.31 ms average and 9.70 p95 at the bench's size, and 9.35 and 13.70 at the Dell's. |
 | No frame over 50 ms in any scene on any preset, after the start has settled | **Pass.** Every vsync run's worst frame is 16.8 ms, in every scene on every preset, at both sizes. |
-| Low costs no more than A's Low plus 10 % | **Pass on the plan's three rounds, and at the line on nine.** +2 %, +4 % and +8 % at the bench's size; −17 %, +4 % and −4 % at the Dell's. Nine rounds a side put base-dusk at +10.5 % by median. See "Low, nine rounds a side" below. |
+| Low costs no more than A's Low plus 10 % | **At the line: over by median, under by mean.** On nine rounds a side, base-dusk is +10.5 % by median, over the line, and −1.3 % by mean, under it. At about 1.7 ms a frame, that is within the noise. The other two scenes are under the line both ways. On the plan's three rounds Low reads +2 %, +4 % and +8 % at the bench's size, and −17 %, +4 % and −4 % at the Dell's. See "Low, nine rounds a side" below. |
 | The start settles no later than A's plus 300 ms | **Pass, with vsync.** See the next table. |
 
 ### Low, nine rounds a side
@@ -77,7 +80,7 @@ Low's frames are 1.5–2.1 ms, and a single run moves by up to 15 %. An earlier 
 | maze-nightfall | 1.760 | 1.900 | +8.0 % | +8.1 % |
 | base-dusk | 1.710 | 1.890 | +10.5 % | −1.3 % |
 
-- Base-dusk's median is 0.5 % over the line, and its mean is under A's. That is within what this machine can tell apart at 1.7 ms a frame.
+- **Base-dusk is over the +10 % line by median** (+10.5 %) **and under it by mean** (−1.3 %). At about 1.7 ms a frame, the gap between the two is within the noise. Maze-nightfall is under the line both ways (+8.0 %, +8.1 %).
 - **The people's share,** measured as the carried ruling asks (`c62e15a^1` against `c62e15a`, the same bench, six alternating Low rounds, loads 5.6–19.8; the last seven runs noisy), is −1.6 % in base-noon, +0.3 % in maze-nightfall and +2.3 % in base-dusk.
 - **So the people don't take Low over the line.** What B adds on Low beyond them is the sky, tone mapping, stage 1a's textures and 12b's work.
 - **No lever applies to Low.** The plan's levers are the passes' and the live bake's, and Low draws straight to the screen with the light held.
@@ -92,12 +95,22 @@ Low's frames are 1.5–2.1 ms, and a single run moves by up to 15 %. An earlier 
 
 At the Dell's size, with vsync, B against A is +32 ms on High, +82 on Medium and +11 on Low.
 
-**Why B's uncapped start settles late.** Uncapped, B settles 550–900 ms after A. The cause is one frame of 66–92 ms at about 1 s in, which stage 0 does not have.
+**Why B's uncapped start settles late.** Uncapped, B settles 540–900 ms after A. The cause is one frame of 66–92 ms at about 1 s in, which stage 0 does not have.
 - In a trace of it, the page's main thread is idle. The compositor thread spends 65 ms in a raster `Finish`, waiting for the GPU.
 - It comes as the painted textures go up (stage 1a's texture worker). It comes again when they come from the browser's cache.
 - An uncapped run keeps many frames queued ahead of the GPU, so any wait on the GPU drains that queue first. That is why `bench.sh` judges stalls from vsync runs.
 - With vsync, no frame of B's start reaches 50 ms.
-- This is not stage 1b's passes and not the people.
+- **The trace puts it at the textures' upload,** not in stage 1b's passes.
+- **The people's share of it, measured,** is none. This is the carried ruling's split, `c62e15a^1` against `c62e15a`, on the same bench, native, uncapped, in alternating rounds. The start settles at (median, then each run at its load):
+
+| preset | `c62e15a^1` | `c62e15a` | difference |
+|---|---|---|---|
+| High | 1168 (1187 at 5.6, 1154 at 34.0, 1168 at 33.0) | 1217 (1217 at 6.7, 1231 at 6.4, 1051 at 20.0) | +49 |
+| Medium | 940 (969 at 6.4, 535 at 24.6, 940 at 27.5) | 939 (944 at 6.9, 939 at 12.6, 882 at 17.9) | −1 |
+| Low (six rounds a side) | 903 (782, 900, 906, 1003, 913, 743; loads 5.6–19.6) | 855 (917, 923, 545, 817, 853, 856; loads 6.8–19.8) | −49 |
+
+- Rounds at a load of 8 or more are noisy: most of the split's rounds after the first ran there, because another lane was busy.
+- `c62e15a^1` already settles 510–790 ms after A, so the people's merge doesn't cause the late start. The differences are within the runs' spread.
 
 ## What the bench doesn't see
 
@@ -203,7 +216,16 @@ The heap saw-tooths on both sides alike. It is not stage 1b's.
 
 **R6-9's calibration, how it was run:**
 - Five alternating pairs, with the same statistic on both sides: the probe's `frameMs`, the mean after a tenth is dropped off each end.
-- The raw frame samples are kept with the lane's run files.
+- **The game's raw frame samples:** each game run chip-timed about 1,895 frames, as 683–687 at dusk, 603–604 at noon and 606–607 at night. In ms of GPU work per frame:
+
+| pair | load (game run) | High: frames, median, p95, worst | Medium: load, frames, median, p95, worst |
+|---|---|---|---|
+| 1 | 6.8 | 1895, 17.81, 22.61, 36.47 | 16.0 (noisy); 1895, 8.50, 15.60, 29.12 |
+| 2 | 16.8 (noisy) | 1895, 10.56, 13.22, 21.15 | 11.6 (noisy); 1895, 8.28, 16.74, 30.43 |
+| 3 | 7.7 | 1897, 11.10, 14.73, 29.55 | 5.7; 1894, 10.61, 16.44, 26.86 |
+| 4 | 6.0 | 1895, 15.87, 24.17, 70.22 | 4.5; 1894, 6.23, 16.33, 26.32 |
+| 5 | 5.5 | 1894, 13.92, 19.47, 25.21 | 4.5; 1894, 7.32, 11.55, 25.89 |
+
 - **The game's side:** the bench page's three views, timed with the chip timer round `Finish.draw`, vsync on, all three views' frames pooled.
 - **The test's side:** `runProbe`'s `frameMs`, the median of 3 runs.
 - **The ratio** is the test's over the game's. R6-9's band is 1.0–1.3.
@@ -288,7 +310,7 @@ The task that starts a run, from the tap to its end, at load 7–11 on B. Each p
 
 ### The night views' frame times (High and Medium, against A)
 
-These are plain numbers. Night's brightness is the night lane's (R8-1), and isn't judged here.
+**The −15 % night bound is brightness, and it is the night lane's** (stage 1b Task 8, R8-1 and R8-1b), as the controller ruled. Here, frame times only, as plain numbers with no target.
 
 The bench's night scene (`maze-nightfall`, six Husks, 1512 × 945 at 2×; median of three rounds):
 
@@ -297,7 +319,22 @@ The bench's night scene (`maze-nightfall`, six Husks, 1512 × 945 at 2×; median
 | High | 3.06 / 4.40 ms | 5.72 / 7.40 ms | +87 % |
 | Medium | 2.54 / 4.90 ms | 3.95 / 7.40 ms | +56 % |
 
-The shots page's night views (base, corridor, hide, shaft and the rest) exist only on B, so they can't be set against A. Their own numbers are in the lane's report.
+**The shots page's night views** exist only on B (A predates the shots page), so they can't be set against A. One headless run per preset, uncapped, 1512 × 945 at 2×. Each view is timed over the last second before it is shot. Loads: High 4.5 → 6.6, Medium 6.2 → 8.4.
+
+| view | High: frames, avg / p95 | High worst | Medium: frames, avg / p95 | Medium worst |
+|---|---|---|---|---|
+| base-night | 82, 12.13 / 11.8 ms | 338.3 | 247, 3.99 / 4.7 ms | 160.6 |
+| corridor-night | 47, 21.11 / 12.4 ms | 631.3 | 217, 4.54 / 5.4 ms | 263.2 |
+| corridor-night-lantern | 61, 16.14 / 11.2 ms | 579.8 | 206, 4.80 / 5.1 ms | 282.8 |
+| hide-night | no frames in that second | — | 152, 6.45 / 5.4 ms | 455.8 |
+| shaft-night | 150, 6.53 / 8.9 ms | 194.1 | 304, 3.27 / 4.3 ms | 124.2 |
+| core-prop-night | 9, 110.69 / 931.5 ms | 931.5 | 100, 9.94 / 7.4 ms | 578.0 |
+| vault-glyph-night | 68, 14.61 / 7.7 ms | 595.7 | 117, 8.41 / 8.2 ms | 453.4 |
+| people-night | 85, 11.52 / 11.0 ms | 317.5 | 156, 6.34 / 8.5 ms | 180.2 |
+
+- **Read the p95s, not the averages.** Before each view is shot, the page reads its pixels back to check its brightness. Uncapped, each readback waits for the whole queue of frames, so each second holds a frame of 124–932 ms (the worst column), and that frame lifts the average.
+- **High's `core-prop-night`** had only 9 frames in its second, one of them 931.5 ms, so its average and p95 are that one frame. **High's `hide-night`** had no frame inside its second at all.
+- With vsync, these views are held at the display's rate and say nothing about cost.
 
 ## Levers
 
@@ -308,6 +345,6 @@ The shots page's night views (base, corridor, hide, shaft and the rest) exist on
 - **The run's first live bake** is 35–39 ms. It is the only `ENV` frame over 25 ms seen. It comes in the start, not in a dusk.
 - **Medium's calibration is under R6-9's band** (0.93×), so by R6-9 the card layer goes into the test before Auto ships.
 - **The heap saw-tooths**, on A as on B. The allocation is `core/grid.ts`'s `edgeCenter`, called each frame by the maze's moving-wall poses. It is not stage 1b's, and is left to its owner.
-- **Low sits at its line in base-dusk** on nine rounds a side: +10.5 % by median, −1.3 % by mean. On the plan's three rounds it passes (+8 %). The people's share is 2.3 % or less.
-- **The uncapped start** settles 550–900 ms after A's. It is a GPU wait as the painted textures go up (stage 1a), drained through an uncapped queue. It is not a target miss under the bench's rule, and with vsync the start is within 82 ms of A's.
+- **Low is at its line in base-dusk:** over it by median (+10.5 % on nine rounds a side), under it by mean (−1.3 %), within the noise at about 1.7 ms. The people's share is 2.3 % or less.
+- **The uncapped start** settles 540–900 ms after A's, and the people's share of it, measured, is none. It is a GPU wait as the painted textures go up (stage 1a), drained through an uncapped queue. It is not a target miss under the bench's rule, and with vsync the start is within 82 ms of A's.
 - **Auto picks Medium on this Mac**, as carried (Task 12b's grass is in the test, and the game won't draw it until stage 2's Task 13). Reported, not fixed.
