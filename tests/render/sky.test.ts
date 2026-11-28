@@ -155,6 +155,11 @@ describe('sky', () => {
     expect(at('night', 0)).toMatchObject({ ambient: 1.33, env: 0.15, exposure: 0.97, sunIntensity: 0.08 });
     expect(at('dusk', CONFIG.DUSK).ambient).toBe(1.33);
     expect(at('dawn', 0).ambient).toBe(1.33);
+    // GLOAM, at 92 % of dusk: its fill carries the corridor down to the night's, not under it.
+    const gloam = at('dusk', CONFIG.DUSK * 0.92);
+    expect(gloam.ambient).toBeCloseTo(0.86, 9);
+    expect(gloam.env).toBeCloseTo(0.03, 9);
+    expect(gloam.exposure).toBeCloseTo(1.35, 9);
     // The afternoon, NOON's and EVENING's blend, is as it was.
     const afternoon = at('day', CONFIG.DAY * 0.7);
     expect(afternoon.ambient).toBeCloseTo(0.314, 12);

@@ -36,7 +36,7 @@ const DUSK: Look = { sunColor: 0xff9050, sunIntensity: 3.2, ambient: 1.55, fogCo
 /** The last red light, as the gates start to close. */
 const EMBER: Look = { sunColor: 0xe8582e, sunIntensity: 1.7, ambient: 0.45, fogColor: 0x7a3c38, background: 0x5a2838, fogFar: 36, exposure: 1.15, env: 0.04, night: 0.35 };
 /** Violet afterglow while the gates finish closing. */
-const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.75, ambient: 0.37, fogColor: 0x2a2236, background: 0x201a32, fogFar: 28, exposure: 1.35, env: 0.03, night: 0.8 };
+const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.75, ambient: 0.86, fogColor: 0x2a2236, background: 0x201a32, fogFar: 28, exposure: 1.35, env: 0.03, night: 0.8 };
 const NIGHT: Look = { sunColor: 0x9fb6ff, sunIntensity: 1.6, ambient: 0.68, fogColor: 0x1e2a48, background: 0x0a1428, fogFar: CONFIG.FOG_NIGHT, exposure: 0.97, env: 2.45, night: 1 };
 /** Night's colours with almost no light: the sun hands over to the moon (and back) here, so the shadow flip goes unseen. */
 const MOONSET: Look = { ...NIGHT, sunIntensity: 0.08, ambient: 1.33, env: 0.15 };
