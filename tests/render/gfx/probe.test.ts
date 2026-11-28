@@ -374,6 +374,9 @@ function rigProbe(opts: { gpuMs?: number; float?: boolean } = {}): Rigged {
   };
   const gl: Record<string, unknown> = {
     RENDERER: 0x1f01,
+    COLOR_BUFFER_BIT: 0x4000,
+    colorMask: () => {}, // the Finish ends each frame with an alpha-only clear (finishOpaque.test.ts holds what it sends)
+    clear: () => {},
     getExtension: (name: string) => (opts.gpuMs !== undefined && name === 'EXT_disjoint_timer_query_webgl2' ? TIMER : null),
     getParameter: (p: number) => (p === TIMER.GPU_DISJOINT_EXT ? false : APPLE),
   };
