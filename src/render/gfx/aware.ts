@@ -3,7 +3,10 @@ import type { Sky } from '../sky';
 import type { GraphicsValues } from './settings';
 
 // Things that follow the sky and the graphics values: a builder's object is made aware of what it wants to hear, and the
-// scene hooks (stage 2) tell every aware thing under a root when the sky or the values change. Nothing here runs per frame.
+// scene hooks (stage 2) tell every aware thing under a root when the sky or the values change. Some handlers run every
+// frame: `eye` before each draw, `sky` each time the sky is applied (the game applies it every frame), and `dim` on each
+// frame of a story scene's dark. Those make no object, array, closure or string. Only a thing joining or leaving the
+// scene allocates (awareIn, the scene's list), and `graphics` runs only when the values change.
 //
 // The contract. three tells only a child's direct parent that it joined or left, so the scene walks only its own children
 // as they join and leave. A thing must be under its root before the root joins the scene, and the root leaving is what

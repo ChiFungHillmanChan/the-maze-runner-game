@@ -553,28 +553,31 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
     }
     return best;
   };
+  /** The screens the sweep holds for, width over height: portrait phones and windows to 32:9. */
+  const ASPECTS = [0.5, 0.75, 1, 16 / 9, 2.4, 32 / 9];
   /**
-   * The sweep: the player's VIEW_FOV and every story fov (the literal scan), at 1:1 to 32:9, every pitch from −89° to
-   * 89°, a 33 × 33 grid of screen points, from every eye height a camera at or over the floor takes: the player's,
-   * standing and crouched, and each eye.up in SCENES (so a new high or low shot widens the sweep). Each ray met with the
-   * heights 0, HUSK_H / 2 and HUSK_H gives a point ahead of the eye: where a shadow lands (the ground, a wall) and where a
-   * Husk's body is. Each within cullReach of the night's fog must lie in the cone the cull is told, or within the spill
-   * it adds; and, for H12, within VIEW_MARGIN − FIGURE_R of it, whatever the spill (which the first gives while the spill
-   * is under that). `narrow` scales the half-width the cull is told, as a bug in it would, and `short` the spill. It stops
-   * at `stop` misses: the misses, how many points were tried, and the eye heights swept.
+   * The sweep: the player's VIEW_FOV and every story fov (the literal scan, widest first), at each of ASPECTS, every
+   * pitch from −89° to 89°, a 33 × 33 grid of screen points, from every eye height a camera at or over the floor takes:
+   * the player's, standing and crouched, and each eye.up in SCENES (so a new high or low shot widens the sweep), or the
+   * heights in `ups`. Each ray met with the heights 0, HUSK_H / 2 and HUSK_H gives a point ahead of the eye: where a
+   * shadow lands (the ground, a wall) and where a Husk's body is. Each within cullReach of the night's fog must lie in the
+   * cone the cull is told, or within the spill it adds; that carries H12 too, since a body point in view then puts its
+   * figure within FIGURE_R and the spill of the cone. `narrow` scales the half-width the cull is told, as a bug in it
+   * would, and `short` the spill. It stops at `stop` misses: the misses, how many points were tried, and the eye heights.
    */
-  const sweep = (narrow: number, stop = 12, short = 1): { misses: string[]; tried: number; ups: number[] } => {
-    const fovs = [...new Set([VIEW_FOV, ...literalFovs()])];
+  const sweep = (o: { narrow?: number; short?: number; stop?: number; ups?: number[]; aspects?: number[] } = {}): { misses: string[]; tried: number; ups: number[] } => {
+    const { narrow = 1, short = 1, stop = 12, aspects = ASPECTS } = o;
+    const fovs = [...new Set([VIEW_FOV, ...literalFovs()])].sort((a, b) => b - a);
     const every = [...new Set([CONFIG.PLAYER.eye, CONFIG.CROUCH.eye, ...Object.values(SCENES).flatMap((s) => s!.camera.map((k) => k.eye.up ?? CONFIG.PLAYER.eye))])];
-    const ups = every.filter((up) => up >= 0); // under the floor the scene tells no forward (scene.test.ts): reach alone
-    const heights = [0, HUSK_H / 2, HUSK_H], body = VIEW_MARGIN - FIGURE_R;
+    const ups = (o.ups ?? every).filter((up) => up >= 0); // under the floor the scene tells no forward (scene.test.ts): reach alone
+    const heights = [0, HUSK_H / 2, HUSK_H];
     const reach = cullReach(new THREE.FogExp2(0, NIGHT)), N = 33, YAW = 0.6; // a yaw off the axes
     const cam = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.1, 1e4), ray = new THREE.Vector3(), fwd = new THREE.Vector3();
     cam.rotation.order = 'YXZ'; // scene.ts's
     const misses: string[] = [];
     let tried = 0;
     for (const fov of fovs) {
-      for (const aspect of [1, 16 / 9, 2.4, 32 / 9]) {
+      for (const aspect of aspects) {
         cam.fov = fov;
         cam.aspect = aspect;
         cam.updateProjectionMatrix();
@@ -595,7 +598,7 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
                   const dx = s * ray.x, dz = s * ray.z;
                   if (dx * dx + dz * dz > reach * reach) continue;
                   tried++;
-                  if (inViewCone(dx, dz, ax, az, t, allow) && (allow <= body || inViewCone(dx, dz, ax, az, t, body))) continue;
+                  if (inViewCone(dx, dz, ax, az, t, allow)) continue;
                   misses.push(`fov ${fov} at ${aspect.toFixed(2)}, pitch ${pitch}°, screen (${i}, ${j}), eye ${up} m, at ${h.toFixed(2)} m: ` +
                     `${toCone(dx, dz, ax, az, t).toFixed(2)} m outside (spill ${allow.toFixed(2)})`);
                   if (misses.length >= stop) return { misses, tried, ups };
@@ -643,16 +646,22 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
   });
 
   test('BR1: the cone holds for every camera the game draws with: any point of a Husk or its shadow on screen is in it, or within the spill the cull adds', () => {
-    const { misses, tried, ups } = sweep(1);
+    const { misses, tried, ups } = sweep();
     console.log(`the view cone's sweep: eye heights ${Math.min(...ups)}–${Math.max(...ups)} m, ${tried} points from the floor to a Husk's height`);
     expect(ups.length).toBeGreaterThan(3);
     expect(tried).toBeGreaterThan(1_000_000);
     expect(misses).toEqual([]);
   });
 
-  test('BR1: the sweep has teeth: a cone told 0.8 of the half-width fails it, and so does a spill 5% short (it reaches the worst corner)', () => {
-    expect(sweep(0.8, 1).misses).toHaveLength(1);
-    expect(sweep(1, 1, 0.95).misses).toHaveLength(1);
+  test('BR1: the sweep has teeth: a cone told 0.8 of the half-width fails it, and on every screen a spill 5% short does (it reaches the worst corner)', () => {
+    expect(sweep({ narrow: 0.8, stop: 1 }).misses).toHaveLength(1);
+    for (const aspect of ASPECTS) expect(sweep({ short: 0.95, stop: 1, aspects: [aspect] }).misses, `${aspect}`).toHaveLength(1);
+  });
+
+  test('BR1: a story camera 10 m up passes the sweep (its spill widens the cull, as for Part C\'s ending slope), and a spill 5% short still fails it', () => {
+    expect(spill(10, WIDE)).toBeGreaterThan(VIEW_MARGIN - FIGURE_R); // far past what the cone alone could hold
+    expect(sweep({ ups: [10] }).misses).toEqual([]);
+    expect(sweep({ ups: [10], short: 0.95, stop: 1 }).misses).toHaveLength(1);
   });
 
   test('the spill is the farthest a camera sees outside its cone, from the floor to HUSK_H: looking straight down at CULL_FOV, the bottom corner', () => {

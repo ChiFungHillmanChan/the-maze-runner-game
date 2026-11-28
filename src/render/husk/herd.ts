@@ -358,6 +358,10 @@ export function inViewCone(dx: number, dz: number, ax: number, az: number, halfT
  * across, the drop being the eye's height over the floor (or, looking up, under HUSK_H). The spill is that corner's
  * distance from the cone: off the edge ray, or from the eye when it lies behind the ray's start. Pure arithmetic: it
  * runs in the eye handler.
+ *
+ * `eyeY` is the camera's height over y = 0, not over the ground under it. Ground rising ahead overestimates the spill,
+ * which is safe; only ground falling away under y = 0 could underestimate it, and today the only such ground is the
+ * ending's slope, which has no Husks. If Husks ever share a scene with that slope, revisit this.
  */
 export function spill(eyeY: number, halfTan: number): number {
   const drop = Math.max(eyeY, HUSK_H - eyeY), t2 = halfTan * halfTan, T = CULL_HALF_TAN;
