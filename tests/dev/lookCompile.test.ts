@@ -74,8 +74,12 @@ test('Low, a second view whose stage has a mesh new since its frames (a late par
   view.scene.add(late);
   const nightlit = settled(show('night', true));
   await taskEnds();
-  clock.now += 250; // no frame since the last: out of play
-  for (let i = 0; i < 20 && !nightlit(); i++) await taskEnds(); // Node has no idle callbacks: a slice is a task
+  clock.now += 250; // no frame since the last
+  // Node has no idle callbacks: a slice is a task, the watch's 20 ms apart; time goes on, with no frame drawn
+  for (let i = 0; i < 40 && !nightlit(); i++) {
+    await new Promise((go) => setTimeout(go, 10));
+    clock.now += 10;
+  }
   expect(nightlit()).toBe(true);
   view.dispose();
 });

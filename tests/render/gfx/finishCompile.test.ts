@@ -36,16 +36,17 @@ function watch(p: unknown): () => string {
 
 /**
  * A run on `tier`'s plan, its shadows on under a casting sun, built: its build's compile, then its first frame drawn, so
- * a compile now is in play (runDrawn). The page's idle slices are given by hand (requestIdleCallback stood in) and the
- * Finish's clock (Finish.now) moved by hand. `log`: each warm that drew, as `frame depth`, `slice main`, and so on.
+ * a compile now is in play (runDrawn). The page's idle slices are given by hand (requestIdleCallback stood in), or with
+ * `byHand` false are Node's own (no idle callbacks: a task, as on Safari), and the Finish's clock (Finish.now) is moved
+ * by hand; `reads` counts its reads. `log`: each warm that drew, as `frame depth`, `slice main`, and so on.
  */
-function built(tier: Tier) {
+function built(tier: Tier, byHand = true) {
   const asked: IdleRequestCallback[] = [];
-  vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => asked.push(cb));
+  if (byHand) vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => asked.push(cb));
   const fr = fakeRenderer();
   const f = Finish.for(fr.renderer);
-  const clock = { now: 1000 };
-  f.now = () => clock.now;
+  const clock = { now: 1000, reads: 0 };
+  f.now = () => (clock.reads++, clock.now);
   const scene = new THREE.Scene();
   const sun = new THREE.DirectionalLight();
   sun.castShadow = true;
@@ -72,12 +73,12 @@ function built(tier: Tier) {
       return drew;
     }),
   ];
-  /** A frame drawn, its time on the Finish's clock `gap` ms after the last. */
-  const frame = (gap = 16): void => {
+  /** A frame drawn, its time on the Finish's clock `gap` ms after the last, its own draw taking `long` ms. */
+  const frame = (gap = 16, long = 0): void => {
     clock.now += gap;
     drawing = true;
     try {
-      f.draw(() => {});
+      f.draw(() => void (clock.now += long));
     } finally {
       drawing = false;
     }
@@ -117,7 +118,10 @@ describe('compilehole item 1: a compile in play awaited with no frame drawn afte
       expect([run.log, heard()]).toEqual([[], 'pending']); // nothing within the call
       for (let i = 0; i < 3; i++) await run.idle(); // the last frame just drawn: in play, so a slice takes nothing, and asks again
       expect([run.log, heard()]).toEqual([[], 'pending']);
-      run.clock.now += 250; // no frame since: out of play (the look page between a show and its shots, a hidden tab)
+      run.clock.now += 250; // no frame since (the look page between a show and its shots, a hidden tab)
+      await run.idle(); // the gap seen: a frame may begin yet (review 1, I1)
+      expect([run.log, heard()]).toEqual([[], 'pending']);
+      run.clock.now += 50; // and none has: the frames have stopped
       const slices = await run.idleAll();
       expect(heard()).toBe('resolved');
       expect(slices).toBe(1); // in one slice: its depth kind, then let go
@@ -148,6 +152,62 @@ describe('compilehole item 1: a compile in play awaited with no frame drawn afte
       await taskEnds();
       expect(run.log).toEqual(['frame depth', 'frame main canvas', 'frame main canvas']);
       expect(heard()).toBe('resolved');
+    } finally {
+      run.end();
+    }
+  });
+
+  // Review 1, I1: the gap opens in play too, a frame's start being drawnAt. On a weak machine the frame that first draws
+  // the people's kit can run 250 ms (its textures' upload, a pipeline built cold), or a long task can follow a frame;
+  // the next slice, before the next frame, finds no frame begun for NO_PLAY_GAP_MS. The compile must not go then, with
+  // main kinds still cold for the next frame to build.
+  for (const [what, hitch] of [
+    ['a frame that runs 250 ms', (run: ReturnType<typeof built>) => run.frame(16, 250)],
+    ['a long task of 250 ms after a frame', (run: ReturnType<typeof built>) => { run.frame(); run.clock.now += 250; }],
+  ] as const) {
+    test(`direct route (Low), review 1 I1: ${what} in play lets no compile go; the frames warm its main kinds, a kind a frame, before it settles`, async () => {
+      const run = built('low');
+      try {
+        await run.ready();
+        run.scene.add(mesh(), mesh(), mesh()); // the people's kit: a depth kind and three main kinds new
+        const heard = watch(run.f.compile(() => Promise.resolve()));
+        await taskEnds();
+        run.frame(); // its start: the depth kind
+        await run.idle();
+        hitch(run); // its start (the frame's): the first main kind
+        await run.idle(); // the slice after it, before the next frame: the gap seen
+        expect([run.log, heard()]).toEqual([['frame depth', 'frame main canvas'], 'pending']);
+        for (let i = 0; i < 2; i++) {
+          run.frame(); // the next frame begins: play
+          await run.idle();
+          expect(heard()).toBe(i === 0 ? 'pending' : 'resolved'); // the third main kind's frame ends the warm
+        }
+        expect(run.log).toEqual(['frame depth', 'frame main canvas', 'frame main canvas', 'frame main canvas']);
+      } finally {
+        run.end();
+      }
+    });
+  }
+
+  test('direct route (Low), review 1 M2 and I1, where the browser has no idle callbacks (Safari: a task a slice): the watch asks a slice at most once each 16 ms, and a frame that runs 250 ms lets no compile go', async () => {
+    const run = built('low', false);
+    const ms = (n: number): Promise<void> => new Promise((go) => setTimeout(go, n));
+    try {
+      await run.ready();
+      run.scene.add(mesh(), mesh(), mesh());
+      const heard = watch(run.f.compile(() => Promise.resolve()));
+      await taskEnds();
+      run.frame(); // in play: the watch asks on, taking nothing
+      const before = run.clock.reads, wait = 160;
+      await ms(wait);
+      expect((run.clock.reads - before) / 2).toBeLessThanOrEqual(wait / 16 + 1); // two reads a slice: framesInPlay, quietOnDirect
+      run.frame(16, 250);
+      await ms(60); // every slice meanwhile sees the gap, and none a frame begun since: the clock stands
+      expect([run.log, heard()]).toEqual([['frame depth', 'frame main canvas'], 'pending']);
+      run.frame();
+      run.frame();
+      await ms(30);
+      expect([run.log.length, heard()]).toEqual([4, 'resolved']);
     } finally {
       run.end();
     }
@@ -194,6 +254,8 @@ describe('compilehole item 1: a compile in play awaited with no frame drawn afte
         expect([heard(), run.log]).toEqual(['pending', []]);
         run.f.restore(held); // nothing was compiled while lent: no compile carries it on
         run.clock.now += 250; // and the run draws no frame
+        await run.idle();
+        run.clock.now += 50;
         await run.idleAll();
         expect(heard()).toBe('resolved');
       } finally {

@@ -73,6 +73,17 @@ const IDLE_KINDS_A_SLICE = 4;
 const SLICE_LEFT_MS = 2;
 
 /**
+ * compilehole (review 1, I1): on the direct route, how long after a slice first finds no frame begun for NO_PLAY_GAP_MS
+ * a later slice must find none begun still before the watch works (quietOnDirect). One long frame or long task in play
+ * opens the gap; the next frame begins within this, at a 30 a second frame rate too. A page that draws none waits this
+ * much more.
+ */
+const QUIET_CONFIRM_MS = 50;
+
+/** compilehole (review 1, M2): the watch's next slice, where the browser has no idle callbacks, at the soonest this long after the last: no busy poll. */
+const WATCH_POLL_MS = 20;
+
+/**
  * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
  * bound, the plan in force, the size, and how far the run's compiles have got.
  */
@@ -141,17 +152,22 @@ interface PlayWarm {
   readonly camera: THREE.PerspectiveCamera;
   sliceAsked: boolean;
   /**
-   * What settles once its last kind is warm, or it is dropped; or, on the direct route with no frame in play (compilehole
-   * item 1), once only the canvas's main kinds are left, which a frame's start alone may draw (letGo): then a new one
-   * stands for whatever joins after.
+   * What settles once its last kind is warm, or it is dropped; or, on the direct route once the frames have stopped
+   * (compilehole item 1: quietOnDirect), once only the canvas's main kinds are left, which a frame's start alone may draw
+   * (letGo): then a new one stands for whatever joins after.
    */
   done: Deferred;
   /**
    * Whether a compile waits on `done` (compile's promise, held; restore's for the run's compiles while lent). On the
-   * direct route an idle slice is kept asked for it meanwhile, which takes nothing while the frames are in play, so a
-   * page that draws no frame still lets it go (askSlice: compilehole item 1).
+   * direct route an idle slice is kept asked for it meanwhile, which takes nothing while the frames come, so a page that
+   * draws no frame still lets it go (askSlice: compilehole item 1).
    */
   waited: boolean;
+  /**
+   * On the direct route, when a slice first found no frame begun for NO_PLAY_GAP_MS (`at`, on the Finish's clock) and
+   * the last frame's start then (`from`: drawnAt); null while frames come (quietOnDirect).
+   */
+  quiet: { at: number; from: number } | null;
   /**
    * Whether it waits for the compiles in play still in flight (Finish.compiling), its depth kinds done and a main kind
    * new: no step is asked meanwhile, and none is taken at a frame's start; the last to settle carries it on (jtidy
@@ -1201,9 +1217,9 @@ export class Finish {
    *
    * A compile awaited while no frame is drawn (the look pages between a show and its shots, a hidden tab, a run stopped)
    * settles all the same (compilehole item 1). `waited`: a compile waits on what it returns (warmShadowsNow). On the
-   * direct route an idle slice is then kept asked (askSlice), which takes nothing while the frames come, and once none
-   * has for NO_PLAY_GAP_MS takes the depth kinds, up to 4 a slice, and lets the waiters go once only the canvas's main
-   * kinds are left (letGo): those a frame's start alone may draw, as before. On the direct route a
+   * direct route an idle slice is then kept asked (askSlice), which takes nothing while the frames come, and once they
+   * have stopped (quietOnDirect) takes the depth kinds, up to 4 a slice, and lets the waiters go once only the canvas's
+   * main kinds are left (letGo): those a frame's start alone may draw, as before. On the direct route a
    * job with nothing to do (no kind new, no swap waiting) is never made: undefined, at once.
    */
   private afterInPlay(scene: THREE.Scene, camera: THREE.PerspectiveCamera, waited = false): Promise<void> | undefined {
@@ -1212,7 +1228,7 @@ export class Finish {
     if (job === null || job.scene !== scene || job.camera !== camera) {
       this.endPlayWarm();
       if (this.idleOnDirect(scene)) return undefined;
-      job = { scene, camera, sliceAsked: false, parked: false, passes: 0, quads: [], done: deferred(), waited: false };
+      job = { scene, camera, sliceAsked: false, parked: false, passes: 0, quads: [], done: deferred(), waited: false, quiet: null };
       this.playWarm = job;
     }
     job.parked = false; // what joins may bring a depth kind new: the next step looks again
@@ -1243,20 +1259,20 @@ export class Finish {
    * kinds while the frames are in play (framesInPlay), else up to IDLE_KINDS_A_SLICE, none more once less than
    * SLICE_LEFT_MS of it is left; then it asks for the next. On the direct route a frame's start takes each kind, and in
    * play a slice takes none and draws nothing (a swap's alone: stepPlayWarm); while a compile waits on the job (its
-   * watch) it asks again, so once no frame has been drawn for NO_PLAY_GAP_MS a slice takes the depth kinds, up to 4,
-   * and lets the waiters go (compilehole item 1). Till then, with no swap waiting, it looks at nothing: no traversal a
-   * frame for the watch.
+   * watch) it asks again, WATCH_POLL_MS on at the soonest where the browser has no idle callbacks, so once the frames
+   * have stopped (quietOnDirect) a slice takes the depth kinds, up to 4, and lets the waiters go (compilehole item 1).
+   * Till then, with no swap waiting, it looks at nothing but the clock: no traversal a frame for the watch.
    */
-  private askSlice(job: PlayWarm): void {
+  private askSlice(job: PlayWarm, poll = 0): void {
     if (job.sliceAsked) return;
     job.sliceAsked = true;
-    void idleDeadline().then((slice) => {
+    void idleDeadline(poll).then((slice) => {
       job.sliceAsked = false;
       const inPlay = this.framesInPlay();
-      // On the direct route a slice works only once no frame has been drawn for NO_PLAY_GAP_MS (the frames stopped, or
-      // between a held view's redraws): one slow frame in play is play still, and letting the compile go then would
-      // draw a person cold. The passes route keeps ruling 4's whole rule.
-      const idle = this.current.route === 'direct' ? this.now() - this.drawnAt >= NO_PLAY_GAP_MS : !inPlay;
+      // On the direct route a slice works only once the frames have stopped (quietOnDirect): one slow frame or long task
+      // in play is play still, and letting the compile go then would draw a person cold. The passes route keeps ruling
+      // 4's whole rule.
+      const idle = this.current.route === 'direct' ? this.quietOnDirect(job) : !inPlay;
       if (idle || this.current.route === 'passes' || this.pending) {
         const most = inPlay ? PLAY_KINDS_A_SLICE : IDLE_KINDS_A_SLICE;
         for (let n = 1; this.stepPlayWarm(job, true, idle); n++) {
@@ -1264,8 +1280,28 @@ export class Finish {
         }
       }
       const watched = this.playWarm === job && job.waited && !job.parked && this.lent === null && this.current.route === 'direct';
-      if (watched) this.askSlice(job);
+      if (watched) this.askSlice(job, WATCH_POLL_MS);
     });
+  }
+
+  /**
+   * Whether the frames have stopped, for the watch on the direct route (compilehole item 1; review 1, I1): a slice found
+   * no frame begun for NO_PLAY_GAP_MS, and this one, QUIET_CONFIRM_MS or more after it, finds none begun since. The
+   * gap alone is not enough: a frame that ran long (its start is drawnAt), or a long task after one, opens it in play,
+   * and the next frame begins before the confirm. The look page, a stopped run and a hidden tab draw none: there it
+   * holds.
+   */
+  private quietOnDirect(job: PlayWarm): boolean {
+    const now = this.now();
+    if (now - this.drawnAt < NO_PLAY_GAP_MS) {
+      job.quiet = null;
+      return false;
+    }
+    if (job.quiet === null || job.quiet.from !== this.drawnAt) {
+      job.quiet = { at: now, from: this.drawnAt }; // seen once: a frame may begin yet
+      return false;
+    }
+    return now - job.quiet.at >= QUIET_CONFIRM_MS;
   }
 
   /**
@@ -1290,8 +1326,8 @@ export class Finish {
    * The kinds are those the plan draws: a swap waiting (apply) is warmed for, its main kinds into a twin of the target
    * to come, or the canvas. Once none is left and no compile is in flight, the swap (adopt) comes in that slice; on the
    * direct route, whose steps are a frame's start's (`inSlice` false), in a slice asked for it, never in a frame; and
-   * then the job ends. On the direct route a slice takes no main kind, its pixel being the canvas's; with no frame drawn for
-   * NO_PLAY_GAP_MS (`idle`: askSlice) it takes the depth kinds, which draw into ShadowWarm's own target, and once only main kinds are
+   * then the job ends. On the direct route a slice takes no main kind, its pixel being the canvas's; once the frames have
+   * stopped (`idle`: quietOnDirect) it takes the depth kinds, which draw into ShadowWarm's own target, and once only main kinds are
    * left lets the waiters go (letGo, compilehole item 1). True when, in a slice, a kind was drawn and another is
    * new still: the slice's caller takes the next step or asks for the next slice (askSlice, ruling 4).
    */
@@ -1420,9 +1456,9 @@ export class Finish {
   }
 
   /**
-   * What waits on `job` goes on, and the job is kept for the frames (compilehole item 1): on the direct route with no
-   * frame in play, only the canvas's main kinds are left, which a frame's start alone may draw. What joins it after
-   * waits on a new `done`.
+   * What waits on `job` goes on, and the job is kept for the frames (compilehole item 1): on the direct route once the
+   * frames have stopped (quietOnDirect), only the canvas's main kinds are left, which a frame's start alone may draw.
+   * What joins it after waits on a new `done`.
    */
   private letGo(job: PlayWarm): void {
     job.done.settle();
@@ -1534,13 +1570,14 @@ export class Finish {
 
 /**
  * idleSlice's slice (gfx/startup), under its rules, resolved with its deadline: the page's next idle slice with
- * WARM_STEP_MIN_IDLE_MS left, at the latest IDLE_SLICE_WAIT_MS from the asking, or the next task, with none, where the
- * browser has no idle callbacks. The warm in play reads how much of it is left (askSlice, ruling 4).
+ * WARM_STEP_MIN_IDLE_MS left, at the latest IDLE_SLICE_WAIT_MS from the asking, or a task `poll` ms on, with none, where
+ * the browser has no idle callbacks (the watch's WATCH_POLL_MS: askSlice). The warm in play reads how much of it is
+ * left (askSlice, ruling 4).
  */
-function idleDeadline(): Promise<IdleSlice | undefined> {
+function idleDeadline(poll = 0): Promise<IdleSlice | undefined> {
   return new Promise((go) => {
     if (typeof requestIdleCallback !== 'function') {
-      setTimeout(() => go(undefined), 0);
+      setTimeout(() => go(undefined), poll);
       return;
     }
     const asked = performance.now();
