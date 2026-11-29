@@ -15,13 +15,14 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 ## Terms used here
 
-**Windows:** a window is a stretch of time when the M5 (the Mac every bound is read on) is kept quiet for timing or pictures, with every other session's Chrome paused. From here they run W-LK, then W-C2, then W2.
+**Windows:** a window is a stretch of time when the M5 (the Mac every bound is read on) is kept quiet for timing or pictures, with every other session's Chrome paused. From here they ran W-LK, then W-C2; W2 and W-C3 are still owed.
 - **W1:** Part B's baseline timing window (Task B6), at a72f955. Done.
 - **W2:** Part B's final timing window, with the probe's calibration and the drills (Task B10). Owed.
-- **W-LK:** timing, drills and a few pictures of Low's three Husk pool lights (`huskLights`) in the real game, before the story session's wiring merges. Owed.
+- **W-LK:** timing, drills and a few pictures of Low's three Husk pool lights (`huskLights`) in the real game, before the story session's wiring merged. Done: passed, and the wiring merged (gfx 8758907).
 - **W-C1:** Part C's first pictures window: the befores on `C0` and each task's step 1 pictures. Done.
 - **W-C2a:** a pictures-only window for the trap's fire, the look page and the ending's slope. Done.
-- **W-C2:** Part C's timing window (task C9 steps 3–6). Owed.
+- **W-C2:** Part C's timing window (task C9 steps 3–6). Done: 63 rows, 0 void.
+- **W-C3:** the guide's, trodden grass's and the walking Husk's timings and pictures, plus the Shadows menu row repeated on the shadowswitch fix (faf8cff). Owed.
 
 **Baselines,** from the Part B and Part C plans' "Baselines named in this plan":
 - **`TODAY`** = 73c14cd, the renderer before the upgrade. Its night numbers are stage 1b Task 8's (R8-1), read from that record and not shot again.
@@ -174,7 +175,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 | `huskLights`: Low keeps 3 of the Husks' 6 pool lights, fixed for a run | 8512d8e (in 526360f). The story session's wiring (lane/story-huskLights) merged as gfx 8758907 (design febfeb0) after W-LK passed: 18 run starts with none over 50 ms (worst 33.3 ms) and none linking in a draw; Low at 3 lights against 6 is 0.09 to 0.27 ms faster on the four scenes B7 priced. The Shadows Off result is under "Where later rulings moved the plans" | 0.11 ms at noon on Low against N = 2. A player who drops to Low mid-run waits for the next run. |
 | MainWarm keeps its record per lights state | 9891ffd, 4a0a23a, 8f3188e (in 526360f) | The first switch each way after a count change redraws each unlit kind once, linking nothing. |
 | A pool light steps its intensity in `CORE_LIGHT`/48 steps (the story session's) | f06abac | A standing Husk's light moves in steps of about 2.5 %. |
-| `lowFlameGain` for the trimmed fire, with aware things hearing the glow as drawn | f1ca4fe (8afe3ab, 3746112, 26c1e6a). The trap's own gain, 0.35, is the story session's 7dd2eb8 (lane/story-lowflame), merging into gfx after W-LK | A no-float device now also gets the Husk's no-glow halo (1.5 ×): the same fix. |
+| `lowFlameGain` for the trimmed fire, with aware things hearing the glow as drawn | f1ca4fe (8afe3ab, 3746112, 26c1e6a). The trap's own gain, 0.35, is the story session's 7dd2eb8 (lane/story-lowflame), merged into gfx as 875613a after W-LK | A no-float device now also gets the Husk's no-glow halo (1.5 ×): the same fix. |
 
 ## Measured
 
@@ -404,14 +405,14 @@ Each is read in W-C2 on the M5 in desktop Chrome, every row with its load, its C
 
 | # | Line | The rule | Value |
 |---|---|---|---|
-| BL1 | Draw calls and triangles in every Part C view on High | equal to the before's; under §7's 400 calls and 1.5 M | 9 of 13 views equal exactly; `husk-burns` +2 calls and +128 triangles (the trap fire's swap, 7aab912), the four ending views +992 triangles each, calls equal (the dawn dome, 5a6b974). Both are the story session's lanes, not Part C meshes. Largest view `shaft-night`, 204 calls and 1.21 M; `husk-burns` 169 calls and 1.416 M. **Met**, with the story deltas named |
+| BL1 | Draw calls and triangles in every Part C view on High | equal to the before's; under §7's 400 calls and 1.5 M | 8 of 13 views equal exactly (5 differ, all named here); `husk-burns` +2 calls and +128 triangles (the trap fire's swap, 7aab912), the four ending views +992 triangles each, calls equal (the dawn dome, 5a6b974). Both are the story session's lanes, not Part C meshes. Largest view `shaft-night`, 204 calls and 1.21 M; `husk-burns` 169 calls and 1.416 M. **Met**, with the story deltas named |
 | BL2 | The worst frame through the `story` phase, `VSYNC=1`, Low, Medium and High | under 50 ms in every one of the four films | 16.8 ms in every film on Low, Medium and High, both sides (576, 732, 840 and 1440 frames). **Pass** |
 | BL3 | The `story` phase's average and 95th percentile on High | average ≤ 16.7 ms; p95 < 20 ms | `VSYNC=1`: 16.67 average, 16.7 p95. Uncapped: 7.75 average, 11.0 p95. **Pass** |
 | BL4 | Low, every bench scene and the `story` phase, after against before | no slower by more than 1 ms a frame | Mean delta −0.33 to +0.00 ms in all seven rows (3 alternating loads each way). **Pass** |
-| BL5 | Programs: the run's count at build, and `story-programs` before and after | before = after; the build's count rises by at most the new programs | In view, before 64 → 65 (Low) and 78 → 79 (High), after 70 → 70 and 84 → 84. The build's count 64 → 70 and 78 → 84: +6, not +4. **Met by attribution:** Part C's own +4 are exact, and the other two are the story's deliberate trade (below) |
+| BL5 | Programs: the run's count at build, and `story-programs` before and after | before = after; the build's count rises by at most the new programs | In view, before 64 → 65 (Low) and 78 → 79 (High), after 70 → 70 and 84 → 84. The build's count 64 → 70 and 78 → 84: +6, not +4. **Met by attribution:** Part C's own +4 are exact; the glow twin is the story's deliberate trade; one `depthKind` program is not yet traced (a CPU follow-up owns it) |
 | BL6 | The build's compile time | within the before's time plus the new programs' mean compile time; the run's first frame under 50 ms | High 4706 → 4949 ms (+243 ms; limit +241); Low 4088 → 4150 ms (+63 ms; limit +255). First frame 3.6 to 17.6 ms in all 12 starts. **Met by ruling** on High: the +2 ms is inside a load spread of about 230 ms, and the 6 real programs allow +362 ms at the same rate |
 | BL7 | Texture memory of the new sets, computed, not measured (side² × 4 B × maps × 4/3) | `shaftplate` (1 map, 512): High 1.33 MiB, Low 0.33 MiB. `meadow` (2 maps, 512: `src/render/gfx/paint/groundSets.ts:137`): High 2.67 MiB, Low 0.67 MiB. The props add 0 | computed, not measured |
-| BL8 | A first start's worker paint of `shaftplate` (page start) and `meadow` (the run's build) | no frame over 50 ms on the main thread while they land; the worker's time recorded | Fresh profile, 2 loads each of High and Low: no frame over 50 ms while either set lands, no upload of 1 ms or more. Worker time: `shaftplate` 69 to 77 ms (High) and 26 to 33 ms (Low); `meadow` 46 to 48 ms and 56 to 89 ms. One 66 to 83 ms frame early in each page is not the paint: BEFORE shows it too. **Pass** |
+| BL8 | A first start's worker paint of `shaftplate` (page start) and `meadow` (the run's build) | no frame over 50 ms on the main thread while they land; the worker's time recorded | Fresh profile, 2 loads each of High and Low: no frame over 50 ms while either set lands, no upload of 1 ms or more. Worker time: `shaftplate` 69 to 77 ms (High) and 26 to 33 ms (Low); `meadow` 46 to 48 ms and 56 to 89 ms. One 66 to 83 ms frame early in each page is not the paint: BEFORE shows it on High (Low BEFORE showed none in its one load; reported, not ruled). **Pass** |
 
 - **BL5's count has moved since the plan's "+4"** (1 shaft, 2 props, 1 slope): the props' three warm twins (mazerock, timber, bark) read +3 at `story-programs`, and the story session's glow twins are new too. W-C1 read `story-programs` at 67 → 68 (Low) and 81 → 82 (High) on the story session's head before the glow twins, against 64 → 65 and 78 → 79 at `C0`. W-C2 read the build's count at +6 on both presets (Low 64 → 70, High 78 → 84). The six: Part C's own four, exact (the held shaft, the props' two, the slope's); the story session's glow twin, warmed at the build (before, the same program compiled in play inside `huskBurns`, a 139 to 579 ms hitch, now gone); and one `depthKind` program with no mesh against it, not yet traced, which a CPU follow-up owns (a program-list diff, 8758907 against 2074805). The cost if the follow-up finds a Part C program: about 60 ms of build time, behind the cover.
 - **BL8 reads "`shaftplate` and `meadow`"** (the graphics controller's ruling at task C9), since `meadow` replaced `turf`.
