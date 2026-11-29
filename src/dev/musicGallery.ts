@@ -181,6 +181,7 @@ const resolveBtn = button('Resolve: made it home in time', () => {
     engine.mazeResolve();
     mode = 'resolving';
     resolveEnds = performance.now() + (MUSIC.resolve + 1) * 1000;
+    refreshButtons();
   }
 });
 const stopMazeBtn = button('Stop: gates shut', () => {
@@ -188,6 +189,7 @@ const stopMazeBtn = button('Stop: gates shut', () => {
   if (mode === 'maze' || mode === 'resolving') {
     engine.mazeStop(MUSIC.closeFade);
     mode = 'idle';
+    refreshButtons();
   }
 });
 const mazeSection = el('section', {}, el('fieldset', {},
@@ -244,7 +246,7 @@ function addPieces(host: HTMLElement, files: Record<string, string>, label: (pat
         saveKept(s);
         showKept();
       });
-      keep.append(box, 'Keep');
+      keep.append(el('label', {}, box, ' Keep'));
     }
     const info = el('div', {}, el('div', { class: 'name', text: l.name }), el('div', { class: 'by', text: l.by }), clock);
     const row = el('div', { class: 'piece' }, b, info, keep);
@@ -273,7 +275,7 @@ function saveKept(s: Set<string>): void {
 function showKept(): void {
   const s = keptSet();
   const list = pieces.filter((p) => p.folder && s.has(p.folder)).map((p) => p.name);
-  keepersLine.textContent = list.length ? `You kept ${list.length} of 4: ${list.join(', ')}` : '';
+  keepersLine.textContent = list.length ? `You kept ${list.length} (aim for 4): ${list.join(', ')}` : '';
 }
 
 addPieces(gameList, GAME_FILES, (_path, name) => ({ name, by: 'In the game', folder: null }), 'No pieces in the game yet.');
@@ -294,6 +296,7 @@ void loadTitles().then((t) => {
 
 function unlockSound(): void {
   engine.unlock();
+  if (ready) return; // a tap after the start only wakes a paused context
   engine.setMaster(masterSlider.input.valueAsNumber);
   engine.setMusic(true, musicVolume);
   startBtn.disabled = true;
@@ -344,7 +347,7 @@ function preset(u: number): void {
 }
 
 async function playPiece(p: Piece): Promise<void> {
-  if (!ready) return;
+  if (!ready || loading === p) return; // a second press while it loads would fetch it twice
   const token = ++loadToken;
   loading = p;
   p.clock.textContent = '';
@@ -386,6 +389,8 @@ function refreshButtons(): void {
   document.querySelectorAll('fieldset').forEach((f) => { f.disabled = !ready; });
   zoneButtons.forEach((b, i) => b.classList.toggle('on', mode === 'maze' && i === zone));
   zoneName.textContent = mode === 'maze' || mode === 'resolving' ? `Zone ${String.fromCharCode(65 + zone)}: ${ZONE_NAMES[zone] ?? ''}` : '';
+  resolveBtn.disabled = !ready || mode !== 'maze'; // nothing to resolve unless the maze music is playing
+  stopMazeBtn.disabled = !ready || (mode !== 'maze' && mode !== 'resolving');
   sweepBtn.classList.toggle('on', auto?.kind === 'sweep');
   tourBtn.classList.toggle('on', auto?.kind === 'tour');
   for (const p of pieces) {
@@ -431,7 +436,13 @@ function tick(): void {
 function show(wall: number): void {
   const probe = engine.probe();
   const music = probe.music;
-  statusSound.replaceChildren('Sound: ', el('b', { text: ready ? (probe.state === 'running' ? 'on' : probe.state) : 'not started yet' }));
+  const running = probe.state === 'running';
+  statusSound.replaceChildren('Sound: ', el('b', { text: !ready ? 'not started yet' : running ? 'on' : 'paused (tap "Wake sound")' }));
+  if (ready) {
+    startBtn.disabled = false;
+    startBtn.textContent = running ? 'Sound is on' : 'Wake sound';
+    startBtn.classList.toggle('go', !running);
+  }
   if (music?.maze) {
     statusMaze.replaceChildren('Maze music: ', el('b', { text: `zone ${String.fromCharCode(65 + music.maze.zone)}, ${Math.round(music.maze.tempo)} bpm` }), ` (urgency ${music.maze.urgency.toFixed(2)})`);
   } else {
