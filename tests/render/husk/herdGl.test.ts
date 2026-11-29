@@ -16,20 +16,62 @@ import { threeOnFakeGlCalls } from '../fakeThree';
 const SAMPLER_2D = 0x8b5e;
 
 /**
- * A night as the game draws one: PCF shadows from a casting moon, FogExp2, three pool lights, and a camera. Its fake GL
- * reports uJoints active in each program whose shaders declare it (a sampler2D: three's WebGLUniforms then binds its
- * texture at the material's first draw a render), and no other uniform.
+ * Samplers the core's and the halo's programs report ahead of uJoints. night() gives the session's core and halo each
+ * one, { value: null } (three binds its empty texture): this file's alone, as vitest gives each file its own modules.
  */
-function night(): { renderer: THREE.WebGLRenderer; calls: GlCall[]; scene: THREE.Scene; camera: THREE.PerspectiveCamera } {
+const PADS = ['uPad0', 'uPad1', 'uPad2', 'uPad3'] as const;
+
+type Shader = { src?: string };
+type Program = { shaders?: Shader[]; samplers?: string[]; at?: Map<string, object> };
+
+/** What one instanced draw read: its program, the unit its uJoints names (its uniform1i), and the 2D texture on that unit. */
+interface Read { readonly program: Program; readonly unit: number | undefined; readonly bound: unknown }
+
+/**
+ * A night as the game draws one: PCF shadows from a casting moon, FogExp2, three pool lights, and a camera.
+ *
+ * Its fake GL reports uJoints active in each program whose shaders declare it (a sampler2D: three's WebGLUniforms binds
+ * its texture at the material's first draw a render), after other samplers so that each of the five programs reads it
+ * from its own unit, as on a GPU (the stone's sits after its maps): the depth's first (unit 0), the stone's and the root's
+ * after one and two of their maps (1, 2), the core's after three pads (3), the halo's after four (4). It keeps what a
+ * real context keeps (the program in use, each program's uniform1i by location, the 2D texture on each unit) and
+ * records, at each instanced draw, the texture on the unit the program's uJoints names: `reads`.
+ */
+function night(): { renderer: THREE.WebGLRenderer; calls: GlCall[]; scene: THREE.Scene; camera: THREE.PerspectiveCamera; reads: Read[] } {
   const { renderer, calls, methods } = threeOnFakeGlCalls(), gl = renderer.getContext();
-  type Shader = { src?: string };
-  type Program = { shaders?: Shader[] };
+  const m = huskMaterials();
+  for (const x of [m.core, m.halo]) for (const p of PADS) x.uniforms[p] ??= { value: null };
   methods.shaderSource = (shader, src) => { (shader as Shader).src = src as string; return undefined; };
   methods.attachShader = (program, shader) => { ((program as Program).shaders ??= []).push(shader as Shader); return undefined; };
-  const joints = (program: unknown): boolean => ((program as Program).shaders ?? []).some((s) => /uniform\s+(?:highp\s+)?sampler2D\s+uJoints\s*;/.test(s.src ?? ''));
-  methods.getProgramParameter = (program, pname) => (pname === gl.ACTIVE_UNIFORMS ? (joints(program) ? 1 : 0) : pname === gl.ACTIVE_ATTRIBUTES ? 0 : true);
-  methods.getActiveUniform = () => ({ name: 'uJoints', type: SAMPLER_2D, size: 1 });
-  methods.getUniformLocation = () => ({});
+  let standards = 0;
+  const samplersOf = (program: unknown): string[] => {
+    const p = program as Program;
+    if (p.samplers) return p.samplers;
+    const src = (p.shaders ?? []).map((s) => s.src ?? '').join('\n');
+    if (!/uniform\s+(?:highp\s+)?sampler2D\s+uJoints\s*;/.test(src)) return (p.samplers = []);
+    const ahead = /#define DEPTH_PACKING\b/.test(src) ? []
+      : /#define STANDARD\b/.test(src) ? ['map', 'normalMap'].slice(0, 1 + (standards++ % 2)) // the stone and the root, linked in pairs (a scene's lights make its own)
+      : /uniform\s+float\s+uSize\s*;/.test(src) ? PADS.slice(0, 4) : PADS.slice(0, 3); // the halo, the core
+    return (p.samplers = [...ahead, 'uJoints']);
+  };
+  methods.getProgramParameter = (program, pname) => (pname === gl.ACTIVE_UNIFORMS ? samplersOf(program).length : pname === gl.ACTIVE_ATTRIBUTES ? 0 : true);
+  methods.getActiveUniform = (program, i) => ({ name: samplersOf(program)[i as number], type: SAMPLER_2D, size: 1 });
+  methods.getUniformLocation = (program, name) => {
+    const at = ((program as Program).at ??= new Map());
+    if (!at.has(name as string)) at.set(name as string, { name }); // one location a (program, name), as a real context's
+    return at.get(name as string);
+  };
+  let program: Program | null = null, active = 0;
+  const ints = new Map<object, number>(), units: unknown[] = [], reads: Read[] = [];
+  methods.useProgram = (p) => { program = p as Program; return undefined; };
+  methods.uniform1i = (at, v) => { ints.set(at as object, v as number); return undefined; };
+  methods.activeTexture = (unit) => { active = (unit as number) - gl.TEXTURE0; return undefined; };
+  methods.bindTexture = (target, t) => { if (target === gl.TEXTURE_2D) units[active] = t; return undefined; };
+  methods.drawElementsInstanced = methods.drawArraysInstanced = () => {
+    const at = program?.at?.get('uJoints'), unit = at === undefined ? undefined : ints.get(at);
+    reads.push({ program: program!, unit, bound: unit === undefined ? undefined : units[unit] });
+    return undefined;
+  };
   renderer.capabilities.maxTextureSize = 4096; // the fake GL answers 8 to every parameter; a real one takes the 39-texel rows
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -44,7 +86,7 @@ function night(): { renderer: THREE.WebGLRenderer; calls: GlCall[]; scene: THREE
     p.position.set(i, 2, -i);
     scene.add(p);
   }
-  return { renderer, calls, scene, camera };
+  return { renderer, calls, scene, camera, reads };
 }
 
 /** `n` figures down the corridor, each walking on its own motion (HuskMotion, the seam's), stepped on by step(). */
@@ -101,8 +143,8 @@ describe('the herd on three\'s own renderer', () => {
     herd.dispose();
   });
 
-  test('two herds rendered alternately, each in its scene, share the materials\' one uJoints: each render binds its own herd\'s texture, never the other\'s (three uploads a material\'s uniforms at its first draw a render)', () => {
-    const a = night(), renderer = a.renderer, calls = a.calls;
+  test('two herds rendered alternately, each in its scene, share the materials\' one uJoints: at every draw, the unit its program\'s uJoints names holds that render\'s herd\'s texture (three uploads a material\'s uniforms at its first draw a render)', () => {
+    const a = night(), renderer = a.renderer, calls = a.calls, reads = a.reads;
     const b = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() };
     b.scene.fog = a.scene.fog;
     const moonB = new THREE.DirectionalLight();
@@ -116,15 +158,25 @@ describe('the herd on three\'s own renderer', () => {
       for (const [scene, camera, own, other, n] of [[a.scene, a.camera, ha, hb, 3], [b.scene, b.camera, hb, ha, 4]] as const) {
         wa.step(1 / 60);
         wb.step(1 / 60);
-        const from = calls.length;
+        const from = calls.length, r0 = reads.length;
         renderer.render(scene, camera);
         expect(m.joints.value, `round ${round}`).toBe(own.joints);
-        const bound = opsFrom(calls, from, 'bindTexture').map((c) => c.args[1]);
         expect(glOf(renderer, own.joints), `round ${round}`).toBeDefined();
-        if (round > 0 || own === hb) expect(bound, `round ${round}: its own`).toContain(glOf(renderer, own.joints)); // the other's was bound last
-        if (glOf(renderer, other.joints) !== undefined) expect(bound, `round ${round}: never the other's`).not.toContain(glOf(renderer, other.joints));
+        const named = (t: unknown): string =>
+          t === undefined ? 'nothing' : t === glOf(renderer, ha.joints) ? 'A\'s joints' : t === glOf(renderer, hb.joints) ? 'B\'s joints' : 'another texture';
         const draws = calls.slice(from).filter((c) => /^draw(Arrays|Elements)Instanced$/.test(c.op));
         expect(draws.map((d) => d.args.at(-1)), `round ${round}`).toEqual([n, n, n, n, n, n]);
+        // Each draw, as the GPU would sample it: the depth's two into the moon's map, then the stone, root, core and halo.
+        const read = reads.slice(r0);
+        expect(read, `round ${round}`).toHaveLength(6);
+        read.forEach((d, k) => {
+          const which = `round ${round}, ${own === ha ? 'A' : 'B'}'s draw ${k} (uJoints on unit ${d.unit})`;
+          expect(d.unit, which).toBeDefined();
+          expect(named(d.bound), which).toBe(named(glOf(renderer, own.joints))); // its own: never the other's, nor a map
+          expect(named(d.bound), which).not.toBe(named(glOf(renderer, other.joints)));
+        });
+        // Five programs, five units: no draw reads a unit an earlier draw of another program bound this render.
+        expect([...new Set(read.map((d) => d.program))].map((p) => read.find((d) => d.program === p)!.unit).sort(), `round ${round}`).toEqual([0, 1, 2, 3, 4]);
       }
     }
     for (const h of [ha, hb]) { h.root.removeFromParent(); h.dispose(); }
