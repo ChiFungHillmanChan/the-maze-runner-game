@@ -7,7 +7,7 @@ import {
   FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, compileQuads, gradePass, numberDraws, targetKind, vignetteFor, warmQuad, type LightShare,
   type QuadDraw, type QuadPass,
 } from './finishPasses';
-import { DIRECT_PLAN, type FinishPlan } from './finishPlan';
+import { DIRECT_PLAN, type FinishPlan, type Route } from './finishPlan';
 import { markInPlay } from './inPlay';
 import { MainWarm } from './mainWarm';
 import { ShadowWarm } from './shadowWarm';
@@ -25,7 +25,9 @@ import { idleSlice } from './startup';
 // or off without remaking anything (R5); while AO is off its buffers are freed, and made again (an allocation, no
 // recompile) when it runs once more. A frame whose light share asks no AO (night, dusk, a story's dark) runs neither
 // GTAO nor the depth resolve, flags only. Nothing is made in a frame but a target that is missing (after a restored
-// context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1).
+// context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1). In play, a plan of
+// another route or another kind of scene target (Smoothing's samples) waits for the warm in play to warm what it draws
+// before the frames take it, so no frame builds a pipeline (switchfix): see apply.
 
 /** Renderers the dev override (?float=0, dev/float.ts) says have no half-float targets. */
 const floatDenied = new WeakSet<THREE.WebGLRenderer>();
@@ -42,6 +44,20 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 }
 
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
+
+/**
+ * Ruling 2 (switchfix): the longest a swap waits for its warm (apply), in ms of play frames. Then the next frame's start
+ * swaps anyway, its pipelines built in that frame, as the people cast without their warm after DEPTH_WAIT_S of play
+ * (render/people): a warm that never ends (a compile that never settles) must not hold the plan off for good.
+ */
+export const SWAP_WAIT_MS = 2000;
+
+/**
+ * A gap between two frames this long or longer is no play, and counts nothing towards SWAP_WAIT_MS: a held view's
+ * redraw (every 250 ms, game/pause's HELD_REDRAW_MS: the paused menu), a hidden tab, a stall. Frames of play come
+ * faster than 5 a second.
+ */
+const NO_PLAY_GAP_MS = 200;
 
 /**
  * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
@@ -140,7 +156,29 @@ export class Finish {
   }
 
   private current: FinishPlan = { ...DIRECT_PLAN };
+  /** The route the frames draw on: the plan's, but while a swap waits (pending) the one drawn before it. */
+  private route: Route = 'direct';
+  /** The scene target the frames draw into, on the passes route (route); while a swap waits, the one drawn before it. */
   private target: THREE.WebGLRenderTarget | null = null;
+  /**
+   * Whether, in play, the plan in force waits for its warm before the frames take it (apply, switchfix Fix 2): a plan
+   * of another route or another kind of scene target than the frames draw. Its other values apply at once. The warm in
+   * play warms for it, and swaps at its end (adopt), in an idle slice; or ruling 2's frame start (swapOverdue).
+   */
+  private pending = false;
+  /** While a swap to the passes route waits: the scene target to come, a three object only till its first bind (adopt). */
+  private next: THREE.WebGLRenderTarget | null = null;
+  /**
+   * The ms of play frames drawn since the swap began to wait (ruling 2: swapOverdue), and when the last frame was drawn
+   * (performance.now), -1 for none since it began.
+   */
+  private pendingMs = 0;
+  private drawnAt = -1;
+  /**
+   * Whether the output pass's first draw to the canvas is due at the next frame's start: the first frame on the passes
+   * route after a swap from the direct (adopt), as warmBuild draws it at a build's end.
+   */
+  private outputDue = false;
   /** The passes' two single-sample half-float targets to ping-pong on: on the passes route, half-float only. */
   private swap: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
   /** 1 x 1: compile draws the output pass into it, so a compile never touches the canvas. */
@@ -223,6 +261,7 @@ export class Finish {
    * the grade's vignette `light`, the light share the scene's sky hook and dimLights write each frame (R3-17).
    */
   bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>): void {
+    this.adopt(); // a swap waiting comes at once: the drawer's or the next run's frames are not this run's (a lend too)
     this.scene = scene;
     this.camera = camera;
     if (this.chain !== null) {
@@ -242,6 +281,9 @@ export class Finish {
   /** The run is over: frees every render target, the passes' own too, and keeps the passes and the plan for the next run. */
   unbind(): void {
     this.free();
+    this.dropNext();
+    this.route = this.current.route;
+    this.outputDue = false;
     this.shadowWarm.free();
     this.mainWarm.free();
     this.scene = null;
@@ -297,7 +339,8 @@ export class Finish {
     this.lent = null;
     this.lentCompiles = [];
     this.lentHold = null; // settled below, once the run's warms are done
-    this.apply(held.plan);
+    this.take(held.plan, false); // at once: the drawer's frames drew its own scene
+    this.switchPasses();
     this.setSize(held.width, held.height);
     if (held.bound === null) {
       // runCompiled and passesDue stay as the drawer left them: nothing reads them while nothing is bound, and the next
@@ -318,14 +361,116 @@ export class Finish {
   /**
    * Takes `plan` from now on, making or freeing what it needs, and turning each pass on or off as it says, which remakes
    * nothing. True when the route changed, so the shaders must be recompiled.
+   *
+   * In play (the bound run has drawn, and the Finish is not lent), a plan of another route, or of another kind of scene
+   * target (Smoothing's samples: a pipeline is built for them), than the frames draw waits for its warm (switchfix Fix 2,
+   * ruling 1): the frames go on drawing into the target they draw into, or straight to the canvas, whose pipelines
+   * stand, with the plan's other values at once (its passes on or off, the depth resolve). The warm in play warms what
+   * the plan draws, a kind an idle slice (afterInPlay), and its end swaps (adopt) in a slice, never a frame; or ruling
+   * 2's frame start, after SWAP_WAIT_MS of play frames. A change back to the kind drawn before then cancels it. Before
+   * the run's first frame, or lent, the swap is at once: the build's warms, or the drawer's, cover it.
    */
   apply(plan: FinishPlan): boolean {
-    const rerouted = plan.route !== this.current.route;
-    this.current = plan;
-    if (plan.route === 'direct') this.free();
-    else this.make();
+    const rerouted = this.take(plan, this.runDrawn && this.scene !== null && this.lent === null);
     this.switchPasses();
     return rerouted;
+  }
+
+  /** apply's work but the passes' switches: `inPlay`, whether a plan of another kind than the frames draw waits (stage). */
+  private take(plan: FinishPlan, inPlay: boolean): boolean {
+    const rerouted = plan.route !== this.current.route;
+    this.current = plan;
+    const t = this.target;
+    const drawn = plan.route === this.route && (plan.route === 'direct' || t === null || t.samples === plan.samples);
+    if (inPlay && !drawn) {
+      this.stage();
+      return rerouted;
+    }
+    this.dropNext();
+    this.route = plan.route;
+    if (plan.route === 'direct') this.free();
+    else this.make();
+    return rerouted;
+  }
+
+  /**
+   * In play, a plan of another route or kind of scene target than the frames draw (take): the frames go on as they draw,
+   * and the warm in play warms for it (afterInPlay), its end swapping (adopt). On the passes route the scene target to
+   * come (next) is made, a three object only till its first bind, and the passes, their two targets and the output pass
+   * where missing; the target drawn is kept. From the direct route GTAO reads the target to come's depth at once, as no
+   * frame runs it meanwhile and the passes' warm-up does. Ruling 2's count of play frames starts with the first wait.
+   */
+  private stage(): void {
+    const plan = this.current;
+    if (!this.pending) {
+      this.pendingMs = 0;
+      this.drawnAt = -1; // counted from the first frame after the change
+    }
+    this.pending = true;
+    if (plan.route === 'direct') {
+      this.next?.dispose();
+      this.next = null;
+    } else {
+      this.make(); // a swap waits: the target drawn is kept
+      if (this.next === null || this.next.samples !== plan.samples) {
+        this.next?.dispose();
+        this.next = this.sceneTargetOf(plan);
+      }
+      if (this.route === 'direct') this.chain!.gtao.setGBuffer(this.next.depthTexture!);
+    }
+    this.afterInPlay(this.scene!, this.camera!);
+  }
+
+  /**
+   * The swap a waiting plan waited for (take): from now on the frames draw on its route, into its scene target, bound
+   * once here so its storage is made now, not in a frame. Freed: the target drawn till now; on a swap to the direct
+   * route, every target (free). GTAO reads the new target's depth, resolved as the plan says (switchPasses). From the
+   * direct route, the first frame on the passes route draws the output pass's pixel on the canvas first (outputDue).
+   * Nothing when no swap waits.
+   */
+  private adopt(): void {
+    if (!this.pending) return;
+    this.pending = false;
+    const next = this.next;
+    this.next = null;
+    if (this.current.route === 'direct') {
+      this.route = 'direct';
+      this.free();
+      return;
+    }
+    if (next !== null) {
+      this.target?.dispose();
+      this.target = next;
+      this.chain!.gtao.setGBuffer(next.depthTexture!);
+      const r = this.renderer, before = r.getRenderTarget();
+      r.setRenderTarget(next);
+      r.setRenderTarget(before);
+    }
+    if (this.route === 'direct') this.outputDue = true;
+    this.route = 'passes';
+    this.make();
+    this.switchPasses();
+  }
+
+  /** No swap waits any more (a change back to the kind drawn, a run's end): the target to come, if any, is freed. */
+  private dropNext(): void {
+    this.next?.dispose();
+    this.next = null;
+    this.pending = false;
+  }
+
+  /**
+   * Ruling 2, at a frame's start: a swap waiting for its warm comes anyway once SWAP_WAIT_MS of play frames have been
+   * drawn since it began to wait, counted from the first frame after the change, a gap of NO_PLAY_GAP_MS or more
+   * counting nothing (the paused menu's held redraws). Its pipelines then build in this frame.
+   */
+  private swapOverdue(): void {
+    const now = performance.now();
+    if (this.pending) {
+      if (this.drawnAt >= 0 && now - this.drawnAt < NO_PLAY_GAP_MS) this.pendingMs += now - this.drawnAt;
+      if (this.pendingMs >= SWAP_WAIT_MS) this.adopt();
+    }
+    this.drawnAt = now;
   }
 
   /**
@@ -336,6 +481,7 @@ export class Finish {
   private switchPasses(): void {
     const { ao, glow } = this.current;
     if (this.target !== null) this.target.resolveDepthBuffer = ao;
+    if (this.next !== null) this.next.resolveDepthBuffer = ao;
     const c = this.chain;
     if (c === null) return;
     c.gtao.enabled = ao;
@@ -354,13 +500,14 @@ export class Finish {
     this.aoHeld = false;
   }
 
-  /** The drawing buffer is `width` x `height` pixels now: every target follows it, at 1 x 1 at the least. */
+  /** The drawing buffer is `width` x `height` pixels now: every target follows it, at 1 x 1 at the least, the one to come too. */
   setSize(width: number, height: number): void {
     this.width = Math.max(1, Math.floor(width));
     this.height = Math.max(1, Math.floor(height));
-    if (this.current.route === 'direct') return;
+    this.next?.setSize(this.width, this.height);
+    if (this.route === 'direct' && !this.pending) return;
     this.make(); // after a restored context, the targets are made again here or on the next draw (R2-3)
-    this.target!.setSize(this.width, this.height);
+    this.target?.setSize(this.width, this.height); // none while a swap from the direct route waits
     if (this.swap !== null) {
       this.swap[0].setSize(this.width, this.height);
       this.swap[1].setSize(this.width, this.height);
@@ -384,6 +531,9 @@ export class Finish {
    */
   contextRestored(): void {
     this.target = null;
+    this.next = null; // a swap waiting is dropped too: every pipeline went with the lost context, so the plan's is taken
+    this.pending = false;
+    this.route = this.current.route;
     this.swap = null;
     this.scratch = null;
     this.aoHeld = false; // the passes' own buffers went with the context too
@@ -400,9 +550,12 @@ export class Finish {
    * as the same frame, one more than the last (R3-12: each pass draws through a NumberedQuad). three updates geometry,
    * instance matrices and skeletons once per number. FrameStats and the bench count frames as before. Nothing carries
    * over from frame to frame (story rule 1). A step of the warm in play (a depth kind or a main kind) on the direct
-   * route comes first, before the count (warmAtFrameStart).
+   * route comes first, before the count (warmAtFrameStart); before it, a swap waiting for its warm comes once
+   * SWAP_WAIT_MS of play frames have gone by (swapOverdue, ruling 2). The first frame on the passes route after a swap
+   * from the direct draws the output pass's pixel on the canvas first, within the frame (outputDue).
    */
   draw(drawScene: () => void): void {
+    this.swapOverdue();
     this.warmAtFrameStart();
     const info = this.renderer.info; // read each frame: a restored context makes a new one
     const autoReset = info.autoReset;
@@ -411,6 +564,10 @@ export class Finish {
     info.autoReset = false;
     info.reset();
     try {
+      if (this.outputDue) {
+        this.outputDue = false; // once, the first frame on the passes route after a swap from the direct
+        if (this.route === 'passes' && this.target !== null) this.warmOutputOnCanvas(this.target);
+      }
       this.drawFrame(drawScene);
       this.opaque();
     } finally {
@@ -420,7 +577,7 @@ export class Finish {
   }
 
   private drawFrame(drawScene: () => void): void {
-    if (this.current.route === 'direct') {
+    if (this.route === 'direct') {
       this.numbered();
       drawScene();
       return;
@@ -562,9 +719,11 @@ export class Finish {
       const warmed = this.warmShadowsAfter(compiled, first);
       return this.runDrawn ? heldFor(compiled, warmed) : compiled;
     }
-    if (this.target === null) this.make();
     const r = this.renderer;
-    const target = this.target!;
+    if (this.route === 'passes' && this.target === null) this.make();
+    // While a swap from the direct route waits, the 1 x 1 scratch: any render target gives the same program key
+    // (compileLent's), and the target to come is not made for it.
+    const target = this.route === 'direct' ? (this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false })) : this.target!;
     const before = r.getRenderTarget();
     r.setRenderTarget(target);
     try {
@@ -597,7 +756,7 @@ export class Finish {
     const scene = this.scene, camera = this.camera;
     if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
     const r = this.renderer;
-    if (this.playWarm === null && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene, this.warmInto()).length === 0) return undefined;
+    if (this.playWarm === null && !this.pending && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene, this.warmInto()).length === 0) return undefined;
     return this.afterInPlay(scene, camera);
   }
 
@@ -752,10 +911,13 @@ export class Finish {
     this.passesDue = false;
   }
 
-  /** Every pass once, whatever the plan, on the scene target, and the output pass into the 1 x 1 scratch. */
+  /**
+   * Every pass once, whatever the plan, on the scene target (the one to come while a swap waits), and the output pass
+   * into the 1 x 1 scratch.
+   */
   private runWarmUp(): void {
-    if (this.target === null) this.make();
-    const target = this.target!;
+    if (this.next === null && this.target === null) this.make();
+    const target = this.next ?? this.target!;
     this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     const shown = this.swap !== null ? this.finishOn(target, this.swap, true) : target;
     const output = this.output!;
@@ -893,13 +1055,16 @@ export class Finish {
     return job.settled;
   }
 
-  /** The next step of `job` in the page's next idle slice, once: on the passes route still by then (else a frame's start takes it). */
+  /**
+   * The next step of `job` in the page's next idle slice, once: on the passes route (on the direct a frame's start takes
+   * each kind, and a slice only the swap: stepPlayWarm).
+   */
   private askSlice(job: PlayWarm): void {
     if (job.sliceAsked) return;
     job.sliceAsked = true;
     void idleSlice().then(() => {
       job.sliceAsked = false;
-      if (this.current.route === 'passes') this.stepPlayWarm(job);
+      this.stepPlayWarm(job, true);
     });
   }
 
@@ -910,7 +1075,7 @@ export class Finish {
   private warmAtFrameStart(): void {
     const job = this.playWarm;
     if (job === null || this.lent !== null || job.parked) return;
-    if (this.current.route === 'direct') this.stepPlayWarm(job);
+    if (this.current.route === 'direct') this.stepPlayWarm(job, false);
     else this.askSlice(job);
   }
 
@@ -921,15 +1086,22 @@ export class Finish {
    * wait on a program still compiling. The job waits instead (parked), asking nothing, and the last compile to settle
    * carries it on (countInFlight). The passes' compile and their staged draws count as in flight too, so the main kinds
    * wait for them. Depth kinds still step: the async compile never builds them (jtidy item 10).
+   *
+   * The kinds are those the plan draws: a swap waiting (apply) is warmed for, its main kinds into a twin of the target
+   * to come, or the canvas. Once none is left and no compile is in flight, the swap (adopt) comes in that slice; on the
+   * direct route, whose steps are a frame's start's (`inSlice` false), in a slice asked for it, never in a frame; and
+   * then the job ends. On the direct route a slice takes no kind.
    */
-  private stepPlayWarm(job: PlayWarm): void {
+  private stepPlayWarm(job: PlayWarm, inSlice: boolean): void {
     if (this.playWarm !== job || this.lent !== null) return;
     if (this.scene !== job.scene || this.camera !== job.camera) return this.endPlayWarm();
     const r = this.renderer, { scene, camera } = job;
+    const draws = !inSlice || this.current.route === 'passes'; // a step may draw a kind here
     const depth = this.shadowWarm.kinds(r, scene);
     let more: boolean; // a kind still new after this step's
     try {
       if (depth.length > 0) {
+        if (!draws) return;
         this.shadowWarm.warm(r, scene, camera, depth[0]);
         more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
       } else if (this.passesStaged(job)) {
@@ -939,6 +1111,7 @@ export class Finish {
       } else {
         const into = this.warmInto();
         const kinds = this.mainWarm.kinds(scene, into);
+        if (kinds.length > 0 && !draws) return;
         if (kinds.length > 0 && this.compiling > 0) {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
           return;
@@ -950,8 +1123,17 @@ export class Finish {
       if (import.meta.env.DEV) console.warn('[shiftwall] a warm draw in play threw: its programs build at their first draw', e);
       return this.endPlayWarm();
     }
-    if (!more) return this.endPlayWarm();
-    if (this.current.route === 'passes') this.askSlice(job);
+    if (more) {
+      if (this.current.route === 'passes') this.askSlice(job);
+      return;
+    }
+    if (this.pending && this.compiling > 0) {
+      job.parked = true; // the plan's frames need the programs still compiling: the last to settle carries the job on
+      return;
+    }
+    if (this.pending && !inSlice) return this.askSlice(job); // the swap in a slice of its own, never in a frame
+    this.adopt();
+    this.endPlayWarm();
   }
 
   /** Whether `job` has a stage of the passes' warm-up still to take: on the passes route, while they are due (Fix 3). */
@@ -982,10 +1164,12 @@ export class Finish {
 
   /**
    * What the warm in play's main kinds are drawn for (MainWarm.warm's `into`, whose kind its record is kept by): the
-   * canvas on the direct route, else the scene target, made if missing.
+   * plan's, a swap waiting or not: the canvas on the direct route, else the scene target to come (next), or the one
+   * drawn, made if missing.
    */
   private warmInto(): THREE.WebGLRenderTarget | null {
     if (this.current.route === 'direct') return null;
+    if (this.next !== null) return this.next;
     if (this.target === null) this.make();
     return this.target;
   }
@@ -1030,24 +1214,20 @@ export class Finish {
 
   /**
    * Makes what the passes route needs and is missing: the scene target (again, when its samples or type no longer match
-   * the plan), the passes' two targets and the output pass.
+   * the plan; while a swap waits, the one drawn is kept: stage makes the one to come), the passes' two targets and the
+   * output pass.
    */
   private make(): void {
     // The passes route is half-float only since R4-A2: a device without half-float targets draws direct (finishPlan), so
     // make never runs for it, and there is no 8-bit scene target.
-    const { samples } = this.current;
     if (this.chain === null) {
       this.chain = this.makeChain();
       this.passesDue = true; // new programs: the next compile builds them
     }
     const t = this.target;
-    if (t === null || t.samples !== samples || t.texture.type !== THREE.HalfFloatType) {
+    if (!this.pending && (t === null || t.samples !== this.current.samples || t.texture.type !== THREE.HalfFloatType)) {
       t?.dispose(); // its depth texture too: three frees the one a target owns
-      // A depth texture, which GTAO reads (R3-2), resolved from the samples only while AO runs (switchPasses).
-      this.target = new THREE.WebGLRenderTarget(this.width, this.height, {
-        type: THREE.HalfFloatType, samples, depthBuffer: true, depthTexture: new THREE.DepthTexture(this.width, this.height),
-        resolveDepthBuffer: this.current.ao, colorSpace: THREE.NoColorSpace,
-      });
+      this.target = this.sceneTargetOf(this.current);
       // GTAO rebuilds the normals from the depth (no normal texture): it never draws the scene itself (R3-2).
       this.chain.gtao.setGBuffer(this.target.depthTexture!);
     }
@@ -1081,6 +1261,17 @@ export class Finish {
     const bloom = numberDraws(new UnrealBloomPass(new THREE.Vector2(1, 1), strength, radius, threshold), number);
     const grade = gradePass(number);
     return { gtao, combine, bloom, grade, white, shown: { ao: gtao, bloom, grade } };
+  }
+
+  /**
+   * A scene target for `plan`: half-float, its samples, with a depth texture, which GTAO reads (R3-2), resolved from the
+   * samples only while AO runs (switchPasses).
+   */
+  private sceneTargetOf(plan: FinishPlan): THREE.WebGLRenderTarget {
+    return new THREE.WebGLRenderTarget(this.width, this.height, {
+      type: THREE.HalfFloatType, samples: plan.samples, depthBuffer: true, depthTexture: new THREE.DepthTexture(this.width, this.height),
+      resolveDepthBuffer: plan.ao, colorSpace: THREE.NoColorSpace,
+    });
   }
 
   private single(): THREE.WebGLRenderTarget {

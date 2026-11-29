@@ -6,7 +6,8 @@ import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, targetKind, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan, type FinishPlan } from '../../../src/render/gfx/finishPlan';
-import { presetValues } from '../../../src/render/gfx/settings';
+import { levelsOf, presetValues, type GraphicsValues, type SettingKey } from '../../../src/render/gfx/settings';
+import { STEP_ORDER } from '../../../src/render/gfx/smooth';
 import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
 import { ShadowWarm, castsInTurn, depthKind } from '../../../src/render/gfx/shadowWarm';
 import { fakeRenderer } from '../fakeRenderer';
@@ -1109,9 +1110,10 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
   /**
    * A Finish on `plan`, its shadows on, a mesh in its scene (each mesh its own kind: its own material). MainWarm spied:
    * each warm's target and how many meshes the scene held (`warmed`), and the kind it was asked for, '*' for all
-   * (`drawnKinds`); it marks what it draws, and `kinds` lists what is not marked, as MainWarm's own do.
+   * (`drawnKinds`); it marks what it draws, and `kinds` lists what is not marked, as MainWarm's own do. With
+   * opts.perKind it marks them by the kind of target too, as MainWarm's record is kept (switchfix Fix 1).
    */
-  function built(plan = finishPlan(high, high, true), opts: { depth?: boolean } = {}) {
+  function built(plan = finishPlan(high, high, true), opts: { depth?: boolean; perKind?: boolean } = {}) {
     const { f, fr, r, scene, light } = rig();
     const mesh = (): THREE.Mesh => caster(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
     scene.add(mesh());
@@ -1123,21 +1125,23 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     /** Each warm in order: `depth <kind>` (ShadowWarm, with opts.depth) and `main <kind>`, '*' for all. */
     const log: string[] = [];
     const done = new Set<string>();
-    const kindsOf = (s: THREE.Scene): string[] => {
+    /** What a kind is marked by: itself, or with opts.perKind with the kind of target it is warmed into (the canvas: null). */
+    const mark = (into: THREE.WebGLRenderTarget | null, k: string): string => (opts.perKind ? `${into === null ? 'canvas' : targetKind(into)} ${k}` : k);
+    const kindsOf = (s: THREE.Scene, into: THREE.WebGLRenderTarget | null): string[] => {
       const out: string[] = [];
       s.traverse((o) => {
         if (!(o as THREE.Mesh).isMesh) return;
         const k = mainKind(o as THREE.Mesh);
-        if (!done.has(k) && !out.includes(k)) out.push(k);
+        if (!done.has(mark(into, k)) && !out.includes(k)) out.push(k);
       });
       return out;
     };
-    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockImplementation((s) => kindsOf(s));
+    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockImplementation((s, into) => kindsOf(s, into));
     const spy = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation((_r, s, _c, into, kind) => {
       warmed.push({ into, meshes: s.children.filter((o) => (o as THREE.Mesh).isMesh).length });
       drawnKinds.push(kind ?? '*');
       log.push(`main ${kind ?? '*'}`);
-      for (const k of kind === undefined ? kindsOf(s) : [kind]) done.add(k);
+      for (const k of kind === undefined ? kindsOf(s, into) : [kind]) done.add(mark(into, k));
       return true;
     });
     // The shadow warm in play is staged with the main pass's (jtidy item 8): with opts.depth its kinds are ShadowWarm's
@@ -1420,6 +1424,23 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     return body;
   }
   const plans = { low: finishPlan(low, low, true), medium: finishPlan(medium, medium, true), high: finishPlan(high, high, true) };
+  /** A frame of `f`: the scene target before it, the target its scene draw went into, and the scene target after it. */
+  const frameOf = (f: Finish, r: THREE.WebGLRenderer) => {
+    const before = f.sceneTarget;
+    let into: THREE.WebGLRenderTarget | null | undefined;
+    f.draw(() => (into = r.getRenderTarget()));
+    return { before, into, after: f.sceneTarget };
+  };
+  /** The first mesh `scene` was built with (built's own): neither a person nor a kit's. */
+  const ownMesh = (scene: THREE.Scene): THREE.Mesh => scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh;
+  /** The scene target a swap waits on (switchfix Fix 2), or null: the Finish's own, read for the tests' sake. */
+  const nextOf = (f: Finish): THREE.WebGLRenderTarget | null => (f as unknown as { next?: THREE.WebGLRenderTarget | null }).next ?? null;
+  /** `v` with `key` one level down, as keep-smooth steps it (smooth.ts lowered: shadows stop at low), or undefined. */
+  const stepDown = (v: GraphicsValues, key: SettingKey): GraphicsValues | undefined => {
+    const levels = levelsOf(key) as readonly unknown[] | undefined;
+    const i = levels?.indexOf(v[key]) ?? -1;
+    return levels !== undefined && i > (key === 'shadows' ? 1 : 0) ? { ...v, [key]: levels[i - 1] } : undefined;
+  };
 
   test("item 9 (a, b): no depth program for a caster the tier never draws: on Low and Medium no person is cast in any warm draw, at the build or as a late kit lands in play; on High each is (jtidy)", async () => {
     for (const tier of ['low', 'medium', 'high'] as const) {
@@ -1480,7 +1501,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test("item 9 (d): a switch from High to Low warms nothing new: the people's depth kinds were warmed on High, and on Low they may not cast; the compile's promise settles at its first step (jtidy)", async () => {
+  test("item 9 (d): a switch from High to Low warms nothing new: the people's depth kinds were warmed on High, and on Low they may not cast; the compile's promise settles at its first step, once the swap to the direct route it waits on has come in the slice after it (switchfix Fix 2) (jtidy)", async () => {
     const hand = idleByHand();
     let tier = 'high';
     const { f, scene, log, restore } = built(plans.high, { depth: true });
@@ -1497,7 +1518,9 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       await taskEnds();
       f.draw(() => {}); // the direct route's first step: nothing new of either kind
       await taskEnds();
-      expect([log.slice(from), heard, hand.asked()]).toEqual([[], true, 0]);
+      expect([log.slice(from), heard, hand.asked()]).toEqual([[], false, 1]); // a slice for the swap, never a frame
+      await hand.idle();
+      expect([log.slice(from), heard, hand.asked(), f.sceneTarget]).toEqual([[], true, 0, null]);
       scene.add(personFor(() => tier, 'late')); // and one landing on Low: nothing to warm either
       void f.compile(() => Promise.resolve());
       await taskEnds();
@@ -1509,10 +1532,10 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test("fix round 2 (Important 1): a graphics change in play that no compile follows (Medium to High: the shadows on and the passes route on both) starts the warm in play: nothing within the call, then the people's body depths a kind an idle slice, frames between drawing none, and what it returns settles after the last (jtidy)", async () => {
+  test("fix round 2 (Important 1): a graphics change in play that no compile follows (Medium to High: the shadows on and the passes route on both) starts the warm in play: nothing within the call, then the people's body depths a kind an idle slice, then each main kind for High's 4-sample target (switchfix Fix 2), frames between drawing none, and what it returns settles after the last (jtidy)", async () => {
     const hand = idleByHand();
     let tier = 'medium';
-    const { f, scene, log, casts, restore } = built(plans.medium, { depth: true });
+    const { f, scene, log, casts, warmed, restore } = built(plans.medium, { depth: true, perKind: true });
     try {
       const rook = personFor(() => tier, 'rook'), mara = personFor(() => tier, 'mara');
       scene.add(rook, mara);
@@ -1532,8 +1555,18 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       f.draw(() => {}); // a frame between draws no kind on the passes route
       expect(log.slice(from)).toHaveLength(1);
       await hand.idle();
-      expect([log.slice(from), heard]).toEqual([[`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`], true]);
+      expect([log.slice(from), heard]).toEqual([[`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`], false]);
       expect(casts.slice(-2)).toEqual([['rook'], ['mara']]);
+      // Then each main kind, new for the 4-sample target (switchfix Fix 1), a kind an idle slice; the frames between
+      // draw into the 1-sample target still, and draw no kind (switchfix Fix 2).
+      const mains = [ownMesh(scene), rook, mara].map((m) => `main ${mainKind(m)}`);
+      for (let i = 0; i < mains.length; i++) {
+        f.draw(() => {});
+        expect([log.slice(from).length, f.sceneTarget!.samples, heard]).toEqual([2 + i, 0, false]);
+        await hand.idle();
+      }
+      expect([log.slice(from).slice(2), warmed.slice(-3).map((x) => x.into!.samples)]).toEqual([mains, [4, 4, 4]]);
+      expect([f.sceneTarget!.samples, heard]).toEqual([4, true]);
       expect(hand.asked()).toBe(0);
     } finally {
       restore();
@@ -2056,6 +2089,360 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(heard).toBe(true); // only once they are all drawn
       expect(hand.asked()).toBe(0);
     } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix guard (the story session's review): a keep-smooth step in play never defers: on Ultra, High and Medium each STEP_ORDER step one level down (v lowered, chosen unchanged), and its undo, applies at once: no swap waits, the next frame draws into the same scene target, and no main kind is warmed for another (passes before and after Fix 2)", async () => {
+    const tiers = { ultra: presetValues('ultra', desk), high, medium };
+    for (const [tier, v] of Object.entries(tiers)) {
+      const hand = idleByHand();
+      const { f, r, log, restore } = built(finishPlan(v, v, true), { depth: true, perKind: true });
+      try {
+        f.compile(() => Promise.resolve());
+        await taskEnds();
+        f.draw(() => {});
+        const t = f.sceneTarget!;
+        expect(t, tier).not.toBeNull();
+        const from = log.length;
+        let stepped = 0;
+        for (const key of STEP_ORDER) {
+          const down = stepDown(v, key);
+          if (down === undefined) continue;
+          stepped++;
+          for (const values of [down, v]) { // the step, then its undo
+            f.apply(finishPlan(values, v, true)); // the route follows the chosen values, the samples v.smoothing
+            f.warmAfterChange(); // as the scene kit asks after every change
+            expect([nextOf(f), f.sceneTarget], `${tier} ${key}`).toEqual([null, t]);
+            let into: THREE.WebGLRenderTarget | null = null;
+            f.draw(() => (into = r.getRenderTarget()));
+            expect(into, `${tier} ${key}`).toBe(t);
+            await hand.idle();
+            await hand.idle();
+            expect(f.sceneTarget, `${tier} ${key}`).toBe(t);
+          }
+        }
+        expect(stepped, tier).toBeGreaterThan(2);
+        expect(log.slice(from).filter((e) => e.startsWith('main ')), tier).toEqual([]);
+      } finally {
+        restore();
+        hand.restore();
+      }
+    }
+  });
+
+  test("switchfix Fix 2: Medium to High in play: the frames draw on into the 1-sample target while the warm in play takes the people's depth kinds, then each main kind into a twin of the 4-sample target, a kind an idle slice; only once the last is warm is the 4-sample target swapped in, in that slice, never in a frame; the old one is freed", async () => {
+    const hand = idleByHand();
+    let tier = 'medium';
+    const { f, r, scene, log, warmed, restore } = built(plans.medium, { depth: true, perKind: true });
+    try {
+      const rook = personFor(() => tier, 'rook'), mara = personFor(() => tier, 'mara');
+      scene.add(rook, mara);
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const one = f.sceneTarget!;
+      expect(one.samples).toBe(0);
+      let freed = false;
+      one.addEventListener('dispose', () => (freed = true));
+      const from = log.length, w = warmed.length;
+      tier = 'high';
+      expect(f.apply(plans.high)).toBe(false); // the same route: nothing recompiles
+      expect(f.sceneTarget).toBe(one); // and nothing the frames draw into is new at the choice
+      let heard = false;
+      void f.warmAfterChange()!.then(() => (heard = true));
+      const kinds = [ownMesh(scene), rook, mara].map(mainKind);
+      const steps = [`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`, ...kinds.map((k) => `main ${k}`)];
+      for (let i = 0; i < steps.length; i++) {
+        expect(frameOf(f, r), `frame ${i}`).toEqual({ before: one, into: one, after: one }); // drawn on into the 1-sample target
+        await hand.idle();
+        expect(log.slice(from), `slice ${i}`).toEqual(steps.slice(0, i + 1)); // a kind a slice
+        if (i < steps.length - 1) expect([f.sceneTarget, heard]).toEqual([one, false]);
+      }
+      const four = warmed.at(-1)!.into!;
+      expect([four.samples, four === one]).toEqual([4, false]);
+      expect(warmed.slice(w).map((x) => x.into)).toEqual([four, four, four]); // each into a twin of the target to come
+      expect([f.sceneTarget, freed, heard]).toEqual([four, true, true]); // swapped in the last kind's slice
+      expect(frameOf(f, r)).toEqual({ before: four, into: four, after: four });
+      expect(hand.asked()).toBe(0);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix Fix 2: Low to High in play (direct to passes): the compile that follows binds a render target; the frames draw on to the canvas, no scene target bound, until the compile has settled and the passes and the main kinds are warm; then a frame's start draws the output pass's pixel on the canvas, and that frame draws the passes route", async () => {
+    const hand = idleByHand();
+    const { f, fr, r, scene, warmed, restore } = built(plans.low, { perKind: true });
+    try {
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      expect(f.apply(plans.high)).toBe(true); // rerouted: the caller compiles
+      const into: (THREE.WebGLRenderTarget | null)[] = [];
+      let linked!: () => void;
+      let heard = false;
+      void (f.compile(() => {
+        into.push(r.getRenderTarget());
+        return new Promise<void>((go) => (linked = go));
+      }) as Promise<void>).then(() => (heard = true));
+      expect(into).toHaveLength(1);
+      expect(into[0]).not.toBeNull(); // a render target's program key (any)
+      expect(r.getRenderTarget()).toBeNull();
+      const direct = (i: number): void => {
+        const n = fr.draws.length;
+        expect(frameOf(f, r), `frame ${i}`).toEqual({ before: null, into: null, after: null });
+        expect(fr.draws.slice(n).filter((d) => d.target === null), `frame ${i}`).toEqual([]); // no pass, no output pass
+      };
+      for (let i = 0; i < 3; i++) {
+        direct(i);
+        await hand.idle(); // nothing while the compile is in flight
+      }
+      expect(f.hold().passesDue).toBe(true);
+      linked();
+      await taskEnds();
+      let slices = 0;
+      for (; slices < 60 && f.sceneTarget === null; slices++) {
+        direct(slices);
+        await hand.idle();
+      }
+      const four = f.sceneTarget!;
+      expect(four.samples).toBe(4);
+      expect(slices).toBeGreaterThan(4); // the quads' compile, a draw each, the warm-up, the main kind
+      expect([f.hold().passesDue, heard]).toEqual([false, true]);
+      expect(warmed.at(-1)!.into).toBe(four); // the main kind into a twin of it, before the swap
+      expect(warmed.at(-1)!.meshes).toBe(scene.children.filter((o) => (o as THREE.Mesh).isMesh).length);
+      const n = fr.draws.length;
+      expect(frameOf(f, r)).toEqual({ before: four, into: four, after: four }); // the passes route
+      const drawn = fr.draws.slice(n), scissors = fr.scissors.slice(n);
+      expect([drawn[0].target, scissors[0], materialOf(drawn[0]) !== undefined]).toEqual([null, [0, 0, 1, 1], true]); // the output pass's pixel first
+      expect([drawn.at(-1)!.target, scissors.at(-1)]).toEqual([null, null]); // then the output pass, whole
+      expect(new Set(drawn.map((d) => d.frame)).size).toBe(1); // all of it one frame
+      const m = fr.draws.length;
+      f.draw(() => {});
+      expect(fr.scissors.slice(m).filter((sc) => sc !== null)).toEqual([]); // once
+      expect(hand.asked()).toBe(0);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix Fix 2: High to Low in play (passes to direct): the frames draw on into the scene target while the main kinds warm into the canvas, a kind at a frame's start; then an idle slice swaps, never a frame: the scene target freed, and the frames draw direct", async () => {
+    const hand = idleByHand();
+    const { f, r, scene, warmed, restore } = built(plans.high, { perKind: true });
+    try {
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const t = f.sceneTarget!;
+      let freed = false;
+      t.addEventListener('dispose', () => (freed = true));
+      expect(f.apply(plans.low)).toBe(true);
+      let heard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (heard = true));
+      await taskEnds();
+      expect(hand.asked()).toBe(0); // the direct route's steps are a frame's start's
+      const w = warmed.length;
+      const atDraw: number[] = [];
+      const before = f.sceneTarget;
+      let into: THREE.WebGLRenderTarget | null | undefined;
+      f.draw(() => {
+        atDraw.push(warmed.length);
+        into = r.getRenderTarget();
+      });
+      expect([before, into, f.sceneTarget]).toEqual([t, t, t]); // drawn on on the passes route
+      expect(atDraw).toEqual([w + 1]); // the main kind first, into the canvas, before the frame's own draw
+      expect([warmed.at(-1)!.into, warmed.at(-1)!.meshes]).toEqual([null, scene.children.filter((o) => (o as THREE.Mesh).isMesh).length]);
+      expect([freed, heard, hand.asked()]).toEqual([false, false, 1]); // no swap in a frame: a slice is asked for it
+      await hand.idle();
+      expect([f.sceneTarget, freed, heard]).toEqual([null, true, true]);
+      expect(frameOf(f, r)).toEqual({ before: null, into: null, after: null });
+      expect(warmed).toHaveLength(w + 1);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix Fix 2: a change back to the kind drawn before the swap cancels it: the target to come is freed, no frame ever drew into it, and the warm in play ends with nothing more; Low to High and back alike draws direct throughout", async () => {
+    const hand = idleByHand();
+    const { f, r, scene, mesh, warmed, restore } = built(plans.medium, { perKind: true });
+    try {
+      scene.add(mesh());
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const one = f.sceneTarget!;
+      f.apply(plans.high);
+      let heard = false;
+      void f.warmAfterChange()!.then(() => (heard = true));
+      await hand.idle(); // the first of the two main kinds into the 4-sample twin
+      const four = warmed.at(-1)!.into!;
+      expect([four.samples, f.sceneTarget]).toEqual([4, one]);
+      let freed = false;
+      four.addEventListener('dispose', () => (freed = true));
+      const w = warmed.length;
+      f.apply(plans.medium); // back before the swap
+      expect([freed, f.sceneTarget, nextOf(f)]).toEqual([true, one, null]);
+      expect(frameOf(f, r)).toEqual({ before: one, into: one, after: one });
+      await hand.idle();
+      expect([warmed.length, heard, f.sceneTarget, hand.asked()]).toEqual([w, true, one, 0]); // nothing new for the kind drawn
+    } finally {
+      restore();
+      hand.restore();
+    }
+    const hand2 = idleByHand();
+    const low = built(plans.low, { perKind: true });
+    try {
+      low.f.compile(() => Promise.resolve());
+      await taskEnds();
+      low.f.draw(() => {});
+      low.f.apply(plans.high);
+      expect(frameOf(low.f, low.r)).toEqual({ before: null, into: null, after: null });
+      low.f.apply(plans.low);
+      expect(nextOf(low.f)).toBeNull();
+      for (let i = 0; i < 5; i++) {
+        expect(frameOf(low.f, low.r)).toEqual({ before: null, into: null, after: null });
+        await hand2.idle();
+      }
+      expect(low.f.sceneTarget).toBeNull();
+    } finally {
+      low.restore();
+      hand2.restore();
+    }
+  });
+
+  test("switchfix Fix 2: a swap waits for a compile in flight, even when its warm's last step is a depth kind (the main kinds already warm for the target to come): the plan's frames need the programs still compiling", async () => {
+    const hand = idleByHand();
+    let tier = 'medium';
+    const { f, scene, log, restore } = built(plans.high, { depth: true, perKind: true });
+    try {
+      const rook = personFor(() => tier, 'rook');
+      scene.add(rook);
+      f.compile(() => Promise.resolve()); // High's build, the people told Medium: every main kind into the 4-sample twin, no body depth
+      await taskEnds();
+      f.draw(() => {});
+      const four = f.sceneTarget!;
+      f.apply(plans.medium);
+      for (let i = 0; i < 4 && f.sceneTarget === four; i++) await hand.idle(); // its main kinds into the 1-sample twin, then the swap
+      const one = f.sceneTarget!;
+      expect(one.samples).toBe(0);
+      let linked!: () => void;
+      void f.compile(() => new Promise<void>((go) => (linked = go))); // a compile in flight (Custom shadows, say)
+      tier = 'high';
+      f.apply(plans.high); // back to High: its main kinds stand for the 4-sample kind, but Rook's body depth is new
+      const from = log.length;
+      await hand.idle();
+      expect(log.slice(from)).toEqual([`depth ${depthKind(rook)}`]);
+      for (let i = 0; i < 3; i++) await hand.idle();
+      expect(f.sceneTarget).toBe(one); // the swap waits for the compile
+      linked();
+      await taskEnds();
+      await hand.idle();
+      expect(f.sceneTarget!.samples).toBe(4);
+      expect(log.slice(from)).toEqual([`depth ${depthKind(rook)}`]); // nothing more drawn: the main kinds stood
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix Fix 2, edge cases: setSize while a swap waits sizes both; unbind frees both; a restored context drops both, and the next draw makes the plan's; a lend swaps at once; a change before the run's first frame swaps at once, and the build's warm draws for it (jank-yard)", async () => {
+    const hand = idleByHand();
+    /** The run in hand: one at a time, as built's spies are the prototypes' own. */
+    let run: { restore: () => void } | null = null;
+    const next = <T extends { restore: () => void }>(make: () => T): T => {
+      run?.restore(); // before the next is built
+      const r = make();
+      run = r;
+      return r;
+    };
+    const pending = async () => {
+      const run = next(() => built(plans.medium, { perKind: true }));
+      run.f.compile(() => Promise.resolve());
+      await taskEnds();
+      run.f.draw(() => {});
+      const one = run.f.sceneTarget!;
+      run.f.apply(plans.high);
+      const four = nextOf(run.f)!;
+      const freed: string[] = [];
+      one.addEventListener('dispose', () => freed.push('one'));
+      four.addEventListener('dispose', () => freed.push('four'));
+      return { ...run, one, four, freed };
+    };
+    try {
+      const sized = await pending();
+      expect([sized.four.samples, sized.f.sceneTarget]).toEqual([4, sized.one]);
+      sized.f.setSize(800, 600);
+      expect([sized.one.width, sized.one.height, sized.four.width, sized.four.height]).toEqual([800, 600, 800, 600]);
+      sized.freed.length = 0; // three's setSize frees what it resizes, to be made again at its next bind
+      await hand.idle(); // the main kind, then the swap
+      expect(sized.f.sceneTarget).toBe(sized.four);
+      expect(sized.freed).toEqual(['one']);
+
+      const ended = await pending();
+      ended.f.unbind();
+      expect(ended.freed.sort()).toEqual(['four', 'one']);
+      expect([ended.f.sceneTarget, nextOf(ended.f)]).toEqual([null, null]);
+
+      const lost = await pending();
+      lost.f.contextRestored();
+      expect([lost.freed, lost.f.sceneTarget, nextOf(lost.f)]).toEqual([[], null, null]); // dropped: their GL objects went with the context
+      expect(frameOf(lost.f, lost.r).into!.samples).toBe(4); // the next draw makes the plan's, as ever (R2-3)
+
+      const lent = await pending();
+      const held = lent.f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), FULL_LIGHT); // the graphics test takes it
+      expect([lent.freed, nextOf(lent.f)]).toEqual([['one'], null]);
+      expect(held.plan.samples).toBe(4);
+      lent.f.restore(held);
+      expect(lent.f.sceneTarget).toBe(lent.four);
+
+      const early = next(() => built(plans.medium, { perKind: true }));
+      early.f.compile(() => Promise.resolve()); // the build's
+      const t = early.f.sceneTarget!;
+      early.f.apply(plans.high); // before the first frame: at once, as ever
+      expect([early.f.sceneTarget!.samples, early.f.sceneTarget === t, nextOf(early.f)]).toEqual([4, false, null]);
+      await taskEnds();
+      expect(early.warmed.map((x) => x.into)).toEqual([early.f.sceneTarget]); // the build's warm draws for it
+    } finally {
+      run?.restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix ruling 2: a swap whose warm never ends (a compile in flight that never settles) still comes, at the start of the first frame after 2 s of play frames counted from the first after the change; a held view's redraws (250 ms apart) count for nothing; never mid-draw", async () => {
+    const hand = idleByHand();
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { f, r, restore } = built(plans.medium, { perKind: true });
+    try {
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const one = f.sceneTarget!;
+      void f.compile(() => new Promise<void>(() => {})); // in flight for good: the main kinds wait on it
+      f.apply(plans.high);
+      const four = nextOf(f)!;
+      now += 5000; // a long gap before the first frame after the change: not counted
+      for (let i = 0; i < 3; i++) await hand.idle();
+      expect(f.sceneTarget).toBe(one); // the warm waits, parked
+      let played = 0;
+      const frame = (gap: number) => {
+        now += gap;
+        const seen = frameOf(f, r);
+        return seen;
+      };
+      expect(frame(16)).toEqual({ before: one, into: one, after: one }); // the first after the change: the count starts
+      for (let i = 0; i < 10; i++) expect(frame(250).after).toBe(one); // the menu's held redraws: none counted
+      for (; played + 16 < 2000; played += 16) expect(frame(16), `${played} ms`).toEqual({ before: one, into: one, after: one });
+      const swapped = frame(16); // 2 s of play reached at this frame's start
+      expect(swapped).toEqual({ before: one, into: four, after: four }); // swapped before its scene draw, not mid-draw
+      expect(four.samples).toBe(4);
+      expect(frame(16)).toEqual({ before: four, into: four, after: four });
+    } finally {
+      clock.mockRestore();
       restore();
       hand.restore();
     }
