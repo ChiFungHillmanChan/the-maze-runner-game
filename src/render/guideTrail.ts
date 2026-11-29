@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { treadPath } from './base/trodden';
 import { makeAware, type Aware } from './gfx/aware';
 import { FADE_BEHIND, GLOW_PERIOD, PRINT_LIFT, printGeometry, trailMaterial, type TrailUniforms } from './guideTrail/material';
 import { PRINT_END_GAP, PRINT_MAX, PRINT_SPACING, arcNearest, placePrints, printBuffer } from './guideTrail/place';
@@ -21,6 +22,9 @@ import { PRINT_END_GAP, PRINT_MAX, PRINT_SPACING, arcNearest, placePrints, print
 //   (gfx/mainWarm: it shows a hidden mesh and draws an instanced one of count 0 with one instance, but never one with no
 //   room, per target kind and lights state) so build its programs and pipelines, as long as the root is in the run's
 //   scene before that compile.
+// - The trodden path (render/base/trodden): the prints shown tread the yard's grass, so they show along a worn path. Each
+//   re-lay (write) hands the prints to treadPath; hiding the trail, a path of none and dispose clear it, once each, and
+//   showing it again treads it again. Never per frame.
 
 /** A point on the ground, in world metres. */
 export interface GuidePoint {
@@ -123,17 +127,23 @@ export class GuideTrail {
   }
   // ---- end of the update path
 
-  /** The settings toggle: off hides the trail whatever the path. */
+  /** The settings toggle: off hides the trail whatever the path, and its prints tread the grass no more until it is on. */
   setEnabled(on: boolean): void {
+    if (on === this.root.visible) return;
     this.root.visible = on;
+    if (!this.disposed) treadPath(this.prints, on ? this.mesh.count : 0);
   }
 
-  /** Frees the prints' geometry and material (there is no texture: the sole is drawn by the shader). Once. */
+  /**
+   * Frees the prints' geometry and material (there is no texture: the sole is drawn by the shader), and clears the
+   * trodden mask, which is the session's. Once.
+   */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.mesh.count = 0;
     this.mesh.visible = false;
+    treadPath(this.prints, 0); // the next run's yard starts untrodden
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
     this.mesh.dispose();
@@ -169,6 +179,7 @@ export class GuideTrail {
       this.data.needsUpdate = true;
     }
     this.mesh.computeBoundingSphere(); // the frustum cull's and the transparent sort's: over the prints shown
+    if (this.root.visible) treadPath(this.prints, count); // hidden, the grass stays untrodden until shown (setEnabled)
     this.reach = count > 0 ? this.prints[count - 1].s + FADE_REACH : 0;
     this.u.uPlayer.value = count > 0 && this.heard ? this.total - arcNearest(this.xz, this.n, this.reach, this.playerX, this.playerZ) : this.total;
   }
