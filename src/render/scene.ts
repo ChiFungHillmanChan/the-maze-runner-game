@@ -543,10 +543,14 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     env.setRoute(finish.plan.route); // the direct route never bakes in play (R5-3)
     sky.graphics(v); // the day dome's clouds follow the effects (gfx/skyDome, B7)
     // Texture quality reaches the session's sets (keep-smooth never steps it, so v's is the one chosen); setQuality
-    // returns at once when it is the quality in force, so every apply may call it. Then the aware things hear v.
+    // returns at once when it is the quality in force, so every apply may call it. Then the aware things hear v as drawn:
+    // its glow is the plan's, so a device with no half-float targets (drawn direct, no bloom, whatever v says) is heard
+    // as one without Glow & colour. A copy only when the two differ, and an apply is never per frame. lastValues stays
+    // the controller's own object, which scaleAlone compares.
     sessionSurfaces().setQuality(v.textures);
-    told = v;
-    for (let i = 0; i < aware.length; i++) aware[i].graphics?.(v);
+    const heard = finish.plan.glow === v.glow ? v : { ...v, glow: finish.plan.glow };
+    told = heard;
+    for (let i = 0; i < aware.length; i++) aware[i].graphics?.(heard);
     // Once they have (the people's tier, which says who may cast): in play, the warm in play, if v makes a kind new.
     // Most changes compile nothing (Medium to High keeps the shadows and the route), so nothing else would warm the
     // people's body depth before a frame draws it (Finish.warmAfterChange, jtidy fix round 2).
