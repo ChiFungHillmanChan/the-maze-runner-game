@@ -28,6 +28,62 @@ import { DepthKinds, gameDepth } from './depthKinds';
 /** The layer the warm draw's camera sees: the lights are put on it as well, and no mesh is, so the main pass draws nothing. */
 export const WARM_LAYER = 30;
 
+/** The light flags three's WebGLLights.setup tells the types apart by (a sun light is three's own, in none of its typings). */
+type LightFlags = Partial<THREE.AmbientLight & THREE.LightProbe & THREE.DirectionalLight & THREE.SpotLight & THREE.RectAreaLight & THREE.PointLight & THREE.HemisphereLight> & { isSunLight?: boolean };
+
+/**
+ * The lights' part of every program's key but a raw shader's (main pass and shadow pass alike), from the lights the
+ * frame draws as `camera` sees them, as three 0.187 has it:
+ * - The frame's lights (WebGLRenderer): projectObject goes below no object hidden (`if ( object.visible === false )
+ *   return;`) and takes a light on a layer the camera sees (`const visible = object.layers.test( camera.layers );`, then
+ *   `} else if ( object.isLight ) { currentRenderState.pushLight( object ); if ( object.castShadow ) {
+ *   currentRenderState.pushShadow( object ); }`), as compile's `targetScene.traverseVisible` does.
+ * - WebGLLights.setup counts them by type, in its order (`if ( light.isAmbientLight ) ... else if ( light.isLightProbe )
+ *   ... isSunLight ... isDirectionalLight ... isSpotLight ... isRectAreaLight ... isPointLight ... isHemisphereLight`: an
+ *   ambient light is a colour, summed), with each type's casters (`if ( light.castShadow )`) and a spot's map
+ *   (`if ( light.map )`); a change in any count is a new lights state (its `hash`, then `state.version = nextVersion ++`).
+ * - WebGLPrograms.getParameters takes `numSunLights: lights.sun.length` to `numLightProbes: lights.numLightProbes` from
+ *   them, and `shadowMapEnabled: renderer.shadowMap.enabled && shadows.length > 0`; getProgramCacheKeyParameters pushes
+ *   the counts into the key in this order, getProgramCacheKeyBooleans the shadow map's switch.
+ * A light's colour, intensity, distance, decay or place is a uniform, in no key. Left out: three's light probe grids
+ * (numLightProbeGrids, in every key too), as the game has none; and the shadow map's type (shadowMapType, pushed with
+ * the counts), as it never changes in play (scene.ts sets it once; the probe puts it back as it was). The shadow map's
+ * switch is in, but three's lights hash is not (WebGLLights.setup's `hash` and `state.version` follow the counts
+ * alone): a flip of it alone would make this state new and no lit program three looks up. It never comes alone in
+ * play, as the shadow map's switch moves only with a caster: scene.ts flips it with the sun's castShadow, a count.
+ */
+export function lightsState(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: { readonly layers: THREE.Layers }): string {
+  let suns = 0, dirs = 0, points = 0, spots = 0, spotMaps = 0, hemis = 0, rects = 0, probes = 0;
+  let sunCasts = 0, dirCasts = 0, pointCasts = 0, spotCasts = 0, spotMapCasts = 0, casters = 0;
+  scene.traverseVisible((o) => {
+    if ((o as THREE.Light).isLight !== true || !o.layers.test(camera.layers)) return;
+    const l = o as LightFlags, cast = o.castShadow;
+    if (cast) casters++;
+    if (l.isAmbientLight) return;
+    if (l.isLightProbe) probes++;
+    else if (l.isSunLight) {
+      suns++;
+      if (cast) sunCasts++;
+    } else if (l.isDirectionalLight) {
+      dirs++;
+      if (cast) dirCasts++;
+    } else if (l.isSpotLight) {
+      spots++;
+      if (l.map) {
+        spotMaps++;
+        if (cast) spotMapCasts++;
+      }
+      if (cast) spotCasts++;
+    } else if (l.isRectAreaLight) rects++;
+    else if (l.isPointLight) {
+      points++;
+      if (cast) pointCasts++;
+    } else if (l.isHemisphereLight) hemis++;
+  });
+  const counts = [suns, dirs, points, spots, spotMaps, hemis, rects, sunCasts, dirCasts, pointCasts, spotCasts, spotMapCasts, probes];
+  return `${counts.join()} ${renderer.shadowMap.enabled && casters > 0 ? 'shadows' : 'none'}`;
+}
+
 /** A mesh a warm draw drew: the material it drew with, and its kind then (depthKind). */
 interface Warmed {
   material: THREE.Material | THREE.Material[];
