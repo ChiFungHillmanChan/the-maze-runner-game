@@ -10,28 +10,29 @@
   --book: min(900px, calc(100vw - 80px - var(--safe-left) - var(--safe-right)));
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: var(--z-journal);
   display: flex;
   align-items: center;
   justify-content: center;
   /* Clear of the HUD's top row (day, compass, pages), which stacks above the journal. */
   padding: calc(64px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--c-journal-scrim);
 }
 
 .journal[hidden] {
   display: none;
 }
 
+/* Look A's paper: the book in --c-paper under ink, set in the serif. */
 .journal-book {
   position: relative;
   padding: 10px 18px 10px;
-  border-radius: 4px;
-  background: #e9dcbc;
-  color: #2a1d12;
-  box-shadow: 0 10px 50px rgba(0, 0, 0, 0.65), inset 0 0 60px rgba(120, 90, 45, 0.3);
-  font: 15px/1.45 Georgia, 'Times New Roman', serif;
+  border-radius: var(--r-1);
+  background: var(--c-paper);
+  color: var(--c-ink);
+  box-shadow: var(--sh-journal-book);
+  font: 15px/1.45 var(--font-serif);
 }
 
 /* Closes the journal (while drawing, as Done does). It takes the pointer, as the tabs do. */
@@ -44,16 +45,26 @@
   padding: 0;
   border: 0;
   background: none;
-  color: rgba(42, 29, 18, 0.6);
+  color: var(--c-journal-close);
   cursor: pointer;
   pointer-events: auto;
-  font: 18px Georgia, 'Times New Roman', serif;
+  font: 18px var(--font-serif);
 }
 
+.journal-close:hover {
+  color: var(--c-ink);
+}
+
+/* The tabs, in the italic serif on a faint rule, the open one in red pencil and underlined in it. The ✕ stands at the
+   row's right end, so the row leaves it room and wraps (never under the ✕) where a narrow book cannot hold six tabs
+   and their counts. */
 .journal-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 6px;
+  padding-right: 40px;
+  box-shadow: inset 0 -1px 0 var(--c-journal-rule);
 }
 
 .journal-tab {
@@ -61,15 +72,37 @@
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
-  color: rgba(42, 29, 18, 0.55);
+  color: var(--c-journal-idle);
   cursor: pointer;
-  font: italic 17px Georgia, 'Times New Roman', serif;
+  font: italic 17px/1.15 var(--font-serif);
   padding: 2px 10px;
 }
 
+/* Before the open, locked and armed states, which win over it at the same weight. */
+.journal-tab:hover {
+  color: var(--c-ink);
+}
+
 .journal-tab.active {
-  color: #2a1d12;
-  border-bottom-color: #a33a2c;
+  color: var(--c-pencil);
+  border-bottom-color: var(--c-pencil);
+}
+
+/* A tab's count (Pages 3/6, People, Missions), small and upright beside its name. */
+.journal-tab-count {
+  margin-left: 4px;
+  font: 600 12px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+}
+
+/* Keys still reach the tabs, the tools, the zoom buttons and the ✕ (a click blurs them): their ring is in red pencil,
+   which reads on paper where the accent's gold would not. */
+.journal-tab:focus-visible,
+.journal-close:focus-visible,
+.journal-zoom-button:focus-visible {
+  outline: 2px solid var(--c-pencil);
+  outline-offset: 1px;
 }
 
 /* The other tabs while the pen is on the map. */
@@ -80,7 +113,7 @@
 
 /* A locked tab (the Map tab before the runner test): faint, though it still opens on the line that says why. */
 .journal-tab.locked {
-  color: rgba(42, 29, 18, 0.3);
+  color: var(--c-journal-locked);
 }
 
 /* The locked Map tab's line, in the map's place: the pane keeps its size, so the book does not jump. */
@@ -129,17 +162,26 @@
 }
 
 .journal-tool.armed {
-  color: #a33a2c;
+  color: var(--c-pencil);
+  font-weight: 600;
 }
 
 .journal-pane[hidden] {
   display: none;
 }
 
+/* The map on a sheet of the darker paper, in a faint ink line; in draw mode the line is the pen's blue. */
 .journal-map-wrap {
   position: relative;
   grid-column: 2;
   grid-row: 1 / span 2;
+  border-radius: var(--r-1);
+  background: var(--c-paper-2);
+  box-shadow: inset 0 0 0 1px var(--c-journal-rule);
+}
+
+.journal.drawing .journal-map-wrap {
+  box-shadow: inset 0 0 0 2px var(--c-pen);
 }
 
 .journal-map {
@@ -172,13 +214,17 @@
   min-width: 30px;
   height: 30px;
   padding: 0 8px;
-  border: 1px solid rgba(42, 29, 18, 0.35);
-  border-radius: 3px;
-  background: rgba(233, 220, 188, 0.92);
-  color: #2a1d12;
+  border: 1px solid var(--c-journal-edge);
+  border-radius: var(--r-1);
+  background: var(--c-paper-2);
+  color: var(--c-ink);
   cursor: pointer;
-  font: 16px/1 Georgia, 'Times New Roman', serif;
+  font: 16px/1 var(--font-serif);
   -webkit-tap-highlight-color: transparent;
+}
+
+.journal-zoom-button:hover:not(:disabled) {
+  background: var(--c-paper-3);
 }
 
 .journal-zoom-button:disabled {
@@ -218,7 +264,13 @@
   display: flex;
   gap: 8px;
   padding-top: 6px;
-  border-top: 1px solid rgba(42, 29, 18, 0.25);
+  border-top: 1px solid var(--c-journal-rule);
+}
+
+/* A hint's long word wraps inside its column rather than widen the grid. */
+.journal-page-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .journal-page-glyph canvas {
@@ -265,7 +317,7 @@
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 2px rgba(42, 29, 18, 0.45);
+  box-shadow: inset 0 0 0 2px var(--c-journal-seg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -291,8 +343,8 @@
 
 .journal-foot {
   margin-top: 6px;
-  font: 12px system-ui, sans-serif;
-  opacity: 0.55;
+  font: 12px var(--font-ui);
+  opacity: 0.6;
   white-space: pre;
 }
 
@@ -329,36 +381,64 @@
   overscroll-behavior: contain;
 }
 
+/* A card, as in the mockup: the initial on a disc beside the name and the duty under it, then the trust and the
+   special across the card. */
 .journal-person {
-  padding-top: calc(5px * var(--fit));
-  border-top: 1px solid rgba(42, 29, 18, 0.25);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: calc(10px * var(--fit));
+  align-items: center;
+  padding: calc(7px * var(--fit)) calc(10px * var(--fit));
+  border: 1px solid var(--c-journal-card-line);
+  border-radius: var(--r-1);
+  background: var(--c-journal-card);
+}
+
+.journal-person-initial {
+  grid-column: 1;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: calc(34px * var(--fit));
+  height: calc(34px * var(--fit));
+  border-radius: 50%;
+  background: var(--c-journal-disc);
+  color: var(--c-ink);
+  font: 600 calc(18px * var(--fit)) / 1 var(--font-serif);
 }
 
 .journal-person-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.journal-person-name {
-  font-size: calc(16px * var(--fit));
-}
-
-.journal-person-duty {
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
+}
+
+.journal-person-name,
+.journal-person-duty {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(12px * var(--fit));
+}
+
+.journal-person-name {
+  font-size: calc(17px * var(--fit));
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.journal-person-duty {
+  font-size: calc(13px * var(--fit));
   font-style: italic;
-  opacity: 0.65;
+  line-height: 1.3;
+  opacity: 0.75;
 }
 
 .journal-person-trust {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: calc(8px * var(--fit));
-  margin-top: 2px;
+  margin-top: calc(5px * var(--fit));
   font-size: calc(13px * var(--fit));
 }
 
@@ -371,20 +451,21 @@
 .journal-person-seg {
   width: calc(14px * var(--fit));
   height: 6px;
-  border: 1px solid rgba(42, 29, 18, 0.45);
+  border: 1px solid var(--c-journal-seg);
   border-radius: 1px;
 }
 
 .journal-person-seg.on {
-  border-color: #a33a2c;
-  background: #a33a2c;
+  border-color: var(--c-pencil);
+  background: var(--c-pencil);
 }
 
 .journal-person-special {
+  grid-column: 1 / -1;
   margin-top: 2px;
-  font-size: calc(12px * var(--fit));
+  font-size: calc(13px * var(--fit));
   font-style: italic;
   line-height: 1.3;
-  color: #6a2a20;
+  color: var(--c-journal-special);
 }
 

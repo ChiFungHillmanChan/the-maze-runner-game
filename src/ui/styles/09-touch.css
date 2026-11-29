@@ -167,10 +167,12 @@
 }
 
 /* The book clears the buttons on the right (Use and Lantern beside it, Journal and Pause above), so while it is open
-   none of them hides under it. */
+   none of them hides under it. Its tabs stand 44 px tall here (the targets' rule below), 20 px more than with a mouse,
+   so the map leaves them that much more of the height. */
 .touch-mode .journal {
   --gutter: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
   --book: min(900px, calc(100vw - var(--gutter) - 22px - var(--safe-left) - 36px));
+  --map: min(600px, calc(100 * var(--vh) - 170px - var(--safe-top) - var(--safe-bottom)), calc(var(--book) - var(--bar) - 16px));
   padding-right: var(--gutter);
 }
 
@@ -187,6 +189,24 @@
   overscroll-behavior: contain;
   pointer-events: auto;
   touch-action: pan-y;
+}
+
+/* A finger's targets at full size: the tabs, the pen's tools, the zoom buttons and the ✕ are 44 px or more. The compact
+   layout (500 px tall and under) keeps its own smaller sizes, so this stops above it. */
+@media (min-height: 501px) {
+  .touch-mode .journal-tab {
+    min-height: 44px;
+  }
+
+  .touch-mode .journal-zoom-button {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .touch-mode .journal-close {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 /* Touch mode held upright: the gate is over everything, the menus too, and takes every finger. A tap on it asks for
