@@ -1,0 +1,503 @@
+/* Menus: the title, pause, settings and end screens. They take the mouse and stack over everything in a run. */
+.menu {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  box-sizing: border-box;
+  background: rgba(6, 5, 4, 0.62);
+  pointer-events: auto;
+  font: 16px/1.4 Georgia, 'Times New Roman', serif;
+  color: #e8e0cc;
+}
+
+.menu[hidden] {
+  display: none;
+}
+
+.menu-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: min(560px, 100%);
+  padding: 28px 34px 22px;
+  border-radius: 6px;
+  background: #24201b;
+  box-shadow: 0 14px 60px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #463e34;
+  text-align: center;
+}
+
+.menu-title {
+  z-index: 55;
+  background: radial-gradient(ellipse at 50% 35%, #2c3226 0%, #141611 55%, #070806 100%);
+}
+
+.menu-title .menu-box {
+  background: none;
+  box-shadow: none;
+}
+
+.menu-logo {
+  margin: 0;
+  font: 400 clamp(44px, 9vw, 88px)/1 Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.24em;
+  margin-right: -0.24em;
+  color: #efe4c6;
+  text-shadow: 0 3px 0 #3d3528, 0 0 40px rgba(220, 200, 150, 0.18);
+}
+
+.menu-tag {
+  margin: 0 0 10px;
+  font-style: italic;
+  color: #b9ae94;
+}
+
+/* The title's status line under the tag: the graphics test, or a notice. Empty, it takes no room. */
+.menu-status {
+  max-width: 34em;
+  margin: -8px 0 4px;
+  font: 13px/1.4 system-ui, sans-serif;
+  text-wrap: balance;
+  color: #d4b67c;
+}
+
+.menu-status:empty {
+  display: none;
+}
+
+.menu-heading {
+  margin: 0;
+  font: 400 30px Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.06em;
+  color: #f2e8cc;
+}
+
+.menu-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
+/* An in-page "are you sure" in place of a menu's buttons (M8). */
+.menu-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-confirm[hidden],
+.menu-row[hidden] {
+  display: none;
+}
+
+.menu-confirm-text {
+  margin: 0;
+  color: #f2e8cc;
+}
+
+.menu-button {
+  min-width: 130px;
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 4px;
+  background: #3e3830;
+  color: #f0e2b8;
+  cursor: pointer;
+  font: 15px system-ui, sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.menu-button:hover:not(:disabled),
+.menu-button:focus-visible {
+  background: #544c40;
+  outline: none;
+}
+
+.menu-button.menu-primary {
+  background: #6b5a34;
+  color: #fff3d0;
+}
+
+.menu-button.menu-primary:hover {
+  background: #80693a;
+}
+
+.menu-button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.menu-seed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 14px system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #b9ae94;
+}
+
+.menu-seed {
+  width: 220px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: #15130f;
+  box-shadow: inset 0 0 0 1px #5a5044;
+  color: #f2ead6;
+  font: 16px ui-monospace, Menlo, monospace;
+  text-align: center;
+}
+
+.menu-seed:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px #a8925a;
+}
+
+.menu-seed::placeholder {
+  color: #7a705e;
+  font-style: italic;
+}
+
+.menu-seed-text {
+  margin: 0;
+  font: 14px ui-monospace, Menlo, monospace;
+  color: #b9ae94;
+  -webkit-user-select: all; /* Safari reads only the prefixed one, and touch mode sets it to none on html/body */
+  user-select: all;
+  cursor: text;
+}
+
+.menu-controls {
+  margin: 6px 0 0;
+  max-width: 34em;
+  text-wrap: balance; /* when the reminder wraps, two even lines rather than one word alone */
+  font: 12px/1.6 system-ui, sans-serif;
+  color: #8f8570;
+}
+
+/* The title's save slots: one row each, the label on the left and its buttons on the right, a line under them for a
+   refused import. */
+.menu-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.menu-slot {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: rgba(36, 32, 27, 0.72);
+  box-shadow: inset 0 0 0 1px #3a332b;
+}
+
+.menu-slot-label {
+  text-align: left;
+  white-space: nowrap;
+  font: 15px system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: #e8dcc0;
+}
+
+.menu-slot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.menu-slot-buttons .menu-button {
+  min-width: 96px;
+  padding: 8px 14px;
+}
+
+/* New Game or Import over a filled slot, armed: the next tap within 3 s overwrites it. */
+.menu-button.armed,
+.menu-button.armed:hover {
+  background: #7a2e22;
+  color: #ffe8d8;
+}
+
+.menu-slot-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  text-align: left;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #e3a184;
+}
+
+.menu-slot-note[hidden],
+.menu-legacy[hidden] {
+  display: none;
+}
+
+.menu-legacy {
+  margin: 0;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #d4b67c;
+}
+
+/* The first start's Graphics card: over the title, under Settings (which Change settings opens over it). */
+.menu-card {
+  z-index: 58;
+}
+
+.menu-card-text {
+  margin: 0;
+  max-width: 30em;
+  color: #f2e8cc;
+}
+
+/* A line on each preset under the card's own (spec §6.3.2). */
+.menu-card-presets {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  font-size: 14px;
+  color: #cfc6b2;
+}
+
+.menu-card-presets b {
+  color: #f2e8cc;
+}
+
+/* The cover while the graphics context is lost: over every menu, under only the rotate card. */
+.menu-lost {
+  z-index: 95;
+  background: rgba(6, 5, 4, 0.88);
+}
+
+.menu-lost-text {
+  margin: 0;
+  font: italic 22px Georgia, 'Times New Roman', serif;
+  color: #f2e8cc;
+}
+
+/* While a run started from a menu builds (a second or more on a cold start): over every menu, under the lost cover and
+   the rotate card, taking the clicks so the menu under it can't start the run again. */
+.menu-entering {
+  z-index: 90;
+  background: rgba(6, 5, 4, 0.88);
+  cursor: progress;
+}
+
+.menu-entering-text {
+  margin: 0;
+  font: italic 22px Georgia, 'Times New Roman', serif;
+  color: #f2e8cc;
+}
+
+/* Show frame rate: under the mini map (top 52px, 132px square), so it never covers the map (R22q). */
+.fps-counter {
+  position: absolute;
+  z-index: 45;
+  top: calc(52px + 132px + 8px + var(--safe-top));
+  right: calc(10px + var(--safe-right));
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.6);
+  font: 12px/1.35 ui-monospace, Menlo, monospace;
+  color: #e8e0cc;
+  pointer-events: none;
+}
+
+.fps-counter[hidden],
+.fps-counter:empty {
+  display: none;
+}
+
+/* Touch: the map is under Journal and Pause (top 110px, 104px square); the counter goes under the map. */
+html.touch-input .fps-counter {
+  top: calc(52px + 48px + 10px + 104px + 8px + var(--safe-top));
+}
+
+/* Import's file input: out of sight, but not display:none, which some mobile browsers will not open a picker for. */
+.menu-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The pause menu fades in after a moment, so the frame or two before a granted lock never flashes it. */
+.menu-pause {
+  cursor: pointer;
+  animation: menu-in 0.18s ease-out 0.12s both;
+}
+
+.menu-pause .menu-box {
+  cursor: default;
+}
+
+@keyframes menu-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.menu-settings {
+  z-index: 60;
+  align-items: flex-start;
+}
+
+/* While Settings' Test again measures, its test scene draws on the page's one canvas: the panel's backdrop is the .menu
+   one made opaque, so no scene shows through. */
+html.gfx-testing .menu-settings {
+  background: #060504;
+}
+
+/* Settings carries the whole key list, so it scrolls on short windows (the mouse is free in every menu), and by
+   finger in touch mode. One width for every tab, wide enough for Graphics' two columns, and never wider or taller
+   than the menu layer inside that layer's padding (and so the safe areas). Its top is where a full-height (720px) box
+   would start, centred, so the tabs stay put when the tab, and with it the box's height, changes. Its edge is a real
+   border, so what scrolls under the tabs is clipped inside it. */
+.menu-settings-box {
+  box-sizing: border-box;
+  width: min(900px, 100%);
+  max-width: none;
+  max-height: min(720px, 100%);
+  margin-top: max(0px, calc((100 * var(--vh) - 32px - var(--safe-top) - var(--safe-bottom) - 720px) / 2));
+  border: 2px solid #463e34;
+  box-shadow: 0 14px 60px rgba(0, 0, 0, 0.7);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menu-controls-section {
+  width: 100%;
+  margin-top: 6px;
+  text-align: left;
+}
+
+.menu-subheading {
+  margin: 4px 0 8px;
+  font: 600 14px system-ui, sans-serif;
+  letter-spacing: 0.03em;
+  color: #b9ae94;
+}
+
+.menu-keys {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font: 14px system-ui, sans-serif;
+}
+
+.menu-key {
+  justify-self: start;
+  align-self: start;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #3a332a;
+  box-shadow: inset 0 0 0 1px #5a5042;
+  font: 13px ui-monospace, Menlo, monospace;
+  color: #efe4c6;
+  white-space: nowrap;
+}
+
+.menu-key-action {
+  margin: 0;
+  color: #d8cdb2;
+}
+
+.menu-setting {
+  display: grid;
+  grid-template-columns: 11em 200px 4em;
+  align-items: center;
+  gap: 12px;
+  font: 15px system-ui, sans-serif;
+  text-align: left;
+}
+
+.menu-slider {
+  width: 200px;
+  accent-color: #a8925a;
+}
+
+.menu-check {
+  justify-self: start;
+  width: 18px;
+  height: 18px;
+  accent-color: #a8925a;
+}
+
+.menu-value {
+  font: 14px ui-monospace, Menlo, monospace;
+  color: #b9ae94;
+}
+
+/* Settings' tabs: Game, Controls, Graphics and Sound. They stay at the top of the panel while a long tab scrolls under
+   them, on the panel's own colour: stuck, they sit up against its border (the box's top padding, 28px), with the
+   room above the buttons theirs; unstuck, the negative margin keeps them where they were. */
+.menu-tabs {
+  position: sticky;
+  top: -28px;
+  z-index: 1;
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: -10px;
+  padding: 14px 0 6px;
+  background: #24201b;
+}
+
+.menu-tabs button {
+  min-width: 96px;
+  padding: 7px 18px;
+  border: 0;
+  border-radius: 4px;
+  background: #2e2923;
+  color: #9d927b;
+  cursor: pointer;
+  font: 14px system-ui, sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.menu-tabs button:hover {
+  background: #3e3830;
+  color: #d8cdb2;
+}
+
+.menu-tabs button:focus-visible,
+.gfx-presets .menu-button:focus-visible {
+  outline: 2px solid #a8925a;
+  outline-offset: 2px;
+}
+
+.menu-tabs button[aria-selected='true'] {
+  background: #3e3830;
+  color: #f0e2b8;
+  box-shadow: inset 0 -2px 0 #a8925a;
+}
+
+/* A tab's settings: the rows down the middle, as the panel had them before it had tabs. */
+.menu-tabs ~ [role='tabpanel'] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+}
+
+.menu-tabs ~ [role='tabpanel'][hidden] {
+  display: none;
+}
+

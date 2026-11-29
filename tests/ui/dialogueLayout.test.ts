@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { STYLES } from './css';
 
 // The talk panel's touch layout, pinned in the stylesheet (Node has no layout engine; the numbers were checked in a
 // browser at 844x390 with a 21 px bottom safe area): all four replies of a node show without scrolling, and the close
 // control never sits over a line or a reply.
 
-const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+const css = STYLES;
 
 /** The declarations of every rule with exactly this selector, at any depth, later ones over earlier. */
 function rule(selector: string): Record<string, string> {

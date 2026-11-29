@@ -1,0 +1,242 @@
+/* Touch mode: the controls over the view, under the journal (z 5) and the HUD (z 6). The layer takes every finger:
+   the left 45% walks with a floating stick, the rest looks, and the buttons take their own. */
+.touch {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch[hidden] {
+  display: none;
+}
+
+/* The stick's ring, centred where the thumb landed (its transform), and the knob at the push. Its radius, --stick-r,
+   is CONFIG.TOUCH.stickRadius, set by TouchSource: the ring is full tilt, so the knob's travel ends on it. */
+.touch-stick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(2 * var(--stick-r));
+  height: calc(2 * var(--stick-r));
+  margin: calc(-1 * var(--stick-r)) 0 0 calc(-1 * var(--stick-r));
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid rgba(242, 234, 214, 0.4);
+  background: rgba(10, 8, 6, 0.22);
+  pointer-events: none;
+}
+
+.touch-stick[hidden] {
+  display: none;
+}
+
+.touch-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: rgba(242, 234, 214, 0.55);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.touch-button {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(10, 8, 6, 0.5);
+  box-shadow: inset 0 0 0 2px rgba(242, 234, 214, 0.35);
+  color: #f2ead6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  font: 600 11px system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-button.down {
+  background: rgba(242, 234, 214, 0.28);
+}
+
+/* Use: large, bottom right, inside the safe area, labelled with what it does. Dimmed, it does nothing. */
+.touch-use {
+  right: calc(20px + var(--safe-right));
+  bottom: calc(20px + var(--safe-bottom));
+  width: 84px;
+  height: 84px;
+  font-size: 15px;
+}
+
+.touch-use.dim {
+  opacity: 0.35;
+}
+
+/* Crouch, over Use: Crouch or Stand, as a tap would do. */
+.touch-crouch {
+  right: calc(20px + 12px + var(--safe-right));
+  bottom: calc(20px + 84px + 14px + var(--safe-bottom));
+  width: 60px;
+  height: 60px;
+}
+
+/* Lantern, beside Use on its left. */
+.touch-lantern {
+  right: calc(20px + 84px + 16px + var(--safe-right));
+  bottom: calc(20px + 12px + var(--safe-bottom));
+  width: 60px;
+  height: 60px;
+}
+
+/* Journal and Pause: top right, under the pages count. */
+.touch-journal,
+.touch-pause {
+  top: calc(52px + var(--safe-top));
+  width: 48px;
+  height: 48px;
+  font-size: 10px;
+}
+
+.touch-pause {
+  right: calc(10px + var(--safe-right));
+}
+
+.touch-journal {
+  right: calc(10px + 48px + 10px + var(--safe-right));
+}
+
+/* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
+.touch-mode .mini-map {
+  top: calc(52px + 48px + 10px + var(--safe-top));
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* A page closes on a tap anywhere. */
+.touch-mode .page-overlay {
+  pointer-events: auto;
+}
+
+/* The board closes on a tap on its sheet, which stands clear of the buttons on the right (as the journal's book does);
+   the view round it still walks and looks. */
+.touch-mode .chart-board {
+  padding-right: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
+}
+
+.touch-mode .chart-board-sheet {
+  pointer-events: auto;
+  /* Never smaller than 12px: what does not fit scrolls, and a drag to scroll never closes it (ChartBoardPanel). */
+  font-size: max(12px, calc(15px * var(--fit)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+/* A toast keeps clear of the mini map (104px square, 114px in from the edge) on either side of the middle. */
+.touch-mode .toast {
+  --toast-gutter: calc(114px + 8px + var(--safe-right));
+}
+
+.touch-mode .chart-board-keys {
+  display: none;
+}
+
+.touch-mode .chart-board-tap {
+  display: block;
+}
+
+/* The book clears the buttons on the right (Use and Lantern beside it, Journal and Pause above), so while it is open
+   none of them hides under it. */
+.touch-mode .journal {
+  --gutter: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
+  --book: min(900px, calc(100vw - var(--gutter) - 22px - var(--safe-left) - 36px));
+  padding-right: var(--gutter);
+}
+
+/* The pen's journal takes every finger, so the controls under it rest until Done. */
+.touch-mode .journal.drawing {
+  pointer-events: auto;
+}
+
+/* The pages and the people scroll by finger, so the hint text and the cards keep their normal size. */
+.touch-mode .journal-people,
+.touch-mode .journal-pages,
+.touch-mode .journal-schedule {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+/* Touch mode held upright: the card is over everything, the menus too, and takes every finger. A tap on it asks for
+   full screen and the landscape lock (rotateGate.ts). */
+.rotate-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  padding: calc(24px + var(--safe-top)) calc(24px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left));
+  box-sizing: border-box;
+  background: radial-gradient(ellipse at 50% 40%, #2c3226 0%, #141611 55%, #070806 100%);
+  color: #efe4c6;
+  text-align: center;
+  font: italic 22px/1.4 Georgia, 'Times New Roman', serif;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.rotate-gate[hidden] {
+  display: none;
+}
+
+/* The smaller line under the ask, for a device whose rotation lock keeps it upright. */
+.rotate-note {
+  margin-top: 12px;
+  font: 15px/1.4 system-ui, sans-serif;
+  opacity: 0.7;
+}
+
+/* A phone, drawn in CSS, that turns on its side and back. */
+.rotate-phone {
+  position: relative;
+  width: 44px;
+  height: 78px;
+  border: 3px solid currentColor;
+  border-radius: 10px;
+  animation: rotate-phone 2.6s ease-in-out infinite;
+}
+
+/* Its home bar, so it reads as a phone and not a box. */
+.rotate-phone::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 14px;
+  height: 3px;
+  margin-left: -7px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+@keyframes rotate-phone {
+  0%, 25% { transform: rotate(0deg); }
+  55%, 85% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+

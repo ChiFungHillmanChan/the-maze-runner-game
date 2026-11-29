@@ -1,0 +1,346 @@
+/* Settings → Graphics (design §6.2, after its mockup): this computer, the presets, the load bar, then a row per
+   setting, two columns where there is room. */
+.gfx {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  font: 14px/1.4 system-ui, sans-serif;
+  color: #d8cdb2;
+}
+
+.gfx p {
+  margin: 0;
+}
+
+.gfx-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-radius: 5px;
+  background: #1b1814;
+  box-shadow: inset 0 0 0 1px #3a332b;
+}
+
+.gfx-device-name b {
+  color: #f0e2b8;
+  font-weight: 600;
+}
+
+.gfx-device-line {
+  font-size: 13px;
+  color: #b9ae94;
+}
+
+.gfx-device .menu-button {
+  min-width: 0;
+  padding: 8px 16px;
+  font-size: 14px;
+}
+
+.gfx-presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.gfx-presets .menu-button {
+  min-width: 96px;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+
+.gfx-presets .menu-button[aria-pressed='true'] {
+  background: #6b5a34;
+  color: #fff3d0;
+}
+
+.gfx .gfx-preset-line {
+  margin-top: -4px;
+  text-align: center;
+  font-size: 13px;
+  color: #b9ae94;
+}
+
+/* Settings this session stepped down to keep the game smooth, each with its Undo. */
+.gfx-lowered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: rgba(107, 90, 52, 0.22);
+  box-shadow: inset 0 0 0 1px #6b5a34;
+  font-size: 13px;
+  color: #e8dcc0;
+}
+
+.gfx-lowered[hidden],
+.gfx-load[hidden] {
+  display: none;
+}
+
+.gfx-lowered-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #f0e2b8;
+}
+
+.gfx-undo {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: #3e3830;
+  color: #f0e2b8;
+  cursor: pointer;
+  font: 13px system-ui, sans-serif;
+}
+
+.gfx-undo:hover,
+.gfx-undo:focus-visible {
+  background: #544c40;
+  outline: none;
+}
+
+/* How hard the preset works this computer, from the test: the bar's right end is where it starts to stutter. */
+.gfx-load {
+  font-size: 13px;
+  color: #b9ae94;
+}
+
+.gfx-load-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.gfx-load-row b {
+  color: #f0e2b8;
+}
+
+.gfx-estimate {
+  margin-left: 2px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #332d26;
+  color: #b9ae94;
+  font: 600 10.5px system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
+.gfx-load-bar {
+  position: relative;
+  height: 10px;
+  margin: 6px 0 4px;
+  border-radius: 5px;
+  background: #15130f;
+  box-shadow: inset 0 0 0 1px #3a332b;
+  overflow: hidden;
+}
+
+.gfx-load-bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  background: #e8e0cc;
+  opacity: 0.5;
+}
+
+.gfx-load-fill {
+  height: 100%;
+  border-radius: 5px;
+  background: #7fae6a;
+  transition: width 0.25s, background-color 0.25s;
+}
+
+.gfx-load-fill[data-level='tight'] {
+  background: #d6b25e;
+}
+
+.gfx-load-fill[data-level='over'] {
+  background: #d9735e;
+}
+
+.gfx-rows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 26px;
+}
+
+@media (max-width: 860px) {
+  .gfx-rows {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gfx-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start; /* a row beside a taller one keeps its hint under its name */
+  align-items: center;
+  gap: 2px 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid #332d26;
+}
+
+.gfx-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 15px;
+  color: #efe4c6;
+}
+
+.gfx-hint {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  color: #8f8570;
+}
+
+/* Cost tags, coloured by what a setting costs. */
+.gfx-cost {
+  padding: 2px 6px;
+  border-radius: 3px;
+  font: 600 10.5px system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.gfx-cost-light,
+.gfx-cost-power {
+  background: #2c3a26;
+  color: #9fc48a;
+}
+
+.gfx-cost-medium,
+.gfx-cost-memory {
+  background: #3d3522;
+  color: #e0c072;
+}
+
+.gfx-cost-heavy {
+  background: #432622;
+  color: #ee9a86;
+}
+
+/* A setting's levels side by side, the one drawn now lit. */
+.gfx-seg {
+  display: inline-flex;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #4a4236;
+}
+
+.gfx-seg button {
+  padding: 6px 11px;
+  border: 0;
+  background: #2e2923;
+  color: #cfc3a6;
+  cursor: pointer;
+  font: 13px system-ui, sans-serif;
+}
+
+.gfx-seg button + button {
+  box-shadow: -1px 0 0 #4a4236;
+}
+
+.gfx-seg button:hover {
+  background: #3a342c;
+}
+
+.gfx-seg button:focus-visible {
+  outline: 2px solid #a8925a;
+  outline-offset: -2px;
+}
+
+.gfx-seg button[aria-pressed='true'] {
+  background: #6b5a34;
+  color: #fff3d0;
+}
+
+/* A setting this device cannot draw: greyed out, with a line saying why. Its stored level stays lit, dimmed. */
+.gfx-row[data-off='true'] .gfx-name,
+.gfx-row[data-off='true'] .gfx-hint {
+  opacity: 0.55;
+}
+
+.gfx-row[data-off='true'] .gfx-seg {
+  opacity: 0.45;
+}
+
+.gfx-row[data-off='true'] .gfx-seg button {
+  cursor: not-allowed;
+}
+
+.gfx-row[data-off='true'] .gfx-seg button:hover {
+  background: #2e2923;
+}
+
+.gfx-row[data-off='true'] .gfx-seg button[aria-pressed='true']:hover {
+  background: #6b5a34;
+}
+
+.gfx-note {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  font-style: italic;
+  color: #c8a86a;
+}
+
+.gfx-note[hidden] {
+  display: none;
+}
+
+/* Render resolution: Dynamic, then the scale's slider and its value. */
+.gfx-res {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #cfc3a6;
+}
+
+.gfx-res label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.gfx-res input {
+  margin: 0;
+  accent-color: #a8925a;
+}
+
+.gfx-res input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+}
+
+.gfx-res input[type='range'] {
+  width: 110px;
+}
+
+.gfx-pct {
+  min-width: 3.4em;
+  text-align: right;
+  font: 13px ui-monospace, Menlo, monospace;
+  color: #b9ae94;
+}
+

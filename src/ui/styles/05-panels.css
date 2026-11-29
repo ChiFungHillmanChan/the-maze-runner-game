@@ -1,0 +1,290 @@
+/* A page, read in full. */
+.page-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  box-sizing: border-box;
+}
+
+.page-overlay[hidden] {
+  display: none;
+}
+
+.page-sheet {
+  width: min(440px, 80vw);
+  padding: 26px 32px 18px;
+  background: #e6d6b2;
+  color: #2a1d12;
+  border-radius: 3px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
+  font: italic 17px/1.5 Georgia, 'Times New Roman', serif;
+  transform: rotate(-1deg);
+}
+
+.page-title {
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-style: normal;
+  opacity: 0.7;
+}
+
+.page-glyph {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 2px;
+}
+
+.page-glyph canvas {
+  width: 96px;
+  height: 96px;
+}
+
+.page-code {
+  text-align: center;
+  font-size: 13px;
+  font-style: normal;
+  opacity: 0.65;
+  margin-bottom: 12px;
+}
+
+.page-close {
+  margin-top: 14px;
+  text-align: right;
+  font: 12px system-ui, sans-serif;
+  opacity: 0.55;
+}
+
+/* The Chart House board, read where it hangs: a pinned sheet over the view, clear of the HUD's top row. It holds nobody
+   still, so on a desktop it takes no pointer. Over the touch layer (z 4); the journal, later in the layer at the same
+   z, opens over it. ChartBoardPanel shrinks its text (--board-fit) until every line fits the sheet; on a phone or a
+   short screen it stops at a 12px floor and the sheet scrolls instead (the touch rule and the short-screen rule). */
+.chart-board {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The top is the HUD row (to 56px) and the strip a two-line toast stands in over the sheet (about 72px). */
+  padding: calc(128px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+  box-sizing: border-box;
+}
+
+.chart-board[hidden] {
+  display: none;
+}
+
+.chart-board-sheet {
+  --fit: var(--board-fit, 1);
+  width: min(560px, 86vw);
+  max-height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 18px 26px 12px;
+  background: #ddd0ac;
+  color: #2a1d12;
+  border-radius: 2px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
+  font: calc(15px * var(--fit)) / 1.4 Georgia, 'Times New Roman', serif;
+}
+
+.chart-board-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.chart-board-line {
+  margin-bottom: 0.45em;
+}
+
+.chart-board-foot {
+  margin-top: 10px;
+  text-align: right;
+  font: 12px system-ui, sans-serif;
+  opacity: 0.55;
+}
+
+/* The keys on a desktop, the tap in touch mode. */
+.chart-board-tap {
+  display: none;
+}
+
+/* The exit panel takes the mouse, so it is the one overlay that receives pointer events. */
+.exit-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+
+.exit-panel[hidden] {
+  display: none;
+}
+
+.exit-panel-box {
+  padding: 20px 24px;
+  border-radius: 6px;
+  background: #2a2622;
+  box-shadow: 0 10px 50px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #4a4238;
+  text-align: center;
+}
+
+.exit-title {
+  margin-bottom: 14px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: #b8ae98;
+}
+
+/* The code from the player's own pages, on a strip of paper above the dials (M7). */
+.exit-strip {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin: 0 auto 14px;
+  padding: 6px 12px 16px;
+  width: max-content;
+  border-radius: 3px;
+  background: #d9c9a3;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.exit-strip-cell {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-strip-cell canvas {
+  width: 30px;
+  height: 30px;
+}
+
+.exit-strip-n {
+  position: absolute;
+  bottom: -13px;
+  font-size: 10px;
+  color: #2a1d12;
+  opacity: 0.6;
+}
+
+.exit-slots {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.exit-slot {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #15130f;
+  box-shadow: inset 0 0 0 2px #5a5044, 0 0 12px rgba(138, 232, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-slot canvas,
+.exit-key canvas {
+  width: 36px;
+  height: 36px;
+}
+
+.exit-keys {
+  display: grid;
+  grid-template-columns: repeat(6, 52px);
+  gap: 8px;
+  justify-content: center;
+}
+
+.exit-key,
+.exit-action {
+  border: 0;
+  border-radius: 4px;
+  background: #3e3830;
+  color: #f0e2b8;
+  cursor: pointer;
+  font: 14px system-ui, sans-serif;
+}
+
+.exit-key {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-key:hover,
+.exit-action:hover {
+  background: #544c40;
+}
+
+.exit-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.exit-action {
+  padding: 8px 22px;
+}
+
+.exit-panel.buzz .exit-panel-box {
+  animation: buzz 0.45s linear;
+}
+
+.exit-panel.buzz .exit-slot {
+  box-shadow: inset 0 0 0 2px #e0483a, 0 0 16px rgba(224, 72, 58, 0.7);
+}
+
+.exit-panel.won .exit-slot {
+  box-shadow: inset 0 0 0 2px #ffe08a, 0 0 22px rgba(255, 224, 138, 0.9);
+}
+
+@keyframes buzz {
+  0%, 100% { transform: translateX(0); }
+  15%, 55% { transform: translateX(-9px); }
+  35%, 75% { transform: translateX(9px); }
+}
+
+/* The fade to black (sleeping, being caught), over everything but the debug panel. */
+.fade {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+
+.fade-caption {
+  font: italic 32px Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.08em;
+  color: #c8c0b0;
+}
+
+.fade[hidden] {
+  display: none;
+}
+

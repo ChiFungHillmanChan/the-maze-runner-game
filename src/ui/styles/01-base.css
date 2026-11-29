@@ -1,0 +1,108 @@
+/* The safe areas (the notch and the home bar) as tokens, so every edge reads one name. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* 1% of the viewport's height: on phones, of the height the browser's own bars leave (dvh), where supported. */
+  --vh: 1vh;
+}
+
+@supports (height: 1dvh) {
+  :root {
+    --vh: 1dvh;
+  }
+}
+
+/* No pull-to-refresh or double-tap zoom. */
+html, body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  background: #000;
+  color: #e8e0cc;
+  font-family: system-ui, sans-serif;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+/* Touch mode (main.ts keeps .touch-input on <html> in step with it): no text selection or long-press callout. Without
+   it, text selects as on a desktop. */
+html.touch-input,
+html.touch-input body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* The seed field still takes text. */
+input {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#app, #ui {
+  position: fixed;
+  inset: 0;
+}
+
+/* The game surface: a finger on the view never scrolls, zooms or selects. */
+#app {
+  touch-action: none;
+}
+
+#app canvas {
+  display: block;
+  cursor: pointer;
+}
+
+#ui {
+  pointer-events: none;
+}
+
+/* One run's HUD, journal and overlays; it forms no stacking context, so the menus stack above all of it. */
+.game-ui {
+  position: absolute;
+  inset: 0;
+}
+
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: rgba(255, 248, 230, 0.8);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+}
+
+.debug {
+  position: absolute;
+  z-index: 40;
+  top: calc(8px + var(--safe-top));
+  left: calc(8px + var(--safe-left));
+  padding: 6px;
+  border-radius: 4px;
+  background: rgba(10, 8, 6, 0.6);
+  font: 12px/1.35 ui-monospace, Menlo, monospace;
+  color: #e8e0cc;
+}
+
+.debug canvas {
+  display: block;
+  width: 248px;
+  height: 248px;
+}
+
+.debug pre {
+  margin: 6px 0 0;
+  font: inherit;
+}
+
+.debug-keys {
+  color: #b8ae98;
+}
+

@@ -1,0 +1,51 @@
+/* Phase 4, the cutscene player (game/cutscene): the touch layer while a scene plays (ui/touchControls, `touch-filming`).
+   Only the Skip button is up: a clear target over the scene's own skip hint and ring (ui/cutscene, which takes no
+   touches, so a finger there lands on it). The stick, the look and every other button are gone, so nothing under the
+   ring can be pressed by mistake. Out of a scene Skip is not there at all.
+   The ring and the target sit on one line, at every size: `max(bar, subs, 52px) + 6px` up from the bottom, where the
+   bar is the letterbox's height as the overlay draws it and subs how far up the subtitle rows reach (Game showScene
+   keeps both on the run's UI). So the ring rises over a long subtitle rather than sit on it, and the target follows it.
+   The ring is 30px tall, right 14px in, its label to its left; the target runs 18px past it above and below. */
+.cutscene-skip {
+  bottom: calc(max(var(--cutscene-bar, 0px), var(--cutscene-subs, 0px), 52px) + 6px);
+}
+
+.touch-skip {
+  display: none;
+}
+
+.touch.touch-filming > :not(.touch-skip) {
+  display: none;
+}
+
+.touch.touch-filming > .touch-skip {
+  display: block;
+  right: calc(2px + var(--safe-right));
+  bottom: calc(max(var(--cutscene-bar, 0px), var(--cutscene-subs, 0px), 52px) + 6px - 18px);
+  width: 168px;
+  height: 66px;
+  border-radius: 33px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.touch.touch-filming > .touch-skip.down {
+  background: rgba(242, 234, 214, 0.12);
+}
+
+/* A scene is filmed, not aimed: no crosshair over it while it plays. A say line in play keeps it (the overlay is up for
+   that too, but not `filming`). */
+.game-ui:has(> .cutscene.filming:not([hidden])) > .crosshair {
+  display: none;
+}
+
+/* The black a scene that ended faded leaves over the world as it clears (game/cutscene HANDBACK_FADE): over the
+   cutscene overlay (z 18), so a scene starting under it fades up too, and under the blackout's veil (z 20). */
+.cutscene-handback {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
