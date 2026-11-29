@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
 import type { PropView } from '../story/beat';
+import { propLooks } from './cutscene/propLooks';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
@@ -230,6 +231,12 @@ export class StoryPropsView {
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
   /**
+   * Look C's materials for the props' bodies (graphics' cutscene/propLooks: the maze's dressed stone, the base's
+   * timber, the yard's bark), and their hidden twins, in the scene from construction so the run's compile and both
+   * warms build every program a prop will wear. The core and the lit trap keep their own (`body` is null for them).
+   */
+  private readonly looks = propLooks();
+  /**
    * Made as partsMaterial is (smooth, DoubleSide), so it keys the program the props shown from the start already built:
    * the core is first drawn mid-scene (the burn's drop), past the run's compile. Its crystals carry face normals, so
    * they stay faceted. Roughness and the emissive are uniforms.
@@ -238,11 +245,31 @@ export class StoryPropsView {
     vertexColors: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: CORE_EMISSIVE, side: THREE.DoubleSide,
   });
   private readonly glowPlanes = crossedPlanes();
+  /** One material per glow in LOOKS, all made with the view, so setGlow never makes one mid-scene. */
   private readonly glowMaterials = new Map<Glow, THREE.MeshBasicMaterial>();
+  /**
+   * A hidden twin on the glow planes for each glow material, in the scene from construction: the core's glow first
+   * shows at a beat (the core door's socket), past the run's compile, and its program linked there (W-C1's
+   * story-programs). With its twin in, the run's compile and the main warm build it at the start.
+   */
+  private readonly glowWarm = new THREE.Group();
 
   constructor(private readonly scene: THREE.Scene) {
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
+    scene.add(this.looks.warm);
+    this.glowWarm.name = 'storyGlowWarm';
+    for (const looks of Object.values(LOOKS)) {
+      for (const look of Object.values(looks)) {
+        if (!look.glow || this.glowMaterials.has(look.glow)) continue;
+        const mat = glowMaterial(look.glow.color, look.glow.opacity);
+        this.glowMaterials.set(look.glow, mat);
+        const twin = new THREE.Mesh(this.glowPlanes, mat);
+        twin.visible = false;
+        this.glowWarm.add(twin);
+      }
+    }
+    scene.add(this.glowWarm);
   }
 
   /**
@@ -259,7 +286,7 @@ export class StoryPropsView {
       if (!look) continue;
       const key = p.key ?? p.id;
       this.shown.add(key);
-      this.show(this.entry(key, p.id), look, p);
+      this.show(this.entry(key, p.id), look, p, p.id);
       if (look.light !== undefined) {
         burn = look.light;
         this.burnLight.position.set(p.x, TRAP_LIGHT_Y, p.z);
@@ -283,13 +310,16 @@ export class StoryPropsView {
     return e;
   }
 
-  private show(e: Entry, look: Look, p: PropView): void {
+  private show(e: Entry, look: Look, p: PropView, kind: Kind): void {
     let geo = this.geometries.get(look);
     if (!geo) {
       geo = mergeParts(look.parts());
       this.geometries.set(look, geo);
     }
     e.body.geometry = geo;
+    // Each show, from the state: one entry runs the trap set, lit, burnt (bark, its parts, bark). A swap between
+    // programs the build compiled compiles nothing.
+    e.body.material = this.looks.body(kind, p.state) ?? (kind === 'core' ? this.coreMaterial : this.plain);
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, 0, p.z);
     e.group.rotation.y = p.yaw;
@@ -302,11 +332,7 @@ export class StoryPropsView {
       if (e.glow) e.glow.visible = false;
       return;
     }
-    let mat = this.glowMaterials.get(look.glow);
-    if (!mat) {
-      mat = glowMaterial(look.glow.color, look.glow.opacity);
-      this.glowMaterials.set(look.glow, mat);
-    }
+    const mat = this.glowMaterials.get(look.glow)!; // every glow's material is made with the view
     if (!e.glow) {
       e.glow = new THREE.Mesh(this.glowPlanes, mat);
       e.glow.name = 'storyGlow';
@@ -327,6 +353,9 @@ export class StoryPropsView {
     this.blank.dispose();
     this.burnLight.removeFromParent();
     this.burnLight.dispose();
+    this.looks.warm.removeFromParent();
+    this.looks.dispose();
+    this.glowWarm.removeFromParent();
     this.plain.dispose();
     this.coreMaterial.dispose();
     this.glowPlanes.dispose();
