@@ -105,6 +105,19 @@ export const FLOWER = { every: 12, patch: 0.55, noise: 0.2, clear: 1.6, head: 0.
  */
 export const MASK_CUT = [0.45, 0.5] as const;
 
+/**
+ * The trodden mask's share (render/base/trodden: the guide trail's prints, stamped as pure/trodden's soft discs, a half
+ * at their radius), as the shader samples it at the blade's foot, is cut: none below TROD_CUT[0], whole by TROD_CUT[1].
+ * Its middle is the stamp's half, so the worn path's edge is about the disc's radius from the prints' line, and whole
+ * along it, however the 1.25 m texels fall.
+ */
+export const TROD_CUT = [0.4, 0.6] as const;
+/**
+ * A trodden blade is pressed down to this share of its height (and its sway in the wind with it), its bend kept: so it
+ * lies over, short and slanting, and the prints show between the blades along the worn path.
+ */
+export const TROD_HEIGHT = 0.25;
+
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 /** GLSL's smoothstep. */
 const smoothstep = (a: number, b: number, x: number): number => {
@@ -217,12 +230,28 @@ export function grownShare(own: number, sampled: number): number {
 }
 
 /**
- * A blade's height in metres: (least + more × patch) × share × fade, patch its seed's own 0..1, share the cut mask's
- * (maskShare), fade bladeFade's.
- *   GLSL: float height = (LEAST + MORE * aSeed.z) * grow;   // grow = share * fade
+ * How trodden a blade's foot is, 0..1, from the trodden mask's share sampled there: the cut of TROD_CUT (see there).
+ *   GLSL: float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);
  */
-export function bladeHeight(patch: number, share: number, fade: number): number {
-  return (BLADE.least + BLADE.more * patch) * share * fade;
+export function troddenShare(sampled: number): number {
+  return smoothstep(TROD_CUT[0], TROD_CUT[1], sampled);
+}
+
+/**
+ * What a blade trodden `trod` (troddenShare's) keeps of its height and its sway: all of it untrodden, TROD_HEIGHT trodden.
+ *   GLSL: float gPress = mix(1.0, TROD_HEIGHT, gTrod);
+ */
+export function trodPress(trod: number): number {
+  return 1 + (TROD_HEIGHT - 1) * trod;
+}
+
+/**
+ * A blade's height in metres: (least + more × patch) × share × fade × press, patch its seed's own 0..1, share the cut
+ * mask's (maskShare), fade bladeFade's, press trodPress's of how trodden it is (none: 1).
+ *   GLSL: float height = (LEAST + MORE * aSeed.z) * grow * gPress;   // grow = share * fade
+ */
+export function bladeHeight(patch: number, share: number, fade: number, trod = 0): number {
+  return (BLADE.least + BLADE.more * patch) * share * fade * trodPress(trod);
 }
 
 const fract = (x: number): number => x - Math.floor(x);
@@ -283,13 +312,13 @@ export function pathDistance(x: number, z: number): number {
 
 /**
  * Whether a blade is a flower: a candidate (one instance in FLOWER.every) of the main tier, flowers on (the density's),
- * where the grass grows (`share`, grownShare's, over 0), in a patch (flowerPatch at least FLOWER.patch) and FLOWER.clear m
- * or more from a path (pathDistance), as the mockup keeps them.
- *   GLSL: if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0)
+ * where the grass grows (`share`, grownShare's, over 0) and is not trodden at all (`trod`, troddenShare's, 0), in a patch
+ * (flowerPatch at least FLOWER.patch) and FLOWER.clear m or more from a path (pathDistance), as the mockup keeps them.
+ *   GLSL: if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0)
  *           gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));
  */
-export function flowerShows(candidate: boolean, near: boolean, flowersOn: boolean, share: number, x: number, z: number): boolean {
-  return candidate && !near && flowersOn && share > 0 && flowerPatch(x, z) >= FLOWER.patch && pathDistance(x, z) >= FLOWER.clear;
+export function flowerShows(candidate: boolean, near: boolean, flowersOn: boolean, share: number, x: number, z: number, trod = 0): boolean {
+  return candidate && !near && flowersOn && share > 0 && trod <= 0 && flowerPatch(x, z) >= FLOWER.patch && pathDistance(x, z) >= FLOWER.clear;
 }
 
 /**
