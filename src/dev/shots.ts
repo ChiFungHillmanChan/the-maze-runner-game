@@ -24,14 +24,13 @@ import { VIEW_FOV } from '../render/scene';
 import type { SceneSite } from '../story/beat';
 import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
-import type { SceneCall, SceneCue } from '../story/scene';
+import { resolveAt, type SceneCall, type SceneCue } from '../story/scene';
 import type { SceneId } from '../story/ids';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { cacheSpot } from '../story/beats/rescue';
 import { exitSites } from '../story/beats/final';
 import { coreDoorSide } from '../core/sealed';
-import { newRun } from '../core/rules';
 import { placeShare } from '../render/maze/pure/shade';
 import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
 import type { World } from '../core/world';
@@ -196,7 +195,7 @@ const endingKeys = (): { out: number; back: number; cut: number } => {
  * finalStart's first beam goes in; ending-out and ending-back are the ending's two camera keys before its cut, and
  * ending-sky is 2 s past the cut.
  */
-export const PART_C_AT: Readonly<Record<PartCView, number>> = {
+const partCMoments = (): Record<PartCView, number> => ({
   'story-stone': sceneFor('rescueFound').camera[1].t + 2,
   'story-slab': cueTime('cacheSettle', 'the slab sound', (c) => c.kind === 'sound' && c.id === 'slab') + 0.4,
   'story-trap-burnt': cueTime('huskBurns', 'the trap burnt', propCue('trap', 'burnt')) + 0.6,
@@ -206,7 +205,8 @@ export const PART_C_AT: Readonly<Record<PartCView, number>> = {
   'ending-out': endingKeys().out,
   'ending-back': endingKeys().back,
   'ending-sky': endingKeys().cut + 2,
-};
+});
+export const PART_C_AT: Readonly<Record<PartCView, number>> = /* @__PURE__ */ partCMoments();
 
 /**
  * Stage 5 Task 9's far views: a Husk at night with the lantern out, 30, 34 and 36 m down a corridor (huskAt, with stage
@@ -2277,17 +2277,17 @@ export function endingSite(exit: ExitPlacement): SceneSite {
 
 /**
  * Where a Part C view puts its scene: its beat's own site, copied by the beat's source line as endingSite copies the
- * ending's (review S12). `rescue` is Ivo's cell and the cache's, as the beat takes them from rescueSite. Walls are
- * night's, on a fresh run: a cache's mouth and the trap's dead end are the same all night.
+ * ending's (review S12). `rescue` is Ivo's cell and the cache's, as the beat takes them from rescueSite (the other views
+ * pass none). `walls` are the ones the view's stand is placed on too: a cache's mouth and the trap's dead end are the same all night.
  */
-export function partCSite(view: PartCView, world: World, rescue: { ivo: number; cache: number }): SceneSite {
+export function partCSite(view: PartCView, world: World, walls: ReturnType<typeof wallsAt>, rescue: { ivo: number; cache: number }): SceneSite {
   const { sealed } = world.base;
   switch (view) {
     case 'story-stone':
     case 'story-slab': // rescue.ts:85-86 (anchors): Ivo's spot (siteSpot, :80) and the cache's (cacheSpot, :73)
-      return { site: { ...cellCenter(rescue.ivo), yaw: 0 }, cache: cacheSpot(wallsAt(world, NIGHT_POINT, newRun()), rescue.cache) };
+      return { site: { ...cellCenter(rescue.ivo), yaw: 0 }, cache: cacheSpot(walls, rescue.cache) };
     case 'story-trap-burnt': // fire.ts:226, as husk-burns places it
-      return { trap: burnEnd(wallsAt(world, NIGHT_POINT, newRun())).trap };
+      return { trap: burnEnd(walls).trap };
     case 'story-socket':
     case 'story-socket-filled': { // fire.ts:37-45 (socketSite's `spot`): the core door's outside cell's anchor, facing the wall
       const side = coreDoorSide(sealed), [ux, uz] = SIDE_UNIT[side], at = anchorOf(sealed.outside, side);
@@ -2295,8 +2295,14 @@ export function partCSite(view: PartCView, world: World, rescue: { ivo: number; 
     }
     case 'story-timber': // final.ts:72-74 (gateSpot): the gate nearest the sealed door, FINAL.gateIn m inside, no crowd
       return { gate: insideGate(nearestGate(sealed.outside), CONFIG.FINAL.gateIn) };
-    default: // final.ts:47, :141
+    case 'ending-out':
+    case 'ending-back':
+    case 'ending-sky': // final.ts:47, :141
       return endingSite(world.exit);
+    default: {
+      const unreachable: never = view;
+      throw new Error(`no site is written for ${String(unreachable)}`);
+    }
   }
 }
 
@@ -2329,10 +2335,40 @@ export function foundStand(walls: ReturnType<typeof wallsAt>, ivo: number): { x:
 
 /** The scene each close-up films (the six before the ending's), and the time of day its beat plays it in. */
 const CLOSE_UPS = ['story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber'] as const satisfies readonly PartCView[];
-const CLOSE_UP_SCENE: Record<(typeof CLOSE_UPS)[number], SceneId> = {
+export const CLOSE_UP_SCENE: Record<(typeof CLOSE_UPS)[number], SceneId> = {
   'story-stone': 'rescueFound', 'story-slab': 'cacheSettle', 'story-trap-burnt': 'huskBurns',
   'story-socket': 'coreDoor', 'story-socket-filled': 'coreDoor', 'story-timber': 'finalStart',
 };
+
+/**
+ * Where the player stands for story-slab: where cacheSettle's beat hands them back, the scene's own `endAt` (PLAYER_OUT out
+ * along the cache's mouth, turned to the slab), resolved on the cache's spot. Its camera refs the cache alone, so the
+ * maze's near detail must be about the cache and not about Ivo's cell, 3 to 8 steps off.
+ */
+export function slabStand(walls: ReturnType<typeof wallsAt>, cache: number): { x: number; z: number; yaw: number } {
+  const end = sceneFor('cacheSettle').endAt;
+  if (!end) throw new Error('cacheSettle hands the player back nowhere');
+  const spot = cacheSpot(walls, cache);
+  const none = (): never => {
+    throw new Error('cacheSettle\'s hand-back is measured from the cache alone');
+  };
+  const { x, z, yaw } = resolveAt(end, { player: spot, npc: none, place: none, site: { cache: spot } });
+  return { x, z, yaw };
+}
+
+/** The clock a close-up is shot at: night, but for the timber, at finalStart's dusk. */
+export const closeUpClock = (view: (typeof CLOSE_UPS)[number]): TimePoint => (view === 'story-timber' ? DUSK_POINT : NIGHT_POINT);
+
+/** Where the player stands for a close-up (the maze's near detail follows them): by its site, or for the rescue's two where their scene's camera is. */
+export function closeUpStand(
+  view: (typeof CLOSE_UPS)[number], walls: ReturnType<typeof wallsAt>, rescue: { ivo: number; cache: number }, site: SceneSite,
+): { x: number; z: number; yaw: number } {
+  if (view === 'story-stone') return foundStand(walls, rescue.ivo);
+  if (view === 'story-slab') return slabStand(walls, rescue.cache);
+  const at = site.trap ?? site.socket ?? site.gate;
+  if (!at) throw new Error(`no place to stand for ${view}`);
+  return { x: at.x, z: at.z, yaw: at.yaw };
+}
 
 /**
  * A Part C close-up: the clock jumped to its beat's time of day (night; dusk for the timber, finalStart's "Dusk."), the
@@ -2340,14 +2376,13 @@ const CLOSE_UP_SCENE: Record<(typeof CLOSE_UPS)[number], SceneId> = {
  * beat's own site (partCSite). The framing is the scene's own camera: the view changes none.
  */
 async function closeUp(game: Game, view: (typeof CLOSE_UPS)[number]): Promise<() => Promise<void>> {
-  await jump(game, view === 'story-timber' ? DUSK_POINT : NIGHT_POINT);
+  await jump(game, closeUpClock(view));
   const walls = wallsAt(game.world, NIGHT_POINT, game.run);
   const rescue = view === 'story-stone' || view === 'story-slab' ? rescueCells(game.world, walls, game.seed) : { ivo: 0, cache: 0 };
   if (!rescue) throw new Error(`no day up to ${RESCUE_DAYS} places a rescue from the north gate's zone`);
-  const site = partCSite(view, game.world, rescue);
-  const spot = site.site ? foundStand(walls, rescue.ivo) : site.trap ?? site.socket ?? site.gate;
-  if (!spot) throw new Error(`no place to stand for ${view}`);
-  stand(game, spot.x, spot.z, spot.yaw, 0);
+  const site = partCSite(view, game.world, walls, rescue);
+  const at = closeUpStand(view, walls, rescue, site);
+  stand(game, at.x, at.z, at.yaw, 0);
   return filmScene(game, { id: CLOSE_UP_SCENE[view], site }, PART_C_AT[view]);
 }
 

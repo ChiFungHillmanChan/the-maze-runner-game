@@ -4,14 +4,14 @@ import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
-import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
+import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  endingSite, ENDING_VIEWS, PART_C_AT, PART_C_VIEWS, rescueCells, foundStand, partCSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
+  endingSite, ENDING_VIEWS, PART_C_AT, PART_C_VIEWS, rescueCells, foundStand, slabStand, closeUpStand, closeUpClock, CLOSE_UP_SCENE, partCSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
   S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
@@ -1526,19 +1526,19 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     const w = createWorld(7), walls = wallsAt(w, NIGHT_TP, freshRun()), rescue = { ivo: 1234, cache: 1240 }; // any two maze cells
     const { sealed } = w.base, [ux, uz] = SIDE_UNIT[coreDoorSide(sealed)], at = anchorOf(sealed.outside, coreDoorSide(sealed));
     const anchors = { site: { ...cellCenter(rescue.ivo), yaw: 0 }, cache: cacheSpot(walls, rescue.cache) }; // rescue.ts:80, :85-86
-    expect(partCSite('story-stone', w, rescue), 'rescue.ts:150').toEqual(anchors); // pinned to the cue by rescue.test.ts:251-254
-    expect(partCSite('story-slab', w, rescue), 'rescue.ts:266').toEqual(anchors);
+    expect(partCSite('story-stone', w, walls, rescue), 'rescue.ts:150').toEqual(anchors); // pinned to the cue by rescue.test.ts:251-254
+    expect(partCSite('story-slab', w, walls, rescue), 'rescue.ts:266').toEqual(anchors);
     const socket = { socket: { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) } }; // fire.ts:37-45
-    expect(partCSite('story-socket', w, rescue), 'fire.ts:202').toEqual(socket); // pinned to the cue by fire.test.ts:423
-    expect(partCSite('story-socket-filled', w, rescue)).toEqual(socket);
+    expect(partCSite('story-socket', w, walls, rescue), 'fire.ts:202').toEqual(socket); // pinned to the cue by fire.test.ts:423
+    expect(partCSite('story-socket-filled', w, walls, rescue)).toEqual(socket);
     const gate = { gate: insideGate(nearestGate(sealed.outside), CONFIG.FINAL.gateIn) }; // final.ts:72-74
-    expect(partCSite('story-timber', w, rescue), 'final.ts:127').toEqual(gate); // final.ts:126-127 cue the finalSave's spot, pinned by final.test.ts:197-199
-    for (const v of ['ending-out', 'ending-back', 'ending-sky'] as const) expect(partCSite(v, w, rescue)).toEqual(exitSites(w.exit)); // final.ts:47, :141
+    expect(partCSite('story-timber', w, walls, rescue), 'final.ts:127').toEqual(gate); // final.ts:126-127 cue the finalSave's spot, pinned by final.test.ts:197-199
+    for (const v of ['ending-out', 'ending-back', 'ending-sky'] as const) expect(partCSite(v, w, walls, rescue)).toEqual(exitSites(w.exit)); // final.ts:47, :141
   });
 
   test("the burnt trap stands where husk-burns puts it: a dead end's centre near the north gate, facing out through its one open side", () => {
     const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun());
-    const site = partCSite('story-trap-burnt', w, { ivo: 0, cache: 0 });
+    const site = partCSite('story-trap-burnt', w, walls, { ivo: 0, cache: 0 });
     expect(Object.keys(site)).toEqual(['trap']);
     const { x, z, yaw } = site.trap!, cell = worldToCell(x, z), open = DIRS.filter((d) => canPass(walls, cell, d));
     expect(open).toHaveLength(1);
@@ -1556,11 +1556,48 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(r).toEqual({ day: 1, zone: 0, ivo: 8759, cache: 9222 }); // pinned: a story change that moves it fails here, not silently in the picture
   });
 
-  test("story-stone and story-slab take their two cells from rescueSite's result: Ivo's spot and the cache's spot of those very cells", () => {
-    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), from = cellIdx(MID, CONFIG.YARD_MIN - 1);
-    const r = rescueCells(w, walls, BENCH_SEED)!, site = rescueSite(w, walls, from, r.zone, BENCH_SEED, r.day)!;
-    for (const v of ['story-stone', 'story-slab'] as const) {
-      expect(partCSite(v, w, r)).toEqual({ site: { ...cellCenter(site.ivo), yaw: 0 }, cache: cacheSpot(walls, site.cache) });
+  test("closeUp is wired to the story's own pieces: the rescue's cells from rescueSite's search, each view's scene its beat's, the timber at dusk and the rest at night, one set of walls for site and stand", () => {
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf('async function closeUp('), text.indexOf('async function endingAt('));
+    expect(body).toContain('rescueCells(game.world, walls, game.seed)');
+    expect(body).toContain('partCSite(view, game.world, walls, rescue)');
+    expect(body).toContain('closeUpStand(view, walls, rescue, site)');
+    expect(body).toContain('await jump(game, closeUpClock(view));');
+    expect(body).toContain('{ id: CLOSE_UP_SCENE[view], site }');
+    expect(CLOSE_UP_SCENE).toEqual({
+      'story-stone': 'rescueFound', 'story-slab': 'cacheSettle', 'story-trap-burnt': 'huskBurns',
+      'story-socket': 'coreDoor', 'story-socket-filled': 'coreDoor', 'story-timber': 'finalStart',
+    });
+    expect(closeUpClock('story-timber')).toEqual({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }); // finalStart: "Dusk."
+    for (const v of ['story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled'] as const) expect(closeUpClock(v)).toEqual(NIGHT_TP);
+  });
+
+  test("partCSite names every view's site has no catch-all that returns a site: a view added later fails to compile, not into the ending's site", () => {
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf('export function partCSite('), text.indexOf('const RESCUE_DAYS'));
+    expect(body).toContain("case 'ending-out':");
+    expect(body).toContain("case 'ending-back':");
+    expect(body).toContain("case 'ending-sky':");
+    expect(body).toContain('const unreachable: never = view;');
+    expect(body).not.toMatch(/default:\s*(\/\/[^\n]*)?\s*return /); // the one default only throws, after the never check
+  });
+
+  test("the close-ups stand the player where their scene's camera needs the maze: story-stone in Ivo's cell, story-slab at the cache where the beat leaves them, the rest at their site", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), r = rescueCells(w, walls, BENCH_SEED)!;
+    const cellsApart = (a: number, b: number): number => Math.max(Math.abs(cellXY(a)[0] - cellXY(b)[0]), Math.abs(cellXY(a)[1] - cellXY(b)[1]));
+    const stone = closeUpStand('story-stone', walls, r, partCSite('story-stone', w, walls, r));
+    expect(worldToCell(stone.x, stone.z)).toBe(r.ivo);
+    const slab = closeUpStand('story-slab', walls, r, partCSite('story-slab', w, walls, r));
+    expect(cellsApart(worldToCell(slab.x, slab.z), r.cache)).toBeLessThanOrEqual(1);
+    expect(cellsApart(r.ivo, r.cache)).toBeGreaterThan(1); // the two views really stand in different places
+    // the beat's own handback: cacheSettle's endAt, PLAYER_OUT out along the mouth from the cache's spot, turned to the slab
+    expect(slab).toEqual(slabStand(walls, r.cache));
+    const spot = cacheSpot(walls, r.cache), out = Math.hypot(slab.x - spot.x, slab.z - spot.z);
+    expect(out).toBeGreaterThan(CONFIG.CELL / 2 - 1);
+    expect(out).toBeLessThan(CONFIG.CELL + 1);
+    for (const v of ['story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber'] as const) {
+      const site = partCSite(v, w, walls, r), at = site.trap ?? site.socket ?? site.gate!;
+      expect(closeUpStand(v, walls, r, site), v).toEqual({ x: at.x, z: at.z, yaw: at.yaw });
     }
   });
 
