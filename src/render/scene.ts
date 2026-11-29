@@ -468,6 +468,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     h: container?.clientHeight || window.innerHeight,
   });
   const applyGraphicsNow = (v: Readonly<GraphicsValues>, scale: number, chosen: Readonly<GraphicsValues> = v): boolean => {
+    // The very values and chosen values applied last, handed back (keep-smooth's scale step, setQuality's scale): a change
+    // of the render scale alone. It moves no tier, no shadows and no route, so nothing new may cast or be drawn, and the
+    // warm in play is not asked for it below. The GraphicsController hands the same objects back only while no value has
+    // changed (its values are never written in place).
+    const scaleAlone = v === lastValues && chosen === lastChosen;
     lastValues = v;
     lastChosen = chosen;
     lastScale = scale;
@@ -482,6 +487,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     sessionSurfaces().setQuality(v.textures);
     told = v;
     for (let i = 0; i < aware.length; i++) aware[i].graphics?.(v);
+    // Once they have (the people's tier, which says who may cast): in play, the warm in play, if v makes a kind new.
+    // Most changes compile nothing (Medium to High keeps the shadows and the route), so nothing else would warm the
+    // people's body depth before a frame draws it (Finish.warmAfterChange, jtidy fix round 2).
+    if (!scaleAlone) finish.warmAfterChange();
     return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {

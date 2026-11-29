@@ -497,22 +497,26 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(drawnInto()).toEqual(fake.renderer.getDrawingBufferSize(buffer).toArray());
   });
 
-  test('R12-8: every draw in a kit.draw has one frame number, the counts reset once, and each kit.draw is one frame more', () => {
+  test('R12-8: every draw in a kit.draw has one frame number, the counts reset once, and each kit.draw is one frame more', async () => {
     const { kit, fake } = rig('high');
     const info = fake.renderer.info as unknown as { autoReset: boolean; resets: number; render: { frame: number } };
     kit.applyGraphics({ ...presetValues('high', DEVICE), ao: false, glow: false }, 1, presetValues('high', DEVICE)); // Smoothing alone
-    const start = info.render.frame, resets = info.resets;
+    // The run's build first, its warms at the end of its task: in play no kind is new, so no warm draw comes before a
+    // frame's (the warm in play a graphics change starts, jtidy fix round 2, has nothing to draw).
+    await kit.compile();
+    await new Promise((go) => setTimeout(go, 0));
+    const start = info.render.frame, resets = info.resets, from = fake.draws.length;
     kit.draw();
-    expect(fake.draws.map((d) => d.frame)).toEqual([start + 1, start + 1]); // the scene, then the output pass
+    expect(fake.draws.slice(from).map((d) => d.frame)).toEqual([start + 1, start + 1]); // the scene, then the output pass
     expect(info.resets).toBe(resets + 1);
     expect(info.render.frame).toBe(start + 1);
     expect(info.autoReset).toBe(true); // as it was, between frames
     kit.draw();
-    expect(fake.draws.slice(2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
+    expect(fake.draws.slice(from + 2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
     expect(info.resets).toBe(resets + 2);
     kit.applyGraphics(presetValues('low', DEVICE), 1); // one draw a frame, counted the same
     kit.draw();
-    expect(fake.draws.slice(4).map((d) => d.frame)).toEqual([start + 3]);
+    expect(fake.draws.slice(from + 4).map((d) => d.frame)).toEqual([start + 3]);
     expect(info.render.frame).toBe(start + 3);
     expect(info.resets).toBe(resets + 3);
   });
