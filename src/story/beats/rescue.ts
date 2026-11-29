@@ -6,11 +6,14 @@ import { isAlive, keepOut, killNpc } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import { grantForecast, runnerStatusOn } from '../../people/runner';
 import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
-import type { Beat, PropView, Pt, SceneSite, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
+import type {
+  Beat, PropView, Pt, SceneSite, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryTarget, StoryUse,
+} from '../beat';
 import { F } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../sites';
 import type { RescueState } from '../state';
+import { homeTarget } from '../targets';
 
 // The rescue (Phase 4, beat 8): a runner, Ivo, does not come home. You find him and his cache, then help him home before
 // the gates shut, or leave him. The outcome is home, lost or left, and it gates Pell's forecast (C13, C14, C15). Its
@@ -357,9 +360,24 @@ const OBJECTIVES: Partial<Record<RescueState['phase'], string>> = {
   free: 'Take Ivo home. He follows once you reach him.',
 };
 
+/**
+ * Where each phase's objective is done, for the guide, once the player knows the place: Ivo where he lies, his cache
+ * (named to them), Ivo waiting there, and home once he follows. Calling has none: finding him is the task.
+ */
+function target(c: StoryCtx, r: RescueState): StoryTarget | null {
+  const at = (p: Pt, label: string): StoryTarget => ({ x: p.x, z: p.z, label, mission: 'rescue' });
+  switch (r.phase) {
+    case 'pinned': return at(siteSpot(r.ivo), 'Ivo');
+    case 'carried': return at(slabPose(c.walls, r.slab), "Ivo's cache");
+    case 'cached': return at(cacheSpot(c.walls, r.cache), "Ivo's cache");
+    case 'free': return hasFlag(c.people, WITH_YOU) ? homeTarget(c.player.cell, 'rescue') : at(cacheSpot(c.walls, r.cache), 'Ivo');
+    default: return null;
+  }
+}
+
 function hud(c: StoryCtx): Partial<StoryHud> {
   const r = c.story.rescue;
-  return r && OBJECTIVES[r.phase] ? { objective: OBJECTIVES[r.phase] } : {};
+  return r && OBJECTIVES[r.phase] ? { objective: OBJECTIVES[r.phase], target: target(c, r) } : {};
 }
 
 /** The stone over him until you free him, and the slab at the cache: drawn aside until the night, shut through it. */

@@ -2,8 +2,9 @@ import { CAST, type NpcId } from '../../people/cast';
 import { hasFlag } from '../../people/state';
 import type { Beat, StoryCtx, StoryCue } from '../beat';
 import { F, mission } from '../ids';
-import { completeMission } from '../missions';
+import { completeMission, missionStatus } from '../missions';
 import { OPENING_SCENES } from '../scenes/opening';
+import { personTarget } from '../targets';
 import { newTour, stepTour, tourRoute, type TourState } from '../tour';
 
 // Beats 1 and 2 (the trailer, then the arrival and Rook's tour): the scene system's proof. Trailer, arrival, then
@@ -40,6 +41,11 @@ function openingBeat(): Beat {
         out.push({ kind: 'scene', id: 'trailer' });
       }
       if (hasFlag(c.people, F.rules)) completeMission(c.people, 'arrival', day);
+    },
+    /** Rook, to hear the rules from, for the guide while the arrival is open. */
+    hud(c) {
+      const rook = missionStatus('arrival', c.people.story.flags, c.tp.day) === 'open' ? personTarget(c, 'rook', 'arrival') : null;
+      return rook ? { target: rook } : {};
     },
   };
 }
