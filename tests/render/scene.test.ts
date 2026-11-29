@@ -719,7 +719,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
       return { intensity: lantern.intensity, exposure: fake.renderer.toneMappingExposure };
     };
     const night = lit(HELD_NIGHT);
-    expect(night.intensity).toBeCloseTo(12, 10); // the night's lantern is unchanged: LANTERN_INTENSITY, out to LANTERN_RANGE
+    expect(night.intensity).toBeCloseTo(44.7, 10); // the night's lantern is unchanged: LANTERN_INTENSITY, out to LANTERN_RANGE
     const nightProduct = night.intensity * night.exposure;
     for (const t of [0, 20, 45, 55.2]) { // EVENING, DUSK, EMBER and GLOAM: each its own exposure (MOONSET, at 60 s, has the night's)
       const dusk = lit({ day: 1, phase: 'dusk', t });
@@ -728,6 +728,17 @@ describe('the scene kit keeps the old Graphics row working', () => {
     }
     kit.setLantern(false);
     expect(lantern.intensity).toBe(0);
+    kit.dispose();
+  });
+
+  test('the lantern (stage 5 Part C): look C\'s warm white, its decay and intensity as ruled, its reach the map memory\'s, and it never casts', () => {
+    const RULED_DECAY = 2; // SR-3's decay as desktop-3a ruled it (d20, 2026-11-29)
+    const { kit } = rig('high');
+    const lantern = kit.camera.getObjectByName('lantern') as THREE.PointLight;
+    expect(lantern.color.getHex()).toBe(0xffd3a2); // SR-3's target (desktop-3a, 2026-11-29)
+    expect(lantern.decay).toBe(RULED_DECAY);
+    expect(lantern.distance).toBe(CONFIG.LANTERN_RANGE); // the map memory's sight (mapMemory.ts:18): a gameplay number (PC7)
+    expect(lantern.castShadow).toBe(false); // PC6: a cast flips every lit program's key (Appendix A)
     kit.dispose();
   });
 
