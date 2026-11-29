@@ -179,6 +179,27 @@ test('the pooled Husk lights: HUSKS.lights of them, small, never casting shadows
   }
 });
 
+test('a pool makes the lights it is given (the run\'s huskLights): Low\'s 3 go to the 3 nearest; never under 1 or over HUSKS.lights', () => {
+  const scene = new THREE.Scene();
+  const pool = new HuskPool(scene, 10, 3);
+  const figs = outOf(pool, 10);
+  const lights = pointLights(scene);
+  expect(lights).toHaveLength(3);
+  expect(lights.every((l) => l.name === 'huskLight' && l.distance === CORE_RANGE && !l.castShadow)).toBe(true);
+  pool.updateLights({ x: 0, z: 0 });
+  scene.updateMatrixWorld(); // the render's sync places them
+  const at = new THREE.Vector3();
+  [0, 1, 2].forEach((f, i) => expect(lights[i].position).toEqual(figs[f].lightPosition(at))); // the row's nearest three
+  expect(lights.every((l) => l.intensity > 0)).toBe(true);
+  pool.dispose();
+  for (const [asked, made] of [[0, 1], [-2, 1], [2.5, 2], [CONFIG.HUSKS.lights + 4, CONFIG.HUSKS.lights]] as const) {
+    const s = new THREE.Scene();
+    const p = new HuskPool(s, 2, asked);
+    expect(pointLights(s), `asked ${asked}`).toHaveLength(made);
+    p.dispose();
+  }
+});
+
 test('nearestLit: the n lit figures nearest the player, nearest first, the earlier on a tie', () => {
   const at = (x: number, lit = true) => ({ x, z: 0, lit });
   const figs = [at(9), at(-2), at(5, false), at(3), at(2), at(-9), at(1, false), at(4)];

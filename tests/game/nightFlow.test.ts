@@ -124,6 +124,18 @@ test('Husks gone before they are taken never scream', () => {
   expect(flow.takeRisen()).toEqual([]);
 });
 
+test("the night's pool makes the run's huskLights: Low's 3, lit on the nearest at night, the same lights all through", () => {
+  const scene = new THREE.Scene();
+  const flow = new NightFlow(W, scene, new THREE.Group(), SHUT, 3);
+  const lights = pointLights(scene);
+  expect(lights).toHaveLength(3);
+  flow.sync(night(7));
+  flow.animate(3);
+  scene.updateMatrixWorld();
+  expect(pointLights(scene)).toEqual(lights);
+  expect(lights.filter((l) => l.intensity > 0)).toHaveLength(3);
+});
+
 test('R12: the Husk lights are pooled, always in the scene, and dark when idle', () => {
   const { scene, flow } = make();
   const lights = pointLights(scene);
