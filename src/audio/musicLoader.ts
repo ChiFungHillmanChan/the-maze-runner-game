@@ -1,0 +1,99 @@
+// The base pieces' loader: four recorded pieces of about 2 minutes (AAC .m4a), fetched and decoded one at a time, and
+// only once the game arms it (a few seconds into a run, or on the title's first tap), so the first frames never wait on
+// a download. A decoded 2-minute stereo piece is about 46 MB, so at most MAX_HELD are held (the one playing and the
+// next). A piece that cannot be fetched or decoded (offline, a 404, a codec the browser lacks) is marked failed and is
+// not asked for again this session: the director skips it. Free of WebAudio and the DOM beyond AudioBuffer and fetch.
+
+/** How many decoded pieces are held at once: the one playing, and the next. */
+export const MAX_HELD = 2;
+
+/** What the director asks for pieces: want(i) to have one ready, buffer(i) to play it, release(i) once it ends. */
+export interface PieceSource {
+  readonly count: number;
+  /** The decoded piece, or null while it is not loaded (not wanted yet, still loading, released or failed). */
+  buffer(i: number): AudioBuffer | null;
+  /** True once the piece could not be fetched or decoded; it is never asked for again this session. */
+  failed(i: number): boolean;
+  /** Asks for the piece to be loaded: it waits for arm() and for room (a release) if need be. */
+  want(i: number): void;
+  /** Lets the piece's buffer go (or drops it as it lands, or takes it off the queue). */
+  release(i: number): void;
+  /** Lets loading begin. Before it, nothing is fetched. */
+  arm(): void;
+}
+
+/** The file's bytes, or a rejection: the network failed, or the server answered with an error status. */
+const fetchWhole = (url: string): Promise<ArrayBuffer> =>
+  fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url} answered ${r.status}`))));
+
+export class PieceLoader implements PieceSource {
+  private readonly held = new Map<number, AudioBuffer>();
+  private readonly bad = new Set<number>();
+  /** Wanted pieces not started yet, oldest first. */
+  private queue: number[] = [];
+  /** The piece being fetched or decoded, if any, and whether it was released meanwhile (its result is then dropped). */
+  private inFlight: number | null = null;
+  private dropped = false;
+  private armed = false;
+
+  constructor(
+    private readonly urls: readonly string[],
+    private readonly decode: (bytes: ArrayBuffer) => Promise<AudioBuffer>,
+    private readonly fetchBytes: (url: string) => Promise<ArrayBuffer> = fetchWhole,
+  ) {}
+
+  get count(): number { return this.urls.length; }
+
+  buffer(i: number): AudioBuffer | null { return this.held.get(i) ?? null; }
+
+  failed(i: number): boolean { return this.bad.has(i); }
+
+  want(i: number): void {
+    if (!this.known(i) || this.bad.has(i) || this.held.has(i)) return;
+    if (this.inFlight === i) {
+      this.dropped = false; // released and wanted again before it landed: keep it
+      return;
+    }
+    if (!this.queue.includes(i)) this.queue.push(i);
+    this.pump();
+  }
+
+  release(i: number): void {
+    this.held.delete(i);
+    this.queue = this.queue.filter((q) => q !== i);
+    if (this.inFlight === i) this.dropped = true;
+    this.pump(); // a held piece let go makes room for a waiting want
+  }
+
+  arm(): void {
+    this.armed = true;
+    this.pump();
+  }
+
+  private known(i: number): boolean { return Number.isInteger(i) && i >= 0 && i < this.urls.length; }
+
+  /** Starts the oldest waiting want if armed, nothing is in flight and there is room for another piece. */
+  private pump(): void {
+    if (!this.armed || this.inFlight !== null || this.held.size >= MAX_HELD) return;
+    const i = this.queue.shift();
+    if (i === undefined) return;
+    this.inFlight = i;
+    this.dropped = false;
+    void this.load(i).then(
+      (buf) => this.land(i, buf),
+      () => this.land(i, null), // offline, an error status, a codec the browser lacks: skipped for the session
+    );
+  }
+
+  private async load(i: number): Promise<AudioBuffer> {
+    return this.decode(await this.fetchBytes(this.urls[i]!));
+  }
+
+  private land(i: number, buf: AudioBuffer | null): void {
+    if (buf === null) this.bad.add(i);
+    else if (!this.dropped) this.held.set(i, buf);
+    this.inFlight = null;
+    this.dropped = false;
+    this.pump();
+  }
+}
