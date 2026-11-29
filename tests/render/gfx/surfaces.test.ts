@@ -761,11 +761,13 @@ test("the session's surfaces made before the session's bank (an exhibit's materi
   expect(early.map.image.width).toBe(1);
   // The page's set-up, in mazelook.ts's order (baselook.ts's is the same): the session's bank, then the session's
   // surfaces at the preset's Texture quality, and the renderer.
-  const { bank, n, paint, drawFrames } = rig(s.startSessionBank);
+  const { bank, n, drawFrames } = rig(s.startSessionBank);
   const surfaces = s.sessionSurfaces();
   surfaces.setQuality('low');
   surfaces.useRenderer({ initTexture: threeInit() });
-  await paint('check@32'); await drawFrames(4);
+  await flush();
+  expect(n.paints, 'the session\'s surfaces asked the bank themselves').toEqual(['check@32']);
+  await drawFrames(4);
   await expect(surfaces.settled()).resolves.toBeUndefined();
   expect(surfaces.set('check')).toBe(early); // the same objects, now the bank's real bytes
   for (const t of [early.map, early.normalMap!, early.roughnessMap!]) {
@@ -778,14 +780,16 @@ test("the session's surfaces made before the session's bank (an exhibit's materi
 test("the session's surfaces made before the session's bank take it at the game's set-up too (main.ts: the bank, then followTextureQuality on them)", async () => {
   const s = await freshSession();
   const early = s.sessionSurfaces().set('check');
-  const { bank, n, paint, drawFrames } = rig(s.startSessionBank);
+  const { bank, n, drawFrames } = rig(s.startSessionBank);
   // The follower's own bulk prepare of the drawn sets goes to a stand-in for the bank: what is pinned here is the sets
   // the session's surfaces had handed out before the bank was started.
   const bulk: PaintKey[][] = [];
   const graphics = { chosen: () => ({ textures: 'low' as const }), subscribe: () => () => {} };
   s.followTextureQuality(graphics, s.sessionSurfaces(), { prepare: async (keys) => void bulk.push([...keys]), withdraw: () => false });
   s.sessionSurfaces().useRenderer({ initTexture: threeInit() });
-  await paint('check@32'); await drawFrames(4);
+  await flush();
+  expect(n.paints, 'the session\'s surfaces asked the bank themselves').toEqual(['check@32']);
+  await drawFrames(4);
   await expect(s.sessionSurfaces().settled()).resolves.toBeUndefined();
   expect(early.map.image.width).toBe(32);
   expect(early.map.image.data!.buffer).toBe(bank.ready('check@32')!.buffer);
@@ -801,12 +805,16 @@ test("a session's surfaces made with no bank ever started keep their stand-ins (
   expect(early.map.image.width).toBe(1);
   await expect(s.sessionSurfaces().settled()).resolves.toBeUndefined();
   // Started, then started again (a test's second bank): the session's surfaces stay on the first.
-  const { bank, n, paint, drawFrames } = rig(s.startSessionBank);
+  const { bank, n, drawFrames } = rig(s.startSessionBank);
   s.sessionSurfaces().useRenderer({ initTexture: threeInit() });
-  await paint('check@32'); await drawFrames(4);
+  await flush();
+  expect(n.paints, 'the session\'s surfaces asked the bank themselves').toEqual(['check@32']);
+  await drawFrames(4);
   const again = rig(s.startSessionBank);
   s.sessionSurfaces().setQuality('high');
-  await paint('check@64'); await drawFrames(4);
+  await flush();
+  expect(n.paints).toEqual(['check@32', 'check@64']);
+  await drawFrames(4);
   await again.drawFrames(4);
   expect(early.map.image.data!.buffer).toBe(bank.ready('check@64')!.buffer);
   expect(n.paints).toEqual(['check@32', 'check@64']);

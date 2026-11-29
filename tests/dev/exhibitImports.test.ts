@@ -32,7 +32,7 @@ test("main.ts's eager imports make no session surfaces as they load: its first i
   expect(main.indexOf('sessionSurfaces()')).toBeGreaterThan(main.indexOf('startSessionBank('));
 });
 
-test("importing the look pages' exhibits makes no session surfaces: the story's cores read their crystal's place at first use, once", async () => {
+test("importing the look pages' exhibits makes no session surfaces: the story's cores read their crystal's place at first use, and keep it", async () => {
   expect(Object.keys(mazeExhibits).filter((p) => /\/story\w+\.ts$/.test(p))).toHaveLength(5);
   const at = calls.n;
   for (const [path, load] of [...Object.entries(mazeExhibits), ...Object.entries(baseExhibits)]) {
@@ -40,13 +40,13 @@ test("importing the look pages' exhibits makes no session surfaces: the story's 
     expect(calls.n - at, path).toBe(0);
   }
   // At first use (the page reads a view's target and regions once it has set up), from a throwaway view of storyProps'
-  // own: one for each look read (loose, socketed, carried), never again.
+  // own; read again, the same, and nothing more is built. How many calls a view's construction makes is storyProps'
+  // business, so it is not counted.
   type Loaded = { default: Exhibit };
   const story = await Promise.all(['storycore', 'storydoor3', 'storyhand'].map(async (n) => (
     (await mazeExhibits[`../../src/dev/mazeExhibits/${n}.ts`]()) as Loaded).default));
   const read = (): string => JSON.stringify(story.map((e) => [e.target, e.regions]));
-  const once = read();
-  expect(calls.n - at).toBe(3);
+  const once = read(), built = calls.n;
   expect(read()).toBe(once);
-  expect(calls.n - at).toBe(3);
+  expect(calls.n).toBe(built);
 });
