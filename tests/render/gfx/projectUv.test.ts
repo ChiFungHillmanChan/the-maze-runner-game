@@ -51,7 +51,7 @@ function linearMean(set: string, side: number): [number, number, number] {
 }
 /**
  * Every side the game paints the set at, so every side its gain is applied to (review 2 m4): Low's and High's
- * (setSide). For the props' three sets and the turf that is 256 and 512; 64 is no side of theirs, and no one mean holds
+ * (setSide). For the props' three sets and the meadow that is 256 and 512; 64 is no side of theirs, and no one mean holds
  * timber's 64 paint and its 256 within 1 % (they differ by 2.1 %).
  */
 const sidesOf = (set: string): number[] => [...new Set((['low', 'high'] as const).map((q) => setSide(setSpec(set)!, q)))].sort((x, y) => x - y);
@@ -123,7 +123,7 @@ describe('projectUv: the mockup\'s box projection, in the object\'s metres, its 
   });
 
   test('review S1: flatGain divides out each set\'s linear-light mean; on the highest-contrast set the lit mean is the authored colour within 2 %', () => {
-    const sets = ['mazerock', 'timber', 'bark', 'turf'];
+    const sets = ['mazerock', 'timber', 'bark', 'meadow'];
     for (const s of sets) expect(sidesOf(s), s).toEqual([256, 512]);
     for (const s of sets) for (const side of sidesOf(s)) for (let k = 0; k < 3; k++) {
       expect(Math.abs(LINEAR_MEANS[s][k] / linearMean(s, side)[k] - 1), `${s}@${side} ${k}`).toBeLessThanOrEqual(0.01);

@@ -81,7 +81,7 @@ export const MAZE_DRAWN_SETS: readonly string[] = Object.freeze([
 
 /**
  * The sets the story wears that page start paints: the shaft's plate, since the trailer's shaft is a new player's first
- * view. The ending's turf is not one: the run's build asks for it, long before the ending.
+ * view. The ending's meadow is not one: the run's build asks for it, long before the ending.
  */
 export const STORY_DRAWN_SETS: readonly string[] = Object.freeze(['shaftplate']);
 

@@ -4,6 +4,7 @@ import { SIDE_UNIT, cellCenter } from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
 import { DISPLAY_GAIN } from './gfx/unlit';
 import { glowMaterial } from './props';
+import { slopeMaterial } from './cutscene/slopeLook';
 
 // What lies beyond the exit door (spec §7 beat 15): a long grass slope falling away from the door under an open dawn
 // sky. It is drawn nowhere until the ending turns `group.visible` on. Built in a frame with its origin at the maze's
@@ -112,7 +113,7 @@ function skyGeometry(): THREE.BufferGeometry {
  * materials (the soft glow texture is shared by every glow, and stays).
  */
 export function createBeyond(exit: ExitPlacement): { group: THREE.Group; dispose: () => void } {
-  const slope = new THREE.Mesh(slopeGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  const slope = new THREE.Mesh(slopeGeometry(), slopeMaterial()); // look C: short grass (the meadow), projected from above
   slope.name = 'slope';
   slope.receiveShadow = true;
 
