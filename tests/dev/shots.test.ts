@@ -11,7 +11,7 @@ import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  endingSite, ENDING_VIEWS, PART_C_AT, PART_C_VIEWS, closeUpRescue, partCSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
+  endingSite, ENDING_VIEWS, PART_C_AT, PART_C_VIEWS, rescueCells, foundStand, partCSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
   S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
@@ -22,7 +22,7 @@ import { ACT34_SCENES } from '../../src/story/scenes/act34';
 import type { Scene } from '../../src/story/scene';
 import { anchorOf, canPass, worldToCell } from '../../src/core/grid';
 import { coreDoorSide } from '../../src/core/sealed';
-import { insideGate, nearestGate } from '../../src/story/sites';
+import { insideGate, nearestGate, rescueSite } from '../../src/story/sites';
 import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
 import { placeShare } from '../../src/render/maze/pure/shade';
 import { trapCellOk } from '../../src/story/sites';
@@ -1547,16 +1547,29 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(yaw).toBe(Math.atan2(ux, -uz));
   });
 
-  test("closeUpRescue: a cache at a dead end, Ivo two steps out along its way, the player in his cell within reach, facing him", () => {
-    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun());
-    const r = closeUpRescue(w, walls);
-    const mouth = DIRS.find((d) => canPass(walls, r.cache, d))!;
-    expect(DIRS.filter((d) => canPass(walls, r.cache, d))).toHaveLength(1);
-    expect(r.ivo).toBe(neighbor(neighbor(r.cache, mouth), mouth));
-    expect(worldToCell(r.player.x, r.player.z)).toBe(r.ivo);
-    const ivo = cellCenter(r.ivo), [ux, uz] = SIDE_UNIT[mouth];
-    expect(Math.hypot(r.player.x - ivo.x, r.player.z - ivo.z)).toBeLessThan(CONFIG.RESCUE.reach);
-    expect(r.player.yaw).toBeCloseTo(Math.atan2(-ux, uz)); // facing back toward the cache
+  test("rescueCells: the rescue the game would place from the north gate's zone (rescueSite), the first day that has one; the bench seed's choice is pinned", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+    const r = rescueCells(w, walls, BENCH_SEED)!;
+    const site = rescueSite(w, walls, from, r.zone, BENCH_SEED, r.day)!;
+    expect({ ivo: r.ivo, cache: r.cache }).toEqual({ ivo: site.ivo, cache: site.cache });
+    for (let day = 1; day < r.day; day++) expect(rescueSite(w, walls, from, r.zone, BENCH_SEED, day)).toBeNull(); // the first day
+    expect(r).toEqual({ day: 1, zone: 0, ivo: 8759, cache: 9222 }); // pinned: a story change that moves it fails here, not silently in the picture
+  });
+
+  test("story-stone and story-slab take their two cells from rescueSite's result: Ivo's spot and the cache's spot of those very cells", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+    const r = rescueCells(w, walls, BENCH_SEED)!, site = rescueSite(w, walls, from, r.zone, BENCH_SEED, r.day)!;
+    for (const v of ['story-stone', 'story-slab'] as const) {
+      expect(partCSite(v, w, r)).toEqual({ site: { ...cellCenter(site.ivo), yaw: 0 }, cache: cacheSpot(walls, site.cache) });
+    }
+  });
+
+  test("foundStand: the player in Ivo's cell, within reach, facing him", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), r = rescueCells(w, walls, BENCH_SEED)!;
+    const p = foundStand(walls, r.ivo), ivo = cellCenter(r.ivo), side = DIRS.find((d) => canPass(walls, r.ivo, d))!, [ux, uz] = SIDE_UNIT[side];
+    expect(worldToCell(p.x, p.z)).toBe(r.ivo);
+    expect(Math.hypot(p.x - ivo.x, p.z - ivo.z)).toBeLessThan(CONFIG.RESCUE.reach);
+    expect(p.yaw).toBeCloseTo(Math.atan2(-ux, uz));
   });
 
   test("story-programs: shot alone, the count read at the first frame, each close-up's scene held to its moment and let go before the next, the ending last", () => {

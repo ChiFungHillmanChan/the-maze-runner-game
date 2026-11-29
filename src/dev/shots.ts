@@ -5,7 +5,7 @@ import {
   CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeOfSide, neighbor,
   worldToCell, type Dir,
 } from '../core/grid';
-import { isYard } from '../core/sectors';
+import { isYard, sectorOfCell } from '../core/sectors';
 import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
@@ -27,7 +27,7 @@ import { completeMission } from '../story/missions';
 import type { SceneCall, SceneCue } from '../story/scene';
 import type { SceneId } from '../story/ids';
 import { SCENES, sceneFor } from '../story/scenes';
-import { insideGate, nearestGate, trapCellOk } from '../story/sites';
+import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { cacheSpot } from '../story/beats/rescue';
 import { exitSites } from '../story/beats/final';
 import { coreDoorSide } from '../core/sealed';
@@ -2300,19 +2300,31 @@ export function partCSite(view: PartCView, world: World, rescue: { ivo: number; 
   }
 }
 
-/** How far out along the cache's way the player stands from Ivo's centre in the rescue's close-ups: inside his cell, within CONFIG.RESCUE.reach. */
+/** The days rescueCells tries, from the first, for a day the story could place a rescue on. */
+const RESCUE_DAYS = 14;
+/** How far from Ivo's centre, along an open side of his cell, the player stands in the rescue's close-ups: inside his cell, within CONFIG.RESCUE.reach. */
 const FOUND_BACK = 1.5;
 /**
- * The rescue's cells for the close-ups, at `walls`: a cache in a dead end (rescueCache, as rescue-dawn picks it), Ivo two
- * steps out along its way (the two its way out is straight for), and the player in his cell FOUND_BACK m further out,
- * facing him.
+ * Ivo's and the cache's cells for the rescue's close-ups, placed as the game places a rescue (story/sites' rescueSite, as
+ * beats/rescue's tryStart calls it): from the cell outside the north gate in the zone it lies in, on `seed`, the first day
+ * (from 1) that has a site. Deterministic; the tests pin the bench seed's choice, so a story change that moves it fails
+ * loudly. Null if no day has one.
  */
-export function closeUpRescue(world: World, walls: ReturnType<typeof wallsAt>): { ivo: number; cache: number; player: { x: number; z: number; yaw: number } } {
-  const cache = rescueCache(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), CACHE_OUT, (c) => trapCellOk(world, walls, c));
-  if (cache === null) throw new Error('no dead end in the corridor\'s own fog for the rescue\'s cache');
-  const mouth = DIRS.find((d) => canPass(walls, cache, d))!, [ux, uz] = SIDE_UNIT[mouth];
-  const ivo = neighbor(neighbor(cache, mouth), mouth), at = cellCenter(ivo);
-  return { ivo, cache, player: { x: at.x + ux * FOUND_BACK, z: at.z + uz * FOUND_BACK, yaw: Math.atan2(-ux, uz) } };
+export function rescueCells(world: World, walls: ReturnType<typeof wallsAt>, seed: number): { day: number; zone: number; ivo: number; cache: number } | null {
+  const from = cellIdx(MID, CONFIG.YARD_MIN - 1), zone = sectorOfCell(from);
+  for (let day = 1; day <= RESCUE_DAYS; day++) {
+    const site = rescueSite(world, walls, from, zone, seed, day);
+    if (site) return { day, zone, ivo: site.ivo, cache: site.cache };
+  }
+  return null;
+}
+
+/** Where the player stands to see Ivo from: in his cell, FOUND_BACK m along its first open side, facing him. */
+export function foundStand(walls: ReturnType<typeof wallsAt>, ivo: number): { x: number; z: number; yaw: number } {
+  const side = DIRS.find((d) => canPass(walls, ivo, d));
+  if (!side) throw new Error('the rescue\'s cell has no open side');
+  const [ux, uz] = SIDE_UNIT[side], at = cellCenter(ivo);
+  return { x: at.x + ux * FOUND_BACK, z: at.z + uz * FOUND_BACK, yaw: Math.atan2(-ux, uz) };
 }
 
 /** The scene each close-up films (the six before the ending's), and the time of day its beat plays it in. */
@@ -2329,9 +2341,11 @@ const CLOSE_UP_SCENE: Record<(typeof CLOSE_UPS)[number], SceneId> = {
  */
 async function closeUp(game: Game, view: (typeof CLOSE_UPS)[number]): Promise<() => Promise<void>> {
   await jump(game, view === 'story-timber' ? DUSK_POINT : NIGHT_POINT);
-  const found = view === 'story-stone' || view === 'story-slab' ? closeUpRescue(game.world, wallsAt(game.world, NIGHT_POINT, game.run)) : null;
-  const site = partCSite(view, game.world, found ?? { ivo: 0, cache: 0 });
-  const spot = found?.player ?? site.trap ?? site.socket ?? site.gate;
+  const walls = wallsAt(game.world, NIGHT_POINT, game.run);
+  const rescue = view === 'story-stone' || view === 'story-slab' ? rescueCells(game.world, walls, game.seed) : { ivo: 0, cache: 0 };
+  if (!rescue) throw new Error(`no day up to ${RESCUE_DAYS} places a rescue from the north gate's zone`);
+  const site = partCSite(view, game.world, rescue);
+  const spot = site.site ? foundStand(walls, rescue.ivo) : site.trap ?? site.socket ?? site.gate;
   if (!spot) throw new Error(`no place to stand for ${view}`);
   stand(game, spot.x, spot.z, spot.yaw, 0);
   return filmScene(game, { id: CLOSE_UP_SCENE[view], site }, PART_C_AT[view]);
