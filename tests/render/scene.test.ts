@@ -746,13 +746,13 @@ describe('the scene kit keeps the old Graphics row working', () => {
     const { kit, fake } = rig('high');
     const shaft = createShaft();
     kit.scene.add(shaft.group);
-    const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
-    expect(isHeld(walls)).toBe(true);
+    const cages = (shaft.group.getObjectByName('shaftLampCages') as THREE.Mesh).material as THREE.Material; // the walls are held at their build (cutscene/shaftLook)
+    expect(isHeld(cages)).toBe(true);
     const deeper = createShaft();
     const holder = new THREE.Group();
     kit.scene.add(holder);
     holder.add(deeper.group); // into a group already in the scene: the scene hears nothing
-    const deep = (deeper.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
+    const deep = (deeper.group.getObjectByName('shaftLampCages') as THREE.Mesh).material as THREE.Material;
     expect(isHeld(deep)).toBe(false);
     const heldAtCompile: boolean[] = [];
     const own = fake.renderer.compile.bind(fake.renderer);
@@ -764,7 +764,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(heldAtCompile).toEqual([true]);
     kit.dispose();
     kit.scene.add(createShaft().group); // a disposed scene no longer listens
-    expect(isHeld((kit.scene.children.at(-1)!.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material)).toBe(false);
+    expect(isHeld((kit.scene.children.at(-1)!.getObjectByName('shaftLampCages') as THREE.Mesh).material as THREE.Material)).toBe(false);
   });
 
   const SHOT = { x: 3, y: 1.7, z: -4, lookX: 3, lookY: 1.7, lookZ: -10, fov: 70 };
@@ -1186,9 +1186,9 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.scene.add(holder);
       const shaft = createShaft();
       holder.add(shaft.group); // deeper than the scene hears: held at the compile's head
-      const walls = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).material as THREE.Material;
+      const cages = (shaft.group.getObjectByName('shaftLampCages') as THREE.Mesh).material as THREE.Material; // the walls are held at their build
       const heldAtBake: boolean[] = [];
-      baker.during = () => heldAtBake.push(isHeld(walls));
+      baker.during = () => heldAtBake.push(isHeld(cages));
       const atCompile: unknown[] = [];
       const own = fake.renderer.compile.bind(fake.renderer);
       (fake.renderer as unknown as { compile: typeof own }).compile = (s, c) => {
@@ -1671,11 +1671,15 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.dispose();
     });
 
-    /** Runs the sets' frames until the session's surfaces settle (the fake worker answers at once). */
+    /**
+     * Runs the sets' frames until the session's surfaces settle (the fake worker answers at once). Up to 2000: the shafts
+     * this file's earlier tests build ask the session's surfaces for their plate (cutscene/shaftLook), and each rig's
+     * quality change since lands it again on the pacer with no frame run, a backlog the first settle drains (521 frames).
+     */
     const settleSets = async (): Promise<void> => {
       let done = false;
       void sessionSurfaces().settled().then(() => { done = true; });
-      for (let i = 0; i < 400 && !done; i++) {
+      for (let i = 0; i < 2000 && !done; i++) {
         for (const fn of setsBank.frames.splice(0)) fn();
         await new Promise<void>((go) => setImmediate(go));
       }
