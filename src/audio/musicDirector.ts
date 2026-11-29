@@ -107,12 +107,19 @@ export class MusicDirector {
 
   /**
    * Music on or off (Settings). Off fades both voices out over MUSIC.offFade, the maze voice's nodes then let go (R19),
-   * and lets go of every piece it asked for (R21); nothing more is asked for until on. On picks the cue up next frame.
+   * and lets go of every piece it asked for (R21); nothing more is asked for until on. On picks the cue up where the
+   * game stands (R23): the next piece is asked for at once, and in the yard by day or on the title it is due at once,
+   * starting as soon as it has loaded. The maze music comes back next frame; dusk's fade, a homecoming's quiet, the
+   * night and the dawn still start no piece.
    */
   setEnabled(on: boolean): void {
     if (on === this.enabled) return;
     this.enabled = on;
-    if (on) return;
+    if (on) {
+      if (this.scene === 'base' || this.scene === 'title') this.nextAt = this.now; // none is playing: off let it go
+      this.queue();
+      return;
+    }
     this.halt();
     if (this.next >= 0) this.pieces.release(this.next);
     this.next = -1;

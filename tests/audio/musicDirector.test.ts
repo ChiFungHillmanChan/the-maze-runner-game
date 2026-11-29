@@ -479,7 +479,7 @@ test('off fades out and stops asking for pieces; on resumes the cue', () => {
     run(300);
     expect(out.after(m)).toHaveLength(2);
     expect(pieces.wants).toHaveLength(2);
-    // On: the next piece (never the one cut off) is asked for and plays, its gap long run.
+    // On: the next piece (never the one cut off) is asked for and plays at once.
     director.setEnabled(true);
     const on = f.now;
     run(5);
@@ -501,6 +501,7 @@ test('off fades out and stops asking for pieces; on resumes the cue', () => {
     const on = f.now;
     run(FRAME);
     expect(out.of('mazeMusic', on).map((c) => c.args)).toEqual([[3, urgencyAt(day(515))]]);
+    expect(out.of('basePlay')).toEqual([]); // in the maze, on brings back the maze music only
   }
   // Off over a night and a new day: nothing asked for until on.
   {
@@ -517,6 +518,49 @@ test('off fades out and stops asking for pieces; on resumes the cue', () => {
     expect(pieces.wants.length).toBeGreaterThan(wants);
     expect(out.of('basePlay')).toHaveLength(1);
   }
+});
+
+test('on in the yard by day starts a piece within a frame of it being ready, not after a gap (ruling R23)', () => {
+  // random 0: piece 0 from 5 s; off at 29.5 s would leave the next due at 89.5 s.
+  const { out, pieces, director, f, run } = setup(() => 0);
+  run(30);
+  director.setEnabled(false);
+  run(10);
+  pieces.instant = false;
+  const wants = pieces.wants.length;
+  director.setEnabled(true);
+  expect(pieces.wants.slice(wants).map((w) => w.i)).toEqual([1]); // asked for at once, never the piece just played
+  run(5);
+  expect(out.of('basePlay')).toHaveLength(1); // not loaded yet
+  pieces.land(1);
+  const landed = f.now;
+  run(5);
+  expect(out.of('basePlay', landed)).toEqual([expect.objectContaining({ t: landed, args: [1, 1, MUSIC.crossfade] })]);
+  expect(landed).toBeLessThan(29.5 + MUSIC.gapMin);
+});
+
+test('on during dusk after its fade has begun starts no piece (ruling R23)', () => {
+  const { out, director, f, run } = setup(() => 0, day(580));
+  run(30); // piece 0 from day 585; now dusk 10
+  director.setEnabled(false);
+  run(5);
+  const on = f.now;
+  director.setEnabled(true);
+  run(CONFIG.DUSK - 15 + CONFIG.NIGHT + CONFIG.DAWN); // to the next morning
+  expect(out.of('basePlay', on)).toEqual([]);
+  run(30); // the next day is a day like any other
+  expect(out.of('basePlay', on).map((c) => c.tp)).toEqual([day(MUSIC.firstMin, 2)]);
+});
+
+test('on, on the title, starts a piece at the title’s level (ruling R23)', () => {
+  const { out, director, f, title } = setup(() => 0);
+  title(30); // piece 0 from 5 s
+  director.setEnabled(false);
+  title(10);
+  director.setEnabled(true);
+  const on = f.now;
+  title(2);
+  expect(out.of('basePlay', on).map((c) => [c.t, ...c.args])).toEqual([[on, 1, MUSIC.titleLevel, MUSIC.crossfade]]);
 });
 
 test('a frozen clock (pause) does not run the gap down', () => {
