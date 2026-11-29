@@ -5,6 +5,9 @@ import { N, cellCenter } from '../../../src/core/grid';
 import { createWorld } from '../../../src/core/world';
 import { spawnHusks } from '../../../src/game/nightFlow';
 import { createBeyond } from '../../../src/render/beyond';
+import { SLOPE_SET, slopeMaterial } from '../../../src/render/cutscene/slopeLook';
+import { flatGain, PROJECT_UV_KEY, projectedUv } from '../../../src/render/gfx/projectUv';
+import { sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { ACT34_SCENES } from '../../../src/story/scenes/act34';
 
 test('B8: the slope lies outside the grid and every Husk stands on a grid cell at y = 0 (spill counts the eye over y = 0: herd.ts:362–365)', () => {
@@ -26,4 +29,19 @@ test('B8: the slope lies outside the grid and every Husk stands on a grid cell a
     b.dispose();
   }
   expect(ACT34_SCENES.ending!.cast).toEqual([]); // the ending's crowd are people, outside the herd's cull (act34.ts:255)
+});
+
+test('the slope\'s material: turf, projected from above, faces up as the slope does, its palette kept', () => {
+  const m = slopeMaterial();
+  expect(m.map).toBe(sessionSurfaces().set(SLOPE_SET).map);
+  expect(m.normalMap).toBe(sessionSurfaces().set(SLOPE_SET).normalMap);
+  expect(m.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
+  expect(m.side).toBe(THREE.FrontSide);
+  expect(m.vertexColors).toBe(true); // Q5: the slope's own colours stay under the turf
+  expect(m.color.equals(flatGain(SLOPE_SET))).toBe(true);
+});
+
+test('on the slope, the projection is the top face\'s: u along the wall, v back toward the door, in metres', () => {
+  const out: [number, number] = [0, 0];
+  expect(projectedUv(12, -3.4, 40, 0.05, 0.99, -0.1, out)).toEqual([12, -40]);
 });
