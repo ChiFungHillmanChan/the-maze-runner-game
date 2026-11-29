@@ -379,5 +379,8 @@ export const CONFIG = {
     quality: 'auto',
     /** The guide's footprint trail to the Today card's place (Settings › Game): the card shows either way. */
     guideTrail: true,
+    /** The music (Settings › Sound): on or off, and its own volume, 0..1, under the master. */
+    musicOn: true,
+    music: 0.5,
   },
 } as const;
