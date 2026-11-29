@@ -73,6 +73,17 @@ const IDLE_KINDS_A_SLICE = 4;
 const SLICE_LEFT_MS = 2;
 
 /**
+ * compilehole (review 1, I1): on the direct route, how long after a slice first finds no frame begun for NO_PLAY_GAP_MS
+ * a later slice must find none begun still before the watch works (quietOnDirect). One long frame or long task in play
+ * opens the gap; the next frame begins within this, at a 30 a second frame rate too. A page that draws none waits this
+ * much more.
+ */
+const QUIET_CONFIRM_MS = 50;
+
+/** compilehole (review 1, M2): the watch's next slice, where the browser has no idle callbacks, at the soonest this long after the last: no busy poll. */
+const WATCH_POLL_MS = 20;
+
+/**
  * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
  * bound, the plan in force, the size, and how far the run's compiles have got.
  */
@@ -107,6 +118,19 @@ function heldFor<T>(compiled: T, warmed: PromiseLike<unknown> | undefined): T {
   return Promise.resolve(compiled).then((v) => Promise.resolve(warmed).then(() => v)) as T;
 }
 
+/**
+ * What a compile's promise rejects with when the graphics context is lost before it settles, or was lost when it was
+ * called (compilehole item 3): three 0.187's compileAsync never settles then (its isReady keeps the null the lost
+ * context answers, and asks no more), so the compile is raced against the canvas's webglcontextlost (Finish.compile).
+ * A rejection, not a resolve: the promise says its programs are built and warm, and on a lost context none is.
+ */
+export class ContextLost extends Error {
+  constructor() {
+    super('the graphics context was lost: no program was built');
+    this.name = 'ContextLost';
+  }
+}
+
 /** A promise, and the call that settles it. */
 interface Deferred {
   readonly settle: () => void;
@@ -121,12 +145,29 @@ function deferred(): Deferred {
 
 /**
  * The warm draws in play (Finish.afterInPlay), the shadow pass's and the main pass's, a kind a step: its run, whether
- * an idle slice is asked for its next step, and what settles once its last kind is warm (or it is dropped).
+ * an idle slice is asked for its next step, and what its waiters wait on (done).
  */
-interface PlayWarm extends Deferred {
+interface PlayWarm {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   sliceAsked: boolean;
+  /**
+   * What settles once its last kind is warm, or it is dropped; or, on the direct route once the frames have stopped
+   * (compilehole item 1: quietOnDirect), once only the canvas's main kinds are left, which a frame's start alone may draw
+   * (letGo): then a new one stands for whatever joins after.
+   */
+  done: Deferred;
+  /**
+   * Whether a compile waits on `done` (compile's promise, held; restore's for the run's compiles while lent). On the
+   * direct route an idle slice is kept asked for it meanwhile, which takes nothing while the frames come, so a page that
+   * draws no frame still lets it go (askSlice: compilehole item 1).
+   */
+  waited: boolean;
+  /**
+   * On the direct route, when a slice first found no frame begun for NO_PLAY_GAP_MS (`at`, on the Finish's clock) and
+   * the last frame's start then (`from`: drawnAt); null while frames come (quietOnDirect).
+   */
+  quiet: { at: number; from: number } | null;
   /**
    * Whether it waits for the compiles in play still in flight (Finish.compiling), its depth kinds done and a main kind
    * new: no step is asked meanwhile, and none is taken at a frame's start; the last to settle carries it on (jtidy
@@ -240,6 +281,15 @@ export class Finish {
    */
   private compiling = 0;
   /**
+   * The graphics context's era: one more at each restore (contextRestored). A compile in flight across a loss may
+   * never settle (three's isReady), or settle having built nothing; one counted in an era gone counts out of nothing.
+   */
+  private era = 0;
+  /** Whether the graphics context is lost now: from the canvas's webglcontextlost till its webglcontextrestored. */
+  private lost = false;
+  /** What rejects each compile's promise in flight with ContextLost, should the context be lost first (raced). */
+  private readonly losing = new Set<(e: ContextLost) => void>();
+  /**
    * What the run's compiles while lent wait on (compileLent): settled at restore once the run's warm in play is done,
    * or at once when the lending ends otherwise (a bind, or a restore to nothing bound).
    */
@@ -257,7 +307,23 @@ export class Finish {
    */
   private lentCompiles: unknown[] = [];
 
-  private constructor(private readonly renderer: THREE.WebGLRenderer) {}
+  private constructor(private readonly renderer: THREE.WebGLRenderer) {
+    // For the session, as the Finish is: a loss rejects every compile in flight (raced). The restore is heard only
+    // while lost, once: the scene kit's own listener tells contextRestored the rest.
+    const canvas = renderer.domElement as Partial<EventTarget> | undefined;
+    const back = (): void => {
+      this.lost = false;
+      canvas?.removeEventListener?.('webglcontextrestored', back);
+    };
+    canvas?.addEventListener?.('webglcontextlost', () => {
+      if (this.lost) return;
+      this.lost = true;
+      canvas?.addEventListener?.('webglcontextrestored', back);
+      const losing = [...this.losing];
+      this.losing.clear();
+      for (const no of losing) no(new ContextLost());
+    });
+  }
 
   /**
    * The finishing passes, `enabled` as the plan says (apply); Glow & colour is bloom and the grade together. Null until
@@ -377,6 +443,8 @@ export class Finish {
     this.passesDue = held.passesDue || due;
     const warmed = compiled.map((c) => this.warmShadowsAfter(c, false));
     if (hold !== null) void Promise.all(warmed).then(hold.settle); // the people's hold, through the lend (compileLent)
+    // A warm in play the lend held still goes on now, in a slice: the run may draw no frame for a while (compilehole).
+    if (this.playWarm !== null) this.carryOn(this.playWarm);
   }
 
   /**
@@ -562,9 +630,20 @@ export class Finish {
   /**
    * The graphics context came back: every target is dropped, not disposed, as its GL objects went with the lost context.
    * The next setSize or draw makes them again, on the same route. The passes stay: three makes their buffers again and
-   * compiles their materials as it finds them new.
+   * compiles their materials as it finds them new. The compiles in flight went with the context (a new era): none
+   * holds the warm in play back any more, as three's may never settle (compilehole item 3b). A warm in play under way
+   * goes on, every kind new again, the passes' stages from the first: parked no longer, a slice asked (carryOn).
    */
   contextRestored(): void {
+    this.lost = false;
+    this.era++;
+    this.compiling = 0;
+    const job = this.playWarm;
+    if (job !== null) {
+      job.parked = false;
+      job.passes = 0;
+      job.quads.length = 0;
+    }
     this.target = null;
     this.next = null; // a swap waiting is dropped too: every pipeline went with the lost context, so the plan's is taken
     this.pending = false;
@@ -575,6 +654,7 @@ export class Finish {
     this.shadowWarm.drop();
     this.mainWarm.drop();
     this.passesDue = true; // and the programs: the next compile builds them again
+    if (job !== null) this.carryOn(job);
   }
 
   /**
@@ -749,8 +829,36 @@ export class Finish {
    * and the lights casting), so without it the frames would build those programs at their draws (review 1, Important
    * 1: a phone's Low, shadows off, to or from any preset; Custom Shadows while a swap waits). Where nothing moved,
    * three finds each program built, and the compile is a traversal.
+   *
+   * Whatever promise it returns is raced against a lost context (raced, compilehole item 3a): should the context be
+   * lost before it settles, or be lost already, it rejects with ContextLost, as three's own never settles then.
    */
   compile<T>(plain: () => T): T {
+    return this.raced(this.compileNow(plain));
+  }
+
+  /**
+   * `compiled` when it is no promise; else a promise that settles as it does, or rejects with ContextLost should the
+   * graphics context be lost first, at once when it is lost now (compilehole item 3a). Nothing else waits on a loss:
+   * three's own promise is left to settle, or not, and its settling then is heard by nobody.
+   */
+  private raced<T>(compiled: T): T {
+    if (!isPromise(compiled)) return compiled;
+    return new Promise((go, no) => {
+      if (this.lost) return no(new ContextLost());
+      this.losing.add(no);
+      compiled.then((v) => {
+        this.losing.delete(no);
+        go(v);
+      }, (e: unknown) => {
+        this.losing.delete(no);
+        no(e);
+      });
+    }) as T;
+  }
+
+  /** compile's work: what it returns, not yet raced against a lost context. */
+  private compileNow<T>(plain: () => T): T {
     if (this.lent !== null) return this.compileLent(plain, this.lent);
     const first = !this.runCompiled;
     if (!this.runDrawn) this.warmBuild();
@@ -1083,7 +1191,7 @@ export class Finish {
    */
   private warmShadowsNow(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> | undefined {
     if (!this.runDrawn) this.shadowWarm.warm(this.renderer, scene, camera);
-    return this.afterInPlay(scene, camera);
+    return this.afterInPlay(scene, camera, true);
   }
 
   /**
@@ -1105,37 +1213,95 @@ export class Finish {
    * new since (a second compile in play joins the warm under way) is drawn too. Returns what settles once no kind is
    * left (compile's promise waits on it, and the people's hold on that), or the warm is dropped: a run ended or another
    * bound, or a warm that throws (its programs then build at their first draw, as the build's). While the Finish is lent
-   * it waits; the run's first frame after restore takes it on. Undefined before the run's first frame.
+   * it waits; restore carries it on, in a slice. Undefined before the run's first frame.
+   *
+   * A compile awaited while no frame is drawn (the look pages between a show and its shots, a hidden tab, a run stopped)
+   * settles all the same (compilehole item 1). `waited`: a compile waits on what it returns (warmShadowsNow). On the
+   * direct route an idle slice is then kept asked (askSlice), which takes nothing while the frames come, and once they
+   * have stopped (quietOnDirect) takes the depth kinds, up to 4 a slice, and lets the waiters go once only the canvas's
+   * main kinds are left (letGo): those a frame's start alone may draw, as before. On the direct route a
+   * job with nothing to do (no kind new, no swap waiting) is never made: undefined, at once.
    */
-  private afterInPlay(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> | undefined {
+  private afterInPlay(scene: THREE.Scene, camera: THREE.PerspectiveCamera, waited = false): Promise<void> | undefined {
     if (!this.runDrawn) return undefined;
     let job = this.playWarm;
     if (job === null || job.scene !== scene || job.camera !== camera) {
       this.endPlayWarm();
-      job = { scene, camera, sliceAsked: false, parked: false, passes: 0, quads: [], ...deferred() };
+      if (this.idleOnDirect(scene)) return undefined;
+      job = { scene, camera, sliceAsked: false, parked: false, passes: 0, quads: [], done: deferred(), waited: false, quiet: null };
       this.playWarm = job;
     }
     job.parked = false; // what joins may bring a depth kind new: the next step looks again
-    if (this.current.route === 'passes') this.askSlice(job);
-    return job.settled;
+    if (waited) job.waited = true;
+    this.carryOn(job);
+    return job.done.settled;
   }
 
   /**
-   * The next steps of `job` in the page's next idle slice, once: on the passes route (on the direct a frame's start takes
-   * each kind, and a slice only the swap: stepPlayWarm). Ruling 4 (switchfix): a slice takes PLAY_KINDS_A_SLICE kinds
-   * while the frames are in play (framesInPlay), else up to IDLE_KINDS_A_SLICE, none more once less than SLICE_LEFT_MS
-   * of it is left; then it asks for the next.
+   * Whether a warm in play on the direct route would have nothing to do (compilehole, the trace's fix ii): no swap
+   * waits, and no depth kind nor main kind is new. Its compile then waits on no frame.
    */
-  private askSlice(job: PlayWarm): void {
+  private idleOnDirect(scene: THREE.Scene): boolean {
+    return this.current.route === 'direct' && !this.pending && this.shadowWarm.kinds(this.renderer, scene).length === 0
+      && this.mainWarm.kinds(scene, null).length === 0;
+  }
+
+  /**
+   * `job`'s next step asked for in an idle slice (askSlice): on the passes route, and on the direct route while a compile
+   * waits on it (its watch); else the next frame's start takes it. None while the Finish is lent: restore asks.
+   */
+  private carryOn(job: PlayWarm): void {
+    if (this.lent === null && (this.current.route === 'passes' || job.waited)) this.askSlice(job);
+  }
+
+  /**
+   * The next steps of `job` in the page's next idle slice, once. Ruling 4 (switchfix): a slice takes PLAY_KINDS_A_SLICE
+   * kinds while the frames are in play (framesInPlay), else up to IDLE_KINDS_A_SLICE, none more once less than
+   * SLICE_LEFT_MS of it is left; then it asks for the next. On the direct route a frame's start takes each kind, and in
+   * play a slice takes none and draws nothing (a swap's alone: stepPlayWarm); while a compile waits on the job (its
+   * watch) it asks again, WATCH_POLL_MS on at the soonest where the browser has no idle callbacks, so once the frames
+   * have stopped (quietOnDirect) a slice takes the depth kinds, up to 4, and lets the waiters go (compilehole item 1).
+   * Till then, with no swap waiting, it looks at nothing but the clock: no traversal a frame for the watch.
+   */
+  private askSlice(job: PlayWarm, poll = 0): void {
     if (job.sliceAsked) return;
     job.sliceAsked = true;
-    void idleDeadline().then((slice) => {
+    void idleDeadline(poll).then((slice) => {
       job.sliceAsked = false;
-      const most = this.framesInPlay() ? PLAY_KINDS_A_SLICE : IDLE_KINDS_A_SLICE;
-      for (let n = 1; this.stepPlayWarm(job, true); n++) {
-        if (n >= most || (slice !== undefined && slice.timeRemaining() < SLICE_LEFT_MS)) return this.askSlice(job);
+      const inPlay = this.framesInPlay();
+      // On the direct route a slice works only once the frames have stopped (quietOnDirect): one slow frame or long task
+      // in play is play still, and letting the compile go then would draw a person cold. The passes route keeps ruling
+      // 4's whole rule.
+      const idle = this.current.route === 'direct' ? this.quietOnDirect(job) : !inPlay;
+      if (idle || this.current.route === 'passes' || this.pending) {
+        const most = inPlay ? PLAY_KINDS_A_SLICE : IDLE_KINDS_A_SLICE;
+        for (let n = 1; this.stepPlayWarm(job, true, idle); n++) {
+          if (n >= most || (slice !== undefined && slice.timeRemaining() < SLICE_LEFT_MS)) return this.askSlice(job);
+        }
       }
+      const watched = this.playWarm === job && job.waited && !job.parked && this.lent === null && this.current.route === 'direct';
+      if (watched) this.askSlice(job, WATCH_POLL_MS);
     });
+  }
+
+  /**
+   * Whether the frames have stopped, for the watch on the direct route (compilehole item 1; review 1, I1): a slice found
+   * no frame begun for NO_PLAY_GAP_MS, and this one, QUIET_CONFIRM_MS or more after it, finds none begun since. The
+   * gap alone is not enough: a frame that ran long (its start is drawnAt), or a long task after one, opens it in play,
+   * and the next frame begins before the confirm. The look page, a stopped run and a hidden tab draw none: there it
+   * holds.
+   */
+  private quietOnDirect(job: PlayWarm): boolean {
+    const now = this.now();
+    if (now - this.drawnAt < NO_PLAY_GAP_MS) {
+      job.quiet = null;
+      return false;
+    }
+    if (job.quiet === null || job.quiet.from !== this.drawnAt) {
+      job.quiet = { at: now, from: this.drawnAt }; // seen once: a frame may begin yet
+      return false;
+    }
+    return now - job.quiet.at >= QUIET_CONFIRM_MS;
   }
 
   /**
@@ -1160,10 +1326,12 @@ export class Finish {
    * The kinds are those the plan draws: a swap waiting (apply) is warmed for, its main kinds into a twin of the target
    * to come, or the canvas. Once none is left and no compile is in flight, the swap (adopt) comes in that slice; on the
    * direct route, whose steps are a frame's start's (`inSlice` false), in a slice asked for it, never in a frame; and
-   * then the job ends. On the direct route a slice takes no kind. True when, in a slice, a kind was drawn and another is
+   * then the job ends. On the direct route a slice takes no main kind, its pixel being the canvas's; once the frames have
+   * stopped (`idle`: quietOnDirect) it takes the depth kinds, which draw into ShadowWarm's own target, and once only main kinds are
+   * left lets the waiters go (letGo, compilehole item 1). True when, in a slice, a kind was drawn and another is
    * new still: the slice's caller takes the next step or asks for the next slice (askSlice, ruling 4).
    */
-  private stepPlayWarm(job: PlayWarm, inSlice: boolean): boolean {
+  private stepPlayWarm(job: PlayWarm, inSlice: boolean, idle = false): boolean {
     if (this.playWarm !== job || this.lent !== null) return false;
     if (this.scene !== job.scene || this.camera !== job.camera) {
       this.endPlayWarm();
@@ -1175,7 +1343,7 @@ export class Finish {
     let more: boolean; // a kind still new after this step's
     try {
       if (depth.length > 0) {
-        if (!draws) return false;
+        if (!draws && !idle) return false;
         this.shadowWarm.warm(r, scene, camera, depth[0]);
         more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
       } else if (this.passesStaged(job) && (this.compiling > 0 || this.stagePasses(job))) {
@@ -1184,7 +1352,10 @@ export class Finish {
       } else { // the main kinds: a stage that threw at once (stagePasses false) is passed over in this step (review 1, Minor 1)
         const into = this.warmInto();
         const kinds = this.mainWarm.kinds(scene, into);
-        if (kinds.length > 0 && !draws) return false;
+        if (kinds.length > 0 && !draws) {
+          if (idle) this.letGo(job); // no frame comes to draw them: what waits goes on, and the frames take them as they come
+          return false;
+        }
         if (kinds.length > 0 && this.compiling > 0) {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
           return false;
@@ -1259,17 +1430,19 @@ export class Finish {
   /**
    * Counts `compiled`, a compile's in play, while it is in flight (compiling), when it is a promise. Whether it
    * resolves or rejects, it is counted out once, and the last to settle carries on a warm in play that waits for it
-   * (parked): on the passes route at the next idle slice, on the direct route at the next frame's start.
+   * (parked): on the passes route at the next idle slice, on the direct route at the next frame's start, or its watch's
+   * slice while a compile waits on it (carryOn). One counted before a restored context counts out of nothing (era).
    */
   private countInFlight(compiled: unknown): void {
     if (!isPromise(compiled)) return;
     this.compiling++;
+    const era = this.era;
     const settled = (): void => {
-      if (--this.compiling > 0) return;
+      if (era !== this.era || --this.compiling > 0) return; // one of a lost context's counts out of nothing (contextRestored)
       const job = this.playWarm;
       if (job === null || !job.parked) return;
       job.parked = false;
-      if (this.current.route === 'passes' && this.lent === null) this.askSlice(job);
+      this.carryOn(job);
     };
     compiled.then(settled, settled);
   }
@@ -1279,7 +1452,18 @@ export class Finish {
     const job = this.playWarm;
     if (job === null) return;
     this.playWarm = null;
-    job.settle();
+    job.done.settle();
+  }
+
+  /**
+   * What waits on `job` goes on, and the job is kept for the frames (compilehole item 1): on the direct route once the
+   * frames have stopped (quietOnDirect), only the canvas's main kinds are left, which a frame's start alone may draw.
+   * What joins it after waits on a new `done`.
+   */
+  private letGo(job: PlayWarm): void {
+    job.done.settle();
+    job.done = deferred();
+    job.waited = false;
   }
 
   /** What a compile of the run's while lent waits on (lentHold). */
@@ -1386,13 +1570,14 @@ export class Finish {
 
 /**
  * idleSlice's slice (gfx/startup), under its rules, resolved with its deadline: the page's next idle slice with
- * WARM_STEP_MIN_IDLE_MS left, at the latest IDLE_SLICE_WAIT_MS from the asking, or the next task, with none, where the
- * browser has no idle callbacks. The warm in play reads how much of it is left (askSlice, ruling 4).
+ * WARM_STEP_MIN_IDLE_MS left, at the latest IDLE_SLICE_WAIT_MS from the asking, or a task `poll` ms on, with none, where
+ * the browser has no idle callbacks (the watch's WATCH_POLL_MS: askSlice). The warm in play reads how much of it is
+ * left (askSlice, ruling 4).
  */
-function idleDeadline(): Promise<IdleSlice | undefined> {
+function idleDeadline(poll = 0): Promise<IdleSlice | undefined> {
   return new Promise((go) => {
     if (typeof requestIdleCallback !== 'function') {
-      setTimeout(() => go(undefined), 0);
+      setTimeout(() => go(undefined), poll);
       return;
     }
     const asked = performance.now();

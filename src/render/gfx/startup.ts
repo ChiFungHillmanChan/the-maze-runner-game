@@ -1,4 +1,4 @@
-import { autoCap, classifyRenderer, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
+import { autoCap, classifyRenderer, lostOnce, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
 import type { AutoRecord, Device, ReadonlyAutoRecord } from './settings';
 
 // What the game does about graphics as the page loads, and what it keeps of a test: decided here so it is tested in
@@ -58,13 +58,17 @@ export function testRecord(renderer: string, d: Device, measured: readonly Measu
 }
 
 /**
- * The graphics context was lost (R18j). While the load test is marked (`testMarked`), that counts as the test failing,
- * as a crash would: Auto is saved as Low, unmeasured, for `renderer`, so the next load does not test (and fault)
- * again. Otherwise (Test again, or no test) null: nothing is saved. That record measured nothing, so it has no look and
- * is never stale (needsTest): a test that fails is not asked for again on every load.
+ * The graphics context was lost (R18j) while the load test is marked (`testMarked`). A loss alone says little of the
+ * chip (a driver reset, Chrome restarting its GPU process), so the first is inconclusive (compilehole item 4): Auto is
+ * saved as Low, unmeasured, for `renderer`, so this session draws Low, and asks to be confirmed, so the next load tests
+ * again (needsTest). A loss in the test that confirms it, the second in a row (`prior`, the record the test started
+ * from, is a first loss's for this chip: lostOnce), counts as the test failing, as a crash would: Low, unmeasured, and
+ * asking nothing more, so the next load neither tests (and faults) again nor on any load after. Otherwise (Test again,
+ * or no test) null: nothing is saved. Neither record measured anything, so it has no look and is never stale.
  */
-export function lostDuringTest(testMarked: boolean, renderer: string): AutoRecord | null {
-  return testMarked ? { renderer, preset: 'low', measured: [] } : null;
+export function lostDuringTest(testMarked: boolean, renderer: string, prior: ReadonlyAutoRecord | null = null): AutoRecord | null {
+  if (!testMarked) return null;
+  return prior !== null && lostOnce(prior, renderer) ? { renderer, preset: 'low', measured: [] } : { renderer, preset: 'low', measured: [], confirm: true };
 }
 
 /**
