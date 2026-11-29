@@ -715,7 +715,7 @@ describe('the Finish', () => {
     f.apply(plan);
     f.compile(noMaterials); // the run's first compile: the passes warmed
     const held = f.hold();
-    expect(held.bound).toEqual({ scene, camera, light });
+    expect(held.bound).toEqual({ scene, camera, light, caster: null }); // bound with no shadow caster (shadowswitch)
     expect(held.bound!.scene).toBe(scene);
     expect([held.plan, held.width, held.height, held.runCompiled, held.passesDue]).toEqual([plan, 1920, 1080, true, false]);
     const other = drawOther(f, finishPlan({ ...high, smoothing: false }, high, true)); // a target made anew, at another size
