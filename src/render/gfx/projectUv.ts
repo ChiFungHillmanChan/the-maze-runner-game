@@ -117,7 +117,7 @@ export const LINEAR_MEANS: Readonly<Record<string, readonly [number, number, num
   mazerock: [0.343248, 0.308932, 0.249835],
   timber: [0.1036, 0.068178, 0.040846],
   bark: [0.088141, 0.06086, 0.039268],
-  turf: [0.069116, 0.065151, 0.029114],
+  meadow: [0.768223, 0.876015, 0.739944],
 });
 
 /** The gain that divides the set's linear-light mean out, per channel (a linear colour). Throws for a set with no mean. */

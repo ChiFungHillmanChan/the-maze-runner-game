@@ -5,6 +5,7 @@ import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, type CardSet, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { SETS, setKey, setKeys } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
+import { flatGain } from '../../../src/render/gfx/projectUv';
 import { fnv } from '../texturePins';
 
 /** Channel k's mean over the first map's n bytes. */
@@ -37,12 +38,11 @@ const firstClear = (px: Uint8Array): number => {
 };
 
 /** The mockup's own painters (mockup-world.html), to hold the ports to them. */
-type Mockup = Record<'dirtP' | 'barkP' | 'groundP', (p?: object) => TexelPainter>;
+type Mockup = Record<'dirtP' | 'barkP', (p?: object) => TexelPainter>;
 const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html', import.meta.url), 'utf8');
 const mockup = new Function(
   `${html.slice(html.indexOf('function mulberry32'), html.indexOf('const to8'))};
-   ${html.slice(html.indexOf('function dirtP'), html.indexOf('function thatchP'))};
-   ${html.slice(html.indexOf('function groundP'), html.indexOf('function dirtP'))}; return { dirtP, barkP, groundP };`,
+   ${html.slice(html.indexOf('function dirtP'), html.indexOf('function thatchP'))}; return { dirtP, barkP };`,
 )() as Mockup;
 const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
 
@@ -51,9 +51,9 @@ const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
  * keeps a set's bytes under its key and PAINT_VERSION (paintCache), so moving a pin needs a PAINT_VERSION bump, or the
  * old bytes are served from the cache.
  */
-const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808, turf: 1139135443 };
+const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808, meadow: 3829133285 };
 
-describe.each(['dirt', 'soil', 'bark', 'turf'])('%s', (name) => {
+describe.each(['dirt', 'soil', 'bark', 'meadow'])('%s', (name) => {
   const { w, h, maps } = paintShape(`${name}@64`), px = paintAll(`${name}@64`), n = w * h * 4;
 
   test('is opaque and whole, an albedo and a normal', () => {
@@ -88,7 +88,7 @@ describe.each(['dirt', 'soil', 'bark', 'turf'])('%s', (name) => {
   });
 });
 
-test.each(['dirt', 'soil', 'bark', 'turf', 'pathedge'])('%s wraps exactly: a copy over is the same texel', (name) => {
+test.each(['dirt', 'soil', 'bark', 'meadow', 'pathedge'])('%s wraps exactly: a copy over is the same texel', (name) => {
   // The painter contract (pbr.ts): it must wrap, so the set tiles. A lattice that stops wrapping, or a count of furrows or
   // ridges that is not whole, shows here; the seam bound above lets a painter stretched by a fifth through. The path's
   // edge wraps along u only: across it, v runs from one edge to the other.
@@ -140,17 +140,71 @@ test("dirt, soil and bark are the mockup's painters: dirt as it is, soil darker 
   }
 });
 
-test("turf is the mockup's look C ground: groundP at its defaults, 512, 3 m a copy, strength 2", () => {
-  expect(GROUND_SETS.turf).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 3, strength: 2, rough: 0.95 });
-  const ours = (GROUND_SETS.turf as TexelSet).paint, theirs = mockup.groundP();
-  for (let i = 0; i < 60; i++) {
-    const u = ((i * 37) % 101 + 0.5) / 101, v = ((i * 53) % 97 + 0.5) / 97, a = texel(), b = texel();
-    ours(u, v, a);
-    theirs(u, v, b);
-    expect([a.r, a.g, a.b, a.h]).toEqual([b.r, b.g, b.b, b.h]);
+/** sRGB byte to linear light. */
+const lin = (b: number): number => { const c = b / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+
+describe('meadow: the ending\'s slope, short grass seen from standing height, with no blades in geometry', () => {
+  const px = paintAll('meadow@512'), side = 512, count = side * side;
+  /** Each texel's linear luminance (Rec. 709), and each channel's linear mean. */
+  const lum = new Float64Array(count), linMean = [0, 0, 0];
+  for (let i = 0; i < count; i++) {
+    const r = lin(px[i * 4]), g = lin(px[i * 4 + 1]), b = lin(px[i * 4 + 2]);
+    lum[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    linMean[0] += r / count;
+    linMean[1] += g / count;
+    linMean[2] += b / count;
   }
-  expect(setKey('turf', 'high')).toBe('turf@512');
-  expect(setKey('turf', 'low')).toBe('turf@256'); // Low pays half a side (Review Focus 2)
+  const sorted = Float64Array.from(lum).sort(), meanLum = lum.reduce((s, y) => s + y, 0) / count;
+  const at = (q: number): number => sorted[Math.floor(q * (count - 1))];
+
+  test('as the table gives it: 512, 8 m a copy, an albedo and a low normal, roughness 0.95; Low pays half a side', () => {
+    expect(GROUND_SETS.meadow).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 8, strength: 1, rough: 0.95 });
+    expect(setKey('meadow', 'high')).toBe('meadow@512');
+    expect(setKey('meadow', 'low')).toBe('meadow@256');
+  });
+
+  test('its mean is green, and flatGain stays near neutral, so the slope\'s own colours carry the palette', () => {
+    expect(linMean[1]).toBeGreaterThan(linMean[0]);
+    expect(linMean[1]).toBeGreaterThan(linMean[2]);
+    const g = flatGain('meadow');
+    for (const [k, c] of [g.r, g.g, g.b].entries()) {
+      expect(c, `channel ${k}`).toBeGreaterThanOrEqual(0.7);
+      expect(c, `channel ${k}`).toBeLessThanOrEqual(1.4);
+    }
+  });
+
+  test('low contrast: p10 and p90 of luminance within 15 % of the mean, yet not flat', () => {
+    expect(at(0.1) / meanLum).toBeGreaterThanOrEqual(0.85);
+    expect(at(0.9) / meanLum).toBeLessThanOrEqual(1.15);
+    expect(at(0.9) / at(0.1)).toBeGreaterThan(1.06); // the drift and the blades show
+  });
+
+  test('no dirt, no pebbles, no confetti: under 0.2 % of texels lie more than 30 % off the mean', () => {
+    let far = 0;
+    for (let i = 0; i < count; i++) if (Math.abs(lum[i] / meanLum - 1) > 0.3) far++;
+    expect(far / count).toBeLessThan(0.002);
+  });
+
+  test('a soft drift over metres: the metre squares\' means differ by some 5–30 %, with no step between neighbours', () => {
+    const cells = 8, cell = side / cells, block: number[] = [];
+    for (let by = 0; by < cells; by++) {
+      for (let bx = 0; bx < cells; bx++) {
+        let s = 0;
+        for (let y = by * cell; y < (by + 1) * cell; y++) for (let x = bx * cell; x < (bx + 1) * cell; x++) s += lum[y * side + x];
+        block.push(s / (cell * cell));
+      }
+    }
+    const spread = Math.max(...block) / Math.min(...block);
+    expect(spread).toBeGreaterThan(1.05);
+    expect(spread).toBeLessThan(1.3);
+    for (let by = 0; by < cells; by++) {
+      for (let bx = 0; bx < cells; bx++) {
+        const here = block[by * cells + bx], right = block[by * cells + ((bx + 1) % cells)], down = block[((by + 1) % cells) * cells + bx];
+        expect(Math.abs(right / here - 1)).toBeLessThan(0.12); // across the copy's edge too: it tiles
+        expect(Math.abs(down / here - 1)).toBeLessThan(0.12);
+      }
+    }
+  });
 });
 
 test("the bark's grain runs along u: its albedo changes less along u than across it", () => {
@@ -182,7 +236,7 @@ test('the colours: dirt is brown, soil darker, bark a grey-brown, and each stand
   const want: Record<string, readonly [number, number, number]> = {
     dirt: [0.459, 0.382, 0.293], soil: [0.33, 0.275, 0.211], bark: [0.324, 0.27, 0.216],
   };
-  for (const name of ['dirt', 'soil', 'bark', 'turf', 'pathedge']) {
+  for (const name of ['dirt', 'soil', 'bark', 'meadow', 'pathedge']) {
     const spec = SETS[name], { w, h } = paintShape(`${name}@${spec.size}`), px = paintAll(`${name}@${spec.size}`), n = w * h * 4;
     spec.flat.forEach((c, k) => expect(Math.abs(c - mean(px, n, k)), `${name} ${k}`).toBeLessThan(1));
     if (want[name]) want[name].forEach((c, k) => expect(Math.abs(mean(px, n, k) / 255 - c), `${name} ${k}`).toBeLessThan(0.03));
