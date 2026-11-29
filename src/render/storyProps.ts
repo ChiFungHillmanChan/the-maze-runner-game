@@ -245,12 +245,31 @@ export class StoryPropsView {
     vertexColors: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: CORE_EMISSIVE, side: THREE.DoubleSide,
   });
   private readonly glowPlanes = crossedPlanes();
+  /** One material per glow in LOOKS, all made with the view, so setGlow never makes one mid-scene. */
   private readonly glowMaterials = new Map<Glow, THREE.MeshBasicMaterial>();
+  /**
+   * A hidden twin on the glow planes for each glow material, in the scene from construction: the core's glow first
+   * shows at a beat (the core door's socket), past the run's compile, and its program linked there (W-C1's
+   * story-programs). With its twin in, the run's compile and the main warm build it at the start.
+   */
+  private readonly glowWarm = new THREE.Group();
 
   constructor(private readonly scene: THREE.Scene) {
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
     scene.add(this.looks.warm);
+    this.glowWarm.name = 'storyGlowWarm';
+    for (const looks of Object.values(LOOKS)) {
+      for (const look of Object.values(looks)) {
+        if (!look.glow || this.glowMaterials.has(look.glow)) continue;
+        const mat = glowMaterial(look.glow.color, look.glow.opacity);
+        this.glowMaterials.set(look.glow, mat);
+        const twin = new THREE.Mesh(this.glowPlanes, mat);
+        twin.visible = false;
+        this.glowWarm.add(twin);
+      }
+    }
+    scene.add(this.glowWarm);
   }
 
   /**
@@ -313,11 +332,7 @@ export class StoryPropsView {
       if (e.glow) e.glow.visible = false;
       return;
     }
-    let mat = this.glowMaterials.get(look.glow);
-    if (!mat) {
-      mat = glowMaterial(look.glow.color, look.glow.opacity);
-      this.glowMaterials.set(look.glow, mat);
-    }
+    const mat = this.glowMaterials.get(look.glow)!; // every glow's material is made with the view
     if (!e.glow) {
       e.glow = new THREE.Mesh(this.glowPlanes, mat);
       e.glow.name = 'storyGlow';
@@ -340,6 +355,7 @@ export class StoryPropsView {
     this.burnLight.dispose();
     this.looks.warm.removeFromParent();
     this.looks.dispose();
+    this.glowWarm.removeFromParent();
     this.plain.dispose();
     this.coreMaterial.dispose();
     this.glowPlanes.dispose();
