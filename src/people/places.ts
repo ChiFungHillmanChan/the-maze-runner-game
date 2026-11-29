@@ -269,8 +269,17 @@ export const MEETING_PLACES: readonly PlaceId[] = ['meetForest', 'meetWorkshop',
 
 /** Slot `slot` of `place`, a fresh copy; throws for a slot the place does not have. */
 export function placeSpot(place: PlaceId, slot: number): Spot {
-  const all = Object.hasOwn(BUILDERS, place) ? spotsOf(place) : [];
-  if (!Number.isInteger(slot) || slot < 0 || slot >= all.length) throw new RangeError(`${place} has no slot ${slot}`);
-  const s = all[slot];
+  const s = sharedSpot(place, slot);
   return { x: s.x, z: s.z, yaw: s.yaw };
 }
+
+/**
+ * placeSpot's spot without the copy: the one shared spot itself, never to be changed, for a reader every frame that
+ * takes what it needs from it (people/routine). Throws as placeSpot does.
+ */
+export function sharedSpot(place: PlaceId, slot: number): Readonly<Spot> {
+  const all = Object.hasOwn(BUILDERS, place) ? spotsOf(place) : NO_SPOTS;
+  if (!Number.isInteger(slot) || slot < 0 || slot >= all.length) throw new RangeError(`${place} has no slot ${slot}`);
+  return all[slot];
+}
+const NO_SPOTS: readonly Spot[] = [];
