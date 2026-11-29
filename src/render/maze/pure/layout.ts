@@ -63,8 +63,18 @@ const faceOf = (cell: number, side: Dir): number => cell * 4 + DIRS.indexOf(side
  * face (cell · 4 + side) and the seed. There is no stream, so asking for any face in any order gives the same answer (M10).
  */
 export function ivyReach(seed: number, cell: number, side: Dir, hanging: boolean): number {
+  ivyReachInto(REACH_ONE, 0, seed, cell, side, hanging);
+  return REACH_ONE[0];
+}
+const REACH_ONE = new Float64Array(1);
+
+/**
+ * ivyReach, written into `out[i]`: a number handed back from a call V8 does not inline is boxed, made each time, and the
+ * near detail's kit reads a reach for each face of each cell it fills (task alloc). This one hands back nothing.
+ */
+export function ivyReachInto(out: Float64Array, i: number, seed: number, cell: number, side: Dir, hanging: boolean): void {
   const u = hash2(hash2(seed, faceOf(cell, side)), hanging ? 1 : 2) / 4294967296; // [0, 1)
-  return hanging ? 14 + u * 15 : 3 + u * 6;
+  out[i] = hanging ? 14 + u * 15 : 3 + u * 6;
 }
 
 // ---- building ------------------------------------------------------------------------------------------------------

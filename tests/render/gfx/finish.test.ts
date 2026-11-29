@@ -157,7 +157,7 @@ describe('the Finish', () => {
     expect(f.sceneTarget).toBe(t); // a steady frame makes nothing
   });
 
-  test('passes: compile is for the scene target, then the output pass is drawn once into a 1 x 1 scratch, never the canvas', () => {
+  test('passes: compile is for the scene target, then the output pass is drawn once into a 1 x 1 scratch, never the canvas', async () => {
     const { f, fr, r } = rig();
     f.apply(finishPlan(high, high, true));
     f.setSize(1920, 1080);
@@ -171,9 +171,12 @@ describe('the Finish', () => {
     expect(scratch).not.toBe(f.sceneTarget);
     expect([scratch.width, scratch.height]).toEqual([1, 1]);
     expect(r.getRenderTarget()).toBeNull(); // as it was
-    const waiting = Promise.resolve(materials); // compileAsync's promise comes back as it is, after plain() ran inside
-    expect(f.compile(() => { into.push(r.getRenderTarget()); return waiting; })).toBe(waiting);
+    // compileAsync's promise, after plain() ran inside, comes back raced against a lost context (compilehole item 3a): it
+    // settles as compileAsync's does.
+    const waiting = Promise.resolve(materials);
+    const back = f.compile(() => { into.push(r.getRenderTarget()); return waiting; });
     expect(into).toEqual([f.sceneTarget, f.sceneTarget]);
+    await expect(back).resolves.toBe(materials);
   });
 
   test('R3-15: compile ends with the shadow pass\'s warm draw of the bound scene while the shadows are on, on both routes, never on the canvas', () => {
@@ -1386,7 +1389,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test("item 8: on the direct route a depth kind or a main kind a frame, at the frame's start; between frames none, nor any idle slice asked; with the shadows off, the main pass's alone; the promise settles after the last (jtidy)", async () => {
+  test("item 8: on the direct route a depth kind or a main kind a frame, at the frame's start; between frames none: the one idle slice kept asked while the compile waits (compilehole) takes nothing in play; with the shadows off, the main pass's alone; the promise settles after the last (jtidy)", async () => {
     for (const shadows of [true, false]) {
       const hand = idleByHand();
       const { f, r, scene, log, restore } = built(finishPlan(low, low, true), { depth: true });
@@ -1401,7 +1404,9 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
         void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (heard = true));
         await taskEnds();
         const before = log.length;
-        expect(hand.asked()).toBe(0);
+        expect(hand.asked()).toBe(1); // its watch: should the frames stop, a slice out of play lets the compile go
+        await hand.idle();
+        expect([log.length, hand.asked()]).toEqual([before, 1]); // in play it draws nothing, and asks again
         const steps = shadows ? 6 : 3;
         for (let i = 0; i < steps; i++) {
           const atDraw: number[] = [];
@@ -1822,7 +1827,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test("on the direct route a kind a frame, at the frame's start before its own draw, into the canvas; between frames none, nor any idle slice asked; the compile's promise settles after the last (jtidy)", async () => {
+  test("on the direct route a kind a frame, at the frame's start before its own draw, into the canvas; between frames none, and the slice kept asked while the compile waits (compilehole) draws none in play; the compile's promise settles after the last (jtidy)", async () => {
     const hand = idleByHand();
     const { f, scene, mesh, warmed, drawnKinds, restore } = built(finishPlan(low, low, true));
     try {
@@ -1834,7 +1839,9 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       let heard = false;
       void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (heard = true));
       await taskEnds();
-      expect([drawnKinds.length, hand.asked()]).toEqual([1, 0]); // a frame the frame-rate limit skips would show its pixel alone
+      expect([drawnKinds.length, hand.asked()]).toEqual([1, 1]); // a frame the frame-rate limit skips would show its pixel alone
+      await hand.idle(); // the watch's slice, in play: no main kind outside a frame
+      expect([drawnKinds.length, hand.asked()]).toEqual([1, 1]);
       const atDraw: number[] = [];
       f.draw(() => void atDraw.push(drawnKinds.length));
       expect(atDraw).toEqual([2]); // before the frame's own draw, which draws the canvas whole
@@ -2259,7 +2266,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       let heard = false;
       void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (heard = true));
       await taskEnds();
-      expect(hand.asked()).toBe(0); // the direct route's steps are a frame's start's
+      expect(hand.asked()).toBe(1); // the direct route's steps are a frame's start's; this is the waiting compile's watch (compilehole)
       const w = warmed.length;
       const atDraw: number[] = [];
       const before = f.sceneTarget;

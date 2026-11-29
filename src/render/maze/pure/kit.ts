@@ -2,8 +2,8 @@ import { CONFIG } from '../../../config';
 import { DIRS, MID } from '../../../core/grid';
 import { SECTORS } from '../../../core/sectors';
 import { IVY_LEAF_BOX } from '../../gfx/paint/mazeCards';
-import { clamp01, hash2, mix, smooth } from '../../gfx/paint/noise';
-import { BURROW_CLEAR, IVY_REACH, IVY_STEPS, bareOn, burrowOn, ivyReach, wallOn, zoneOf, type MazeLayout } from './layout';
+import { hash2, mix, smooth } from '../../gfx/paint/noise';
+import { BURROW_CLEAR, IVY_REACH, IVY_STEPS, bareOn, burrowOn, ivyReachInto, wallOn, zoneOf, type MazeLayout } from './layout';
 import { stoneTint, type Rgb } from './shade';
 
 // The near detail's kit (stage 3 Task 8, ruling M1): what stands in a cell near the player, written as instance matrices into
@@ -144,14 +144,28 @@ const LIM = new Float64Array(4);
 const WALL = new Uint8Array(4);
 const DRESSED = new Uint8Array(4);
 const IVIED = new Uint8Array(4);
+/** Each side's ivy reach (layout's ivyReach, hanging or climbing as its byte says), read as the cell is opened. */
+const REACH = new Float64Array(4);
 const EMPTY = new Uint8Array(0);
 let cellX = 0, cellZ = 0, cell = 0, seed = 0, burrow = false, dressedCount = 0, iviedCount = 0;
 /** The cell's grid place and layout (the stones look at the next cell's face), and whether every side of it is bare (a landmark's). */
 let gridX = 0, gridZ = 0, allBare = false;
 let lay: MazeLayout | null = null;
-/** The cell's zone tint (ZONE_TINT), for the rubble and the stones. */
-let zoneR = 1, zoneG = 1, zoneB = 1;
+/** The cell's zone tint (ZONE_TINT), for the rubble and the stones: r, g, b. */
+const ZONE = new Float64Array(3);
 let ivyBytes: Uint8Array = EMPTY;
+
+// The scratch the kinds pass their numbers through (task alloc). A number that is not a small integer, handed to a call
+// V8 does not inline or handed back from one, is boxed: a heap number made each time (W1's `rnd` and `leaves`, every
+// cell crossing). So no call on the update path takes or returns one: each instance's draws are read into a table
+// (draws), and what a matrix or a stone's end is made from goes in a Float64Array, both made once here.
+/** One instance's draws, R[k] its draw k: a face's or a clump's or a strand's (RF), the instance's (RI), the cell's (RC). */
+const RF = new Float64Array(8);
+const RI = new Float64Array(16);
+const RC = new Float64Array(16);
+/** What upright, trs and card make a matrix from, in their arguments' order; and stoneEnd's answer. */
+const ARG = new Float64Array(11);
+const END = new Float64Array(1);
 
 /** The slot of cell (cx, cz) among the (2·reach + 1)² round the eye: toroidal, so a cell keeps its slot while it is in reach. */
 export function slotOf(cx: number, cz: number, reach: number): number {
@@ -159,7 +173,7 @@ export function slotOf(cx: number, cz: number, reach: number): number {
   return (((cz % w) + w) % w) * w + (((cx % w) + w) % w);
 }
 
-// ---- the update path: fillCell and everything it calls. It makes no object, array, closure or string. -----------------------
+// ---- the update path: fillCell and everything it calls. It makes no object, array, closure, string or heap number. -------
 
 /**
  * Writes `per` instances of `kind` for cell (cx, cz) into `matrices` from instance `at` (16 numbers each, three's order) and, when
@@ -192,9 +206,9 @@ function open(l: MazeLayout, cx: number, cz: number): void {
   seed = l.seed;
   burrow = burrowOn(l, cx, cz);
   const zt = ZONE_TINT[zoneOf(l, cx, cz)];
-  zoneR = zt[0];
-  zoneG = zt[1];
-  zoneB = zt[2];
+  ZONE[0] = zt[0];
+  ZONE[1] = zt[1];
+  ZONE[2] = zt[2];
   ivyBytes = l.ivy;
   lay = l;
   gridX = cx;
@@ -209,20 +223,22 @@ function open(l: MazeLayout, cx: number, cz: number): void {
     LIM[s] = dressed ? WALL_LIM : OPEN_LIM;
     dressedCount += DRESSED[s];
     const ivy = l.ivy[cell * 4 + s], hangs = (ivy & 64) !== 0;
+    ivyReachInto(REACH, s, l.seed, cell, DIRS[s], hangs);
     // A hanging face whose ivy ends above where any leaf could show holds none: its budget goes to the cell's other ivy.
-    const shows = !hangs || CONFIG.WALL_H - ivyReach(l.seed, cell, DIRS[s], true) <= HANG_END_MAX;
+    const shows = !hangs || CONFIG.WALL_H - REACH[s] <= HANG_END_MAX;
     IVIED[s] = dressed && (ivy & 128) !== 0 && shows ? 1 : 0;
     iviedCount += IVIED[s];
   }
 }
 
-/** A number in [0, 1) for draw `k` of instance `i` of the kind `kind`, on side code `side`: the seed's, the cell's, nobody else's. */
-function rnd(kind: number, side: number, i: number, k: number): number {
-  return hash2(cell, (i << 9) | (side << 5) | k, (seed * 8 + kind) | 0);
-}
-/** The mockup's gauss: three draws, about −1 to 1. */
-function gauss(kind: number, side: number, i: number, k: number): number {
-  return (rnd(kind, side, i, k) + rnd(kind, side, i, k + 1) + rnd(kind, side, i, k + 2) - 1.5) / 1.5;
+/**
+ * Draws 0 to n − 1 of instance `i` of the kind `kind` on side code `side` into `out`: `out[k]` the number in [0, 1) for
+ * draw k, the seed's, the cell's, nobody else's (hash2 of the cell, the instance, the side and the draw, salted by the
+ * seed and the kind).
+ */
+function draws(out: Float64Array, kind: number, side: number, i: number, n: number): void {
+  const at = (i << 9) | (side << 5), salt = (seed * 8 + kind) | 0;
+  for (let k = 0; k < n; k++) out[k] = hash2(cell, at | k, salt);
 }
 
 /** The side of the `j`-th flagged side in `flags`. */
@@ -235,13 +251,9 @@ function nth(flags: Uint8Array, j: number): number {
   return 0;
 }
 
-/** Whether a footprint of radius `r` about (u, v) keeps clear of a burrow's mark (F-16). */
-function clearOfBurrow(u: number, v: number, r: number): boolean {
-  return !burrow || Math.sqrt(u * u + v * v) - r >= BURROW_CLEAR;
-}
-
-/** T · Ry(yaw) · S at instance offset `o`. */
-function upright(m: Float32Array, o: number, x: number, y: number, z: number, yaw: number, sx: number, sy: number, sz: number): void {
+/** T · Ry(yaw) · S at instance offset `o`, from ARG: x, y, z, yaw, sx, sy, sz. */
+function upright(m: Float32Array, o: number): void {
+  const x = ARG[0], y = ARG[1], z = ARG[2], yaw = ARG[3], sx = ARG[4], sy = ARG[5], sz = ARG[6];
   const c = Math.cos(yaw), s = Math.sin(yaw);
   m[o] = c * sx; m[o + 1] = 0; m[o + 2] = -s * sx; m[o + 3] = 0;
   m[o + 4] = 0; m[o + 5] = sy; m[o + 6] = 0; m[o + 7] = 0;
@@ -249,10 +261,12 @@ function upright(m: Float32Array, o: number, x: number, y: number, z: number, ya
   m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
 }
 
-/** T · R · S at instance offset `o`, R the Euler angles (rx, ry, rz) in XYZ order, as three's Matrix4.compose writes it. */
-function trs(
-  m: Float32Array, o: number, x: number, y: number, z: number, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number,
-): void {
+/**
+ * T · R · S at instance offset `o`, R the Euler angles (rx, ry, rz) in XYZ order, as three's Matrix4.compose writes it; from
+ * ARG: x, y, z, rx, ry, rz, sx, sy, sz.
+ */
+function trs(m: Float32Array, o: number): void {
+  const x = ARG[0], y = ARG[1], z = ARG[2], rx = ARG[3], ry = ARG[4], rz = ARG[5], sx = ARG[6], sy = ARG[7], sz = ARG[8];
   const a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz);
   const ae = a * e, af = a * f, be = b * e, bf = b * f;
   m[o] = c * e * sx; m[o + 1] = (af + be * d) * sx; m[o + 2] = (bf - ae * d) * sx; m[o + 3] = 0;
@@ -263,12 +277,11 @@ function trs(
 
 /**
  * A card at (x, y, z), its face toward (nx, ny, nz) and its +y toward (tx, ty, tz) as far as the face allows, scaled (sx, sy):
- * the mockup's cardMatrix.
+ * the mockup's cardMatrix. From ARG: x, y, z, nx, ny, nz, tx, ty, tz, sx, sy.
  */
-function card(
-  m: Float32Array, o: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, tx: number, ty: number, tz: number,
-  sx: number, sy: number,
-): void {
+function card(m: Float32Array, o: number): void {
+  const x = ARG[0], y = ARG[1], z = ARG[2], tx = ARG[6], ty = ARG[7], tz = ARG[8], sx = ARG[9], sy = ARG[10];
+  let nx = ARG[3], ny = ARG[4], nz = ARG[5];
   let l = Math.sqrt(nx * nx + ny * ny + nz * nz);
   if (l < 1e-9) { nx = 0; ny = 0; nz = 1; l = 1; }
   nx /= l; ny /= l; nz /= l;
@@ -284,41 +297,43 @@ function card(
   m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
 }
 
-function tint(t: Float32Array | null, i: number, r: number, g: number, b: number): void {
-  if (t === null) return;
-  t[i * 3] = r; t[i * 3 + 1] = g; t[i * 3 + 2] = b;
-}
-
 /** Rubble: two talus piles a dressed face, one often in a corner, against the plinth (the mockup's `pile`). */
 function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null): void {
   if (dressedCount === 0) return;
   for (let i = 0; i < per; i++) {
     const s = nth(DRESSED, i % dressedCount), p = ((i / dressedCount) | 0) & 1;
     const lo = -LIM[LO_SIDE[s]], hi = LIM[HI_SIDE[s]];
-    let c = lo + 0.3 + (hi - lo - 0.6) * rnd(K_ROCK, 4 + s, p, 0);
-    if (p === 0 && rnd(K_ROCK, 4 + s, p, 1) < 0.6) { // debris collects in the corners
+    draws(RF, K_ROCK, 4 + s, p, 4);
+    let c = lo + 0.3 + (hi - lo - 0.6) * RF[0];
+    if (p === 0 && RF[1] < 0.6) { // debris collects in the corners
       const cLo = LIM[LO_SIDE[s]] > OPEN_LIM, cHi = LIM[HI_SIDE[s]] > OPEN_LIM;
-      if (cHi && (!cLo || rnd(K_ROCK, 4 + s, p, 2) < 0.5)) c = hi - 0.35;
+      if (cHi && (!cLo || RF[2] < 0.5)) c = hi - 0.35;
       else if (cLo) c = lo + 0.35;
     }
-    const spread = 0.25 + 0.75 * rnd(K_ROCK, 4 + s, p, 3);
+    const spread = 0.25 + 0.75 * RF[3];
     // A rock that would stand past what the face holds, or on a burrow's mark, is drawn again, up to ROCK_TRIES times: the
-    // budget's rocks go where they may, not to waste. Draw `a` of instance i is the hash's instance i + 256·a.
+    // budget's rocks go where they may, not to waste. Draw `a` of instance i is the hash's instance i + 256·a; its gauss
+    // draws are the mockup's, three draws about −1 to 1 (0 to 2 along, 3 to 5 out).
     for (let a = 0; a < ROCK_TRIES; a++) {
       const j = i + 256 * a;
-      const extra = Math.abs(gauss(K_ROCK, s, j, 3)) * spread * 0.75;
-      const along = c + gauss(K_ROCK, s, j, 0) * spread * 1.3;
-      const size = (0.03 + 0.3 * Math.pow(rnd(K_ROCK, s, j, 6), 2.4)) * (1.2 - 0.6 * clamp01(extra / spread));
+      draws(RI, K_ROCK, s, j, 11);
+      const extra = Math.abs((RI[3] + RI[4] + RI[5] - 1.5) / 1.5) * spread * 0.75;
+      const along = c + ((RI[0] + RI[1] + RI[2] - 1.5) / 1.5) * spread * 1.3;
+      const size = (0.03 + 0.3 * Math.pow(RI[6], 2.4)) * (1.2 - 0.6 * Math.min(1, Math.max(0, extra / spread)));
       const sy = size < ROCK_S_MAX ? size : ROCK_S_MAX;
-      const sx = sy * (0.8 + 0.5 * rnd(K_ROCK, s, j, 7)), sz = sy * (0.8 + 0.5 * rnd(K_ROCK, s, j, 8));
+      const sx = sy * (0.8 + 0.5 * RI[7]), sz = sy * (0.8 + 0.5 * RI[8]);
       const r = ROCK_REACH * (sx > sz ? sx : sz);
       if (along - r < lo || along + r > hi) continue; // past what the face holds
       const out0 = PLINTH_OUT + r + extra, out = out0 < RUBBLE_REACH ? out0 : RUBBLE_REACH;
       const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
-      if (!clearOfBurrow(u, v, r)) continue;
-      upright(m, (at + i) * 16, cellX + u, sy * (ROCK_BED - ROCK_SINK), cellZ + v, TAU * rnd(K_ROCK, s, j, 9), sx, sy, sz);
-      const g = 0.78 + 0.27 * rnd(K_ROCK, s, j, 10);
-      tint(t, at + i, g * zoneR, g * zoneG, g * zoneB);
+      if (burrow && !(Math.sqrt(u * u + v * v) - r >= BURROW_CLEAR)) continue; // on a burrow's mark (F-16)
+      ARG[0] = cellX + u; ARG[1] = sy * (ROCK_BED - ROCK_SINK); ARG[2] = cellZ + v; ARG[3] = TAU * RI[9];
+      ARG[4] = sx; ARG[5] = sy; ARG[6] = sz;
+      upright(m, (at + i) * 16);
+      if (t !== null) {
+        const g = 0.78 + 0.27 * RI[10], o = (at + i) * 3;
+        t[o] = g * ZONE[0]; t[o + 1] = g * ZONE[1]; t[o + 2] = g * ZONE[2];
+      }
       break;
     }
   }
@@ -326,7 +341,7 @@ function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null)
 
 /**
  * How far from the centre face `s`'s plinth stones run toward its end at side `e` (the ruling on their ends, fix round 1),
- * two millimetres short:
+ * two millimetres short, into END[0]:
  *  - `e` has a wall: to the corner, its plinth face, where it is dressed; OPEN_CLEAR short of a bare one (M12).
  *  - `e` is open and bare (a lock's passage, SR-6b): OPEN_CLEAR short, nothing before its groove bars.
  *  - `e` is open, the next cell's same face is dressed, and the far side (`s`'s opposite, in this cell or the next) has a
@@ -335,12 +350,18 @@ function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null)
  *    (core/shiftWalls), and both of this edge's corners have two; the gates stand on the Yard's edge, with no wall beyond.
  *  - else: to the corner line, where a wall that moves would stand.
  */
-function stoneEnd(s: number, e: number): number {
-  if (WALL[e] === 1) return (DRESSED[e] === 1 ? WALL_LIM : OPEN_LIM) - 0.002;
+function stoneEnd(s: number, e: number): void {
+  if (WALL[e] === 1) {
+    END[0] = (DRESSED[e] === 1 ? WALL_LIM : OPEN_LIM) - 0.002;
+    return;
+  }
   const l = lay!, nx = gridX + STEP_X[e], nz = gridZ + STEP_Z[e], far = DIRS[(s + 2) & 3];
-  if (bareOn(l, gridX, gridZ, DIRS[e])) return OPEN_LIM - 0.002;
+  if (bareOn(l, gridX, gridZ, DIRS[e])) {
+    END[0] = OPEN_LIM - 0.002;
+    return;
+  }
   const runs = wallOn(l, nx, nz, DIRS[s]) && !bareOn(l, nx, nz, DIRS[s]), held = wallOn(l, gridX, gridZ, far) || wallOn(l, nx, nz, far);
-  return (runs && held ? HALF : WALL_LIM) - 0.002;
+  END[0] = (runs && held ? HALF : WALL_LIM) - 0.002;
 }
 
 /**
@@ -352,25 +373,35 @@ function stones(per: number, m: Float32Array, at: number, t: Float32Array | null
   let first = 0;
   for (let q = 0; q < dressedCount; q++) {
     const s = nth(DRESSED, q), budget = ((per / dressedCount) | 0) + (q < per % dressedCount ? 1 : 0);
-    const lo = -stoneEnd(s, LO_SIDE[s]), hi = stoneEnd(s, HI_SIDE[s]), run = hi - lo;
+    stoneEnd(s, LO_SIDE[s]);
+    const lo = -END[0];
+    stoneEnd(s, HI_SIDE[s]);
+    const hi = END[0], run = hi - lo;
     const n0 = Math.round(run / 1.25), n = n0 < 1 ? 1 : n0 > budget ? budget : n0;
     let total = 0;
-    for (let k = 0; k < n; k++) total += 0.9 + 0.8 * rnd(K_STONE, s, k, 0);
+    for (let k = 0; k < n; k++) {
+      draws(RI, K_STONE, s, k, 1);
+      total += 0.9 + 0.8 * RI[0];
+    }
     let a = lo;
     for (let k = 0; k < n; k++) {
-      const L = (run * (0.9 + 0.8 * rnd(K_STONE, s, k, 0))) / total, mid = a + L / 2;
+      draws(RI, K_STONE, s, k, 6);
+      const L = (run * (0.9 + 0.8 * RI[0])) / total, mid = a + L / 2;
       a += L;
       const front = FACE - PLINTH_OUT - STONE_PROUD; // from the centre
       const a0 = mid - L / 2, a1 = mid + L / 2, near = a0 <= 0 && a1 >= 0 ? 0 : a0 > 0 ? a0 : -a1;
       if (burrow && Math.sqrt(front * front + near * near) < BURROW_CLEAR) continue;
-      const h = PLINTH_H * (1 + 0.07 * rnd(K_STONE, s, k, 1)) + 0.004;
+      const h = PLINTH_H * (1 + 0.07 * RI[1]) + 0.004;
       const out = PLINTH_OUT + STONE_PROUD - STONE_DEPTH / 2;
       const u = (out - FACE) * INX[s] + mid * ALX[s], v = (out - FACE) * INZ[s] + mid * ALZ[s];
-      trs(m, (at + first + k) * 16, cellX + u, h / 2 - 0.004, cellZ + v,
-        (rnd(K_STONE, s, k, 2) - 0.5) * 0.01, FACE_YAW[s] + (rnd(K_STONE, s, k, 3) - 0.5) * 0.008, (rnd(K_STONE, s, k, 4) - 0.5) * 0.01,
-        L - STONE_GAP, h, STONE_DEPTH);
-      const g = 0.9 + 0.18 * rnd(K_STONE, s, k, 5);
-      tint(t, at + first + k, g * zoneR, g * zoneG, g * zoneB);
+      ARG[0] = cellX + u; ARG[1] = h / 2 - 0.004; ARG[2] = cellZ + v;
+      ARG[3] = (RI[2] - 0.5) * 0.01; ARG[4] = FACE_YAW[s] + (RI[3] - 0.5) * 0.008; ARG[5] = (RI[4] - 0.5) * 0.01;
+      ARG[6] = L - STONE_GAP; ARG[7] = h; ARG[8] = STONE_DEPTH;
+      trs(m, (at + first + k) * 16);
+      if (t !== null) {
+        const g = 0.9 + 0.18 * RI[5], o = (at + first + k) * 3;
+        t[o] = g * ZONE[0]; t[o + 1] = g * ZONE[1]; t[o + 2] = g * ZONE[2];
+      }
     }
     first += budget;
   }
@@ -383,38 +414,47 @@ function stones(per: number, m: Float32Array, at: number, t: Float32Array | null
 function tufts(per: number, m: Float32Array, at: number, t: Float32Array | null): void {
   if (allBare) return; // a landmark's cell stays bare, floor and all (M12's why)
   for (let i = 0; i < per; i++) {
-    const onWall = dressedCount > 0 && rnd(K_TUFT, CELL_CODE, i, 0) >= 0.3;
-    let u = 0, v = 0, w = 0, height = 0, dry = 0, code = CELL_CODE, r = 0;
+    draws(RC, K_TUFT, CELL_CODE, i, 12); // the cell's: whether it stands by a wall, and a floor tuft's every draw
+    const onWall = dressedCount > 0 && RC[0] >= 0.3;
+    let u = 0, v = 0, w = 0, height = 0, dry = 0, r = 0;
+    let T = RC; // the draws of its own side code: its face's by a wall, the cell's in the floor
     if (onWall) {
       const s = nth(DRESSED, i % dressedCount), clump = ((i / dressedCount) | 0) % 3;
-      const lo = -LIM[LO_SIDE[s]], hi = LIM[HI_SIDE[s]], dens = rnd(K_TUFT, 4 + s, clump, 1);
-      code = s;
-      w = 0.8 + 0.5 * rnd(K_TUFT, s, i, 1);
-      height = 0.1 + (0.25 + 0.25 * dens) * rnd(K_TUFT, s, i, 4);
+      const lo = -LIM[LO_SIDE[s]], hi = LIM[HI_SIDE[s]];
+      draws(RF, K_TUFT, 4 + s, clump, 2);
+      draws(RI, K_TUFT, s, i, 12);
+      T = RI;
+      const dens = RF[1];
+      w = 0.8 + 0.5 * RI[1];
+      height = 0.1 + (0.25 + 0.25 * dens) * RI[4];
       r = TUFT_REACH * w + LEAN * height;
-      const along = lo + (hi - lo) * rnd(K_TUFT, 4 + s, clump, 0) + (rnd(K_TUFT, s, i, 2) - 0.5) * 0.5;
+      const along = lo + (hi - lo) * RF[0] + (RI[2] - 0.5) * 0.5;
       if (along - r < lo || along + r > hi) continue;
-      const out = PLINTH_OUT + 0.02 + 0.12 * rnd(K_TUFT, s, i, 3);
+      const out = PLINTH_OUT + 0.02 + 0.12 * RI[3];
       u = (out - FACE) * INX[s] + along * ALX[s];
       v = (out - FACE) * INZ[s] + along * ALZ[s];
       dry = 0.25;
     } else {
-      w = 0.5 + 0.3 * rnd(K_TUFT, code, i, 1);
-      height = 0.05 + 0.14 * rnd(K_TUFT, code, i, 5);
+      w = 0.5 + 0.3 * RC[1];
+      height = 0.05 + 0.14 * RC[5];
       r = TUFT_REACH * w + LEAN * height;
       const spanU = LIM[3] + LIM[1] - 2 * r, spanV = LIM[0] + LIM[2] - 2 * r;
       if (spanU < 0 || spanV < 0) continue;
-      u = -LIM[3] + r + spanU * rnd(K_TUFT, code, i, 2);
-      v = -LIM[0] + r + spanV * rnd(K_TUFT, code, i, 3);
-      if (u > -0.9 && u < 0.9 && v > -0.9 && v < 0.9 && rnd(K_TUFT, code, i, 4) > 0.4) continue; // the middle of the way is trodden
+      u = -LIM[3] + r + spanU * RC[2];
+      v = -LIM[0] + r + spanV * RC[3];
+      if (u > -0.9 && u < 0.9 && v > -0.9 && v < 0.9 && RC[4] > 0.4) continue; // the middle of the way is trodden
       dry = 0.35;
     }
-    if (!clearOfBurrow(u, v, r)) continue;
-    trs(m, (at + i) * 16, cellX + u, 0, cellZ + v,
-      (rnd(K_TUFT, code, i, 6) - 0.5) * 2 * TILT, TAU * rnd(K_TUFT, code, i, 7), (rnd(K_TUFT, code, i, 8) - 0.5) * 2 * TILT, w, height, w);
-    const pal = rnd(K_TUFT, code, i, 9) < dry ? 4 + ((rnd(K_TUFT, code, i, 10) * 2) | 0) : (rnd(K_TUFT, code, i, 10) * 4) | 0;
-    const k = 0.8 + 0.3 * rnd(K_TUFT, code, i, 11);
-    tint(t, at + i, GRASS[pal * 3] * k, GRASS[pal * 3 + 1] * k, GRASS[pal * 3 + 2] * k);
+    if (burrow && !(Math.sqrt(u * u + v * v) - r >= BURROW_CLEAR)) continue; // on a burrow's mark (F-16)
+    ARG[0] = cellX + u; ARG[1] = 0; ARG[2] = cellZ + v;
+    ARG[3] = (T[6] - 0.5) * 2 * TILT; ARG[4] = TAU * T[7]; ARG[5] = (T[8] - 0.5) * 2 * TILT;
+    ARG[6] = w; ARG[7] = height; ARG[8] = w;
+    trs(m, (at + i) * 16);
+    if (t !== null) {
+      const pal = T[9] < dry ? 4 + ((T[10] * 2) | 0) : (T[10] * 4) | 0;
+      const k = 0.8 + 0.3 * T[11], o = (at + i) * 3;
+      t[o] = GRASS[pal * 3] * k; t[o + 1] = GRASS[pal * 3 + 1] * k; t[o + 2] = GRASS[pal * 3 + 2] * k;
+    }
   }
 }
 
@@ -426,34 +466,41 @@ function plants(per: number, m: Float32Array, at: number, t: Float32Array | null
   if (allBare) return; // a landmark's cell stays bare, floor and all (M12's why)
   for (let i = 0; i < per; i++) {
     const fern = (i & 1) === 0 && dressedCount > 0;
-    let u = 0, v = 0, size = 0, sy = 0, r = 0, tilt = 0, yaw = 0, code = CELL_CODE;
-    if (fern || (dressedCount > 0 && rnd(K_PLANT, CELL_CODE, i, 0) < 0.6)) {
+    draws(RC, K_PLANT, CELL_CODE, i, 8); // the cell's: whether a rosette stands by a wall, and a floor one's every draw
+    let u = 0, v = 0, size = 0, sy = 0, r = 0, tilt = 0, yaw = 0;
+    let T = RC; // the draws of its own side code: its face's by a wall, the cell's in the floor
+    if (fern || (dressedCount > 0 && RC[0] < 0.6)) {
       const s = nth(DRESSED, (fern ? i >> 1 : i) % dressedCount), lo = -LIM[LO_SIDE[s]], hi = LIM[HI_SIDE[s]];
-      code = s;
-      size = fern ? 0.45 + 0.35 * rnd(K_PLANT, s, i, 1) : 0.13 + 0.1 * rnd(K_PLANT, s, i, 1);
-      sy = fern ? size * (0.85 + 0.25 * rnd(K_PLANT, s, i, 2)) : size * 0.4;
-      tilt = fern ? (rnd(K_PLANT, s, i, 3) - 0.5) * 2 * TILT : 0;
+      draws(RI, K_PLANT, s, i, 8);
+      T = RI;
+      size = fern ? 0.45 + 0.35 * RI[1] : 0.13 + 0.1 * RI[1];
+      sy = fern ? size * (0.85 + 0.25 * RI[2]) : size * 0.4;
+      tilt = fern ? (RI[3] - 0.5) * 2 * TILT : 0;
       r = PLANT_REACH * size + (fern ? LEAN * PLANT_TOP * sy : 0);
       if (hi - lo < 2 * r) continue;
-      const along = lo + r + (hi - lo - 2 * r) * rnd(K_PLANT, s, i, 4);
-      const out = PLINTH_OUT + FERN_BACK * size + 0.01 + (fern ? 0.03 : 0.1) * rnd(K_PLANT, s, i, 5);
+      const along = lo + r + (hi - lo - 2 * r) * RI[4];
+      const out = PLINTH_OUT + FERN_BACK * size + 0.01 + (fern ? 0.03 : 0.1) * RI[5];
       u = (out - FACE) * INX[s] + along * ALX[s];
       v = (out - FACE) * INZ[s] + along * ALZ[s];
-      yaw = NORMAL_YAW[s] + (rnd(K_PLANT, s, i, 6) - 0.5) * 2 * FERN_JITTER;
+      yaw = NORMAL_YAW[s] + (RI[6] - 0.5) * 2 * FERN_JITTER;
     } else {
-      size = 0.13 + 0.1 * rnd(K_PLANT, code, i, 1);
+      size = 0.13 + 0.1 * RC[1];
       sy = size * 0.4;
       r = PLANT_REACH * size;
       const spanU = LIM[3] + LIM[1] - 2 * r, spanV = LIM[0] + LIM[2] - 2 * r;
       if (spanU < 0 || spanV < 0) continue;
-      u = -LIM[3] + r + spanU * rnd(K_PLANT, code, i, 4);
-      v = -LIM[0] + r + spanV * rnd(K_PLANT, code, i, 5);
-      yaw = TAU * rnd(K_PLANT, code, i, 6);
+      u = -LIM[3] + r + spanU * RC[4];
+      v = -LIM[0] + r + spanV * RC[5];
+      yaw = TAU * RC[6];
     }
-    if (!clearOfBurrow(u, v, r)) continue;
-    trs(m, (at + i) * 16, cellX + u, 0, cellZ + v, tilt, yaw, 0, size, sy, size);
-    const g = 0.78 + 0.32 * rnd(K_PLANT, code, i, 7);
-    tint(t, at + i, g, g, g);
+    if (burrow && !(Math.sqrt(u * u + v * v) - r >= BURROW_CLEAR)) continue; // on a burrow's mark (F-16)
+    ARG[0] = cellX + u; ARG[1] = 0; ARG[2] = cellZ + v; ARG[3] = tilt; ARG[4] = yaw; ARG[5] = 0;
+    ARG[6] = size; ARG[7] = sy; ARG[8] = size;
+    trs(m, (at + i) * 16);
+    if (t !== null) {
+      const g = 0.78 + 0.32 * T[7], o = (at + i) * 3;
+      t[o] = g; t[o + 1] = g; t[o + 2] = g;
+    }
   }
 }
 
@@ -476,57 +523,66 @@ function leaves(per: number, m: Float32Array, at: number, t: Float32Array | null
     const nq = (((onFace - 1 - k) / LEAF_STRANDS) | 0) + 1;
     const byte = ivyBytes[cell * 4 + s], hanging = (byte & 64) !== 0;
     const slide = ((byte & IVY_STEPS) / IVY_STEPS - 0.5) * 2 * IVY_REACH;
-    const reach = ivyReach(seed, cell, DIRS[s], hanging);
+    const reach = REACH[s];
+    draws(RF, K_LEAF, f, k, 6); // the strand's
     // The part of the curtain the face holds, and the strands spread across it.
     const cLo = slide - IVY_HALF > -LIM[LO_SIDE[s]] ? slide - IVY_HALF : -LIM[LO_SIDE[s]];
     const cHi = slide + IVY_HALF < LIM[HI_SIDE[s]] ? slide + IVY_HALF : LIM[HI_SIDE[s]];
     const span = cHi - cLo, inset = span * 0.12;
-    const s0 = cLo + inset + (span - 2 * inset) * ((k + 0.15 + 0.7 * rnd(K_LEAF, f, k, 0)) / LEAF_STRANDS);
+    const s0 = cLo + inset + (span - 2 * inset) * ((k + 0.15 + 0.7 * RF[0]) / LEAF_STRANDS);
     const e = Math.abs(s0 - slide) / IVY_HALF, taper = 1 - 0.45 * (e < 1 ? e * e : 1);
-    const ph = TAU * rnd(K_LEAF, f, k, 3), amp = 0.04 + 0.08 * rnd(K_LEAF, f, k, 4), drift = (rnd(K_LEAF, f, k, 5) - 0.5) * IVY_HALF * 0.4;
+    const ph = TAU * RF[3], amp = 0.04 + 0.08 * RF[4], drift = (RF[5] - 0.5) * IVY_HALF * 0.4;
     let yBot = 0.3, yTop = LEAF_TOP, end = 0;
     if (hanging) {
       // The mockup's lengths, longer ones likelier, shorter toward the curtain's edges, mapped onto the ends a leaf can show at.
       const lo = CONFIG.WALL_H - reach > 0.3 ? CONFIG.WALL_H - reach : 0.3;
-      const short = (1 - (0.35 + 0.65 * Math.pow(rnd(K_LEAF, f, k, 2), 0.4)) * taper) / HANG_SHORTEST;
+      const short = (1 - (0.35 + 0.65 * Math.pow(RF[2], 0.4)) * taper) / HANG_SHORTEST;
       end = lo + (HANG_END_MAX - lo) * (short < 1 ? short : 1);
       yBot = end;
     } else {
-      end = reach * (0.35 + 0.65 * Math.sqrt(rnd(K_LEAF, f, k, 2))) * taper;
+      end = reach * (0.35 + 0.65 * Math.sqrt(RF[2])) * taper;
       yTop = end < LEAF_TOP ? end : LEAF_TOP;
     }
     for (let a = 0; a < LEAF_TRIES; a++) {
       const j = i + 256 * a;
+      draws(RI, K_LEAF, s, j, 13);
       // The leaf: the mockup's size for its height, times LEAF_SCALE; R is how far it reaches from its origin, however it turns.
-      const y0 = yBot + ((yTop - yBot) * (q + rnd(K_LEAF, s, j, 0))) / nq;
+      // Its mix(0.1, 0.24, smooth(3, 18, y0)) is written out, operation for operation, so no call takes a number.
+      const y0 = yBot + ((yTop - yBot) * (q + RI[0])) / nq;
+      const up = Math.min(1, Math.max(0, (y0 - 3) / (18 - 3)));
       let size = hanging
-        ? mix(0.1, 0.24, smooth(3, 18, y0)) * (0.75 + 0.5 * rnd(K_LEAF, s, j, 1)) * (y0 - yBot < 1.2 ? 0.75 : 1)
-        : 0.08 + 0.07 * rnd(K_LEAF, s, j, 1);
+        ? (0.1 + (0.24 - 0.1) * (up * up * (3 - 2 * up))) * (0.75 + 0.5 * RI[1]) * (y0 - yBot < 1.2 ? 0.75 : 1)
+        : 0.08 + 0.07 * RI[1];
       size *= LEAF_SCALE;
-      const sx = size * (0.85 + 0.3 * rnd(K_LEAF, s, j, 2)), R = (sx * LEAF_BOX.w) / 2 + size * LEAF_BOX.h;
+      const sx = size * (0.85 + 0.3 * RI[2]), R = (sx * LEAF_BOX.w) / 2 + size * LEAF_BOX.h;
       if (yTop - yBot < 2 * R) continue;
       const y = y0 < yBot + R ? yBot + R : y0 > yTop - R ? yTop - R : y0;
-      const sign = rnd(K_LEAF, s, j, 3) < 0.5 ? -1 : 1;
+      const sign = RI[3] < 0.5 ? -1 : 1;
       const along = (hanging
         ? s0 + Math.sin(y * 0.45 + ph) * amp + Math.sin(y * 1.3 + ph * 2) * 0.03
         : s0 + drift * (y / end) + Math.sin(y * 1.7 + k) * 0.05) + sign * size * 0.15;
       if (along - R < cLo || along + R > cHi) continue; // past the curtain's edge: drawn again
       const sw = Math.sin(y * 0.7 + ph);
-      const out = hanging ? 0.055 + 0.04 * sw * sw + 0.03 * rnd(K_LEAF, s, j, 4) : PLINTH_OUT * smooth(0.5, 0.3, y) + 0.045 + 0.03 * rnd(K_LEAF, s, j, 4);
+      const foot = Math.min(1, Math.max(0, (y - 0.5) / (0.3 - 0.5))); // smooth(0.5, 0.3, y), written out
+      const out = hanging ? 0.055 + 0.04 * sw * sw + 0.03 * RI[4] : PLINTH_OUT * (foot * foot * (3 - 2 * foot)) + 0.045 + 0.03 * RI[4];
       const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
-      if (!clearOfBurrow(u, v, R)) continue;
-      const q5 = rnd(K_LEAF, s, j, 5) - 0.5, q6 = rnd(K_LEAF, s, j, 6), q7 = rnd(K_LEAF, s, j, 7) - 0.5;
-      const q8 = rnd(K_LEAF, s, j, 8), q9 = rnd(K_LEAF, s, j, 9), q10 = rnd(K_LEAF, s, j, 10) - 0.5;
+      if (burrow && !(Math.sqrt(u * u + v * v) - R >= BURROW_CLEAR)) continue; // on a burrow's mark (F-16)
+      const q5 = RI[5] - 0.5, q6 = RI[6], q7 = RI[7] - 0.5;
+      const q8 = RI[8], q9 = RI[9], q10 = RI[10] - 0.5;
+      ARG[0] = cellX + u; ARG[1] = y; ARG[2] = cellZ + v; ARG[9] = sx; ARG[10] = size;
       if (hanging) {
-        card(m, (at + i) * 16, cellX + u, y, cellZ + v,
-          INX[s] * 1.1 + q5, 0.6 * q6 - 0.1, INZ[s] * 1.1 + q7,
-          ALX[s] * sign * (0.3 + 0.7 * q8), -0.6 + 0.9 * q9, ALZ[s] * sign * (0.3 + 0.7 * q8), sx, size);
+        ARG[3] = INX[s] * 1.1 + q5; ARG[4] = 0.6 * q6 - 0.1; ARG[5] = INZ[s] * 1.1 + q7;
+        ARG[6] = ALX[s] * sign * (0.3 + 0.7 * q8); ARG[7] = -0.6 + 0.9 * q9; ARG[8] = ALZ[s] * sign * (0.3 + 0.7 * q8);
       } else {
-        card(m, (at + i) * 16, cellX + u, y, cellZ + v,
-          INX[s] + q5 * 0.9, 0.45 * q6, INZ[s] + q7 * 0.9, q8 - 0.5, q9, q10, sx, size);
+        ARG[3] = INX[s] + q5 * 0.9; ARG[4] = 0.45 * q6; ARG[5] = INZ[s] + q7 * 0.9;
+        ARG[6] = q8 - 0.5; ARG[7] = q9; ARG[8] = q10;
       }
-      if (rnd(K_LEAF, s, j, 11) < 0.18) tint(t, at + i, 1.2, 1.25, 0.85); // a young leaf
-      else { const g = 0.7 + 0.42 * rnd(K_LEAF, s, j, 12); tint(t, at + i, g, g, g); }
+      card(m, (at + i) * 16);
+      if (t !== null) {
+        const o = (at + i) * 3;
+        if (RI[11] < 0.18) { t[o] = 1.2; t[o + 1] = 1.25; t[o + 2] = 0.85; } // a young leaf
+        else { const g = 0.7 + 0.42 * RI[12]; t[o] = g; t[o + 1] = g; t[o + 2] = g; }
+      }
       break;
     }
   }
@@ -540,10 +596,15 @@ function mist(per: number, m: Float32Array, at: number, t: Float32Array | null):
   if (burrow) return; // a sheet 3 m wide would hang over the mark
   const alongZ = WALL[0] === 0 || WALL[2] === 0;
   for (let i = 0; i < per; i++) {
-    const along = (per === 1 ? 0 : (i / (per - 1)) * 2 - 1) * 0.95 + (rnd(K_MIST, CELL_CODE, i, 0) - 0.5) * 0.4;
-    const across = (rnd(K_MIST, CELL_CODE, i, 1) - 0.5) * 0.6;
-    upright(m, (at + i) * 16, cellX + (alongZ ? across : along), 0.55 + 0.5 * rnd(K_MIST, CELL_CODE, i, 2), cellZ + (alongZ ? along : across),
-      0, 3, 1.3 + 0.6 * rnd(K_MIST, CELL_CODE, i, 3), 1);
-    tint(t, at + i, 1, 1, 1);
+    draws(RC, K_MIST, CELL_CODE, i, 4);
+    const along = (per === 1 ? 0 : (i / (per - 1)) * 2 - 1) * 0.95 + (RC[0] - 0.5) * 0.4;
+    const across = (RC[1] - 0.5) * 0.6;
+    ARG[0] = cellX + (alongZ ? across : along); ARG[1] = 0.55 + 0.5 * RC[2]; ARG[2] = cellZ + (alongZ ? along : across);
+    ARG[3] = 0; ARG[4] = 3; ARG[5] = 1.3 + 0.6 * RC[3]; ARG[6] = 1;
+    upright(m, (at + i) * 16);
+    if (t !== null) {
+      const o = (at + i) * 3;
+      t[o] = 1; t[o + 1] = 1; t[o + 2] = 1;
+    }
   }
 }

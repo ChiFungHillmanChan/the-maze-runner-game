@@ -122,9 +122,10 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
   const context = {
     lost: (): void => {
       contextLost = true;
-      // Lost during the load test: the test failed, as a crash would count it (R18j). Auto is Low, unmeasured, and the
-      // mark is cleared with it, so the next load neither tests (and faults) again nor lowers again for a crash.
-      const failed = lostDuringTest(testMarked, rendererName);
+      // Lost during the load test (R18j): Auto is Low, unmeasured, and the mark is cleared with it, so the next load
+      // lowers nothing for a crash. A first loss is inconclusive: the next load tests again. A second in a row is the
+      // test failing, as a crash would count it: the next load does not test (and fault) again (lostDuringTest).
+      const failed = lostDuringTest(testMarked, rendererName, graphics.settings.auto);
       if (failed) {
         graphics.setAuto(failed);
         markStarted(kv);
