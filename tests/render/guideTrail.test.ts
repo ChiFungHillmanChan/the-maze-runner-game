@@ -6,7 +6,7 @@ import { MainWarm, mainKind } from '../../src/render/gfx/mainWarm';
 import { GuideTrail, type GuidePoint } from '../../src/render/guideTrail';
 import { GLOW_PERIOD, PRINT_LIFT, TRAIL_PROGRAM_KEY } from '../../src/render/guideTrail/material';
 import {
-  PRINT_END_GAP, PRINT_MAX, PRINT_OFFSET, PRINT_SPACING, arcNearest, placePrints, printBuffer, type GroundPoint, type Print,
+  PRINT_END_GAP, PRINT_MAX, PRINT_OFFSET, PRINT_SPACING, arcNearest, footOf, placePrints, printBuffer, type GroundPoint, type Print,
 } from '../../src/render/guideTrail/place';
 import { threeOnFakeGl } from './fakeThree';
 
@@ -35,6 +35,15 @@ function pointAt(p: readonly GroundPoint[], s: number): { x: number; z: number }
   return { ...p[p.length - 1] };
 }
 
+/** Which print back from the path's end `q` is (0 for the last, PRINT_END_GAP short of the end). */
+const kOf = (q: Print): number => Math.round((q.end - PRINT_END_GAP) / PRINT_SPACING);
+
+/** Two prints in the same place, turned the same way, on the same foot and as far short of the end, to 1e-9 m. */
+function expectSamePrint(a: Print, b: Print, what = ''): void {
+  expect([a.side, a.end], what).toEqual([b.side, b.end]);
+  for (const k of ['x', 'z', 'yaw'] as const) expect(a[k], `${what} ${k}`).toBeCloseTo(b[k], 9);
+}
+
 /** Where a print's foot is measured from: its centre less its offset to its side (the line's right is (-cos yaw, sin yaw)). */
 const onLine = (q: Print): { x: number; z: number } => ({
   x: q.x + q.side * PRINT_OFFSET * Math.cos(q.yaw),
@@ -42,22 +51,26 @@ const onLine = (q: Print): { x: number; z: number } => ({
 });
 
 describe('placePrints', () => {
-  test('along a straight path: one every 0.7 m of it, the first 0.7 m in, left of the line first', () => {
+  test('along a straight path: one every 0.7 m back from 2 m short of its end to its start, from the start on, the last a left foot', () => {
     const q = place(path(0, 0, 0, 10));
-    expect(q).toHaveLength(11); // 0.7 to 7.7: none within 2 m of the end
+    expect(q).toHaveLength(12); // 8 m short of... 2 m short of the end, then back by 0.7 m to 0.3 m in
     q.forEach((p, i) => {
-      expect(p.s).toBeCloseTo(PRINT_SPACING * (i + 1), 9);
+      const k = q.length - 1 - i; // out[0] is the nearest the start
+      expect(p.end).toBeCloseTo(PRINT_END_GAP + PRINT_SPACING * k, 9);
+      expect(p.s).toBeCloseTo(10 - p.end, 9);
       expect(p.z).toBeCloseTo(p.s, 9);
+      expect(p.side).toBe(footOf(k));
       // Facing +z, the left is +x.
-      expect(p.x).toBeCloseTo(i % 2 === 0 ? PRINT_OFFSET : -PRINT_OFFSET, 9);
+      expect(p.x).toBeCloseTo(p.side === -1 ? PRINT_OFFSET : -PRINT_OFFSET, 9);
       expect(p.yaw).toBe(0);
     });
+    expect([q[0].s, q.at(-1)!.s, q.at(-1)!.end, q.at(-1)!.side]).toEqual([expect.closeTo(0.3, 9), expect.closeTo(8, 9), PRINT_END_GAP, -1]);
   });
 
   test('along bends: spaced by arc length round the corners, each on its segment and turned along it', () => {
-    const p = path(0, 0, 0, 5, 5, 5, 5, 0); // north 5, east 5, south 5: 15 m, so prints to 13 m
+    const p = path(0, 0, 0, 5, 5, 5, 5, 0); // north 5, east 5, south 5: 15 m, so prints from 13 m back to 0.4 m
     const q = place(p);
-    expect(q).toHaveLength(18);
+    expect(q).toHaveLength(19);
     for (let i = 1; i < q.length; i++) expect(q[i].s - q[i - 1].s).toBeCloseTo(PRINT_SPACING, 9);
     for (const r of q) {
       const on = onLine(r), want = pointAt(p, r.s);
@@ -67,33 +80,44 @@ describe('placePrints', () => {
     }
   });
 
-  test('alternating feet: left, right, left..., each PRINT_OFFSET from the line, the right foot to its right', () => {
+  test('alternating feet, set by the count back from the end (the last a left): each PRINT_OFFSET from the line, the right foot to its right', () => {
     const q = place(path(0, 0, 3, 4, 3, 20));
     expect(q.length).toBeGreaterThan(10);
     q.forEach((r, i) => {
-      expect(r.side).toBe(i % 2 === 0 ? -1 : 1);
+      expect(r.side).toBe(footOf(kOf(r)));
+      if (i > 0) expect(r.side).toBe(-q[i - 1].side);
       const on = onLine(r), vx = r.x - on.x, vz = r.z - on.z, ux = Math.sin(r.yaw), uz = Math.cos(r.yaw);
       expect(Math.sqrt(vx * vx + vz * vz)).toBeCloseTo(PRINT_OFFSET, 9);
       expect(vx * -uz + vz * ux).toBeCloseTo(r.side * PRINT_OFFSET, 9); // along the right (-uz, ux)
     });
   });
 
-  test('the cap: no more than 60 prints (42 m), nor more than the buffer holds', () => {
+  test('the cap: no more than 60 prints (about 42 m), nor more than the buffer holds: the ones nearest the start (the player)', () => {
     const long = path(0, 0, 0, 100);
     const q = place(long);
     expect(q).toHaveLength(60);
-    expect(q[59].s).toBeCloseTo(42, 9);
+    expect(q[0].s).toBeCloseTo(0, 9); // 98 m back from the end's gap is a whole 140 spacings: one at the player's feet
+    expect(q[59].s).toBeCloseTo(41.3, 9);
+    for (let i = 1; i < 60; i++) expect(q[i].s - q[i - 1].s).toBeCloseTo(PRINT_SPACING, 9);
     expect(placePrints(long, PRINT_SPACING, PRINT_MAX, PRINT_END_GAP, printBuffer(100))).toBe(60);
-    expect(placePrints(long, PRINT_SPACING, PRINT_MAX, PRINT_END_GAP, printBuffer(7))).toBe(7);
+    const seven = printBuffer(7);
+    expect(placePrints(long, PRINT_SPACING, PRINT_MAX, PRINT_END_GAP, seven)).toBe(7);
+    seven.forEach((r, i) => expectSamePrint(r, q[i], `print ${i}`));
   });
 
-  test('the end gap: none within 2 m of the end; one exactly at the limit is kept', () => {
+  test('the end gap: the last print exactly 2 m short of the end, none nearer it; none before the start, and one exactly at it is kept', () => {
     for (const len of [10, 9, 13.3, 2.7, 2.6, 2, 1]) {
       const q = place(path(0, 0, 0, len));
-      expect(q.length, `${len} m`).toBe(Math.max(0, Math.floor((len - PRINT_END_GAP) / PRINT_SPACING + 1e-6)));
-      for (const r of q) expect(r.s).toBeLessThanOrEqual(len - PRINT_END_GAP + 1e-6);
+      const want = len < PRINT_END_GAP ? 0 : Math.floor((len - PRINT_END_GAP) / PRINT_SPACING + 1e-6) + 1;
+      expect(q.length, `${len} m`).toBe(want);
+      if (want > 0) expect(q.at(-1)!.end, `${len} m`).toBe(PRINT_END_GAP);
+      for (const r of q) {
+        expect(r.s).toBeLessThanOrEqual(len - PRINT_END_GAP + 1e-9);
+        expect(r.s).toBeGreaterThanOrEqual(0);
+        expect(r.z).toBeGreaterThan(-1e-9);
+      }
     }
-    expect(place(path(0, 0, 0, 9)).at(-1)!.s).toBeCloseTo(7, 9); // 9 - 2 = 10 spacings
+    expect(place(path(0, 0, 0, 9))[0].s).toBeCloseTo(0, 9); // 9 - 2 = 10 spacings: the furthest back is at the start
   });
 
   test('no path, one point, a point repeated: nothing, and a segment of no length is passed over', () => {
@@ -102,7 +126,8 @@ describe('placePrints', () => {
     expect(place(path(3, 4, 3, 4, 3, 4))).toEqual([]);
     const plain = place(path(0, 0, 0, 10));
     const repeated = place(path(0, 0, 0, 0, 0, 5, 0, 5, 0, 5, 0, 10, 0, 10));
-    expect(repeated).toEqual(plain);
+    expect(repeated).toHaveLength(plain.length);
+    repeated.forEach((r, i) => expectSamePrint(r, plain[i], `print ${i}`));
     for (const r of repeated) for (const v of [r.x, r.z, r.yaw, r.s]) expect(Number.isFinite(v)).toBe(true);
   });
 
@@ -118,9 +143,29 @@ describe('placePrints', () => {
 
   test('only the prints placed are written: the rest of the buffer is left as it was', () => {
     const out = printBuffer(PRINT_MAX);
-    out[3].s = -7;
-    expect(placePrints(path(0, 0, 0, 4.5), PRINT_SPACING, PRINT_MAX, PRINT_END_GAP, out)).toBe(3);
-    expect(out[3].s).toBe(-7);
+    out[4].s = -7;
+    expect(placePrints(path(0, 0, 0, 4.5), PRINT_SPACING, PRINT_MAX, PRINT_END_GAP, out)).toBe(4);
+    expect(out[4].s).toBe(-7);
+  });
+
+  test('the same route cut afresh from 0.4 m further on (the player walked): every print the two share keeps its place, its turn and its foot', () => {
+    // From where the player stands to the next cell's centre (8, 0), round two corners, on to a target: as guidePath lays it.
+    // The later start is 0.4 m along the first leg: along x, then on a diagonal one (its direction (0.6, 0.8)).
+    const route = [8, 0, 8, 8, 20, 8, 20, 30];
+    for (const [from, to] of [[[0, 0], [0.4, 0]], [[2, -8], [2 + 0.4 * 0.6, -8 + 0.4 * 0.8]]]) {
+      const a = place(path(from[0], from[1], ...route)), b = place(path(to[0], to[1], ...route));
+      expect(a.length - b.length, `from ${from}`).toBeLessThanOrEqual(1); // no more lost than the 0.4 m walked holds
+      const shared = b.filter((q) => a.some((r) => r.end === q.end));
+      expect(shared.length).toBeGreaterThan(30);
+      for (const q of shared) expectSamePrint(q, a.find((r) => r.end === q.end)!, `${q.end} m short of the end`);
+    }
+    // And with the cap: a long way, the 60 nearest each start; the ones both keep are the same prints.
+    const long = [0, 60, 40, 60, 40, 120];
+    const a = place(path(0, 0, ...long)), b = place(path(0, 0.4, ...long));
+    expect([a.length, b.length]).toEqual([60, 60]);
+    const shared = b.filter((q) => a.some((r) => r.end === q.end));
+    expect(shared.length).toBeGreaterThanOrEqual(59);
+    for (const q of shared) expectSamePrint(q, a.find((r) => r.end === q.end)!, `${q.end} m short of the end`);
   });
 });
 
@@ -176,7 +221,7 @@ describe('GuideTrail', () => {
     expect(dataOf(t).count).toBe(PRINT_MAX);
   });
 
-  test('setPath writes each print: at PRINT_LIFT, turned along the path, its arc length, foot and full share; and shows the mesh', () => {
+  test('setPath writes each print: at PRINT_LIFT, turned along the path, how far short of its end, its foot and full share; and shows the mesh', () => {
     const t = new GuideTrail(), p = path(0, 0, 0, 5, 5, 5, 5, 0);
     t.setPath(p);
     const want = place(p), m = meshOf(t), d = dataOf(t);
@@ -192,7 +237,7 @@ describe('GuideTrail', () => {
       expect(fwd.y).toBeCloseTo(0, 6);
       expect(fwd.z).toBeCloseTo(Math.cos(r.yaw), 6);
       expect(mat.determinant()).toBeCloseTo(1, 6); // a turn, never a mirror: the left foot is mirrored in the shader
-      expect([d.getX(i), d.getY(i), d.getZ(i)]).toEqual([Math.fround(r.s), r.side, 1]);
+      expect([d.getX(i), d.getY(i), d.getZ(i)]).toEqual([Math.fround(r.end), r.side, 1]);
     });
     const sphere = m.boundingSphere!;
     expect(sphere.isEmpty()).toBe(false);
@@ -240,16 +285,16 @@ describe('GuideTrail', () => {
     expect(Array.from({ length: meshOf(t).count }, (_, i) => d.getZ(i)).every((s) => s === 1)).toBe(true);
   });
 
-  test('update writes uniforms alone: the clock, wrapped to the glow period, and the player\'s arc position; never the instances', () => {
+  test('update writes uniforms alone: the clock, wrapped to the glow period, and how far short of the path\'s end the player is; never the instances', () => {
     const t = new GuideTrail(), u = uniformsOf(t);
     t.setPath(path(0, 0, 0, 30));
     const v = versions(t), bytes = Float32Array.from(meshOf(t).instanceMatrix.array), data = Float32Array.from(dataOf(t).array);
     t.update(0.5, { x: 0.1, z: 3 });
     expect(u.uTime.value).toBeCloseTo(0.5, 9);
-    expect(u.uPlayer.value).toBeCloseTo(3, 9);
+    expect(u.uPlayer.value).toBeCloseTo(27, 9);
     t.update(1.2, { x: -0.2, z: 7.5 });
     expect(u.uTime.value).toBeCloseTo(1.7 - GLOW_PERIOD, 9);
-    expect(u.uPlayer.value).toBeCloseTo(7.5, 9);
+    expect(u.uPlayer.value).toBeCloseTo(22.5, 9);
     for (const dt of [0, -1, Number.NaN]) {
       t.update(dt, { x: 0, z: 7.5 });
       expect(u.uTime.value).toBeCloseTo(1.7 - GLOW_PERIOD, 9); // a paused or bad frame leaves the clock
@@ -262,21 +307,44 @@ describe('GuideTrail', () => {
     expect(Float32Array.from(dataOf(t).array)).toEqual(data);
   });
 
-  test('a path set after the player was heard takes their place along it at once, whichever comes first in a frame', () => {
+  test('a path set after the player was heard takes their place on it at once, whichever comes first in a frame; before, its start', () => {
+    const early = new GuideTrail();
+    early.setPath(path(0, 0, 0, 30)); // never heard: the player stands at the path's start, so no print is behind them
+    expect(uniformsOf(early).uPlayer.value).toBe(30);
     const t = new GuideTrail(), u = uniformsOf(t);
     t.update(0.016, { x: 0, z: 5 }); // no path yet: nothing to measure
     expect(u.uPlayer.value).toBe(0);
     t.setPath(path(0, 0, 0, 30));
-    expect(u.uPlayer.value).toBeCloseTo(5, 9);
-    t.setPath(path(0, 4, 0, 30)); // the next path, from where the player is now
-    expect(u.uPlayer.value).toBeCloseTo(1, 9);
+    expect(u.uPlayer.value).toBeCloseTo(25, 9);
+    t.setPath(path(0, 4, 0, 30)); // the next path, from where the player is now: as far short of the same end
+    expect(u.uPlayer.value).toBeCloseTo(25, 9);
+  });
+
+  test('a path cut afresh from 0.4 m further on keeps every print it shares with the last: the same place, turn, foot and glow', () => {
+    const t = new GuideTrail(), m = meshOf(t), d = dataOf(t), mat = new THREE.Matrix4();
+    /** Each print shown, by how far short of the end it is (aPrint.x): its matrix and foot. */
+    const shown = (): Map<number, number[]> => {
+      const out = new Map<number, number[]>();
+      for (let i = 0; i < m.count; i++) out.set(d.getX(i), [...m.getMatrixAt(i, mat).elements, d.getY(i)]);
+      return out;
+    };
+    const route = [8, 0, 8, 8, 20, 8, 20, 30];
+    t.setPath(path(0, 0, ...route));
+    const before = shown();
+    t.setPath(path(0.4, 0, ...route));
+    const after = shown();
+    expect(after.size).toBeGreaterThan(30);
+    for (const [end, look] of after) {
+      expect(before.has(end), `${end} m short of the end`).toBe(true);
+      look.forEach((v, j) => expect(v, `${end} m short of the end, ${j}`).toBeCloseTo(before.get(end)![j], 5));
+    }
   });
 
   test('the fade looks for the player only along the trail: a path that comes back by them further on leaves the trail shown', () => {
     const t = new GuideTrail(), u = uniformsOf(t);
     t.setPath(path(0, 0, 0, 60, 1, 60, 1, 0));
     t.update(0.016, { x: 0.9, z: 1 }); // nearer the way back (s 120) than the way out (s 1)
-    expect(u.uPlayer.value).toBeCloseTo(1, 9);
+    expect(u.uPlayer.value).toBeCloseTo(121 - 1, 9); // 1 m along the way out, of 121
   });
 
   test('setEnabled hides the root alone: the mesh stays under it with its prints', () => {
@@ -284,7 +352,7 @@ describe('GuideTrail', () => {
     t.setPath(path(0, 0, 0, 10));
     t.setEnabled(false);
     expect(t.root.visible).toBe(false);
-    expect([meshOf(t).parent, meshOf(t).count, meshOf(t).visible]).toEqual([t.root, 11, true]);
+    expect([meshOf(t).parent, meshOf(t).count, meshOf(t).visible]).toEqual([t.root, 12, true]);
     t.setEnabled(true);
     expect(t.root.visible).toBe(true);
   });

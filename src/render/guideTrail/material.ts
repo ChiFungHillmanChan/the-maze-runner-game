@@ -6,8 +6,9 @@ import { DISPLAY_HELD_GLSL } from '../gfx/unlit';
 // drawn by maths in the shader (no texture), on an InstancedMesh of one flat quad a print.
 //
 // - The quad: PRINT_W x PRINT_L m, flat on the ground, its long axis local z (the toe at +z). The instance matrix turns
-//   and places it; `aPrint` (an instanced vec3) is its arc length s along the path, its foot (-1 left, 1 right: the sole
-//   is mirrored for the left) and its tail share (below 1 for the last few prints of a trail cut by the cap).
+//   and places it; `aPrint` (an instanced vec3) is how far short of the path's end it is (guideTrail/place's `end`), its
+//   foot (-1 left, 1 right: the sole is mirrored for the left) and its tail share (below 1 for the last few prints of a
+//   trail cut by the cap).
 // - The sole: a forefoot (a ball and a toe, smoothly joined, the ball toward the big toe's side) and a heel pad, by a
 //   distance field, its edge smoothed over a pixel (fwidth); lugs across it and a chalk grain, both faded out where they
 //   would be finer than a few pixels, so nothing shimmers far off; and a thin dark rim round it, which edges the chalk on
@@ -20,9 +21,10 @@ import { DISPLAY_HELD_GLSL } from '../gfx/unlit';
 //   scene target's linear HDR and only then tone map, grade and vignette (and by day lay the ground's GTAO over it). So a
 //   faded print reads brighter there than on Low: about 1.6 times at alpha 0.5. Not calibrated here: if the routes are
 //   to match, a gain on the alpha is set in the browser, as PAGE_GLOW_NIGHT_GAIN was.
-// - Prints behind the player fade out within FADE_BEHIND m of them (uPlayer, their arc position); a brightening runs along
-//   the trail toward its end (uTime, wrapped to GLOW_PERIOD): each print brightens once a period, the crests GLOW_LENGTH m
-//   apart, so it moves at GLOW_LENGTH / GLOW_PERIOD m/s.
+// - Prints behind the player fade out within FADE_BEHIND m of them (uPlayer: how far short of the path's end the player
+//   is); a brightening runs along the trail toward its end (uTime, wrapped to GLOW_PERIOD): each print brightens once a
+//   period, the crests GLOW_LENGTH m apart, so it moves at GLOW_LENGTH / GLOW_PERIOD m/s. Both are measured back from the
+//   path's end, as the prints are placed, so a path cut afresh from where the player now stands changes neither.
 // - The fog touches it lightly: fog on for three's fogDensity only, half of its fade at most (FOG_SHARE), and all of
 //   fogFirst's tail (FOG_TAIL), so nothing pops out at the camera's far plane. It ends with three's stock tone mapping
 //   (STOCK_TONEMAPPING: fogFirst's tonemapping_fragment would mix three's own fog in) and colour space, so a whole print
@@ -91,14 +93,14 @@ void main() {
   vec4 view = modelViewMatrix * at;
   gl_Position = projectionMatrix * view;
   vSole = vec2( position.x * aPrint.y, position.z ); // the left foot's sole is the right's, mirrored
-  float s = aPrint.x;
+  float toEnd = aPrint.x; // metres short of the path's end
   // The fog, lightly: a share of three's FogExp2 fade, and all of fogFirst's tail before the far plane.
   float depth = - view.z;
   float fogged = 1.0 - exp( - fogDensity * fogDensity * depth * depth );
   float tail = smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * depth );
-  float behind = smoothstep( uPlayer - ${glf(FADE_BEHIND)}, uPlayer, s );
+  float behind = 1.0 - smoothstep( uPlayer, uPlayer + ${glf(FADE_BEHIND)}, toEnd ); // further from the end than the player: behind
   vAlpha = behind * aPrint.z * ( 1.0 - ${glf(FOG_SHARE)} * fogged ) * ( 1.0 - tail );
-  float wave = 0.5 + 0.5 * cos( 6.2831853 * ( s / ${glf(GLOW_LENGTH)} - uTime / ${glf(GLOW_PERIOD)} ) );
+  float wave = 0.5 + 0.5 * cos( 6.2831853 * ( toEnd / ${glf(GLOW_LENGTH)} + uTime / ${glf(GLOW_PERIOD)} ) ); // its crests run endward
   vGlow = wave * wave * wave;
 }
 `;
@@ -149,7 +151,7 @@ ${STOCK_TONEMAPPING}
 }
 `;
 
-/** The uniforms the trail writes: the glow's clock, the player's arc position and a scene's dark, held by reference. */
+/** The uniforms the trail writes: the glow's clock, how far short of the path's end the player is, and a scene's dark, held by reference. */
 export interface TrailUniforms {
   readonly uTime: { value: number };
   readonly uPlayer: { value: number };

@@ -10,7 +10,10 @@ import { PRINT_END_GAP, PRINT_MAX, PRINT_SPACING, arcNearest, placePrints, print
 //
 // - Where the prints go is guideTrail/place (pure); how they look is guideTrail/material (a shader, no texture).
 // - setPath writes the instances (their matrices and `aPrint`), and only for a path that differs from the last one. update
-//   writes two uniforms' values (the glow's clock and the player's arc position) and nothing else.
+//   writes two uniforms' values (the glow's clock, and how far short of the path's end the player is) and nothing else.
+// - Every print is placed, footed, faded and glows by its distance short of the path's end (guideTrail/place), never by
+//   its distance from the start: GameUi lays the path afresh from wherever the player stands, and a print keeps its place,
+//   its foot and its glow through that while the way ahead is the same.
 // - The warm-up: the mesh is made here, with room for PRINT_MAX prints, and never leaves the root; its material, geometry
 //   and attributes never change (its program still follows the route and the lights' state, as every unlit material's
 //   does: guideTrail/material). No path (count 0) only hides the mesh, and setEnabled(false) only hides the root. The
@@ -49,13 +52,15 @@ export class GuideTrail {
   /** Added to the run's scene by its owner; stays in the scene for the run (count 0 draws nothing). */
   readonly root = new THREE.Group();
   private readonly mesh: THREE.InstancedMesh;
-  /** Each print's arc length, foot and tail share (material.ts's aPrint). */
+  /** Each print's distance short of the path's end, foot and tail share (material.ts's aPrint). */
   private readonly data: THREE.InstancedBufferAttribute;
   private readonly u: TrailUniforms = { uTime: { value: 0 }, uPlayer: { value: 0 }, uDim: { value: 1 } };
   private readonly prints = printBuffer(PRINT_MAX);
   /** The last path's points, as x, z pairs (its first 2 n numbers): grown in setPath only. */
   private xz = new Float64Array(64);
   private n = 0;
+  /** The last path's length, in metres: the player's distance short of its end is this less their place along it. */
+  private total = 0;
   /** How far along the path the player is looked for (arcNearest): past the last print by the fade and a print. */
   private reach = 0;
   /** The glow's clock, wrapped to its period. */
@@ -90,11 +95,18 @@ export class GuideTrail {
     const n = points === null ? 0 : points.length;
     if (this.same(points, n)) return;
     if (this.xz.length < 2 * n) this.xz = new Float64Array(Math.max(2 * n, 2 * this.xz.length));
+    let total = 0;
     for (let i = 0; i < n; i++) {
-      this.xz[2 * i] = points![i].x;
-      this.xz[2 * i + 1] = points![i].z;
+      const x = points![i].x, z = points![i].z;
+      if (i > 0) {
+        const dx = x - this.xz[2 * i - 2], dz = z - this.xz[2 * i - 1];
+        total += Math.sqrt(dx * dx + dz * dz);
+      }
+      this.xz[2 * i] = x;
+      this.xz[2 * i + 1] = z;
     }
     this.n = n;
+    this.total = total;
     const count = n < 2 ? 0 : placePrints(points!, PRINT_SPACING, PRINT_MAX, PRINT_END_GAP, this.prints);
     this.write(count);
   }
@@ -107,7 +119,7 @@ export class GuideTrail {
     this.playerX = player.x;
     this.playerZ = player.z;
     this.heard = true;
-    if (this.mesh.count > 0) this.u.uPlayer.value = arcNearest(this.xz, this.n, this.reach, player.x, player.z);
+    if (this.mesh.count > 0) this.u.uPlayer.value = this.total - arcNearest(this.xz, this.n, this.reach, player.x, player.z);
   }
   // ---- end of the update path
 
@@ -134,7 +146,7 @@ export class GuideTrail {
     return true;
   }
 
-  /** Writes the first `count` prints into the instances and shows them; the player's place along the new path too. */
+  /** Writes the first `count` prints into the instances and shows them; the player's place on the new path too (at its start, unheard). */
   private write(count: number): void {
     const m = this.mesh.instanceMatrix.array as Float32Array, d = this.data.array as Float32Array;
     // A trail cut by the cap fades out over its last few prints rather than stopping dead.
@@ -146,7 +158,7 @@ export class GuideTrail {
       m[o + 4] = 0; m[o + 5] = 1; m[o + 6] = 0; m[o + 7] = 0;
       m[o + 8] = s; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
       m[o + 12] = p.x; m[o + 13] = PRINT_LIFT; m[o + 14] = p.z; m[o + 15] = 1;
-      d[3 * i] = p.s;
+      d[3 * i] = p.end;
       d[3 * i + 1] = p.side;
       d[3 * i + 2] = capped ? Math.min(1, (count - i) / TAIL) : 1;
     }
@@ -158,6 +170,6 @@ export class GuideTrail {
     }
     this.mesh.computeBoundingSphere(); // the frustum cull's and the transparent sort's: over the prints shown
     this.reach = count > 0 ? this.prints[count - 1].s + FADE_REACH : 0;
-    this.u.uPlayer.value = count > 0 && this.heard ? arcNearest(this.xz, this.n, this.reach, this.playerX, this.playerZ) : 0;
+    this.u.uPlayer.value = count > 0 && this.heard ? this.total - arcNearest(this.xz, this.n, this.reach, this.playerX, this.playerZ) : this.total;
   }
 }
