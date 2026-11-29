@@ -8,7 +8,8 @@ import { glowMaterial } from './props';
 // What lies beyond the exit door (spec §7 beat 15): a long grass slope falling away from the door under an open dawn
 // sky. It is drawn nowhere until the ending turns `group.visible` on. Built in a frame with its origin at the maze's
 // edge on the door's line, +z running out and away from the maze and +x along the wall, then turned to the door's side.
-// Everything in it lies outside the maze, so nothing of it can show through a wall or stand in a corridor.
+// The slope and the sun lie outside the maze, so nothing of them can show through a wall or stand in a corridor. The sky
+// is a whole dome round the door, a backdrop drawn first that never writes depth, so every wall and floor covers it.
 
 /** The slope: this wide across the wall, this long out from it, in this many quads each way. */
 const SLOPE_WIDTH = 160;
@@ -28,7 +29,11 @@ const HAZE = 0xf2d6b8;
 const SKY_HIGH = 0x7fa8dc;
 const SUN_COLOR = 0xffe2a8;
 
-/** The sky is a half dome this far out, reaching a little below the horizon so the slope's far end never shows a gap. */
+/**
+ * The sky is a whole dome this far out round the door, reaching a little below the horizon so the slope's far end never
+ * shows a gap. A half dome on the door's side ended on the wall's line, so an eye out beside the door, looking along the
+ * wall, saw the scene's own sky past the wall's far end (or past a maze corner near the door).
+ */
 const SKY_RADIUS = 100;
 const SKY_BELOW = 0.45;
 /** The sun's disc: size, and where it hangs low over the horizon. */
@@ -87,9 +92,9 @@ function slopeGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** The half dome on the far side of the door, blue overhead and pale gold at and below the horizon. */
+/** The whole dome round the door, blue overhead and pale gold at and below the horizon. */
 function skyGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(SKY_RADIUS, 32, 16, 0, Math.PI, 0, Math.PI / 2 + SKY_BELOW);
+  const geo = new THREE.SphereGeometry(SKY_RADIUS, 64, 16, 0, Math.PI * 2, 0, Math.PI / 2 + SKY_BELOW);
   const p = geo.getAttribute('position');
   const col = new Float32Array(p.count * 3);
   const high = new THREE.Color(SKY_HIGH);
