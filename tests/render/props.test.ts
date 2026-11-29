@@ -10,6 +10,7 @@ import { LANDMARK_FOOTPRINT } from '../../src/core/placements';
 import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
+import { hideRecessMaterial, SHADE_KEY } from '../../src/render/gfx/hideRecess';
 import { buildBurrows, buildExit, buildHideSpots, buildPage, partsMaterial } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
@@ -223,6 +224,22 @@ describe('props', () => {
       expect(found.size).toBe(W.hideSpots.length);
     }
     expect(g.children.length).toBe(2 * new Set(W.hideSpots.map((h) => chunkOfCell(h.cell))).size);
+  });
+
+  test("hide spots in look C: the recess is the walls' stone in 'shade', lit and shadowed as its wall, never the flat black of before", () => {
+    const g = buildHideSpots(W.hideSpots, tex);
+    const recess = (g.children as THREE.InstancedMesh[]).filter((o) => o.name.startsWith('hideRecess'));
+    const ref = hideRecessMaterial('shade');
+    expect(recess.length).toBeGreaterThan(1);
+    for (const mesh of recess) {
+      const m = mesh.material as THREE.Material;
+      expect(m.type).toBe(ref.type); // lit: no longer a MeshBasicMaterial that every light passes by
+      expect(m.customProgramCacheKey()).toBe(ref.customProgramCacheKey()); // the riding stone's program, kept for the recess
+      expect(m.customProgramCacheKey().endsWith(SHADE_KEY)).toBe(true);
+      expect(mesh.receiveShadow).toBe(true); // in the wall's shade where the wall is (gfx/hideRecess)
+      expect(mesh.geometry.getAttribute('aPart')).toBeDefined(); // the stone program's layout from the build's warm draw on
+    }
+    ref.dispose();
   });
 
   test('exit: a tall door on the outer wall, dials dark until lit, sinking as it opens', () => {
