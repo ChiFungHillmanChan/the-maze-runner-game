@@ -3,7 +3,7 @@
 .touch {
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: var(--z-touch);
   pointer-events: auto;
   touch-action: none;
   -webkit-user-select: none;
@@ -26,8 +26,8 @@
   margin: calc(-1 * var(--stick-r)) 0 0 calc(-1 * var(--stick-r));
   border-radius: 50%;
   box-sizing: border-box;
-  border: 2px solid rgba(242, 234, 214, 0.4);
-  background: rgba(10, 8, 6, 0.22);
+  border: 2px solid var(--c-touch-stick-ring);
+  background: var(--c-touch-stick-bg);
   pointer-events: none;
 }
 
@@ -43,8 +43,8 @@
   height: 48px;
   margin: -24px 0 0 -24px;
   border-radius: 50%;
-  background: rgba(242, 234, 214, 0.55);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  background: var(--c-touch-knob);
+  box-shadow: 0 1px 6px var(--c-touch-knob-shadow);
 }
 
 .touch-button {
@@ -55,64 +55,74 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(10, 8, 6, 0.5);
-  box-shadow: inset 0 0 0 2px rgba(242, 234, 214, 0.35);
-  color: #f2ead6;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  font: 600 11px system-ui, sans-serif;
+  background: var(--c-chip);
+  box-shadow: inset 0 0 0 2px var(--c-touch-ring);
+  color: var(--c-text);
+  text-shadow: 0 1px 2px var(--c-shadow);
+  font: 600 11px/1.05 var(--font-ui);
   letter-spacing: 0.02em;
+  text-align: center;
+  overflow-wrap: anywhere;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
 }
 
 .touch-button.down {
-  background: rgba(242, 234, 214, 0.28);
+  background: var(--c-touch-down);
 }
 
-/* Use: large, bottom right, inside the safe area, labelled with what it does. Dimmed, it does nothing. */
+/* Use: large, bottom right, inside the safe area, labelled with what it does, ringed and lettered in the accent. Dimmed,
+   it does nothing. */
 .touch-use {
-  right: calc(20px + var(--safe-right));
-  bottom: calc(20px + var(--safe-bottom));
-  width: 84px;
-  height: 84px;
-  font-size: 15px;
+  right: calc(var(--touch-edge) + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--safe-bottom));
+  width: var(--touch-use);
+  height: var(--touch-use);
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+  color: var(--c-accent);
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .touch-use.dim {
   opacity: 0.35;
 }
 
-/* Crouch, over Use: Crouch or Stand, as a tap would do. */
+/* Crouch, over Use and centred on it: Crouch or Stand, as a tap would do. */
 .touch-crouch {
-  right: calc(20px + 12px + var(--safe-right));
-  bottom: calc(20px + 84px + 14px + var(--safe-bottom));
-  width: 60px;
-  height: 60px;
+  right: calc(var(--touch-edge) + (var(--touch-use) - var(--touch-mid)) / 2 + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-bottom));
+  width: var(--touch-mid);
+  height: var(--touch-mid);
 }
 
-/* Lantern, beside Use on its left. */
+/* Lantern, beside Use on its left and centred on it. */
 .touch-lantern {
-  right: calc(20px + 84px + 16px + var(--safe-right));
-  bottom: calc(20px + 12px + var(--safe-bottom));
-  width: 60px;
-  height: 60px;
+  right: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-right));
+  bottom: calc(var(--touch-edge) + (var(--touch-use) - var(--touch-mid)) / 2 + var(--safe-bottom));
+  width: var(--touch-mid);
+  height: var(--touch-mid);
 }
 
-/* Journal and Pause: top right, under the pages count. */
+/* Journal and Pause: top right, on the HUD's top line, one gap apart. The pages chip beside them, the mini map under
+   them and the fps counter under that are placed from the same tokens (--hud-top, --hud-edge, --touch-small, --gap),
+   so the corner never overlaps. --hud-edge is the HUD lane's (tokens-hud.css), hence the fallback. In compact they
+   stand under the pages chip instead (compact.css). */
 .touch-journal,
 .touch-pause {
-  top: calc(52px + var(--safe-top));
-  width: 48px;
-  height: 48px;
+  top: calc(var(--hud-top) + var(--safe-top));
+  width: var(--touch-small);
+  height: var(--touch-small);
   font-size: 10px;
+  letter-spacing: 0;
 }
 
 .touch-pause {
-  right: calc(10px + var(--safe-right));
+  right: calc(var(--hud-edge, 16px) + var(--safe-right));
 }
 
 .touch-journal {
-  right: calc(10px + 48px + 10px + var(--safe-right));
+  right: calc(var(--hud-edge, 16px) + var(--touch-small) + var(--gap) + var(--safe-right));
 }
 
 /* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
@@ -179,8 +189,8 @@
   touch-action: pan-y;
 }
 
-/* Touch mode held upright: the card is over everything, the menus too, and takes every finger. A tap on it asks for
-   full screen and the landscape lock (rotateGate.ts). */
+/* Touch mode held upright: the gate is over everything, the menus too, and takes every finger. A tap on it asks for
+   full screen and the landscape lock (rotateGate.ts). An opaque dark behind a look-A card, so nothing of the run shows. */
 .rotate-gate {
   position: absolute;
   inset: 0;
@@ -189,13 +199,12 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 34px;
-  padding: calc(24px + var(--safe-top)) calc(24px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left));
+  padding: calc(var(--s-5) + var(--safe-top)) calc(var(--s-5) + var(--safe-right)) calc(var(--s-5) + var(--safe-bottom)) calc(var(--s-5) + var(--safe-left));
   box-sizing: border-box;
-  background: radial-gradient(ellipse at 50% 40%, #2c3226 0%, #141611 55%, #070806 100%);
-  color: #efe4c6;
+  background: radial-gradient(ellipse at 50% 40%, var(--c-panel-2) 0%, var(--c-rotate-bg) 70%);
+  color: var(--c-text);
   text-align: center;
-  font: italic 22px/1.4 Georgia, 'Times New Roman', serif;
+  font: italic 22px/1.4 var(--font-serif);
   pointer-events: auto;
   touch-action: none;
 }
@@ -204,20 +213,44 @@
   display: none;
 }
 
-/* The smaller line under the ask, for a device whose rotation lock keeps it upright. */
-.rotate-note {
-  margin-top: 12px;
-  font: 15px/1.4 system-ui, sans-serif;
-  opacity: 0.7;
+/* The card: the turning phone over the words, on a panel with a hairline ring. */
+.rotate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-6);
+  width: 100%;
+  max-width: 340px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--s-6) var(--s-5);
+  border-radius: var(--r-2);
+  background: var(--c-panel);
+  box-shadow: inset 0 0 0 1px var(--c-line);
 }
 
-/* A phone, drawn in CSS, that turns on its side and back. */
+.rotate-words {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* The smaller line under the ask, for a device whose rotation lock keeps it upright: a hint, in the UI face. */
+.rotate-note {
+  margin-top: var(--s-3);
+  color: var(--c-muted);
+  font: 15px/1.4 var(--font-ui);
+}
+
+/* A phone, drawn in CSS in the accent, that turns on its side and back. */
 .rotate-phone {
   position: relative;
+  flex: none;
   width: 44px;
   height: 78px;
   border: 3px solid currentColor;
   border-radius: 10px;
+  color: var(--c-accent);
   animation: rotate-phone 2.6s ease-in-out infinite;
 }
 
@@ -240,3 +273,10 @@
   100% { transform: rotate(0deg); }
 }
 
+/* Reduced motion: the phone holds still, already on its side, so it still says which way to turn. */
+@media (prefers-reduced-motion: reduce) {
+  .rotate-phone {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+}
