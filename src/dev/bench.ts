@@ -70,20 +70,26 @@ export function summarise(name: string, intervalsMs: readonly number[]): PhaseRe
 }
 
 /**
- * A scene's one by-design event (maze-run's jump) on its own: `markMs` is how far into the timed window it falls, the
- * frame after it is the first interval that starts at or after it (each interval's start is the sum of those before it,
- * and the event happens between frames), and the result is that frame's time and the longest of all the others. A mark
- * past the last frame's start has no frame: `markMs` is null (no mark, never a free one of 0), and all of them are the others.
+ * A scene's one by-design event (maze-run's jump) on its own: `markMs` is how far into the timed window it falls. The
+ * scene's `each` makes it in the first callback whose start is at or after it (callback i starts interval i, at the sum
+ * of those before it; never callback 0, which only starts the clock), but the game draws it one callback later: in
+ * every frame the game's rAF callback runs before the bench's (Game.start requests the game's callback before runBench
+ * requests the bench's, and each of the two callbacks requests its next frame from inside itself), so the update and
+ * draw that meet the event, the near detail's refill and its uploads with them, are callback i + 1's, and interval i +
+ * 1 is the event's frame. The result is that frame's time and the longest of all the others. A mark the game draws in
+ * no frame of the window (no callback starts at or after it, or the first that does is the window's last) has none:
+ * `markMs` is null (no mark, never a free one of 0), and all of them are the others.
  */
 export function splitMark(intervalsMs: readonly number[], markMs: number): { markMs: number | null; worstOtherMs: number } {
   let start = 0, at = -1;
   for (let i = 0; i < intervalsMs.length; i++) {
     if (start >= markMs) {
-      at = i;
+      at = Math.max(i, 1) + 1; // the callback that made it, then the game's draw of it in the next
       break;
     }
     start += intervalsMs[i];
   }
+  if (at >= intervalsMs.length) at = -1;
   let worstOtherMs = 0;
   intervalsMs.forEach((v, i) => {
     if (i !== at) worstOtherMs = Math.max(worstOtherMs, v);
@@ -213,9 +219,10 @@ export function benchDevice(screenShortSide: number, windowShortSide: number): D
 const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /**
- * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` first; the first frame only
- * starts the clock, so what came before the window is not in it. `stats`, if given, hears each frame's draw calls and
- * triangles (tallyFrame) and the herd's packed count: its arrays are made once a scene, before the window.
+ * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` after the game's own callback in
+ * it (splitMark); the first frame only starts the clock, so what came before the window is not in it. `stats`, if
+ * given, hears each frame's draw calls and triangles (tallyFrame) and the herd's packed count: its arrays are made once
+ * a scene, before the window.
  */
 async function collect(
   ms: number,
@@ -334,7 +341,10 @@ export interface Phase {
   name: string;
   /** Puts the run in the scene; may wait for frames first. */
   set(game: Game): Promise<void> | void;
-  /** Runs before each timed frame, `progress` going 0 to 1 across the scene. */
+  /**
+   * Runs each timed frame, after the game's own callback in it (the game draws what it writes in the next), `progress`
+   * going 0 to 1 across the scene.
+   */
   each?(game: Game, progress: number): void;
   /**
    * The scene settles standing where `set` put it, and `each` runs in the timed window only: a path walked once, at its
@@ -343,7 +353,8 @@ export interface Phase {
   timedOnly?: boolean;
   /**
    * How far into the timed window (ms) the scene's one by-design event falls: maze-run's jump. Read after the window,
-   * so `set` may work it out. The frame after it is reported on its own (splitMark): never a regression.
+   * so `set` may work it out. The frame whose game callback drew it, the interval after the callback whose `each` made
+   * it, is reported on its own (splitMark): never a regression.
    */
   markMs?(): number;
   /** What the scene says of itself on its BENCH-STEP lines (maze-husks: how many Husks came out, where it stands, whether it jumped). */
@@ -710,7 +721,8 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     const mark = phase.markMs?.();
     if (mark !== undefined) {
       const { markMs, worstOtherMs } = splitMark(intervals, mark);
-      if (markMs !== null) Object.assign(report, { markMs: round2(markMs), worstOtherMs: round2(worstOtherMs) }); // no frame after the mark: no jump row
+      // markMs is null when the game drew the jump in no frame of the window: then there is no jump row.
+      if (markMs !== null) Object.assign(report, { markMs: round2(markMs), worstOtherMs: round2(worstOtherMs) });
     }
     phases.push(report);
     const { width, height } = renderer.domElement;

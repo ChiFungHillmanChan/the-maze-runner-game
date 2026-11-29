@@ -654,15 +654,54 @@ test('maze-night90: a night whose spawn did not come reports what it has, and ne
   expect(phase.note?.()).toBe('husks=6/90'); // and the line says so, for a reader to see it is not the night's 90
 });
 
-test('splitMark: the frame after the mark on its own, the worst of the rest beside it', () => {
-  expect(splitMark([17, 17, 17, 61, 17], 51)).toEqual({ markMs: 61, worstOtherMs: 17 });
+test('splitMark: the frame the game draws the mark in on its own, the worst of the rest beside it', () => {
+  // starts 0, 17, 34, 51, 68: `each` jumps in callback 3 (51), the game draws it in callback 4
+  expect(splitMark([17, 17, 17, 17, 61], 51)).toEqual({ markMs: 61, worstOtherMs: 17 });
 });
 
-test('splitMark: a frame starting exactly at the mark is the mark\'s; the worst of the rest may come after it; none after is none', () => {
-  expect(splitMark([10, 10, 80, 10, 30], 20)).toEqual({ markMs: 80, worstOtherMs: 30 }); // starts: 0, 10, 20, ...
-  expect(splitMark([10, 10, 80, 10, 30], 20.5)).toEqual({ markMs: 10, worstOtherMs: 80 }); // the 4th starts at 100
+test('splitMark: a mark on a callback\'s start is that callback\'s, drawn in the next; the first callback makes none; none drawn in the window is none', () => {
+  expect(splitMark([10, 10, 10, 80, 30], 20)).toEqual({ markMs: 80, worstOtherMs: 30 }); // starts: 0, 10, 20, 30: made in 2, drawn in 3
+  expect(splitMark([10, 10, 10, 80, 30], 20.5)).toEqual({ markMs: 30, worstOtherMs: 80 }); // made in 3 (30), drawn in 4
+  expect(splitMark([10, 10, 80, 10], 0)).toEqual({ markMs: 80, worstOtherMs: 10 }); // callback 0 only starts the clock: made in 1, drawn in 2
+  expect(splitMark([10, 10, 80, 10], -5)).toEqual({ markMs: 80, worstOtherMs: 10 });
+  expect(splitMark([10, 10, 10], 20)).toEqual({ markMs: null, worstOtherMs: 10 }); // made in the last, drawn after the window
+  expect(splitMark([10], 0)).toEqual({ markMs: null, worstOtherMs: 10 });
   expect(splitMark([10, 10], 500)).toEqual({ markMs: null, worstOtherMs: 10 }); // no frame after the mark: no mark, not a free one of 0
   expect(splitMark([], 5)).toEqual({ markMs: null, worstOtherMs: 0 });
+});
+
+test('splitMark: maze-run\'s jump frame is the one the game first draws the landing in, the callback after the one whose `each` jumped', () => {
+  // In every animation frame the game's callback runs before the bench's (next test), so what `each` writes in callback k
+  // is updated and drawn, the near detail's refill and its uploads with it, in callback k + 1: interval k + 1 carries it.
+  // collect's frames, stood in for: interval k is callback k's cost, and the game's draw costs `refill` once it sees the landing.
+  const player = { x: 0, z: 0, yaw: 0, pitch: 0 };
+  const game = { clock: { jumpTo: () => undefined }, world: createWorld(BENCH_SEED), run: { coreDoorOpen: false }, player } as unknown as Game;
+  const phase = mazeRunPhase();
+  void phase.set(game);
+  const frame = 10, refill = 80, intervals: number[] = [];
+  let drawnX = player.x, drawnZ = player.z;
+  for (let k = 0, t = 0; t < PHASE_MS; k++) {
+    const landed = Math.hypot(player.x - drawnX, player.z - drawnZ) > RUN_JUMP / 2; // the game's callback k, first
+    drawnX = player.x;
+    drawnZ = player.z;
+    if (k > 0) phase.each?.(game, t / PHASE_MS); // then the bench's (collect's first callback only starts the clock)
+    const cost = landed ? refill : frame;
+    intervals.push(cost);
+    t += cost;
+  }
+  expect(intervals.filter((v) => v === refill)).toHaveLength(1); // the landing is drawn once, inside the window
+  expect(splitMark(intervals, phase.markMs!())).toEqual({ markMs: refill, worstOtherMs: frame });
+});
+
+test('the order splitMark leans on: the run\'s frame is asked for before the bench\'s first, and asks again inside its own callback', () => {
+  const page = pageBody('runBenchPage');
+  expect(page.indexOf('startRun(bench.BENCH_SLOT')).toBeGreaterThan(-1);
+  expect(page.indexOf('startRun(bench.BENCH_SLOT')).toBeLessThan(page.indexOf('bench.runBench('));
+  const main = source('main.ts');
+  expect(main.slice(main.indexOf('function startRun('), main.indexOf('function buildRun('))).toContain('run.start();');
+  const game = source('game/Game.ts');
+  const frame = game.slice(game.indexOf('private readonly frame = (now: number): void => {'), game.indexOf('this.update(dt, paused);'));
+  expect(frame).toContain('this.raf = requestAnimationFrame(this.frame);'); // before its update and draw, inside its callback
 });
 
 test('maze-run marks its jump: markMs is the sprint\'s length in the window', () => {
