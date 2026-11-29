@@ -24,6 +24,17 @@ import { DepthKinds, gameDepth } from './depthKinds';
 // Each mesh a warm draw draws is first given its kind's depth material (gfx/depthKinds, task alloc), so no depth
 // material is shared by casters whose programs differ and a frame in play looks no program up; the warm draw builds
 // those programs, so none is built in play.
+//
+// A depth program's key holds the light counts too (lightsState), but three never looks a depth material up for a new
+// count alone (its needsLights is false): a program linked under 9 point lights is drawn with under 8. Only a lookup for
+// another reason (DepthKinds' gaps: a version bump, an object's new kind) keys it under the counts then, and after a
+// count change links, in that frame's shadow pass. So the record is per lights state too (lightkey): after a change
+// every caster is new, and the warm draw bumps the version of each depth material it draws that was not drawn under
+// these lights yet, so three looks it up there and links it for the new counts; a lookup in play after finds it. The
+// shadow pass keys by the lights three set up last (it runs before the frame's setupLights): at a run's start, the
+// build's compile's, so the record is the run's lights. A warm right after a change of the lights with no render or
+// compile of the scene between keys under the lights before, as its frames' shadow pass would; its record says the new
+// ones. The lights state is worked out only when the warm asks (kinds, warm), never in a frame's draw.
 
 /** The layer the warm draw's camera sees: the lights are put on it as well, and no mesh is, so the main pass draws nothing. */
 export const WARM_LAYER = 30;
@@ -84,11 +95,15 @@ export function lightsState(renderer: THREE.WebGLRenderer, scene: THREE.Object3D
   return `${counts.join()} ${renderer.shadowMap.enabled && casters > 0 ? 'shadows' : 'none'}`;
 }
 
-/** A mesh a warm draw drew: the material it drew with, and its kind then (depthKind). */
+/** A mesh a warm draw drew: the material it drew with, its kind then (depthKind), and the lights then (lightsState). */
 interface Warmed {
   material: THREE.Material | THREE.Material[];
   kind: string;
+  lights: string;
 }
+
+/** The layers a camera sees by default: whose lights kinds goes by when it is given no camera. */
+const DEFAULT_VIEW: { readonly layers: THREE.Layers } = { layers: new THREE.Layers() };
 
 /** What the warm draw changes on one object, as it was. */
 interface Kept {
@@ -186,33 +201,37 @@ function casting(o: THREE.Object3D): boolean {
 export class ShadowWarm {
   /** 1 x 1, made on the first warm draw: the main pass's clear goes here, never to the canvas. */
   private target: THREE.WebGLRenderTarget | null = null;
-  /** Each mesh a warm draw has drawn, with its material and kind then: its depth program stands while the context does. */
+  /** Each mesh a warm draw has drawn, with its material, kind and lights then: its depth program stands while the context does. */
   private warmed = new WeakMap<THREE.Object3D, Warmed>();
+  /** Each depth material a warm draw drew with, and the lights state then: three has looked its program up for them. */
+  private drawnUnder = new WeakMap<THREE.Material, string>();
   /** The depth materials the warm draw gives the meshes it draws, a kind each, for the session (they outlive a lost context). */
   private readonly depths = new DepthKinds();
 
   /**
    * The kinds (depthKind) of the meshes new since the last warm draw that may cast now (mayCast), in the scene's order:
    * none while the shadows are off, or no light shown casts. New: not drawn by a warm draw, or drawn with another
-   * material, or of another kind then.
+   * material, of another kind or under other lights then (lightsState, the lights `camera` sees: the frame's; without
+   * one, those on layer 0, a camera's own by default).
    */
-  kinds(renderer: THREE.WebGLRenderer, scene: THREE.Scene): string[] {
+  kinds(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera?: THREE.Camera): string[] {
     const out: string[] = [];
     if (!renderer.shadowMap.enabled) return out;
+    const lights = lightsState(renderer, scene, camera ?? DEFAULT_VIEW);
     let lit = false;
     scene.traverse((o) => {
       if (casting(o)) lit = true;
       if (!(o as THREE.Mesh).isMesh || !mayCast(o)) return;
-      const kind = this.newKind(o as THREE.Mesh);
+      const kind = this.newKind(o as THREE.Mesh, lights);
       if (kind !== null && !out.includes(kind)) out.push(kind);
     });
     return lit ? out : [];
   }
 
-  /** `m`'s kind (depthKind) when it is new since the last warm draw (as kinds has it), and null when it is not. */
-  private newKind(m: THREE.Mesh): string | null {
+  /** `m`'s kind (depthKind) when it is new since the last warm draw under `lights` (as kinds has it), and null when it is not. */
+  private newKind(m: THREE.Mesh, lights: string): string | null {
     const kind = depthKind(m), w = this.warmed.get(m);
-    return w !== undefined && w.material === m.material && w.kind === kind ? null : kind;
+    return w !== undefined && w.material === m.material && w.kind === kind && w.lights === lights ? null : kind;
   }
 
   /**
@@ -225,9 +244,11 @@ export class ShadowWarm {
    * `kind` (a depthKind): the draw of the new meshes of that kind alone, each new one of another kind casting nothing
    * in it and left new, for a draw of its own.
    * Each mesh drawn is given its kind's depth material first (DepthKinds.give), and keeps it: the draw builds its program.
+   * One not drawn under the frame's lights yet has its version bumped, once, so three looks it up in the draw.
    */
   warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, kind?: string): boolean {
     if (!renderer.shadowMap.enabled) return false;
+    const state = lightsState(renderer, scene, camera); // the frame's lights, before anything is changed
     const kept = new Map<THREE.Object3D, Kept>();
     const keep = (o: THREE.Object3D): void => {
       if (!kept.has(o)) kept.set(o, { visible: o.visible, castShadow: o.castShadow, frustumCulled: o.frustumCulled, mask: o.layers.mask });
@@ -240,7 +261,7 @@ export class ShadowWarm {
     scene.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) { // SkinnedMesh and InstancedMesh are meshes too
         if (!mayCast(o)) return;
-        const its = this.newKind(o as THREE.Mesh);
+        const its = this.newKind(o as THREE.Mesh, state);
         if (its === null) return;
         if (kind === undefined || its === kind) {
           meshes.push(o as THREE.Mesh);
@@ -262,9 +283,16 @@ export class ShadowWarm {
     const before = renderer.getRenderTarget();
     const counts = new Map<THREE.InstancedMesh, number>();
     const hooks = new Map<THREE.Object3D, THREE.Object3D['onBeforeShadow']>();
+    const depths = new Set<THREE.Material>(); // each depth material the draw draws a new mesh with
     try {
       for (const m of meshes) {
         this.depths.give(m, renderer);
+        // Linked under other lights, or never drawn here: three would not look it up for the counts alone.
+        const depth = m.customDepthMaterial;
+        if (depth !== undefined && !depths.has(depth)) {
+          depths.add(depth);
+          if (this.drawnUnder.get(depth) !== state) depth.needsUpdate = true;
+        }
         keep(m);
         m.castShadow = true;
         m.frustumCulled = false;
@@ -308,8 +336,9 @@ export class ShadowWarm {
       this.target ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
+      for (const d of depths) this.drawnUnder.set(d, state);
       for (const m of meshes) {
-        this.warmed.set(m, { material: m.material, kind: kindOf.get(m)! }); // its kind is the same once given (gameDepth)
+        this.warmed.set(m, { material: m.material, kind: kindOf.get(m)!, lights: state }); // its kind is the same once given (gameDepth)
         const turn = inTurn.get(m);
         if (turn) turn.warmed = true; // its owner may let it cast from now on (castsInTurn)
       }
@@ -336,12 +365,13 @@ export class ShadowWarm {
 
   /**
    * After a restored context: the target's GL objects went with the lost one, so it is dropped, not disposed; and so
-   * did every program, so the next warm draw draws every mesh again. A mesh cast in turn stays warmed (InTurn): its
+   * did every program, so the next warm draw draws every mesh again, under any lights. A mesh cast in turn stays warmed (InTurn): its
    * owner goes on letting it cast, and its depth program is built again at its first draw, as every program is after
    * a restore.
    */
   drop(): void {
     this.target = null;
     this.warmed = new WeakMap();
+    this.drawnUnder = new WeakMap();
   }
 }

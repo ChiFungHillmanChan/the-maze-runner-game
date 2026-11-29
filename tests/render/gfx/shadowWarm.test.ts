@@ -131,6 +131,42 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     expect(w.kinds(renderer, scene)).toEqual([]);
   });
 
+  test("lightkey (review 1, M1): the record is per lights state too: a light-count change makes every caster new, and the warm bumps each depth material it draws once, so three looks its program up under the new counts in the warm; under the lights it was drawn under, a new caster of its kind bumps nothing; a change that leaves the lights state as it is makes nothing new", () => {
+    const { scene, camera, rock, body } = castersAnd();
+    const { renderer, drawn } = stub();
+    const w = new ShadowWarm();
+    expect(w.warm(renderer, scene, camera)).toBe(true);
+    const rockDepth = rock.customDepthMaterial!, bodyDepth = body.customDepthMaterial!;
+    const versions = (): number[] => [rockDepth.version, bodyDepth.version];
+    const was = versions();
+    const lamp = new THREE.PointLight(0xffaa66, 4, 12);
+    lamp.layers.set(2); // on a layer the camera does not see: not the frame's
+    scene.add(lamp);
+    expect(w.kinds(renderer, scene, camera)).toEqual([]);
+    lamp.layers.set(0);
+    expect(w.kinds(renderer, scene, camera)).toEqual([depthKind(rock), depthKind(body)]); // a light more: every caster new
+    expect(w.kinds(renderer, scene)).toEqual([depthKind(rock), depthKind(body)]); // without the camera: the lights on layer 0
+    const twin = new THREE.Mesh(rock.geometry, rock.material); // a second rock: the rock's kind, its depth material
+    twin.castShadow = true;
+    scene.add(twin);
+    expect(w.warm(renderer, scene, camera)).toBe(true);
+    expect(drawn).toHaveLength(2);
+    expect(twin.customDepthMaterial).toBe(rockDepth);
+    expect(versions()).toEqual([was[0] + 1, was[1] + 1]); // each once, the rock's for two casters
+    expect(w.kinds(renderer, scene, camera)).toEqual([]);
+    const third = new THREE.Mesh(rock.geometry, rock.material);
+    third.castShadow = true;
+    scene.add(third);
+    expect(w.warm(renderer, scene, camera)).toBe(true); // new, never drawn
+    expect(versions()).toEqual([was[0] + 1, was[1] + 1]); // its kind's depth material stands for these lights: no bump
+    lamp.color.set(0x33ff66);
+    lamp.intensity = 40;
+    lamp.position.set(3, 1, 2);
+    expect(w.kinds(renderer, scene, camera)).toEqual([]);
+    expect(w.warm(renderer, scene, camera)).toBe(false);
+    expect(drawn).toHaveLength(3);
+  });
+
   test("item 9 (jtidy): a mesh its owner casts in turn (castsInTurn: the people, the nearest few on High) is drawn while its owner says it may cast, casting for the draw and put back, though it casts nothing this frame; while it may not, it is no kind and stays new", () => {
     const { scene, camera, body } = castersAnd();
     const { renderer, drawn } = stub();

@@ -953,7 +953,7 @@ export class Finish {
     const scene = this.scene, camera = this.camera;
     if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
     const r = this.renderer;
-    if (this.playWarm === null && !this.pending && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(r, scene, camera, this.warmInto()).length === 0) return undefined;
+    if (this.playWarm === null && !this.pending && this.shadowWarm.kinds(r, scene, camera).length === 0 && this.mainWarm.kinds(r, scene, camera, this.warmInto()).length === 0) return undefined;
     return this.afterInPlay(scene, camera);
   }
 
@@ -1036,7 +1036,7 @@ export class Finish {
   private warmShadowsStaged(slice: () => Promise<void>): Promise<void> | undefined {
     const r = this.renderer, scene = this.scene, camera = this.camera;
     if (scene === null || camera === null) return undefined;
-    const kinds = this.shadowWarm.kinds(r, scene);
+    const kinds = this.shadowWarm.kinds(r, scene, camera);
     if (kinds.length <= 1) {
       this.shadowWarm.warm(r, scene, camera);
       return undefined;
@@ -1267,7 +1267,7 @@ export class Finish {
    * waits, and no depth kind nor main kind is new. Its compile then waits on no frame.
    */
   private idleOnDirect(scene: THREE.Scene, camera: THREE.Camera): boolean {
-    return this.current.route === 'direct' && !this.pending && this.shadowWarm.kinds(this.renderer, scene).length === 0
+    return this.current.route === 'direct' && !this.pending && this.shadowWarm.kinds(this.renderer, scene, camera).length === 0
       && this.mainWarm.kinds(this.renderer, scene, camera, null).length === 0;
   }
 
@@ -1364,7 +1364,7 @@ export class Finish {
     }
     const r = this.renderer, { scene, camera } = job;
     const draws = !inSlice || this.current.route === 'passes'; // a step may draw a kind here
-    const depth = this.shadowWarm.kinds(r, scene);
+    const depth = this.shadowWarm.kinds(r, scene, camera);
     let more: boolean; // a kind still new after this step's
     try {
       if (depth.length > 0) {

@@ -403,7 +403,7 @@ describe('the shadow pass under a light-count change (lightkey, item 2)', () => 
   const keyOf = (renderer: THREE.WebGLRenderer, m: THREE.Material): string =>
     (renderer.properties.get(m) as { currentProgram: { cacheKey: string } }).currentProgram.cacheKey;
 
-  test("three, pinned: a depth program's key holds the light counts (one first drawn under 8 point lights has another key than one under 9, and one under 9 again the first's), yet a depth material drawn once is never looked up again for a new count", () => {
+  test("three, pinned: a depth program's key holds the light counts (one first drawn under 8 point lights has another key than one under 9, and one under 9 again the first's), yet a depth material drawn once is never looked up again for a new count alone: only a lookup for another reason (DepthKinds' gaps: a version bump, an object's new kind) keys it under the counts then", () => {
     const { renderer, scene, camera } = lit();
     const points = Array.from({ length: 9 }, () => new THREE.PointLight(0xffaa66, 4, 12));
     scene.add(...points);
@@ -438,26 +438,44 @@ describe('the shadow pass under a light-count change (lightkey, item 2)', () => 
     expect(keyOf(renderer, third.customDepthMaterial!)).toBe(nine); // the first's: the counts were all that differed
   });
 
-  test("after the shadow warm under 9 point lights (the base's 3 and the Husks' 6), frames under 8 and back at 9 look up no depth program and link none, and the shadow warm finds nothing new: its record needs no lights state", () => {
-    const { renderer, scene, camera } = mix();
+  test("after the shadow warm under 9 point lights (the base's 3 and the Husks' 6), a run under 8 finds every caster new (its record is per lights state), and its warm, after the run's compile, links each depth program for 8 (it bumps each depth material it draws, so three looks it up): a lookup in play for another reason then links nothing, and steady frames look nothing up; back at 9 the warm links nothing", () => {
+    const { renderer, scene, camera, gate, slabs, leaves, plaque, rubble, body } = mix();
     const points = Array.from({ length: 9 }, () => new THREE.PointLight(0xffaa66, 4, 12));
     scene.add(...points);
     const warm = new ShadowWarm();
+    const casters = [...new Set([gate, slabs, leaves, plaque, rubble, body].map(depthKind))];
+    // The shadow pass keys a depth program by the lights three set up last (it runs before the frame's setupLights): at
+    // a run's start, by its build's compile's.
+    renderer.compile(scene, camera);
     expect(warm.warm(renderer, scene, camera)).toBe(true);
     renderer.render(scene, camera);
-    const before = depthKeys(renderer);
-    expect(before.length).toBeGreaterThan(3);
-    const seen = lookups(scene);
+    const nine = depthKeys(renderer);
+    expect(nine.length).toBeGreaterThan(3);
+    expect(warm.kinds(renderer, scene, camera)).toEqual([]);
     points[8].removeFromParent(); // a run with one Husk light fewer
+    renderer.compile(scene, camera); // its build's compile
+    expect(warm.kinds(renderer, scene, camera)).toEqual(casters);
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    const eight = depthKeys(renderer).slice(nine.length);
+    expect(eight).toHaveLength(nine.length); // each depth program again, for 8
+    expect(eight.filter((k) => nine.includes(k))).toEqual([]);
+    expect(warm.kinds(renderer, scene, camera)).toEqual([]);
+    const seen = lookups(scene);
     renderer.render(scene, camera);
     renderer.render(scene, camera);
-    expect(seen.count()).toBe(0);
-    expect(depthKeys(renderer)).toEqual(before);
-    expect(warm.kinds(renderer, scene)).toEqual([]);
-    expect(warm.warm(renderer, scene, camera)).toBe(false);
-    scene.add(points[8]);
+    expect(seen.count()).toBe(0); // a steady frame looks nothing up
+    seen.restore();
+    gate.customDepthMaterial!.needsUpdate = true; // a lookup in play for another reason (a version bump: an alpha test crossing 0, say)
     renderer.render(scene, camera);
-    expect(seen.count()).toBe(0);
-    expect(depthKeys(renderer)).toEqual(before);
+    expect(depthKeys(renderer)).toHaveLength(2 * nine.length); // found: linked in the warm
+    scene.add(points[8]); // back at 9
+    renderer.compile(scene, camera);
+    expect(warm.kinds(renderer, scene, camera)).toEqual(casters); // new for 9 to the record (8's)
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    expect(depthKeys(renderer)).toHaveLength(2 * nine.length); // each found for 9: nothing linked
+    const again = lookups(scene);
+    renderer.render(scene, camera);
+    renderer.render(scene, camera);
+    expect(again.count()).toBe(0);
   });
 });
