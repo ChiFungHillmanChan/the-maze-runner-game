@@ -18,6 +18,7 @@ test('each row: its cost tag and a one-line hint; Smoothing applies at once, so 
   expect(ROWS.map((r) => r.cost)).toEqual(['heavy', 'saves power', 'heavy', 'heavy', 'heavy', 'medium', 'light', 'memory', 'medium', 'light', null, null]);
   for (const r of ROWS) expect(r.hint).toMatch(/^[A-Z0-9].{10,}\.$/);
   expect(ROWS.find((r) => r.key === 'smoothing')?.hint).toBe('Removes jagged edges (anti-aliasing).');
+  expect(ROWS.find((r) => r.key === 'fx')?.hint).toBe('Mist in the maze, clouds in the day sky, chimney smoke, pollen, sparks and fireflies.'); // B7: Low's day dome has no clouds
   expect(ROWS[0].hint).toBe('The sharpest it draws. Dynamic lowers it a little when the game slows, and raises it back when it can.'); // R17a
 });
 
