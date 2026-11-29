@@ -116,7 +116,7 @@ const BEST = { x: 0, z: 0, fx: 0, fz: 0, priority: -Infinity, dist: Infinity };
  * True, and the new best priority and distance, when the anchor at (x, z) is in `reach`, in view, and above the best's
  * priority or as high and nearer.
  */
-function better(x: number, z: number, reach: number, priority: number): boolean {
+function better(x: number, z: number, reach = REACH, priority = 0): boolean {
   const b = BEST;
   if (priority < b.priority) return false;
   const dx = x - b.x, dz = z - b.z;

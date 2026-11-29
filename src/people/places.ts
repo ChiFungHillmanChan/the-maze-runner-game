@@ -243,7 +243,7 @@ export const PLACE_IDS: readonly PlaceId[] = Object.keys(BUILDERS) as PlaceId[];
 const SPOTS = new Map<PlaceId, readonly Spot[]>();
 const spotsOf = (id: PlaceId): readonly Spot[] => {
   let spots = SPOTS.get(id);
-  if (!spots) SPOTS.set(id, (spots = baked[id].map(([x, z, yaw]) => ({ x, z, yaw }))));
+  if (!spots) SPOTS.set(id, (spots = Object.freeze(baked[id].map(([x, z, yaw]) => Object.freeze({ x, z, yaw }))))); // shared (sharedSpot): frozen
   return spots;
 };
 
@@ -274,8 +274,8 @@ export function placeSpot(place: PlaceId, slot: number): Spot {
 }
 
 /**
- * placeSpot's spot without the copy: the one shared spot itself, never to be changed, for a reader every frame that
- * takes what it needs from it (people/routine). Throws as placeSpot does.
+ * placeSpot's spot without the copy: the one shared spot itself, frozen, for a reader every frame that takes what it
+ * needs from it (people/routine). Throws as placeSpot does.
  */
 export function sharedSpot(place: PlaceId, slot: number): Readonly<Spot> {
   const all = Object.hasOwn(BUILDERS, place) ? spotsOf(place) : NO_SPOTS;

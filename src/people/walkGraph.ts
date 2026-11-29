@@ -307,7 +307,7 @@ const ROUTES = new Map<string, Map<string, Route>>();
 /** Each place's slot keys, made once: a frame asks for the same few routes again and again. */
 const SLOT_KEYS = new Map<PlaceId, string[]>();
 
-/** `place:slot`, the same string each time for a real slot. */
+/** `place:slot`, the same string each time for a whole-number slot (one past the place's last is still kept: placeSpot throws for it). */
 function slotKey(place: PlaceId, slot: number): string {
   if (!Number.isInteger(slot) || slot < 0) return `${place}:${slot}`; // no such slot: placeSpot throws for it below
   let keys = SLOT_KEYS.get(place);
