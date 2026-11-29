@@ -29,7 +29,8 @@ import { IDLE_SLICE_WAIT_MS, WARM_STEP_MIN_IDLE_MS, idleSlice, type IdleSlice } 
 // GTAO nor the depth resolve, flags only. Nothing is made in a frame but a target that is missing (after a restored
 // context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1). In play, a plan of
 // another route or another kind of scene target (Smoothing's samples) waits for the warm in play to warm what it draws
-// before the frames take it, so no frame builds a pipeline (switchfix): see apply.
+// before the frames take it, so no frame builds a pipeline (switchfix): see apply. So does a change of the shadow map's
+// switch, with the run's caster bound (shadowswitch): see holdShadows.
 
 /** C30: the seed of the soft corner shadows' denoise noise, so a picture repeats from one page load to the next. */
 export const SEED = 1;
@@ -108,13 +109,27 @@ const QUIET_CONFIRM_MS = 50;
 /** compilehole (review 1, M2): the watch's next slice, where the browser has no idle callbacks, at the soonest this long after the last: no busy poll. */
 const WATCH_POLL_MS = 20;
 
+/** shadowswitch: how often programsReady asks three's programs whether they are linked, as compileAsync's own wait does. */
+const PROGRAM_POLL_MS = 10;
+
+/** A program of three's as programsReady asks it (WebGLProgram.isReady: KHR_parallel_shader_compile's completion status, true at once without it). */
+type Linked = { isReady(): boolean | null };
+
+/** Whether three's program `p` is linked: isReady's answer, which on a lost context is null, not true. */
+const linked = (p: Linked): boolean => p.isReady() === true;
+
+/** A light that casts a shadow map (the run's sun): what Finish.bind is given as the run's caster (shadowswitch). */
+export type Caster = THREE.Light & { readonly shadow: THREE.LightShadow };
+
 /**
  * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
  * bound, the plan in force, the size, and how far the run's compiles have got.
  */
 export interface FinishHold {
-  /** bind's scene, camera and light share; null while nothing is bound. */
-  readonly bound: { readonly scene: THREE.Scene; readonly camera: THREE.PerspectiveCamera; readonly light: Readonly<LightShare> } | null;
+  /** bind's scene, camera, light share and shadow caster; null while nothing is bound. */
+  readonly bound: {
+    readonly scene: THREE.Scene; readonly camera: THREE.PerspectiveCamera; readonly light: Readonly<LightShare>; readonly caster: Caster | null;
+  } | null;
   readonly plan: FinishPlan;
   /** The drawing buffer's size the targets follow. */
   readonly width: number;
@@ -251,6 +266,19 @@ export class Finish {
   private pendingMs = 0;
   private pendingFrames = 0;
   /**
+   * The bound run's shadow caster (the sun), whose castShadow scene.ts switches with the renderer's shadow map
+   * (applyGraphics): what holdShadows holds as the frames drew it. Null with none bound: a change of the switch is drawn
+   * at once, as before shadowswitch.
+   */
+  private caster: Caster | null = null;
+  /** The renderer's shadow map switch the last frame drew with, kept while a caster is bound: holdShadows tells a change by it. */
+  private drawnShadows = false;
+  /**
+   * shadowswitch: while a change of the shadow switch waits for its warm in play (holdShadows), the switch the frames
+   * draw with, the renderer's and the caster's, as they drew before it; null while none waits.
+   */
+  private heldShadows: boolean | null = null;
+  /**
    * When the last frame began (now), and the gap before it: whether the frames are in play by the gap rule
    * (NO_PLAY_GAP_MS: framesInPlay), for ruling 2's count and ruling 4's kinds a slice.
    */
@@ -370,12 +398,16 @@ export class Finish {
 
   /**
    * A run's scene and camera are drawn from now on (createScene): GTAO reads the camera's projection at each draw, and
-   * the grade's vignette `light`, the light share the scene's sky hook and dimLights write each frame (R3-17).
+   * the grade's vignette `light`, the light share the scene's sky hook and dimLights write each frame (R3-17). `caster`:
+   * the run's light whose castShadow switches with the renderer's shadow map (the sun, scene.ts applyGraphics), so a
+   * change of the switch in play waits for its warm (holdShadows); without one it is drawn at once.
    */
-  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>): void {
+  bind(scene: THREE.Scene, camera: THREE.PerspectiveCamera, light: Readonly<LightShare>, caster?: Caster): void {
     this.adopt(); // a swap waiting comes at once: the drawer's or the next run's frames are not this run's (a lend too)
     this.scene = scene;
     this.camera = camera;
+    this.caster = caster ?? null;
+    this.drawnShadows = caster !== undefined && this.renderer.shadowMap.enabled; // looked at only with a caster
     if (this.chain !== null) {
       this.chain.gtao.scene = scene;
       this.chain.gtao.camera = camera;
@@ -394,6 +426,8 @@ export class Finish {
   unbind(): void {
     this.free();
     this.dropNext();
+    this.releaseShadows(); // a shadow switch's wait ends with the run: the switch asked stands, the held frames' map freed
+    this.caster = null;
     this.route = this.current.route;
     this.outputDue = false;
     this.shadowWarm.free();
@@ -414,9 +448,9 @@ export class Finish {
 
   /** What the Finish holds now, for restore to put back (R6-1). Not for the frame loop: it allocates. */
   hold(): FinishHold {
-    const { scene, camera, light } = this;
+    const { scene, camera, light, caster } = this;
     return {
-      bound: scene !== null && camera !== null && light !== null ? { scene, camera, light } : null,
+      bound: scene !== null && camera !== null && light !== null ? { scene, camera, light, caster } : null,
       plan: this.current, width: this.width, height: this.height, runCompiled: this.runCompiled, passesDue: this.passesDue,
       shadows: this.renderer.shadowMap.enabled, runDrawn: this.runDrawn,
     };
@@ -462,7 +496,7 @@ export class Finish {
       return;
     }
     const due = this.passesDue;
-    this.bind(held.bound.scene, held.bound.camera, held.bound.light);
+    this.bind(held.bound.scene, held.bound.camera, held.bound.light, held.bound.caster ?? undefined);
     this.runCompiled = held.runCompiled || compiled.length > 0;
     this.runDrawn = held.runDrawn;
     this.passesDue = held.passesDue || due;
@@ -517,10 +551,7 @@ export class Finish {
    */
   private stage(): void {
     const plan = this.current;
-    if (!this.pending) {
-      this.pendingMs = 0;
-      this.pendingFrames = 0; // counted from the first frame after the change
-    }
+    this.beginWait();
     this.pending = true;
     if (plan.route === 'direct') {
       this.next?.dispose();
@@ -542,9 +573,11 @@ export class Finish {
    * once here so its storage is made now, not in a frame. Freed: the target drawn till now; on a swap to the direct
    * route, every target (free). GTAO reads the new target's depth, resolved as the plan says (switchPasses). From the
    * direct route, the first frame on the passes route draws the output pass's pixel on the canvas first (outputDue).
-   * Nothing when no swap waits.
+   * A change of the shadow switch waiting (holdShadows) comes with it, or alone (releaseShadows). Nothing when no swap
+   * waits.
    */
   private adopt(): void {
+    this.releaseShadows();
     if (!this.pending) return;
     this.pending = false;
     const next = this.next;
@@ -575,18 +608,179 @@ export class Finish {
     this.pending = false;
   }
 
+  /** Whether a swap waits for the warm in play: of route or kind of scene target (pending), or of the shadow switch (heldShadows). */
+  private waits(): boolean {
+    return this.pending || this.heldShadows !== null;
+  }
+
+  /** Ruling 2's count starts again with a wait that begins while none waits: counted from the first frame after the change. */
+  private beginWait(): void {
+    if (this.waits()) return;
+    this.pendingMs = 0;
+    this.pendingFrames = 0;
+  }
+
+  /**
+   * shadowswitch: whether, in play, a change of the shadow switch waits for its warm, as a swap of target does (apply):
+   * the frames go on drawing with the switch they drew with (heldShadows), the renderer's and the caster's set to it for
+   * their scene draw alone (draw), while the renderer and the caster hold the switch asked (applyGraphics' in scene.ts)
+   * at all other times: the warm in play warms under it (afterInPlay), the menu reads it, and a re-apply of the same
+   * values (keep-smooth's scale step) changes nothing. A change flips every program's key (lightsState: the sun's
+   * castShadow and the shadow map's switch), so drawn at once, a frame would link and first-draw each (the 1.4 s
+   * freeze). Its end swaps in an idle slice, never a frame, or at ruling 2's frame start (adopt, releaseShadows). A
+   * change back ends the wait. Asked at a change (warmAfterChange), a compile and each frame's start: a change that
+   * reaches none of them first (applyGraphics called by itself) is found at the next frame's start. In play only, with a
+   * caster bound and the Finish not lent. A wait that begins links the asked switch's programs at once where the
+   * browser links in parallel (compileAhead), and starts the warm in play. Nothing is made unless a wait begins.
+   */
+  private holdShadows(): boolean {
+    const scene = this.scene, camera = this.camera;
+    if (this.caster === null || scene === null || camera === null || !this.runDrawn || this.lent !== null) return false;
+    const asked = this.renderer.shadowMap.enabled, held = this.heldShadows;
+    if (held !== null) {
+      if (asked !== held) return true;
+      this.heldShadows = null; // a change back: the frames' switch is the one asked again
+      return false;
+    }
+    if (asked === this.drawnShadows) return false;
+    this.beginWait();
+    this.heldShadows = this.drawnShadows;
+    this.compileAhead();
+    this.afterInPlay(scene, camera);
+    return true;
+  }
+
+  /**
+   * The end of a shadow switch's wait (adopt; a run's end, a restored context): the frames draw the switch asked from
+   * the next on. Asked off, the caster's map, which the held frames' shadow pass made again after applyGraphics freed
+   * it, is freed as it freed it. Nothing while none waits.
+   */
+  private releaseShadows(): void {
+    if (this.heldShadows === null) return;
+    this.heldShadows = null;
+    const on = this.renderer.shadowMap.enabled;
+    this.drawnShadows = on;
+    const shadow = this.caster?.shadow;
+    if (on || shadow === undefined || shadow.map === null) return;
+    shadow.map.dispose();
+    shadow.map = null;
+  }
+
+  /**
+   * `f()` with the shadow switch the frames draw with while a change waits (heldShadows): the renderer's and the
+   * caster's, put back as asked after, whatever happens. `f()` itself with none waiting.
+   */
+  private withHeldShadows<T>(f: () => T): T {
+    const held = this.heldShadows, c = this.caster;
+    if (held === null || c === null) return f();
+    const r = this.renderer, asked = r.shadowMap.enabled, cast = c.castShadow;
+    r.shadowMap.enabled = held;
+    c.castShadow = held;
+    try {
+      return f();
+    } finally {
+      r.shadowMap.enabled = asked;
+      c.castShadow = cast;
+    }
+  }
+
+  /** Whether the browser links programs in parallel, off the page's thread, and says when each is done (KHR_parallel_shader_compile). */
+  private parallelLinks(): boolean {
+    return this.renderer.extensions.has('KHR_parallel_shader_compile');
+  }
+
+  /**
+   * A shadow switch's wait begins (holdShadows): where the browser links in parallel, every program of the bound scene
+   * for the switch asked is linked now (compileHeld, through three's own compile, the scene's materials all, each link
+   * built off the page's thread), so the warm in play draws each kind's only once it is ready. Without, nothing: a link
+   * would be built on the GPU process's own thread ahead of every draw after it, so the warm links a kind's in each step.
+   * A throw (a context lost) is the warm's to meet: its steps link what they draw, as ever.
+   */
+  private compileAhead(): void {
+    const scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null || !this.parallelLinks()) return;
+    try {
+      this.compileHeld(() => this.renderer.compile(scene, camera), false);
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[shiftwall] the new shadow switch\'s compile threw: the warm in play links what it draws', e);
+    }
+  }
+
+  /**
+   * compile's work while a shadow switch's wait is on (holdShadows). Where the browser links in parallel, `plain()` for
+   * the plan's target first, under the switch asked (the renderer's, as it is): its programs linked now, and the warm in
+   * play's main kinds wait till every program three holds is linked (programsReady, counted in flight: compileAsync's own
+   * promise looks at the programs the materials hold when it looks again, which by then are the frames'). Then always
+   * `plain()` for the target the frames draw into, under the switch they draw with, last: so each material holds the
+   * program the frames draw it with. three looks an unlit material up for no lights change, so after a compile under the
+   * switch asked alone, the frames would draw its program for that switch, still linking. Its shadow warm and the main
+   * pass's are the warm in play's, as any compile's in play (warmShadowsAfter); the promise returned settles once that
+   * warm is done and both compiles have, rejecting as either does.
+   */
+  private compileHeld<T>(plain: () => T, first: boolean): T {
+    const ahead = this.parallelLinks() ? this.onPlanTarget(plain) : undefined;
+    if (ahead !== undefined) {
+      this.countInFlight(ahead);
+      this.countInFlight(this.programsReady());
+    }
+    const compiled = this.withHeldShadows(() => this.drawnRoute(plain));
+    this.runCompiled = true;
+    this.countInFlight(compiled);
+    const warmed = this.warmShadowsAfter(compiled, first);
+    if (!isPromise(ahead)) return heldFor(compiled, warmed);
+    const both = Promise.all([warmed, ahead]);
+    both.catch(() => {}); // heard by the caller through heldFor, once the frames' compile has settled
+    return heldFor(compiled, both);
+  }
+
+  /**
+   * `plain()` for the plan's target, as compile's own: the canvas on the direct route; on the passes a render target,
+   * the scene target, or while a swap from the direct waits the 1 x 1 scratch (any gives the same program key). The
+   * renderer's target is put back, even on a throw.
+   */
+  private onPlanTarget<T>(plain: () => T): T {
+    const r = this.renderer, before = r.getRenderTarget();
+    if (this.current.route === 'passes' && this.route === 'passes' && this.target === null) this.make();
+    const target = this.current.route === 'direct' ? null
+      : this.route === 'direct' ? (this.scratch ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false })) : this.target;
+    r.setRenderTarget(target);
+    try {
+      return plain();
+    } finally {
+      r.setRenderTarget(before);
+    }
+  }
+
+  /**
+   * What settles once every program three holds is linked (WebGLProgram.isReady), asked every PROGRAM_POLL_MS as
+   * compileAsync asks; undefined when all are (or the renderer keeps no list: a stand-in). It settles too once the
+   * context is lost or restored, or the run is no longer bound: a lost context's programs never say they are linked.
+   */
+  private programsReady(): Promise<void> | undefined {
+    const programs = (this.renderer.info as { programs?: readonly Linked[] | null }).programs;
+    if (programs === null || programs === undefined || programs.every(linked)) return undefined;
+    const scene = this.scene, era = this.era;
+    return new Promise((go) => {
+      const look = (): void => {
+        if (this.lost || this.era !== era || this.scene !== scene || programs.every(linked)) go();
+        else setTimeout(look, PROGRAM_POLL_MS);
+      };
+      setTimeout(look, PROGRAM_POLL_MS);
+    });
+  }
+
   /**
    * Ruling 2, at a frame's start: a swap waiting for its warm comes anyway once SWAP_WAIT_MS of play frames, or
    * SWAP_WAIT_FRAMES frames, have been drawn since it began to wait, counted from the first frame after the change, a
    * gap of NO_PLAY_GAP_MS or more counting no time (the paused menu's held redraws) but a frame. Its pipelines then
-   * build in this frame. The frame's start and the gap before it are kept (framesInPlay): before a run's first frame,
-   * none (its build's), so play starts with it.
+   * build in this frame. A shadow switch's wait (holdShadows) is one too. The frame's start and the gap before it are
+   * kept (framesInPlay): before a run's first frame, none (its build's), so play starts with it.
    */
   private swapOverdue(): void {
     const now = this.now();
     this.frameGap = this.runDrawn ? now - this.drawnAt : 0;
     this.drawnAt = now;
-    if (!this.pending) return;
+    if (!this.waits()) return;
     if (this.pendingFrames > 0 && this.frameGap < NO_PLAY_GAP_MS) this.pendingMs += this.frameGap;
     if (this.pendingMs >= SWAP_WAIT_MS || this.pendingFrames >= SWAP_WAIT_FRAMES) this.adopt();
     this.pendingFrames++;
@@ -672,6 +866,7 @@ export class Finish {
     this.target = null;
     this.next = null; // a swap waiting is dropped too: every pipeline went with the lost context, so the plan's is taken
     this.pending = false;
+    this.releaseShadows(); // and so is a shadow switch's: the switch asked is drawn from now on
     this.route = this.current.route;
     this.swap = null;
     this.scratch = null;
@@ -692,15 +887,21 @@ export class Finish {
    * over from frame to frame (story rule 1). A step of the warm in play (a depth kind or a main kind) on the direct
    * route comes first, before the count (warmAtFrameStart); before it, a swap waiting for its warm comes once
    * SWAP_WAIT_MS of play frames, or SWAP_WAIT_FRAMES frames, have gone by (swapOverdue, ruling 2). The first frame on the passes route after a swap
-   * from the direct draws the output pass's pixel on the canvas first, within the frame (outputDue).
+   * from the direct draws the output pass's pixel on the canvas first, within the frame (outputDue). While a change of
+   * the shadow switch waits for its warm (holdShadows, looked at after ruling 2's check and before the warm's step), the
+   * scene is drawn with the switch held, the renderer's and the caster's, and both are put back as asked after, whatever
+   * happens; nothing is made for it.
    */
   draw(drawScene: () => void): void {
     this.swapOverdue();
+    this.holdShadows();
     this.warmAtFrameStart();
-    const info = this.renderer.info; // read each frame: a restored context makes a new one
+    const r = this.renderer, info = r.info; // read each frame: a restored context makes a new one
     const autoReset = info.autoReset;
     this.frame = info.render.frame + 1;
     this.runDrawn = this.scene !== null; // a bound run plays from its first frame
+    const held = this.heldShadows, c = this.caster, asked = c !== null && r.shadowMap.enabled, cast = c !== null && c.castShadow;
+    if (c !== null) this.drawnShadows = held ?? asked;
     info.autoReset = false;
     info.reset();
     try {
@@ -708,9 +909,17 @@ export class Finish {
         this.outputDue = false; // once, the first frame on the passes route after a swap from the direct
         if (this.route === 'passes' && this.target !== null) this.warmOutputOnCanvas(this.target);
       }
+      if (held !== null && c !== null) {
+        r.shadowMap.enabled = held;
+        c.castShadow = held;
+      }
       this.drawFrame(drawScene);
       this.opaque();
     } finally {
+      if (held !== null && c !== null) {
+        r.shadowMap.enabled = asked;
+        c.castShadow = cast;
+      }
       info.render.frame = this.frame;
       info.autoReset = autoReset;
     }
@@ -855,6 +1064,10 @@ export class Finish {
    * 1: a phone's Low, shadows off, to or from any preset; Custom Shadows while a swap waits). Where nothing moved,
    * three finds each program built, and the compile is a traversal.
    *
+   * While a change of the shadow switch waits for its warm (holdShadows, shadowswitch), `plain()` compiles for the frames'
+   * target under the switch they draw with, last, and before it, where the browser links in parallel, for the plan's
+   * target under the switch asked (compileHeld).
+   *
    * Whatever promise it returns is raced against a lost context (raced, compilehole item 3a): should the context be
    * lost before it settles, or be lost already, it rejects with ContextLost, as three's own never settles then.
    */
@@ -887,6 +1100,7 @@ export class Finish {
     if (this.lent !== null) return this.compileLent(plain, this.lent);
     const first = !this.runCompiled;
     if (!this.runDrawn) this.warmBuild();
+    if (this.holdShadows()) return this.compileHeld(plain, first);
     const drawn = this.pending && this.route !== this.current.route ? this.drawnRoute(plain) : undefined;
     if (drawn !== undefined) this.countInFlight(drawn);
     const held = (warmed: PromiseLike<unknown> | undefined): PromiseLike<unknown> | undefined => {
@@ -923,8 +1137,9 @@ export class Finish {
   }
 
   /**
-   * compile's `plain()` for the route the frames draw while a swap of route waits: the canvas bound on the direct, the
-   * scene target drawn into on the passes; the renderer's target put back, even on a throw.
+   * compile's `plain()` for the route the frames draw while a swap of route waits (or a shadow switch's: compileHeld):
+   * the canvas bound on the direct, the scene target drawn into on the passes; the renderer's target put back, even on a
+   * throw.
    */
   private drawnRoute<T>(plain: () => T): T {
     const r = this.renderer, before = r.getRenderTarget();
@@ -947,13 +1162,16 @@ export class Finish {
    * warms draw it all; while the Finish is lent the scene is the drawer's, not the run's (the graphics test sets its
    * record once it has given the Finish back). Returns what settles once the warm is done, as afterInPlay's. A change
    * while a compile in play is in flight (the people's kit landing late on a slow device) warms the depth kinds at
-   * once, and the main kinds only once that compile has settled (stepPlayWarm, jtidy item 10).
+   * once, and the main kinds only once that compile has settled (stepPlayWarm, jtidy item 10). A change that turns the
+   * shadows on or off, with the run's caster bound, waits for this warm before the frames draw it (holdShadows,
+   * shadowswitch).
    */
   warmAfterChange(): Promise<void> | undefined {
     const scene = this.scene, camera = this.camera;
     if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
+    this.holdShadows(); // the shadows turned on or off: the frames keep the switch they draw with till it is warm (shadowswitch)
     const r = this.renderer;
-    if (this.playWarm === null && !this.pending && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(r, scene, camera, this.warmInto()).length === 0) return undefined;
+    if (this.playWarm === null && !this.waits() && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(r, scene, camera, this.warmInto()).length === 0) return undefined;
     return this.afterInPlay(scene, camera);
   }
 
@@ -1267,7 +1485,7 @@ export class Finish {
    * waits, and no depth kind nor main kind is new. Its compile then waits on no frame.
    */
   private idleOnDirect(scene: THREE.Scene, camera: THREE.Camera): boolean {
-    return this.current.route === 'direct' && !this.pending && this.shadowWarm.kinds(this.renderer, scene).length === 0
+    return this.current.route === 'direct' && !this.waits() && this.shadowWarm.kinds(this.renderer, scene).length === 0
       && this.mainWarm.kinds(this.renderer, scene, camera, null).length === 0;
   }
 
@@ -1298,7 +1516,7 @@ export class Finish {
       // in play is play still, and letting the compile go then would draw a person cold. The passes route keeps ruling
       // 4's whole rule.
       const idle = this.current.route === 'direct' ? this.quietOnDirect(job) : !inPlay;
-      if (idle || this.current.route === 'passes' || this.pending) {
+      if (idle || this.current.route === 'passes' || this.waits()) {
         const most = inPlay ? PLAY_KINDS_A_SLICE : IDLE_KINDS_A_SLICE;
         for (let n = 1; this.stepPlayWarm(job, true, idle); n++) {
           if (n >= most || (slice !== undefined && slice.timeRemaining() < SLICE_LEFT_MS)) return this.askSlice(job);
@@ -1385,7 +1603,9 @@ export class Finish {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
           return false;
         }
-        if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0]);
+        // While a shadow switch waits, the frames' unlit materials hold the held switch's programs (compileHeld), which
+        // three keeps for a lights change: each kind's are looked up under the switch asked and drawn (MainWarm's lookUp)
+        if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0], this.heldShadows !== null);
         more = kinds.length > 1;
       }
     } catch (e) {
@@ -1398,11 +1618,11 @@ export class Finish {
       if (this.current.route === 'passes') this.askSlice(job);
       return false;
     }
-    if (this.pending && this.compiling > 0) {
+    if (this.waits() && this.compiling > 0) {
       job.parked = true; // the plan's frames need the programs still compiling: the last to settle carries the job on
       return false;
     }
-    if (this.pending && !inSlice) {
+    if (this.waits() && !inSlice) {
       this.askSlice(job); // the swap in a slice of its own, never in a frame
       return false;
     }
