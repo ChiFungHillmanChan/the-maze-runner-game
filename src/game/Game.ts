@@ -54,7 +54,7 @@ import {
   DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
-import { screamPlan } from './scream';
+import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
@@ -609,6 +609,8 @@ export class Game {
     // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
     // nearest CONFIG.SCREAM.maxVoices of them.
     for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
+    // A Husk that spotted the player this frame screams where it stands, in its spot hold.
+    for (const c of spotScreams(night.takeSpotted(), Math.random, this.player)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught' && !this.exitWon) this.act({ kind: 'catch' });
@@ -917,7 +919,7 @@ export class Game {
     // a pure sum of sines (fireFlicker), so the same second always looks the same.
     this.windSeconds += realDt;
     this.base.update(this.windSeconds);
-    this.night.animate(dt);
+    this.night.animate(dt, realDt); // the burn's Husk on the scene's real seconds
     this.view.setLantern(this.night.lanternOn);
 
     const p = this.player;

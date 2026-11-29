@@ -7,11 +7,9 @@
 // In-game timing (the default) fits spot and drop into the owner's 1.2 s scream pause: SPOT_REMAP and DROP_REMAP map
 // the game's seconds onto the mockup's. 'mockup' timing keeps the mockup's own lengths (2.0 + 0.45 s).
 //
-// TODO(husk-motion wiring, a later task): nothing in the game calls this yet. The herd (render/husk/herd.ts) will
-// keep one HuskMotion per figure, read `figure.pose = motion.packed`, and map the sim's HuskMode (core/husk.ts:
-// patrol, investigate, chase, search, sniff, flush, stunned, flee) and nightFlow's moments (the rise, the dawn sink,
-// the catch, the burn) onto MotionState. The spot -> drop -> chase pause is the sim's new CONFIG.HUSK.spotHold, which
-// equals SPOT_GAME + DROP_GAME.
+// Driven by render/husk.ts: one HuskMotion per figure, `figure.pose = motion.packed`, and what to play each frame from
+// pure/motionFor.ts, which maps the sim's HuskMode and nightFlow's moments (the rise, the dawn sink, the catch, the burn)
+// onto MotionState. The spot -> drop -> chase pause is the sim's CONFIG.HUSK.spotHold, which equals SPOT_GAME + DROP_GAME.
 
 import {
   blendWeight, copyPose, crossfade, cycleLength, huskPose, newPose, packPose, POSE_LEN, STATES,
