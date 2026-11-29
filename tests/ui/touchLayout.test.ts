@@ -99,19 +99,23 @@ test('touch top-right: Journal and Pause stand on the HUD top line from the size
       }
     }
   }
-  // The HUD lane's top-right contract: the HUD's top line and edge inset, the same rule at every height (in compact the
-  // HUD's tokens close in, so the buttons follow them with no compact rule of their own).
+  // Full size, the HUD lane's top-right contract: on the HUD's top line, at its edge inset.
   const j = decls('.touch-journal'), p = decls('.touch-pause');
   expect(j.top).toBe('calc(var(--hud-top) + var(--safe-top))');
   expect(p.top).toBe(j.top);
   expect(p.right).toBe('calc(var(--hud-edge, 16px) + var(--safe-right))');
   expect(j.right).toBe('calc(var(--hud-edge, 16px) + var(--touch-small) + var(--gap) + var(--safe-right))');
-  for (const selector of ['.touch-journal', '.touch-pause']) {
-    expect(Object.keys(decls(selector, COMPACT)), `${selector} in compact`).toEqual([]);
-  }
+  // Compact: under the smaller pages chip, 8 px in, as today, with the mini map beside them.
+  const cj = decls('.touch-journal', COMPACT), cp = decls('.touch-pause', COMPACT);
+  expect(cj.top).toBe('calc(var(--touch-top-compact) + var(--safe-top))');
+  expect(cp.top).toBe(cj.top);
+  expect(px(cj.top, COMPACT_TOKENS)).toBe(42);
+  expect(cp.right).toBe('calc(var(--s-2) + var(--safe-right))');
+  expect(cj.right).toBe('calc(var(--s-2) + var(--touch-small) + var(--gap) + var(--safe-right))');
   // At every height Journal stands one gap left of Pause, and the two never overlap.
-  for (const tokens of [TOKENS, COMPACT_TOKENS]) {
-    expect(px(j.right, tokens) - px(p.right, tokens)).toBe(px(p.width, tokens) + px('var(--gap)', tokens));
+  for (const [jj, pp, tokens] of [[j, p, TOKENS], [compact('.touch-journal'), compact('.touch-pause'), COMPACT_TOKENS]] as const) {
+    expect(px(jj.right, tokens) - px(pp.right, tokens)).toBe(px(pp.width, tokens) + px('var(--gap)', tokens));
+    expect(px(jj.top, tokens)).toBe(px(pp.top, tokens));
   }
 });
 
