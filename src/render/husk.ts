@@ -12,6 +12,18 @@ import { BURY, CORE_AT, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pu
 /** The core light: small and close, so a Husk reads in the dark without lighting up the corridor. */
 export const CORE_LIGHT = 3.0;
 export const CORE_RANGE = 6;
+/**
+ * A pool light's intensity moves in steps of this, 1/48 of CORE_LIGHT (about 2.5 % of a standing Husk's light):
+ * three sends a light's colour to every lit program whenever it changes, so six lights pulsing every frame cost about
+ * 140 uploads a frame (graphics' heap window); in steps, most frames send none. The core's own glow (the herd's) stays
+ * smooth.
+ */
+export const LIGHT_STEP = CORE_LIGHT / 48;
+
+/** `level` to the nearest LIGHT_STEP: 0 stays 0, and any glow at all gets one step at least, so a glowing figure's light is never dark. */
+export function lightStep(level: number): number {
+  return level > 0 ? Math.max(LIGHT_STEP, Math.round(level / LIGHT_STEP) * LIGHT_STEP) : 0;
+}
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
 const LIGHT_AT = new THREE.Vector3(...FRAME_LIGHT_AT);
 const SHOULDER_Y = 1.97;
@@ -361,7 +373,7 @@ export class HuskPool {
     for (let k = 0; k < lights.length; k++) {
       const l = lights[k], m = k < count ? all[lit[k]] : null;
       this.litBy[k] = m;
-      l.intensity = m ? m.lightLevel : 0;
+      l.intensity = m ? lightStep(m.lightLevel) : 0; // in steps: an unchanged light uploads nothing
       if (m) m.lightPosition(l.position);
       l.updateMatrixWorld(); // the scene's walk may have passed it already this render
     }
