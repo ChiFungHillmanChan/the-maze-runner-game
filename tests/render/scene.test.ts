@@ -7,6 +7,7 @@ import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEV
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
+import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
 import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
 import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
@@ -30,6 +31,7 @@ import { setKey } from '../../src/render/gfx/paint/sets';
 import { ATTIRE_LAYERS } from '../../src/render/gfx/paint/peopleSets';
 import { LEAF_SHARE, buildTree } from '../../src/render/base/trees';
 import { BODY_IDS } from '../../src/people/bodies';
+import { CAST } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { PeopleView } from '../../src/render/people';
@@ -1387,6 +1389,140 @@ describe('the scene kit keeps the old Graphics row working', () => {
         kit.applyGraphics(presetValues(p, DESKTOP), 1);
         expect([fadeAt(faces[i] - 0.5), fadeAt(faces[i]), fadeAt(faces[i] - 1)]).toEqual([0.5, 0, 1]);
       }
+      kit.dispose();
+    });
+
+    test("jtidy item 9: the people's kit in a run's scene: no person's body depth is built on Low or Medium, at the build; on High each is; a switch from Low to High warms them in the compile after it, in its staged steps, and a switch back down warms nothing new", async () => {
+      const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's: tests/render/gfx/finish
+      const mainKinds = vi.spyOn(MainWarm.prototype, 'kinds').mockReturnValue([]); // so a warm in play is the shadow pass's alone
+      const real = ShadowWarm.prototype.warm;
+      /** Each mesh a shadow warm draw drew as new: cast and unculled for it (ShadowWarm unculls only the new). */
+      const cast: THREE.Object3D[] = [];
+      const depth = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(function (this: ShadowWarm, ...a) {
+        const [r] = a, render = r.render;
+        r.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
+          scene.traverse((o) => void ((o as THREE.Mesh).isMesh && o.castShadow && !o.frustumCulled && cast.push(o)));
+          return render.call(this, scene, camera);
+        };
+        try {
+          return real.apply(this, a);
+        } finally {
+          r.render = render;
+        }
+      });
+      onTestFinished(() => {
+        main.mockRestore();
+        mainKinds.mockRestore();
+        depth.mockRestore();
+      });
+      const slices = async (n: number): Promise<void> => {
+        for (let i = 0; i < n; i++) await new Promise((go) => setTimeout(go, 0)); // idleSlice without requestIdleCallback
+      };
+      const run = async (tier: 'low' | 'medium' | 'high') => {
+        const { kit } = rig(presetValues(tier, DESKTOP));
+        const people = new PeopleView();
+        people.setKit(peopleKit());
+        kit.scene.add(people, aWall()); // the people told the values in force as they join; a wall of the maze's casting
+        const bodies = new Set<THREE.Object3D>(CAST.map((d) => people.figure(d.id)!.mesh));
+        const castPeople = (): number => cast.filter((o) => bodies.has(o)).length;
+        cast.length = 0;
+        await kit.compile(); // the build's: within the call, and at the end of its task
+        await slices(1);
+        return { kit, castPeople };
+      };
+      for (const tier of ['low', 'medium', 'high'] as const) {
+        const { kit, castPeople } = await run(tier);
+        expect(castPeople(), tier).toBe(tier === 'high' ? CAST.length : 0);
+        expect(cast.length, tier).toBeGreaterThan(0); // the build's other casters, on every tier
+        kit.dispose();
+      }
+      const { kit, castPeople } = await run('low');
+      kit.draw(); // the run's first frame: play
+      kit.applyGraphics(presetValues('high', DESKTOP), 1); // the menu's switch: the people told High at once
+      const later = kit.compile();
+      for (let i = 0; i < 5; i++) await Promise.resolve(); // the rest of the switch's task: its microtasks
+      expect(castPeople()).toBe(0); // in play the warm is staged: none within the switch's own task
+      await slices(CAST.length + 2); // a person's body depth an idle slice
+      await later; // the people's hold would settle here, after the last
+      expect(castPeople()).toBe(CAST.length);
+      cast.length = 0;
+      kit.applyGraphics(presetValues('low', DESKTOP), 1); // and back down
+      void kit.compile();
+      await slices(1);
+      kit.draw(); // Low's direct route: a step at the frame's start
+      await slices(2);
+      expect(castPeople()).toBe(0);
+      kit.dispose();
+    });
+
+    test("jtidy item 9b in a run's scene (e, f, g): on High from the build the people cast from the first frame; after a switch from Low to High, played on at once with them near, no frame lets a figure cast before the staged warm has drawn its body depth, and the frame after it has, it casts", async () => {
+      const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's: tests/render/gfx/finish
+      const mainKinds = vi.spyOn(MainWarm.prototype, 'kinds').mockReturnValue([]);
+      const real = ShadowWarm.prototype.warm;
+      /** Every mesh a shadow warm draw has drawn as new, so far. */
+      const warmed = new Set<THREE.Object3D>();
+      const depth = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(function (this: ShadowWarm, ...a) {
+        const [r] = a, render = r.render;
+        r.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
+          scene.traverse((o) => void ((o as THREE.Mesh).isMesh && o.castShadow && !o.frustumCulled && warmed.add(o)));
+          return render.call(this, scene, camera);
+        };
+        try {
+          return real.apply(this, a);
+        } finally {
+          r.render = render;
+        }
+      });
+      onTestFinished(() => {
+        main.mockRestore();
+        mainKinds.mockRestore();
+        depth.mockRestore();
+      });
+      const eye = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 130);
+      eye.position.set(0, CONFIG.PLAYER.eye, 0);
+      eye.updateMatrixWorld(true);
+      const near = (id: NpcPose['id'], x: number): NpcPose => ({ id, x, z: -5, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
+      const poses = [near('rook', 0), near('mara', 1)];
+      const start = async (preset: 'low' | 'high') => {
+        const { kit } = rig(presetValues(preset, DESKTOP));
+        const people = new PeopleView();
+        people.setKit(peopleKit());
+        kit.scene.add(people, aWall());
+        await kit.compile(); // the build's
+        await new Promise((go) => setTimeout(go, 0));
+        return { kit, people, rook: people.figure('rook')!.mesh, mara: people.figure('mara')!.mesh };
+      };
+      { // (g)
+        const { kit, people, rook, mara } = await start('high');
+        expect([warmed.has(rook), warmed.has(mara)]).toEqual([true, true]); // the build's warm
+        people.update(poses, eye, 1 / 60, 'high'); // the first frame
+        expect([rook.castShadow, mara.castShadow]).toEqual([true, true]);
+        kit.draw();
+        kit.dispose();
+      }
+      // (e, f)
+      warmed.clear();
+      const { kit, people, rook, mara } = await start('low');
+      people.update(poses, eye, 1 / 60, 'low');
+      kit.draw(); // the run's first frame, on Low
+      expect(warmed.has(rook)).toBe(false);
+      kit.applyGraphics(presetValues('high', DESKTOP), 1); // the switch up, then play at once
+      void kit.compile();
+      /** Each frame: whether rook cast in it, and whether the warm had drawn rook before it. */
+      const frames: { casts: boolean; warm: boolean }[] = [];
+      for (let i = 0; i < 12; i++) {
+        const warm = warmed.has(rook);
+        people.update(poses, eye, 1 / 60, 'high');
+        frames.push({ casts: rook.castShadow, warm });
+        kit.draw();
+        await new Promise((go) => setTimeout(go, 0)); // an idle slice (idleSlice without requestIdleCallback)
+      }
+      expect(frames.some((f) => !f.warm)).toBe(true); // frames came before the warm's step for rook
+      expect(frames.filter((f) => f.casts && !f.warm)).toEqual([]); // and in none did rook cast: no draw built its depth
+      const first = frames.findIndex((f) => f.warm);
+      expect(first).toBeGreaterThan(0);
+      expect(frames[first].casts).toBe(true); // (f) the frame after the warm drew rook, rook casts
+      expect(mara.castShadow).toBe(warmed.has(mara));
       kit.dispose();
     });
 
