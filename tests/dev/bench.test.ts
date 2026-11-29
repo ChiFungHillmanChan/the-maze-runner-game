@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -6,13 +7,14 @@ import { EDGE_COUNT, MID, N, canPass, cellCenter, cellIdx, cellXY, edgeBetween, 
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import type { Game } from '../../src/game/Game';
+import { HERD_NAME } from '../../src/render/husk/herd';
 import { isPhone } from '../../src/render/gfx/settings';
 import { completeMission, missionStatus } from '../../src/story/missions';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  benchLines, corridorYaw, huskStand, huskWavePhase, longTasksIn, mazeRunPhase, pathCentres, prepareBench, splitMark, sprintPath, startSettled, stepLine, summarise,
-  yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
+  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeRunPhase, pathCentres, prepareBench, splitMark, sprintPath, startSettled, stepLine, summarise,
+  tallyFrame, yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
@@ -53,6 +55,46 @@ test('summarise: leaves the intervals as they were, and rounds to hundredths', (
 test('callsOf: the draw calls per frame of a scene, their mean to a tenth and the most; none is zeros (R3-2)', () => {
   expect(callsOf([120, 130, 125, 190])).toEqual({ avg: 141.3, max: 190 });
   expect(callsOf([])).toEqual({ avg: 0, max: 0 });
+});
+
+test('tallyFrame: each frame\'s calls and triangles, as the renderer counts them', () => {
+  const info = { render: { calls: 0, triangles: 0 } }, calls: number[] = [], tris: number[] = [];
+  for (const [c, t] of [[120, 1_000_000], [125, 1_200_000], [121, 1_100_000]]) {
+    info.render.calls = c; info.render.triangles = t;
+    tallyFrame(info, calls, tris);
+  }
+  expect(calls).toEqual([120, 125, 121]);
+  expect(callsOf(tris)).toEqual({ avg: 1_100_000, max: 1_200_000 });
+});
+
+test('tallyFrame is how collect counts a frame, and collect makes no array or object in its loop (m4)', () => {
+  const run = source('dev/bench.ts');
+  const body = run.slice(run.indexOf('async function collect('), run.indexOf('export interface StartReport'));
+  expect(body).toContain('tallyFrame(stats.renderer.info, stats.calls, stats.tris);');
+  expect(body).toContain('stats.packed.push(stats.herd.count)');
+  const loop = body.slice(body.indexOf('for (;;)'));
+  expect(loop).not.toMatch(/\[\]|\{\s*\w+\s*:/); // no literal array or object a frame
+  // runBench makes each array once a scene, ahead of the timed window
+  const bench = run.slice(run.indexOf('export async function runBench('));
+  const made = bench.indexOf('const calls: number[] = [], tris: number[] = [], packed: number[] = [];');
+  expect(made).toBeGreaterThan(-1);
+  expect(made).toBeLessThan(bench.indexOf('await collect(PHASE_MS'));
+});
+
+test('herdMeshOf: the herd\'s stone mesh in the scene, whose count is what the herd packed; none without a herd', () => {
+  const scene = new THREE.Scene();
+  expect(herdMeshOf(scene)).toBeNull();
+  const root = new THREE.Group();
+  root.name = HERD_NAME;
+  const stone = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 92);
+  stone.name = `${HERD_NAME}:stone`;
+  root.add(stone);
+  scene.add(root);
+  stone.count = 0;
+  const found = herdMeshOf(scene)!;
+  expect(found).toBe(stone);
+  stone.count = 41; // the herd's sync sets it each render: the same object reads the new count, no lookup a frame
+  expect(found.count).toBe(41);
 });
 
 test('startSettled: smooth from the first frame is settled at 0', () => {
@@ -520,7 +562,7 @@ test('maze-run marks its jump: markMs is the sprint\'s length in the window', ()
 
 const aPhase = (name: string): PhaseReport => ({ name, frames: 480, avgMs: 16.7, p95Ms: 18.2, worstMs: 24.9 });
 const aCheck: PhaseCheck = {
-  drawn: 480, megapixels: 2.87, husks: 0, calls: { avg: 141.3, max: 190 }, shadows: 'low', pixelBudget: 2, fpsLimit: 0, dynamicRes: false, grass: 'short',
+  drawn: 480, megapixels: 2.87, husks: 0, calls: { avg: 141.3, max: 190 }, triangles: { avg: 1_690_000, max: 1_700_000 }, packed: { avg: 41.5, max: 44 }, shadows: 'low', pixelBudget: 2, fpsLimit: 0, dynamicRes: false, grass: 'short',
 };
 const aReport: BenchReport = {
   preset: 'low', start: { settledMs: 5200, afterStartMs: 4100, longTasks: 3, longTaskMs: 410.5 }, phases: [], checks: [],
@@ -539,8 +581,8 @@ test('benchLines: the start row, a scene\'s row and the jump row, character for 
   expect(lines).toEqual([
     'low     start            settled 5200 ms from before the build, 4100 ms from start(); long tasks 3 (410.5 ms)',
     'low     scene            frames   avg_ms   p95_ms worst_ms     fps',
-    'low     base-noon           480    16.70    18.20    24.90    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
-    'low     maze-run            480    16.70    18.20    21.00    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
+    'low     base-noon           480    16.70    18.20    24.90    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max, tris 1690000 avg 1700000 max, packed 41.5 avg 44 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
+    'low     maze-run            480    16.70    18.20    21.00    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max, tris 1690000 avg 1700000 max, packed 41.5 avg 44 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
     'low     maze-run jump 61 ms (the near detail\'s full refill, by design: never a regression)',
   ]);
 });
@@ -556,6 +598,13 @@ test('benchLines: a start that never settled says so, and a scene without frames
   const lines = benchLines({ ...aReport, start: { settledMs: null, afterStartMs: null, longTasks: 0, longTaskMs: 0 }, phases: [{ ...aPhase('x'), avgMs: 0 }], checks: [aCheck] });
   expect(lines[0]).toContain('settled never (60 s cap) from before the build, never (60 s cap) from start()');
   expect(lines[2]).toContain('       -   drawn');
+});
+
+test('benchLines: each scene\'s row carries its triangles and its packed figures', () => {
+  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night90')], checks: [{ ...aCheck, husks: 90, calls: { avg: 121, max: 125 }, triangles: { avg: 1_690_000, max: 1_700_000 }, packed: { avg: 41.5, max: 44 } }] });
+  expect(lines.at(-1)).toContain('90 husks');
+  expect(lines.at(-1)).toContain('tris 1690000 avg 1700000 max');
+  expect(lines.at(-1)).toContain('packed 41.5 avg 44 max');
 });
 
 test('the BENCH line carries the rows (`lines`) for bench.sh to print, which formats none itself', () => {

@@ -3,6 +3,7 @@ import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, ty
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
+import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import { completeMission } from '../story/missions';
 
@@ -101,6 +102,23 @@ export function callsOf(perFrame: readonly number[]): { avg: number; max: number
 }
 
 /**
+ * One frame's draw calls and triangles, read as the renderer counted them (it counts a whole frame, every pass in it:
+ * gfx/finish), pushed on the two arrays a scene made before its timed window. Pure, and it makes nothing a frame.
+ */
+export function tallyFrame(info: { render: { calls: number; triangles: number } }, calls: number[], tris: number[]): void {
+  calls.push(info.render.calls);
+  tris.push(info.render.triangles);
+}
+
+/**
+ * The herd's stone mesh in `scene`, or null where there is no herd: its `count` is what the herd packed for the last
+ * render (the figures left after its cull). Found once a scene, then read each frame, so the lookup is not the frame's.
+ */
+export function herdMeshOf(scene: { getObjectByName(name: string): unknown }): { readonly count: number } | null {
+  return (scene.getObjectByName(`${HERD_NAME}:stone`) as { readonly count: number } | undefined) ?? null;
+}
+
+/**
  * Milliseconds from the start until the first full second (QUIET_MS) in which every frame took under LONG_FRAME_MS, or
  * null if no such second has been seen. `timestamps[i]` is when interval `i` ended, in ms from the start; the interval
  * ran from there back by its own length. A frame that overlaps the second spoils it, and the next try begins where
@@ -195,17 +213,24 @@ const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimati
 
 /**
  * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` first; the first frame only
- * starts the clock, so what came before the window is not in it. `calls`, if given, hears each frame's draw calls
- * (renderer.info counts a whole frame, every pass in it: gfx/finish).
+ * starts the clock, so what came before the window is not in it. `stats`, if given, hears each frame's draw calls and
+ * triangles (tallyFrame) and the herd's packed count: its arrays are made once a scene, before the window.
  */
-async function collect(ms: number, each?: (progress: number) => void, calls?: { renderer: Game['view']['renderer']; out: number[] }): Promise<number[]> {
+async function collect(
+  ms: number,
+  each?: (progress: number) => void,
+  stats?: { renderer: Game['view']['renderer']; calls: number[]; tris: number[]; packed: number[]; herd: { readonly count: number } | null },
+): Promise<number[]> {
   const out: number[] = [];
   const first = await nextFrame();
   let prev = first;
   for (;;) {
     const now = await nextFrame();
     out.push(now - prev);
-    calls?.out.push(calls.renderer.info.render.calls);
+    if (stats) {
+      tallyFrame(stats.renderer.info, stats.calls, stats.tris);
+      if (stats.herd) stats.packed.push(stats.herd.count);
+    }
     prev = now;
     if (now - first >= ms) return out;
     each?.((now - first) / ms);
@@ -286,6 +311,10 @@ export interface PhaseCheck extends Effective {
   megapixels: number;
   husks: number;
   calls: { avg: number; max: number };
+  /** The triangles per frame (tallyFrame), every pass in it. */
+  triangles: { avg: number; max: number };
+  /** The herd's packed count per frame: the figures it kept after its cull, and so the instances it drew. Zeros with no herd. */
+  packed: { avg: number; max: number };
 }
 
 /**
@@ -579,7 +608,7 @@ export function benchLines(report: BenchReport): string[] {
     const worst = p.worstOtherMs ?? p.worstMs;
     lines.push(
       `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}` +
-        `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
+        `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'}, tris ${c.triangles.avg} avg ${c.triangles.max} max, packed ${c.packed.avg} avg ${c.packed.max} max | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
     );
     if (p.markMs !== undefined) lines.push(`${name} ${p.name} jump ${p.markMs} ms (the near detail's full refill, by design: never a regression)`);
   });
@@ -621,9 +650,10 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     const each = phase.each && ((p: number): void => phase.each?.(game, p));
     await collect(SETTLE_MS, phase.timedOnly ? undefined : each);
     const drawnBefore = renderer.info.render.frame;
-    const calls: number[] = [];
+    const calls: number[] = [], tris: number[] = [], packed: number[] = []; // once a scene, ahead of the timed window
+    const herd = herdMeshOf(game.view.scene);
     console.log(stepLine(phase.name, game, phase.note?.()));
-    const intervals = await collect(PHASE_MS, each, { renderer, out: calls });
+    const intervals = await collect(PHASE_MS, each, { renderer, calls, tris, packed, herd });
     console.log(stepLine(phase.name, game, phase.note?.()));
     const report = summarise(phase.name, intervals);
     const mark = phase.markMs?.();
@@ -639,6 +669,8 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
       megapixels: round2((width * height) / 1e6),
       husks: game.night.husks.length,
       calls: callsOf(calls),
+      triangles: callsOf(tris),
+      packed: callsOf(packed),
       shadows, pixelBudget, fpsLimit, dynamicRes, grass,
     });
   }
