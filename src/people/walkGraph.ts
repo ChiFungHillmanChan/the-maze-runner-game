@@ -302,15 +302,26 @@ function routeOf(points: readonly Pt[]): Route {
   return Object.freeze({ points: Object.freeze(points.map((p) => Object.freeze({ x: p.x, z: p.z }))), length });
 }
 
-const ROUTES = new Map<string, Route>();
+/** The routes from each slot (by its key, `place:slot`) to each other: two lookups, nothing built, on every frame's call. */
+const ROUTES = new Map<string, Map<string, Route>>();
+/** Each place's slot keys, made once: a frame asks for the same few routes again and again. */
+const SLOT_KEYS = new Map<PlaceId, string[]>();
+
+/** `place:slot`, the same string each time for a whole-number slot (one past the place's last is still kept: placeSpot throws for it). */
+function slotKey(place: PlaceId, slot: number): string {
+  if (!Number.isInteger(slot) || slot < 0) return `${place}:${slot}`; // no such slot: placeSpot throws for it below
+  let keys = SLOT_KEYS.get(place);
+  if (!keys) SLOT_KEYS.set(place, (keys = []));
+  return (keys[slot] ??= `${place}:${slot}`);
+}
 /**
  * The way from slot a's spot to slot b's: the shortest along the walk graph, pulled taut. The way back is the same
  * line reversed (the taut pull runs from whichever end's key sorts first). Memoised; throws for a slot a place does
  * not have.
  */
 export function routeBetween(a: { place: PlaceId; slot: number }, b: { place: PlaceId; slot: number }): Route {
-  const ka = `${a.place}:${a.slot}`, kb = `${b.place}:${b.slot}`, key = `${ka}>${kb}`;
-  const known = ROUTES.get(key);
+  const ka = slotKey(a.place, a.slot), kb = slotKey(b.place, b.slot);
+  const known = ROUTES.get(ka)?.get(kb);
   if (known) return known;
   placeSpot(a.place, a.slot);
   placeSpot(b.place, b.slot);
@@ -325,6 +336,8 @@ export function routeBetween(a: { place: PlaceId; slot: number }, b: { place: Pl
     for (let i = to; i >= 0; i = i === from ? -1 : prev[i]) path.push(WALK_GRAPH.nodes[i]);
     route = routeOf(taut(path.reverse()));
   }
-  ROUTES.set(key, route);
+  let row = ROUTES.get(ka);
+  if (!row) ROUTES.set(ka, (row = new Map()));
+  row.set(kb, route);
   return route;
 }
