@@ -8,10 +8,11 @@ import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import { completeMission } from '../story/missions';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
-// a fixed seed, how long its start takes to settle, then four scenes timed frame by frame. Each scene is a spot, a time
-// of day and a view (the last, maze-run, a path: a sprint and a jump), so a later stage's cost shows as a change from
-// this baseline. It reads only what Game exposes
-// (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find. The maths is
+// a fixed seed, how long its start takes to settle, then its scenes timed frame by frame. Each scene is a spot, a time
+// of day and a view (maze-run, a path: a sprint and a jump; maze-husks, a wave with six Husks; maze-night90, the night's
+// full 90), so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
+// (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find, and by showing
+// the same rows on the page (a `<pre>`), for a device run read without DevTools. The maths is
 // pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
 // (scripts/bench.sh makes one): it overwrites the graphics settings and save slot 3 of the profile it runs in.
 
@@ -651,6 +652,20 @@ export function benchLines(report: BenchReport): string[] {
   return lines;
 }
 
+/**
+ * Puts the result's rows on the page itself, in one `<pre>` over the canvas, so a device run (an iPad, a laptop with no
+ * DevTools open) is read, or photographed, from the screen. The rows are the run's own numbers (benchLines): text only.
+ */
+export function showResult(doc: Pick<Document, 'createElement' | 'body'>, lines: readonly string[]): void {
+  const pre = doc.createElement('pre');
+  pre.id = 'bench-result';
+  pre.textContent = lines.join('\n');
+  pre.style.cssText =
+    'position:fixed;top:0;left:0;max-width:100vw;max-height:100vh;overflow:auto;margin:0;padding:8px;box-sizing:border-box;' +
+    'z-index:2147483647;background:rgba(0,0,0,0.88);color:#fff;font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;';
+  doc.body.append(pre);
+}
+
 export interface BenchOptions {
   /** The preset's name, for the log. */
   preset: string;
@@ -673,7 +688,7 @@ export function prepareBench(game: Game): void {
 /**
  * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
  * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
- * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}` and returns the scenes.
+ * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}`, shows the same rows on the page (showResult), and returns the scenes.
  */
 export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues the trailer
@@ -711,6 +726,8 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     });
   }
   const report: BenchReport = { preset, start, phases, checks };
-  console.log(`BENCH ${JSON.stringify({ ...report, lines: benchLines(report) })}`);
+  const lines = benchLines(report);
+  console.log(`BENCH ${JSON.stringify({ ...report, lines })}`);
+  showResult(document, lines); // once, at the run's end: the same rows, for a device run read without DevTools
   return phases;
 }

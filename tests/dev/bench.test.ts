@@ -15,7 +15,7 @@ import { completeMission, missionStatus } from '../../src/story/missions';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNight90Phase, mazeRunPhase, pathCentres, prepareBench, splitMark, sprintPath, startSettled, stepLine, summarise,
+  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNight90Phase, mazeRunPhase, pathCentres, prepareBench, showResult, splitMark, sprintPath, startSettled, stepLine, summarise,
   tallyFrame, yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 
@@ -719,9 +719,47 @@ test('benchLines: each scene\'s row carries its triangles and its packed figures
   expect(lines.at(-1)).toContain('packed 41.5 avg 44 max');
 });
 
+/** A page's document as showResult uses it: the elements it made, and what was appended to the body. */
+function aPage(): { doc: Pick<Document, 'createElement' | 'body'>; made: { tagName: string; id: string; textContent: string; style: { cssText: string } }[]; appended: unknown[] } {
+  const made: { tagName: string; id: string; textContent: string; style: { cssText: string } }[] = [], appended: unknown[] = [];
+  const doc = {
+    createElement: (tagName: string) => {
+      const el = { tagName: tagName.toUpperCase(), id: '', textContent: '', style: { cssText: '' } };
+      made.push(el);
+      return el;
+    },
+    body: { append: (...nodes: unknown[]) => appended.push(...nodes) },
+  } as unknown as Pick<Document, 'createElement' | 'body'>;
+  return { doc, made, appended };
+}
+
+test('showResult: the rows go into one <pre> on the page, as text, for a device run read without DevTools', () => {
+  const { doc, made, appended } = aPage();
+  const lines = benchLines({ ...aReport, phases: [aPhase('base-noon'), aPhase('maze-night90')], checks: [aCheck, { ...aCheck, husks: 90 }] });
+  showResult(doc, lines);
+  expect(made).toHaveLength(1);
+  expect(made[0].tagName).toBe('PRE');
+  expect(made[0].id).toBe('bench-result');
+  expect(made[0].textContent).toBe(lines.join('\n')); // exactly the rows: the start row, the header, a row a scene, and nothing of the run's own
+  expect(made[0].style.cssText).toContain('position:fixed'); // over the canvas, to be read and photographed
+  expect(appended).toEqual([made[0]]);
+});
+
+test('the page writes its result once, at the run\'s end after the BENCH line, never per frame, and reads no save', () => {
+  const run = source('dev/bench.ts');
+  const body = run.slice(run.indexOf('export async function runBench('));
+  expect(body.match(/showResult\(/g)).toHaveLength(1);
+  expect(body.indexOf('showResult(document, lines)')).toBeGreaterThan(body.indexOf('console.log(`BENCH ${'));
+  expect(body.indexOf('showResult(document, lines)')).toBeGreaterThan(body.lastIndexOf('await collect(')); // after the last scene's window
+  const shown = run.slice(run.indexOf('export function showResult('), run.indexOf('export interface BenchOptions'));
+  expect(shown).toContain('.textContent ='); // text, never markup
+  expect(shown).not.toMatch(/innerHTML|localStorage|kv\b|slot|save/i); // nothing of the player's: the rows are the run's numbers only
+});
+
 test('the BENCH line carries the rows (`lines`) for bench.sh to print, which formats none itself', () => {
   const run = source('dev/bench.ts');
-  expect(run).toContain('lines: benchLines(report)');
+  expect(run).toContain('const lines = benchLines(report);'); // built once, for the log and the page
+  expect(run).toContain('JSON.stringify({ ...report, lines })');
   const sh = readFileSync(new URL('../../scripts/bench.sh', import.meta.url), 'utf8');
   expect(sh).toContain('r.lines');
   expect(sh).not.toContain('padStart');
