@@ -9,8 +9,9 @@ import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
 import {
   BLADE, DRAW, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NARROW, NEAR_WIDTH, PALETTE, SEED_HASH,
-  grassDraw, grassInReach, type NearDetail,
+  TROD_CUT, TROD_HEIGHT, grassDraw, grassInReach, type NearDetail,
 } from './pure/grassField';
+import { troddenMask } from './trodden';
 
 // The yard's grass and its wildflowers (the mockup's buildGrass, keepNormals and windGrass, look C): one mesh on instanced
 // geometry of MADE blades, made once, `instanceCount` of them drawn, in one draw. The vertex shader stands each blade in a
@@ -20,6 +21,9 @@ import {
 // there are no instance matrices to hold, upload or multiply (fix round 1). A cut, a respawn or a debug jump shows the
 // grass round the new eye on the next frame (story rule 1). Out in the maze the count is 0 and the grass costs no draw.
 // A setting sets the count, the draw range and uniforms: the same geometry, the same material, the same program.
+// Where the guide trail's prints run (`uTrod`, the session's trodden mask: render/base/trodden), the blades lie down and
+// no flower stands, so the prints show along a worn path: one more fetch at each blade's foot, and a texture of 16 KB
+// sent up only when the trail lays its prints afresh.
 
 /** The grass material's program key: its own, as it is patched (P5). */
 export const GRASS_KEY = 'baseGrass';
@@ -36,6 +40,8 @@ export interface GrassUniforms {
   readonly uFlowers: { value: number };
   /** The yard's mask: the session's `basemask` texture, a stand-in of no grass until it is painted. */
   readonly uMask: { value: THREE.Texture };
+  /** The trodden mask: the session's (troddenMask), from the build and for good, all none until a trail treads it. */
+  readonly uTrod: { value: THREE.Texture };
 }
 
 // The near tier is keyed on the Detail distance: its keys are GraphicsValues' (a type error here if they part).
@@ -99,6 +105,7 @@ uniform float uNear;
 uniform float uNearRadius;
 uniform float uFlowers;
 uniform sampler2D uMask;
+uniform sampler2D uTrod;
 attribute vec4 aSeed;   // x and z of the blade's spot in its tile (0..1), its height's hash, its green + its shade
 attribute float aFlower; // 0, or 1 + the flower's colour: a flower candidate
 varying vec3 vGrassColour;
@@ -125,6 +132,9 @@ const float FLOWER_MORE = ${f(FLOWER.more)};
 const float DRY_FROM = ${f(DRY_FROM)};
 const float DRY_TO = ${f(DRY_TO)};
 const float DRY_SHARE = ${f(DRY_SHARE)};
+const float TROD_CUT0 = ${f(TROD_CUT[0])};
+const float TROD_CUT1 = ${f(TROD_CUT[1])};
+const float TROD_HEIGHT = ${f(TROD_HEIGHT)};
 const vec3 PALETTE[${PALETTE.length}] = vec3[${PALETTE.length}](${PALETTE.map(vec3Of).join(', ')});
 const vec3 FLOWERS[${FLOWER_COLOURS.length}] = vec3[${FLOWER_COLOURS.length}](${FLOWER_COLOURS.map(vec3Of).join(', ')});
 const vec4 PATHS[${PATHS.length}] = vec4[${PATHS.length}](${PATHS.join(', ')});
@@ -176,13 +186,18 @@ float gSampled = textureLod(uMask, gUv, 0.0).r;
 float gShare = step(0.5 / 255.0, gOwn) * gSampled * smoothstep(MASK_CUT0, MASK_CUT1, gSampled);
 gShare *= step(max(abs(gSpot.x), abs(gSpot.y)), 0.5 * MASK_SPAN);
 float gGrow = gShare * gFade;
-// flowerShows: a candidate of the main tier, flowers on, where grass grows, in a patch, clear of the paths.
+// troddenShare: how trodden its foot is, the cut of the trodden mask there (the trail's prints), at the yard mask's uv;
+// trodPress: what it keeps of its height and its sway, TROD_HEIGHT where trodden.
+float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);
+float gPress = mix(1.0, TROD_HEIGHT, gTrod);
+// flowerShows: a candidate of the main tier, flowers on, where grass grows untrodden, in a patch, clear of the paths.
 float gFlower = 0.0;
-if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0) {
+if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0) {
   gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));
 }
-// bladeHeight: (least + more x its height's hash) x share x fade; a flower's head's middle (flower least + more x it) x fade.
-float gHeight = mix((LEAST + MORE * aSeed.z) * gGrow, (FLOWER_LEAST + FLOWER_MORE * aSeed.z) * gFade, gFlower);
+// bladeHeight: (least + more x its height's hash) x share x fade x press; a flower's head's middle (flower least + more x
+// it) x fade.
+float gHeight = mix((LEAST + MORE * aSeed.z) * gGrow * gPress, (FLOWER_LEAST + FLOWER_MORE * aSeed.z) * gFade, gFlower);
 // Its own turn about the vertical, from its seed's x and z; a flower's across is square to the line from the eye.
 float gYaw = 6.2831853 * ${seedHash('yaw')};
 vec2 gToSpot = normalize(gSpot - cameraPosition.xz + vec2(1e-4, 0.0));
@@ -208,15 +223,17 @@ if (gFlower > 0.5) {
     : vec3(0.0, gHeight + 0.5 * gHead, 0.0);
   gT = gLocal.y / max(gHeight + 0.5 * gHead, 1e-4);
 } else {
-  // Across it (narrower in the near tier) and along its bend (none on a blade of none); up by its height.
+  // Across it (narrower in the near tier) and along its bend (none on a blade of none); up by its height. A trodden blade
+  // keeps its bend as it is pressed down, so it lies over, slanting out its own way: grass trampled flat.
   gLocal = vec3(position.x * mix(1.0, NEAR_WIDTH, gNear), gT * gHeight, position.z * gGrow);
 }
 vec3 transformed = vec3(gSpot.x + gCos * gLocal.x + gSin * gLocal.z, gLocal.y, gSpot.y - gSin * gLocal.x + gCos * gLocal.z);
 // A blade's tilt of its own, as the mockup turns each blade up to 0.17 rad about x and z (a flower stands straight).
 vec2 gTilt = vec2(${seedHash('tiltX')}, ${seedHash('tiltZ')}) - 0.5;
 transformed.xz += gTilt * (0.35 * gT * gHeight * (1.0 - gFlower));
-// The wind at its foot (windAt), toward +x and a little +z, weighted by the height squared (windGrass): none on a blade of none.
-transformed.xz += vec2(1.0, 0.35) * (windAt(vec3(gSpot.x, 0.0, gSpot.y)) * LEAN * gT * gT * mix(gGrow, gFade, gFlower));
+// The wind at its foot (windAt), toward +x and a little +z, weighted by the height squared (windGrass): none on a blade of
+// none, and a trodden blade's pressed with its height, so a blade lying down does not sweep the ground.
+transformed.xz += vec2(1.0, 0.35) * (windAt(vec3(gSpot.x, 0.0, gSpot.y)) * LEAN * gT * gT * mix(gGrow * gPress, gFade, gFlower));
 // One of the four greens at its shade; in a patch of shorter grass most likely one of the two dry tones.
 float gIdx = floor(aSeed.w);
 float gDry = DRY_SHARE * (1.0 - smoothstep(DRY_FROM, DRY_TO, gSampled));
@@ -288,6 +305,7 @@ export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
     uNearRadius: { value: d.nearRadius },
     uFlowers: { value: d.flowers ? 1 : 0 },
     uMask: { value: s.set('basemask').map },
+    uTrod: { value: troddenMask() },
   };
   const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82 });
   mat.onBeforeCompile = (shader) => {

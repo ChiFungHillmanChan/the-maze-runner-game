@@ -1,8 +1,9 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type TimePoint } from '../core/clock';
-import { CELL_COUNT } from '../core/grid';
+import { CELL_COUNT, worldToCell, type Walls } from '../core/grid';
 import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
 import { exitUnlocked, type RunState } from '../core/rules';
+import { isYard } from '../core/sectors';
 import { blockingKey, stateIndexAt, wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { BoardView } from '../people/board';
@@ -11,6 +12,8 @@ import { isAlive } from '../people/lives';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { MapStage } from '../people/runnerTypes';
 import type { PeopleSave, PeopleState } from '../people/state';
+import type { TaskRun } from '../people/tasks';
+import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { StoryHud } from '../story/beat';
 import type { MissionRow } from '../story/missions';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
@@ -24,6 +27,8 @@ import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
+import { arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
+import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
 import type { NightFlow } from './nightFlow';
@@ -33,8 +38,22 @@ import { WallTick } from './wallTick';
 /** Real seconds between map updates: what the player sees is taken in, and the journal or mini map redrawn, this often. */
 const MAP_TICK = 0.25;
 
+/** Real seconds between the Today card's guide being worked out afresh, when nothing it hangs on has changed. */
+const GUIDE_TICK = 0.25;
+/** Real seconds at least between two of the trail's paths (spec §5: at most twice a second). */
+const PATH_EVERY = 0.5;
+/** A target that moves this many metres (someone walking) is a new one for the trail. */
+const TARGET_MOVE = 1;
+
 /** Between the toasts raised in one frame, shown as one. */
 const TOAST_JOIN = ' · ';
+
+/** Whether two wall sets stand alike, edge for edge. */
+function sameWalls(a: Walls, b: Walls): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 /** The Chart House board is put away once the player is this many metres past its reach (MAP.boardReach). */
 const BOARD_WALK_OFF = 1;
@@ -144,6 +163,10 @@ export interface UiRun {
   people: PeopleState;
   /** What the map shows at `tp` (the runners'). Without it the map is own sight at stage 1, as before Phase 3. */
   knowledge?: (tp: TimePoint) => MapKnowledge;
+  /** The guide's footprint trail in the run's scene, which the Today card's path is laid on. Without it, the card alone. */
+  trail?: Pick<GuideTrail, 'setPath'>;
+  /** The duties as the guide reads them (DutySystem). Without them the card knows no duty or task. */
+  duties?: { readonly runner: { readonly run: TaskRun | null }; guideView(tp: TimePoint, from: GuidePoint): DutyGuideView };
 }
 
 /**
@@ -212,6 +235,30 @@ export class GameUi {
   private mapHeld = false;
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
   private pageMoveLatch = false;
+  /**
+   * The walls as the last map tick had them (stepMap's wallsAt): the trail's way through the maze. A new object only when
+   * they stand otherwise than before (a wall moved, a gate shut), so a new one is what the trail's path is laid afresh for.
+   */
+  private walls: Walls | null = null;
+  /** The Today card's guide (game/guide), and the real seconds until it is worked out afresh. */
+  private guide: Guide | null = null;
+  private guideIn = 0;
+  /** What the guide was last worked out from that makes it due at once when it changes: a task's count, the story's lines. */
+  private readonly guideKey = {
+    run: null as TaskRun | null, step: -1, progress: -1, carrying: false, objective: null as string | null, target: null as string | null, touch: false,
+  };
+  /** The trail's path now (null for none), its length from its second point on, and what it was laid for. */
+  private path: GuidePoint[] | null = null;
+  private pathTail = 0;
+  private pathIn = 0;
+  private pathCell = -2;
+  private pathTarget: GuideTarget | null = null;
+  private pathWalls: Walls | null = null;
+  /** The player's cell at the last HUD update, and whether it is out in the maze (where the trail leads less: trailLeads). */
+  private leadCell = -2;
+  private inMaze = false;
+  /** The where line as last made, and what it was made from, so an unchanged one is not made again. */
+  private readonly whereShown = { label: '', arrow: -2, metres: -2, text: null as string | null };
 
   constructor(uiRoot: HTMLElement, private readonly r: UiRun, onEscape: () => void, onWrongCode: () => void) {
     const doc = uiRoot.ownerDocument;
@@ -335,6 +382,7 @@ export class GameUi {
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
+    if (this.walls === null || !sameWalls(this.walls, walls)) this.walls = walls; // and with the guide's trail, on a change
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
     const known = this.r.knowledge?.(tp) ?? this.ownSight;
     this.journal.setStage(known.stage);
@@ -359,8 +407,19 @@ export class GameUi {
     }
   }
 
-  updateHud(tp: TimePoint): void {
+  /**
+   * The HUD, every frame, `dt` real seconds after the last: the Today card's guide (worked out a few times a second, or
+   * at once when a task's count or the story's lines change), its where line and the trail's path (stepTrail). While the
+   * card shows a task the task panel hides, and while it shows the duty or the run the line under it does: nothing is
+   * shown twice.
+   */
+  updateHud(tp: TimePoint, dt = 0): void {
     const { player, run, night } = this.r;
+    const guide = this.stepGuide(tp, dt);
+    const task = guide.source === 'task';
+    this.taskHud.absorb(task);
+    const lineInCard = guide.source === 'run' || ((task || guide.source === 'duty') && this.runLine === null);
+    const where = this.whereLine(guide, this.stepTrail(guide, dt));
     this.hud.update({
       yaw: player.yaw,
       stamina: player.stamina,
@@ -373,13 +432,102 @@ export class GameUi {
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: this.runLine ?? this.duty,
+      duty: lineInCard ? null : this.runLine ?? this.duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
+      guide,
+      where,
+      task: task ? this.taskHud.state : null,
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));
     this.touchSource.setCrouched(player.crouched);
+  }
+
+  /**
+   * The guide, worked out afresh GUIDE_TICK s after the last time, or at once when what the card counts or quotes has
+   * changed: the task running, its step, count or load, the story's objective or the place it points at, touch mode, and
+   * on a run day the run line it shows. Else the last one, so nothing is made on most frames.
+   */
+  private stepGuide(tp: TimePoint, dt: number): Guide {
+    const { player, people, run } = this.r, story = this.storyView.hud, k = this.guideKey;
+    const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
+    this.guideIn -= dt;
+    const due = this.guide === null || this.guideIn <= 0 || task !== k.run || objective !== k.objective || target !== k.target || this.touch !== k.touch
+      || (task !== null && (task.stepIndex !== k.step || task.progress !== k.progress || task.carrying !== k.carrying))
+      || (this.guide.source === 'run' && this.guide.steps[0]?.text !== this.runLine);
+    if (!due) return this.guide!;
+    this.guideIn = GUIDE_TICK;
+    k.run = task;
+    k.step = task?.stepIndex ?? -1;
+    k.progress = task?.progress ?? -1;
+    k.carrying = task?.carrying ?? false;
+    k.objective = objective;
+    k.target = target;
+    k.touch = this.touch;
+    return (this.guide = guideFor({
+      tp, player, story, held: this.clockHeld || run.gatesHeld === true, duties: this.r.duties?.guideView(tp, player) ?? null,
+      runLine: this.runLine, flags: people.story.flags, touch: this.touch,
+    }));
+  }
+
+  /**
+   * The trail's path to the guide's target: laid afresh when the target changes (another place, or one that walked
+   * TARGET_MOVE m), when the player enters another cell, or when the walls stand otherwise than when it was laid (a wall
+   * moved or a gate shut across it, or a way opened), at most every PATH_EVERY s; none, and the trail put away, without
+   * a target, or out in the maze for a Yard target (trailLeads). Returns the metres along it from the player (to its
+   * second point, then on along it), or null for none, when the where line goes as the crow flies.
+   */
+  private stepTrail(g: Guide, dt: number): number | null {
+    const { player } = this.r;
+    const cell = worldToCell(player.x, player.z);
+    if (cell !== this.leadCell) {
+      this.leadCell = cell;
+      this.inMaze = cell >= 0 && !isYard(cell);
+    }
+    const t = trailLeads(g, this.inMaze) ? g.target : null;
+    this.pathIn -= dt;
+    if (t === null) {
+      if (this.pathTarget !== null) {
+        this.pathTarget = this.path = null;
+        this.r.trail?.setPath(null);
+      }
+      return null;
+    }
+    const p = this.pathTarget;
+    let moved = p === null || p.label !== t.label;
+    if (p !== null && !moved) {
+      const dx = p.x - t.x, dz = p.z - t.z;
+      moved = Math.sqrt(dx * dx + dz * dz) > TARGET_MOVE;
+    }
+    if ((moved || this.walls !== this.pathWalls || cell !== this.pathCell) && this.pathIn <= 0) {
+      this.pathIn = PATH_EVERY;
+      this.pathCell = cell;
+      this.pathTarget = t;
+      this.pathWalls = this.walls;
+      this.path = guidePath(player, t, this.walls);
+      this.pathTail = this.path && this.path.length >= 2 ? pathLength(this.path, 1) : 0;
+      this.r.trail?.setPath(this.path);
+    } else if (moved) return null; // the path is still the old target's
+    const path = this.path;
+    if (!path || path.length < 2) return null;
+    const dx = path[1].x - player.x, dz = path[1].z - player.z;
+    return Math.sqrt(dx * dx + dz * dz) + this.pathTail;
+  }
+
+  /** The where line for the guide's target (whereText), made again only when its arrow, metres or place change. */
+  private whereLine(g: Guide, along: number | null): string | null {
+    const t = g.target;
+    if (t === null) return null;
+    const { player } = this.r, w = this.whereShown;
+    const dx = t.x - player.x, dz = t.z - player.z;
+    const m = along ?? Math.sqrt(dx * dx + dz * dz);
+    const metres = whereMetres(m) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
+    if (w.text !== null && w.label === t.label && w.arrow === arrow && w.metres === metres) return w.text;
+    w.label = t.label;
+    w.arrow = arrow;
+    w.metres = metres;
+    return (w.text = whereText(t, player, player.yaw, m));
   }
 
   /** The prompt for what the player could interact with. */

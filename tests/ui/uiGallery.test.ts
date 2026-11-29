@@ -416,7 +416,7 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
     'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'card', 'entering', 'lost', 'name', 'end-won',
-    'hud-day', 'hud-dusk-task', 'hud-night-hide',
+    'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
     'page', 'board', 'exit', 'fade-caught', 'rotate',
@@ -450,6 +450,9 @@ test('the fixtures carry the long strings', () => {
 test('the screens show the long strings where they belong', () => {
   const text = (id: string, touch = false): string => mount(GALLERY_SCREENS.find((s) => s.id === id)!, touch).textContent;
   expect(text('hud-dusk-task')).toContain(LONG_OBJECTIVE);
+  expect(text('hud-today-task')).toContain('Carry the logs from the tree to the woodpile');
+  expect(text('hud-today-task')).toMatch(/[↑↗→↘↓↙←↖] woodpile · \d+ m/);
+  expect(text('settings-game')).toContain('Guide trail');
   expect(text('hud-day')).toContain(TOASTS_JOINED);
   expect(text('dialogue')).toContain(LONG_NAME);
   expect(text('title')).toContain("Slot 3 · Can't be read");

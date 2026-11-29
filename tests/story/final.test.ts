@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cellCenter, SIDE_UNIT, worldToCell } from '../../src/core/grid';
+import { anchorOf, cellCenter, SIDE_UNIT, worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
@@ -343,6 +343,16 @@ describe('the start', () => {
 });
 
 describe('the run', () => {
+  test("the guide's place all the run is the exit door, in the beat's own target: the same one every step (guide review M6)", () => {
+    const l = live();
+    const at = anchorOf(world.exit.cell, world.exit.side);
+    const first = runBeats(l.beats, l.ctx, []).hud.target!;
+    expect(first).toEqual({ x: at.x, z: at.z, label: 'exit door', mission: 'final' });
+    l.step();
+    expect(runBeats(l.beats, l.ctx, []).hud.target).toBe(first);
+    expect(first).toEqual({ x: at.x, z: at.z, label: 'exit door', mission: 'final' });
+  });
+
   test('the night holds at 148, the gates are held, the column is noise, there is no sleep and the panel is live', () => {
     expect(holdAt).toBe(148);
     const l = live();

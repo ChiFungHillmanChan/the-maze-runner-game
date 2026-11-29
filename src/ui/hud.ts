@@ -1,8 +1,11 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { HideMeter } from '../core/hiding';
+import type { Guide } from '../game/guide';
 import type { StoryHud } from '../story/beat';
 import { countdownText } from './clockText';
+import { GuideCard } from './guideCard';
+import type { TaskPanelState } from './taskHud';
 
 /** A short toast fades this long after it appears. */
 export const TOAST_MS = 2500;
@@ -36,8 +39,14 @@ export interface HudState {
   fed: boolean;
   /** Today's duty under the day (`Duty: Farming with Bram`, then `Duty done`), or null for none. */
   duty: string | null;
-  /** The story's lines: the objective under the duty line, its meter, and the items beside the stamina. Null for none. */
+  /** The story's lines: its meter, and the items beside the stamina (its objective is the Today card's). Null for none. */
   story: StoryHud | null;
+  /** The Today card under the clock (game/guide): what to do now, how and where. Absent or null hides it. */
+  guide?: Guide | null;
+  /** The card's where line, `↙ woodpile · 50 m`, or null. */
+  where?: string | null;
+  /** The running task's panel state while the card shows the task: its bar, beat and flash, live. */
+  task?: TaskPanelState | null;
   /** True while the story holds the night (the final run): the clock's countdown line hides. Absent means false. */
   clockHeld?: boolean;
 }
@@ -111,8 +120,8 @@ function ringPoint(f: number): string {
 /**
  * The in-game HUD, in corner stacks (spec §5.3): each is a flex column, so a part that hides closes its stack up and
  * nothing is placed by adding up the sizes of the parts above it.
- * - Top left (`.hud-stack-tl`): the clock chip (sun dial, the day, and the countdown to the next change), the story's
- *   objective as a card, today's duty, and then the task panel (TaskHud mounts itself there).
+ * - Top left (`.hud-stack-tl`): the clock chip (sun dial, the day, and the countdown to the next change), the Today card
+ *   (ui/guideCard: what to do now, how and where), today's duty, and then the task panel (TaskHud mounts itself there).
  * - Top centre: the compass strip, on its own.
  * - Top right (`.hud-stack-tr`): pages held, then the mini map (MiniMap mounts itself there).
  * - The prompt group (`.hud-prompt-group`), 22% up the screen: the story's meter above the interaction prompt, whose
@@ -120,8 +129,8 @@ function ringPoint(f: number): string {
  * - Bottom centre (`.hud-bottom`): the air timer, the crouch mark and the stamina bar (ringed in gold on a fed day),
  *   with the story's items beside the stamina.
  * - The toast, on its own layer above the overlays.
- * The story's lines show only while the story gives them. update() is cheap to call every frame; it only touches the
- * DOM when something it shows has changed.
+ * The story's lines show only while the story gives them, and the card while a guide is given. update() is cheap to
+ * call every frame; it only touches the DOM when something it shows has changed.
  */
 export class Hud {
   private readonly strip: HTMLElement;
@@ -137,8 +146,7 @@ export class Hud {
   private readonly hideFill: HTMLElement;
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
-  private readonly objectiveEl: HTMLElement;
-  private readonly objectiveText: HTMLElement;
+  private readonly card: GuideCard;
   private readonly storyMeter: HTMLElement;
   private readonly storyMeterLabel: HTMLElement;
   private readonly storyMeterFill: HTMLElement;
@@ -152,7 +160,7 @@ export class Hud {
   private shown = {
     strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
     prompt: null as string | null, countdown: null as string | null, warn: false,
-    objective: null as string | null, meterLabel: null as string | null, meterFill: -1, items: null as string | null,
+    meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
 
   constructor(uiRoot: HTMLElement) {
@@ -212,13 +220,10 @@ export class Hud {
     this.countdownEl.hidden = true;
     day.append(svg, clockText);
 
-    this.objectiveEl = div(doc, 'hud-objective hud-chip');
-    this.objectiveEl.append(div(doc, 'hud-objective-label', 'Now'));
-    this.objectiveText = this.objectiveEl.appendChild(div(doc, 'hud-objective-text'));
-    this.objectiveEl.hidden = true;
+    this.card = new GuideCard(doc);
     this.dutyEl = div(doc, 'hud-duty hud-chip');
     this.dutyEl.hidden = true;
-    topLeft.append(day, this.objectiveEl, this.dutyEl);
+    topLeft.append(day, this.card.root, this.dutyEl);
 
     this.pagesText = div(doc, 'hud-pages hud-chip');
     topRight.append(this.pagesText);
@@ -305,12 +310,9 @@ export class Hud {
       this.dutyEl.hidden = s.duty === null;
     }
 
+    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null);
+
     const story = s.story;
-    const objective = story?.objective ?? null;
-    if (objective !== shown.objective) {
-      this.objectiveText.textContent = (shown.objective = objective) ?? '';
-      this.objectiveEl.hidden = objective === null;
-    }
     const items = story?.items ?? null;
     if (items !== shown.items) {
       this.itemsEl.textContent = (shown.items = items) ?? '';

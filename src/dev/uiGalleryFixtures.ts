@@ -9,7 +9,9 @@ import { loadSettings, type KV, type SlotState } from '../core/save';
 import { SECTORS } from '../core/sectors';
 import { stateIndexAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
+import { dutyLabel } from '../game/duties';
 import { promptText, useLabel, type UseTarget } from '../game/gameUi';
+import { guideFor, whereText, type GuideTask } from '../game/guide';
 import { newPlayer, type PlayerState } from '../game/player';
 import { DEATH_CAPTION } from '../game/runFlow';
 import { controlsShown } from '../game/touch';
@@ -19,7 +21,7 @@ import type { NpcId } from '../people/cast';
 import { lastDusk, rotaOfDay } from '../people/rota';
 import type { MapStage } from '../people/runnerTypes';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../people/state';
-import type { StationId } from '../people/duties';
+import { stationSpot, type StationId } from '../people/duties';
 import { TASKS, TaskRun, type StepAt, type TaskId } from '../people/tasks';
 import { openTalk, type TalkView } from '../people/talk';
 import { scriptFor } from '../people/lines';
@@ -274,12 +276,17 @@ function runLayer(uiRoot: HTMLElement, doc: Document, s: Scene): RunLayer {
 /**
  * Draws a run screen as a frame of play would: the touch controls as RunControl shows them for `reason` (controlsShown),
  * the HUD with `hud`, the Use button's verb and the crouch for `use`, and the mini map (from stage 1, while the journal,
- * the board and any scene leave it be) as GameUi.stepMap draws it.
+ * the board and any scene leave it be) as GameUi.stepMap draws it. The Today card is the guide's for the story's lines
+ * (no duty or task known, the gallery's flags) unless `hud` gives one, its where line as the crow flies.
  */
 function drawRun(l: RunLayer, s: Scene, o: { reason?: PauseReason | null; hud?: Partial<HudState>; use?: UseTarget | null; mapHeld?: boolean } = {}): void {
   l.touchSource.show(controlsShown(l.touch, o.reason ?? null, l.journal.drawing));
   const use = o.use ?? null;
-  const state = hudState(s, { prompt: use && promptText(use, s.run.pages, l.touch), ...o.hud });
+  const guide = o.hud && 'guide' in o.hud ? o.hud.guide ?? null : guideFor({
+    tp: s.tp, player: s.player, story: o.hud?.story ?? null, held: false, duties: null, runLine: null, flags: storyFlags(), touch: l.touch,
+  });
+  const where = guide?.target ? whereText(guide.target, s.player, s.player.yaw) : null;
+  const state = hudState(s, { prompt: use && promptText(use, s.run.pages, l.touch), guide, where, ...o.hud });
   l.hud.update(state);
   l.touchSource.setUse(useLabel(use, s.run.pages));
   l.touchSource.setCrouched(state.crouched);
@@ -471,6 +478,24 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       use: { kind: 'task', prompt: 'Sow the seed', verb: 'Sow' },
       hud: { duty: DAY_DUTY, story: { objective: LONG_OBJECTIVE, meter: { label: 'Listening', value: 0.42 }, items: 'Trap · Firebrand 3' } },
     });
+  }),
+  runScreen('hud-today-task', 'day', 'day', 'both', (l, s) => {
+    // The Today card with a task: woodcutting, the trunk chopped and one load of logs of two in hand, so the card names
+    // where the logs go and how far. The task panel steps aside for it, and the duty line too.
+    const panel: TaskPanelState = {
+      title: 'Felling a tree', step: 'Step 2 of 3', prompt: 'Carry it to the woodpile', count: '1 / 2', fill: 0.5, beat: null, inBeat: false, flash: null,
+    };
+    l.taskHud.show(panel);
+    l.taskHud.absorb(true);
+    const task: GuideTask = {
+      def: TASKS['wood.fell'], title: dutyLabel('woodcutter'), stepIndex: 1, progress: 1, target: 2, carrying: true, repair: 'the repair',
+      spot: (at) => stationSpot(at === 'bed' ? 'bed1' : at, s.tp.day, GALLERY_SEED, 0),
+    };
+    const guide = guideFor({
+      tp: s.tp, player: s.player, story: null, held: false, runLine: null, flags: storyFlags(), touch: l.touch,
+      duties: { duty: 'woodcutter', label: task.title, known: true, done: false, runDay: false, task, start: null, board: stationSpot('board', s.tp.day, GALLERY_SEED, 0) },
+    });
+    drawRun(l, s, { hud: { guide, where: guide.target && whereText(guide.target, s.player, s.player.yaw), task: panel } });
   }),
   runScreen('hud-night-hide', 'night', 'night', 'both', (l, s) => {
     drawRun(l, s, {

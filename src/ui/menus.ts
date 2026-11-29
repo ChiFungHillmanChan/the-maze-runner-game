@@ -561,7 +561,7 @@ export type SettingsTab = 'game' | 'controls' | 'graphics' | 'sound';
 export const SETTINGS_TABS: readonly [SettingsTab, string][] = [['game', 'Game'], ['controls', 'Controls'], ['graphics', 'Graphics'], ['sound', 'Sound']];
 
 /**
- * Settings, in tabs: Game (look sensitivity and invert Y), Controls (every control the game answers to: the keys, or in
+ * Settings, in tabs: Game (look sensitivity, invert Y and the guide trail), Controls (every control the game answers to: the keys, or in
  * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once.
  * The tabs stay in sight while a long tab scrolls.
  */
@@ -627,6 +627,16 @@ export class SettingsPanel extends Layer {
     const invertRow = el(doc, 'label', 'menu-setting', 'Invert Y');
     invertRow.append(invert);
     panes.game.append(invertRow);
+    // The guide's footprint trail, on by default; off hides only the prints, and the Today card stays.
+    const trail = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (trail.checked = settings.guideTrail));
+    trail.addEventListener('change', () => {
+      settings.guideTrail = trail.checked;
+      onChange(settings);
+    });
+    const trailRow = el(doc, 'label', 'menu-setting', 'Guide trail');
+    trailRow.append(trail);
+    panes.game.append(trailRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     this.controls = panes.controls;
     this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);
