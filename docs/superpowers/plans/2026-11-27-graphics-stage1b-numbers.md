@@ -8,6 +8,8 @@ Task 10 of the stage 1b plan. Nothing was changed to meet a target: no lever was
 
 ## How it was measured
 
+- **Caveat (added 2026-11-29, after Part B's bench smoke run).** These rows were timed with the bench from before Part B's Task B5a. A smoke run of that bench, with only B5a's step log added and on a later tree (the log did not apply to this tree), showed the opening scene still filming in every scene: `filming=true`, with the clock held at base-noon. So these rows most likely timed a paused run with the opening scene on screen, not play. They stay valid against each other, since both sides used the same bench, but must not be compared with rows from the B5a bench or later. Any new before/after re-times both sides on the current bench.
+
 - **The bench page** (`?bench=1&preset=…`), run as `scripts/bench.sh` runs it: headless, 1512 × 945 at 2×, slot 3, the bench's fixed seed.
 - **Three rounds** of High, Medium and Low, A and B in turn (A then B, B then A, A then B). Each scene's figure is the median of its three runs.
 - **Averages and 95th percentiles** come from uncapped runs. **Worst frames and the start** come from runs with vsync on. This is how `bench.sh` itself says to read them.

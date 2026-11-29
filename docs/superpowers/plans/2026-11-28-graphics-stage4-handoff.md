@@ -154,6 +154,7 @@ Measured on High in the shots tool at 1512 × 945, pixel ratio 2, on the develop
 - **After the cap's lift (7dcd6c7):** people-cast is 211 calls, because the six past twelve now cast. base-breakfast stays 229; its crowd never reaches twelve casters. people-night gains about 4, as its sixteen at the fire all cast.
 - **The busiest frame is 671.7k triangles** (people-cast), under §7's 1.5 M. The six new casters add their shadow triangles to that, about 6k each (a person's share of the shadow column above), so it stays far under.
 - **Programs:** 63 on High and 50 on Low in every people view.
+- **Caveat (added 2026-11-29, after Part B's bench smoke run).** These rows were timed with the bench from before Part B's Task B5a. A smoke run of that bench, with only B5a's step log added and on a later tree (the log did not apply to this tree), showed the opening scene still filming in every scene: `filming=true`, with the clock held at base-noon. So these rows most likely timed a paused run with the opening scene on screen, not play. They stay valid against each other, since both sides used the same bench, but must not be compared with rows from the B5a bench or later. Any new before/after re-times both sides on the current bench.
 - **The frame-time bench** (`VSYNC=1 scripts/bench.sh`; the rule is no frame over 50 ms after the start settles) ran twice. Both runs were on 20be9bf plus the device rows, which are docs only, on a quiet machine.
   - Run 1 broke the rule once, with one frame. Run 2, on a warm server, held it in every scene.
 
