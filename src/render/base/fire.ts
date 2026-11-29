@@ -536,8 +536,9 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
 
 /**
  * Lights or darkens the fire: 1 (as built) draws it all; 0 draws no flames, embers or sparks, and the fire's smoke takes
- * no light from it. The motes, the mist and the smoke itself are the sky's. It writes into three numbers already there and
- * makes nothing, and every program holds the uniform from the start, so no program is built later. Task 13 says when.
+ * no light from it. The motes, the mist and the smoke itself are the sky's. It writes one number into each mesh the set has
+ * (three in the full set, two in a trimmed one, which has no smoke), already there, and makes nothing, and every program holds
+ * the uniform from the start, so no program is built later. Task 13 says when.
  * `graphics()` owns `fireSparks.count`, which the motes share; nothing else sets it.
  */
 export function setFireLit(fx: FireFx, lit: number): void {

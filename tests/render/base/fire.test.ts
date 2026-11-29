@@ -497,6 +497,9 @@ test('a trimmed set\'s flames, embers and sparks are the full set\'s own, place 
   }
 });
 
+/** The checksum of the full set's layout, taken from the build before the options existed. */
+const FULL_SUM = 461415.53534841095;
+
 test('the full set is unchanged by the options: the same children, counts and seeds, with none, {} or the defaults named', () => {
   const plain = buildFireFx(AT, surfaces);
   expect(plain.children.map((c) => c.name)).toEqual(['fireHaze', 'fireFlames', 'fireSparks']);
@@ -506,7 +509,6 @@ test('the full set is unchanged by the options: the same children, counts and se
   expect(bytes(buildFireFx(AT, surfaces, undefined))).toEqual(bytes(plain));
   expect(sum(plain)).toBeCloseTo(FULL_SUM, 2); // pinned from the build before the options existed
 });
-const FULL_SUM = 461415.53534841095;
 
 test('setFireLit and graphics(v) work on a trimmed set, with no haze to count or light', () => {
   const t = buildFireFx(TRAP, surfaces, TRIMMED);
