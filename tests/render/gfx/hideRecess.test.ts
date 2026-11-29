@@ -1,0 +1,188 @@
+import * as THREE from 'three';
+import { describe, expect, test } from 'vitest';
+import { N } from '../../../src/core/grid';
+import { SECTORS } from '../../../src/core/sectors';
+import {
+  PLAIN_WEATHER, RECESS_KEY, RECESS_LOOKS, RECESS_SHADE, RECESS_VOID, hideRecessMaterial, type RecessLook,
+} from '../../../src/render/gfx/hideRecess';
+import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
+import type { TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { Surfaces } from '../../../src/render/gfx/surfaces';
+import { acesFilmic, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
+import { fixtureLayout } from '../../../src/render/maze/pure/layout';
+import { STONE_GAIN } from '../../../src/render/maze/pure/shade';
+import { CANYON, layoutTexture, mazeMaterials, wallStoneOpts } from '../../../src/render/maze/stone';
+
+const std = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader });
+const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s as never, null as never); return s; };
+const S = new Surfaces('high', null);
+const M = mazeMaterials(S, layoutTexture(fixtureLayout().layout));
+const lit = (look: 'plain' | 'stone', s: Surfaces = S): THREE.MeshStandardMaterial => hideRecessMaterial(look, RECESS_SHADE, s) as THREE.MeshStandardMaterial;
+const linear = (srgb: readonly number[]): THREE.Color => new THREE.Color().setRGB(srgb[0] / 255, srgb[1] / 255, srgb[2] / 255, THREE.SRGBColorSpace);
+
+describe('the three looks', () => {
+  test('void is today\'s recess as it is: an unlit MeshBasicMaterial of 0x070605, with no patch and no key of its own', () => {
+    const m = hideRecessMaterial('void', RECESS_SHADE, S) as THREE.MeshBasicMaterial;
+    expect(m).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(m.color.getHex()).toBe(0x070605);
+    expect(RECESS_VOID).toBe(0x070605);
+    expect(m.fog).toBe(true);
+    expect(m.onBeforeCompile).toBe(THREE.Material.prototype.onBeforeCompile);
+    expect(m.customProgramCacheKey()).toBe(new THREE.MeshBasicMaterial().customProgramCacheKey());
+  });
+
+  test('plain and stone are lit: MeshStandardMaterials that take the fog, the lights and the canyon\'s light', () => {
+    for (const look of ['plain', 'stone'] as const) {
+      const m = lit(look);
+      expect(m, look).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect(m.fog, look).toBe(true);
+      expect(m.metalness, look).toBe(0);
+      const s = compiled(m);
+      // The canyon's uniforms, held by reference as every stone's are: the sky's share, the bounce, the mist (uMossZone aside).
+      for (const k of ['uVisMin', 'uBounce', 'uMist', 'uMistColor', 'uDim', 'uWallH'] as const) expect(s.uniforms[k], `${look} ${k}`).toBe(CANYON[k]);
+      expect(s.fragmentShader, look).toContain('uBounce * ( 1.0 - skyVis ) * uDim');
+      expect(s.fragmentShader, look).toContain('mix( gl_FragColor.rgb, uMistColor * uDim');
+    }
+  });
+
+  test('each look is a new material each call; an unknown look throws', () => {
+    for (const look of RECESS_LOOKS) expect(hideRecessMaterial(look, RECESS_SHADE, S)).not.toBe(hideRecessMaterial(look, RECESS_SHADE, S));
+    expect(RECESS_LOOKS).toEqual(['plain', 'stone', 'void']);
+    expect(() => hideRecessMaterial('glass' as RecessLook, RECESS_SHADE, S)).toThrow(/glass/);
+  });
+});
+
+describe('the stone', () => {
+  test('stone wears the walls\' own set: the same map, normal map and third map (roughness and cavity) as the walls', () => {
+    const m = lit('stone');
+    expect(m.map).toBe(M.wall.map);
+    expect(m.normalMap).toBe(M.wall.normalMap);
+    expect(m.roughnessMap).toBe(M.wall.roughnessMap);
+    expect(m.aoMap).toBe(m.roughnessMap);
+    expect(m.normalScale.toArray()).toEqual(M.wall.normalScale.toArray());
+    expect(m.roughness).toBe(M.wall.roughness);
+  });
+
+  test('stone is the walls\' riding stone (its own UVs, metres, in relief, weathered as a wall), on no cap or plinth', () => {
+    const { vertexShader: v, fragmentShader: f } = compiled(lit('stone'));
+    expect(v).toContain('vec2 sUv = uv;'); // the recess's ShapeGeometry UVs are metres on its face
+    expect(v).toContain(`const float STONE_TILE = ${S.set('mazewall').metres}.0;`);
+    expect(v).toContain('const float aPart = 0.0;');
+    expect(v).not.toContain('attribute float aPart;');
+    expect(f).toContain('vec2 pomUv(');
+    expect(f).toContain('float tide = 0.8 + 1.9 * dB.g + 0.5 * dC.r;'); // the walls' rising damp
+  });
+
+  test('stone is the walls\' stone without a zone\'s cast: neutral grey at the walls\' gain, the luma of every zone\'s tint', () => {
+    const c = lit('stone').color;
+    for (const ch of [c.r, c.g, c.b]) expect(ch).toBeCloseTo(STONE_GAIN, 6);
+  });
+
+  test('stone\'s moss is every zone\'s mean, the same in each slot, so no zone\'s moss stands in for the rest', () => {
+    const s = compiled(lit('stone'));
+    const moss = s.uniforms.uMossZone.value as THREE.Color[];
+    expect(s.uniforms.uMossZone).not.toBe(CANYON.uMossZone);
+    expect(moss).toHaveLength(CANYON.uMossZone.value.length);
+    const mean = SECTORS.reduce((a, z) => a.add(new THREE.Color(z.mossColor)), new THREE.Color(0, 0, 0)).multiplyScalar(1 / SECTORS.length);
+    for (const c of moss) for (const k of ['r', 'g', 'b'] as const) expect(c[k]).toBeCloseTo(mean[k], 6);
+  });
+});
+
+describe('the plain', () => {
+  test('plain has no map: the walls\' mean stone colour at the walls\' gain, darkened as the foot of a wall weathers', () => {
+    const m = lit('plain');
+    expect(m.map).toBeNull();
+    expect(m.normalMap).toBeNull();
+    expect(m.roughnessMap).toBeNull();
+    const flat = linear((MAZE_SETS.mazewall as TexelSet).flat);
+    for (const k of ['r', 'g', 'b'] as const) expect(m.color[k]).toBeCloseTo(flat[k] * STONE_GAIN * PLAIN_WEATHER, 6);
+    expect(PLAIN_WEATHER).toBeGreaterThan(0.5); // the damp's ×0.52 is the floor of it
+    expect(PLAIN_WEATHER).toBeLessThan(1);
+  });
+
+  test('plain takes the canyon\'s sky term alone: no relief, no weathering, no cap or plinth', () => {
+    const { vertexShader: v, fragmentShader: f } = compiled(lit('plain'));
+    expect(v).not.toContain('aPart');
+    expect(f).not.toContain('vec2 pomUv(');
+    expect(f).toContain('skyVis = mix( uVisMin, 1.0, pow( clamp( vWPos.y / uWallH, 0.0, 1.0 ), 0.7 ) );');
+  });
+});
+
+describe('the hollow', () => {
+  test('a lit recess gets RECESS_SHADE of the light its wall gets, diffuse and specular, before the mist and the fog', () => {
+    for (const look of ['plain', 'stone'] as const) {
+      const s = compiled(lit(look)), f = s.fragmentShader;
+      expect(s.uniforms.uRecessShade.value, look).toBe(RECESS_SHADE);
+      expect(f.match(/uniform float uRecessShade;/g), look).toHaveLength(1);
+      const at = f.indexOf('outgoingLight *= uRecessShade;');
+      expect(at, look).toBeGreaterThan(f.indexOf('vec3 outgoingLight = totalDiffuse + totalSpecular'));
+      expect(at, look).toBeLessThan(f.indexOf('#include <opaque_fragment>'));
+      expect(at, look).toBeLessThan(f.indexOf('uMistColor * uDim'));
+      expect(at, look).toBeLessThan(f.indexOf('#include <tonemapping_fragment>'));
+    }
+  });
+
+  test('the shade is a uniform: any shade is the same program; a shade outside (0, 1] throws', () => {
+    for (const look of ['plain', 'stone'] as const) {
+      const a = hideRecessMaterial(look, 0.2, S), b = hideRecessMaterial(look, 0.45, S);
+      expect(a.customProgramCacheKey()).toBe(b.customProgramCacheKey());
+      expect(compiled(a).uniforms.uRecessShade.value).toBe(0.2);
+      for (const bad of [0, -0.1, 1.2, Number.NaN]) expect(() => hideRecessMaterial(look, bad, S), `${look} ${bad}`).toThrow(/shade/);
+    }
+  });
+
+  test('RECESS_SHADE, through three\'s ACES and the sRGB encode, keeps a hollow by day and is no void (bounds 1 and 2\'s model)', () => {
+    // A grey wall shown at display level d, and the recess beside it in the same light at RECESS_SHADE of it.
+    const show = (l: number): number => srgbEncode(acesFilmic([l, l, l], 1, [0, 0, 0])[1]);
+    const sceneOf = (d: number): number => {
+      let lo = 0, hi = 64;
+      for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (show(m) < d) lo = m; else hi = m; }
+      return lo;
+    };
+    const voidShown = show(srgbDecode(7 / 255)); // 0x070605's grey through the same tone mapping: under 1/255
+    expect(voidShown).toBeLessThan(1 / 255);
+    // The corridor's floor-level walls from dusk to a noon in shade: the recess shows at most 0.42 of them (bound 1: 0.45).
+    for (const d of [0.15, 0.2, 0.3, 0.45]) expect(show(sceneOf(d) * RECESS_SHADE) / d, `wall ${d}`).toBeLessThanOrEqual(0.42);
+    // At dusk's wall (gstrip-20's, 0.16), it shows 3/255 or more over the void (bound 2).
+    expect(show(sceneOf(0.16) * RECESS_SHADE) - voidShown).toBeGreaterThanOrEqual(3 / 255);
+  });
+});
+
+describe('the programs', () => {
+  test('each lit look is one program of its own, the same on every call and at every texture quality', () => {
+    const riding = `mz:${JSON.stringify(wallStoneOpts(S, true))}`;
+    expect(riding).toBe(M.riding.customProgramCacheKey()); // wallStoneOpts is mazeMaterials' own
+    expect(`mz:${JSON.stringify(wallStoneOpts(S, false))}`).toBe(M.wall.customProgramCacheKey());
+    expect(lit('stone').customProgramCacheKey()).toBe(`${riding}${RECESS_KEY}`);
+    expect(lit('plain').customProgramCacheKey()).toBe(`mz:${JSON.stringify({ weather: 'none' })}${RECESS_KEY}`);
+    for (const look of ['plain', 'stone'] as const) {
+      expect(lit(look, new Surfaces('low', null)).customProgramCacheKey(), look).toBe(lit(look).customProgramCacheKey());
+    }
+  });
+
+  test('neither lit look takes a key of the maze\'s stone: the shade is not in those programs', () => {
+    const maze = [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf, M.piece(0x8e8c88)].map((m) => m.customProgramCacheKey());
+    for (const look of ['plain', 'stone'] as const) expect(maze, look).not.toContain(lit(look).customProgramCacheKey());
+    expect(lit('plain').customProgramCacheKey()).not.toBe(lit('stone').customProgramCacheKey());
+  });
+});
+
+describe('the canyon cell', () => {
+  test('a lit recess reads the canyon from a one-texel map: every maze cell is on its grid, of a zone (not the Yard), with no walls', () => {
+    for (const look of ['plain', 'stone'] as const) {
+      const u = compiled(lit(look)).uniforms;
+      const tex = u.tLayout.value as THREE.DataTexture;
+      expect(tex.image.width, look).toBe(1);
+      expect(tex.image.height, look).toBe(1);
+      const [red, zone] = tex.image.data as Uint8Array;
+      expect(red, look).toBe(0);
+      expect(zone, look).toBeGreaterThanOrEqual(1); // the Yard is zone 0: open sky, no mist
+      expect(zone, look).toBeLessThanOrEqual(SECTORS.length);
+      expect(u.uLayoutN.value, look).toBe(N);
+      expect(tex.magFilter, look).toBe(THREE.NearestFilter);
+      expect(tex.generateMipmaps, look).toBe(false);
+    }
+    // One map for the session, shared by every recess.
+    expect(compiled(lit('plain')).uniforms.tLayout).toBe(compiled(lit('stone')).uniforms.tLayout);
+  });
+});
