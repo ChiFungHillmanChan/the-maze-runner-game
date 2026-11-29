@@ -412,11 +412,12 @@ export class Finish {
       this.next = null;
     } else {
       this.make(); // a swap waits: the target drawn is kept
-      if (this.next === null || this.next.samples !== plan.samples) {
-        this.next?.dispose();
-        this.next = this.sceneTargetOf(plan);
+      let next = this.next;
+      if (next === null || next.samples !== plan.samples) {
+        next?.dispose();
+        next = this.next = this.sceneTargetOf(plan);
       }
-      if (this.route === 'direct') this.chain!.gtao.setGBuffer(this.next.depthTexture!);
+      if (this.route === 'direct') this.chain!.gtao.setGBuffer(next.depthTexture!);
     }
     this.afterInPlay(this.scene!, this.camera!);
   }

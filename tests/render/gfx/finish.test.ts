@@ -1425,7 +1425,8 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
   }
   const plans = { low: finishPlan(low, low, true), medium: finishPlan(medium, medium, true), high: finishPlan(high, high, true) };
   /** A frame of `f`: the scene target before it, the target its scene draw went into, and the scene target after it. */
-  const frameOf = (f: Finish, r: THREE.WebGLRenderer) => {
+  type Framed = { before: THREE.WebGLRenderTarget | null; into: THREE.WebGLRenderTarget | null | undefined; after: THREE.WebGLRenderTarget | null };
+  const frameOf = (f: Finish, r: THREE.WebGLRenderer): Framed => {
     const before = f.sceneTarget;
     let into: THREE.WebGLRenderTarget | null | undefined;
     f.draw(() => (into = r.getRenderTarget()));
@@ -1439,7 +1440,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
   const stepDown = (v: GraphicsValues, key: SettingKey): GraphicsValues | undefined => {
     const levels = levelsOf(key) as readonly unknown[] | undefined;
     const i = levels?.indexOf(v[key]) ?? -1;
-    return levels !== undefined && i > (key === 'shadows' ? 1 : 0) ? { ...v, [key]: levels[i - 1] } : undefined;
+    return levels !== undefined && i > (key === 'shadows' ? 1 : 0) ? ({ ...v, [key]: levels[i - 1] } as GraphicsValues) : undefined;
   };
 
   test("item 9 (a, b): no depth program for a caster the tier never draws: on Low and Medium no person is cast in any warm draw, at the build or as a late kit lands in play; on High each is (jtidy)", async () => {
@@ -2115,9 +2116,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
             f.apply(finishPlan(values, v, true)); // the route follows the chosen values, the samples v.smoothing
             f.warmAfterChange(); // as the scene kit asks after every change
             expect([nextOf(f), f.sceneTarget], `${tier} ${key}`).toEqual([null, t]);
-            let into: THREE.WebGLRenderTarget | null = null;
-            f.draw(() => (into = r.getRenderTarget()));
-            expect(into, `${tier} ${key}`).toBe(t);
+            expect(frameOf(f, r), `${tier} ${key}`).toEqual({ before: t, into: t, after: t });
             await hand.idle();
             await hand.idle();
             expect(f.sceneTarget, `${tier} ${key}`).toBe(t);
@@ -2247,12 +2246,12 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       const w = warmed.length;
       const atDraw: number[] = [];
       const before = f.sceneTarget;
-      let into: THREE.WebGLRenderTarget | null | undefined;
+      const into: (THREE.WebGLRenderTarget | null)[] = [];
       f.draw(() => {
         atDraw.push(warmed.length);
-        into = r.getRenderTarget();
+        into.push(r.getRenderTarget());
       });
-      expect([before, into, f.sceneTarget]).toEqual([t, t, t]); // drawn on on the passes route
+      expect([before, ...into, f.sceneTarget]).toEqual([t, t, t]); // drawn on on the passes route
       expect(atDraw).toEqual([w + 1]); // the main kind first, into the canvas, before the frame's own draw
       expect([warmed.at(-1)!.into, warmed.at(-1)!.meshes]).toEqual([null, scene.children.filter((o) => (o as THREE.Mesh).isMesh).length]);
       expect([freed, heard, hand.asked()]).toEqual([false, false, 1]); // no swap in a frame: a slice is asked for it
@@ -2360,17 +2359,17 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       return r;
     };
     const pending = async () => {
-      const run = next(() => built(plans.medium, { perKind: true }));
-      run.f.compile(() => Promise.resolve());
+      const made = next(() => built(plans.medium, { perKind: true }));
+      made.f.compile(() => Promise.resolve());
       await taskEnds();
-      run.f.draw(() => {});
-      const one = run.f.sceneTarget!;
-      run.f.apply(plans.high);
-      const four = nextOf(run.f)!;
+      made.f.draw(() => {});
+      const one = made.f.sceneTarget!;
+      made.f.apply(plans.high);
+      const four = nextOf(made.f)!;
       const freed: string[] = [];
       one.addEventListener('dispose', () => freed.push('one'));
       four.addEventListener('dispose', () => freed.push('four'));
-      return { ...run, one, four, freed };
+      return { ...made, one, four, freed };
     };
     try {
       const sized = await pending();
